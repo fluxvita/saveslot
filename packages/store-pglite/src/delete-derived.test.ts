@@ -619,4 +619,96 @@ describe("a deletion on a table a derived table reads", () => {
     },
     T,
   );
+  it(
+    "a group emptied by a deletion: its holding key listed when an earlier deletion took a contribution the holder read, the holder written after that deletion",
+    async () => {
+      const revoke = (m: Any) =>
+        write(s.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "not eaten" }],
+          ops: [{ intent: "revoke", table: "meals", row: m.ops[0].target.row, ver: m.ops[0].ver }],
+        } as never);
+      // A on the first, revoked, its source deleted: A's contribution taken away, the deletion
+      // still pending.
+      const a = await meal("2026-11-01", 101, "A 101 on the first");
+      await revoke(a);
+      await deleteSaid("A 101 on the first");
+      // B and C on the third, after it: B's derived write registers the group, and its read set,
+      // on meals up to its read position, holds A's contribution (judged by table, not by group).
+      const b = await meal("2026-11-03", 1, "B 1 on the third");
+      await meal("2026-11-03", 1, "C 1 on the third");
+      const third = (await partitionOf("2026-11-03")) as string;
+      const holder = (await writesOf(third)).find((x) => x.key)?.seq;
+      expect(holder).toBeDefined();
+      // The key it holds is registered by B's own write (the derived write of B's operation), and
+      // B is revoked, not deleted: the value of the key is kept content, as it is whenever the
+      // holder was written after the earlier deletion.
+      const [opOfHolder] = await rows("SELECT op FROM events WHERE seq = $1", [holder]);
+      expect(Number(opOfHolder?.["op"])).toBe(Number(b.seq));
+      await revoke(b);
+      // C's source deleted: the group is emptied by the deletion, and its holder's read set holds
+      // a contribution an earlier deletion not withdrawn took away: its key is listed
+      // (03-deletion «由源数据派生出的内容»; 09 §5.7).
+      const { receipt } = await deleteSaid("C 1 on the third");
+      expect(await daily()).toEqual([]);
+      expect(await derivedListed((receipt as Any).seq as number)).toContainEqual([holder, "key"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a deletion on a table a derived table reads, cancelled", () => {
+  /** Cancels deletion `id`: `resolve` `cancel`, with the anchor store. */
+  const cancel = (id: string): Promise<Any> =>
+    resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor });
+
+  it(
+    "a derived write for every partition an affected row falls in, the derived table as before; replayed from empty the same",
+    async () => {
+      await meal("2026-11-01", 500, "breakfast 500 on the first");
+      await meal("2026-11-02", 300, "snack 300 on the second");
+      const before = await daily();
+      const second = (await partitionOf("2026-11-02")) as string;
+      const { receipt } = await deleteSaid("snack 300");
+      expect(await daily()).toEqual([["2026-11-01", "500"]]);
+      const out = await cancel((receipt as Any).deletion.id);
+      expect(await daily()).toEqual(before);
+      const op = Number(String(out.item_ver).split(".")[1]);
+      // The group the deletion emptied has its rows again: the same partition, written again. Its
+      // mapping is held by its first write's `key` again (pending no more), so no new one.
+      expect(await derivedOf(op)).toEqual([
+        { partition: second, emptied: false, key: false, checksum: true },
+      ]);
+      expect(out.cancelled.derived.length).toBeGreaterThan(0);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "alpha's deletion cancelled, then beta's emptying the group: alpha's holding key not listed",
+    async () => {
+      // Alpha registered the group and was revoked; beta filled it again (no key). Alpha's source
+      // deleted, that deletion cancelled: its blocks are pending no more (apply drops its
+      // `pending_blocks`), so when beta's source deleted empties the group, alpha's key rests on
+      // nothing deleted (03-deletion «由源数据派生出的内容»).
+      const a = (await meal("2026-11-05", 500, "alpha 500 on the fifth")) as Any;
+      const fifth = (await partitionOf("2026-11-05")) as string;
+      const [holder] = await writesOf(fifth);
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "drop alpha" }],
+        ops: [{ intent: "revoke", table: "meals", row: a.ops[0].target.row, ver: a.ops[0].ver }],
+      });
+      await meal("2026-11-05", 300, "beta 300 on the fifth");
+      const first = await deleteSaid("alpha 500");
+      await cancel((first.receipt as Any).deletion.id);
+      const { receipt } = await deleteSaid("beta 300");
+      const listed = await derivedListed((receipt as Any).seq as number);
+      expect(listed).not.toContainEqual([holder?.seq, "key"]);
+      await replaysTheSame();
+    },
+    T,
+  );
 });

@@ -1,12 +1,19 @@
 // The DB Worker: owns the tenant's PGlite instance (02-architecture §7). Every read and write of
 // the tenant goes through this thread, one request at a time. See protocol.ts for the messages.
 //
-// This file must not import workspace packages at run time (only types): the worker is started
-// from the package's own files and resolves imports without the workspace's "source" condition.
+// At run time this file imports from no workspace package but the kernel (the upgrade steps and
+// their runner): the worker is started from the package's own files, and without the workspace's
+// "source" condition it resolves the kernel to its build (`dist`), which must then be current.
 
 import { parentPort } from "node:worker_threads";
 import { type Extension, PGlite } from "@electric-sql/pglite";
-import { type UpgradeStep, upgradePath } from "@fluxvita/saveslot-kernel";
+import {
+  runUpgradeStep,
+  sqlStep,
+  UPGRADE_STEPS,
+  type UpgradeStep,
+  upgradePath,
+} from "@fluxvita/saveslot-kernel";
 import { expectedSettings, hostSyncStats, nodeFs, startParams } from "./durability.ts";
 import type {
   AnalyzeMode,
@@ -15,7 +22,6 @@ import type {
   Durability,
   Envelope,
   ErrorCode,
-  MaintainReply,
   MaintainStep,
   OpenParams,
   OpenResult,
@@ -25,7 +31,6 @@ import type {
   UpgradeReply,
   WireError,
 } from "./protocol.ts";
-import { deadNotRemovable } from "./residue-check.ts";
 
 class WorkerError extends Error {
   readonly code: ErrorCode;
@@ -175,7 +180,7 @@ async function open(p: OpenParams): Promise<OpenResult> {
     checkpointAfterBytes = p.checkpointAfterBytes;
     analyzeMode = p.analyze;
     upgradeTo = p.supportedFormat;
-    upgradeSteps = p.upgradeSteps;
+    upgradeSteps = p.upgradeSteps === "kernel" ? UPGRADE_STEPS : p.upgradeSteps.map(sqlStep);
     formatKey = p.metaKeys.storageFormat;
     // An older format: upgraded by the `upgrade` request that follows, then analyzed.
     if (formatVersion < p.supportedFormat) {
@@ -309,18 +314,33 @@ async function upgrade(): Promise<UpgradeReply> {
   if (step !== undefined) {
     try {
       await pg.transaction(async (tx) => {
-        if (step.sql.trim() !== "") await tx.exec(step.sql);
+        await runUpgradeStep(
+          step,
+          {
+            // PGlite's `query` uses the extended protocol: one statement.
+            query: async (sql, params) => {
+              const q = await tx.query(sql, params === undefined ? [] : [...params]);
+              return q.affectedRows === undefined
+                ? { rows: q.rows as never[] }
+                : { rows: q.rows as never[], affectedRows: q.affectedRows };
+            },
+          },
+          { backend: "pglite" },
+        );
         await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
           String(step.from + 1),
           formatKey,
         ]);
       });
     } catch (e) {
+      // A SQLSTATE only for the database's own error: a step is kernel code, and what it throws
+      // (its guard's refusal, or any error with a `code` of its own) has none (02-architecture §8
+      // «失败»).
       const w = toWire(e);
       throw new WorkerError(
         "upgrade_failed",
         `upgrading storage format ${step.from} to ${step.from + 1}: ${w.message}`,
-        w.sqlState,
+        isDatabaseError(e) ? w.sqlState : undefined,
       );
     }
     current = step.from + 1;
@@ -414,15 +434,17 @@ async function analyzeTables(pg: PGlite): Promise<void> {
  * statement that fails is thrown, and the main thread ends this worker (`worker_failed`): the
  * instance may be broken, as after a failed checkpoint.
  * - `rewrite`: `VACUUM FULL` of one of the store's tables, named, checked to be one.
+ * - `clear_statistics`: the statistics of one of the store's tables and of each of its indexes,
+ *   every column, cleared (`pg_clear_attribute_stats`): ANALYZE of a table a deletion emptied
+ *   writes none and would leave the old ones live; cleared, they are dead rows.
  * - `analyze`: ANALYZE as after a write (`analyzeTables`): it replaces the statistics of the data
  *   before the deletion, and leaves the old statistics rows dead.
  * - `rewrite_statistics`: `VACUUM FULL pg_statistic`, after ANALYZE, which leaves those rows dead.
  *   No other session holds a snapshot here (PostgreSQL in single-user mode): nothing to wait for.
  * - `checkpoint`, `switch_wal`: the log written so far is no longer needed, and with
  *   `wal_recycle = off` (durability.ts) the segments holding it are removed, not reused.
- * - `check`: `VACUUM (VERBOSE) pg_statistic`, its count of rows dead but not yet removable.
  */
-async function maintain(step: MaintainStep): Promise<MaintainReply> {
+async function maintain(step: MaintainStep): Promise<null> {
   const pg = requireDb();
   if (session) throw new Error("a transaction is open in the DB Worker");
   switch (step.op) {
@@ -435,30 +457,37 @@ async function maintain(step: MaintainStep): Promise<MaintainReply> {
       const name = r.rows[0]?.name;
       if (name === undefined) throw new Error(`not a table of the store: ${step.table}`);
       await pg.exec(`VACUUM FULL public.${name}`);
-      return {};
+      return null;
+    }
+    case "clear_statistics": {
+      const r = await pg.query<{ id: number }>(
+        `SELECT oid::int AS id FROM pg_class
+         WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname = $1`,
+        [step.table],
+      );
+      const id = r.rows[0]?.id;
+      if (id === undefined) throw new Error(`not a table of the store: ${step.table}`);
+      await pg.query(
+        `SELECT count(pg_clear_attribute_stats(n.nspname::text, c.relname::text, a.attname::text, false))
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
+         WHERE a.attnum > 0 AND NOT a.attisdropped
+           AND (c.oid = $1::oid OR c.oid IN (SELECT indexrelid FROM pg_index WHERE indrelid = $1::oid))`,
+        [id],
+      );
+      return null;
     }
     case "analyze":
       await analyzeTables(pg);
-      return {};
+      return null;
     case "rewrite_statistics":
       await pg.exec("VACUUM FULL pg_statistic");
-      return {};
+      return null;
     case "checkpoint":
       await pg.exec("CHECKPOINT");
-      return {};
+      return null;
     case "switch_wal":
       await pg.query("SELECT pg_switch_wal()");
-      return {};
-    case "check": {
-      const lines: string[] = [];
-      await pg.query("VACUUM (VERBOSE) pg_statistic", [], {
-        onNotice: (n) => lines.push(n.message ?? ""),
-      });
-      const n = deadNotRemovable(lines);
-      if (n === undefined)
-        throw new Error("VACUUM (VERBOSE) pg_statistic reported no count of dead rows");
-      return { notRemovable: n };
-    }
+      return null;
   }
 }
 
@@ -532,6 +561,17 @@ async function handle(req: Request): Promise<unknown> {
     case "close":
       return close();
   }
+}
+
+/** An error PGlite's database raised: it carries the server's severity beside its SQLSTATE. */
+function isDatabaseError(e: unknown): boolean {
+  const x = e as { code?: unknown; severity?: unknown } | null;
+  return (
+    e instanceof Error &&
+    typeof x?.severity === "string" &&
+    typeof x.code === "string" &&
+    /^[0-9A-Z]{5}$/.test(x.code)
+  );
 }
 
 function toWire(e: unknown): WireError {

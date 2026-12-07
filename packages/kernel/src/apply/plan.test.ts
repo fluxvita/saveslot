@@ -20,6 +20,7 @@ import {
   planEvent,
   type SlotInput,
 } from "./apply.ts";
+import { indexSet } from "./indexes.ts";
 import { CHANGES_V1, COMPILED_V1, createSlotEvents, DRAFT, SLOT } from "./slot.fixture.ts";
 
 beforeAll(() => loadRsql());
@@ -147,6 +148,7 @@ describe("baseTableDdl: the physical tables of a base table", () => {
         "  PRIMARY KEY (row_id, field_id, valid_from, rec_from)",
         ");",
         'CREATE INDEX "t_t2_v1__ver_row" ON "t_t2_v1__ver" (row_id, rec_from);',
+        ...indexSet(t2 as CompiledBaseTable).values(),
       ].join("\n"),
     );
     expect(baseTableDdl(t3)).toContain("valid_from TIMESTAMPTZ NOT NULL,\n  valid_to TIMESTAMPTZ,");
@@ -155,8 +157,9 @@ describe("baseTableDdl: the physical tables of a base table", () => {
   it("an event or timeless table: a row ID and the revoked mark; no interval in its version cells", () => {
     const ddl = baseTableDdl(t4);
     expect(ddl).toContain(
-      'CREATE TABLE "t_t4_v1" (\n  row_id TEXT COLLATE "C" PRIMARY KEY,\n  revoked BOOLEAN NOT NULL DEFAULT FALSE,\n  "f_f1" TEXT COLLATE "C"\n);',
+      'CREATE TABLE "t_t4_v1" (\n  row_id TEXT COLLATE "C" PRIMARY KEY,\n  revoked BOOLEAN NOT NULL DEFAULT FALSE,\n  "f_f1" TEXT COLLATE "C",\n  last_ver BIGINT\n);',
     );
+    expect(baseTableDdl(t1)).not.toContain("last_ver");
     expect(ddl).toContain("PRIMARY KEY (row_id, field_id, rec_from)");
     expect(ddl).not.toContain("valid_from");
   });

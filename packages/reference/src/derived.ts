@@ -94,6 +94,18 @@ export interface DeletionEntry {
   readonly keysListed: ReadonlySet<number>;
 }
 
+/**
+ * A `deletion.cancelled`, with the `key` blocks the deletion it cancels listed (their writes' seq):
+ * those are pending no more, unless another pending deletion lists them too.
+ */
+export interface CancellationEntry {
+  readonly seq: number;
+  readonly keysReleased: ReadonlySet<number>;
+}
+
+/** An entry of the log as the derived reference reads it. */
+export type DerivedLogEntry = DerivedEntry | SwitchEntry | DeletionEntry | CancellationEntry;
+
 /** A partition's mapping: its key, and the `write.derived` whose `key` block holds it. */
 export interface Mapping {
   readonly key: string;
@@ -107,7 +119,7 @@ export interface Mapping {
  * registers it anew (its own `key`).
  */
 export function mappingsOf(
-  entries: readonly (DerivedEntry | SwitchEntry | DeletionEntry)[],
+  entries: readonly DerivedLogEntry[],
   removed: ReadonlySet<number> = new Set(),
 ): Map<string, Map<string, Mapping>> {
   const out = new Map<string, Map<string, Mapping>>();
@@ -120,7 +132,7 @@ export function mappingsOf(
     return t;
   };
   for (const e of [...entries].sort((a, b) => a.seq - b.seq)) {
-    if ("keysListed" in e) continue;
+    if ("keysListed" in e || "keysReleased" in e) continue;
     // A switch gives up every mapping of the tables whose rule it changes; the derived writes after
     // it in its operation register again those with rows.
     if ("switched" in e) {
@@ -199,20 +211,24 @@ export function derivedBlocksListed(input: {
 /**
  * Whether each derived write is due a `key` block (09 §5.7 "key 只在三种情况下有"): its partition
  * appears for the first time; the `key` block holding its partition's mapping is listed by a
- * deletion and the group has rows again; its operation holds a `schema.switched`. A write that
- * empties its partition has no `key`. By write seq.
+ * deletion still pending (not cancelled) and the group has rows again; its operation holds a
+ * `schema.switched`. A write that empties its partition has no `key`. By write seq.
  */
-export function keysDue(
-  entries: readonly (DerivedEntry | SwitchEntry | DeletionEntry)[],
-): Map<number, boolean> {
+export function keysDue(entries: readonly DerivedLogEntry[]): Map<number, boolean> {
   const out = new Map<number, boolean>();
   const seen = new Set<string>();
   const holder = new Map<string, number>();
-  const listed = new Set<number>();
+  /** How many pending deletions list each `key` block (by its write's seq). */
+  const listedBy = new Map<number, number>();
+  const listed = { has: (k: number) => (listedBy.get(k) ?? 0) > 0 };
   const switchOps = new Set<number>();
   for (const e of [...entries].sort((a, b) => a.seq - b.seq)) {
     if ("keysListed" in e) {
-      for (const k of e.keysListed) listed.add(k);
+      for (const k of e.keysListed) listedBy.set(k, (listedBy.get(k) ?? 0) + 1);
+      continue;
+    }
+    if ("keysReleased" in e) {
+      for (const k of e.keysReleased) listedBy.set(k, (listedBy.get(k) ?? 0) - 1);
       continue;
     }
     if ("switched" in e) {

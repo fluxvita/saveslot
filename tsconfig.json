@@ -3,6 +3,7 @@
   "references": [
     { "path": "packages/contract-core" },
     { "path": "packages/reference" },
+    { "path": "packages/schema-core" },
     { "path": "packages/kernel" },
     { "path": "packages/store-pglite" },
     { "path": "packages/store-postgres" },
@@ -13,6 +14,7 @@
     { "path": "packages/client" },
     { "path": "packages/cli" },
     { "path": "packages/saveslot" },
-    { "path": "packages/connector-ts" }
+    { "path": "packages/connector-ts" },
+    { "path": "packages/connector-core" }
   ]
 }

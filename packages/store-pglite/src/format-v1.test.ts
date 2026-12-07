@@ -18,6 +18,33 @@ afterAll(async () => {
 });
 
 describe("storage format v1 on PGlite", () => {
+  it("the kernel's text hash: immutable, strict, its search_path pg_catalog, its calls named in pg_catalog", async () => {
+    // An index may call it (immutable); no function of the same name elsewhere stands in for those
+    // it calls (02-architecture §8 «内核按 schema 建的索引»). The upgrade to format 6 runs the same DDL.
+    const r = await db.query<{
+      provolatile: string;
+      proisstrict: boolean;
+      proparallel: string;
+      prosecdef: boolean;
+      proconfig: string[] | null;
+      prosrc: string;
+    }>(
+      `SELECT provolatile, proisstrict, proparallel, prosecdef, proconfig, prosrc FROM pg_proc
+        WHERE proname = 'saveslot_text_sha256' AND pronamespace = 'public'::regnamespace`,
+    );
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0]).toMatchObject({
+      provolatile: "i",
+      proisstrict: true,
+      proparallel: "s",
+      prosecdef: false,
+      proconfig: ["search_path=pg_catalog"],
+    });
+    expect(r.rows[0]?.prosrc.trim()).toBe(
+      "SELECT pg_catalog.sha256(pg_catalog.convert_to(t, 'UTF8'))",
+    );
+  });
+
   it("runs a PostgreSQL release the architecture supports", async () => {
     const r = await db.query<{ v: string }>("SELECT current_setting('server_version_num') AS v");
     // §8: PGlite 18.6 and later.

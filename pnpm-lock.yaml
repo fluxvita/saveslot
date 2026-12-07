@@ -231,6 +231,21 @@ importers:
         specifier: workspace:*
         version: link:../contract
 
+  packages/connector-core:
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.5.16
+        version: 0.5.16
+      '@fluxvita/saveslot-connector-ts':
+        specifier: workspace:*
+        version: link:../connector-ts
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+
   packages/connector-ts: {}
 
   packages/contract:
@@ -275,6 +290,9 @@ importers:
       '@fluxvita/saveslot-contract-core':
         specifier: workspace:*
         version: link:../contract-core
+      '@fluxvita/saveslot-schema-core':
+        specifier: workspace:*
+        version: link:../schema-core
       libpg-query:
         specifier: 18.2.4
         version: 18.2.4
@@ -304,6 +322,19 @@ importers:
       '@fluxvita/saveslot-daemon':
         specifier: workspace:*
         version: link:../daemon
+
+  packages/schema-core:
+    dependencies:
+      '@fluxvita/saveslot-contract-core':
+        specifier: workspace:*
+        version: link:../contract-core
+    devDependencies:
+      '@fluxvita/saveslot-reference':
+        specifier: workspace:*
+        version: link:../reference
+      fast-check:
+        specifier: 4.10.2
+        version: 4.10.2
 
   packages/server:
     dependencies:

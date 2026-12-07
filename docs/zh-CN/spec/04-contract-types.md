@@ -1599,7 +1599,7 @@ interface ResolveResult extends CommonResult {
   schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
   /** deletion 的 cancel。 */
   cancelled?: {
-    rows: Array<{ target: TargetRef; ver: Ver }>;                       // 受影响行 / 实体的新 ver
+    rows: Array<{ target: TargetRef; ver?: Ver }>;                      // 受影响行 / 实体的新 ver；撤回后不存在的不给
     reverted: Array<{ seq: Seq; target: TargetRef }>;                   // 退回原状态的写入
     restored: ItemId[];                                                 // 恢复的事项
     kept_superseded: Array<{ item: ItemId; by: Seq }>;                  // 保持"已被取代"的事项及改过它的写入
@@ -1614,7 +1614,7 @@ interface ResolveResult extends CommonResult {
     premise_affected?: PremiseAffected;   // 撤回让前提的值变了或恢复了：新带上与撤掉标记的依赖行
   };
   replayed?: true;
-  /** 回执里省略的部分，取值与 WriteResult.omitted 同一集合：指的是触发的写入（write）的回执。
+  /** 回执里省略的部分，取值与 WriteResult.omitted 同一集合：指的是触发的写入（write）的回执；deletion 的 cancel 没有触发的写入，指的是 cancelled（重放时 lists 指 reverted，derived_values 指 derived）。
    *  重放时按日志重建不出的部分，或回执超出外化面的结果预算时截短的部分。操作号、目标、新 ver、生成的事项 ID 不截。 */
   omitted?: WriteResult["omitted"];
 }
@@ -2281,7 +2281,7 @@ type ValidationDetailCode =
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑） | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，0.4.0 起所有位置多了调用方的范围；从首页重读，范围没变也一样） | `deletion?: ItemId`（已执行过的 `dc_`） |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本早于给了目标新 `ver` 的删除确认或撤回删除时：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4）；`item?: ItemId`（删除整次被拒、`details.kind` 为 `revoke_awaiting_now_effective` 或 `undo on a revoked row` 时：要先处理的那个待确认撤销或撤回，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有算目标改动的删除确认或撤回删除时，即逐行结果列了目标、结局不是 `sources_changed` 的：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4）；`item?: ItemId`（删除整次被拒、`details.kind` 为 `revoke_awaiting_now_effective` 或 `undo on a revoked row` 时：要先处理的那个待确认撤销或撤回，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string`（供排查的编号，不含内容） |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：只在 `unsupported_format` 时有，`newer_version` / `unrecognized`（[`04-contract.md`](04-contract.md)） |

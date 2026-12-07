@@ -16,30 +16,32 @@
 
 **各个 AI 共用的开源数据库**
 
-让 Agent 把邮件、文档、对话和业务数据整理成结构化记录，用 SQL 查询；每次更新都像 Git 提交一样留下版本，可以回滚。
+别让 Agent 各自脑补——通过 MCP 用 SQL 查出精确记录，每一笔都附带原始依据与完整变更历史。
+
+![一个 Agent 在写入前识别出 saveslot 中已存在的重复订单；另一个 Agent 跨表查询该订单并计算剩余库存](docs/assets/readme-dual-agent-demo.png)
+
+*左：当被要求再次记录 Mia Wang 的订单时，Agent A 检查 `shop_order_book.orders`，标出已有记录并在写入重复行前先向用户确认。右：Agent B（Codex）在同一个 saveslot 数据库中查出 Mia Wang 的订单，并结合库存表算出剩余数量（`30 − 3 = 27` 袋）。*
 
 ## 上手
 
-需要 macOS 或使用 glibc 的 Linux，以及 Node 24 系列的 24.22.1 及以上，或 26.12.1 及以上。Alpine 这类 musl 发行版（包括 `node:alpine` 镜像）暂不支持。
-
 ```sh
 npm install -g @fluxvita/saveslot
-saveslot setup      # 模板选 running；它会把 saveslot 加进本机找到的 Agent，如 Claude Code 与 Codex
+saveslot setup      # 模板选 running；自动接入本机找到的 Agent，如 Claude Code 与 Codex
 ```
 
 然后对 Agent 说：
 
 > 今天早上跑了 5 公里，28 分钟，挺轻松。
 
-第一次用时 Claude Code 会问是否允许 Agent 使用 saveslot 的工具，选允许。这次跑步就记下了，证据是你的原话：问任何一个接上的 Agent 都能答，或者执行 `saveslot query health.runs`。
+如果 Agent 询问是否允许使用 saveslot 的工具，选允许。这条跑步记录就以结构化行存入数据库，并附上你的原话作为证据——问任何一个接入的 Agent 都能答，或直接运行 `saveslot query health.runs`。
 
-服务器模式、别的宿主、没有终端的脚本、从源码安装，见 [`docs/zh-CN/guide/11-deployment.md`](docs/zh-CN/guide/11-deployment.md) 与 [`docs/zh-CN/spec/06-cli.md`](docs/zh-CN/spec/06-cli.md) 第 3 节（Linux 上 `npm install -g` 报 `EACCES` 也在那里）。
+> **环境要求：** macOS 或使用 glibc 的 Linux（暂不支持 Alpine 等 musl 发行版），Node `>=24.22.1 <25` 或 `>=26.12.1`。服务器模式、其他宿主、无终端脚本或从源码安装，见 [`docs/zh-CN/guide/11-deployment.md`](docs/zh-CN/guide/11-deployment.md) 与 [`docs/zh-CN/spec/06-cli.md`](docs/zh-CN/spec/06-cli.md) 第 3 节（Linux 上 `npm install -g` 报 `EACCES` 也在那里）。
 
-## 它是什么
+## 为什么用 saveslot
 
-- **时间是一等公民。** saveslot 存一样东西的时间线：现在是什么、怎么变成这样、每一步凭什么。
-- **Agent 理解，saveslot 把关。** Agent 把你说的话变成结构化写入；saveslot 只做确定性的检查、记录与执行，核心路径不调用模型。
-- **所有状态出自一条只追加的日志。** 其余一切都由它算出，所以导出就是这条日志，在任何后端上重放都得到同样的状态。
+- **用真 SQL 精确查询，不靠模糊猜测。** Agent 负责把你的话转成结构化写入；saveslot 负责确定性的校验、存储与 SQL 查询，核心路径不调用模型。
+- **所有 Agent 共享同一份状态。** 本地优先数据库（本机嵌入式 PGlite，服务器模式 PostgreSQL），让 Claude Code、Codex、Cursor、Claude 桌面端、VS Code 和你的脚本共同读写。
+- **完整历史、原话证据与显式冲突。** 所有状态源自同一条只追加日志。每个值都保留时间线和原始出处，冲突变更会被明确标出，不会静默覆盖。
 
 ```mermaid
 flowchart LR
@@ -54,17 +56,20 @@ flowchart LR
   L -- "导出" --> E["你的数据，<br/>就是这条日志"]
 ```
 
-## 和别的东西有什么不同
+## 与 RAG 和 `MEMORY.md` 的配合
 
-| | 存什么 | 谁来读写 | 值为什么变了 |
-|---|---|---|---|
-| 一般的数据库 | 当前的值 | 你写的程序 | 不记 |
-| Agent 自带的记忆 | 说过的话 | 那一个 Agent | 不记 |
-| saveslot | 每样东西的时间线 | 你所有的 Agent | 每个值都带着出处和历史 |
+saveslot 与向量记忆、纯文本笔记是互补关系而非替代：模糊语义回忆交给 RAG，需要精确计算、跨 Agent 共享和可追溯的结构化事实交给 saveslot。
 
-## 能接什么
+| | 最擅长 | 精确统计与 SQL | 跨 Agent 共享 | 历史与原话证据 |
+|---|---|---|---|---|
+| 向量记忆 / RAG | 模糊语义检索 | 否 | 视实现而定 | 通常无 |
+| `MEMORY.md` / 纯文本 | 轻量偏好与笔记 | 否 | 手动同步 | 无 |
+| 传统数据库 | 应用自管的当前值 | 是 | 绑定单个应用 | 非内置 |
+| **saveslot** | **结构化事实与时间线** | **是** | **是（MCP + HTTP）** | **每次写入自带** |
 
-| 宿主 | 怎么接上 |
+## 支持的宿主
+
+| 宿主 | 接入方式 |
 |---|---|
 | Claude Code | `saveslot setup` 自动接上 |
 | Codex | `saveslot setup` 自动接上 |
@@ -72,37 +77,30 @@ flowchart LR
 | Claude 桌面端 | `saveslot connect claude-desktop` 打印要粘贴的配置 |
 | VS Code（GitHub Copilot Chat 的 Agent 模式）| `saveslot connect vscode` 打印要执行的命令（`code --add-mcp …`） |
 
-Agent 经 MCP 连 saveslot：本机经 `saveslot mcp`，服务器模式走远程 MCP，多数宿主用 OAuth 登录授权，Cursor 用 `saveslot connect http` 签发的令牌（[`06-cli.md`](docs/zh-CN/spec/06-cli.md) 第 3.2 节）。脚本与连接器用 HTTP；人用 `saveslot` 命令。
+本机模式通过 `saveslot mcp`（stdio）接入；服务器模式走远程 MCP（OAuth 登录授权，Cursor 使用 `saveslot connect http` 签发的令牌，见 [`06-cli.md`](docs/zh-CN/spec/06-cli.md) 第 3.2 节）。脚本与连接器走 HTTP，人通过 `saveslot` 命令操作。
 
 ## 状态
 
-目前的版本是 **0.2**，有本机模式和服务器模式（云托管或自部署）。saveslot 还在 1.0 之前：小版本之间接口可能变化。设计里有些部分 0.2 还没有提供，见 [0.2.0 提供哪些](docs/zh-CN/spec/07-scope-v1.md#7-020-提供哪些)。
+当前版本：**0.2**（支持本机模式与云托管/自部署服务器模式）。saveslot 处于 1.0 之前，小版本间接口可能调整；当前能力边界见 [0.2.0 提供哪些](docs/zh-CN/spec/07-scope-v1.md#7-020-提供哪些)。
 
 ## 文档
 
-文档都在 `docs/` 下，两个目录各管一件事。规格与讲解有中文与英文两个版本：中文版在 `docs/zh-CN/`，英文版在 `docs/` 下去掉 `zh-CN/` 的同名路径，清单见 [`docs/README.md`](docs/README.md)。两个版本语义对齐：改一个就在同一个拉取请求里改另一个，两者不一致算缺陷，请提 Issue。
+英文（`docs/`）与中文（`docs/zh-CN/`）双语文档保持语义同步（清单见 [`docs/README.md`](docs/README.md)）。讲解与规格不一致时以规格为准。
 
-| 目录 | 读什么 |
-|---|---|
-| [`docs/zh-CN/guide/`](docs/zh-CN/guide/README.md) | **讲解**：给第一次接触的人，顺着读。解决什么问题、一个例子走到底、核心概念、架构、各机制为什么这样设计 |
-| [`docs/zh-CN/spec/`](docs/zh-CN/spec/README.md) | **规格**：每条规则的完整定义，给实现与审查用，按需查。目录与阅读顺序见 [`docs/zh-CN/spec/README.md`](docs/zh-CN/spec/README.md) |
-
-讲解与规格不一致时以规格为准。
-
-要把 Agent 或程序接到 saveslot 上，从[接入指南](docs/zh-CN/integration/README.md)开始。
+- **初次接触 saveslot：** [`docs/zh-CN/guide/`](docs/zh-CN/guide/README.md) — 问题背景、端到端示例、核心概念与架构。
+- **接入 Agent 或应用：** [接入指南](docs/zh-CN/integration/README.md)。
+- **完整规则与契约：** [`docs/zh-CN/spec/`](docs/zh-CN/spec/README.md)。
 
 ## 求助与参与
 
-- 提问去 [Discussions](https://github.com/fluxvita/saveslot/discussions)，缺陷与任务提 [Issues](https://github.com/fluxvita/saveslot/issues)，见 [`SUPPORT.md`](SUPPORT.md)。
-- 安全问题按 [`SECURITY.zh-CN.md`](SECURITY.zh-CN.md) 私下报告。
-- 参与贡献：[`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md)。谁决定什么见 [`GOVERNANCE.md`](GOVERNANCE.md)，参与者遵守[行为准则](CODE_OF_CONDUCT.md)。
+- **提问：** [Discussions](https://github.com/fluxvita/saveslot/discussions) · **缺陷与任务：** [Issues](https://github.com/fluxvita/saveslot/issues)（见 [`SUPPORT.md`](SUPPORT.md)）
+- **安全问题：** 按 [`SECURITY.zh-CN.md`](SECURITY.zh-CN.md) 私下报告
+- **参与贡献：** [`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md) · **治理规则：** [`GOVERNANCE.md`](GOVERNANCE.md) · **行为准则：** [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
 
 ## 开发
 
-先读[开发上手](docs/zh-CN/development.md)：搭环境、跑检查、只跑一个测试、找到改动该落在哪、演练一次小修复。代码怎么组织、为什么这样组织，见[讲解第 12 章](docs/zh-CN/guide/12-contributing.md)与[规格 `02-architecture.md`](docs/zh-CN/spec/02-architecture.md)。
-
-给 Agent：遵循 [`AGENTS.md`](AGENTS.md)。
+从[开发上手](docs/zh-CN/development.md)开始搭环境、跑检查与本地测试。代码组织见[讲解第 12 章](docs/zh-CN/guide/12-contributing.md)与 [`02-architecture.md`](docs/zh-CN/spec/02-architecture.md)。给 Agent：遵循 [`AGENTS.md`](AGENTS.md)。
 
 ## 许可证
 
-[Apache-2.0](LICENSE)，代码与文档相同。名字与标识的使用见[商标政策](TRADEMARKS.zh-CN.md)。
+代码与文档均采用 [Apache-2.0](LICENSE) 许可证。名字与标识的使用见 [`TRADEMARKS.zh-CN.md`](TRADEMARKS.zh-CN.md)。

@@ -4,7 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { unitCodes, unitOf } from "../schema/units.ts";
+import { unitCodes, unitOf } from "../schema/index.ts";
 import {
   checkLiteral,
   indexEvidence,

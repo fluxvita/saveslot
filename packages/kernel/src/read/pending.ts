@@ -69,6 +69,7 @@ import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots, wholeSlot } from "./slots.ts";
+import { seesWhole } from "./sources.ts";
 import { actors } from "./timeline.ts";
 import { type Actor, invalid, notImplemented, ReadError } from "./types.ts";
 
@@ -157,11 +158,20 @@ export async function pendingItemTypeInTx(
   tx: ReadTx,
   visibility: Visibility,
   id: string,
-): Promise<EventItemType | undefined> {
+): Promise<EventItemType | "deletion" | undefined> {
   if (!ITEM_ID.test(id)) return undefined;
   const r = await tx.query<ItemRow>(`${ITEMS} WHERE p.id = $1`, [id]);
   const x = r.rows[0];
-  if (x === undefined) return undefined;
+  if (x === undefined) {
+    // A `deletion` item is the deletion's (the deletion table), about its slot as a whole: within
+    // the range only with every table of the slot in it, as a `schema_change` item.
+    const d = await tx.query<{ slot: string }>(
+      "SELECT e.slot FROM deletions d JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1",
+      [id],
+    );
+    const slot = d.rows[0]?.slot;
+    return slot !== undefined && seesWhole(visibility, slot) ? "deletion" : undefined;
+  }
   return placeOf(x, await visibleSlots(tx, visibility)) === undefined ? undefined : x.type;
 }
 

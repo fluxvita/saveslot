@@ -1,4 +1,5 @@
-// Dependency rules from docs/zh-CN/spec/02-architecture.md: §11 (packages) and §4 (kernel modules).
+// Dependency rules from docs/zh-CN/spec/02-architecture.md: §11 (packages) and §4 (kernel modules,
+// and their parts in schema-core).
 // The allowed edges below are the whole rule set: anything not listed is forbidden.
 //
 // `reference` is the reference evaluator (§11 «测试矩阵»): a test oracle that must not depend on
@@ -7,7 +8,9 @@
 /** Package → workspace packages it may import (§11 table "依赖" column). */
 const PACKAGE_DEPS = {
   "contract-core": [],
-  kernel: ["contract-core"],
+  // Reading schema documents and checking written values, for callers without the kernel.
+  "schema-core": ["contract-core"],
+  kernel: ["contract-core", "schema-core"],
   "store-pglite": ["kernel"],
   "store-postgres": ["kernel"],
   contract: ["contract-core"],
@@ -22,6 +25,8 @@ const PACKAGE_DEPS = {
   "test-backend": ["kernel", "store-pglite", "store-postgres"],
   // The TypeScript connector SDK is a caller of the service over HTTP, like a script: it imports no package.
   "connector-ts": [],
+  // Keeps what connectors report and syncs it into subscribed slots: a caller of the service over HTTP too.
+  "connector-core": [],
 };
 
 /**
@@ -30,6 +35,9 @@ const PACKAGE_DEPS = {
  */
 const TEST_DEPS = {
   "connector-ts": ["daemon", "service", "store-pglite"],
+  // connector-core's tests run the connector SDK against it, and its syncs against the real local
+  // service; on PostgreSQL, they name their database as the run's others (store-postgres's fixture).
+  "connector-core": ["connector-ts", "daemon", "service", "store-pglite", "store-postgres"],
 };
 
 /** Test-only packages: any test file may import them, no other file may. */
@@ -69,6 +77,7 @@ const KERNEL_MODULE_DEPS = {
   ],
   read: ["store", "audit", "flags", "rules", "time", "schema", "pending", "request", "delta"],
   delete: ["store", "log", "rules", "time", "judge", "apply", "derive", "schema", "pending"],
+  upgrade: ["store", "apply"],
   jobs: ["write", "schema", "pending", "apply"],
   sync: ["log", "write", "apply"],
   maintenance: ["store", "log", "audit", "schema", "delete"],
@@ -93,6 +102,28 @@ const KERNEL_MODULE_DEPS = {
     "values",
   ],
 };
+
+/**
+ * schema-core holds the parts of kernel modules that read no storage (§4): each of its
+ * directories is the part of the kernel module of that name, under the same rules among themselves.
+ * `fold.ts` at its root is `apply`'s folding of names, which imports nothing.
+ */
+const SCHEMA_CORE_MODULE_DEPS = {
+  values: [],
+  time: [],
+  schema: ["time", "values"],
+  request: ["schema", "time", "values"],
+};
+/** schema-core's part → the kernel module that owns it. */
+const SCHEMA_CORE_OWNER = {
+  values: "values",
+  time: "time",
+  schema: "schema",
+  request: "request",
+  fold: "apply",
+};
+/** The kernel modules that import schema-core; the others reach it through these. */
+const SCHEMA_CORE_IMPORTERS = ["apply", "request", "schema", "time", "values", "write"];
 
 /** Node built-ins that carry a transport; the kernel must not depend on any transport (§11). */
 const TRANSPORT_MODULES = ["http", "https", "http2", "net", "tls", "dgram"];
@@ -135,10 +166,50 @@ const kernelModuleRules = Object.entries(KERNEL_MODULE_DEPS).map(([mod, allowed]
   },
 }));
 
+const schemaCoreModuleRules = Object.entries(SCHEMA_CORE_MODULE_DEPS).map(([mod, allowed]) => ({
+  name: `schema-core-module-${mod}`,
+  comment: `schema-core/${mod} may only import schema-core parts: ${[...allowed, "fold"].join(", ")}`,
+  severity: "error",
+  from: { path: `^packages/schema-core/src/${mod}/` },
+  to: {
+    path: "^packages/schema-core/src/",
+    pathNot: [
+      `^packages/schema-core/src/(?:${alt([mod, ...allowed])})/`,
+      "^packages/schema-core/src/fold\\.ts$",
+    ],
+  },
+}));
+
+/** The parts of schema-core a kernel module may import: those its §4 rules let it reach. */
+const schemaCorePartsOf = (mod) =>
+  Object.entries(SCHEMA_CORE_OWNER)
+    .filter(([, owner]) => owner === mod || KERNEL_MODULE_DEPS[mod].includes(owner))
+    .map(([part]) => part);
+const schemaCorePartPath = (part) =>
+  part === "fold"
+    ? "^packages/schema-core/src/fold\\.ts$"
+    : `^packages/schema-core/src/${part}/index\\.ts$`;
+
+const kernelSchemaCoreRules = Object.keys(KERNEL_MODULE_DEPS).map((mod) => {
+  const parts = SCHEMA_CORE_IMPORTERS.includes(mod) ? schemaCorePartsOf(mod) : [];
+  return {
+    name: `kernel-module-${mod}-schema-core`,
+    comment: `kernel/${mod} may only import schema-core's parts (by their entries): ${parts.join(", ") || "(none)"}`,
+    severity: "error",
+    from: { path: `^packages/kernel/src/${mod}/` },
+    to: {
+      path: "^packages/schema-core/",
+      ...(parts.length > 0 ? { pathNot: parts.map(schemaCorePartPath) } : {}),
+    },
+  };
+});
+
 module.exports = {
   forbidden: [
     ...packageRules,
     ...kernelModuleRules,
+    ...schemaCoreModuleRules,
+    ...kernelSchemaCoreRules,
     {
       name: "test-only-package",
       comment: `Only test files may import ${TEST_ONLY_PACKAGES.join(", ")} (§11 «测试矩阵»)`,
@@ -174,6 +245,35 @@ module.exports = {
       severity: "error",
       from: { path: "^packages/kernel/src/[^/]+/" },
       to: { path: "^packages/kernel/src/[^/]+$" },
+    },
+    {
+      name: "schema-core-unknown-module",
+      comment:
+        "Every directory under schema-core/src must be a part listed with its kernel module, so that the module rules cover it",
+      severity: "error",
+      from: { path: "^packages/schema-core/src/" },
+      to: {
+        path: "^packages/schema-core/src/[^/]+/",
+        pathNot: `^packages/schema-core/src/(?:${alt(Object.keys(SCHEMA_CORE_MODULE_DEPS))})/`,
+      },
+    },
+    {
+      name: "schema-core-module-no-root",
+      comment:
+        "Files in a schema-core part must not import files at the schema-core/src root other than fold.ts: the package entry forwards to every part",
+      severity: "error",
+      from: { path: "^packages/schema-core/src/[^/]+/" },
+      to: {
+        path: "^packages/schema-core/src/[^/]+$",
+        pathNot: "^packages/schema-core/src/fold\\.ts$",
+      },
+    },
+    {
+      name: "schema-core-fold-leaf",
+      comment: "schema-core's fold.ts (apply's folding of names) imports nothing of the package",
+      severity: "error",
+      from: { path: "^packages/schema-core/src/fold\\.ts$" },
+      to: { path: "^packages/schema-core/" },
     },
     {
       name: "kernel-no-transport",

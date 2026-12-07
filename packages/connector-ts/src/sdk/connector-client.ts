@@ -62,6 +62,18 @@ interface Config {
   readonly client: SaveslotClient;
 }
 
+/** What a `revoke` did. Each record given is counted once, in `revoked`, `absent` or `replayed`. */
+export interface RevokeResult {
+  /** Records given. */
+  records: number;
+  /** Records taken away. */
+  revoked: number;
+  /** Records that were not there, or already revoked. */
+  absent: number;
+  /** Records in writes already applied under the same key. */
+  replayed: number;
+}
+
 export interface WriteCallOptions {
   /**
    * Names this write: the same records written again under the same key within 24 hours are
@@ -290,6 +302,91 @@ export class ConnectorClient {
         result.skipped += c.skipped ?? 0;
       } else result.created += ops.length;
       result.pending += receipt.pending.length;
+    }
+    return result;
+  }
+
+  /**
+   * Tells that the source deleted these records: one revoke by source key for each, grouped by
+   * table, at most `RECORDS_PER_WRITE` to a write. Each record names its table and the values of
+   * the table's source key (other fields are ignored). Only tables that declare a source key can
+   * be revoked from. connector-core takes revokes by source key; the service does not yet and
+   * refuses them.
+   *
+   * `key` makes a retry safe, as for `write`. A record that was not there, or already revoked,
+   * is counted in `absent`.
+   */
+  async revoke(
+    records: readonly SlotRecord[],
+    options: WriteCallOptions = {},
+  ): Promise<RevokeResult> {
+    this.#ready();
+    const byTable = new Map<TableInfo, { ops: WriteOp[]; indexes: number[] }>();
+    for (const [index, record] of records.entries()) {
+      const name = record.table();
+      const info = this.#tables.get(name.toLowerCase());
+      if (info === undefined) {
+        throw new SaveslotError("unknown_table", `the connector did not declare a table ${name}`);
+      }
+      const key = this.#keys.get(name.toLowerCase());
+      if (key === undefined) {
+        throw new SaveslotError(
+          "invalid_argument",
+          `record ${index} (table ${name}): only a table with a source key can be revoked from`,
+          { details: { table: name, record: index } },
+        );
+      }
+      const fields = record.fields();
+      keyOf(fields, key, name, index);
+      const external_key: Record<string, unknown> = Object.create(null);
+      for (const f of key) external_key[f] = fields[f];
+      const list = byTable.get(info) ?? { ops: [], indexes: [] };
+      list.ops.push({ intent: "revoke", table: `${info.slot}.${info.table}`, external_key });
+      list.indexes.push(index);
+      byTable.set(info, list);
+    }
+    const task = options.task ?? this.#manifest.id;
+    checkHeaderText("X-Task-Id", task);
+    const parts: { info: TableInfo; ops: WriteOp[]; indexes: number[]; key: string | undefined }[] =
+      [];
+    for (const [info, { ops, indexes }] of byTable) {
+      for (let from = 0; from < ops.length; from += RECORDS_PER_WRITE) {
+        const key =
+          options.key === undefined
+            ? undefined
+            : `${options.key}.revoke.${info.table}.${from / RECORDS_PER_WRITE}`;
+        if (key !== undefined) checkHeaderText("Idempotency-Key", key);
+        parts.push({
+          info,
+          ops: ops.slice(from, from + RECORDS_PER_WRITE),
+          indexes: indexes.slice(from, from + RECORDS_PER_WRITE),
+          key,
+        });
+      }
+    }
+    const result: RevokeResult = { records: records.length, revoked: 0, absent: 0, replayed: 0 };
+    for (const [n, { info, ops, indexes, key }] of parts.entries()) {
+      let receipt: Awaited<ReturnType<SaveslotClient["write"]>>;
+      try {
+        receipt = await this.#client.write(
+          { sv: info.sv, ops },
+          { task, ...(key === undefined ? {} : { idempotencyKey: key }) },
+        );
+      } catch (e) {
+        throw partError(
+          e,
+          { ...emptyWriteResult(), records: result.records },
+          n,
+          parts.length,
+          indexes,
+        );
+      }
+      if (receipt.replayed === true) result.replayed += ops.length;
+      else {
+        const revoked = receipt.external_key_summary?.revoked ?? 0;
+        result.revoked += revoked;
+        result.absent += ops.length - revoked;
+      }
     }
     return result;
   }

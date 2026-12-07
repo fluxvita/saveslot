@@ -46,7 +46,7 @@ The main points of the submission process are also written in `CONTRIBUTING.md` 
 | Build | `pnpm build`: `tsc -b` compiles the packages, then `scripts/mark-bins.ts` makes the executable entries runnable; nothing is bundled |
 | Versions and change log | Changesets |
 
-All checks are written as scripts in the repository, and the single `pnpm check` you run locally is the same set the automatic checks run: type check, lint, tests, dependency rules, links in the documents, whether the JSON examples in the documents parse, whether each document of the two editions links the other, the claims index, whether the code's references to the specification match its titles, and whether a merge conflict left a marker behind. On every pull request the automatic checks run a few quick items (title, sign-off, secrets, banned words) and the full `pnpm check`, plus `age-interop` (saveslot and the age command line each open an export the other encrypted) when the request changes the export encryption code, and all of them must pass before a merge. Before pushing, the author runs at least `pnpm check:static` and the tests of the packages changed (of the property tests, only the files changed); the whole `pnpm check` locally is welcome but not required, since the automatic checks run it on every push, and the pull request is marked ready for review once they pass on its head. After a merge into `main`, or a pick onto a release branch (`release/0.<minor>`), they run again, adding Node 26 LTS, the tests on PostgreSQL and `age-interop`; every night they run the same way on `main`. The long property-test runs run every night on their own, hold back neither merges nor releases, and open an issue for each test they find failing.
+All checks are written as scripts in the repository, and the single `pnpm check` you run locally is the same set the automatic checks run: type check, lint, tests, dependency rules, links in the documents, whether the JSON examples in the documents parse, whether each document of the two editions links the other, the claims index, whether the code's references to the specification match its titles, and whether a merge conflict left a marker behind. On every pull request the automatic checks run a few quick items (title, sign-off, secrets, banned words) and the full `pnpm check`, plus `age-interop` (saveslot and the age command line each open an export the other encrypted) when the request changes the export encryption code, and connector-core's tests on PostgreSQL when it changes connector-core or connector-ts, and all of them must pass before a merge. Before pushing, the author runs at least `pnpm check:static` and the tests of the packages changed (of the property tests, only the files changed); the whole `pnpm check` locally is welcome but not required, since the automatic checks run it on every push, and the pull request is marked ready for review once they pass on its head. After a merge into `main`, or a pick onto a release branch (`release/0.<minor>`), they run again, adding Node 26 LTS, the tests on PostgreSQL and `age-interop`; every night they run the same way on `main`. The long property-test runs run every night on their own, hold back neither merges nor releases, and open an issue for each test they find failing.
 
 ## 1. How the code is split into packages
 
@@ -55,7 +55,8 @@ The whole project lives in one repository and is split into several packages (th
 | Package | What is in it | Depends on |
 |---|---|---|
 | `contract-core` | The shape of data: how values are encoded, evidence, flags, intents, domain errors; the types of the event format | Nothing |
-| `kernel` | All the kernel's modules and `ops` (chapter 4, section 4); the two interfaces, tenant storage and registry storage; the file implementation of registry storage | `contract-core`; storage depends on the interfaces only |
+| `schema-core` | Reading schema documents and checking the values a write carries, without the kernel and its storage; the kernel imports these rules from here, so a caller without the kernel checks by the same ones | `contract-core` |
+| `kernel` | All the kernel's modules and `ops` (chapter 4, section 4); the two interfaces, tenant storage and registry storage; the file implementation of registry storage | `contract-core`, `schema-core`; storage depends on the interfaces only |
 | `store-pglite`, `store-postgres` | The two storage backends | The storage interfaces in `kernel` |
 | `contract` | The external contract: operation definitions, idempotency, paging, handles, credential-related fields and errors | `contract-core` |
 | `service` | The service layer: identity, permissions, idempotency waiting, handles, rate limiting, control-database storage (a file implementation and a PostgreSQL implementation) | `kernel`, `contract` |
@@ -75,16 +76,16 @@ The first version contains no package for a developer SDK, and no sync module or
 ### Dependency direction
 
 ```
-contract-core ◀── kernel ◀── service ◀── server ◀── daemon
-      ▲                         ▲
-      └──── contract ───────────┘
+contract-core ◀── schema-core ◀── kernel ◀── service ◀── server ◀── daemon
+      ▲                                        ▲
+      └──────────────── contract ──────────────┘
                  ▲
               client ◀── cli
 ```
 
 An arrow points to the side that is depended on. Three hard rules:
 
-1. **`kernel` does not depend on any transport, and does not depend on `service` or `contract`.** It knows only the data shapes in `contract-core` and the two interfaces (tenant storage, registry storage). This guarantees that the kernel can be taken out on its own and embedded in other programs (a future SDK).
+1. **`kernel` does not depend on any transport, and does not depend on `service` or `contract`.** It knows only the data shapes in `contract-core`, the rules in `schema-core` and the two interfaces (tenant storage, registry storage). This guarantees that the kernel can be taken out on its own and embedded in other programs (a future SDK).
 2. **Adapters cannot bypass `service` and call the kernel directly.** This makes it impossible to skip the identity and permission checks.
 3. **Splitting the contract into two layers is deliberate.** `contract-core` is the shape of the data itself, and the kernel depends on it; `contract` is the external wrapping (paging parameters, idempotency keys, outer error codes). This way, adding a paging parameter or an error code to the external interface does not touch the kernel.
 

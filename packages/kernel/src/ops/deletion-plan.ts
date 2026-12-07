@@ -274,7 +274,7 @@ async function otherItemsTouched(
 }
 
 /** Every compiled schema version the slot has had: whether a table may be referred to. */
-async function slotVersions(tx: ReadTx, slot: string): Promise<CompiledSchema[]> {
+export async function compiledVersions(tx: ReadTx, slot: string): Promise<CompiledSchema[]> {
   const r = await tx.query<{ body: string }>(
     `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE v.slot_id = $1 AND c.body IS NOT NULL`,
@@ -353,6 +353,32 @@ async function crossesRebuild(
   return false;
 }
 
+/**
+ * The shapes of an affected row this version refuses before replaying it (see the file's head):
+ * `external_key`, `premise`, `schema_const`, `schema_switch`. A cancellation refuses the same.
+ */
+export async function refuseRowShapes(
+  tx: ReadTx,
+  slot: string,
+  table: CompiledBaseTable,
+  id: string,
+): Promise<void> {
+  if (table.external_key !== undefined) {
+    throw refuse("external_key", "on a table with an external key", { table: table.id });
+  }
+  if (await inPremise(tx, id)) {
+    throw refuse("premise", "on a row a premise declaration names", { row: id });
+  }
+  if (await holdsSchemaConst(tx, id)) {
+    throw refuse("schema_const", "on a row holding a schema constant", { row: id });
+  }
+  if (await crossesRebuild(tx, slot, table.id, id)) {
+    throw refuse("schema_switch", "on a row written before a switch that rebuilt its table", {
+      row: id,
+    });
+  }
+}
+
 const lastOf = (events: readonly StoredEvent[]): Seq =>
   events.reduce((m, e) => Math.max(m, e.header.seq), 0) as Seq;
 
@@ -402,7 +428,7 @@ export async function planDeletionOf(
     if (b.targets.some((t) => deleted.has(`${b.event}/${t}`))) byRow.set(b.row, b.table);
   }
   const prior = byRow.size === 0 ? { deletions: [], events: [] } : await priorDeletions(tx, slot);
-  const versions = await slotVersions(tx, slot);
+  const versions = await compiledVersions(tx, slot);
   // A referrer of a revoke awaiting for high impact ②, on another row: refused, as the replay
   // refuses such a revoke on the row itself (`referenced_revoke_awaiting`).
   const awaiting = await awaitingReferredBy(tx, new Set(byRow.keys()));
@@ -420,20 +446,7 @@ export async function planDeletionOf(
         reason: "inconsistent",
       });
     }
-    if (table.external_key !== undefined) {
-      throw refuse("external_key", "on a table with an external key", { table: tableId });
-    }
-    if (await inPremise(tx, id)) {
-      throw refuse("premise", "on a row a premise declaration names", { row: id });
-    }
-    if (await holdsSchemaConst(tx, id)) {
-      throw refuse("schema_const", "on a row holding a schema constant", { row: id });
-    }
-    if (await crossesRebuild(tx, slot, tableId, id)) {
-      throw refuse("schema_switch", "on a row written before a switch that rebuilt its table", {
-        row: id,
-      });
-    }
+    await refuseRowShapes(tx, slot, table, id);
     // Whether the table may be referred to, by every version the slot has had: the replay refuses a
     // revoke a candidate or a no-op when written that takes effect, on such a table
     // (`revoke_conflict_cleared`, `revoke_noop_now_effective`).
@@ -484,6 +497,7 @@ export async function planDeletionOf(
       inputs.pendingBefore.size > 0 || inputs.keptEffective.size > 0
         ? stateFromRecord(shape, records)
         : undefined,
+      prior.events,
     );
     let result: ReturnType<typeof deletionResult>;
     let restatedAlone: readonly Restatement[];

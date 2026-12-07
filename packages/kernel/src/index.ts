@@ -92,3 +92,4 @@ export {
 export { mergedSegments, type SegmentColumns, segmentColumns } from "./store/segments.ts";
 export * from "./store/upgrade.ts";
 export * from "./time/index.ts";
+export * from "./upgrade/index.ts";

@@ -63,6 +63,30 @@ export function anchorStoreConformance(
         expect((await store.read(TENANT)).deletions.map((e) => e.state)).toEqual(states);
       });
 
+      it('keeps an entry\'s "absent at restore" mark, across a reopen, and drops it when replaced without', async () => {
+        const subject = await make();
+        let { store } = subject;
+        const marked = deletionEntry(1, { state: "executed", absentAtRestore: 3 });
+        await store.putDeletion(TENANT, marked);
+        await store.putDeletion(
+          TENANT,
+          deletionEntry(2, { state: "cancelled", absentAtRestore: 1 }),
+        );
+        expect((await store.read(TENANT)).deletions).toEqual([
+          marked,
+          deletionEntry(2, { state: "cancelled", absentAtRestore: 1 }),
+        ]);
+        // A reopen closes the store it replaces: the writes below go to the reopened one.
+        if (subject.reopen !== undefined) {
+          store = await subject.reopen();
+          expect((await store.read(TENANT)).deletions[0]).toEqual(marked);
+        }
+        await store.putDeletion(TENANT, deletionEntry(1, { state: "executed" }));
+        const [first] = (await store.read(TENANT)).deletions;
+        expect(first).toEqual(deletionEntry(1, { state: "executed" }));
+        expect(first).not.toHaveProperty("absentAtRestore");
+      });
+
       it("removes an entry, and does nothing for an ID not there", async () => {
         const { store } = await make();
         await store.putDeletion(TENANT, deletionEntry(1));
@@ -83,6 +107,9 @@ export function anchorStoreConformance(
         ["a source seq of 0", { sources: [0] }],
         ["a position without a path", { positions: [{ seq: 1, path: "" }] }],
         ["a position with an extra key", { positions: [{ seq: 1, path: "a", body: "x" }] }],
+        ["a mark with a restore count of 0", { absentAtRestore: 0 }],
+        ["a mark with a fractional restore count", { absentAtRestore: 1.5 }],
+        ["a mark that is not a number", { absentAtRestore: "2" }],
         ["an extra key", "extra"],
       ])("refuses an entry with %s and stores nothing", async (_, patch) => {
         const { store } = await make();

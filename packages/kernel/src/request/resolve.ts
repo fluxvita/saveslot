@@ -7,21 +7,25 @@ import { createHash } from "node:crypto";
 import { type ItemId, isId, type OpNumber } from "@fluxvita/saveslot-contract-core";
 import {
   EVIDENCE_SEGMENT_BYTES,
+  type EvidenceSegment,
   evidence,
+  get,
+  has,
   intOf,
   invalid,
+  isObj,
+  keysOf,
   notYet,
   Refused,
+  type RequestError,
   refuse,
   requestContent,
   tag,
-} from "./normalize.ts";
-import { get, has, isObj, keysOf } from "./own.ts";
-import type { EvidenceSegment, RequestError } from "./types.ts";
+} from "@fluxvita/saveslot-schema-core/request";
 
 /**
  * The decisions of this version: a conflict item's three, an awaiting item's two, a flagged item's
- * two (04-contract §6).
+ * two, a schema change's two (`confirm` / `reject`), a deletion's `cancel` (04-contract §6).
  */
 export type ResolveDecision =
   | "keep_effective"
@@ -30,7 +34,8 @@ export type ResolveDecision =
   | "confirm"
   | "reject"
   | "keep"
-  | "revoke";
+  | "revoke"
+  | "cancel";
 
 const DECISIONS: ReadonlySet<string> = new Set([
   "keep_effective",
@@ -40,10 +45,10 @@ const DECISIONS: ReadonlySet<string> = new Set([
   "reject",
   "keep",
   "revoke",
-]);
-/** Decisions of later phases: a deletion's, a migration's. */
-const DECISIONS_LATER: ReadonlySet<string> = new Set([
   "cancel",
+]);
+/** Decisions of later phases: a migration's. */
+const DECISIONS_LATER: ReadonlySet<string> = new Set([
   "accept_all",
   "rows",
   "keep_rest_and_switch",

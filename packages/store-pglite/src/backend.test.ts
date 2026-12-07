@@ -7,7 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Worker } from "node:worker_threads";
-import { META_KEYS, STORAGE_FORMAT_VERSION } from "@fluxvita/saveslot-kernel";
+import {
+  META_KEYS,
+  OLDEST_UPGRADABLE_FORMAT,
+  STORAGE_FORMAT_VERSION,
+} from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   createPgdata,
@@ -404,7 +408,7 @@ describe("opening", () => {
       await withStore(dir, (s) =>
         s.write((tx) =>
           tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
-            String(STORAGE_FORMAT_VERSION - 1),
+            String(OLDEST_UPGRADABLE_FORMAT - 1),
             META_KEYS.storageFormat,
           ]),
         ),
