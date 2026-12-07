@@ -33,6 +33,7 @@
 import type {
   CompiledBaseTable,
   CompiledDerivedTable,
+  CompiledLinkedTable,
   CompiledSchema,
   CompiledTable,
   SlotId,
@@ -145,6 +146,12 @@ export interface RewriteInput {
   readonly analysis: SqlAnalysis;
   readonly slots: readonly SqlSlot[];
   readonly call: SqlCall;
+  /**
+   * The rows fetched for each linked table the statement reads (04-contract «读外部只读表»), by
+   * table ID: each row by field ID, as a column of its type holds the value (a quantity's number, a
+   * zoned date-time's instant).
+   */
+  readonly linked?: ReadonlyMap<string, readonly Readonly<Record<string, unknown>>[]>;
 }
 
 /** Most identities the read record keeps of a table's rows: one more than the threshold says. */
@@ -161,7 +168,15 @@ class Book {
   /** `CAST($n AS type)`. */
   add(
     v: SqlValue,
-    type: "bigint" | "numeric" | "text" | "boolean" | "date" | "timestamptz" | "timestamp",
+    type:
+      | "bigint"
+      | "numeric"
+      | "text"
+      | "boolean"
+      | "date"
+      | "timestamptz"
+      | "timestamp"
+      | "jsonb",
   ): string {
     this.list.push(v);
     return `CAST($${this.list.length} AS ${type})`;
@@ -342,7 +357,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     const slot = slotOf.get(rt.slot);
     const table = slot?.tables.find((t) => t.id === rt.table);
     if (slot === undefined || table === undefined) throw new Error("a table the call cannot see");
-    if (table.kind === "linked") throw new SqlNotImplemented("reading a linked table");
+    if (table.kind === "linked") return `(${linkedText(table, book)}) AS ${quoteIdent(f.alias)}`;
     tablesRead.set(`${slot.slot}/${table.id}`, {
       slot: slot.slot as SlotId,
       slotName: slot.name,
@@ -353,6 +368,34 @@ export function rewriteSql(input: RewriteInput): Rewritten {
         ? derivedText(table, f, slot, book, withIdentity)
         : baseText(table, f, slot, book);
     return `(${inner}) AS ${quoteIdent(f.alias)}`;
+  }
+
+  /**
+   * A linked table: the rows fetched for it, a parameter row set of the compiled types, as if a
+   * table that exists for this statement only; nothing physical, no identity (its rows have none).
+   */
+  function linkedText(t: CompiledLinkedTable, book: Book): string {
+    const rows = input.linked?.get(t.id);
+    if (rows === undefined) throw new Error(`no rows fetched for linked table ${t.id}`);
+    const cols = t.fields.map((x) => {
+      if (!/^f[1-9][0-9]{0,8}$/.test(x.id))
+        throw new Error(`not a field ID: ${JSON.stringify(x.id)}`);
+      return x;
+    });
+    const held = (type: string) =>
+      type === "integer"
+        ? "bigint"
+        : type === "decimal" || type === "quantity"
+          ? "numeric"
+          : type === "boolean"
+            ? "boolean"
+            : type === "date"
+              ? "date"
+              : type === "zoned_datetime"
+                ? "timestamptz"
+                : "text";
+    const data = book.add(JSON.stringify(rows), "jsonb");
+    return `SELECT ${cols.map((x) => `"f_${x.id}" AS ${quoteIdent(x.name)}`).join(", ")} FROM jsonb_to_recordset(${data}) AS "x"(${cols.map((x) => `"f_${x.id}" ${held(x.type)}`).join(", ")})`;
   }
 
   /**

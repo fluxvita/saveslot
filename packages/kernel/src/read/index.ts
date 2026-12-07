@@ -72,6 +72,8 @@ export {
   sourcesInTx,
 } from "./sources.ts";
 export {
+  type LinkedSqlFetch,
+  type LinkedSqlRef,
   READ_ROWS_THRESHOLD,
   SQL_DEFAULT_ROWS,
   SQL_MAX_ROWS,
@@ -81,6 +83,7 @@ export {
   type SqlOutput,
   type SqlReadResult,
   sqlInTx,
+  sqlLinkedRefs,
 } from "./sql.ts";
 export { timelineInTx } from "./timeline.ts";
 export * from "./types.ts";

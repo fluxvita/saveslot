@@ -169,6 +169,32 @@ export function decodeLinkedRows(
   });
 }
 
+/**
+ * The rows inside the range asked for: an event table's rows whose time is in it (a date by its
+ * day's start in the slot's zone); a provider keeping to the interface gives no other.
+ */
+export function withinRange(
+  t: CompiledLinkedTable,
+  rows: readonly Record<string, FieldValue>[],
+  asked: LinkedRange,
+  zone: string,
+): Record<string, FieldValue>[] {
+  const timeField = t.time.type === "event" ? t.time.field : undefined;
+  const from = asked.range !== undefined ? Date.parse(asked.range.from) : undefined;
+  const to = asked.range?.to !== undefined ? Date.parse(asked.range.to) : undefined;
+  return rows.filter((r) => {
+    if (timeField === undefined || from === undefined) return true;
+    const v = r[timeField];
+    const ms =
+      v !== null && typeof v === "object" && "instant" in v
+        ? Date.parse(v.instant)
+        : typeof v === "string"
+          ? startOfDay(v as never, zone)
+          : Number.NaN;
+    return ms >= from && (to === undefined || ms < to);
+  });
+}
+
 /** The SQL type a field's value is held in, for the conditions (as a physical column would be). */
 const HELD: Readonly<Record<string, string>> = {
   text: "text",
@@ -182,7 +208,7 @@ const HELD: Readonly<Record<string, string>> = {
 };
 
 /** The value as a column holds it: a quantity's number, a zoned date-time's instant. */
-function cell(v: FieldValue): unknown {
+export function cell(v: FieldValue): unknown {
   if (v !== null && typeof v === "object")
     return "instant" in v ? v.instant : (v as { value: string }).value;
   return v;
@@ -296,21 +322,8 @@ export async function queryLinked(
 
   // The rows: read by the compiled types, those outside the range asked for left out (a provider
   // keeping to the interface gives none), then the conditions.
-  const decoded = decodeLinkedRows(t, fetched, zone);
+  const inRange = withinRange(t, decodeLinkedRows(t, fetched, zone), asked, zone);
   const timeField = t.time.type === "event" ? t.time.field : undefined;
-  const from = asked.range !== undefined ? Date.parse(asked.range.from) : undefined;
-  const to = asked.range?.to !== undefined ? Date.parse(asked.range.to) : undefined;
-  const inRange = decoded.filter((r) => {
-    if (timeField === undefined || from === undefined) return true;
-    const v = r[timeField];
-    const ms =
-      v !== null && typeof v === "object" && "instant" in v
-        ? Date.parse(v.instant)
-        : typeof v === "string"
-          ? startOfDay(v as never, zone)
-          : Number.NaN;
-    return ms >= from && (to === undefined || ms < to);
-  });
   const kept = await meeting(tx, base, inRange, where);
   const timeSpec =
     timeField !== undefined ? base.fields.find((f) => f.id === timeField) : undefined;

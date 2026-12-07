@@ -22,6 +22,7 @@
 
 import type {
   CompiledBaseTable,
+  CompiledLinkedTable,
   FieldId,
   Instant,
   ItemId,
@@ -55,7 +56,9 @@ import {
   type TableRead,
 } from "../rules/index.ts";
 import { type ReadTx, type SqlValue, sqlStateOf } from "../store/ports.ts";
+import { startOfDay } from "../time/index.ts";
 import { formerVersions } from "./former.ts";
+import { LINKED_DEFAULT_WINDOW_DAYS } from "./linked.ts";
 import { digest } from "./page.ts";
 import { checkRange, rangeOf } from "./rows.ts";
 import {
@@ -110,6 +113,36 @@ export interface SqlInput {
    * default writes it to the process's standard error.
    */
   readonly onDatabaseError?: (e: unknown) => void;
+  /**
+   * The rows fetched for each linked table the statement reads, by table ID (ops/read.ts fetched
+   * them outside the transaction: 04-contract «读外部只读表»).
+   */
+  readonly linked?: ReadonlyMap<string, LinkedSqlFetch>;
+}
+
+/** A linked table the statement reads, and the range to ask its provider for. */
+export interface LinkedSqlRef {
+  readonly slot: {
+    readonly slot: string;
+    readonly name: string;
+    readonly sv: number;
+    readonly timezone: string;
+  };
+  readonly table: CompiledLinkedTable;
+  readonly range?: { readonly from: Instant; readonly to?: Instant };
+  readonly defaultWindowDays?: number;
+}
+
+/** What was fetched for one linked table: its rows by field ID, as columns hold them, and its read. */
+export interface LinkedSqlFetch {
+  readonly cells: readonly Readonly<Record<string, unknown>>[];
+  readonly fetchedRows: number;
+  readonly read: {
+    readonly table: string;
+    readonly range?: { readonly from: Instant; readonly to?: Instant };
+    readonly default_window_days?: number;
+    readonly filtered?: readonly Readonly<Record<string, unknown>>[];
+  };
 }
 
 export interface SqlColumn {
@@ -129,6 +162,9 @@ export interface SqlReadResult {
   readonly next_position?: string;
   readonly warnings?: readonly (ReadWarning | SqlWarning)[];
   readonly marks_summary?: InputMarks;
+  /** A statement reading linked tables: not paged; how many rows were shown of how many. */
+  readonly truncated?: { readonly shown: number };
+  readonly linked?: readonly LinkedSqlFetch["read"][];
 }
 
 export interface SqlOutput {
@@ -584,7 +620,14 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   const call = callOf(at, (n) => converted.get(n) as SqlValue, warnings);
   let rewritten: ReturnType<typeof rewriteSql>;
   try {
-    rewritten = rewriteSql({ analysis, slots, call });
+    rewritten = rewriteSql({
+      analysis,
+      slots,
+      call,
+      ...(input.linked !== undefined
+        ? { linked: new Map([...input.linked].map(([id, l]) => [id, l.cells])) }
+        : {}),
+    });
   } catch (e) {
     if (e instanceof SqlNotImplemented) throw notImplemented("sql", e.message);
     if (e instanceof SqlRuntime)
@@ -629,21 +672,28 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   await tx.query("SELECT set_config('search_path', $1, true)", [saved]);
 
   const shown = fetched.slice(0, rowsPerPage);
+  // Linked tables read: one fetch a call, so no later page (04-contract «读外部只读表»).
+  const linked = [...(input.linked?.values() ?? [])];
   const result: SqlReadResult = {
     sv: Object.fromEntries([...analysis.slots.values()].map((s) => [s.name, s.sv])),
     columns: analysis.columns,
     rows: shown.map((r) => analysis.columns.map((c, i) => cellOf(c.type, r[`c${i + 1}`]))),
-    ...(fetched.length > rowsPerPage
+    ...(linked.length > 0
       ? {
-          next_position: encodePosition(identity, {
-            range: rangeOf(input.visibility),
-            seq: position?.seq ?? latest,
-            at,
-            restoreCount: restore,
-            offset: offset + rowsPerPage,
-          }),
+          linked: linked.map((l) => l.read),
+          ...(fetched.length > rowsPerPage ? { truncated: { shown: shown.length } } : {}),
         }
-      : {}),
+      : fetched.length > rowsPerPage
+        ? {
+            next_position: encodePosition(identity, {
+              range: rangeOf(input.visibility),
+              seq: position?.seq ?? latest,
+              at,
+              restoreCount: restore,
+              offset: offset + rowsPerPage,
+            }),
+          }
+        : {}),
   };
 
   const recorded = await recordedOf(tx, rewritten.tables, restore, identities);
@@ -671,7 +721,9 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
     shape: fingerprintOf(analysis),
     ...(valid !== undefined ? { valid } : {}),
     rows: recorded.rows,
-    coarse: recorded.coarse,
+    // A linked table read is recorded at table level, with the rows fetched (decision §3).
+    coarse: [...recorded.coarse, ...[...(input.linked?.keys() ?? [])].map((id) => id as TableId)],
+    ...(linked.length > 0 ? { fetchedRows: linked.reduce((n, l) => n + l.fetchedRows, 0) } : {}),
     // `sql` is no read of a row's version for the fallback, only of the slot's `sv`.
     lastRead: slotsRead.map(([slot, s]) => ({
       kind: "sv" as const,
@@ -688,4 +740,95 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
     },
     entry,
   };
+}
+
+/**
+ * The linked tables a statement reads, each with the range to ask its provider for (04-contract
+ * «读外部只读表»): the union of its references' `FOR VALID_TIME FROM … TO …`, or, when none has
+ * one, the default window up to the evaluation time. Read before the fetch, outside the read
+ * transaction that runs the statement; a statement the checks refuse gives none here and is
+ * refused there.
+ */
+export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<LinkedSqlRef[]> {
+  const params = input.params;
+  if (!isObj(params)) return [];
+  const sql = get(params, "sql");
+  if (typeof sql !== "string") return [];
+  const given = has(params, "params") ? get(params, "params") : [];
+  if (!Array.isArray(given)) return [];
+  const values = given as Scalar[];
+  let at: Instant = input.now;
+  if (has(params, "at")) {
+    const v = get(params, "at");
+    const p = typeof v === "string" ? parseDateTime(v, "UTC", false) : undefined;
+    if (p === undefined || !p.ok || p.assumed) return [];
+    at = instantText(p.epochMs);
+  }
+  const visible = await visibleSlots(tx, input.visibility);
+  const former = await formerNamesOf(tx, visible);
+  const slots: SqlSlot[] = visible.map((s) => ({
+    slot: s.slot,
+    name: s.name,
+    timezone: s.timezone,
+    sv: s.sv,
+    tables: s.tables,
+    ...(former.has(s.slot) ? { formerNames: former.get(s.slot) as FormerNames } : {}),
+  }));
+  const checked = checkSql({ sql, params: values, slots, context: "S" });
+  if (!checked.ok) return [];
+  const { analysis } = checked;
+  const converted = new Map<number, SqlValue>();
+  try {
+    for (const [n, t] of analysis.params)
+      converted.set(n, convertParam(values[n - 1] as Scalar, t, n - 1));
+  } catch {
+    return [];
+  }
+  const call = callOf(at, (n) => converted.get(n) as SqlValue, []);
+  const byTable = new Map<string, LinkedSqlRef[]>();
+  for (const [ref, rt] of analysis.tables) {
+    const slot = slots.find((s) => s.slot === rt.slot);
+    const t = slot?.tables.find((x) => x.id === rt.table);
+    if (slot === undefined || t === undefined || t.kind !== "linked") continue;
+    const zone = slot.timezone;
+    let one: LinkedSqlRef;
+    if (ref.time !== undefined && ref.time.k === "during" && t.time.type === "event") {
+      const timeField = t.time.field;
+      const byDay = t.fields.find((f) => f.id === timeField)?.type === "date";
+      const end = (o: typeof ref.time.from) => {
+        const v = call.operand(o, byDay ? "date" : "instant", zone);
+        return (byDay ? instantText(startOfDay(v as never, zone)) : v) as Instant;
+      };
+      one = { slot, table: t, range: { from: end(ref.time.from), to: end(ref.time.to) } };
+    } else if (t.time.type === "event") {
+      const days = Math.min(LINKED_DEFAULT_WINDOW_DAYS, t.link.default_window_days ?? Infinity);
+      one = {
+        slot,
+        table: t,
+        range: { from: instantText(Date.parse(at) - days * 86_400_000) as Instant, to: at },
+        defaultWindowDays: days,
+      };
+    } else one = { slot, table: t };
+    byTable.set(t.id, [...(byTable.get(t.id) ?? []), one]);
+  }
+  // One fetch a table: the union of its references' ranges (04-contract «读外部只读表»).
+  return [...byTable.values()].map((refs) => {
+    const first = refs[0] as LinkedSqlRef;
+    const ranges = refs.map((r) => r.range).filter((r) => r !== undefined);
+    if (ranges.length === 0) return first;
+    const from = ranges.map((r) => r.from).sort()[0] as Instant;
+    const to = ranges.some((r) => r.to === undefined)
+      ? undefined
+      : (ranges
+          .map((r) => r.to as string)
+          .sort()
+          .at(-1) as Instant);
+    const all = refs.every((r) => r.defaultWindowDays !== undefined);
+    return {
+      slot: first.slot,
+      table: first.table,
+      range: { from, ...(to !== undefined ? { to } : {}) },
+      ...(all ? { defaultWindowDays: first.defaultWindowDays as number } : {}),
+    };
+  });
 }

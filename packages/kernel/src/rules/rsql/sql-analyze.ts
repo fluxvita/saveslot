@@ -1319,6 +1319,23 @@ class SqlAnalyzer extends ExprTyper {
   // --- FOR VALID_TIME ----------------------------------------------------------------------
 
   #timeClause(c: TimeClause, table: CompiledTable, ref: TableRef): void {
+    // An event linked table: `FROM … TO …` is the range asked of its provider (04-contract
+    // «读外部只读表»); `AS OF` names a point no event is at, and a timeless one has no time.
+    if (table.kind === "linked" && table.time.type === "event") {
+      if (c.k !== "during")
+        reject(
+          "rule_sql_rejected",
+          "node",
+          ref.loc,
+          "FOR VALID_TIME AS OF on a linked table",
+          "give the range to read with FOR VALID_TIME FROM … TO …",
+          "FOR VALID_TIME",
+        );
+      const field = table.fields.find((f) => f.id === (table.time as { field: string }).field);
+      const granularity = field?.type === "date" ? "date" : "instant";
+      for (const o of [c.from, c.to]) this.#timeOperand(o, granularity);
+      return;
+    }
     if (table.kind !== "base" || table.time.type !== "state") {
       reject(
         "rule_sql_rejected",

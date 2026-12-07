@@ -499,6 +499,7 @@ export async function runOperation(o: {
             // A statement the database refused: its SQLSTATE in the service's warnings, never the
             // database's text (it can quote the statement's values).
             onDatabaseError: (e) => o.warn("sql_database_error", { code: sqlStateOf(e) ?? "" }),
+            ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
           });
         case "pending":
           return decisionsFor(o.call.scopes, await pending(store, ctx, params, fit));

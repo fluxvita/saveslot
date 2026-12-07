@@ -16,10 +16,13 @@ import {
   type CatalogResult,
   type ChangesResult,
   catalogInTx,
+  cell,
+  decodeLinkedRows,
   historyInTx,
   type LinkedFetch,
   type LinkedRange,
   LinkedRowShape,
+  type LinkedSqlFetch,
   linkedRange,
   type NamedTable,
   type PendingReadResult,
@@ -39,8 +42,10 @@ import {
   type SqlReadResult,
   sourcesInTx,
   sqlInTx,
+  sqlLinkedRefs,
   type TimelineResult,
   visibleSlots,
+  withinRange,
 } from "../read/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { createOpsContext, type OpsContext } from "./context.ts";
@@ -105,6 +110,9 @@ async function measured<R, E>(
 /** A linked table's limits a fetch (04-contract «读外部只读表»; 08 «接口的数值与细则»). */
 export const LINKED_ROWS_MAX = 5_000;
 export const LINKED_BYTES_MAX = 8 * 1024 * 1024;
+/** All linked tables of one `sql` statement together. */
+export const SQL_LINKED_ROWS_MAX = 20_000;
+export const SQL_LINKED_BYTES_MAX = 16 * 1024 * 1024;
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -116,7 +124,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
  */
 async function fetchLinked(
   ctx: OpsContext,
-  named: NamedTable,
+  named: { readonly slot: { readonly name: string }; readonly table: NamedTable["table"] },
   asked: LinkedRange,
   providers: LinkedProviders,
 ): Promise<LinkedFetch> {
@@ -438,26 +446,94 @@ export async function sql(
     readonly timeoutMs?: number;
     readonly onDatabaseError?: (e: unknown) => void;
     readonly fit?: Fit;
+    /** The providers of linked tables the deployment configures; none by default. */
+    readonly linked?: LinkedProviders;
   } = {},
 ): Promise<SqlReadResult> {
   const timeoutMs =
     store.enforcesStatementTimeout === true ? (options.timeoutMs ?? SQL_TIMEOUT_MS) : undefined;
+  const base = {
+    actor: ctx.actor,
+    task: ctx.task,
+    now: ctx.now,
+    visibility: ctx.visibility,
+    read: newReadId(),
+  };
+  // The linked tables it reads: named first, fetched outside any transaction, once each, then
+  // the statement run with their rows, the definitions checked again (04-contract «读外部只读表»).
+  const refs = await store.read((tx) => sqlLinkedRefs(tx, { ...base, params }));
+  const linked = new Map<string, LinkedSqlFetch>();
+  let rows = 0;
+  let bytes = 0;
+  for (const r of refs) {
+    const asked: LinkedRange = {
+      ...(r.range !== undefined ? { range: r.range } : {}),
+      ...(r.defaultWindowDays !== undefined ? { defaultWindowDays: r.defaultWindowDays } : {}),
+    };
+    const f = await fetchLinked(ctx, r, asked, options.linked ?? NO_LINKED_PROVIDERS);
+    rows += f.rows.length;
+    bytes += Buffer.byteLength(JSON.stringify(f.rows), "utf8");
+    if (rows > SQL_LINKED_ROWS_MAX || bytes > SQL_LINKED_BYTES_MAX)
+      throw new ReadError("too_large", "the linked tables' rows are over the statement's limits", {
+        reason: "linked",
+        limit_rows: SQL_LINKED_ROWS_MAX,
+        limit_bytes: SQL_LINKED_BYTES_MAX,
+      } as never);
+    let decoded: ReturnType<typeof decodeLinkedRows>;
+    try {
+      decoded = withinRange(
+        r.table,
+        decodeLinkedRows(r.table, f, r.slot.timezone),
+        asked,
+        r.slot.timezone,
+      );
+    } catch (e) {
+      if (e instanceof LinkedRowShape) throw new LinkedResolutionMalformed("answer_shape");
+      throw e;
+    }
+    linked.set(r.table.id, {
+      cells: decoded.map((x) =>
+        Object.fromEntries(Object.entries(x).map(([id, v]) => [`f_${id}`, cell(v)])),
+      ),
+      fetchedRows: f.rows.length,
+      read: {
+        table: `${r.slot.name}.${r.table.name}`,
+        ...(r.range !== undefined ? { range: r.range } : {}),
+        ...(r.defaultWindowDays !== undefined ? { default_window_days: r.defaultWindowDays } : {}),
+        ...(f.filtered.length > 0 ? { filtered: f.filtered.map((x) => ({ ...x })) } : {}),
+      },
+    });
+  }
   const { result, entry } = await measured(
     store,
     params,
-    (tx, p) =>
-      sqlInTx(tx, {
-        actor: ctx.actor,
-        task: ctx.task,
-        now: ctx.now,
-        visibility: ctx.visibility,
+    async (tx, p) => {
+      if (refs.length > 0) {
+        const now = await visibleSlots(tx, ctx.visibility);
+        for (const r of refs) {
+          const s = now.find((x) => x.slot === r.slot.slot);
+          const t = s?.compiled.tables.find((x) => x.id === r.table.id);
+          if (
+            s === undefined ||
+            s.sv !== r.slot.sv ||
+            JSON.stringify(t) !== JSON.stringify(r.table)
+          )
+            throw new ReadError("handle_expired", "a linked table's definition changed", {
+              reason: "definition_changed",
+              param: "sql",
+            } as never);
+        }
+      }
+      return sqlInTx(tx, {
+        ...base,
         params: p,
-        read: newReadId(),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(options.onDatabaseError !== undefined
           ? { onDatabaseError: options.onDatabaseError }
           : {}),
-      }),
+        ...(refs.length > 0 ? { linked } : {}),
+      });
+    },
     (r) => r.rows.length,
     options.fit,
     "max_rows",
