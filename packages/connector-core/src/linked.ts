@@ -11,6 +11,7 @@
 // choose some of its fields.
 
 import { createHash } from "node:crypto";
+import { contractValue } from "./contract-values.ts";
 import { timeRange } from "./event-time.ts";
 import {
   type Context,
@@ -74,13 +75,18 @@ export interface LinkedCaller {
   readonly slots?: "all" | readonly string[];
 }
 
-/** A field of a linked table, as the provider gives it. */
+/**
+ * A field of a linked table, as the provider gives it: as a schema document writes a field, and as
+ * the provider interface asks (a description always; a decimal's or a quantity's scale always, 6
+ * when the connector declared none; an enum's values).
+ */
 export interface LinkedField {
   readonly name: string;
   readonly type: string;
-  readonly description?: string;
+  /** The connector's description; the field's name when it gave none. */
+  readonly description: string;
   readonly unit?: string;
-  readonly precision?: unknown;
+  readonly scale?: number;
   readonly values?: readonly string[];
 }
 
@@ -103,13 +109,13 @@ export interface ResolvedTable {
   /** The fields, in the order the connector declared them; the time field always among them. */
   readonly fields: readonly LinkedField[];
   readonly time: LinkedTime;
-  /** Changes when a field's name, type, unit, precision or values, or the time type, change. */
+  /** Changes when a field's name, type, unit, scale or values, or the time type, change. */
   readonly structureVersion: string;
   /**
-   * Hours of event time a read with no range of its own should take, from how dense the table has
-   * been recently (`defaultWindowHours`); null for a table with no time, or with no recent records.
+   * Days of event time a read with no range of its own should take, from how dense the table has
+   * been recently (`defaultWindowDays`); null for a table with no time, or with no recent records.
    */
-  readonly defaultWindowHours: number | null;
+  readonly defaultWindowDays: number | null;
 }
 
 export type Refusal = {
@@ -140,12 +146,17 @@ export interface ReadRequest {
   readonly caller: LinkedCaller;
   /** The structure version the table was added with. */
   readonly structureVersion: string;
-  /** A range of event time, `from` included, `to` not; an event table only. Left out, all of it. */
+  /**
+   * A range of event time, `from` included, `to` not. Left out, all of it. A table with no time has
+   * no event time to range over: a range is ignored there.
+   */
   readonly time?: { readonly from?: string | Date; readonly to?: string | Date };
   /** The fields wanted; the target's when left out. A field it does not have comes back null. */
   readonly fields?: readonly string[];
   /** The most rows to give, 1 to `MAX_READ_ROWS`. */
   readonly limit: number;
+  /** The most bytes the rows may come to, as JSON (UTF-8). Left out, no bound but `limit`. */
+  readonly maxBytes?: number;
 }
 
 /** A part of a read held back from the caller: what (fields, or whole rows), when, and why. */
@@ -161,10 +172,17 @@ export interface Withheld {
 export type ReadResult =
   | {
       readonly ok: true;
-      /** By event time, then source key; by source key for a table with no time. */
+      /**
+       * By event time, then source key; by source key for a table with no time. Each value in the
+       * contract's encoding (contract-values.ts): what a read of any other table gives.
+       */
       readonly rows: readonly Readonly<Record<string, unknown>>[];
-      /** More rows matched than `limit`: `rows` holds the first `limit`, `total` how many there are. */
+      /**
+       * More rows matched than were given: `rows` holds the first of them, `total` how many there
+       * are, and `limitedBy` which bound cut them (`limit`, or `maxBytes`).
+       */
       readonly exceeded: boolean;
+      readonly limitedBy: "rows" | "bytes" | null;
       readonly total: number;
       readonly withheld: readonly Withheld[];
     }
@@ -219,7 +237,8 @@ export interface ConnectedChannel {
   /** `disconnected` when none of its connections is connected; null otherwise. */
   readonly error: "disconnected" | null;
   readonly connections: number;
-  readonly tables: number;
+  /** Its tables that can be linked, by the names `tables` gives them (`table`). */
+  readonly tables: readonly string[];
 }
 
 export interface ChannelsView {
@@ -231,6 +250,8 @@ export interface ChannelsView {
 export type ChannelTable = {
   readonly slot: string;
   readonly name: string;
+  /** Its name in the channel: the table's own, or `<slot>.<table>` when another slot of the layout has a table of that name. */
+  readonly table: string;
   readonly description: string;
   readonly fields: readonly LinkedField[];
 } & (
@@ -240,6 +261,8 @@ export type ChannelTable = {
       /** The target of the table, all its fields. */
       readonly target: string;
       readonly structureVersion: string;
+      /** As `resolve` gives it for the target. */
+      readonly defaultWindowDays: number | null;
     }
   | { readonly linkable: false; readonly time: { readonly type: string }; readonly reason: string }
 );
@@ -278,17 +301,28 @@ export type CatalogEntry =
     }
   | { readonly target: string; readonly ok: false; readonly code: "link_target_not_found" };
 
-/** What this build serves, for the exchange of versions and capabilities the kernel specifies. */
+/** The versions of saveslot's provider interface (02-architecture) this build speaks. */
+export const LINKED_INTERFACE_VERSIONS = [1] as const;
+
+/** The calls of the provider interface this build answers. */
+export const LINKED_CALLS = ["resolve", "read", "catalog", "channels", "channel_tables"] as const;
+export type LinkedCall = (typeof LINKED_CALLS)[number];
+
+/** What this build serves: the interface versions and calls it answers, its target format and read bound. */
 export interface LinkedCapabilities {
-  /** This library's version of the provider functions. */
-  readonly version: 1;
+  readonly interfaceVersions: readonly number[];
+  readonly calls: readonly LinkedCall[];
   readonly targetFormat: typeof TARGET_FORMAT;
-  readonly calls: readonly ("resolve" | "read" | "catalog" | "channels.list" | "channels.tables")[];
   readonly limits: { readonly maxReadRows: number };
 }
 
 /** What the host gives the provider; all of it optional. */
 export interface LinkedOptions {
+  /**
+   * The key shared with saveslot: every call to `handle` must carry it (`Authorization: Bearer`).
+   * Left out, `handle` refuses every call (401).
+   */
+  readonly key?: string;
   /**
    * Decides what a connection may read of a table (a source's terms, a switch the person set).
    * Not asked for a user's own session, which reads everything. Left out, everyone reads everything.
@@ -339,8 +373,8 @@ export interface LinkedProvider {
 
 // ── Rules ────────────────────────────────────────────────────────────────────────────────────────
 
-/** The most rows one read gives: a whole query's rows over every linked table it reads. */
-export const MAX_READ_ROWS = 20_000;
+/** The most rows one read gives: above the most a whole query of saveslot takes (20,000), with room. */
+export const MAX_READ_ROWS = 50_000;
 
 /**
  * The rows a read with the default window should come to. Half of the most a single reference of a
@@ -354,29 +388,24 @@ const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 
 /**
- * The default window of an event table, in hours, from its density: its records whose event time is
- * in the last 7 days, over the days they cover (from the earliest of them to now, a day at least).
- * The window is `WINDOW_ROW_BUDGET` rows at that rate, rounded down to whole days when it is a day
- * or more, and kept from 1 hour to 30 days. Null when there is no such record: the kernel's own
- * default (30 days) applies.
+ * The default window of an event table, in days, from its density: its records whose event time is
+ * in the last 7 days, over the days they cover (from the earliest of them to now, a day at least),
+ * give a rate a day. The window is the whole days that take `WINDOW_ROW_BUDGET` rows at that rate,
+ * kept from 1 to 30 days. Null when there is no such record: the kernel's own default (30 days)
+ * applies.
  *
- * A record a minute (heart rate) is 1,440 a day: 3,000 rows are 50 hours, so 2 days. One a night
- * is 30 days; one a second is 1 hour (3,600 rows, within the 5,000 of a reference).
+ * A record a minute (heart rate) is 1,440 a day: 3,000 rows are 2.08 days, so 2. One a night is 30
+ * days. A table denser than 3,000 a day still gets 1 day, the least the interface can say: more
+ * rows than the budget.
  */
-export function defaultWindowHours(
-  recent: number,
-  earliest: Date | null,
-  now: Date,
-): number | null {
+export function defaultWindowDays(recent: number, earliest: Date | null, now: Date): number | null {
   if (recent <= 0 || earliest === null) return null;
   const days = Math.max(1, (now.getTime() - earliest.getTime()) / DAY_MS);
   const perDay = recent / days;
-  let hours = Math.floor((WINDOW_ROW_BUDGET * 24) / perDay);
-  if (hours >= 24) hours = Math.floor(hours / 24) * 24;
-  return Math.min(30 * 24, Math.max(1, hours));
+  return Math.min(30, Math.max(1, Math.floor(WINDOW_ROW_BUDGET / perDay)));
 }
 
-/** A table's structure version: a digest of its time type and its fields' names, types, units, precisions and values. */
+/** A table's structure version: a digest of its time type and its fields' names, types, units, scales and values. */
 export function structureVersion(time: LinkedTime, fields: readonly LinkedField[]): string {
   const shape = {
     time,
@@ -384,7 +413,7 @@ export function structureVersion(time: LinkedTime, fields: readonly LinkedField[
       name: f.name,
       type: f.type,
       unit: f.unit ?? null,
-      precision: f.precision ?? null,
+      scale: f.scale ?? null,
       values: f.values ?? null,
     })),
   };
@@ -452,11 +481,52 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
     return { ok: true, found, parts, view };
   };
 
+  /**
+   * The default window of each of a source account's tables given (`defaultWindowDays`), by
+   * `key(slot, table)`: one statement, by the event-time index.
+   */
+  const windows = async (
+    sourceAccount: string,
+    tables: readonly { readonly slot: string; readonly definition: TableDocument }[],
+  ): Promise<Map<string, number | null>> => {
+    const out = new Map<string, number | null>();
+    if (tables.length === 0) return out;
+    const now = ctx.now();
+    const { rows } = await ctx.db.query<{
+      slot: string;
+      table_name: string;
+      n: string;
+      earliest: Date | null;
+    }>(
+      `select q.slot, q.tbl as table_name, c.n, c.earliest
+       from unnest($2::text[], $3::text[]) as q(slot, tbl)
+       cross join lateral (
+         select count(*)::text as n, min(r.event_at) as earliest from ${s}.records r
+         where r.source_account_id = $1 and r.slot = q.slot and r.table_name = q.tbl
+           and r.event_at is not null and r.event_at >= $4 and r.event_at < $5
+       ) c`,
+      [
+        sourceAccount,
+        tables.map((x) => x.slot),
+        tables.map((x) => x.definition.name),
+        new Date(now.getTime() - DENSITY_DAYS * DAY_MS),
+        now,
+      ],
+    );
+    for (const r of rows) {
+      out.set(
+        key(r.slot, r.table_name),
+        defaultWindowDays(Number(r.n), r.earliest ? new Date(r.earliest) : null, now),
+      );
+    }
+    return out;
+  };
+
   return {
     capabilities: () => ({
-      version: 1,
+      interfaceVersions: [...LINKED_INTERFACE_VERSIONS],
+      calls: [...LINKED_CALLS],
       targetFormat: TARGET_FORMAT,
-      calls: ["resolve", "read", "catalog", "channels.list", "channels.tables"],
       limits: { maxReadRows: MAX_READ_ROWS },
     }),
 
@@ -492,28 +562,12 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           };
         }
       }
-      let window: number | null = null;
-      if (view.time.type === "event") {
-        const now = ctx.now();
-        const { rows } = await ctx.db.query<{ n: string; earliest: Date | null }>(
-          `select count(*)::text as n, min(event_at) as earliest from ${s}.records
-           where source_account_id = $1 and slot = $2 and table_name = $3
-             and event_at is not null and event_at >= $4 and event_at < $5`,
-          [
-            found.sourceAccount,
-            found.slot,
-            found.definition.name,
-            new Date(now.getTime() - DENSITY_DAYS * DAY_MS),
-            now,
-          ],
-        );
-        const r = rows[0];
-        window = defaultWindowHours(
-          Number(r?.n ?? 0),
-          r?.earliest ? new Date(r.earliest) : null,
-          now,
-        );
-      }
+      const window =
+        view.time.type === "event"
+          ? ((await windows(found.sourceAccount, [found])).get(
+              key(found.slot, found.definition.name),
+            ) ?? null)
+          : null;
       return {
         ok: true,
         table: {
@@ -528,7 +582,7 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           fields: view.fields,
           time: view.time,
           structureVersion: structureVersion(view.time, view.fields),
-          defaultWindowHours: window,
+          defaultWindowDays: window,
         },
       };
     },
@@ -541,6 +595,12 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           "structure_version",
           "the structure version the table was added with is needed",
         );
+      }
+      if (
+        request.maxBytes !== undefined &&
+        (!Number.isInteger(request.maxBytes) || request.maxBytes < 1)
+      ) {
+        throw invalid("max_bytes", "maxBytes must be a whole number of bytes, 1 or more");
       }
       if (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > MAX_READ_ROWS) {
         throw new CoreError(
@@ -564,20 +624,12 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
         return { ok: false, code: "structure_changed", current };
       }
       const byTime = view.time.type === "event";
-      if (request.time !== undefined && !byTime) {
-        throw new CoreError(
-          400,
-          "invalid_argument",
-          `the table ${found.definition.name} has no time: it is read without a range`,
-          { reason: "time" },
-        );
-      }
       const range =
-        request.time === undefined
+        request.time === undefined || !byTime
           ? { from: undefined, to: undefined }
           : timeRange(request.time, found.definition);
       const wanted = request.fields ?? view.fields.map((f) => f.name);
-      const own = new Set(view.fields.map((f) => f.name));
+      const own = new Map(view.fields.map((f) => [f.name, f]));
 
       const withholdings =
         request.caller.kind === "user" || !options.readPolicy
@@ -632,8 +684,35 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           params,
         ));
       }
-      const exceeded = rows.length > request.limit;
-      let total = Math.min(rows.length, request.limit);
+      const byField = met.filter((w) => w.fields !== undefined);
+      const out: Record<string, unknown>[] = [];
+      let limitedBy: "rows" | "bytes" | null = rows.length > request.limit ? "rows" : null;
+      let size = 2;
+      for (const r of rows.slice(0, request.limit)) {
+        const at = r.event_at === null ? undefined : new Date(r.event_at);
+        const hidden = new Set(
+          byField.filter((w) => !byTime || covers(w, at)).flatMap((w) => w.fields ?? []),
+        );
+        const row = Object.fromEntries(
+          wanted.map((name) => {
+            const f = own.get(name);
+            return [
+              name,
+              f && !hidden.has(name) ? contractValue(f, r.data?.[name], found.timezone) : null,
+            ];
+          }),
+        );
+        if (request.maxBytes !== undefined) {
+          size += Buffer.byteLength(JSON.stringify(row)) + (out.length > 0 ? 1 : 0);
+          if (size > request.maxBytes) {
+            limitedBy = "bytes";
+            break;
+          }
+        }
+        out.push(row);
+      }
+      const exceeded = limitedBy !== null;
+      let total = out.length;
       if (exceeded) {
         const { rows: counted } = await ctx.db.query<{ n: string }>(
           `select count(*)::text as n from ${s}.records where ${condition}`,
@@ -641,20 +720,11 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
         );
         total = Number(counted[0]?.n ?? 0);
       }
-      const byField = met.filter((w) => w.fields !== undefined);
-      const out = rows.slice(0, request.limit).map((r) => {
-        const at = r.event_at === null ? undefined : new Date(r.event_at);
-        const hidden = new Set(
-          byField.filter((w) => !byTime || covers(w, at)).flatMap((w) => w.fields ?? []),
-        );
-        return Object.fromEntries(
-          wanted.map((f) => [f, own.has(f) && !hidden.has(f) ? (r.data?.[f] ?? null) : null]),
-        );
-      });
       return {
         ok: true,
         rows: out,
         exceeded,
+        limitedBy,
         total,
         withheld: met.map((w) => ({
           fields: w.fields === undefined ? null : [...w.fields],
@@ -675,15 +745,23 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
         last: Date | null;
         connections: string;
         connected: string;
-        tables: string;
       }>(
         `select a.id, a.source,
                 (select max(c.last_report_at) from ${s}.connections c where c.source_account_id = a.id) as last,
                 (select count(*) from ${s}.connections c where c.source_account_id = a.id)::text as connections,
                 (select count(*) from ${s}.connections c
-                   where c.source_account_id = a.id and c.status = 'connected')::text as connected,
-                (select count(*) from ${s}.layout_tables t where t.source_account_id = a.id)::text as tables
+                   where c.source_account_id = a.id and c.status = 'connected')::text as connected
          from ${s}.source_accounts a where a.account = $1 order by a.created_at, a.id`,
+        [account],
+      );
+      const { rows: declared } = await ctx.db.query<{
+        source_account_id: string;
+        slot: string;
+        definition: TableDocument;
+      }>(
+        `select t.source_account_id, t.slot, t.definition from ${s}.layout_tables t
+         join ${s}.source_accounts a on a.id = t.source_account_id
+         where a.account = $1 order by t.slot, t.name`,
         [account],
       );
       const connectable = options.connectable ? await options.connectable(account) : [];
@@ -694,7 +772,9 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           lastSyncAt: r.last ? new Date(r.last).toISOString() : null,
           error: Number(r.connected) === 0 ? "disconnected" : null,
           connections: Number(r.connections),
-          tables: Number(r.tables),
+          tables: channelNames(declared.filter((d) => d.source_account_id === r.id))
+            .filter((n) => viewOf(n.definition, undefined).ok)
+            .map((n) => n.table),
         })),
         connectable: [...connectable],
       };
@@ -718,10 +798,16 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
         `select slot, definition from ${s}.layout_tables where source_account_id = $1 order by slot, name`,
         [sourceAccount],
       );
-      const tables = rows.map(({ slot, definition }): ChannelTable => {
+      const named = channelNames(rows);
+      const dense = await windows(
+        sourceAccount,
+        rows.filter((r) => r.definition.time.type === "event"),
+      );
+      const tables = named.map(({ slot, definition, table }): ChannelTable => {
         const base = {
           slot,
           name: definition.name,
+          table,
           description: definition.description ?? definition.name,
         };
         const view = viewOf(definition, undefined);
@@ -741,6 +827,8 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           time: view.time,
           target: formatTarget({ sourceAccount, slot, table: definition.name }),
           structureVersion: structureVersion(view.time, view.fields),
+          defaultWindowDays:
+            view.time.type === "event" ? (dense.get(key(slot, definition.name)) ?? null) : null,
         };
       });
       const checks: RegisteredCheck[] = [];
@@ -861,17 +949,67 @@ function notFound(reason: string): Refusal {
   return { ok: false, code: "link_target_not_found", reason };
 }
 
-/** A field as the provider gives it: its name, type, description, unit, precision and values. */
+const key = (slot: string, table: string) => `${slot}\n${table}`;
+
+/**
+ * A layout's tables with their names in the channel: the table's own, or `<slot>.<table>` when
+ * another slot of the layout has a table of that name (a layout slot's names are not the channel's).
+ */
+function channelNames<T extends { readonly slot: string; readonly definition: TableDocument }>(
+  rows: readonly T[],
+): (T & { readonly table: string })[] {
+  const seen = new Map<string, number>();
+  for (const r of rows) {
+    const n = r.definition.name.toLowerCase();
+    seen.set(n, (seen.get(n) ?? 0) + 1);
+  }
+  return rows.map((r) => ({
+    ...r,
+    table:
+      (seen.get(r.definition.name.toLowerCase()) ?? 0) > 1
+        ? `${r.slot}.${r.definition.name}`
+        : r.definition.name,
+  }));
+}
+
+/** A decimal's or a quantity's scale when the connector declared none, as saveslot's default for a unit that is not a currency. */
+const DEFAULT_SCALE = 6;
+const SCALED = new Set(["decimal", "quantity"]);
+
+/**
+ * A field as the provider gives it: its name, type and description (its name when it has none), a
+ * quantity's unit, a decimal's or a quantity's scale (`scale`, or `precision.scale` as the contract's
+ * draft writes it; 6 when it has neither), an enum's values.
+ */
 function linkedField(f: FieldDocument): LinkedField {
+  const precision = f["precision"];
+  const declared =
+    typeof f["scale"] === "number"
+      ? f["scale"]
+      : isObject(precision) && typeof precision["scale"] === "number"
+        ? precision["scale"]
+        : undefined;
   return {
     name: f.name,
     type: f.type,
-    ...(typeof f.description === "string" ? { description: f.description } : {}),
-    ...(typeof f["unit"] === "string" ? { unit: f["unit"] } : {}),
-    ...(f["precision"] !== undefined ? { precision: f["precision"] } : {}),
-    ...(Array.isArray(f["values"]) ? { values: f["values"] as string[] } : {}),
+    description: typeof f.description === "string" && f.description !== "" ? f.description : f.name,
+    ...(typeof f["unit"] === "string" && f["unit"] !== "" ? { unit: f["unit"] } : {}),
+    ...(SCALED.has(f.type) ? { scale: declared ?? DEFAULT_SCALE } : {}),
+    ...(f.type === "enum" && Array.isArray(f["values"]) ? { values: f["values"] as string[] } : {}),
   };
 }
+
+/** The field types a linked table's field may have: the contract's, a reference excepted. */
+const LINKED_FIELD_TYPES = new Set([
+  "text",
+  "integer",
+  "decimal",
+  "boolean",
+  "enum",
+  "date",
+  "zoned_datetime",
+  "quantity",
+]);
 
 /** Time fields a record's event time is worked out from (event-time.ts). */
 const TIME_FIELD_TYPES = new Set(["date", "zoned_datetime"]);
@@ -910,6 +1048,14 @@ function viewOf(table: TableDocument, chosen: readonly string[] | undefined): Vi
   const keep = chosen === undefined ? undefined : new Set(chosen);
   if (keep && time.type === "event") keep.add(time.field);
   const fields = table.fields.filter((f) => !keep || keep.has(f.name)).map(linkedField);
+  const odd = fields.find((f) => !LINKED_FIELD_TYPES.has(f.type));
+  if (odd) {
+    return {
+      ok: false,
+      code: "link_refused",
+      reason: `the field ${odd.name} of the table ${table.name} has type ${odd.type}, which a linked table cannot have`,
+    };
+  }
   return { ok: true, fields, time };
 }
 

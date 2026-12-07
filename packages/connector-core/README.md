@@ -92,7 +92,7 @@ setInterval(() => void core.catchUp(), 60_000);
 | `now` | No | The clock, for tests. |
 | `onSynced` | No | After a subscription took changes into its slot: `{ account, subscription, slot, records, skipped }` (`skipped`: records the slot refused, set aside). |
 | `onSyncError` | No | After a sync failed. It is tried again on the next change or catch-up. |
-| `linked` | No | What the functions serving linked tables take from the host: `readPolicy`, `connectable`, `holdAfterRevoke`, `catalogCacheMs` ([Serving linked tables](#serving-linked-tables)). |
+| `linked` | No | What serving linked tables takes from the host: the `key` shared with saveslot, `readPolicy`, `connectable`, `holdAfterRevoke`, `catalogCacheMs` ([Serving linked tables](#serving-linked-tables)). |
 
 `migrate()` creates the tables when they are not there and can run at every start, also from several processes at once: they take their turn. A database made by a newer version is refused. It also brings tables an earlier version made up to this one, in one transaction with the version it moves to: done whole or not at all, and run again from where the tables were when it failed. Moving from sealed records to records in the clear (layout version 4) opens every record with `key`, so pass the key the records were sealed with; a record it does not open stops the migration, with an error that says so, and leaves everything as it was. Where there is no record to open (a new database, or one never written to), any key does. That step reads and rewrites every record in one transaction: on a large database, give it the time and the room that takes. **Before it runs on a database that has records, encryption at rest must already be in place** for everything the records reach (see [Security](#security)): from that step on they are written in the clear, to the table and to the write-ahead log. Stop the processes of an earlier build before it: while it runs they wait for it, and after it they fail (their writes and reads of records are refused by the new column type, and their `migrate()` refuses the newer version), so nothing sealed is written, but a connector reporting to them meanwhile gets errors. Layout version 5 adds a table of the linked tables the person removed (see [After the person removed a linked table](#after-the-person-removed-a-linked-table)).
 
@@ -312,12 +312,13 @@ sequenceDiagram
 
 ## Serving linked tables
 
-A slot can show a channel's table as a **linked table**: its definition is in the slot, its rows stay in connector-core and are read when the slot is read (the decision record `docs/zh-CN/process/decisions/linked-tables.md`, in Chinese). connector-core is the **provider** that answers for them, through `core.linked`. These are library functions: the calls between the kernel and a provider, their HTTP shapes and the credential between the two services are the kernel's to specify, and are not settled yet. A host puts these functions behind them once they are.
+A slot can show a channel's table as a **linked table**: its definition is in the slot, its rows stay in connector-core and are read when the slot is read (the decision record `docs/zh-CN/process/decisions/linked-tables.md`, in Chinese). connector-core is the **provider** that answers for them, through `core.linked`: `core.linked.handle` answers saveslot's calls of the provider interface over HTTP, and the functions behind it can be called directly too.
 
 ```ts
 const core = createConnectorCore({
   // …
   linked: {                                         // all optional
+    key: serviceKey,                                // shared with saveslot; without it every call is 401
     readPolicy: ({ caller, source, table }) => ({   // what a connection may read
       withhold: termsForbidAi(source) ? [{ reason: "the source's terms keep this from AI" }] : [],
     }),
@@ -326,30 +327,45 @@ const core = createConnectorCore({
     catalogCacheMs: 30_000,                          // how long catalog figures may be reused
   },
 });
+
+// Where saveslot reaches the provider: any path ending with the call's name.
+app.all("/linked/*", (c) => core.linked.handle(c.req.raw));
+// saveslot's server configuration: the provider's address https://host.example/linked/ and the same key.
 ```
+
+### Over HTTP
+
+`handle` speaks the provider interface, version 1, as saveslot's specification writes it (02-architecture, the provider of linked tables): `GET capabilities`, and `POST` of `resolve`, `read`, `catalog`, `channels` and `channel_tables`, JSON both ways.
+
+- **The key.** Every call carries `Authorization: Bearer <key>`; without it, with another, or with no `key` given to connector-core, the answer is `401` before anything else. The tenant and the caller in a request are taken as saveslot says them, which the key is what makes safe; the tenant is the host's account.
+- A call it does not know is `404`; a call by the wrong method `405`; a body that is not of its call's shape `400` (`invalid_argument`, `param` naming the member).
+- `resolve` answers `resolved` with the resolution below, `not_found`, or `refused` with the reason. `read` answers `rows` (and `filtered`), `structure_unavailable` with the current version, or `target_not_found` (also for a target that no longer resolves). `catalog` answers an entry per target asked, `unavailable` for one it does not have. `channels` lists the connected channels (`channel` is the source account's ID; `failing` when none of its connections is connected) and the host's `connectable` ones, but for a source the account has already connected. `channel_tables` lists each table of the channel that can be linked, with its `target` and resolution, enough to add the whole channel to a slot at once; `not_found` for a channel that is not the tenant's.
+- A connection limited to some slots gets no channels and `not_found` for a channel's tables: saveslot refuses it before it asks.
+- The provider's text (a reason, a channel's name, a description) is at most 512 code points. The interface says what range a read held back, not which fields: fields held back are named at the start of the reason.
 
 ### Targets
 
-A **target** points at one table of one source account (a channel), with some of its fields if it chooses: `cc1:<source account>/<layout slot>/<table>`, or `…?fields=bpm,app`. To the kernel it is opaque; `parseTarget` and `formatTarget` read and make it. The slot and table are found whatever their case. A target of another account's source account is not found, exactly as one that does not exist; a field named twice, or text around it, is not a target. The time field of an event table always comes along with the fields chosen.
+A **target** points at one table of one source account (a channel), with some of its fields if it chooses: `cc1:<source account>/<layout slot>/<table>`, or `…?fields=bpm,app`. To saveslot it is opaque; `parseTarget` and `formatTarget` read and make it. The slot and table are found whatever their case. A target of another account's source account is not found, exactly as one that does not exist; a field named twice, or text around it, is not a target. The time field of an event table always comes along with the fields chosen.
 
 ### The caller
 
-Each call says who asks, as the kernel tells: `{ principal, kind: "user" | "connection", slots? }`, `slots` being a connection's slot scope (`"all"` or a list; every slot when left out).
+The functions take who asks as `{ principal, kind: "user" | "connection", slots? }`, `slots` being a connection's slot scope (`"all"` or a list; every slot when left out). Over HTTP saveslot says only whether a connection sees every slot (`all_slots`).
 
 ### Resolving a target
 
 ```ts
 const r = await core.linked.resolve({ account, target, submitter, slot: "fitness" });
 // { ok: true, table: { target, channel: { sourceAccount, source, slot, table }, description,
-//   fields: [{ name, type, description?, unit?, precision?, values? }], time: { type: "event", field } | { type: "none" },
-//   structureVersion: "s1-…", defaultWindowHours: 48 } }
+//   fields: [{ name, type, description, unit?, scale?, values? }], time: { type: "event", field } | { type: "none" },
+//   structureVersion: "s1-…", defaultWindowDays: 2 } }
 // or { ok: false, code: "link_target_not_found" | "link_refused", reason }
 ```
 
 - `link_target_not_found`: not a target, no such table or field, or not this account's.
-- `link_refused`, with a reason in English: a state table (only event tables and tables with no time can be linked), an event table whose time field is not a `date` or a `zoned_datetime`, or the hold after a removal (below).
-- **`structureVersion`** is a digest of the time type and the fields' names, types, units, precisions and values, as the target sees them: two targets choosing the same fields have the same one.
-- **`defaultWindowHours`**, the window a read with no range of its own should take, comes from the table's density: the records whose event time is in the last 7 days, over the days they cover (from the earliest of them to now, a day at least), give a rate a day; the window is 3,000 rows at that rate (`WINDOW_ROW_BUDGET`, half of the 5,000 a reference may take), rounded down to whole days when it is a day or more, and kept from 1 hour to 30 days. A reading a minute is 2 days; one a night, 30 days; one a second, 1 hour. It is null for a table with no time or with no recent record, and the kernel's default applies. `defaultWindowHours(recent, earliest, now)` is the rule on its own.
+- `link_refused`, with a reason in English: a state table (only event tables and tables with no time can be linked), an event table whose time field is not a `date` or a `zoned_datetime`, a field of a type a linked table cannot have (a reference), or the hold after a removal (below).
+- **Fields** are as a schema document writes them: a description always (the field's name when the connector gave none), a quantity's unit, an enum's values, and a decimal's or a quantity's `scale` always: the one the connector declared (`scale`, or `precision.scale`), 6 when it declared none.
+- **`structureVersion`** is a digest of the time type and the fields' names, types, units, scales and values, as the target sees them: two targets choosing the same fields have the same one.
+- **`defaultWindowDays`**, the window a read with no range of its own should take, comes from the table's density: the records whose event time is in the last 7 days, over the days they cover (from the earliest of them to now, a day at least), give a rate a day; the window is the whole days that take 3,000 rows at that rate (`WINDOW_ROW_BUDGET`, half of the 5,000 a reference may take), kept from 1 to 30 days. A reading a minute is 2 days; one a night, 30 days; a table denser than 3,000 a day still gets 1 day, the least there is. It is null for a table with no time or with no recent record, and saveslot's default applies. `defaultWindowDays(recent, earliest, now)` is the rule on its own.
 
 ### Reading rows
 
@@ -357,17 +373,20 @@ const r = await core.linked.resolve({ account, target, submitter, slot: "fitness
 const rows = await core.linked.read({
   account, target, caller,
   structureVersion,                                  // the one it was added with
-  time: { from: "2026-11-30T00:00:00+08:00", to: "2026-12-01T00:00:00+08:00" }, // event tables only
+  time: { from: "2026-11-30T00:00:00+08:00", to: "2026-12-01T00:00:00+08:00" },
   fields: ["measured_at", "bpm"],                     // the target's when left out
-  limit: 5_000,                                       // 1 to 20,000 (MAX_READ_ROWS)
+  limit: 5_000,                                       // 1 to 50,000 (MAX_READ_ROWS)
+  maxBytes: 8 << 20,                                  // optional
 });
-// { ok: true, rows: [{ measured_at, bpm }], exceeded: false, total: 2, withheld: [] }
+// { ok: true, rows: [{ measured_at: "2026-11-30T23:00:00+08:00[Asia/Shanghai]", bpm: "61" }],
+//   exceeded: false, limitedBy: null, total: 1, withheld: [] }
 // or { ok: false, code: "structure_changed", current } | { ok: false, code: "link_target_not_found", reason }
 ```
 
-- Rows of an event table come by event time, from the index of event time; rows of a table with no time, by source key, and a range for one is `400 invalid_argument` (`reason: time`). Records the source deleted are never given.
-- More rows than `limit`: the first `limit` come, `exceeded: true`, and `total` says how many matched.
-- A field the table does not have comes back null, as the kernel asks for the fields its definition has.
+- Values are in the contract's encoding, as a read of any other table gives them: an integer or a decimal as decimal text (an exponent written out, a decimal within its scale, rounded half up), a date-time with its offset (one reported without takes it from the zone it names, or from the layout's time zone, which it then names). A value that does not fit its field is null.
+- Rows of an event table come by event time, from the index of event time; rows of a table with no time, by source key, and a range is ignored for one. Records the source deleted are never given.
+- More rows than `limit`, or more bytes than `maxBytes` (the rows as JSON): the rows that fit come, `exceeded: true`, `limitedBy` says which bound, and `total` how many matched.
+- A field the table does not have comes back null, as saveslot asks for the fields its definition has.
 - A structure version other than the table's is answered `structure_changed` with the current one: layouts do not change yet, so only the current one is served.
 - **Filtered for the caller.** For a connection the host's `readPolicy` is asked, with the caller, the source, the source account, the table and the fields; it answers `{ withhold: [{ fields?, from?, to?, reason }] }`: fields (whole rows when left out) in a range of event time (all of it when left out). Whole rows held back are not given; fields held back come as null. Each part that meets the read's range is listed in `withheld` (its fields, its range within the read's, its reason), never its values; a part outside the range is not mentioned, so that it does not tell whether there was anything there. On a table with no time, a part held back for a range is held back whole. A user's own session reads everything, and the policy is not asked. Without a policy, everyone reads everything.
 
@@ -375,14 +394,15 @@ const rows = await core.linked.read({
 
 ```ts
 await core.linked.channels(account, caller);
-// { connected: [{ sourceAccount, source, lastSyncAt, error: null | "disconnected", connections, tables }],
+// { connected: [{ sourceAccount, source, lastSyncAt, error: null | "disconnected", connections, tables: ["heart_rate"] }],
 //   connectable: [...] }   // what the host's `connectable` gives, as it is; [] without it
 await core.linked.tables(account, sourceAccount, caller, registered?);
-// { channel, tables: [{ slot, name, description, fields, linkable: true, time, target, structureVersion }
+// { channel, tables: [{ slot, name, table, description, fields, linkable: true, time, target, structureVersion, defaultWindowDays }
 //                    | { …, linkable: false, time, reason }],
 //   registered: [{ target, structureVersion, current, newer }] }
 ```
 
+- A table is named in the channel by its own name, or `<layout slot>.<table>` when another slot of the layout has a table of that name; `tables` of a connected channel lists those that can be linked.
 - `lastSyncAt` is the last time any of the channel's connections reported; `error` is `disconnected` when none of them is connected.
 - `registered`: the linked tables a slot has (`{ target, structureVersion }`); those of this channel come back with the structure version their table has now (`null` when it has no such table any more) and `newer` when it is not the one they were added with.
 - A connection limited to some slots sees no channel: `403 insufficient_scope` (`required_scope: all_slots`). Another account's source account is `404 not_found`.
@@ -393,11 +413,11 @@ await core.linked.tables(account, sourceAccount, caller, registered?);
 
 ### After the person removed a linked table
 
-The host tells: `core.linked.revoked({ account, slot, target })`. For `holdAfterRevoke` (24 hours by default; `0` turns it off), a connection resolving the same table for that slot is refused (`link_refused`); the person themselves is not. The same table with other fields chosen is the same table. A `resolve` that does not give the slot is held by a removal from any slot. A target of no table of the account's is not recorded (`recorded: false`). It is kept in the database (layout version 5), so that it holds across restarts and for every process, and it goes with its source account.
+The host tells: `core.linked.revoked({ account, slot, target })`. For `holdAfterRevoke` (24 hours by default; `0` turns it off), a connection resolving the same table for that slot is refused (`link_refused`); the person themselves is not. The same table with other fields chosen is the same table. A `resolve` that does not give the slot, as a call over HTTP does not, is held by a removal from any slot. A target of no table of the account's is not recorded (`recorded: false`). It is kept in the database (layout version 5), so that it holds across restarts and for every process, and it goes with its source account.
 
 ### Capabilities
 
-`core.linked.capabilities()` lists what this build serves: `{ version: 1, targetFormat: "cc1", calls: ["resolve", "read", "catalog", "channels.list", "channels.tables"], limits: { maxReadRows } }`. The exchange of versions and capabilities with the kernel is the kernel's to specify; this is what a host answers it from.
+`core.linked.capabilities()` lists what this build serves: `{ interfaceVersions: [1], calls: ["resolve", "read", "catalog", "channels", "channel_tables"], targetFormat: "cc1", limits: { maxReadRows } }`; `GET capabilities` answers the first two.
 
 ## API
 
@@ -420,7 +440,7 @@ The host tells: `core.linked.revoked({ account, slot, target })`. For `holdAfter
 | `idle()` | Waits for the syncs under way (tests, shutdown). |
 | `forgetAccount(account)` | Deletes everything kept for the account: connections, records, subscriptions. `{ connections }`: the service connections of its subscriptions, to revoke. |
 | `forgetSourceAccount(account, sourceAccount)` | Deletes one source account of the account and everything kept for it: connections, layouts, records, the subscriptions that take from it. `{ connections }`: those subscriptions' service connections, to revoke. `404` when it is not the account's or is already deleted ([Disconnect, or forget a source](#disconnect-or-forget-a-source)). |
-| `linked` | Serves a slot's linked tables: `resolve`, `read`, `channels`, `tables`, `catalog`, `revoked`, `capabilities` ([Serving linked tables](#serving-linked-tables)). |
+| `linked` | Serves a slot's linked tables: `handle` (the provider interface over HTTP), `resolve`, `read`, `channels`, `tables`, `catalog`, `revoked`, `capabilities` ([Serving linked tables](#serving-linked-tables)). |
 
 ### Helpers
 

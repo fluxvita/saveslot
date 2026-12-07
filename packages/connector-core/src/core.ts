@@ -8,6 +8,7 @@ import type { CoreDatabase } from "./database.ts";
 import { epochMs, timeRange, toTimestamp } from "./event-time.ts";
 import { handleGateway } from "./gateway.ts";
 import { createLinkedProvider, type LinkedOptions, type LinkedProvider } from "./linked.ts";
+import { handleLinked } from "./linked-http.ts";
 import { type Context, CoreError, isObject, type TableDocument } from "./model.ts";
 import { migrate, SCHEMA_NAME } from "./schema.ts";
 import { digest, newId, sealer } from "./seal.ts";
@@ -254,8 +255,12 @@ export interface ConnectorCore {
     account: string,
     sourceAccount: string,
   ): Promise<{ readonly connections: readonly string[] }>;
-  /** Serves a slot's linked tables from what the account's channels reported (linked.ts). */
-  readonly linked: LinkedProvider;
+  /**
+   * Serves a slot's linked tables from what the account's channels reported (linked.ts); `handle`
+   * answers saveslot's calls of the provider interface over HTTP (linked-http.ts): mount it where
+   * saveslot reaches the provider.
+   */
+  readonly linked: LinkedProvider & { handle(request: Request): Promise<Response> };
 }
 
 export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCore {
@@ -385,8 +390,12 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
     }));
   };
 
+  const provider = createLinkedProvider(ctx, options.linked);
   return {
-    linked: createLinkedProvider(ctx, options.linked),
+    linked: {
+      ...provider,
+      handle: (request) => handleLinked(provider, options.linked?.key, request),
+    },
 
     migrate: () => migrate(ctx.db, s, ctx.sealer),
 

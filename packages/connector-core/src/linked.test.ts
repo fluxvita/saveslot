@@ -8,7 +8,7 @@ import {
   type CoreDatabase,
   CoreError,
   createConnectorCore,
-  defaultWindowHours,
+  defaultWindowDays,
   formatTarget,
   type LinkedCaller,
   type LinkedOptions,
@@ -53,7 +53,8 @@ const bodyTables = [
     fields: [
       { name: "record_id", type: "text", required: true },
       { name: "day", type: "date", required: true },
-      { name: "kg", type: "quantity", unit: "kg", precision: 1 },
+      { name: "kg", type: "quantity", unit: "kg", precision: { scale: 1, rounding: "half_up" } },
+      { name: "fat", type: "decimal" },
     ],
     external_key: ["record_id"],
   },
@@ -153,20 +154,27 @@ async function wearable(account = "acc_ada"): Promise<{ sourceAccount: string; t
 }
 
 /**
- * Heart rate readings, straight into the database: one every `stepSeconds`, the last `seconds`
- * before now. Faster than writing them through the gateway, and what a read sees is the same.
+ * Heart rate readings, straight into the database: one every `stepSeconds`, over the `seconds`
+ * before `end` (now when left out), their keys starting `prefix`. Faster than writing them through
+ * the gateway, and what a read sees is the same.
  */
-async function readings(sourceAccount: string, seconds: number, stepSeconds = 60): Promise<number> {
+async function readings(
+  sourceAccount: string,
+  seconds: number,
+  stepSeconds = 60,
+  end: Date = time.now,
+  prefix = "hr",
+): Promise<number> {
   const { rows } = await pg.query<{ n: number }>(
     `with g as (
        select i, $2::timestamptz - make_interval(secs => i * $4::int) as at
        from generate_series(1, $3::int) i)
      insert into connector_core.records (source_account_id, slot, table_name, record_key, data, event_at, digest, deleted, seq, updated_at)
-     select $1, 'body', 'heart_rate', json_build_array('hr' || i)::text,
-            jsonb_build_object('record_id', 'hr' || i, 'measured_at', to_char(at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'bpm', 60 + i % 40),
+     select $1, 'body', 'heart_rate', json_build_array($5 || i)::text,
+            jsonb_build_object('record_id', $5 || i, 'measured_at', to_char(at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'bpm', 60 + i % 40),
             at, 'd' || i, false, i, $2
      from g returning 1 as n`,
-    [sourceAccount, time.now, Math.floor(seconds / stepSeconds), stepSeconds],
+    [sourceAccount, end, Math.floor(seconds / stepSeconds), stepSeconds, prefix],
   );
   return rows.length;
 }
@@ -229,31 +237,31 @@ describe("the default window", () => {
   const ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
 
   it.each([
-    // A reading a minute for a week: 1,440 a day, 3,000 rows are 50 hours, whole days: 2.
-    ["a reading a minute", 1440 * 7, ago(7), 48],
+    // A reading a minute for a week: 1,440 a day, 3,000 rows are 2.08 days: 2.
+    ["a reading a minute", 1440 * 7, ago(7), 2],
     // A table a day old with the same rate: measured over the day it has, not a week.
-    ["a reading a minute, a day of them", 1440, ago(1), 48],
-    // 2,000 a day: 36 hours, rounded down to a day.
-    ["2,000 a day", 2000 * 7, ago(7), 24],
+    ["a reading a minute, a day of them", 1440, ago(1), 2],
     // 200 a day: 15 days.
-    ["200 a day", 200 * 7, ago(7), 360],
+    ["200 a day", 200 * 7, ago(7), 15],
+    // 1,000 a day: 3 days.
+    ["1,000 a day", 1000 * 7, ago(7), 3],
     // A night a day: far more than 30 days of them fit; 30 days.
-    ["a night a day", 7, ago(7), 720],
-    // A reading a second: 3,000 rows are less than an hour; an hour.
+    ["a night a day", 7, ago(7), 30],
+    // 2,000 a day: 1.5 days, down to 1.
+    ["2,000 a day", 2000 * 7, ago(7), 1],
+    // A reading a second: less than a day's worth fits, and a day is the least there is.
     ["a reading a second", 86_400 * 7, ago(7), 1],
-    // 5,000 a day: 14.4 hours, under a day, kept in hours.
-    ["5,000 a day", 5000 * 7, ago(7), 14],
-  ])("for %s", (_what, recent, earliest, hours) => {
-    expect(defaultWindowHours(recent, earliest, now)).toBe(hours);
+  ])("for %s", (_what, recent, earliest, days) => {
+    expect(defaultWindowDays(recent, earliest, now)).toBe(days);
   });
 
   it("is none for a table with no recent records", () => {
-    expect(defaultWindowHours(0, null, now)).toBeNull();
+    expect(defaultWindowDays(0, null, now)).toBeNull();
   });
 
   it("counts a table younger than a day as a day", () => {
-    // 100 readings in the last hour: 100 a day, not 2,400.
-    expect(defaultWindowHours(100, new Date(now.getTime() - 3_600_000), now)).toBe(720);
+    // 1,000 readings in the last hour: 1,000 a day (3 days), not 24,000 (1 day).
+    expect(defaultWindowDays(1000, new Date(now.getTime() - 3_600_000), now)).toBe(3);
   });
 });
 
@@ -270,46 +278,56 @@ describe("resolve", () => {
       channel: { sourceAccount, source: "wearable", slot: "body", table: "heart_rate" },
       description: "Heart rate readings",
       fields: [
-        { name: "record_id", type: "text" },
+        // A field without a description is described by its name.
+        { name: "record_id", type: "text", description: "record_id" },
         { name: "measured_at", type: "zoned_datetime", description: "When" },
         { name: "bpm", type: "integer", description: "Beats a minute" },
-        { name: "app", type: "text" },
+        { name: "app", type: "text", description: "app" },
       ],
       time: { type: "event", field: "measured_at" },
       structureVersion: expect.stringMatching(/^s1-[0-9a-f]{16}$/),
-      defaultWindowHours: 48,
+      defaultWindowDays: 2,
     });
     const weight = await resolved(`cc1:${sourceAccount}/body/weight`);
+    // The scale as the draft declares it (`precision.scale`); 6 when it declares none.
     expect(weight.fields).toContainEqual({
       name: "kg",
       type: "quantity",
+      description: "kg",
       unit: "kg",
-      precision: 1,
+      scale: 1,
+    });
+    expect(weight.fields).toContainEqual({
+      name: "fat",
+      type: "decimal",
+      description: "fat",
+      scale: 6,
     });
     expect(weight.time).toEqual({ type: "event", field: "day" });
   });
 
   it("gives no window for a table with no recent records, or with no time", async () => {
     const { sourceAccount } = await wearable();
-    expect((await resolved(`cc1:${sourceAccount}/body/heart_rate`)).defaultWindowHours).toBeNull();
+    expect((await resolved(`cc1:${sourceAccount}/body/heart_rate`)).defaultWindowDays).toBeNull();
     const devices = await resolved(`cc1:${sourceAccount}/body/devices`);
     expect(devices.time).toEqual({ type: "none" });
-    expect(devices.defaultWindowHours).toBeNull();
+    expect(devices.defaultWindowDays).toBeNull();
   });
 
   it("measures density on records of the last 7 days only, none after now", async () => {
-    const { sourceAccount, token } = await wearable();
-    await write(core, token, [
-      // Long ago, and in the future: neither counts.
-      hrOp("old", "2026-10-01T08:00:00Z", 60),
-      hrOp("future", "2026-12-05T08:00:00Z", 60),
-      // One a day for the last 3 days.
-      hrOp("d1", "2026-11-28T09:00:00Z", 60),
-      hrOp("d2", "2026-11-29T09:00:00Z", 60),
-      hrOp("d3", "2026-11-30T09:00:00Z", 60),
-    ]);
-    // 3 records over the 2.96 days since the earliest: about one a day, so 30 days.
-    expect((await resolved(`cc1:${sourceAccount}/body/heart_rate`)).defaultWindowHours).toBe(720);
+    const { sourceAccount } = await wearable();
+    // A reading a minute for the last 2 days: 2 days.
+    await readings(sourceAccount, 2 * 86_400);
+    // A reading a second for a day a month ago, and for a day ahead: counted, they would make it 1.
+    await readings(sourceAccount, 86_400, 1, new Date(time.now.getTime() - 30 * 86_400_000), "old");
+    await readings(
+      sourceAccount,
+      86_400,
+      1,
+      new Date(time.now.getTime() + 2 * 86_400_000),
+      "ahead",
+    );
+    expect((await resolved(`cc1:${sourceAccount}/body/heart_rate`)).defaultWindowDays).toBe(2);
   });
 
   it("takes the fields a target chooses, the time field always among them, in the declared order", async () => {
@@ -531,10 +549,12 @@ describe("read", () => {
     ).toEqual({
       ok: true,
       rows: [
-        { record_id: "b", measured_at: "2026-11-30T23:01:00+08:00", bpm: 62, app: "Watch" },
-        { record_id: "c", measured_at: "2026-11-30T23:02:00+08:00", bpm: 63, app: "Watch" },
+        // An integer as decimal text, as the contract writes one.
+        { record_id: "b", measured_at: "2026-11-30T23:01:00+08:00", bpm: "62", app: "Watch" },
+        { record_id: "c", measured_at: "2026-11-30T23:02:00+08:00", bpm: "63", app: "Watch" },
       ],
       exceeded: false,
+      limitedBy: null,
       total: 2,
       withheld: [],
     });
@@ -545,7 +565,7 @@ describe("read", () => {
   it("gives the fields asked for, null for a field the table does not have", async () => {
     const { read } = await heartRate();
     const r = await read({ fields: ["bpm", "spo2"], time: { to: "2026-11-30T23:01:00+08:00" } });
-    expect(r).toMatchObject({ ok: true, rows: [{ bpm: 61, spo2: null }] });
+    expect(r).toMatchObject({ ok: true, rows: [{ bpm: "61", spo2: null }] });
   });
 
   it("says when more rows match than the limit, and how many", async () => {
@@ -554,6 +574,7 @@ describe("read", () => {
       ok: true,
       rows: [{ record_id: "a" }, { record_id: "b" }, { record_id: "c" }],
       exceeded: true,
+      limitedBy: "rows",
       total: 4,
       withheld: [],
     });
@@ -561,6 +582,62 @@ describe("read", () => {
       exceeded: false,
       total: 4,
     });
+  });
+
+  it("stops before the rows come to more bytes than asked, and says so", async () => {
+    const { read } = await heartRate();
+    const one = JSON.stringify({ record_id: "a" });
+    // The brackets and two rows with the comma between them: room for two, not three.
+    expect(await read({ fields: ["record_id"], maxBytes: 2 + one.length * 2 + 1 })).toEqual({
+      ok: true,
+      rows: [{ record_id: "a" }, { record_id: "b" }],
+      exceeded: true,
+      limitedBy: "bytes",
+      total: 4,
+      withheld: [],
+    });
+    expect(await read({ fields: ["record_id"], maxBytes: 1 })).toMatchObject({
+      rows: [],
+      limitedBy: "bytes",
+    });
+    expect(await refusal(read({ maxBytes: 0 }))).toMatchObject({ status: 400, param: "max_bytes" });
+  });
+
+  it("gives values as the contract writes them", async () => {
+    const { sourceAccount, token } = await wearable();
+    await write(core, token, [
+      {
+        intent: "update",
+        table: "body.weight",
+        external_key: { record_id: "w1" },
+        // A scale of 1: 61.25 is 61.3. A decimal with an exponent, plain; with no scale declared, 6.
+        set: { day: "2026-11-30", kg: { value: 61.25, unit: "kg" }, fat: "2.15e1" },
+      },
+      // A date-time without an offset: the zone it names gives it.
+      hrOp("z1", "2026-11-30T23:00:00[Asia/Tokyo]", 70),
+      // Without a zone either: the layout's (Asia/Shanghai).
+      hrOp("z2", "2026-11-30 22:30:00.5", 71),
+    ]);
+    const read = async (table: string) => {
+      const target = `cc1:${sourceAccount}/body/${table}`;
+      const { structureVersion } = await resolved(target);
+      const r = await core.linked.read({
+        account: "acc_ada",
+        target,
+        caller: USER,
+        structureVersion,
+        limit: 10,
+      });
+      return r.ok ? r.rows : [];
+    };
+    expect(await read("weight")).toEqual([
+      { record_id: "w1", day: "2026-11-30", kg: { value: "61.3", unit: "kg" }, fat: "21.5" },
+    ]);
+    expect((await read("heart_rate")).map((r) => [r["measured_at"], r["bpm"]])).toEqual([
+      // 14:00Z, then 14:30Z.
+      ["2026-11-30T23:00:00+09:00[Asia/Tokyo]", "70"],
+      ["2026-11-30T22:30:00.5+08:00[Asia/Shanghai]", "71"],
+    ]);
   });
 
   it("reads by the event-time index", async () => {
@@ -618,18 +695,17 @@ describe("read", () => {
       rows: [{ device_id: "w1" }, { device_id: "w2" }],
       total: 2,
     });
+    // Its rows have no event time: a range is ignored.
     expect(
-      await refusal(
-        core.linked.read({
-          account: "acc_ada",
-          target,
-          caller: USER,
-          structureVersion,
-          limit: 10,
-          time: { from: "2026-11-01T00:00:00Z" },
-        }),
-      ),
-    ).toMatchObject({ status: 400, reason: "time" });
+      await core.linked.read({
+        account: "acc_ada",
+        target,
+        caller: USER,
+        structureVersion,
+        limit: 10,
+        time: { from: "2099-01-01T00:00:00Z" },
+      }),
+    ).toEqual(r);
   });
 
   it("does not find another account's table, and refuses a limit out of range or a range not of instants", async () => {
@@ -639,7 +715,7 @@ describe("read", () => {
       code: "link_target_not_found",
     });
     expect(await refusal(read({ limit: 0 }))).toMatchObject({ status: 400, reason: "limit" });
-    expect(await refusal(read({ limit: 20_001 }))).toMatchObject({ status: 400, reason: "limit" });
+    expect(await refusal(read({ limit: 50_001 }))).toMatchObject({ status: 400, reason: "limit" });
     expect(await refusal(read({ time: { from: "2026-11-30" } }))).toMatchObject({ reason: "time" });
     expect(sourceAccount).toMatch(/^sa_/);
   });
@@ -688,10 +764,11 @@ describe("read, filtered for the caller", () => {
     expect(await read(AGENT)).toEqual({
       ok: true,
       rows: [
-        { record_id: "a", bpm: 61 },
-        { record_id: "d", bpm: 64 },
+        { record_id: "a", bpm: "61" },
+        { record_id: "d", bpm: "64" },
       ],
       exceeded: false,
+      limitedBy: null,
       total: 2,
       withheld: [
         {
@@ -730,8 +807,8 @@ describe("read, filtered for the caller", () => {
     }));
     expect(await read(AGENT)).toMatchObject({
       rows: [
-        { record_id: "a", bpm: 61 },
-        { record_id: "b", bpm: 62 },
+        { record_id: "a", bpm: "61" },
+        { record_id: "b", bpm: "62" },
         { record_id: "c", bpm: null },
         { record_id: "d", bpm: null },
       ],
@@ -753,6 +830,7 @@ describe("read, filtered for the caller", () => {
       ok: true,
       rows: [],
       exceeded: false,
+      limitedBy: null,
       total: 0,
       withheld: [{ fields: null, from: null, to: null, reason: "not shared with agents" }],
     });
@@ -795,7 +873,8 @@ describe("channels and their tables", () => {
           lastSyncAt: "2026-12-01T08:01:00.000Z",
           error: null,
           connections: 1,
-          tables: 5,
+          // Those that can be linked.
+          tables: ["devices", "heart_rate", "weight"],
         },
       ],
       connectable,
@@ -834,12 +913,14 @@ describe("channels and their tables", () => {
     expect(hr).toEqual({
       slot: "body",
       name: "heart_rate",
+      table: "heart_rate",
       description: "Heart rate readings",
       fields: resolvedHr.fields,
       linkable: true,
       time: { type: "event", field: "measured_at" },
       target: `cc1:${sourceAccount}/body/heart_rate`,
       structureVersion: resolvedHr.structureVersion,
+      defaultWindowDays: resolvedHr.defaultWindowDays,
     });
     expect(view.tables.find((t) => t.name === "battery")).toMatchObject({
       linkable: false,
@@ -855,6 +936,55 @@ describe("channels and their tables", () => {
     expect(await refusal(core.linked.tables("acc_ada", sourceAccount, NARROW))).toMatchObject({
       status: 403,
     });
+  });
+
+  it("gives each table's default window, as resolving its target does, in one statement", async () => {
+    await start();
+    const { sourceAccount } = await wearable();
+    await readings(sourceAccount, 2 * 86_400);
+    statements.length = 0;
+    const view = await core.linked.tables("acc_ada", sourceAccount, USER);
+    const windows = statements.filter((st) => st.sql.includes("cross join lateral"));
+    expect(windows).toHaveLength(1);
+    expect(view.tables.flatMap((t) => (t.linkable ? [[t.name, t.defaultWindowDays]] : []))).toEqual(
+      [
+        ["devices", null],
+        ["heart_rate", 2],
+        ["weight", null],
+      ],
+    );
+  });
+
+  it("names a table by its layout slot too when another slot has a table of that name", async () => {
+    await start();
+    const { sourceAccount, token } = await wearable();
+    const made = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: {
+        document: {
+          slot: "spare",
+          base_version: null,
+          timezone: "UTC",
+          tables: [bodyTables[2], { ...bodyTables[1], name: "scale" }],
+        },
+      },
+    });
+    expect(made.status).toBe(200);
+    const view = await core.linked.tables("acc_ada", sourceAccount, USER);
+    expect(view.tables.filter((t) => t.linkable).map((t) => t.table)).toEqual([
+      "body.devices",
+      "heart_rate",
+      "weight",
+      "spare.devices",
+      "scale",
+    ]);
+    expect((await core.linked.channels("acc_ada", USER)).connected[0]?.tables).toEqual([
+      "body.devices",
+      "heart_rate",
+      "weight",
+      "spare.devices",
+      "scale",
+    ]);
   });
 
   it("marks registered links whose table's structure is not the one they were added with", async () => {
@@ -973,10 +1103,10 @@ describe("capabilities", () => {
   it("lists the calls served, the target format and the read limit", async () => {
     await start();
     expect(core.linked.capabilities()).toEqual({
-      version: 1,
+      interfaceVersions: [1],
+      calls: ["resolve", "read", "catalog", "channels", "channel_tables"],
       targetFormat: "cc1",
-      calls: ["resolve", "read", "catalog", "channels.list", "channels.tables"],
-      limits: { maxReadRows: 20_000 },
+      limits: { maxReadRows: 50_000 },
     });
   });
 });

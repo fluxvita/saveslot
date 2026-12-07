@@ -32,8 +32,11 @@ export {
   type ChannelTablesView,
   type ConnectableChannel,
   type ConnectedChannel,
-  defaultWindowHours,
+  defaultWindowDays,
   formatTarget,
+  LINKED_CALLS,
+  LINKED_INTERFACE_VERSIONS,
+  type LinkedCall,
   type LinkedCaller,
   type LinkedCapabilities,
   type LinkedField,
@@ -59,6 +62,7 @@ export {
   type Withheld,
   type Withholding,
 } from "./linked.ts";
+export { LINKED_TEXT_MAX } from "./linked-http.ts";
 export {
   CoreError,
   displayName,
