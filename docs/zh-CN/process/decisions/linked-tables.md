@@ -54,7 +54,7 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 | 加一张外部只读表 | `add_table` | 能 | 能（需 `saveslot.schema`） | 不能 |
 | 删 | `drop_table` | 能提交，待确认 | 能提交，待确认 | 能提交，待确认（在它能访问的 slot 里） |
 | 改指向 | `change_link_target`（新） | 能（第 2 节「改指向要重新解析字段」） | 能（同左，需 `saveslot.schema`） | 不能 |
-| 改表的说明、别名 | `change_description`、`change_aliases` | 能 | 能 | 能（在它能访问的 slot 里） |
+| 改表的说明、别名 | `change_description`、`change_aliases` | 能 | 能（需 `saveslot.schema`） | 能（需 `saveslot.schema`，在它能访问的 slot 里） |
 
 - **为什么受限的连接不能加**：外部只读表登记在它能访问的 slot 里，它就读得到通道的数据，等于放宽了它自己的范围。放宽范围只能由用户本人，或本来就能看全部的连接做。报 `insufficient_scope`，`required_scope: "all_slots"`，顺序照「提交 schema 草稿」现有的写法：没有 `saveslot.schema` 的先报缺它，有了但范围受限的再报 `all_slots`（与范围受限的凭证新建 slot 同一个先例）。
 - **加归进现有的 `auto_apply` 类别 `add_table`**，不另加类别。每个 slot 的策略是日志里写下的全文，另加一个类别的话，已有的 slot 策略里都没有它，加外部只读表在这些 slot 上就都要确认。归进 `add_table`：默认策略里本来开着，直接生效；用户关掉了 `add_table` 的 slot，加它也要确认，与他关掉的本意一致。
@@ -75,7 +75,7 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 | 时机 | 内核给提供方 | 提供方给内核 |
 |---|---|---|
 | 编译（加表、改指向） | `target`；租户；提交方（主体 ID、是用户会话还是连接、连接的 Slot 范围） | 字段、类型、单位、时间类型、结构版本、缺省读取窗口；或拒绝及原因 |
-| 读 | `target`；租户；调用方（同上）；业务时间范围；要的字段；上限 | 行；被过滤掉的部分的说明；或不可用 |
+| 读 | `target`；登记时的结构版本（编译结果里 `link` 的结构版本）；租户；调用方（同上）；业务时间范围；要的字段；上限 | 按那个结构版本给的行；被过滤掉的部分的说明；或「这个结构版本给不了了」（附提供方现在的结构版本）；或不可用 |
 
 - **编译时的解析在写事务之外做**，带超时（初值 5 秒，与读同一个值，放进 08-open-questions「接口的数值与细则」）。写入串行（02-architecture「进程、单写者、串行写」），一次网络调用放进写事务会让这个租户的所有写入都等它。解析在提交草稿的请求进入写队列之前完成，结果作为这次编译的输入；超时或被拒，整份草稿拒绝，原因原样交回。
 - **解析失败怎么报**：
@@ -119,9 +119,16 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 
 外部只读表没有历史、没有事项、没有源数据：`history`（`timeline`、`as_of`、`changes`）、`pending`、`sources` 指向它时报 `invalid_argument`（`reason: "linked_table"`）。不用 `not_in_this_version`：那意味着以后会有，而外部只读表在内核里永远没有历史。
 
+### 读时按登记的结构版本
+
+源头的表结构会变（第 10 节）。读的时候内核把登记时的结构版本一起交给提供方：
+
+- **提供方能按那个版本给，就照旧给**：源头结构变新了，已有的外部只读表照常能读，不用人去动。
+- **那个版本给不了了**：提供方回「这个结构版本给不了了」，附它现在的结构版本；内核报 `invalid_argument`（`reason: "linked_structure_changed"`），附 `table`、登记时的结构版本与提供方现在的结构版本，提示用 `change_link_target` 重新解析（按第 2 节的规则判断要不要确认）。不可重试：等一等不会好，改一下指向就好，与 `linked_table` 是一个思路。
+
 ### 提供方给回的东西内核用不了
 
-解析时提供方给回的表定义内核用不了（没有字段、字段重名、事件类表的时间字段不是日期或时刻类型、缺单位或精度），或者读时给回的行和编译结果的类型对不上：报 `internal`，附 `incident`（04-contract：服务端内部错误）。在调用方看来提供方是服务端的一部分，这是它的缺陷，调用方自己改不了。哪里不对记进服务日志，不放进应答。不用 `linked_unsupported`：那是「接口版本不支持这次调用」。
+解析时提供方给回的表定义内核用不了（没有字段、字段重名、事件类表的时间字段不是日期或时刻类型、缺单位或精度），或者读时提供方声称按登记的结构版本给、给回的行却和编译结果的类型对不上：报 `internal`，附 `incident`（04-contract：服务端内部错误）。在调用方看来提供方是服务端的一部分，这是它的缺陷，调用方自己改不了。哪里不对记进服务日志，不放进应答。不用 `linked_unsupported`：那是「接口版本不支持这次调用」；也不用 `linked_structure_changed`：那是提供方明说给不了那个版本。
 
 ### 提供方不可用
 
@@ -155,6 +162,7 @@ Agent 要加外部只读表，先得知道有哪些通道、每条通道有哪�
 ### 提供方接口
 
 - 内核向提供方的调用走内网 HTTP，接口写成 JSON Schema，附一致性用例：解析 `target`、读行、批量取目录信息、列通道、列表。
+- **读带登记时的结构版本**：读的调用带编译结果里记下的结构版本，提供方要么按它给行，要么明说「这个结构版本给不了了」并附现在的版本（第 3 节「读时按登记的结构版本」）；写进 JSON Schema 与一致性用例。
 - **版本与能力**：内核与提供方分开发布，新内核会遇到旧提供方。接口带版本与能力的交换：内核先问提供方支持哪些调用，提供方遇到不认识的调用明确回答「不支持」，内核报 `unavailable`（`reason: "linked_unsupported"`），不因为对方旧而出怪错。写进 JSON Schema 与一致性用例。
 - **服务间凭证**：两边配置同一个密钥（提供方地址与密钥在服务器配置里），请求里带租户与调用方；提供方信任内核给的身份，靠的就是这个密钥。本机模式默认不配置。
 - 提供方的实现不在内核里，内核也不依赖它（02-architecture §11 的依赖方向不变）。
@@ -187,8 +195,8 @@ Agent 要加外部只读表，先得知道有哪些通道、每条通道有哪�
 |---|---|
 | 表的种类 | `kind` 加 `linked`；`catalog` 结果标出 |
 | 读取标记 | `linked`、`linked_filtered` |
-| 错误原因 | `too_large` 加 `linked`；`unavailable` 加 `linked_unreachable`、`linked_not_configured`、`linked_unsupported`；`invalid_argument` 加 `linked_table`；`validation_failed` 的明细码加 `link_target_not_found`、`link_refused`、`linked_structure`；提供方给回的定义或行用不了报 `internal` |
-| schema 改动 | 改动码 `change_link_target`：类别 `metadata`（不建物理表），在 `SchemaChangeCode` 里排在表一组的 `drop_external_key` 之后（这决定它在 `schema.compiled` 的 `changes` 里的次序）；改动表里它的 `auto_apply` 类别是 `add_table`，只在原有字段全都保留、类型与单位不变时给 `auto: true`，否则没有类别、要确认。外部只读表上的写、撤销、`undo`、结构改动（除加、删、改指向）拒绝 |
+| 错误原因 | `too_large` 加 `linked`；`unavailable` 加 `linked_unreachable`、`linked_not_configured`、`linked_unsupported`；`invalid_argument` 加 `linked_table`、`linked_structure_changed`；`validation_failed` 的明细码加 `link_target_not_found`、`link_refused`、`linked_structure`；提供方给回的定义或行用不了报 `internal` |
+| schema 改动 | 改动码 `change_link_target`：类别 `metadata`（不建物理表），在 `SchemaChangeCode` 里排在表一组的 `drop_external_key` 之后（这决定它在 `schema.compiled` 的 `changes` 里的次序）；改动表里它的 `auto_apply` 类别是 `add_table`，只在原有字段全都保留、类型与单位不变时给 `auto: true`，否则没有类别、要确认。外部只读表上的写、撤销、`undo`、结构改动（除加、删、改指向、改表的说明与别名）拒绝 |
 | 通道管理 | 契约操作 `channels.list`、`channels.tables`；HTTP 与 MCP（`saveslot_channels`）各有一个入口 |
 
 加的都是枚举取值与新操作，契约升次版本号（02-architecture §6：加枚举取值抬次版本号，调用方要容忍不认识的取值）。
@@ -222,5 +230,5 @@ Agent 要加外部只读表，先得知道有哪些通道、每条通道有哪�
 
 已定（原待定项）：
 
-- **源头的表结构变了**：读时只按编译结果的字段要，提供方没有的字段给空，类型对不上时报 `internal`（第 3 节「提供方给回的东西内核用不了」）；`channels.tables` 标出源头结构比登记时新的外部只读表，由 Agent 或用户决定是否 `change_link_target`，按第 2 节的规则判断要不要确认。内核不需要提供方另给「结构变了」的信号。
+- **源头的表结构变了**：读时内核把登记时的结构版本交给提供方，只按编译结果的字段要，提供方没有的字段给空；提供方能按那个版本给就照旧给，给不了就回「这个结构版本给不了了」，内核报 `linked_structure_changed`，提示改指向；提供方声称按那个版本给、类型却对不上，报 `internal`（第 3 节「读时按登记的结构版本」「提供方给回的东西内核用不了」）。`channels.tables` 标出源头结构比登记时新的外部只读表，由 Agent 或用户决定是否 `change_link_target`，按第 2 节的规则判断要不要确认。
 - **还可以连接的通道**：给名字、能提供哪些表、去哪里连接（第 4 节）。
