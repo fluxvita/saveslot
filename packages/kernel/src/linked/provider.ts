@@ -56,7 +56,8 @@ export type LinkedResolveAnswer =
   | { readonly outcome: "refused"; readonly reason: string }
   | LinkedUnreachable
   | LinkedUnsupported
-  | LinkedKeyRefused;
+  | LinkedKeyRefused
+  | LinkedAnswerShape;
 
 /** Not reached in time, or not at all: try again later (`retry_after` in seconds). */
 export interface LinkedUnreachable {
@@ -76,6 +77,14 @@ export interface LinkedUnsupported {
  */
 export interface LinkedKeyRefused {
   readonly outcome: "key_refused";
+}
+
+/**
+ * A provider client found the provider's answer not of the interface's shape (an HTTP client
+ * reading its body): the provider's defect, said by an answer, never by throwing.
+ */
+export interface LinkedAnswerShape {
+  readonly outcome: "answer_shape";
 }
 
 /** A row as the provider gives it: by field name, in the structure version asked for. */
@@ -109,7 +118,8 @@ export type LinkedReadAnswer =
   | { readonly outcome: "target_not_found" }
   | LinkedUnreachable
   | LinkedUnsupported
-  | LinkedKeyRefused;
+  | LinkedKeyRefused
+  | LinkedAnswerShape;
 
 /** A channel of the account, connected or one it could connect (linked-tables decision §4). */
 export interface LinkedChannel {
@@ -158,6 +168,7 @@ export interface LinkedProvider {
     | LinkedUnreachable
     | LinkedUnsupported
     | LinkedKeyRefused
+    | LinkedAnswerShape
   >;
   /** A channel's tables. */
   channelTables(input: {
@@ -170,6 +181,7 @@ export interface LinkedProvider {
     | LinkedUnreachable
     | LinkedUnsupported
     | LinkedKeyRefused
+    | LinkedAnswerShape
   >;
 }
 

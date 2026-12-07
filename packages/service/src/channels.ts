@@ -9,6 +9,7 @@ import {
   callerOf,
   type LinkedChannelTable,
   type LinkedProvider,
+  LinkedResolutionMalformed,
   type OpsContext,
   registeredLinkedTables,
   type TenantStore,
@@ -33,12 +34,30 @@ function providerOf(t: ServedTenant, ctx: OpsContext): LinkedProvider {
   return p;
 }
 
+/**
+ * A call of the provider's: anything it throws is its defect, and nothing of it travels on (02
+ * «提供方给回的东西内核用不了»): `provider_error`, with the kernel's fixed message.
+ */
+async function asked<A>(call: () => Promise<A>): Promise<A> {
+  try {
+    return await call();
+  } catch {
+    throw new LinkedResolutionMalformed("provider_error");
+  }
+}
+
 /** The port's answer that is not a result, as the contract's error. */
 function refusal(
   a:
     | { readonly outcome: "unreachable"; readonly retry_after: number }
-    | { readonly outcome: "unsupported" },
+    | { readonly outcome: "unsupported" }
+    | { readonly outcome: "key_refused" }
+    | { readonly outcome: "answer_shape" },
 ): never {
+  // The deployment's key refused, or an answer not of the interface's shape: the deployment's or
+  // the provider's defect, `internal` with the problem in the service log (02 «服务间凭证»).
+  if (a.outcome === "key_refused" || a.outcome === "answer_shape")
+    throw new LinkedResolutionMalformed(a.outcome);
   if (a.outcome === "unreachable")
     throw new ContractError("unavailable", "the provider of linked tables was not reached", {
       reason: "linked_unreachable",
@@ -64,7 +83,9 @@ function keysOnly(params: unknown, allowed: ReadonlySet<string>): Record<string,
 export async function channelsList(t: ServedTenant, ctx: OpsContext, params: unknown) {
   keysOnly(params, PARAMS_LIST);
   const p = providerOf(t, ctx);
-  const a = await p.channels({ tenant: t.tenant, caller: callerOf(ctx.actor, ctx.visibility) });
+  const a = await asked(() =>
+    p.channels({ tenant: t.tenant, caller: callerOf(ctx.actor, ctx.visibility) }),
+  );
   if (a.outcome !== "channels") refusal(a);
   return { channels: a.channels };
 }
@@ -105,11 +126,13 @@ export async function channelsTables(
       param: "channel",
     });
   const p = providerOf(t, ctx);
-  const a = await p.channelTables({
-    tenant: t.tenant,
-    channel,
-    caller: callerOf(ctx.actor, ctx.visibility),
-  });
+  const a = await asked(() =>
+    p.channelTables({
+      tenant: t.tenant,
+      channel,
+      caller: callerOf(ctx.actor, ctx.visibility),
+    }),
+  );
   if (a.outcome === "not_found")
     throw new ContractError("not_found", "no such channel", {
       reason: "channel",

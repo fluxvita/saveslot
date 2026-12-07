@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import { fakeLinkedProvider } from "@fluxvita/saveslot-contract/linked-provider/fake";
 import { checkResolution, LinkedResolutionMalformed } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { HttpLinkedProvider, LinkedProviderKeyRefused } from "./linked-http.ts";
+import { HttpLinkedProvider } from "./linked-http.ts";
 
 type Reply = { status: number; body?: unknown; headers?: Record<string, string>; hang?: boolean };
 const CALLER = { principal: `u_${"1".repeat(26)}` as never, kind: "user" as const, allSlots: true };
@@ -178,9 +178,11 @@ describe("HttpLinkedProvider", () => {
     expect(await resolve(p)).toEqual({ outcome: "not_found" });
   });
 
-  it("the key refused: the deployment's, thrown", async () => {
+  it("the key refused (401, 403): the key_refused answer, never a throw", async () => {
     replies = { capabilities: [{ status: 401 }] };
-    await expect(resolve(provider())).rejects.toBeInstanceOf(LinkedProviderKeyRefused);
+    expect(await resolve(provider())).toEqual({ outcome: "key_refused" });
+    replies = { capabilities: [CAPS], resolve: [{ status: 403 }] };
+    expect(await resolve(provider())).toEqual({ outcome: "key_refused" });
   });
 
   it.each([
@@ -195,12 +197,10 @@ describe("HttpLinkedProvider", () => {
     ],
     ["a reason that is not text", { outcome: "refused", reason: 7 }],
   ] as const)(
-    "an answer not of the interface's shape (%s): the provider's defect",
+    "an answer not of the interface's shape (%s): the answer_shape answer, never a throw",
     async (_, body) => {
       replies = { capabilities: [CAPS], resolve: [{ status: 200, body }] };
-      const e = await resolve(provider()).catch((x: unknown) => x);
-      expect(e).toBeInstanceOf(LinkedResolutionMalformed);
-      expect((e as LinkedResolutionMalformed).problem).toBe("answer_shape");
+      expect(await resolve(provider())).toEqual({ outcome: "answer_shape" });
     },
   );
 
@@ -242,8 +242,8 @@ describe("HttpLinkedProvider", () => {
     expect(await ask()).toEqual({ outcome: "structure_unavailable", current_version: "2" });
     // The target gone at the provider (a channel disconnected).
     expect(await ask()).toEqual({ outcome: "target_not_found" });
-    // More rows than asked for: the provider's defect.
-    await expect(ask()).rejects.toBeInstanceOf(LinkedResolutionMalformed);
+    // More rows than asked for: the provider's defect, as the port's answer.
+    expect(await ask()).toEqual({ outcome: "answer_shape" });
   });
 
   it("against the fake provider the conformance kit passes: every call read, its resolution one the kernel compiles", async () => {

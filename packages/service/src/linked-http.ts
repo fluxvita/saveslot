@@ -61,11 +61,6 @@ const FIELD_TYPES: ReadonlySet<string> = new Set([
   "quantity",
 ]);
 
-/** The key was refused: the deployment's configuration, not the caller's. */
-export class LinkedProviderKeyRefused extends Error {
-  override readonly name = "LinkedProviderKeyRefused";
-}
-
 export interface HttpLinkedProviderOptions {
   /** The provider's base address (`https://…`, no trailing slash needed). */
   readonly url: string;
@@ -177,6 +172,7 @@ function retryAfterOf(h: string | null): number {
 type Answer =
   | { readonly kind: "ok"; readonly body: Record<string, unknown> }
   | { readonly kind: "unknown_call" }
+  | { readonly kind: "key_refused" }
   | { readonly kind: "unreachable"; readonly retry_after: number };
 
 /** The `LinkedProvider` port over the provider's internal HTTP interface. */
@@ -218,9 +214,10 @@ export class HttpLinkedProvider implements LinkedProvider {
     } catch {
       return { kind: "unreachable", retry_after: DEFAULT_RETRY_AFTER };
     }
+    // The key refused: the deployment's configuration, said as the port's answer (02 «服务间凭证»).
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel();
-      throw new LinkedProviderKeyRefused("the provider refused the key");
+      return { kind: "key_refused" };
     }
     if (res.status === 404 || res.status === 501) {
       await res.body?.cancel();
@@ -253,11 +250,16 @@ export class HttpLinkedProvider implements LinkedProvider {
   /** The calls the provider supports, asked when not kept or `again`; undefined: not reached. */
   async #capabilities(
     again: boolean,
-  ): Promise<{ readonly calls: ReadonlySet<Call> } | { readonly retry_after: number }> {
+  ): Promise<
+    | { readonly calls: ReadonlySet<Call> }
+    | { readonly retry_after: number }
+    | { readonly key_refused: true }
+  > {
     const kept = this.#caps;
     if (!again && kept !== undefined && this.#now() < kept.until) return { calls: kept.calls };
     const a = await this.#request("GET", "capabilities");
     if (a.kind === "unreachable") return { retry_after: a.retry_after };
+    if (a.kind === "key_refused") return { key_refused: true };
     if (a.kind === "unknown_call") return bad();
     const versions = Array.isArray(a.body["interface_versions"])
       ? a.body["interface_versions"]
@@ -285,23 +287,27 @@ export class HttpLinkedProvider implements LinkedProvider {
     | { readonly outcome: "body"; readonly body: Record<string, unknown> }
     | { readonly outcome: "unsupported" }
     | { readonly outcome: "unreachable"; readonly retry_after: number }
+    | { readonly outcome: "key_refused" }
   > {
     let caps = await this.#capabilities(false);
     if ("retry_after" in caps) return { outcome: "unreachable", retry_after: caps.retry_after };
+    if ("key_refused" in caps) return { outcome: "key_refused" };
     if (!caps.calls.has(call)) return { outcome: "unsupported" };
     for (;;) {
       const a = await this.#request("POST", call, body, maxBytes);
       if (a.kind === "ok") return { outcome: "body", body: a.body };
       if (a.kind === "unreachable") return { outcome: "unreachable", retry_after: a.retry_after };
+      if (a.kind === "key_refused") return { outcome: "key_refused" };
       // Not known after all: its capabilities asked again at once, once until they expire.
       if (this.#caps?.reasked === true) return { outcome: "unsupported" };
       caps = await this.#capabilities(true);
       if ("retry_after" in caps) return { outcome: "unreachable", retry_after: caps.retry_after };
+      if ("key_refused" in caps) return { outcome: "key_refused" };
       if (!caps.calls.has(call)) return { outcome: "unsupported" };
     }
   }
 
-  async resolve(input: {
+  async #resolve(input: {
     readonly tenant: string;
     readonly target: string;
     readonly caller: LinkedCaller;
@@ -326,7 +332,7 @@ export class HttpLinkedProvider implements LinkedProvider {
     }
   }
 
-  async read(input: Parameters<LinkedProvider["read"]>[0]): Promise<LinkedReadAnswer> {
+  async #read(input: Parameters<LinkedProvider["read"]>[0]): Promise<LinkedReadAnswer> {
     const r = await this.#call(
       "read",
       {
@@ -361,7 +367,7 @@ export class HttpLinkedProvider implements LinkedProvider {
     }
   }
 
-  async channels(input: Parameters<LinkedProvider["channels"]>[0]) {
+  async #channels(input: Parameters<LinkedProvider["channels"]>[0]) {
     const r = await this.#call("channels", {
       tenant: input.tenant,
       caller: callerOut(input.caller),
@@ -372,7 +378,7 @@ export class HttpLinkedProvider implements LinkedProvider {
     return { outcome: "channels" as const, channels: list.map(channelOf) };
   }
 
-  async channelTables(input: Parameters<LinkedProvider["channelTables"]>[0]) {
+  async #channelTables(input: Parameters<LinkedProvider["channelTables"]>[0]) {
     const r = await this.#call("channel_tables", {
       tenant: input.tenant,
       channel: input.channel,
@@ -383,6 +389,34 @@ export class HttpLinkedProvider implements LinkedProvider {
     if (b["outcome"] === "not_found") return { outcome: "not_found" as const };
     if (b["outcome"] !== "tables" || !Array.isArray(b["tables"])) return bad();
     return { outcome: "tables" as const, tables: b["tables"].map(channelTableOf) };
+  }
+
+  // The port's calls: an answer not of the interface's shape is said as the port's answer, never
+  // thrown (a provider's throw is its own defect, `provider_error`: kernel `resolveLinks`).
+  resolve(input: Parameters<LinkedProvider["resolve"]>[0]): Promise<LinkedResolveAnswer> {
+    return shaped(() => this.#resolve(input));
+  }
+  read(input: Parameters<LinkedProvider["read"]>[0]): Promise<LinkedReadAnswer> {
+    return shaped(() => this.#read(input));
+  }
+  channels(input: Parameters<LinkedProvider["channels"]>[0]) {
+    return shaped(() => this.#channels(input));
+  }
+  channelTables(input: Parameters<LinkedProvider["channelTables"]>[0]) {
+    return shaped(() => this.#channelTables(input));
+  }
+}
+
+/** A call whose answer was read as not of the interface's shape: the `answer_shape` answer. */
+async function shaped<A>(
+  call: () => Promise<A>,
+): Promise<A | { readonly outcome: "answer_shape" }> {
+  try {
+    return await call();
+  } catch (e) {
+    if (e instanceof LinkedResolutionMalformed && e.problem === "answer_shape")
+      return { outcome: "answer_shape" };
+    throw e;
   }
 }
 

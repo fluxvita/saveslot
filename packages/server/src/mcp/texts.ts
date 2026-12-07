@@ -537,7 +537,7 @@ export const CHANNELS = {
     "It reads no records: a linked table's rows are read like any table's.",
     "Use it when the user asks what data they have connected, or to find the target of a table to add.",
     {
-      text: "A table is added as a linked table with saveslot_schema_draft.",
+      text: "Each table comes with its target and its `link` ready made: one saveslot_schema_draft with an entry per table adds a whole channel to a slot.",
       needs: "saveslot_schema_draft",
     },
   ],
@@ -629,6 +629,19 @@ export const INSTRUCTIONS = {
         text: "Cancel a deletion with saveslot_resolve only when the user asks for it.",
         later: "P3",
         needs: ["saveslot_delete", "saveslot_resolve"],
+      },
+    ],
+    [
+      {
+        // Connected sources (05 §9 «服务器的 instructions»): how much of a source to take, and when
+        // to ask; the agreement before a slot change that takes effect at once still holds.
+        text: "Sources the user has connected (saveslot_channels): when one fits what a slot is for, take all of its tables into that slot, in one draft; when two record the same kind of thing, take both, under different table names. Ask the user whether a source belongs only when you cannot tell. The draft is a slot change like any other: submit it after the user agrees.",
+        needs: ["saveslot_channels", "saveslot_schema_draft"],
+        range: "all",
+      },
+      {
+        text: "When a slot would gain from a source the user has not connected yet, name a few, each with the page where they connect it (`connect_at`).",
+        needs: "saveslot_channels",
       },
     ],
     [
