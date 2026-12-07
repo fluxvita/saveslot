@@ -42,6 +42,7 @@ import { type RestorePoint, restoreAt, seenOfVer } from "../store/restore-point.
 import { dateInZone, type Interval, type IntervalSet, nextDay, startOfDay } from "../time/index.ts";
 import {
   changesIn,
+  readableAfter,
   rowChangedAfter,
   stretchesOf,
   stretchOf,
@@ -479,7 +480,8 @@ async function stateWhenWritten(
   if (stretch !== undefined) {
     const now = await rowVersions(tx, verTableOf(t), id);
     if (!(await rowChangedAfter(tx, t.id, id, now, stretches, from))) return r;
-    return { ...r, state: "changed", reason: "deleted", since: stretch.to as unknown as OpNumber };
+    const since = readableAfter(stretches, from) as number;
+    return { ...r, state: "changed", reason: "deleted", since: since as OpNumber };
   }
   // Seen before a stretch: the row's versions inside one have no cells to read the values at
   // (01-objects «版本标记 `ver`»: changes outside the stretch are told from the cells as before);
@@ -509,11 +511,12 @@ async function stateWhenWritten(
     }
   }
   // A change inside a stretch after the version seen (told from the event heads there,
-  // `changesIn`): its values are read where they are readable again, at the stretch's end c, and the
-  // change is taken to start there, as for a version seen inside one (02-integrity «执行过的删除抹去的
-  // 区段里看到的版本»).
+  // `changesIn`): its values are read where they are readable again, at the end of the stretches
+  // holding it (`readableAfter`: c, or a later c where two deletions' stretches overlap), and the
+  // change is taken to start there, as for a version seen inside one (02-integrity
+  // «所见版本落在已执行的删除抹掉的段里»).
   for (const op of await changesIn(tx, t.id, id, stretches, from)) {
-    const end = stretchOf(stretches, op)?.to;
+    const end = readableAfter(stretches, op);
     if (end !== undefined && !later.includes(end)) later.push(end);
   }
   later.sort((a, b) => a - b);

@@ -1111,6 +1111,68 @@ describe("a candidate made effective by one deletion, its source deleted by anot
   );
 });
 
+describe("two deletions' stretches overlap", () => {
+  /**
+   * `cafeThenPark`'s writes, then #16 the amount 15; S1 (the cafe) and S2 (the park) deleted, both
+   * confirmed, then both carried out: stretches [10, c1) and [13, c2), c1 inside the second.
+   */
+  async function overlapping() {
+    const r7 = await w(
+      [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+      "lunch at home",
+    );
+    const row = r7.ops[0].target.row as string;
+    const r10 = await w(
+      [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+      "it was the cafe, said by S1",
+    );
+    const r13 = await w(
+      [{ intent: "update", table: "lunches", row, ver: r10.ops[0].ver, set: { place: "park" } }],
+      "no, the park, said by S2",
+      O,
+    );
+    const r16 = await w(
+      [{ intent: "update", table: "lunches", row, ver: r13.ops[0].ver, set: { amount: "15" } }],
+      "15 in all",
+    );
+    const d1 = await deleteSaid("it was the cafe, said by S1");
+    const d2 = await deleteSaid("no, the park, said by S2");
+    return {
+      deletion: d2,
+      also: [d1],
+      x: { row, r7, r16, c1: d1.seq as number, c2: d2.seq as number },
+    };
+  }
+
+  it(
+    "a premise on a ver before both, and one inside both: an answer, the change taken from the later c",
+    async () => {
+      type X = { row: string; r7: Any; r16: Any; c1: number; c2: number };
+      const probe = async (x: X) => ({
+        before: await premiseOf(x, x.r7.ops[0].ver),
+        inside: await premiseOf(x, x.r16.ops[0].ver),
+      });
+      const [before, after, { erased, after: x }] = await twice(overlapping, probe);
+      // The stretches overlap: c1 lies in the second.
+      const [a, b] = erased.map((e) => [Number(e["o"]), Number(e["c"])]) as [number, number][];
+      expect(erased).toHaveLength(2);
+      expect(a?.[1]).toBe(x.c1);
+      expect((b?.[0] as number) < x.c1 && x.c1 < (b?.[1] as number)).toBe(true);
+      expect(before).toEqual({
+        before: { state: "changed", since: 10, reason: "update" },
+        inside: { state: "changed", since: x.c2, reason: "deleted" },
+      });
+      // 02-integrity «所见版本落在已执行的删除抹掉的段里»: changed from c, here the end of both
+      // stretches (c2): c1 lies in the second, where the row has no cell.
+      expect(after).toEqual({
+        before: { state: "changed", since: x.c2, reason: "deleted" },
+        inside: { state: "changed", since: x.c2, reason: "deleted" },
+      });
+    },
+    T,
+  );
+});
+
 describe("same value and conflicts read the log, not the cells", () => {
   it(
     "an older ver in the stretch: the value seen again is no change, an untouched field merges",
