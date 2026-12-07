@@ -3,7 +3,9 @@
 // - `pending_items`: the open pending items there and when the oldest was opened, counted as
 //   `pending` lists them (the same items, the same range);
 // - `schema_updated`: the version the caller last read of the slot (04-contract §2 «什么算读到 sv»,
-//   by actor and task as the `sv` fallback has it) is behind the current one, and what changed since.
+//   by actor and task as the `sv` fallback has it) is behind the current one, and what changed since;
+// - `deletion_overdue`: a deletion there whose grace period is over and whose tombstone is not
+//   recorded yet (02-architecture «物理删除按时执行»), until it is.
 
 import type { CompiledSchema, PrincipalId } from "@fluxvita/saveslot-contract-core";
 import { lastRead, readBufferOf } from "../audit/index.ts";
@@ -112,6 +114,43 @@ export async function pendingItemsNotices(
         count: x.count,
         oldest_opened_at: x.oldest,
       }));
+  });
+}
+
+export interface DeletionOverdueNotice {
+  readonly code: "deletion_overdue";
+  readonly slot: string;
+  /** The deletion's ID, the same as its `deletion` item's. */
+  readonly item: string;
+}
+
+/**
+ * The `deletion_overdue` notices of a call: one for each deletion still pending in a slot it
+ * involves whose due time is not after `now`, the one due first first (then by ID), at most three.
+ * The slot is its confirmation's (its `deletion` item is derived from the deletion, 09 §5.9).
+ */
+export async function deletionOverdueNotices(
+  store: TenantStore,
+  visibility: Visibility,
+  refs: NoticeRefs,
+  now: string,
+): Promise<DeletionOverdueNotice[]> {
+  return store.read(async (tx) => {
+    const slots = await visibleSlots(tx, visibility);
+    const ids = await involved(tx, slots, refs);
+    if (ids.size === 0) return [];
+    const r = await tx.query<{ id: string; slot_id: string }>(
+      `SELECT d.id, e.slot AS slot_id FROM deletions d JOIN events e ON e.seq = d.confirmed_seq
+        WHERE d.state = 'pending' AND d.due_at <= $2 AND e.slot = ANY($1)
+        ORDER BY d.due_at, d.id LIMIT ${MAX_NOTICES}`,
+      [[...ids], now] as never,
+    );
+    const nameOf = new Map(slots.map((s) => [s.slot, s.name]));
+    return r.rows.map((x) => ({
+      code: "deletion_overdue" as const,
+      slot: nameOf.get(x.slot_id as never) ?? x.slot_id,
+      item: x.id,
+    }));
   });
 }
 

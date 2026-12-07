@@ -12,6 +12,7 @@ import {
   createOpsContext,
   type DeletionBinding,
   type DeletionPreview,
+  deletionOverdueNotices,
   effectOf,
   exportLog,
   type Fit,
@@ -173,6 +174,7 @@ async function withNotices(
       refs,
     )),
     ...(await pendingItemsNotices(t.store, ctx.visibility, refs)),
+    ...(await deletionOverdueNotices(t.store, ctx.visibility, refs, ctx.now)),
   ];
   if (found.length === 0) return result;
   return {
