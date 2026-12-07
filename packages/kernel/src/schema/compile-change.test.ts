@@ -9,13 +9,16 @@ import type {
   CompiledSchema,
 } from "@fluxvita/saveslot-contract-core";
 import { parseEvent } from "@fluxvita/saveslot-contract-core";
+import type {
+  CompileChangeInput,
+  CompileChangeResult,
+} from "@fluxvita/saveslot-schema-core/schema";
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadRsql } from "../rules/index.ts";
 import { compileChange } from "./compile-change.ts";
 import { documentOf } from "./document-of.ts";
 import { compile, type Doc, ledger, SLOT_ID } from "./documents.fixture.ts";
 import { filledDocument } from "./fill.ts";
-import type { CompileChangeInput, CompileChangeResult } from "./model.ts";
 import { DEFAULT_SLOT_POLICY } from "./policy.ts";
 
 const v1 = (): CompiledSchema => {

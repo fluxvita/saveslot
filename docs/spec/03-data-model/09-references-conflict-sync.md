@@ -67,7 +67,7 @@ if it still holds and only "once pointed to a thing that has since been deleted"
 
 ### Conflict criteria
 
-**A write expresses "relative to the version I read, what I want to change".** The `ver` it passes back is the version it saw. When `ver` is the current version there is no conflict to speak of; when it is not, call this write W and the version it saw V, and judge by the following steps.
+**A write expresses "relative to the version I read, what I want to change".** The `ver` it passes back is the version it saw. When `ver` is the current version (how that is told: ["The version mark `ver`"](01-objects.md#the-version-mark-ver)) there is no conflict to speak of; when it is not, call this write W and the version it saw V, and judge by the following steps.
 
 **Conflict unit**: a field, or a field group declared by the schema (`together`, see "Schema document format"). Fields of the same group are judged as a whole: changing any field of the group intersects with a write that changes any field of the group. Without a declaration each field is a unit of its own. A field group affects only the conflict judgement and the target of an item; it does not affect stop points, sources or the same-value judgement.
 

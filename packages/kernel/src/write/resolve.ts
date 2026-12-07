@@ -218,18 +218,23 @@ async function liveIndices(tx: ReadTx, item: string): Promise<number[]> {
      WHERE e.type IN ('item.created', 'item.merged') AND (t.body::jsonb ->> 'item') = $1`,
     [item],
   );
-  // Those a refresh dropped are no longer the item's (09 §5.8 `dropped_candidates`).
+  // Those a refresh dropped are no longer the item's (09 §5.8 `dropped_candidates`), until a later
+  // refresh puts them back (`restored_candidates`): in log order.
   const refreshes = await tx.query<{ body: string }>(
     `SELECT t.body FROM events e
      JOIN content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
-     WHERE e.type = 'item.refreshed' AND (t.body::jsonb ->> 'item') = $1`,
+     WHERE e.type = 'item.refreshed' AND (t.body::jsonb ->> 'item') = $1 ORDER BY e.seq`,
     [item],
   );
-  const dropped = new Set(
-    refreshes.rows.flatMap(
-      (x) => (JSON.parse(x.body) as { dropped_candidates?: number[] }).dropped_candidates ?? [],
-    ),
-  );
+  const dropped = new Set<number>();
+  for (const x of refreshes.rows) {
+    const t = JSON.parse(x.body) as {
+      dropped_candidates?: number[];
+      restored_candidates?: number[];
+    };
+    for (const k of t.restored_candidates ?? []) dropped.delete(k);
+    for (const k of t.dropped_candidates ?? []) dropped.add(k);
+  }
   return given.rows
     .map((x) => Number(x.path.split("/")[1]))
     .filter((k) => !dropped.has(k))

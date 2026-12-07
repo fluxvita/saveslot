@@ -1099,6 +1099,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       }
       // Call records dropped and not yet told: told now, not at a minute's end the process misses.
       callRecords?.flushDropped();
+      // A drop still deciding (one an import or an opening began, not waited for) no longer takes
+      // the lock as held, before it is let go (02-architecture §8, step ⑤).
+      db.retire();
       // A lost connection took the lock with it: there is nothing to release, and none to close.
       if (!lost && db.connected) await releaseSharedServerLock(db);
       await db.close().catch((e: unknown) => {

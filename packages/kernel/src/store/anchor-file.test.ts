@@ -140,6 +140,11 @@ describe("a file that cannot be read", () => {
       /: deletions\[0\]: state$/,
     ],
     [
+      'an "absent at restore" mark of restore count 0',
+      JSON.stringify(tenantWith({ deletions: [{ ...deletionEntry(1), absentAtRestore: 0 }] })),
+      /: deletions\[0\]: absentAtRestore$/,
+    ],
+    [
       "two entries with one ID",
       JSON.stringify(tenantWith({ deletions: [deletionEntry(1), deletionEntry(1)] })),
       /: deletions\[1\]: deletion ID listed twice$/,

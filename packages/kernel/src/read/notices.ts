@@ -7,7 +7,7 @@
 
 import type { CompiledSchema, PrincipalId } from "@fluxvita/saveslot-contract-core";
 import { lastRead, readBufferOf } from "../audit/index.ts";
-import { fold } from "../request/names.ts";
+import { fold } from "../request/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { ITEMS, type ItemRow, placeOf } from "./pending.ts";
 import { resolveTableAt, type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";

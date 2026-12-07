@@ -171,4 +171,50 @@ describe("opening the local tenant reconciles the deletion registry with the log
     },
     T,
   );
+
+  it(
+    "a process killed after the cancellation committed, before the registry said cancelled: the next opening makes it cancelled",
+    async () => {
+      const { home, t, entry } = await confirmedOnce();
+      await closeLocalTenant(t);
+      // The cancellation in another process, killed between its two steps.
+      const child: ChildProcess = spawn(
+        process.execPath,
+        [
+          // Wasm code GC off, as the test forks have it (vitest.config.ts, nodejs/node#66366).
+          "--no-wasm-code-gc",
+          "--conditions=source",
+          "--no-warnings",
+          join(import.meta.dirname, "testing", "cancel-killed.fixture.ts"),
+          home,
+          entry.deletion,
+        ],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      const gone = new Promise<void>((r) => child.once("exit", () => r()));
+      try {
+        await new Promise<void>((resolve, reject) => {
+          createInterface({ input: child.stdout as NodeJS.ReadableStream }).once("line", (l) =>
+            l === "ready" ? resolve() : reject(new Error(l)),
+          );
+          child.once("exit", (code) => reject(new Error(`the child exited (${code})`)));
+        });
+      } finally {
+        child.kill("SIGKILL");
+        await gone;
+      }
+      // Killed there: the log has the cancellation, the registry said pending; opening corrects it.
+      const again = await opened(home);
+      const logged = await again.store.read(
+        async (tx) =>
+          (await tx.query<{ id: string; state: string }>("SELECT id, state FROM deletions")).rows,
+      );
+      expect(logged).toEqual([{ id: entry.deletion, state: "cancelled" }]);
+      expect((await again.anchor.read(again.tenant)).deletions).toEqual([
+        { ...entry, state: "cancelled" },
+      ]);
+      await closeLocalTenant(again);
+    },
+    T,
+  );
 });

@@ -29,6 +29,7 @@ const TENANT = `tn_${"8".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
 const A = `ci_${"2".repeat(26)}`;
 const B = `ci_${"3".repeat(26)}`;
+const C = `ci_${"4".repeat(26)}`;
 const fields = [
   { id: "f2", name: "b", type: "text", required: true, description: "b" },
   { id: "f3", name: "c", type: "text", description: "c" },
@@ -891,6 +892,114 @@ describe("user_confirms: an undo of another writer's revoke", () => {
         },
       ]);
       expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
+    },
+    T,
+  );
+});
+
+describe("user_confirms: an undo of what a confirmation put in effect (§2.1)", () => {
+  /** A's undo of its own write with include_later, confirmed by the user: `c` reads "x" again. */
+  async function aUndoConfirmed() {
+    await confirming();
+    const a = await w([{ intent: "insert", table: "rows", set: { b: "1", c: "x" } }], A);
+    const id = row(a);
+    const a2 = await w(
+      [{ intent: "update", table: "rows", row: id, ver: ver(a), set: { c: "y" } }],
+      A,
+    );
+    const a3 = await w(
+      [{ intent: "update", table: "rows", row: id, ver: ver(a2), set: { c: "z" } }],
+      A,
+    );
+    const u = await w(
+      [{ table: "rows", row: id, ver: ver(a3), revert: { undo: a2.seq, include_later: true } }],
+      A,
+    );
+    expect(u.pending).toEqual([expect.objectContaining({ reason: "undo_includes_later" })]);
+    expect(await failure(decide(u, "confirm", USER))).toBeUndefined();
+    return { id, u };
+  }
+
+  it(
+    "A undoes its undo the user confirmed: awaiting, other_writer, the stretch listed as the user's",
+    async () => {
+      const { id, u } = await aUndoConfirmed();
+      const again = await w([{ table: "rows", row: id, revert: { undo: u.seq } }], A);
+      expect(again.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      const d = await detail(itemOf(again) as string, A);
+      expect(d.impact.overwritten).toEqual([
+        expect.objectContaining({
+          field: "c",
+          value: "x",
+          actor: expect.objectContaining({ id: USER }),
+        }),
+      ]);
+      expect(d.user_session_only).toEqual(["confirm"]);
+      expect((await failure(decide(again, "confirm", A)))?.code).toBe("insufficient_scope");
+    },
+    T,
+  );
+
+  it(
+    "A's undo of B's write, confirmed by the user, undone by a third connection: awaiting, other_writer",
+    async () => {
+      await confirming();
+      // A inserts without `c`; B gives `c`; A's undo of B's write leaves `c` without a value.
+      const a = await w([{ intent: "insert", table: "rows", set: { b: "1" } }], A);
+      const id = row(a);
+      const b = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(a), set: { c: "y" } }],
+        B,
+      );
+      const u = await w([{ table: "rows", row: id, revert: { undo: b.seq } }], A);
+      expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      expect(await failure(decide(u, "confirm", USER))).toBeUndefined();
+      const c = await w([{ table: "rows", row: id, revert: { undo: u.seq } }], C);
+      expect(c.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      expect(await detail(itemOf(c) as string, C)).toMatchObject({
+        user_session_only: ["confirm"],
+      });
+      expect((await failure(decide(c, "confirm", C)))?.code).toBe("insufficient_scope");
+    },
+    T,
+  );
+
+  it(
+    "a refresh keeps the user's stretches in the impact of A's undo of its confirmed undo",
+    async () => {
+      await confirming();
+      const a = await w([{ intent: "insert", table: "rows", set: { b: "1", c: "x" } }], A);
+      const id = row(a);
+      const a2 = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(a), set: { b: "2", c: "y" } }],
+        A,
+      );
+      const a3 = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(a2), set: { c: "z" } }],
+        A,
+      );
+      const u = await w(
+        [{ table: "rows", row: id, ver: ver(a3), revert: { undo: a2.seq, include_later: true } }],
+        A,
+      );
+      expect(await failure(decide(u, "confirm", USER))).toBeUndefined();
+      // The user's confirmation wrote back both `b` and `c`; A undoes that.
+      const again = await w([{ table: "rows", row: id, revert: { undo: u.seq } }], A);
+      expect(again.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      const item = itemOf(again) as string;
+      // B writes over `c`: the item is refreshed, judged again on the state now.
+      await w([{ intent: "update", table: "rows", row: id, ver: ver(again), set: { c: "q" } }], B);
+      expect(await lastOf("item.refreshed")).toMatchObject({ target: { item } });
+      const d = await detail(item, A);
+      expect(d.status).toBe("open");
+      expect(d.impact.overwritten).toContainEqual(
+        expect.objectContaining({
+          field: "b",
+          value: "1",
+          actor: expect.objectContaining({ id: USER }),
+        }),
+      );
+      expect(d.user_session_only).toEqual(["confirm"]);
     },
     T,
   );

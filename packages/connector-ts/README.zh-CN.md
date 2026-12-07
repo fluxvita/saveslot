@@ -322,6 +322,14 @@ schema.addSlot("rides", "Asia/Shanghai").addTable({
 | `replayed` | 服务按同一个 key 已经生效过的写入里的记录数：没有再写 |
 | `pending` | 留给用户处理的事项（疑似重复、冲突） |
 
+### `revoke(records, { key?, task? })`
+
+上报来源删掉的记录：每条记录按来源键撤销一次，按表分组，每次写入最多 100 条。每条记录给出它的表和来源键的值，其他字段不用。只有声明了来源键的表能撤销。`key` 让重试安全，和 `write` 一样。
+
+结果里每条记录只算一次：`revoked`（已撤销）、`absent`（不存在或已撤销过）或 `replayed`。
+
+[`@fluxvita/saveslot-connector-core`](../connector-core/README.zh-CN.md) 接受按来源键撤销；服务目前还不接受，会拒绝。
+
 ### 请求头
 
 | 头 | 来自 |

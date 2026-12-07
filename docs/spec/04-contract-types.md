@@ -3,7 +3,7 @@
 English · [简体中文](../zh-CN/spec/04-contract-types.md)
 
 > This document is the **structure** of the operation contract: the parameters, results, errors and all enumerations of every operation, written as TypeScript types. The rules and explanations (what is returned when, and why) are in [`04-contract.md`](04-contract.md); the kernel rules are in [`03-data-model/`](03-data-model/README.md); how MCP and HTTP carry the contract is in [`05-surfaces.md`](05-surfaces.md).
-> **Field names, nested structures and enumeration values are defined by this document.** The two packages `contract-core` / `contract` in the implementation correspond to it item by item; the MCP `inputSchema` is composed from the types in this file by the mapping table in section 1 of [`05-surfaces.md`](05-surfaces.md), written by hand rather than generated from the contract ([`02-architecture.md`](02-architecture.md) §6). The `description` of an MCP parameter is wording written for the model, and its original text is in [`05-surfaces.md`](05-surfaces.md) 9.1; the comments on parameters in this document describe types and constraints.
+> **Field names, nested structures and enumeration values are defined by this document.** The two packages `contract-core` / `contract` in the implementation correspond to it item by item; the MCP `inputSchema` is composed from the types in this file by the mapping table in section 1 of [`05-surfaces.md`](05-surfaces.md), written by hand rather than generated from the contract ([`02-architecture.md`](02-architecture.md) §6). The `description` of an MCP parameter is wording written for the model: what it must make clear is in [`05-surfaces.md`](05-surfaces.md) 9.1, and the text is in the implementation; the comments on parameters in this document describe types and constraints.
 
 ## 0. Conventions
 
@@ -1583,7 +1583,7 @@ interface ResolveResult extends CommonResult {
   schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
   /** The cancel of a deletion. */
   cancelled?: {
-    rows: Array<{ target: TargetRef; ver: Ver }>;                       // the new ver of the affected rows / entities
+    rows: Array<{ target: TargetRef; ver?: Ver }>;                      // the new ver of the affected rows / entities; absent for one that does not exist after the cancellation
     reverted: Array<{ seq: Seq; target: TargetRef }>;                   // the writes returned to their original state
     restored: ItemId[];                                                 // the items that were restored
     kept_superseded: Array<{ item: ItemId; by: Seq }>;                  // the items that stay "superseded", and the writes that changed them
@@ -1598,7 +1598,7 @@ interface ResolveResult extends CommonResult {
     premise_affected?: PremiseAffected;   // the undo changed or restored the value of a premise: the dependent rows newly flagged and whose flag was removed
   };
   replayed?: true;
-  /** The parts omitted from the receipt, with values from the same set as WriteResult.omitted: it refers to the receipt of the triggered write (write).
+  /** The parts omitted from the receipt, with values from the same set as WriteResult.omitted: it refers to the receipt of the triggered write (write); a deletion's cancel triggers no write, and it refers to cancelled (on a replay, lists is reverted and derived_values is derived).
    *  What cannot be rebuilt from the log on a replay, or the parts truncated when the receipt exceeds the result budget of the surface. The operation number, the target, the new ver and the generated item IDs are not truncated. */
   omitted?: WriteResult["omitted"];
 }
@@ -2257,7 +2257,7 @@ The accompanying fields of each error code:
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range in 0.4.0; re-read from the first page, also when the range did not change) | `deletion?: ItemId` (the `dc_` that has already been executed) |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is earlier than a deletion confirmation or cancellation that gave its target a new `ver`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4) |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is followed by deletion confirmations or cancellations that count as changes of its target, that is, whose per-row results list the target with an outcome other than `sources_changed`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4) |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string` (a number for troubleshooting, with no content) |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`, `path?` (positions only, no content echoed); `kind?`: only with `unsupported_format`, `newer_version` / `unrecognized` ([`04-contract.md`](04-contract.md)) |

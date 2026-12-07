@@ -73,6 +73,8 @@ export interface ExternalKeySummary {
   readonly unchanged?: number;
   readonly pending: number;
   readonly skipped?: number;
+  /** Revokes by source key that took a record away (connector-core). */
+  readonly revoked?: number;
 }
 
 /** The parts of a schema-draft receipt the SDK reads (04-contract-types §5.3 `SchemaDraftResult`). */

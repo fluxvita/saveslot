@@ -95,6 +95,13 @@ export interface DeletionRow {
    * `contentGiven`.
    */
   readonly contentHeld?: ReadonlyMap<string, { seq: Seq; path: string; block: Obj }>;
+  /**
+   * The latest restatement of each item, of the deletion events in force before this one (the
+   * deletion a cancellation cancels left out), whether or not it gives content: an existence item's
+   * gives its interval only. Where its own interval block is read no more, it is still a
+   * contribution when this restatement is readable (09 §5.9).
+   */
+  readonly lastRestated?: ReadonlyMap<string, { seq: Seq; path: string; block: Obj }>;
 }
 
 export interface DeletionInput {
@@ -266,7 +273,9 @@ function itemsAfter(
         // Its own block read no more: taken away (or a carried item dropped), unless a deletion's
         // restatement still readable gave its content again (09 §5.9: then it is still a
         // contribution, its content where that restatement is).
-        const again = row.contentGiven.get(k);
+        // An existence item's own interval block listed: its interval as a restatement still
+        // readable gave it again (a restatement of existence gives no content, only its interval).
+        const again = target === "existence" ? row.lastRestated?.get(k) : row.contentGiven.get(k);
         if (mine && (again === undefined || listed.has(`${again.seq} ${again.path}`))) continue;
         status = stored.status;
         valid = stored.valid;

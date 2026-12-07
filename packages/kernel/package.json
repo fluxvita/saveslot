@@ -42,6 +42,7 @@
   },
   "dependencies": {
     "@fluxvita/saveslot-contract-core": "workspace:*",
+    "@fluxvita/saveslot-schema-core": "workspace:*",
     "libpg-query": "18.2.4"
   },
   "devDependencies": {

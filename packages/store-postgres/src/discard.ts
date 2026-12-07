@@ -28,6 +28,12 @@ export interface DiscardRequest {
   /** The database the tenant's directory entry names now. */
   readonly current: string;
   readonly database: string;
+  /**
+   * Asked just before the drop, on the drop's turn with its connection open: whether the drop may
+   * still go on (the directory still does not name `database`, as the caller reads it on the
+   * connection it decided on). False: nothing is dropped, `discard_deferred`.
+   */
+  readonly recheck?: () => Promise<boolean>;
 }
 
 /**
@@ -61,6 +67,13 @@ export async function discardDatabase(cell: PostgresCell, o: DiscardRequest): Pr
   await withDropTurn(async () => {
     const c = await Connection.connect(cell, cell.maintenanceDatabase ?? "postgres");
     try {
+      // Last, so that as little as can be comes between it and the drop.
+      if (o.recheck !== undefined && !(await o.recheck())) {
+        throw new PostgresStoreError(
+          "discard_deferred",
+          "the drop could no longer be vouched for just before it: nothing dropped",
+        );
+      }
       await c.run(`DROP DATABASE IF EXISTS "${o.database}" WITH (FORCE)`);
     } finally {
       await c.end();

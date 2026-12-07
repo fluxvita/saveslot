@@ -7,7 +7,16 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { META_KEYS, STORAGE_FORMAT_VERSION, type UpgradeStep } from "@fluxvita/saveslot-kernel";
+import { PGlite } from "@electric-sql/pglite";
+import {
+  META_KEYS,
+  OLDEST_UPGRADABLE_FORMAT,
+  runUpgradeStep,
+  type SqlUpgradeStep,
+  STORAGE_FORMAT_VERSION,
+  sqlStep,
+  type UpgradeTx,
+} from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import type { PgliteTenantStore, StoreEvent, UpgradeAhead } from "./backend.ts";
 import { PgliteStoreError } from "./errors.ts";
@@ -30,7 +39,7 @@ const F = STORAGE_FORMAT_VERSION;
 type Seen = { event: StoreEvent; fields: Readonly<Record<string, string | number>> };
 
 /** A backend of format `format` with `steps`, its store events kept in `seen`. */
-const backend = (seen: Seen[], format?: number, steps: readonly UpgradeStep[] = []) =>
+const backend = (seen: Seen[], format?: number, steps: readonly SqlUpgradeStep[] = []) =>
   testBackend({
     analyze: "stale",
     ...(format !== undefined ? { formatUpgrade: { format, steps } } : {}),
@@ -73,7 +82,10 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   return "no error";
 }
 
-const step = (from: number, sql: string): UpgradeStep => ({ from, sql });
+const step = (from: number, ...statements: string[]): SqlUpgradeStep => ({
+  from,
+  statements,
+});
 
 describe("a store of an older format is upgraded when opened", () => {
   it(
@@ -82,7 +94,7 @@ describe("a store of an older format is upgraded when opened", () => {
       const dir = await made();
       const seen: Seen[] = [];
       const b = backend(seen, F + 1, [
-        step(F, "CREATE TABLE up_a (x int); INSERT INTO up_a VALUES (1);"),
+        step(F, "CREATE TABLE up_a (x int)", "INSERT INTO up_a VALUES (1)"),
       ]);
       const s = await b.open(ref(dir));
       try {
@@ -116,8 +128,8 @@ describe("a store of an older format is upgraded when opened", () => {
       const dir = await made();
       const seen: Seen[] = [];
       const s = await backend(seen, F + 2, [
-        step(F + 1, "CREATE TABLE up_c (x int REFERENCES up_b (x));"),
-        step(F, "CREATE TABLE up_b (x int PRIMARY KEY);"),
+        step(F + 1, "CREATE TABLE up_c (x int REFERENCES up_b (x))"),
+        step(F, "CREATE TABLE up_b (x int PRIMARY KEY)"),
       ]).open(ref(dir));
       try {
         expect(await formatOf(s)).toBe(F + 2);
@@ -142,10 +154,10 @@ describe("an upgrade that fails leaves the store of the format of its last step 
     "the second of two steps fails: upgrade_failed, the first stays done; the open after goes on from there",
     async () => {
       const dir = await made();
-      const first = step(F, "CREATE TABLE up_d (x int);");
+      const first = step(F, "CREATE TABLE up_d (x int)");
       const failed = await backend([], F + 2, [
         first,
-        step(F + 1, "CREATE TABLE up_e (x int); SELECT 1/0;"),
+        step(F + 1, "CREATE TABLE up_e (x int)", "SELECT 1/0"),
       ])
         .open(ref(dir))
         .then(
@@ -165,7 +177,7 @@ describe("an upgrade that fails leaves the store of the format of its last step 
       } finally {
         await s.close();
       }
-      const t = await backend([], F + 2, [first, step(F + 1, "CREATE TABLE up_e (x int);")]).open(
+      const t = await backend([], F + 2, [first, step(F + 1, "CREATE TABLE up_e (x int)")]).open(
         ref(dir),
       );
       try {
@@ -184,7 +196,7 @@ describe("an upgrade that fails leaves the store of the format of its last step 
       const dir = await made();
       expect(
         await codeOf(
-          backend([], F + 1, [step(F, "CREATE TABLE up_f (x int); SELECT 1/0;")]).open(ref(dir)),
+          backend([], F + 1, [step(F, "CREATE TABLE up_f (x int)", "SELECT 1/0")]).open(ref(dir)),
         ),
       ).toBe("upgrade_failed");
       const s = await backend([]).open(ref(dir));
@@ -221,7 +233,7 @@ describe("before the upgrade, a caller's hook with PGlite shut down and the lock
       const seen: Seen[] = [];
       const called: UpgradeAhead[] = [];
       let other = "";
-      const s = await backend(seen, F + 1, [step(F, "CREATE TABLE up_h (x int);")]).open(ref(dir), {
+      const s = await backend(seen, F + 1, [step(F, "CREATE TABLE up_h (x int)")]).open(ref(dir), {
         beforeUpgrade: async (ahead) => {
           called.push(ahead);
           // The directory's lock is held: another opener is refused.
@@ -251,7 +263,7 @@ describe("before the upgrade, a caller's hook with PGlite shut down and the lock
     "a hook that throws: upgrade_failed, its error the cause, the store of its format; the next open upgrades",
     async () => {
       const dir = await made();
-      const steps = [step(F, "CREATE TABLE up_i (x int);")];
+      const steps = [step(F, "CREATE TABLE up_i (x int)")];
       const boom = new Error("no room for the backup");
       const failed = await backend([], F + 1, steps)
         .open(ref(dir), {
@@ -301,7 +313,7 @@ describe("before the upgrade, a caller's hook with PGlite shut down and the lock
   );
 });
 
-describe("what is refused before any upgrade", () => {
+describe("what is refused: before any upgrade, or in a step", () => {
   it(
     "a format older than any released version wrote: format_too_old; newer than the kernel's: format_too_new",
     async () => {
@@ -310,14 +322,64 @@ describe("what is refused before any upgrade", () => {
       const s = await backend([]).open(ref(dir));
       await s.write((tx) =>
         tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
-          String(F - 1),
+          String(OLDEST_UPGRADABLE_FORMAT - 1),
           META_KEYS.storageFormat,
         ]),
       );
       await s.close();
-      expect(await codeOf(backend([], F + 1, [step(F - 1, ""), step(F, "")]).open(ref(dir)))).toBe(
-        "format_too_old",
-      );
+      expect(
+        await codeOf(
+          backend([], F + 1, [step(OLDEST_UPGRADABLE_FORMAT - 1), step(F)]).open(ref(dir)),
+        ),
+      ).toBe("format_too_old");
+    },
+    T,
+  );
+
+  it(
+    "a store of a newer format than the kernel's (format 6 opened by a version knowing 5) is refused when opened, nothing changed",
+    async () => {
+      const dir = await made();
+      const state = async () => {
+        const s = await backend([]).open(ref(dir));
+        try {
+          return await s.read(async (tx) => ({
+            meta: (
+              await tx.query<{ key: string; value: string }>(
+                "SELECT key, value FROM meta ORDER BY key",
+              )
+            ).rows,
+            relations: (
+              await tx.query(
+                "SELECT relname, relkind FROM pg_class WHERE relnamespace = 'public'::regnamespace ORDER BY 1",
+              )
+            ).rows,
+            functions: (
+              await tx.query(
+                "SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1",
+              )
+            ).rows,
+          }));
+        } finally {
+          await s.close();
+        }
+      };
+      // Each look at the store opens it, which takes ownership (the epoch goes up by one): the
+      // refused opens in between must not have.
+      const epoch = (x: { meta: readonly { key: string; value: string }[] }) =>
+        Number(x.meta.find((m) => m.key === META_KEYS.ownershipEpoch)?.value);
+      const rest = (x: Awaited<ReturnType<typeof state>>) => ({
+        ...x,
+        meta: x.meta.filter((m) => m.key !== META_KEYS.ownershipEpoch),
+      });
+      const before = await state();
+      expect(await codeOf(backend([], F - 1).open(ref(dir)))).toBe("format_too_new");
+      expect(
+        await codeOf(backend([], F - 1, [step(F - 1, "CREATE TABLE up_n (x int)")]).open(ref(dir))),
+      ).toBe("format_too_new");
+      const after = await state();
+      expect(rest(after)).toEqual(rest(before));
+      expect(epoch(after)).toBe(epoch(before) + 1);
     },
     T,
   );
@@ -336,33 +398,77 @@ describe("what is refused before any upgrade", () => {
       await s.close();
       const seen: Seen[] = [];
       expect(
-        await codeOf(backend(seen, F + 1, [step(F, "CREATE TABLE up_g (x int);")]).open(ref(dir))),
+        await codeOf(backend(seen, F + 1, [step(F, "CREATE TABLE up_g (x int)")]).open(ref(dir))),
       ).toBe("session_settings_mismatch");
       expect(seen.map((x) => x.event)).not.toContain("upgrading");
     },
     T,
   );
 
+  /** Opens a store of the kernel's format with `steps`: the error, and the store as it was left. */
+  async function refused(steps: readonly SqlUpgradeStep[]) {
+    const dir = await made();
+    const seen: Seen[] = [];
+    const failed = await backend(seen, F + 1, steps)
+      .open(ref(dir))
+      .then(
+        async (opened) => {
+          await opened.close();
+          return undefined;
+        },
+        (e: unknown) => e as PgliteStoreError,
+      );
+    // Upgraded, the store is of the next format; refused, of this one (and not upgraded again).
+    const s = await (failed === undefined ? backend([], F + 1, steps) : backend([])).open(ref(dir));
+    try {
+      return { failed, seen, format: await formatOf(s), tables: await tables(s) };
+    } finally {
+      await s.close();
+    }
+  }
+
   it(
-    "a step that controls its transaction (a COMMIT half way) is refused; the store stays as it was",
+    "a statement ending the transaction half way is refused before it is sent; the store stays as it was, no SQLSTATE",
     async () => {
-      const dir = await made();
-      const failed = await backend([], F + 1, [
-        step(F, "CREATE TABLE up_t (x int); COMMIT; CREATE TABLE up_u (x int);"),
-      ])
-        .open(ref(dir))
-        .then(
-          () => undefined,
-          (e: unknown) => e,
-        );
-      expect(String(failed)).toContain("the step from format 5 controls its transaction (COMMIT)");
-      const s = await backend([]).open(ref(dir));
-      try {
-        expect(await formatOf(s)).toBe(F);
-        expect(await tables(s)).toEqual([]);
-      } finally {
-        await s.close();
-      }
+      const r = await refused([
+        step(F, "CREATE TABLE up_t (x int)", "COMMIT", "CREATE TABLE up_u (x int)"),
+      ]);
+      expect(r.failed?.code).toBe("upgrade_failed");
+      expect(String(r.failed)).toContain("COMMIT controls the transaction");
+      expect(r.failed?.sqlState).toBeUndefined();
+      expect([r.format, r.tables]).toEqual([F, []]);
+    },
+    T,
+  );
+
+  it.each([
+    [
+      "an identifier with $ in it",
+      "CREATE TABLE up_a$b$c (x int); COMMIT; CREATE TABLE up_v (x int)",
+    ],
+    ["an escape string", "CREATE TABLE up_w (x int); SELECT E'a\\''; COMMIT; SELECT 1/0"],
+    ["a nested comment", "CREATE TABLE up_x (x int); /* /* */ ' */ COMMIT; SELECT 1/0"],
+  ])(
+    "a COMMIT behind %s in one text: the database refuses a second statement; nothing is committed",
+    async (_, text) => {
+      const r = await refused([step(F, text)]);
+      expect(r.failed?.code).toBe("upgrade_failed");
+      expect([r.format, r.tables]).toEqual([F, []]);
+    },
+    T,
+  );
+
+  it(
+    "a step is given the backend it runs on: one for PostgreSQL fails here, with no SQLSTATE",
+    async () => {
+      const here = await refused([{ ...step(F, "CREATE TABLE up_y (x int)"), backend: "pglite" }]);
+      expect(here.failed).toBeUndefined();
+      const there = await refused([
+        { ...step(F, "CREATE TABLE up_z (x int)"), backend: "postgres" },
+      ]);
+      expect(String(there.failed)).toContain("is for postgres, given pglite");
+      expect(there.failed?.sqlState).toBeUndefined();
+      expect([there.format, there.tables]).toEqual([F, []]);
     },
     T,
   );
@@ -374,7 +480,7 @@ describe("what is refused before any upgrade", () => {
       const s = await backend([]).open(ref(dir));
       await s.write(async (tx) => {
         await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
-          String(F - 1),
+          String(OLDEST_UPGRADABLE_FORMAT - 1),
           META_KEYS.storageFormat,
         ]);
         await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
@@ -383,9 +489,76 @@ describe("what is refused before any upgrade", () => {
         ]);
       });
       await s.close();
-      expect(await codeOf(backend([], F + 1, [step(F - 1, ""), step(F, "")]).open(ref(dir)))).toBe(
-        "format_too_old",
-      );
+      expect(
+        await codeOf(
+          backend([], F + 1, [step(OLDEST_UPGRADABLE_FORMAT - 1), step(F)]).open(ref(dir)),
+        ),
+      ).toBe("format_too_old");
+    },
+    T,
+  );
+});
+
+describe("the guard against real transactions", () => {
+  it(
+    "a statement ending the step's transaction behind the guard's back is caught after it, every time, by the transaction's ID",
+    async () => {
+      // PGlite's clock counts milliseconds: a transaction begun within the same millisecond has
+      // the same start time, so the start time alone would let most of these through.
+      const pg = new PGlite();
+      try {
+        for (let i = 0; i < 100; i++) {
+          let failed: unknown;
+          try {
+            await pg.transaction(async (raw) => {
+              // A statement the keyword check lets through that ends the transaction anyway:
+              // the transaction runs `COMMIT` where the step sent `SELECT 'slip'`.
+              const tx: UpgradeTx = {
+                query: async (sql, params) =>
+                  (await raw.query(
+                    sql === "SELECT 'slip'" ? "COMMIT" : sql,
+                    params === undefined ? [] : [...params],
+                  )) as never,
+              };
+              const step = sqlStep({
+                from: 5,
+                statements: ["SELECT 1", "SELECT 'slip'", `CREATE TABLE up_ro_${i} (x int)`],
+              });
+              failed = await runUpgradeStep(step, tx, { backend: "pglite" }).then(
+                () => undefined,
+                (e: unknown) => e,
+              );
+            });
+          } catch {
+            // The transaction was ended under the wrapper: its own end may complain.
+          }
+          expect(String(failed), String(i)).toContain("left its transaction");
+          const t = await pg.query("SELECT to_regclass($1) AS t", [`up_ro_${i}`]);
+          expect((t.rows[0] as { t: unknown }).t, String(i)).toBeNull();
+        }
+      } finally {
+        await pg.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "what a step sets for the session does not reach the store opened after the upgrade",
+    async () => {
+      const dir = await made();
+      const s = await backend([], F + 1, [
+        step(F, "SELECT set_config('statement_timeout', '4321', false)"),
+      ]).open(ref(dir));
+      try {
+        const r = await s.read((tx) =>
+          tx.query<{ v: string }>("SELECT current_setting('statement_timeout') AS v"),
+        );
+        expect(r.rows[0]?.v).not.toBe("4321ms");
+        expect(await formatOf(s)).toBe(F + 1);
+      } finally {
+        await s.close();
+      }
     },
     T,
   );

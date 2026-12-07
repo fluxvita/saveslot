@@ -61,8 +61,21 @@ export function removedByRevoke(state: RowState, valid: IntervalSet, at: Limit):
 }
 
 /**
+ * The operations whose stretches are `n`'s for an undo of `n`: `n`, and the confirmations that put
+ * an awaiting `n` in effect (decision record §2.1). Selected by the proposing write; the writer of a
+ * stretch is still the operation that put it in effect, so a confirmed write is the confirmer's.
+ */
+export function opsOf(state: RowState, n: OpNumber): ReadonlySet<OpNumber> {
+  const events = new Set(state.records.filter((r) => r.op === n).map((r) => r.event));
+  const ops = new Set<OpNumber>([n]);
+  for (const r of state.records) if (r.kind === "confirm" && events.has(r.target)) ops.add(r.op);
+  return ops;
+}
+
+/**
  * What an undo of `n` judged as `j` would remove: `n`'s stretches still in effect (values, and the
- * gaps a revoke `n` keeps), then the later writes whose result changes.
+ * gaps a revoke `n` keeps), then the later writes whose result changes. `n`'s stretches include
+ * those a confirmation of `n` put in effect (`opsOf`), each listed with that confirmation as writer.
  */
 export function removedByUndo(
   state: RowState,
@@ -70,20 +83,21 @@ export function removedByUndo(
   n: OpNumber,
   at: Limit,
 ): ImpactEntry[] {
-  const own = state.items.filter((x) => x.op === n && effective(x.status) && state.sees(x, at));
+  const ops = opsOf(state, n);
+  const own = state.items.filter((x) => ops.has(x.op) && effective(x.status) && state.sees(x, at));
   const valid = own.flatMap((x) => x.valid as IntervalSet);
-  const values = shown(state, valid, at, (by) => by.op === n);
+  const values = shown(state, valid, at, (by) => ops.has(by.op));
   const gaps: ImpactEntry[] = [];
   for (const x of own) {
     if (x.target !== "existence" || x.content.kind !== "revoke") continue;
     if (!state.isState) {
-      if (state.revokedBy(at).includes(n))
+      if (state.revokedBy(at).includes(x.op))
         gaps.push({
           kind: "overwritten_segment",
           field: "existence",
           value: null,
           gap: true,
-          op: n,
+          op: x.op,
           deps: [refOf(x)],
         });
       continue;
@@ -92,14 +106,14 @@ export function removedByUndo(
     for (const f of state.table.fields) {
       for (const seg of state.piecesIn(x.valid)) {
         const s = state.fieldState(f, seg, at);
-        if (s.kind !== "hole" || s.by.op !== n) continue;
+        if (s.kind !== "hole" || s.by.op !== x.op) continue;
         gaps.push({
           kind: "overwritten_segment",
           field: f,
           valid: seg,
           value: null,
           gap: true,
-          op: n,
+          op: x.op,
           deps: [refOf(x)],
         });
       }
@@ -186,7 +200,8 @@ function inEffectWhere(
  *   revoke what took their place).
  * - `judgeOnly`: an undo of a revert `n` whose registrations are still in effect (§2 "n 是一次回掉
  *   时，它写回的项，含只做登记的"): `n` itself, as the writer of what it only registered. Counted in
- *   the judgement, not listed in the impact (§3: registrations have no value to list).
+ *   the judgement, not listed in the impact (§3: registrations have no value to list). What a
+ *   confirmation of `n` registered counts with that confirmation as writer (`opsOf`).
  */
 export function removedBy(
   state: RowState,
@@ -208,9 +223,12 @@ export function removedBy(
     const n = input.target as OpNumber;
     now = removedByUndo(state, j, n, curAt);
     before = [...removedByUndo(state, j, n, startAt), ...inEffectWhere(state, now, startAt, curAt)];
-    const registers = (at: Limit) =>
-      state.items.some((x) => state.registrations(x, at).some((g) => g.op === n));
-    if (registers(curAt) || registers(startAt)) judgeOnly.push(n);
+    const ops = opsOf(state, n);
+    for (const at of [curAt, startAt])
+      for (const x of state.items)
+        for (const g of state.registrations(x, at))
+          if (ops.has(g.op) && !judgeOnly.includes(g.op)) judgeOnly.push(g.op);
+    judgeOnly.sort((a, b) => a - b);
   } else {
     const valid = live.flatMap((x) => x.valid as IntervalSet);
     now = removedByRevoke(state, valid, curAt);

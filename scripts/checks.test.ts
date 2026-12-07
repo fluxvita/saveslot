@@ -671,7 +671,8 @@ describe("the CI run's variables", () => {
 });
 
 describe("changesets", () => {
-  const published = (dir: string) => !["reference", "connector-ts", "test-backend"].includes(dir);
+  const published = (dir: string) =>
+    !["reference", "connector-ts", "connector-core", "test-backend"].includes(dir);
   const src: Changed = { path: "packages/kernel/src/write/write.ts", status: "M" };
   const added: Changed = { path: ".changeset/some-fix.md", status: "A" };
   const check = (title: string, changed: Changed[], body = "") =>

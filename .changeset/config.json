@@ -13,6 +13,7 @@
       "@fluxvita/saveslot-server",
       "@fluxvita/saveslot-service",
       "@fluxvita/saveslot-kernel",
+      "@fluxvita/saveslot-schema-core",
       "@fluxvita/saveslot-store-pglite",
       "@fluxvita/saveslot-store-postgres"
     ]

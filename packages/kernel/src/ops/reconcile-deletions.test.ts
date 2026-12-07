@@ -1,5 +1,6 @@
 // The reconciliation table of 03-deletion.md, written out cell by cell (not derived from the
-// function's own structure): 5 registry states × 4 log states = 20 cells.
+// function's own structure): 5 registry states × 4 log states = 20 cells, and the cells the "absent
+// at restore" mark decides (03-deletion «恢复时不在日志里»).
 
 import { describe, expect, it } from "vitest";
 import type { DeletionEntry, DeletionEntryState } from "../store/anchor.ts";
@@ -46,6 +47,24 @@ describe("reconcileStep: the table of the spec", () => {
   });
 });
 
+// With the mark checked (the entry has it, the log has the restore it names): only
+// `cancelled` / `executed` × none change, to nothing to do.
+const CHECKED: Record<string, [ReconcileStep, ReconcileStep, ReconcileStep, ReconcileStep]> = {
+  ...TABLE,
+  cancelled: [impossible, none, impossible, none],
+  executed: [impossible, impossible, none, none],
+};
+
+describe("reconcileStep: checked at a restore the log still has", () => {
+  for (const [registry, row] of Object.entries(CHECKED)) {
+    LOG.forEach((log, i) => {
+      it(`${registry} × log ${log}`, () => {
+        expect(reconcileStep(registry as never, log, true)).toEqual(row[i]);
+      });
+    });
+  }
+});
+
 const entry = (n: number, state: DeletionEntryState): DeletionEntry => ({
   deletion: `pi_${String(n).padStart(26, "0")}`,
   kind: "privacy",
@@ -56,6 +75,11 @@ const entry = (n: number, state: DeletionEntryState): DeletionEntry => ({
   positions: [],
 });
 const id = (n: number) => entry(n, "pending").deletion;
+const marked = (n: number, state: DeletionEntryState, count: number): DeletionEntry => ({
+  ...entry(n, state),
+  absentAtRestore: count,
+});
+const NO_RESTORES: ReadonlySet<number> = new Set();
 
 describe("reconcileDeletions", () => {
   it("agreeing registry and log: nothing to do", () => {
@@ -66,6 +90,7 @@ describe("reconcileDeletions", () => {
         { deletion: id(2), state: "cancelled" },
         { deletion: id(3), state: "executed" },
       ],
+      NO_RESTORES,
     );
     expect(p).toEqual({ actions: [], needsRestore: false });
   });
@@ -78,6 +103,7 @@ describe("reconcileDeletions", () => {
         { deletion: id(1), state: "pending" },
         { deletion: id(4), state: "cancelled" },
       ],
+      NO_RESTORES,
     );
     expect(p.needsRestore).toBe(false);
     expect(p.actions).toEqual([
@@ -92,11 +118,57 @@ describe("reconcileDeletions", () => {
     const p = reconcileDeletions(
       [entry(1, "intent"), entry(2, "pending")],
       [{ deletion: id(1), state: "pending" }],
+      NO_RESTORES,
     );
     expect(p).toEqual({ actions: [], needsRestore: true });
   });
 
   it("an empty registry and an empty log: nothing", () => {
-    expect(reconcileDeletions([], [])).toEqual({ actions: [], needsRestore: false });
+    expect(reconcileDeletions([], [], NO_RESTORES)).toEqual({ actions: [], needsRestore: false });
+  });
+
+  it("marked at a restore the log has: executed and cancelled with nothing in the log are quiet", () => {
+    const p = reconcileDeletions(
+      [marked(1, "executed", 2), marked(2, "cancelled", 2), entry(3, "pending")],
+      [{ deletion: id(3), state: "pending" }],
+      new Set([1, 2]),
+    );
+    expect(p).toEqual({ actions: [], needsRestore: false });
+  });
+
+  it("marked at a restore the log does not have (it went back to before it): restore", () => {
+    for (const state of ["executed", "cancelled"] as const) {
+      expect(reconcileDeletions([marked(1, state, 2)], [], new Set([1]))).toEqual({
+        actions: [],
+        needsRestore: true,
+      });
+    }
+  });
+
+  it("without the mark, the log's restore events do not make it consistent", () => {
+    for (const state of ["executed", "cancelled"] as const) {
+      expect(reconcileDeletions([entry(1, state)], [], new Set([1, 2]))).toEqual({
+        actions: [],
+        needsRestore: true,
+      });
+    }
+  });
+
+  it("a mark does not excuse a log that holds the deletion, nor a marked pending entry with nothing in the log", () => {
+    expect(
+      reconcileDeletions(
+        [marked(1, "executed", 1)],
+        [{ deletion: id(1), state: "pending" }],
+        new Set([1]),
+      ).needsRestore,
+    ).toBe(true);
+    expect(
+      reconcileDeletions(
+        [marked(1, "cancelled", 1)],
+        [{ deletion: id(1), state: "executed" }],
+        new Set([1]),
+      ).needsRestore,
+    ).toBe(true);
+    expect(reconcileDeletions([marked(1, "pending", 1)], [], new Set([1])).needsRestore).toBe(true);
   });
 });

@@ -526,6 +526,7 @@ export async function runOperation(o: {
             await resolve(store, ctx, params, {
               onMigrationFailed: (migration, detail) =>
                 o.warn("migration_failed", { migration, detail }),
+              anchor: o.tenant.anchor,
             }),
           );
         case "schema_draft":

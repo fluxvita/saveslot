@@ -6,14 +6,14 @@ commands are the release workflow (`.github/workflows/release.yml`) and the scri
 ## What is published
 
 `npm install -g @fluxvita/saveslot` installs saveslot. That package and every package it needs at run
-time are published to npm under the `@fluxvita` scope: 11 packages, one [Changesets](https://github.com/changesets/changesets)
+time are published to npm under the `@fluxvita` scope: 12 packages, one [Changesets](https://github.com/changesets/changesets)
 fixed group (`.changeset/config.json`), always at the same version.
 
 | Package | Published | Why |
 | --- | --- | --- |
 | `@fluxvita/saveslot` | Yes | The entry: the `saveslot` command. The only package whose interface is promised. |
 | `cli`, `daemon` | Yes | The entry depends on them: the command line and the service. |
-| `client`, `contract`, `contract-core`, `server`, `service`, `kernel`, `store-pglite`, `store-postgres` | Yes | The command line and the service depend on them. |
+| `client`, `contract`, `contract-core`, `server`, `service`, `kernel`, `schema-core`, `store-pglite`, `store-postgres` | Yes | The command line and the service depend on them. |
 | `connector-ts` | No | The connector SDK; nothing the entry needs. Released on its own later. |
 | `reference`, `test-backend` | No | Test-only: the reference evaluator and the tests' storage backend. |
 
@@ -31,6 +31,11 @@ between them are `workspace:*` in the repository and the exact version when publ
 - Before 1.0 the version is 0.x. A minor version may change interfaces; it does not make existing data
   unreadable. The event format has a version of its own, independent of the package version
   ([`02-architecture.md` «格式版本、导出、导入与恢复»](docs/zh-CN/spec/02-architecture.md#格式版本导出导入与恢复)).
+- Every release note names the version's upgrade kind for server mode: rolling (processes of the
+  previous version and this one may run together), or stop-all with the reason (a change to the format
+  of the control database's tables is always stop-all); and whether going back to the previous version
+  is possible once this one has run ([`02-architecture.md` «格式版本、导出、导入与恢复»](docs/zh-CN/spec/02-architecture.md#格式版本导出导入与恢复),
+  decision 8 of [`server-more-than-one-process.md`](docs/zh-CN/process/decisions/server-more-than-one-process.md)).
 - Every change a user can notice comes with a changeset (`pnpm changeset`) in the same pull request.
   The changelogs (`packages/*/CHANGELOG.md`) are written by `changeset version` from them, never by hand.
   `pnpm changesets:check` checks a pull request for it: a `fix`, `feat` or `perf` that changes a
@@ -100,7 +105,7 @@ between them are `workspace:*` in the repository and the exact version when publ
    ```sh
    v=<version>
    for p in saveslot saveslot-cli saveslot-client saveslot-contract saveslot-contract-core \
-            saveslot-daemon saveslot-kernel saveslot-server saveslot-service \
+            saveslot-daemon saveslot-kernel saveslot-schema-core saveslot-server saveslot-service \
             saveslot-store-pglite saveslot-store-postgres; do
      npm dist-tag add "@fluxvita/$p@$v" next
    done

@@ -331,8 +331,10 @@ async function snapshot() {
         .filter((r: Any) => !t.endsWith("__ver") || r.rec_to === null)
         .map((r: Any) => {
           const o: Record<string, unknown> = {};
+          // Operation numbers differ between histories by design (a cancellation is a version of
+          // the row, as its confirmation is): `last_ver` is one, as `rec_from` is.
           for (const [k, v] of Object.entries(r))
-            if (!/^(rec_from|rec_to|intent|ver|version_op|op)$/.test(k)) o[k] = v;
+            if (!/^(rec_from|rec_to|intent|ver|version_op|op|last_ver)$/.test(k)) o[k] = v;
           return JSON.stringify(o);
         })
         .sort();

@@ -27,6 +27,9 @@
  *   than the wait (./maintenance.ts): nothing was done; try again shortly.
  * - `discard_refused`: a database to discard is neither the tenant's own staging database nor the
  *   one an import replaced, or it is the one the tenant's directory names now: nothing is dropped.
+ * - `discard_deferred`: just before the drop, what it was decided on could no longer be vouched for
+ *   (the directory names the database again, or the control database's connection it was read on
+ *   was replaced): nothing is dropped; the next round decides again.
  */
 export type ErrorCode =
   | "unknown_cell"
@@ -50,6 +53,7 @@ export type ErrorCode =
   | "commit_unknown"
   | "store_closed"
   | "discard_refused"
+  | "discard_deferred"
   | "maintenance_busy";
 
 /** An error raised by the PostgreSQL storage backend. `code` is stable; the message is for people. */

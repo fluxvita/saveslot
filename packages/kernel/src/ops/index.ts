@@ -6,6 +6,7 @@ export {
 } from "../write/index.ts";
 export * from "./context.ts";
 export * from "./deletion.ts";
+export * from "./deletion-cancel.ts";
 export * from "./deletion-plan.ts";
 export * from "./deletion-registry.ts";
 export * from "./errors.ts";
@@ -26,6 +27,7 @@ export * from "./notices.ts";
 export * from "./open-tenant.ts";
 export * from "./policy.ts";
 export * from "./principals.ts";
+export * from "./purge-residue.ts";
 export * from "./read.ts";
 export * from "./reconcile-deletions.ts";
 export * from "./reconcile-log.ts";
