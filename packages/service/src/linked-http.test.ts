@@ -230,6 +230,42 @@ describe("HttpLinkedProvider", () => {
     expect(Date.now() - t0).toBeLessThan(10_000);
   });
 
+  it("a name given back to the provider (channel, table, target) over 512 code points: answer_shape, not cut", async () => {
+    const long = "c".repeat(513);
+    const ok = "c".repeat(512);
+    const channel = (c: string) => ({
+      outcome: "channels",
+      channels: [{ channel: c, name: "Watch", connected: true, tables: ["sleep"] }],
+    });
+    const table = (target: string) => ({
+      outcome: "tables",
+      tables: [{ ...SLEEP, table: "sleep", target }],
+    });
+    const caller = CALLER;
+    for (const [reply, expected] of [
+      [channel(ok), "channels"],
+      [channel(long), "answer_shape"],
+      [
+        { ...channel(ok), channels: [{ ...channel(ok).channels[0], tables: [long] }] },
+        "answer_shape",
+      ],
+    ] as const) {
+      replies = { capabilities: [CAPS], channels: [{ status: 200, body: reply }] };
+      expect(await provider().channels({ tenant: TENANT, caller })).toMatchObject({
+        outcome: expected,
+      });
+    }
+    for (const [target, expected] of [
+      [ok, "tables"],
+      [long, "answer_shape"],
+    ] as const) {
+      replies = { capabilities: [CAPS], channel_tables: [{ status: 200, body: table(target) }] };
+      expect(
+        await provider().channelTables({ tenant: TENANT, channel: "ch_watch", caller }),
+      ).toMatchObject({ outcome: expected });
+    }
+  });
+
   it("calls at once while capabilities are asked share that one request", async () => {
     replies = {
       capabilities: [CAPS],
