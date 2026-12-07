@@ -1061,11 +1061,12 @@ export interface KeptEffective {
  * `items`. `external`: the deletion and cancellation events in the log, the deletion cancelled's
  * included (`ExternalChange`), for each replay's deleted set (`ExternalFor`).
  *
- * Both replays here run without `ReplayOthers`, so `other_writer` is not judged again: every
- * awaiting revoke counts as referenced and an awaiting undo is not held for it. Cancelling a
- * deletion is not offered in this version; the version that offers it passes `ReplayOthers` (as
- * the deletion's plan does) and refuses a no-op revoke the cancellation would put in effect with
- * `revoke_noop_other_writer` (decision record undo-of-another-writer-by-policy.md §4).
+ * `replayOthers`: what the replays need to judge `other_writer` again, as a deletion's plan passes
+ * it (decision record undo-of-another-writer-by-policy.md §4), the caller's from the log. Every
+ * replay here takes it, the state before and the state without the deletion alike, so a
+ * cancellation judges an awaiting undo or revoke as the deletion did: one still removing another
+ * principal's stretches stays awaiting, and a no-op revoke the cancellation would put in effect
+ * removing them is refused (`revoke_noop_other_writer`).
  */
 export function cancellationResult(
   table: TableShape,
@@ -1077,6 +1078,7 @@ export function cancellationResult(
   fromCancelled: ReadonlySet<string>,
   external: ExternalFor,
   log: CancellationLog,
+  replayOthers?: ReplayOthers,
 ) {
   const pendingBefore = new Set([...others, ...cancelled]);
   const kept0 = log.keptEffective;
@@ -1088,6 +1090,9 @@ export function cancellationResult(
     latest,
     new Set(),
     kept0,
+    undefined,
+    undefined,
+    replayOthers,
   ).state;
   const without = replayDeletion(
     table,
@@ -1097,6 +1102,9 @@ export function cancellationResult(
     latest,
     fromCancelled,
     kept0,
+    undefined,
+    undefined,
+    replayOthers,
   );
   // The grace period of the deletion cancelled: its baseline writes (kept in effect).
   const grace = records.filter((r) => r.op > log.cancelledOp);
@@ -1146,6 +1154,9 @@ export function cancellationResult(
           latest,
           fromCancelled,
           new Set([...kept0, ...keptEffective.map((x) => contributionKey(x.event, x.target))]),
+          undefined,
+          undefined,
+          replayOthers,
         );
   const changed = [...cancelled].filter((k) => !others.has(k));
   // Put back without a contribution put back: an existence item, or a write-back that only

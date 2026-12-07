@@ -500,6 +500,8 @@ export function cancellationItemEventsOf(input: {
   readonly cancelled: number;
   /** The operation an event of the row's log is in. */
   readonly opOf: (seq: Seq) => number | undefined;
+  /** As `itemEventsOf`'s: the undos and revokes whose items list what they would remove. */
+  readonly removes?: ReadonlySet<number>;
 }): CancellationItemsOut {
   const { layer, after, self } = input;
   if (layer.opened.length > 0) {
@@ -538,6 +540,10 @@ export function cancellationItemEventsOf(input: {
   const tracked = new Map(
     withProposals(after, trackedItems(input.events, open)).map((t) => [t.item as string, t]),
   );
+  for (const t of tracked.values()) {
+    if (t.type === "awaiting_confirmation" && input.removes?.has(t.origin) === true)
+      t.removes = true;
+  }
   const supersededEvents: NewEvent[] = layer.superseded.map((item) => ({
     type: "item.superseded",
     slot: input.slot as never,

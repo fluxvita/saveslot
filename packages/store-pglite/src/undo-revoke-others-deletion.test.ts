@@ -704,6 +704,108 @@ describe("listed apart: now_removes_others (§4)", () => {
     T,
   );
 });
+
+describe("a cancellation judges other_writer again, as the deletion did (§4)", () => {
+  const cancel = (id: string): Promise<Any> =>
+    resolve(s.store, ctx(), { id, decision: "cancel" }, { anchor }) as Promise<Any>;
+  /** A note A wrote, its body by B, its title then changed by A ("A renamed it"). */
+  async function renamed() {
+    const a = await w(
+      A,
+      [{ intent: "insert", table: "notes", set: { title: "plan" } }],
+      "A wrote it",
+    );
+    const id = row(a);
+    const b = await w(
+      B,
+      [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "final" } }],
+      "B wrote the body",
+    );
+    const a2 = await w(
+      A,
+      [{ intent: "update", table: "notes", row: id, ver: ver(b), set: { title: "plan 2" } }],
+      "A renamed it",
+    );
+    return { id, b, a2 };
+  }
+  const values = async (id: string) =>
+    (await rows("notes")).find((x) => x.row === id)?.values as Record<string, unknown> | undefined;
+  /** The item is open and its `confirm` a user session's only. */
+  const stillTheUsers = async (item: string) => {
+    expect(await itemState(item)).toBe("open");
+    expect(await pending(s.store, ctx(A), { id: item })).toMatchObject({
+      user_session_only: ["confirm"],
+    });
+  };
+
+  it(
+    "A's awaiting undo of B's write: the deletion keeps it awaiting, the cancellation too; B's value stays",
+    async () => {
+      const { id, b } = await renamed();
+      const u = await w(
+        A,
+        [{ table: "notes", row: id, revert: { undo: b.seq } }],
+        "A undoes B's body",
+      );
+      const item = itemOf(u) as string;
+      expect(u.pending[0].reason).toBe("other_writer");
+      expect(await values(id)).toMatchObject({ title: "plan 2", body: "final" });
+      const p = await preview("A renamed it");
+      const receipt = await confirm(p.binding);
+      expect(await values(id)).toMatchObject({ title: "plan", body: "final" });
+      // Awaiting still; in the grace period no decision is offered (blocked: pending_deletion).
+      expect(await itemState(item)).toBe("open");
+      const out = await cancel(receipt.deletion.id);
+      expect(out.status).toBe("resolved");
+      expect(await values(id)).toMatchObject({ title: "plan 2", body: "final" });
+      await stillTheUsers(item);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "A's awaiting revoke of the row B wrote to: the deletion keeps it awaiting; the cancellation goes through, the revoke still awaiting",
+    async () => {
+      const { id, a2 } = await renamed();
+      const r = await w(
+        A,
+        [{ intent: "revoke", table: "notes", row: id, ver: ver(a2) }],
+        "A revokes it",
+      );
+      const item = itemOf(r) as string;
+      expect(r.pending[0].reason).toBe("other_writer");
+      const p = await preview("A renamed it");
+      const receipt = await confirm(p.binding);
+      // Awaiting still; in the grace period no decision is offered (blocked: pending_deletion).
+      expect(await itemState(item)).toBe("open");
+      const out = await cancel(receipt.deletion.id);
+      expect(out.status).toBe("resolved");
+      expect(await values(id)).toMatchObject({ title: "plan 2", body: "final" });
+      await stillTheUsers(item);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "B's words deleted, A's revoke took effect and its item was superseded: the cancellation restores the row and the item, still the user's to confirm",
+    async () => {
+      const { id, item } = await revokeOfB();
+      const p = await preview("B changed it");
+      const receipt = await confirm(p.binding);
+      expect(await values(id)).toBeUndefined();
+      expect(await itemState(item)).not.toBe("open");
+      const out = await cancel(receipt.deletion.id);
+      expect(out.status).toBe("resolved");
+      expect(await values(id)).toMatchObject({ title: "plan", body: "final" });
+      await stillTheUsers(item);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
 describe("an undo of what a confirmation put in effect, in the replay (§2.1)", () => {
   const confirmByUser = (r: Any): Promise<Any> =>
     resolve(s.store, ctx(), {

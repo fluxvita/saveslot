@@ -346,9 +346,10 @@ async function awaitingReferredBy(tx: ReadTx, rows: ReadonlySet<string>): Promis
  * What the replay of a row needs for `other_writer` (decision record undo-of-another-writer-by-policy.md
  * §4): the undos and revokes a connection proposed under a policy version with `undo_revoke_others`
  * at `user_confirms`, every operation's actor, and the awaiting revokes whose item lists a referrer
- * now (high impact ②, by the item's current impact, not its cause).
+ * now (high impact ②, by the item's current impact, not its cause). A cancellation's plan takes the
+ * same (./deletion-cancel.ts).
  */
-async function othersOf(
+export async function othersOf(
   tx: ReadTx,
   records: readonly OpRecord[],
   events: readonly StoredEvent[],
