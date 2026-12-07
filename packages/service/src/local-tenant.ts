@@ -159,7 +159,7 @@ export async function openLocalTenant(o: {
    */
   readonly onRegistryDeferred?: (code: string) => void;
   /**
-   * Told when a deletion due on opening was not carried out (02-architecture «失败策略»: it stays
+   * Told when a deletion due on opening was not carried out (02-architecture «物理删除按时执行»: it stays
    * pending, overdue, and is tried again): its ID and why (`registry_mismatch`, `error`). The
    * tenant serves all the same. Standard error otherwise.
    */
