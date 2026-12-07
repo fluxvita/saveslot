@@ -38,7 +38,7 @@
 
 - **工具数**：第一版 10 个（配置了外部只读表提供方的部署再加 `saveslot_channels`，11 个），完整设计 13 个。"≤ 15"是软目标（references-mcp 第二节：工具定义随每次请求占上下文、相近工具越多越容易选错），最终按多步任务 eval 调整。
 - **不进 MCP**：契约里的管理类操作（连接实例、slot 策略、读取审计、日志校验、对拍、导出）——低频、面向人或运维，走 HTTP / CLI。例外是外部只读表的通道（`channels.*`）：Agent 帮用户加外部只读表时要找 `target`，进 MCP（`saveslot_channels`）。
-- **工具列表按 scope 裁剪**：凭证没有某个工具所需的 scope，工具列表里就没有它。每个连接实例都有 `saveslot.read`（contract 第 12 节），所以 6 个读工具总在。`saveslot_channels` 另有两个条件：凭证的范围为全部 slot（限定了范围的凭证加不了外部只读表，contract 第 17 节），且部署配置了外部只读表的提供方（architecture「外部只读表的提供方」）；不满足时不在列表里，调用它与调用不存在的工具相同。`saveslot_resolve` 能用哪些处理方式，按 contract 第 6 节的 scope 表判断。服务器的 `instructions`（第 9 节）与 prompts 列表（10.1）按同一组 scope 生成。
+- **工具列表按 scope 裁剪**：凭证没有某个工具所需的 scope，工具列表里就没有它。每个连接实例都有 `saveslot.read`（contract 第 12 节），所以 6 个读工具总在。`saveslot_channels` 另有一个条件：部署配置了外部只读表的提供方（architecture「外部只读表的提供方」），没配置时不在列表里。限定了 slot 范围的凭证照样列出，调用时报 `insufficient_scope`（`required_scope: "all_slots"`，contract 第 17 节）：与 `saveslot_schema_draft` 新建 slot、与 HTTP 一侧一致，用户由此知道放宽范围就能用。`saveslot_resolve` 能用哪些处理方式，按 contract 第 6 节的 scope 表判断。服务器的 `instructions`（第 9 节）与 prompts 列表（10.1）按同一组 scope 生成。
 - **slot 范围不改变工具列表**：凭证限定到某几个 slot 时，工具照 scope 给出；范围外的 slot 对这个凭证与不存在完全相同，任何结果、报错、候选与提示里都不出现范围外的名字（第 7 节；contract 第 12 节）。
 - **越权怎么报**：
   - 调用了不在自己工具列表里的工具（整个请求缺 scope）：MCP 端点在传输层返回 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="<所需 scope>"`（RFC 6750 第 3.1 节的质询）。一个请求里有多次工具调用时，质询给的是其中第一个被拒的调用所需的 scope；`saveslot_resolve` 有 write、schema、delete 任一个就能调用，它被拒时质询给 `saveslot.write`（RFC 6750 的 `scope` 列的是全部都需要的 scope，把三个都列上反而不对）。MCP 授权规范把这个响应当作重新授权（step-up）的信号；客户端是否自动发起重新授权取决于它的实现，不发起时调用方看到的就是一次 403。
@@ -557,7 +557,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 | 工具 | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
-| 6 个读工具、`saveslot_channels` | true（只写审计记录，不改数据；`saveslot_channels` 什么都不记） | false | — | false（`saveslot_channels` 问的是部署配置的提供方，不是开放的外部世界） |
+| 6 个读工具、`saveslot_channels` | true（只写审计记录，不改数据；`saveslot_channels` 什么都不记） | false | — | false（`saveslot_channels` 问的是部署方配置的那个提供方，不是开放的外部世界；它给回的内容照样当不可信，放进不可信边界，第 6 节） |
 | `saveslot_write` | false | true（更新、更正会覆盖当前值，撤销会让记录不再出现在当前结果里；历史都保留、可以回退） | true（服务端幂等） | false |
 | `saveslot_resolve` | false | true（确认一项可能覆盖已记的值，或让改名、删表这样的结构变更生效） | true | false |
 | `saveslot_schema_draft` | false | true（改 slot 可能改名、删表，这类变更要用户确认后才生效；新建的 slot 提交即生效） | true | false |

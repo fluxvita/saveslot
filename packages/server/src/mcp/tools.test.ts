@@ -331,14 +331,15 @@ group("scope", () => {
     expect(toolsFor(principal([]))).toEqual([]);
   });
 
-  it("saveslot_channels: listed only to a credential of every slot, where a provider is configured", () => {
+  it("saveslot_channels: listed where a provider is configured, to a limited range too", () => {
     const names = (p: Principal, linked: boolean) => toolsFor(p, { linked }).map((t) => t.name);
     const all = principal(["saveslot.read"]);
     expect(names(all, true)).toContain("saveslot_channels");
     expect(names(all, false)).not.toContain("saveslot_channels");
+    // A limited range: listed, refused when called (the operation's insufficient_scope, all_slots).
     expect(
       names({ ...all, visibility: { kind: "scoped", slots: [] } } as Principal, true),
-    ).not.toContain("saveslot_channels");
+    ).toContain("saveslot_channels");
     expect(names(principal(["saveslot.write"]), true)).not.toContain("saveslot_channels");
     // The operation by the arguments: a channel given, its tables.
     const tool = TOOLS.find((t) => t.name === "saveslot_channels");

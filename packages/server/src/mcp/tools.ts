@@ -74,10 +74,11 @@ export interface Tool {
   readonly operations?: readonly Operation[];
   readonly operationFor?: (args: Readonly<Record<string, unknown>>) => Operation;
   /**
-   * Listed only where it can be used (02-architecture «外部只读表的提供方»): to a credential whose
-   * range is every slot, and where a provider of linked tables is configured.
+   * Listed only where a provider of linked tables is configured (02-architecture «外部只读表的提供方»).
+   * A credential limited to some slots has it listed still, and is refused when it calls it
+   * (`insufficient_scope`, `all_slots`): so it can learn that a wider range would let it.
    */
-  readonly onlyWhere?: { readonly allSlots: true; readonly linked: true };
+  readonly onlyWhere?: { readonly linked: true };
 }
 
 const str: JsonSchema = { type: "string" };
@@ -624,7 +625,7 @@ export const TOOLS: readonly Tool[] = [
     // A channel given: its tables; else the list.
     operationFor: (args) => (args["channel"] !== undefined ? "channels.tables" : "channels.list"),
     scope: "saveslot.read",
-    onlyWhere: { allSlots: true, linked: true },
+    onlyWhere: { linked: true },
     title: CHANNELS.title,
     description: CHANNELS.description,
     params: {
@@ -650,11 +651,7 @@ export function toolsFor(
   principal: Principal,
   where: ToolsWhere = { linked: false },
 ): readonly Tool[] {
-  return TOOLS.filter(
-    (t) =>
-      mayCall(principal, t) &&
-      (t.onlyWhere === undefined || (principal.visibility.kind === "all" && where.linked)),
-  );
+  return TOOLS.filter((t) => mayCall(principal, t) && (t.onlyWhere === undefined || where.linked));
 }
 
 /**
