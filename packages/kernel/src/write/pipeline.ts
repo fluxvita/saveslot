@@ -1370,7 +1370,10 @@ export async function confirmIsUsersOnly(
 
 /**
  * Whether a stretch confirming `t` now would remove was written by someone but `proposer`. An
- * operation with no head event yet is the request's own: its writer is `caller`.
+ * operation with no head event yet is the request's own: its writer is `caller`. Over the whole
+ * table of §2, as a write judges it (`removedBy`): an undo of a revert `n` whose registrations are
+ * still in effect counts `n` as the writer of what it only registered, though the impact does not
+ * list it (§3).
  */
 async function removesOthers(
   tx: Tx,
@@ -1380,7 +1383,10 @@ async function removesOthers(
   proposer: string,
   caller: string,
 ): Promise<boolean> {
-  const writers = writersOf(awaitingImpactNow(state, t, { upTo }));
+  const at: Limit = { upTo };
+  const writers = [
+    ...new Set([...writersOf(awaitingImpactNow(state, t, at)), ...registeredUndone(state, t, at)]),
+  ];
   if (writers.length === 0) return false;
   const actors = await actorsOfOps(tx, writers);
   return writers.some((w) => (actors.get(w) ?? caller) !== proposer);
@@ -1402,6 +1408,18 @@ async function holdsFirstNow(
   if (t.removes !== true || (await heldOtherWriter(tx, t.item))) return false;
   const p = (await proposalPolicies(tx, [t.origin])).get(t.origin);
   return p !== undefined && (await removesOthers(tx, state, t, upTo, p.actor, caller));
+}
+
+/**
+ * The revert `n` an awaiting undo `t` would take back, when its registrations are still in effect
+ * at `at` (§2 "n 是一次回掉时，它写回的项，含只做登记的"): confirming the undo lifts them.
+ */
+function registeredUndone(state: RowState, t: TrackedItem, at: Limit): OpNumber[] {
+  if (!isUndoProposal(state, t)) return [];
+  const opened = state.records.find((r) => r.event === t.origin);
+  const n = opened?.kind === "undo" ? opened.revert.before : undefined;
+  if (n === undefined) return [];
+  return state.items.some((x) => state.registrations(x, at).some((g) => g.op === n)) ? [n] : [];
 }
 
 /** Whether a write or a resolve recorded that the item held `other_writer` (09 §5.8, §6.6). */

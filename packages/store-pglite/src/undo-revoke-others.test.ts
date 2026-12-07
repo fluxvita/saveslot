@@ -12,15 +12,17 @@ import {
   eventsOf,
   ImportRejected,
   importIntoStaging,
+  KERNEL_TABLES,
   pending,
   policyGet,
+  readEvents,
   resolve,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { COMPILED_V1, createSlotEvents, POLICY_V1, SLOT } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bodyOf, exportLinesOf, segmentOf } from "./testing/export-file.fixture.ts";
-import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
 const TENANT = `tn_${"8".repeat(26)}`;
@@ -142,6 +144,53 @@ const failure = (p: Promise<unknown>): Promise<Any> =>
     () => undefined,
     (e: unknown) => e,
   );
+/**
+ * The log copied into an empty storage and applied there from the first event: whether every
+ * table apply derives (rows, items and their state) is the same as live.
+ */
+async function sameFromEmpty(): Promise<{ result: string; same: boolean }> {
+  const replica = await openReusable("saveslot-undo-others-replica-");
+  try {
+    const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+    const content = await s.store.read((tx) =>
+      tx.query("SELECT * FROM content ORDER BY seq, path"),
+    );
+    const result = await replica.store
+      .write(async (tx) => {
+        for (const [table, rs] of [
+          ["events", events.rows],
+          ["content", content.rows],
+        ] as const) {
+          for (const e of rs as Record<string, unknown>[]) {
+            const cols = Object.keys(e);
+            await tx.query(
+              `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
+              Object.values(e) as never,
+            );
+          }
+        }
+        const end = Number(
+          (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM events")).rows[0]?.n,
+        );
+        await applyEvents(tx, await readEvents(tx, 1, end));
+        return "applied";
+      })
+      .catch((e: { reason?: string }) => e.reason ?? String(e));
+    const logged = new Set(
+      KERNEL_TABLES.filter((t) => t.class !== "materialized").map((t) => t.name),
+    );
+    const derived = async (store: typeof s.store) =>
+      Object.entries(await store.read(snapshot)).filter(([name]) => !logged.has(name));
+    return {
+      result,
+      same:
+        result === "applied" &&
+        JSON.stringify(await derived(replica.store)) === JSON.stringify(await derived(s.store)),
+    };
+  } finally {
+    await replica.close();
+  }
+}
 const row = (r: Any) => r.ops[0]?.target?.row as string;
 /** The item the request opened, if any. */
 const itemOf = (r: Any) => r.pending?.[0]?.id as string | undefined;
@@ -520,6 +569,87 @@ describe("user_confirms: who may confirm", () => {
     },
     T,
   );
+
+  it(
+    "opened under apply, an undo of B's revert that only registered: after the change to user_confirms, the confirmation counts B (§2.3)",
+    async () => {
+      const e = await w(
+        [{ intent: "insert", table: "entities", valid_from: "2026-11-01", set: { b: "b0" } }],
+        A,
+      );
+      const entity = e.ops[0].target.entity as string;
+      const gap = await w(
+        [
+          {
+            intent: "revoke",
+            table: "entities",
+            entity,
+            ver: ver(e),
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-10",
+          },
+        ],
+        A,
+      );
+      const fill = await w(
+        [
+          {
+            intent: "update",
+            table: "entities",
+            entity,
+            ver: ver(gap),
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-10",
+            set: { b: "b1" },
+          },
+        ],
+        B,
+      );
+      // B undoes its own fill: the fill is registered as reverted, the stretch a gap again.
+      const back = await w([{ table: "entities", entity, revert: { undo: fill.seq } }], B);
+      expect(itemOf(back)).toBeUndefined();
+      // A writes in the stretch, then undoes B's undo with include_later: that takes A's own later
+      // write back too, so it waits under apply (undo_includes_later), its impact listing only A's.
+      const mine = await w(
+        [
+          {
+            intent: "update",
+            table: "entities",
+            entity,
+            ver: ver(back),
+            valid_from: "2026-11-06",
+            valid_to: "2026-11-08",
+            set: { b: "a1" },
+          },
+        ],
+        A,
+      );
+      const u = await w(
+        [
+          {
+            table: "entities",
+            entity,
+            ver: ver(mine),
+            revert: { undo: back.seq, include_later: true },
+          },
+        ],
+        A,
+      );
+      expect(u.pending).toHaveLength(1);
+      expect(u.pending[0].reason).not.toBe("other_writer");
+      const listed = (d: Any) => [...(d.impact.overwritten ?? []), ...(d.impact.reverted ?? [])];
+      const before = await detail(itemOf(u) as string, A);
+      expect(listed(before).filter((x: Any) => x.actor?.id === B)).toEqual([]);
+      expect(before.user_session_only ?? []).not.toContain("confirm");
+      await confirming();
+      // Confirming lifts what B's undo registered: B's, so the user confirms it.
+      expect((await detail(itemOf(u) as string, A)).user_session_only ?? []).toContain("confirm");
+      const refused = await failure(decide(u, "confirm", A));
+      expect(refused?.code).toBe("insufficient_scope");
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
+    },
+    T,
+  );
 });
 
 describe("user_confirms: held first on a refresh", () => {
@@ -564,6 +694,7 @@ describe("user_confirms: held first on a refresh", () => {
       expect(again?.target.by_event).not.toBe(first);
       expect(again?.target).not.toHaveProperty("other_writer");
       expect(again?.v).toBe(1);
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
     },
     T,
   );
@@ -718,6 +849,7 @@ describe("user_confirms: an undo of another writer's revoke", () => {
       const d = await detail(itemOf(u) as string);
       expect(d.impact.filled_gaps).toEqual([{ revoked_by: r.seq }]);
       expect(await lastCreated()).toMatchObject({ v: 2, target: { reason: "other_writer" } });
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
     },
     T,
   );
@@ -758,6 +890,7 @@ describe("user_confirms: an undo of another writer's revoke", () => {
           revoked_by: r.seq,
         },
       ]);
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
     },
     T,
   );
@@ -804,6 +937,7 @@ describe("user_confirms: held once, kept", () => {
         resolve(s.store, ctx(USER), { id: item, decision: "confirm", item_ver: d.item_ver }),
       );
       expect(ok).toBeUndefined();
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
     },
     T,
   );
@@ -827,6 +961,7 @@ describe("user_confirms: held once, kept", () => {
       );
       const later = await w([{ table: "rows", row: id, revert: { undo: again.seq } }], A);
       expect(itemOf(later)).toBeUndefined();
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
     },
     T,
   );
