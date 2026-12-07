@@ -76,6 +76,7 @@ export {
   type WriteValidationDetail,
   type WriteWarning,
 } from "./request/index.ts";
+export * from "./retry.ts";
 export * from "./rules/index.ts";
 export * from "./schema/index.ts";
 export * from "./store/anchor.ts";

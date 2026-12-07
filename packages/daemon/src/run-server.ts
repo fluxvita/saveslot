@@ -755,6 +755,25 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         }),
       // A tenant opened again for a use: its connection gone, or another database named for it.
       onReopen: (tenant, why) => warn("tenant_reopened", { tenant, why }),
+      // A use refused while a failed storage format upgrade waits out its back-off, once a wait
+      // (02-architecture §8 «升级机制»): the failure's step and SQLSTATE, or the proof's class and
+      // seq, as the backend told the failure, marked backing off, with the next try.
+      onUpgradeBackoff: (tenant, { error, nextAt }) => {
+        const e = (error ?? {}) as {
+          step?: unknown;
+          sqlState?: unknown;
+          mismatch?: { class?: unknown; seq?: unknown };
+        };
+        warn("upgrade_failed", {
+          tenant,
+          step: typeof e.step === "string" ? e.step : "unknown",
+          ...(typeof e.sqlState === "string" ? { sql_state: e.sqlState } : {}),
+          ...(typeof e.mismatch?.class === "string" ? { mismatch: e.mismatch.class } : {}),
+          ...(typeof e.mismatch?.seq === "number" ? { seq: String(e.mismatch.seq) } : {}),
+          backoff: "true",
+          next_at: nextAt,
+        });
+      },
       now,
       // In the server's own log: the tenant and the step, never the error's message.
       onCloseFailure: (tenant, what, error) =>
