@@ -5,7 +5,7 @@
 // C order). The folding is `keymatch@1`'s (04-contract §11; 10-types-and-units «相近的键»).
 
 // ASCII case folding: names are unique without ASCII case (04-contract §1).
-import { fold } from "../schema/index.ts";
+import { fold } from "../fold.ts";
 import { distance, foldKey } from "./keymatch/index.ts";
 
 export { fold };

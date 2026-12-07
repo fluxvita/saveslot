@@ -4,7 +4,9 @@
 // Pure: the slot ID and the next free table and rule numbers come from the caller. The result is
 // the definition of version 1 and the changes (`create_slot`, then `add_table` or
 // `add_derived_table` per table); every change of a new slot applies directly, so the outcome is
-// `applied` (07 «改动分类与迁移手段», the row creating a slot).
+// `applied` (07 «改动分类与迁移手段», the row creating a slot). Reading and checking the document and
+// compiling its base tables need no restricted SQL compiler, and are in `schema-core`
+// (`checkNewSlotDocument`, `compileTable`), which callers outside the kernel use too.
 //
 // Derived tables (07 «文档结构 · 派生表» row; 06-derived.md): each rule is compiled by the
 // restricted SQL compiler (../rules) against the slot's compiled base tables, after the document's
@@ -19,7 +21,6 @@
 
 import type {
   ChangesBlock,
-  CompiledBaseField,
   CompiledBaseTable,
   CompiledDerivedTable,
   CompiledSchema,
@@ -30,91 +31,30 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { isId } from "@fluxvita/saveslot-contract-core";
 import {
+  type CompileError,
+  type CompileNewSlotInput,
+  type CompileResult,
+  type CompileWarning,
+  checkNewSlotDocument,
+  compileTable,
+  type DocDerivedTable,
+  type DocSlot,
+  type DocTable,
+  fold,
+  type Ids,
+  type SchemaDetail,
+  unitOf,
+} from "@fluxvita/saveslot-schema-core";
+import {
   CURRENT_RSQL_VERSION,
   compileDerivedRule,
   computedAtRead,
   type DeclaredField,
   type DerivedRuleResult,
 } from "../rules/index.ts";
-import { isObject, notYet, readDocument, unsupportedKey } from "./document.ts";
-import type {
-  CompileError,
-  CompileNewSlotInput,
-  CompileResult,
-  CompileWarning,
-  DocDerivedTable,
-  DocField,
-  DocSlot,
-  DocTable,
-  SchemaDetail,
-} from "./model.ts";
-import { defaultScale, unitOf } from "./units.ts";
-import { fold, refTable, validate } from "./validate.ts";
 
 /** Short IDs have at most 9 digits (01-objects «标识的写法»). */
 const MAX_SHORT_NUMBER = 999_999_999;
-
-/** Field and table IDs by name, for the references inside the definition. */
-export interface Ids {
-  readonly table: ReadonlyMap<DocTable | DocDerivedTable, TableId>;
-  readonly field: (t: DocTable, name: string) => FieldId;
-}
-
-/** A base table's field as compiled, under ID `id` (a new table's fields are numbered in order). */
-export function compileField(f: DocField, id: string, doc: DocSlot, ids: Ids): CompiledBaseField {
-  const out: Record<string, unknown> = {
-    id,
-    name: f.name,
-    type: f.type,
-    description: f.description,
-  };
-  if (f.aliases !== undefined && f.aliases.length > 0) out["aliases"] = [...f.aliases];
-  // `required` is present only when true (09 §7).
-  if (f.required) out["required"] = true;
-  if (f.min !== undefined) out["min"] = f.min;
-  if (f.max !== undefined) out["max"] = f.max;
-  if (f.type === "enum") out["values"] = f.values;
-  let unit: CompiledUnit | undefined;
-  if (f.type === "quantity") {
-    unit = unitOf(f.unit as string) as CompiledUnit;
-    out["unit"] = { ...unit };
-  }
-  if (f.type === "decimal" || f.type === "quantity") {
-    // Defaults (10 «精度与舍入»): a currency's ISO 4217 minor unit, else 6; half_up.
-    out["precision"] = {
-      scale: f.scale ?? (unit !== undefined ? defaultScale(unit) : 6),
-      rounding: f.rounding ?? "half_up",
-    };
-  }
-  if (f.type === "ref" && f.ref !== undefined) {
-    const target = refTable(doc, f.ref.table) as DocTable;
-    out["ref"] = { table: ids.table.get(target), target: f.ref.target };
-  }
-  return out as unknown as CompiledBaseField;
-}
-
-/** `sv`: the version the table is built in; its physical name carries it (09 §7 physical). */
-export function compileTable(t: DocTable, doc: DocSlot, ids: Ids, sv = 1): CompiledBaseTable {
-  const id = ids.table.get(t) as TableId;
-  const ref = (name: string) => ids.field(t, name);
-  const out: Record<string, unknown> = {
-    id,
-    name: t.name,
-    kind: "base",
-    description: t.description,
-    ...(t.aliases !== undefined && t.aliases.length > 0 ? { aliases: [...t.aliases] } : {}),
-    time: t.time.type === "event" ? { type: "event", field: ref(t.time.field) } : t.time,
-    // A new physical table: `since` is this version and left out (09 §7 physical).
-    physical: { table: `t_${id}_v${sv}` },
-    fields: t.fields.map((f, i) => compileField(f, `f${i + 1}`, doc, ids)),
-  };
-  if (t.entity_key !== undefined) out["entity_key"] = t.entity_key.map(ref);
-  if (t.together !== undefined) out["together"] = t.together.map((g) => g.map(ref));
-  if (t.duplicate_keys !== undefined)
-    out["duplicate_keys"] = t.duplicate_keys.map((g) => g.map(ref));
-  if (t.external_key !== undefined) out["external_key"] = t.external_key.map(ref);
-  return out as unknown as CompiledBaseTable;
-}
 
 /** A derived table's rule compiled, or why not. */
 export function compileRule(
@@ -179,15 +119,9 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
   ] as const) {
     if (!Number.isSafeInteger(n) || n < 1) throw new Error(`not a ${what} number: ${n}`);
   }
-  if (!isObject(document)) {
-    return { ok: false, error: { code: "invalid_argument", reason: "malformed", param: "" } };
-  }
-  const stop = unsupportedKey(document) ?? notYet(document);
-  if (stop !== undefined) return { ok: false, error: stop };
-  const doc = readDocument(document);
-  if ("code" in doc) return { ok: false, error: doc };
-  const details = validate(doc, existingSlotNames);
-  if (details.length > 0) return { ok: false, error: { code: "validation_failed", details } };
+  const checked = checkNewSlotDocument(document, existingSlotNames);
+  if (!checked.ok) return checked;
+  const { doc } = checked;
 
   const bases = doc.tables.filter((t): t is DocTable => t.kind === "base");
   const derived = doc.tables.filter((t): t is DocDerivedTable => t.kind === "derived");

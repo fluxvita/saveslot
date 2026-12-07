@@ -1,5 +1,40 @@
 // The versions of a slot and an item's content from one version's shape to another's
 // (07-schema-evolution «确定性转换怎么重放»), for the reads that answer in the current version.
+
+// Reading and checking the document, its types and the unit vocabulary are schema-core's, which
+// callers outside the kernel share.
+export type {
+  AliasRule,
+  ChangeError,
+  CompileChangeInput,
+  CompileChangeResult,
+  CompileError,
+  CompileNewSlotInput,
+  CompileResult,
+  CompileWarning,
+  DocDerivedField,
+  DocDerivedTable,
+  DocField,
+  DocSlot,
+  DocTable,
+  DocTime,
+  SchemaDetail,
+  SchemaDetailCode,
+  TightenedCheck,
+} from "@fluxvita/saveslot-schema-core";
+export {
+  compareDecimal,
+  compileField,
+  compileTable,
+  defaultScale,
+  // One folding of names (apply/names.ts), for the modules below `apply` in reach only through here.
+  fold,
+  type Ids,
+  ISO_4217_PUBLISHED,
+  unitCandidates,
+  unitCodes,
+  unitOf,
+} from "@fluxvita/saveslot-schema-core";
 export {
   contentThrough,
   mapsBetween,
@@ -20,9 +55,4 @@ export { compileChange } from "./compile-change.ts";
 export { derivedTableDocument, documentOf } from "./document-of.ts";
 export { filledDocument } from "./fill.ts";
 export { migrationFailure } from "./migration-failure.ts";
-export type * from "./model.ts";
 export { DEFAULT_SLOT_POLICY } from "./policy.ts";
-export { defaultScale, unitCandidates, unitCodes, unitOf } from "./units.ts";
-export { ISO_4217_PUBLISHED } from "./units-currency.ts";
-// One folding of names (apply/names.ts), for the modules below `apply` in reach only through here.
-export { compareDecimal, fold } from "./validate.ts";

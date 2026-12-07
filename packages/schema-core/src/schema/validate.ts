@@ -17,7 +17,7 @@
 //   base fields take: 04-contract «schema_draft» (key_not_applicable, external_key_table_kind)
 
 import { FIELD_TYPES, hasSlotIdShape } from "@fluxvita/saveslot-contract-core";
-import { fold } from "../apply/index.ts";
+import { fold } from "../fold.ts";
 import type {
   DocDerivedTable,
   DocField,

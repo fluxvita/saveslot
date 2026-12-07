@@ -17,6 +17,7 @@ Besides the build, the tests and the repository checks, you can run the service 
 | Package | What is in it |
 |---|---|
 | `contract-core` | The data shapes the kernel and the contract share: value encoding, evidence, flags, intents, domain errors, event format types |
+| `schema-core` | Reading schema documents and checking written values, without the kernel and its storage; the kernel imports them from here |
 | `kernel` | The log, apply, judging, writes, reads, deletion and the operation layer; the storage ports |
 | `store-pglite` | The PGlite storage backend, used in local mode |
 | `store-postgres` | The PostgreSQL storage backend, used in server mode |

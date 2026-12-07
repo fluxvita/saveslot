@@ -3,6 +3,7 @@
   "references": [
     { "path": "packages/contract-core" },
     { "path": "packages/reference" },
+    { "path": "packages/schema-core" },
     { "path": "packages/kernel" },
     { "path": "packages/store-pglite" },
     { "path": "packages/store-postgres" },

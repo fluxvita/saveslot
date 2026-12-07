@@ -3,7 +3,7 @@
 // table name, a JsonNumber where an integer is expected.
 
 import { describe, expect, it } from "vitest";
-import { dateInZone } from "../time/index.ts";
+import { dateInZone } from "../time/zone.ts";
 import { resolveWriteSlot } from "./normalize.ts";
 import { jsonNumber } from "./number.ts";
 import { ENTITY, errorOf, insertExpense, normalize, onlyOp, ROW } from "./requests.fixture.ts";

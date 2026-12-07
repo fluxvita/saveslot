@@ -7,7 +7,9 @@
 /** Package → workspace packages it may import (§11 table "依赖" column). */
 const PACKAGE_DEPS = {
   "contract-core": [],
-  kernel: ["contract-core"],
+  // Reading schema documents and checking written values, for callers without the kernel.
+  "schema-core": ["contract-core"],
+  kernel: ["contract-core", "schema-core"],
   "store-pglite": ["kernel"],
   "store-postgres": ["kernel"],
   contract: ["contract-core"],

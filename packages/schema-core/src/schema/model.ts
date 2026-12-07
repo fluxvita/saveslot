@@ -12,10 +12,10 @@ import type {
   RefTarget,
   Rounding,
   SlotId,
+  SqlReason,
   TableId,
   TimeDependency,
 } from "@fluxvita/saveslot-contract-core";
-import type { SqlReason } from "../rules/index.ts";
 
 /** The detail codes the compiler reports (04-contract-types `ValidationDetailCode`, schema part). */
 export type SchemaDetailCode =

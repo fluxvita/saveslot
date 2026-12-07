@@ -8,7 +8,7 @@
 
 import type { DateStr, Instant } from "@fluxvita/saveslot-contract-core";
 import { isDate } from "@fluxvita/saveslot-contract-core";
-import { instantsAt, localToInstant, offsetAt, offsetToMinute, zoneName } from "../time/index.ts";
+import { instantsAt, localToInstant, offsetAt, offsetToMinute, zoneName } from "../time/zone.ts";
 
 const DATE_TIME =
   /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|z|[+-]\d{2}:\d{2})?(?:\[([^\]!=\s]+)\])?$/;

@@ -5,7 +5,7 @@
 
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
-import { unitCandidates, unitCodes, unitOf } from "../schema/index.ts";
+import { unitCandidates, unitCodes, unitOf } from "../schema/units.ts";
 import { COMPILED, normalize } from "./requests.fixture.ts";
 
 const quantity = (id: string, name: string, code: string, scale: number) => ({

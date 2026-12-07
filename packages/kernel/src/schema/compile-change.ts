@@ -70,33 +70,35 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { SCHEMA_CHANGE_CODES } from "@fluxvita/saveslot-contract-core";
+import {
+  type ChangeError,
+  type CompileChangeInput,
+  type CompileChangeResult,
+  type CompileError,
+  type CompileWarning,
+  compareDecimal,
+  compileField,
+  compileTable,
+  type DocDerivedTable,
+  type DocField,
+  type DocSlot,
+  type DocTable,
+  defaultScale,
+  fold,
+  type Ids,
+  isObject,
+  readDocument,
+  refTable,
+  type SchemaDetail,
+  type TightenedCheck,
+  unitOf,
+  unsupportedKey,
+  validate,
+} from "@fluxvita/saveslot-schema-core";
 import type { DerivedRuleResult } from "../rules/index.ts";
 import { convertValue, type NumberShape } from "../values/index.ts";
-import {
-  compiledWarnings,
-  compileField,
-  compileRule,
-  compileTable,
-  type Ids,
-  ruleError,
-} from "./compile.ts";
-import { isObject, readDocument, unsupportedKey } from "./document.ts";
+import { compiledWarnings, compileRule, ruleError } from "./compile.ts";
 import { derivedTableDocument } from "./document-of.ts";
-import type {
-  ChangeError,
-  CompileChangeInput,
-  CompileChangeResult,
-  CompileError,
-  CompileWarning,
-  DocDerivedTable,
-  DocField,
-  DocSlot,
-  DocTable,
-  SchemaDetail,
-  TightenedCheck,
-} from "./model.ts";
-import { defaultScale, unitOf } from "./units.ts";
-import { compareDecimal, fold, refTable, validate } from "./validate.ts";
 
 /**
  * The IDs `compileField` takes, for a field compiled anew on a kept table: only a `ref` field reads

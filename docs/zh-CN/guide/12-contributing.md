@@ -55,7 +55,8 @@
 | 包 | 里面是什么 | 依赖谁 |
 |---|---|---|
 | `contract-core` | 数据的形状：值怎么编码、证据、标记、意图、领域错误；事件格式的类型 | 无 |
-| `kernel` | 内核的全部模块和 `ops`（第 4 章第 4 节）；租户存储与登记存储两个接口；登记存储的文件实现 | `contract-core`；存储只依赖接口 |
+| `schema-core` | 读 schema 文档、校验写入的值，不带内核和存储；内核从这里导入这些规则，不带内核的调用方因此按同一套规则校验 | `contract-core` |
+| `kernel` | 内核的全部模块和 `ops`（第 4 章第 4 节）；租户存储与登记存储两个接口；登记存储的文件实现 | `contract-core`、`schema-core`；存储只依赖接口 |
 | `store-pglite`、`store-postgres` | 两个存储后端 | `kernel` 里的存储接口 |
 | `contract` | 对外的契约：操作定义、幂等、分页、句柄、凭证相关的字段和错误 | `contract-core` |
 | `service` | 服务层：身份、权限、幂等等待、句柄、限流、控制面存储（文件和 PostgreSQL 两个实现） | `kernel`、`contract` |
@@ -75,16 +76,16 @@
 ### 依赖方向
 
 ```
-contract-core ◀── kernel ◀── service ◀── server ◀── daemon
-      ▲                         ▲
-      └──── contract ───────────┘
+contract-core ◀── schema-core ◀── kernel ◀── service ◀── server ◀── daemon
+      ▲                                        ▲
+      └──────────────── contract ──────────────┘
                  ▲
               client ◀── cli
 ```
 
 箭头指向被依赖的一方。三条硬规则：
 
-1. **`kernel` 不依赖任何传输方式，也不依赖 `service` 和 `contract`。** 它只认 `contract-core` 里的数据形状和两个接口（租户存储、登记存储）。这保证内核可以被单独拿出来，嵌进别的程序（将来的 SDK）。
+1. **`kernel` 不依赖任何传输方式，也不依赖 `service` 和 `contract`。** 它只认 `contract-core` 里的数据形状、`schema-core` 里的规则和两个接口（租户存储、登记存储）。这保证内核可以被单独拿出来，嵌进别的程序（将来的 SDK）。
 2. **适配器不能绕过 `service` 直接调内核。** 身份和权限检查因此不可能被跳过。
 3. **契约分两层是有意的。** `contract-core` 是数据本身的形状，内核依赖它；`contract` 是对外的包装（分页参数、幂等键、外层错误码）。这样对外接口加一个分页参数、加一个错误码，不用动内核。
 
