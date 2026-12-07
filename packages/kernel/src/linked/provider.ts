@@ -55,7 +55,8 @@ export type LinkedResolveAnswer =
   | { readonly outcome: "not_found" }
   | { readonly outcome: "refused"; readonly reason: string }
   | LinkedUnreachable
-  | LinkedUnsupported;
+  | LinkedUnsupported
+  | LinkedKeyRefused;
 
 /** Not reached in time, or not at all: try again later (`retry_after` in seconds). */
 export interface LinkedUnreachable {
@@ -66,6 +67,15 @@ export interface LinkedUnreachable {
 /** The provider does not support this call (an older provider). */
 export interface LinkedUnsupported {
   readonly outcome: "unsupported";
+}
+
+/**
+ * The provider refused the deployment's key: its configuration, not the caller's (02 «服务间凭证»).
+ * A provider client says so by this answer, never by throwing: anything thrown is the provider's
+ * defect (`provider_error`).
+ */
+export interface LinkedKeyRefused {
+  readonly outcome: "key_refused";
 }
 
 /** A row as the provider gives it: by field name, in the structure version asked for. */
@@ -93,7 +103,8 @@ export type LinkedReadAnswer =
     }
   | { readonly outcome: "structure_unavailable"; readonly current_version: string }
   | LinkedUnreachable
-  | LinkedUnsupported;
+  | LinkedUnsupported
+  | LinkedKeyRefused;
 
 /** A channel of the account, connected or one it could connect (linked-tables decision §4). */
 export interface LinkedChannel {
@@ -141,6 +152,7 @@ export interface LinkedProvider {
     | { readonly outcome: "channels"; readonly channels: readonly LinkedChannel[] }
     | LinkedUnreachable
     | LinkedUnsupported
+    | LinkedKeyRefused
   >;
   /** A channel's tables. */
   channelTables(input: {
@@ -152,6 +164,7 @@ export interface LinkedProvider {
     | { readonly outcome: "not_found" }
     | LinkedUnreachable
     | LinkedUnsupported
+    | LinkedKeyRefused
   >;
 }
 

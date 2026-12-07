@@ -10,12 +10,7 @@ import type {
   LinkedResolution,
   LinkedResolveAnswer,
 } from "./provider.ts";
-import {
-  LinkedResolutionMalformed,
-  OWN_PROVIDER_ERROR,
-  PROVIDER_REASON_MAX,
-  resolveLinks,
-} from "./resolve.ts";
+import { LinkedResolutionMalformed, PROVIDER_REASON_MAX, resolveLinks } from "./resolve.ts";
 
 const TENANT = `tn_${"7".repeat(26)}` as const;
 const CALLER: LinkedCaller = { principal: `u_${"1".repeat(26)}`, kind: "user", allSlots: true };
@@ -283,15 +278,17 @@ describe("resolveLinks", () => {
     expect(`${(e as Error).message} ${(e as Error).stack}`).not.toContain("PROVIDER-SECRET");
   });
 
-  it("an error marked as the provider client's own (a key refused) is passed on as it is", async () => {
-    class KeyRefused extends Error {
-      override name = "LinkedProviderKeyRefused";
-      readonly [OWN_PROVIDER_ERROR] = true;
-    }
+  it("a provider's error carrying a mark and a kernel-like code: provider_error, none of it passed on", async () => {
+    const forged = Object.assign(new Error("PROVIDER-SECRET-TEXT"), {
+      name: "ReadError",
+      code: "invalid_argument",
+      detail: { reason: "PROVIDER-SECRET-DETAIL" },
+      [Symbol("saveslot.linked.ownProviderError")]: true,
+    });
     const p: LinkedProvider = {
       ...unsupportedProvider(),
       resolve: async () => {
-        throw new KeyRefused("the provider refused the key");
+        throw forged;
       },
     };
     const e = await resolveLinks({
@@ -300,6 +297,23 @@ describe("resolveLinks", () => {
       caller: CALLER,
       links: [link(0, "sleep")],
     }).catch((x: unknown) => x);
-    expect(e).toBeInstanceOf(KeyRefused);
+    expect(e).toBeInstanceOf(LinkedResolutionMalformed);
+    expect((e as LinkedResolutionMalformed).problem).toBe("provider_error");
+    expect(JSON.stringify({ ...(e as object), m: (e as Error).message })).not.toContain("SECRET");
+    expect((e as { code?: unknown }).code).toBeUndefined();
+  });
+
+  it("the deployment's key refused: the key_refused answer, the key_refused problem", async () => {
+    const p: LinkedProvider = {
+      ...unsupportedProvider(),
+      resolve: async () => ({ outcome: "key_refused" }),
+    };
+    const e = await resolveLinks({
+      providers: () => p,
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "sleep")],
+    }).catch((x: unknown) => x);
+    expect((e as LinkedResolutionMalformed).problem).toBe("key_refused");
   });
 });

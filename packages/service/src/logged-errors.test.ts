@@ -4,8 +4,9 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { LinkedResolutionMalformed } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
-import { internalError } from "./contract-error.ts";
+import { contractError, internalError } from "./contract-error.ts";
 import { loggedName, OWN_ERROR_CLASSES } from "./logged-errors.ts";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -27,14 +28,23 @@ function sources(dir: string): string[] {
 }
 
 describe("the error names the service log may carry", () => {
-  it("every error class of saveslot's own packages is on the list", () => {
+  // What is compared is an error's `name`, as `loggedName` does: a class's name, and every name a
+  // source sets (`name = "…"` on a class, `this.name = "…"`). Its blind spot: a name made at run
+  // time (from a variable) is not seen here, and is logged as `other`.
+  it("every error class and every error name set in saveslot's own packages is on the list", () => {
     const found = new Set<string>();
     for (const pkg of PACKAGES)
-      for (const f of sources(join(ROOT, pkg, "src")))
-        for (const m of readFileSync(f, "utf8").matchAll(
-          /^\s*(?:export\s+)?(?:abstract\s+)?class ([A-Za-z]+) extends ([A-Za-z]*Error)\b/gm,
+      for (const f of sources(join(ROOT, pkg, "src"))) {
+        const text = readFileSync(f, "utf8");
+        for (const m of text.matchAll(
+          /^\s*(?:export\s+)?(?:abstract\s+)?class ([A-Za-z]+)(?:<[^>]*>)? extends ([A-Za-z]*Error)\b/gm,
         ))
           found.add(m[1] as string);
+        for (const m of text.matchAll(
+          /(?:^\s*(?:override\s+)?(?:readonly\s+)?name\s*=|this\.name\s*=)\s*"([A-Za-z]+)"/gm,
+        ))
+          found.add(m[1] as string);
+      }
     expect(found.size).toBeGreaterThan(20);
     expect({ missing: [...found].filter((n) => !OWN_ERROR_CLASSES.has(n)).sort() }).toEqual({
       missing: [],
@@ -56,5 +66,15 @@ describe("the error names the service log may carry", () => {
     ]);
     expect(JSON.stringify(lines)).not.toContain("PROVIDER-SECRET");
     expect(loggedName(new TypeError("t"))).toBe("TypeError");
+  });
+
+  it("a provider's throw reaches the caller as internal, with nothing of the provider in it", () => {
+    const lines: Record<string, string>[] = [];
+    const e = contractError(new LinkedResolutionMalformed("provider_error"), (_, f) =>
+      lines.push({ ...f }),
+    );
+    expect(e.code).toBe("internal");
+    expect(Object.keys(e.detail)).toEqual(["incident"]);
+    expect(lines[0]).toMatchObject({ linked_problem: "provider_error" });
   });
 });

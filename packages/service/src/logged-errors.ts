@@ -6,6 +6,9 @@
 
 /** Classes of saveslot's own packages (kernel, service, schema-core, contract-core, the stores). */
 export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
+  "ContractError",
+  "OpsError",
+  "ReadError",
   "AlreadyInitialized",
   "AnchorStoreError",
   "ApplyError",
