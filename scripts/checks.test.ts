@@ -15,7 +15,7 @@ import {
   titleType,
 } from "./check-changesets.ts";
 import { checkClaims, claimRows, testCases } from "./check-claims.ts";
-import { dcoProblem } from "./check-dco.ts";
+import { commitsIn, dcoProblem, ownCommits } from "./check-dco.ts";
 import { checkDocLinks, headingAnchors, slugify } from "./check-doc-links.ts";
 import {
   decodeTerms,
@@ -476,6 +476,60 @@ describe("DCO", () => {
     expect(dcoProblem(commit("feat: x\n\nSigned-off-by: B <b@example.com>\n"))).toMatch(
       /from the author/,
     );
+  });
+  it("checks a pull request's own commits, not those of main it merged in", () => {
+    const root = mkdtempSync(join(tmpdir(), "saveslot-dco-"));
+    try {
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+      const as = (name: string, email: string, ...args: string[]) =>
+        git("-c", `user.name=${name}`, "-c", `user.email=${email}`, ...args);
+      const commitAs = (name: string, email: string, message: string) => {
+        // A file of each commit's own, so that merging main in meets no conflict.
+        writeFileSync(join(root, `${message.split("\n")[0]}.txt`), `${message}\n`);
+        git("add", ".");
+        as(name, email, "commit", "-qm", message);
+        return git("rev-parse", "HEAD");
+      };
+      git("init", "-q", "-b", "main");
+      const base = commitAs("A", "a@example.com", "c1\n\nSigned-off-by: A <a@example.com>");
+      git("checkout", "-q", "-b", "pr");
+      const own = commitAs("A", "a@example.com", "p1\n\nSigned-off-by: A <a@example.com>");
+      git("checkout", "-q", "main");
+      // A squash commit on main: the hosting account's address as its author, the person's own
+      // address in its sign-off.
+      const squash = commitAs(
+        "N",
+        "1+n@users.noreply.example.com",
+        "m2\n\nSigned-off-by: N <n@example.com>",
+      );
+      git("checkout", "-q", "pr");
+      as("A", "a@example.com", "merge", "-q", "--no-ff", "--no-edit", "main");
+
+      // The range from the pull request's base, older than main, takes the squash commit in.
+      const byBase = commitsIn(root, [`${base}..HEAD`]);
+      expect(byBase.map((c) => c.sha).sort()).toEqual([own, squash].sort());
+      expect(byBase.find((c) => c.sha === squash)).toSatisfy(
+        (c: Parameters<typeof dcoProblem>[0]) => dcoProblem(c) !== undefined,
+      );
+      // The pull request's own commits leave main's out: signed off.
+      const mine = ownCommits(root, [base, "main"]);
+      expect(mine.map((c) => c.sha)).toEqual([own]);
+      expect(mine.map(dcoProblem)).toEqual([undefined]);
+      // A ref that names no commit is left out; none at all is refused.
+      expect(ownCommits(root, ["no-such-ref", base, "main"]).map((c) => c.sha)).toEqual([own]);
+      expect(() => ownCommits(root, ["no-such-ref"])).toThrow(/names a commit/);
+
+      // A commit of its own without a sign-off is still found.
+      const unsigned = commitAs("A", "a@example.com", "p2");
+      const after = ownCommits(root, [base, "main"]);
+      expect(after.map((c) => c.sha).sort()).toEqual([own, unsigned].sort());
+      expect(after.filter((c) => dcoProblem(c) !== undefined).map((c) => c.sha)).toEqual([
+        unsigned,
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
