@@ -832,7 +832,7 @@ describe("user_confirms: held once, kept", () => {
   );
 });
 
-describe("import, until a deletion's replay judges the key", () => {
+describe("import, now that a deletion's replay judges the key", () => {
   async function imported(): Promise<Any> {
     const lines = await s.store.read((tx) => exportLinesOf(tx));
     const staging = await openReusable("saveslot-undo-others-staging-");
@@ -853,15 +853,14 @@ describe("import, until a deletion's replay judges the key", () => {
   }
 
   it(
-    "a log whose slot policy has user_confirms is refused as a newer version; set back to apply, still refused",
+    "a log whose slot policy has user_confirms is imported, and still after it is set back to apply",
     async () => {
       await aRowBChanged();
       expect(await imported()).toBe("imported");
-      const at = await confirming();
-      const refused = { reason: "unsupported_format", seq: at, kind: "newer_version" };
-      expect(await imported()).toEqual(refused);
+      await confirming();
+      expect(await imported()).toBe("imported");
       await applying();
-      expect(await imported()).toEqual(refused);
+      expect(await imported()).toBe("imported");
     },
     T,
   );
