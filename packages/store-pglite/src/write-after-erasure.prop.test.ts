@@ -1184,3 +1184,92 @@ describe("a counterexample, as a fixed case", () => {
     T,
   );
 });
+
+describe("two deletions on a row, the first only swapping a giver, inside the second's stretch", () => {
+  for (const kind of ["timeless", "event", "state"] as const)
+    it(
+      `${kind}: a write and a premise with the first confirmation's ver answer the same before and after both run`,
+      async () => {
+        // The row added (#10); the amount v1 (S1, #13); the amount corroborated (S2, #16). S1
+        // deleted (c1: the amount still given by S2, sources_changed, a cell opened: a version),
+        // then S2 (c2: the amount back, a change). Both confirmed, then both carried out: c1 lies
+        // in the second stretch. 01-objects «版本标记 `ver`»: a deletion in a stretch whose results
+        // list the row is one of its versions, whatever the outcome.
+        const steps: Step[] = [
+          { k: "update", field: 0, stale: null, by: 0 },
+          { k: "corroborate", field: 0, by: 0 },
+        ];
+        const run = async (carry: boolean) => {
+          await fresh();
+          const a = await history(kind, steps);
+          expect(a.done).toHaveLength(3);
+          const ds = [
+            await deleteSaid((a.done[1] as Done).text),
+            await deleteSaid((a.done[2] as Done).text),
+          ];
+          if (carry) for (const d of ds) await execute(d.deletion.id);
+          const [c1, c2] = ds.map((d) => Number(d.seq)) as [number, number];
+          return {
+            c2,
+            write: await writeWith(a, `v${c1}.0`, "amount"),
+            premise: await premiseOn(a, `v${c1}.0`),
+          };
+        };
+        const before = await run(false);
+        const after = await run(true);
+        expect(before).toEqual({
+          c2: before.c2,
+          write: { error: "internal", reason: "not_implemented" },
+          premise: { state: "changed", since: before.c2, reason: "deleted" },
+        });
+        expect(after).toEqual(before);
+      },
+      T,
+    );
+
+  it(
+    "a confirmation listing a revoked row as sources_changed: a version before (it opened a cell), and after inside the second stretch",
+    async () => {
+      // A lunch added (S0, #10); the amount v1 (S1, #13); its place corroborated by another writer
+      // (S2, #16); revoked (#19). S0 deleted (c1: the row revoked before and after, listed as
+      // sources_changed; `apply` posts it from the source table, so c1 opens a cell and is a
+      // version), then S2 (its stretch from #16 covers c1). Both confirmed, then both carried out.
+      // A confirmation listing the row as sources_changed with no cell of it was not found.
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: null, by: 0 },
+        { k: "corroborate", field: 1, by: 1 },
+        { k: "revoke", by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        expect(a.done).toHaveLength(4);
+        const ds = [
+          await deleteSaid((a.done[0] as Done).text),
+          await deleteSaid((a.done[2] as Done).text),
+        ];
+        if (carry) for (const d of ds) await execute(d.deletion.id);
+        const outcomes = await rows(
+          `SELECT seq, body FROM content WHERE path LIKE 'results/%/target' ORDER BY seq`,
+        );
+        return {
+          c1: Number(ds[0].seq),
+          outcomes: outcomes.map((x) => JSON.parse(x["body"] as string).outcome),
+          // A premise on the revoked row judges its ver as a write would (02-integrity «前提的校验»:
+          // a revoked target is written as usual); an update of it is refused as not found.
+          premise: await premiseOn(a, `v${ds[0].seq}.0`),
+          stretches: (await rows("SELECT rec_to FROM erased_stretches")).length,
+        };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before.outcomes[0]).toBe("sources_changed");
+      expect(before.premise).toEqual({ state: "current" });
+      // 01-objects «版本标记 `ver`»: a deletion in a stretch whose results list the row is one of its
+      // versions, whatever the outcome; nothing changed the row after it.
+      expect(after.stretches).toBe(2);
+      expect(after.premise).toEqual(before.premise);
+    },
+    T,
+  );
+});
