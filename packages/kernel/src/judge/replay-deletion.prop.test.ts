@@ -11,8 +11,8 @@
 // worked out again; confirmations and rejections executed as recorded (deviation one); reverts
 // with R and the value position as recorded, their write-backs worked out again; keep_effective
 // and take_candidate as recorded. Not yet (refused with not_implemented, see
-// replay-deletion.test.ts): an undecided awaiting undo no longer of high impact (or then on a
-// revoked row), a take_previous or take_candidate whose candidate leaves no item, operations after
+// replay-deletion.test.ts): an undecided awaiting undo no longer of high impact with something
+// left to take back (or then on a revoked row), a take_previous or take_candidate whose candidate leaves no item, operations after
 // a deletion event.
 
 import type { FieldId } from "@fluxvita/saveslot-contract-core";

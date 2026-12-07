@@ -682,7 +682,7 @@ describe("take_previous: a candidate the same as the value before it in the repl
 });
 
 describe("review cases (an awaiting undo on a revoked row; event-table deps; K's filter; an applied undo)", () => {
-  it("an undecided awaiting undo that would take effect on a revoked row: its own not_implemented kind", () => {
+  it("an undecided awaiting undo on a revoked row with nothing left to take back: it writes nothing, its item closes", () => {
     // Event table: #10 creates f2 and f3; #20 writes f3; #30 revokes the row; #40 undoes #20 with
     // include_later (the revoke over it, ④): awaiting. S20 deleted: nothing later to take back, it
     // would take effect, and once written the row is still revoked (03-deletion «回掉的权威定义»
@@ -708,9 +708,11 @@ describe("review cases (an awaiting undo on a revoked row; event-table deps; K's
     const { table, steps } = judged(EVENT_SCHEMA, ops, []);
     const records = steps.map((x) => x.judgement.record);
     expect(records[3]).toMatchObject({ kind: "undo", status: "awaiting" });
-    const e = refusal(() => replayDeletion(table, records, new Set([contributionKey(21, "f3")])));
-    expect(e.reason).toBe("not_implemented");
-    expect(e.detail).toMatchObject({ kind: "undo on a revoked row", op: 40 });
+    // S20 deleted: the undo has nothing left to write back or take back, so it writes nothing
+    // and its item closes with the deletion (decision record undo-of-another-writer-by-policy.md
+    // §4), as the reference, where it does not take effect either.
+    const gone = replayDeletion(table, records, new Set([contributionKey(21, "f3")]));
+    expect(gone.records.find((r) => r.op === 40)).toMatchObject({ kind: "undo", items: [] });
     const ref = evaluateLog(EVENT_SCHEMA, [
       ...steps.map((x) => x.op),
       { kind: "deletion", op: 50, id: "pi_x", sources: ["S20"] },

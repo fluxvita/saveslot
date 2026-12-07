@@ -1365,15 +1365,16 @@ export async function confirmIsUsersOnly(
   if (p === undefined || !isId("connection", p.actor)) return false;
   if (!p.confirmsOthers && !confirmsNow) return false;
   if (p.confirmsOthers && (await heldOtherWriter(tx, t.item))) return true;
-  return removesOthers(tx, state, { ...t, removes: true }, upTo, p.actor, p.actor);
+  return removesOthers(tx, state, { ...t, removes: true }, upTo, p.actor, p.actor, true);
 }
 
 /**
  * Whether a stretch confirming `t` now would remove was written by someone but `proposer`. An
  * operation with no head event yet is the request's own: its writer is `caller`. Over the whole
- * table of §2, as a write judges it (`removedBy`): an undo of a revert `n` whose registrations are
- * still in effect counts `n` as the writer of what it only registered, though the impact does not
- * list it (§3).
+ * table of §2, as a write judges it (`removedBy`): with `registered` (a confirmation), an undo of a
+ * revert `n` whose registrations are still in effect counts `n` as the writer of what it only
+ * registered, though the impact does not list it (§3). Without it (the mark a refresh records, 09
+ * §5.8 `target.other_writer`), what the impact lists only, as the item shows (§2.2).
  */
 async function removesOthers(
   tx: Tx,
@@ -1382,10 +1383,14 @@ async function removesOthers(
   upTo: OpNumber,
   proposer: string,
   caller: string,
+  registered = false,
 ): Promise<boolean> {
   const at: Limit = { upTo };
   const writers = [
-    ...new Set([...writersOf(awaitingImpactNow(state, t, at)), ...registeredUndone(state, t, at)]),
+    ...new Set([
+      ...writersOf(awaitingImpactNow(state, t, at)),
+      ...(registered ? registeredUndone(state, t, at) : []),
+    ]),
   ];
   if (writers.length === 0) return false;
   const actors = await actorsOfOps(tx, writers);

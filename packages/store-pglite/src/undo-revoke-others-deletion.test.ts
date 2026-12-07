@@ -156,6 +156,17 @@ const itemState = (id: string) =>
     ]);
     return r.rows[0]?.state;
   });
+/** The reason of the `item.superseded` that closed an item. */
+const supersededAs = (id: string) =>
+  s.store.read(async (tx) => {
+    const r = await tx.query<{ body: string }>(
+      `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq
+       WHERE e.type = 'item.superseded' AND c.path = 'target' AND c.body LIKE $1`,
+      [`%${id}%`],
+    );
+    const b = r.rows[0]?.body;
+    return b === undefined ? undefined : (JSON.parse(b) as { reason: string }).reason;
+  });
 const rows = async (table: string): Promise<Any[]> =>
   ((await query(s.store, ctx(), { table })) as Any).rows;
 const replaysTheSame = async () => {
@@ -270,6 +281,185 @@ describe("other_writer judged again in the replay (§4)", () => {
   );
 });
 
+describe("an awaiting undo in the replay (§4)", () => {
+  /** A's note, B's body, A's rename; A undoes B's write: awaiting, `other_writer`. */
+  async function undoOfB() {
+    const a = await w(
+      A,
+      [{ intent: "insert", table: "notes", set: { title: "plan" } }],
+      "A wrote it",
+    );
+    const id = row(a);
+    const b = await w(
+      B,
+      [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "final" } }],
+      "B changed it",
+    );
+    const a2 = await w(
+      A,
+      [{ intent: "update", table: "notes", row: id, ver: ver(b), set: { title: "plan 2" } }],
+      "A renamed it",
+    );
+    const u = await w(
+      A,
+      [{ table: "notes", row: id, ver: ver(a2), revert: { undo: b.seq } }],
+      "A takes B's change back",
+    );
+    expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+    return { id, item: itemOf(u) as string };
+  }
+
+  it(
+    "the write it takes back deleted: the deletion goes ahead and the item closes (`deleted`, as every item a deletion closes)",
+    async () => {
+      const { id, item } = await undoOfB();
+      const p = await preview("B changed it");
+      expect(p.preview.now_effective).toEqual([]);
+      await confirm(p.binding);
+      expect(await itemState(item)).not.toBe("open");
+      expect(await supersededAs(item)).toBe("deleted");
+      expect((await rows("notes")).find((x) => x.id === id)?.body ?? null).toBeNull();
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "with include_later, the only later write of another's deleted: it would take effect, which this version refuses, naming the item",
+    async () => {
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "notes", set: { title: "plan", body: "A's" } }],
+        "A wrote it",
+      );
+      const id = row(a);
+      const a2 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "A's 2" } }],
+        "A rewrote the body",
+      );
+      const b = await w(
+        B,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a2), set: { body: "B's" } }],
+        "B changed it",
+      );
+      const u = await w(
+        A,
+        [{ table: "notes", row: id, ver: ver(b), revert: { undo: a2.seq, include_later: true } }],
+        "A takes its rewrite back with what came after",
+      );
+      const item = itemOf(u) as string;
+      expect(item).toBeDefined();
+      const e = await refusedAs(["B changed it"], "undo no longer of high impact");
+      expect(e?.detail?.item).toBe(item);
+    },
+    T,
+  );
+
+  it(
+    "another write of A's on the row deleted: the undo still removes B's value and stays awaiting",
+    async () => {
+      const { item } = await undoOfB();
+      const p = await preview("A renamed it");
+      await confirm(p.binding);
+      expect(await itemState(item)).toBe("open");
+      const d = (await pending(s.store, ctx(A), { id: item })) as Any;
+      expect(d).toMatchObject({ reason: "other_writer" });
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("judged by the policy the proposing write was made under (§4)", () => {
+  const applying = () => policySet(s.store, ctx(), { slot: "home", undo_revoke_others: "apply" });
+
+  /** A's note, B's body; the user renames it; A, not having seen that, revokes: a candidate. */
+  async function staleRevokeOfB() {
+    const a = await w(
+      A,
+      [{ intent: "insert", table: "notes", set: { title: "plan", body: "draft" } }],
+      "A wrote it",
+    );
+    const id = row(a);
+    const b = await w(
+      B,
+      [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "final" } }],
+      "B changed it",
+    );
+    await w(
+      USER,
+      [{ intent: "update", table: "notes", row: id, ver: ver(b), set: { title: "plan 2" } }],
+      "the user renamed it",
+    );
+    const r = await w(
+      A,
+      [{ intent: "revoke", table: "notes", row: id, ver: ver(b) }],
+      "A revokes it",
+    );
+    expect(r.pending).toEqual([expect.objectContaining({ type: "conflict" })]);
+    return { id };
+  }
+
+  it(
+    "a revoke candidate written under user_confirms, its conflict cleared while it removes B's value: refused (awaiting_not_a_write)",
+    async () => {
+      await staleRevokeOfB();
+      await refusedAs(["the user renamed it"], "awaiting_not_a_write");
+    },
+    T,
+  );
+
+  it(
+    "the same candidate written under apply, the key turned on later: it takes effect, as written",
+    async () => {
+      await applying();
+      const { id } = await staleRevokeOfB();
+      await confirming();
+      const p = await preview("the user renamed it");
+      await confirm(p.binding);
+      expect((await rows("notes")).some((x) => x.id === id)).toBe(false);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "an undo of B's write proposed under user_confirms, the key turned off later: still awaiting after an unrelated deletion",
+    async () => {
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "notes", set: { title: "plan" } }],
+        "A wrote it",
+      );
+      const id = row(a);
+      const b = await w(
+        B,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "final" } }],
+        "B changed it",
+      );
+      const a2 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, ver: ver(b), set: { title: "plan 2" } }],
+        "A renamed it",
+      );
+      const u = await w(
+        A,
+        [{ table: "notes", row: id, ver: ver(a2), revert: { undo: b.seq } }],
+        "A takes B's change back",
+      );
+      const item = itemOf(u) as string;
+      expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      await applying();
+      const p = await preview("A renamed it");
+      await confirm(p.binding);
+      expect(await itemState(item)).toBe("open");
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
 describe("a deletion refused as a whole (§4)", () => {
   it(
     "on a table referred to, A's awaiting revoke would take effect: revoke_awaiting_now_effective naming its item; after a reject the same deletion goes through",
@@ -350,6 +540,45 @@ describe("listed apart: now_removes_others (§4)", () => {
       expect(done.now_removes_others).toEqual(p.preview.now_removes_others);
       expect((await rows("notes")).some((x) => x.id === id)).toBe(false);
       await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a second deletion while the first is pending: the revoke removed B's body already before it, so it is not listed again",
+    async () => {
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "notes", set: { title: "plan" } }],
+        "A wrote it",
+      );
+      const id = row(a);
+      const b = await w(
+        B,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "B's" } }],
+        "B wrote the body",
+      );
+      const a2 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, ver: ver(b), set: { body: "A's" } }],
+        "A rewrote the body",
+      );
+      const a3 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a2), set: { title: "plan 2" } }],
+        "A renamed it",
+      );
+      const r = await w(
+        A,
+        [{ intent: "revoke", table: "notes", row: id, ver: ver(a3) }],
+        "A drops it",
+      );
+      expect(itemOf(r)).toBeUndefined();
+      const first = await preview("A rewrote the body");
+      expect(first.preview.now_removes_others).toHaveLength(1);
+      await confirm(first.binding);
+      const second = await preview("A renamed it");
+      expect(second.preview.now_removes_others).toBeUndefined();
     },
     T,
   );

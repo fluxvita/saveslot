@@ -20,8 +20,9 @@
 // as its seen version with no evidence pointed at leaves no item, its shadow counts in the
 // resolution's K (`kOf`; 03-deletion «回掉的权威定义» step 2). Refused with
 // `not_implemented`, naming the kind, never judged as an ordinary write: an undecided awaiting
-// undo no longer of high impact (high impact ④ judged again), with a kind of its own when the row
-// would still be revoked once it takes effect; a take_previous or take_candidate whose recorded
+// undo no longer of high impact (high impact ④ judged again) that still has something to write
+// back or take back, with a kind of its own when the row would still be revoked once it takes
+// effect (one with nothing left writes nothing, and its item closes with the deletion); a take_previous or take_candidate whose recorded
 // candidate, not deleted, leaves neither an item nor a shadow in the replay; an operation judged
 // after a deletion event (its conflict criterion reads that event's L);
 // a write by external key (its sync baseline in a replay is the deletion phase's, with the key
@@ -245,13 +246,20 @@ function revertAgain(
         true,
         refuseRevoked,
       );
+    const now = again(false);
+    // Nothing left to write back, hide or take back (the writes it takes back deleted): the item
+    // closes with the deletion, which goes ahead (decision record undo-of-another-writer-by-policy.md
+    // §4, "事项本身照现在的规则关闭"; 04-write-and-read «撤回某次写入（undo）» `nothing_to_revert`).
+    if (now.items.length === 0 && now.hides.length === 0 && now.takesBack.length === 0) {
+      return { ...r, items: [] };
+    }
     // `other_writer` is one of the high-impact causes judged again (decision record
     // undo-of-another-writer-by-policy.md §4): still removing another principal's stretch, it
     // still awaits, whatever cause it was opened with.
-    if (again(false).status === "applied" && holds({ ...r, items: out.items })) {
+    if (now.status === "applied" && holds({ ...r, items: out.items })) {
       return { ...r, items: out.items.map((x) => ({ ...x, status: "awaiting" as const })) };
     }
-    if (again(false).status === "applied") {
+    if (now.status === "applied") {
       try {
         again(true);
       } catch (e) {
@@ -259,7 +267,7 @@ function revertAgain(
           throw new JudgeError(
             "not_implemented",
             "a deletion's replay of an awaiting undo that would take effect on a revoked row",
-            { kind: "undo on a revoked row", op: r.op },
+            { kind: "undo on a revoked row", op: r.op, event: r.event },
           );
         }
         throw e;
@@ -267,7 +275,7 @@ function revertAgain(
       throw new JudgeError(
         "not_implemented",
         "a deletion's replay of an awaiting undo no longer of high impact",
-        { kind: "undo no longer of high impact", op: r.op },
+        { kind: "undo no longer of high impact", op: r.op, event: r.event },
       );
     }
   }
@@ -1052,6 +1060,12 @@ export interface KeptEffective {
  * restatement as dropped, 09 §5.9 rule 3) came from it. Both the caller's, from the log, as
  * `items`. `external`: the deletion and cancellation events in the log, the deletion cancelled's
  * included (`ExternalChange`), for each replay's deleted set (`ExternalFor`).
+ *
+ * Both replays here run without `ReplayOthers`, so `other_writer` is not judged again: every
+ * awaiting revoke counts as referenced and an awaiting undo is not held for it. Cancelling a
+ * deletion is not offered in this version; the version that offers it passes `ReplayOthers` (as
+ * the deletion's plan does) and refuses a no-op revoke the cancellation would put in effect with
+ * `revoke_noop_other_writer` (decision record undo-of-another-writer-by-policy.md §4).
  */
 export function cancellationResult(
   table: TableShape,

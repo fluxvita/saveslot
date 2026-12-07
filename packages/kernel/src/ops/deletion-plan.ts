@@ -75,7 +75,7 @@ import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
-import { proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
+import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf } from "../write/receipt.ts";
 import { decodeRecords, type RowContext, type StoredEvent } from "../write/record.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
@@ -603,6 +603,9 @@ export async function planDeletionOf(
   }
   const prior = byRow.size === 0 ? { deletions: [], events: [] } : await priorDeletions(tx, slot);
   const versions = await slotVersions(tx, slot);
+  // A slot that never had `undo_revoke_others` at `user_confirms`: nothing for `other_writer` to
+  // judge again or to list (decision record undo-of-another-writer-by-policy.md §4).
+  const everOthers = await everConfirmsOthers(tx, slot);
   // A referrer of a revoke awaiting for high impact ②, on another row: refused, as the replay
   // refuses such a revoke on the row itself (`referenced_revoke_awaiting`).
   const awaiting = await awaitingReferredBy(tx, new Set(byRow.keys()));
@@ -662,7 +665,9 @@ export async function planDeletionOf(
       );
     }
     const records = inputs.records;
-    const replayOthers = await othersOf(tx, records, events, id);
+    const replayOthers: ReplayOthers = everOthers
+      ? await othersOf(tx, records, events, id)
+      : { confirms: new Set(), actorOf: new Map(), referenced: new Set() };
     // The state before this deletion: the records', with the other pending deletions (and what
     // cancellations kept in effect) replayed, as `deletionResult` takes it. An awaiting item an
     // earlier deletion opened has its members there, not in the records as written.
@@ -756,6 +761,25 @@ export async function planDeletionOf(
             },
           );
         }
+        // An awaiting undo the deletion would put in effect: named the same way.
+        if (
+          e.detail["kind"] === "undo no longer of high impact" ||
+          e.detail["kind"] === "undo on a revoked row"
+        ) {
+          const item = [...logItems.items.values()].find(
+            (x) => x.origin === e.detail["event"] && x.standing.kind === "open",
+          );
+          throw new WriteError(
+            "internal",
+            `this deletion would put the awaiting undo ${item?.id ?? ""} into effect, which this version does not do; reject or confirm it, then delete again`,
+            {
+              reason: "not_implemented",
+              kind: String(e.detail["kind"]),
+              row: id,
+              ...(item !== undefined ? { item: item.id } : {}),
+            },
+          );
+        }
         throw new WriteError("internal", e.message, {
           reason: "not_implemented",
           kind: String(e.detail["kind"] ?? "replay"),
@@ -796,13 +820,9 @@ export async function planDeletionOf(
       result,
       restatedAlone,
       removes: replayOthers.confirms,
-      removesOthersNow: await removesOthersNowOf(
-        tx,
-        records,
-        result.before,
-        result.replay.state,
-        events,
-      ),
+      removesOthersNow: everOthers
+        ? await removesOthersNowOf(tx, records, result.before, result.replay.state, events)
+        : [],
     });
   }
 
