@@ -2,10 +2,15 @@
 
 import { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it } from "vitest";
-import { type PgPoolLike, pgliteDatabase, pgPoolDatabase } from "./database.ts";
+import { type CoreDatabase, type PgPoolLike, pgliteDatabase, pgPoolDatabase } from "./database.ts";
 import { createConnectorCore } from "./index.ts";
+import { recordContext } from "./model.ts";
 import { migrate } from "./schema.ts";
-import { KEY } from "./testing/core.fixture.ts";
+import { sealer } from "./seal.ts";
+import { KEY, sleepTable } from "./testing/core.fixture.ts";
+
+/** What the tests migrate with: the key the records were sealed with. */
+const keyed = sealer(KEY);
 
 const service = { baseUrl: "http://saveslot.invalid/" };
 
@@ -141,57 +146,68 @@ describe("migrating", () => {
   it("creates the tables, and doing it again changes nothing", async () => {
     const pg = new PGlite();
     const db = pgliteDatabase(pg);
-    await migrate(db, "connector_core");
+    await migrate(db, "connector_core", keyed);
     await db.query(
       "insert into connector_core.source_accounts values ('sa_1', 'acc_ada', 'hc', now())",
     );
-    await migrate(db, "connector_core");
+    await migrate(db, "connector_core", keyed);
     expect((await db.query("select id from connector_core.source_accounts")).rows).toEqual([
       { id: "sa_1" },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 3 },
+      { version: 4 },
     ]);
   });
 
   it("upgrades the first version: a table of records set aside, and no data of deleted records", async () => {
     const pg = new PGlite();
     const db = pgliteDatabase(pg);
-    await migrate(db, "connector_core");
-    // As the first version left it.
+    await migrate(db, "connector_core", keyed);
+    // As the first version left it: records sealed, no table of records set aside.
+    await asVersion3(db);
     await db.query("drop table connector_core.skipped");
     await db.query("update connector_core.meta set version = 1");
     await db.query(
       "insert into connector_core.source_accounts values ('sa_1', 'acc_ada', 'hc', now())",
     );
     await db.query("insert into connector_core.layouts values ('sa_1', 'health', 'UTC', now())");
-    await db.query(`insert into connector_core.records values
-      ('sa_1', 'health', 'sleep', '["n1"]', 'sealed-1', 'd1', true, 1, now()),
-      ('sa_1', 'health', 'sleep', '["n2"]', 'sealed-2', 'd2', false, 2, now())`);
-    await migrate(db, "connector_core");
+    await db.query(
+      "insert into connector_core.layout_tables values ('sa_1', 'health', 'sleep', $1)",
+      [JSON.stringify(sleepTable())],
+    );
+    await db.query(
+      `insert into connector_core.records (source_account_id, slot, table_name, record_key, data, digest, deleted, seq, updated_at) values
+      ('sa_1', 'health', 'sleep', '["n1"]', $1, 'd1', true, 1, now()),
+      ('sa_1', 'health', 'sleep', '["n2"]', $2, 'd2', false, 2, now())`,
+      [
+        sealed("sa_1", "health", "sleep", '["n1"]', { record_id: "n1", minutes: 1 }),
+        sealed("sa_1", "health", "sleep", '["n2"]', { record_id: "n2", minutes: 2 }),
+      ],
+    );
+    await migrate(db, "connector_core", keyed);
     expect(
       (await db.query("select record_key, data, digest from connector_core.records order by seq"))
         .rows,
     ).toEqual([
-      { record_key: '["n1"]', data: "", digest: "" },
-      { record_key: '["n2"]', data: "sealed-2", digest: "d2" },
+      { record_key: '["n1"]', data: null, digest: "" },
+      { record_key: '["n2"]', data: { record_id: "n2", minutes: 2 }, digest: "d2" },
     ]);
     expect((await db.query("select count(*)::int as n from connector_core.skipped")).rows).toEqual([
       { n: 0 },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 3 },
+      { version: 4 },
     ]);
   });
 
   it("refuses a schema a newer version made, and leaves it as it is", async () => {
     const pg = new PGlite();
     const db = pgliteDatabase(pg);
-    await migrate(db, "connector_core");
-    await db.query("update connector_core.meta set version = 4");
-    await expect(migrate(db, "connector_core")).rejects.toThrow(/newer version \(4\)/);
+    await migrate(db, "connector_core", keyed);
+    await db.query("update connector_core.meta set version = 5");
+    await expect(migrate(db, "connector_core", keyed)).rejects.toThrow(/newer version \(5\)/);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 4 },
+      { version: 5 },
     ]);
   });
 
@@ -243,3 +259,271 @@ describe("migrating", () => {
     ).toThrow(/32 bytes/);
   });
 });
+
+describe("migrating to records in the clear (version 4)", () => {
+  /** A database at version 3 with one source account and a layout of three tables. */
+  async function version3(): Promise<CoreDatabase> {
+    const db = pgliteDatabase(new PGlite());
+    await migrate(db, "connector_core", keyed);
+    await asVersion3(db);
+    await db.query(
+      "insert into connector_core.source_accounts values ('sa_1', 'acc_ada', 'hc', now())",
+    );
+    await db.query(
+      "insert into connector_core.layouts values ('sa_1', 'health', 'Asia/Shanghai', now())",
+    );
+    const tables = [
+      sleepTable(),
+      {
+        ...sleepTable("weight"),
+        time: { type: "event", field: "on" },
+        fields: [
+          { name: "record_id", type: "text", required: true },
+          { name: "on", type: "date" },
+        ],
+      },
+      { ...sleepTable("devices"), time: { type: "none" } },
+    ];
+    for (const t of tables) {
+      await db.query("insert into connector_core.layout_tables values ('sa_1', 'health', $1, $2)", [
+        t.name,
+        JSON.stringify(t),
+      ]);
+    }
+    return db;
+  }
+
+  /** Records as version 3 kept them: sealed, a deleted one with no data. */
+  async function put(
+    db: CoreDatabase,
+    records: readonly (readonly [
+      table: string,
+      id: string,
+      data: Record<string, unknown> | null,
+    ])[],
+    seal = keyed,
+  ): Promise<void> {
+    for (const [i, [table, id, data]] of records.entries()) {
+      const key = JSON.stringify([id]);
+      await db.query(
+        "insert into connector_core.records (source_account_id, slot, table_name, record_key, data, digest, deleted, seq, updated_at) values ('sa_1', 'health', $1, $2, $3, $4, $5, $6, now())",
+        [
+          table,
+          key,
+          data === null ? "" : sealed("sa_1", "health", table, key, data, seal),
+          data === null ? "" : `d-${id}`,
+          data === null,
+          i + 1,
+        ],
+      );
+    }
+  }
+
+  const kept = async (db: CoreDatabase) =>
+    (
+      await db.query<{ table_name: string; record_key: string; data: unknown; event_at: unknown }>(
+        "select table_name, record_key, data, event_at from connector_core.records order by seq, record_key",
+      )
+    ).rows;
+
+  it("opens every record, keeps it as JSON, and works out its event time", async () => {
+    const db = await version3();
+    const night = { record_id: "n1", started_at: "2026-11-30T23:00:00[Asia/Shanghai]", app: "x" };
+    await put(db, [
+      ["sleep", "n1", night],
+      ["sleep", "n2", { record_id: "n2", minutes: 5 }],
+      ["sleep", "n3", null],
+      ["weight", "w1", { record_id: "w1", on: "2026-12-01" }],
+      ["devices", "d1", { record_id: "d1", started_at: "2026-11-30T23:00:00Z" }],
+    ]);
+    await migrate(db, "connector_core", keyed);
+    expect(await kept(db)).toEqual([
+      {
+        table_name: "sleep",
+        record_key: '["n1"]',
+        data: night,
+        event_at: new Date("2026-11-30T15:00:00Z"),
+      },
+      // No value in the time field.
+      {
+        table_name: "sleep",
+        record_key: '["n2"]',
+        data: { record_id: "n2", minutes: 5 },
+        event_at: null,
+      },
+      // Deleted at the source.
+      { table_name: "sleep", record_key: '["n3"]', data: null, event_at: null },
+      // A date: the start of its day in the layout's time zone.
+      {
+        table_name: "weight",
+        record_key: '["w1"]',
+        data: { record_id: "w1", on: "2026-12-01" },
+        event_at: new Date("2026-11-30T16:00:00Z"),
+      },
+      // A table without event time.
+      {
+        table_name: "devices",
+        record_key: '["d1"]',
+        data: { record_id: "d1", started_at: "2026-11-30T23:00:00Z" },
+        event_at: null,
+      },
+    ]);
+    expect((await db.query("select version from connector_core.meta")).rows).toEqual([
+      { version: 4 },
+    ]);
+    const { rows: columns } = await db.query<{ data_type: string }>(
+      `select data_type from information_schema.columns
+       where table_schema = 'connector_core' and table_name = 'records' and column_name = 'data'`,
+    );
+    expect(columns).toEqual([{ data_type: "jsonb" }]);
+    const { rows: indexes } = await db.query<{ indexname: string }>(
+      "select indexname from pg_indexes where schemaname = 'connector_core' and indexname = 'records_by_event_at'",
+    );
+    expect(indexes).toHaveLength(1);
+    // Run again, it changes nothing.
+    await migrate(db, "connector_core", keyed);
+    expect((await kept(db))[0]).toMatchObject({ data: night });
+  });
+
+  it("goes through more records than it reads at once", async () => {
+    const db = await version3();
+    const many = Array.from(
+      { length: 1234 },
+      (_, i) =>
+        [
+          "sleep",
+          `n${String(i).padStart(4, "0")}`,
+          {
+            record_id: `n${i}`,
+            started_at: `2026-11-01T00:00:${String(i % 60).padStart(2, "0")}Z`,
+          },
+        ] as const,
+    );
+    await put(db, many);
+    await migrate(db, "connector_core", keyed);
+    const { rows } = await db.query<{ n: number; timed: number }>(
+      `select count(*)::int as n, count(event_at)::int as timed from connector_core.records
+       where jsonb_typeof(data) = 'object'`,
+    );
+    expect(rows).toEqual([{ n: 1234, timed: 1234 }]);
+  });
+
+  it("leaves everything as it was when the key does not open a record, and is run again with the right one", async () => {
+    const db = await version3();
+    const other = sealer(new Uint8Array(32).fill(8));
+    await put(db, [["sleep", "n1", { record_id: "n1" }]]);
+    await put(db, [["sleep", "n2", { record_id: "n2" }]], other);
+    await expect(migrate(db, "connector_core", keyed)).rejects.toThrow(
+      /the key given does not open the record sa_1\/health\/sleep \["n2"\]; run the migration with that key .* Nothing was migrated\./,
+    );
+    expect((await db.query("select version from connector_core.meta")).rows).toEqual([
+      { version: 3 },
+    ]);
+    // Not even the record opened before it: the columns are as version 3 had them.
+    expect(await columns(db)).toEqual([{ column_name: "data", data_type: "text" }]);
+    const { rows } = await db.query<{ record_key: string; data: string }>(
+      "select record_key, data from connector_core.records order by record_key",
+    );
+    expect(rows.map((r) => r.record_key)).toEqual(['["n1"]', '["n2"]']);
+    expect(
+      keyed.open(rows[0]?.data ?? "", recordContext("sa_1", "health", "sleep", '["n1"]')),
+    ).toBe('{"record_id":"n1"}');
+    // The host fixes it (here: the record sealed with another key is put right) and starts again.
+    await db.query("delete from connector_core.records where record_key = '[\"n2\"]'");
+    await put(db, [["sleep", "n2", { record_id: "n2" }]]);
+    await migrate(db, "connector_core", keyed);
+    expect((await kept(db)).map((r) => r.data)).toEqual([{ record_id: "n1" }, { record_id: "n2" }]);
+  });
+
+  it("needs no key when there is no sealed record: a schema never written to, or with deleted records only", async () => {
+    const zeros = { key: new Uint8Array(32), saveslot: { baseUrl: "http://unused.invalid/" } };
+    const empty = await version3();
+    await createConnectorCore({ database: empty, ...zeros }).migrate();
+    expect((await empty.query("select version from connector_core.meta")).rows).toEqual([
+      { version: 4 },
+    ]);
+    const deletedOnly = await version3();
+    await put(deletedOnly, [["sleep", "n1", null]]);
+    await createConnectorCore({ database: deletedOnly, ...zeros }).migrate();
+    expect(await kept(deletedOnly)).toEqual([
+      { table_name: "sleep", record_key: '["n1"]', data: null, event_at: null },
+    ]);
+    expect(await columns(deletedOnly)).toEqual([
+      { column_name: "data", data_type: "jsonb" },
+      { column_name: "event_at", data_type: "timestamp with time zone" },
+    ]);
+  });
+
+  it("with records sealed and a key that is not theirs (all zeros), changes nothing and says which key it needs", async () => {
+    const db = await version3();
+    await put(db, [
+      ["sleep", "n1", { record_id: "n1" }],
+      ["sleep", "n2", { record_id: "n2" }],
+    ]);
+    const zeros = createConnectorCore({
+      database: db,
+      key: new Uint8Array(32),
+      saveslot: { baseUrl: "http://unused.invalid/" },
+    });
+    await expect(zeros.migrate()).rejects.toThrow(
+      /moving records out of their seal \(layout version 4\) needs the key they were written with, and the key given does not open the record sa_1\/health\/sleep \["n1"\]/,
+    );
+    expect((await db.query("select version from connector_core.meta")).rows).toEqual([
+      { version: 3 },
+    ]);
+    expect(await columns(db)).toEqual([{ column_name: "data", data_type: "text" }]);
+    // The host runs it again with the key the records were written with.
+    await createConnectorCore({
+      database: db,
+      key: KEY,
+      saveslot: { baseUrl: "http://unused.invalid/" },
+    }).migrate();
+    expect((await kept(db)).map((r) => r.data)).toEqual([{ record_id: "n1" }, { record_id: "n2" }]);
+  });
+
+  it("stops at a record the database cannot keep as JSON, and leaves everything as it was", async () => {
+    const db = await version3();
+    await put(db, [["sleep", "n1", { record_id: "n1", extra: "a\u0000b" }]]);
+    await expect(migrate(db, "connector_core", keyed)).rejects.toThrow(
+      /the record sa_1\/health\/sleep \["n1"\] has text the database cannot keep as JSON/,
+    );
+    expect((await db.query("select version from connector_core.meta")).rows).toEqual([
+      { version: 3 },
+    ]);
+  });
+});
+
+/** The records table's data and event time columns, as the database has them. */
+async function columns(db: CoreDatabase) {
+  return (
+    await db.query<{ column_name: string; data_type: string }>(
+      `select column_name, data_type from information_schema.columns
+       where table_schema = 'connector_core' and table_name = 'records'
+         and column_name in ('data', 'event_at', 'plain')
+       order by column_name`,
+    )
+  ).rows;
+}
+
+/** Turns a database this build migrated back into what version 3 left: records sealed, as text. */
+async function asVersion3(db: CoreDatabase): Promise<void> {
+  await db.query("drop index connector_core.records_by_event_at");
+  await db.query("alter table connector_core.records drop column event_at");
+  await db.query(
+    "alter table connector_core.records alter column data type text using coalesce(data::text, '')",
+  );
+  await db.query("alter table connector_core.records alter column data set not null");
+  await db.query("update connector_core.meta set version = 3");
+}
+
+/** A record's data as versions before 4 sealed it. */
+function sealed(
+  sourceAccount: string,
+  slot: string,
+  table: string,
+  key: string,
+  data: Record<string, unknown>,
+  seal = keyed,
+): string {
+  return seal.seal(JSON.stringify(data), recordContext(sourceAccount, slot, table, key));
+}

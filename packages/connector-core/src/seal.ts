@@ -1,5 +1,7 @@
-// Records and tokens at rest are sealed with a key the host supplies: AES-256-GCM, the row they
-// belong to bound in as additional data, so a value moved to another row does not open there.
+// Tokens at rest (a subscription's connection to the service) are sealed with a key the host
+// supplies: AES-256-GCM, the row they belong to bound in as additional data, so a value moved to
+// another row does not open there. Records are kept in the clear (schema.ts, version 4); the key
+// still opens records an earlier build sealed, when it migrates them.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 

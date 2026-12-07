@@ -99,7 +99,7 @@ export function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** The context a record's data is sealed with. */
+/** The context a record's data was sealed with, before layout version 4 kept it in the clear. */
 export function recordContext(
   sourceAccount: string,
   slot: string,
@@ -184,4 +184,15 @@ export function displayName(
     }
   }
   return labels.get("en") || item.description || item.name;
+}
+
+/**
+ * Whether the database can keep a value as JSON (`jsonb`): no text in it, its keys included, holds
+ * a NUL or a lone surrogate.
+ */
+export function storable(value: unknown): boolean {
+  if (typeof value === "string") return value.isWellFormed() && !value.includes("\u0000");
+  if (Array.isArray(value)) return value.every(storable);
+  if (isObject(value)) return Object.entries(value).every(([k, v]) => storable(k) && storable(v));
+  return true;
 }

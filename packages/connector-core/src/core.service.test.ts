@@ -167,9 +167,11 @@ describe("what a connector reports", () => {
       unchanged: 2,
     });
     expect(await sdk.write([night("n1", 425)])).toMatchObject({ updated: 1 });
-    // Records are kept sealed.
-    const { rows } = await pg.query<{ data: string }>("select data from connector_core.records");
-    expect(rows.map((r) => r.data).join()).not.toContain("com.example.watch");
+    // Records are kept in the clear.
+    const { rows } = await pg.query<{ data: Record<string, unknown> }>(
+      "select data from connector_core.records order by record_key",
+    );
+    expect(rows.map((r) => r.data["minutes"])).toEqual([425, 380]);
 
     const [source] = await core.sources("acc_ada");
     expect(source).toMatchObject({ source: "health-connect", records: 2 });

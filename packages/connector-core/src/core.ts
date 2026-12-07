@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import type { CoreDatabase } from "./database.ts";
 import { handleGateway } from "./gateway.ts";
-import { type Context, CoreError, isObject, recordContext, type TableDocument } from "./model.ts";
+import { type Context, CoreError, isObject, type TableDocument } from "./model.ts";
 import { migrate, SCHEMA_NAME } from "./schema.ts";
 import { digest, newId, sealer } from "./seal.ts";
 import {
@@ -21,7 +21,10 @@ export interface ConnectorCoreOptions {
   readonly database: CoreDatabase;
   /** The PostgreSQL schema connector-core's tables go in (`connector_core` when left out). */
   readonly schema?: string;
-  /** 32 bytes: seals records and subscription tokens at rest. */
+  /**
+   * 32 bytes: seals subscription tokens at rest. Records are kept in the clear; the key also opens
+   * the records an earlier build sealed, once, when `migrate` moves them out.
+   */
   readonly key: Uint8Array;
   /** The service the subscriptions write to. */
   readonly saveslot: SaveslotEndpoint;
@@ -96,6 +99,15 @@ export interface RecordsQuery {
   readonly cursor?: string;
   /** Records on the page: 50 when left out, at most 200. */
   readonly limit?: number;
+  /**
+   * Only the records whose event time is in this range, `from` included and `to` not; either end
+   * may be left out, for a range open on that side. Each is an instant: a `Date`, or RFC 3339 text
+   * with its offset (`2026-12-01T00:00:00+08:00`, `…Z`). The table must be an event table.
+   * Records with no event time (deleted at the source, or with no value in the time field) are
+   * left out. The pages then come in order of event time, records of the same time by source key,
+   * and a cursor goes on only with a range: the range may change between pages.
+   */
+  readonly time?: { readonly from?: string | Date; readonly to?: string | Date };
 }
 
 export interface RecordView {
@@ -344,7 +356,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
   };
 
   return {
-    migrate: () => migrate(ctx.db, s),
+    migrate: () => migrate(ctx.db, s, ctx.sealer),
 
     async handle(request) {
       return handleGateway(ctx, request, (sourceAccountId) => {
@@ -505,26 +517,52 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
       if (!found)
         throw new CoreError(404, "not_found", "no such source table", { reason: "source_table" });
       const { slot, definition: table } = found;
+      const range = query.time === undefined ? undefined : timeRange(query.time, table);
       const after =
         query.cursor === undefined
           ? undefined
-          : readCursor(query.cursor, sourceAccount, slot, table.name);
-      // By the key's bytes ("C"), not the database's collation: the order the cursor goes on in
-      // does not change with the server, and a record changed between pages keeps its place. The
-      // column is in "C" (layout version 3), so the primary key serves this order.
-      const { rows } = await ctx.db.query<{
+          : readCursor(query.cursor, sourceAccount, slot, table.name, range !== undefined);
+      type Row = {
         record_key: string;
-        data: string;
+        data: Record<string, unknown> | null;
         deleted: boolean;
         seq: string;
         updated_at: Date;
-      }>(
-        `select record_key, data, deleted, seq::text as seq, updated_at from ${s}.records
-         where source_account_id = $1 and slot = $2 and table_name = $3
-           ${after === undefined ? "" : `and record_key collate "C" > $5`}
-         order by record_key collate "C" limit $4`,
-        [sourceAccount, slot, table.name, limit + 1, ...(after === undefined ? [] : [after])],
-      );
+        event_at: Date | null;
+      };
+      const columns = "record_key, data, deleted, seq::text as seq, updated_at, event_at";
+      const params: unknown[] = [sourceAccount, slot, table.name, limit + 1];
+      const param = (v: unknown) => `$${params.push(v)}`;
+      let rows: Row[];
+      if (range === undefined) {
+        // By the key's bytes ("C"), not the database's collation: the order the cursor goes on in
+        // does not change with the server, and a record changed between pages keeps its place.
+        // The column is in "C" (layout version 3), so the primary key serves this order.
+        ({ rows } = await ctx.db.query<Row>(
+          `select ${columns} from ${s}.records
+           where source_account_id = $1 and slot = $2 and table_name = $3
+             ${after === undefined ? "" : `and record_key collate "C" > ${param(after.key)}`}
+           order by record_key collate "C" limit $4`,
+          params,
+        ));
+      } else {
+        // By event time, then the key: the order of `records_by_event_at` (layout version 4),
+        // which holds only the records that have an event time.
+        const where = [
+          ...(range.from === undefined ? [] : [`event_at >= ${param(range.from)}`]),
+          ...(range.to === undefined ? [] : [`event_at < ${param(range.to)}`]),
+          ...(after === undefined
+            ? []
+            : [`(event_at, record_key) > (${param(after.at)}::timestamptz, ${param(after.key)})`]),
+        ];
+        ({ rows } = await ctx.db.query<Row>(
+          `select ${columns} from ${s}.records
+           where source_account_id = $1 and slot = $2 and table_name = $3 and event_at is not null
+             ${where.map((w) => `and ${w}`).join(" ")}
+           order by event_at, record_key limit $4`,
+          params,
+        ));
+      }
       const page = rows.slice(0, limit);
       const last = page.at(-1);
       return {
@@ -535,14 +573,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           return {
             key,
             // A deleted record's data was dropped with its revoke: its key is all there is.
-            fields: r.deleted
-              ? { ...key }
-              : (JSON.parse(
-                  ctx.sealer.open(
-                    r.data,
-                    recordContext(sourceAccount, slot, table.name, r.record_key),
-                  ),
-                ) as Record<string, unknown>),
+            fields: r.deleted ? { ...key } : (r.data ?? {}),
             deleted: r.deleted,
             updatedAt: new Date(r.updated_at).toISOString(),
             seq: Number(r.seq),
@@ -550,7 +581,13 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
         }),
         next:
           rows.length > limit && last
-            ? writeCursor(sourceAccount, slot, table.name, last.record_key)
+            ? writeCursor(
+                sourceAccount,
+                slot,
+                table.name,
+                last.record_key,
+                range === undefined ? null : last.event_at,
+              )
             : null,
       };
     },
@@ -693,20 +730,34 @@ const DEFAULT_PAGE = 50;
 const MAX_PAGE = 200;
 
 /**
- * A page's cursor: the table it is of (its source account's, by name) and the last record key it
- * gave, opaque to the host.
+ * A page's cursor: the table it is of (its source account's, by name), the last record key it
+ * gave and, on a page read by a range of event time, that record's event time; opaque to the host.
  */
-function writeCursor(sourceAccount: string, slot: string, table: string, key: string): string {
-  return Buffer.from(JSON.stringify({ a: sourceAccount, s: slot, t: table, k: key })).toString(
-    "base64url",
-  );
+function writeCursor(
+  sourceAccount: string,
+  slot: string,
+  table: string,
+  key: string,
+  at: Date | null,
+): string {
+  const cursor = { a: sourceAccount, s: slot, t: table, k: key };
+  return Buffer.from(
+    JSON.stringify(at === null ? cursor : { ...cursor, w: new Date(at).toISOString() }),
+  ).toString("base64url");
 }
 
 /**
- * The last record key of the page before; refused when it is not a cursor of this table, a table
- * of the same name of another source account's included.
+ * Where the page before ended; refused when it is not a cursor of this table, a table of the same
+ * name of another source account's included, or is one of the other order (`byTime`: by event
+ * time, when a range is given).
  */
-function readCursor(cursor: string, sourceAccount: string, slot: string, table: string): string {
+function readCursor(
+  cursor: string,
+  sourceAccount: string,
+  slot: string,
+  table: string,
+  byTime: boolean,
+): { key: string; at: string | undefined } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
@@ -718,11 +769,51 @@ function readCursor(cursor: string, sourceAccount: string, slot: string, table: 
     parsed["a"] !== sourceAccount ||
     parsed["s"] !== slot ||
     parsed["t"] !== table ||
-    typeof parsed["k"] !== "string"
+    typeof parsed["k"] !== "string" ||
+    (byTime
+      ? typeof parsed["w"] !== "string" || !INSTANT.test(parsed["w"])
+      : parsed["w"] !== undefined)
   ) {
     throw new CoreError(400, "invalid_argument", "the cursor is not one of this table's pages", {
       reason: "cursor",
     });
   }
-  return parsed["k"];
+  return { key: parsed["k"], at: typeof parsed["w"] === "string" ? parsed["w"] : undefined };
+}
+
+/** An instant with its offset, as RFC 3339 writes it. */
+const INSTANT = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([Zz]|[+-]\d{2}:\d{2})$/;
+
+/** The range of event time `records` is given, checked: its ends as instants. */
+function timeRange(
+  time: unknown,
+  table: TableDocument,
+): { from: Date | undefined; to: Date | undefined } {
+  const refuse = (message: string): never => {
+    throw new CoreError(400, "invalid_argument", message, { reason: "time" });
+  };
+  if (!isObject(time)) return refuse("time must be a range: { from?, to? }");
+  if (table.time.type !== "event") {
+    return refuse(`the table ${table.name} is not an event table: its records have no event time`);
+  }
+  const end = (name: "from" | "to"): Date | undefined => {
+    const v = time[name];
+    if (v === undefined) return undefined;
+    const at =
+      v instanceof Date
+        ? new Date(v.getTime())
+        : typeof v === "string" && INSTANT.test(v)
+          ? new Date(v)
+          : undefined;
+    if (at === undefined || Number.isNaN(at.getTime())) {
+      return refuse(`time.${name} must be an instant: a Date, or RFC 3339 text with its offset`);
+    }
+    return at;
+  };
+  const from = end("from");
+  const to = end("to");
+  if (from !== undefined && to !== undefined && from > to) {
+    return refuse("time.from is after time.to");
+  }
+  return { from, to };
 }

@@ -12,14 +12,7 @@
 // service down, the connection refused, the target table gone) stops the sync instead, which
 // keeps its position and is tried again.
 
-import {
-  type Context,
-  CoreError,
-  canonical,
-  isObject,
-  recordContext,
-  type TableDocument,
-} from "./model.ts";
+import { type Context, CoreError, canonical, isObject, type TableDocument } from "./model.ts";
 import { digest, newId } from "./seal.ts";
 
 /** Records in one write to the service. */
@@ -373,7 +366,7 @@ export async function syncSubscription(
   for (;;) {
     const { rows } = await ctx.db.query<{
       record_key: string;
-      data: string;
+      data: Record<string, unknown> | null;
       deleted: boolean;
       seq: string;
     }>(
@@ -405,12 +398,7 @@ export async function syncSubscription(
         keys.push(r.record_key);
         continue;
       }
-      const data = JSON.parse(
-        ctx.sealer.open(
-          r.data,
-          recordContext(sub.source_account_id, sub.source_slot, sub.source_table, r.record_key),
-        ),
-      ) as Record<string, unknown>;
+      const data = r.data ?? {};
       const set: Record<string, unknown> = {};
       for (const f of chosen) if (data[f] !== undefined) set[f] = data[f];
       // A record with none of the chosen fields has nothing to write.
