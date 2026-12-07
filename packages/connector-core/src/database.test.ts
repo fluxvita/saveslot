@@ -414,7 +414,7 @@ describe("migrating to records in the clear (version 4)", () => {
     await put(db, [["sleep", "n1", { record_id: "n1" }]]);
     await put(db, [["sleep", "n2", { record_id: "n2" }]], other);
     await expect(migrate(db, "connector_core", keyed)).rejects.toThrow(
-      /the key given does not open the record sa_1\/health\/sleep \["n2"\]; run the migration with that key .* Nothing was migrated\./,
+      /the key given does not open the record of the table health\.sleep with seq 1; run the migration with that key .* Nothing was migrated\./,
     );
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
       { version: 3 },
@@ -465,8 +465,15 @@ describe("migrating to records in the clear (version 4)", () => {
       key: new Uint8Array(32),
       saveslot: { baseUrl: "http://unused.invalid/" },
     });
+    const refused = await zeros.migrate().then(
+      () => undefined,
+      (err: Error) => err.message,
+    );
+    // Neither the record's source key nor its source account: either can say who it is about.
+    expect(refused).not.toContain("n1");
+    expect(refused).not.toContain("sa_1");
     await expect(zeros.migrate()).rejects.toThrow(
-      /moving records out of their seal \(layout version 4\) needs the key they were written with, and the key given does not open the record sa_1\/health\/sleep \["n1"\]/,
+      /moving records out of their seal \(layout version 4\) needs the key they were written with, and the key given does not open the record of the table health\.sleep with seq 1/,
     );
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
       { version: 3 },
@@ -481,11 +488,27 @@ describe("migrating to records in the clear (version 4)", () => {
     expect((await kept(db)).map((r) => r.data)).toEqual([{ record_id: "n1" }, { record_id: "n2" }]);
   });
 
+  it("fills an event time in year 0 or 10000 UTC, from a time of year 1 or 9999", async () => {
+    const db = await version3();
+    await put(db, [
+      ["sleep", "n1", { record_id: "n1", started_at: "0001-01-01T00:00:00+14:00" }],
+      ["sleep", "n2", { record_id: "n2", started_at: "9999-12-31T23:00:00-23:59" }],
+    ]);
+    await migrate(db, "connector_core", keyed);
+    const { rows } = await db.query<{ ms: string }>(
+      "select round(extract(epoch from event_at) * 1000)::bigint::text as ms from connector_core.records order by record_key",
+    );
+    expect(rows.map((r) => new Date(Number(r.ms)).toISOString())).toEqual([
+      "0000-12-31T10:00:00.000Z",
+      "+010000-01-01T22:59:00.000Z",
+    ]);
+  });
+
   it("stops at a record the database cannot keep as JSON, and leaves everything as it was", async () => {
     const db = await version3();
     await put(db, [["sleep", "n1", { record_id: "n1", extra: "a\u0000b" }]]);
     await expect(migrate(db, "connector_core", keyed)).rejects.toThrow(
-      /the record sa_1\/health\/sleep \["n1"\] has text the database cannot keep as JSON/,
+      /the record of the table health\.sleep with seq 1 has text the database cannot keep as JSON/,
     );
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
       { version: 3 },

@@ -451,6 +451,80 @@ describe("records by a range of event time", () => {
     });
   });
 
+  it("keeps and pages event times in years 0 and 10000 UTC, and before standard time, whatever the process's zone", async () => {
+    const zone = process.env["TZ"];
+    // A zone whose local mean time differs from Shanghai's: a driver writing a JS Date in the
+    // process's zone would store these instants a few seconds off.
+    process.env["TZ"] = "Asia/Singapore";
+    try {
+      await write(core, token, [
+        nightOp("y0", { started_at: "0001-01-01T00:00:00+14:00" }),
+        nightOp("y10k", { started_at: "9999-12-31T23:00:00-23:59" }),
+        nightOp("lmt", { started_at: "1890-06-01T12:00:00[Asia/Shanghai]" }),
+      ]);
+      const { rows } = await pg.query<{ record_key: string; ms: string }>(
+        `select record_key, round(extract(epoch from event_at) * 1000)::bigint::text as ms
+         from connector_core.records where record_key in ('["y0"]', '["y10k"]', '["lmt"]')
+         order by event_at`,
+      );
+      expect(rows.map((r) => [r.record_key, new Date(Number(r.ms)).toISOString()])).toEqual([
+        ['["y0"]', "0000-12-31T10:00:00.000Z"],
+        ['["lmt"]', "1890-06-01T03:54:17.000Z"],
+        ['["y10k"]', "+010000-01-01T22:59:00.000Z"],
+      ]);
+      // One record a page, through both ends.
+      const seen: unknown[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await read({}, { limit: 1, ...(cursor ? { cursor } : {}) });
+        seen.push(...ids(page));
+        cursor = page.next ?? undefined;
+      } while (cursor !== undefined);
+      expect(seen).toEqual(["y0", "lmt", "b", "c", "d", "a", "e", "y10k"]);
+      expect(ids(await read({ to: new Date("1890-06-01T03:54:17.001Z") }))).toEqual(["y0", "lmt"]);
+      expect(
+        ids(await read({ from: new Date("1890-06-01T03:54:17.001Z"), to: "2026-11-01T00:00:00Z" })),
+      ).toEqual([]);
+    } finally {
+      if (zone === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = zone;
+    }
+  });
+
+  it("refuses keys of time other than from and to, rather than read them as an open end", async () => {
+    for (const time of [
+      { until: "2026-11-01T00:00:00Z" },
+      { start: "2026-11-01T00:00:00Z", end: "2026-11-02T00:00:00Z" },
+      { from: "2026-11-01T00:00:00Z", To: "2026-11-02T00:00:00Z" },
+    ]) {
+      expect(await refusal(read(time as never)), JSON.stringify(time)).toEqual({
+        status: 400,
+        code: "invalid_argument",
+        reason: "time",
+      });
+    }
+  });
+
+  it("refuses an end past the millisecond or off the calendar, rather than round or roll it over", async () => {
+    for (const time of [
+      { from: "2026-11-02T15:00:00.0005Z" },
+      { to: "2026-11-02T15:00:00.0005Z" },
+      { from: "2026-02-30T00:00:00Z" },
+      { to: "2026-11-01T24:00:00Z" },
+      { to: new Date(-8.64e15) },
+    ]) {
+      expect(await refusal(read(time)), JSON.stringify(time)).toEqual({
+        status: 400,
+        code: "invalid_argument",
+        reason: "time",
+      });
+    }
+    // Digits past the millisecond that are zeros are the same instant.
+    expect(
+      ids(await read({ from: "2026-11-02T15:00:00.000000Z", to: "2026-11-02T15:00:00.001000Z" })),
+    ).toEqual(["c", "d"]);
+  });
+
   it("refuses a range that is not one, and a table without event time", async () => {
     for (const time of [
       "2026-11-01",

@@ -2,7 +2,7 @@
 // with its zone, the layout's, and the local times a zone skips or has twice.
 
 import { describe, expect, it } from "vitest";
-import { eventTime } from "./event-time.ts";
+import { eventTime, isTimeZone, parseInstant } from "./event-time.ts";
 import type { TableDocument } from "./model.ts";
 
 /** An event table whose time field `at` has the type given. */
@@ -19,7 +19,8 @@ const table = (type: string, time: TableDocument["time"] = { type: "event", fiel
   }) as TableDocument;
 
 const at = (type: string, value: unknown, zone = "Asia/Shanghai") =>
-  eventTime(table(type), zone, { id: "x", at: value })?.toISOString() ?? null;
+  ms(eventTime(table(type), zone, { id: "x", at: value }));
+const ms = (v: number | null) => (v === null ? null : new Date(v).toISOString());
 
 describe("event time", () => {
   it("is the instant of a zoned_datetime with an offset, whatever zone it names", () => {
@@ -80,5 +81,58 @@ describe("event time", () => {
     expect(at("zoned_datetime", "2026-12-01T09:00:00+08:00[Mars/Olympus]")).toBe(
       "2026-12-01T01:00:00.000Z",
     );
+  });
+});
+
+describe("event time at the ends of the calendar and before standard time", () => {
+  it("reaches years 0 and 10000 UTC from years 1 and 9999 with a large offset", () => {
+    expect(at("zoned_datetime", "0001-01-01T00:00:00+14:00")).toBe("0000-12-31T10:00:00.000Z");
+    expect(at("zoned_datetime", "9999-12-31T23:00:00-23:59")).toBe("+010000-01-01T22:59:00.000Z");
+  });
+
+  it("reads a local time of a zone's local mean time era with its offset to the second", () => {
+    // Shanghai kept +08:05:43 before 1901.
+    expect(at("zoned_datetime", "1890-06-01T12:00:00[Asia/Shanghai]")).toBe(
+      "1890-06-01T03:54:17.000Z",
+    );
+  });
+});
+
+describe("a time zone name", () => {
+  it("is UTC or an Area/Location name the runtime knows", () => {
+    for (const ok of ["UTC", "Asia/Shanghai", "America/Argentina/Buenos_Aires", "Etc/GMT+8"]) {
+      expect(isTimeZone(ok), ok).toBe(true);
+    }
+    for (const no of ["", "utc", "PRC", "CST", "+08:00", "Mars/Olympus", "Asia/Shanghaii"]) {
+      expect(isTimeZone(no), no).toBe(false);
+    }
+  });
+});
+
+describe("an instant as text", () => {
+  it("is RFC 3339 with its offset, to the millisecond", () => {
+    expect(parseInstant("2026-11-01T00:00:00Z")).toBe(Date.UTC(2026, 10, 1));
+    expect(parseInstant("2026-11-01t08:00:00.5+08:00")).toBe(Date.UTC(2026, 10, 1, 0, 0, 0, 500));
+    expect(parseInstant("2026-11-01T00:00:00.123000000-00:00")).toBe(
+      Date.UTC(2026, 10, 1, 0, 0, 0, 123),
+    );
+  });
+
+  it("is refused past the millisecond, off the calendar, or out of range", () => {
+    for (const no of [
+      "2026-11-01T00:00:00.0005Z",
+      "2026-11-01T00:00:00.1234Z",
+      "2026-02-30T00:00:00Z",
+      "2026-11-01T24:00:00Z",
+      "2026-11-01T00:60:00Z",
+      "2026-11-01T00:00:60Z",
+      "2026-11-01T00:00:00+24:00",
+      "2026-11-01T00:00:00+08:60",
+      "2026-11-01T00:00:00",
+      "2026-11-01",
+      "2026-11-01 00:00:00Z",
+    ]) {
+      expect(parseInstant(no), no).toBeUndefined();
+    }
   });
 });

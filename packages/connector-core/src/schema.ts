@@ -2,7 +2,7 @@
 // host's own without clashing. Created by `migrate`, which can be run at every start.
 
 import type { CoreDatabase } from "./database.ts";
-import { eventTime } from "./event-time.ts";
+import { eventTime, toTimestamp } from "./event-time.ts";
 import { recordContext, storable, type TableDocument } from "./model.ts";
 import type { Sealer } from "./seal.ts";
 
@@ -111,7 +111,7 @@ async function version1(tx: Tx, s: string): Promise<void> {
       primary key (source_account_id, slot, name),
       foreign key (source_account_id, slot) references ${s}.layouts on delete cascade
     )`);
-  // Records as the source has them, sealed. `seq` moves on with every change, deletions
+  // Records as the source has them, sealed (until version 4 kept them in the clear). `seq` moves on with every change, deletions
   // included, so a subscription can go on from the last one it synced.
   await tx.query(`create sequence ${s}.record_seq`);
   await tx.query(`create table ${s}.records (
@@ -232,15 +232,18 @@ async function version4(tx: Tx, s: string, sealer: Sealer): Promise<void> {
       table_name: string;
       record_key: string;
       data: string;
+      seq: string;
     }>(
-      `select source_account_id, slot, table_name, record_key, data from ${s}.records
+      `select source_account_id, slot, table_name, record_key, data, seq::text as seq from ${s}.records
        where not deleted
          ${after === undefined ? "" : "and (source_account_id, slot, table_name, record_key) > ($2, $3, $4, $5)"}
        order by source_account_id, slot, table_name, record_key limit $1`,
       [OPEN_BATCH, ...(after ?? [])],
     );
     for (const r of rows) {
-      const where = `${r.source_account_id}/${r.slot}/${r.table_name} ${r.record_key}`;
+      // Named by its table and sequence number, which the host can look up: not by its source key
+      // or its source account, which can say who it is about, and errors reach logs.
+      const where = `of the table ${r.slot}.${r.table_name} with seq ${r.seq}`;
       let data: Record<string, unknown>;
       try {
         data = JSON.parse(
@@ -264,7 +267,7 @@ async function version4(tx: Tx, s: string, sealer: Sealer): Promise<void> {
       const table = tables.get(`${r.source_account_id}\n${r.slot}\n${r.table_name}`);
       const at = table ? eventTime(table.definition, table.timezone, data) : null;
       await tx.query(
-        `update ${s}.records set plain = $5, event_at = $6
+        `update ${s}.records set plain = $5, event_at = ${toTimestamp("$6")}
          where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4`,
         [r.source_account_id, r.slot, r.table_name, r.record_key, JSON.stringify(data), at],
       );

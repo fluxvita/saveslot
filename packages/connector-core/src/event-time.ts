@@ -14,7 +14,12 @@
 // A local time a zone skips (clocks set forward) is read with the offset before the change, so it
 // lands as far after the change as it was meant after the skipped hour's start; a local time a
 // zone has twice (clocks set back) is the earlier of the two. A zone the runtime does not know
-// gives no event time.
+// gives no event time (a layout's zone is checked when it is made, `isTimeZone`).
+//
+// An event time goes to the database and back as epoch milliseconds (`toTimestamp`), never as a JS
+// `Date`: a driver writes a `Date` as text, in the process's local zone or with a year PostgreSQL
+// does not read (year 0 or 10000 UTC, which a `zoned_datetime` of year 1 or 9999 with a large offset
+// reaches), so the stored instant would depend on the host.
 
 import type { TableDocument } from "./model.ts";
 
@@ -23,12 +28,12 @@ const DATE_TIME =
   /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|z|[+-]\d{2}:\d{2})?(?:\[([^\]]+)\])?$/;
 const DAY_MS = 86_400_000;
 
-/** The record's event time, or null when it has none. */
+/** The record's event time, as epoch milliseconds, or null when it has none. */
 export function eventTime(
   table: TableDocument,
   timezone: string,
   data: Readonly<Record<string, unknown>>,
-): Date | null {
+): number | null {
   if (table.time.type !== "event" || typeof table.time.field !== "string") return null;
   const name = table.time.field;
   const field = table.fields.find((f) => f.name === name);
@@ -40,7 +45,65 @@ export function eventTime(
       : field.type === "zoned_datetime"
         ? zonedInstant(value, timezone)
         : undefined;
-  return ms === undefined ? null : new Date(ms);
+  return ms ?? null;
+}
+
+/**
+ * SQL that makes a `timestamptz` of the epoch milliseconds in parameter `param` (`$n`), null for
+ * null: the same instant whatever the process's or the server's zone.
+ */
+export function toTimestamp(param: string): string {
+  return `to_timestamp(${param}::double precision / 1000)`;
+}
+
+/** SQL that gives a `timestamptz` column as epoch milliseconds, as text (null for null). */
+export function epochMs(column: string): string {
+  return `round(extract(epoch from ${column}) * 1000)::bigint::text`;
+}
+
+/** The earliest instant PostgreSQL keeps (4714-11-24 BC, 00:00 UTC), in epoch milliseconds. */
+export const MIN_INSTANT = -210_866_803_200_000;
+
+/** `UTC`, or an Area/Location name: offsets and short names without a `/` are not zone names. */
+const TIME_ZONE_SHAPE = /^(?:UTC|[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)+)$/;
+
+/**
+ * Whether a layout's time zone is one the service takes for a slot (04-contract «schema_draft»,
+ * `timezone_unknown`): `UTC` or of the IANA shape, and known to the runtime.
+ */
+export function isTimeZone(name: string): boolean {
+  return TIME_ZONE_SHAPE.test(name) && offsetIn(name) !== undefined;
+}
+
+const INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/;
+
+/**
+ * An instant written as RFC 3339 with its offset, as epoch milliseconds; undefined when it is not
+ * one: not that shape, not a date of the calendar, an hour, minute, second or offset out of range,
+ * or more precise than a millisecond (digits past the third must be zeros).
+ */
+export function parseInstant(text: string): number | undefined {
+  const m = INSTANT.exec(text);
+  if (!m) return undefined;
+  const [, y, mo, d, h, mi, s, frac = "", , sign, oh, om] = m;
+  if (!/^0*$/.test(frac.slice(3))) return undefined;
+  if (Number(h) > 23 || Number(mi) > 59 || Number(s) > 59) return undefined;
+  if (oh !== undefined && (Number(oh) > 23 || Number(om) > 59)) return undefined;
+  if (!calendarDate(y, mo, d)) return undefined;
+  const offset =
+    oh === undefined ? 0 : (sign === "-" ? -1 : 1) * (Number(oh) * 60 + Number(om)) * 60_000;
+  return wall(y, mo, d, h, mi, s, frac) - offset;
+}
+
+function calendarDate(y: string | undefined, mo: string | undefined, d: string | undefined) {
+  const t = new Date(0);
+  t.setUTCFullYear(Number(y), Number(mo) - 1, Number(d));
+  return (
+    t.getUTCFullYear() === Number(y) &&
+    t.getUTCMonth() === Number(mo) - 1 &&
+    t.getUTCDate() === Number(d)
+  );
 }
 
 /** The start of a `date` in `zone`, as epoch milliseconds. */

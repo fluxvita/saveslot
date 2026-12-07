@@ -783,6 +783,22 @@ describe("a revoke by source key", () => {
   });
 });
 
+describe("a layout's time zone", () => {
+  it("is refused when it is not UTC or a zone name the runtime knows, as the service refuses it", async () => {
+    for (const timezone of ["Mars/Olympus", "Asia/Shanghaii", "PRC", "+08:00", "utc"]) {
+      const r = await draft(layoutDocument("zoned", [sleepTable()], { timezone }));
+      expect(r.status, timezone).toBe(422);
+      expect(r.body["error"]).toMatchObject({
+        code: "validation_failed",
+        details: [{ path: "timezone", code: "timezone_unknown" }],
+      });
+    }
+    expect((await draft(layoutDocument("zoned", [sleepTable()], { timezone: "UTC" }))).status).toBe(
+      200,
+    );
+  });
+});
+
 describe("records at rest", () => {
   it("keep no data of a record the source deleted, only its key", async () => {
     await write(core, token, [nightOp("n1", { app: "com.example.secret-watch" })]);

@@ -12,7 +12,7 @@
 // fields), so a record the service would refuse is refused here, when the connector reports it,
 // rather than later, when a subscription syncs it.
 
-import { eventTime } from "./event-time.ts";
+import { eventTime, isTimeZone, toTimestamp } from "./event-time.ts";
 import {
   type Context,
   CoreError,
@@ -194,6 +194,16 @@ async function draft(ctx: Context, c: Connection, request: Record<string, unknow
   if (typeof slot !== "string" || !NAME.test(slot)) throw invalid("document/slot", "a slot name");
   if (typeof timezone !== "string" || timezone === "")
     throw invalid("document/timezone", "a time zone");
+  // As the service refuses it: a layout is not changed once made, and a zone the runtime does not
+  // know would leave every local time and date of its tables without an event time.
+  if (!isTimeZone(timezone)) {
+    throw new CoreError(
+      422,
+      "validation_failed",
+      `${timezone} is not a time zone name: UTC, or an Area/Location name such as Asia/Shanghai`,
+      { details: [{ path: "timezone", code: "timezone_unknown" }] },
+    );
+  }
   if (doc["base_version"] !== null) {
     throw new CoreError(
       501,
@@ -531,7 +541,7 @@ async function write(
       seq = await nextSeq(tx, ctx.s);
       await tx.query(
         `insert into ${ctx.s}.records (source_account_id, slot, table_name, record_key, data, event_at, digest, deleted, seq, updated_at)
-         values ($1, $2, $3, $4, $5, $6, $7, false, $8, $9)
+         values ($1, $2, $3, $4, $5, ${toTimestamp("$6")}, $7, false, $8, $9)
          on conflict (source_account_id, slot, table_name, record_key)
          do update set data = excluded.data, event_at = excluded.event_at, digest = excluded.digest,
            deleted = false, seq = excluded.seq, updated_at = excluded.updated_at`,

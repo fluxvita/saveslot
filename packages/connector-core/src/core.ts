@@ -5,6 +5,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { CoreDatabase } from "./database.ts";
+import { epochMs, MIN_INSTANT, parseInstant, toTimestamp } from "./event-time.ts";
 import { handleGateway } from "./gateway.ts";
 import { type Context, CoreError, isObject, type TableDocument } from "./model.ts";
 import { migrate, SCHEMA_NAME } from "./schema.ts";
@@ -101,11 +102,13 @@ export interface RecordsQuery {
   readonly limit?: number;
   /**
    * Only the records whose event time is in this range, `from` included and `to` not; either end
-   * may be left out, for a range open on that side. Each is an instant: a `Date`, or RFC 3339 text
-   * with its offset (`2026-12-01T00:00:00+08:00`, `…Z`). The table must be an event table.
-   * Records with no event time (deleted at the source, or with no value in the time field) are
-   * left out. The pages then come in order of event time, records of the same time by source key,
-   * and a cursor goes on only with a range: the range may change between pages.
+   * may be left out, for a range open on that side; no other key is taken. Each is an instant to
+   * the millisecond: a `Date`, or RFC 3339 text with its offset (`2026-12-01T00:00:00+08:00`,
+   * `…Z`). The table must be an event table. Records with no event time (deleted at the source, or
+   * with no value in the time field) are left out. The pages then come in order of event time,
+   * records of the same time by source key, and a cursor goes on only with a range: the range may
+   * change between pages. Unlike the key order, a record whose event time moves between pages may
+   * be missed or given twice.
    */
   readonly time?: { readonly from?: string | Date; readonly to?: string | Date };
 }
@@ -528,9 +531,9 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
         deleted: boolean;
         seq: string;
         updated_at: Date;
-        event_at: Date | null;
+        event_ms: string | null;
       };
-      const columns = "record_key, data, deleted, seq::text as seq, updated_at, event_at";
+      const columns = `record_key, data, deleted, seq::text as seq, updated_at, ${epochMs("event_at")} as event_ms`;
       const params: unknown[] = [sourceAccount, slot, table.name, limit + 1];
       const param = (v: unknown) => `$${params.push(v)}`;
       let rows: Row[];
@@ -549,11 +552,11 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
         // By event time, then the key: the order of `records_by_event_at` (layout version 4),
         // which holds only the records that have an event time.
         const where = [
-          ...(range.from === undefined ? [] : [`event_at >= ${param(range.from)}`]),
-          ...(range.to === undefined ? [] : [`event_at < ${param(range.to)}`]),
+          ...(range.from === undefined ? [] : [`event_at >= ${toTimestamp(param(range.from))}`]),
+          ...(range.to === undefined ? [] : [`event_at < ${toTimestamp(param(range.to))}`]),
           ...(after === undefined
             ? []
-            : [`(event_at, record_key) > (${param(after.at)}::timestamptz, ${param(after.key)})`]),
+            : [`(event_at, record_key) > (${toTimestamp(param(after.at))}, ${param(after.key)})`]),
         ];
         ({ rows } = await ctx.db.query<Row>(
           `select ${columns} from ${s}.records
@@ -586,7 +589,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
                 slot,
                 table.name,
                 last.record_key,
-                range === undefined ? null : last.event_at,
+                range === undefined || last.event_ms === null ? null : Number(last.event_ms),
               )
             : null,
       };
@@ -731,19 +734,20 @@ const MAX_PAGE = 200;
 
 /**
  * A page's cursor: the table it is of (its source account's, by name), the last record key it
- * gave and, on a page read by a range of event time, that record's event time; opaque to the host.
+ * gave and, on a page read by a range of event time, that record's event time in epoch
+ * milliseconds; opaque to the host.
  */
 function writeCursor(
   sourceAccount: string,
   slot: string,
   table: string,
   key: string,
-  at: Date | null,
+  at: number | null,
 ): string {
   const cursor = { a: sourceAccount, s: slot, t: table, k: key };
-  return Buffer.from(
-    JSON.stringify(at === null ? cursor : { ...cursor, w: new Date(at).toISOString() }),
-  ).toString("base64url");
+  return Buffer.from(JSON.stringify(at === null ? cursor : { ...cursor, w: at })).toString(
+    "base64url",
+  );
 }
 
 /**
@@ -757,7 +761,7 @@ function readCursor(
   slot: string,
   table: string,
   byTime: boolean,
-): { key: string; at: string | undefined } {
+): { key: string; at: number | undefined } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
@@ -770,43 +774,48 @@ function readCursor(
     parsed["s"] !== slot ||
     parsed["t"] !== table ||
     typeof parsed["k"] !== "string" ||
-    (byTime
-      ? typeof parsed["w"] !== "string" || !INSTANT.test(parsed["w"])
-      : parsed["w"] !== undefined)
+    (byTime ? !instantMs(parsed["w"]) : parsed["w"] !== undefined)
   ) {
     throw new CoreError(400, "invalid_argument", "the cursor is not one of this table's pages", {
       reason: "cursor",
     });
   }
-  return { key: parsed["k"], at: typeof parsed["w"] === "string" ? parsed["w"] : undefined };
+  return { key: parsed["k"], at: typeof parsed["w"] === "number" ? parsed["w"] : undefined };
 }
 
-/** An instant with its offset, as RFC 3339 writes it. */
-const INSTANT = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([Zz]|[+-]\d{2}:\d{2})$/;
+/** Epoch milliseconds of an instant PostgreSQL keeps (a `Date` cannot go past its latest). */
+function instantMs(v: unknown): v is number {
+  return Number.isSafeInteger(v) && (v as number) >= MIN_INSTANT && (v as number) <= 8.64e15;
+}
 
-/** The range of event time `records` is given, checked: its ends as instants. */
+/** The range of event time `records` is given, checked: its ends in epoch milliseconds. */
 function timeRange(
   time: unknown,
   table: TableDocument,
-): { from: Date | undefined; to: Date | undefined } {
+): { from: number | undefined; to: number | undefined } {
   const refuse = (message: string): never => {
     throw new CoreError(400, "invalid_argument", message, { reason: "time" });
   };
-  if (!isObject(time)) return refuse("time must be a range: { from?, to? }");
+  if (!isObject(time) || time instanceof Date) {
+    return refuse("time must be a range: { from?, to? }");
+  }
+  // A misspelled end would otherwise read as an open one, and give more than was asked for.
+  const unknown = Object.keys(time).filter((k) => k !== "from" && k !== "to");
+  if (unknown.length > 0) {
+    return refuse(`time takes from and to only, not ${unknown.join(", ")}`);
+  }
   if (table.time.type !== "event") {
     return refuse(`the table ${table.name} is not an event table: its records have no event time`);
   }
-  const end = (name: "from" | "to"): Date | undefined => {
+  const end = (name: "from" | "to"): number | undefined => {
     const v = time[name];
     if (v === undefined) return undefined;
     const at =
-      v instanceof Date
-        ? new Date(v.getTime())
-        : typeof v === "string" && INSTANT.test(v)
-          ? new Date(v)
-          : undefined;
-    if (at === undefined || Number.isNaN(at.getTime())) {
-      return refuse(`time.${name} must be an instant: a Date, or RFC 3339 text with its offset`);
+      v instanceof Date ? v.getTime() : typeof v === "string" ? parseInstant(v) : undefined;
+    if (at === undefined || !instantMs(at)) {
+      return refuse(
+        `time.${name} must be an instant: a Date, or RFC 3339 text with its offset, to the millisecond`,
+      );
     }
     return at;
   };
