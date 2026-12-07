@@ -375,6 +375,21 @@ describe("signed in", () => {
         '<p class="note notice">读取你的记录用于回答；在“连接”里撤回。详见 <a href="https://client.example/privacy" target="_blank" rel="noopener noreferrer">https://client.example/privacy</a>。</p>',
       );
 
+      // A notice without a link: escaped all the same.
+      known = parseKnownApps(
+        JSON.stringify([
+          {
+            ...entry,
+            notice: { en: 'Reads <b>records</b> & "notes"; no link.' },
+            hosts: ["client.example"],
+          },
+        ]),
+      );
+      const plain = (await shown(await get(query(), "s-user", "en"))).html;
+      expect(plain).toContain(
+        '<p class="note notice">Reads &lt;b&gt;records&lt;/b&gt; &amp; &quot;notes&quot;; no link.</p>',
+      );
+
       // A client the list does not have: no operator, no notice, the page as before.
       known = parseKnownApps(JSON.stringify([{ ...entry, hosts: ["other.example"] }]));
       const other = (await shown(await get(query(), "s-user", "en"))).html;

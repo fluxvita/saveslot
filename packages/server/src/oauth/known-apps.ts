@@ -37,7 +37,14 @@ const OPERATOR_MAX = 120;
 const NOTICE_MAX = 1000;
 /** A URL in a notice: from its scheme to the next space, less the punctuation that ends a sentence. */
 const URL_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/\S+/gi;
-const SENTENCE_END = /[.,;:!?)\]。，；：！？）」』]+$/u;
+/** Punctuation that ends a sentence, not a URL; `)` only where the URL opened fewer than it closes. */
+const SENTENCE_END = new Set([...".,;:!?]。，；：！？）」』"]);
+/** What none of the shown values may hold: control characters, line and paragraph separators, and
+ *  invisible format characters (bidi controls among them), but for the joiners some scripts and
+ *  emoji need. */
+const UNSHOWABLE = /[\p{Cc}\p{Zl}\p{Zp}]|(?![\u200c\u200d])\p{Cf}/u;
+/** The entry's keys; any other is refused, so a misspelt one is not silently left out. */
+const ENTRY_KEYS = ["name", "icon", "hosts", "operator", "notice"] as const;
 const ICON_MAX = 64 * 1024;
 const ICON = /^data:image\/(?:png|webp|jpeg|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
 const HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -65,13 +72,14 @@ export function parseKnownApps(text: string): KnownApps {
     if (typeof entry !== "object" || entry === null)
       throw new KnownAppsInvalid(`${at}: not an object`);
     const { name, icon, hosts, operator, notice } = entry as Record<string, unknown>;
-    if (
-      typeof name !== "string" ||
-      name.trim() === "" ||
-      name.length > NAME_MAX ||
-      /\p{Cc}/u.test(name)
-    ) {
-      throw new KnownAppsInvalid(`${at}: name must be 1 to ${NAME_MAX} characters`);
+    for (const key of Object.keys(entry)) {
+      if (!(ENTRY_KEYS as readonly string[]).includes(key)) {
+        const which = shownText(name, NAME_MAX) ? `${at} (${name})` : at;
+        throw new KnownAppsInvalid(`${which}: key "${key}" is not one of ${ENTRY_KEYS.join(", ")}`);
+      }
+    }
+    if (!shownText(name, NAME_MAX)) {
+      throw new KnownAppsInvalid(`${at}: name must be ${rule(NAME_MAX)}`);
     }
     if (typeof icon !== "string" || icon.length > ICON_MAX || !ICON.test(icon)) {
       throw new KnownAppsInvalid(
@@ -101,16 +109,36 @@ export function parseKnownApps(text: string): KnownApps {
   return apps;
 }
 
+/** A value shown on the page: once trimmed, 1 to `max` characters (code points), none unshowable. */
+function shownText(v: unknown, max: number): v is string {
+  if (typeof v !== "string") return false;
+  const n = [...v.trim()].length;
+  return n >= 1 && n <= max && !UNSHOWABLE.test(v);
+}
+
+const rule = (max: number) =>
+  `1 to ${max} characters, with no control, line-breaking or invisible format characters`;
+
 function checkOperator(at: string, operator: unknown): string {
-  if (
-    typeof operator !== "string" ||
-    operator.trim() === "" ||
-    operator.length > OPERATOR_MAX ||
-    /\p{Cc}/u.test(operator)
-  ) {
-    throw new KnownAppsInvalid(`${at}: operator must be 1 to ${OPERATOR_MAX} characters`);
+  if (!shownText(operator, OPERATOR_MAX)) {
+    throw new KnownAppsInvalid(`${at}: operator must be ${rule(OPERATOR_MAX)}`);
   }
   return operator.trim();
+}
+
+/** The URL less the punctuation after it that ends the sentence. */
+function urlEnd(found: string): string {
+  let url = found;
+  for (;;) {
+    const last = url.at(-1);
+    if (last === undefined) return url;
+    if (last === ")") {
+      const opened = url.split("(").length - 1;
+      const closed = url.split(")").length - 1;
+      if (opened >= closed) return url;
+    } else if (!SENTENCE_END.has(last)) return url;
+    url = url.slice(0, -1);
+  }
 }
 
 function checkNotice(at: string, notice: unknown): Partial<Record<NoticeLang, KnownAppNotice>> {
@@ -127,15 +155,8 @@ function checkNotice(at: string, notice: unknown): Partial<Record<NoticeLang, Kn
       );
     }
     const text = (notice as Record<string, unknown>)[lang];
-    if (
-      typeof text !== "string" ||
-      text.trim() === "" ||
-      text.length > NOTICE_MAX ||
-      /\p{Cc}/u.test(text)
-    ) {
-      throw new KnownAppsInvalid(
-        `${at}: notice ${lang} must be 1 to ${NOTICE_MAX} characters on one line`,
-      );
+    if (!shownText(text, NOTICE_MAX)) {
+      throw new KnownAppsInvalid(`${at}: notice ${lang} must be on one line, ${rule(NOTICE_MAX)}`);
     }
     const trimmed = text.trim();
     const urls = [...trimmed.matchAll(URL_IN_TEXT)];
@@ -145,7 +166,7 @@ function checkNotice(at: string, notice: unknown): Partial<Record<NoticeLang, Kn
       out[lang as NoticeLang] = { text: trimmed };
       continue;
     }
-    const url = m[0].replace(SENTENCE_END, "");
+    const url = urlEnd(m[0]);
     let ok = false;
     try {
       const u = new URL(url);

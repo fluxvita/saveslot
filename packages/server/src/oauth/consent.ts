@@ -417,13 +417,14 @@ interface Shown {
   readonly status?: number;
 }
 
-/** The consent page, with a new one-time form token. */
+/** A known app's notice as HTML: every character escaped, its one link the only markup. */
 function noticeHtml(n: KnownAppNotice): string {
   if (n.link === undefined) return escapeHtml(n.text);
   const { at, url } = n.link;
   return `${escapeHtml(n.text.slice(0, at))}<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>${escapeHtml(n.text.slice(at + url.length))}`;
 }
 
+/** The consent page, with a new one-time form token. */
 async function consentPage(
   ctx: ConsentContext,
   res: ServerResponse,
