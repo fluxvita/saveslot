@@ -11,8 +11,8 @@
 // worked out again; confirmations and rejections executed as recorded (deviation one); reverts
 // with R and the value position as recorded, their write-backs worked out again; keep_effective
 // and take_candidate as recorded. Not yet (refused with not_implemented, see
-// replay-deletion.test.ts): an undecided awaiting undo no longer of high impact with something
-// left to take back (or then on a revoked row), a take_previous or take_candidate whose candidate leaves no item, operations after
+// replay-deletion.test.ts): an undecided awaiting undo no longer of high impact that would take
+// effect on a revoked row, a take_previous or take_candidate whose candidate leaves no item, operations after
 // a deletion event.
 
 import type { FieldId } from "@fluxvita/saveslot-contract-core";
@@ -73,6 +73,19 @@ function sourcesOf(o: Op): string[] {
   if (o.kind === "revoke") return [...(o.validSources ?? [])];
   return [];
 }
+
+/**
+ * Indices compared except on the write-backs of an undo that awaited when written: the log gave its
+ * proposal blocks (09 §5.8), which a replay putting it in effect numbers against (03-deletion
+ * «回掉的权威定义» step 6), while the reference keeps a proposal in the revert's result only and
+ * numbers its write-backs from 0. Status, interval and value are still compared.
+ */
+const indexedBut = (records: readonly OpRecord[]) => {
+  const proposed = new Set(
+    records.filter((r) => r.kind === "undo" && r.status === "awaiting").map((r) => r.event),
+  );
+  return (x: { event: number }) => !proposed.has(x.event);
+};
 
 const itemKeys = (
   items: readonly {
@@ -407,9 +420,12 @@ function compare(
           .filter((r) => r.kind === "undo" && r.status === "awaiting")
           .map((r) => r.event),
       );
-      expect(itemKeys(then.state.items.filter((x) => !proposalsThen.has(x.event)))).toEqual(
-        itemKeys(two.items),
-      );
+      expect(
+        itemKeys(
+          then.state.items.filter((x) => !proposalsThen.has(x.event)),
+          indexedBut(records),
+        ),
+      ).toEqual(itemKeys(two.items, indexedBut(records)));
       // The first deletion cancelled, with no write between (03-deletion «撤回与宽限期»): the
       // state is the second's alone, as the reference evaluator gives it; the blocks without the
       // first's (09 §5.7) with the cancellation's restatements laid over give its replay's items
@@ -594,7 +610,10 @@ function compare(
     state.records.filter((r) => r.kind === "undo" && r.status === "awaiting").map((r) => r.event),
   );
   expect({
-    items: itemKeys(state.items.filter((x) => !proposals.has(x.event))),
+    items: itemKeys(
+      state.items.filter((x) => !proposals.has(x.event)),
+      indexedBut(records),
+    ),
     fields: timelines(view(state).fields as never, names),
     gaps: isState ? view(state).gaps : [],
     // Which candidates a resolution keeps closed (03-deletion deviation one).
@@ -603,7 +622,7 @@ function compare(
       .map((x) => `${x.event}/${x.target} ${state.closedCandidate(x.event, x.target)}`)
       .sort(),
   }).toEqual({
-    items: itemKeys(ref.items),
+    items: itemKeys(ref.items, indexedBut(records)),
     fields: timelines(ref.fields as never, names),
     gaps: isState ? ref.gaps : [],
     closed: ref.items
@@ -924,10 +943,13 @@ function graceWrite(
     ...new Set([...Object.keys(refB.fields), ...Object.keys(view(second.state).fields)]),
   ];
   expect({
-    items: itemKeys(second.state.items.filter((x) => !proposals.has(x.event))),
+    items: itemKeys(
+      second.state.items.filter((x) => !proposals.has(x.event)),
+      indexedBut(records),
+    ),
     fields: timelines(view(second.state).fields as never, names),
   }).toEqual({
-    items: itemKeys(refB.items),
+    items: itemKeys(refB.items, indexedBut(records)),
     fields: timelines(refB.fields as never, names),
   });
   graceCover.compared++;
@@ -1835,13 +1857,12 @@ describe("a write in a deletion's grace period, the deletion bringing back a rev
 });
 
 /**
- * The shapes this version refuses (see replay-deletion.ts): high impact ④ judged again (and, with
- * its own kind, an undo that would then take effect on a revoked row), and a resolution whose
+ * The shapes this version refuses (see replay-deletion.ts): an undo that high impact ④ judged
+ * again would put in effect on a revoked row, and a resolution whose
  * candidate leaves neither an item nor a shadow (a same-valued one counts its shadow, `kOf`). A
  * sample reaching one is set aside, and counted.
  */
 const REFUSED = new Set([
-  "undo no longer of high impact",
   "undo on a revoked row",
   "take_previous candidate",
   "take_candidate candidate",

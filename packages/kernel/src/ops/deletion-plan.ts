@@ -761,17 +761,15 @@ export async function planDeletionOf(
             },
           );
         }
-        // An awaiting undo the deletion would put in effect: named the same way.
-        if (
-          e.detail["kind"] === "undo no longer of high impact" ||
-          e.detail["kind"] === "undo on a revoked row"
-        ) {
+        // An awaiting undo the deletion would put in effect on a row still revoked once it is
+        // written: named the same way.
+        if (e.detail["kind"] === "undo on a revoked row") {
           const item = [...logItems.items.values()].find(
             (x) => x.origin === e.detail["event"] && x.standing.kind === "open",
           );
           throw new WriteError(
             "internal",
-            `this deletion would put the awaiting undo ${item?.id ?? ""} into effect, which this version does not do; reject or confirm it, then delete again`,
+            `this deletion would put the awaiting undo ${item?.id ?? ""} into effect, which this version does not do; reject it, or confirm it in a user session, then delete again`,
             {
               reason: "not_implemented",
               kind: String(e.detail["kind"]),

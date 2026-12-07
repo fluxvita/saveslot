@@ -33,6 +33,7 @@ const TENANT = `tn_${"6".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
 const A = `ci_${"2".repeat(26)}`;
 const B = `ci_${"3".repeat(26)}`;
+const C = `ci_${"4".repeat(26)}`;
 
 /** A table no ref field points to. */
 const NOTES = {
@@ -69,6 +70,30 @@ const MEETINGS = {
       description: "with whom",
       ref: { table: "people", target: "row" },
     },
+  ],
+};
+
+/** A state table: values over time. */
+const PLANS = {
+  name: "plans",
+  kind: "base",
+  description: "a plan over time",
+  time: { type: "state", granularity: "date" },
+  fields: [
+    { name: "title", type: "text", required: true, description: "what" },
+    { name: "body", type: "text", description: "more" },
+  ],
+};
+/** An event table. */
+const VISITS = {
+  name: "visits",
+  kind: "base",
+  description: "a visit",
+  time: { type: "event", field: "date" },
+  fields: [
+    { name: "date", type: "date", required: true, description: "when" },
+    { name: "title", type: "text", required: true, description: "what" },
+    { name: "body", type: "text", description: "more" },
   ],
 };
 
@@ -194,7 +219,7 @@ beforeEach(async () => {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [NOTES, PEOPLE, MEETINGS, NAMED],
+      tables: [NOTES, PEOPLE, MEETINGS, NAMED, PLANS, VISITS],
     },
   });
   await confirming();
@@ -232,7 +257,7 @@ describe("other_writer judged again in the replay (§4)", () => {
       expect(p.preview.now_removes_others).toBeUndefined();
       await confirm(p.binding);
       expect(await itemState(item)).not.toBe("open");
-      expect((await rows("notes")).some((x) => x.id === id)).toBe(false);
+      expect((await rows("notes")).some((x) => x.row === id)).toBe(false);
       await replaysTheSame();
     },
     T,
@@ -318,40 +343,55 @@ describe("an awaiting undo in the replay (§4)", () => {
       await confirm(p.binding);
       expect(await itemState(item)).not.toBe("open");
       expect(await supersededAs(item)).toBe("deleted");
-      expect((await rows("notes")).find((x) => x.id === id)?.body ?? null).toBeNull();
+      expect((await rows("notes")).find((x) => x.row === id)?.values.body ?? null).toBeNull();
       await replaysTheSame();
     },
     T,
   );
 
-  it(
-    "with include_later, the only later write of another's deleted: it would take effect, which this version refuses, naming the item",
-    async () => {
+  it.each([
+    ["notes", {}],
+    ["plans", { valid_from: "2026-11-01" }],
+    ["visits", { date: "2026-11-01" }],
+  ] as const)(
+    "with include_later, the only later write of another's deleted (%s): the undo takes effect at its own number and its item closes",
+    async (table, first) => {
+      const inserted = "valid_from" in first ? first : {};
+      const set = "date" in first ? first : {};
+      // A state table's rows are entities.
+      const by = table === "plans" ? "entity" : "row";
       const a = await w(
         A,
-        [{ intent: "insert", table: "notes", set: { title: "plan", body: "A's" } }],
+        [{ intent: "insert", table, ...inserted, set: { ...set, title: "plan", body: "A's" } }],
         "A wrote it",
       );
-      const id = row(a);
+      const id = a.ops[0]?.target?.[by] as string;
+      const on = { table, [by]: id };
       const a2 = await w(
         A,
-        [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "A's 2" } }],
+        [{ intent: "update", ...on, ver: ver(a), ...inserted, set: { body: "A's 2" } }],
         "A rewrote the body",
       );
       const b = await w(
         B,
-        [{ intent: "update", table: "notes", row: id, ver: ver(a2), set: { body: "B's" } }],
+        [{ intent: "update", ...on, ver: ver(a2), ...inserted, set: { body: "B's" } }],
         "B changed it",
       );
       const u = await w(
         A,
-        [{ table: "notes", row: id, ver: ver(b), revert: { undo: a2.seq, include_later: true } }],
+        [{ ...on, ver: ver(b), revert: { undo: a2.seq, include_later: true } }],
         "A takes its rewrite back with what came after",
       );
       const item = itemOf(u) as string;
       expect(item).toBeDefined();
-      const e = await refusedAs(["B changed it"], "undo no longer of high impact");
-      expect(e?.detail?.item).toBe(item);
+      const p = await preview("B changed it");
+      await confirm(p.binding);
+      expect(await itemState(item)).not.toBe("open");
+      expect(await supersededAs(item)).toBe("deleted");
+      const now = (await rows(table)).filter((x) => x[by] === id);
+      expect(now.length).toBeGreaterThan(0);
+      expect(now.map((x) => x.values.body)).toEqual(now.map(() => "A's"));
+      await replaysTheSame();
     },
     T,
   );
@@ -418,7 +458,7 @@ describe("judged by the policy the proposing write was made under (§4)", () => 
       await confirming();
       const p = await preview("the user renamed it");
       await confirm(p.binding);
-      expect((await rows("notes")).some((x) => x.id === id)).toBe(false);
+      expect((await rows("notes")).some((x) => x.row === id)).toBe(false);
       await replaysTheSame();
     },
     T,
@@ -472,6 +512,24 @@ describe("a deletion refused as a whole (§4)", () => {
       const p = await preview("B changed it");
       await confirm(p.binding);
       await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "two open items on the row: the refusal names the item of the revoke refused, not the later one",
+    async () => {
+      const { item, r, id } = await revokeOfB("people", { name: "Ana", phone: "1" });
+      const c = await w(
+        C,
+        [{ intent: "revoke", table: "people", row: id, ver: ver(r) }],
+        "C revokes it too",
+      );
+      const later = itemOf(c);
+      expect(later).toBeDefined();
+      expect(later).not.toBe(item);
+      const e = await refusedAs(["B changed it"], "revoke_awaiting_now_effective");
+      expect(e?.detail?.item).toBe(item);
     },
     T,
   );
@@ -538,7 +596,7 @@ describe("listed apart: now_removes_others (§4)", () => {
       expect(p.preview.now_removes_others_total).toBe(1);
       const done = (await confirm(p.binding)) as Any;
       expect(done.now_removes_others).toEqual(p.preview.now_removes_others);
-      expect((await rows("notes")).some((x) => x.id === id)).toBe(false);
+      expect((await rows("notes")).some((x) => x.row === id)).toBe(false);
       await replaysTheSame();
     },
     T,

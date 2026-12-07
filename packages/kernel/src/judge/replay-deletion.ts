@@ -20,9 +20,9 @@
 // as its seen version with no evidence pointed at leaves no item, its shadow counts in the
 // resolution's K (`kOf`; 03-deletion «回掉的权威定义» step 2). Refused with
 // `not_implemented`, naming the kind, never judged as an ordinary write: an undecided awaiting
-// undo no longer of high impact (high impact ④ judged again) that still has something to write
-// back or take back, with a kind of its own when the row would still be revoked once it takes
-// effect (one with nothing left writes nothing, and its item closes with the deletion); a take_previous or take_candidate whose recorded
+// undo no longer of high impact (high impact ④ judged again) that would take effect on a row still
+// revoked once it is written (`undo on a revoked row`; one that would not takes effect at its own
+// number, and one with nothing left writes nothing, its item closing with the deletion); a take_previous or take_candidate whose recorded
 // candidate, not deleted, leaves neither an item nor a shadow in the replay; an operation judged
 // after a deletion event (its conflict criterion reads that event's L);
 // a write by external key (its sync baseline in a replay is the deletion phase's, with the key
@@ -231,10 +231,10 @@ function revertAgain(
   const out = judgeRevertOf(state, r, r.revert.entries, { before }, null, false);
   if (r.status === "applied") return { ...r, items: out.items };
   // Awaiting: the proposal, for a person's decision recorded after it. Undecided, it awaits only
-  // while of high impact in the replay; one no longer is (④, 03-deletion «高影响») would take
-  // effect at its own number, and at that moment the row is checked as when written: still
-  // revoked once it is written, it does not take effect (03-deletion «回掉的权威定义» step 4).
-  // Neither is opened here; the second has a kind of its own.
+  // while of high impact in the replay; one no longer is (④, 03-deletion «高影响») takes effect at
+  // its own number, and at that moment the row is checked as when written: still revoked once it
+  // is written, it does not take effect (03-deletion «回掉的权威定义» step 4), which is not opened
+  // here and has a kind of its own.
   if (!decided) {
     const again = (refuseRevoked: boolean) =>
       judgeRevertOf(
@@ -247,10 +247,11 @@ function revertAgain(
         refuseRevoked,
       );
     const now = again(false);
-    // Nothing left to write back, hide or take back (the writes it takes back deleted): the item
-    // closes with the deletion, which goes ahead (decision record undo-of-another-writer-by-policy.md
-    // §4, "事项本身照现在的规则关闭"; 04-write-and-read «撤回某次写入（undo）» `nothing_to_revert`).
-    if (now.items.length === 0 && now.hides.length === 0 && now.takesBack.length === 0) {
+    // Nothing left to write back (the writes it takes back deleted): the item closes with the
+    // deletion, which goes ahead (decision record undo-of-another-writer-by-policy.md §4, "事项本身
+    // 照现在的规则关闭"). With no write-back it hides and takes back nothing either: a later write
+    // taken back has a range, which is written back, and a hidden one needs a write-back over it.
+    if (now.items.length === 0) {
       return { ...r, items: [] };
     }
     // `other_writer` is one of the high-impact causes judged again (decision record
@@ -272,11 +273,10 @@ function revertAgain(
         }
         throw e;
       }
-      throw new JudgeError(
-        "not_implemented",
-        "a deletion's replay of an awaiting undo no longer of high impact",
-        { kind: "undo no longer of high impact", op: r.op, event: r.event },
-      );
+      // No longer of high impact and the row not revoked once it is written: it takes effect at its
+      // own number, and its item is superseded (03-deletion «高影响（重算）»), as an awaiting
+      // revoke does.
+      return { ...r, status: "applied", items: now.items };
     }
   }
   return { ...r, items: out.items.map((x) => ({ ...x, status: "awaiting" as const })) };
