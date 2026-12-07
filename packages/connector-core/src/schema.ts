@@ -10,7 +10,7 @@ import type { Sealer } from "./seal.ts";
 export const SCHEMA_NAME = /^[a-z][a-z0-9_]{0,62}$/;
 
 /** The layout version this build creates and reads. */
-const VERSION = 4;
+const VERSION = 5;
 
 /** SQLSTATEs of creating what is already there: a schema, a table, an index or sequence, a type. */
 const ALREADY_THERE = new Set(["23505", "42P06", "42P07", "42710"]);
@@ -60,6 +60,7 @@ async function migrateOnce(db: CoreDatabase, schema: string, sealer: Sealer): Pr
     if (current < 2) await version2(tx, s);
     if (current < 3) await version3(tx, s);
     if (current < 4) await version4(tx, s, sealer);
+    if (current < 5) await version5(tx, s);
     await tx.query(`delete from ${s}.meta`);
     await tx.query(`insert into ${s}.meta (version) values ($1)`, [VERSION]);
   });
@@ -284,4 +285,22 @@ async function version4(tx: Tx, s: string, sealer: Sealer): Promise<void> {
     `create index records_by_event_at on ${s}.records (source_account_id, slot, table_name, event_at, record_key)
      where event_at is not null`,
   );
+}
+
+/**
+ * Linked tables the person removed from a slot (linked.ts, `revoked`): for a while a connection
+ * adding the same table to that slot again is refused. Kept in the database, not in the process,
+ * so that it holds across restarts and for every process of the host. A row names the table as
+ * its layout has it, and the slot of the service it was removed from; it goes with its source
+ * account.
+ */
+async function version5(tx: Tx, s: string): Promise<void> {
+  await tx.query(`create table ${s}.linked_revocations (
+      source_account_id text not null references ${s}.source_accounts(id) on delete cascade,
+      layout_slot text not null,
+      table_name text not null,
+      slot text not null,
+      revoked_at timestamptz not null,
+      primary key (source_account_id, layout_slot, table_name, slot)
+    )`);
 }

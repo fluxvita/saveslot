@@ -32,6 +32,7 @@ connector-core 是**库，不是服务**。宿主服务创建它，把它挂在�
 - [各语言里的名字](#各语言里的名字)
 - [订阅](#订阅)
 - [变化怎么同步到 slot](#变化怎么同步到-slot)
+- [提供外部只读表](#提供外部只读表)
 - [API](#api)
 - [错误](#错误)
 - [安全](#安全)
@@ -91,8 +92,9 @@ setInterval(() => void core.catchUp(), 60_000);
 | `now` | 否 | 时钟，测试用。 |
 | `onSynced` | 否 | 某个订阅把变化写进 slot 之后调用：`{ account, subscription, slot, records, skipped }`（`skipped`：slot 拒收、被搁置的记录数）。 |
 | `onSyncError` | 否 | 同步失败后调用。下次有变化或补齐时会重试。 |
+| `linked` | 否 | 提供外部只读表的函数从宿主拿的东西：`readPolicy`、`connectable`、`holdAfterRevoke`、`catalogCacheMs`（[提供外部只读表](#提供外部只读表)）。 |
 
-`migrate()` 在表不存在时建表，每次启动都可以调用，几个进程同时调用也可以：它们依次进行。由更新的版本建的库会被拒绝。早先版本建的表，它也升级到这一版，和要升到的版本号在同一个事务里：要么整个完成，要么什么都没做，失败了下次从原样重来。从加密记录升到明文记录（结构版本 4）时要用 `key` 解开每一条记录，所以要传当初加密这些记录的密钥；有一条解不开，迁移就停下并报错说明，一切保持原样。没有要解开的记录时（新库，或从没写过记录的库），传哪个密钥都行。这一步在一个事务里读写全部记录：库很大时，要留出相应的时间和空间。**在已有记录的库上跑这一步之前，静态加密必须已经覆盖记录会到的所有地方**（见[安全](#安全)）：从这一步起，记录以明文写进表和预写日志（WAL）。升级前先停掉旧版本的进程：迁移进行时它们会等着，迁移之后它们会出错（新的列类型拒绝它们对记录的读写，它们的 `migrate()` 也拒绝更新的版本），所以不会写进加密的记录，但这期间向它们上报的连接器会收到错误。
+`migrate()` 在表不存在时建表，每次启动都可以调用，几个进程同时调用也可以：它们依次进行。由更新的版本建的库会被拒绝。早先版本建的表，它也升级到这一版，和要升到的版本号在同一个事务里：要么整个完成，要么什么都没做，失败了下次从原样重来。从加密记录升到明文记录（结构版本 4）时要用 `key` 解开每一条记录，所以要传当初加密这些记录的密钥；有一条解不开，迁移就停下并报错说明，一切保持原样。没有要解开的记录时（新库，或从没写过记录的库），传哪个密钥都行。这一步在一个事务里读写全部记录：库很大时，要留出相应的时间和空间。**在已有记录的库上跑这一步之前，静态加密必须已经覆盖记录会到的所有地方**（见[安全](#安全)）：从这一步起，记录以明文写进表和预写日志（WAL）。升级前先停掉旧版本的进程：迁移进行时它们会等着，迁移之后它们会出错（新的列类型拒绝它们对记录的读写，它们的 `migrate()` 也拒绝更新的版本），所以不会写进加密的记录，但这期间向它们上报的连接器会收到错误。结构版本 5 加一张表，记用户删掉的外部只读表（见[用户删掉外部只读表之后](#用户删掉外部只读表之后)）。
 
 ## 连接连接器
 
@@ -307,6 +309,95 @@ sequenceDiagram
 - 重发的一批带同样的幂等键，键由这批的起点和请求内容算出：同步中途断开也不会重复写入；这批内容在此期间变了（记录改了、slot 的 schema 变了）就用新键，不会被当成重用的键拒掉。两个进程同步同一个订阅不会互相覆盖：进度只从本次开始的位置往前推。
 - **撤销不是删除**：撤销的行不再显示，但内容还在 slot 的历史里。断开数据源时，不要对用户说「数据已删除」。
 
+## 提供外部只读表
+
+slot 可以把数据通道里的一张表登记成**外部只读表**：定义在 slot 里，行留在 connector-core，读 slot 时现取（决定记录 `docs/zh-CN/process/decisions/linked-tables.md`）。connector-core 是为它们作答的**提供方**，入口是 `core.linked`。这些是库函数：内核和提供方之间的调用、HTTP 格式、两个服务之间的凭证由内核的规格定，现在还没定；定了之后由宿主把这些函数接到那些调用后面。
+
+```ts
+const core = createConnectorCore({
+  // …
+  linked: {                                         // 都可选
+    readPolicy: ({ caller, source, table }) => ({   // 连接能读到什么
+      withhold: termsForbidAi(source) ? [{ reason: "the source's terms keep this from AI" }] : [],
+    }),
+    connectable: (account) => listConnectable(account), // 这个账号还可以连接的通道
+    holdAfterRevoke: 24 * 3600_000,                  // 用户删掉外部只读表之后
+    catalogCacheMs: 30_000,                          // catalog 现取信息可以复用多久
+  },
+});
+```
+
+### 指向（target）
+
+**target** 指向一个来源账号（一条通道）的一张表，可以只选其中一些字段：`cc1:<来源账号>/<布局 slot>/<表>`，或 `…?fields=bpm,app`。对内核它是不透明的；`parseTarget` 和 `formatTarget` 负责读和写。slot 和表名不分大小写。指向别的账号的来源账号，和指向不存在的表一样，都是找不到；同一个字段写两次、前后有多余文字，都不算 target。事件类表的时间字段总会跟着选中的字段一起给。
+
+### 调用方
+
+每次调用都带上是谁在问，照内核给的：`{ principal, kind: "user" | "connection", slots? }`，`slots` 是连接的 Slot 范围（`"all"` 或一个列表；不写就是全部）。
+
+### 解析指向
+
+```ts
+const r = await core.linked.resolve({ account, target, submitter, slot: "fitness" });
+// { ok: true, table: { target, channel: { sourceAccount, source, slot, table }, description,
+//   fields: [{ name, type, description?, unit?, precision?, values? }], time: { type: "event", field } | { type: "none" },
+//   structureVersion: "s1-…", defaultWindowHours: 48 } }
+// 或 { ok: false, code: "link_target_not_found" | "link_refused", reason }
+```
+
+- `link_target_not_found`：不是 target、没有这张表或这个字段、不是这个账号的。
+- `link_refused`，附英文原因：状态类表（只有事件类表和无时间类表能登记）、时间字段不是 `date` 或 `zoned_datetime` 的事件类表、删除后的冷却期（见下）。
+- **`structureVersion`** 是时间类型和字段的名字、类型、单位、精度、取值的摘要，按 target 看到的字段算：选了同样字段的两个 target，结构版本相同。
+- **`defaultWindowHours`** 是不给时间范围的读应取的窗口，按表的密度算：取事件时间在最近 7 天内的记录，除以它们覆盖的天数（从其中最早的一条到现在，至少算 1 天），得到每天的行数；窗口是按这个速率取 3,000 行的时长（`WINDOW_ROW_BUDGET`，单个引用上限 5,000 行的一半），满 1 天的向下取整到整天，限制在 1 小时到 30 天之间。每分钟一条是 2 天；每晚一条是 30 天；每秒一条是 1 小时。无时间类表、最近没有记录的表给 null，用内核自己的缺省。这条规则单独是 `defaultWindowHours(recent, earliest, now)`。
+
+### 读行
+
+```ts
+const rows = await core.linked.read({
+  account, target, caller,
+  structureVersion,                                  // 登记时的结构版本
+  time: { from: "2026-11-30T00:00:00+08:00", to: "2026-12-01T00:00:00+08:00" }, // 只用于事件类表
+  fields: ["measured_at", "bpm"],                     // 不写就是 target 的字段
+  limit: 5_000,                                       // 1 到 20,000（MAX_READ_ROWS）
+});
+// { ok: true, rows: [{ measured_at, bpm }], exceeded: false, total: 2, withheld: [] }
+// 或 { ok: false, code: "structure_changed", current } | { ok: false, code: "link_target_not_found", reason }
+```
+
+- 事件类表的行按事件时间排序，走事件时间的索引；无时间类表的行按来源键排序，给它时间范围报 `400 invalid_argument`（`reason: time`）。来源已删除的记录从来不给。
+- 行数超过 `limit`：只给前 `limit` 行，`exceeded: true`，`total` 是符合条件的总行数。
+- 表里没有的字段给 null：内核按自己定义里的字段要。
+- 结构版本和表现在的不一样，回 `structure_changed` 并附现在的版本：布局现在不能改，所以只按现在的版本给。
+- **按调用方过滤。** 对连接，向宿主的 `readPolicy` 要答案，传入调用方、来源、来源账号、表和要的字段；它回 `{ withhold: [{ fields?, from?, to?, reason }] }`：在一段事件时间里（不写就是全部时间）扣下哪些字段（不写就是整行）。扣下的整行不给；扣下的字段给 null。和这次读的范围相交的每一项都列在 `withheld` 里（字段、在这次读的范围内的区间、原因），不给值；范围之外的不提，免得透露那里有没有数据。无时间类表上按时间段扣的，整张表都扣。用户本人的会话读到全部，也不问策略。没注入策略时谁都读到全部。
+
+### 通道和它的表
+
+```ts
+await core.linked.channels(account, caller);
+// { connected: [{ sourceAccount, source, lastSyncAt, error: null | "disconnected", connections, tables }],
+//   connectable: [...] }   // 宿主的 `connectable` 给什么就是什么；没注入是 []
+await core.linked.tables(account, sourceAccount, caller, registered?);
+// { channel, tables: [{ slot, name, description, fields, linkable: true, time, target, structureVersion }
+//                    | { …, linkable: false, time, reason }],
+//   registered: [{ target, structureVersion, current, newer }] }
+```
+
+- `lastSyncAt` 是这条通道任一连接最近一次上报的时间；它的连接都断开时，`error` 是 `disconnected`。
+- `registered`：slot 里已有的外部只读表（`{ target, structureVersion }`）；指向这条通道的会带上它的表现在的结构版本（表已经不在了是 `null`），和登记时不一样就标 `newer`。
+- Slot 范围受限的连接看不到通道：`403 insufficient_scope`（`required_scope: all_slots`）。别的账号的来源账号报 `404 not_found`。
+
+### catalog 现取信息
+
+`core.linked.catalog(account, targets)` 一次给多个 target 的信息，顺序与传入相同：`{ target, ok: true, rows, earliest, latest }`（读得到的行数、最早与最晚的事件时间）或 `{ target, ok: false, code: "link_target_not_found" }`。一条语句读完，`catalogCacheMs` 内（默认 30 秒；`0` 关掉）用读过的结果回答：这些是提示，不是数据。
+
+### 用户删掉外部只读表之后
+
+由宿主告知：`core.linked.revoked({ account, slot, target })`。之后 `holdAfterRevoke` 内（默认 24 小时；`0` 关掉），连接为这个 slot 解析同一张表会被拒绝（`link_refused`）；用户本人不受影响。同一张表选了别的字段也算同一张表。`resolve` 没给 slot 时，任何 slot 里的删除都算。指向的不是这个账号的表时不记（`recorded: false`）。它记在数据库里（结构版本 5），重启后仍然有效、对每个进程都有效，随来源账号一起删除。
+
+### 能力
+
+`core.linked.capabilities()` 列出这一版提供的：`{ version: 1, targetFormat: "cc1", calls: ["resolve", "read", "catalog", "channels.list", "channels.tables"], limits: { maxReadRows } }`。和内核交换版本与能力的格式由内核的规格定；宿主据此作答。
+
 ## API
 
 ### `createConnectorCore(options): ConnectorCore`
@@ -328,6 +419,7 @@ sequenceDiagram
 | `idle()` | 等进行中的同步结束（测试、停机时用）。 |
 | `forgetAccount(account)` | 删除为这个账号保存的一切：连接、记录、订阅。返回 `{ connections }`：它的订阅用的服务连接，要吊销。 |
 | `forgetSourceAccount(account, sourceAccount)` | 删除这个账号的一个来源账户和为它保存的一切：连接、结构、记录、从它取数据的订阅。返回 `{ connections }`：这些订阅用的服务连接，要吊销。不是这个账号的或已经删掉的，`404`（[断开，或删除一个来源](#断开或删除一个来源)）。 |
+| `linked` | 提供 slot 的外部只读表：`resolve`、`read`、`channels`、`tables`、`catalog`、`revoked`、`capabilities`（[提供外部只读表](#提供外部只读表)）。 |
 
 ### 辅助函数
 

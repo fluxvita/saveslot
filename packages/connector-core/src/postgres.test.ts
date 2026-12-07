@@ -335,7 +335,7 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
       }
       expect(results.filter((r) => r.status === "rejected")).toEqual([]);
       const { rows } = await own.query<{ version: number }>(`select version from ${schema}.meta`);
-      expect(rows).toEqual([{ version: 4 }]);
+      expect(rows).toEqual([{ version: 5 }]);
     } finally {
       await own.query(`drop schema if exists ${schema} cascade`);
       await own.end();

@@ -21,7 +21,7 @@
 // does not read (year 0 or 10000 UTC, which a `zoned_datetime` of year 1 or 9999 with a large offset
 // reaches), so the stored instant would depend on the host.
 
-import type { TableDocument } from "./model.ts";
+import { CoreError, isObject, type TableDocument } from "./model.ts";
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DATE_TIME =
@@ -194,4 +194,48 @@ function offsetIn(zone: string): ((instant: number) => number) | undefined {
     : undefined;
   offsets.set(zone, offset);
   return offset;
+}
+
+/** Epoch milliseconds of an instant PostgreSQL keeps (a `Date` cannot go past its latest). */
+function instantMs(v: unknown): v is number {
+  return Number.isSafeInteger(v) && (v as number) >= MIN_INSTANT && (v as number) <= 8.64e15;
+}
+
+/** The range of event time `records` is given, checked: its ends in epoch milliseconds. */
+export function timeRange(
+  time: unknown,
+  table: TableDocument,
+): { from: number | undefined; to: number | undefined } {
+  const refuse = (message: string): never => {
+    throw new CoreError(400, "invalid_argument", message, { reason: "time" });
+  };
+  if (!isObject(time) || time instanceof Date) {
+    return refuse("time must be a range: { from?, to? }");
+  }
+  // A misspelled end would otherwise read as an open one, and give more than was asked for.
+  const unknown = Object.keys(time).filter((k) => k !== "from" && k !== "to");
+  if (unknown.length > 0) {
+    return refuse(`time takes from and to only, not ${unknown.join(", ")}`);
+  }
+  if (table.time.type !== "event") {
+    return refuse(`the table ${table.name} is not an event table: its records have no event time`);
+  }
+  const end = (name: "from" | "to"): number | undefined => {
+    const v = time[name];
+    if (v === undefined) return undefined;
+    const at =
+      v instanceof Date ? v.getTime() : typeof v === "string" ? parseInstant(v) : undefined;
+    if (at === undefined || !instantMs(at)) {
+      return refuse(
+        `time.${name} must be an instant: a Date, or RFC 3339 text with its offset, to the millisecond`,
+      );
+    }
+    return at;
+  };
+  const from = end("from");
+  const to = end("to");
+  if (from !== undefined && to !== undefined && from > to) {
+    return refuse("time.from is after time.to");
+  }
+  return { from, to };
 }

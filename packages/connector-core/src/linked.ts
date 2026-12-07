@@ -1,0 +1,1019 @@
+// Serving linked tables: what connector-core answers as the provider a slot's linked tables are
+// read from (docs/zh-CN/process/decisions/linked-tables.md, sections 1–4 and 10). A linked table's
+// definition is in the slot; its rows stay here and are read when the slot is read.
+//
+// These are library functions, called by the host. The calls between the kernel and a provider
+// (their HTTP shapes, the credential between the two services, the exchange of versions and
+// capabilities) are the kernel's to specify; the host puts these functions behind them.
+//
+// A table is pointed at by a target: an opaque string connector-core makes and reads back
+// (`parseTarget`). It names one table of one source account, never another account's, and may
+// choose some of its fields.
+
+import { createHash } from "node:crypto";
+import { timeRange } from "./event-time.ts";
+import {
+  type Context,
+  CoreError,
+  canonical,
+  type FieldDocument,
+  isObject,
+  type TableDocument,
+} from "./model.ts";
+
+// ── Targets ──────────────────────────────────────────────────────────────────────────────────────
+
+/** The target format this build makes and reads, written at the start of every target. */
+export const TARGET_FORMAT = "cc1";
+
+const ID = "[A-Za-z0-9_-]{1,64}";
+const NAME = "[A-Za-z][A-Za-z0-9_]{0,62}";
+const TARGET = new RegExp(
+  `^${TARGET_FORMAT}:(${ID})/(${NAME})/(${NAME})(?:\\?fields=(${NAME}(?:,${NAME})*))?$`,
+);
+
+/** What a target names: a table of a source account's layout, and the fields chosen, if any. */
+export interface TargetParts {
+  readonly sourceAccount: string;
+  readonly slot: string;
+  readonly table: string;
+  readonly fields?: readonly string[];
+}
+
+/**
+ * A target's parts, or undefined when it is not a target of this format. The format is
+ * `cc1:<source account>/<layout slot>/<table>`, with `?fields=<a>,<b>` to choose fields; a field
+ * named twice is not a target.
+ */
+export function parseTarget(target: unknown): TargetParts | undefined {
+  if (typeof target !== "string") return undefined;
+  const m = TARGET.exec(target);
+  if (!m) return undefined;
+  const [, sourceAccount = "", slot = "", table = "", fields] = m;
+  if (fields === undefined) return { sourceAccount, slot, table };
+  const names = fields.split(",");
+  if (new Set(names).size !== names.length) return undefined;
+  return { sourceAccount, slot, table, fields: names };
+}
+
+/** The target of a table, all its fields or the ones chosen. */
+export function formatTarget(parts: TargetParts): string {
+  const base = `${TARGET_FORMAT}:${parts.sourceAccount}/${parts.slot}/${parts.table}`;
+  return parts.fields === undefined ? base : `${base}?fields=${parts.fields.join(",")}`;
+}
+
+// ── Shapes ───────────────────────────────────────────────────────────────────────────────────────
+
+/** Who submits a draft or reads: as the kernel says, for the provider to decide what to give. */
+export interface LinkedCaller {
+  /** The principal's ID, as the kernel gives it. */
+  readonly principal: string;
+  /** The user's own session, or a connection (an agent, a key). */
+  readonly kind: "user" | "connection";
+  /** A connection's slot scope: every slot, or these. Left out, every slot. */
+  readonly slots?: "all" | readonly string[];
+}
+
+/** A field of a linked table, as the provider gives it. */
+export interface LinkedField {
+  readonly name: string;
+  readonly type: string;
+  readonly description?: string;
+  readonly unit?: string;
+  readonly precision?: unknown;
+  readonly values?: readonly string[];
+}
+
+export type LinkedTime =
+  | { readonly type: "event"; readonly field: string }
+  | { readonly type: "none" };
+
+/** A table a target points at, as resolving it gives it. */
+export interface ResolvedTable {
+  /** The target, as given. */
+  readonly target: string;
+  /** Where it is: the source account (the channel), its source, the layout slot and the table. */
+  readonly channel: {
+    readonly sourceAccount: string;
+    readonly source: string;
+    readonly slot: string;
+    readonly table: string;
+  };
+  readonly description: string;
+  /** The fields, in the order the connector declared them; the time field always among them. */
+  readonly fields: readonly LinkedField[];
+  readonly time: LinkedTime;
+  /** Changes when a field's name, type, unit, precision or values, or the time type, change. */
+  readonly structureVersion: string;
+  /**
+   * Hours of event time a read with no range of its own should take, from how dense the table has
+   * been recently (`defaultWindowHours`); null for a table with no time, or with no recent records.
+   */
+  readonly defaultWindowHours: number | null;
+}
+
+export type Refusal = {
+  readonly ok: false;
+  /** `link_target_not_found`: no such table, or not this account's. `link_refused`: a rule of the provider's. */
+  readonly code: "link_target_not_found" | "link_refused";
+  /** Why, in English: text from outside the kernel. */
+  readonly reason: string;
+};
+
+export type ResolveResult = { readonly ok: true; readonly table: ResolvedTable } | Refusal;
+
+export interface ResolveRequest {
+  /** The kernel's tenant, as the host's account. */
+  readonly account: string;
+  readonly target: string;
+  readonly submitter: LinkedCaller;
+  /**
+   * The slot the table is to be added to, for the hold after a revocation (`revoked`). Left out,
+   * a revocation of the same table in any slot holds.
+   */
+  readonly slot?: string;
+}
+
+export interface ReadRequest {
+  readonly account: string;
+  readonly target: string;
+  readonly caller: LinkedCaller;
+  /** The structure version the table was added with. */
+  readonly structureVersion: string;
+  /** A range of event time, `from` included, `to` not; an event table only. Left out, all of it. */
+  readonly time?: { readonly from?: string | Date; readonly to?: string | Date };
+  /** The fields wanted; the target's when left out. A field it does not have comes back null. */
+  readonly fields?: readonly string[];
+  /** The most rows to give, 1 to `MAX_READ_ROWS`. */
+  readonly limit: number;
+}
+
+/** A part of a read held back from the caller: what (fields, or whole rows), when, and why. */
+export interface Withheld {
+  /** The fields held back, null for whole rows. */
+  readonly fields: readonly string[] | null;
+  /** The range of event time, within the read's; null for an end left open. */
+  readonly from: string | null;
+  readonly to: string | null;
+  readonly reason: string;
+}
+
+export type ReadResult =
+  | {
+      readonly ok: true;
+      /** By event time, then source key; by source key for a table with no time. */
+      readonly rows: readonly Readonly<Record<string, unknown>>[];
+      /** More rows matched than `limit`: `rows` holds the first `limit`, `total` how many there are. */
+      readonly exceeded: boolean;
+      readonly total: number;
+      readonly withheld: readonly Withheld[];
+    }
+  | Refusal
+  | {
+      readonly ok: false;
+      /** The table no longer has the structure version asked for; `current` is the one it has. */
+      readonly code: "structure_changed";
+      readonly current: string;
+    };
+
+/** What the host's read policy is asked about. */
+export interface ReadPolicyInput {
+  readonly account: string;
+  readonly caller: LinkedCaller;
+  readonly source: string;
+  readonly sourceAccount: string;
+  readonly slot: string;
+  readonly table: string;
+  readonly fields: readonly string[];
+}
+
+/** A part to hold back: fields (whole rows when left out), in a range of event time (all of it when left out). */
+export interface Withholding {
+  readonly fields?: readonly string[];
+  readonly from?: string | Date;
+  readonly to?: string | Date;
+  readonly reason: string;
+}
+
+/** What the host's read policy answers: nothing to hold back, or these parts. */
+export interface ReadPolicy {
+  readonly withhold?: readonly Withholding[];
+}
+
+/** A channel that can be connected, as the host lists it; passed on as it is. */
+export interface ConnectableChannel {
+  readonly name: string;
+  /** The tables it gives. */
+  readonly tables: readonly string[];
+  /** Where the person connects it. */
+  readonly connect: string;
+  readonly [more: string]: unknown;
+}
+
+/** A connected channel: a source account of the account's. */
+export interface ConnectedChannel {
+  readonly sourceAccount: string;
+  readonly source: string;
+  /** The last time any of its connections reported; null when none has. */
+  readonly lastSyncAt: string | null;
+  /** `disconnected` when none of its connections is connected; null otherwise. */
+  readonly error: "disconnected" | null;
+  readonly connections: number;
+  readonly tables: number;
+}
+
+export interface ChannelsView {
+  readonly connected: readonly ConnectedChannel[];
+  readonly connectable: readonly ConnectableChannel[];
+}
+
+/** A table of a channel, with what adding it as a linked table takes. */
+export type ChannelTable = {
+  readonly slot: string;
+  readonly name: string;
+  readonly description: string;
+  readonly fields: readonly LinkedField[];
+} & (
+  | {
+      readonly linkable: true;
+      readonly time: LinkedTime;
+      /** The target of the table, all its fields. */
+      readonly target: string;
+      readonly structureVersion: string;
+    }
+  | { readonly linkable: false; readonly time: { readonly type: string }; readonly reason: string }
+);
+
+/** A linked table already added, as the kernel has it: its target and the structure version it was added with. */
+export interface RegisteredLink {
+  readonly target: string;
+  readonly structureVersion: string;
+}
+
+export interface RegisteredCheck {
+  readonly target: string;
+  readonly structureVersion: string;
+  /** The structure version the target has now; null when it no longer points at a table. */
+  readonly current: string | null;
+  /** The table's structure is not the one it was added with: re-resolving it would change its fields. */
+  readonly newer: boolean;
+}
+
+export interface ChannelTablesView {
+  readonly channel: { readonly sourceAccount: string; readonly source: string };
+  readonly tables: readonly ChannelTable[];
+  /** Of the registered links given, those that point into this channel. */
+  readonly registered: readonly RegisteredCheck[];
+}
+
+export type CatalogEntry =
+  | {
+      readonly target: string;
+      readonly ok: true;
+      /** Records a read can give (with an event time, for an event table). */
+      readonly rows: number;
+      /** The earliest and latest event time; null for a table with no time, or no records. */
+      readonly earliest: string | null;
+      readonly latest: string | null;
+    }
+  | { readonly target: string; readonly ok: false; readonly code: "link_target_not_found" };
+
+/** What this build serves, for the exchange of versions and capabilities the kernel specifies. */
+export interface LinkedCapabilities {
+  /** This library's version of the provider functions. */
+  readonly version: 1;
+  readonly targetFormat: typeof TARGET_FORMAT;
+  readonly calls: readonly ("resolve" | "read" | "catalog" | "channels.list" | "channels.tables")[];
+  readonly limits: { readonly maxReadRows: number };
+}
+
+/** What the host gives the provider; all of it optional. */
+export interface LinkedOptions {
+  /**
+   * Decides what a connection may read of a table (a source's terms, a switch the person set).
+   * Not asked for a user's own session, which reads everything. Left out, everyone reads everything.
+   */
+  readonly readPolicy?: (input: ReadPolicyInput) => ReadPolicy | Promise<ReadPolicy>;
+  /** The channels the account can still connect. Left out, none are listed. */
+  readonly connectable?: (
+    account: string,
+  ) => readonly ConnectableChannel[] | Promise<readonly ConnectableChannel[]>;
+  /**
+   * How long after the person removed a linked table (`revoked`) a connection adding the same
+   * table to the same slot is refused, in milliseconds. 24 hours when left out; 0 turns it off.
+   */
+  readonly holdAfterRevoke?: number;
+  /** How long `catalog` may answer from what it read before, in milliseconds. 30 seconds when left out; 0 turns it off. */
+  readonly catalogCacheMs?: number;
+}
+
+export interface LinkedProvider {
+  /** What this build serves. */
+  capabilities(): LinkedCapabilities;
+  /** Resolves a target for a draft that adds a linked table or changes its target. */
+  resolve(request: ResolveRequest): Promise<ResolveResult>;
+  /** Reads a linked table's rows. */
+  read(request: ReadRequest): Promise<ReadResult>;
+  /** The account's connected channels, and those it can connect. */
+  channels(account: string, caller: LinkedCaller): Promise<ChannelsView>;
+  /** A channel's tables, with their targets; and whether registered links point at a newer structure. */
+  tables(
+    account: string,
+    sourceAccount: string,
+    caller: LinkedCaller,
+    registered?: readonly RegisteredLink[],
+  ): Promise<ChannelTablesView>;
+  /** Row counts and earliest and latest event times of several linked tables at once, in the order given. */
+  catalog(account: string, targets: readonly string[]): Promise<CatalogEntry[]>;
+  /**
+   * The person removed the linked table `target` points at from `slot`: for a while
+   * (`holdAfterRevoke`), a connection adding it to that slot again is refused. A target that points
+   * at no table of the account's is not recorded (`recorded: false`): there is nothing to add again.
+   */
+  revoked(input: {
+    readonly account: string;
+    readonly slot: string;
+    readonly target: string;
+  }): Promise<{ readonly recorded: boolean }>;
+}
+
+// ── Rules ────────────────────────────────────────────────────────────────────────────────────────
+
+/** The most rows one read gives: a whole query's rows over every linked table it reads. */
+export const MAX_READ_ROWS = 20_000;
+
+/**
+ * The rows a read with the default window should come to. Half of the most a single reference of a
+ * linked table may take (5,000), so that a table a little denser than it was still fits.
+ */
+export const WINDOW_ROW_BUDGET = 3_000;
+
+/** How far back the density of a table is measured. */
+const DENSITY_DAYS = 7;
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+/**
+ * The default window of an event table, in hours, from its density: its records whose event time is
+ * in the last 7 days, over the days they cover (from the earliest of them to now, a day at least).
+ * The window is `WINDOW_ROW_BUDGET` rows at that rate, rounded down to whole days when it is a day
+ * or more, and kept from 1 hour to 30 days. Null when there is no such record: the kernel's own
+ * default (30 days) applies.
+ *
+ * A record a minute (heart rate) is 1,440 a day: 3,000 rows are 50 hours, so 2 days. One a night
+ * is 30 days; one a second is 1 hour (3,600 rows, within the 5,000 of a reference).
+ */
+export function defaultWindowHours(
+  recent: number,
+  earliest: Date | null,
+  now: Date,
+): number | null {
+  if (recent <= 0 || earliest === null) return null;
+  const days = Math.max(1, (now.getTime() - earliest.getTime()) / DAY_MS);
+  const perDay = recent / days;
+  let hours = Math.floor((WINDOW_ROW_BUDGET * 24) / perDay);
+  if (hours >= 24) hours = Math.floor(hours / 24) * 24;
+  return Math.min(30 * 24, Math.max(1, hours));
+}
+
+/** A table's structure version: a digest of its time type and its fields' names, types, units, precisions and values. */
+export function structureVersion(time: LinkedTime, fields: readonly LinkedField[]): string {
+  const shape = {
+    time,
+    fields: fields.map((f) => ({
+      name: f.name,
+      type: f.type,
+      unit: f.unit ?? null,
+      precision: f.precision ?? null,
+      values: f.values ?? null,
+    })),
+  };
+  return `s1-${createHash("sha256").update(canonical(shape)).digest("hex").slice(0, 16)}`;
+}
+
+const DEFAULT_HOLD = 24 * HOUR_MS;
+const DEFAULT_CATALOG_CACHE = 30_000;
+/** Entries the catalog cache holds before it starts over. */
+const CATALOG_CACHE_SIZE = 10_000;
+
+// ── The provider ─────────────────────────────────────────────────────────────────────────────────
+
+/** A table found by a target, with what reading it needs. */
+interface Found {
+  readonly source: string;
+  readonly sourceAccount: string;
+  readonly slot: string;
+  readonly timezone: string;
+  readonly definition: TableDocument;
+}
+
+/** A table's view through a target: the fields chosen, the time field among them. */
+type View =
+  | { readonly ok: true; readonly fields: readonly LinkedField[]; readonly time: LinkedTime }
+  | Refusal;
+
+export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}): LinkedProvider {
+  const s = ctx.s;
+  const hold = options.holdAfterRevoke ?? DEFAULT_HOLD;
+  const cacheMs = options.catalogCacheMs ?? DEFAULT_CATALOG_CACHE;
+  const cache = new Map<string, { readonly at: number; readonly entry: CatalogEntry }>();
+
+  const find = async (account: string, parts: TargetParts): Promise<Found | undefined> => {
+    const { rows } = await ctx.db.query<{
+      source: string;
+      slot: string;
+      timezone: string;
+      definition: TableDocument;
+    }>(
+      `select a.source, t.slot, l.timezone, t.definition
+       from ${s}.layout_tables t
+       join ${s}.source_accounts a on a.id = t.source_account_id
+       join ${s}.layouts l on l.source_account_id = t.source_account_id and l.slot = t.slot
+       where a.account = $1 and a.id = $2 and lower(t.slot) = lower($3) and lower(t.name) = lower($4)`,
+      [account, parts.sourceAccount, parts.slot, parts.table],
+    );
+    const r = rows[0];
+    return r && { ...r, sourceAccount: parts.sourceAccount };
+  };
+
+  /** A target's table, or why it is refused. */
+  const lookUp = async (
+    account: string,
+    target: string,
+  ): Promise<
+    { ok: true; found: Found; parts: TargetParts; view: View & { ok: true } } | Refusal
+  > => {
+    const parts = parseTarget(target);
+    if (!parts) return notFound(`${String(target)} is not a target of format ${TARGET_FORMAT}`);
+    const found = await find(account, parts);
+    if (!found) return notFound("no such table among the account's channels");
+    const view = viewOf(found.definition, parts.fields);
+    if (!view.ok) return view;
+    return { ok: true, found, parts, view };
+  };
+
+  return {
+    capabilities: () => ({
+      version: 1,
+      targetFormat: TARGET_FORMAT,
+      calls: ["resolve", "read", "catalog", "channels.list", "channels.tables"],
+      limits: { maxReadRows: MAX_READ_ROWS },
+    }),
+
+    async resolve(request) {
+      checkAccount(request?.account);
+      checkCaller(request.submitter, "submitter");
+      if (request.slot !== undefined && typeof request.slot !== "string") {
+        throw invalid("slot", "the slot must be text");
+      }
+      const looked = await lookUp(request.account, request.target);
+      if (!looked.ok) return looked;
+      const { found, view } = looked;
+      if (request.submitter.kind === "connection" && hold > 0) {
+        const { rows } = await ctx.db.query(
+          `select 1 from ${s}.linked_revocations
+           where source_account_id = $1 and layout_slot = $2 and table_name = $3 and revoked_at > $4
+             ${request.slot === undefined ? "" : "and slot = $5"}
+           limit 1`,
+          [
+            found.sourceAccount,
+            found.slot,
+            found.definition.name,
+            new Date(ctx.now().getTime() - hold),
+            ...(request.slot === undefined ? [] : [request.slot]),
+          ],
+        );
+        if (rows.length > 0) {
+          return {
+            ok: false,
+            code: "link_refused",
+            reason:
+              "the person removed this table from the slot recently; only they can add it again for now",
+          };
+        }
+      }
+      let window: number | null = null;
+      if (view.time.type === "event") {
+        const now = ctx.now();
+        const { rows } = await ctx.db.query<{ n: string; earliest: Date | null }>(
+          `select count(*)::text as n, min(event_at) as earliest from ${s}.records
+           where source_account_id = $1 and slot = $2 and table_name = $3
+             and event_at is not null and event_at >= $4 and event_at < $5`,
+          [
+            found.sourceAccount,
+            found.slot,
+            found.definition.name,
+            new Date(now.getTime() - DENSITY_DAYS * DAY_MS),
+            now,
+          ],
+        );
+        const r = rows[0];
+        window = defaultWindowHours(
+          Number(r?.n ?? 0),
+          r?.earliest ? new Date(r.earliest) : null,
+          now,
+        );
+      }
+      return {
+        ok: true,
+        table: {
+          target: request.target,
+          channel: {
+            sourceAccount: found.sourceAccount,
+            source: found.source,
+            slot: found.slot,
+            table: found.definition.name,
+          },
+          description: found.definition.description ?? found.definition.name,
+          fields: view.fields,
+          time: view.time,
+          structureVersion: structureVersion(view.time, view.fields),
+          defaultWindowHours: window,
+        },
+      };
+    },
+
+    async read(request) {
+      checkAccount(request?.account);
+      checkCaller(request.caller, "caller");
+      if (typeof request.structureVersion !== "string") {
+        throw invalid(
+          "structure_version",
+          "the structure version the table was added with is needed",
+        );
+      }
+      if (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > MAX_READ_ROWS) {
+        throw new CoreError(
+          400,
+          "invalid_argument",
+          `limit must be a whole number from 1 to ${MAX_READ_ROWS}`,
+          { reason: "limit" },
+        );
+      }
+      if (
+        request.fields !== undefined &&
+        (!Array.isArray(request.fields) || !request.fields.every((f) => typeof f === "string"))
+      ) {
+        throw invalid("fields", "fields must be a list of field names");
+      }
+      const looked = await lookUp(request.account, request.target);
+      if (!looked.ok) return looked;
+      const { found, view } = looked;
+      const current = structureVersion(view.time, view.fields);
+      if (current !== request.structureVersion) {
+        return { ok: false, code: "structure_changed", current };
+      }
+      const byTime = view.time.type === "event";
+      if (request.time !== undefined && !byTime) {
+        throw new CoreError(
+          400,
+          "invalid_argument",
+          `the table ${found.definition.name} has no time: it is read without a range`,
+          { reason: "time" },
+        );
+      }
+      const range =
+        request.time === undefined
+          ? { from: undefined, to: undefined }
+          : timeRange(request.time, found.definition);
+      const wanted = request.fields ?? view.fields.map((f) => f.name);
+      const own = new Set(view.fields.map((f) => f.name));
+
+      const withholdings =
+        request.caller.kind === "user" || !options.readPolicy
+          ? []
+          : checkPolicy(
+              await options.readPolicy({
+                account: request.account,
+                caller: request.caller,
+                source: found.source,
+                sourceAccount: found.sourceAccount,
+                slot: found.slot,
+                table: found.definition.name,
+                fields: [...wanted],
+              }),
+            );
+      // What the read's range meets of each part held back; parts outside it are not the read's.
+      const met = withholdings.flatMap((w) => {
+        const from = later(w.from, range.from);
+        const to = earlier(w.to, range.to);
+        return from !== undefined && to !== undefined && from >= to ? [] : [{ ...w, from, to }];
+      });
+      // On a table with no time a part held back for a range is held back whole: its rows have no
+      // event time to tell.
+      const whole = met.filter((w) => w.fields === undefined);
+      const nothing = whole.some((w) => !byTime || (w.from === undefined && w.to === undefined));
+
+      const params: unknown[] = [found.sourceAccount, found.slot, found.definition.name];
+      const param = (v: unknown) => `$${params.push(v)}`;
+      const where = byTime
+        ? [
+            "event_at is not null",
+            ...(range.from === undefined ? [] : [`event_at >= ${param(range.from)}`]),
+            ...(range.to === undefined ? [] : [`event_at < ${param(range.to)}`]),
+            ...whole.map(
+              (w) =>
+                `not (${[
+                  ...(w.from === undefined ? [] : [`event_at >= ${param(w.from)}`]),
+                  ...(w.to === undefined ? [] : [`event_at < ${param(w.to)}`]),
+                ].join(" and ")})`,
+            ),
+          ]
+        : ["not deleted"];
+      const condition = `source_account_id = $1 and slot = $2 and table_name = $3 and ${where.join(" and ")}`;
+      let rows: { data: Record<string, unknown> | null; event_at: Date | null }[] = [];
+      if (!nothing) {
+        // By event time, then the key: the order of `records_by_event_at`, which holds only the
+        // records with an event time. A table with no time by its key's bytes, its primary key.
+        ({ rows } = await ctx.db.query(
+          `select data, event_at from ${s}.records where ${condition}
+           order by ${byTime ? "event_at, record_key" : 'record_key collate "C"'}
+           limit ${param(request.limit + 1)}`,
+          params,
+        ));
+      }
+      const exceeded = rows.length > request.limit;
+      let total = Math.min(rows.length, request.limit);
+      if (exceeded) {
+        const { rows: counted } = await ctx.db.query<{ n: string }>(
+          `select count(*)::text as n from ${s}.records where ${condition}`,
+          params.slice(0, -1),
+        );
+        total = Number(counted[0]?.n ?? 0);
+      }
+      const byField = met.filter((w) => w.fields !== undefined);
+      const out = rows.slice(0, request.limit).map((r) => {
+        const at = r.event_at === null ? undefined : new Date(r.event_at);
+        const hidden = new Set(
+          byField.filter((w) => !byTime || covers(w, at)).flatMap((w) => w.fields ?? []),
+        );
+        return Object.fromEntries(
+          wanted.map((f) => [f, own.has(f) && !hidden.has(f) ? (r.data?.[f] ?? null) : null]),
+        );
+      });
+      return {
+        ok: true,
+        rows: out,
+        exceeded,
+        total,
+        withheld: met.map((w) => ({
+          fields: w.fields === undefined ? null : [...w.fields],
+          from: w.from?.toISOString() ?? null,
+          to: w.to?.toISOString() ?? null,
+          reason: w.reason,
+        })),
+      };
+    },
+
+    async channels(account, caller) {
+      checkAccount(account);
+      checkCaller(caller, "caller");
+      checkSeesChannels(caller);
+      const { rows } = await ctx.db.query<{
+        id: string;
+        source: string;
+        last: Date | null;
+        connections: string;
+        connected: string;
+        tables: string;
+      }>(
+        `select a.id, a.source,
+                (select max(c.last_report_at) from ${s}.connections c where c.source_account_id = a.id) as last,
+                (select count(*) from ${s}.connections c where c.source_account_id = a.id)::text as connections,
+                (select count(*) from ${s}.connections c
+                   where c.source_account_id = a.id and c.status = 'connected')::text as connected,
+                (select count(*) from ${s}.layout_tables t where t.source_account_id = a.id)::text as tables
+         from ${s}.source_accounts a where a.account = $1 order by a.created_at, a.id`,
+        [account],
+      );
+      const connectable = options.connectable ? await options.connectable(account) : [];
+      return {
+        connected: rows.map((r) => ({
+          sourceAccount: r.id,
+          source: r.source,
+          lastSyncAt: r.last ? new Date(r.last).toISOString() : null,
+          error: Number(r.connected) === 0 ? "disconnected" : null,
+          connections: Number(r.connections),
+          tables: Number(r.tables),
+        })),
+        connectable: [...connectable],
+      };
+    },
+
+    async tables(account, sourceAccount, caller, registered = []) {
+      checkAccount(account);
+      checkCaller(caller, "caller");
+      checkSeesChannels(caller);
+      const { rows: accounts } = await ctx.db.query<{ source: string }>(
+        `select source from ${s}.source_accounts where id = $2 and account = $1`,
+        [account, sourceAccount],
+      );
+      const sa = accounts[0];
+      if (!sa) {
+        throw new CoreError(404, "not_found", "no such source account", {
+          reason: "source_account",
+        });
+      }
+      const { rows } = await ctx.db.query<{ slot: string; definition: TableDocument }>(
+        `select slot, definition from ${s}.layout_tables where source_account_id = $1 order by slot, name`,
+        [sourceAccount],
+      );
+      const tables = rows.map(({ slot, definition }): ChannelTable => {
+        const base = {
+          slot,
+          name: definition.name,
+          description: definition.description ?? definition.name,
+        };
+        const view = viewOf(definition, undefined);
+        if (!view.ok) {
+          return {
+            ...base,
+            fields: definition.fields.map(linkedField),
+            linkable: false,
+            time: { type: definition.time.type },
+            reason: view.reason,
+          };
+        }
+        return {
+          ...base,
+          fields: view.fields,
+          linkable: true,
+          time: view.time,
+          target: formatTarget({ sourceAccount, slot, table: definition.name }),
+          structureVersion: structureVersion(view.time, view.fields),
+        };
+      });
+      const checks: RegisteredCheck[] = [];
+      for (const link of registered) {
+        const parts = parseTarget(link.target);
+        if (!parts || parts.sourceAccount !== sourceAccount) continue;
+        const row = rows.find(
+          (r) =>
+            r.slot.toLowerCase() === parts.slot.toLowerCase() &&
+            r.definition.name.toLowerCase() === parts.table.toLowerCase(),
+        );
+        const view = row ? viewOf(row.definition, parts.fields) : undefined;
+        const current = view?.ok ? structureVersion(view.time, view.fields) : null;
+        checks.push({
+          target: link.target,
+          structureVersion: link.structureVersion,
+          current,
+          newer: current !== link.structureVersion,
+        });
+      }
+      return { channel: { sourceAccount, source: sa.source }, tables, registered: checks };
+    },
+
+    async catalog(account, targets) {
+      checkAccount(account);
+      if (!Array.isArray(targets)) throw invalid("targets", "targets must be a list");
+      const now = ctx.now().getTime();
+      const out = new Map<string, CatalogEntry>();
+      const asked: { target: string; parts: TargetParts }[] = [];
+      for (const target of new Set(targets)) {
+        const hit = cacheMs > 0 ? cache.get(`${account}\n${target}`) : undefined;
+        if (hit && now - hit.at < cacheMs) {
+          out.set(target, hit.entry);
+          continue;
+        }
+        const parts = parseTarget(target);
+        if (!parts) out.set(target, { target, ok: false, code: "link_target_not_found" });
+        else asked.push({ target, parts });
+      }
+      if (asked.length > 0) {
+        // One statement for all of them: each table's records, by the event-time index where
+        // the table has a time.
+        const { rows } = await ctx.db.query<{
+          i: number;
+          slot: string | null;
+          definition: TableDocument | null;
+          n: string | null;
+          earliest: Date | null;
+          latest: Date | null;
+        }>(
+          `select q.i, t.slot, t.definition, c.n, c.earliest, c.latest
+           from unnest($2::text[], $3::text[], $4::text[]) with ordinality as q(sa, slot, tbl, i)
+           left join ${s}.source_accounts a on a.id = q.sa and a.account = $1
+           left join ${s}.layout_tables t on t.source_account_id = a.id
+             and lower(t.slot) = lower(q.slot) and lower(t.name) = lower(q.tbl)
+           left join lateral (
+             select count(*)::text as n, min(r.event_at) as earliest, max(r.event_at) as latest
+             from ${s}.records r
+             where t.slot is not null and r.source_account_id = t.source_account_id and r.slot = t.slot
+               and r.table_name = t.name
+               and (case when t.definition->'time'->>'type' = 'event'
+                         then r.event_at is not null else not r.deleted end)
+           ) c on true
+           order by q.i`,
+          [
+            account,
+            asked.map((a) => a.parts.sourceAccount),
+            asked.map((a) => a.parts.slot),
+            asked.map((a) => a.parts.table),
+          ],
+        );
+        if (cache.size > CATALOG_CACHE_SIZE) cache.clear();
+        for (const r of rows) {
+          const a = asked[Number(r.i) - 1];
+          if (!a) continue;
+          const view = r.definition ? viewOf(r.definition, a.parts.fields) : undefined;
+          const entry: CatalogEntry = view?.ok
+            ? {
+                target: a.target,
+                ok: true,
+                rows: Number(r.n ?? 0),
+                earliest: r.earliest ? new Date(r.earliest).toISOString() : null,
+                latest: r.latest ? new Date(r.latest).toISOString() : null,
+              }
+            : { target: a.target, ok: false, code: "link_target_not_found" };
+          out.set(a.target, entry);
+          if (cacheMs > 0) cache.set(`${account}\n${a.target}`, { at: now, entry });
+        }
+      }
+      return targets.map(
+        (t) => out.get(t) ?? { target: t, ok: false, code: "link_target_not_found" },
+      );
+    },
+
+    async revoked(input) {
+      checkAccount(input?.account);
+      if (typeof input.slot !== "string" || input.slot === "")
+        throw invalid("slot", "a slot is needed");
+      const parts = parseTarget(input.target);
+      if (!parts) throw invalid("target", `the target is not one of format ${TARGET_FORMAT}`);
+      const found = await find(input.account, parts);
+      if (!found) return { recorded: false };
+      await ctx.db.query(
+        `insert into ${s}.linked_revocations (source_account_id, layout_slot, table_name, slot, revoked_at)
+         values ($1, $2, $3, $4, $5)
+         on conflict (source_account_id, layout_slot, table_name, slot)
+         do update set revoked_at = greatest(${s}.linked_revocations.revoked_at, excluded.revoked_at)`,
+        [found.sourceAccount, found.slot, found.definition.name, input.slot, ctx.now()],
+      );
+      return { recorded: true };
+    },
+  };
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────────────────────────────────
+
+function notFound(reason: string): Refusal {
+  return { ok: false, code: "link_target_not_found", reason };
+}
+
+/** A field as the provider gives it: its name, type, description, unit, precision and values. */
+function linkedField(f: FieldDocument): LinkedField {
+  return {
+    name: f.name,
+    type: f.type,
+    ...(typeof f.description === "string" ? { description: f.description } : {}),
+    ...(typeof f["unit"] === "string" ? { unit: f["unit"] } : {}),
+    ...(f["precision"] !== undefined ? { precision: f["precision"] } : {}),
+    ...(Array.isArray(f["values"]) ? { values: f["values"] as string[] } : {}),
+  };
+}
+
+/** Time fields a record's event time is worked out from (event-time.ts). */
+const TIME_FIELD_TYPES = new Set(["date", "zoned_datetime"]);
+
+/**
+ * A table's view through a target's fields, or why it cannot be linked: a field it does not have
+ * (not found), or a time it cannot serve (refused). The time field of an event table always comes
+ * along, as the source key always comes along in a subscription: a read by a range of event time
+ * needs it.
+ */
+function viewOf(table: TableDocument, chosen: readonly string[] | undefined): View {
+  const declared = new Map(table.fields.map((f) => [f.name, f]));
+  for (const f of chosen ?? []) {
+    if (!declared.has(f)) return notFound(`the table ${table.name} has no field ${f}`);
+  }
+  let time: LinkedTime;
+  if (table.time.type === "none") {
+    time = { type: "none" };
+  } else if (table.time.type === "event") {
+    const field = typeof table.time.field === "string" ? declared.get(table.time.field) : undefined;
+    if (!field || !TIME_FIELD_TYPES.has(field.type)) {
+      return {
+        ok: false,
+        code: "link_refused",
+        reason: `the table ${table.name}'s time field is not a date or a zoned date-time, so its rows cannot be read by event time`,
+      };
+    }
+    time = { type: "event", field: field.name };
+  } else {
+    return {
+      ok: false,
+      code: "link_refused",
+      reason: `the table ${table.name} has time type ${table.time.type}: only event tables and tables with no time can be linked`,
+    };
+  }
+  const keep = chosen === undefined ? undefined : new Set(chosen);
+  if (keep && time.type === "event") keep.add(time.field);
+  const fields = table.fields.filter((f) => !keep || keep.has(f.name)).map(linkedField);
+  return { ok: true, fields, time };
+}
+
+function invalid(param: string, message: string): CoreError {
+  return new CoreError(400, "invalid_argument", message, { reason: "malformed", param });
+}
+
+function checkAccount(account: unknown): asserts account is string {
+  if (typeof account !== "string" || account === "")
+    throw invalid("account", "an account is needed");
+}
+
+function checkCaller(caller: unknown, param: string): asserts caller is LinkedCaller {
+  if (
+    !isObject(caller) ||
+    typeof caller["principal"] !== "string" ||
+    (caller["kind"] !== "user" && caller["kind"] !== "connection") ||
+    !(
+      caller["slots"] === undefined ||
+      caller["slots"] === "all" ||
+      (Array.isArray(caller["slots"]) && caller["slots"].every((x) => typeof x === "string"))
+    )
+  ) {
+    throw invalid(param, `${param} must be { principal, kind: "user" | "connection", slots? }`);
+  }
+}
+
+/** Channels are listed to a user's session and to connections that see every slot. */
+function checkSeesChannels(caller: LinkedCaller): void {
+  if (caller.kind === "connection" && caller.slots !== undefined && caller.slots !== "all") {
+    throw new CoreError(
+      403,
+      "insufficient_scope",
+      "a connection limited to some slots does not see channels",
+      {
+        required_scope: "all_slots",
+      },
+    );
+  }
+}
+
+/** A part held back, its ends as instants. */
+interface Part {
+  readonly fields?: readonly string[];
+  readonly from: Date | undefined;
+  readonly to: Date | undefined;
+  readonly reason: string;
+}
+
+/** The read policy's answer, checked: a policy that answers something else is the host's bug. */
+function checkPolicy(policy: unknown): Part[] {
+  if (policy === undefined || policy === null) return [];
+  if (!isObject(policy))
+    throw new Error("connector-core: the read policy must answer { withhold? }");
+  const list = policy["withhold"];
+  if (list === undefined) return [];
+  if (!Array.isArray(list))
+    throw new Error("connector-core: the read policy's withhold must be a list");
+  return list.map((w: unknown, i) => {
+    const bad = (what: string): never => {
+      throw new Error(`connector-core: the read policy's withhold[${i}] ${what}`);
+    };
+    if (!isObject(w) || typeof w["reason"] !== "string" || w["reason"] === "") {
+      return bad("needs a reason");
+    }
+    const fields = w["fields"];
+    if (
+      fields !== undefined &&
+      (!Array.isArray(fields) || !fields.every((f) => typeof f === "string"))
+    ) {
+      return bad("has fields that are not a list of names");
+    }
+    const end = (name: "from" | "to"): Date | undefined => {
+      const v = w[name];
+      if (v === undefined) return undefined;
+      const at =
+        v instanceof Date ? new Date(v.getTime()) : typeof v === "string" ? new Date(v) : undefined;
+      if (at === undefined || Number.isNaN(at.getTime()))
+        return bad(`has a ${name} that is not an instant`);
+      return at;
+    };
+    return {
+      ...(fields === undefined ? {} : { fields: fields as string[] }),
+      from: end("from"),
+      to: end("to"),
+      reason: w["reason"],
+    };
+  });
+}
+
+function later(a: Date | undefined, b: Date | undefined): Date | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return a > b ? a : b;
+}
+
+function earlier(a: Date | undefined, b: Date | undefined): Date | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return a < b ? a : b;
+}
+
+/** Whether a part held back covers an event time. */
+function covers(part: Part, at: Date | undefined): boolean {
+  if (at === undefined) return true;
+  return (part.from === undefined || at >= part.from) && (part.to === undefined || at < part.to);
+}
