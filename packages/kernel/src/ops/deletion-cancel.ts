@@ -148,7 +148,7 @@ async function executedResolution(
   id: string,
 ): Promise<{ executed: true; seq: Seq; at: string; reason: string } | undefined> {
   const r = await tx.query<{ seq: unknown; at: string; body: string }>(
-    `SELECT e.seq, e.at, c.body FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'target'
+    `SELECT e.seq, e.at, c.body FROM log_events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.type = 'deletion.executed' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'deletion') = $1
      ORDER BY e.seq LIMIT 1`,
     [id],

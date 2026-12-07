@@ -643,7 +643,7 @@ describe("a deletion on a table a derived table reads", () => {
       // The key it holds is registered by B's own write (the derived write of B's operation), and
       // B is revoked, not deleted: the value of the key is kept content, as it is whenever the
       // holder was written after the earlier deletion.
-      const [opOfHolder] = await rows("SELECT op FROM events WHERE seq = $1", [holder]);
+      const [opOfHolder] = await rows("SELECT op FROM log_events WHERE seq = $1", [holder]);
       expect(Number(opOfHolder?.["op"])).toBe(Number(b.seq));
       await revoke(b);
       // C's source deleted: the group is emptied by the deletion, and its holder's read set holds

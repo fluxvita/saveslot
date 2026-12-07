@@ -277,15 +277,15 @@ const EXECUTED_AT = "2026-11-12T08:00:00.000Z";
 async function executeStandIn(id: string): Promise<number> {
   return s.store.write(async (tx) => {
     const t = Number(
-      (await tx.query<{ n: unknown }>("SELECT max(seq) + 1 AS n FROM events")).rows[0]?.n,
+      (await tx.query<{ n: unknown }>("SELECT max(seq) + 1 AS n FROM log_events")).rows[0]?.n,
     );
     await tx.query(
-      `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
+      `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op)
        VALUES ($1, '{}', 'h', 'deletion.executed', 'system', $2, $1)`,
       [t, EXECUTED_AT],
     );
     await tx.query(
-      "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'target', $2, 'x')",
+      "INSERT INTO log_content (seq, path, body, checksum_text) VALUES ($1, 'target', $2, 'x')",
       [t, JSON.stringify({ deletion: id, reason: "expiry" })],
     );
     await tx.query("UPDATE deletions SET state = 'executed' WHERE id = $1", [id]);
