@@ -240,8 +240,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { entryFromLog: 1 },
     },
     "ops/restore-deletions.ts": {
-      why: "after the restore's step on deletions, whether an executed entry's positions still hold a body (checkCleared): pending blocks included on purpose, since a pending block still holds its content; addresses and whether a body is there, never the body",
-      readers: { checkCleared: 1 },
+      why: "whether a deletion's positions still hold a body (positionsHeld), for the check before the restore writes and the check after its step on deletions: pending blocks included on purpose, since a pending block still holds its content; addresses and whether a body is there, never the body",
+      readers: { positionsHeld: 1 },
     },
     "ops/deletion.ts": {
       why: "a deletion's own event read back: metadata only (target, results/*/target); a replayed receipt's count of items put in effect: the candidate and target blocks the deletion itself lists, read for their event numbers only, so the count is the first receipt's",
