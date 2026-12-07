@@ -39,6 +39,7 @@ export const OUTER_ERROR_REASONS = {
     "deletion_changed",
     "scope_changed",
     "format_changed",
+    "definition_changed",
   ],
   not_in_this_version: ["parameter", "value", "operation", "table_written", "not_implemented"],
   unavailable: [
@@ -137,6 +138,8 @@ export interface ErrorDetails {
   changed_fields?: Array<{ field: FieldName | "*"; change: SchemaChangeCode }>;
 
   // too_large
+  /** `linked`: the rows a fetch of a linked table may have. */
+  limit_rows?: number;
   limit_bytes?: number;
   actual_bytes?: number;
   /** `admission`. */

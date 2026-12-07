@@ -21,6 +21,7 @@ export {
   historyTarget,
 } from "./history.ts";
 export { historyInTx } from "./history-op.ts";
+export * from "./linked.ts";
 export {
   type LastSv,
   lastReadSv,
@@ -53,6 +54,8 @@ export { type ReadsListResult, readsListInTx } from "./reads-list.ts";
 export { rangeOf } from "./rows.ts";
 export { logPosition, restoreCount } from "./select.ts";
 export {
+  type NamedTable,
+  resolveTableAt,
   slotCreators,
   type Visibility,
   type VisibleSlot,

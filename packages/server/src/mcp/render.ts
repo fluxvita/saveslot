@@ -318,6 +318,7 @@ function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
     );
   }
   if (k["computed_at_read"] === true) inline.push(t`computed when read, no ver`);
+  if (k["linked"] === true) inline.push(t`fetched from its provider, no ver`);
   const below: Line[] = [];
   for (const p of arr(k["premise_changed"])) {
     const x = obj(p);
@@ -942,6 +943,37 @@ function oneEntity(rows: readonly unknown[]): unknown {
     : undefined;
 }
 
+/**
+ * What reading a linked table used (05 §6 `saveslot_query`; 04-contract «读外部只读表»): the range
+ * asked of its provider, whether it was the default window, and what the provider filtered out for
+ * this caller, its reason as outside text.
+ */
+function linkedOf(x: unknown): Line[] {
+  if (!isObj(x)) return [];
+  const range = obj(x["range"]);
+  const asked = isObj(x["range"])
+    ? t`${stored(String(range["from"]))} to ${range["to"] !== undefined ? stored(String(range["to"])) : t`now and on`}`
+    : t`no time range (a table with no time)`;
+  const window =
+    int(x["default_window_days"]) !== undefined
+      ? t` (no time condition given: the last ${num(int(x["default_window_days"]) as number)} days; pass valid_during for another range)`
+      : [];
+  const out: Line[] = [
+    t`Fetched from its provider just now, for ${asked}${window}; rows of a linked table have no ver and may differ next time.`,
+  ];
+  for (const f of arr(x["filtered"])) {
+    const g = obj(f);
+    const span =
+      g["from"] !== undefined || g["to"] !== undefined
+        ? t` ${g["from"] !== undefined ? stored(String(g["from"])) : t`…`} to ${g["to"] !== undefined ? stored(String(g["to"])) : t`…`}`
+        : [];
+    out.push(
+      t`Not shown to you by the provider${span}: ${stored(String(g["reason"] ?? ""))}${g["reason_truncated"] === true ? t` (cut)` : []}`,
+    );
+  }
+  return out;
+}
+
 function query(r: R, now: Date): Line[] {
   need(Array.isArray(r["rows"]) && typeof r["table"] === "string");
   const rows = arr(r["rows"]);
@@ -950,6 +982,7 @@ function query(r: R, now: Date): Line[] {
     t`${tableOf(r["table"])} · ${tableOf(r["slot"])} schema v${count(r["sv"])}${entity !== undefined ? t` · entity ${namedValues(entity)}` : []} · ${ofTotal(rows.length, r["total"])} rows`,
     ...columnsOf(rows),
     ...rowsOf(rows),
+    ...linkedOf(r["linked"]),
     ...pageOf(
       r,
       rows.length,

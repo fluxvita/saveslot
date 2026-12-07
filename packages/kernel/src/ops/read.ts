@@ -4,21 +4,35 @@
 // its read buffer (`keepRead`; 02-architecture §7 «read_log 的持久性»). A caller may keep
 // less of a read than was asked for (`Fit`): what is recorded is then what it keeps.
 
+import type { CompiledLinkedTable, TenantId } from "@fluxvita/saveslot-contract-core";
 import { readBufferOf } from "../audit/index.ts";
+import {
+  type LinkedProviders,
+  LinkedResolutionMalformed,
+  NO_LINKED_PROVIDERS,
+} from "../linked/index.ts";
 import {
   type AsOfResult,
   type CatalogResult,
   type ChangesResult,
   catalogInTx,
   historyInTx,
+  type LinkedFetch,
+  type LinkedRange,
+  LinkedRowShape,
+  linkedRange,
+  type NamedTable,
   type PendingReadResult,
   pendingInTx,
   pendingItemTypeInTx,
   policyGetInTx,
   type QueryReadResult,
   queryInTx,
+  queryLinked,
+  ReadError,
   type ReadsListResult,
   readsListInTx,
+  resolveTableAt,
   type SlotPolicy,
   type SourcesResult,
   SQL_TIMEOUT_MS,
@@ -26,11 +40,13 @@ import {
   sourcesInTx,
   sqlInTx,
   type TimelineResult,
+  visibleSlots,
 } from "../read/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { createOpsContext, type OpsContext } from "./context.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
 import { newReadId } from "./ids.ts";
+import { callerOf } from "./schema-linked.ts";
 
 /**
  * How much of a read the caller keeps: given the result as first computed, at most how many of
@@ -86,13 +102,158 @@ async function measured<R, E>(
   });
 }
 
+/** A linked table's limits a fetch (04-contract «读外部只读表»; 08 «接口的数值与细则»). */
+export const LINKED_ROWS_MAX = 5_000;
+export const LINKED_BYTES_MAX = 8 * 1024 * 1024;
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * The rows of a linked table for this call (04-contract «读外部只读表»): asked of its provider once,
+ * outside any transaction (a tenant's reads and writes take turns in one queue, and a fetch is a
+ * network call). The provider's answers that are not rows are the contract's errors.
+ */
+async function fetchLinked(
+  ctx: OpsContext,
+  named: NamedTable,
+  asked: LinkedRange,
+  providers: LinkedProviders,
+): Promise<LinkedFetch> {
+  const t = named.table as CompiledLinkedTable;
+  const qualified = `${named.slot.name}.${t.name}`;
+  const provider = providers(t.link.provider);
+  if (provider === undefined)
+    throw new ReadError("unavailable", "no provider of linked tables is configured", {
+      reason: "linked_not_configured",
+    });
+  const a = await provider.read({
+    tenant: ctx.tenant as TenantId,
+    target: t.link.target,
+    structure_version: t.link.structure_version,
+    caller: callerOf(ctx.actor, ctx.visibility),
+    ...(asked.range !== undefined ? { range: asked.range } : {}),
+    fields: t.fields.map((f) => f.name),
+    // One more than the limit: more than it is too large, not cut.
+    limits: { rows: LINKED_ROWS_MAX + 1, bytes: LINKED_BYTES_MAX },
+  });
+  switch (a.outcome) {
+    case "unreachable":
+      throw new ReadError("unavailable", "the provider of linked tables was not reached", {
+        reason: "linked_unreachable",
+        retry_after: a.retry_after,
+      });
+    case "unsupported":
+      throw new ReadError("unavailable", "the provider of linked tables does not support this", {
+        reason: "linked_unsupported",
+      });
+    case "structure_unavailable":
+      throw new ReadError(
+        "invalid_argument",
+        "the provider no longer serves the structure the table was registered with",
+        {
+          reason: "linked_structure_changed",
+          param: "table",
+          table: qualified,
+          registered_version: t.link.structure_version,
+          current_version: a.current_version,
+        } as never,
+      );
+    case "target_not_found":
+      throw new ReadError("validation_failed", "the linked table's target is gone", {
+        reason: "schema",
+        details: [{ code: "link_target_not_found", table: qualified }],
+      } as never);
+    default:
+      break;
+  }
+  const bytes = Buffer.byteLength(JSON.stringify(a.rows), "utf8");
+  if (a.rows.length > LINKED_ROWS_MAX || bytes > LINKED_BYTES_MAX)
+    throw new ReadError("too_large", "the linked table's rows are over the limits", {
+      reason: "linked",
+      table: qualified,
+      limit_rows: LINKED_ROWS_MAX,
+      limit_bytes: LINKED_BYTES_MAX,
+    } as never);
+  return { rows: a.rows, filtered: a.filtered };
+}
+
+/** Whether `now` is the definition `was` was fetched for: the same slot version and table. */
+function sameDefinition(was: NamedTable, now: NamedTable): boolean {
+  return (
+    was.slot.slot === now.slot.slot &&
+    was.slot.sv === now.slot.sv &&
+    JSON.stringify(was.table) === JSON.stringify(now.table)
+  );
+}
+
 /** Reads `params` (a `QueryParams` as the caller sent it) as `ctx.actor`. */
 export async function query(
   store: TenantStore,
   ctx: OpsContext,
   params: unknown,
   fit?: Fit,
+  opts: { readonly linked?: LinkedProviders } = {},
 ): Promise<QueryReadResult> {
+  // A linked table: its definition read first, its rows fetched outside any transaction, then
+  // read in one with the definition checked again (04-contract «读外部只读表»).
+  const linked = isObj(params)
+    ? await store.read(async (tx) => {
+        const named = await resolveTableAt(
+          tx,
+          params["table"],
+          "table",
+          await visibleSlots(tx, ctx.visibility),
+        );
+        return named.table.kind === "linked" ? named : undefined;
+      })
+    : undefined;
+  if (linked !== undefined && isObj(params)) {
+    const asked = linkedRange(params, linked, ctx.now);
+    const fetched = await fetchLinked(ctx, linked, asked, opts.linked ?? NO_LINKED_PROVIDERS);
+    try {
+      const { result, entry } = await measured(
+        store,
+        params,
+        async (tx, p) => {
+          const named = await resolveTableAt(
+            tx,
+            params["table"],
+            "table",
+            await visibleSlots(tx, ctx.visibility),
+          ).catch(() => undefined);
+          if (named === undefined || !sameDefinition(linked, named))
+            throw new ReadError("handle_expired", "the linked table's definition changed", {
+              reason: "definition_changed",
+              param: "table",
+            } as never);
+          return queryLinked(
+            tx,
+            {
+              actor: ctx.actor,
+              task: ctx.task,
+              now: ctx.now,
+              visibility: ctx.visibility,
+              params: p,
+              read: newReadId(),
+            },
+            p as Record<string, unknown>,
+            named,
+            asked,
+            fetched,
+          );
+        },
+        (r) => r.rows.length,
+        fit,
+      );
+      await keepRead(store, entry);
+      return result;
+    } catch (e) {
+      // A row the provider gave that does not fit the compiled types: the provider's defect.
+      if (e instanceof LinkedRowShape) throw new LinkedResolutionMalformed("answer_shape");
+      throw e;
+    }
+  }
   const { result, entry } = await measured(
     store,
     params,

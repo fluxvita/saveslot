@@ -484,7 +484,13 @@ export async function runOperation(o: {
         case "catalog":
           return catalog(store, ctx, params, fit);
         case "query":
-          return query(store, ctx, params, fit);
+          return query(
+            store,
+            ctx,
+            params,
+            fit,
+            o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {},
+          );
         case "history":
           return history(store, ctx, params, fit);
         case "sql":

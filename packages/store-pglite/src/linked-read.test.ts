@@ -1,0 +1,309 @@
+// Reading a linked table with `query` (04-contract «读外部只读表»; linked-tables decision §3), with
+// a provider standing in for one: the rows it gives, marked linked with no ver, filtered, ordered
+// and cut at the limit; the range asked (the default window, valid_during); what it filtered out;
+// its answers that are not rows as the contract's errors; a row of the wrong type as its defect; the
+// definition changed between the fetch and the read; the read recorded at table level. Fictional
+// names and values.
+
+import {
+  createOpsContext,
+  createTenant,
+  history,
+  type LinkedProvider,
+  type LinkedReadAnswer,
+  type LinkedResolution,
+  LinkedResolutionMalformed,
+  query,
+  readsList,
+  schemaDraft,
+} from "@fluxvita/saveslot-kernel";
+import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"6".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const NOW = "2026-12-07T03:00:00.000Z";
+
+const SLEEP: LinkedResolution = {
+  fields: [
+    { name: "start_at", type: "zoned_datetime", description: "when the night began" },
+    { name: "minutes", type: "integer", description: "how long it lasted" },
+    { name: "deep", type: "quantity", unit: "min", scale: 0, description: "deep sleep" },
+  ],
+  time: { type: "event", field: "start_at" },
+  structure_version: "1",
+  default_window_days: 14,
+};
+const NIGHTS = [
+  {
+    start_at: "2026-12-04T23:00:00+08:00[Asia/Shanghai]",
+    minutes: "420",
+    deep: { value: "90", unit: "min" },
+  },
+  { start_at: "2026-12-05T23:30:00+08:00[Asia/Shanghai]", minutes: "380", deep: null },
+  {
+    start_at: "2026-12-06T22:45:00+08:00[Asia/Shanghai]",
+    minutes: "455",
+    deep: { value: "110", unit: "min" },
+  },
+];
+
+/** What the provider answers a read with, and the reads it was asked. */
+let answer: () => Promise<LinkedReadAnswer>;
+const asked: Any[] = [];
+const provider: LinkedProvider = {
+  ...unsupportedProvider(),
+  resolve: async () => ({ outcome: "resolved", resolution: SLEEP }),
+  read: async (input) => {
+    asked.push(input);
+    return answer();
+  },
+};
+const providers = (name: string) => (name === "channels" ? provider : undefined);
+
+let s: ReusableStore;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" } as never,
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: NOW,
+    confirmation: null,
+  });
+const read = (params: unknown, linked = providers): Promise<Any> =>
+  query(s.store, ctx(), params, undefined, { linked });
+const refused = (p: Promise<unknown>): Promise<Any> =>
+  p.then(
+    () => {
+      throw new Error("not refused");
+    },
+    (e: unknown) => e,
+  );
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-linked-read-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  asked.length = 0;
+  answer = async () => ({ outcome: "rows", rows: NIGHTS, filtered: [] });
+  await createTenant(s.store, ctx());
+  await schemaDraft(
+    s.store,
+    ctx(),
+    {
+      document: {
+        slot: "health",
+        base_version: null,
+        timezone: "Asia/Shanghai",
+        tables: [
+          {
+            name: "runs",
+            kind: "base",
+            description: "one row per run",
+            time: { type: "none" },
+            fields: [{ name: "km", type: "decimal", description: "how far" }],
+          },
+          {
+            name: "sleep",
+            kind: "linked",
+            description: "nights, from the watch",
+            link: { provider: "channels", target: "watch/sleep" },
+          },
+        ],
+      },
+    },
+    { linked: providers },
+  );
+}, T);
+
+describe("query of a linked table", () => {
+  it(
+    "the provider's rows, marked linked with no ver, newest first; the default window asked and said",
+    async () => {
+      const r = await read({ table: "sleep" });
+      expect(r.total).toBe(3);
+      expect(r.rows.map((x: Any) => x.values.minutes)).toEqual(["455", "380", "420"]);
+      for (const row of r.rows) {
+        expect(row.marks).toEqual({ linked: true });
+        expect(row).not.toHaveProperty("ver");
+      }
+      expect(r).not.toHaveProperty("next_position");
+      // The provider's own window (14 days) is shorter than 30: it is the one asked.
+      expect(r.linked).toEqual({
+        table: "health.sleep",
+        range: { from: "2026-11-23T03:00:00.000Z", to: NOW },
+        default_window_days: 14,
+      });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({
+        target: "watch/sleep",
+        structure_version: "1",
+        range: { from: "2026-11-23T03:00:00.000Z", to: NOW },
+        fields: ["start_at", "minutes", "deep"],
+        limits: { rows: 5_001 },
+      });
+    },
+    T,
+  );
+
+  it(
+    "where, order and limit on the rows fetched; total counts all that meet them",
+    async () => {
+      const r = await read({
+        table: "sleep",
+        where: [{ field: "minutes", op: ">", value: 400 }],
+        order: [{ field: "minutes", dir: "asc" }],
+        fields: ["minutes"],
+        limit: 1,
+      });
+      expect(r.total).toBe(2);
+      expect(r.rows).toEqual([
+        { table: "health.sleep", values: { minutes: "420" }, marks: { linked: true } },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "valid_during is the range asked; what the provider filtered out is said, not its values",
+    async () => {
+      answer = async () => ({
+        outcome: "rows",
+        rows: NIGHTS.slice(2),
+        filtered: [{ from: "2026-12-05T00:00:00.000Z", reason: "not shared with agents" }],
+      });
+      const r = await read({ table: "sleep", valid_during: ["2026-12-05", "2026-12-08"] });
+      expect(asked[0].range).toEqual({
+        from: "2026-12-04T16:00:00.000Z",
+        to: "2026-12-07T16:00:00.000Z",
+      });
+      expect(r.linked).toEqual({
+        table: "health.sleep",
+        range: { from: "2026-12-04T16:00:00.000Z", to: "2026-12-07T16:00:00.000Z" },
+        filtered: [{ from: "2026-12-05T00:00:00.000Z", reason: "not shared with agents" }],
+      });
+      expect(r.rows).toHaveLength(1);
+    },
+    T,
+  );
+
+  it(
+    "the provider's answers that are not rows: the contract's errors",
+    async () => {
+      expect(await refused(read({ table: "sleep" }, () => undefined))).toMatchObject({
+        code: "unavailable",
+        detail: { reason: "linked_not_configured" },
+      });
+      answer = async () => ({ outcome: "unreachable", retry_after: 12 });
+      expect(await refused(read({ table: "sleep" }))).toMatchObject({
+        code: "unavailable",
+        detail: { reason: "linked_unreachable", retry_after: 12 },
+      });
+      answer = async () => ({ outcome: "structure_unavailable", current_version: "2" });
+      expect(await refused(read({ table: "sleep" }))).toMatchObject({
+        code: "invalid_argument",
+        detail: {
+          reason: "linked_structure_changed",
+          table: "health.sleep",
+          registered_version: "1",
+          current_version: "2",
+        },
+      });
+      answer = async () => ({ outcome: "target_not_found" });
+      expect(await refused(read({ table: "sleep" }))).toMatchObject({
+        code: "validation_failed",
+        detail: { details: [{ code: "link_target_not_found", table: "health.sleep" }] },
+      });
+      answer = async () => ({
+        outcome: "rows",
+        rows: Array.from({ length: 5_001 }, () => NIGHTS[0] as Any),
+        filtered: [],
+      });
+      expect(await refused(read({ table: "sleep" }))).toMatchObject({
+        code: "too_large",
+        detail: { reason: "linked", table: "health.sleep", limit_rows: 5_000 },
+      });
+    },
+    T,
+  );
+
+  it(
+    "a row of the wrong type: the provider's defect, answer_shape",
+    async () => {
+      answer = async () => ({
+        outcome: "rows",
+        rows: [{ ...NIGHTS[0], minutes: "four hundred" }],
+        filtered: [],
+      });
+      const e = await refused(read({ table: "sleep" }));
+      expect(e).toBeInstanceOf(LinkedResolutionMalformed);
+      expect((e as LinkedResolutionMalformed).problem).toBe("answer_shape");
+    },
+    T,
+  );
+
+  it(
+    "the table re-pointed between the fetch and the read: handle_expired, definition_changed",
+    async () => {
+      answer = async () => {
+        // A draft re-pointing the table lands while the rows are on their way.
+        await schemaDraft(
+          s.store,
+          ctx(),
+          {
+            document: {
+              slot: "health",
+              base_version: 1,
+              timezone: "Asia/Shanghai",
+              tables: [
+                {
+                  name: "sleep",
+                  kind: "linked",
+                  description: "nights, from the watch",
+                  link: { provider: "channels", target: "watch/sleep-2" },
+                },
+              ],
+            },
+          },
+          { linked: providers },
+        );
+        return { outcome: "rows", rows: NIGHTS, filtered: [] };
+      };
+      expect(await refused(read({ table: "sleep" }))).toMatchObject({
+        code: "handle_expired",
+        detail: { reason: "definition_changed" },
+      });
+    },
+    T,
+  );
+
+  it(
+    "recorded at table level with the range read; no paging; history on it is linked_table",
+    async () => {
+      await read({ table: "sleep", valid_during: ["2026-12-05", "2026-12-08"] });
+      const reads = (await readsList(s.store, ctx(), {})) as Any;
+      const mine = reads.reads.find((x: Any) => x.operation === "query");
+      expect(mine).toMatchObject({ table: "health.sleep" });
+      expect(await refused(read({ table: "sleep", position: "x" }))).toMatchObject({
+        code: "invalid_argument",
+        detail: { reason: "malformed", param: "position" },
+      });
+      expect(
+        await refused(history(s.store, ctx(), { table: "sleep", mode: "changes" })),
+      ).toMatchObject({ code: "invalid_argument", detail: { reason: "linked_table" } });
+    },
+    T,
+  );
+});

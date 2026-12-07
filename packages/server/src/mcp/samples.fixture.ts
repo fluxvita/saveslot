@@ -604,6 +604,28 @@ export const SAMPLES: Readonly<
       ],
     },
   },
+  query_linked: {
+    tool: "saveslot_query",
+    result: {
+      table: "health.sleep",
+      slot: "health",
+      sv: 1,
+      total: 2,
+      rows: [
+        {
+          table: "health.sleep",
+          values: { start_at: "2026-12-06T22:45:00+08:00[Asia/Shanghai]", minutes: "455" },
+          marks: { linked: true },
+        },
+      ],
+      linked: {
+        table: "health.sleep",
+        range: { from: "2026-11-23T03:00:00.000Z", to: "2026-12-07T03:00:00.000Z" },
+        default_window_days: 14,
+        filtered: [{ from: "2026-12-05T00:00:00.000Z", reason: "not shared with agents" }],
+      },
+    },
+  },
   write_insert: {
     tool: "saveslot_write",
     result: {

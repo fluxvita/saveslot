@@ -309,11 +309,24 @@ export interface QueryParams extends CommonParams, PageParams {
 }
 
 /** 04-contract-types §4.3 `QueryResult`. */
+/** One linked table a read used (04-contract-types §4.2 `LinkedRead`). */
+export interface LinkedRead {
+  table: TableName;
+  /** The business time range asked of the provider, start included, end not; none when timeless. */
+  range?: { from: Instant; to?: Instant };
+  /** No business time condition was given: `range` is the default window of this many days. */
+  default_window_days?: number;
+  /** What the provider filtered out for the caller: the stretches and why (outside text). */
+  filtered?: Array<{ from?: Instant; to?: Instant; reason: string; reason_truncated?: true }>;
+}
+
 export interface QueryResult extends CommonResult, PageResult {
   table: TableName;
   slot: SlotName;
   sv: Sv;
   rows: Row[];
+  /** When it reads a linked table. */
+  linked?: LinkedRead;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -346,6 +359,8 @@ export interface SqlResult extends CommonResult {
   truncated?: { shown: number; total?: number };
   /** Over the row versions the query read. */
   marks_summary?: InputMarks & { possibly_affected?: number; partially_deleted?: true };
+  /** The linked tables it references, one each. */
+  linked?: LinkedRead[];
 }
 
 // ---------------------------------------------------------------------------------------------

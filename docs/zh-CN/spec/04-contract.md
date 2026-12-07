@@ -461,7 +461,7 @@
 
 ### 读外部只读表
 
-外部只读表（data-model「对象」）的行不在日志里，读的时候向提供方现取（architecture「外部只读表的提供方」）。`query`、`sql` 与 `catalog` 读它；`history`、`pending`、`sources` 指向它报 `invalid_argument`（`linked_table`）：它没有历史、没有事项、没有源数据，以后也不会有。
+外部只读表（data-model「对象」）的行不在日志里，读的时候向提供方现取（architecture「外部只读表的提供方」）。`query`、`sql` 与 `catalog` 读它；`history` 指向它报 `invalid_argument`（`linked_table`）：它没有历史，以后也不会有；它也没有事项与源数据，`pending`、`sources` 里不会出现它。
 
 - **一次调用里每张表只取一次，不翻页**：同一张外部只读表在一次 `query` 或 `sql` 里只向提供方要一次，所有引用它的地方用同一批行；几处引用的业务时间条件不同时要它们的并集。结果不给 `next_position` / `next_cursor`。`query` 取回并按 `where` 筛过的行多于 `limit` 时给前 `limit` 行，`total` 是筛过的全部行数。
 - **上限**：每张表一次最多 5,000 行、8 MiB；一条 `sql` 里所有外部只读表合计最多 20,000 行、16 MiB（初值，open-questions「接口的数值与细则」）。超出报 `too_large`（`linked`），附 `table` 与上限，不给半截结果；缩小业务时间范围再读。
@@ -469,7 +469,7 @@
 - **行**：带 `marks.linked`，不带 `ver`：没有出处、没有历史版本，两次读之间可能不同，不能用来写入，也不作 `ver` 兜底。`detail: "detailed"` 报 `not_in_this_version`。值按编译结果里字段的类型读（第 1 节「值的编码」）；提供方给回的行与类型对不上，是提供方的缺陷，报 `internal`。
 - **被提供方过滤的部分**：提供方按数据源条款给这个调用方过滤掉的业务时间段，在结果 `linked` 的 `filtered` 里写明范围与原因（外来文字，至多 512 个码点），不给被过滤的值。
 - **读的时候结构版本给不了、`target` 已经没有了**：分别报 `invalid_argument`（`linked_structure_changed`）与 `validation_failed`（`link_target_not_found`），见 architecture「外部只读表的提供方」。提供方取不到、太旧、没有配置时报 `unavailable` 的三种原因。
-- **取数在读事务之外**：取数是网络调用，不进读事务（一个租户的读写在同一条队里轮流）。先读编译结果，再取数，最后在读事务里计算；计算时 slot 的 schema 版本或这张表的定义已经变了（被删、改了指向），这次调用报 `handle_expired`（`definition_changed`），重读即可，不拿旧定义去配新取回的行。
+- **取数在读事务之外**：取数是网络调用，不进读事务（一个租户的读写在同一条队里轮流）。先读编译结果，再取数，最后在读事务里计算；计算时 slot 的 schema 版本或这张表的定义已经变了（被删、改了指向），这次调用报 `handle_expired`（`definition_changed`），照原请求重读即可、不用改请求，不拿旧定义去配新取回的行。
 - **读取记录**：照常记一条：表 ID 与 `sv`、业务时间范围、取回的行数；不记 `target`（它在编译结果里，又可能含用户选的筛选值），也不记行版本（它没有）。
 - **`catalog`**：标出 `kind: "linked"` 与提供方；行数、时间范围这类要现取的信息不给。
 

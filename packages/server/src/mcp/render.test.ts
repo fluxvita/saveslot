@@ -1039,6 +1039,7 @@ describe("every mark of the contract has a text (05 §4.2)", () => {
     premise_changed: [premise],
     premise_changed_total: 11,
     computed_at_read: true,
+    linked: true,
   };
   const INPUT: Record<InputMarkKey, unknown> = {
     disputed: 1,

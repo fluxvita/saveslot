@@ -82,6 +82,8 @@ export interface Marks {
   premise_changed_total?: number;
   /** A derived row computed at read time: no `ver`. */
   computed_at_read?: true;
+  /** A linked table's row, fetched from its provider at read time: no `ver`. */
+  linked?: true;
 }
 
 /** 04-contract-types §3 `InputMarks`: the mark summary over a derived row's input rows. */
@@ -114,6 +116,7 @@ export const MARK_KEYS = [
   "premise_changed",
   "premise_changed_total",
   "computed_at_read",
+  "linked",
 ] as const;
 /** A key of `Marks`. */
 export type MarkKey = (typeof MARK_KEYS)[number];

@@ -34,6 +34,7 @@ export const UNTRUSTED_FIELDS = {
   "ChannelsListResult.name": { tool: "saveslot_channels" },
   "ChannelsListResult.connect_at": { tool: "saveslot_channels" },
   "ChannelsTablesResult.description": { tool: "saveslot_channels" },
+  "LinkedRead.reason": { tool: "saveslot_query" },
   "ResolveParams.note": {
     not: "a parameter: what the caller sends, shown back as ItemResolution.note",
   },

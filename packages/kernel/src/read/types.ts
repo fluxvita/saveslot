@@ -128,6 +128,8 @@ export interface Marks {
   readonly premise_changed_total?: number;
   /** A derived row computed when read (04-contract §7): its value follows the evaluation time; no `ver`. */
   readonly computed_at_read?: true;
+  /** A linked table's row, fetched from its provider at read time: no `ver` (04-contract «读外部只读表»). */
+  readonly linked?: true;
 }
 
 /**
