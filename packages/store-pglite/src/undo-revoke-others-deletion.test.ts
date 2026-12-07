@@ -898,3 +898,51 @@ describe("an undo of what a confirmation put in effect, in the replay (§2.1)", 
     T,
   );
 });
+
+describe("an awaiting undo on a row the replay revokes before it", () => {
+  it(
+    "A's revoke takes effect at its own number; A's later undo has nothing left in effect to take back and closes with the deletion",
+    async () => {
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "notes", set: { title: "plan", body: "draft" } }],
+        "A wrote it",
+      );
+      const id = row(a);
+      const a2 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { title: "plan 2" } }],
+        "A renamed it",
+      );
+      const b = await w(
+        B,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a2), set: { title: "plan 3" } }],
+        "B changed it",
+      );
+      const r = await w(
+        A,
+        [{ intent: "revoke", table: "notes", row: id, ver: ver(b) }],
+        "A revokes it",
+      );
+      const revokeItem = itemOf(r) as string;
+      expect(r.pending[0].reason).toBe("other_writer");
+      const u = await w(
+        A,
+        [{ table: "notes", row: id, revert: { undo: a2.seq, include_later: true } }],
+        "A undoes its rename",
+      );
+      const undoItem = itemOf(u) as string;
+      expect(u.pending[0].reason).toBe("other_writer");
+      const p = await preview("B changed it");
+      expect(p.preview.now_effective.map((x: Any) => x.item)).toEqual([revokeItem]);
+      expect(p.preview.superseded).toContainEqual(
+        expect.objectContaining({ item: undoItem, reason: "deleted" }),
+      );
+      await confirm(p.binding);
+      expect(await itemState(undoItem)).not.toBe("open");
+      expect((await rows("notes")).some((x) => x.row === id)).toBe(false);
+      await replaysTheSame();
+    },
+    T,
+  );
+});

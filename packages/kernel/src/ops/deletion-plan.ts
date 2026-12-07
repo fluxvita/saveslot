@@ -760,14 +760,15 @@ export async function planDeletionOf(
       // A shape the replay refuses (`not_implemented`, by its kind): refused as this version's.
       if (e instanceof JudgeError && e.reason === "not_implemented") {
         // An awaiting revoke the deletion would put in effect (decision record
-        // undo-of-another-writer-by-policy.md §4): named, with how to get past it.
+        // undo-of-another-writer-by-policy.md §4): named, with the way past it that lasts. A
+        // `reject` is one too, but a connection may propose the revoke again and close it again.
         if (e.detail["kind"] === "revoke_awaiting_now_effective") {
           const item = [...logItems.items.values()].find(
             (x) => x.origin === e.detail["event"] && x.standing.kind === "open",
           );
           throw new WriteError(
             "internal",
-            `this deletion would put the awaiting revoke ${item?.id ?? ""} into effect, which this version does not do; reject it, or confirm it in a user session, then delete again`,
+            `this deletion would put the awaiting revoke ${item?.id ?? ""} into effect, which this version does not do; confirm it in a user session, then delete again (rejecting it lets the Agent propose the revoke again)`,
             {
               reason: "not_implemented",
               kind: "revoke_awaiting_now_effective",
@@ -776,23 +777,12 @@ export async function planDeletionOf(
             },
           );
         }
-        // An awaiting undo the deletion would put in effect on a row still revoked once it is
-        // written: named the same way.
-        if (e.detail["kind"] === "undo on a revoked row") {
-          const item = [...logItems.items.values()].find(
-            (x) => x.origin === e.detail["event"] && x.standing.kind === "open",
-          );
-          throw new WriteError(
-            "internal",
-            `this deletion would put the awaiting undo ${item?.id ?? ""} into effect, which this version does not do; reject it, or confirm it in a user session, then delete again`,
-            {
-              reason: "not_implemented",
-              kind: String(e.detail["kind"]),
-              row: id,
-              ...(item !== undefined ? { item: item.id } : {}),
-            },
-          );
-        }
+        // `undo on a revoked row` is not named with an item: no history reaches it once an
+        // awaiting revoke no longer of high impact takes effect at its own number. A revoke in
+        // effect before the undo leaves nothing of the write it takes back in effect, so the undo
+        // has nothing to write back and its item closes with the deletion (the replay's
+        // `now.items.length === 0`); the property test of the replay and the fixed cases never
+        // reach it. The replay keeps refusing it, as any shape it does not judge.
         throw new WriteError("internal", e.message, {
           reason: "not_implemented",
           kind: String(e.detail["kind"] ?? "replay"),

@@ -340,13 +340,13 @@ export const TEXTS = {
   /** What `--undo-revoke-others user-confirms` does not cover and how far it goes (06 §4.3). */
   policySetOthersBounds: [
     s(
-      "not covered: an ordinary change of someone else's value to another value (it keeps the history and can be undone)",
+      "not covered: an ordinary change of someone else's value to another value (it keeps the history and can be undone), nor changing it to one's own value and revoking the row in another request",
     ),
     s(
       "not covered: a connection's own privacy deletion; to prevent it, do not give it saveslot.delete",
     ),
     s(
-      "someone else: another connection, a connector, a user session or system; after a token is reissued, an Agent's own earlier writes count too",
+      "someone else: another connection, a connector, a user session or system; after a token is reissued, an Agent's own earlier writes count too, and so does a write of the Agent's that the user or another Agent confirmed",
     ),
     s(
       "items still open from before count too; an Agent that can run this command line can confirm as the user",
