@@ -47,6 +47,7 @@ export const DOMAIN_ERROR_REASONS = {
     "candidate_required",
     "derived_table",
     "linked_table",
+    "linked_structure_changed",
     "pending_deletion_source",
     "pending_deletion_target",
     "cross_slot",

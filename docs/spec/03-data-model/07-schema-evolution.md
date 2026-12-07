@@ -137,7 +137,7 @@ A linked table (the data model's "Objects") can only be added whole, dropped who
   | Add | Yes | Yes (needs `saveslot.schema`) | No |
   | Drop | May submit; goes to confirmation | May submit; goes to confirmation | May submit; goes to confirmation (in the slots it can reach) |
   | Re-point | Yes | Yes (needs `saveslot.schema`) | No |
-  | Change the table's description or aliases | Yes | Yes (needs `saveslot.schema`) | Yes (in the slots it can reach) |
+  | Change the table's description or aliases | Yes | Yes (needs `saveslot.schema`) | Yes (needs `saveslot.schema`, in the slots it can reach) |
 
   A connection with a limited range can neither add nor re-point: a linked table registered in a slot it can reach lets it read the channel's data, which would widen its own range. It is `insufficient_scope` with `required_scope: "all_slots"`; one without `saveslot.schema` is told that first (the same precedent as a credential with a limited range creating a slot). The range is judged at submission; narrowing a connection's range later does not touch the linked tables it added. A connection with a limited range reads the linked tables already in the slots it can reach, and may submit a drop: dropping only narrows access.
 
