@@ -30,6 +30,7 @@ export const UNTRUSTED_FIELDS = {
   "SourcesGetResult.excerpt": { tool: "saveslot_sources" },
   "ItemResolution.note": { tool: "saveslot_pending" },
   EntityKeyText: { tool: "saveslot_write" },
+  "ValidationDetail.provider_reason": { tool: "saveslot_schema_draft" },
   "ResolveParams.note": {
     not: "a parameter: what the caller sends, shown back as ItemResolution.note",
   },

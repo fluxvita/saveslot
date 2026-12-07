@@ -2195,7 +2195,8 @@ interface ValidationDetail {
     | "surrounding_space" | "repeat" | "name";   // 只用于 alias_invalid：违反的是哪一条。count 超过 8 个、length 超过 64 个字符（两者都带 max）、empty 规范化后为空、control 含换行（含 U+2028、U+2029）或控制字符、surrounding_space 首尾是空白、repeat 与同一对象里排在前面的别名重复、name 与同一作用域里仍可解析的名字相同；一项同时违反几条时按这个顺序取第一条
   /** rule_sql_rejected、nondeterministic_function、unit_inference_failed、migrate_failed、rule_eval_failed：细分原因，与 sql_rejected 的 reason 同一套取值。 */
   sql_reason?: "syntax" | "not_select" | "function" | "node" | "system_time" | "unknown_name" | "type" | "limit" | "runtime";
-  provider_reason?: UntrustedText; // 只用于 link_refused：提供方给的原因，外部文字，按不可信内容呈现
+  provider_reason?: UntrustedText; // 只用于 link_refused：提供方给的原因，外部文字，按不可信内容呈现；至多 512 个码点
+  provider_reason_truncated?: true; // link_refused：提供方给的原因更长，已截断
   suggestion?: string;           // 机器可用的改法：如替换后的 SQL 片段；写入时 zoned_datetime 写成对象 {instant, zone?} 的 type_mismatch，给出应写的字符串（2026-11-12T09:30:00+08:00[Asia/Shanghai]，没写 zone 用 slot 的时区）
 }
 

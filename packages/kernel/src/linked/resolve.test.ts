@@ -9,7 +9,7 @@ import type {
   LinkedResolution,
   LinkedResolveAnswer,
 } from "./provider.ts";
-import { LinkedResolutionMalformed, resolveLinks } from "./resolve.ts";
+import { LinkedResolutionMalformed, PROVIDER_REASON_MAX, resolveLinks } from "./resolve.ts";
 
 const TENANT = `tn_${"7".repeat(26)}` as const;
 const CALLER: LinkedCaller = { principal: `u_${"1".repeat(26)}`, kind: "user", allSlots: true };
@@ -101,6 +101,7 @@ describe("resolveLinks", () => {
             path: "tables/1/link/target",
             code: "link_refused",
             reason: "the user withdrew this one a minute ago",
+            truncated: false,
           },
         ],
       },
@@ -177,4 +178,28 @@ describe("resolveLinks", () => {
       ).rejects.toBeInstanceOf(LinkedResolutionMalformed);
     },
   );
+
+  it("a provider's reason: passed on up to 512 code points, cut beyond and said to be", async () => {
+    const at = "😴".repeat(PROVIDER_REASON_MAX);
+    const { p } = provider({
+      exact: { outcome: "refused", reason: at },
+      long: { outcome: "refused", reason: `${at}x` },
+    });
+    const r = await resolveLinks({
+      providers: () => p,
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "exact"), link(1, "long")],
+    });
+    expect(r).toEqual({
+      ok: false,
+      failure: {
+        code: "validation_failed",
+        details: [
+          { path: "tables/0/link/target", code: "link_refused", reason: at, truncated: false },
+          { path: "tables/1/link/target", code: "link_refused", reason: at, truncated: true },
+        ],
+      },
+    });
+  });
 });

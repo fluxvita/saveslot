@@ -163,4 +163,21 @@ describe("resolveDraftLinks", () => {
       },
     });
   });
+
+  it("a provider's reason cut short: said so", async () => {
+    const e = await errorOf(
+      run(
+        { tables: [linked("steps-v1", { name: "steps" })] },
+        provider({ outcome: "refused", reason: "z".repeat(600) }),
+      ),
+    );
+    expect((e as SchemaDraftError).detail["details"]).toEqual([
+      {
+        path: "tables/0/link/target",
+        code: "link_refused",
+        provider_reason: "z".repeat(512),
+        provider_reason_truncated: true,
+      },
+    ]);
+  });
 });

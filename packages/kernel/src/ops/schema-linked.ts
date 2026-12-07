@@ -97,7 +97,12 @@ export async function resolveDraftLinks(o: {
     reason: "schema",
     details: f.details.map((d) =>
       d.code === "link_refused"
-        ? { path: d.path, code: d.code, provider_reason: d.reason }
+        ? {
+            path: d.path,
+            code: d.code,
+            provider_reason: d.reason,
+            ...(d.truncated ? { provider_reason_truncated: true } : {}),
+          }
         : { path: d.path, code: d.code },
     ),
   });

@@ -2192,7 +2192,8 @@ interface ValidationDetail {
     | "surrounding_space" | "repeat" | "name";   // used only for alias_invalid: which rule is violated. count: more than 8; length: more than 64 characters (both carry max); empty: empty after normalization; control: contains a line break (including U+2028, U+2029) or a control character; surrounding_space: starts or ends with whitespace; repeat: duplicates an earlier alias of the same object; name: equals a name that is still resolvable in the same scope; when one item violates several, the first in this order is taken
   /** rule_sql_rejected, nondeterministic_function, unit_inference_failed, migrate_failed, rule_eval_failed: the finer cause, with the same set of values as the reason of sql_rejected. */
   sql_reason?: "syntax" | "not_select" | "function" | "node" | "system_time" | "unknown_name" | "type" | "limit" | "runtime";
-  provider_reason?: UntrustedText; // link_refused only: the reason the provider gave, outside text shown as untrusted content
+  provider_reason?: UntrustedText; // link_refused only: the reason the provider gave, outside text shown as untrusted content; at most 512 code points
+  provider_reason_truncated?: true; // link_refused: the provider's reason was longer and is cut
   suggestion?: string;           // a machine-usable correction: such as the replaced SQL fragment; in a write, for a type_mismatch where a zoned_datetime was written as an object {instant, zone?}, the string that should be written (2026-11-12T09:30:00+08:00[Asia/Shanghai]; when no zone is written, the slot's time zone is used)
 }
 

@@ -326,9 +326,10 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
   | 提供方取不到或超时 | `unavailable`（`reason: "linked_unreachable"`，带 `retry_after`） |
   | 提供方的接口版本不支持这次调用 | `unavailable`（`reason: "linked_unsupported"`，不带 `retry_after`） |
   | `target` 不存在，或不属于这个租户 | `validation_failed`，明细码 `link_target_not_found`，`path` 指到 `tables/<i>/link/target` |
-  | 提供方自己对提交方的规则 | `validation_failed`，明细码 `link_refused`，同一个 `path`，带提供方给的原因（外部文字，按不可信内容呈现） |
+  | 提供方自己对提交方的规则 | `validation_failed`，明细码 `link_refused`，同一个 `path`，带提供方给的原因 `provider_reason`（外部文字，见下） |
 
   一份草稿里有几张外部只读表时逐个解析：遇到第一个 `unavailable` 就停，整份草稿拒绝；两个明细码对所有指向一起给出。提供方给回的定义内核用不了（没有字段、字段重名、事件类的时间字段不是它的日期或时刻字段、缺单位或精度）是提供方的缺陷，报 `internal`。
+- **提供方给的原因是外来内容**：至多 512 个码点（初值，08），超出的截断，并带 `provider_reason_truncated: true` 标明；MCP 里与别的用户可控内容一样放在边界之内、按同样的规则转义，不出现在边界之外（[`05-surfaces.md`](05-surfaces.md) 第 5 节「不可信边界」）；服务日志不记它，只记明细码。
 - **提供方拒绝加的理由只有两类**：`target` 不存在或不属于这个租户；提供方自己对提交方的规则。按数据源条款过滤一律在读时做、标 `linked_filtered`，从来不是拒绝加的理由。
 - **接口**：内核向提供方的调用走内网 HTTP，接口写成 JSON Schema，附一致性用例：解析 `target`、读行、批量取目录信息、列通道、列通道的表。**版本与能力**：内核与提供方分开发布，内核先问提供方支持哪些调用；提供方遇到不认识的调用明确回答「不支持」，内核报 `linked_unsupported`，不因为对方旧而出怪错。
 - **服务间凭证**：两边配置同一个密钥（提供方的地址与密钥在服务器配置里），请求里带租户与调用方；提供方信任内核给的身份，靠的就是这个密钥。本机模式默认不配置提供方。

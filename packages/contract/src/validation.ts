@@ -108,6 +108,11 @@ export interface ValidationDetail {
   sql_reason?: SqlReason;
   /** A machine-usable fix, such as a replacement SQL fragment. */
   suggestion?: string;
-  /** `link_refused` only: the reason the provider gave; outside text, shown as untrusted content. */
+  /**
+   * `link_refused` only: the reason the provider gave; outside text, shown as untrusted content,
+   * at most 512 code points.
+   */
   provider_reason?: string;
+  /** `link_refused`: the provider's reason was longer and is cut. */
+  provider_reason_truncated?: true;
 }

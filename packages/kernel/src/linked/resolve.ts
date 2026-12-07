@@ -39,7 +39,12 @@ export type LinkResolveFailure =
       readonly code: "validation_failed";
       readonly details: readonly (
         | { readonly path: string; readonly code: "link_target_not_found" }
-        | { readonly path: string; readonly code: "link_refused"; readonly reason: string }
+        | {
+            readonly path: string;
+            readonly code: "link_refused";
+            readonly reason: string;
+            readonly truncated: boolean;
+          }
       )[];
     };
 
@@ -53,6 +58,20 @@ export class LinkedResolutionMalformed extends Error {
 }
 
 const TIME_TYPES = new Set(["date", "zoned_datetime"]);
+
+/**
+ * The longest reason a provider's refusal is passed on with, in code points: outside text, cut
+ * there and said to be cut (02-architecture §4 «外部只读表的提供方»).
+ */
+export const PROVIDER_REASON_MAX = 512;
+
+/** `reason` cut to `PROVIDER_REASON_MAX` code points, and whether it was. */
+function clipped(reason: string): { readonly reason: string; readonly truncated: boolean } {
+  const cps = Array.from(reason);
+  return cps.length <= PROVIDER_REASON_MAX
+    ? { reason, truncated: false }
+    : { reason: cps.slice(0, PROVIDER_REASON_MAX).join(""), truncated: true };
+}
 
 /** Throws `LinkedResolutionMalformed` when `r` is not a definition the kernel can compile. */
 export function checkResolution(r: LinkedResolution): void {
@@ -94,7 +113,7 @@ export async function resolveLinks(o: {
   const resolutions = new Map<string, LinkedResolution>();
   const details: (
     | { path: string; code: "link_target_not_found" }
-    | { path: string; code: "link_refused"; reason: string }
+    | { path: string; code: "link_refused"; reason: string; truncated: boolean }
   )[] = [];
   for (const l of o.links) {
     const provider = o.providers(l.provider);
@@ -111,7 +130,7 @@ export async function resolveLinks(o: {
         details.push({ path: at, code: "link_target_not_found" });
         break;
       case "refused":
-        details.push({ path: at, code: "link_refused", reason: a.reason });
+        details.push({ path: at, code: "link_refused", ...clipped(a.reason) });
         break;
       case "unreachable":
         return {
