@@ -137,8 +137,19 @@ export function rowInputs(
   // not the row's operations. An item.refreshed re-giving candidates is one of them.
   const deletionOps = new Set(prior.events.map((e) => e.header.seq as number));
   const own = events.filter((e) => !deletionOps.has(e.header.op ?? e.header.seq));
-  const records = decodeRecords(ctx, own);
   const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+  // A deletion carried out on the row: refused before anything is decoded, as a block its
+  // tombstone cleared can no longer be read.
+  const executed = prior.events.find((e) => {
+    if (e.header.type !== "deletion.executed") return false;
+    const positions = (e.blocks["positions"] ?? []) as { seq: number }[];
+    return positions.some((p) => rowSeqs.has(p.seq));
+  });
+  if (executed !== undefined) {
+    const t = executed.blocks["target"] as { deletion?: string } | undefined;
+    return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
+  }
+  const records = decodeRecords(ctx, own);
   const decoded = decodeDeletionRecords(ctx, prior.events).filter(
     (r): r is DeletionRecord | CancellationRecord =>
       r.kind === "deletion" || r.kind === "cancellation",
@@ -150,15 +161,6 @@ export function rowInputs(
     onRow(r.restated).length > 0 ||
     (r.kind === "deletion" && r.positions.some((p) => rowSeqs.has(p.seq)));
   const touchedBy = decoded.filter(listsRow).map((r) => r.event);
-  const executed = prior.events.find((e) => {
-    if (e.header.type !== "deletion.executed") return false;
-    const positions = (e.blocks["positions"] ?? []) as { seq: number }[];
-    return positions.some((p) => rowSeqs.has(p.seq));
-  });
-  if (executed !== undefined) {
-    const t = executed.blocks["target"] as { deletion?: string } | undefined;
-    return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
-  }
   const first = touchedBy.length === 0 ? undefined : Math.min(...touchedBy);
   if (first !== undefined) {
     const after = own.find((e) => (e.header.op ?? e.header.seq) > first);
