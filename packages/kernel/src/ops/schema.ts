@@ -162,7 +162,7 @@ export async function schemaDraft(
   if (tables.some((t) => isObject(t) && own(t, "rule"))) await loadRsql();
   // The linked tables it adds or re-points, resolved with their providers once, outside the write
   // transaction (./schema-linked.ts); the slot's definition read first, to leave out those it has
-  // as they are. The compiler takes the resolutions with its part for linked tables.
+  // as they are. The compiler takes the resolutions, by each table's path.
   const linkedResolutions = tables.some((t) => isObject(t) && t["kind"] === "linked")
     ? await resolveDraftLinks({
         document,
@@ -181,7 +181,6 @@ export async function schemaDraft(
         visibility: ctx.visibility,
       })
     : new Map();
-  void linkedResolutions;
 
   return store.write(async (tx) => {
     // The request key, as the write's (04-contract §14).
@@ -227,6 +226,7 @@ export async function schemaDraft(
       const slot: EffectSlot = {};
       const changed = await draftChangeInTx(tx, ctx, {
         effect: slot,
+        linked: linkedResolutions,
         document: document as Record<string, unknown>,
         task: task ?? null,
         key:
@@ -240,7 +240,12 @@ export async function schemaDraft(
     }
 
     const slotId = await unusedSlotId(tx);
-    const result = compileNewSlot({ document, slotId: slotId as never, ...(await numbering(tx)) });
+    const result = compileNewSlot({
+      document,
+      slotId: slotId as never,
+      ...(await numbering(tx)),
+      linked: linkedResolutions,
+    });
     if (!result.ok) {
       const e = result.error;
       if (e.code === "validation_failed")

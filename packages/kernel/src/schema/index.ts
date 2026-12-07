@@ -15,10 +15,12 @@ export type {
   DocDerivedField,
   DocDerivedTable,
   DocField,
+  DocLinkedTable,
   DocSlot,
   DocTable,
   DocTime,
   FIELD_TYPE_SET,
+  LinkedTableResolution,
   SchemaDetail,
   SchemaDetailCode,
   TightenedCheck,
@@ -26,6 +28,7 @@ export type {
 export {
   compareDecimal,
   compileField,
+  compileLinkedTable,
   compileTable,
   defaultScale,
   // One folding of names (apply/names.ts), for the modules below `apply` in reach only through here.

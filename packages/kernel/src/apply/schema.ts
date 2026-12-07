@@ -578,6 +578,8 @@ function planSwitchFrom(
   for (const x of c.tables) {
     if (isNew.has(x.id) || recreated.has(x.id) || reruled.has(x.id)) continue;
     const was = prev.tables.find((y) => y.id === x.id);
+    // A linked table added in this version: it has no physical table, so nothing is built.
+    if (was === undefined && !hasPhysicalTable(x)) continue;
     if (was === undefined)
       throw inconsistent(`table ${x.id} is kept, but version ${prev.sv} does not have it`);
     if (physicalShape(was) !== physicalShape(x))

@@ -7,8 +7,9 @@ import type {
   ChangeTarget,
   CompiledBaseTable,
   CompiledSchema,
+  CompiledTable,
 } from "@fluxvita/saveslot-contract-core";
-import { parseEvent } from "@fluxvita/saveslot-contract-core";
+import { hasPhysicalTable, parseEvent } from "@fluxvita/saveslot-contract-core";
 import type {
   CompileChangeInput,
   CompileChangeResult,
@@ -18,6 +19,11 @@ import { loadRsql } from "../rules/index.ts";
 import { compileChange } from "./compile-change.ts";
 import { documentOf } from "./document-of.ts";
 import { compile, type Doc, ledger, SLOT_ID } from "./documents.fixture.ts";
+
+/** A table's physical table; none for a linked table, or no table. */
+const physicalOf = (t: CompiledTable | undefined) =>
+  t !== undefined && hasPhysicalTable(t) ? t.physical : undefined;
+
 import { filledDocument } from "./fill.ts";
 import { DEFAULT_SLOT_POLICY } from "./policy.ts";
 
@@ -86,14 +92,14 @@ describe("an unchanged draft", () => {
     expect(r.outcome).toBe("applied");
     expect(r.targetVersion).toBe(2);
     expect(r.compiled.sv).toBe(2);
-    expect(r.compiled.tables.map((t) => t.physical)).toEqual(
-      v1().tables.map((t) => ({ table: t.physical.table, since: 1 })),
+    expect(r.compiled.tables.map(physicalOf)).toEqual(
+      v1().tables.map((t) => ({ table: physicalOf(t)?.table, since: 1 })),
     );
     // Nothing but `sv` and `since` differs from version 1.
     expect({
       ...r.compiled,
       sv: 1,
-      tables: r.compiled.tables.map((t) => ({ ...t, physical: { table: t.physical.table } })),
+      tables: r.compiled.tables.map((t) => ({ ...t, physical: { table: physicalOf(t)?.table } })),
     }).toEqual(v1());
   });
 
@@ -108,7 +114,7 @@ describe("an unchanged draft", () => {
     d.tables = [];
     const third = ok(run(d, { current: second.compiled }));
     expect(third.targetVersion).toBe(3);
-    expect(third.compiled.tables.every((t) => t.physical.since === 1)).toBe(true);
+    expect(third.compiled.tables.every((t) => physicalOf(t)?.since === 1)).toBe(true);
   });
 });
 
@@ -456,7 +462,7 @@ describe("the definition of the next version", () => {
         { targetVersion: 4 },
       ),
     );
-    expect(table(t, "budgets")?.physical).toEqual({ table: "t_t7_v4" });
+    expect(physicalOf(table(t, "budgets"))).toEqual({ table: "t_t7_v4" });
     expect(() => run(listing([]), { targetVersion: 1 })).toThrow();
   });
 
@@ -541,7 +547,7 @@ describe("changes that rebuild a table (08 «物理做法»; 07 «改动分类�
   it("a table rebuilt gets a physical table of the new version; one not rebuilt keeps its own", () => {
     const r = on((e) => e.fields.push({ name: "tip", type: "integer", description: "a tip" }));
     expect(expenses(r).physical).toEqual({ table: "t_t1_v2" });
-    expect(ok(r).compiled.tables[1]?.physical).toEqual({ table: "t_t2_v1", since: 1 });
+    expect(physicalOf(ok(r).compiled.tables[1])).toEqual({ table: "t_t2_v1", since: 1 });
     // A rename alone builds nothing.
     expect(expenses(on((e) => (e.fields[3].name = "memo"))).physical).toEqual({
       table: "t_t1_v1",
@@ -1135,7 +1141,7 @@ describe("on a table never written: its time type, granularity and entity key (0
       type: "state",
       granularity: "date",
     });
-    expect(table(r, "rooms")?.physical).toEqual({ table: `t_${id}_v2` });
+    expect(physicalOf(table(r, "rooms"))).toEqual({ table: `t_${id}_v2` });
     expect(err(run(draft))).toEqual({
       code: "not_in_this_version",
       reason: "table_written",
@@ -1154,7 +1160,7 @@ describe("on a table never written: its time type, granularity and entity key (0
     );
     expect(gone.changes).toEqual([restructured({ table: accounts.id }, "change_entity_key")]);
     expect(table(gone, "accounts")).not.toHaveProperty("entity_key");
-    expect(table(gone, "accounts")?.physical).toEqual({ table: `t_${accounts.id}_v2` });
+    expect(physicalOf(table(gone, "accounts"))).toEqual({ table: `t_${accounts.id}_v2` });
     const both = listing(["accounts"], (d) => {
       d.tables[0].fields[1].required = true;
       d.tables[0].fields[1].backfill = { const: 0 };
@@ -1453,7 +1459,7 @@ describe("on a table never written: a field to or from ref, or its target (chang
       type: "text",
       description: "x",
     });
-    expect(table(r, "expenses")?.physical).toEqual({ table: `t_${id("expenses")}_v2` });
+    expect(physicalOf(table(r, "expenses"))).toEqual({ table: `t_${id("expenses")}_v2` });
     expect(err(run(draft))).toEqual({
       code: "not_in_this_version",
       reason: "table_written",
@@ -2416,7 +2422,7 @@ describe("findings between two tables, and what a drop list names", () => {
       expect(t?.kind === "derived" && was?.kind === "derived" && t.rule).toEqual(
         was?.kind === "derived" && was.rule,
       );
-      expect(t?.physical).toEqual({ table: was?.physical.table, since: 1 });
+      expect(physicalOf(t)).toEqual({ table: physicalOf(was)?.table, since: 1 });
     });
 
     it("the catalog's document of any table, submitted as it is, changes nothing", () => {
@@ -2497,7 +2503,7 @@ describe("derived tables on a slot with data (06-derived «schema 切换时怎�
     });
     expect(t?.fields.map((f) => f.id)).toEqual(["f1", "f2"]);
     // The tables kept keep their physical tables.
-    expect(r.compiled.tables.find((x) => x.name === "expenses")?.physical).toEqual({
+    expect(physicalOf(r.compiled.tables.find((x) => x.name === "expenses"))).toEqual({
       table: "t_t1_v1",
       since: 1,
     });

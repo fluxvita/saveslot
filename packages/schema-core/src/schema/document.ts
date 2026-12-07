@@ -11,9 +11,11 @@
 import type { TimeDependency } from "@fluxvita/saveslot-contract-core";
 import type {
   CompileError,
+  DocAnyTable,
   DocDerivedField,
   DocDerivedTable,
   DocField,
+  DocLinkedTable,
   DocSlot,
   DocTable,
   DocTime,
@@ -30,7 +32,17 @@ const TOP_OPTIONAL = ["description"];
 /** Keys only base tables take. */
 const BASE_TABLE_KEYS = ["time", "entity_key", "external_key", "together", "duplicate_keys"];
 /** Every table key of the vocabulary. */
-const TABLE_KEYS = ["name", "kind", "description", "aliases", "fields", "rule", ...BASE_TABLE_KEYS];
+const TABLE_KEYS = [
+  "name",
+  "kind",
+  "description",
+  "aliases",
+  "fields",
+  "rule",
+  "link",
+  ...BASE_TABLE_KEYS,
+];
+const LINK_KEYS = ["provider", "target"];
 const RULE_KEYS = ["sql", "time_dependency"];
 const TIME_DEPENDENCIES: readonly string[] = ["none", "bucketed", "now"];
 const FIELD_KEYS = [
@@ -276,8 +288,31 @@ function derivedTable(t: Record<string, unknown>, at: string): DocDerivedTable {
   return out;
 }
 
-function table(v: unknown, at: string): DocTable | DocDerivedTable {
+/**
+ * A linked table: its link read, its other keys kept as present (a time, fields or a key only base
+ * tables take is ./validate.ts's to report as `linked_structure`).
+ */
+function linkedTable(t: Record<string, unknown>, at: string): DocLinkedTable {
+  const l = object(t["link"], `${at}/link`, LINK_KEYS, LINK_KEYS);
+  const out: { -readonly [K in keyof DocLinkedTable]: DocLinkedTable[K] } = {
+    kind: "linked",
+    path: at,
+    name: string(t["name"], `${at}/name`),
+    keys: new Set(Object.keys(t)),
+    link: {
+      provider: string(l["provider"], `${at}/link/provider`),
+      target: string(l["target"], `${at}/link/target`),
+    },
+  };
+  if ("description" in t) out.description = string(t["description"], `${at}/description`);
+  if ("aliases" in t) out.aliases = aliases(t["aliases"], `${at}/aliases`);
+  return out;
+}
+
+function table(v: unknown, at: string): DocAnyTable {
   const kind = object(v, at, TABLE_KEYS, ["name", "kind"])["kind"];
+  if (kind === "linked")
+    return linkedTable(object(v, at, TABLE_KEYS, ["name", "kind", "link"]), at);
   if (kind === "derived") {
     return derivedTable(object(v, at, TABLE_KEYS, ["name", "kind", "rule", "fields"]), at);
   }

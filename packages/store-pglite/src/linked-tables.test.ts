@@ -12,6 +12,7 @@ import {
   createTenant,
   type LinkedProvider,
   type LinkedResolution,
+  LinkedResolutionMalformed,
   type LinkedResolveAnswer,
   readTail,
   schemaDraft,
@@ -307,12 +308,205 @@ describe("what may change on a linked table", () => {
         name: "nights_too",
         link: { provider: "channels", target: "sleep-v2" },
       });
-      const slot = doc.slot_id ?? (await documentNow()).slot_id;
+      const slot = ((await catalog(s.store, ctx(), { level: "list" })) as Any).slots.find(
+        (x: Any) => x.slot === "health",
+      ).slot_id;
       expect(await refused(more, { kind: "scoped", slots: [{ slot }] })).toMatchObject({
         code: "insufficient_scope",
         detail: { required_scope: "all_slots" },
       });
       expect(asked).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "dropped: drop_table, nothing lost, to be confirmed whatever the policy",
+    async () => {
+      const doc = await withSleep();
+      const r = await draft({
+        slot: "health",
+        base_version: doc.base_version,
+        timezone: "UTC",
+        drop_tables: ["sleep"],
+      });
+      expect(r.changes).toEqual([
+        expect.objectContaining({
+          change: "drop_table",
+          compatible_with_old_writes: true,
+          destructive: false,
+          auto: false,
+        }),
+      ]);
+      expect(r.outcome).toBe("pending");
+    },
+    T,
+  );
+
+  it(
+    "renamed, or another kind of table made linked: not_in_this_version at that key",
+    async () => {
+      const doc = await withSleep();
+      const renamed = structuredClone(doc);
+      sleepOf(renamed).name = "nights";
+      expect(await refused(renamed)).toMatchObject({
+        code: "not_in_this_version",
+        detail: { param: "tables/1/name" },
+      });
+      const made = structuredClone(doc);
+      made.tables[0] = {
+        id: made.tables[0].id,
+        name: "runs",
+        kind: "linked",
+        description: "one row per run",
+        link: { provider: "channels", target: "sleep-v1" },
+      };
+      expect(await refused(made)).toMatchObject({
+        code: "not_in_this_version",
+        detail: { param: "tables/0/kind" },
+      });
+    },
+    T,
+  );
+});
+
+describe("a linked table listed with another entry for it", () => {
+  const withSleep = async () => {
+    await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [RUNS, SLEEP] });
+    return documentNow();
+  };
+  const sleepOf = (doc: Any) => doc.tables.find((x: Any) => x.name === "sleep");
+
+  it(
+    "listed and dropped: duplicate_entry at drop_tables; listed twice: duplicate_name",
+    async () => {
+      const doc = await withSleep();
+      const both = { ...structuredClone(doc), drop_tables: ["sleep"] };
+      sleepOf(both).description = "changed";
+      expect(await refused(both)).toMatchObject({
+        code: "validation_failed",
+        detail: {
+          details: [expect.objectContaining({ code: "duplicate_entry", path: "drop_tables/0" })],
+        },
+      });
+      const twice = structuredClone(doc);
+      const { id: _id, ...again } = sleepOf(twice);
+      twice.tables.push({ ...again, description: "said again" });
+      const { id: _first, ...first } = sleepOf(twice);
+      twice.tables[1] = first;
+      expect(await refused(twice)).toMatchObject({
+        code: "validation_failed",
+        detail: { details: [expect.objectContaining({ code: "duplicate_name" })] },
+      });
+    },
+    T,
+  );
+
+  it(
+    "a link on a derived table: key_not_applicable",
+    async () => {
+      expect(
+        await refused({
+          slot: "health",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            RUNS,
+            {
+              name: "total",
+              kind: "derived",
+              description: "how far in all",
+              rule: { sql: "SELECT sum(km) AS km_total FROM runs", time_dependency: "none" },
+              fields: [{ name: "km_total", description: "how far" }],
+              link: SLEEP.link,
+            },
+          ],
+        }),
+      ).toMatchObject({
+        code: "validation_failed",
+        detail: {
+          details: [expect.objectContaining({ code: "key_not_applicable", path: "tables/1/link" })],
+        },
+      });
+    },
+    T,
+  );
+});
+
+describe("a linked table in a slot that has one already, and what a slot is made of", () => {
+  it(
+    "added to a slot: add_table, applied, the definition compiler 3 from then",
+    async () => {
+      await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [RUNS] });
+      const r = await draft({ slot: "health", base_version: 1, timezone: "UTC", tables: [SLEEP] });
+      expect(r.changes.map((c: Any) => [c.change, c.auto])).toEqual([["add_table", true]]);
+      expect(r.outcome).toBe("applied");
+      const doc = await documentNow();
+      expect(doc.tables.map((t: Any) => [t.name, t.kind])).toEqual([
+        ["runs", "base"],
+        ["sleep", "linked"],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a link on a base table: key_not_applicable; linked tables only: no base table to write to",
+    async () => {
+      expect(
+        await refused({
+          slot: "health",
+          base_version: null,
+          timezone: "UTC",
+          tables: [{ ...RUNS, link: SLEEP.link }],
+        }),
+      ).toMatchObject({
+        code: "validation_failed",
+        detail: {
+          details: [expect.objectContaining({ code: "key_not_applicable", path: "tables/0/link" })],
+        },
+      });
+      expect(
+        await refused({ slot: "health", base_version: null, timezone: "UTC", tables: [SLEEP] }),
+      ).toMatchObject({
+        code: "validation_failed",
+        detail: {
+          details: [expect.objectContaining({ code: "out_of_bounds", path: "tables" })],
+        },
+      });
+    },
+    T,
+  );
+
+  it(
+    "a unit the vocabulary does not have: the provider's defect, quantity_without_unit; nothing logged",
+    async () => {
+      answers.set("odd", {
+        outcome: "resolved",
+        resolution: {
+          ...SLEEP_V1,
+          fields: [
+            ...SLEEP_V1.fields,
+            {
+              name: "far",
+              type: "quantity",
+              unit: "furlongs-ish",
+              scale: 0,
+              description: "how far",
+            },
+          ],
+        },
+      });
+      const before = await s.store.read((tx) => readTail(tx));
+      const e = await refused({
+        slot: "health",
+        base_version: null,
+        timezone: "UTC",
+        tables: [RUNS, { ...SLEEP, link: { provider: "channels", target: "odd" } }],
+      });
+      expect(e).toBeInstanceOf(LinkedResolutionMalformed);
+      expect((e as LinkedResolutionMalformed).problem).toBe("quantity_without_unit");
+      expect(await s.store.read((tx) => readTail(tx))).toEqual(before);
     },
     T,
   );

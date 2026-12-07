@@ -55,7 +55,7 @@ function baseField(f: CompiledBaseField, tableName: (id: string) => string): Obj
  * type its provider resolved, read only; the provider's structure version and read window are the
  * compiler's, not the document's.
  */
-function linkedTable(t: CompiledLinkedTable): Obj {
+export function linkedTableDocument(t: CompiledLinkedTable): Obj {
   const field = (id: string) => t.fields.find((f) => f.id === id)?.name ?? id;
   const out: Obj = withAliases(
     { id: t.id, name: t.name, kind: "linked", description: t.description },
@@ -156,7 +156,7 @@ export function documentOf(
       t.kind === "base"
         ? baseTable(t, tableName)
         : t.kind === "linked"
-          ? linkedTable(t)
+          ? linkedTableDocument(t)
           : derivedTableDocument(t, compiled.tables, ruleText(t.id)),
     ),
   };

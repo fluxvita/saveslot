@@ -14,10 +14,12 @@ import {
   type LinkedCaller,
   type LinkedProviders,
   type LinkedResolution,
+  LinkedResolutionMalformed,
   type LinkToResolve,
   resolveLinks,
 } from "../linked/index.ts";
 import type { Visibility } from "../read/index.ts";
+import { unitOf } from "../schema/index.ts";
 import { isObject, SchemaDraftError } from "./schema-common.ts";
 
 /**
@@ -86,7 +88,15 @@ export async function resolveDraftLinks(o: {
     caller: callerOf(o.actor, o.visibility),
     links,
   });
-  if (r.ok) return r.resolutions;
+  if (r.ok) {
+    // A unit the vocabulary does not have is the provider's defect (02 «提供方给回的东西内核用不了»):
+    // the draft cannot be compiled, and nothing the caller can change would let it.
+    for (const res of r.resolutions.values())
+      for (const f of res.fields)
+        if (f.type === "quantity" && (f.unit === undefined || unitOf(f.unit) === undefined))
+          throw new LinkedResolutionMalformed("quantity_without_unit");
+    return r.resolutions;
+  }
   const f = r.failure;
   if (f.code === "unavailable")
     throw new SchemaDraftError("unavailable", `a linked table's provider: ${f.reason}`, {
