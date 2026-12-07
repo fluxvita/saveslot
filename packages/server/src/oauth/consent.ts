@@ -46,7 +46,7 @@ import {
   tokenHash,
 } from "@fluxvita/saveslot-service";
 import { HANDHELD_IMAGE } from "./handheld.ts";
-import { type KnownApps, knownApp } from "./known-apps.ts";
+import { type KnownAppNotice, type KnownApps, knownApp, noticeFor } from "./known-apps.ts";
 import { langOf, type OAuthTexts, oauthTexts } from "./texts.ts";
 
 /** The authorization page's path. */
@@ -190,6 +190,7 @@ p{margin:0}
 .fine{font-size:13px;line-height:1.55;color:#6b6b72;overflow-wrap:anywhere}
 .note{padding:12px 16px;border-radius:10px;background:#f6f4f0;font-size:14px}
 .note.bad{background:#fbe0dd}
+.notice{overflow-wrap:anywhere}
 form{display:flex;flex-direction:column;gap:16px;margin:0}
 .field{display:grid;gap:6px;font-size:13px;font-weight:700}
 input[type=text]{width:100%;font:inherit;font-size:15px;font-weight:500;color:inherit;background:#fff;border:1px solid #e6e4df;border-radius:10px;padding:11px 14px;outline:0}
@@ -416,6 +417,13 @@ interface Shown {
   readonly status?: number;
 }
 
+/** A known app's notice as HTML: every character escaped, its one link the only markup. */
+function noticeHtml(n: KnownAppNotice): string {
+  if (n.link === undefined) return escapeHtml(n.text);
+  const { at, url } = n.link;
+  return `${escapeHtml(n.text.slice(0, at))}<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>${escapeHtml(n.text.slice(at + url.length))}`;
+}
+
 /** The consent page, with a new one-time form token. */
 async function consentPage(
   ctx: ConsentContext,
@@ -439,9 +447,18 @@ async function consentPage(
   } else if (known !== undefined) {
     // An app on the deployment's list, by a host the page vouches for (05 §15 «认得出的应用»): its
     // name and icon from the list, not what the client says about itself.
+    const name = `<strong>${escapeHtml(known.name)}</strong>`;
+    const asks =
+      known.operator === undefined
+        ? t.knownAsks(name)
+        : t.knownAsksRunBy(name, `<strong>${escapeHtml(known.operator)}</strong>`);
     parts.push(
-      `<p class="sub app"><img src="${escapeHtml(known.icon)}" alt="" width="32" height="32"><span>${t.knownAsks(`<strong>${escapeHtml(known.name)}</strong>`)}</span></p>`,
+      `<p class="sub app"><img src="${escapeHtml(known.icon)}" alt="" width="32" height="32"><span>${asks}</span></p>`,
     );
+    // The deployment's notice on what the app gets and how to withdraw (05 §15): plain text, its
+    // one link the only markup.
+    const notice = noticeFor(known, t.htmlLang === "zh-CN" ? "zh" : "en");
+    if (notice !== undefined) parts.push(`<p class="note notice">${noticeHtml(notice)}</p>`);
   } else if (r.client.dynamic) {
     parts.push(`<p class="sub">${dynamicAsks(t, r.client.name, r.redirectUri)}</p>`);
     parts.push(`<p class="note">${escapeHtml(t.dynamicNote)}</p>`);
