@@ -12,8 +12,8 @@
 // Each sample's log, replayed from an empty storage, gives the same tables (`log.reconcile`).
 //
 // The shapes that must be reached are built deterministically: each fixed sample names the shapes
-// it reaches and is checked to reach them. Over the random samples, a minimum share with a transfer
-// only guards against the generator degrading as a whole.
+// it reaches and is checked to reach them. Over the random samples, a minimum number of transfers
+// only guards against the generator degrading as a whole (see MIN_TRANSFERS).
 
 import {
   catalog,
@@ -34,7 +34,23 @@ vi.setConfig({ testTimeout: 600_000 });
 fc.configureGlobal({ interruptAfterTimeLimit: 500_000, markInterruptAsFailure: true });
 
 const RUNS = propRuns(10);
-const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
+/** The random samples' seed: PROP_SEED, or one of this run's own, said when the guard fails. */
+const SEED =
+  process.env["PROP_SEED"] === undefined
+    ? Math.floor(Math.random() * 2 ** 31)
+    : Number(process.env["PROP_SEED"]);
+
+/**
+ * Transfers the random samples must reach in a run, at least: a guard against the generator
+ * degrading as a whole, set for a false failure below 1e-4 at the default 10 samples. Measured with
+ * seeds 1 to 100 at 10 samples (`JUDGE_STATS`): 658 of the 1,000 samples reached a transfer, a run
+ * at least 3 of its 10 and 4 transfers. Taking a sample to reach one with p = 0.658, a run reaches
+ * none with probability 0.342^10 ≈ 2.2e-5. Two or more would fail a run with probability ≈ 3.2e-4
+ * (no sample with a transfer, or one with exactly one: 230 of the 325 samples with any, in 500
+ * samples at one seed), above the bound, so the guard asks for one. A share of samples, as it was,
+ * failed a run with one sample of ten reaching a transfer, about 4.4e-4 a run by the same measure.
+ */
+const MIN_TRANSFERS = 1;
 const TENANT = `tn_${"8".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
 // biome-ignore lint/suspicious/noExplicitAny: receipts read loosely in a test
@@ -653,14 +669,14 @@ describe("at most one row per key (02-architecture «测试矩阵»)", () => {
         samples++;
         if ((seen["transfer"] ?? 0) + (seen["transfer_same_request"] ?? 0) > before) withTransfer++;
       }),
-      { numRuns: RUNS, ...(SEED !== undefined ? { seed: SEED } : {}) },
+      { numRuns: RUNS, seed: SEED },
     );
     if (process.env["JUDGE_STATS"]) console.log(JSON.stringify({ ...seen, samples, withTransfer }));
     // Only a guard against the generator degrading as a whole; the shapes are the fixed samples'.
-    expect({
-      share: withTransfer / samples >= 0.2 ? "at least 0.2" : withTransfer / samples,
-    }).toEqual({
-      share: "at least 0.2",
-    });
+    const transfers = (seen["transfer"] ?? 0) + (seen["transfer_same_request"] ?? 0);
+    expect(
+      transfers,
+      `transfers in ${samples} random samples, seed ${SEED} (PROP_SEED=${SEED} gives them again)`,
+    ).toBeGreaterThanOrEqual(MIN_TRANSFERS);
   });
 });
