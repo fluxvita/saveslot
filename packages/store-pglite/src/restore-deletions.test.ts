@@ -15,11 +15,15 @@ import {
   createOpsContext,
   createTenant,
   type DeletionEntry,
+  pending,
   previewDeletion,
+  query,
   RestoreError,
   readEvents,
   readTail,
   reconcileDeletionRegistry,
+  reconcileLog,
+  resolve,
   restoreTenant,
   schemaDraft,
   type TenantStore,
@@ -39,6 +43,7 @@ const LATER = "2026-11-12T09:00:00.000Z" as never;
 
 let live: ReusableStore;
 let put: ReusableStore;
+let scratch: ReusableStore;
 let dir: string;
 let anchor: AnchorStore;
 const ctx = () =>
@@ -57,10 +62,12 @@ const ctx = () =>
 beforeAll(async () => {
   live = await openReusable("saveslot-restore-deletions-live-");
   put = await openReusable("saveslot-restore-deletions-put-");
+  scratch = await openReusable("saveslot-restore-deletions-scratch-");
 }, T);
 afterAll(async () => {
   await live?.close();
   await put?.close();
+  await scratch?.close();
 }, T);
 beforeEach(async () => {
   await live.reset();
@@ -79,6 +86,14 @@ beforeEach(async () => {
           description: "one row per lunch",
           time: { type: "none" },
           fields: [{ name: "amount", type: "text", required: true, description: "what it cost" }],
+        },
+        {
+          name: "people",
+          kind: "base",
+          description: "one row per person met",
+          time: { type: "none" },
+          duplicate_keys: [["name"]],
+          fields: [{ name: "name", type: "text", required: true, description: "who" }],
         },
       ],
     },
@@ -190,6 +205,20 @@ const sourceState = (store: TenantStore, id: string) =>
       ).rows[0]?.deletion_state,
   );
 
+/** The lunches `store` reads now (`query`): what a person sees of the deleted value. */
+const lunches = async (store: TenantStore) =>
+  (
+    (await query(store, ctx(), { table: "lunches" })) as unknown as {
+      rows: { values: { amount: string } }[];
+    }
+  ).rows.map((r) => r.values.amount);
+
+/** The restored log, made up, replayed from empty gives the same tables (K12). */
+async function replaysTheSame(store: TenantStore) {
+  await scratch.reset();
+  expect((await reconcileLog({ live: store, scratch: scratch.store })).mismatches).toEqual([]);
+}
+
 /** The next opening of the restored tenant reconciles quietly: nothing corrected, no restore. */
 async function quietOpen(store: TenantStore) {
   const before = await anchor.read(TENANT);
@@ -210,8 +239,12 @@ describe("a confirmation the backup lacks", () => {
       const entry = await confirmed([lunch]);
       const store = await putBack(b);
       expect(await sourceState(store, lunch)).toBe("present");
+      expect(await lunches(store)).toEqual(["lunch was 45"]);
 
       const r = await restore(store);
+      // Deleted again: the value is read no more, and the made-up log replays to the same tables.
+      expect(await lunches(store)).toEqual([]);
+      await replaysTheSame(store);
       expect(r.deletions).toEqual({
         confirmed: [entry.deletion],
         cancelled: [],
@@ -328,6 +361,33 @@ describe("nothing of the deletion in the backup (03-deletion «恢复时不在�
   );
 
   it(
+    "cancelled in the registry, its source in the backup, confirmed and withdrawn after it: marked, no event, the value stays",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const b = await backup();
+      const entry = await withdrawn(await confirmed([lunch]));
+      const store = await putBack(b);
+
+      const r = await restore(store);
+      expect(r.deletions).toEqual({
+        confirmed: [],
+        cancelled: [],
+        marked: [entry.deletion],
+        corrected: [],
+      });
+      // A withdrawal is not undone: nothing appended, the source and its value as the person left them.
+      expect(await deletionEvents(store, r.restoredSeq)).toEqual([]);
+      expect(await sourceState(store, lunch)).toBe("present");
+      expect(await lunches(store)).toEqual(["lunch was 45"]);
+      expect((await anchor.read(TENANT)).deletions).toEqual([
+        { ...entry, absentAtRestore: r.restoreCount },
+      ]);
+      await quietOpen(store);
+    },
+    T,
+  );
+
+  it(
     "a second restore, of a backup from before the first: the mark records the second",
     async () => {
       const b = await backup();
@@ -348,6 +408,67 @@ describe("nothing of the deletion in the backup (03-deletion «恢复时不在�
   );
 });
 
+describe("a confirmation this version refuses on the restored log", () => {
+  it(
+    "refuses the restore as a whole before anything is written: a flagged item kept after the backup",
+    async () => {
+      const met = (text: string) =>
+        write(live.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text }],
+          ops: [{ table: "people", intent: "insert", set: { name: "Ana" } }],
+        }) as unknown as Promise<{ pending?: { id: string; type: string }[] }>;
+      await met("met Ana at the gym");
+      const second = await met("met Ana again at work");
+      const item = second.pending?.[0];
+      expect(item?.type).toBe("flagged");
+      const b = await backup();
+      // After the backup: the flagged row kept, then the second sentence deleted (the live tenant
+      // takes it: the item is closed).
+      const detail = (await pending(live.store, ctx(), { id: item?.id as string })) as {
+        item_ver: string;
+      };
+      await resolve(live.store, ctx(), {
+        id: item?.id as string,
+        decision: "keep",
+        item_ver: detail.item_ver,
+      } as never);
+      const source = await live.store.read(
+        async (tx) =>
+          (
+            await tx.query<{ source_id: string }>(
+              `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+               WHERE c.path = 'text' AND c.body LIKE '%again at work%'`,
+            )
+          ).rows[0]?.source_id as string,
+      );
+      const entry = await confirmed([source]);
+      const store = await putBack(b);
+      const end = (await store.read((tx) => readTail(tx)))?.seq;
+      const before = await anchor.read(TENANT);
+
+      // In the restored log the item is still open: confirming the deletion again would touch it,
+      // a shape this version refuses. Found before the restore writes anything.
+      const e = await restore(store).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RestoreError);
+      expect(e).toMatchObject({
+        code: "deletion_again_not_implemented",
+        deletions: [entry.deletion],
+        kind: "pending_items_touched",
+      });
+      expect((await store.read((tx) => readTail(tx)))?.seq).toBe(end);
+      // No marker set, no restore counted, the registry as it was: the tenant is as it was put back.
+      expect(await anchor.read(TENANT)).toEqual(before);
+      // Again: the same answer, still nothing written.
+      await expect(restore(store)).rejects.toMatchObject({
+        code: "deletion_again_not_implemented",
+      });
+      expect((await store.read((tx) => readTail(tx)))?.seq).toBe(end);
+    },
+    T,
+  );
+});
+
 describe("a withdrawal the backup lacks, and the registry behind the log", () => {
   it(
     "cancelled in the registry, pending in the backup: withdrawn again, what was withdrawn stays",
@@ -358,8 +479,12 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
       const cancelled = await withdrawn(entry);
       const store = await putBack(b);
       expect(await sourceState(store, lunch)).toBe("pending_deletion");
+      expect(await lunches(store)).toEqual([]);
 
       const r = await restore(store);
+      // Withdrawn again: the value is read again, and the made-up log replays to the same tables.
+      expect(await lunches(store)).toEqual(["lunch was 45"]);
+      await replaysTheSame(store);
       expect(r.deletions).toEqual({
         confirmed: [],
         cancelled: [entry.deletion],
@@ -417,6 +542,78 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
       expect(e).toMatchObject({ code: "registry_log_impossible", deletions: [entry.deletion] });
       expect(await anchor.read(TENANT)).toEqual(before);
       expect((await store.read((tx) => readTail(tx)))?.seq).toBe(b);
+    },
+    T,
+  );
+
+  it(
+    "executed in the registry, pending in the backup: refused before anything changes",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const entry = await confirmed([lunch]);
+      const b = await backup();
+      // No operation executes a deletion yet: the registry says it ran after the backup.
+      await anchor.putDeletion(TENANT, { ...entry, state: "executed" });
+      const store = await putBack(b);
+      const before = await anchor.read(TENANT);
+      const e = await restore(store).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RestoreError);
+      expect(e).toMatchObject({
+        code: "deletion_backfill_not_implemented",
+        deletions: [entry.deletion],
+      });
+      expect(await anchor.read(TENANT)).toEqual(before);
+      expect((await store.read((tx) => readTail(tx)))?.seq).toBe(b);
+    },
+    T,
+  );
+
+  it(
+    "an executed entry whose position still holds content: refused before anything changes",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const b = await backup();
+      const store = await putBack(b);
+      // An executed entry whose source the restored log has not, and one of whose positions holds
+      // content there (a registry no timeline of this version leaves; held as 02 §8 checks it).
+      const held = await store.read(
+        async (tx) =>
+          (
+            await tx.query<{ seq: unknown }>("SELECT seq FROM sources WHERE source_id = $1", [
+              lunch,
+            ])
+          ).rows[0]?.seq,
+      );
+      const id = `pi_${"7".repeat(16)}` as DeletionEntry["deletion"];
+      await anchor.putDeletion(TENANT, {
+        deletion: id,
+        kind: "privacy",
+        state: "executed",
+        dueAt: NOW as never,
+        confirmedSeq: (b + 1000) as never,
+        sources: [(b + 999) as never],
+        positions: [{ seq: Number(held), path: "text" }] as never,
+      });
+      const before = await anchor.read(TENANT);
+      const e = await restore(store).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RestoreError);
+      expect(e).toMatchObject({ code: "positions_not_cleared", deletions: [id] });
+      expect(await anchor.read(TENANT)).toEqual(before);
+      expect((await store.read((tx) => readTail(tx)))?.seq).toBe(b);
+    },
+    T,
+  );
+
+  it(
+    "a mark an earlier restore left, on an entry with nothing to do now: dropped",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const entry = await confirmed([lunch]);
+      const b = await backup();
+      await anchor.putDeletion(TENANT, { ...entry, absentAtRestore: 1 });
+      const r = await restore(await putBack(b));
+      expect(r.deletions).toEqual({ confirmed: [], cancelled: [], marked: [], corrected: [] });
+      expect((await anchor.read(TENANT)).deletions).toEqual([entry]);
     },
     T,
   );

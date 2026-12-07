@@ -39,9 +39,11 @@ import { OpsError } from "./errors.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
 import {
   type DeletionsReapplied,
+  heldBeforehand,
   RestoreDeletionsError,
   reapplyDeletions,
   restoreRowsOf,
+  trialDeletions,
 } from "./restore-deletions.ts";
 
 export type RestoreErrorCode =
@@ -55,7 +57,15 @@ export type RestoreErrorCode =
    * executed in the other).
    */
   | "registry_log_impossible"
-  /** After step 4, an executed deletion's content is still in the log. */
+  /**
+   * A confirmation or withdrawal step 4 would make again on the restored log is one this version
+   * refuses (its kind in `kind`): found by trying step 4 before anything is written.
+   */
+  | "deletion_again_not_implemented"
+  /**
+   * An executed deletion's content is in the log: checked before anything is written (the entries
+   * executed and those step 4 marks so), and again after step 4.
+   */
   | "positions_not_cleared"
   /** An import is in progress: it re-enters first (`openTenant` step 1). */
   | "import_in_progress"
@@ -64,13 +74,21 @@ export type RestoreErrorCode =
 
 export class RestoreError extends Error {
   readonly code: RestoreErrorCode;
-  /** The deletions the refusal is about, for the two codes of the registry. */
+  /** The deletions the refusal is about, for the codes of the registry. */
   readonly deletions: readonly string[];
-  constructor(code: RestoreErrorCode, message: string, deletions: readonly string[] = []) {
+  /** For `deletion_again_not_implemented`: the shape this version refuses. */
+  readonly kind: string | undefined;
+  constructor(
+    code: RestoreErrorCode,
+    message: string,
+    deletions: readonly string[] = [],
+    kind?: string,
+  ) {
     super(message);
     this.name = "RestoreError";
     this.code = code;
     this.deletions = deletions;
+    this.kind = kind;
   }
 }
 
@@ -165,6 +183,31 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
       "the deletion registry has executed deletions the restored log has not executed; making them up is not implemented yet",
       stop("not_implemented"),
     );
+  }
+  const held = await heldBeforehand(o);
+  if (held.length > 0) {
+    throw new RestoreError(
+      "positions_not_cleared",
+      "an executed deletion's content is in the restored log",
+      held,
+    );
+  }
+  // Step 4 tried on the restored log and rolled back: a confirmation or withdrawal this version
+  // refuses stops the restore here, before anything is written, not halfway through it.
+  const refused = await trialDeletions(o);
+  if (refused !== undefined) {
+    throw refused.kind === "registry_log_impossible"
+      ? new RestoreError(
+          "registry_log_impossible",
+          "the deletion registry and the restored log have a combination no timeline leaves",
+          [refused.deletion],
+        )
+      : new RestoreError(
+          "deletion_again_not_implemented",
+          `confirming or withdrawing a deletion again on the restored log is not implemented for this shape (${refused.kind})`,
+          [refused.deletion],
+          refused.kind,
+        );
   }
 
   const resumed = before.restoreInProgress !== undefined;
