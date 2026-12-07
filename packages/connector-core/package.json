@@ -33,6 +33,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "0.5.16",
     "@fluxvita/saveslot-connector-ts": "workspace:*",
+    "@fluxvita/saveslot-contract": "workspace:*",
     "@types/pg": "8.23.1",
     "pg": "8.23.1"
   },

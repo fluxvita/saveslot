@@ -243,6 +243,9 @@ importers:
       '@fluxvita/saveslot-connector-ts':
         specifier: workspace:*
         version: link:../connector-ts
+      '@fluxvita/saveslot-contract':
+        specifier: workspace:*
+        version: link:../contract
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
