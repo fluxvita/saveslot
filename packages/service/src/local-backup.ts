@@ -160,6 +160,16 @@ export function localBackupBeforeUpgrade(
   };
 }
 
+/**
+ * Free space left for the upgrade itself, in data directories (02-architecture §8 «空间»): its new
+ * tables and indexes, the rows it rewrites, and its write-ahead log, which PGlite keeps for the whole
+ * step (no checkpoint inside its one transaction); the old log tables are freed only at the commit.
+ * Measured for the step from format 5 to 6 on a synthetic store of the log alone (60,000 events,
+ * 900,000 blocks; the log is the most of a home, and the step copies all of it): 322 MB before, a
+ * peak of 1,045 MB, so 2.24 times the directory more, 528 MB of it WAL. Three keeps a margin above it.
+ */
+export const UPGRADE_ROOM_FACTOR = 3;
+
 async function backUp(o: LocalBackupOptions, ahead: UpgradeAheadOf): Promise<void> {
   const fields = { from: ahead.from, to: ahead.to };
   const control = controlDir(o.home);
@@ -167,9 +177,9 @@ async function backUp(o: LocalBackupOptions, ahead: UpgradeAheadOf): Promise<voi
   const partial = `${done}.partial`;
   const parent = dirname(done);
   const freeOf = async (path: string) => (o.freeBytes ?? freeBytes)(path);
-  // The upgrade itself (its new indexes, the rows it rewrites, its WAL): as much again as the data
-  // directory, on its file system, whatever is done about the backup.
+  // The upgrade itself, on the data directory's file system, whatever is done about the backup.
   const dataBytes = await treeBytes(ahead.dir);
+  const upgradeBytes = UPGRADE_ROOM_FACTOR * dataBytes;
   const room = async (needs: readonly { path: string; bytes: number }[]) => {
     for (const n of needs) {
       const free = await freeOf(n.path);
@@ -184,7 +194,7 @@ async function backUp(o: LocalBackupOptions, ahead: UpgradeAheadOf): Promise<voi
   // A copy a crash left is never a backup: gone first, whatever follows.
   await rm(partial, { recursive: true, force: true });
   if (o.skip === true) {
-    await room([{ path: ahead.dir, bytes: dataBytes }]);
+    await room([{ path: ahead.dir, bytes: upgradeBytes }]);
     o.onEvent?.("upgrade_backup_skipped", fields);
     return;
   }
@@ -205,17 +215,17 @@ async function backUp(o: LocalBackupOptions, ahead: UpgradeAheadOf): Promise<voi
         { differs },
       );
     }
-    await room([{ path: ahead.dir, bytes: dataBytes }]);
+    await room([{ path: ahead.dir, bytes: upgradeBytes }]);
     o.onEvent?.("upgrade_backup_reused", fields);
     return;
   }
   const backupBytes = dataBytes + (await treeBytes(control));
   await room(
     (await stat(parent)).dev === (await stat(ahead.dir)).dev
-      ? [{ path: parent, bytes: backupBytes + dataBytes }]
+      ? [{ path: parent, bytes: backupBytes + upgradeBytes }]
       : [
           { path: parent, bytes: backupBytes },
-          { path: ahead.dir, bytes: dataBytes },
+          { path: ahead.dir, bytes: upgradeBytes },
         ],
   );
   await mkdir(partial, { mode: 0o700 });

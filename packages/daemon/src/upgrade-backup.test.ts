@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { treeDigest, upgradeBackupDir } from "@fluxvita/saveslot-service";
+import { treeDigest, UPGRADE_ROOM_FACTOR, upgradeBackupDir } from "@fluxvita/saveslot-service";
 import { createLocalHome } from "@fluxvita/saveslot-service/testing";
 import type { PgliteBackendOptions } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -407,10 +407,12 @@ describe("the backup before an upgrade", () => {
     expect(lineOf(lines, "failed")).toContain("backup=copy_failed code=EIO");
   });
 
-  it("the space check counts the upgrade's own room besides the backup's", async () => {
+  it("the space check counts the upgrade's own room besides the backup's: three data directories", async () => {
     const h = home();
-    const data = bytesOf(join(h, "data"));
-    const backup = data + bytesOf(join(h, "control"));
+    expect(UPGRADE_ROOM_FACTOR).toBe(3);
+    const dataDir = bytesOf(join(h, "data"));
+    const backup = dataDir + bytesOf(join(h, "control"));
+    const data = UPGRADE_ROOM_FACTOR * dataDir;
     const lines: string[] = [];
     // Room for the backup, and for the upgrade but one byte.
     const s = await service(h, [STEP()], lines, { freeBytes: () => backup + data - 1 });
