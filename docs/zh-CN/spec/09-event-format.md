@@ -632,6 +632,13 @@
 
 所以 `v` = 2 的事件里两种 `compiler` 都可能出现：去掉 slot 的说明时有 slot 一级的 `change_description`，定义里却没有 `description`，`compiler` 仍是 1。只认 `v` = 1 的内核读到 `v` = 2 的这条事件时停下，不跳过（§1.6）：写过 slot 说明的日志，不认识它的旧版本重放、导入、恢复不了。0.3.x 已有 §1.6 最后一条的区分，在这条事件上报「版本不认识」（`unknown_version`），导入报 `newer_version`。没有这条区分的更早内核（0.2.x 及以前）报的是「事件不合法」（`header.v: unknown format version`），导入报的 `import_rejected` 也不是 `newer_version`：这里它的意思是要换更新的版本，不是日志坏了。`apply` 对两个 `v` 的处理相同：slot 的说明只供读取，不参与任何判定，也不参与重放的计算。
 
+**`v` = 3：外部只读表。** 用到下面任何一样的，这条事件是 `v` = 3（它也可以同时有上面 `v` = 2 的两样）：
+
+- `compiled.tables` 里有外部只读表（`kind: "linked"`，§7）；
+- `changes` 里有 `change_link_target`（改外部只读表的指向）。
+
+定义里有外部只读表时 `compiler` 为 3，不论带不带 slot 的 `description`；没有外部只读表的定义照旧为 1 或 2，所在事件照旧为 `v` = 1 或 2，字节不变。`change_link_target` 只出现在定义里还有外部只读表的时候，所以 `v` = 3 与 `compiler` 为 3 总是一起出现；删掉 slot 里最后一张外部只读表的那一版，定义里已没有它，`changes` 里也没有 `change_link_target`，照旧是 `v` = 1 或 2。旧的 `apply` 遇到 `v` = 3 或不认识的 `compiler` 都停下（§1.6），不会认得 `compiler` 却不认得 `kind`；导入报 `newer_version`。外部只读表的行不在日志里，重放只用 `compiled` 里它的定义，不需要提供方。`schema.draft_submitted` 不升 `v`：重放只用 `compiled`。
+
 `changes` 是一个数组，每项的键与契约的 `SchemaChange`（[`04-contract-types.md`](04-contract-types.md) 5.3）逐个相同，只有一处不同：`target` 里的表、字段写 ID 不写名字（名字是用户写的文字，不进元数据块）。
 
 ```json
@@ -1830,19 +1837,19 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 | 位置 | 键 | 含义 |
 |---|---|---|
-| 顶层 | `compiler` | 编译器输出格式的版本。定义的结构有不兼容变化时加 1；`apply` 遇到不认识的值停止。分工：事件的 `v` 管 `schema.compiled` 这条事件有哪些块、块里有哪些键；`compiler` 管 `compiled` 块内部这份定义的结构与编译规则（同一份草稿编译出什么）。给定义新增键（如字段的 `offset`、多字段的 `migrate`）时两者都加一。取值：1；带 slot 的 `description` 的定义为 2，不带的照旧为 1 |
+| 顶层 | `compiler` | 编译器输出格式的版本。定义的结构有不兼容变化时加 1；`apply` 遇到不认识的值停止。分工：事件的 `v` 管 `schema.compiled` 这条事件有哪些块、块里有哪些键；`compiler` 管 `compiled` 块内部这份定义的结构与编译规则（同一份草稿编译出什么）。给定义新增键（如字段的 `offset`、多字段的 `migrate`）时两者都加一。取值：1；带 slot 的 `description` 的定义为 2，不带的照旧为 1；有外部只读表的定义为 3，不论带不带 `description`（§5.5） |
 | | `rsql` | 编译这一版时用的受限 SQL 白名单版本（如 `rsql@1`，[`03-data-model/11-restricted-sql.md`](03-data-model/11-restricted-sql.md)「白名单的版本与变更」）。这一版的 `migrate` / `backfill` 表达式按它求值，重放也按它。派生规则各自另记（`rule.rsql`）。内核保留旧版本的行为；白名单改变了已有项的行为就出新版本。内核不认识的版本：`apply` 停止（§1.6） |
 | | `slot`、`name`、`sv`、`timezone` | slot ID、名称、这一版的版本号、时区 |
 | | `description` | slot 的说明，可缺：schema 文档里没写就不出现（不写空串）。带它的定义 `compiler` 为 2，所在的 `schema.compiled` 为 `v` = 2（§5.5）。只供读取，不参与判定与重放的计算 |
 | | `tables` | **这一版里全部的表**（不只是改动的），每张给完整定义。重放时只凭这一块就能解释这一版的全部写入 |
-| 表 | `id`、`name`、`kind`、`description` | 都必有。`kind`：`base` / `derived`。`description` 在表、基础表字段、派生字段上都必有（schema 文档里说明是必填的，编译时缺了就不通过） |
+| 表 | `id`、`name`、`kind`、`description` | 都必有。`kind`：`base` / `derived` / `linked`。`description` 在表、基础表字段、派生字段上都必有（schema 文档里说明是必填的，编译时缺了就不通过） |
 | | `aliases` | 别名：字符串数组，可缺。给 Agent 看的说法，不参与名字解析。基础表、派生表都可以有 |
 | | `time` | `{"type": "none"}` / `{"type": "event", "field": <字段 ID>}` / `{"type": "state", "granularity": "date" \| "instant"}`。事件类表的 `field` 是本表一个必填的 `date` 或 `zoned_datetime` 字段 |
 | | `entity_key` | 状态类表的自然键：字段 ID 数组，可缺；给出时非空，各键字段都必填 |
 | | `together` | 字段组：字段 ID 数组的数组。同组字段是一个冲突单元，所以一个字段至多在一个组里，每组至少两个字段 |
 | | `duplicate_keys` | 疑似重复的判据：字段 ID 数组的数组。只出现在事件类表与无时间表上（状态类表不声明它，见 [`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「疑似重复」） |
 | | `external_key` | 来源键：字段 ID 数组（1–4 个），可缺。只出现在事件类表与无时间表上；键字段不出现在 `together` 里 |
-| | `physical` | `{"table": <物理表名>, "since": <整数>}`。`since` 是这张物理表最初建于哪个版本；与本版 `sv` 相同时可省，表示本版新建（新增的表、重建的表、从未被写入而改了结构的表） |
+| | `physical` | 基础表与派生表必有，外部只读表没有（它没有物理表）。`{"table": <物理表名>, "since": <整数>}`。`since` 是这张物理表最初建于哪个版本；与本版 `sv` 相同时可省，表示本版新建（新增的表、重建的表、从未被写入而改了结构的表） |
 | 基础表的字段 | `id`、`name`、`type`、`description`、`required` | 前四个必有；`required` 只在为 `true` 时出现，缺省即可选 |
 | | `aliases` | 别名，同表的 `aliases` |
 | | `min`、`max` | 十进制字符串 |
@@ -1853,6 +1860,9 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | | `migrate` | 这一版对该字段做的确定性转换：`{"sql": <按上一版的表 ID、字段 ID 绑定的表达式>}`。第一版表达式里只能出现本字段在上一版里的 ID 与常量；只对带值的项求值。同量纲换单位不写 `migrate`，按新旧单位换算（[`03-data-model/07`](03-data-model/07-schema-evolution.md)「确定性转换怎么重放」） |
 | | `backfill` | 收紧约束时对违反行的补值：`{"sql": …}`（同样只引用本字段；只对有旧值的位置求值）或 `{"const": <值>}`（没有旧值的位置只有它给值；新增必填字段、可选改必填一律必须是这一种，不看表里有没有行）。两种形式不同时出现 |
 | | `from` | 这一版的该字段在上一版里对应的字段 ID（改名、换类型时）。新增字段没有 |
+| 外部只读表 | `link` | `{"provider", "target", "structure_version", "default_window_days"?}`：提供方的名字、对内核不透明的指向、提供方给的结构版本、缺省读取窗口（整天数，可缺）。都取自提交时向提供方的解析（[`02-architecture.md`](02-architecture.md)「外部只读表的提供方」），重放照记下的用 |
+| | `time` | `{"type": "none"}` / `{"type": "event", "field": <字段 ID>}`，没有状态类。事件类的 `field` 是本表一个 `date` 或 `zoned_datetime` 字段 |
+| 外部只读表的字段 | `id`、`name`、`type`、`description`、`aliases`、`values`、`unit`、`precision` | 同基础表的字段，取自提供方的解析；没有 `required`、`min`、`max`、`ref`、`migrate`、`backfill`、`from`。外部只读表上没有 `entity_key`、`together`、`duplicate_keys`、`external_key` |
 | 派生表 | `rule.id`、`rule.version` | 规则 ID 与版本。规则文本或它依赖的字段定义有变化时版本加 1 |
 | | `rule.rsql` | 这条规则编译时用的白名单版本。规则按它求值，重放也按它。一条规则只在它因别的原因重新编译时才换用当前白名单版本；没被改到的规则一直按记下的版本求值，原样抄进之后各版的 `compiled`。所以同一份 `compiled` 里的规则可以停在不同版本，与顶层 `rsql` 也可以不同。换用时，用到受影响项的规则版本加 1。内核不认识的版本：`apply` 停止（§1.6） |
 | | `rule.sql` | 按表 ID、字段 ID 绑定后的受限 SQL，输出列名是派生字段 ID |
@@ -1869,7 +1879,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 ## 8. 导出文件
 
-导出 = 这个租户的全部事件，从 `seq` 1 起（续传时从 `after` 之后起），按 `seq` 升序。读取记录、控制面、物化状态都不在其中。
+导出 = 这个租户的全部事件，从 `seq` 1 起（续传时从 `after` 之后起），按 `seq` 升序。读取记录、控制面、物化状态都不在其中。外部只读表只随 `schema.compiled` 带走定义，不带行：行不在日志里，导入时内核也没有地方放它；要导出「全部数据」，由托管方把内核的导出与提供方自己的导出一起交给用户。
 
 - 文件是 **NDJSON**：每行一个 JSON 对象，UTF-8，行尾 `0x0A`。每行本身按 JCS 序列化：一行不等于它自己的 JCS 序列化（别的空白、行尾、键序，同一个键出现两次），导入按格式不认识拒绝。一行至多 16 MiB（按字节；远在任何一条事件之上），超过的导入报 `too_large`（`import_line`）。
 - **第一行是清单**，之后每行一个事件。
