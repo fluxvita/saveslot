@@ -2204,7 +2204,7 @@ interface ChannelsTablesResult {
     fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
     time: { type: "event"; field: FieldName } | { type: "none" };
     structure_version: string;
-    default_window_days?: number;
+    default_window_hours?: number;
     /** The linked tables of this tenant that already point to it, in the slots the credential sees; an empty array when none. */
     registered: Array<{
       slot: SlotName;
