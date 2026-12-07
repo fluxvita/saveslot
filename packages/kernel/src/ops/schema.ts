@@ -4,9 +4,11 @@ import type {
   JsonValue,
   SchemaChangeRecord,
   SlotId,
+  TenantId,
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, compiledEventVersion } from "@fluxvita/saveslot-contract-core";
-import { ApplyError, applyEvents, eventsOf, internalDetailOf } from "../apply/index.ts";
+import { ApplyError, applyEvents, eventsOf, fold, internalDetailOf } from "../apply/index.ts";
+import { type LinkedProviders, NO_LINKED_PROVIDERS } from "../linked/index.ts";
 import {
   appendOperation,
   type EffectSlot,
@@ -15,6 +17,7 @@ import {
   restoresAt,
   restoresOf,
 } from "../log/index.ts";
+import { visibleSlots } from "../read/index.ts";
 import { evaluationRefusal, loadRsql, RULESET_VERSION } from "../rules/index.ts";
 import {
   changesByName,
@@ -40,6 +43,7 @@ import {
   tag,
   unusedSlotId,
 } from "./schema-common.ts";
+import { resolveDraftLinks } from "./schema-linked.ts";
 
 export type { SchemaChangeReceipt } from "./schema-change.ts";
 export { type SchemaChange, SchemaDraftError } from "./schema-common.ts";
@@ -128,6 +132,8 @@ export async function schemaDraft(
   store: TenantStore,
   ctx: OpsContext,
   params: unknown,
+  /** The providers of linked tables the deployment configures; none by default. */
+  opts: { readonly linked?: LinkedProviders } = {},
 ): Promise<SchemaDraftReceipt | SchemaChangeReceipt> {
   if (!isObject(params)) throw invalid("malformed", "");
   for (const k of Object.keys(params)) if (!PARAM_KEYS.has(k)) throw invalid("malformed", k);
@@ -154,6 +160,28 @@ export async function schemaDraft(
   // Rules are compiled by the restricted SQL parser: loaded only when the document has them.
   const tables = isObject(document) && Array.isArray(document["tables"]) ? document["tables"] : [];
   if (tables.some((t) => isObject(t) && own(t, "rule"))) await loadRsql();
+  // The linked tables it adds or re-points, resolved with their providers once, outside the write
+  // transaction (./schema-linked.ts); the slot's definition read first, to leave out those it has
+  // as they are. The compiler takes the resolutions with its part for linked tables.
+  const linkedResolutions = tables.some((t) => isObject(t) && t["kind"] === "linked")
+    ? await resolveDraftLinks({
+        document,
+        current:
+          changing && isObject(document) && typeof document["slot"] === "string"
+            ? await store.read(async (tx) => {
+                const name = document["slot"] as string;
+                return (await visibleSlots(tx, ctx.visibility)).find(
+                  (s) => fold(s.name) === fold(name),
+                )?.compiled;
+              })
+            : undefined,
+        providers: opts.linked ?? NO_LINKED_PROVIDERS,
+        tenant: ctx.tenant as TenantId,
+        actor: ctx.actor,
+        visibility: ctx.visibility,
+      })
+    : new Map();
+  void linkedResolutions;
 
   return store.write(async (tx) => {
     // The request key, as the write's (04-contract §14).

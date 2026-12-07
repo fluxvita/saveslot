@@ -23,7 +23,12 @@ const kernelOuterIsTheContracts: {
       ? true
       : false
     : false;
-} = { not_in_this_version: true, handle_expired: true, insufficient_scope: true };
+} = {
+  not_in_this_version: true,
+  handle_expired: true,
+  insufficient_scope: true,
+  unavailable: true,
+};
 void kernelOuterIsTheContracts;
 
 export type { ErrorCode };

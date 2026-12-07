@@ -1,0 +1,104 @@
+// The linked tables a schema draft adds or re-points (docs/zh-CN/spec/03-data-model/
+// 07-schema-evolution.md «外部只读表的改动»; 02-architecture.md §4 «外部只读表的提供方»): found in
+// the draft as it was sent, before the write transaction; the submitter's range checked for them;
+// their targets resolved with the providers once. A linked table listed as the slot has it (the
+// same provider and target), as `catalog` gives it, is no change and not resolved again, so a draft
+// that only adds a base table does not depend on the provider being there.
+//
+// The draft's form is not checked here: what is not a table with a `link` of two strings is left
+// to the compiler, which refuses it.
+
+import type { CompiledSchema, TenantId } from "@fluxvita/saveslot-contract-core";
+import { fold } from "../apply/index.ts";
+import {
+  type LinkedCaller,
+  type LinkedProviders,
+  type LinkedResolution,
+  type LinkToResolve,
+  resolveLinks,
+} from "../linked/index.ts";
+import type { Visibility } from "../read/index.ts";
+import { isObject, SchemaDraftError } from "./schema-common.ts";
+
+/**
+ * The linked tables of `document` to resolve: each a table of `kind: "linked"` whose `link` names a
+ * provider and a target, unless `current` has it (by its `id`, else its name) with the same ones.
+ */
+export function linksToResolve(
+  document: unknown,
+  current: CompiledSchema | undefined,
+): LinkToResolve[] {
+  if (!isObject(document) || !Array.isArray(document["tables"])) return [];
+  const out: LinkToResolve[] = [];
+  document["tables"].forEach((t, i) => {
+    if (!isObject(t) || t["kind"] !== "linked" || !isObject(t["link"])) return;
+    const { provider, target } = t["link"];
+    if (typeof provider !== "string" || typeof target !== "string") return;
+    const id = t["id"];
+    const name = t["name"];
+    const was = current?.tables.find((x) =>
+      typeof id === "string"
+        ? x.id === id
+        : typeof name === "string" && fold(x.name) === fold(name),
+    );
+    if (was?.kind === "linked" && was.link.provider === provider && was.link.target === target)
+      return;
+    out.push({ path: `tables/${i}`, provider, target });
+  });
+  return out;
+}
+
+/** Who submits, as a provider is told: a user session or a connection, and its range. */
+export function callerOf(actor: string, visibility: Visibility): LinkedCaller {
+  return {
+    principal: actor as LinkedCaller["principal"],
+    kind: actor.startsWith("u_") ? "user" : "connection",
+    allSlots: visibility.kind === "all",
+  };
+}
+
+/**
+ * The resolutions of the linked tables `document` adds or re-points, by their path
+ * (`tables/<i>`); none when it has none. Throws the contract's error when the submitter's range is
+ * limited (`insufficient_scope`, `all_slots`: such a table would widen what it reads) or a target
+ * does not resolve.
+ */
+export async function resolveDraftLinks(o: {
+  readonly document: unknown;
+  /** The slot's definition now, when the draft changes one the caller can see. */
+  readonly current: CompiledSchema | undefined;
+  readonly providers: LinkedProviders;
+  readonly tenant: TenantId;
+  readonly actor: string;
+  readonly visibility: Visibility;
+}): Promise<ReadonlyMap<string, LinkedResolution>> {
+  const links = linksToResolve(o.document, o.current);
+  if (links.length === 0) return new Map();
+  if (o.visibility.kind !== "all")
+    throw new SchemaDraftError(
+      "insufficient_scope",
+      "adding or re-pointing a linked table needs every slot in range",
+      { required_scope: "all_slots" },
+    );
+  const r = await resolveLinks({
+    providers: o.providers,
+    tenant: o.tenant,
+    caller: callerOf(o.actor, o.visibility),
+    links,
+  });
+  if (r.ok) return r.resolutions;
+  const f = r.failure;
+  if (f.code === "unavailable")
+    throw new SchemaDraftError("unavailable", `a linked table's provider: ${f.reason}`, {
+      reason: f.reason,
+      ...(f.reason === "linked_unreachable" ? { retry_after: f.retry_after } : {}),
+    });
+  throw new SchemaDraftError("validation_failed", "a linked table's target does not resolve", {
+    reason: "schema",
+    details: f.details.map((d) =>
+      d.code === "link_refused"
+        ? { path: d.path, code: d.code, provider_reason: d.reason }
+        : { path: d.path, code: d.code },
+    ),
+  });
+}
