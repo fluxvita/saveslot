@@ -338,7 +338,14 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
   - 每个请求以 `Authorization: Bearer <服务密钥>` 带密钥。提供方拒绝这个密钥（401、403）是部署的配置问题，用到它的调用答 `internal`，服务日志写明。
   - 等待 5 秒（初值，08）。没有回答、连不上、5xx、429 都按取不到（`linked_unreachable`），`retry_after` 取提供方的 `Retry-After`，限在 1 秒到 1 小时之间，没给就是 30 秒。
   - **能力交换**：每个提供方在本进程里第一次被用到时问一次它支持的接口版本与调用（`GET /capabilities`），结果缓存在进程里 10 分钟（初值，08），多进程各自缓存。提供方对某个调用回「不认识」（404、501）时立刻重问一次：同一个提供方在缓存过期之前，因此至多立刻重问一次，免得一个坏掉的提供方让每次调用都多一次往返；重问之后仍不支持，才报 `linked_unsupported`。问不到按 `linked_unreachable`，失败不缓存。能力的应答也是外来内容：接口版本与调用名照本进程认识的白名单取，认不出的忽略，不原样写进应答或日志。
-  - 提供方的每个应答都按形状读：不合接口形状的（不是 JSON、多出不认识的回答种类、字段的类型不在可用的取值里、读回的行数超过所给的上限）是提供方的缺陷，报 `internal`，服务日志记 `linked_problem: "answer_shape"`。提供方给的文字（拒绝的原因、被过滤部分的说明、通道的名字）都至多 512 个码点，超出截断并标明。
+  - 提供方的每个应答都按形状读：不合接口形状的（不是 JSON、多出不认识的回答种类、字段的类型不在可用的取值里、读回的行数超过所给的上限）是提供方的缺陷，报 `internal`，服务日志记 `linked_problem: "answer_shape"`。提供方给的文字（拒绝的原因、被过滤部分的说明、通道的名字）都至多 512 个码点，超出截断；原因与说明截断时标明，通道的名字不另标。
+  - **调用与形状**（接口版本 1）：地址是配置的提供方地址（去掉末尾的 `/`）加 `/` 与调用名；请求体与应答都是 JSON（UTF-8）；能力用 `GET`，其余都用 `POST`。调用方在请求里写成 `caller: {principal, kind: "user" | "connection", all_slots: boolean}`。
+    - `GET capabilities` → `{interface_versions: number[], calls: string[]}`；这一版认识的接口版本是 `1`，调用是 `resolve`、`read`、`channels`、`channel_tables`。
+    - `POST resolve`：`{tenant, target, caller}` → `{outcome: "resolved", resolution}`、`{outcome: "not_found"}` 或 `{outcome: "refused", reason}`。`resolution` 是 `{fields, time, structure_version, default_window_days?}`：`fields` 每项 `{name, type, description, values?, unit?, scale?}`，`type` 是 contract-types 的 `FieldType` 除 `ref` 外；`time` 是 `{type: "event", field}` 或 `{type: "none"}`；`structure_version` 是提供方给的字符串，内核只比较相等。
+    - `POST read`：`{tenant, target, structure_version, caller, range?: {from?, to?}, fields, limits: {rows, bytes}}` → `{outcome: "rows", rows, filtered?}` 或 `{outcome: "structure_unavailable", current_version}`。`rows` 每行是字段名到值的对象，按请求里的结构版本，至多 `limits.rows` 行；应答体至多 `limits.bytes` 再加 64 KiB。`filtered` 每项 `{from?, to?, reason}`：给调用方过滤掉的业务时间段与原因。
+    - `POST channels`：`{tenant, caller}` → `{outcome: "channels", channels}`，每项 `{channel, name, connected, last_sync?, failing?, connect_at?, tables}`（contract-types 8.7）。
+    - `POST channel_tables`：`{tenant, channel, caller}` → `{outcome: "tables", tables}` 或 `{outcome: "not_found"}`；`tables` 每项是 `resolution` 的各项再加 `table` 与 `target`。
+    - 别的 HTTP 状态按上面几条：401、403 是密钥被拒，404、501 是不认识这个调用，429、5xx 是取不到；成功只认 200，其余状态都按应答不合形状处理。
 - **服务间凭证**：两边配置同一个密钥（提供方的地址与密钥在服务器配置里），请求里带租户与调用方；提供方信任内核给的身份，靠的就是这个密钥。本机模式默认不配置提供方。
 
 ## 5. 服务层
