@@ -178,7 +178,68 @@ export interface CompiledDerivedTable extends TableBase {
   readonly fields: readonly CompiledDerivedField[];
 }
 
-export type CompiledTable = CompiledBaseTable | CompiledDerivedTable;
+/**
+ * A field of a linked table, as the provider gave it when the table was compiled: type, unit and
+ * precision. None of a base field's write-side keys (no write), and no `ref`: a linked table's rows
+ * have no stable identity to refer to or from.
+ */
+export type CompiledLinkedField =
+  | FieldBase<"text">
+  | FieldBase<"boolean">
+  | FieldBase<"date">
+  | FieldBase<"zoned_datetime">
+  | (FieldBase<"enum"> & { readonly values: readonly string[] })
+  | FieldBase<"integer">
+  | (FieldBase<"decimal"> & { readonly precision: CompiledPrecision })
+  | (FieldBase<"quantity"> & {
+      readonly unit: CompiledUnit;
+      readonly precision: CompiledPrecision;
+    });
+
+/** Time type of a linked table: an event table or a timeless one (no state table). */
+export type CompiledLinkedTime =
+  | { readonly type: "none" }
+  | { readonly type: "event"; readonly field: FieldId };
+
+/** Where a linked table's rows are read from, as the provider resolved it at compile time. */
+export interface CompiledLink {
+  /** The provider the deployment configures under this name. */
+  readonly provider: string;
+  /** Opaque to the kernel: kept and handed back to the provider as given. */
+  readonly target: string;
+  /** The provider's version of the target's structure when it was resolved. */
+  readonly structure_version: string;
+  /** The provider's default read window for this table, in days; absent: the kernel's own. */
+  readonly default_window_days?: number;
+}
+
+/**
+ * A linked table (`kind: "linked"`): defined in the log, its rows not stored by the kernel but read
+ * from a provider at read time. No physical table, no write, no history.
+ */
+export interface CompiledLinkedTable extends Omit<TableBase, "physical"> {
+  readonly kind: "linked";
+  readonly link: CompiledLink;
+  readonly time: CompiledLinkedTime;
+  readonly fields: readonly CompiledLinkedField[];
+}
+
+export type CompiledTable = CompiledBaseTable | CompiledDerivedTable | CompiledLinkedTable;
+
+/**
+ * What a table is, by what is asked of it, so that a third kind of table is decided once here and
+ * not at every check of `kind`:
+ * - `hasPhysicalTable`: a base or derived table, stored in a physical table of the tenant's storage;
+ * - `isWritable`: a base table, the only one written to (writes, revokes, `undo`, deletions);
+ * - `hasRowHistory`: a base or derived table, whose rows have versions, history, items and sources;
+ * - `isLinked`: a linked table, read from its provider.
+ */
+export const hasPhysicalTable = (t: CompiledTable): t is CompiledBaseTable | CompiledDerivedTable =>
+  t.kind !== "linked";
+export const isWritable = (t: CompiledTable): t is CompiledBaseTable => t.kind === "base";
+export const hasRowHistory = (t: CompiledTable): t is CompiledBaseTable | CompiledDerivedTable =>
+  t.kind !== "linked";
+export const isLinked = (t: CompiledTable): t is CompiledLinkedTable => t.kind === "linked";
 
 /** The whole compiled definition of one schema version: every table, not only the changed ones. */
 export interface CompiledSchema {

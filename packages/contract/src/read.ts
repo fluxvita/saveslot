@@ -221,6 +221,8 @@ export interface CatalogTable {
   description: UntrustedText;
   /** At most 8; not used for name resolution. */
   aliases?: UntrustedText[];
+  /** A linked table: the provider its rows are read from (not its target). */
+  link?: { provider: string };
   /** Absent for a derived table, which none of the three fits. */
   time?:
     | TimeOf<"none">

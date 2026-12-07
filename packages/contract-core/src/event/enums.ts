@@ -376,7 +376,7 @@ export const FIELD_TYPES = [
 ] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
-export const TABLE_KINDS = ["base", "derived"] as const;
+export const TABLE_KINDS = ["base", "derived", "linked"] as const;
 export type TableKind = (typeof TABLE_KINDS)[number];
 
 export const TIME_TYPES = ["none", "event", "state"] as const;
