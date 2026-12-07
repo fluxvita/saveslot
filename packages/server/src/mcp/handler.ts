@@ -479,20 +479,27 @@ export function handleMcp(
         // A call of it that would have been let through did not happen, and has none.
         const t0 = performance.now();
         // A `saveslot_resolve` names the scope its item needs (operations.ts `resolveScopeNeeded`).
-        const now = ctx.now();
-        const named: { t: Tool; scope: string }[] = [];
-        for (const { tool: t, args } of refused) {
-          named.push({
-            t,
-            scope:
-              t.name === "saveslot_resolve"
-                ? await resolved.use((tenant) =>
-                    resolveScopeNeeded({ tenant, principal: who, id: args["id"], now }),
-                  )
-                : t.scope,
-          });
-        }
-        const scope = named[0]?.scope ?? refused[0]?.tool.scope;
+        // Only the first refused call's item is looked up, as only it names the challenge: a
+        // refused request takes no token from the rate limiter, so a batch of refused calls must
+        // not cost a lookup each. The other calls' records keep the tool's own scope.
+        const first = refused[0];
+        const scope =
+          first === undefined
+            ? undefined
+            : first.tool.name === "saveslot_resolve"
+              ? await resolved.use((tenant) =>
+                  resolveScopeNeeded({
+                    tenant,
+                    principal: who,
+                    id: first.args["id"],
+                    now: ctx.now(),
+                  }),
+                )
+              : first.tool.scope;
+        const named = refused.map(({ tool: t }, i) => ({
+          t,
+          scope: i === 0 && scope !== undefined ? scope : t.scope,
+        }));
         for (const { t, scope: required } of named) {
           record?.(t, t0, {
             ok: false,

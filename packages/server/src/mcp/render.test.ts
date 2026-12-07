@@ -455,6 +455,10 @@ function payloadsAt(i: number, where: string, key: boolean): string[] {
   return Object.values(p);
 }
 
+/** A deletion's paths named by shape alone (05 §6): its co-evidence's sources and fields, and the tables whose group keys it clears. */
+const DELETION_NAMED =
+  /(^|\.)co_evidence\.\d+\.(sources|fields)\.\d+$|(^|\.)group_keys_cleared\.\d+\.table$/;
+
 /** Whether a path may stand outside: on the list, and not where a user's data is. */
 const mayStandOutside = (where: string) => OUTSIDE.test(where) && !DATA.test(where);
 
@@ -480,6 +484,49 @@ describe("no string of a result outside the boundary but what the service made",
         }
       }
       expect(leaks).toEqual([]);
+    },
+  );
+
+  // A path that may stand outside holds only what the service made, so its value is shown
+  // outside only after the renderer checked its shape: words of no such shape stay inside.
+  it.each(Object.entries(ALL))(
+    "%s: on the paths that may stand outside, a value of no service shape stays inside",
+    (_, { tool, result }) => {
+      const leaks: string[] = [];
+      for (const [i, { path, key }] of paths(result).entries()) {
+        const where = path.join(".");
+        if (key || !mayStandOutside(where)) continue;
+        const payload = PAYLOADS(i).words;
+        const text = renderResult(tool, replaced(result, path, key, payload) as R);
+        if (outside(text).includes(payload)) leaks.push(`${where} ← ${payload}`);
+      }
+      expect(leaks).toEqual([]);
+    },
+  );
+
+  // And the other way: what the service made on those paths of a deletion is shown outside, by
+  // its shape (a table or field by name, a source by ID), not put inside as a stranger's text.
+  const withNamed = Object.entries(DELETION_SAMPLES).filter(([, { result }]) =>
+    paths(result).some(({ path, key }) => !key && DELETION_NAMED.test(path.join("."))),
+  );
+  it("the deletion samples have such paths", () => {
+    expect(withNamed.map(([k]) => k)).toEqual(
+      expect.arrayContaining(["sources-deletion-preview", "delete-receipt"]),
+    );
+  });
+  it.each(withNamed)(
+    "%s: the names and IDs a deletion gives stand outside",
+    (_, { tool, result }) => {
+      const hidden: string[] = [];
+      for (const [i, { path, key }] of paths(result).entries()) {
+        const where = path.join(".");
+        if (key || !DELETION_NAMED.test(where)) continue;
+        // A value of its own on that path, of the shape the service gives there.
+        const mine = /sources\.\d+$/.test(where) ? `s_${crock(i + 11, 16)}` : `Named_${i}`;
+        const text = outside(renderResult(tool, replaced(result, path, false, mine) as R));
+        if (!text.includes(mine)) hidden.push(`${where} = ${mine}`);
+      }
+      expect(hidden).toEqual([]);
     },
   );
 
@@ -1608,6 +1655,48 @@ describe("a deletion as text (05 §6 deletion_preview, saveslot_delete)", () => 
     expect(text).toContain(
       "the new preview is too large to show here (its totals are above): tell the user the range changed, and preview fewer sources at a time",
     );
+  });
+
+  it("preview_outdated at the edge of the budget: the whole refusal is measured, not the new preview alone", () => {
+    const { confirm: _, confirm_expires_at: __, ...now } = preview;
+    const size = (s: string) => new TextEncoder().encode(s).length;
+    // Rows whose note is ASCII or CJK (three bytes a character), as a host counts the text sent.
+    for (const note of ["a".repeat(120), "备".repeat(40)]) {
+      const rowsOf = (n: number) =>
+        Array.from({ length: n }, (_x, i) => ({
+          ...preview.rows[1],
+          target: { table: "expenses", row: `r_${String(i).padStart(26, "0")}` },
+          after: { values: { date: "2026-11-10", note } },
+        }));
+      const outdated = (n: number) =>
+        renderError({
+          code: "preview_outdated",
+          message: "what the preview lists has changed",
+          preview: { ...now, rows: rowsOf(n), total: n },
+          confirm: DC,
+          confirm_expires_at: "2026-11-12T09:22:30Z",
+        });
+      // The most rows whose refusal still carries the new preview whole.
+      let fits = 1;
+      while (outdated(fits + 1).includes(DC)) fits += 1;
+      const atEdge = outdated(fits);
+      expect(atEdge).toContain(`saveslot_delete with confirm ${DC}`);
+      expect(size(atEdge)).toBeLessThanOrEqual(BUDGET);
+      // One row more: the new preview alone still fits, the refusal that carries it does not.
+      const over = outdated(fits + 1);
+      const alone = renderStrict("saveslot_sources", {
+        ...now,
+        rows: rowsOf(fits + 1),
+        total: fits + 1,
+        confirm: DC,
+        confirm_expires_at: "2026-11-12T09:22:30Z",
+      });
+      expect(size(alone)).toBeLessThanOrEqual(BUDGET);
+      expect(size(over)).toBeLessThanOrEqual(BUDGET);
+      expect(over).not.toContain(DC);
+      expect(over).toContain("  Will delete 2 sources and 3 rows in ledger");
+      expect(over.split("\n").at(-1)).toContain("preview fewer sources at a time");
+    }
   });
 
   it("the receipt: the deletion and its grace period, the totals, the writes now awaiting with their items", () => {

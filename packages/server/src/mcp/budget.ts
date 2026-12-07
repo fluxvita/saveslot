@@ -20,6 +20,7 @@
 import { ContractError, type Operation } from "@fluxvita/saveslot-service";
 import type { ToolName } from "./names.ts";
 import { renderResult } from "./render.ts";
+import { SHORTENED } from "./result-budget.ts";
 
 export { BUDGET } from "./result-budget.ts";
 
@@ -242,7 +243,12 @@ const DELETE_LISTS = [
 function shortenDelete(r: R, budget: number): R {
   const ok = (x: R) => fits("saveslot_delete", x, budget);
   const omitted = new Set<string>(Array.isArray(r["omitted"]) ? (r["omitted"] as string[]) : []);
-  const done = (x: R): R => ({ ...x, omitted: [...omitted] });
+  // Marked before it is measured, so that the text measured is the text sent.
+  const done = (x: R): R => {
+    const out = { ...x, omitted: [...omitted] };
+    SHORTENED.add(out);
+    return out;
+  };
   const rows = Array.isArray(r["rows"]) ? (r["rows"] as R[]) : [];
   let out: R = {
     ...r,

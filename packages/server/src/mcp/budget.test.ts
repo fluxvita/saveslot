@@ -640,4 +640,68 @@ describe("a deletion over the budget", () => {
     // Only what had to go: the rows of the sample are all still there.
     expect(out["rows"]).toHaveLength((RECEIPT["rows"] as R[]).length);
   });
+
+  it("the items a deletion generated stay whole even when theirs is the largest list", () => {
+    const target = (i: number) => ({ table: "lunches", row: `r_${String(i).padStart(26, "0")}` });
+    const awaiting = Array.from({ length: 50 }, (_, i) => ({
+      seq: 20 + i,
+      target: target(i),
+      item: {
+        id: `pi_A${String(i).padStart(15, "0")}`,
+        item_ver: `iv_A${String(i).padStart(15, "0")}.30.0`,
+      },
+      impact: "becomes_awaiting",
+    }));
+    const effective = Array.from({ length: 10 }, (_, i) => ({
+      seq: 100 + i,
+      target: target(100 + i),
+      fields: { note: "x".repeat(300) },
+      item: `pi_B${String(i).padStart(15, "0")}`,
+      item_becomes: "superseded",
+    }));
+    const big = {
+      ...RECEIPT,
+      now_awaiting: awaiting,
+      now_awaiting_total: awaiting.length,
+      now_effective: effective,
+      now_effective_total: effective.length,
+    };
+    const size = (x: unknown) => JSON.stringify(x).length;
+    expect(size(awaiting)).toBeGreaterThan(size(effective));
+    const budget = sizeOfText(renderResult("saveslot_delete", big)) - 1_000;
+    const out = budgetFor("saveslot_delete", budget).finish(big);
+    const text = renderResult("saveslot_delete", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
+    expect(out["now_awaiting"]).toEqual(awaiting);
+    for (const a of awaiting) expect(text).toContain(a.item.id);
+    expect(out["omitted"]).toEqual(expect.arrayContaining(["lists"]));
+  });
+
+  it("a repeated receipt says it was shortened only when the budget shortened it", () => {
+    const REPEATED = "does not give the rows' details";
+    const ALSO = "it was also shortened to fit";
+    // The kernel's repeat of a 300-row deletion: 200 rows listed, and the lists not rebuilt.
+    const rows = many(RECEIPT["rows"] as R[], 200).map((r) => ({
+      target: r["target"],
+      result: r["result"],
+      ...(r["ver"] !== undefined ? { ver: r["ver"] } : {}),
+    }));
+    for (const omitted of [["rows"], ["rows", "lists"]]) {
+      const repeated = { ...RECEIPT, rows, rows_total: 300, replayed: true, omitted };
+      const out = budgetFor("saveslot_delete", 36_000).finish(repeated);
+      const text = renderResult("saveslot_delete", out);
+      expect(text).toContain(REPEATED);
+      expect(text).not.toContain(ALSO);
+    }
+    const small = budgetFor("saveslot_delete", 6_000).finish({
+      ...RECEIPT,
+      rows,
+      rows_total: 300,
+      replayed: true,
+      omitted: ["rows"],
+    });
+    const text = renderResult("saveslot_delete", small);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(6_000);
+    expect(text).toContain(`${REPEATED}; ${ALSO}.`);
+  });
 });

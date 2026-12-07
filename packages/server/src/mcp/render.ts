@@ -43,7 +43,7 @@ import {
   type WriteResult,
 } from "@fluxvita/saveslot-contract";
 import type { ToolName } from "./names.ts";
-import { BUDGET } from "./result-budget.ts";
+import { BUDGET, SHORTENED } from "./result-budget.ts";
 import {
   code,
   confirmHandle,
@@ -2938,8 +2938,9 @@ function deleteReceipt(r: R, now: Date): Line[] {
   out.push(...remindersOf(r, now));
   const omitted = arr(r["omitted"]);
   if (omitted.length > 0) {
-    // Shortened beyond what a repeated receipt leaves out: lists cut, or rows not listed.
-    const cut = omitted.some((o) => o !== "rows") || (total !== undefined && total > shown);
+    // Shortened by the budget, beyond what a repeated receipt leaves out: not told by `omitted`
+    // (the kernel's may hold `lists`) nor by `rows_total` (the kernel lists at most 200 rows).
+    const cut = SHORTENED.has(r);
     out.push(
       r["replayed"] === true
         ? t`A repeated receipt is rebuilt from the deletion's record and does not give the rows' details${cut ? t`; it was also shortened to fit` : []}.`
@@ -3225,7 +3226,9 @@ const REASON_NEXT: ReadonlyMap<string, () => Part[]> = new Map([
 
 function errorLines(error: R, now: Date): Line[] {
   const c = error["code"];
-  let outdatedNext: Part[] | undefined;
+  // preview_outdated's new preview, where it stands in the lines, to fall back to its totals when
+  // the whole refusal is over the budget (05 §3 «结果预算»).
+  let outdated: { at: number; count: number; totals: Line } | undefined;
   const lines: Line[] = [
     t`Refused: ${codeIn(c, CODES)}${error["reason"] !== undefined ? t` (${codeIn(error["reason"], REASONS)})` : []}${error["param"] !== undefined ? t` · parameter ${untrusted(String(error["param"]))}` : []}`,
   ];
@@ -3313,14 +3316,9 @@ function errorLines(error: R, now: Date): Line[] {
       confirm_expires_at: error["confirm_expires_at"],
     };
     const preview = deletionPreview(again, now);
-    if (UTF8.encode(render(preview)).length <= BUDGET) {
-      lines.push(t`The deletion now:`, ...preview.map((l) => t`  ${l}`));
-    } else {
-      // As a preview over the budget is refused (05 §3 «结果预算»): its totals only, and no
-      // handle, so that nothing is carried out on a range not shown.
-      lines.push(t`The deletion now:`, t`  ${preview[0] ?? []}`);
-      outdatedNext = t`What the deletion would do has changed since the preview, and the new preview is too large to show here (its totals are above): tell the user the range changed, and preview fewer sources at a time with saveslot_sources (mode deletion_preview).`;
-    }
+    lines.push(t`The deletion now:`);
+    outdated = { at: lines.length, count: preview.length, totals: t`  ${preview[0] ?? []}` };
+    lines.push(...preview.map((l) => t`  ${l}`));
   }
   // confirmation_mismatch: the item as it is now, with its new item_ver (05 §7).
   if (isObj(error["current"])) {
@@ -3417,9 +3415,19 @@ function errorLines(error: R, now: Date): Line[] {
   lines.push(...paramGuide(error));
   const why = c === "invalid_argument" ? said(REASON_NEXT, error["reason"]) : undefined;
   if (why !== undefined) lines.push(why);
-  const next =
-    outdatedNext ?? (c === "read_first" ? readFirstNext(error) : (ownNext(error) ?? said(NEXT, c)));
+  const next = c === "read_first" ? readFirstNext(error) : (ownNext(error) ?? said(NEXT, c));
   if (next !== undefined) lines.push(next);
+  // The refusal is measured as the text sent, the new preview in it included (05 §3 «结果预算»):
+  // over the budget, as a preview over it is refused, the new preview's totals only, and no
+  // handle, so that nothing is carried out on a range not shown.
+  if (outdated !== undefined && UTF8.encode(render(lines)).length > BUDGET) {
+    lines.splice(outdated.at, outdated.count, outdated.totals);
+    lines.splice(
+      next !== undefined ? lines.length - 1 : lines.length,
+      next !== undefined ? 1 : 0,
+      t`What the deletion would do has changed since the preview, and the new preview is too large to show here (its totals are above): tell the user the range changed, and preview fewer sources at a time with saveslot_sources (mode deletion_preview).`,
+    );
+  }
   return lines;
 }
 

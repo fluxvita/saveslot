@@ -274,9 +274,18 @@ function previewRoute(args: Readonly<Record<string, unknown>>) {
       example: PREVIEW_EXAMPLE,
     } as never);
   }
-  // `kind` and `sources` only: the `{confirm}` form (05 §2) is refused before this, and nothing
-  // else of `deletion` reaches the operation.
-  const { kind, sources } = deletion as Record<string, unknown>;
+  // `kind` and `sources` only, as the tool's schema says (`additionalProperties: false`): the
+  // `{confirm}` form (05 §2) is refused before this, and any other key of `deletion` is refused as
+  // a key the tool does not have is, so that nothing else of it reaches the operation.
+  const { kind, sources, ...extra } = deletion as Record<string, unknown>;
+  const stray = Object.keys(extra)[0];
+  if (stray !== undefined) {
+    throw new ContractError("invalid_argument", "not a parameter of this tool", {
+      reason: "malformed",
+      param: `deletion/${stray}`,
+      example: PREVIEW_EXAMPLE,
+    } as never);
+  }
   return {
     operation: "deletion_preview" as const,
     params: {

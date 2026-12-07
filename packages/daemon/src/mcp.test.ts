@@ -873,6 +873,20 @@ describe("a deletion over MCP", () => {
       (await text("saveslot_sources", { mode: "deletion_preview", deletion: { confirm: "dc_x" } }))
         .result,
     ).toMatchObject({ error: { reason: "malformed", param: "deletion/confirm" } });
+    // Nor is any other key of `deletion` passed on or dropped: refused, as the schema says.
+    for (const [extra, param] of [
+      [{ foo: 1 }, "deletion/foo"],
+      [{ extra: { confirm: "dc_x" } }, "deletion/extra"],
+    ] as const) {
+      expect(
+        (
+          await text("saveslot_sources", {
+            mode: "deletion_preview",
+            deletion: { kind: "privacy", sources: deleted, ...extra },
+          })
+        ).result,
+      ).toMatchObject({ error: { code: "invalid_argument", reason: "malformed", param } });
+    }
 
     const preview = await text("saveslot_sources", {
       mode: "deletion_preview",
@@ -883,9 +897,13 @@ describe("a deletion over MCP", () => {
     // With a handle the service signed, by the user's session and by a connection that may only
     // read: the `{confirm}` beside an empty `deletion` reaches no preview, and the handle is not
     // given back.
-    const issue = async (name: string, scopes: string[]) =>
+    const issue = async (name: string, scopes: string[], slots?: string[]) =>
       (
-        (await httpDriver(() => s.home)(s.session, "connections.issue", { name, scopes })) as {
+        (await httpDriver(() => s.home)(s.session, "connections.issue", {
+          name,
+          scopes,
+          ...(slots !== undefined ? { slots } : {}),
+        })) as {
           result: { token: string };
         }
       ).result.token;
@@ -998,6 +1016,56 @@ describe("a deletion over MCP", () => {
       expect(JSON.parse(overHttp.body)).toMatchObject({
         error: { code: "insufficient_scope", required_scope: scope },
       });
+    }
+
+    // Over MCP the challenge names the first refused call's scope, and only its item is looked
+    // up: a batch of refused calls costs one lookup, not one a call.
+    const batch = (token: string, ids: string[]) =>
+      httpRequest(s.home, {
+        method: "POST",
+        path: "/mcp",
+        token,
+        headers: {
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-11-25",
+        },
+        body: JSON.stringify(
+          ids.map((id, i) => ({
+            jsonrpc: "2.0",
+            id: i + 1,
+            method: "tools/call",
+            params: { name: "saveslot_resolve", arguments: { id, decision: "cancel" } },
+          })),
+        ),
+      });
+    for (const [ids, scope] of [
+      [[item.id, NO_ITEM], "saveslot.delete"],
+      [[NO_ITEM, item.id], "saveslot.write"],
+    ] as const) {
+      const r = await batch(readOnly, [...ids]);
+      expect([r.status, r.headers["www-authenticate"]]).toEqual([
+        403,
+        `Bearer error="insufficient_scope", scope="${scope}"`,
+      ]);
+    }
+
+    // An item that is there but out of the connection's range is told as one that is not: the
+    // scope it names says nothing of it.
+    expect((await text("saveslot_schema_draft", { document: LEDGER })).error).toBe(false);
+    const elsewhere = await issue("reader-ledger", ["saveslot.read"], ["ledger"]);
+    for (const id of [item.id, NO_ITEM]) {
+      const r = await batch(elsewhere, [id]);
+      expect([r.status, r.headers["www-authenticate"], r.body]).toEqual([
+        403,
+        'Bearer error="insufficient_scope", scope="saveslot.write"',
+        JSON.stringify({
+          error: {
+            code: "insufficient_scope",
+            message: "the credential may not call this tool",
+            required_scope: "saveslot.write",
+          },
+        }),
+      ]);
     }
 
     // Cancelled over MCP, as the receipt says: saveslot_resolve with `cancel`, no item_ver.
