@@ -1289,10 +1289,103 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (§5.5, �
     }
   });
 
-  it("v = 3: unknown_version", () => {
+  it("v = 4: unknown_version", () => {
     expect(
-      parse({ ...withDescription, header: { ...withDescription.header, v: 3 } }),
+      parse({ ...withDescription, header: { ...withDescription.header, v: 4 } }),
     ).toMatchObject({ ok: false, kind: "unknown_version" });
+  });
+
+  // A linked table (§5.5 «v = 3», §7): the definition with one is compiler 3 and its event v = 3,
+  // whether it has the slot's description or not; at v = 1 or 2 it is not well-formed, and v = 3
+  // without one is not either.
+  const SLEEP = {
+    id: "t9",
+    name: "sleep",
+    kind: "linked",
+    description: "nights, from the watch",
+    link: { provider: "channels", target: "sleep-v1", structure_version: "1" },
+    time: { type: "event", field: "f1" },
+    fields: [
+      { id: "f1", name: "start_at", type: "zoned_datetime", description: "when it began" },
+      {
+        id: "f2",
+        name: "minutes",
+        type: "quantity",
+        description: "how long",
+        unit: { code: "min", dimension: "time", to_base: "60" },
+        precision: { scale: 0, rounding: "half_up" },
+      },
+    ],
+  };
+  const linked = { ...COMPILED, compiler: 3, tables: [...COMPILED.tables, SLEEP] };
+
+  it("v = 3: a definition with a linked table (compiler 3), described or not", () => {
+    expect(parse(at(3, linked, CHANGES))).toEqual({ ok: true, type: "schema.compiled" });
+    expect(
+      parse(
+        at(3, { ...linked, description: "Household spending" }, [...CHANGES, SLOT_DESCRIPTION]),
+      ),
+    ).toEqual({ ok: true, type: "schema.compiled" });
+  });
+
+  it("a linked table at v = 1 or 2 refused; v = 3 without one refused; its compiler 3 only", () => {
+    for (const v of [1, 2])
+      expect(issues(parse(at(v, linked, CHANGES)))).toContain(
+        "header.v: a linked table only at v = 3",
+      );
+    expect(issues(parse(at(3, COMPILED, CHANGES)))).toContain("header.v: 3 without a linked table");
+    expect(issues(parse(at(3, { ...linked, compiler: 1 }, CHANGES)))).toContain(
+      "compiled: compiler",
+    );
+    // A re-pointing with a definition not of compiler 3 (its last linked table gone).
+    const RELINK = {
+      target: { table: "t1" },
+      change: "change_link_target",
+      class: "metadata",
+      compatible_with_old_writes: true,
+      destructive: false,
+      auto: true,
+    };
+    expect(issues(parse(at(3, COMPILED, [RELINK])))).toContain(
+      "header.v: 3 with a definition not of compiler 3",
+    );
+    // A base field referring to it, or no field of it to refer to.
+    const pointing = {
+      ...linked,
+      tables: [
+        {
+          ...COMPILED.tables[0],
+          fields: [
+            ...(COMPILED.tables[0]?.fields ?? []),
+            {
+              id: "f9",
+              name: "night",
+              type: "ref",
+              description: "d",
+              ref: { table: "t9", target: "row" },
+            },
+          ],
+        },
+        ...COMPILED.tables.slice(1),
+        SLEEP,
+      ],
+    };
+    expect(parse(at(3, pointing, CHANGES))).toMatchObject({ ok: false, kind: "invalid" });
+    // No physical table, no write-side key, no reference among its fields.
+    const withPhysical = { ...SLEEP, physical: { table: "t_t9_v1" } };
+    expect(
+      parse(at(3, { ...linked, tables: [...COMPILED.tables, withPhysical] }, CHANGES)),
+    ).toMatchObject({ ok: false, kind: "invalid" });
+    const refField = {
+      ...SLEEP,
+      fields: [
+        ...SLEEP.fields,
+        { id: "f3", name: "x", type: "ref", description: "d", ref: { table: "t1", target: "row" } },
+      ],
+    };
+    expect(
+      parse(at(3, { ...linked, tables: [...COMPILED.tables, refField] }, CHANGES)),
+    ).toMatchObject({ ok: false, kind: "invalid" });
   });
 
   it("a parser knowing schema.compiled at v = 1 only (as before this version) refuses v = 2: it does not skip it or read it as 1", () => {

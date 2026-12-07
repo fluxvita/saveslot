@@ -125,8 +125,11 @@ export type SlotRemovedHeader = CallerHead<"slot.removed", UserId> & InSlot;
 // --- §5.5 schema ------------------------------------------------------------------------------
 
 export type SchemaDraftSubmittedHeader = CallerHead<"schema.draft_submitted"> & InSlot;
-/** At `v` = 2 when it uses the slot's description (§5.5, compiledEventVersion). */
-export type SchemaCompiledHeader = Member<"schema.compiled", 1 | 2> & InSlot;
+/**
+ * At `v` = 3 when it uses a linked table, else at 2 when it uses the slot's description (§5.5,
+ * compiledEventVersion).
+ */
+export type SchemaCompiledHeader = Member<"schema.compiled", 1 | 2 | 3> & InSlot;
 export type SchemaConfirmedHeader = Member<"schema.confirmed"> & InSlot;
 export type SchemaRejectedHeader = Member<"schema.rejected"> & InSlot;
 export type SchemaSupersededHeader = Member<"schema.superseded"> & InSlot;
@@ -338,7 +341,7 @@ export const HEADER_RULES = {
  * The format versions of each event type (§1.6): the one place where a type gains a version. A
  * header whose `v` is not listed for its type is refused when parsed, so `apply` stops on it rather
  * than read it as another version. Every type is at 1; `slot.policy_set` and
- * `schema.compiled` also at 2.
+ * `schema.compiled` also at 2, `schema.compiled` at 3 too.
  */
 export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly number[] } = {
   "tenant.genesis": [1],
@@ -351,7 +354,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "slot.policy_set": [1, 2],
   "slot.removed": [1],
   "schema.draft_submitted": [1],
-  "schema.compiled": [1, 2],
+  "schema.compiled": [1, 2, 3],
   "schema.confirmed": [1],
   "schema.rejected": [1],
   "schema.superseded": [1],

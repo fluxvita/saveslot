@@ -370,21 +370,43 @@ export function parseEvent(
     if (v === 2) check(has, "ctx", "required at v = 2", issues);
     else check(!has, "ctx", "only at v = 2", issues);
   }
-  // §5.5: a `schema.compiled` is at v = 2 exactly when it uses the slot's description, in its
-  // definition or as a slot-level `change_description` (compiledEventVersion); at v = 1 the keys
-  // are those they always were, so a v = 1 event using either is not well-formed.
+  // §5.5: a `schema.compiled` is at v = 3 exactly when it uses a linked table (in its definition,
+  // or a `change_link_target`), else at v = 2 exactly when it uses the slot's description (in its
+  // definition or as a slot-level `change_description`; compiledEventVersion); at v = 1 the keys
+  // are those they always were, so an event at a version other than the one it uses is not
+  // well-formed.
   if (type === "schema.compiled") {
     const v = (header as Readonly<Record<string, Json>>)["v"];
     const c = blocks["compiled"];
     const ch = blocks["changes"];
     if (isObject(c) && Array.isArray(ch) && ch.every((x) => isObject(x) && isObject(x["target"]))) {
-      const uses =
-        compiledEventVersion(
-          c as { description?: string },
-          ch as unknown as readonly { target: object; change: string }[],
-        ) === 2;
-      if (v === 2) check(uses, "header.v", "2 without the slot's description", issues);
-      else check(!uses, "header.v", "the slot's description only at v = 2", issues);
+      const uses = compiledEventVersion(
+        {
+          ...(typeof c["description"] === "string" ? { description: c["description"] } : {}),
+          tables: (Array.isArray(c["tables"]) ? c["tables"] : []).map((t) => ({
+            kind: isObject(t) && typeof t["kind"] === "string" ? t["kind"] : "",
+          })),
+        },
+        ch as unknown as readonly { target: object; change: string }[],
+      );
+      if (v === 3) {
+        check(uses === 3, "header.v", "3 without a linked table", issues);
+        // A re-pointing goes with a definition that has a linked table: v = 3 is compiler 3 (§5.5).
+        check(c["compiler"] === 3, "header.v", "3 with a definition not of compiler 3", issues);
+      } else if (v === 2)
+        check(
+          uses === 2,
+          "header.v",
+          uses === 3 ? "a linked table only at v = 3" : "2 without the slot's description",
+          issues,
+        );
+      else
+        check(
+          uses === 1,
+          "header.v",
+          uses === 3 ? "a linked table only at v = 3" : "the slot's description only at v = 2",
+          issues,
+        );
     }
   }
   // §5.2: an import raises the restore count, so it is at least 1; the user it registers is its

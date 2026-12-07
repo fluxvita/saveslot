@@ -244,10 +244,10 @@ export const isLinked = (t: CompiledTable): t is CompiledLinkedTable => t.kind =
 /** The whole compiled definition of one schema version: every table, not only the changed ones. */
 export interface CompiledSchema {
   /**
-   * Compiler output format version: 2 for a definition with the slot's `description`, else 1;
-   * unknown values stop `apply` (§1.6, §7).
+   * Compiler output format version: 3 for a definition with a linked table, else 2 for one with the
+   * slot's `description`, else 1; unknown values stop `apply` (§1.6, §7).
    */
-  readonly compiler: 1 | 2;
+  readonly compiler: 1 | 2 | 3;
   /** Restricted SQL whitelist version (e.g. `rsql@1`); unknown versions stop `apply`. */
   readonly rsql: string;
   readonly slot: SlotId;
@@ -263,14 +263,22 @@ export interface CompiledSchema {
 }
 
 /**
- * The format version of a `schema.compiled` event (§1.6, §5.5): 2 when its definition has the
- * slot's `description` or its changes have a slot-level `change_description`, else 1, so that an
- * event using neither keeps the bytes it had before either existed.
+ * The format version of a `schema.compiled` event (§1.6, §5.5): 3 when its definition has a linked
+ * table or its changes re-point one (`change_link_target`); else 2 when its definition has the
+ * slot's `description` or its changes have a slot-level `change_description`; else 1, so that an
+ * event using none of them keeps the bytes it had before they existed.
  */
 export function compiledEventVersion(
-  compiled: { readonly description?: string },
+  compiled: {
+    readonly description?: string;
+    readonly tables?: readonly { readonly kind: string }[];
+  },
   changes: readonly { readonly target: object; readonly change: string }[],
-): 1 | 2 {
+): 1 | 2 | 3 {
+  const linked =
+    (compiled.tables ?? []).some((t) => t.kind === "linked") ||
+    changes.some((c) => c.change === "change_link_target");
+  if (linked) return 3;
   const slotDescription = changes.some(
     (c) => "slot" in c.target && c.change === "change_description",
   );
