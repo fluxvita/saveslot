@@ -52,9 +52,13 @@ import {
   handleApi,
   handleMcp,
   handleOAuth,
+  langOf,
+  oauthTexts,
   originGuard,
   PREFLIGHT_HEADERS,
+  requestField,
   sendError,
+  withRefusalPage,
 } from "@fluxvita/saveslot-server";
 import {
   CallRecorder,
@@ -417,6 +421,17 @@ export interface RunningServer {
  * the lock, `ServerStartRefused` or `IdentityTablesRefused` for tables it cannot use,
  * `ServerConfigNotRecorded`, `HandleKeyFileError` for the key file; nothing is left open.
  */
+/**
+ * The route names of the identity providers' own paths, written out like the other routes
+ * (`oauth.token`, `oauth.device_verify`). A provider's path not listed is logged as `identity`.
+ */
+const IDENTITY_ROUTES: Readonly<Record<string, string>> = {
+  "/oauth/identity/callback": "oauth.identity_callback",
+  "/oauth/identity/logout": "oauth.identity_logout",
+  "/account/login": "account.login",
+  "/account/logout": "account.logout",
+};
+
 export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   const { config } = o;
   const now = o.now ?? (() => new Date().toISOString());
@@ -948,6 +963,16 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           return;
         }
         if (identity.paths.has(path)) {
+          const started = Date.now();
+          // Its request line, as every request has (02-architecture §9 «请求行»).
+          const logged = () =>
+            requestLine({
+              ...requestField(req),
+              method: req.method ?? "",
+              route: IDENTITY_ROUTES[path] ?? "identity",
+              status: res.statusCode,
+              ms: Date.now() - started,
+            });
           const form = await readForm(req);
           if (form === "too_large") {
             // The platform's sign-out reads 400 as a malformed request (05-surfaces §15
@@ -958,15 +983,21 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
                 status: 400,
                 json: { error: "invalid_request" },
               });
+              logged();
               return;
             }
             res.writeHead(413, { "content-length": 0 });
             res.end();
+            logged();
             return;
           }
           const answer = await identity.handle(identityRequest(req, remote, form));
           if (answer !== undefined) {
-            sendIdentityResponse(res, answer);
+            sendIdentityResponse(
+              res,
+              withRefusalPage(answer, oauthTexts(langOf(req.headers["accept-language"]))),
+            );
+            logged();
             return;
           }
         }
