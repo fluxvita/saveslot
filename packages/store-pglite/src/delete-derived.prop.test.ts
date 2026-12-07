@@ -308,6 +308,37 @@ const sourceIdOfOp = async (op: number) =>
     )
   )[0]?.["source_id"] as string | undefined;
 
+/**
+ * The refusals of this version the property's steps reach, by the step that raises them. The
+ * steps are meals, revocations, corrections, switches of the derived rule and deletions with their
+ * cancellations: no external key, premise, constant backfill or reference, no execution, no
+ * rebuild of the base table. A conflict is opened only by a stale write after a deletion changed
+ * the row's version, so its row was written after that deletion, which `ops_after_deletion` refuses
+ * first. So the one shape is a row written or decided on after an earlier deletion (07-scope-v1's
+ * list of what this version refuses): at the preview of the later deletion, or at the
+ * cancellation of the earlier one.
+ */
+const REFUSED: Readonly<Record<"preview" | "cancel", readonly string[]>> = {
+  preview: ["ops_after_deletion"],
+  cancel: ["ops_after_deletion"],
+};
+
+/**
+ * Whether `e` is a refusal the property expects at `step`, as the kernel raises it: `internal`
+ * with `reason: "not_implemented"` and a `kind` of `REFUSED[step]` (the service gives it callers as
+ * `not_in_this_version`). Its kind, or undefined: any other error, a refusal of another kind
+ * included, is not skipped.
+ */
+const refusedKind = (e: unknown, step: "preview" | "cancel"): string | undefined => {
+  const x = e as { code?: unknown; detail?: { reason?: unknown; kind?: unknown } };
+  return x.code === "internal" &&
+    x.detail?.reason === "not_implemented" &&
+    typeof x.detail.kind === "string" &&
+    REFUSED[step].includes(x.detail.kind)
+    ? x.detail.kind
+    : undefined;
+};
+
 const seen = {
   samples: 0,
   deletions: 0,
@@ -318,6 +349,8 @@ const seen = {
   revoked: 0,
   cancelled: 0,
   cancelRefused: 0,
+  /** The kinds refused, at the preview and at a cancellation. */
+  refusedKinds: [] as string[],
 };
 /** The derived table's ID (the slot's second table: `t2`). */
 const dailyId = "t2";
@@ -358,8 +391,10 @@ async function run(plan: readonly Step[]): Promise<void> {
           await resolve(s.store, ctx(), { id: d.id, decision: "cancel" } as never, { anchor });
         } catch (e) {
           // A cancellation this version refuses (a row written after the deletion, …): skipped.
-          if ((e as Any).detail?.reason === "not_implemented") {
+          const kind = refusedKind(e, "cancel");
+          if (kind !== undefined) {
             seen.cancelRefused++;
+            seen.refusedKinds.push(`cancel:${kind}`);
             continue;
           }
           throw e;
@@ -457,8 +492,12 @@ async function run(plan: readonly Step[]): Promise<void> {
         try {
           p = await previewDeletion(s.store, { sources });
         } catch (e) {
-          if ((e as Any).code === "not_in_this_version") {
+          // A deletion this version refuses (a row written after an earlier deletion, …): refused
+          // at the preview, before anything is appended; skipped.
+          const kind = refusedKind(e, "preview");
+          if (kind !== undefined) {
             seen.refused++;
+            seen.refusedKinds.push(`preview:${kind}`);
             continue;
           }
           throw e;
@@ -543,6 +582,34 @@ afterAll(async () => {
   await scratch?.close();
 });
 
+describe("what the property skips as refused in this version", () => {
+  const refusal = (kind: string) =>
+    Object.assign(new Error("not implemented"), {
+      code: "internal",
+      detail: { reason: "not_implemented", kind },
+    });
+  it("its own shape at each step; another kind, another code or reason, not", () => {
+    expect(refusedKind(refusal("ops_after_deletion"), "preview")).toBe("ops_after_deletion");
+    expect(refusedKind(refusal("ops_after_deletion"), "cancel")).toBe("ops_after_deletion");
+    // A refusal the steps do not reach is thrown, not skipped: a new one is not swallowed.
+    for (const kind of ["executed_deletion_on_row", "items_restored", "cancellation_opens_item"]) {
+      expect(refusedKind(refusal(kind), "preview")).toBeUndefined();
+      expect(refusedKind(refusal(kind), "cancel")).toBeUndefined();
+    }
+    // The callers' code, or the kernel's code for another reason: not a refusal here.
+    const asCalled = Object.assign(new Error("x"), {
+      code: "not_in_this_version",
+      detail: { reason: "not_implemented", kind: "ops_after_deletion" },
+    });
+    const inconsistent = Object.assign(new Error("x"), {
+      code: "internal",
+      detail: { reason: "inconsistent", kind: "ops_after_deletion" },
+    });
+    expect(refusedKind(asCalled, "preview")).toBeUndefined();
+    expect(refusedKind(inconsistent, "preview")).toBeUndefined();
+  });
+});
+
 describe("deletions on a table a derived table reads, against the reference evaluator", () => {
   it("lists the derived blocks the reference works out, leaves the rule's result and the mappings it gives", async () => {
     // Counterexamples, fixed. The switch leaves the first day with no row (1 kcal), so no mapping:
@@ -610,6 +677,19 @@ describe("deletions on a table a derived table reads, against the reference eval
       { kind: "cancel", pick: 0 },
       { kind: "meal", day: 0, course: 1, kcal: 200 },
     ]);
+    // Seed 4's counterexample: a deletion cancelled, its row corrected twice, then deleted again.
+    // The row was written after the earlier (cancelled) deletion: this version refuses the second
+    // deletion at its preview (`ops_after_deletion`), and the property skips it, counted.
+    const refusedBefore = seen.refusedKinds.length;
+    await run([
+      { kind: "meal", day: 0, course: 0, kcal: 1 },
+      { kind: "delete", picks: [0] },
+      { kind: "cancel", pick: 0 },
+      { kind: "correct", pick: 0, kcal: 101 },
+      { kind: "correct", pick: 0, kcal: 1 },
+      { kind: "delete", picks: [0] },
+    ]);
+    expect(seen.refusedKinds.slice(refusedBefore)).toEqual(["preview:ops_after_deletion"]);
     await fc.assert(
       fc.asyncProperty(steps, (plan) => run(plan)),
       {
