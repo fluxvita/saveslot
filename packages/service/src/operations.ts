@@ -152,7 +152,8 @@ export function orderedNotices(notices: readonly unknown[]): unknown[] {
 }
 
 /**
- * A result with its `schema_updated` and `pending_items` notices (04-contract-types §7), computed
+ * A result with its `deletion_overdue`, `schema_updated` and `pending_items` notices
+ * (04-contract-types §7), computed
  * now: a replayed receipt's too. None when there are none; at most three with any the result has,
  * in the order of `NOTICE_ORDER` (each kind's own order kept).
  */
