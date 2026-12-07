@@ -521,6 +521,10 @@ export const SCHEMA_DRAFT = {
       'A derived table is computed from a base table of the slot and is read-only: it has `kind: "derived"`, a `name`, a `description`, a `rule` and `fields`, and no `time`. `rule` is `{sql, time_dependency}`: `sql` is one SELECT over one base table of the slot, by its name, with each column it gives named by `AS <field name>`; `time_dependency` is `"bucketed"` when it groups rows by a date (a `date` field, or `date_trunc` of one) and `"none"` otherwise. Its fields have a `name` and a `description` only: their types and units come from the rule.',
       "At least one base table; at most 100 tables and 200 fields in a table.",
       "Tables and fields may have `aliases`: what the user calls them (colloquial names, old names, another language), at most 8; they help match the user's words to the catalog and are not written into a request in place of the name. While a table has had no data written, its time type, `entity_key`, `granularity` and reference targets can be changed in this document.",
+      {
+        text: 'A linked table (`kind: "linked"`) is read from a channel the user connected: write its `name`, a `description`, optional `aliases` and `link: {provider, target}` with the `target` saveslot_channels gives, and no `time` or `fields` (they are the channel\'s). To take the newer structure of its source, submit it again with `"refresh": true` in its `link`.',
+        needs: "saveslot_channels",
+      },
       "Names and descriptions are what every agent of this user will read: do not put the user's private words in them.",
     ],
   },

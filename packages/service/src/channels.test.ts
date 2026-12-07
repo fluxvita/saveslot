@@ -11,6 +11,7 @@ import {
   createOpsContext,
   createTenant,
   type LinkedProvider,
+  schemaDraft,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
@@ -57,6 +58,15 @@ const SLEEP_TABLE = {
 const asked: string[] = [];
 const provider: LinkedProvider = {
   ...unsupportedProvider(),
+  // The table as it was when registered: structure version 1.
+  resolve: async () => ({
+    outcome: "resolved",
+    resolution: {
+      fields: SLEEP_TABLE.fields,
+      time: SLEEP_TABLE.time,
+      structure_version: "1",
+    },
+  }),
   channels: async () => {
     asked.push("channels");
     return {
@@ -174,6 +184,49 @@ describe("channels.list, channels.tables", () => {
       expect(await channelsTables(served(provider), ctx(), { channel: "ch_watch" })).toEqual({
         channel: "ch_watch",
         tables: [{ ...SLEEP_TABLE, registered: [] }],
+      });
+    },
+    T,
+  );
+
+  it(
+    "a channel's table registered in a slot: listed with it, marked newer when the source moved on",
+    async () => {
+      await schemaDraft(
+        store,
+        ctx(),
+        {
+          document: {
+            slot: "health",
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              {
+                name: "runs",
+                kind: "base",
+                description: "one row per run",
+                time: { type: "none" },
+                fields: [{ name: "km", type: "decimal", description: "how far" }],
+              },
+              {
+                name: "nights",
+                kind: "linked",
+                description: "nights, from the watch",
+                link: { provider: "channels", target: "sleep-v2" },
+              },
+            ],
+          },
+        },
+        { linked: (n) => (n === "channels" ? provider : undefined) },
+      );
+      expect(await channelsTables(served(provider), ctx(), { channel: "ch_watch" })).toEqual({
+        channel: "ch_watch",
+        tables: [
+          {
+            ...SLEEP_TABLE,
+            registered: [{ slot: "health", table: "nights", structure_version: "1", newer: true }],
+          },
+        ],
       });
     },
     T,

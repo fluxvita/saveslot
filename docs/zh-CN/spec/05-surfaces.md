@@ -663,7 +663,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
   - `evidence_refs`：不给（或给 `[]`）时顶层的全部段都是这个 op 的证据。〔P2 起〕`evidence_by_field`：重申一个没变的值、想让这句话也成为它的证据时必须用它指明。
   - 〔P2 起〕`external_key`：只在表声明了来源键时用，不带 `ver` 与 `row`（给一行没有来源键的已有行补上来源键时例外，与 `row`、`ver` 一起给）；已有的记录按上次交来的值判断要不要更新，这里有人改过时记为候选；用户撤销过的记录跳过。〔P2 起〕`premises`：**不是 `evidence`**，它指向 saveslot 里的记录；只列真正用到的，用到的是汇总值时列出它所汇总的那条基础记录；读到带"前提已变"的行，不需要调整时用不带 `set` 的 `update` 只带 `premises` 重申，不原样重写；这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；前提在哪里变了用 `saveslot_history` 看；`[]` 清掉这一行的前提。
 - **`saveslot_resolve`**：`decision` 只能取详情里列出的；`item_ver` 原样带回，事项在看过之后变了会报错并附最新内容（〔P3 起〕撤回删除不用带）；`candidate` 只在多个候选时必填；`note` 会作为一条源数据存下来，之后可以按普通的删除流程删掉；`evidence` 放用户的原话。
-- **`saveslot_schema_draft`**：`document` 是完整的文档。改已有 slot 时**在 `saveslot_catalog` `level: "schema"` 取回的文档上改**，ID 与 `base_version` 原样保留，saveslot 靠 ID 认出改名的字段与表；漏写一个字段不会被当成删除（报 `field_unmatched`），删除要列进 `drop_fields` / `drop_tables`。时区不知道就问用户，不按语言或这台机器猜。三种 `time` 各用在什么表上。表与字段的名字、说明与别名是这位用户所有 Agent 都会读到的，不写用户的隐私原话；别名只帮读目录的一方对上用户的说法，不能代替名字。
+- **`saveslot_schema_draft`**：`document` 是完整的文档。改已有 slot 时**在 `saveslot_catalog` `level: "schema"` 取回的文档上改**，ID 与 `base_version` 原样保留，saveslot 靠 ID 认出改名的字段与表；漏写一个字段不会被当成删除（报 `field_unmatched`），删除要列进 `drop_fields` / `drop_tables`。时区不知道就问用户，不按语言或这台机器猜。三种 `time` 各用在什么表上。表与字段的名字、说明与别名是这位用户所有 Agent 都会读到的，不写用户的隐私原话；别名只帮读目录的一方对上用户的说法，不能代替名字。〔有 saveslot_channels〕外部只读表怎么写：`name`、`description`、可选的 `aliases` 与 `link: {provider, target}`，`target` 取自 `saveslot_channels`，不写 `time`、`fields`（归通道）；源头结构变新了，在 `link` 里写 `"refresh": true` 再交一次。
 - **`saveslot_channels`**：`channel` 取列表里的通道 ID；不给就是列表。
 - **`saveslot_delete`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated`，重新预览即可。
 

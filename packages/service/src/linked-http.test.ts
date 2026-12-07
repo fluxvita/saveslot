@@ -269,7 +269,8 @@ describe("HttpLinkedProvider", () => {
         limits: { rows: 10, bytes: 1 << 20 },
       });
       expect(read).toMatchObject({ outcome: "rows", filtered: [] });
-      expect((read as { rows: unknown[] }).rows).toHaveLength(3);
+      if (read.outcome !== "rows") throw new Error(read.outcome);
+      expect(read.rows).toHaveLength(3);
       expect(await p.channels({ tenant, caller })).toMatchObject({ outcome: "channels" });
       const tables = await p.channelTables({ tenant, channel: f.scenario.channel, caller });
       expect(tables).toMatchObject({ outcome: "tables", tables: [{ target: f.scenario.target }] });
