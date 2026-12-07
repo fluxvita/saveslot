@@ -115,6 +115,17 @@ Each is a single assertion that can be written as a test; the details are where 
 | K12 | No background sampled reconciliation: finding a change that bypassed `apply` relies on the user's session running a full replay comparison |
 | K6 | A migration that rebuilds tables builds and switches in one write transaction ("Physical approach" in the data model): while that transaction runs, reads of the tenant in the same process queue behind it (in local mode, every read), so "reads do not stop" holds only for switches that rebuild no table. The reason: the user accepted the whole pause after a confirmation, in exchange for a build and switch that are atomic; once the build is batched, reads no longer wait |
 
+**The rows of linked tables are outside these four** (decision record [`linked-tables.md`](../zh-CN/process/decisions/linked-tables.md); linked tables in the data model's "Objects"). The definitions are unchanged; only their scope is stated:
+
+| Invariant | How it reads |
+|---|---|
+| K12 | A linked table's **definition** is in the log and is obtained by replay as any other; its **rows** are not state in the tenant storage, not in any of the three classes, and not in the replay comparison. "The log is the only source of truth" holds for the slot's own data |
+| K10 | A read of a linked table records the table ID and `sv`, the business time range, the number of rows fetched and when the provider answered; not row versions (it has none), and not the `target` (it is in the compiled definition and may carry filter values the user chose) |
+| K11 | The rows of a linked table are in no deletion's scope; the deletion preview says that its data must be deleted at the data source |
+| K5 | A derived rule that reads a linked table can only be computed at read time (`computed_at_read`), not cached: a cached value would have no source in the log, and replay would not match |
+
+The rest are unaffected: linked tables have no writes, so K4, K8, K13 and K14 do not reach them; K3 and K7 hold as they are (a read's "now" comes from the call context); for K9 see how linked tables are executed in the data model's "Restricted SQL".
+
 ### The log is the only source of truth
 
 **Every item of state in tenant storage must fall into one of three classes**:
@@ -226,6 +237,7 @@ The responsibility column says only "what it does"; the rules themselves are in 
 | L1 | `audit` read audit | Buffering, flushing and querying of read_log (the query condition is recorded as a structural fingerprint; for the algorithm see "Reads · What shape a read record keeps" in the data model); "the most recently read version" (the fallback for `ver`, `sv` and item versions); storage and retrieval of the `possibly_affected` flag; usage statistics for reading and writing fields by name | store | Yes |
 | L1 | `flags` data flags | Storage and retrieval of `disputed`, `awaiting`, `flagged`, `stale` and `pending_extraction`; written by `apply`, read by the read paths. `corrected`, `dangling_ref`, `partially_deleted` and `premise_changed` are not stored; `read` computes them at read time | store | `stale` and `pending_extraction` later; not yet in 0.2.0 as a standalone module |
 | L1 | `values` value operations | Exact decimal arithmetic, unit conversion within the same dimension, recomputation by precision and rounding mode; pure functions | None | Yes |
+| L1 | `linked` the provider of linked tables | The provider's interface (resolving a target; reading rows and catalog facts come with the reads) and the providers configured, by name; resolving the targets of a draft's linked tables at submission, outside the write transaction, and mapping the provider's answers to the contract's errors ("The provider of linked tables"). Defines the interface only and depends on no implementation; reads no clock: the bound on the wait is the implementation's | None | Yes |
 | L2 | `rules` rule engine | Parsing and allowlist of restricted SQL (for the list see "Restricted SQL" in the data model), rewriting names to physical names, visible-range rewriting, dependency analysis and recomputation range, the computation of derived refresh, admission estimation, query execution; the current rule version and the set of rule versions it knows | store | Yes |
 | L2 | `time` time | The time types of tables, the basic operations on intervals, the query rewriting for `valid_at` / `valid_during` / `as_of` | store | Yes |
 | L2 | `delta` value difference | **The same-value criterion has exactly one implementation** (`sameValue`, which accepts only normalized values); takes the state of a target from the version table by version position (`stateAt`); compares two states of the same target and reports which fields and which valid-time intervals changed in value, or whether only the origin items changed or nothing changed (`targetDelta`; for state tables, segments are merged along the segment boundaries of both sides and judged piece by piece, and re-cutting alone does not count as a change). Shared by `changes` in reads and the "premise" in writes | store | Yes |
@@ -293,6 +305,32 @@ Besides the operation parameters, each `ops` call carries a **frozen, serializab
 | `confirmation` | The confirmation record when resolving an item: the item version the caller passes back (the operation number and restore count of the confirmed item content) and `via` (`call` / `elicitation`, filled in by the surface); the user and the credential are derived from `actor`. **The hash of the confirmed content is computed by the kernel at apply time from the entry block of the item**, and is written into the content area; the surface does not supply it. May be empty |
 
 Serializability is so that, when a non-JS host later calls through a sidecar process, the context can cross the process boundary as it is. The two ports, storage and anchor storage, are not in the context: the host hands them to the kernel when it opens the tenant.
+
+### The provider of linked tables
+
+A linked table (`kind: "linked"`, the data model's "Objects") has its definition in the log and not its rows: they are fetched from a **provider** at read time, and the fields of its definition are resolved with the provider once, at compile time (decision record [`linked-tables.md`](../zh-CN/process/decisions/linked-tables.md)). The kernel defines the provider's interface only (the `linked` module); implementations are outside the kernel, configured by the deployment by name (a table's `link.provider`); the kernel depends on none (the dependency direction of §11 is unchanged). In a deployment with no provider configured, linked tables, the channel management operations and MCP's `saveslot_channels` do not appear.
+
+| When | The kernel gives the provider | The provider gives the kernel |
+|---|---|---|
+| Compiling (adding a linked table, re-pointing one) | the `target`; the tenant; the submitter (principal ID, whether a user session or a connection, whether the connection's slot range is every slot) | fields, types, units, precision, the time type (event or timeless), the structure version, the default read window (in days, may be absent); or a refusal |
+| Reading | the `target`; the tenant; the caller (as above); the business time range; the fields wanted; the limits | rows; a description of what was filtered out; or unavailable |
+
+- **Resolving is done once, when the draft is submitted, outside the write transaction**: writes are serialized (§7 "Processes, the single writer, serialized writes"), and a network call inside the write transaction would make every write of the tenant wait for it. The resolution is done before the request submitting the draft enters the write queue, and its result is the compilation's input; compiling itself does not call the provider. `schema.compiled` is written at submission and not recompiled at confirmation (09-event-format §5.5), so a draft awaiting confirmation is not resolved again when confirmed, and what the provider checked about the submitter holds as of submission. Replay reads the compiled definition only and needs no provider.
+- **How long it is waited for**: 5 seconds for resolving and for reading (initial values, [`08-open-questions.md`](08-open-questions.md) "Numbers and details of the interface"); no answer in that time is treated as unreachable. The time is kept by the provider's implementation: the kernel reads no clock (K7) and awaits its answer.
+- **How a failed resolution is reported**:
+
+  | Situation | Error |
+  |---|---|
+  | No provider of that name is configured | `unavailable` (`reason: "linked_not_configured"`, no `retry_after`) |
+  | The provider cannot be reached or times out | `unavailable` (`reason: "linked_unreachable"`, with `retry_after`) |
+  | The provider's interface version does not support the call | `unavailable` (`reason: "linked_unsupported"`, no `retry_after`) |
+  | The `target` does not exist, or is not this tenant's | `validation_failed`, detail code `link_target_not_found`, `path` at `tables/<i>/link/target` |
+  | A rule of the provider's own about the submitter | `validation_failed`, detail code `link_refused`, the same `path`, with the reason the provider gave (outside text, shown as untrusted content) |
+
+  A draft with several linked tables resolves them one by one: the first `unavailable` stops it and the whole draft is refused; the two detail codes are given for every target together. A definition the provider gives back that the kernel cannot use (no field, a field name twice, an event table's time field that is not one of its date or instant fields, a unit or a scale missing) is the provider's defect and reported as `internal`.
+- **A provider refuses an add for two reasons only**: the `target` does not exist or is not this tenant's; a rule of the provider's own about the submitter. Filtering by a data source's terms is always done at read time and marked `linked_filtered`, never a reason to refuse an add.
+- **The interface**: the kernel calls the provider over an internal HTTP interface written as JSON Schema with conformance cases: resolving a `target`, reading rows, fetching catalog facts in a batch, listing channels, listing a channel's tables. **Versions and capabilities**: the kernel and the provider are released separately, and the kernel first asks the provider which calls it supports; a provider meeting a call it does not know answers "not supported" plainly, and the kernel reports `linked_unsupported` rather than failing oddly because the other side is older.
+- **The credential between the services**: both sides are configured with the same key (the provider's address and the key are in the server's configuration), and requests carry the tenant and the caller; the provider trusts the identity the kernel gives because of this key. Local mode configures no provider by default.
 
 ## 5. The service layer
 
