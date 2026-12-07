@@ -226,22 +226,40 @@ export async function derivedPositions(
  * `read_pos` with a contribution block listed by a deletion still pending or removed: a field
  * item's (`fields/…`), or an interval's (`span/…`), an existence interval's included (a deletion
  * that takes only an interval revoke's interval source lists its `span/existence/<k>` and no
- * `fields/…` block)
- * (09 §5.7: "它自己的读集里有贡献被删除", the deletion this one or an earlier one; judged by table and
- * position, not by group). One query for all of them; block addresses, `pending_blocks` and
- * `removed_by` only. Worst case, it reads the `fields/…` and `span/…` addresses of every base write on those
- * tables up to the latest `read_pos`.
+ * `fields/…` block) (09 §5.7: "它自己的读集里有贡献被删除", the deletion this one or an earlier one;
+ * judged by table and position, not by group). A `span/…` block a deletion lists only to restate
+ * it counts too: it lists more, never less.
+ *
+ * Driven by the blocks taken, not by the base writes: the pending ones from `pending_blocks`, the
+ * removed ones from the `positions` of the tombstones (`deletion.executed`, by `events`' type index;
+ * every removed block is listed by the tombstone that removed it, 09 §3.2), each joined to its
+ * event by key; per base table the earliest `write.base` with one, compared with each read's
+ * `read_pos`. One query for all of them; it reads block addresses only, never a body but the
+ * tombstones' `positions`. Its cost grows with the blocks pending and the positions the tombstones
+ * list, not with the content of the store.
  */
 async function readsTakenEarlier(tx: ReadTx, seqs: readonly number[]): Promise<Set<number>> {
   if (seqs.length === 0) return new Set();
   const r = await tx.query<{ derived_seq: unknown }>(
-    `SELECT DISTINCT d.derived_seq FROM derived_reads d
-     WHERE d.derived_seq = ANY($1) AND EXISTS (
-       SELECT 1 FROM events e JOIN content c ON c.seq = e.seq
-         AND (c.path LIKE 'fields/%' OR c.path LIKE 'span/%')
-       WHERE e.type = 'write.base' AND e.target_table = d.base_table_id AND e.seq <= d.read_pos
-         AND (c.removed_by IS NOT NULL
-           OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)))`,
+    `WITH reads AS (
+       SELECT derived_seq, base_table_id, read_pos FROM derived_reads WHERE derived_seq = ANY($1)
+     ), taken AS (
+       SELECT p.seq FROM pending_blocks p
+       WHERE p.path LIKE 'fields/%' OR p.path LIKE 'span/%'
+       UNION
+       SELECT (x ->> 'seq')::bigint FROM events t
+         JOIN content tc ON tc.seq = t.seq AND tc.path = 'positions' AND tc.body IS NOT NULL
+         CROSS JOIN LATERAL jsonb_array_elements(tc.body::jsonb) x
+       WHERE t.type = 'deletion.executed'
+         AND (x ->> 'path' LIKE 'fields/%' OR x ->> 'path' LIKE 'span/%')
+     ), earliest AS (
+       SELECT e.target_table, min(e.seq) AS seq FROM taken
+         JOIN events e ON e.seq = taken.seq AND e.type = 'write.base'
+       WHERE e.target_table IN (SELECT base_table_id FROM reads)
+       GROUP BY e.target_table
+     )
+     SELECT DISTINCT d.derived_seq FROM reads d
+       JOIN earliest m ON m.target_table = d.base_table_id AND m.seq <= d.read_pos`,
     [seqs] as never,
   );
   return new Set(r.rows.map((x) => Number(x.derived_seq)));

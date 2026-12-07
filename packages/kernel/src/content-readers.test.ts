@@ -217,7 +217,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { keysPending: 1 },
     },
     "ops/deletion-derived.ts": {
-      why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose; which derived writes' read sets hold a contribution a deletion not withdrawn took away: the addresses of `fields/…` and `span/…` blocks of base writes (an existence interval's included) and whether they are listed or removed (readsTakenEarlier), never their bodies",
+      why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose; which derived writes' read sets hold a contribution a deletion not withdrawn took away (readsTakenEarlier): the `fields/…` and `span/…` blocks taken, from `pending_blocks` and from the `positions` block of each `deletion.executed` (block addresses, a tombstone's own metadata, which no deletion lists), never a base write's bodies",
       readers: { derivedPositions: 2, readsTakenEarlier: 1 },
     },
     "ops/deletion-row.ts": {
