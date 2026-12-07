@@ -198,9 +198,8 @@ export async function historyTarget(
   }
   // A linked table has no history, items or sources: never, not "not yet".
   if (named.table.kind === "linked")
-    throw invalid("linked_table", "table", {
-      table: `${named.slot.name}.${named.table.name}`,
-    });
+    // The table's name in its slot, as `derived_readonly` and a write's refusal give it.
+    throw invalid("linked_table", "table", { table: named.table.name });
   const t = named.table;
   const kind = kindOf(t);
   const given = (["row", "entity", "entity_key"] as const).filter((k) => has(params, k));

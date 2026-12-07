@@ -10,7 +10,12 @@ import type {
   LinkedResolution,
   LinkedResolveAnswer,
 } from "./provider.ts";
-import { LinkedResolutionMalformed, PROVIDER_REASON_MAX, resolveLinks } from "./resolve.ts";
+import {
+  LinkedResolutionMalformed,
+  OWN_PROVIDER_ERROR,
+  PROVIDER_REASON_MAX,
+  resolveLinks,
+} from "./resolve.ts";
 
 const TENANT = `tn_${"7".repeat(26)}` as const;
 const CALLER: LinkedCaller = { principal: `u_${"1".repeat(26)}`, kind: "user", allSlots: true };
@@ -255,5 +260,46 @@ describe("resolveLinks", () => {
       check: () => "field_name",
     }).catch((x: unknown) => x);
     expect((e as LinkedResolutionMalformed).problem).toBe("field_name");
+  });
+
+  it("a provider's error of a name of its own: nothing of it on the error, not even as its cause", async () => {
+    class Odd extends Error {
+      override name = "PROVIDER-SECRET-NAME";
+    }
+    const p: LinkedProvider = {
+      ...unsupportedProvider(),
+      resolve: async () => {
+        throw new Odd("PROVIDER-SECRET-TEXT");
+      },
+    };
+    const e = await resolveLinks({
+      providers: () => p,
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "sleep")],
+    }).catch((x: unknown) => x);
+    expect((e as LinkedResolutionMalformed).problem).toBe("provider_error");
+    expect((e as Error).cause).toBeUndefined();
+    expect(`${(e as Error).message} ${(e as Error).stack}`).not.toContain("PROVIDER-SECRET");
+  });
+
+  it("an error marked as the provider client's own (a key refused) is passed on as it is", async () => {
+    class KeyRefused extends Error {
+      override name = "LinkedProviderKeyRefused";
+      readonly [OWN_PROVIDER_ERROR] = true;
+    }
+    const p: LinkedProvider = {
+      ...unsupportedProvider(),
+      resolve: async () => {
+        throw new KeyRefused("the provider refused the key");
+      },
+    };
+    const e = await resolveLinks({
+      providers: () => p,
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "sleep")],
+    }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(KeyRefused);
   });
 });

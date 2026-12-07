@@ -1321,6 +1321,21 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (ยง5.5, ย
 
   it("v = 3: a definition with a linked table (compiler 3), described or not", () => {
     expect(parse(at(3, linked, CHANGES))).toEqual({ ok: true, type: "schema.compiled" });
+    // A description may hold tab and line feed, and 500 code points; 200 fields are allowed.
+    const roomy = {
+      ...SLEEP,
+      time: { type: "none" },
+      fields: Array.from({ length: 200 }, (_, i) => ({
+        id: `f${i + 1}`,
+        name: `f${i + 1}`,
+        type: "text",
+        description: i === 0 ? `a\tb\nc${"x".repeat(495)}` : "d",
+      })),
+    };
+    expect(parse(at(3, { ...linked, tables: [...COMPILED.tables, roomy] }, CHANGES))).toEqual({
+      ok: true,
+      type: "schema.compiled",
+    });
     expect(
       parse(
         at(3, { ...linked, description: "Household spending" }, [...CHANGES, SLOT_DESCRIPTION]),
@@ -1382,6 +1397,42 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (ยง5.5, ย
       { ...SLEEP, fields: [SLEEP.fields[0], { ...SLEEP.fields[1], aliases: ["a"] }] },
       { ...SLEEP, fields: [SLEEP.fields[0], { ...SLEEP.fields[1], description: "a\u0000b" }] },
       { ...SLEEP, link: { ...SLEEP.link, structure_version: "v".repeat(257) } },
+      { ...SLEEP, link: { ...SLEEP.link, structure_version: "1\t2" } },
+      {
+        ...SLEEP,
+        time: { type: "none" },
+        fields: Array.from({ length: 201 }, (_, i) => ({
+          id: `f${i + 1}`,
+          name: `f${i + 1}`,
+          type: "text",
+          description: "d",
+        })),
+      },
+      { ...SLEEP, fields: [SLEEP.fields[0], { ...SLEEP.fields[1], description: "x".repeat(501) }] },
+      {
+        ...SLEEP,
+        fields: [SLEEP.fields[0], { ...SLEEP.fields[1], description: "a <untrusted-data-x" }],
+      },
+      {
+        ...SLEEP,
+        fields: [
+          SLEEP.fields[0],
+          {
+            id: "f2",
+            name: "stage",
+            type: "enum",
+            description: "d",
+            values: Array.from({ length: 201 }, (_, i) => `v${i}`),
+          },
+        ],
+      },
+      {
+        ...SLEEP,
+        fields: [
+          SLEEP.fields[0],
+          { id: "f2", name: "stage", type: "enum", description: "d", values: ["x".repeat(65)] },
+        ],
+      },
     ])
       expect(
         parse(at(3, { ...linked, tables: [...COMPILED.tables, bad] }, CHANGES)),

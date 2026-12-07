@@ -353,11 +353,13 @@ const LINKED_RESERVED: ReadonlySet<string> = new Set([
   "entity_id",
 ]);
 const LINKED_FIELDS_MAX = 200;
-/** Text of at most `max` code points, with no control character but tab and line feed. */
-const boundedText = (v: Json, max: number): boolean =>
+/** Text of at most `max` code points with no control character (tab and line feed allowed when `lines`). */
+const boundedText = (v: Json, max: number, lines = false): boolean =>
   text(v) &&
   [...(v as string)].length <= max &&
-  !/\p{Cc}/u.test((v as string).replace(/[\t\n]/g, ""));
+  !/\p{Cc}/u.test(lines ? (v as string).replace(/[\t\n]/g, "") : (v as string));
+/** The boundary markers of untrusted text (05 §5), never in a description. */
+const MARKERS = ["<untrusted-data-", "</untrusted-data-"];
 
 function linkedTable(
   v: Json,
@@ -413,7 +415,22 @@ function linkedTable(
       check(!folded.has((name as string).toLowerCase()), fat, "name unique when folded", issues);
       folded.add((name as string).toLowerCase());
     }
-    check(boundedText(f["description"], 500), fat, "description", issues);
+    const d = f["description"];
+    check(
+      boundedText(d, 500, true) && !MARKERS.some((m) => (d as string).includes(m)),
+      fat,
+      "description",
+      issues,
+    );
+    // An enum's values as a document's (§7): at most 200, each at most 64 code points.
+    if (Array.isArray(f["values"]))
+      check(
+        f["values"].length <= 200 &&
+          f["values"].every((x) => typeof x === "string" && [...x].length <= 64),
+        fat,
+        "values",
+        issues,
+      );
     check(!("aliases" in f), fat, "no aliases on a linked table's field", issues);
   });
   if (isObject(l))

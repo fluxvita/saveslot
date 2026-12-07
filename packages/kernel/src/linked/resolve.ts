@@ -73,13 +73,26 @@ export type LinkedProblem =
   | "structure_version"
   | "default_window";
 
+/**
+ * The mark of an error a deployment's provider client raises about itself (an HTTP client's key
+ * refused): set on its class, so that the kernel passes it on as it is. Any error without it that a
+ * provider throws is the provider's defect, `provider_error`.
+ */
+export const OWN_PROVIDER_ERROR: unique symbol = Symbol("saveslot.linked.ownProviderError");
+
+/** Whether `e` carries the mark of a provider client's own error. */
+export const isOwnProviderError = (e: unknown): boolean =>
+  typeof e === "object" &&
+  e !== null &&
+  (e as { [OWN_PROVIDER_ERROR]?: unknown })[OWN_PROVIDER_ERROR] === true;
+
 /** A provider's resolution the kernel cannot use: the provider's defect, an internal error. */
 export class LinkedResolutionMalformed extends Error {
   override readonly name = "LinkedResolutionMalformed";
   readonly problem: LinkedProblem;
-  constructor(problem: LinkedProblem, options?: { readonly cause?: unknown }) {
+  constructor(problem: LinkedProblem) {
     // The fixed code only: never the provider's text (02 «提供方给回的东西内核用不了»).
-    super(`the provider's resolution: ${problem}`, options);
+    super(`the provider's resolution: ${problem}`);
     this.problem = problem;
   }
 }
@@ -167,7 +180,11 @@ export async function resolveLinks(o: {
     try {
       a = await provider.resolve({ tenant: o.tenant, target: l.target, caller: o.caller });
     } catch (e) {
-      throw new LinkedResolutionMalformed("provider_error", { cause: e });
+      // An error of the deployment's own provider client (its key refused, say) is passed on as
+      // it is, by the mark it carries; anything else a provider throws is its defect, and nothing
+      // of it travels on: not its message, its stack, nor its name (02 «提供方给回的东西内核用不了»).
+      if (isOwnProviderError(e)) throw e;
+      throw new LinkedResolutionMalformed("provider_error");
     }
     const at = `${l.path}/link/target`;
     switch (a?.outcome) {

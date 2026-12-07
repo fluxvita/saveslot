@@ -15,6 +15,7 @@ import {
   LinkedResolutionMalformed,
   ReadNotRecorded,
 } from "@fluxvita/saveslot-kernel";
+import { loggedName } from "./logged-errors.ts";
 
 // The outer codes the kernel raises are the contract's, with the contract's reasons, but for
 // `internal`: its reasons (`not_implemented`, `inconsistent`) are the kernel's own, and are never
@@ -299,7 +300,7 @@ export function contractError(
     } else {
       const cause = e.cause;
       warn("read_not_recorded", {
-        ...(cause instanceof Error ? { cause: cause.name } : {}),
+        ...(cause instanceof Error ? { cause: loggedName(cause) } : {}),
         ...(typeof (cause as { code?: unknown })?.code === "string"
           ? { cause_code: (cause as { code: string }).code }
           : {}),
@@ -355,7 +356,7 @@ export function contractError(
       // every segment that is not an index or one of the contract's parameter names starred
       // (a field or table name is the caller's).
       warn("not_implemented", {
-        error: e.name,
+        error: loggedName(e),
         ...(typeof detail["param"] === "string" ? { param: structuralPath(detail["param"]) } : {}),
       });
       return new ContractError("not_in_this_version", e.message, detail);
@@ -386,11 +387,12 @@ export function internalError(
   // The error it was caused by, if any: by name and code too (an internal error raised over
   // another, e.g. a detail that could not be read for a mismatch).
   const cause = e instanceof Error ? e.cause : undefined;
+  // Names from the fixed list only (./logged-errors.ts): a provider's own error names nothing here.
   warn("internal", {
     incident,
-    error: e instanceof Error ? e.name : typeof e,
+    error: loggedName(e),
     ...(isKernelError(e) ? { code: e.code } : {}),
-    ...(cause instanceof Error ? { cause: cause.name } : {}),
+    ...(cause instanceof Error ? { cause: loggedName(cause) } : {}),
     ...(isKernelError(cause) ? { cause_code: cause.code } : {}),
     ...more,
   });

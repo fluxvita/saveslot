@@ -728,7 +728,7 @@ describe("a draft sent again, and what a linked table is not", () => {
         ),
       ).toMatchObject({
         code: "invalid_argument",
-        detail: { reason: "linked_table", table: "health.sleep" },
+        detail: { reason: "linked_table", table: "sleep" },
       });
     },
     T,
