@@ -384,6 +384,7 @@ export async function queryLinked(
       ? { valid: { during: [asked.range.from, asked.range.to ?? null] as const } }
       : {}),
     rows: [],
+    fetchedRows: fetched.rows.length,
     // Recorded at table level: a linked table's rows have no versions (decision §3 «读取记录»).
     coarse: [tableId],
     // Its rows cannot be written with: only the slot version counts as read.

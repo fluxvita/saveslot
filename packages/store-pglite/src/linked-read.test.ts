@@ -295,7 +295,13 @@ describe("query of a linked table", () => {
       await read({ table: "sleep", valid_during: ["2026-12-05", "2026-12-08"] });
       const reads = (await readsList(s.store, ctx(), {})) as Any;
       const mine = reads.reads.find((x: Any) => x.operation === "query");
-      expect(mine).toMatchObject({ table: "health.sleep" });
+      expect(mine).toMatchObject({
+        table: "health.sleep",
+        coarse: [{ table: "health.sleep" }],
+        valid: { during: ["2026-12-04T16:00:00.000Z", "2026-12-07T16:00:00.000Z"] },
+        fetched_rows: 3,
+      });
+      expect(mine).not.toHaveProperty("rows");
       expect(await refused(read({ table: "sleep", position: "x" }))).toMatchObject({
         code: "invalid_argument",
         detail: { reason: "malformed", param: "position" },

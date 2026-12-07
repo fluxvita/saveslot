@@ -2065,6 +2065,8 @@ interface ReadsListResult extends PageResult {
     coarse?: Array<{ table: TableName; pos: Seq }>;
     valid?: { at?: BizTime; during?: [BizTime, BizTime | null] };   // 问的业务时间
     source?: SourceId;           // 读的是源数据原文
+    /** 读外部只读表：从提供方取回的行数（表在 coarse 里，范围在 valid 里；没有行版本，也不记 target）。 */
+    fetched_rows?: number;
   }>;
 }
 ```

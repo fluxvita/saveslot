@@ -5,7 +5,10 @@
 // 0. the kernel's functions (`saveslot_text_sha256`);
 // 1. every physical base table's definition;
 // 2. `last_ver` on timeless tables;
-// 3. the kernel's indexes on every base table and its version table.
+// 3. the kernel's indexes on every base table and its version table;
+// 9. `read_log.fetched_rows`, the rows a linked table's read was given: nullable, added last, no backfill
+//    (a read before it read no linked table). Parts 4–8 and the ones after 9 come with other
+//    changes; the numbers are the step's final order.
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -64,6 +67,8 @@ async function run(tx: UpgradeTx): Promise<void> {
   }
   // Part 3.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
+  // Part 9.
+  await tx.query("ALTER TABLE read_log ADD COLUMN fetched_rows BIGINT");
 }
 
 export const STEP_5_TO_6: UpgradeStep = { from: 5, run };

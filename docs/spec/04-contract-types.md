@@ -2062,6 +2062,8 @@ interface ReadsListResult extends PageResult {
     coarse?: Array<{ table: TableName; pos: Seq }>;
     valid?: { at?: BizTime; during?: [BizTime, BizTime | null] };   // the valid time asked about
     source?: SourceId;           // what was read is the original text of source data
+    /** A linked table read: the rows fetched from its provider (the table in coarse, the range in valid; no row versions, no target). */
+    fetched_rows?: number;
   }>;
 }
 ```

@@ -187,6 +187,9 @@ export async function readsListInTx(
       ...(x["source_id"] !== null ? { source: x["source_id"] as never } : {}),
       ...(x["rule_version"] !== null ? { ruleVersion: Number(x["rule_version"]) } : {}),
       ...(x["evaluated_at"] !== null ? { evaluatedAt: String(x["evaluated_at"]) as never } : {}),
+      ...(x["fetched_rows"] !== null && x["fetched_rows"] !== undefined
+        ? { fetchedRows: Number(x["fetched_rows"]) }
+        : {}),
       rows: mine
         .filter((r) => r.target !== null)
         .map((r) => ({
@@ -301,6 +304,7 @@ export async function readsListInTx(
           : {}),
         ...(e.valid !== undefined ? { valid: e.valid } : {}),
         ...(e.source !== undefined ? { source: e.source } : {}),
+        ...(e.fetchedRows !== undefined ? { fetched_rows: e.fetchedRows } : {}),
       };
     }),
   };

@@ -138,6 +138,8 @@ async function toFormat5(s: PgliteTenantStore): Promise<void> {
     );
     for (const { t } of cols.rows) await tx.query(`ALTER TABLE "${t}" DROP COLUMN last_ver`);
     await tx.query("DROP FUNCTION saveslot_text_sha256(text)");
+    // Part 9: the column a linked table's read records its rows in.
+    await tx.query("ALTER TABLE read_log DROP COLUMN fetched_rows");
     await tx.query("UPDATE meta SET value = '5' WHERE key = $1", [META_KEYS.storageFormat]);
   });
   await s.close();
@@ -170,6 +172,14 @@ const added = (s: PgliteTenantStore) =>
         "SELECT proname AS f FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'saveslot_text_sha256'",
       )
     ).rows.map((r) => r.f),
+    // read_log's last column: the step adds fetched_rows last, as a store made at 6 has it.
+    readLogLast: (
+      await tx.query<{ c: string }>(
+        `SELECT column_name AS c FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'read_log'
+          ORDER BY ordinal_position DESC LIMIT 1`,
+      )
+    ).rows[0]?.c,
   }));
 
 /** The kernel's index set of every physical base table, as the step builds it, in its order. */
@@ -260,6 +270,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
           indexes: [{ i: name, d: expect.stringContaining("(row_id)") }],
           lastVer: [],
           functions: [],
+          readLogLast: "evaluated_at",
         });
         await after.write((tx) => tx.query(`DROP INDEX "${name}"`));
       } finally {
@@ -273,6 +284,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
         expect(now.indexes.map((x) => x.i)).toEqual(expected.map(([n]) => n).sort());
         expect(now.lastVer).toHaveLength(1);
         expect(now.functions).toEqual(["saveslot_text_sha256"]);
+        expect(now.readLogLast).toBe("fetched_rows");
       } finally {
         await t.close();
       }

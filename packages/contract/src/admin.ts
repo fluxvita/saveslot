@@ -169,6 +169,8 @@ export interface ReadRecord {
   valid?: { at?: BizTime; during?: [BizTime, BizTime | null] };
   /** A source's text was read. */
   source?: SourceId;
+  /** A linked table read: the rows fetched from its provider. */
+  fetched_rows?: number;
 }
 
 /** 04-contract-types §8.3 `ReadsListResult`. */
