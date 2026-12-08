@@ -1124,44 +1124,110 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  /** The sample's deletion events, as `[seq, type]`, asserted: D1 confirmed, cancelled, D2. */
+  const deletionEvents = async () => {
+    const types = await main.store.read(async (tx) =>
+      (
+        await tx.query<{ seq: unknown; type: string }>(
+          "SELECT seq, type FROM events WHERE type LIKE 'deletion.%' ORDER BY seq",
+        )
+      ).rows.map((x) => [Number(x.seq), x.type] as const),
+    );
+    expect(types.map((x) => x[1])).toEqual([
+      "deletion.confirmed",
+      "deletion.cancelled",
+      "deletion.confirmed",
+    ]);
+    const [d1, cancelled, d2] = types.map((x) => x[0]) as [number, number, number];
+    return { d1, cancelled, d2 };
+  };
+  /** A restatement of B's item 11/f2/0, kept, put on event `seq` as `restated/<k>`. */
+  const restateB = (seq: number, k: number) =>
+    main.store.write(async (tx) => {
+      const body = JSON.stringify({ event: 11, field: "f2", k: 0, status: "kept" });
+      await tx.query("INSERT INTO content (seq, path, body, checksum) VALUES ($1, $2, $3, $4)", [
+        seq,
+        `restated/${k}`,
+        body,
+        createHash("sha256").update(body).digest("hex"),
+      ]);
+    });
+  /** Block (`seq`, `path`) listed by the deletion confirmed at `by`, pending. */
+  const listedBy = (seq: number, path: string, by: number) =>
+    main.store.write((tx) =>
+      tx.query("INSERT INTO pending_blocks (seq, path, deletion_seq) VALUES ($1, $2, $3)", [
+        seq,
+        path,
+        by,
+      ]),
+    );
+  /** B's values read as of `at`, and whether the read is marked. */
+  const bAsOf = async (at: number) => {
+    const read = (await history(main.store, opsCtx("read", "2026-11-05T05:00:00.000Z"), {
+      table: "entities",
+      entity: ENTITY,
+      mode: "as_of",
+      as_of: at,
+    } as never)) as unknown as {
+      rows?: { values?: Record<string, unknown> }[];
+      partially_deleted?: true;
+    };
+    return {
+      values: (read.rows ?? []).map((r) => r.values?.["b"]).filter((x) => x !== undefined),
+      marked: read.partially_deleted === true,
+    };
+  };
+
+  // The three cases below exercise the giver lookup's SQL on a state built for it: the sample,
+  // then restatements and listings put in the store directly. No operation here produces them
+  // (a deletion's restatement of an item whose own block it lists, a listing its positions do
+  // not hold); what is tested is which block the lookup takes as the cell's giver.
   it.runIf(isState)(
     "a cancelled deletion's restatement does not keep a cell's value from being withheld (fixed sample, made in the stored state)",
     async () => {
-      // The cell the cancellation (26) records for B's [10-01, 11-01) is item 11/f2/0's. No
-      // operation here has the cancelled deletion D1 (25) restate that item while a later pending
-      // deletion lists the item's own value block, so both are put in the store directly: a
-      // restatement of 11/f2/0 on D1's confirmation, and D2 (27) listing 11's `fields/f2/0`. The
-      // giver of the cell is then 11's own block (D1's restatement does not count from 26 on,
-      // 03-deletion, undo step 6), listed by D2, still pending and confirmed after the cell: its
-      // value is withheld (03-deletion «版本表»).
+      // The cell the cancellation records for B's [10-01, 11-01) is item 11/f2/0's. A restatement
+      // of it on D1's confirmation, and D2 listing 11's `fields/f2/0`: the cell's giver is 11's own
+      // block (D1's restatement does not count from the cancellation on), listed by D2, pending and
+      // confirmed after the cell: its value is withheld (03-deletion «版本表»).
       await cancelledSample();
-      const cancelled = await cancelledAt();
-      await main.store.write(async (tx) => {
-        const body = JSON.stringify({ event: 11, field: "f2", k: 0, status: "kept" });
-        await tx.query(
-          "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'restated/1', $2, $3)",
-          [cancelled - 1, body, createHash("sha256").update(body).digest("hex")],
-        );
-        await tx.query(
-          "INSERT INTO pending_blocks (seq, path, deletion_seq) VALUES (11, 'fields/f2/0', $1)",
-          [cancelled + 1],
-        );
-      });
-      const at = await history(main.store, opsCtx("read", "2026-11-05T05:00:00.000Z"), {
-        table: "entities",
-        entity: ENTITY,
-        mode: "as_of",
-        as_of: cancelled,
-      } as never);
-      // B's value is not read anywhere at 26; the read is marked.
-      const read = at as {
-        rows?: { values?: Record<string, unknown> }[];
-        partially_deleted?: true;
-      };
-      expect({
-        values: (read.rows ?? []).map((r) => r.values?.["b"]).filter((x) => x !== undefined),
-        marked: read.partially_deleted,
-      }).toEqual({ values: [], marked: true });
+      const { d1, cancelled, d2 } = await deletionEvents();
+      await restateB(d1, 1);
+      await listedBy(11, "fields/f2/0", d2);
+      expect(await bAsOf(cancelled)).toEqual({ values: [], marked: true });
+    },
+  );
+
+  it.runIf(isState)(
+    "a cancellation's own restatement gives a cell its cancellation recorded (fixed sample, made in the stored state)",
+    async () => {
+      // A restatement of 11/f2/0 on the cancellation itself, listed by D2: it counts (only a
+      // cancelled deletion's confirmation is left out), so it gives the cell the cancellation
+      // records for B's [10-01, 11-01), and that cell's value is withheld. Were it left out too,
+      // 11's own block, not listed, would give the cell and its value be read.
+      await cancelledSample();
+      const { cancelled, d2 } = await deletionEvents();
+      await restateB(cancelled, 9);
+      await listedBy(cancelled, "restated/9", d2);
+      expect(await bAsOf(cancelled)).toEqual({ values: [], marked: true });
+    },
+  );
+
+  it.runIf(isState)(
+    "past a cancelled deletion's restatement, the latest restatement that counts gives the cell (fixed sample, made in the stored state)",
+    async () => {
+      // The cell D2 records for B from 10-01 is item 11/f2/0's. Restatements of it on D1's
+      // confirmation (cancelled by then: not counted), on the cancellation and on D2 itself (both
+      // counted); the cancellation's listed by a deletion confirmed after the cell. The latest that
+      // counts, D2's, gives the cell, and it is not listed: B's value is read. Taking the earliest
+      // that counts would take the cancellation's and withhold it.
+      await cancelledSample();
+      const { d1, cancelled, d2 } = await deletionEvents();
+      await restateB(d1, 1);
+      await restateB(cancelled, 9);
+      await restateB(d2, 9);
+      await listedBy(cancelled, "restated/9", d2 + 100);
+      await listedBy(d1, "restated/1", d2 + 100);
+      expect((await bAsOf(d2)).values).toContain("1");
     },
   );
 
