@@ -67,7 +67,11 @@ const provider: LinkedProvider = {
   ...unsupportedProvider(),
   resolve: async ({ target }) => ({
     outcome: "resolved",
-    resolution: target.startsWith("watch/steps") ? STEPS : SLEEP,
+    resolution: target.startsWith("watch/steps")
+      ? target.endsWith("-36h")
+        ? { ...STEPS, default_window_hours: 36 }
+        : STEPS
+      : SLEEP,
   }),
   read: async (input) => {
     asked.push(input);
@@ -358,6 +362,119 @@ describe("sql over a linked table", () => {
   );
 
   it(
+    "a table by day's default window in a zone behind UTC, beside another reference: dates compared as dates",
+    async () => {
+      await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: {
+            slot: "west",
+            base_version: null,
+            timezone: "America/Los_Angeles",
+            tables: [
+              {
+                name: "notes",
+                kind: "base",
+                description: "a note a day",
+                time: { type: "none" },
+                fields: [{ name: "text", type: "text", description: "the note" }],
+              },
+              linkedTable("steps", "watch/steps"),
+              linkedTable("steps36", "watch/steps-36h"),
+            ],
+          },
+        },
+        { linked: providers },
+      );
+      answer = async () => ({
+        outcome: "rows",
+        rows: [
+          { day: "2026-11-06", steps: "1" },
+          { day: "2026-11-07", steps: "20" },
+          { day: "2026-12-04", steps: "5000" },
+          { day: "2026-12-05", steps: "60000" },
+          { day: "2026-12-06", steps: "300" },
+          { day: "2026-12-07", steps: "700000" },
+        ],
+        filtered: [],
+      });
+      // Now is 2026-12-06 19:00 in Los Angeles: 720 hours are 11-07 to the start of 12-07 there.
+      // The first reference keeps them, as dates: the first day in, tomorrow out.
+      const r = await run(
+        `SELECT (SELECT sum(steps) FROM west.steps) AS window,
+                (SELECT sum(steps) FROM west.steps FOR VALID_TIME FROM '2026-11-01' TO '2026-11-07') AS before`,
+      );
+      expect(asked[0].range).toEqual({
+        from: "2026-11-01T00:00:00-07:00",
+        to: "2026-12-07T00:00:00-08:00",
+      });
+      expect(r.rows).toEqual([["65320", "1"]]);
+      // A provider's 36 hours make two days, rounded up: 12-05 and today.
+      const short = await run("SELECT sum(steps) AS n FROM west.steps36");
+      expect(asked[1].range).toEqual({
+        from: "2026-12-05T00:00:00-08:00",
+        to: "2026-12-07T00:00:00-08:00",
+      });
+      expect(short.rows).toEqual([["60300"]]);
+      expect(short.linked[0].default_window_hours).toBe(36);
+    },
+    T,
+  );
+
+  it(
+    "a table by day's default window across a change of daylight saving time: whole days on both sides",
+    async () => {
+      await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: {
+            slot: "east",
+            base_version: null,
+            timezone: "America/New_York",
+            tables: [
+              {
+                name: "notes",
+                kind: "base",
+                description: "a note a day",
+                time: { type: "none" },
+                fields: [{ name: "text", type: "text", description: "the note" }],
+              },
+              linkedTable("steps", "watch/steps"),
+            ],
+          },
+        },
+        { linked: providers },
+      );
+      answer = async () => ({
+        outcome: "rows",
+        rows: [
+          { day: "2026-10-20", steps: "1" },
+          { day: "2026-10-21", steps: "20" },
+          { day: "2026-11-19", steps: "300" },
+          { day: "2026-11-20", steps: "4000" },
+        ],
+        filtered: [],
+      });
+      // At 2026-11-19 22:00 in New York: 30 days, 10-21 (daylight time) to the start of 11-20
+      // (standard time); 720 hours back from the moment would be 10-20 23:00, a day earlier.
+      const r = (await sql(
+        s.store,
+        ctx(),
+        { sql: "SELECT sum(steps) AS n FROM east.steps", at: "2026-11-20T03:00:00Z" },
+        { linked: providers },
+      )) as Any;
+      expect(asked[0].range).toEqual({
+        from: "2026-10-21T00:00:00-04:00",
+        to: "2026-11-20T00:00:00-05:00",
+      });
+      expect(r.rows).toEqual([["320"]]);
+    },
+    T,
+  );
+
+  it(
     "over the statement's limits (20,000 rows over its linked tables): too_large, nothing run",
     async () => {
       const names = ["a", "b", "c", "d", "e"];
@@ -399,6 +516,57 @@ describe("sql over a linked table", () => {
           limit_rows: 20_000,
           limit_bytes: 16 * 1024 * 1024,
         },
+      });
+    },
+    T,
+  );
+
+  it(
+    "over the statement's limits on a table fetched for a derived table: too_large naming it too",
+    async () => {
+      const names = ["a", "b", "c", "d", "e"];
+      await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: {
+            slot: "many",
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              {
+                name: "notes",
+                kind: "base",
+                description: "a note a day",
+                time: { type: "none" },
+                fields: [{ name: "text", type: "text", description: "the note" }],
+              },
+              ...names.map((n) => linkedTable(n, `watch/steps-${n}`)),
+              {
+                name: "e_total",
+                kind: "derived",
+                description: "all of e",
+                rule: { sql: "SELECT sum(steps) AS n FROM e", time_dependency: "now" },
+                fields: [{ name: "n", description: "the sum" }],
+              },
+            ],
+          },
+        },
+        { linked: providers },
+      );
+      const day = Array.from({ length: 4_001 }, () => ({ day: "2026-12-01", steps: "1" }));
+      answer = async () => ({ outcome: "rows", rows: day, filtered: [] });
+      const e = await refused(
+        run(
+          [
+            ...names.slice(0, 4).map((n) => `SELECT steps FROM many.${n}`),
+            "SELECT n FROM many.e_total",
+          ].join(" UNION ALL "),
+        ),
+      );
+      expect(e).toMatchObject({
+        code: "too_large",
+        detail: { reason: "linked", table: "many.e", derived: "many.e_total", limit_rows: 20_000 },
       });
     },
     T,

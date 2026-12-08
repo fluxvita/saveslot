@@ -584,7 +584,7 @@ interface LinkedRead {
   table: TableName;
   /** The business time range asked of the provider, start included, end not (no to when valid_during's end is null); none on a timeless table. */
   range?: { from: Instant; to?: Instant };
-  /** The caller gave no business time condition, and range is the default window: this many hours. */
+  /** The caller gave no business time condition, and range is the default window: this many hours; on a table whose time field is a date, range is the whole days they make (the contract's "Reading linked tables"). */
   default_window_hours?: number;
   /** What the provider filtered out for this caller: the stretches, the fields withheld (the table's field names), and why; never the values. */
   filtered?: Array<{ from?: Instant; to?: Instant; fields?: FieldName[]; reason: UntrustedText; reason_truncated?: true }>;
