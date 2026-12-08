@@ -169,17 +169,17 @@ export interface DerivedWritten {
  *
  * - `checksum`: "读集里有贡献被删除时列入" (§5.7 `checksum`): the write read, on a table in `reads`
  *   at or before `read_pos`, a contribution taken away;
- * - a `key` not holding its partition's mapping: "与同一条 write.derived 的 checksum 同时列入";
+ * - a `key` not holding its partition's mapping: "与同一条 `write.derived` 的 `checksum` 同时列入";
  * - the `key` holding it: "由同时满足下面三条的第一次删除列入；已被一次未撤回的删除列入的，不再
- *   列入" (`keysListed`) — the 03-deletion row's "持有它的那一次的来源被删除、且分组已没有行时清除，
- *   不论分组是这次删除拿空的，还是之前已因撤销、改写或更早的删除空了":
+ *   列入" (`keysListed`) — the 03-deletion row's "持有它的那一次的来源被删除、且分组已没有行时清除：
+ *   分组是这次删除拿空的，或者之前已因撤销、改写或更早的删除空了，都算":
  *   1. "这次删除之后分组没有行" (`empty`: emptied by it, or empty before it);
  *   2. "这次删除拿走了 `reads` 里某张表上的一份贡献，不论在 `read_pos` 之前还是之后";
  *   3. "它自己的读集（`reads` 里的表上、`read_pos` 及之前）里有贡献被删除：可以是这次删除的，也
  *      可以是更早一次未撤回的删除的" (`takenEarlier`);
  *   conditions 2 and 3 judged by table and `read_pos`, not by group ("按表一级判断，可能多列"): a
  *   contribution in another group still lists it;
- * - a dropped derived table's `key`, holding or not: "与 checksum 同时列入" (nothing registers its
+ * - a dropped derived table's `key`, holding or not: "与 `checksum` 同时列入" (nothing registers its
  *   partitions again).
  *
  * `takenAway`: the base write events whose contributions the deletion takes away, with their table;
