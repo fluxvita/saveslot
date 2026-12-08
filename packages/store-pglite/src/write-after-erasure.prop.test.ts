@@ -31,6 +31,7 @@
 // A deletion this version refuses is counted and the sample skipped; most samples must reach the
 // carried-out deletions, and each shape above a minimum count in a run. Fictional names.
 
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1154,8 +1155,12 @@ describe("a counterexample, as a fixed case", () => {
     async () => {
       // A state table. #10 an entity from 2026-11-01, 12 at home (S); #13 revoked; #16 the amount v2
       // from #13's ver (it lives again); #19 the undo of #13, which changes nothing (its receipt's
-      // ver stays #16). S deleted (c = 22, outcome resegmented): the stretch is [10, 22). A write
-      // with #16's ver.
+      // ver stays #16). S deleted (c = 22): the stretch is [10, 22). A write with #16's ver. The
+      // deletion leaves the values as they were, so its outcome is `sources_changed` (09 §5.9); it
+      // was recorded as `resegmented` until stretches of no value were told apart wrongly, and
+      // whether any history the operations reach gives `resegmented` with no cell moved is open.
+      // So its change of the entity is made in the stored state directly: its result target says
+      // `resegmented` in the log, and the entity has the deletion version apply records.
       const steps: Step[] = [
         { k: "revoke", by: 0 },
         { k: "update", field: 0, stale: null, by: 0 },
@@ -1171,12 +1176,31 @@ describe("a counterexample, as a fixed case", () => {
           [19, "v16.0"],
         ]);
         const d = await deleteSaid((a.done[0] as Done).text);
+        await s.store.write(async (tx) => {
+          const body = (
+            await tx.query<{ body: string }>(
+              "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+              [d.seq],
+            )
+          ).rows[0]?.body as string;
+          const changed = body.replace('"outcome":"sources_changed"', '"outcome":"resegmented"');
+          expect(changed).not.toBe(body);
+          await tx.query(
+            "UPDATE content SET body = $2, checksum = $3 WHERE seq = $1 AND path = 'results/0/target'",
+            [d.seq, changed, createHash("sha256").update(changed).digest("hex")],
+          );
+          const t = JSON.parse(changed) as { table: string; entity: string };
+          await tx.query(
+            "INSERT INTO deletion_versions (table_id, row_id, op) VALUES ($1, $2, $3)",
+            [t.table, t.entity, d.seq],
+          );
+        });
         if (carry) await execute(d.deletion.id);
         return { write: await writeWith(a, "v16.0", "amount"), c: d.seq as number };
       };
       const before = await run(false);
       const after = await run(true);
-      // 01-objects «版本标记 `ver`»: the confirmation (outcome resegmented) is a change of the entity,
+      // 01-objects «版本标记 `ver`»: the confirmation (outcome resegmented, as made) is a change of the entity,
       // judged by its metadata alone, the same before and after its execution; a write with #16's
       // ver missed it (07-scope-v1 §3.4), though the confirmation opened no cell before.
       const missed = { write: { error: "internal", reason: "not_implemented" }, c: 22 };
