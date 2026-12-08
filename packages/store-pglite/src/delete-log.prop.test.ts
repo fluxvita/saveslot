@@ -27,6 +27,7 @@
 // Not here: field groups (the compiled slot has none). A shape this version refuses is skipped and
 // counted by kind; the samples carried to the end and compared have a floor.
 
+import { createHash } from "node:crypto";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,6 +40,7 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  history,
   JudgeError,
   type NewEvent,
   planDeletionOf,
@@ -1034,6 +1036,134 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     }
     if (done.length > 0) seen.compared++;
   };
+
+  /** Seed 20261127 of the days check, as the property builds it (the fixed samples below). */
+  const cancelledSample = async () => {
+    await checkSample(
+      [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S6"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 20,
+          event: 21,
+          seen: 0,
+          valid: {
+            from: { mode: "given", value: "2026-11-01" },
+            to: { mode: "given", value: "2026-11-03" },
+          },
+          fields: { f2: { value: "9", sources: ["S6"], explicit: false } },
+        },
+      ] as unknown as Op[],
+      [{ after: 1812539571, pick: 0, kind: "previous", flag: 0, focus: false }] as never,
+      [34181424, 0],
+      0,
+    );
+  };
+  /** The operation of the store's only `deletion.cancelled`, after `cancelledSample`. */
+  const cancelledAt = () =>
+    main.store.read(async (tx) =>
+      Number(
+        (
+          await tx.query<{ seq: unknown }>(
+            "SELECT seq FROM events WHERE type = 'deletion.cancelled'",
+          )
+        ).rows[0]?.seq,
+      ),
+    );
+
+  it.runIf(isState)(
+    "a cancelled deletion's restatement gives no cell its cancellation recorded (fixed sample)",
+    async () => {
+      // Seed 20261127 of the days check: B from 10-01 (#1, S10); a write over 11-01..11-03 seen
+      // before #1, a candidate (#2, S20); its item resolved by taking the previous value, which
+      // leaves 11-01..11-03 with no value (#3, deps #1 and #2). Deletion D1 of S10 restates #3 as
+      // dropped, with no interval; D1 cancelled; deletion D2 of S20 lists #3's interval block. The
+      // cell #3 has from the cancellation on is given by #3's own block, not D1's restatement
+      // (03-deletion, undo step 6), and its end 11-01 is not given while D2 is pending
+      // (03-deletion «版本表»: the block giving the interval listed by such a deletion).
+      await cancelledSample();
+      const store = main.store;
+      const types = await store.read(async (tx) =>
+        (
+          await tx.query<{ seq: unknown; type: string }>(
+            "SELECT seq, type FROM events WHERE type LIKE 'deletion.%' ORDER BY seq",
+          )
+        ).rows.map((x) => [Number(x.seq), x.type]),
+      );
+      const cancelled = await cancelledAt();
+      const at = await history(store, opsCtx("read", "2026-11-05T05:00:00.000Z"), {
+        table: "entities",
+        entity: ENTITY,
+        mode: "as_of",
+        as_of: cancelled,
+      } as never);
+      expect(types.map((x) => x[1])).toEqual([
+        "deletion.confirmed",
+        "deletion.cancelled",
+        "deletion.confirmed",
+      ]);
+      // Neither end of 11-01..11-03 is given; the rows are marked.
+      expect(
+        ((at as unknown as { rows: Record<string, unknown>[] }).rows ?? []).map((r) => ({
+          from: r["valid_from"],
+          to: r["valid_to"],
+          marked: (r["marks"] as { partially_deleted?: true } | undefined)?.partially_deleted,
+        })),
+      ).toEqual([
+        { from: "2026-10-01", to: undefined, marked: true },
+        { from: undefined, to: null, marked: true },
+      ]);
+    },
+  );
+
+  it.runIf(isState)(
+    "a cancelled deletion's restatement does not keep a cell's value from being withheld (fixed sample, made in the stored state)",
+    async () => {
+      // The cell the cancellation (26) records for B's [10-01, 11-01) is item 11/f2/0's. No
+      // operation here has the cancelled deletion D1 (25) restate that item while a later pending
+      // deletion lists the item's own value block, so both are put in the store directly: a
+      // restatement of 11/f2/0 on D1's confirmation, and D2 (27) listing 11's `fields/f2/0`. The
+      // giver of the cell is then 11's own block (D1's restatement does not count from 26 on,
+      // 03-deletion, undo step 6), listed by D2, still pending and confirmed after the cell: its
+      // value is withheld (03-deletion «版本表»).
+      await cancelledSample();
+      const cancelled = await cancelledAt();
+      await main.store.write(async (tx) => {
+        const body = JSON.stringify({ event: 11, field: "f2", k: 0, status: "kept" });
+        await tx.query(
+          "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'restated/1', $2, $3)",
+          [cancelled - 1, body, createHash("sha256").update(body).digest("hex")],
+        );
+        await tx.query(
+          "INSERT INTO pending_blocks (seq, path, deletion_seq) VALUES (11, 'fields/f2/0', $1)",
+          [cancelled + 1],
+        );
+      });
+      const at = await history(main.store, opsCtx("read", "2026-11-05T05:00:00.000Z"), {
+        table: "entities",
+        entity: ENTITY,
+        mode: "as_of",
+        as_of: cancelled,
+      } as never);
+      // B's value is not read anywhere at 26; the read is marked.
+      const read = at as {
+        rows?: { values?: Record<string, unknown> }[];
+        partially_deleted?: true;
+      };
+      expect({
+        values: (read.rows ?? []).map((r) => r.values?.["b"]).filter((x) => x !== undefined),
+        marked: read.partially_deleted,
+      }).toEqual({ values: [], marked: true });
+    },
+  );
 
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     await fc.assert(
