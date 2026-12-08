@@ -1,6 +1,7 @@
 // `ConnectorClient` against a fake service. The fake refuses what today's service refuses (a draft
-// with `base_version` or `aliases`: 501 `not_in_this_version`), lists tables with `kind` `base`
-// and their source key, replays a write sent again under its idempotency key (and refuses other
+// with `aliases`: 501 `not_in_this_version`), takes a draft on the slot's version that adds tables
+// and fields (`draft_outdated` on another version), lists tables with `kind` `base` and their
+// source key, replays a write sent again under its idempotency key (and refuses other
 // content under it as `invalid_argument` / `idempotency_key_reuse`), and reads header values as
 // UTF-8 bytes. It records an idempotency key only when the request has one and appends something:
 // a write whose ops by source key all end `unchanged` or `skipped` is not recorded, as the real
@@ -138,6 +139,13 @@ function fakeService(
     byKey?: Record<string, "pending" | "skipped">;
     /** A field value the fake refuses as `validation_failed`, naming the op that has it. */
     invalid?: unknown;
+    /** How a draft on the slot's version ends. */
+    growOutcome?: "applied" | "pending";
+    /**
+     * Before the first draft on the slot's version: another installation adds the same first,
+     * so that draft is outdated.
+     */
+    raced?: boolean;
   } = {},
 ) {
   let slot = state;
@@ -202,9 +210,77 @@ function fakeService(
         })),
       });
     }
+    if (url.pathname === "/v1/slots/mail/schema" && slot !== undefined) {
+      return json(200, {
+        level: "schema",
+        slot: "mail",
+        sv: slot.sv,
+        document: {
+          slot: "mail",
+          base_version: slot.sv,
+          timezone: "Asia/Shanghai",
+          tables: slot.tables.map((t) => ({
+            name: t.table,
+            id: `t_${t.table}`,
+            kind: "base",
+            fields: t.fields.map((name) => ({ name, id: `f_${name}`, type: "text" })),
+            ...(t.externalKey === undefined ? {} : { external_key: t.externalKey }),
+          })),
+        },
+      });
+    }
+    if (
+      url.pathname === "/v1/drafts" &&
+      (body as { document: Record<string, unknown> }).document["base_version"] !== null
+    ) {
+      const document = (body as { document: Record<string, unknown> }).document;
+      if (slot === undefined)
+        return json(404, { error: { code: "not_found", message: "no slot" } });
+      const grow = (current: { sv: number; tables: FakeTable[] }) => {
+        const tables = current.tables.map((t) => ({ ...t, fields: [...t.fields] }));
+        for (const t of document["tables"] as Record<string, unknown>[]) {
+          const fields = (t["fields"] as { name: string }[]).map((f) => f.name);
+          const had = tables.find((x) => x.table === t["name"]);
+          if (had === undefined) {
+            tables.push({
+              table: String(t["name"]),
+              fields,
+              ...(Array.isArray(t["external_key"])
+                ? { externalKey: t["external_key"] as string[] }
+                : {}),
+            });
+          } else had.fields = fields;
+        }
+        return { sv: current.sv + 1, tables };
+      };
+      if (o.raced === true) {
+        o.raced = false;
+        slot = grow(slot);
+      }
+      if (document["base_version"] !== slot.sv) {
+        return json(409, {
+          error: {
+            code: "draft_outdated",
+            reason: "base_version",
+            current_sv: slot.sv,
+            message: "outdated",
+          },
+        });
+      }
+      const outcome = o.growOutcome ?? "applied";
+      const target = slot.sv + 1;
+      if (outcome === "applied") slot = grow(slot);
+      return json(200, {
+        draft: "dr_2",
+        slot: "mail",
+        slot_id: "sl_mail",
+        target_sv: target,
+        outcome,
+        ...(outcome === "applied" ? { sv: target } : {}),
+      });
+    }
     if (url.pathname === "/v1/drafts") {
       const document = (body as { document: Record<string, unknown> }).document;
-      if (document["base_version"] !== null) return later("base_version");
       const listed = document["tables"] as Record<string, unknown>[];
       for (const [i, t] of listed.entries()) {
         if ("aliases" in t) return later(`tables/${i}/aliases`);
@@ -551,24 +627,127 @@ describe("init", () => {
     ).toHaveLength(1);
   });
 
-  it("reports a missing table or field and changes nothing, without pointing at a way it cannot take", async () => {
+  it("adds a missing table and missing optional fields in one draft on the slot's version", async () => {
     const state = MAIL_STATE();
     state.tables = [{ table: "messages", fields: ["message_id", "received_at"] }];
+    const { fn, posts } = fakeService(state);
+    const sdk = sdkOn(fn);
+    expect(await sdk.init()).toEqual({ pending: null });
+    expect(sdk.initialized).toBe(true);
+    const drafts = posts();
+    expect(drafts).toHaveLength(1);
+    const document = drafts[0]?.body?.["document"] as Record<string, unknown>;
+    // The slot's document as the service gave it, listing only what changes: the table it has with
+    // its fields and IDs as they are and the new one after them, and the new table.
+    expect(document).toEqual({
+      slot: "mail",
+      base_version: 3,
+      timezone: "Asia/Shanghai",
+      tables: [
+        {
+          name: "messages",
+          id: "t_messages",
+          kind: "base",
+          fields: [
+            { name: "message_id", id: "f_message_id", type: "text" },
+            { name: "received_at", id: "f_received_at", type: "text" },
+            MESSAGES.fields[2],
+          ],
+        },
+        {
+          name: "notes",
+          kind: "base",
+          description: NOTES.description,
+          time: NOTES.time,
+          fields: NOTES.fields,
+        },
+      ],
+    });
+    // Written to at the new version.
+    await sdk.write([new Note("hello"), new MailMessage({ id: "m1", subject: "Hi" })]);
+    expect(
+      posts()
+        .slice(1)
+        .map((p) => p.body?.["sv"]),
+    ).toEqual([4, 4]);
+  });
+
+  it("reports a missing required field and changes nothing", async () => {
+    const state = MAIL_STATE();
+    state.tables = [{ table: "messages", fields: ["message_id", "subject"] }];
     const { fn, posts } = fakeService(state);
     const sdk = sdkOn(fn);
     const error = await sdk.init().catch((e: unknown) => e);
     expect(error).toMatchObject({
       code: "schema_mismatch",
-      details: {
-        tables: [
-          { table: "messages", missingFields: ["subject"] },
-          { table: "notes", missing: true },
-        ],
-      },
+      details: { tables: [{ table: "messages", missingFields: ["received_at"], required: true }] },
     });
     expect((error as Error).message).not.toContain("updateTable");
     expect(sdk.initialized).toBe(false);
     expect(posts()).toHaveLength(0);
+  });
+
+  it("drafts again on the slot as it is when another draft changed it first, and adds nothing twice", async () => {
+    const state = MAIL_STATE();
+    state.tables = [{ table: "messages", fields: ["message_id", "received_at", "subject"] }];
+    const { fn, posts } = fakeService(state, { raced: true });
+    const sdk = sdkOn(fn);
+    expect(await sdk.init()).toEqual({ pending: null });
+    // The first draft was outdated; read again, the slot had the table: nothing more sent.
+    expect(posts()).toHaveLength(1);
+    await sdk.write([new Note("hello")]);
+    expect(posts()[1]?.body?.["sv"]).toBe(4);
+  });
+
+  it("gives up after drafts outdated again and again", async () => {
+    const state = MAIL_STATE();
+    state.tables = [{ table: "messages", fields: ["message_id", "received_at", "subject"] }];
+    const { fn } = fakeService(state);
+    let n = 0;
+    const outdated: typeof fetch = async (input, init) => {
+      if (init?.method === "POST" && String(input).endsWith("/v1/drafts")) {
+        n++;
+        return new Response(
+          JSON.stringify({
+            error: { code: "draft_outdated", reason: "base_version", message: "x" },
+          }),
+          { status: 409 },
+        );
+      }
+      return fn(input, init);
+    };
+    const sdk = sdkOn(outdated);
+    await expect(sdk.init()).rejects.toMatchObject({ code: "draft_outdated", status: 409 });
+    expect(n).toBe(3);
+    expect(sdk.initialized).toBe(false);
+  });
+
+  it("when adding waits for the user: writes the other tables, not those, and does not send it again", async () => {
+    const state = MAIL_STATE();
+    state.tables = [
+      { table: "messages", fields: ["message_id", "received_at"] },
+      { table: "notes", fields: ["text"] },
+    ];
+    const service = fakeService(state, { growOutcome: "pending" });
+    const sdk = sdkOn(service.fn);
+    expect(await sdk.init()).toEqual({ pending: { draft: "dr_2", tables: ["messages"] } });
+    expect(sdk.initialized).toBe(true);
+    expect(sdk.pending).toEqual({ draft: "dr_2", tables: ["messages"] });
+    await expect(sdk.write([new MailMessage({ id: "m1", subject: "Hi" })])).rejects.toMatchObject({
+      code: "schema_pending",
+      details: { draft: "dr_2", table: "messages" },
+    });
+    await sdk.write([new Note("hello")]);
+    // Asked again: still waiting, and the draft is not sent again (it would replace the one the
+    // user is asked about).
+    expect(await sdk.init()).toEqual({ pending: { draft: "dr_2", tables: ["messages"] } });
+    expect(service.posts().filter((p) => p.path === "/v1/drafts")).toHaveLength(1);
+    // The user confirmed it.
+    state.sv = 4;
+    (state.tables[0] as FakeTable).fields.push("subject");
+    expect(await sdk.init()).toEqual({ pending: null });
+    expect(sdk.pending).toBeNull();
+    await sdk.write([new MailMessage({ id: "m1", subject: "Hi" })]);
   });
 
   it("stops when creating waits for the user's confirmation", async () => {
@@ -1046,6 +1225,6 @@ describe("writes by source key", () => {
       fakeService(RIDES_STATE()).fn,
       new MailProvider([{ ...RIDES, externalKey: ["ride_id", "origin"] }, NOTES]),
     );
-    await expect(c.init()).resolves.toBeUndefined();
+    await expect(c.init()).resolves.toEqual({ pending: null });
   });
 });

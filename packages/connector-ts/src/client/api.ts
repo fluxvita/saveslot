@@ -87,6 +87,14 @@ export interface DraftReceipt {
   readonly sv?: number;
 }
 
+/** A slot's schema document, to change and hand back as a draft (04-contract-types §4.2 `CatalogSchema`). */
+export interface SlotSchema {
+  /** The slot's schema version: the document's `base_version`. */
+  readonly sv: number;
+  /** The whole document, as the service gives it (`base_version` and, from the service, IDs filled in). */
+  readonly document: Readonly<Record<string, unknown>>;
+}
+
 /** The saveslot operations a connector can perform with its credential. */
 export interface SaveslotApi {
   /**
@@ -94,6 +102,8 @@ export interface SaveslotApi {
    * credential cannot see it.
    */
   getSlot(slot: string): Promise<SlotSummary | undefined>;
+  /** A slot's schema document (`GET /v1/slots/{slot}/schema`). */
+  getSchema(slot: string): Promise<SlotSchema>;
   /** The named tables of a slot (`GET /v1/slots/{slot}/tables`). */
   getTables(slot: string, tables: readonly string[]): Promise<TableInfo[]>;
   /** One write (`POST /v1/writes`). */

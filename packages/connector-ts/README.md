@@ -18,7 +18,7 @@ npm install @fluxvita/saveslot-connector-ts
 
 It is released on a version line of its own, from 0.1.0, apart from the saveslot packages (the service and the command line). Before 1.0 a minor version may change its interface; a patch version does not. Node.js 24.22.1 or later on the 24 line, or 26.12.1 or later; it uses only the runtime's `fetch`.
 
-**Which connector-core.** 0.1.x works with [`@fluxvita/saveslot-connector-core`](../connector-core/README.md) 0.1.x, which takes `revoke` and keeps `labels`. Against the service itself, `revoke` is refused and `labels` are left out (see [`init()`](#init)). 0.0.1, from before `revoke`, has neither.
+**Which connector-core.** 0.2.x works with [`@fluxvita/saveslot-connector-core`](../connector-core/README.md) 0.2.x, which takes `revoke`, keeps `labels`, and adds tables and optional fields to a layout already made. Against the service itself, `revoke` is refused and `labels` are left out (see [`init()`](#init)). Against connector-core 0.1.x, everything works but adding to a layout already made, which it refuses (`not_in_this_version`). 0.0.1, from before `revoke`, has none of these.
 
 ## What you need from the service
 
@@ -324,9 +324,21 @@ A `key` on the call still makes a retry of the same records safe, but is not nee
 1. Calls `defineSchema`.
 2. Reads the slot; this also checks the service accepts the credential.
 3. If the slot does not exist, creates it with all its tables in one schema draft. A service that refuses `labels` (the service itself: only connector-core keeps them) gets the draft again without them.
-4. Checks each declared table is there with its declared fields and its declared source key (none when none is declared); if not, rejects with `schema_mismatch` listing what differs, and changes nothing. It compares names only, not field types or whether a field is required: a field of another type in an existing slot shows at `write`, as the service's refusal.
+4. If the slot exists and lacks declared tables, or declared optional fields of its tables, adds them in one schema draft (see below).
+5. Checks each declared table is there with its declared fields and its declared source key (none when none is declared); if not, rejects with `schema_mismatch` listing what differs, and changes nothing. It compares names only, not field types or whether a field is required: a field of another type in an existing slot shows at `write`, as the service's refusal.
 
-This version cannot change a slot that exists (add a table, a field or a source key): the service refuses that until a later version. Declare what the slot has, or write to a new slot.
+It resolves with `{ pending }`: `null`, or the draft of step 4 when it waits for the user (below).
+
+**A connector that grows.** A later version of a connector may declare more than the slot an earlier one made: new tables, and new optional fields of its tables. `init` reads the slot's schema document (`GET /v1/slots/{slot}/schema`) and sends it back as a draft on that version (`base_version`), listing only the tables it adds or adds fields to: each table the slot has as the slot has it, with the new fields after its own, and each new table as declared. The credential needs `saveslot.schema` for it. Records written before read the new fields as absent. When another installation changed the slot first (`draft_outdated`), `init` reads it again and drafts again on that, so connectors updated at once on several devices add each thing once.
+
+Nothing else is changed in a slot that exists. A required field the slot lacks, a source key other than the slot's, a field of another type: `schema_mismatch` (the first two at `init`, before anything is sent), or the service's refusal. Declare what the slot has, or write to a new slot.
+
+| Against | New table | New optional field on a table never written | New optional field on a table written |
+|---|---|---|---|
+| connector-core | Applied | Applied | Applied |
+| The service | Applied | Applied | Waits for the user's confirmation: the table is rebuilt with the field once they confirm |
+
+When the draft waits for the user, `init` still succeeds: `pending` (also the `pending` property) names the draft and the tables it adds to. Those tables are not written to until it applies, `write` and `revoke` reject with `schema_pending` for them, and the other tables are written as usual. Call `init()` again to find out: it reads the slot again without sending the draft again, and gives `pending: null` once it applied. A process started again sends the draft again, which takes the place of the one waiting.
 
 Every other method rejects with `not_initialized` until `init` has succeeded.
 
@@ -375,8 +387,8 @@ Everything throws or rejects with `SaveslotError`. `code` is the service's error
 |---|---|
 | `invalid_config` | The builder was set up wrong |
 | `invalid_schema` | `defineSchema` declared something unusable |
-| `schema_mismatch` | The slot lacks a declared table or field, or a table's source key is not the declared one |
-| `schema_pending` | Creating the slot waits for the user's confirmation |
+| `schema_mismatch` | The slot lacks a declared required field (which `init` does not add), or a table's source key is not the declared one |
+| `schema_pending` | Creating the slot waits for the user's confirmation; or a write to a table a draft adding to it waits for |
 | `not_built` | `ConnectorClient.with()` before `build()` |
 | `already_built` | `build()` a second time; call `ConnectorClient.reset()` first to change settings |
 | `not_initialized` | `init` has not succeeded |
@@ -390,6 +402,6 @@ Everything throws or rejects with `SaveslotError`. `code` is the service's error
 Limits of today's service (07-scope-v1), and so of this version of the SDK:
 
 - **No aliases** (P2) on tables or fields.
-- **An existing slot cannot be changed** (P4): no table or field can be added to it, none changed.
+- **An existing slot only grows**: tables and optional fields are added to it (see [`init()`](#init)), nothing in it is changed or dropped.
 - **Local only**: the service listens on a unix socket; server mode, OAuth and connectors on devices (iOS, Android, Flutter, React Native) come with P5.
 - Creating a slot needs a credential with `saveslot.schema`. A credential sees every slot: `--slots` comes with P5.
