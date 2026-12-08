@@ -71,8 +71,13 @@ import {
   type StoredItem,
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
+import {
+  KeyConversionError,
+  keyVersionsOf,
+  setEntityKeys,
+  setEntityLastVer,
+} from "./entity-keys.ts";
 import { eraseStretchIn } from "./erase.ts";
-import { KeyConversionError, keyVersionsOf, setEntityKeys, setLastRecFrom } from "./entity-keys.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
 import {
   ApplyError,
@@ -2299,14 +2304,14 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       );
       return;
     case "entity_key_last":
-      await setLastRecFrom(tx, c.table_id, c.table, c.entity);
+      await setEntityLastVer(tx, c.table_id, c.table, c.entity);
       return;
     case "entity_keys_switch":
       for (const x of c.tables) {
         if (x.rebuilt) {
           const versions = await keyVersionsOf(tx, x.table.id);
           await keyed(seq, () => setEntityKeys(tx, x.table, x.table.physical.table, versions));
-        } else await setLastRecFrom(tx, x.table.id, x.table.physical.table);
+        } else await setEntityLastVer(tx, x.table.id, x.table.physical.table);
       }
       return;
     case "rows_replace":

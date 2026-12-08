@@ -23,7 +23,7 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
-import { versionOps } from "../store/version-ops.ts";
+import { rowVer, versionOps } from "../store/version-ops.ts";
 import { keyFields, keyToken } from "./key-fields.ts";
 import {
   contentThrough,
@@ -38,7 +38,7 @@ export class KeyConversionError extends Error {
   override readonly name = "KeyConversionError";
 }
 
-/** An entity's row of `entity_keys` but its `last_rec_from`. */
+/** An entity's row of `entity_keys` but its `last_ver`. */
 export interface StoredKey {
   readonly originSeq: Seq;
   /** `keyToken` of the stored values; null when a key field has no stored block. */
@@ -169,20 +169,20 @@ export async function versionsOfTable(tx: ReadTx, table: string): Promise<SlotVe
 }
 
 /**
- * SQL for an entity's `last_rec_from` (`entity` an SQL expression of its ID) from version table
- * `<physical>__ver`: the operation of its `ver` (../store/version-ops.ts, the definition reads and
- * `existing_keys` have always used), 0 when no cell gives one, so that an entity with no cell comes
- * last in `last_rec_from DESC`.
+ * SQL for an entity's `last_ver` (`entity` an SQL expression of its ID) from version table
+ * `<physical>__ver` and `deletion_versions`: the operation of its `ver`, as a timeless table's
+ * `last_ver` is (../store/version-ops.ts `rowVer`, `lastVerSql`: a deletion that changed it is one
+ * of its versions, cell or not); 0 when neither gives one, so that it comes last in `last_ver DESC`.
  */
-export function lastRecFromSql(physical: string, entity: string): string {
-  const { where, op } = versionOps("v");
-  return `COALESCE((SELECT max(${op}) FROM "${physical}__ver" v
+export function entityLastVerSql(physical: string, entity: string): string {
+  const { where } = versionOps("v", physical);
+  return `COALESCE((SELECT ${rowVer("v", physical, entity)} FROM "${physical}__ver" v
      WHERE v.row_id = ${entity} AND ${where}), 0)`;
 }
 
 /**
  * Sets the rows of `entities` (all the table's, when absent) from the table's stored keys, their
- * `last_rec_from` from `physical`'s version table: what `apply` does with a `row_origins` row and at
+ * `last_ver` from `physical`'s version table: what `apply` does with a `row_origins` row and at
  * a switch that rebuilds the table, and what the upgrade to format 6 does for every keyed table. An
  * entity `row_origins` does not name gets no row.
  */
@@ -202,12 +202,12 @@ export async function setEntityKeys(
   // In chunks, one statement each: an upgrade or a rebuild sets every entity of a table.
   for (let i = 0; i < rows.length; i += SET_CHUNK) {
     await tx.query(
-      `INSERT INTO entity_keys (entity_id, table_id, key_token, key_values, origin_seq, last_rec_from)
-       SELECT r.e, $1, r.t, r.v, r.o, ${lastRecFromSql(physical, 'r.e COLLATE "C"')}
+      `INSERT INTO entity_keys (entity_id, table_id, key_token, key_values, origin_seq, last_ver)
+       SELECT r.e, $1, r.t, r.v, r.o, ${entityLastVerSql(physical, 'r.e COLLATE "C"')}
        FROM jsonb_to_recordset($2::jsonb) AS r(e TEXT, t TEXT, v TEXT, o BIGINT)
        ON CONFLICT (entity_id) DO UPDATE SET table_id = EXCLUDED.table_id,
          key_token = EXCLUDED.key_token, key_values = EXCLUDED.key_values,
-         origin_seq = EXCLUDED.origin_seq, last_rec_from = EXCLUDED.last_rec_from`,
+         origin_seq = EXCLUDED.origin_seq, last_ver = EXCLUDED.last_ver`,
       [t.id, JSON.stringify(rows.slice(i, i + SET_CHUNK))],
     );
   }
@@ -216,15 +216,15 @@ export async function setEntityKeys(
 /** Entities `setEntityKeys` sets a statement. */
 const SET_CHUNK = 500;
 
-/** Sets `last_rec_from` of `entity` (all the table's entities, when absent) again. */
-export async function setLastRecFrom(
+/** Sets `last_ver` of `entity` (all the table's entities, when absent) again. */
+export async function setEntityLastVer(
   tx: ReadTx,
   table: string,
   physical: string,
   entity?: string,
 ): Promise<void> {
   await tx.query(
-    `UPDATE entity_keys e SET last_rec_from = ${lastRecFromSql(physical, "e.entity_id")}
+    `UPDATE entity_keys e SET last_ver = ${entityLastVerSql(physical, "e.entity_id")}
      WHERE e.table_id = $1${entity === undefined ? "" : " AND e.entity_id = $2"}`,
     entity === undefined ? [table] : [table, entity],
   );

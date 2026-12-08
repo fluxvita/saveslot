@@ -295,7 +295,8 @@ async function dump(): Promise<unknown> {
   const timeless = (
     await rows(
       `SELECT table_name AS t FROM information_schema.columns
-       WHERE table_schema = current_schema() AND column_name = 'last_ver' ORDER BY 1`,
+       WHERE table_schema = current_schema() AND column_name = 'last_ver'
+         AND table_name LIKE 't\\_%' ORDER BY 1`,
     )
   ).map((x) => x["t"] as string);
   for (const t of timeless) {
@@ -303,6 +304,12 @@ async function dump(): Promise<unknown> {
       await rows(`SELECT jsonb_build_array(row_id, last_ver)::text AS j FROM "${t}" ORDER BY 1`)
     ).map((x) => x["j"] as string);
   }
+  // Each keyed entity's `last_ver` in the entity key index, as the same definition gives it.
+  out["entity_keys.last_ver"] = (
+    await rows(
+      "SELECT jsonb_build_array(entity_id, last_ver)::text AS j FROM entity_keys ORDER BY 1",
+    )
+  ).map((x) => x["j"] as string);
   const ids = (
     await rows(
       "SELECT target_row FROM log_events WHERE target_row IS NOT NULL GROUP BY 1 ORDER BY min(seq)",

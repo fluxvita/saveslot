@@ -142,7 +142,8 @@ const added = (s: PgliteTenantStore) =>
     lastVer: (
       await tx.query<{ t: string }>(
         `SELECT table_name AS t FROM information_schema.columns
-          WHERE table_schema = 'public' AND column_name = 'last_ver' ORDER BY 1`,
+          WHERE table_schema = 'public' AND column_name = 'last_ver'
+            AND table_name LIKE 't\\_%' ORDER BY 1`,
       )
     ).rows.map((r) => r.t),
     // Part 7: the columns, in order at the end of their tables, with their types and collations
@@ -352,6 +353,7 @@ describe("a tombstone in a format 5 log", () => {
           readLogLast: "evaluated_at",
           deletion: back.deletion,
           requestKey: ["key"],
+          entityKeys: [],
         });
         expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
         const stretches = await after.read((tx) =>

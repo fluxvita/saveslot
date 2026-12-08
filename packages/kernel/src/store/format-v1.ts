@@ -92,7 +92,7 @@ export const ERASED_STRETCHES_INDEX =
  * The entity key index (format 6 on), one statement an item: the upgrade to format 6 sends them one
  * by one. Locating by key goes by the SHA-256 of `key_token` (a key may hold several texts of up to
  * 8 KB, past what a B-tree entry holds), compared with the token itself; the latest written by
- * `last_rec_from DESC, entity_id`.
+ * `last_ver DESC, entity_id`.
  */
 export const ENTITY_KEYS_DDL: readonly string[] = [
   `CREATE TABLE entity_keys (
@@ -101,10 +101,10 @@ export const ENTITY_KEYS_DDL: readonly string[] = [
   key_token ${T},                   -- JCS array of the key values; NULL once a key block is cleared; content
   key_values ${T} NOT NULL,         -- JCS object of the stored key values by field ID; content
   origin_seq BIGINT NOT NULL,       -- row_origins.origin_seq: the write.base giving the key
-  last_rec_from BIGINT NOT NULL     -- the operation of its ver in the current version table; 0: none
+  last_ver BIGINT NOT NULL     -- the operation of its ver in the current version table; 0: none
 );`,
   "CREATE INDEX entity_keys_token ON entity_keys (table_id, saveslot_text_sha256(key_token));",
-  "CREATE INDEX entity_keys_recent ON entity_keys (table_id, last_rec_from DESC, entity_id);",
+  "CREATE INDEX entity_keys_recent ON entity_keys (table_id, last_ver DESC, entity_id);",
 ];
 
 export const KERNEL_TABLES: readonly KernelTable[] = [

@@ -23,27 +23,26 @@ const TABLE = {
 /** A store of entities with keys, the first written the oldest; the count of reads it answered. */
 function stubStore(keys: readonly string[]) {
   const id = (i: number) => `e_${String(i).padStart(26, "0")}`;
-  // The index's rows, the latest written first (`last_rec_from DESC, entity_id`).
+  // The index's rows, the latest written first (`last_ver DESC, entity_id`).
   const rows = keys
     .map((k, i) => ({
       entity_id: id(i),
       origin_seq: i + 1,
       key_values: JSON.stringify({ f1: k }),
-      last_rec_from: i + 1,
+      last_ver: i + 1,
     }))
     .reverse();
   const reads = { n: 0 };
   const tx = {
     query: async (sql: string, params: readonly unknown[] = []) => {
       reads.n++;
-      if (sql.includes("FROM entity_keys") && sql.includes("ORDER BY last_rec_from DESC")) {
+      if (sql.includes("FROM entity_keys") && sql.includes("ORDER BY last_ver DESC")) {
         const [, limit, at, entity] = params as [string, number, number?, string?];
         const after =
           at === undefined
             ? rows
             : rows.filter(
-                (r) =>
-                  r.last_rec_from < at || (r.last_rec_from === at && r.entity_id > (entity ?? "")),
+                (r) => r.last_ver < at || (r.last_ver === at && r.entity_id > (entity ?? "")),
               );
         return { rows: after.slice(0, limit) };
       }

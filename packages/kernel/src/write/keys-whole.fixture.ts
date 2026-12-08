@@ -13,12 +13,12 @@ import {
   type JcsValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { foldKey, type Match, matchKey } from "@fluxvita/saveslot-schema-core/request";
 import { versionsOfTable } from "../apply/entity-keys.ts";
 import { mapsBetween, versionAt } from "../apply/shapes.ts";
-import { foldKey, type Match, matchKey } from "../request/keymatch/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
-import { versionOps } from "../store/version-ops.ts";
+import { rowVer, versionOps } from "../store/version-ops.ts";
 import {
   type EntityKeyText,
   type KeyValues,
@@ -30,9 +30,6 @@ import {
   type SimilarKey,
 } from "./keys.ts";
 import { convertedOrInconsistent } from "./switched.ts";
-
-/** The versions of a version-table row `v` (../store/version-ops.ts). */
-const VER = versionOps("v");
 
 /** The key of each entity of the table (or of `only`), from the event that created it. */
 export async function tableKeys(
@@ -98,10 +95,17 @@ export async function keyOfWhole(
 async function snapshotWhole(tx: ReadTx, t: CompiledBaseTable) {
   const name = t.physical.table;
   const stored = await tableKeys(tx, t);
-  const latest = await tx.query<{ row_id: string; at: unknown }>(
-    `SELECT v.row_id, max(${VER.op}) AS at FROM "${name}__ver" v WHERE ${VER.where} GROUP BY v.row_id`,
-  );
-  const at = new Map(latest.rows.map((x) => [x.row_id, Number(x.at)]));
+  // Each entity's ver as reads define it (01-objects «版本标记 `ver`»: its cells' versions and the
+  // deletions that changed it, cell or not), one entity at a time; 0 when nothing gives one.
+  const { where } = versionOps("v", name);
+  const at = new Map<string, number>();
+  for (const entity of stored.keys()) {
+    const r = await tx.query<{ at: unknown }>(
+      `SELECT ${rowVer("v", name, "$1")} AS at FROM "${name}__ver" v WHERE v.row_id = $1 AND ${where}`,
+      [entity],
+    );
+    at.set(entity, Number(r.rows[0]?.at ?? 0));
+  }
   const valued = new Set(
     (await tx.query<{ id: string }>(`SELECT DISTINCT entity_id AS id FROM "${name}"`)).rows.map(
       (x) => x.id,

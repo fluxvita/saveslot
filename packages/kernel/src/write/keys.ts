@@ -11,7 +11,7 @@
 //
 // Keys are read from the entity key index `entity_keys` (02-architecture §8 «存储格式 v1»), which
 // `apply` keeps from the blocks of each creating event as the store holds them: locating by a key
-// goes by the hash of its token, the latest written by `last_rec_from`, so neither grows with the
+// goes by the hash of its token, the latest written by `last_ver`, so neither grows with the
 // table. A deletion still pending is judged here, as the blocks are read everywhere else
 // (`READABLE_CONTENT`): a key field whose block a pending deletion lists has no value, so its
 // entity holds no key a lookup gives, and one with no key field readable is left out of the keys
@@ -47,7 +47,7 @@ interface IndexRow {
   readonly entity_id: string;
   readonly origin_seq: unknown;
   readonly key_values: string;
-  readonly last_rec_from: unknown;
+  readonly last_ver: unknown;
 }
 
 /**
@@ -106,7 +106,7 @@ export async function entitiesByKey(
   if (had !== undefined) return [...had];
   // The hash first, for the index; the token itself, so a collision misjudges nothing.
   const r = await tx.query<IndexRow>(
-    `SELECT entity_id, origin_seq, key_values, last_rec_from FROM entity_keys
+    `SELECT entity_id, origin_seq, key_values, last_ver FROM entity_keys
      WHERE table_id = $1 AND saveslot_text_sha256(key_token) = saveslot_text_sha256($2)
        AND key_token = $2
      ORDER BY entity_id`,
@@ -141,7 +141,7 @@ async function keysOf(
 ): Promise<Map<EntityId, KeyValues>> {
   if (entities.length === 0) return new Map();
   const r = await tx.query<IndexRow>(
-    `SELECT entity_id, origin_seq, key_values, last_rec_from FROM entity_keys
+    `SELECT entity_id, origin_seq, key_values, last_ver FROM entity_keys
      WHERE table_id = $1 AND entity_id = ANY($2)`,
     [t.id, [...entities]] as never,
   );
@@ -231,10 +231,10 @@ export const createKeyCache = (): KeyCache => ({
 });
 
 /**
- * The table's first `n` stored entities by their latest write (`last_rec_from DESC`, then entity
+ * The table's first `n` stored entities by their latest write (`last_ver DESC`, then entity
  * ID), each with its readable key; one with no key field readable (a pending deletion lists them
  * all, or a tombstone cleared them all) is passed over and the next one taken in its place. Read
- * by pages of the index `(table_id, last_rec_from DESC, entity_id)`.
+ * by pages of the index `(table_id, last_ver DESC, entity_id)`.
  */
 async function recent(
   tx: ReadTx,
@@ -250,24 +250,24 @@ async function recent(
   while (list.length < n) {
     const page = n - list.length + 16;
     const r = await tx.query<IndexRow>(
-      `SELECT entity_id, origin_seq, key_values, last_rec_from FROM entity_keys
+      `SELECT entity_id, origin_seq, key_values, last_ver FROM entity_keys
        WHERE table_id = $1 AND key_values <> '{}'
-         ${after === undefined ? "" : "AND (last_rec_from < $3 OR (last_rec_from = $3 AND entity_id > $4))"}
-       ORDER BY last_rec_from DESC, entity_id LIMIT $2`,
+         ${after === undefined ? "" : "AND (last_ver < $3 OR (last_ver = $3 AND entity_id > $4))"}
+       ORDER BY last_ver DESC, entity_id LIMIT $2`,
       after === undefined ? [t.id, page] : [t.id, page, after.at, after.entity],
     );
     const keys = await readableKeys(tx, t, r.rows);
     for (const x of r.rows) {
       const key = keys.get(x.entity_id as EntityId);
       if (key !== undefined)
-        list.push({ entity: x.entity_id as EntityId, key, at: Number(x.last_rec_from) });
+        list.push({ entity: x.entity_id as EntityId, key, at: Number(x.last_ver) });
     }
     const last = r.rows.at(-1);
     if (r.rows.length < page || last === undefined) {
       all = true;
       break;
     }
-    after = { at: Number(last.last_rec_from), entity: last.entity_id };
+    after = { at: Number(last.last_ver), entity: last.entity_id };
   }
   const read = { list, all };
   cache.recent.set(t.id, read);

@@ -507,7 +507,7 @@ export type Change =
    */
   | { readonly kind: "entity_key"; readonly table: CompiledBaseTable; readonly entity: string }
   /**
-   * An entity of a table with `entity_key`, after its cells changed: its `last_rec_from` set again
+   * An entity of a table with `entity_key`, after its cells changed: its `last_ver` set again
    * from version table `<table>__ver`. Nothing when it has no `entity_keys` row.
    */
   | {
@@ -518,7 +518,7 @@ export type Change =
     }
   /**
    * A switch, after its version took effect: each table of the new version with `entity_key`, its
-   * `last_rec_from` set again from its version table; a rebuilt one's keys set again as well (a
+   * `last_ver` set again from its version table; a rebuilt one's keys set again as well (a
    * key written before the switch, in the new version's shape).
    */
   | {

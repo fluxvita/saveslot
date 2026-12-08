@@ -39,8 +39,8 @@ import { keyedTable } from "../apply/key-fields.ts";
 import { BASE_SOURCE_COLUMNS } from "../apply/write-base.ts";
 import {
   DELETION_VERSIONS_DDL,
-  ERASED_STRETCHES_DDL,
   ENTITY_KEYS_DDL,
+  ERASED_STRETCHES_DDL,
   ERASED_STRETCHES_INDEX,
   KERNEL_FUNCTIONS_DDL,
   KERNEL_TABLES,

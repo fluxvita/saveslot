@@ -142,10 +142,10 @@ const rows = () =>
           key_token: string | null;
           key_values: string;
           origin_seq: string;
-          last_rec_from: string;
+          last_ver: string;
         }>(
           `SELECT entity_id, table_id, key_token, key_values, origin_seq::text AS origin_seq,
-                  last_rec_from::text AS last_rec_from FROM entity_keys ORDER BY entity_id`,
+                  last_ver::text AS last_ver FROM entity_keys ORDER BY entity_id`,
         )
       ).rows,
   );
@@ -276,7 +276,7 @@ describe("entity_keys after writes", () => {
       expect(listed).toEqual(["travel", "food", "zz", "Food Supplies"]);
       const both = (await rows()).find((r) => r.entity_id === zz.ops[0].target.entity);
       expect(both).toMatchObject({
-        last_rec_from: String(zz.seq),
+        last_ver: String(zz.seq),
         key_values: expect.stringContaining('"zz"'),
       });
       expect(await replayDiffers()).toEqual([]);
@@ -463,7 +463,7 @@ describe("entity_keys through a deletion", () => {
       // `deletion.executed` will, so where the entity was last written is not compared.
       expect(
         (await replayDiffers("entity_keys")).filter(
-          (m) => (m as { field?: string }).field !== "last_rec_from",
+          (m) => (m as { field?: string }).field !== "last_ver",
         ),
       ).toEqual([]);
     },
@@ -511,7 +511,7 @@ describe("entity_keys: where an entity was last written", () => {
         ),
       );
       expect(opened).toBe(0);
-      expect((await rows()).find((r) => r.entity_id === ann)?.last_rec_from).toBe(String(del.seq));
+      expect((await rows()).find((r) => r.entity_id === ann)?.last_ver).toBe(String(del.seq));
       expect(await listed()).toEqual(["ann", "SECRET-KEY", "bob"]);
       await sameAsReference("after");
       expect(await replayDiffers()).toEqual([]);
