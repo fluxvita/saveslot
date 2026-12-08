@@ -6,11 +6,11 @@ import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createOpsContext, type PurgeOutcome, type TenantStore } from "@fluxvita/saveslot-kernel";
+import type { PurgeOutcome, TenantStore } from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
-import { controlResidueLock, ResidueRunner } from "./residue-runner.ts";
+import { controlResidueLock, ResidueRunner, residueContext } from "./residue-runner.ts";
 
 const T = 60_000;
 const TENANT = `tn_${"6".repeat(26)}`;
@@ -23,18 +23,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-const ctxFor = (tenant: string, now: string) =>
-  createOpsContext({
-    tenant,
-    actor: "system",
-    trigger: "purgeResidue",
-    task: null,
-    visibility: { kind: "all" },
-    idempotency_window: 0,
-    idempotency_key_window: 0,
-    now,
-    confirmation: null,
-  });
+const ctxFor = residueContext;
 
 /**
  * A store with one stand-in tombstone, whose clean-up answers each call with the next of
@@ -226,6 +215,75 @@ describe("ResidueRunner", () => {
       });
       expect(scheduled).toEqual([60_000]);
       void store;
+    },
+    T,
+  );
+
+  it(
+    "after an opening: run even when the opening carried out nothing (one not done before is tried again)",
+    async () => {
+      const { store, calls } = await storeAnswering([{ ok: true }]);
+      const { runner, opened } = runnerOver(store);
+      expect(await runner.opened(TENANT, { executed: [] })).toMatchObject({ outcome: "done" });
+      expect(opened()).toBe(1);
+      expect(calls.n).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "after an opening while a run of the tenant is under way here: none more (that run opened it and reads its plan after)",
+    async () => {
+      let open = () => {};
+      const gate = new Promise<void>((r) => {
+        open = r;
+      });
+      const { store, calls } = await storeAnswering([{ ok: true }], gate);
+      const { runner, opened } = runnerOver(store);
+      const first = runner.run(TENANT);
+      await expect.poll(() => calls.n).toBe(1);
+      expect(await runner.opened(TENANT, { executed: [{ id: "d", seq: 9 }] })).toBeUndefined();
+      open();
+      expect(await first).toMatchObject({ outcome: "done" });
+      // No second run was asked for: the tenant was opened once.
+      await new Promise((r) => setTimeout(r, 50));
+      expect(opened()).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "after an opening that carried out deletions, a run that fails: kept as failed from their first tombstone",
+    async () => {
+      const scheduled: number[] = [];
+      const runner = new ResidueRunner({
+        open: async () => {
+          throw Object.assign(new Error("connection reset"), { code: "connection_lost" });
+        },
+        ctxFor,
+        now: () => NOW,
+        warn: () => {},
+        schedule: (ms) => {
+          scheduled.push(ms);
+          return { cancel() {} };
+        },
+      });
+      expect(
+        await runner.opened(TENANT, {
+          executed: [
+            { id: "d2", seq: 12 },
+            { id: "d1", seq: 7 },
+          ],
+        }),
+      ).toEqual({ outcome: "failed" });
+      expect(runner.notDone(TENANT)).toEqual({
+        why: "failed",
+        fromSeq: 7,
+        at: NOW,
+        nextAt: "2026-12-05T08:01:00.000Z",
+        delayMs: 60_000,
+      });
+      expect(scheduled).toEqual([60_000]);
     },
     T,
   );

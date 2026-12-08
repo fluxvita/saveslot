@@ -62,6 +62,19 @@ const start = (home: string, at: () => string, dueDeletionsMs: number, lines: st
     log: (l) => lines.push(l),
   });
 
+/**
+ * How far the residue clean-up got (02-architecture §7 «物理删除按时执行»): the last tombstone it
+ * was done after, 0 when none was.
+ */
+async function residueProgress(s: Awaited<ReturnType<typeof start>>): Promise<number> {
+  const r = await s.tenant?.store.read((tx) =>
+    tx.query<{ seq: string | number }>(
+      "SELECT tombstone_seq AS seq FROM residue_progress WHERE id = 1",
+    ),
+  );
+  return r?.rows[0] === undefined ? 0 : Number(r.rows[0].seq);
+}
+
 /** One lunch-like row said and its words confirmed for deletion at the clock; returns the call driver. */
 async function confirmDeletion(home: string, session: string) {
   const call = httpDriver(() => home);
@@ -100,6 +113,9 @@ describe("the local service carries out the deletions that fell due", () => {
       await until(async () => (await end()) > confirmedEnd);
       expect(await end()).toBe(confirmedEnd + 1);
       expect(lines.filter((l) => l.includes(" deletion_overdue"))).toEqual([]);
+      // The residue clean-up after it, done up to its tombstone.
+      await until(async () => (await residueProgress(s)) === confirmedEnd + 1);
+      expect(lines.filter((l) => l.includes(" residue_cleanup_"))).toEqual([]);
     } finally {
       await s.stop();
     }
@@ -125,6 +141,8 @@ describe("the local service carries out the deletions that fell due", () => {
       const r = (await call(session, "log.end", {} as never)) as { result: { seq: number } };
       expect(r.result.seq).toBe(confirmedEnd + 1);
       expect(lines.filter((l) => l.includes(" deletion_overdue"))).toEqual([]);
+      // The residue clean-up after the opening's tombstone.
+      await until(async () => (await residueProgress(second)) === confirmedEnd + 1);
     } finally {
       await second.stop();
     }

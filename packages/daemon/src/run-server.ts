@@ -70,6 +70,7 @@ import {
   checkConfigFingerprint,
   checkTableFormats,
   controlImportHolders,
+  controlResidueLock,
   DCR_KEY_PURPOSE,
   type DiscardDatabase,
   type FingerprintDifference,
@@ -85,16 +86,19 @@ import {
   openControlPlane,
   openOAuthStore,
   REQUEST_ID_HEADER,
+  ResidueRunner,
   raiseServerGeneration,
   rememberRequestId,
   requestIdOf,
   requestSource,
+  residueContext,
   serverCallers,
   serverGeneration,
   stagingDiscarder,
   TableFormatError,
   type TableFormatOverrides,
   type TableGroup,
+  type TenantId,
   TenantPool,
   type TenantPoolOptions,
   TenantRateLimiter,
@@ -477,6 +481,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     fail();
   });
   let pool: TenantPool | undefined;
+  // The residue clean-up after the execution of due deletions (02-architecture §7 «物理删除按时执行»):
+  // one for the process, its lock across processes on the process's own control connection.
+  let residue: ResidueRunner | undefined;
   // Every tenant store this process has open, whoever opened it: cut at a break.
   let stores: SeverableBackend | undefined;
   /** Gives the control database up: the server stops, and its host exits 7 for it to be started anew. */
@@ -723,6 +730,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     });
     pool = new TenantPool({
       holders,
+      residue: {
+        afterDue: async (tenant, due) => residue?.afterDue(tenant, due),
+        opened: async (tenant, due) => residue?.opened(tenant, due),
+      },
       // A seal no import accounts for, lifted on opening (02-architecture §8 «跨进程的占有»).
       onSealLifted: (tenant) => warn("tenant_seal_lifted", { tenant }),
       control,
@@ -810,6 +821,14 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // not served on any host yet), so an opening has none to drop. Serving it needs a drop of
       // `<tenant>_reconcile` that the store's guard allows, given here.
       discardScratch: async () => {},
+    });
+    const residuePool = pool;
+    residue = new ResidueRunner({
+      open: (tenant, fn) => residuePool.use(tenant as TenantId, (t) => fn(t.store)),
+      ctxFor: residueContext,
+      now,
+      warn: (event, fields) => warn(event, fields),
+      tryLock: controlResidueLock(db),
     });
     // Checked when the configuration was read: an entry not taken refuses it.
     const trusted = trustedProxies(config.trustedProxies);
@@ -1133,6 +1152,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       for (const a of imports) a.abort();
       clearInterval(sweep);
       clearInterval(dueScan);
+      // The step of a clean-up running finishes; none starts and no retry waits.
+      residue?.stop();
       const ended = new Promise<void>((resolve, reject) => {
         server.close((e) => (e ? reject(e) : resolve()));
         server.closeIdleConnections();
@@ -1179,6 +1200,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       },
     };
   } catch (e) {
+    residue?.stop();
     await pool?.closeAll().catch(() => {});
     await db.close().catch(() => {});
     throw e;

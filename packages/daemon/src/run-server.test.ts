@@ -135,6 +135,8 @@ const runServer = async (o: RunServerOptions) => {
 function tenants(gate?: { opened?: () => void; release?: Promise<void> }) {
   const dir = join(root, `tenants${n++}`);
   let closed = 0;
+  /** Every tenant storage opened, latest last. */
+  const opened: Awaited<ReturnType<ReturnType<typeof testBackend>["open"]>>[] = [];
   const backend: TenantPoolOptions["backend"] = {
     open: async (ref, opts) => {
       if (ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
@@ -144,6 +146,7 @@ function tenants(gate?: { opened?: () => void; release?: Promise<void> }) {
         { kind: "pglite", dir: join(dir, ref.cell, ref.database) },
         opts,
       );
+      opened.push(s);
       const close = s.close.bind(s);
       return tmp.track(
         `the tenant database ${ref.database}`,
@@ -156,7 +159,7 @@ function tenants(gate?: { opened?: () => void; release?: Promise<void> }) {
       );
     },
   };
-  return { backend, dir, closed: () => closed };
+  return { backend, dir, closed: () => closed, opened };
 }
 
 /**
@@ -6156,7 +6159,25 @@ describe("runServer: the scan for deletions that fell due", () => {
           ),
         )
       ).rows.map((r) => r.state);
-    return { s, clock, warned, states };
+    /**
+     * How far the residue clean-up got in the tenant's storage open last (02-architecture §7
+     * «物理删除按时执行»): the last tombstone it was done after; 0 when none was, or it is closed.
+     */
+    const residueProgress = async () => {
+      const store = t.opened.at(-1);
+      if (store === undefined) return 0;
+      try {
+        const r = await store.read((tx) =>
+          tx.query<{ seq: string | number }>(
+            "SELECT tombstone_seq AS seq FROM residue_progress WHERE id = 1",
+          ),
+        );
+        return r.rows[0] === undefined ? 0 : Number(r.rows[0].seq);
+      } catch {
+        return 0;
+      }
+    };
+    return { s, clock, warned, states, residueProgress };
   }
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const DUE = "2026-11-22T08:00:00.000Z";
@@ -6174,6 +6195,27 @@ describe("runServer: the scan for deletions that fell due", () => {
         for (let i = 0; i < 200 && (await states())[0] !== "executed"; i++) await wait(50);
         expect(await states()).toEqual(["executed"]);
         expect(warned.map(([e]) => e).filter((e) => e.startsWith("deletion_"))).toEqual([]);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "the residue clean-up runs after the scan carried a deletion out, up to its tombstone",
+    async () => {
+      const { s, clock, warned, states, residueProgress } = await serverWithDeletion({
+        dueScanMs: 50,
+      });
+      try {
+        expect(await residueProgress()).toBe(0);
+        clock.at = DUE;
+        for (let i = 0; i < 200 && (await states())[0] !== "executed"; i++) await wait(50);
+        expect(await states()).toEqual(["executed"]);
+        for (let i = 0; i < 200 && (await residueProgress()) === 0; i++) await wait(50);
+        expect(await residueProgress()).toBeGreaterThan(0);
+        expect(warned.map(([e]) => e).filter((e) => e.startsWith("residue_cleanup_"))).toEqual([]);
       } finally {
         await s.close();
       }

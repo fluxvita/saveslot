@@ -117,6 +117,7 @@ import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
 import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
 import { closeLocalTenant } from "./local-tenant.ts";
+import type { ResidueRunner } from "./residue-runner.ts";
 
 /** Why an open tenant is closed and opened again for a use (02-architecture §7 «连接»). */
 export type ReopenReason = "connection" | "database" | "sealed";
@@ -223,6 +224,13 @@ export interface TenantPoolOptions {
    * pending, overdue, and is tried again): its ID and why. Standard error otherwise.
    */
   readonly onDeletionDeferred?: (tenant: TenantId, deletion: string, reason: string) => void;
+  /**
+   * The residue clean-up (02-architecture §7 «物理删除按时执行»): told after an execution of due
+   * deletions by the scan that put tombstones (`afterDue`), and after every opening (`opened`: the
+   * tombstones its own execution put, or one not done before tried again on opening). Not waited
+   * for: its outcome is no failure of the execution or the opening. Absent: none runs (tests).
+   */
+  readonly residue?: Pick<ResidueRunner, "afterDue" | "opened">;
   /**
    * Told when a migration a crash left started could not be taken up on opening, for an error that
    * is not the build failing (a lost connection, a timeout): its ID and SQLSTATE, no error text. The
@@ -872,6 +880,7 @@ export class TenantPool {
           runDueDeletions(t.store, t.anchor, { tenant, now }),
         );
         for (const f of r.failed) report(tenant, f.id, f.reason);
+        if (r.executed.length > 0) void this.options.residue?.afterDue(tenant, r);
       } catch (e) {
         const code = (e as { code?: unknown } | null)?.code?.toString() ?? "error";
         if (code === "pool_closed") return;
@@ -1309,6 +1318,7 @@ export class TenantPool {
       // `openTenant` step 5: the deletions that fell due, carried out before the tenant serves, as
       // in the local mode. Each is checked again under the tenant's write lock, so another process
       // carrying out the same one at the same time does it once.
+      let executed: Parameters<ResidueRunner["afterDue"]>[1] = { executed: [] };
       if (registry !== undefined) {
         const due = await runDueDeletions(store, control.anchors, {
           tenant,
@@ -1324,6 +1334,7 @@ export class TenantPool {
             // A report that fails is not the pool's failure.
           }
         }
+        executed = due;
       }
       // A migration a crash left started: built and switched, or its failure recorded, before the
       // tenant serves (08-schema-migration «失败与崩溃»). Its write transactions take the tenant's
@@ -1341,6 +1352,10 @@ export class TenantPool {
           : watchingSeal(store, () => {
               if (slot.lent?.store === lent) slot.sealedSeen = true;
             });
+      // The residue clean-up after the tombstones this opening put, or one not done before tried
+      // again on opening (02-architecture §7 «物理删除按时执行»). Not waited for: its use of the
+      // tenant waits for this opening to end.
+      void this.options.residue?.opened(tenant, executed);
       return { tenant, owner: entry.owner, store: lent, anchor: control.anchors, ref: entry.ref };
     } catch (e) {
       await store.close().catch(() => {});

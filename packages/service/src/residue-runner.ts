@@ -16,6 +16,7 @@
 // `saveslot status` and `saveslot doctor`.
 
 import {
+  createOpsContext,
   nextResidueDelay,
   type OpsContext,
   type PurgeResidueResult,
@@ -132,10 +133,33 @@ export class ResidueRunner {
     due: { readonly executed: readonly { readonly id: string; readonly seq: number }[] },
   ): Promise<ResidueRun | undefined> {
     if (due.executed.length === 0) return undefined;
+    this.#note(tenant, due);
+    return this.run(tenant);
+  }
+
+  /**
+   * After an opening of `tenant` by the host: the clean-up of the tombstones the opening's execution
+   * of due deletions put, or of one not done before (tried again on opening). None when a run of
+   * the tenant is under way here: that run opened it, and reads its plan once the opening ends.
+   */
+  async opened(
+    tenant: string,
+    due: { readonly executed: readonly { readonly id: string; readonly seq: number }[] },
+  ): Promise<ResidueRun | undefined> {
+    this.#note(tenant, due);
+    if (this.#running.has(tenant)) return undefined;
+    return this.run(tenant);
+  }
+
+  /** The first tombstone of `due` kept as not yet cleaned up, for `/health` should a run fail. */
+  #note(
+    tenant: string,
+    due: { readonly executed: readonly { readonly id: string; readonly seq: number }[] },
+  ): void {
+    if (due.executed.length === 0) return;
     const first = Math.min(...due.executed.map((x) => x.seq));
     const was = this.#from.get(tenant);
     this.#from.set(tenant, was === undefined ? first : Math.min(was, first));
-    return this.run(tenant);
   }
 
   /**
@@ -269,6 +293,24 @@ export class ResidueRunner {
       }),
     );
   }
+}
+
+/**
+ * The context of the clean-up as the internal operation `purgeResidue` of `tenant` at `now`, run by
+ * the system (02-architecture §4): what both hosts give the runner as `ctxFor`.
+ */
+export function residueContext(tenant: string, now: string): OpsContext {
+  return createOpsContext({
+    tenant,
+    actor: "system",
+    trigger: "purgeResidue",
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_window: 0,
+    idempotency_key_window: 0,
+    now,
+    confirmation: null,
+  });
 }
 
 /** `at` and `ms` later, as an instant. */

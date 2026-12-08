@@ -73,7 +73,10 @@ import {
   openLocalTenant,
   probeLocalTenant,
   pruneCredentials,
+  type ResidueReport,
+  ResidueRunner,
   removeStaleTemps,
+  residueContext,
   runLocalDueDeletions,
   type StrayFilesOf,
   writePrivate,
@@ -94,8 +97,6 @@ export type ServiceState = "starting" | "ready" | "stopping" | "stopped" | "fail
 export interface RunServiceOptions {
   /** The service's home (`~/.saveslot` by default in `main`). */
   readonly home: string;
-  /** The last residue clean-up not done, while it is so, for `/health` (`residue`). */
-  readonly residue?: () => HealthBody["residue"] | undefined;
   readonly version: string;
   /** Stop on SIGTERM and SIGINT (default true). */
   readonly signals?: boolean;
@@ -366,6 +367,24 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   };
   // The tenant's gate for an import, and the import in progress (a stop waits for it).
   const gate = new LocalTenantGate();
+  // The residue clean-up after the execution of due deletions (02-architecture §7
+  // «物理删除按时执行»): a use of the tenant, as the execution is. No lock across processes: one
+  // process at a time has the home's tenant open. The tenant closed or replaced meanwhile (a stop,
+  // an import): an error, tried again after the back-off; the next opening runs it anyway.
+  const residue = new ResidueRunner({
+    open: (id, fn) => {
+      const t = tenant;
+      if (t === undefined || t.tenant !== id) {
+        return Promise.reject(
+          Object.assign(new Error("the tenant is not open"), { code: "closed" }),
+        );
+      }
+      return gate.use(() => fn(t.store));
+    },
+    ctxFor: residueContext,
+    now: () => now(),
+    warn: (event, fields) => say(event, fields),
+  });
   let importRun: Promise<unknown> | undefined;
   /** Aborts the import still reading its body: a stop does not wait on a client that stalled. */
   let importAbort: AbortController | undefined;
@@ -502,6 +521,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       if (probe !== undefined) clearInterval(probe);
       if (readsFlush !== undefined) clearInterval(readsFlush);
       if (dueDeletions !== undefined) clearInterval(dueDeletions);
+      // The step of a clean-up running finishes; none starts and no retry waits.
+      residue.stop();
       if (evalResults !== undefined) {
         closeSync(evalResults);
         evalResults = undefined;
@@ -645,7 +666,9 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       writer_lock: "held",
       // As this process was started, whatever config.toml says now (./low-memory.ts).
       low_memory: runsLowMemory(),
-      ...((r) => (r !== undefined ? { residue: r } : {}))(o.residue?.()),
+      ...((r) => (r !== undefined ? { residue: residueHealth(r) } : {}))(
+        tenant === undefined ? undefined : residue.notDone(tenant.tenant),
+      ),
       ...(evalStart !== undefined
         ? {
             eval_clock: {
@@ -749,6 +772,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         return;
       }
       tenant = r.tenant;
+      void residue.opened(r.tenant.tenant, r);
       if (credentials !== undefined) {
         const dropped = await pruneCredentials(r.tenant, credentials);
         if (dropped > 0) say("credentials_pruned", { count: dropped });
@@ -848,6 +872,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         return;
       }
       tenant = r.tenant;
+      void residue.opened(r.tenant.tenant, r);
     } catch (e) {
       if (stopping !== undefined) return;
       state = "failed";
@@ -965,6 +990,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
           (r) => {
             executing = false;
             for (const f of r.failed) say("deletion_overdue", { deletion: f.id, reason: f.reason });
+            void residue.afterDue(t.tenant, r);
           },
           (e: unknown) => {
             executing = false;
@@ -975,4 +1001,20 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   })();
   await opening;
   return handle;
+}
+
+/**
+ * The last residue clean-up not done, or failed, as `/health` gives it (`residue`): from which
+ * tombstone, why, when, when it is tried again (none for a missing grant), and what held a wait or
+ * what is missing. No paths, no user data.
+ */
+export function residueHealth(r: ResidueReport): NonNullable<HealthBody["residue"]> {
+  return {
+    from: r.fromSeq,
+    why: r.why,
+    at: r.at,
+    ...(r.nextAt !== null ? { next_at: r.nextAt } : {}),
+    ...(r.why !== "failed" && r.holders !== undefined ? { holders: r.holders } : {}),
+    ...(r.why !== "failed" && r.missing !== undefined ? { missing: r.missing } : {}),
+  };
 }

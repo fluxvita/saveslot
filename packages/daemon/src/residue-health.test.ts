@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { residueFinding } from "./doctor.ts";
+import { residueHealth } from "./service.ts";
 import { residueLine, TEXTS } from "./texts.ts";
 
 const HELD = {
@@ -72,5 +73,51 @@ describe("the residue clean-up not done", () => {
       `  residue   ${residueLine(MISSING)}`,
     );
     expect(TEXTS.status(base)).not.toContain("residue");
+  });
+});
+
+describe("the runner's last clean-up not done, as /health gives it", () => {
+  it("not done (a wait held): from, why, when, the next try and the holders, as the line reads them", () => {
+    expect(
+      residueHealth({
+        fromSeq: 42,
+        upTo: 45,
+        why: "snapshot_timeout",
+        holders: [
+          { kind: "session", database: "tn_other", pid: 4242 },
+          { kind: "slot", name: "cdc" },
+        ],
+        at: "2026-12-05T08:00:00.000Z",
+        nextAt: "2026-12-05T08:01:00.000Z",
+        delayMs: 60_000,
+      }),
+    ).toEqual(HELD);
+  });
+
+  it("not done for a missing grant: what is missing, no next try", () => {
+    expect(
+      residueHealth({
+        fromSeq: 42,
+        upTo: 42,
+        why: "purge_permission",
+        step: "grants",
+        missing: ["pg_maintain", "wal_recycle"],
+        at: "2026-12-05T08:00:00.000Z",
+        nextAt: null,
+        delayMs: null,
+      }),
+    ).toEqual(MISSING);
+  });
+
+  it("failed: from, when and the next try only", () => {
+    expect(
+      residueHealth({
+        why: "failed",
+        fromSeq: 42,
+        at: "2026-12-05T08:00:00.000Z",
+        nextAt: "2026-12-05T08:02:00.000Z",
+        delayMs: 120_000,
+      }),
+    ).toEqual(FAILED);
   });
 });
