@@ -34,6 +34,8 @@ import {
   similarKeys,
   similarKeysWhole,
   tableKeys,
+  versionOps,
+  writeChangeForTests,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -236,6 +238,176 @@ describe("entity_keys through a deletion's life", () => {
       const read = (await query(s.store, ctx(), { table: "contacts", include_revoked: true }))
         .rows as Any[];
       expect(JSON.stringify(read)).not.toContain("Secret Corp");
+    },
+    T,
+  );
+});
+
+/**
+ * States no public operation reaches in this version, made in a transaction rolled back and taken
+ * through the change `apply` makes (`writeChangeForTests`, the same code). Each holds a point where
+ * `apply` sets `entity_keys` again; a replay from an empty storage and the upgrade's fill compute the
+ * same column from the same tables, so the point stays even where the public operations do not lead.
+ */
+describe("entity_keys at states made by hand", () => {
+  class Rollback extends Error {}
+  /** Runs `f` in a write transaction and rolls it back. */
+  const rolledBack = async (f: (tx: Any) => Promise<void>) => {
+    await s.store
+      .write(async (tx) => {
+        await f(tx);
+        throw new Rollback();
+      })
+      .catch((e: unknown) => {
+        if (!(e instanceof Rollback)) throw e;
+      });
+  };
+  const one = async (tx: Any, q: string, p: unknown[] = []) =>
+    ((await tx.query(q, p)).rows[0] ?? {}) as Record<string, unknown>;
+
+  it(
+    "a tombstone that clears the key block of the event that still creates the entity: its key computed again, no text of it left",
+    async () => {
+      // Through the public operations the key's evidence deleted takes the creation with it (the
+      // confirmation drops the entity's row_origins and entity_keys rows before any tombstone; with
+      // the key and the other field on two pieces of evidence alike), so the block is cleared here.
+      const made = (await w([contact("Hidden Ltd", "700")], "the firm is Hidden Ltd")) as Any;
+      await w([contact("Acme", "800")], "Acme is at 800");
+      const entity = made.ops[0].target.entity as string;
+      const t = await table();
+      await rolledBack(async (tx) => {
+        const origin = Number(
+          (await one(tx, "SELECT origin_seq FROM row_origins WHERE row_id = $1", [entity]))[
+            "origin_seq"
+          ],
+        );
+        const key = (
+          await one(
+            tx,
+            "SELECT path FROM content WHERE seq = $1 AND path LIKE 'fields/f1/%' AND body IS NOT NULL",
+            [origin],
+          )
+        )["path"] as string;
+        expect(key).toBeDefined();
+        const last = Number((await one(tx, "SELECT max(seq) AS m FROM events"))["m"]);
+        await writeChangeForTests(
+          tx,
+          last as never,
+          {
+            kind: "blocks_clear",
+            tombstone: last,
+            positions: [{ seq: origin, path: key }],
+          } as never,
+        );
+        const row = await one(
+          tx,
+          "SELECT key_token, key_values FROM entity_keys WHERE entity_id = $1",
+          [entity],
+        );
+        expect(row["key_token"]).toBeNull();
+        expect(JSON.stringify(row)).not.toContain("Hidden Ltd");
+        expect(await existingKeys(tx, t, 100)).toEqual(await existingKeysWhole(tx, t, 100));
+      });
+    },
+    T,
+  );
+
+  it(
+    "a stretch erased from an entity whose confirmation gave it no version: its ver moves to c, and last_ver with it",
+    async () => {
+      // A row the deletion touched with `sources_changed` and a cell carried over c: the execution
+      // gives it the version c (03-deletion «删除执行时的版本表»). Not reached here through the public
+      // operations (a second piece of evidence deleted takes the whole write; the same value written
+      // again records nothing), so the erasure is made on a written entity directly.
+      const dee = ((await w([contact("Dee", "400")], "Dee is at 400")) as Any).ops[0].target
+        .entity as string;
+      await w([contact("Eve", "500")], "Eve is at 500");
+      const t = await table();
+      await rolledBack(async (tx) => {
+        const o = Number(
+          (
+            await one(
+              tx,
+              `SELECT min(rec_from) AS o FROM "${t.physical.table}__ver" WHERE row_id = $1`,
+              [dee],
+            )
+          )["o"],
+        );
+        const c = Number((await one(tx, "SELECT max(seq) AS m FROM events"))["m"]);
+        expect(o).toBeLessThan(c);
+        expect(await existingKeys(tx, t, 100)).toEqual(["Eve", "Dee"]);
+        await writeChangeForTests(
+          tx,
+          c as never,
+          {
+            kind: "stretch_erase",
+            table_id: t.id,
+            row_id: dee,
+            o,
+            c,
+            physical: [{ name: t.physical.table, timeless: false }],
+          } as never,
+        );
+        const at = Number(
+          (await one(tx, "SELECT last_ver FROM entity_keys WHERE entity_id = $1", [dee]))[
+            "last_ver"
+          ],
+        );
+        expect(at).toBe(c);
+        expect(await existingKeys(tx, t, 100)).toEqual(["Dee", "Eve"]);
+        expect(await existingKeys(tx, t, 100)).toEqual(await existingKeysWhole(tx, t, 100));
+      });
+    },
+    T,
+  );
+
+  it(
+    "an entity left with schema_switch cells only and a deletion that changed it: listed at that deletion, not last (the grouping existing_keys read before)",
+    async () => {
+      // Likely not reached through the public operations in this version (a deletion of a row written
+      // before a schema switch is refused as schema_switch, and an erased stretch is carried over c
+      // with the intent `deletion`), not proven by exhausting them.
+      const dee = ((await w([contact("Dee", "400")], "Dee is at 400")) as Any).ops[0].target
+        .entity as string;
+      await w([contact("Eve", "500")], "Eve is at 500");
+      const t = await table();
+      const ver = `"${t.physical.table}__ver"`;
+      await rolledBack(async (tx) => {
+        const d = Number((await one(tx, "SELECT max(seq) AS m FROM events"))["m"]);
+        await tx.query(`UPDATE ${ver} SET intent = 'schema_switch' WHERE row_id = $1`, [dee]);
+        await tx.query("INSERT INTO deletion_versions (table_id, row_id, op) VALUES ($1, $2, $3)", [
+          t.id,
+          dee,
+          d,
+        ]);
+        await writeChangeForTests(
+          tx,
+          d as never,
+          {
+            kind: "entity_key_last",
+            table_id: t.id,
+            table: t.physical.table,
+            entity: dee,
+          } as never,
+        );
+        // The reading existing_keys had before the index: the version cells filtered first, then
+        // grouped by row, so an entity with none comes out with no row, ranked 0.
+        const { where, op } = versionOps("v", t.physical.table);
+        const grouped = await tx.query(
+          `SELECT v.row_id FROM ${ver} v WHERE ${where} GROUP BY v.row_id HAVING max(${op}) IS NOT NULL`,
+        );
+        expect(grouped.rows.map((x: Any) => x.row_id)).not.toContain(dee);
+        // Its ver is the deletion (01-objects «版本标记 `ver`»): first.
+        expect(
+          Number(
+            (await one(tx, "SELECT last_ver FROM entity_keys WHERE entity_id = $1", [dee]))[
+              "last_ver"
+            ],
+          ),
+        ).toBe(d);
+        expect(await existingKeys(tx, t, 100)).toEqual(["Dee", "Eve"]);
+        expect(await existingKeys(tx, t, 100)).toEqual(await existingKeysWhole(tx, t, 100));
+      });
     },
     T,
   );

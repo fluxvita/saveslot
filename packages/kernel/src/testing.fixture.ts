@@ -8,9 +8,10 @@
 export { matchPath } from "@fluxvita/saveslot-contract-core";
 // `keymatch@1`, for models that work out the keys written alike on their own.
 export { matchKey } from "@fluxvita/saveslot-schema-core";
+export { writeChangeForTests } from "./apply/apply.ts";
 export { withConfirmations } from "./apply/confirmation.fixture.ts";
-// What the applying of a tombstone does to the entity key index after it clears blocks (store-pglite
-// entity-keys.test): `deletion.executed` is not applied in this version.
+// What the applying of a tombstone does to the entity key index after it clears blocks, on its own
+// (store-pglite entity-keys.test).
 export { entityKeysAfterClear } from "./apply/entity-keys.ts";
 export { eraseStretch, eraseStretchIn } from "./apply/erase.ts";
 // The kernel's index set of a base table, for checks of an upgrade and a switch on a store

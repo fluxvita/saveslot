@@ -1750,6 +1750,14 @@ async function keyed(seq: Seq, f: () => Promise<void>): Promise<void> {
   }
 }
 
+/**
+ * Tests only: one change made as `apply` makes it, for a state no public operation reaches in this
+ * version (store-pglite entity-keys-erasure.test). The same code, not a copy of it.
+ */
+export function writeChangeForTests(tx: Tx, seq: Seq, c: Change): Promise<void> {
+  return write(tx, seq, c);
+}
+
 async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Promise<void> {
   switch (c.kind) {
     case "tenant_id":
