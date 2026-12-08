@@ -10,7 +10,7 @@
 // is called: the import holds the tenant with the pool's `exclusive`, which waits for every use.
 
 import type { ImportResult } from "@fluxvita/saveslot-contract";
-import { importContractError, OpsError } from "@fluxvita/saveslot-kernel";
+import { importContractError, importContractMessage, OpsError } from "@fluxvita/saveslot-kernel";
 import { ContractError } from "./contract-error.ts";
 import { bodyWithin, IMPORT_BODY_IDLE_MS, IMPORT_BUSY_RETRY_AFTER } from "./local-import.ts";
 import { poolContractError } from "./server-callers.ts";
@@ -73,7 +73,7 @@ function importRequestError(e: unknown): unknown {
   const c = importContractError(e);
   if (c !== undefined && c.code !== "internal") {
     const { code, ...detail } = c;
-    return new ContractError(code, "the import was refused", detail);
+    return new ContractError(code, importContractMessage(e), detail);
   }
   return poolContractError(e);
 }

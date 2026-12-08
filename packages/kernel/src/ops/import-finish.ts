@@ -271,7 +271,7 @@ export type ImportContractError =
       readonly reason: ImportRejected["reason"];
       readonly seq?: Seq;
       readonly path?: string;
-      /** With `unsupported_format` only. */
+      /** With `unsupported_format`; with `replay_failed` for a shape this version refuses. */
       readonly kind?: NonNullable<ImportRejected["kind"]>;
     }
   | { readonly code: "too_large"; readonly reason: "import_line"; readonly limit_bytes: number }
@@ -302,4 +302,15 @@ export function importContractError(e: unknown): ImportContractError | undefined
   if (e instanceof ImportInProgress) return { code: "unavailable", reason: "importing" };
   if (e instanceof ImportEventError) return { code: "import_rejected", reason: "incomplete" };
   return undefined;
+}
+
+/**
+ * The message to give with `importContractError`'s error. A refusal that says what to do instead
+ * (`replay_failed` with `kind` `pending_deletion_placeholder`) gives the kernel's own words, which
+ * name no content of the file; any other refusal is "the import was refused", its reason and
+ * position saying the rest.
+ */
+export function importContractMessage(e: unknown): string {
+  if (e instanceof ImportRejected && e.kind === "pending_deletion_placeholder") return e.message;
+  return "the import was refused";
 }

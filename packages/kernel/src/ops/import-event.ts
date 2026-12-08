@@ -14,7 +14,8 @@
 // Not here yet: the tombstones ③ adds after the event for a placeholder export's pending deletions
 // (`deletion.executed`, trigger `import`, reason `import_placeholder`; 03-deletion «删除之后»). They
 // need apply of `deletion.executed`, which the due execution brings. Until then a file holding a
-// placeholder is refused here (`replay_failed`, at the first such `deletion.confirmed`), before ④,
+// placeholder is refused here (`replay_failed`, `kind` `pending_deletion_placeholder`, at the first
+// such `deletion.confirmed`, saying what to do instead), before ④,
 // the tenant left empty: imported without its tombstones, the deletion would stay pending and
 // could be withdrawn, though its content never came. Which deletions are placeholders is judged by
 // the file's blocks (09 §5.2), not by the manifest's `pending_deletions`: segments may differ (§8),
@@ -134,8 +135,8 @@ export async function appendImportEvent(
     if (placeholder !== undefined) {
       throw new ImportRejected(
         "replay_failed",
-        "the tombstones of a placeholder export's deletions are not in this version",
-        { seq: placeholder },
+        "the export holds a deletion in its grace period as placeholders, which this version cannot import: export again once the deletion has been carried out, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)",
+        { seq: placeholder, kind: "pending_deletion_placeholder" },
       );
     }
     const op = await appendOperation(tx, {

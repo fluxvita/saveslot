@@ -56,19 +56,29 @@ export type ImportRejection =
  */
 export type UnsupportedFormatKind = "newer_version" | "unrecognized";
 
+/**
+ * 04-contract-types §9: what `replay_failed` found, when it is a shape this version knows it
+ * refuses. `pending_deletion_placeholder`: the file holds a deletion in its grace period as
+ * placeholders (a default export taken then), whose import tombstones are not in this version.
+ */
+export type ReplayFailedKind = "pending_deletion_placeholder";
+
 export class ImportRejected extends Error {
   readonly reason: ImportRejection;
   readonly seq: Seq | undefined;
   readonly path: string | undefined;
-  /** Only with `unsupported_format`, where it is always given. */
-  readonly kind: UnsupportedFormatKind | undefined;
+  /**
+   * With `unsupported_format`, always (`UnsupportedFormatKind`); with `replay_failed`, when it is
+   * a shape this version refuses (`ReplayFailedKind`); never otherwise.
+   */
+  readonly kind: UnsupportedFormatKind | ReplayFailedKind | undefined;
   constructor(
     reason: ImportRejection,
     message: string,
     at: {
       readonly seq?: Seq;
       readonly path?: string;
-      readonly kind?: UnsupportedFormatKind;
+      readonly kind?: UnsupportedFormatKind | ReplayFailedKind;
     } = {},
   ) {
     super(message);
@@ -76,7 +86,14 @@ export class ImportRejected extends Error {
     this.reason = reason;
     this.seq = at.seq;
     this.path = at.path;
-    this.kind = reason === "unsupported_format" ? (at.kind ?? "unrecognized") : undefined;
+    this.kind =
+      reason === "unsupported_format"
+        ? at.kind === "newer_version"
+          ? "newer_version"
+          : "unrecognized"
+        : reason === "replay_failed" && at.kind === "pending_deletion_placeholder"
+          ? at.kind
+          : undefined;
   }
 }
 
