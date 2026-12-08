@@ -66,15 +66,25 @@ export async function executeDeletion(
   const seq = await store.write(async (tx) => {
     const d = await tx.query<{
       state: string;
+      kind: string;
       confirmed_seq: unknown;
       slot: string;
       due_at: string;
     }>(
-      `SELECT d.state, d.confirmed_seq, e.slot, d.due_at FROM deletions d
+      `SELECT d.state, d.kind, d.confirmed_seq, e.slot, d.due_at FROM deletions d
        JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
       [input.id],
     );
     const row = d.rows[0];
+    // A whole slot's deletion: its tombstone has another form (09-event-format «整个 slot 的删除»:
+    // `upto`, `max_ids`, the deletions it closes), not written here in this version.
+    if (row?.kind === "slot") {
+      throw new WriteError(
+        "internal",
+        `deletion ${input.id} deletes a whole slot; carrying it out is not in this version`,
+        { reason: "not_implemented" },
+      );
+    }
     if (
       input.ifDueBy !== undefined &&
       (row?.state !== "pending" || Date.parse(row.due_at) > Date.parse(input.ifDueBy))

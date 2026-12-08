@@ -27,7 +27,7 @@ import {
   type HeaderRule,
   VERSIONED_HEADER_RULES,
 } from "./header.ts";
-import { DELETION_EVENT_RULES, DELETION_SHAPES } from "./shapes-deletion.ts";
+import { DELETION_EVENT_RULES, DELETION_SHAPES, deletionEventVersion } from "./shapes-deletion.ts";
 import { SCHEMA_EVENT_RULES, SCHEMA_SHAPES } from "./shapes-schema.ts";
 import { WRITE_EVENT_RULES, WRITE_SHAPES } from "./shapes-write.ts";
 import { isEventInteger, isHash, isId, isInstant } from "./values.ts";
@@ -361,6 +361,16 @@ export function parseEvent(
       seq: h["seq"] as number,
       op: (h["op"] as number | undefined) ?? (h["seq"] as number),
     });
+  }
+  // §5.9 «整个 slot 的删除»: a confirmation or tombstone is at v = 2 exactly in its whole-slot form.
+  if (type === "deletion.confirmed" || type === "deletion.executed") {
+    const v = (header as Readonly<Record<string, Json>>)["v"];
+    check(
+      v === deletionEventVersion(type, blocks["target"] ?? null),
+      "header.v",
+      "not the version of its form",
+      issues,
+    );
   }
   // §5.4: `slot.policy_set` carries `ctx` exactly as a head event, at v ≥ 2 (`policy.set`); the
   // member of the slot-creating operation, at v = 1, has none. `undo_revoke_others` is in the

@@ -370,9 +370,9 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "item.refreshed": [1, 2],
   "item.superseded": [1],
   "item.resolved": [1],
-  "deletion.confirmed": [1],
+  "deletion.confirmed": [1, 2],
   "deletion.cancelled": [1],
-  "deletion.executed": [1],
+  "deletion.executed": [1, 2],
   "premise.changed": [1],
 };
 

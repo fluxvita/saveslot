@@ -305,7 +305,8 @@ export interface DeletionState {
 /** 04-contract-types §4.8 `DeletionDetail`. */
 export interface DeletionDetail extends ItemBase {
   type: "deletion";
-  kind: DeletionKind;
+  /** A whole slot's deletion gives no `deletion` item (09-event-format «整个 slot 的删除»). */
+  kind: Exclude<DeletionKind, "slot">;
   expires_at: Instant;
   totals: { sources: number; rows: number; derived: number };
   states: DeletionState[];

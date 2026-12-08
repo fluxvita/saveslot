@@ -32,6 +32,7 @@
 import {
   type EventType,
   GENESIS_PREV_HASH,
+  matchPath,
   type Seq,
   VOCABULARY,
   type VocabularyEntry,
@@ -78,6 +79,12 @@ export interface StoredBlockRow {
   readonly body: string | null;
   readonly checksum: string | null;
   readonly removed_by: Seq | null;
+  /**
+   * Its event's header `slot` and type: a block a whole slot's tombstone cleared is checked by
+   * them (09 §5.9 «整个 slot 的删除»), having no position of its own.
+   */
+  readonly event_slot: string | null;
+  readonly event_type: string;
 }
 
 /**
@@ -130,6 +137,14 @@ export class HeaderChain {
   }
 }
 
+/**
+ * Whether a block is a metadata block (09 §1.1: its kind in the vocabulary, by its event's type and
+ * its path). A block the vocabulary does not know is taken as data: whatever may hold content is
+ * never treated as metadata.
+ */
+export const isMetaBlock = (type: string, path: string): boolean =>
+  matchPath(type, path)?.kind === "meta";
+
 /** The paths every event of this type has (09 §5); none for a type the vocabulary does not know. */
 export function requiredPaths(type: unknown): readonly string[] {
   const entries = (
@@ -161,6 +176,10 @@ export class LogVerifier {
   private readonly indexMismatch: { seq: Seq }[] = [];
   /** Tombstone `seq` → the positions it lists, as `seq/path`. */
   private readonly tombstones = new Map<Seq, Set<string>>();
+  /** A whole slot's tombstone `seq` → its slot and `upto` (09 §5.9 «整个 slot 的删除»). */
+  private readonly slotTombstones = new Map<Seq, { readonly slot: string; readonly upto: Seq }>();
+  /** A wholly deleted slot → the highest `upto` its tombstones name. */
+  private readonly slotUpto = new Map<string, Seq>();
 
   /** Feeds the next event row; rows must come in ascending `seq`. */
   addEvent(row: StoredEventRow): void {
@@ -197,6 +216,15 @@ export class LogVerifier {
       this.indexMismatch.push({ seq: row.seq });
     }
     if (type === "deletion.executed") {
+      const t = row.target_body === null ? undefined : decodeCanonical(row.target_body);
+      const upto =
+        t !== null && typeof t === "object" && !Array.isArray(t)
+          ? (t as Record<string, unknown>)["upto"]
+          : undefined;
+      if (typeof upto === "number" && row.slot !== null) {
+        this.slotTombstones.set(row.seq, { slot: row.slot, upto });
+        this.slotUpto.set(row.slot, Math.max(upto, this.slotUpto.get(row.slot) ?? 0));
+      }
       this.tombstones.set(
         row.seq,
         tombstonePositions(
@@ -223,17 +251,32 @@ export class LogVerifier {
     );
   }
 
-  /** Feeds a content row, in any order. */
+  /**
+   * Feeds a content row, in any order, once every event row is fed: a block a whole slot's
+   * tombstone should have cleared is known by the tombstones.
+   */
   addBlock(row: StoredBlockRow): void {
     if (row.removed_by !== null) {
-      const listed = this.tombstones.get(row.removed_by)?.has(`${row.seq}/${row.path}`) ?? false;
+      const whole = this.slotTombstones.get(row.removed_by);
+      const listed =
+        whole !== undefined
+          ? row.event_slot === whole.slot &&
+            row.seq <= whole.upto &&
+            !isMetaBlock(row.event_type, row.path)
+          : (this.tombstones.get(row.removed_by)?.has(`${row.seq}/${row.path}`) ?? false);
       if (row.body === null && row.checksum === null && listed) this.removedCount++;
       else this.mismatches.push({ seq: row.seq, path: row.path });
       return;
     }
     if (row.body === null || row.checksum === null || sha256Hex(row.body) !== row.checksum) {
       this.mismatches.push({ seq: row.seq, path: row.path });
+      return;
     }
+    // A data block of a wholly deleted slot, up to the tombstone's `upto`, still held: the
+    // tombstone left it uncleared (09 §5.9 «整个 slot 的删除»).
+    const upto = row.event_slot === null ? undefined : this.slotUpto.get(row.event_slot);
+    if (upto !== undefined && row.seq <= upto && !isMetaBlock(row.event_type, row.path))
+      this.mismatches.push({ seq: row.seq, path: row.path });
   }
 
   result(): LogVerifyResult {

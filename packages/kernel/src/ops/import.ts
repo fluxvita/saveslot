@@ -2,29 +2,34 @@
 // §8 «格式版本、导出、导入与恢复»; 04-contract.md §17 `import`; 09-event-format §8):
 //
 //   ① the file is checked as it is read (`ExportFileReader`: the checks of `log.verify`);
-//   ② each event is appended as it is to a staging storage the host opened for this import, and
-//      given to `apply`, its blocks in the three states.
+//   ② each event is appended as it is to a staging storage the host opened for this import; once
+//      the whole file is read, the events are given to `apply` in order, their blocks in the three
+//      states. Apply waits for the end of the file because the slots deleted whole (§8
+//      `slot_deletions`, the union over the segments) must be known before any event is applied:
+//      their events are not applied but their tombstones (§5.9 «整个 slot 的删除»), and a later
+//      segment's manifest may name a slot an earlier segment wrote. The staging storage is the
+//      staged input; the events are read back from it to apply them.
 //
 // Not here: ③ `tenant.imported` (./import-event.ts), ④–⑥ the marker, the swap and the anchor
-// (./import-finish.ts). Apply takes `deletion.confirmed`, `deletion.cancelled` and
-// `deletion.executed` (a tombstone: its blocks already cleared in the file, the touched rows'
-// stretches erased as at the source), a placeholder read as a block it cannot read. An event apply
-// refuses stops the import as `replay_failed`; the staging storage is then left for the host to
-// discard and the tenant stays empty.
+// (./import-finish.ts). Apply takes `deletion.confirmed`, `deletion.cancelled`, a whole slot's
+// tombstone and the tombstone of a deletion by source (its blocks already cleared in the file, the
+// touched rows' stretches erased as at the source), a placeholder read as a block it cannot read.
+// An event apply refuses stops the import as `replay_failed`; the staging storage is then left for
+// the host to discard and the tenant stays empty.
 //
 // The staging storage is written in batches of events, each its own transaction: a file is not
 // held in memory, and a rejected import leaves a staging storage the host discards as a whole. The
 // staging storage is only ever discarded or swapped in whole, so a partly written one is never
 // read.
 
-import type { ExportManifest, JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
-import { ApplyError, type ApplyEvent, applyEvents } from "../apply/index.ts";
+import type { ExportManifest, Seq } from "@fluxvita/saveslot-contract-core";
+import { ApplyError, applyEvents } from "../apply/index.ts";
 import {
   appendExported,
-  type BlockState,
   type ExportedEvent,
   ExportFileReader,
   ImportRejected,
+  readAppended,
   readTail,
 } from "../log/index.ts";
 import type { ImportId } from "../store/anchor.ts";
@@ -42,8 +47,13 @@ export interface StagedImport {
   readonly importedUpto: Seq;
   readonly events: number;
   readonly segments: number;
-  /** The `deletion.confirmed` whose content the file holds as placeholders (09 §5.2), ascending. */
+  /**
+   * The `deletion.confirmed` whose content the file holds as placeholders and that need a
+   * tombstone the import adds (09 §5.2), ascending.
+   */
   readonly placeholders: readonly Seq[];
+  /** The slots deleted whole, whose events the replay did not apply (§8 `slot_deletions`). */
+  readonly deletedSlots: ReadonlySet<string>;
 }
 
 const BATCH = 200;
@@ -89,7 +99,7 @@ export async function importIntoStaging(o: {
   const flush = async () => {
     const events = pending;
     pending = [];
-    if (events.length > 0) await replay(o.staging, events);
+    if (events.length > 0) await append(o.staging, events);
   };
   for await (const line of lines(o.body)) {
     const e = reader.line(line);
@@ -99,23 +109,44 @@ export async function importIntoStaging(o: {
   }
   await flush();
   const s = reader.end();
+  for (let from = 1; from <= s.upto; from += size)
+    await replay(o.staging, from, Math.min(s.upto, from + size - 1), s.deletedSlots);
   return {
     manifest: s.manifest,
     importedUpto: s.upto,
     events: s.events,
     segments: s.segments,
     placeholders: s.placeholders,
+    deletedSlots: s.deletedSlots,
   };
 }
 
-/** Appends a batch of checked events as they are and applies them, in one transaction. */
-async function replay(store: TenantStore, events: readonly ExportedEvent[]): Promise<void> {
+/** Appends a batch of checked events as they are, in one transaction. */
+async function append(store: TenantStore, events: readonly ExportedEvent[]): Promise<void> {
   try {
     await store.write(async (tx) => {
-      for (const e of events) {
-        await appendExported(tx, e);
-        await applyEvents(tx, [applyEventOf(e)]);
-      }
+      for (const e of events) await appendExported(tx, e);
+    });
+  } catch {
+    // The storage's message does not go out: it may quote the file's content.
+    throw new OpsError("internal", "the staging storage could not take an event");
+  }
+}
+
+/**
+ * Applies the appended events `from <= seq <= to`, in one transaction, but those of the slots
+ * deleted whole (their tombstones apart).
+ */
+async function replay(
+  store: TenantStore,
+  from: Seq,
+  to: Seq,
+  deletedSlots: ReadonlySet<string>,
+): Promise<void> {
+  try {
+    await store.write(async (tx) => {
+      for (const e of await readAppended(tx, from, to))
+        await applyEvents(tx, [e], { deletedSlots });
     });
   } catch (err) {
     // Neither apply's message nor the storage's goes out: they may quote the file's content.
@@ -133,26 +164,6 @@ async function replay(store: TenantStore, events: readonly ExportedEvent[]): Pro
     if (err instanceof ImportRejected) throw err;
     throw new OpsError("internal", "the staging storage could not take an event");
   }
-}
-
-/**
- * An event as apply reads it. A placeholder's content is not in the file: apply reads it as a
- * block it cannot read, the state the tombstone the import adds for it gives the block in the
- * end (09 §5.2).
- */
-function applyEventOf(e: ExportedEvent): ApplyEvent {
-  return {
-    seq: e.seq,
-    header: e.header,
-    blocks: new Map(
-      e.blocks.map((b): [string, BlockState] => [
-        b.path,
-        b.state === "present"
-          ? { state: "present", value: b.value as JsonValue }
-          : { state: "removed", by: b.state === "removed" ? b.by : b.of },
-      ]),
-    ),
-  };
 }
 
 /**

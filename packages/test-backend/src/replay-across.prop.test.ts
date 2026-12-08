@@ -45,8 +45,11 @@ import {
   readBufferOf,
   readEvents,
   readTail,
+  schemaDraft,
   type TenantStore,
   WriteError,
+  wholeSlotTombstones,
+  write as writeOp,
 } from "@fluxvita/saveslot-kernel";
 import { derivedSchema, fc, propRuns, rule } from "@fluxvita/saveslot-kernel/rsql-testing";
 import { createSlotEvents, resolveInTx, SLOT, writeInTx } from "@fluxvita/saveslot-kernel/testing";
@@ -746,9 +749,125 @@ async function replay(from: TenantStore, into: TenantStore): Promise<number> {
   return into.write(async (tx) => {
     const copied = await copyLog(from, tx);
     const last = (await readTail(tx))?.seq ?? 0;
-    await applyEvents(tx, await readEvents(tx, 1, last));
+    // The wholly deleted slots first, as every replay reads them (09 §3.2).
+    const deletedSlots = await wholeSlotTombstones(tx);
+    await applyEvents(tx, await readEvents(tx, 1, last), { deletedSlots });
     return copied;
   });
+}
+
+const SPARE_DELETION = `pi_${"S".repeat(16)}`;
+
+/**
+ * A second slot, written, then deleted whole (09 §5.9 «整个 slot 的删除»): its confirmation, with an
+ * idempotency key, and its tombstone appended by hand, as no operation writes them yet. In the
+ * grace period the log is read through `readEvents` (the frozen slot's blocks pending); the
+ * tombstone runs the purge and the clearing of its blocks on this backend.
+ */
+async function deleteASlot(store: TenantStore): Promise<void> {
+  const at = (m: number) => `2026-11-20T08:${String(m).padStart(2, "0")}:00.000Z`;
+  await schemaDraft(store, ctx(at(0)), {
+    document: {
+      slot: "spare",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "notes",
+          kind: "base",
+          description: "notes",
+          time: { type: "none" },
+          fields: [{ name: "what", type: "text", required: true, description: "what" }],
+        },
+      ],
+    },
+  } as never);
+  for (const [m, what] of [
+    [1, "Straße 𝄞"],
+    [2, "说"],
+  ] as const) {
+    const r = (await writeOp(store, ctx(at(m)), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: `a note: ${what}` }],
+      ops: [{ intent: "insert", table: "spare.notes", set: { what } }],
+    } as never)) as { status: string };
+    expect(r.status).toBe("saved");
+  }
+  const [slot, maxTable] = await store.read(async (tx) => {
+    const id = (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'spare'")).rows[0]
+      ?.id as string;
+    const t = await tx.query<{ table_id: string }>(
+      "SELECT DISTINCT table_id FROM catalog WHERE slot_id = $1",
+      [id],
+    );
+    return [
+      id,
+      t.rows
+        .map((x) => x.table_id)
+        .sort()
+        .at(-1) ?? null,
+    ] as const;
+  });
+  const append = (events: NewEvent[], actor: string, now: string) =>
+    store.write(async (tx) => {
+      const op = await appendOperation(tx, { actor: actor as never, now: now as never, events });
+      await applyEvents(tx, eventsOf(op));
+      return op.events[0]?.seq as number;
+    });
+  const upto = ((await store.read((tx) => readTail(tx)))?.seq ?? 0) + 1;
+  const due = "2026-11-27T08:00:00.000Z";
+  const confirmed = await append(
+    [
+      {
+        type: "deletion.confirmed",
+        v: 2,
+        slot: slot as never,
+        blocks: {
+          ctx: { now: at(3), today: "2026-11-20", ruleset_version: 1, policy_version: 1 },
+          task: "tidy-up",
+          idempotency: { key: "delete-spare", fingerprint: "e".repeat(64) },
+          target: {
+            deletion: SPARE_DELETION,
+            kind: "slot",
+            due_at: due,
+            sources: [],
+            origin: "request",
+            upto,
+          },
+          positions: [],
+          max_ids: { table: maxTable, rule: null },
+          deletions: [],
+        },
+      } as NewEvent,
+    ],
+    USER,
+    at(3),
+  );
+  await store.read(async (tx) => {
+    const evs = await readEvents(tx, 1, confirmed);
+    const spare = evs.filter((e) => e.header["slot"] === slot && e.header["type"] === "write.base");
+    expect(spare.length).toBe(2);
+    for (const e of spare)
+      expect([...e.blocks.values()].some((b) => b.state === "pending")).toBe(true);
+  });
+  await append(
+    [
+      {
+        type: "deletion.executed",
+        v: 2,
+        slot: slot as never,
+        trigger: "deletion_expiry",
+        blocks: {
+          target: { deletion: SPARE_DELETION, reason: "expiry", upto: confirmed },
+          positions: [],
+          confirmed: { seq: confirmed, due_at: due },
+          max_ids: { table: maxTable, rule: null },
+        },
+      } as NewEvent,
+    ],
+    "system",
+    at(4),
+  );
 }
 
 const BY_NAME = new Map(KERNEL_TABLES.map((t) => [t.name, t]));
@@ -820,7 +939,10 @@ async function compared(tx: ReadTx): Promise<Map<string, Compared>> {
  * operation confirms one yet; `erased_stretches` by a tombstone's apply, and no step carries a
  * deletion out.
  */
+// No random step deletes a whole slot: `deleted_slot_ids` stays empty in them; the fixed history
+// with a second slot deleted whole (`deleteASlot`) fills it.
 const EMPTY = [
+  "deleted_slot_ids",
   "deletion_versions",
   "deletions",
   "erased_stretches",
@@ -1024,5 +1146,42 @@ describe.skipIf(cell === undefined)("a log replayed on the other backend", () =>
 
   it("every kind of step, written on PostgreSQL and replayed on PGlite", async () => {
     everySaved(await check(EVERY, postgres, pglite));
+  });
+
+  /** Every kind of step, then a second slot written and deleted whole, on one backend. */
+  const withASlotDeleted = async (
+    written: Reusable<TenantStore>,
+    replayed: Reusable<TenantStore>,
+  ) => {
+    await written.reset();
+    await replayed.reset();
+    await write(written.store, schema, EVERY);
+    await deleteASlot(written.store);
+    await replay(written.store, replayed.store);
+    const want = await written.store.read(compared);
+    const got = await replayed.store.read(compared);
+    expect([...got.keys()]).toEqual([...want.keys()]);
+    for (const [name, table] of want) expect({ [name]: got.get(name) }).toEqual({ [name]: table });
+    // The tombstone left its tenant-level rows, and nothing of the slot.
+    expect(want.get("deleted_slot_ids")?.rows).toHaveLength(1);
+    expect(want.get("deletions")?.rows).toHaveLength(1);
+    const left = await written.store.read(
+      async (tx) =>
+        (
+          await tx.query<{ n: unknown }>(
+            `SELECT (SELECT count(*) FROM slots WHERE name = 'spare')
+               + (SELECT count(*) FROM request_keys WHERE key = 'delete-spare') AS n`,
+          )
+        ).rows[0]?.n,
+    );
+    expect(Number(left)).toBe(0);
+  };
+
+  it("a slot deleted whole, written on PGlite and replayed on PostgreSQL", async () => {
+    await withASlotDeleted(pglite, postgres);
+  });
+
+  it("a slot deleted whole, written on PostgreSQL and replayed on PGlite", async () => {
+    await withASlotDeleted(postgres, pglite);
   });
 });

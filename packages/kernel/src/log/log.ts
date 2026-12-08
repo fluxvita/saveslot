@@ -14,7 +14,7 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
-import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
 import {
   buildContinuation,
   buildOperation,
@@ -27,6 +27,7 @@ import {
 import { decodeCanonical } from "./encode.ts";
 import type { ExportedEvent } from "./import-file.ts";
 import {
+  isMetaBlock,
   LogVerifier,
   type LogVerifyResult,
   type StoredBlockRow,
@@ -151,6 +152,47 @@ export async function appendExported(tx: Tx, e: ExportedEvent): Promise<void> {
 }
 
 /**
+ * The events `from <= seq <= to` an import appended (`appendExported`), as apply reads them: each
+ * block in the state the file gave it, a placeholder read as removed by the deletion it names, the
+ * state the tombstone for it gives the block in the end (09 §5.2). Read from `content` itself: an
+ * import's blocks are the file's, not held back by the deletions its replay has applied so far.
+ */
+export async function readAppended(
+  tx: ReadTx,
+  from: Seq,
+  to: Seq,
+): Promise<{ seq: Seq; header: Record<string, JsonValue>; blocks: Map<string, BlockState> }[]> {
+  const evs = await tx.query<{ seq: unknown; header: string }>(
+    "SELECT seq, header FROM events WHERE seq BETWEEN $1 AND $2 ORDER BY seq",
+    [from, to],
+  );
+  const blocks = await tx.query<{
+    seq: unknown;
+    path: string;
+    body: string | null;
+    removed_by: unknown;
+    placeholder_of: unknown;
+  }>(
+    `SELECT seq, path, body, removed_by, placeholder_of FROM content
+     WHERE seq BETWEEN $1 AND $2 ORDER BY seq, path COLLATE "C"`,
+    [from, to],
+  );
+  const bySeq = new Map<number, Map<string, BlockState>>();
+  for (const b of blocks.rows) {
+    const m = bySeq.get(n(b.seq)) ?? new Map<string, BlockState>();
+    bySeq.set(n(b.seq), m);
+    if (b.body !== null)
+      m.set(b.path, { state: "present", value: JSON.parse(b.body) as JsonValue });
+    else m.set(b.path, { state: "removed", by: n(b.removed_by ?? b.placeholder_of) });
+  }
+  return evs.rows.map((e) => ({
+    seq: n(e.seq),
+    header: JSON.parse(e.header) as Record<string, JsonValue>,
+    blocks: bySeq.get(n(e.seq)) ?? new Map(),
+  }));
+}
+
+/**
  * A content block as read back (09 §3.3): present; pending, listed by a deletion not yet run and
  * read no more (`by`: the earliest `deletion.confirmed` listing it); or removed by a tombstone.
  */
@@ -199,12 +241,59 @@ export async function readEvents(tx: ReadTx, from: Seq, to: Seq): Promise<Stored
     else if (b.body !== null)
       m.set(b.path, { state: "present", value: JSON.parse(b.body) as JsonValue });
   }
-  return evs.rows.map((e) => ({
+  const out = evs.rows.map((e) => ({
     seq: n(e.seq),
     text: e.header,
     header: JSON.parse(e.header) as Record<string, JsonValue>,
     blocks: bySeq.get(n(e.seq)) ?? new Map(),
   }));
+  // A pending metadata block: its slot is frozen by a whole-slot deletion (a deletion by source
+  // lists data blocks only). Metadata is read on (09 §3.3), through the reader that returns it only.
+  const frozen = out.filter((e) =>
+    [...e.blocks].some(
+      ([path, b]) => b.state === "pending" && isMetaBlock(String(e.header["type"]), path),
+    ),
+  );
+  if (frozen.length > 0) {
+    const meta = await readMetaBlocks(
+      tx,
+      frozen.map((e) => e.seq),
+    );
+    for (const e of frozen) {
+      for (const [path, value] of meta.get(e.seq) ?? []) {
+        if (e.blocks.get(path)?.state === "pending")
+          e.blocks.set(path, { state: "present", value });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The metadata blocks of the events `seqs` lists, by event and path, whatever deletion is pending
+ * over them (09 §1.1, §3.3): metadata is never content and stays readable while its event's data
+ * blocks are pending, as when the slot is frozen by a whole slot's deletion. Only blocks the
+ * vocabulary names as metadata for the event's type are returned; a block it does not know is
+ * taken as data and left out. Removed blocks are not returned.
+ */
+export async function readMetaBlocks(
+  tx: ReadTx,
+  seqs: readonly Seq[],
+): Promise<Map<Seq, Map<string, JsonValue>>> {
+  const r = await tx.query<{ seq: unknown; type: string; path: string; body: string | null }>(
+    `SELECT c.seq, e.type, c.path, c.body FROM ${rawContentOf("$1")} c JOIN events e ON e.seq = c.seq
+     WHERE c.removed_by IS NULL AND c.body IS NOT NULL`,
+    [[...seqs]] as never,
+  );
+  const out = new Map<Seq, Map<string, JsonValue>>();
+  for (const b of r.rows) {
+    if (!isMetaBlock(b.type, b.path)) continue;
+    const seq = n(b.seq) as Seq;
+    const m = out.get(seq) ?? new Map<string, JsonValue>();
+    m.set(b.path, JSON.parse(b.body as string) as JsonValue);
+    out.set(seq, m);
+  }
+  return out;
 }
 
 /**
@@ -220,13 +309,70 @@ export async function clearBlocks(
   let cleared = 0;
   for (const p of positions) {
     const r = await tx.query(
-      `UPDATE content SET body = NULL, checksum = NULL, removed_by = $1
+      `UPDATE content SET body = NULL, checksum = NULL, removed_by = $1, placeholder_of = NULL
        WHERE seq = $2 AND path = $3 AND removed_by IS NULL`,
       [tombstone, p.seq, p.path],
     );
     cleared += r.affectedRows ?? 0;
   }
   return cleared;
+}
+
+/** `rows` in slices of at most 5,000, one statement's parameters each. */
+function* slices<T>(rows: readonly T[]): Generator<readonly T[]> {
+  for (let i = 0; i < rows.length; i += 5000) yield rows.slice(i, i + 5000);
+}
+
+/**
+ * Clears the data blocks of a wholly deleted slot for its tombstone (09 §5.9 «整个 slot 的删除»):
+ * every data block of every event whose header `slot` is `slot` and whose `seq` is at most `upto`,
+ * emptied with the tombstone's `seq` recorded; metadata blocks stay, as with any deletion. A block
+ * already removed keeps the tombstone that removed it first, so a second call clears nothing. An
+ * import's placeholder (`placeholder_of`, staging storage only) becomes an ordinary removed block.
+ * Returns how many blocks this call cleared.
+ */
+export async function clearSlotBlocks(
+  tx: Tx,
+  tombstone: Seq,
+  slot: string,
+  upto: Seq,
+): Promise<number> {
+  const r = await tx.query<{ seq: unknown; type: string; path: string }>(
+    `SELECT e.seq, e.type, c.path FROM events e JOIN content c ON c.seq = e.seq
+     WHERE e.slot = $1 AND e.seq <= $2 AND c.removed_by IS NULL`,
+    [slot, upto],
+  );
+  const data = r.rows.filter((x) => !isMetaBlock(x.type, x.path));
+  let cleared = 0;
+  for (const bs of slices(data)) {
+    const u = await tx.query(
+      `UPDATE content SET body = NULL, checksum = NULL, removed_by = $1, placeholder_of = NULL
+       FROM unnest(CAST($2 AS bigint[]), CAST($3 AS text[])) AS u(seq, path)
+       WHERE content.seq = u.seq AND content.path = u.path AND content.removed_by IS NULL`,
+      [tombstone, bs.map((x) => n(x.seq)), bs.map((x) => x.path)] as never,
+    );
+    cleared += u.affectedRows ?? 0;
+  }
+  return cleared;
+}
+
+/**
+ * The wholly deleted slots of the log (09 §3.2, §5.9 «整个 slot 的删除»): the header `slot` of each
+ * whole slot's tombstone (a `deletion.executed` whose `target` has `upto`). Read from the
+ * tombstones' headers and `target` metadata blocks only, before a replay applies any event: the
+ * events of these slots are not applied, but their tombstones.
+ */
+export async function wholeSlotTombstones(tx: ReadTx): Promise<ReadonlySet<string>> {
+  const r = await tx.query<{ slot: string; body: string | null }>(
+    `SELECT e.slot, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+     WHERE e.type = 'deletion.executed' AND e.slot IS NOT NULL`,
+  );
+  const out = new Set<string>();
+  for (const x of r.rows) {
+    const t = x.body === null ? undefined : decodeCanonical(x.body);
+    if (t !== null && typeof t === "object" && !Array.isArray(t) && "upto" in t) out.add(x.slot);
+  }
+  return out;
 }
 
 /** `verify` over the whole log, read in batches. */
@@ -294,9 +440,13 @@ export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogVerifyResu
       body: string | null;
       checksum: string | null;
       removed_by: unknown;
+      event_slot: string | null;
+      event_type: string;
     }>(
-      `SELECT seq, path, body, checksum, removed_by FROM content
-       WHERE (seq, path) > ($1, $2) ORDER BY seq, path LIMIT $3`,
+      `SELECT c.seq, c.path, c.body, c.checksum, c.removed_by, e.slot AS event_slot,
+              e.type AS event_type
+       FROM content c JOIN events e ON e.seq = c.seq
+       WHERE (c.seq, c.path) > ($1, $2) ORDER BY c.seq, c.path LIMIT $3`,
       [cursor.seq, cursor.path, batch],
     );
     for (const row of r.rows) {
@@ -306,6 +456,8 @@ export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogVerifyResu
         body: row.body,
         checksum: row.checksum,
         removed_by: nOrNull(row.removed_by),
+        event_slot: row.event_slot,
+        event_type: row.event_type,
       };
       v.addBlock(b);
       cursor = { seq: b.seq, path: b.path };

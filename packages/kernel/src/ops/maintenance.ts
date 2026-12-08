@@ -29,10 +29,14 @@ export interface DueDeletion {
   readonly dueAt: string;
 }
 
-/** The pending deletions due by `now` (03-deletion «撤回与宽限期»: `now` against the due time). */
+/**
+ * The pending deletions due by `now` (03-deletion «撤回与宽限期»: `now` against the due time). A
+ * whole slot's deletion is left out: its tombstone (09-event-format «整个 slot 的删除») is not
+ * written at its due time in this version, and `executeDeletion` refuses one.
+ */
 export async function dueDeletions(tx: ReadTx, now: string): Promise<DueDeletion[]> {
   const r = await tx.query<{ id: string; due_at: string }>(
-    "SELECT id, due_at FROM deletions WHERE state = 'pending' ORDER BY due_at, id",
+    "SELECT id, due_at FROM deletions WHERE state = 'pending' AND kind <> 'slot' ORDER BY due_at, id",
   );
   const at = Date.parse(now);
   return r.rows

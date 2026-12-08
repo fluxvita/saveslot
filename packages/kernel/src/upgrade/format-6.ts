@@ -11,6 +11,9 @@
 //   cancellations; before `last_ver`, whose definition reads it;
 // - every physical base table's definition, then `last_ver` on timeless tables, then the kernel's
 //   indexes on every base table and its version table;
+// - a whole slot's deletion (09-event-format «整个 slot 的删除»): `slots.frozen_by`,
+//   `deletions.slot_id` and `closed_by`, the table `deleted_slot_ids`, and `request_keys` keyed by
+//   key and operation; after the indexes;
 // - the source table rows of the items a deletion restated as having no value, written as `apply`
 //   now writes them: after the indexes and the part for removing a whole slot, before any part
 //   that writes `base_sources` in another encoding.
@@ -28,6 +31,7 @@ import {
   ERASED_STRETCHES_DDL,
   ERASED_STRETCHES_INDEX,
   KERNEL_FUNCTIONS_DDL,
+  KERNEL_TABLES,
 } from "../store/format-v1.ts";
 import type { SqlValue } from "../store/ports.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
@@ -168,6 +172,19 @@ async function run(tx: UpgradeTx): Promise<void> {
   }
   // The indexes.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
+  // A whole slot's deletion: the columns added last and nullable, as a store made in format 6 has them; the new
+  // table as it is made; `request_keys` keyed by key and operation (its columns as they were). The
+  // step is taken with every process stopped (0.4.0 stops every process), so no reader of the old
+  // key is running.
+  await tx.query(`ALTER TABLE slots ADD COLUMN frozen_by TEXT COLLATE "C"`);
+  await tx.query(
+    `ALTER TABLE deletions ADD COLUMN slot_id TEXT COLLATE "C", ADD COLUMN closed_by TEXT COLLATE "C"`,
+  );
+  const deleted = KERNEL_TABLES.find((t) => t.name === "deleted_slot_ids");
+  if (deleted === undefined) throw new Error("no deleted_slot_ids in the storage definition");
+  await tx.query(deleted.ddl);
+  await tx.query("ALTER TABLE request_keys DROP CONSTRAINT request_keys_pkey");
+  await tx.query("ALTER TABLE request_keys ADD PRIMARY KEY (key, op)");
   // The source rows of items restated as having no value.
   await noValueSources(tx);
 }

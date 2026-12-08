@@ -2126,7 +2126,7 @@ interface ExportParams {
 
 /** NDJSON. The first line is the manifest, then one event per line. The shapes of the manifest and the event lines follow the event format specification (09-event-format.md section 8). */
 interface ExportHeader {
-  saveslot_export: 1;                  // the version of the export file format
+  saveslot_export: 1 | 2;              // the version of the export file format: 2 for a file with slot_deletions
   tenant_id: string;
   event_format: number;
   restore_count: number;
@@ -2136,6 +2136,16 @@ interface ExportHeader {
   events: number;                      // the number of events in this file
   exported_at: string;                 // UTC, millisecond precision (the instant notation of the event format)
   pending_deletions: "placeholder" | "included";
+  slot_deletions?: ExportSlotDeletion[]; // only when there are slots deleted whole, ascending by confirmed
+}
+
+interface ExportSlotDeletion {
+  deletion: string;
+  slot_id: string;
+  state: "executed" | "pending";       // pending: written as placeholders in this file
+  confirmed: number;                   // the seq of its confirmation event
+  executed?: number;                   // the seq of its tombstone; only when state is executed
+  covers_upto: number;                 // the confirmation's target.upto
 }
 ```
 

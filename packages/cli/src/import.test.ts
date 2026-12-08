@@ -233,7 +233,7 @@ describe("import: refused here, before anything is sent", () => {
     ["not an export", () => ['{"x":1}\n'], TEXTS.importNotAnExport(1)],
     [
       "an export of another format",
-      () => [exportText({ events: 2 }).replace('"saveslot_export":1', '"saveslot_export":2')],
+      () => [exportText({ events: 2 }).replace('"saveslot_export":1', '"saveslot_export":3')],
       TEXTS.importNotAnExport(1),
     ],
   ])("%s: 2, nothing sent", async (_, texts, said) => {

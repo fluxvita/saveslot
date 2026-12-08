@@ -202,8 +202,11 @@ export type WriteCause = (typeof WRITE_CAUSES)[number];
 export const EXISTENCE_SCOPES = ["whole", "interval"] as const;
 export type ExistenceScope = (typeof EXISTENCE_SCOPES)[number];
 
-/** §6.8 `deletion.confirmed` kind. */
-export const DELETION_KINDS = ["privacy"] as const;
+/**
+ * §6.8 `deletion.confirmed` kind, also the `kind` of each deletion a whole-slot deletion lists:
+ * `privacy`, a deletion by source data; `slot`, a whole slot with its records (§5.9 «整个 slot 的删除»).
+ */
+export const DELETION_KINDS = ["privacy", "slot"] as const;
 export type DeletionKind = (typeof DELETION_KINDS)[number];
 
 /** §6.8 `deletion.confirmed` origin. */
@@ -218,6 +221,10 @@ export type DeletionOrigin = (typeof DELETION_ORIGINS)[number];
 /** §6.8 `deletion.cancelled` origin. */
 export const CANCEL_ORIGINS = ["request", "restore_cancel"] as const;
 export type CancelOrigin = (typeof CANCEL_ORIGINS)[number];
+
+/** §6.8 the `state` of each deletion a whole slot's tombstone lists (`deletions/<k>`). */
+export const LISTED_DELETION_STATES = ["executed", "cancelled"] as const;
+export type ListedDeletionState = (typeof LISTED_DELETION_STATES)[number];
 
 /** §6.8 `deletion.executed` reason. Contract `TombstoneReason`. */
 export const TOMBSTONE_REASONS = ["expiry", "restore_backfill", "import_placeholder"] as const;

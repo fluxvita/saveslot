@@ -84,6 +84,7 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
      FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.state = 'current'
      JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      LEFT JOIN ${READABLE_CONTENT} p ON p.seq = s.policy_seq AND p.path = 'policy'
+     WHERE s.frozen_by IS NULL
      ORDER BY s.id`,
   );
   return r.rows
@@ -401,9 +402,11 @@ export async function deletionChanges(
   listed = false,
 ): Promise<{ op: number; deletion: string }[]> {
   // The deletion events in the range first, by `events`' key; then, by `content`'s key
-  // (`readableContentOf`), only the result targets naming this row, filtered in the query: a
-  // deletion may list many rows, and only this one's is read. A result target that cannot be read
-  // is met as well: a damaged log, as a deletion's own target.
+  // (`rawContentOf`), only the result targets naming this row, filtered in the query: a deletion
+  // may list many rows, and only this one's is read. They are metadata, read from `content` itself:
+  // a slot frozen by a whole-slot deletion has every block of its events pending
+  // (`READABLE_CONTENT`), its deletions' metadata included, and they are still the log's. A result
+  // target that cannot be read is met as well: a damaged log, as a deletion's own target.
   const deletions = await tx.query<{ seq: unknown }>(
     `SELECT seq FROM events WHERE seq > $1 AND seq < $2 AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
     [after, before],
@@ -411,7 +414,7 @@ export async function deletionChanges(
   if (deletions.rows.length === 0) return [];
   const seqs = deletions.rows.map((x) => Number(x.seq));
   const r = await tx.query<{ seq: unknown; body: string | null }>(
-    `SELECT seq, body FROM ${readableContentOf(
+    `SELECT seq, body FROM ${rawContentOf(
       "$1",
       `x.path LIKE 'results/%/target' AND (x.body IS NULL
          OR x.body::jsonb ->> 'row' = $2 OR x.body::jsonb ->> 'entity' = $2)`,
@@ -432,7 +435,7 @@ export async function deletionChanges(
   // The deletion IDs of those that changed it, from their own targets.
   const ids = new Map<number, string>();
   const t = await tx.query<{ seq: unknown; body: string | null }>(
-    `SELECT seq, body FROM ${readableContentOf("$1", "x.path = 'target'")} c`,
+    `SELECT seq, body FROM ${rawContentOf("$1", "x.path = 'target'")} c`,
     [[...changed]] as never,
   );
   for (const x of t.rows) {
@@ -489,7 +492,8 @@ export async function requestKeyHit(
   since: string,
 ): Promise<{ op: OpNumber; fingerprint: string | null } | undefined> {
   const r = await tx.query<{ op: unknown; fingerprint: string | null }>(
-    "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2",
+    // The key's latest operation: one used again past its window keeps a row for each.
+    "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2 ORDER BY op DESC LIMIT 1",
     [key, since],
   );
   const x = r.rows[0];

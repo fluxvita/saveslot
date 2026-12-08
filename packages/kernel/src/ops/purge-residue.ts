@@ -56,7 +56,17 @@ export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly
     content: "purge",
     // (b) materialized state
     principals: { kept: "connection names are not cleared by a privacy deletion" },
-    slots: { kept: "the schema document is not in a deletion's cascade" },
+    // A whole slot's tombstone deletes the slot's rows of these kept tables: `slots`,
+    // `schema_versions`, `migrations`, `block_deps`, `pending_blocks`, `row_origins`, `sources`,
+    // `derived_reads`, `pending_items`, `pending_entries`, `premise_edges`, `erased_stretches` and
+    // `deletion_versions` (and of the local read records and `field_name_usage` below); it upserts `deletions` and inserts
+    // `deleted_slot_ids`. A slot's name and the `task` its operations report are deleted content of
+    // such a deletion (event format §9.7), and their old row versions stay where the clean-up does
+    // not reach in this version: whether it covers a whole slot's deletion is settled with the step
+    // that writes these events.
+    slots: {
+      kept: "the schema document is not in a deletion's cascade by source",
+    },
     schema_versions: { kept: "positions and states" },
     migrations: { kept: "IDs and states" },
     catalog: "purge",
@@ -73,18 +83,20 @@ export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly
     flags: "purge",
     request_keys: "purge",
     deletions: { kept: "IDs, states and due times" },
+    deleted_slot_ids: { kept: "slot IDs and numbering floors" },
     external_keys: "purge",
     premise_decls: "purge",
     premise_edges: { kept: "IDs and positions" },
     erased_stretches: { kept: "IDs and positions" },
     deletion_versions: { kept: "IDs and positions" },
-    // (c) local runtime state: never written by a tombstone transaction
+    // (c) local runtime state: written by no tombstone but a whole slot's, which deletes the slot's
+    // rows of the read records and of field_name_usage; their rows never leave in an export.
     meta: { kept: "local; not written by a tombstone" },
-    read_log: { kept: "local; not written by a tombstone" },
-    read_log_rows: { kept: "local; not written by a tombstone" },
-    last_read: { kept: "local; not written by a tombstone" },
-    possibly_affected: { kept: "local; not written by a tombstone" },
-    field_name_usage: { kept: "local; not written by a tombstone" },
+    read_log: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
+    read_log_rows: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
+    last_read: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
+    possibly_affected: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
+    field_name_usage: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
     task_cursors: { kept: "local; not written by a tombstone" },
     residue_progress: { kept: "local; not written by a tombstone" },
   };

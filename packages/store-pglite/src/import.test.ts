@@ -207,6 +207,7 @@ describe("a file replayed into an empty storage", () => {
         events: tail?.seq,
         segments: 1,
         placeholders: [],
+        deletedSlots: new Set(),
       });
       expect(await staging.store.read(replicated)).toEqual(await source.read(replicated));
       expect(await staging.store.read((tx) => verifyLog(tx))).toEqual(
@@ -344,7 +345,7 @@ describe("a file apply cannot replay", () => {
   );
 
   it(
-    "is refused as replay_failed at the event apply stopped at, its batch not written",
+    "is refused as replay_failed at the event apply stopped at, the whole file appended first",
     async () => {
       // Apply has no deletion events in this version: a deletion confirmed after the log's end.
       const { event: deletion, file } = await withEvent({
@@ -366,10 +367,9 @@ describe("a file apply cannot replay", () => {
           importIntoStaging({ staging: staging.store, body: bodyOf(file), batch: 4 }),
         ),
       ).toEqual({ reason: "replay_failed", seq: deletion.seq, path: undefined });
-      // The batches before were written; the one with the deletion was not.
-      expect((await staging.store.read(readTail))?.seq ?? 0).toBe(
-        Math.floor((deletion.seq - 1) / 4) * 4,
-      );
+      // The whole file is appended before any event is applied (the slots deleted whole are known
+      // only at its end); apply stopped at the deletion, its batch rolled back.
+      expect((await staging.store.read(readTail))?.seq ?? 0).toBe(deletion.seq);
       // Apply's own message stays inside: it may quote the event.
       await staging.reset();
       const e = await importIntoStaging({ staging: staging.store, body: bodyOf(file) }).catch(

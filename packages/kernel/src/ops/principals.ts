@@ -199,7 +199,10 @@ async function slotsOf(
   for (const slot of unique) {
     const visible =
       ctx.visibility.kind === "all" || ctx.visibility.slots.some((s) => s.slot === slot);
-    const exists = (await tx.query("SELECT 1 FROM slots WHERE id = $1", [slot])).rows.length > 0;
+    // A slot frozen by a whole slot's deletion is no slot (09 §5.9 «整个 slot 的删除»).
+    const exists =
+      (await tx.query("SELECT 1 FROM slots WHERE id = $1 AND frozen_by IS NULL", [slot])).rows
+        .length > 0;
     if (!visible || !exists) {
       throw new OpsError("not_found", `no slot ${slot}`, { reason: "slot", param: "slots" });
     }
@@ -327,11 +330,12 @@ export async function changeConnectionSlots(
   });
 }
 
-/** The slots of `ids` that are not removed, ascending. */
+/** The slots of `ids` that are not removed, nor frozen by a whole slot's deletion, ascending. */
 async function existing(tx: ReadTx, ids: readonly SlotId[]): Promise<SlotId[]> {
   const out: SlotId[] = [];
   for (const id of [...ids].sort()) {
-    if ((await tx.query("SELECT 1 FROM slots WHERE id = $1", [id])).rows.length > 0) out.push(id);
+    const r = await tx.query("SELECT 1 FROM slots WHERE id = $1 AND frozen_by IS NULL", [id]);
+    if (r.rows.length > 0) out.push(id);
   }
   return out;
 }

@@ -223,15 +223,23 @@ export interface RemoveInput {
  * table (its index goes with it), a derived table; one statement each. Names are checked as when
  * they were created.
  */
-function dropStatements(c: CompiledSchema): string[] {
+function dropStatements(c: CompiledSchema, ifExists = false): string[] {
+  const drop = ifExists ? "DROP TABLE IF EXISTS" : "DROP TABLE";
   return c.tables.flatMap((t) => {
-    if (t.kind === "derived") return [`DROP TABLE "${derivedLayout(t).table}";`];
+    if (t.kind === "derived") return [`${drop} "${derivedLayout(t).table}";`];
     const name = t.physical.table;
     if (!new RegExp(`^t_${t.id}_v[1-9][0-9]{0,8}$`).test(name) || !/^t[1-9][0-9]{0,8}$/.test(t.id))
       throw new Error(`not a physical table name: ${JSON.stringify(name)}`);
-    return [`DROP TABLE "${name}__ver";`, `DROP TABLE "${name}";`];
+    return [`${drop} "${name}__ver";`, `${drop} "${name}";`];
   });
 }
+
+/**
+ * Drops the physical tables of every version of a wholly deleted slot (09 §5.9 «整个 slot 的删除»):
+ * a version never built, or retired, has none, so each drop is `IF EXISTS`.
+ */
+export const dropAllVersions = (versions: readonly CompiledSchema[]): string[] =>
+  versions.flatMap((c) => dropStatements(c, true));
 
 /** The slot a switch is in, and the table IDs already used in the tenant, read by the caller. */
 export interface SlotInput {
