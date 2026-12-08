@@ -72,6 +72,7 @@ import {
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
 import {
+  entityKeysAfterClear,
   KeyConversionError,
   keyVersionsOf,
   setEntityKeys,
@@ -1737,6 +1738,9 @@ async function insert(tx: Tx, table: string, columns: readonly string[], row: re
  * Sets `entity_keys` rows: a key from the log that does not convert to the current version's shape
  * is the log at odds with this kernel.
  */
+/** The sv a physical table was built in, from its name (`t_<table>_v<sv>`). */
+const builtIn = (physical: string): number => Number(/_v([1-9][0-9]*)$/.exec(physical)?.[1] ?? 0);
+
 async function keyed(seq: Seq, f: () => Promise<void>): Promise<void> {
   try {
     await f();
@@ -2228,6 +2232,10 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "blocks_clear":
       await clearBlocks(tx as Tx, c.tombstone, c.positions);
+      // The entity key index keeps no text a tombstone cleared: each key whose creating event had
+      // a key block cleared is computed again from what is stored (recomputing one not cleared
+      // gives it again as it was).
+      await keyed(seq, () => entityKeysAfterClear(tx, c.positions));
       return;
     case "entries_at_drop":
       for (const p of c.positions) {
@@ -2248,6 +2256,13 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       for (const t of c.physical) {
         await eraseStretchIn(tx, `${t.name}__ver`, c.row_id, c.o, c.c);
         if (t.timeless) await tx.query(lastVerSql(t.name), [c.row_id]);
+      }
+      {
+        // A keyed entity's `last_ver`, from the latest physical table of its table (the current
+        // one, or the one it was retired with), as `entity_keys` takes it; nothing without a row.
+        const state = c.physical.filter((t) => !t.timeless).map((t) => t.name);
+        const latest = state.sort((a, b) => builtIn(b) - builtIn(a))[0];
+        if (latest !== undefined) await setEntityLastVer(tx, c.table_id, latest, c.row_id);
       }
       return;
     case "request_keys_drop":
