@@ -143,7 +143,7 @@ $ saveslot init
   data/          PGlite 数据目录（一个租户；已写入租户创世，登记用户主体与 system）
   control/       控制面（文件）：凭证哈希、租户目录、锚点（删除登记、seq 高水位、恢复次数）、句柄签名密钥
   credentials/   用户会话令牌（0600）
-  run/           saveslot 服务运行时（0700）：saveslot.lock（服务进程一级的锁）、saveslot.pid、saveslot.sock、last-failure.json（上一次启动失败的原因码与时刻，存储格式升级失败时另带失败的那一步；就绪后删掉）、stray-files.json（最近一次打开存储时数据目录里不属于任何关系的文件的个数、合计大小与对照的时刻，每次打开时覆盖；`saveslot doctor` 在服务没有运行时读它）、last-start.json（上一次就绪的启动用了多久、在什么时刻，0600；`saveslot doctor` 读它报最近一次冷启动耗时，丢了或读不出时写没有记录）、saveslot.log（后台运行时服务的日志，0600，追加写；saveslot 自己写的行只记事件名与原因码，不含路径、令牌与用户数据。运行时与依赖写到标准输出、标准错误的内容（如依赖库的警告）也进这个文件，saveslot 不过滤它们。服务自己写这个文件，写完一行发现超过 10 MiB 就轮转：最旧的一份删掉，`saveslot.log.1` 改名为 `.2`，当前文件改名为 `.1`，再新开一个，最多留两份旧的；这些内容与 Node 崩溃时写到标准错误的内容进的是 `saveslot start` 交给进程的那个文件，轮转之后就是最新的那份旧文件）
+  run/           saveslot 服务运行时（0700）：saveslot.lock（服务进程一级的锁）、saveslot.pid、saveslot.sock、last-failure.json（上一次启动失败的原因码与时刻，存储格式升级失败时另带失败的那一步；就绪后删掉）、stray-files.json（最近一次打开存储时数据目录里不属于任何关系的文件的个数、合计大小与对照的时刻，每次打开时覆盖；`saveslot doctor` 在服务没有运行时读它；这一版还没有，[`02-architecture.md`](02-architecture.md) §8「升级机制」）、last-start.json（上一次就绪的启动用了多久、在什么时刻，0600；`saveslot doctor` 读它报最近一次冷启动耗时，丢了或读不出时写没有记录）、saveslot.log（后台运行时服务的日志，0600，追加写；saveslot 自己写的行只记事件名与原因码，不含路径、令牌与用户数据。运行时与依赖写到标准输出、标准错误的内容（如依赖库的警告）也进这个文件，saveslot 不过滤它们。服务自己写这个文件，写完一行发现超过 10 MiB 就轮转：最旧的一份删掉，`saveslot.log.1` 改名为 `.2`，当前文件改名为 `.1`，再新开一个，最多留两份旧的；这些内容与 Node 崩溃时写到标准错误的内容进的是 `saveslot start` 交给进程的那个文件，轮转之后就是最新的那份旧文件）
 $ saveslot start
 saveslot 服务已在后台启动 · pid 4211 · 监听 ~/.saveslot/run/saveslot.sock
 $ saveslot schema templates
@@ -467,7 +467,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | `saveslot status` | 进程状态 + 概况 | — | 版本、数据目录、监听、单写者锁（经 `/health` 的 `writer_lock`）、省内存设置是开是关（经 `/health` 的 `low_memory`，按服务进程自己的启动参数，不是 `config.toml`）、启动时补跑了哪些到期任务；待处理事项数（经 `pending`）；逾期未物理删除的删除；提醒：系统时钟比日志末端的记录时刻早 5 分钟以上（日志末端经 `log.end`，与待处理数一样带用户会话；取不到时这一条不出，也不报错）、行数超过舒适线或实测线的表；服务没在运行而上一次启动失败了时，加一行写出失败的原因码与时刻（`run/last-failure.json`，服务就绪后删掉；只有原因码与时刻，存储格式升级失败时另有失败的那一步）；服务在升级存储格式或升级失败时，加一行写出从哪个格式到哪个格式、正在做或失败在哪一步；以测试时钟运行时，第一行写明测试时钟的当前时刻，时钟落后的提醒也按它算 | P1（删除相关 P3；规模提醒随 P2 的目录概况） |
 | `saveslot mcp` | 给 MCP 宿主的 stdio 桥 | 令牌取环境变量 `SAVESLOT_TOKEN`；`--record <文件>`（调用记录，只用于评测，[`05-surfaces.md`](05-surfaces.md) §11） | 不给人看；固定连本地；saveslot 服务未运行时先拉起（细节见 [`05-surfaces.md`](05-surfaces.md) §11「本机的 stdio 桥」） | P1 |
 | `saveslot service install` / `uninstall` | 开机自启 | — | 写入的系统服务位置。作业里记的 Node 写成升级后仍在的路径：包管理器把每个版本放在带版本号的目录里（如 Homebrew 的 `Cellar/node/<版本>/bin/node`，升级后就没了），而固定的几处（`/opt/homebrew/bin`、`/usr/local/bin`、`/home/linuxbrew/.linuxbrew/bin`、`/usr/bin`、`/bin`；不读 PATH，那里可能有只在当前 shell 存活的链接目录）的 `node` 实际指向的正是这个 Node 时，写那个链接；找不到就写当前进程的路径。作业的命令行按安装时的 `service.low_memory` 带不带 Node 的 `--liftoff-only`。`saveslot doctor` 检查作业记的 Node 与 saveslot 入口还在不在、Node 版本够不够，不满足时给出重新 install 的命令；作业里的省内存设置与 `config.toml` 不同时提醒重新 install | P6 |
-| `saveslot doctor` | 逐项自检（第 3 节第 7 步） | — | 每项通过 / 不通过 / 提醒 / 跳过，不通过的附修法；提醒（时钟落后、数据规模、宿主条目看不出这个 saveslot 的路径或查看命令没结束、宿主还没有经连接实例读过、正在运行的服务或开机自启作业的省内存设置与 `config.toml` 不同、slot 名是 `slot_id` 的形状、数据目录里多出来的文件）与跳过（这次没法查的项，写明为什么）不算不通过 | P6 |
+| `saveslot doctor` | 逐项自检（第 3 节第 7 步） | — | 每项通过 / 不通过 / 提醒 / 跳过，不通过的附修法；提醒（时钟落后、数据规模、宿主条目看不出这个 saveslot 的路径或查看命令没结束、宿主还没有经连接实例读过、正在运行的服务或开机自启作业的省内存设置与 `config.toml` 不同、slot 名是 `slot_id` 的形状、数据目录里多出来的文件（这一版还没有））与跳过（这次没法查的项，写明为什么）不算不通过 | P6 |
 
 **服务器自部署的运维命令**（P5；在服务器上跑，由 `daemon` 提供，不是契约操作；我们的云服务用的是同一组）：
 
