@@ -14,11 +14,11 @@
 // - Where the registry is one step behind, the log is the truth, as when a tenant opens.
 // - Then every position of an `executed` entry is checked to hold no content.
 //
-// Not done here: running a deletion at its due time, and so the two rows of an `executed` entry
-// the restored log has not executed (`restore_backfill` tombstones; worked out again and erased).
-// A registry holding such an entry is refused before the flow changes anything
-// (`deletion_backfill_not_implemented`, `restoreRowsOf`). A `pending` deletion whose due time has
-// passed is left pending, as everywhere in this version.
+// Not done here yet: the two rows of an `executed` entry the restored log has not executed
+// (`restore_backfill` tombstones; worked out again and erased). A registry holding such an entry is
+// refused before the flow changes anything (`deletion_backfill_not_implemented`, `restoreRowsOf`).
+// A `pending` deletion whose due time has passed is left pending here, for the run of due
+// deletions to carry out.
 //
 // Re-entry: the flow runs again under the "restore in progress" marker. Each step is found done
 // (the log has the confirmation or withdrawal now; the entry has the state and mark) or done again
@@ -56,7 +56,7 @@ export type RestoreStep =
   | { readonly kind: "cancel" }
   /** Nothing of it in the restored log: the entry takes this state and the mark. */
   | { readonly kind: "mark"; readonly state: "cancelled" | "executed" }
-  /** Needs the deletion run at its due time, which this version does not have. */
+  /** The `restore_backfill` tombstone or the erasure again: the restore does not make these yet. */
   | { readonly kind: "not_implemented"; readonly what: "tombstone" | "erase" }
   /** A combination no timeline leaves: the flow stops, the tenant does not serve. */
   | { readonly kind: "impossible" };

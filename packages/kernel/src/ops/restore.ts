@@ -18,7 +18,7 @@
 // marker: any step done is found done (step 2 by the marker's restore ID in a `tenant.restored`
 // header, steps 3 and 4 by comparing again and finding nothing to append) and not done again.
 //
-// This version does not run a deletion at its due time, which two rows of step 4 need (an
+// The restore does not yet make up the two rows of step 4 that carry a deletion out again (an
 // `executed` entry the restored log has not executed). A registry holding one, or a combination no
 // timeline leaves, is refused before anything is changed (`deletion_backfill_not_implemented`,
 // `registry_log_impossible`), never restored over: a restore that skipped it would let a deleted
@@ -48,8 +48,8 @@ import {
 
 export type RestoreErrorCode =
   /**
-   * The registry has an `executed` entry the restored log has not executed: making it up needs the
-   * deletion run at its due time, which this version does not have.
+   * The registry has an `executed` entry the restored log has not executed: making it up (a
+   * `restore_backfill` tombstone, then the erasure) is not provided yet.
    */
   | "deletion_backfill_not_implemented"
   /**
