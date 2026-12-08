@@ -104,23 +104,21 @@ const effective = (c: Cell, s: number): boolean =>
   Number(c.rec_from) <= s && (c.rec_to === null || Number(c.rec_to) > s);
 
 /**
- * Where a state entity's absence on each side of an operation comes only from revokes a pending
- * deletion removed (`removed`): no other revoke in effect there. `split` cuts a stretch at those
- * revokes' ends, so that each piece is wholly in or out of them; `before` and `after` say whether a
- * point is in such a place. Business times compare as text, as `stateFromCells` gives them.
+ * Where a state entity's absence on each side of an operation comes from a revoke a pending
+ * deletion removed (`removed`). The existence cells in effect on one side do not overlap in
+ * business time, so a point within such a revoke is within no other. `split` cuts a stretch at
+ * those revokes' ends, so that each piece is wholly in or out of them; `before` and `after` say
+ * whether a point is in such a place. Business times compare as text, as `stateFromCells` gives
+ * them.
  */
 function removedOnly(before: readonly Cell[], after: readonly Cell[]) {
-  const revokes = (cs: readonly Cell[], removed: boolean) =>
-    cs.filter(
-      (c) => c.field_id === "existence" && c.revoked === true && (c.removed === true) === removed,
-    );
-  const within = (cs: readonly Cell[], p: string) =>
-    cs.some((c) => (c.vf ?? "") <= p && (c.vt === null || p < c.vt));
+  const revokes = (cs: readonly Cell[]) =>
+    cs.filter((c) => c.field_id === "existence" && c.revoked === true && c.removed === true);
   const only = (cs: readonly Cell[]) => {
-    const [removed, kept] = [revokes(cs, true), revokes(cs, false)];
-    return (p: string) => within(removed, p) && !within(kept, p);
+    const removed = revokes(cs);
+    return (p: string) => removed.some((c) => (c.vf ?? "") <= p && (c.vt === null || p < c.vt));
   };
-  const ends = [...revokes(before, true), ...revokes(after, true)].flatMap((c) =>
+  const ends = [...revokes(before), ...revokes(after)].flatMap((c) =>
     [c.vf ?? "", c.vt].filter((x): x is string => x !== null),
   );
   return {
