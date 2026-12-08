@@ -295,12 +295,18 @@ export type Outcome =
   | "resegmented"
   | "sources_changed";
 
-/** A field's values along the row, givers left out: what a reader sees of it. */
+/**
+ * A field's values along the row, givers left out: what a reader sees of it. A stretch with no
+ * value is left out: where the row exists a reader sees no value there whether an item of no value
+ * gives it or nothing does, and the row's own gaps are compared apart (`outcomeOf`). So a stretch
+ * of no value that only moves from one to the other is not a change of the values.
+ */
 function valuesOf(state: RowState, f: FieldId): string {
   const v = view(state);
   if (!v.exists) return "absent";
   const out: { valid: Interval[]; value: string }[] = [];
   for (const x of v.fields[f] ?? []) {
+    if (x.value === null) continue;
     const value = JSON.stringify(x.value);
     const last = out[out.length - 1];
     const first = x.valid[0];
