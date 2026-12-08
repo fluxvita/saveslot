@@ -6,9 +6,12 @@ import {
   ConnectorClient,
   type ConnectorManifest,
   ConnectorPlatform,
+  type ConnectorProvider,
+  type FieldDefinition,
   SaveslotError,
   type SchemaBuilder,
   SlotRecord,
+  type TableDefinition,
 } from "../../connector-ts/src/index.ts";
 import type { ConnectorCore } from "./index.ts";
 import { newCore } from "./testing/core.fixture.ts";
@@ -24,19 +27,23 @@ const manifest: ConnectorManifest = {
   packages: { android: "com.example.health" },
 };
 
-const provider = {
+const sleepFields: readonly FieldDefinition[] = [
+  { name: "record_id", type: "text", required: true, description: "The store's ID" },
+  { name: "started_at", type: "zoned_datetime", required: true, description: "When" },
+  { name: "minutes", type: "integer", description: "How long" },
+];
+
+const sleepTable = (fields = sleepFields): TableDefinition => ({
+  name: "sleep",
+  description: "One night's sleep",
+  time: { type: "event", field: "started_at" },
+  externalKey: ["record_id"],
+  fields,
+});
+
+const provider: ConnectorProvider = {
   defineSchema: (schema: SchemaBuilder) =>
-    schema.addSlot("health", "Asia/Shanghai").addTable({
-      name: "sleep",
-      description: "One night's sleep",
-      time: { type: "event", field: "started_at" },
-      externalKey: ["record_id"],
-      fields: [
-        { name: "record_id", type: "text", required: true, description: "The store's ID" },
-        { name: "started_at", type: "zoned_datetime", required: true, description: "When" },
-        { name: "minutes", type: "integer", description: "How long" },
-      ],
-    }),
+    schema.addSlot("health", "Asia/Shanghai").addTable(sleepTable()),
 };
 
 class Night extends SlotRecord {
@@ -53,6 +60,22 @@ class Night extends SlotRecord {
   }
 }
 
+class HeartRate extends SlotRecord {
+  readonly #id: string;
+  readonly #bpm: number;
+  constructor(id: string, bpm: number) {
+    super();
+    this.#id = id;
+    this.#bpm = bpm;
+  }
+  table() {
+    return "heart_rate";
+  }
+  fields() {
+    return { record_id: this.#id, at: "2026-12-01T08:00:00+08:00", bpm: this.#bpm };
+  }
+}
+
 const night = (id: string, minutes: number) =>
   new Night({ record_id: id, started_at: "2026-11-30T23:00:00+08:00[Asia/Shanghai]", minutes });
 
@@ -60,7 +83,32 @@ let core: ConnectorCore;
 /** Every request the SDK sent, as `METHOD path status`. */
 const calls: string[] = [];
 
-function sdk(credential: string): ConnectorClient {
+/** The same connector a version later: a value more of a night, and heart rates. */
+const grown: ConnectorProvider = {
+  defineSchema: (schema: SchemaBuilder) =>
+    schema
+      .addSlot("health", "Asia/Shanghai")
+      .addTable(
+        sleepTable([
+          ...sleepFields,
+          { name: "deep_minutes", type: "integer", description: "Deep sleep" },
+        ]),
+      )
+      .addTable({
+        name: "heart_rate",
+        description: "A heart rate reading",
+        labels: { en: "Heart rate", "zh-CN": "心率" },
+        time: { type: "event", field: "at" },
+        externalKey: ["record_id"],
+        fields: [
+          { name: "record_id", type: "text", required: true, description: "The store's ID" },
+          { name: "at", type: "zoned_datetime", required: true, description: "When" },
+          { name: "bpm", type: "integer", required: true, description: "Beats per minute" },
+        ],
+      }),
+};
+
+function sdk(credential: string, connector = provider): ConnectorClient {
   ConnectorClient.reset();
   return ConnectorClient.builder()
     .setManifest(manifest)
@@ -73,7 +121,7 @@ function sdk(credential: string): ConnectorClient {
       return response;
     })
     .setRetries(3)
-    .setProvider(provider)
+    .setProvider(connector)
     .build();
 }
 
@@ -87,6 +135,41 @@ const connect = (installation = "inst_pixel") =>
   core.connect({ account: "acc_ada", source: "health-connect", installation, label: "Pixel" });
 
 describe("the connector SDK against connector-core", () => {
+  it("adds the tables and optional fields a later version declares to the layout an earlier one made", async () => {
+    const { token } = await connect();
+    await sdk(token).init();
+    await ConnectorClient.with().write([night("n1", 420)]);
+    const { token: updated } = await connect("inst_updated");
+    calls.length = 0;
+    expect(await sdk(updated, grown).init()).toEqual({ pending: null });
+    expect(calls).toEqual([
+      "GET /connector/v1/slots/health 200",
+      "GET /connector/v1/slots/health 200",
+      "GET /connector/v1/slots/health/tables 200",
+      "GET /connector/v1/slots/health/schema 200",
+      "POST /connector/v1/drafts 200",
+      "GET /connector/v1/slots/health 200",
+      "GET /connector/v1/slots/health/tables 200",
+    ]);
+    await ConnectorClient.with().write([
+      new Night({ ...night("n1", 400).fields(), deep_minutes: 90 }),
+      new HeartRate("h1", 61),
+    ]);
+    const [source] = await core.sources("acc_ada");
+    const layout = source?.layouts[0];
+    expect(layout?.tables.map((t) => t.name)).toEqual(["heart_rate", "sleep"]);
+    expect(layout?.tables[0]?.labels).toEqual({ en: "Heart rate", "zh-CN": "心率" });
+    expect(layout?.counts).toEqual({
+      heart_rate: { records: 1, deleted: 0 },
+      sleep: { records: 1, deleted: 0 },
+    });
+    // The device not updated yet goes on as it was.
+    calls.length = 0;
+    await sdk(token).init();
+    expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+    await ConnectorClient.with().write([night("n2", 300)]);
+  });
+
   it("creates its layout on init, and finds it on a second device", async () => {
     const { token } = await connect();
     await sdk(token).init();

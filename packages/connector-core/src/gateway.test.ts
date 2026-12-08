@@ -340,13 +340,17 @@ describe("a draft", () => {
     expect((await draft(layoutDocument("mail", [t]))).status).toBe(200);
   });
 
-  it("cannot change a layout: a base version other than none is refused", async () => {
-    for (const base_version of [1, "1", undefined]) {
+  it("takes a base version of none, or of a layout made: not one of another form", async () => {
+    for (const base_version of ["1", 0, 1.5, undefined]) {
       expect(await draft(layoutDocument("mail", undefined, { base_version }))).toMatchObject({
-        status: 501,
-        body: { error: { code: "not_in_this_version", reason: "layout_change" } },
+        status: 400,
+        body: { error: { code: "invalid_argument", param: "document/base_version" } },
       });
     }
+    expect(await draft(layoutDocument("mail", undefined, { base_version: 1 }))).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found", reason: "slot" } },
+    });
   });
 
   it("cannot make a slot a second time, and keeps the first", async () => {

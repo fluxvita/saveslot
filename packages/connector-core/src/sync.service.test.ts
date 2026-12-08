@@ -1168,5 +1168,47 @@ describe("forgetting a source account with subscriptions", () => {
     await core.idle();
     await core.catchUp();
     expect(sent).toEqual([]);
+
+describe("a layout that grows", () => {
+  it("leaves a subscription as it is, and a new field reaches a slot only by a new subscription", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["started_at", "minutes"] });
+    await write(core, token, [nightOp("n1")]);
+    await core.idle();
+    const read = await call(core, "GET", "/v1/slots/health/schema", { token });
+    const document = read.body["document"] as { tables: { fields: unknown[] }[] };
+    const grown = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: {
+        document: {
+          ...document,
+          tables: document.tables.map((t) => ({
+            ...t,
+            fields: [...t.fields, { name: "deep_minutes", type: "integer", description: "Deep" }],
+          })),
+        },
+      },
+    });
+    expect(grown).toMatchObject({ status: 200, body: { sv: 2 } });
+    await write(core, token, [nightOp("n1", { minutes: 400, deep_minutes: 80 }), nightOp("n2")]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400", n2: "420" });
+    const [view] = await core.subscriptions("acc_ada");
+    expect(view).toMatchObject({ id: sub.id, fields: ["started_at", "minutes"], lastError: null });
+    // The target table is as the subscription made it: the new field is not in it.
+    const table = await schemaTable(slot, "sleep");
+    expect((table["fields"] as { name: string }[]).map((f) => f.name)).not.toContain(
+      "deep_minutes",
+    );
+    // A new subscription can take it.
+    const other = await userSlot();
+    await subscribe(sourceAccount, other, { fields: ["minutes", "deep_minutes"] });
+    const rows = await rowsOf(`${other}.sleep`);
+    expect(
+      Object.fromEntries(
+        rows.map((r) => [r.values["record_id"], r.values["deep_minutes"] ?? null]),
+      ),
+    ).toEqual({ n1: "80", n2: null }); // integers come back as text
   });
 });

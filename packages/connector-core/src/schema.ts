@@ -3,14 +3,14 @@
 
 import type { CoreDatabase } from "./database.ts";
 import { eventTime, toTimestamp } from "./event-time.ts";
-import { recordContext, storable, type TableDocument } from "./model.ts";
+import { layoutDigest, recordContext, storable, type TableDocument } from "./model.ts";
 import type { Sealer } from "./seal.ts";
 
 /** A schema name: lower-case letters, digits and underscores, starting with a letter. */
 export const SCHEMA_NAME = /^[a-z][a-z0-9_]{0,62}$/;
 
 /** The layout version this build creates and reads. */
-const VERSION = 5;
+const VERSION = 6;
 
 /** SQLSTATEs of creating what is already there: a schema, a table, an index or sequence, a type. */
 const ALREADY_THERE = new Set(["23505", "42P06", "42P07", "42710"]);
@@ -61,6 +61,7 @@ async function migrateOnce(db: CoreDatabase, schema: string, sealer: Sealer): Pr
     if (current < 3) await version3(tx, s);
     if (current < 4) await version4(tx, s, sealer);
     if (current < 5) await version5(tx, s);
+    if (current < 6) await version6(tx, s);
     await tx.query(`delete from ${s}.meta`);
     await tx.query(`insert into ${s}.meta (version) values ($1)`, [VERSION]);
   });
@@ -303,4 +304,49 @@ async function version5(tx: Tx, s: string): Promise<void> {
       revoked_at timestamptz not null,
       primary key (source_account_id, layout_slot, table_name, slot)
     )`);
+}
+
+/**
+ * Layouts that grow: each has a version (`sv`), 1 when made, one more with each draft that adds
+ * tables or optional fields to it, and each version's changes and a digest of its tables are kept
+ * (`layout_changes`). A layout made before has never changed: it is at version 1, its tables as made.
+ */
+async function version6(tx: Tx, s: string): Promise<void> {
+  await tx.query(`alter table ${s}.layouts add column sv integer not null default 1`);
+  await tx.query(`create table ${s}.layout_changes (
+      source_account_id text not null,
+      slot text not null,
+      sv integer not null,
+      changes jsonb not null,
+      digest text not null,
+      created_at timestamptz not null,
+      primary key (source_account_id, slot, sv),
+      foreign key (source_account_id, slot) references ${s}.layouts on delete cascade
+    )`);
+  const { rows } = await tx.query<{
+    source_account_id: string;
+    slot: string;
+    created_at: Date;
+    definitions: TableDocument[];
+  }>(
+    `select l.source_account_id, l.slot, l.created_at,
+       coalesce(jsonb_agg(t.definition order by t.name) filter (where t.name is not null), '[]') as definitions
+     from ${s}.layouts l left join ${s}.layout_tables t using (source_account_id, slot)
+     group by l.source_account_id, l.slot, l.created_at`,
+  );
+  for (const r of rows) {
+    await tx.query(
+      `insert into ${s}.layout_changes (source_account_id, slot, sv, changes, digest, created_at)
+       values ($1, $2, 1, $3, $4, $5)`,
+      [
+        r.source_account_id,
+        r.slot,
+        JSON.stringify(
+          r.definitions.map((t) => ({ target: { table: t.name }, change: "add_table" })),
+        ),
+        layoutDigest(r.definitions),
+        r.created_at,
+      ],
+    );
+  }
 }

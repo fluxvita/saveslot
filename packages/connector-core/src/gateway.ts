@@ -11,14 +11,21 @@
 // A write is checked the way the service checks it (values against their declared types, required
 // fields), so a record the service would refuse is refused here, when the connector reports it,
 // rather than later, when a subscription syncs it.
+//
+// A layout once made grows only: a draft on it (`base_version` its version) may add tables and
+// optional fields, as the service takes them by default (`add_table`, `add_optional_field`), and
+// nothing else. Each such draft moves the layout's version on by one; records kept before read a new
+// field as absent, and subscriptions do not change.
 
 import { eventTime, isTimeZone, toTimestamp } from "./event-time.ts";
 import {
   type Context,
   CoreError,
   canonical,
+  type FieldDocument,
   isObject,
   LANGUAGE_TAG,
+  layoutDigest,
   MAX_LABEL,
   recordKey,
   storable,
@@ -27,8 +34,6 @@ import {
 import { digest, newId } from "./seal.ts";
 import { checkValue, type ValidationDetail } from "./values.ts";
 
-/** The layout version a connector reads and sends: there is one, the one it created. */
-const SV = 1;
 /** Ops in one write. */
 const MAX_OPS = 500;
 /** A write's receipt is kept this long for its idempotency key. */
@@ -59,6 +64,8 @@ export async function handleGateway(
         return Response.json(
           await readTables(ctx, connection, route.slot, url.searchParams.get("tables")),
         );
+      case "schema":
+        return Response.json(await readSchema(ctx, connection, route.slot));
       case "draft":
         return Response.json(await draft(ctx, connection, await body(request)));
       case "write": {
@@ -78,7 +85,7 @@ export async function handleGateway(
   }
 }
 
-type Route = { op: "slot" | "tables"; slot: string } | { op: "draft" | "write" };
+type Route = { op: "slot" | "tables" | "schema"; slot: string } | { op: "draft" | "write" };
 
 /** The operation a path names; it ends with the service's path, after whatever prefix the host mounts it at. */
 function matchRoute(method: string, path: string): Route | undefined {
@@ -86,6 +93,8 @@ function matchRoute(method: string, path: string): Route | undefined {
   if (m && method === "GET") return { op: "slot", slot: slotName(m[1] as string) };
   m = /\/v1\/slots\/([^/]+)\/tables$/.exec(path);
   if (m && method === "GET") return { op: "tables", slot: slotName(m[1] as string) };
+  m = /\/v1\/slots\/([^/]+)\/schema$/.exec(path);
+  if (m && method === "GET") return { op: "schema", slot: slotName(m[1] as string) };
   if (/\/v1\/drafts$/.test(path) && method === "POST") return { op: "draft" };
   if (/\/v1\/writes$/.test(path) && method === "POST") return { op: "write" };
   return undefined;
@@ -126,8 +135,8 @@ async function authenticate(ctx: Context, request: Request): Promise<Connection>
 }
 
 async function layout(ctx: Context, c: Connection, slot: string) {
-  const { rows } = await ctx.db.query<{ slot: string; timezone: string }>(
-    `select slot, timezone from ${ctx.s}.layouts where source_account_id = $1 and lower(slot) = lower($2)`,
+  const { rows } = await ctx.db.query<{ slot: string; timezone: string; sv: number }>(
+    `select slot, timezone, sv from ${ctx.s}.layouts where source_account_id = $1 and lower(slot) = lower($2)`,
     [c.sourceAccountId, slot],
   );
   return rows[0];
@@ -150,7 +159,7 @@ async function readSlot(ctx: Context, c: Connection, slot: string) {
       {
         slot: found.slot,
         slot_id: `${c.sourceAccountId}:${found.slot}`,
-        sv: SV,
+        sv: found.sv,
         timezone: found.timezone,
         tables: tables.map((t) => ({ table: t.name, kind: "base" })),
       },
@@ -174,7 +183,7 @@ async function readTables(ctx: Context, c: Connection, slot: string, names: stri
     tables: tables.map((t) => ({
       slot: found.slot,
       table: t.name,
-      sv: SV,
+      sv: found.sv,
       kind: "base",
       fields: t.fields,
       external_key: t.external_key,
@@ -182,9 +191,39 @@ async function readTables(ctx: Context, c: Connection, slot: string, names: stri
   };
 }
 
+/**
+ * The layout as a schema document, as the service gives a slot's (`GET /v1/slots/{slot}/schema`):
+ * `base_version` filled in, so a connector can add to it and hand it back as a draft.
+ */
+async function readSchema(ctx: Context, c: Connection, slot: string) {
+  const found = await layout(ctx, c, slot);
+  if (!found) throw new CoreError(404, "not_found", `no slot ${slot}`, { reason: "slot" });
+  const tables = await tablesOf(ctx, c, found.slot);
+  return {
+    level: "schema",
+    slot: found.slot,
+    sv: found.sv,
+    document: { slot: found.slot, base_version: found.sv, timezone: found.timezone, tables },
+  };
+}
+
 const NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
 
-/** A schema draft that creates a connector's layout. A layout once made is not changed in this version. */
+/** Keys of a draft's document this version takes. `drop_*` only empty: nothing is dropped. */
+const DOCUMENT_KEYS = new Set(["slot", "base_version", "timezone", "tables"]);
+const EMPTY_ONLY = new Set(["drop_tables", "drop_fields"]);
+
+/** One change a draft on a layout made makes. */
+interface LayoutChange {
+  readonly target: { readonly table: string; readonly field?: string };
+  readonly change: "add_table" | "add_optional_field";
+}
+
+/**
+ * A schema draft: one that creates a connector's layout (`base_version: null`), or one that adds
+ * tables and optional fields to a layout made (`base_version` its version). Any other change of a
+ * layout made is `not_in_this_version`.
+ */
 async function draft(ctx: Context, c: Connection, request: Record<string, unknown>) {
   const doc = request["document"];
   if (!isObject(doc))
@@ -194,8 +233,14 @@ async function draft(ctx: Context, c: Connection, request: Record<string, unknow
   if (typeof slot !== "string" || !NAME.test(slot)) throw invalid("document/slot", "a slot name");
   if (typeof timezone !== "string" || timezone === "")
     throw invalid("document/timezone", "a time zone");
-  // As the service refuses it: a layout is not changed once made, and a zone the runtime does not
-  // know would leave every local time and date of its tables without an event time.
+  const base = doc["base_version"];
+  if (base !== null) {
+    if (typeof base !== "number" || !Number.isSafeInteger(base) || base < 1)
+      throw invalid("document/base_version", "null, or the version of the layout read");
+    return change(ctx, c, doc, slot, timezone, base);
+  }
+  // As the service refuses it: a zone the runtime does not know would leave every local time and
+  // date of its tables without an event time.
   if (!isTimeZone(timezone)) {
     throw new CoreError(
       422,
@@ -204,42 +249,18 @@ async function draft(ctx: Context, c: Connection, request: Record<string, unknow
       { details: [{ path: "timezone", code: "timezone_unknown" }] },
     );
   }
-  if (doc["base_version"] !== null) {
-    throw new CoreError(
-      501,
-      "not_in_this_version",
-      "a connector's layout cannot be changed once made",
-      {
-        reason: "layout_change",
-      },
-    );
-  }
-  const tables = doc["tables"];
-  if (!Array.isArray(tables) || tables.length === 0)
-    throw invalid("document/tables", "at least one table");
-  const seen = new Set<string>();
-  const checked = tables.map((t, i) => {
-    const table = checkTable(t, `document/tables/${i}`);
-    if (seen.has(table.name.toLowerCase()))
-      throw invalid(`document/tables/${i}/name`, "a table name used once");
-    seen.add(table.name.toLowerCase());
-    return table;
-  });
+  const checked = checkTables(doc["tables"]);
   const now = ctx.now();
   await ctx.db.transaction(async (tx) => {
     const { rows } = await tx.query(
-      `insert into ${ctx.s}.layouts (source_account_id, slot, timezone, created_at) values ($1, $2, $3, $4)
+      `insert into ${ctx.s}.layouts (source_account_id, slot, timezone, created_at, sv) values ($1, $2, $3, $4, 1)
        on conflict do nothing returning slot`,
       [c.sourceAccountId, slot, timezone, now],
     );
     if (rows.length === 0) {
-      throw new CoreError(
-        501,
-        "not_in_this_version",
-        "a connector's layout cannot be changed once made",
-        {
-          reason: "layout_change",
-        },
+      throw notInThisVersion(
+        "document/base_version",
+        "the layout is made: add tables or optional fields to it with a draft on its version (base_version)",
       );
     }
     for (const t of checked) {
@@ -248,15 +269,252 @@ async function draft(ctx: Context, c: Connection, request: Record<string, unknow
         [c.sourceAccountId, slot, t.name, JSON.stringify(t)],
       );
     }
+    await tx.query(
+      `insert into ${ctx.s}.layout_changes (source_account_id, slot, sv, changes, digest, created_at)
+       values ($1, $2, 1, $3, $4, $5)`,
+      [
+        c.sourceAccountId,
+        slot,
+        JSON.stringify(checked.map((t) => ({ target: { table: t.name }, change: "add_table" }))),
+        layoutDigest(checked),
+        now,
+      ],
+    );
   });
   return {
     draft: newId("dr"),
     slot,
     slot_id: `${c.sourceAccountId}:${slot}`,
-    target_sv: SV,
+    target_sv: 1,
     outcome: "applied",
-    sv: SV,
+    sv: 1,
   };
+}
+
+/** A draft's tables, each checked, names used once; at least one. */
+function checkTables(tables: unknown): TableDocument[] {
+  if (!Array.isArray(tables) || tables.length === 0)
+    throw invalid("document/tables", "at least one table");
+  const seen = new Set<string>();
+  return tables.map((t, i) => {
+    const table = checkTable(t, `document/tables/${i}`);
+    if (seen.has(table.name.toLowerCase()))
+      throw invalid(`document/tables/${i}/name`, "a table name used once");
+    seen.add(table.name.toLowerCase());
+    return table;
+  });
+}
+
+/**
+ * A draft on a layout made. It lists the tables it adds or changes, each whole; a table it does not
+ * list stays as it is (07-schema-evolution «schema 文档格式»). A table listed that the layout has
+ * must be as the layout has it, with optional fields added; a table it does not have is added.
+ * Nothing else is taken: a field or table dropped or renamed, a type, unit, key or time changed, a
+ * required field added, all `not_in_this_version`, and the layout stays as it was.
+ *
+ * Under the source account's lock, the one writes take: a write sees the layout before the draft or
+ * after it, never half of it; and two drafts on the same version take their turn, the second
+ * answered `draft_outdated` as the service answers it.
+ */
+async function change(
+  ctx: Context,
+  c: Connection,
+  doc: Record<string, unknown>,
+  slot: string,
+  timezone: string,
+  base: number,
+) {
+  for (const key of Object.keys(doc)) {
+    if (DOCUMENT_KEYS.has(key)) continue;
+    const value = doc[key];
+    if (EMPTY_ONLY.has(key) && Array.isArray(value) && value.length === 0) continue;
+    throw notInThisVersion(
+      `document/${key}`,
+      `a connector's layout takes only new tables and new optional fields, not ${key}`,
+    );
+  }
+  const tables = doc["tables"];
+  if (!Array.isArray(tables) || tables.length === 0)
+    throw invalid("document/tables", "at least one table");
+  const now = ctx.now();
+  return ctx.db.transaction(async (tx) => {
+    await tx.query(`select 1 from ${ctx.s}.source_accounts where id = $1 for no key update`, [
+      c.sourceAccountId,
+    ]);
+    const { rows: found } = await tx.query<{ slot: string; timezone: string; sv: number }>(
+      `select slot, timezone, sv from ${ctx.s}.layouts
+       where source_account_id = $1 and lower(slot) = lower($2) for update`,
+      [c.sourceAccountId, slot],
+    );
+    const current = found[0];
+    if (!current) throw new CoreError(404, "not_found", `no slot ${slot}`, { reason: "slot" });
+    if (base !== current.sv) {
+      throw new CoreError(
+        409,
+        "draft_outdated",
+        `the layout ${current.slot} is at version ${current.sv}, not ${base}: read it again and draft on it`,
+        { reason: "base_version", current_sv: current.sv },
+      );
+    }
+    if (slot !== current.slot) {
+      throw notInThisVersion("document/slot", "a connector's layout cannot be renamed");
+    }
+    if (timezone !== current.timezone) {
+      throw notInThisVersion("document/timezone", "a connector's layout keeps its time zone");
+    }
+    const { rows: had } = await tx.query<{ definition: TableDocument }>(
+      `select definition from ${ctx.s}.layout_tables where source_account_id = $1 and slot = $2 order by name`,
+      [c.sourceAccountId, current.slot],
+    );
+    const existing = new Map(had.map((r) => [r.definition.name.toLowerCase(), r.definition]));
+    const changes: LayoutChange[] = [];
+    const added: TableDocument[] = [];
+    const grown: TableDocument[] = [];
+    const seen = new Set<string>();
+    for (const [i, t] of tables.entries()) {
+      const path = `document/tables/${i}`;
+      if (!isObject(t) || typeof t["name"] !== "string") throw invalid(path, "a table");
+      const lower = t["name"].toLowerCase();
+      if (seen.has(lower)) throw invalid(`${path}/name`, "a table name used once");
+      seen.add(lower);
+      const before = existing.get(lower);
+      if (before === undefined) {
+        const table = checkTable(t, path);
+        added.push(table);
+        changes.push({ target: { table: table.name }, change: "add_table" });
+        continue;
+      }
+      const fields = grow(before, t, path);
+      if (fields.length === 0) continue;
+      grown.push({ ...before, fields: [...before.fields, ...fields] });
+      for (const f of fields) {
+        changes.push({
+          target: { table: before.name, field: f.name },
+          change: "add_optional_field",
+        });
+      }
+    }
+    if (changes.length === 0) {
+      throw new CoreError(400, "invalid_argument", "the draft changes nothing", {
+        reason: "no_change",
+        param: "document",
+      });
+    }
+    for (const t of added) {
+      await tx.query(
+        `insert into ${ctx.s}.layout_tables (source_account_id, slot, name, definition) values ($1, $2, $3, $4)`,
+        [c.sourceAccountId, current.slot, t.name, JSON.stringify(t)],
+      );
+    }
+    for (const t of grown) {
+      await tx.query(
+        `update ${ctx.s}.layout_tables set definition = $4 where source_account_id = $1 and slot = $2 and name = $3`,
+        [c.sourceAccountId, current.slot, t.name, JSON.stringify(t)],
+      );
+    }
+    const sv = current.sv + 1;
+    const after = new Map(existing);
+    for (const t of [...added, ...grown]) after.set(t.name.toLowerCase(), t);
+    await tx.query(
+      `update ${ctx.s}.layouts set sv = $3 where source_account_id = $1 and slot = $2`,
+      [c.sourceAccountId, current.slot, sv],
+    );
+    await tx.query(
+      `insert into ${ctx.s}.layout_changes (source_account_id, slot, sv, changes, digest, created_at)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [
+        c.sourceAccountId,
+        current.slot,
+        sv,
+        JSON.stringify(changes),
+        layoutDigest([...after.values()]),
+        now,
+      ],
+    );
+    return {
+      draft: newId("dr"),
+      slot: current.slot,
+      slot_id: `${c.sourceAccountId}:${current.slot}`,
+      target_sv: sv,
+      outcome: "applied",
+      sv,
+      changes: changes.map((x) => ({
+        ...x,
+        class: x.change === "add_table" ? "create" : "metadata",
+        auto: true,
+      })),
+    };
+  });
+}
+
+/**
+ * The fields a draft adds to a table the layout has: the table as listed must be the table as the
+ * layout has it (`before`), every field of it included and unchanged, besides the fields it adds,
+ * each optional. Anything else is `not_in_this_version`.
+ */
+function grow(before: TableDocument, t: Record<string, unknown>, path: string): FieldDocument[] {
+  const { fields: listed, ...rest } = t;
+  const { fields: had, ...was } = before;
+  if (canonical(rest) !== canonical(was)) {
+    throw notInThisVersion(
+      path,
+      `the table ${before.name} is changed: only optional fields can be added to it`,
+    );
+  }
+  if (!Array.isArray(listed)) throw invalid(`${path}/fields`, "the table's fields");
+  const byName = new Map(had.map((f) => [f.name.toLowerCase(), f]));
+  const kept = new Set<string>();
+  const added: FieldDocument[] = [];
+  for (const [i, f] of listed.entries()) {
+    const at = `${path}/fields/${i}`;
+    const field = checkField(f, at);
+    const lower = field.name.toLowerCase();
+    if (kept.has(lower)) throw invalid(`${at}/name`, "a field name used once in its table");
+    kept.add(lower);
+    const old = byName.get(lower);
+    if (old !== undefined) {
+      if (canonical(old) !== canonical(field)) {
+        throw notInThisVersion(
+          at,
+          `the field ${before.name}.${old.name} is changed: a field once declared stays as it is`,
+        );
+      }
+      continue;
+    }
+    if (field.required === true) {
+      throw notInThisVersion(
+        `${at}/required`,
+        `the new field ${before.name}.${field.name} is required: only optional fields can be added to a table the layout has`,
+      );
+    }
+    added.push(field);
+  }
+  for (const f of had) {
+    if (!kept.has(f.name.toLowerCase())) {
+      throw notInThisVersion(
+        `${path}/fields`,
+        `the field ${before.name}.${f.name} is left out: a field once declared is not dropped`,
+      );
+    }
+  }
+  return added;
+}
+
+function notInThisVersion(param: string, message: string): CoreError {
+  return new CoreError(501, "not_in_this_version", message, { reason: "layout_change", param });
+}
+
+function checkField(f: unknown, path: string): FieldDocument {
+  if (
+    !isObject(f) ||
+    typeof f["name"] !== "string" ||
+    !NAME.test(f["name"]) ||
+    typeof f["type"] !== "string"
+  ) {
+    throw invalid(path, "a field with a name and a type");
+  }
+  checkLabels(f["labels"], `${path}/labels`);
+  return f as unknown as FieldDocument;
 }
 
 function checkTable(t: unknown, path: string): TableDocument {
@@ -270,18 +528,7 @@ function checkTable(t: unknown, path: string): TableDocument {
   if (!Array.isArray(fields) || fields.length === 0)
     throw invalid(`${path}/fields`, "at least one field");
   const names = new Set<string>();
-  for (const [i, f] of fields.entries()) {
-    if (
-      !isObject(f) ||
-      typeof f["name"] !== "string" ||
-      !NAME.test(f["name"]) ||
-      typeof f["type"] !== "string"
-    ) {
-      throw invalid(`${path}/fields/${i}`, "a field with a name and a type");
-    }
-    names.add(f["name"]);
-    checkLabels(f["labels"], `${path}/fields/${i}/labels`);
-  }
+  for (const [i, f] of fields.entries()) names.add(checkField(f, `${path}/fields/${i}`).name);
   checkLabels(t["labels"], `${path}/labels`);
   const key = t["external_key"];
   // Records are kept as a mirror of the source's: each needs the ID the source gives it.
@@ -379,9 +626,10 @@ async function write(
     const { rows: tableRows } = await tx.query<{
       slot: string;
       timezone: string;
+      sv: number;
       definition: TableDocument;
     }>(
-      `select t.slot, l.timezone, t.definition
+      `select t.slot, l.timezone, l.sv, t.definition
        from ${ctx.s}.layout_tables t join ${ctx.s}.layouts l using (source_account_id, slot)
        where t.source_account_id = $1`,
       [c.sourceAccountId],
@@ -389,6 +637,8 @@ async function write(
     const outcomes: Outcome[] = [];
     const details: ValidationDetail[] = [];
     let seq: number | undefined;
+    // The receipt's schema version: the latest of the layouts the write names.
+    let sv = 1;
     for (const [i, op] of ops.entries()) {
       if (!isObject(op)) throw invalid(`ops/${i}`, "an op");
       const found = findTable(tableRows, op["table"]);
@@ -399,6 +649,7 @@ async function write(
         });
       }
       const { slot, timezone, definition: table } = found;
+      sv = Math.max(sv, found.sv);
       const keyValues = op["external_key"];
       if (!isObject(keyValues) || !sameKeys(Object.keys(keyValues), table.external_key)) {
         throw new CoreError(400, "invalid_argument", `ops/${i} must name the table's source key`, {
@@ -566,7 +817,7 @@ async function write(
     const count = (o: Outcome) => outcomes.filter((x) => x === o).length;
     const receipt: Record<string, unknown> = {
       status: "saved",
-      sv: SV,
+      sv,
       ...(seq === undefined ? {} : { seq }),
       ops: outcomes.map((outcome, op_index) => ({ op_index, outcome })),
       derived: [],

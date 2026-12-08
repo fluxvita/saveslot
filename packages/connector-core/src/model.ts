@@ -1,7 +1,7 @@
 // Shapes shared by the gateway, the subscriptions and the sync.
 
 import type { CoreDatabase } from "./database.ts";
-import type { Sealer } from "./seal.ts";
+import { digest, type Sealer } from "./seal.ts";
 
 /**
  * What a table or a field is called in people's languages, by BCP 47 language tag (`en`, `zh-CN`),
@@ -195,4 +195,14 @@ export function storable(value: unknown): boolean {
   if (Array.isArray(value)) return value.every(storable);
   if (isObject(value)) return Object.entries(value).every(([k, v]) => storable(k) && storable(v));
   return true;
+}
+
+/**
+ * What a layout's tables are, as one digest: the same tables give the same text, whatever order
+ * they are listed in.
+ */
+export function layoutDigest(tables: readonly TableDocument[]): string {
+  return digest(
+    canonical([...tables].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))),
+  );
 }
