@@ -181,4 +181,41 @@ describe("a row none of whose cells gives a version, changed by a deletion", () 
     },
     T,
   );
+
+  it(
+    "a row with neither a cell giving a version nor a deletion version: no ver, as before (the query refuses it)",
+    async () => {
+      const a = await insert("tea");
+      const row = a.ops[0].target.row as string;
+      const physical = await s.store.read(
+        async (tx) =>
+          (
+            await tx.query<{ t: string }>(
+              `SELECT table_name AS t FROM information_schema.tables
+                WHERE table_name LIKE 't\\_t%\\_v%' AND table_name NOT LIKE '%\\_\\_ver'`,
+            )
+          ).rows[0]?.t as string,
+      );
+      await s.store.write((tx) =>
+        tx.query(`UPDATE "${physical}__ver" SET intent = 'schema_switch' WHERE row_id = $1`, [row]),
+      );
+      const d = await tail();
+      const each = (p: Promise<unknown>) =>
+        p.then(
+          (x) => `gave ${JSON.stringify(x)}`,
+          (e: unknown) => (e instanceof Error ? e.message : String(e)),
+        );
+      const query = await each(
+        s.store.read(async (tx) => verOf(await queryInTx(tx, input()), row)),
+      );
+      const atMoment = await each(
+        s.store.read(async (tx) => verOf(await queryInTx(tx, input(d)), row)),
+      );
+      expect({ query, atMoment }).toEqual({
+        query: `no version of ${row}`,
+        atMoment: `no version of ${row}`,
+      });
+    },
+    T,
+  );
 });
