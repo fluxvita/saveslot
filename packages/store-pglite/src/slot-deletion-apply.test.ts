@@ -281,6 +281,41 @@ describe("a whole slot's deletion, applied", () => {
   );
 
   it(
+    "a data block whose checksum the store keeps as text (upper case, from format 5): the tombstone clears it whole, no checksum text left",
+    async () => {
+      // `checksum_text` holds a checksum the kernel did not write as 64 lowercase hex characters
+      // (02-architecture §8 «存储格式 v1»): an upgraded or imported store can hold one. Clearing a
+      // block empties its value with both checksum columns, as a tombstone by source does.
+      const diary = await slotId("diary");
+      await note("a quiet morning");
+      const block = (
+        await rows<{ seq: unknown; path: string }>(
+          `SELECT c.seq, c.path FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE e.slot = $1 AND e.type = 'write.base' AND c.path LIKE 'fields/%' AND c.body IS NOT NULL
+           ORDER BY c.seq, c.path LIMIT 1`,
+          [diary],
+        )
+      )[0];
+      if (block === undefined) throw new Error("no data block");
+      await s.store.write((tx) =>
+        tx.query(
+          `UPDATE log_content SET checksum_text = upper(encode(checksum, 'hex')), checksum = NULL
+            WHERE seq = $1 AND path = $2`,
+          [block.seq, block.path] as never,
+        ),
+      );
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      await tombstone(diary, { upto: c, confirmed: c });
+      const after = await rows(
+        "SELECT body, checksum, checksum_text FROM log_content WHERE seq = $1 AND path = $2",
+        [block.seq, block.path],
+      );
+      expect(after).toEqual([{ body: null, checksum: null, checksum_text: null }]);
+    },
+    T,
+  );
+
+  it(
     "the tombstone takes the slot and its tables out of the materialized state, the other slot unchanged",
     async () => {
       const diary = await slotId("diary");
