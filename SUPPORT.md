@@ -6,7 +6,7 @@
   with the bug template: the version (`saveslot --version`), what you ran, what you expected, what happened.
   `saveslot doctor` prints checks worth pasting.
 - **A security issue**: never in public; see [`SECURITY.md`](SECURITY.md).
-- **A conduct issue**: [opensource@fluxvita.com](mailto:opensource@fluxvita.com) ([Code of Conduct](CODE_OF_CONDUCT.md)).
+- **A conduct issue**: [opensource@saveslot.ai](mailto:opensource@saveslot.ai) ([Code of Conduct](CODE_OF_CONDUCT.md)).
 
 The maintainers read Discussions and issues on working days and aim to answer a new one within a week.
 saveslot is before 1.0 and comes with no support agreement.

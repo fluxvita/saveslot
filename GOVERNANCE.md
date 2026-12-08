@@ -36,7 +36,7 @@ asks to step down, is moved to the emeritus list in `MAINTAINERS.md`.
 ## Conduct
 
 Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Reports go to
-[opensource@fluxvita.com](mailto:opensource@fluxvita.com) and are handled by the maintainers.
+[opensource@saveslot.ai](mailto:opensource@saveslot.ai) and are handled by the maintainers.
 
 ## Changing this document
 

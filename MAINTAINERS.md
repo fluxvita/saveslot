@@ -7,7 +7,7 @@ The current maintainers are the members of the GitHub team
 [`@fluxvita/saveslot-maintainers`](https://github.com/orgs/fluxvita/teams/saveslot-maintainers): the team
 is the list, kept on GitHub rather than in this file. Mention the team in an issue or discussion to
 reach them; report security issues as [`SECURITY.md`](SECURITY.md) says, and
-conduct issues to [opensource@fluxvita.com](mailto:opensource@fluxvita.com).
+conduct issues to [opensource@saveslot.ai](mailto:opensource@saveslot.ai).
 
 ## Emeritus
 
