@@ -148,7 +148,7 @@ describe("initControlPlane", () => {
 async function asFormat1(db: TenantStore): Promise<void> {
   await db.write((tx) =>
     tx.exec(
-      "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+      "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; UPDATE control_meta SET value = '1' WHERE key = 'format'",
     ),
   );
 }
@@ -193,7 +193,7 @@ describe("the server generation", () => {
       await initControlPlane(db);
       await db.write((tx) =>
         tx.exec(
-          "DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '3' WHERE key = 'format'",
+          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; UPDATE control_meta SET value = '3' WHERE key = 'format'",
         ),
       );
       const told: ControlUpgradeEvent[] = [];
@@ -920,6 +920,67 @@ describe.runIf(TEST_BACKEND === "postgres")("two connections to one control data
           await b.close();
         }
       }
+    },
+    T,
+  );
+});
+
+describe("tenantsWithDueDeletions", () => {
+  it(
+    "the tenants with a pending registry entry due by now, by the due-time index; not one due later, cancelled or executed",
+    async () => {
+      const { cp, db } = await controlPlane();
+      const OTHER = `tn_${"7".repeat(26)}` as const;
+      const LATER = `tn_${"6".repeat(26)}` as const;
+      const DONE = `tn_${"4".repeat(26)}` as const;
+      await cp.anchors.putDeletion(TENANT, deletionEntry(1, { dueAt: "2026-11-11T04:00:00.000Z" }));
+      await cp.anchors.putDeletion(OTHER, deletionEntry(2, { dueAt: "2026-11-11T05:00:00.000Z" }));
+      await cp.anchors.putDeletion(LATER, deletionEntry(3, { dueAt: "2026-11-12T00:00:00.000Z" }));
+      await cp.anchors.putDeletion(DONE, deletionEntry(4, { state: "executed" }));
+      await cp.anchors.putDeletion(DONE, deletionEntry(5, { state: "cancelled" }));
+      expect(await cp.tenantsWithDueDeletions("2026-11-11T03:59:59.999Z")).toEqual([]);
+      expect(await cp.tenantsWithDueDeletions("2026-11-11T04:00:00.000Z")).toEqual([TENANT]);
+      expect(await cp.tenantsWithDueDeletions("2026-11-11T06:00:00.000Z")).toEqual(
+        [TENANT, OTHER].sort(),
+      );
+      // The index is there, on the pending entries' due time.
+      const ix = await db.read((tx) =>
+        tx.query<{ indexdef: string }>(
+          "SELECT indexdef FROM pg_indexes WHERE indexname = 'anchor_deletions_due'",
+        ),
+      );
+      expect(ix.rows[0]?.indexdef).toMatch(/dueAt/);
+      expect(ix.rows[0]?.indexdef).toMatch(/pending/);
+    },
+    T,
+  );
+});
+
+describe("the control database's format 4: the due-time index", () => {
+  it(
+    "upgraded from format 3 by the step 3 -> 4: the due-time index made, the rows kept",
+    async () => {
+      const { db } = await database();
+      const cp = await initControlPlane(db);
+      await cp.anchors.putDeletion(TENANT, deletionEntry(1));
+      await db.write((tx) =>
+        tx.exec(
+          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; UPDATE control_meta SET value = '3' WHERE key = 'format'",
+        ),
+      );
+      const told: ControlUpgradeEvent[] = [];
+      await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
+      expect(told).toContainEqual({
+        event: "control_upgrade_step",
+        tables: "control",
+        step: "3->4",
+      });
+      expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
+      const ix = await db.read((tx) =>
+        tx.query("SELECT 1 FROM pg_indexes WHERE indexname = 'anchor_deletions_due'"),
+      );
+      expect(ix.rows).toHaveLength(1);
+      expect((await cp.anchors.read(TENANT)).deletions).toEqual([deletionEntry(1)]);
     },
     T,
   );

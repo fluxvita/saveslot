@@ -8,6 +8,7 @@ import {
   decodeDeletionRecords,
   decodeRecords,
   type RowContext,
+  restatementBlocks,
   type StoredEvent,
 } from "./record.ts";
 
@@ -381,5 +382,37 @@ describe("deletion events decoded into records (09 §5.9)", () => {
       "put_back/0": { event: 21, field: "f2", k: 0 },
     });
     expect(() => decodeDeletionRecords(STATE, [putBack])).toThrow(/not decoded: put_back\/0/);
+  });
+});
+
+describe("an event's restatements with their blocks' indices (09 §5.9)", () => {
+  // `k` past 9 and with a gap: the numeric order, each restatement with its own block's index, so
+  // that a filter by block (a cancellation leaving out the restatements another pending deletion
+  // lists) takes out the one listed and no other, also when only some of the event's are listed.
+  const r = (event: number) => ({ event, field: "f2", k: 0, status: "dropped" });
+  const blocks = { "restated/10": r(30), "restated/2": r(20), "restated/0": r(10) };
+  it("in the order of k, each with its k", () => {
+    expect(restatementBlocks(STATE, blocks).map((x) => [x.k, x.restatement.item.event])).toEqual([
+      [0, 10],
+      [2, 20],
+      [10, 30],
+    ]);
+  });
+  it("one of three listed: the other two left, the record's order kept", () => {
+    const listed = new Set(["restated/2"]);
+    expect(
+      restatementBlocks(STATE, blocks)
+        .filter((x) => !listed.has(`restated/${x.k}`))
+        .map((x) => x.restatement.item.event),
+    ).toEqual([10, 30]);
+    const [record] = decodeDeletionRecords(STATE, [
+      head(42, "deletion.cancelled", {
+        target: { deletion: ITEM, origin: "request" },
+        ...blocks,
+      }),
+    ]);
+    expect(record?.kind === "cancellation" ? record.restated.map((x) => x.item.event) : []).toEqual(
+      [10, 20, 30],
+    );
   });
 });

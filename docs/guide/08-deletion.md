@@ -55,6 +55,8 @@ The definition says what things look like "now" after the deletion. Earlier hist
 
 For example: after deleting `s_2` ("no, lunch was 54"), the current amount is 45. But if you look back at the historical version after write #25, the amount cell is **empty**, and the result carries a "part of the data at that time was deleted" flag; it does not show 45. 45 is the result of recomputing by the definition for "now", not a fact of that moment.
 
+Once the deletion is physically carried out, more than that cell goes: the row's history from write #25 until the deletion was confirmed is removed as a whole, the fields in that stretch that were not deleted included. Read at a moment within that stretch, the row cannot be read. This is so that the live system and a replay of the log give the same history: in a replay the content of #25 is already cleared, and what it wrote, or whether it took effect, can no longer be known. The cost is that nothing of the row can be read over that stretch, and its `ver` becomes the operation that confirmed the deletion (or a later change).
+
 ## 3. Two principles
 
 During replay, what stays as it was and what is recomputed? Two principles.

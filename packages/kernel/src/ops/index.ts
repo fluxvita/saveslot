@@ -7,6 +7,7 @@ export {
 export * from "./context.ts";
 export * from "./deletion.ts";
 export * from "./deletion-cancel.ts";
+export * from "./deletion-execute.ts";
 export * from "./deletion-plan.ts";
 export * from "./deletion-registry.ts";
 export * from "./errors.ts";
@@ -16,6 +17,7 @@ export * from "./import.ts";
 export * from "./import-event.ts";
 export * from "./import-finish.ts";
 export * from "./log.ts";
+export * from "./maintenance.ts";
 export {
   type MigrationStepResult,
   type MigrationStepTesting,

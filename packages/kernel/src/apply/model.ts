@@ -369,7 +369,7 @@ export type Change =
   | {
       readonly kind: "sources_state";
       readonly seqs: readonly Seq[];
-      readonly state: "present" | "pending_deletion";
+      readonly state: "present" | "pending_deletion" | "removed";
     }
   /** A deletion confirmed, pending (`deletions`). */
   | {
@@ -381,6 +381,37 @@ export type Change =
     }
   /** A deletion cancelled (`deletions`). */
   | { readonly kind: "deletion_cancel"; readonly id: string }
+  /** A deletion carried out (`deletions`): its tombstone applied. */
+  | { readonly kind: "deletion_execute"; readonly id: string }
+  /** Content blocks cleared by a tombstone (log.ts `clearBlocks`; 09 §3.2): idempotent. */
+  | {
+      readonly kind: "blocks_clear";
+      readonly tombstone: Seq;
+      readonly positions: readonly { readonly seq: Seq; readonly path: string }[];
+    }
+  /** The pending items' entries whose blocks a tombstone cleared (`pending_entries`). */
+  | {
+      readonly kind: "entries_at_drop";
+      readonly positions: readonly { readonly seq: Seq; readonly path: string }[];
+    }
+  /** The request keys of operations whose key block a tombstone cleared (`request_keys`). */
+  | { readonly kind: "request_keys_drop"; readonly ops: readonly Seq[] }
+  /** Partitions whose mapping's holding `key` block a tombstone cleared (`partitions.group_key`). */
+  | { readonly kind: "group_key_clear"; readonly partitions: readonly string[] }
+  /**
+   * A row or entity a tombstone touches: its cells of record time [o, c) erased on each physical
+   * version table of its table (retired ones included), the stretch recorded, a timeless table's
+   * `last_ver` set again (03-deletion «删除执行时的版本表»).
+   */
+  | {
+      readonly kind: "stretch_erase";
+      readonly table_id: string;
+      readonly row_id: string;
+      readonly o: Seq;
+      readonly c: Seq;
+      /** The physical tables (business table names), each with whether it is timeless. */
+      readonly physical: readonly { readonly name: string; readonly timeless: boolean }[];
+    }
   /** The blocks a deletion listed, readable again but where another pending deletion lists them. */
   | { readonly kind: "pending_release"; readonly deletion_seq: Seq }
   /** The blocks a pending deletion lists, read no more (`pending_blocks`). */
@@ -402,6 +433,16 @@ export type Change =
    * definition reads use). Nothing when the row is not there.
    */
   | { readonly kind: "last_ver"; readonly table: string; readonly row_id: string }
+  /**
+   * A deletion confirmation or cancellation that changed the row by its metadata (its result's
+   * outcome is not `sources_changed`): one of the row's versions, cell or not.
+   */
+  | {
+      readonly kind: "deletion_version";
+      readonly table_id: string;
+      readonly row_id: string;
+      readonly op: Seq;
+    }
   /** A row's or entity's rows of a business table, replaced by its settled current version. */
   | {
       readonly kind: "rows_replace";
@@ -477,9 +518,19 @@ export type Change =
    * nothing but what may rest on deleted content (K11).
    */
   | { readonly kind: "derived_rows_clear"; readonly tables: readonly string[] }
-  /** A derived partition registered: its group key as JCS (`partitions`). */
+  /**
+   * A derived partition registered: its group key as JCS (`partitions`); none when the `key` block
+   * a tombstone removed registered it (`partition_insert`); a key given back to a partition whose
+   * key was cleared (`partition_rekey`).
+   */
   | {
       readonly kind: "partition_insert";
+      readonly table_id: string;
+      readonly partition: string;
+      readonly group_key: string | null;
+    }
+  | {
+      readonly kind: "partition_rekey";
       readonly table_id: string;
       readonly partition: string;
       readonly group_key: string;

@@ -22,6 +22,7 @@ export {
 } from "./history.ts";
 export { historyInTx } from "./history-op.ts";
 export {
+  deletionOverdueNotices,
   type LastSv,
   lastReadSv,
   MAX_NOTICES,

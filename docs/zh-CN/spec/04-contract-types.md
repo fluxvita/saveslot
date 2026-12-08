@@ -580,6 +580,8 @@ type WhereOp = "=" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "contains" | "is_nu
 interface QueryResult extends CommonResult, PageResult {
   table: TableName; slot: SlotName; sv: Sv;
   rows: Row[];
+  /** 按某一时刻读（后面的页按第一页的时刻读），而这时表里有一行落在一项已执行的删除抹掉的段里：这一行不列出（data-model 03-deletion「按一个时刻读」）。 */
+  partially_deleted?: true;
 }
 ```
 
@@ -709,6 +711,8 @@ interface TimelineResult extends CommonResult, PageResult {
   entries: TimelineEntry[];      // 新的在前
   /** 读过各版本的读取（任何连接实例的）；seq 是读到的版本。不给查询条件。只在首页给。 */
   reads?: Array<{ read: ReadId; seq: Seq; at: Instant; actor: Actor; task?: string }>;
+  /** 目标有一段记录时间被已执行的删除抹掉（data-model 03-deletion「删除执行时的版本表」）：每一页都带。操作号在一段 [o, c) 的 (o, c] 里的操作，这一行的 before 不给；o 自己的照给。 */
+  partially_deleted?: true;
 }
 
 interface TimelineEntry {
@@ -767,7 +771,7 @@ interface AsOfResult extends CommonResult, PageResult {
   sv: Sv;                        // 当时的 schema 版本，值按它解释
   timezone: string;              // slot 现在的时区（同 catalog 的 timezone）：结果里的时刻按它显示
   rows: Row[];                   // ver 是 HistoricalVer，historical: true；目标当时不存在则为空
-  /** 有内容因仍待执行的删除没有给出：有行带 partially_deleted，或有一段没列出（值与起点都不给；或带 valid_at 时只有不给的那一端才定得了它命中没有）。
+  /** 有内容因删除没有给出：有行带 partially_deleted，或有一段没列出（值与起点都不给；或带 valid_at 时只有不给的那一端才定得了它命中没有），这几样出自仍待执行的删除；或有行或实体在这个时刻落在已执行的删除抹掉的一段里，不列出。
    *  结果为空时也给：那不等于目标当时不存在。 */
   partially_deleted?: true;
   other_reads?: Array<{ read: ReadId; seq: Seq; at: Instant }>;   // as_of: {task} 时：同一任务对这个目标的其余读取
@@ -786,13 +790,16 @@ interface ChangesResult extends CommonResult, PageResult {
   /** 新的在前。一条是一次操作对一行 / 实体的改动。 */
   changes: Array<{
     seq: Seq; recorded_at: Instant; actor: Actor;
-    intent: VersionIntent;       // 含 deletion、deletion_cancelled：由删除确认或撤回产生的版本
+    intent: VersionIntent;       // 含 deletion、deletion_cancelled：由删除确认或撤回产生的版本；deletion 也用于已执行的删除抹掉的一段的起点 o 那一条，此时 seq、actor、recorded_at 是操作 o 的
     target: TargetRef;
-    /** 只列值实际变了的字段；已被删掉的字段不出现。让这一行 / 实体开始存在的操作总有条目，fields 可以为空（只在后来被删的字段上写过值），为空的只会是新增。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给。 */
+    /** 只列值实际变了的字段；已被删掉的字段不出现。让这一行 / 实体开始存在的操作总有条目，fields 可以为空（只在后来被删的字段上写过值），为空的只会是新增。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给：事件类表、无时间表上是两侧都给的单个对象，状态类表上是按段的数组、每段都带 before。
+     *  已执行的删除抹掉的一段的两头各一条（04-contract「`history`」）：起点 o 那条只有 "*"，是只带 before 的单个对象；确认 c 那条的 "*" 是只带 after 的单个对象（状态类表上也不按段），另给每个有值字段的 after。读方靠 "*" 的这两种形状认出它们。 */
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: Interval }>>;
-    /** 某个字段的 before 或 after 出自一项已被删除去掉的贡献（宽限期内或已执行）：那一侧不给（data-model「删除 · 版本表」）。 */
+    /** 某个字段的 before 或 after 出自一项已被删除去掉的贡献（宽限期内或已执行）：那一侧不给（data-model「删除 · 版本表」）。也用于已执行的删除抹掉的一段的两头（o、c 两条）。 */
     partially_deleted?: true;
   }>;
+  /** 结果的目标里有行或实体有一段被已执行的删除抹掉的记录时间 [o, c) 与窗口有共同的操作（按头事件的操作号）：那段时间不是没有变化，而是读不到。条目一条都没有时也带。 */
+  partially_deleted?: true;
 }
 ```
 

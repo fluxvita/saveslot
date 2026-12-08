@@ -33,6 +33,7 @@ import type {
 import type { ReadRow } from "../audit/index.ts";
 import { cellsOfRows, cellValue, type StateCell, sourceItemsOfRows } from "../delta/sources.ts";
 import { decodeColumns as decode } from "../request/index.ts";
+import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { readableContentOf } from "../store/readable-content.ts";
 import { dateInZone, valueOut } from "../time/index.ts";
@@ -181,7 +182,8 @@ export async function rowDetails(
       });
       const v = r.values[f.id];
       const ref = f.type === "ref" && typeof v === "string" ? summaries.values.get(v) : undefined;
-      if (ref !== undefined && summaries.partial.has(v as string)) partialRows.add(i);
+      // A summary that left a value out, or none because the target was erased then.
+      if (f.type === "ref" && typeof v === "string" && summaries.partial.has(v)) partialRows.add(i);
       fields[f.name] = {
         field_id: f.id,
         ...literalOf(segments),
@@ -225,6 +227,14 @@ async function refSummaries(
     const tb = target as CompiledBaseTable;
     const ids = [...set];
     const cells = await cellsOfRows(tx, tb, ids, at, { withheld: o.asOf !== undefined });
+    // Read by record time: a referenced row inside a stretch an executed deletion erased then has
+    // no cell; no summary, and the referencing row is partially deleted (03-deletion
+    // «删除执行时的版本表»).
+    if (o.asOf !== undefined) {
+      const asOf = o.asOf;
+      for (const [rid, st] of await erasedStretches(tx, tb.id, ids))
+        if (inErasedStretch(st, asOf)) partial.add(rid);
+    }
     const state = tb.time.type === "state";
     // A state entity: its value at the read's moment (the day in the slot's zone on a date table).
     const point =

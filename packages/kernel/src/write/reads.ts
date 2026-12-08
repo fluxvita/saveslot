@@ -23,12 +23,11 @@ import {
   taskKnown,
   taskOfOperation,
 } from "../store/readable-content.ts";
-import { versionOpsApart } from "../store/version-ops.ts";
+import { tableIdOf, versionOpsApart } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
 import type { StoredEvent } from "./record.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
-const { opened: OPENED, closed: CLOSED } = versionOpsApart("v");
 
 export interface SlotRow {
   readonly slot: SlotId;
@@ -255,15 +254,37 @@ export async function verFromWrite(
   actor: string,
   task: string | null,
 ): Promise<Fallback<OpNumber>> {
-  const r = await tx.query<{ v: unknown; read_task: string | null; same: boolean }>(
-    `SELECT v.rec_from AS v, ${taskOf} AS read_task, (${byCaller("$2", "$3")}) AS same
-     FROM "${verTable}" v JOIN events e ON e.seq = v.rec_from
-     WHERE v.row_id = $1 AND v.intent <> 'schema_switch' AND e.actor = $2
-       AND ${taskKnown("e.seq")}
-     ORDER BY (${byCaller("$2", "$3")}) DESC, v.rec_from DESC LIMIT 1`,
-    [row, actor, task],
-  );
-  const x = r.rows[0];
+  // A deletion the caller confirmed or cancelled is its own write of the row only where it changed
+  // the row (`deletionChanges`): a cell it opened otherwise (a giver swapped) is not taken; one that
+  // changed it without a cell is among the row's versions all the same (`deletion_versions`), so
+  // the fallback takes it before the execution as after. Read a
+  // page at a time, in order, until one is taken: a run of such deletions is skipped without
+  // reading the caller's whole history on the row.
+  const PAGE = 8;
+  type Row = { v: unknown; type: string; read_task: string | null; same: boolean };
+  let x: Row | undefined;
+  for (let offset = 0; x === undefined; offset += PAGE) {
+    const r = await tx.query<Row>(
+      `SELECT DISTINCT x.v, e.type, ${taskOf} AS read_task, (${byCaller("$2", "$3")}) AS same
+       FROM (SELECT v.rec_from AS v FROM "${verTable}" v
+              WHERE v.row_id = $1 AND v.intent <> 'schema_switch'
+             UNION SELECT d.op FROM deletion_versions d
+              WHERE d.table_id = '${tableIdOf(verTable)}' AND d.row_id = $1) x
+       JOIN events e ON e.seq = x.v
+       WHERE e.actor = $2 AND ${taskKnown("e.seq")}
+       ORDER BY same DESC, x.v DESC LIMIT ${PAGE} OFFSET ${offset}`,
+      [row, actor, task],
+    );
+    for (const y of r.rows) {
+      if (y.type === "deletion.confirmed" || y.type === "deletion.cancelled") {
+        const v = Number(y.v);
+        if ((await deletionChanges(tx, row, v - 1, v + 1)).length === 0) continue;
+      }
+      x = y;
+      break;
+    }
+    if (r.rows.length < PAGE) break;
+  }
   if (x === undefined) return { reason: "no_read" };
   if (!x.same) return { reason: "task_mismatch", readTask: x.read_task };
   return { found: Number(x.v) as OpNumber, op: Number(x.v) as OpNumber };
@@ -324,8 +345,9 @@ export async function readUnderAnotherTask(
 /** The operations of the row's versions (01-objects «版本标记»: not `schema_switch`). */
 export async function rowVersions(tx: ReadTx, verTable: string, row: string): Promise<Set<number>> {
   const r = await tx.query<{ v: unknown }>(
-    `SELECT v.rec_from AS v FROM "${verTable}" v WHERE v.row_id = $1 AND ${OPENED.where}
-     UNION SELECT v.rec_to FROM "${verTable}" v WHERE v.row_id = $1 AND ${CLOSED.where}`,
+    `SELECT v.rec_from AS v FROM "${verTable}" v WHERE v.row_id = $1 AND ${versionOpsApart("v", verTable).opened.where}
+     UNION SELECT v.rec_to FROM "${verTable}" v WHERE v.row_id = $1 AND ${versionOpsApart("v", verTable).closed.where}
+     UNION SELECT x.op FROM deletion_versions x WHERE x.table_id = '${tableIdOf(verTable)}' AND x.row_id = $1`,
     [row],
   );
   return new Set(r.rows.map((x) => Number(x.v)));
@@ -366,12 +388,17 @@ export async function rowVersionsEver(
  * `results` target block), so it is the same before and after the deletion is carried out. On an
  * event or timeless table a row revoked before and after a deletion is not listed: such a
  * confirmation does not count, though `apply` may change the values left on the row.
+ *
+ * `listed`: every one whose results list the row, `sources_changed` included: whether an operation
+ * in an erased stretch is one of the row's versions (01-objects «版本标记 `ver`», a `ver` inside the
+ * stretch), not whether it changed the row.
  */
 export async function deletionChanges(
   tx: ReadTx,
   row: string,
   after: number,
   before: number,
+  listed = false,
 ): Promise<{ op: number; deletion: string }[]> {
   // The deletion events in the range first, by `events`' key; then, by `content`'s key
   // (`readableContentOf`), only the result targets naming this row, filtered in the query: a
@@ -399,7 +426,7 @@ export async function deletionChanges(
       });
     }
     const t = JSON.parse(x.body) as Record<string, unknown>;
-    if (t["outcome"] !== "sources_changed") changed.add(Number(x.seq));
+    if (listed || t["outcome"] !== "sources_changed") changed.add(Number(x.seq));
   }
   if (changed.size === 0) return [];
   // The deletion IDs of those that changed it, from their own targets.
@@ -423,9 +450,10 @@ export async function deletionChanges(
 /**
  * Whether the row or entity changed after operation `seen` (01-objects «版本标记 `ver`»: a `ver` is
  * current when nothing changed the row after it): one of its versions after `seen` that is not a
- * deletion confirmation or cancellation, or one that is and changed it (`deletionChanges`). A
- * deletion that did not change it may still have closed or opened its cells (a giver swapped): its
- * operation is a version a read gives, and a `ver` before it is current all the same.
+ * deletion confirmation or cancellation, or a deletion confirmation or cancellation after `seen`
+ * that changed it (`deletionChanges`), a version or not. A deletion that did not change it may
+ * still have closed or opened its cells (a giver swapped): its operation is a version a read gives,
+ * and a `ver` before it is current all the same.
  */
 export async function rowChangedSince(
   tx: ReadTx,
@@ -434,7 +462,11 @@ export async function rowChangedSince(
   seen: number,
 ): Promise<boolean> {
   const after = [...versions].filter((v) => v > seen);
-  if (after.length === 0) return false;
+  // A deletion that changed it counts whether or not it opened cells: a confirmation in its grace
+  // period leaves the version table as it was, and whether it changed the row is read from its
+  // metadata alone, the same before and after its execution (01-objects «版本标记 `ver`»).
+  if (after.length === 0)
+    return (await deletionChanges(tx, row, seen, Number.MAX_SAFE_INTEGER)).length > 0;
   const deletions = new Set(
     (
       await tx.query<{ seq: unknown }>(
@@ -444,8 +476,7 @@ export async function rowChangedSince(
     ).rows.map((x) => Number(x.seq)),
   );
   if (after.some((v) => !deletions.has(v))) return true;
-  const changes = await deletionChanges(tx, row, seen, Math.max(...after) + 1);
-  return changes.some((d) => deletions.has(d.op));
+  return (await deletionChanges(tx, row, seen, Number.MAX_SAFE_INTEGER)).length > 0;
 }
 
 /** The current restore count: taken where every path takes it (store/restore-point.ts). */

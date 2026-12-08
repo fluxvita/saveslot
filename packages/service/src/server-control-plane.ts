@@ -66,7 +66,10 @@ export interface ControlDb {
  * The control database's format: `control_meta`'s `format`. 2 adds `tenants.import_holder` (the
  * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9); 3 indexes
  * `credentials` by the authorization a credential came from (voiding one deletes them by it); 4
- * adds `control_meta`'s `server_generation` row (§7 «控制面库断开»).
+ * adds `control_meta`'s `server_generation` row (§7 «控制面库断开») and indexes `anchor_deletions`
+ * by the due time of the entries still pending (the due-time scan, 02-architecture «后台任务»).
+ * Format 4 is not released yet: what this version adds to the control tables goes into its step,
+ * as only a released format keeps a sample to upgrade from (02-architecture §8 «控制面库的升级»).
  */
 export const CONTROL_FORMAT = 4;
 
@@ -81,6 +84,15 @@ const SERVER_GENERATION_ROW =
 /** The index format 3 adds: the same statement where the tables are made and where they upgrade. */
 const CREDENTIALS_GRANT_INDEX = "CREATE INDEX credentials_grant ON credentials (grant_id)";
 
+/**
+ * The index format 4 adds too: the registry entries still pending, by their due time, for the scan
+ * that carries out the deletions that fall due across tenants. The due time is a canonical instant
+ * (the kernel writes `toISOString()`), so ordering it as text orders the instants. Both functions in
+ * the expression are immutable (`jsonb_in`, `jsonb_object_field_text`).
+ */
+const ANCHOR_DELETIONS_DUE_INDEX =
+  "CREATE INDEX anchor_deletions_due ON anchor_deletions (((entry::jsonb ->> 'dueAt'))) WHERE entry::jsonb ->> 'state' = 'pending'";
+
 /** The oldest control format this version upgrades: 1, the first, made by 0.1.0. */
 export const OLDEST_CONTROL_FORMAT = 1;
 
@@ -93,7 +105,7 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   // No default: the column is added without rewriting the table; no row holds an import yet.
   { from: 1, run: "ALTER TABLE tenants ADD COLUMN import_holder text" },
   { from: 2, run: CREDENTIALS_GRANT_INDEX },
-  { from: 3, run: SERVER_GENERATION_ROW },
+  { from: 3, run: `${SERVER_GENERATION_ROW}; ${ANCHOR_DELETIONS_DUE_INDEX}` },
 ];
 
 const DDL = `
@@ -134,7 +146,8 @@ CREATE TABLE anchor_deletions (
   position integer NOT NULL,
   entry text NOT NULL,
   PRIMARY KEY (tenant, position)
-);`;
+);
+${ANCHOR_DELETIONS_DUE_INDEX};`;
 
 /**
  * Why the control plane refused. Stable codes; messages carry no stored content.
@@ -441,6 +454,22 @@ export class ServerControlPlane implements ServerControl {
    */
   connection(): number | undefined {
     return "connection" in this.#db ? this.#db.connection : 0;
+  }
+
+  /**
+   * The tenants with a deletion due by `now` in their registry (02-architecture «后台任务»: the
+   * server's scan opens them to carry it out), by the index of pending entries' due times.
+   */
+  async tenantsWithDueDeletions(now: string): Promise<TenantId[]> {
+    const r = await this.#db.read((tx) =>
+      tx.query<{ tenant: string }>(
+        `SELECT DISTINCT tenant FROM anchor_deletions
+         WHERE entry::jsonb ->> 'state' = 'pending' AND (entry::jsonb ->> 'dueAt') <= $1
+         ORDER BY tenant`,
+        [now],
+      ),
+    );
+    return r.rows.map((x) => x.tenant as TenantId);
   }
 
   async tenant(id: TenantId): Promise<TenantEntry | undefined> {

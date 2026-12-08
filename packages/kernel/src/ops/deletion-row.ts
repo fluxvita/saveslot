@@ -11,9 +11,9 @@
 //
 // This version reads a row only when nothing was done on it after its earliest deletion event
 // (`ops_after_deletion`): an operation after a deletion or a cancellation meets it as L of the
-// conflict criterion, which neither the write path nor this replay reads yet. A deletion carried
-// out (`deletion.executed`) is not applied yet: a row one touched is refused
-// (`executed_deletion_on_row`).
+// conflict criterion, which neither the write path nor this replay reads yet. A row a deletion
+// carried out (`deletion.executed`) touched is refused (`executed_deletion_on_row`): this replay
+// does not read its erased stretch.
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { readCitations, takenAway } from "../delete/taken.ts";
@@ -25,6 +25,7 @@ import {
   decodeDeletionRecords,
   decodeRecords,
   type RowContext,
+  restatementBlocks,
   type StoredEvent,
 } from "../write/record.ts";
 
@@ -136,8 +137,19 @@ export function rowInputs(
   // not the row's operations. An item.refreshed re-giving candidates is one of them.
   const deletionOps = new Set(prior.events.map((e) => e.header.seq as number));
   const own = events.filter((e) => !deletionOps.has(e.header.op ?? e.header.seq));
-  const records = decodeRecords(ctx, own);
   const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+  // A deletion carried out on the row: refused before anything is decoded, as a block its
+  // tombstone cleared can no longer be read.
+  const executed = prior.events.find((e) => {
+    if (e.header.type !== "deletion.executed") return false;
+    const positions = (e.blocks["positions"] ?? []) as { seq: number }[];
+    return positions.some((p) => rowSeqs.has(p.seq));
+  });
+  if (executed !== undefined) {
+    const t = executed.blocks["target"] as { deletion?: string } | undefined;
+    return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
+  }
+  const records = decodeRecords(ctx, own);
   const decoded = decodeDeletionRecords(ctx, prior.events).filter(
     (r): r is DeletionRecord | CancellationRecord =>
       r.kind === "deletion" || r.kind === "cancellation",
@@ -149,15 +161,6 @@ export function rowInputs(
     onRow(r.restated).length > 0 ||
     (r.kind === "deletion" && r.positions.some((p) => rowSeqs.has(p.seq)));
   const touchedBy = decoded.filter(listsRow).map((r) => r.event);
-  const executed = prior.events.find((e) => {
-    if (e.header.type !== "deletion.executed") return false;
-    const positions = (e.blocks["positions"] ?? []) as { seq: number }[];
-    return positions.some((p) => rowSeqs.has(p.seq));
-  });
-  if (executed !== undefined) {
-    const t = executed.blocks["target"] as { deletion?: string } | undefined;
-    return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
-  }
   const first = touchedBy.length === 0 ? undefined : Math.min(...touchedBy);
   if (first !== undefined) {
     const after = own.find((e) => (e.header.op ?? e.header.seq) > first);
@@ -169,8 +172,33 @@ export function rowInputs(
   const pending = prior.deletions.filter((d) => stateOf(d) === "pending");
   const pendingBefore = new Set(pending.flatMap((d) => [...d.deleted]));
   const idOf = (r: DeletionRecord) => r.id;
+  // With a deletion being cancelled, the restatements the other pending deletions list do not
+  // become readable again (09 §5.9 `deletion.cancelled`): they are cleared when those are carried
+  // out, so an item's last given block, which rule 1 compares with, is never one of them. Such a
+  // pending deletion lists a restatement without giving its item again when the item was absent at
+  // its confirmation (the deletion now cancelled took it away): left out, the item is restated.
+  const unreadable = new Set<string>();
+  if (cancelling !== undefined) {
+    const stillPending = new Set(pending.map((d) => d.id));
+    for (const r of decoded) {
+      if (r.kind !== "deletion" || !stillPending.has(idOf(r))) continue;
+      for (const x of r.positions) unreadable.add(`${x.seq} ${x.path}`);
+    }
+  }
+  // An event's restatements that can be read: decoded from its blocks with their `k`, the block
+  // named by each, so that the filter goes by the block itself.
+  const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
+  const readable = (r: DeletionRecord | CancellationRecord): readonly Restatement[] => {
+    if (unreadable.size === 0) return r.restated;
+    const e = eventAt.get(r.event);
+    if (e === undefined) throw new Error(`no event ${r.event} for its own record`);
+    return restatementBlocks(ctx, e.blocks)
+      .filter((x) => !unreadable.has(`${r.event} restated/${x.k}`))
+      .map((x) => x.restatement);
+  };
   const latestWith = (skipPending: boolean): LatestGiven => {
     const gone = skipPending ? new Set<string>() : pendingBefore;
+    const reading = !skipPending && unreadable.size > 0;
     let m: Map<string, GivenBlock[]> = new Map(
       [...givenByRecords(records)].filter(([et]) => !gone.has(et)),
     );
@@ -185,7 +213,7 @@ export function rowInputs(
         )
           continue;
       }
-      m = overlay(m, onRow(r.restated), gone, records);
+      m = overlay(m, onRow(reading ? readable(r) : r.restated), gone, records);
     }
     return m;
   };

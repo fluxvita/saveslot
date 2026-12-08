@@ -40,8 +40,16 @@ import { decodeColumns, type NormalizedField, type NormalizedPremise } from "../
 import type { ReadTx } from "../store/ports.ts";
 import { type RestorePoint, restoreAt, seenOfVer } from "../store/restore-point.ts";
 import { dateInZone, type Interval, type IntervalSet, nextDay, startOfDay } from "../time/index.ts";
+import {
+  changesIn,
+  readableAfter,
+  rowChangedAfter,
+  stretchesOf,
+  stretchOf,
+  touchedIn,
+} from "./erased-versions.ts";
 import { entitiesByKey } from "./keys.ts";
-import { rowTable, rowVersionsEver } from "./reads.ts";
+import { deletionChanges, rowTable, rowVersions, rowVersionsEver } from "./reads.ts";
 
 /** How many declarations in force may point at one target (02-integrity «上限»). */
 let fanInLimit = 1000;
@@ -390,6 +398,11 @@ export async function resolvePremises(
       };
     // The version seen. A row this request creates: the request's own, at its end; no ver to give.
     const versions = own ? new Set<number>() : await rowVersionsEver(tx, t.id, id);
+    // An operation in one of the row's erased stretches that touched it is one of its versions
+    // too (the decision on the version table after erasure, §7, fifth point, as the first).
+    if (!own)
+      for (const v of await touchedIn(tx, t.id, id, await stretchesOf(tx, t.id, id)))
+        versions.add(v);
     let ver: ResolvedPremise["ver"];
     if (own) {
       if (p.ver !== undefined)
@@ -459,7 +472,54 @@ async function stateWhenWritten(
   // Where the ver reads (04-contract §15): its own operation, or the restore point.
   const from =
     seenOfVer({ op: r.ver.op, restoreCount: r.ver.restore_count }, ctx.current)?.seen ?? r.ver.op;
-  const later = [...versions].filter((v) => v > from).sort((a, b) => a - b);
+  // Seen in one of the row's erased stretches (the decision on the version table after erasure,
+  // §7, fifth point): its values there are not readable to compare. Current (nothing changed the
+  // row after it): current; else changed, from the stretch's end, the confirmation.
+  const stretches = await stretchesOf(tx, t.id, id);
+  const stretch = stretchOf(stretches, from);
+  if (stretch !== undefined) {
+    const now = await rowVersions(tx, verTableOf(t), id);
+    if (!(await rowChangedAfter(tx, t.id, id, now, stretches, from))) return r;
+    const since = readableAfter(stretches, from) as number;
+    return { ...r, state: "changed", reason: "deleted", since: since as OpNumber };
+  }
+  // Seen before a stretch: the row's versions inside one have no cells to read the values at
+  // (01-objects «版本标记 `ver`»: changes outside the stretch are told from the cells as before);
+  // the values after it are read at the versions after it, its end c one of them when it is.
+  const later = [...versions]
+    .filter((v) => v > from && stretchOf(stretches, v) === undefined)
+    .sort((a, b) => a - b);
+  // A deletion confirmation or cancellation that lists the row only as `sources_changed` is not a
+  // change of it (01-objects «版本标记 `ver`»), even where the values left on a row revoked before
+  // and after it differ (02-integrity: a version seen that is the revoke itself stays current).
+  if (later.length > 0) {
+    const deletions = new Set(
+      (
+        await tx.query<{ seq: unknown }>(
+          `SELECT seq FROM events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+          [later] as never,
+        )
+      ).rows.map((x) => Number(x.seq)),
+    );
+    if (deletions.size > 0) {
+      const changed = new Set(
+        (await deletionChanges(tx, id, from, Math.max(...later) + 1)).map((d) => d.op),
+      );
+      for (let i = later.length - 1; i >= 0; i--)
+        if (deletions.has(later[i] as number) && !changed.has(later[i] as number))
+          later.splice(i, 1);
+    }
+  }
+  // A change inside a stretch after the version seen (told from the event heads there,
+  // `changesIn`): its values are read where they are readable again, at the end of the stretches
+  // holding it (`readableAfter`: c, or a later c where two deletions' stretches overlap), and the
+  // change is taken to start there, as for a version seen inside one (02-integrity
+  // «所见版本落在已执行的删除抹掉的段里»).
+  for (const op of await changesIn(tx, t.id, id, stretches, from)) {
+    const end = readableAfter(stretches, op);
+    if (end !== undefined && !later.includes(end)) later.push(end);
+  }
+  later.sort((a, b) => a - b);
   if (later.length === 0) return r;
   const scope = scopeOf(r, t, ctx);
   const read = (v: number) => stateAt(tx, t, id, v, { decode: decodeColumns });

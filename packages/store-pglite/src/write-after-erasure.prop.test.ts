@@ -1,0 +1,1367 @@
+// The write side after deletions are carried out, over random histories (01-objects «版本标记 `ver`»,
+// "After a deletion is executed: a `ver` inside the erased stretch"; 02-integrity-and-records
+// «所见版本落在已执行的删除抹掉的段里»; 04-contract §2, the fallback). One row (an entity on a
+// state table) gets a short random history: changes from the current `ver` or from a stale one
+// (candidates), same-value corroborations from another source, whole revokes and their undo, by two
+// writers, each step on a statement of its own. One or two steps' statements are deleted: all the
+// deletions confirmed, then all carried out (two on the row give overlapping stretches). Then for
+// every `ver` the row ever had (every one a receipt returned for it, every operation number in
+// [o, c] of its erased stretches, and each c), two probes:
+//
+// - a write with that `ver` (to each field in turn): the same answer without the deletions carried
+//   out and with them, but for the exceptions the spec names, recognized by their shape: exception
+//   one (an operation in a stretch that opened no cell: `not_this_target` before, a version after),
+//   exception two (only writes that opened no cell after the version seen, some in a stretch:
+//   every field `applied` before, `applied` with `merged: true` after), and a c outside every
+//   stretch that was no change of the row (`not_this_target` before, the row's version after);
+// - a premise on that `ver`, declared by a write to another row: inside a stretch never "changed"
+//   before and "current" after, and "changed" after is `deleted`, from the end of the stretches
+//   that run together from it; outside every stretch the same answer, but that `since` may move to
+//   such an end, `deleted`, when the row changed inside a stretch after the version seen.
+//
+// Then, the same way: a write with no `ver` taking each writer's own last write, and one taking a
+// read by a third connection; and the `ver` that read gives (the same, or c after the execution:
+// "a touched row's is at least c"). After the execution, in most samples, a write after c, from the
+// `ver` a read gives: answered with a code, the probes around it replayed the same, and, where
+// the kernel answers the same step after the confirmations only, the same answer there.
+//
+// Each probe is a write rolled back (its transaction ends in an error the probe throws itself), so
+// every probe sees the same storage. The executed log is replayed into an empty store
+// (`reconcileLog`): no mismatch, and the same answers there. Each run starts from an empty storage.
+// A deletion this version refuses is counted and the sample skipped; most samples must reach the
+// carried-out deletions, and each shape above a minimum count in a run. Fictional names.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  flushReads,
+  previewDeletion,
+  query,
+  type ReadTx,
+  reconcileLog,
+  schemaDraft,
+  type TenantStore,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { propRuns } from "@fluxvita/saveslot-reference/testing";
+import fc from "fast-check";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 600_000;
+const TENANT = `tn_${"7".repeat(26)}`;
+const ACTORS = [`u_${"1".repeat(26)}`, `u_${"2".repeat(26)}`] as const;
+const U = ACTORS[0];
+
+type Kind = "timeless" | "event" | "state";
+const TABLES = {
+  timeless: {
+    name: "lunches",
+    kind: "base",
+    description: "one row per lunch",
+    time: { type: "none" },
+    fields: [
+      { name: "amount", type: "text", required: true, description: "what it cost" },
+      { name: "place", type: "text", description: "where" },
+    ],
+  },
+  event: {
+    name: "dinners",
+    kind: "base",
+    description: "one row per dinner",
+    time: { type: "event", field: "day" },
+    fields: [
+      { name: "day", type: "date", required: true, description: "the day" },
+      { name: "amount", type: "text", description: "what it cost" },
+      { name: "place", type: "text", description: "where" },
+    ],
+  },
+  state: {
+    name: "budgets",
+    kind: "base",
+    description: "a budget over time",
+    time: { type: "state", granularity: "date" },
+    fields: [
+      { name: "amount", type: "text", required: true, description: "how much" },
+      { name: "place", type: "text", description: "where it is spent" },
+    ],
+  },
+} as const;
+const FIELDS = ["amount", "place"] as const;
+const FROM = "2026-11-01";
+
+let s: ReusableStore;
+let scratch: ReusableStore;
+/** The store the helpers below read and write: `s`, or `scratch` once a log is replayed into it. */
+let cur: TenantStore;
+let dir: string;
+let anchor: AnchorStore;
+let minute = 0;
+const START = Date.parse("2026-11-10T08:00:00.000Z");
+const now = () => new Date(START + ++minute * 60_000).toISOString();
+const ctx = (actor: string = U) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: now(),
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const wr = (params: unknown, actor: string = U): Promise<Any> => write(cur, ctx(actor), params);
+const rows = async (q: string, params: unknown[] = []) =>
+  (await cur.read((tx: ReadTx) => tx.query(q, params as never))).rows as Record<string, unknown>[];
+const sourceId = async (text: string) =>
+  (
+    await rows(
+      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND c.body LIKE $1`,
+      [`%${JSON.stringify(text)}%`],
+    )
+  )[0]?.["source_id"] as string;
+let handles = 0;
+const deleteSaid = async (text: string): Promise<Any> => {
+  const { binding } = (await previewDeletion(cur, { sources: [await sourceId(text)] })) as Any;
+  if (binding === undefined) throw Object.assign(new Error("no binding"), { code: "no_binding" });
+  return confirmDeletion(cur, anchor, ctx(), { binding, handle: `dc_${++handles}` });
+};
+const execute = (id: string) =>
+  executeDeletion(cur, anchor, { tenant: TENANT as never, id, now: now() });
+
+/** An empty storage with the slot. */
+async function fresh() {
+  await s.reset();
+  cur = s.store;
+  minute = 0;
+  handles = 0;
+  rmSync(dir, { recursive: true, force: true });
+  dir = mkdtempSync(join(tmpdir(), "saveslot-write-after-erasure-prop-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(cur, ctx());
+  await schemaDraft(cur, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [TABLES.timeless, TABLES.event, TABLES.state],
+    },
+  });
+}
+
+const ROLLBACK = Symbol("rollback");
+/** `p`'s answer, every write it makes rolled back: the storage as it was. */
+async function dry<R>(p: () => Promise<R>): Promise<R> {
+  const store = cur as Any;
+  const real = store.write;
+  store.write = <V>(fn: (tx: unknown) => Promise<V>) => {
+    let got: { v: V } | undefined;
+    return real
+      .call(store, async (tx: unknown) => {
+        got = { v: await fn(tx) };
+        throw ROLLBACK;
+      })
+      .catch((e: unknown) => {
+        if (e === ROLLBACK && got !== undefined) return got.v;
+        throw e;
+      });
+  };
+  try {
+    return await p();
+  } finally {
+    store.write = real;
+  }
+}
+
+/** What a write answered, for comparing: its fields' results (with `merged`), or its error. */
+async function answer(p: () => Promise<Any>): Promise<Any> {
+  try {
+    const r = await p();
+    return {
+      ops: (r.ops as Any[]).map((o) => ({
+        fields: Object.fromEntries(
+          Object.entries(o.fields ?? {}).map(([k, v]) => [
+            k,
+            (Array.isArray(v) ? v : [v])
+              .map((x: Any) => `${x.result}${x.merged === true ? "+merged" : ""}`)
+              .join(","),
+          ]),
+        ),
+      })),
+    };
+  } catch (e) {
+    const x = e as Any;
+    return x.code === undefined
+      ? { thrown: String(e) }
+      : { error: x.code, reason: x.detail?.reason };
+  }
+}
+
+// ---- histories ----
+
+type Step =
+  | {
+      readonly k: "update";
+      readonly field: 0 | 1;
+      readonly stale: number | null;
+      readonly by: 0 | 1;
+    }
+  | { readonly k: "corroborate"; readonly field: 0 | 1; readonly by: 0 | 1 }
+  | { readonly k: "revoke"; readonly by: 0 | 1 }
+  | { readonly k: "undo"; readonly by: 0 | 1 };
+
+const by = fc.constantFrom<0 | 1>(0, 1);
+const field = fc.constantFrom<0 | 1>(0, 1);
+const step: fc.Arbitrary<Step> = fc.oneof(
+  {
+    weight: 4,
+    arbitrary: fc.record({
+      k: fc.constant("update" as const),
+      field,
+      stale: fc.constant(null),
+      by,
+    }),
+  },
+  {
+    weight: 4,
+    arbitrary: fc.record({ k: fc.constant("update" as const), field, stale: fc.nat(6), by }),
+  },
+  { weight: 3, arbitrary: fc.record({ k: fc.constant("corroborate" as const), field, by }) },
+  { weight: 1, arbitrary: fc.record({ k: fc.constant("revoke" as const), by }) },
+  { weight: 1, arbitrary: fc.record({ k: fc.constant("undo" as const), by }) },
+);
+/** A write after the execution of the deletions (after c). */
+type Post = { readonly field: 0 | 1; readonly by: 0 | 1 };
+const sample = fc.record({
+  kind: fc.constantFrom<Kind>("timeless", "event", "state"),
+  steps: fc.array(step, { minLength: 2, maxLength: 6 }),
+  // One or two steps whose statements are deleted (two on one row: overlapping stretches).
+  deleted: fc
+    .tuple(
+      // A third of the time the insert's: a stretch from the row's start, every later ver in it.
+      fc.oneof({ weight: 1, arbitrary: fc.constant(0) }, { weight: 2, arbitrary: fc.nat() }),
+      fc.option(fc.nat(), { nil: undefined, freq: 2 }),
+    )
+    .map(([x, y]) => (y === undefined ? [x] : [x, y])),
+  post: fc.option(fc.record({ field, by }), { nil: undefined, freq: 3 }),
+});
+type Sample = {
+  readonly kind: Kind;
+  readonly steps: readonly Step[];
+  readonly deleted: readonly number[];
+  readonly post: Post | undefined;
+};
+
+/** A step as the history wrote it: its operation number, and whether it opened a cell. */
+interface Done {
+  readonly i: number;
+  readonly text: string;
+  readonly seq: number;
+  readonly ver: string | undefined;
+  /** Who wrote it. */
+  readonly by: string;
+  /**
+   * A `write.base` on the row that opened no cell (01-objects «版本标记 `ver`», exception one): its
+   * receipt's `ver` is not its own operation (a candidate, a corroboration, an undo that changed
+   * nothing).
+   */
+  readonly noCell: boolean;
+}
+
+interface Built {
+  readonly table: string;
+  readonly key: "row" | "entity";
+  readonly id: string;
+  readonly other: { id: string; ver: string };
+  readonly done: readonly Done[];
+  readonly failed: number;
+}
+
+const target = (key: "row" | "entity", id: string) => ({ [key]: id });
+
+/** Writes the history; the deleted step is chosen by the caller among `done`. */
+async function history(kind: Kind, steps: readonly Step[]): Promise<Built> {
+  const table = TABLES[kind].name;
+  const key = kind === "state" ? "entity" : "row";
+  const valid = kind === "state" ? { valid_from: FROM } : {};
+  const first = (amount: string, place: string | undefined) =>
+    kind === "event"
+      ? { day: "2026-11-01", amount, ...(place !== undefined ? { place } : {}) }
+      : { amount, ...(place !== undefined ? { place } : {}) };
+  // Another row first, to declare premises from; its own statement, never deleted.
+  const o = await wr({
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "another one, 9" }],
+    ops: [{ intent: "insert", table, ...valid, set: first("9", undefined) }],
+  });
+  const other = { id: o.ops[0].target[key] as string, ver: o.ops[0].ver as string };
+  const done: Done[] = [];
+  const value: Record<string, string> = { amount: "12", place: "home" };
+  const r0 = await wr({
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "step 0: the first, 12 at home" }],
+    ops: [{ intent: "insert", table, ...valid, set: first("12", "home") }],
+  });
+  const id = r0.ops[0].target[key] as string;
+  done.push({
+    i: 0,
+    text: "step 0: the first, 12 at home",
+    seq: r0.seq,
+    ver: r0.ops[0].ver,
+    by: U,
+    noCell: false,
+  });
+  let failed = 0;
+  let lastRevoke: number | undefined;
+  for (const [j, st] of steps.entries()) {
+    const i = j + 1;
+    const latest = done[done.length - 1]?.ver;
+    const vers = done.map((d) => d.ver).filter((v): v is string => v !== undefined);
+    let text: string;
+    let params: unknown;
+    if (st.k === "update") {
+      const f = FIELDS[st.field];
+      const ver = st.stale === null ? latest : vers[st.stale % vers.length];
+      const v = `v${i}`;
+      text = `step ${i}: the ${f} is ${v}`;
+      params = {
+        sv: 1,
+        evidence: [{ kind: "user_message", text }],
+        ops: [{ intent: "update", table, ...target(key, id), ver, ...valid, set: { [f]: v } }],
+      };
+    } else if (st.k === "corroborate") {
+      const f = FIELDS[st.field];
+      text = `step ${i}: the ${f} is indeed ${value[f]}`;
+      params = {
+        sv: 1,
+        evidence: [{ kind: "user_message", text }],
+        ops: [
+          {
+            intent: "update",
+            table,
+            ...target(key, id),
+            ver: latest,
+            ...valid,
+            set: { [f]: value[f] },
+            evidence_by_field: { [f]: [0] },
+          },
+        ],
+      };
+    } else if (st.k === "revoke") {
+      text = `step ${i}: there was none`;
+      params = {
+        sv: 1,
+        evidence: [{ kind: "user_message", text }],
+        ops: [{ intent: "revoke", table, ...target(key, id), ver: latest }],
+      };
+    } else {
+      text = `step ${i}: there was one after all`;
+      params = {
+        sv: 1,
+        evidence: [{ kind: "user_message", text }],
+        ops: [{ table, ...target(key, id), ver: latest, revert: { undo: lastRevoke ?? 1 } }],
+      };
+    }
+    try {
+      const r = await wr(params, ACTORS[st.by]);
+      if (r.seq === undefined) {
+        failed++;
+        continue;
+      }
+      const results = Object.values(r.ops[0].fields ?? {}).flatMap((v: Any) =>
+        (Array.isArray(v) ? v : [v]).map((x: Any) => x.result as string),
+      );
+      const applied = results.includes("applied");
+      if (st.k === "update" && applied) value[FIELDS[st.field]] = `v${i}`;
+      if (st.k === "revoke") lastRevoke = r.seq;
+      done.push({
+        i,
+        text,
+        seq: r.seq,
+        ver: r.ops[0].ver,
+        by: ACTORS[st.by],
+        noCell: r.ops[0].ver !== `v${r.seq}.0`,
+      });
+    } catch {
+      failed++;
+    }
+  }
+  return { table, key, id, other, done, failed };
+}
+
+// ---- probes ----
+
+/** A write with `ver`, setting `f`. */
+const writeWith = (b: Built, ver: string, f: string) =>
+  answer(() =>
+    dry(() =>
+      wr({
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "a probe" }],
+        ops: [
+          {
+            intent: "update",
+            table: b.table,
+            ...target(b.key, b.id),
+            ver,
+            ...(b.key === "entity" ? { valid_from: FROM } : {}),
+            set: { [f]: "probed" },
+          },
+        ],
+      }),
+    ),
+  );
+
+/** The premise on `ver`, declared by a write to the other row. */
+const premiseOn = async (b: Built, ver: string): Promise<Any> => {
+  try {
+    const r = await dry(() =>
+      wr({
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "10, as the first still stands" }],
+        ops: [
+          {
+            intent: "update",
+            table: b.table,
+            ...target(b.key, b.other.id),
+            ver: b.other.ver,
+            ...(b.key === "entity" ? { valid_from: FROM } : {}),
+            set: { amount: "10" },
+            premises: [{ table: b.table, ...target(b.key, b.id), ver }],
+          },
+        ],
+      }),
+    );
+    const p = r.ops[0].premises?.[0];
+    return { state: p?.state, since: p?.since, reason: p?.reason };
+  } catch (e) {
+    return (e as Any).code === undefined
+      ? { thrown: String(e) }
+      : { error: (e as Any).code, reason: (e as Any).detail?.reason };
+  }
+};
+
+type Answers = Record<string, { write: Record<string, Any>; premise: Any }>;
+const probeAll = async (b: Built, vers: readonly string[]): Promise<Answers> => {
+  const out: Answers = {};
+  for (const v of vers) {
+    const w: Record<string, Any> = {};
+    for (const f of FIELDS) w[f] = await writeWith(b, v, f);
+    out[v] = { write: w, premise: await premiseOn(b, v) };
+  }
+  return out;
+};
+
+// ---- reads and the fallback ----
+
+/** Reads the row's `ver` as it was given before (a separate connection does the reading). */
+const READER = `u_${"3".repeat(26)}`;
+const flush = () =>
+  flushReads(
+    cur,
+    createOpsContext({
+      tenant: TENANT,
+      actor: "system",
+      trigger: "flushReads",
+      task: "w",
+      visibility: { kind: "all" },
+      idempotency_window: 600_000,
+      idempotency_key_window: 86_400_000,
+      now: now(),
+      confirmation: null,
+    }),
+  );
+
+/** The `ver` a read of the table gives for the row, read by `READER`, the read kept. */
+const readVer = async (b: Built): Promise<string> => {
+  try {
+    const r = (await query(cur, ctx(READER), { table: b.table })) as Any;
+    await flush();
+    const row = (r.rows as Any[]).find((y) => (y.row ?? y.entity) === b.id);
+    return row === undefined ? "no row" : String(row.ver);
+  } catch (e) {
+    return `error ${(e as Any).code ?? String(e)}/${(e as Any).detail?.reason ?? ""}`;
+  }
+};
+
+/** A write with no `ver` by `actor` (04-contract §2, the fallback). */
+const writeNoVer = (b: Built, actor: string) =>
+  answer(() =>
+    dry(() =>
+      wr(
+        {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "a probe with no ver" }],
+          ops: [
+            {
+              intent: "update",
+              table: b.table,
+              ...target(b.key, b.id),
+              ...(b.key === "entity" ? { valid_from: FROM } : {}),
+              set: { amount: "fell back" },
+            },
+          ],
+        },
+        actor,
+      ),
+    ),
+  );
+
+/** The fallbacks: each writer's own write, then a read by `READER` and its write. */
+const fallbacks = async (b: Built) => {
+  const own: Record<string, Any> = {};
+  for (const a of ACTORS) own[a] = await writeNoVer(b, a);
+  const read = await readVer(b);
+  return { own, read, fromRead: await writeNoVer(b, READER) };
+};
+
+// ---- the property ----
+
+const REFUSED = new Set([
+  "not_implemented",
+  "pending_deletion_target",
+  "executed_deletion_on_row",
+  "ops_after_deletion",
+]);
+const seen = {
+  samples: 0,
+  carried: 0,
+  refused: {} as Record<string, number>,
+  tables: { timeless: 0, event: 0, state: 0 } as Record<Kind, number>,
+  steps: { update: 0, stale: 0, corroborate: 0, revoke: 0, undo: 0, failed: 0 } as Record<
+    string,
+    number
+  >,
+  deletions: { one: 0, two: 0 },
+  /** Samples whose row has two stretches that overlap. */
+  overlapping: 0,
+  probed: 0,
+  inStretch: 0,
+  exceptionOne: 0,
+  exceptionTwo: 0,
+  cBecameVersion: 0,
+  /** Inside a stretch: current before the execution, changed after it. */
+  premiseCurrentToChanged: 0,
+  /** Outside every stretch: changed before and after, `since` moved to a stretch's end. */
+  premiseSinceMoved: 0,
+  fallbackOwn: 0,
+  fallbackOwnReadFirst: 0,
+  fallbackConfirmerMissedMore: 0,
+  fallbackExceptionTwo: 0,
+  fallbackRead: 0,
+  readVer: 0,
+  /** Reads that gave a deletion's c (no cell needed). */
+  readVerC: 0,
+  /** Reads that gave a version before the execution and a c, not a version then, after it. */
+  readVerBecameC: 0,
+  afterC: 0,
+  afterCCompared: 0,
+  afterCBefore: {} as Record<string, number>,
+};
+/**
+ * Disagreements gathered with their samples and failed at the end of the run (each counted by kind,
+ * the first ones whole), so that one run shows every history that reaches one: an answer that is no
+ * answer (an error without a code, thrown from inside the kernel), a premise "changed" before the
+ * execution and "current" after it, and a write refused `not_implemented` only after the execution.
+ * Any other difference fails at once and is shrunk.
+ */
+const gathered: { why: string; sample: Any }[] = [];
+
+const isErr = (a: Any, reason?: string) =>
+  a?.error !== undefined && (reason === undefined || a.reason === reason);
+const allFields = (a: Any, result: string) =>
+  a?.ops?.length === 1 &&
+  Object.values(a.ops[0].fields).length > 0 &&
+  Object.values(a.ops[0].fields).every((x) =>
+    String(x)
+      .split(",")
+      .every((y) => y === result),
+  );
+const opOf = (v: string) => Number(/^v(\d+)\./.exec(v)?.[1]);
+
+/** Fails with the whole sample and both answers in the message (an assertion's diff is cut). */
+const differs = (what: unknown): never => {
+  throw new Error(`answers differ: ${JSON.stringify(what)}`);
+};
+
+const RUNS = propRuns(40);
+/**
+ * The least each shape is reached in a run of `RUNS` samples: about half the least seen on the
+ * default seed and seeds 1 to 5 (a guard against the generator degrading, not coverage: the cases
+ * that must be covered are the fixed cases, here and in write-after-erasure.test.ts). Exception two is not
+ * here: some seeds reach it in no sample.
+ */
+const MIN = {
+  inStretch: 100,
+  exceptionOne: 15,
+  premiseCurrentToChanged: 1,
+  twoDeletions: 4,
+  overlapping: 4,
+  fallbackOwn: 2 * 30,
+  fallbackRead: 30,
+  afterC: 8,
+  afterCCompared: 3,
+};
+const SEED =
+  process.env["PROP_SEED"] !== undefined
+    ? Number(process.env["PROP_SEED"])
+    : process.env["PROP_COVERAGE"] === undefined
+      ? 20261206
+      : undefined;
+
+/** Confirms the deletion of each picked step's statement, in turn: their receipts. */
+const confirmAll = async (picks: readonly Done[]) => {
+  const out: Any[] = [];
+  for (const p of picks) out.push(await deleteSaid(p.text));
+  return out;
+};
+
+/** A write after the execution (after c), from the `ver` given. */
+const postStep = (b: Built, post: Post, ver: string) =>
+  wr(
+    {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: `after c: the ${FIELDS[post.field]} is late` }],
+      ops: [
+        {
+          intent: "update",
+          table: b.table,
+          ...target(b.key, b.id),
+          ver,
+          ...(b.key === "entity" ? { valid_from: FROM } : {}),
+          set: { [FIELDS[post.field]]: "late" },
+        },
+      ],
+    },
+    ACTORS[post.by],
+  );
+
+async function check({ kind, steps, deleted, post }: Sample) {
+  seen.samples++;
+  // With the deletions carried out first: their stretches tell which operation numbers to probe.
+  // All are confirmed, then all carried out (one on a row an executed deletion touched is refused).
+  await fresh();
+  const a = await history(kind, steps);
+  const picks = [...new Set(deleted.map((d) => d % a.done.length))]
+    .sort((x, y) => x - y)
+    .map((i) => a.done[i] as Done);
+  let receipts: Any[];
+  try {
+    receipts = await confirmAll(picks);
+    for (const r of receipts) await execute(r.deletion.id);
+  } catch (e) {
+    const code = (e as Any).code ?? "?";
+    const reason = (e as Any).detail?.reason ?? "";
+    if (REFUSED.has(code) || REFUSED.has(reason) || code === "no_binding") {
+      const k = `${code}/${reason}`;
+      seen.refused[k] = (seen.refused[k] ?? 0) + 1;
+      return;
+    }
+    throw e;
+  }
+  seen.carried++;
+  seen.tables[kind]++;
+  if (picks.length > 1) seen.deletions.two++;
+  else seen.deletions.one++;
+  for (const st of steps) {
+    const k = st.k === "update" && st.stale !== null ? "stale" : st.k;
+    seen.steps[k] = (seen.steps[k] ?? 0) + 1;
+  }
+  seen.steps["failed"] = (seen.steps["failed"] ?? 0) + a.failed;
+  const cs = receipts.map((r) => r.seq as number);
+  const C = new Set(cs);
+  const maxC = Math.max(...cs);
+  const stretches = (
+    await rows(
+      "SELECT rec_from::int AS o, rec_to::int AS c FROM erased_stretches WHERE row_id = $1 ORDER BY rec_from",
+      [a.id],
+    )
+  ).map((x) => ({ o: Number(x["o"]), c: Number(x["c"]) }));
+  if (stretches.some((x, i) => stretches.some((y, j) => i < j && y.o < x.c && x.o < y.c)))
+    seen.overlapping++;
+  const inStretch = (n: number) => stretches.some((st) => n >= st.o && n < st.c);
+  /** The end of the stretches that run together from the one `n` is in (`readableAfter`). */
+  const readableAfter = (n: number): number | undefined => {
+    let end = stretches.find((st) => n >= st.o && n < st.c)?.c;
+    if (end === undefined) return undefined;
+    for (;;) {
+      const e: number = end;
+      const next: { o: number; c: number } | undefined = stretches.find(
+        (st) => e >= st.o && e < st.c,
+      );
+      if (next === undefined) return end;
+      end = next.c;
+    }
+  };
+  const vers = new Set<string>();
+  for (const d of a.done) if (d.ver !== undefined) vers.add(d.ver);
+  for (const st of stretches) for (let n = st.o; n <= st.c; n++) vers.add(`v${n}.0`);
+  for (const c of cs) vers.add(`v${c}.0`);
+  const list = [...vers].sort((x, y) => opOf(x) - opOf(y));
+  const after = await probeAll(a, list);
+  // The executed log replayed into an empty store: no mismatch, and the same answers there.
+  await scratch.reset();
+  const r = await reconcileLog({ live: s.store, scratch: scratch.store });
+  expect(r.mismatches).toEqual([]);
+  cur = scratch.store;
+  const replayed = await probeAll(a, list);
+  const fbReplayed = await fallbacks(a);
+  cur = s.store;
+  expect(replayed).toEqual(after);
+  const fbAfter = await fallbacks(a);
+
+  // A write after c, after the execution: answered with a code, and replayed the same.
+  let postAfter: Any;
+  if (post !== undefined) {
+    const from = fbAfter.read.startsWith("v") ? fbAfter.read : `v${maxC}.0`;
+    let p: Any = {};
+    postAfter = await answer(async () => {
+      p = await postStep(a, post, from);
+      return p;
+    });
+    if (postAfter.thrown !== undefined)
+      gathered.push({
+        why: "thrown write after c",
+        sample: { kind, steps, picks, post, postAfter },
+      });
+    const around = [
+      ...new Set(
+        [
+          p.ops?.[0]?.ver,
+          p.seq !== undefined ? `v${p.seq}.0` : undefined,
+          from,
+          `v${maxC}.0`,
+        ].filter((v): v is string => typeof v === "string"),
+      ),
+    ];
+    const live = await probeAll(a, around);
+    for (const [v, x] of Object.entries(live))
+      for (const y of [...Object.values(x.write), x.premise])
+        if (y?.thrown !== undefined)
+          gathered.push({ why: "thrown after c", sample: { kind, steps, picks, post, v, y } });
+    await scratch.reset();
+    const r2 = await reconcileLog({ live: s.store, scratch: scratch.store });
+    expect(r2.mismatches).toEqual([]);
+    cur = scratch.store;
+    const again = await probeAll(a, around);
+    cur = s.store;
+    expect(again).toEqual(live);
+    seen.afterC++;
+  }
+
+  // Without the deletions carried out.
+  await fresh();
+  const b = await history(kind, steps);
+  expect(b.done.map((d) => [d.seq, d.ver, d.noCell])).toEqual(
+    a.done.map((d) => [d.seq, d.ver, d.noCell]),
+  );
+  const receiptsB = await confirmAll(picks);
+  expect(receiptsB.map((x) => x.seq)).toEqual(cs);
+  const before = await probeAll(b, list);
+  const fbBefore = await fallbacks(b);
+  if (post !== undefined) {
+    // The same step after the confirmations only, from the `ver` a read gives there: where the
+    // kernel answers it, the same answer as after the execution.
+    const from = fbBefore.read.startsWith("v") ? fbBefore.read : `v${maxC}.0`;
+    const postBefore = await answer(() => postStep(b, post, from));
+    const k =
+      postBefore.ops !== undefined ? "answered" : `${postBefore.error}/${postBefore.reason}`;
+    seen.afterCBefore[k] = (seen.afterCBefore[k] ?? 0) + 1;
+    // Only from a `ver` a read gave on both sides: c itself is not the row's version before the
+    // execution when the deletion was no change of it.
+    const bothRead = fbBefore.read.startsWith("v") && fbAfter.read.startsWith("v");
+    if (bothRead) seen.afterCCompared++;
+    if (bothRead && JSON.stringify(postBefore) !== JSON.stringify(postAfter))
+      differs({
+        kind,
+        steps,
+        deleted: picks.map((d) => d.i),
+        cs,
+        stretches,
+        why: "write after c",
+        post,
+        read: [fbBefore.read, fbAfter.read],
+        before: postBefore,
+        after: postAfter,
+      });
+  }
+
+  const noCellAt = new Set(a.done.filter((d) => d.noCell).map((d) => d.seq));
+  const marks = [...a.done.map((d) => d.seq), ...cs];
+  const ctxt0 = { kind, steps, deleted: picks.map((p) => p.i), cs, stretches };
+  for (const v of list) {
+    seen.probed++;
+    const n = opOf(v);
+    const inside = inStretch(n);
+    if (inside) seen.inStretch++;
+    // c, outside every stretch: not a version before when the deletion was no change of the row,
+    // the row's version after (01-objects «版本标记 `ver`»: "The `ver` a read returns ... a touched
+    // row's is at least c"). Not a `ver` the row had before.
+    const cOutside = C.has(n) && !inside;
+    const ctxt = { ...ctxt0, ver: v };
+    for (const f of FIELDS) {
+      const x = before[v]?.write[f];
+      const y = after[v]?.write[f];
+      if (x?.thrown !== undefined || y?.thrown !== undefined) {
+        gathered.push({ why: `thrown ${f}`, sample: { ...ctxt, field: f, before: x, after: y } });
+        continue;
+      }
+      if (JSON.stringify(x) === JSON.stringify(y)) continue;
+      // Exception one: an operation in the stretch that opened no cell; a deletion confirmation
+      // there listing the row (01-objects «版本标记 `ver`»: a version whatever the outcome) that
+      // opened none (listed as sources_changed, no cell) among them.
+      if (
+        inside &&
+        (noCellAt.has(n) || C.has(n)) &&
+        isErr(x, "not_this_target") &&
+        !isErr(y, "not_this_target")
+      ) {
+        seen.exceptionOne++;
+        continue;
+      }
+      if (cOutside && isErr(x, "not_this_target") && !isErr(y, "not_this_target")) {
+        seen.cBecameVersion++;
+        continue;
+      }
+      // Exception two: after the version seen, only writes that opened no cell, some of them in
+      // the stretches (outside them the cells are read as before: no change).
+      const later = a.done.filter((d) => d.seq > n);
+      const twoShape =
+        later.every((d) => noCellAt.has(d.seq)) &&
+        later.some((d) => inStretch(d.seq)) &&
+        allFields(x, "applied") &&
+        allFields(y, "applied+merged");
+      if (twoShape) {
+        seen.exceptionTwo++;
+        continue;
+      }
+      // 01-objects «版本标记 `ver`»: "the execution adds no `not_implemented` to it".
+      if (isErr(y, "not_implemented") && !isErr(x)) {
+        gathered.push({
+          why: "write gained not_implemented",
+          sample: { ...ctxt, field: f, before: x, after: y },
+        });
+        continue;
+      }
+      differs({ ...ctxt, field: f, before: x, after: y });
+    }
+    const p = before[v]?.premise;
+    const q = after[v]?.premise;
+    if (p?.thrown !== undefined || q?.thrown !== undefined) {
+      gathered.push({
+        why: "thrown premise",
+        sample: { ...ctxt, premise: { before: p, after: q } },
+      });
+    } else if (p?.state === "changed" && q?.state === "current") {
+      // 02-integrity «所见版本落在已执行的删除抹掉的段里»: "none goes from "changed" to "current"".
+      gathered.push({
+        why: "premise changed to current",
+        sample: { ...ctxt, premise: { before: p, after: q } },
+      });
+    } else if (JSON.stringify(p) !== JSON.stringify(q)) {
+      const becameVersion =
+        (cOutside || (inside && (noCellAt.has(n) || C.has(n)))) &&
+        isErr(p, "not_this_target") &&
+        !isErr(q, "not_this_target");
+      let ok: boolean;
+      if (inside) {
+        // 02-integrity «所见版本落在已执行的删除抹掉的段里»: more conservative, never less.
+        ok =
+          (p?.state === "current" && q?.state === "changed") ||
+          (p?.state === "changed" && q?.state === "changed") ||
+          becameVersion;
+        if (p?.state === "current" && q?.state === "changed") seen.premiseCurrentToChanged++;
+      } else {
+        // Outside every stretch the cells are read as before: the same answer, but that a change
+        // inside a stretch after the version seen is taken from that stretch's end, `deleted`.
+        const moved =
+          p?.state === "changed" &&
+          q?.state === "changed" &&
+          q.reason === "deleted" &&
+          marks.some((m) => m > n && inStretch(m) && readableAfter(m) === q.since);
+        if (moved) seen.premiseSinceMoved++;
+        ok = moved || becameVersion;
+      }
+      if (!ok) differs({ ...ctxt, premise: { before: p, after: q } });
+    }
+    // Inside a stretch, a premise "changed" after the execution is `deleted`, from the end of the
+    // stretches that run together from it.
+    if (inside && q?.state === "changed") {
+      if (q.since !== readableAfter(n) || q.reason !== "deleted")
+        differs({ ...ctxt, premise: q, want: `deleted, from ${readableAfter(n)}` });
+    }
+  }
+
+  // The fallback (04-contract §2): the same answer before and after the execution, but that a
+  // writer with a write inside a stretch, later than what it read, is asked to read first after it.
+  for (const actor of ACTORS) {
+    seen.fallbackOwn++;
+    const x = fbBefore.own[actor];
+    const y = fbAfter.own[actor];
+    if (JSON.stringify(x) === JSON.stringify(y)) continue;
+    const wroteInside = a.done.some((d) => inStretch(d.seq) && d.by === actor);
+    if (wroteInside && isErr(y, "no_read") && y.error === "read_first") {
+      seen.fallbackOwnReadFirst++;
+      continue;
+    }
+    // 04-contract §2: "Deletions the caller itself confirmed or cancelled within the stretch are
+    // not looked at: after the execution ... the fallback takes an earlier version, and it can
+    // only be judged to have missed more" (every deletion here is confirmed by `U`).
+    const missedMore =
+      isErr(y, "not_implemented") ||
+      (y?.ops !== undefined && Object.values(y.ops[0].fields).every((r) => r === "candidate"));
+    if (actor === U && cs.some((c) => inStretch(c)) && missedMore) {
+      seen.fallbackConfirmerMissedMore++;
+      continue;
+    }
+    // Exception two (01-objects «版本标记 `ver`»), for the version the fallback takes (the
+    // writer's own last write): only writes in the stretches that opened no cell after it.
+    const own = Math.max(...a.done.filter((d) => d.by === actor).map((d) => d.seq), 0);
+    const later = a.done.filter((d) => d.seq > own);
+    if (
+      later.every((d) => noCellAt.has(d.seq)) &&
+      later.some((d) => inStretch(d.seq)) &&
+      allFields(x, "applied") &&
+      allFields(y, "applied+merged")
+    ) {
+      seen.fallbackExceptionTwo++;
+      continue;
+    }
+    differs({ ...ctxt0, why: "fallback (own write)", actor, before: x, after: y });
+  }
+  seen.fallbackRead++;
+  if (JSON.stringify(fbBefore.fromRead) !== JSON.stringify(fbAfter.fromRead))
+    differs({
+      ...ctxt0,
+      why: "fallback (read)",
+      read: [fbBefore.read, fbAfter.read],
+      before: fbBefore.fromRead,
+      after: fbAfter.fromRead,
+    });
+  // The `ver` a read gives now (01-objects «版本标记 `ver`»: a deletion that changed the row is one
+  // of its versions, cell or not): the same without and with the execution, and replayed; but
+  // that "The `ver` a read returns is still taken from the cells of the version table: a touched
+  // row's is at least c after the execution", so a deletion that was no change of the row (not its
+  // version before) gives its c after.
+  seen.readVer++;
+  if (C.has(opOf(fbAfter.read))) seen.readVerC++;
+  if (fbBefore.read !== fbAfter.read) {
+    const atC =
+      C.has(opOf(fbAfter.read)) &&
+      (!fbBefore.read.startsWith("v") || opOf(fbAfter.read) > opOf(fbBefore.read));
+    if (!atC) differs({ ...ctxt0, why: "read ver", before: fbBefore.read, after: fbAfter.read });
+    seen.readVerBecameC++;
+  }
+  if (JSON.stringify(fbReplayed) !== JSON.stringify(fbAfter))
+    differs({ ...ctxt0, why: "replayed read or fallback", live: fbAfter, replayed: fbReplayed });
+}
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-write-after-erasure-prop-");
+  scratch = await openReusable("saveslot-write-after-erasure-prop-scratch-");
+  cur = s.store;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-write-after-erasure-prop-anchor-"));
+}, T);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+  rmSync(dir, { recursive: true, force: true });
+}, T);
+
+describe("a ver the row had: a write's and a premise's answer, without and with the deletions carried out", () => {
+  it(
+    "the same answer, but for exception one, exception two, c and a premise inside a stretch turning changed; the fallback and reads; replayed the same",
+    async () => {
+      await fc.assert(fc.asyncProperty(sample, check), {
+        numRuns: RUNS,
+        ...(SEED !== undefined ? { seed: SEED } : {}),
+        ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
+      });
+      const counts = JSON.stringify(seen);
+      const kinds: Record<string, number> = {};
+      for (const g of gathered)
+        kinds[`${g.why}, ${g.sample.kind}`] = (kinds[`${g.why}, ${g.sample.kind}`] ?? 0) + 1;
+      console.log(`write-after-erasure.prop: ${counts} gathered: ${JSON.stringify(kinds)}`);
+      // The first of each kind, whole.
+      const firsts = [...new Map(gathered.map((g) => [g.why, g] as const)).values()];
+      for (const g of firsts)
+        console.log(`write-after-erasure.prop gathered: ${JSON.stringify(g)}`);
+      expect({ gathered: kinds, first: firsts.slice(0, 2) }).toEqual({ gathered: {}, first: [] });
+      // The generator has not degraded: most samples reach the carried-out deletions, and each
+      // shape below is reached in a run.
+      const minima = {
+        carried: seen.carried * 2 > seen.samples,
+        inStretch: seen.inStretch >= MIN.inStretch,
+        exceptionOne: seen.exceptionOne >= MIN.exceptionOne,
+        premiseCurrentToChanged: seen.premiseCurrentToChanged >= MIN.premiseCurrentToChanged,
+        twoDeletions: seen.deletions.two >= MIN.twoDeletions,
+        overlapping: seen.overlapping >= MIN.overlapping,
+        fallbackOwn: seen.fallbackOwn >= MIN.fallbackOwn,
+        fallbackRead: seen.fallbackRead >= MIN.fallbackRead,
+        afterC: seen.afterC >= MIN.afterC,
+        afterCCompared: seen.afterCCompared >= MIN.afterCCompared,
+      };
+      expect({ minima, counts }).toEqual({
+        minima: Object.fromEntries(Object.keys(minima).map((k) => [k, true])),
+        counts,
+      });
+    },
+    T,
+  );
+});
+
+describe("a counterexample, as a fixed case", () => {
+  it(
+    "a premise on the ver before the stretch: an answer after the execution, not a thrown RangeError",
+    async () => {
+      // #10 a lunch, 12 at home; #13 the amount v1 (S), from #10. S deleted (c = 16, the amount 12
+      // again): the stretch is [13, 16). A premise on #10's ver, which is outside it.
+      const steps: Step[] = [{ k: "update", field: 0, stale: null, by: 0 }];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        expect(a.done.map((d) => d.seq)).toEqual([10, 13]);
+        const d = await deleteSaid((a.done[1] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return { premise: await premiseOn(a, a.done[0]?.ver as string), c: d.seq as number };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before).toEqual({ premise: { state: "current" }, c: 16 });
+      // 02-integrity «所见版本落在已执行的删除抹掉的段里»: current before may stay current or become
+      // changed; it is an answer either way.
+      expect(["current", "changed"]).toContain(after.premise.state);
+    },
+    T,
+  );
+
+  it(
+    "a premise on the row's revoke, the insert's statement deleted: current before the execution and after it",
+    async () => {
+      // #10 a lunch, 12 at home (S); #13 the amount v1; #16 the lunch revoked. S deleted (c = 19,
+      // outcome sources_changed): the stretch is [10, 19). A premise on #16's ver, inside it.
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: 0, by: 0 },
+        { k: "revoke", by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16]);
+        const d = await deleteSaid((a.done[0] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return { premise: await premiseOn(a, a.done[2]?.ver as string), c: d.seq as number };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      // 02-integrity «前提的校验»: the version seen is the revoke itself, "nothing has changed
+      // since"; 01-objects «版本标记 `ver`»: a deletion listing a row revoked before and after it
+      // only as `sources_changed` is not a change of it, even though the values left differ.
+      expect(before).toEqual({ premise: { state: "current" }, c: 19 });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "a premise on the row's revoke, then the revoke undone and the row revoked again: current as without the deletion, changed from c after its execution",
+    async () => {
+      // #10 a lunch, 12 at home (S); #13 the amount v1; #16 the lunch revoked; #19 the revoke
+      // undone; #22 revoked again. S deleted (c = 25, outcome sources_changed). A premise on #16's
+      // ver: #19 and #22 are changes of the row, the deletion is not.
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: 0, by: 0 },
+        { k: "revoke", by: 0 },
+        { k: "undo", by: 0 },
+        { k: "revoke", by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16, 19, 22]);
+        const d = await deleteSaid((a.done[0] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return { premise: await premiseOn(a, a.done[2]?.ver as string), c: d.seq as number };
+      };
+      const none = async () => {
+        await fresh();
+        const a = await history("timeless", steps);
+        return premiseOn(a, a.done[2]?.ver as string);
+      };
+      const without = await none();
+      const before = await run(false);
+      const after = await run(true);
+      // 02-integrity «`ver` 已过期时不拒绝»: revoked, live, revoked again with the values the same is a
+      // value that changed and changed back, so current, the deletion not a change either way. After
+      // the execution #16 lies in the stretch and #19, #22 changed the row after it: changed from c
+      // (02-integrity «所见版本落在已执行的删除抹掉的段里»), more conservative, never less.
+      const current = { state: "current", reason: undefined, since: undefined };
+      expect({ without, before: before.premise, after: after.premise }).toEqual({
+        without: current,
+        before: current,
+        after: { state: "changed", since: 25, reason: "deleted" },
+      });
+    },
+    T,
+  );
+
+  it(
+    "a premise seen before a stretch, the row changed inside it: changed before the execution, changed from c after it",
+    async () => {
+      // An event table. #10 a lunch (S0); #13 the amount v1, from #10; #16 the place corroborated
+      // (S2); #19 the place v3. S2 deleted (c = 22): the stretch is [16, 22), #19 in it. A premise
+      // on #13's ver, before the stretch: #19 changed the place after it.
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: null, by: 1 },
+        { k: "corroborate", field: 1, by: 1 },
+        { k: "update", field: 1, stale: null, by: 1 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("event", steps);
+        expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16, 19]);
+        const d = await deleteSaid((a.done[2] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return { premise: await premiseOn(a, a.done[1]?.ver as string), c: d.seq as number };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before).toEqual({
+        premise: { state: "changed", since: 19, reason: "update" },
+        c: 22,
+      });
+      // 01-objects «版本标记 `ver`»: a change inside the stretch is told from the event heads; its
+      // values are read again at c, and the change is taken from there (02-integrity
+      // «所见版本落在已执行的删除抹掉的段里»): still changed, never current.
+      expect(after).toEqual({ premise: { state: "changed", since: 22, reason: "deleted" }, c: 22 });
+    },
+    T,
+  );
+
+  it(
+    "an entity revoked, refilled, the revoke's undo changing nothing, the insert's statement deleted: the refill's ver missed the deletion, before the execution and after it",
+    async () => {
+      // A state table. #10 an entity from 2026-11-01, 12 at home (S); #13 revoked; #16 the amount v2
+      // from #13's ver (it lives again); #19 the undo of #13, which changes nothing (its receipt's
+      // ver stays #16). S deleted (c = 22, outcome resegmented): the stretch is [10, 22). A write
+      // with #16's ver.
+      const steps: Step[] = [
+        { k: "revoke", by: 0 },
+        { k: "update", field: 0, stale: null, by: 0 },
+        { k: "undo", by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("state", steps);
+        expect(a.done.map((d) => [d.seq, d.ver])).toEqual([
+          [10, "v10.0"],
+          [13, "v13.0"],
+          [16, "v16.0"],
+          [19, "v16.0"],
+        ]);
+        const d = await deleteSaid((a.done[0] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return { write: await writeWith(a, "v16.0", "amount"), c: d.seq as number };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      // 01-objects «版本标记 `ver`»: the confirmation (outcome resegmented) is a change of the entity,
+      // judged by its metadata alone, the same before and after its execution; a write with #16's
+      // ver missed it (07-scope-v1 §3.4), though the confirmation opened no cell before.
+      const missed = { write: { error: "internal", reason: "not_implemented" }, c: 22 };
+      expect(before).toEqual(missed);
+      expect(after).toEqual(missed);
+    },
+    T,
+  );
+});
+
+describe("two deletions on a row, the first only swapping a giver, inside the second's stretch", () => {
+  for (const kind of ["timeless", "event", "state"] as const)
+    it(
+      `${kind}: a write and a premise with the first confirmation's ver answer the same before and after both run`,
+      async () => {
+        // The row added (#10); the amount v1 (S1, #13); the amount corroborated (S2, #16). S1
+        // deleted (c1: the amount still given by S2, sources_changed, a cell opened: a version),
+        // then S2 (c2: the amount back, a change). Both confirmed, then both carried out: c1 lies
+        // in the second stretch. 01-objects «版本标记 `ver`»: a deletion in a stretch whose results
+        // list the row is one of its versions, whatever the outcome.
+        const steps: Step[] = [
+          { k: "update", field: 0, stale: null, by: 0 },
+          { k: "corroborate", field: 0, by: 0 },
+        ];
+        const run = async (carry: boolean) => {
+          await fresh();
+          const a = await history(kind, steps);
+          expect(a.done).toHaveLength(3);
+          const ds = [
+            await deleteSaid((a.done[1] as Done).text),
+            await deleteSaid((a.done[2] as Done).text),
+          ];
+          if (carry) for (const d of ds) await execute(d.deletion.id);
+          const [c1, c2] = ds.map((d) => Number(d.seq)) as [number, number];
+          return {
+            c2,
+            write: await writeWith(a, `v${c1}.0`, "amount"),
+            premise: await premiseOn(a, `v${c1}.0`),
+          };
+        };
+        const before = await run(false);
+        const after = await run(true);
+        expect(before).toEqual({
+          c2: before.c2,
+          write: { error: "internal", reason: "not_implemented" },
+          premise: { state: "changed", since: before.c2, reason: "deleted" },
+        });
+        expect(after).toEqual(before);
+      },
+      T,
+    );
+
+  it(
+    "a confirmation listing a revoked row as sources_changed: a version before (it opened a cell), and after inside the second stretch",
+    async () => {
+      // A lunch added (S0, #10); the amount v1 (S1, #13); its place corroborated by another writer
+      // (S2, #16); revoked (#19). S0 deleted (c1: the row revoked before and after, listed as
+      // sources_changed; `apply` posts it from the source table, so c1 opens a cell and is a
+      // version), then S2 (its stretch from #16 covers c1). Both confirmed, then both carried out.
+      // A confirmation listing the row as sources_changed with no cell of it was not found.
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: null, by: 0 },
+        { k: "corroborate", field: 1, by: 1 },
+        { k: "revoke", by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        expect(a.done).toHaveLength(4);
+        const ds = [
+          await deleteSaid((a.done[0] as Done).text),
+          await deleteSaid((a.done[2] as Done).text),
+        ];
+        if (carry) for (const d of ds) await execute(d.deletion.id);
+        const outcomes = await rows(
+          `SELECT seq, body FROM content WHERE path LIKE 'results/%/target' ORDER BY seq`,
+        );
+        return {
+          c1: Number(ds[0].seq),
+          outcomes: outcomes.map((x) => JSON.parse(x["body"] as string).outcome),
+          // A premise on the revoked row judges its ver as a write would (02-integrity «前提的校验»:
+          // a revoked target is written as usual); an update of it is refused as not found.
+          premise: await premiseOn(a, `v${ds[0].seq}.0`),
+          stretches: (await rows("SELECT rec_to FROM erased_stretches")).length,
+        };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before.outcomes[0]).toBe("sources_changed");
+      expect(before.premise).toEqual({ state: "current" });
+      // 01-objects «版本标记 `ver`»: a deletion in a stretch whose results list the row is one of its
+      // versions, whatever the outcome; nothing changed the row after it.
+      expect(after.stretches).toBe(2);
+      expect(after.premise).toEqual(before.premise);
+    },
+    T,
+  );
+});
+
+describe("exception one, a deletion: listing the row as sources_changed with no cell of it", () => {
+  it(
+    "not the row's version before the execution, one after it, inside a later deletion's stretch",
+    async () => {
+      // Seed 4's counterexample. A lunch added (S0, #10); its place v0 from #10's ver (#13); the
+      // amount v1 from #10's ver (#16, against #13: a candidate or merged); the amount v2 (#19).
+      // S0 and #13's statement deleted, both confirmed, then both carried out: the first
+      // confirmation c1 lists the row as sources_changed and opens no cell, the second's stretch
+      // covers it.
+      const steps: Step[] = [
+        { k: "update", field: 1, stale: 0, by: 0 },
+        { k: "update", field: 0, stale: 0, by: 0 },
+        { k: "update", field: 0, stale: null, by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        const ds = [
+          await deleteSaid((a.done[0] as Done).text),
+          await deleteSaid((a.done[1] as Done).text),
+        ];
+        if (carry) for (const d of ds) await execute(d.deletion.id);
+        const c1 = Number(ds[0].seq);
+        const outcomes = await rows(
+          `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+          [c1],
+        );
+        return {
+          c1,
+          outcomes: outcomes.map((x) => JSON.parse(x["body"] as string).outcome),
+          stretches: (await rows("SELECT rec_to FROM erased_stretches")).length,
+          write: await writeWith(a, `v${c1}.0`, "amount"),
+        };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before.outcomes).toEqual(["sources_changed"]);
+      expect(before.write).toEqual({ error: "invalid_argument", reason: "not_this_target" });
+      // 01-objects «版本标记 `ver`», exception one: a version of the row after the execution.
+      expect(after.stretches).toBe(2);
+      expect(after.write.reason).not.toBe("not_this_target");
+    },
+    T,
+  );
+});
+
+describe("a deletion that touched a revoked row without listing it, inside a later stretch", () => {
+  it(
+    "a version before the execution (its cell) and after it (it touched the row): the same answer",
+    async () => {
+      // The default seed's counterexample. A lunch added (#10); the amount v1 (S1, #13); the
+      // amount corroborated (S2, #16); revoked (#19). S1 and S2 deleted, both confirmed, then both
+      // carried out: the first confirmation c1 touches the row (S1's blocks) but does not list it
+      // (revoked before and after, a giver swapped), and opens a cell; the second's stretch covers
+      // it.
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: 0, by: 0 },
+        { k: "corroborate", field: 0, by: 0 },
+        { k: "revoke", by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        const ds = [
+          await deleteSaid((a.done[1] as Done).text),
+          await deleteSaid((a.done[2] as Done).text),
+        ];
+        if (carry) for (const d of ds) await execute(d.deletion.id);
+        const c1 = Number(ds[0].seq);
+        return {
+          listed: (
+            await rows(`SELECT 1 FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`, [
+              c1,
+            ])
+          ).length,
+          write: await writeWith(a, `v${c1}.0`, "amount"),
+        };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before.listed).toBe(0);
+      expect(before.write).toEqual({ error: "revoked" });
+      // 01-objects «版本标记 `ver`»: a deletion in the stretch that touched the row is one of its
+      // versions.
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+});

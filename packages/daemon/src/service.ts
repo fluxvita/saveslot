@@ -73,6 +73,7 @@ import {
   probeLocalTenant,
   pruneCredentials,
   removeStaleTemps,
+  runLocalDueDeletions,
   writePrivate,
 } from "@fluxvita/saveslot-service";
 import {
@@ -98,6 +99,11 @@ export interface RunServiceOptions {
   readonly probeMs?: number;
   /** Interval of writing the buffered reads (`flushReads`), in milliseconds (default 5000, §7). */
   readonly readsFlushMs?: number;
+  /**
+   * Interval of carrying out the deletions that fell due, in milliseconds (default 60000;
+   * 02-architecture «后台任务»). A deletion that fails is tried again at the next one.
+   */
+  readonly dueDeletionsMs?: number;
   /** The server-computed request key's window, in milliseconds (default 10 minutes). */
   readonly requestKeyWindowMs?: number;
   /** The clock (tests). */
@@ -389,6 +395,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   let ownSocket: FileId | undefined;
   let ownPid: FileId | undefined;
   let readsFlush: NodeJS.Timeout | undefined;
+  let dueDeletions: NodeJS.Timeout | undefined;
   /** The evaluation results' file, open while the service runs on the test clock. */
   let evalResults: number | undefined;
   const onToolResult = (seen: ToolResultSeen) => {
@@ -452,6 +459,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       say("stopping");
       if (probe !== undefined) clearInterval(probe);
       if (readsFlush !== undefined) clearInterval(readsFlush);
+      if (dueDeletions !== undefined) clearInterval(dueDeletions);
       if (evalResults !== undefined) {
         closeSync(evalResults);
         evalResults = undefined;
@@ -686,6 +694,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         backend: tenantBackend,
         backup,
         onLeftover: leftover,
+        now,
+        onDeletionDeferred: (deletion, reason) => say("deletion_overdue", { deletion, reason }),
       });
       if (!r.ok) {
         state = "failed";
@@ -716,6 +726,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         backend: tenantBackend,
         backup,
         onLeftover: leftover,
+        now,
+        onDeletionDeferred: (deletion, reason) => say("deletion_overdue", { deletion, reason }),
       });
       if (stopping !== undefined) {
         // Stopped while opening: close what was opened; stop() waits for this.
@@ -878,6 +890,26 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
           },
         );
     }, o.readsFlushMs ?? 5000);
+    let executing = false;
+    dueDeletions = setInterval(() => {
+      const t = tenant;
+      // One run at a time; a deletion it does not carry out stays pending (overdue) and is tried
+      // at the next run. A use of the tenant, as the probe is.
+      if (t === undefined || state !== "ready" || executing || gate.importing) return;
+      executing = true;
+      gate
+        .use(() => runLocalDueDeletions(t, now()))
+        .then(
+          (r) => {
+            executing = false;
+            for (const f of r.failed) say("deletion_overdue", { deletion: f.id, reason: f.reason });
+          },
+          (e: unknown) => {
+            executing = false;
+            if (state === "ready") say("deletion_overdue", { deletion: "", reason: codeOf(e) });
+          },
+        );
+    }, o.dueDeletionsMs ?? 60_000);
   })();
   await opening;
   return handle;

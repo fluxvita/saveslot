@@ -17,6 +17,7 @@ import {
   createOpsContext,
   createTenant,
   type DeletionBinding,
+  executeDeletion,
   pending,
   previewDeletion,
   query,
@@ -238,7 +239,7 @@ async function budget() {
     );
   await upd("2026-11-10", "2026-11-20", "4000", "4000 for ten days");
   await upd("2026-09-01", "2026-12-01", "3000", "3000 from september");
-  return { entity };
+  return { entity, ver };
 }
 
 beforeAll(async () => {
@@ -1013,4 +1014,48 @@ describe("the shapes this version refuses", () => {
     },
     T,
   );
+
+  // The budget (a state table): one write's words deleted and carried out, its tombstone clearing
+  // blocks of the entity's own (a value, an interval); another's deletion then cancelled.
+  const REVOKE = "no budget in the first week of november";
+  const WORDS = ["budget is 5000 from october", "4000 for ten days", "3000 from september", REVOKE];
+  for (const [done, undone] of WORDS.flatMap((a) =>
+    WORDS.filter((b) => b !== a).map((b) => [a, b] as const),
+  ))
+    it(
+      `another deletion carried out on the entity (${done}), then "${undone}" cancelled: executed_deletion_on_row, nothing appended`,
+      async () => {
+        const { entity, ver } = await budget();
+        await w(
+          [
+            {
+              intent: "revoke",
+              table: "budget",
+              entity,
+              ver,
+              valid_from: "2026-11-01",
+              valid_to: "2026-11-07",
+            },
+          ],
+          REVOKE,
+        );
+        const first = await deleteWords(done);
+        const second = await deleteWords(undone);
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT as never,
+          id: first.deletion.id,
+          now: now() as never,
+        });
+        const at = await tail();
+        const e = await thrown(() => cancel(second.deletion.id));
+        expect([e?.code, e?.detail?.reason, e?.detail?.kind]).toEqual([
+          "internal",
+          "not_implemented",
+          "executed_deletion_on_row",
+        ]);
+        expect(await tail()).toBe(at);
+        expect(await registryState(second.deletion.id)).toBe("pending");
+      },
+      T,
+    );
 });

@@ -312,6 +312,11 @@ export interface QueryResult extends CommonResult, PageResult {
   slot: SlotName;
   sv: Sv;
   rows: Row[];
+  /**
+   * Read at a moment (a later page reads at its first page's), and a row of the table lies then in
+   * a stretch an executed deletion erased: such a row is not listed.
+   */
+  partially_deleted?: true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -459,6 +464,12 @@ export interface TimelineResult extends CommonResult, PageResult {
   ver: Ver;
   /** Newest first. */
   entries: TimelineEntry[];
+  /**
+   * The target has a stretch of record time an executed deletion erased (data-model 03-deletion):
+   * on every page. For the operations numbered in (o, c] of a stretch [o, c), the target's `before`
+   * is not given; o keeps its own.
+   */
+  partially_deleted?: true;
   /** Reads of the versions; first page only. */
   reads?: Array<{ read: ReadId; seq: Seq; at: Instant; actor: Actor; task?: string }>;
 }
@@ -512,7 +523,19 @@ export interface ChangesResult extends CommonResult, PageResult {
     intent: VersionIntent;
     target: TargetRef;
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: Interval }>>;
+    /**
+     * A side of a field left out for content a deletion removed; also the entries at the two ends
+     * of a stretch of record time an executed deletion erased (o and c), told apart by `"*"`: at o
+     * a single object with `before` only, at c a single object with `after` only.
+     */
+    partially_deleted?: true;
   }>;
+  /**
+   * A row of the target has a stretch of record time an executed deletion erased sharing an
+   * operation with the window (by the operations' numbers), with no entry at all included: that
+   * time is not without change, it cannot be read.
+   */
+  partially_deleted?: true;
 }
 
 /** 04-contract-types §4.5: the result of `history`, by `mode`. */

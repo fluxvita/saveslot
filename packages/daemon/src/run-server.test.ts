@@ -612,7 +612,7 @@ describe("runServer: servers one after another on one control database", () => {
       const c = await controlDb();
       await c.store.write((tx) =>
         tx.exec(
-          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; UPDATE control_meta SET value = '1' WHERE key = 'format'",
         ),
       );
       const cfg = config();
@@ -3489,6 +3489,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
         );
+        await c.store.write((tx) => tx.query("DROP INDEX anchor_deletions_due"));
         await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );
@@ -3644,6 +3645,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
         );
+        await c.store.write((tx) => tx.query("DROP INDEX anchor_deletions_due"));
         await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );
@@ -4679,6 +4681,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
       // Back to format 3, which has no generation yet: the start upgrades it to 4.
       await db.write(async (tx) => {
         await tx.query("DELETE FROM control_meta WHERE key = 'server_generation'");
+        await tx.query("DROP INDEX anchor_deletions_due");
         await tx.query("UPDATE control_meta SET value = '3' WHERE key = 'format'");
       });
       // No handle key file: the start fails after the upgrade.
@@ -6070,6 +6073,130 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by anoth
         });
       } finally {
         await p.close();
+      }
+    },
+    T,
+  );
+});
+
+// The server's scan for deletions that fell due (02-architecture «后台任务», «物理删除按时执行»;
+// 03-deletion «撤回与宽限期»): `testing.dueScanMs` is its interval, "now" is the server's clock.
+describe("runServer: the scan for deletions that fell due", () => {
+  /** One user with one confirmed deletion (at NOW); `at` is the server's clock. */
+  async function serverWithDeletion(
+    testing: NonNullable<RunServerOptions["testing"]>,
+    failScan = false,
+  ) {
+    const c = await controlDb();
+    const t = tenants();
+    const cfg = config();
+    await CursorKeys.createFile(cfg.handleKeyFile);
+    const { user, tenant } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+      control: c.cp as ServerControlPlane,
+      backend: t.backend,
+      name: "robin",
+      password: "correct horse battery",
+      cell: CELL,
+      cells: new Set([CELL]),
+      now: NOW,
+    });
+    const session = await sessionFor(c.store, user);
+    const clock = { at: NOW };
+    const warned: [string, Readonly<Record<string, string>>][] = [];
+    type Tx = Parameters<Parameters<typeof c.db.read>[0]>[0];
+    // The scan's query fails while `failScan` holds; every other read of the control database
+    // goes through.
+    const db: ControlDatabase = {
+      ...c.db,
+      read: ((fn: (tx: Tx) => Promise<unknown>) =>
+        c.db.read((tx: Tx) =>
+          fn({
+            ...tx,
+            query: ((sql: string, params?: readonly unknown[]) =>
+              failScan && sql.includes("DISTINCT tenant FROM anchor_deletions")
+                ? Promise.reject(new Error("PROBE the scan's read failed"))
+                : tx.query(sql, params as never)) as Tx["query"],
+          }),
+        )) as ControlDatabase["read"],
+    };
+    const s = await runServer({
+      config: cfg,
+      version: "0.0.0-test",
+      openControl: async () => db,
+      backend: t.backend,
+      now: () => clock.at,
+      warn: (event, fields) => warned.push([event, fields]),
+      testing,
+    });
+    const call = httpDriver(() => s.address);
+    const result = async (op: string, params: unknown) => {
+      const r = (await call(session, op as never, params as never)) as {
+        result?: Record<string, unknown>;
+      };
+      if (r.result === undefined) throw new Error(`${op}: ${JSON.stringify(r)}`);
+      return r.result;
+    };
+    await result("schema_draft", { document: LEDGER });
+    await result("write", {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "a taxi ride the user wants forgotten" }],
+      ops: [{ intent: "insert", table: "ledger.expenses", set: { date: "2026-11-16" } }],
+    });
+    const source = ((await result("sources", { slot: "ledger" }))["sources"] as { id: string }[])[0]
+      ?.id as string;
+    const preview = await result("deletion_preview", { kind: "privacy", sources: [source] });
+    await result("delete", { confirm: preview["confirm"] });
+    /** The registry's states of the deletions of the tenant, in the control database. */
+    const states = async () =>
+      (
+        await c.store.read((tx) =>
+          tx.query<{ state: string }>(
+            "SELECT entry::jsonb ->> 'state' AS state FROM anchor_deletions WHERE tenant = $1",
+            [tenant],
+          ),
+        )
+      ).rows.map((r) => r.state);
+    return { s, clock, warned, states };
+  }
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const DUE = "2026-11-22T08:00:00.000Z";
+
+  it(
+    "a deletion due in a tenant is carried out by the scan, none before its time",
+    async () => {
+      const { s, clock, warned, states } = await serverWithDeletion({ dueScanMs: 50 });
+      try {
+        expect(await states()).toEqual(["pending"]);
+        clock.at = "2026-11-22T07:59:59.000Z";
+        await wait(400);
+        expect(await states()).toEqual(["pending"]);
+        clock.at = DUE;
+        for (let i = 0; i < 200 && (await states())[0] !== "executed"; i++) await wait(50);
+        expect(await states()).toEqual(["executed"]);
+        expect(warned.map(([e]) => e).filter((e) => e.startsWith("deletion_"))).toEqual([]);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a scan whose read of the registry fails is told as deletion_scan_failed (the error's name only), the server goes on, and nothing is carried out",
+    async () => {
+      const { s, clock, warned, states } = await serverWithDeletion({ dueScanMs: 50 }, true);
+      try {
+        clock.at = DUE;
+        for (let i = 0; i < 200 && !warned.some(([e]) => e === "deletion_scan_failed"); i++)
+          await wait(50);
+        expect(warned.filter(([e]) => e === "deletion_scan_failed")[0]).toEqual([
+          "deletion_scan_failed",
+          { error: "Error" },
+        ]);
+        expect(await states()).toEqual(["pending"]);
+        expect((await send(s, { path: "/health" })).status).toBe(200);
+      } finally {
+        await s.close();
       }
     },
     T,

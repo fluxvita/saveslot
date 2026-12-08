@@ -8,18 +8,17 @@
 // not revoked, so the mark goes with it. A target deleted (`deleted`) comes with deletion.
 
 import type { CompiledBaseTable, CompiledTable, TableId } from "@fluxvita/saveslot-contract-core";
+import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 
-/** The targets revoked, of the values `rows` give their ref fields. */
-export async function revokedTargets(
-  tx: ReadTx,
+type ReadRow = { readonly values: Readonly<Record<string, unknown>> };
+
+/** The IDs `rows` name in their ref fields, by the table each field names. */
+function namedTargets(
   table: CompiledBaseTable,
-  tables: readonly CompiledTable[],
-  rows: readonly { readonly values: Readonly<Record<string, unknown>> }[],
-  asOf?: number,
-): Promise<Set<string>> {
-  // The IDs named, by the table each field names.
+  rows: readonly ReadRow[],
+): Map<TableId, Set<string>> {
   const named = new Map<TableId, Set<string>>();
   for (const f of table.fields) {
     if (f.type !== "ref") continue;
@@ -32,12 +31,53 @@ export async function revokedTargets(
       named.set(to, set);
     }
   }
+  return named;
+}
+
+/**
+ * The targets the values `rows` give their ref fields that fall, at record time `asOf`, inside a
+ * stretch an executed deletion erased (o ≤ asOf < c; data-model 03-deletion «删除执行时的版本表»):
+ * not revoked then, but not readable either; the referencing row is `partially_deleted`. None
+ * when the read is of now.
+ */
+export async function erasedTargets(
+  tx: ReadTx,
+  table: CompiledBaseTable,
+  tables: readonly CompiledTable[],
+  rows: readonly ReadRow[],
+  asOf?: number,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (asOf === undefined) return out;
+  for (const [id, set] of namedTargets(table, rows)) {
+    // A target out of range says nothing of itself, as with `revokedTargets`.
+    if (tables.find((x) => x.id === id)?.kind !== "base") continue;
+    const stretches = await erasedStretches(tx, id, [...set]);
+    for (const [row, s] of stretches) if (inErasedStretch(s, asOf)) out.add(row);
+  }
+  return out;
+}
+
+/**
+ * The targets revoked, of the values `rows` give their ref fields; as of `asOf`, a target inside an
+ * erased stretch then is not revoked (`erasedTargets`).
+ */
+export async function revokedTargets(
+  tx: ReadTx,
+  table: CompiledBaseTable,
+  tables: readonly CompiledTable[],
+  rows: readonly ReadRow[],
+  asOf?: number,
+): Promise<Set<string>> {
+  const named = namedTargets(table, rows);
+  const erased = await erasedTargets(tx, table, tables, rows, asOf);
   const out = new Set<string>();
   for (const [id, set] of named) {
     const t = tables.find((x) => x.id === id);
     if (t?.kind !== "base") continue;
     const target = t as CompiledBaseTable;
-    const ids = [...set];
+    const ids = [...set].filter((x) => !erased.has(x));
+    if (ids.length === 0) continue;
     const { business, versions } = physical(target);
     if (target.time.type !== "state") {
       const r =
