@@ -932,7 +932,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   /** 将因删除被取代的事项。 */
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
-  /** 分组键来自自由文本字段的派生表：分组因删除变空时，键值随之清除。 */
+  /** 分组键来自自由文本字段的派生表：持有者的来源被删、分组在这次删除之后没有行（这次删除拿空的，或之前已空）时，键值随之清除。 */
   group_keys_cleared?: Array<{ table: TableName; count: number }>;
   /** 仍引用着将被整行删除的行 / 实体的行：它们不变，之后读取时带 dangling_ref 标记。最多 50 条，另给总数。 */
   dangling_refs: Array<{ target: TargetRef; field: FieldName; to: TargetRef }>;
