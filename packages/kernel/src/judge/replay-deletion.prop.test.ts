@@ -1066,11 +1066,17 @@ function graceCancel(
   const names = [
     ...new Set([...Object.keys(ref.final.fields), ...Object.keys(view(c.replay.state).fields)]),
   ];
+  // Indices as everywhere else, except on the write-backs of an undo that awaited when written
+  // (`indexedBut`): the cancellation's replay may put it in effect, numbering against its proposal
+  // blocks, while the reference numbers them from 0 by start.
   expect({
-    items: itemKeys(c.replay.state.items.filter((x) => !proposals.has(x.event))),
+    items: itemKeys(
+      c.replay.state.items.filter((x) => !proposals.has(x.event)),
+      indexedBut(records),
+    ),
     fields: timelines(view(c.replay.state).fields as never, names),
   }).toEqual({
-    items: itemKeys(ref.final.items),
+    items: itemKeys(ref.final.items, indexedBut(records)),
     fields: timelines(ref.final.fields as never, names),
   });
   cancelCover.compared++;
@@ -1556,6 +1562,73 @@ describe("two deletions, the first cancelled: the items left numbered otherwise 
       { after: 303906791, pick: 0, kind: "undo", flag: 0, focus: true },
     ];
     compare(STATE, true, ops, decisions, ["S40", "S3"]);
+  });
+});
+
+describe("a grace-period write and the cancellation, after an undo that awaited when written (a property counterexample)", () => {
+  // State table, seed -464089105 of the reverts property. Seven writes to f2 over overlapping
+  // stretches of November and a revoke of 11-01 to 11-07 by S4; #91 undoes #81 without
+  // include_later and awaits when written, its write-backs on f2 numbered 0 to 3 by its proposal
+  // blocks. Deleting S6 (#21, #41, #71), a write during the grace period and the cancellation
+  // put #91 in effect with five write-backs on f2. The kernel keeps 3 on the stretch its proposal
+  // block gave, [11-09, 11-11), and numbers [11-07, 11-09) 4 (03-deletion «回掉的权威定义» step
+  // 6); the reference numbers them from 0 by start, 3 and 4 the other way. Status, interval and
+  // value agree; the indices of an undo that awaited when written are not compared, as in every
+  // other comparison here (`indexedBut`).
+  it("the cancellation leaves what the reference evaluator gives", () => {
+    const span = (from: string, to: string) => ({
+      from: { mode: "given", value: from },
+      to: { mode: "given", value: to },
+    });
+    const write = (
+      op: number,
+      seen: number | undefined,
+      valid: unknown,
+      v: string,
+      src: string,
+      ack: boolean,
+    ) => ({
+      kind: "write",
+      op,
+      event: op + 1,
+      ...(seen !== undefined ? { seen } : {}),
+      valid,
+      fields: { f2: { value: v, sources: [src], explicit: false } },
+      ...(ack ? { acknowledge: ["overwrite"] } : {}),
+    });
+    const ops = [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+        fields: { f2: { value: "9", sources: ["S3"] } },
+      },
+      write(20, 10, span("2026-11-03", "2026-11-05"), "1", "S6", true),
+      {
+        kind: "revoke",
+        op: 30,
+        event: 31,
+        seen: 10,
+        valid: span("2026-11-01", "2026-11-07"),
+        validSources: ["S4"],
+      },
+      write(40, 30, span("2026-11-03", "2026-11-05"), "2", "S6", true),
+      write(50, 40, span("2026-11-01", "2026-11-03"), "2", "S1", false),
+      write(60, undefined, span("2026-11-01", "2026-11-11"), "2", "S2", true),
+      write(70, 60, span("2026-11-09", "2026-11-11"), "1", "S6", true),
+      write(80, 70, span("2026-11-01", "2026-11-11"), "2", "S5", true),
+      {
+        kind: "undo",
+        op: 90,
+        event: 91,
+        target: 80,
+        includeLater: false,
+        acknowledge: ["overwrite"],
+      },
+    ] as Op[];
+    compare(STATE, true, ops, [], 1370977185);
   });
 });
 
