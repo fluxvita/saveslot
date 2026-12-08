@@ -1053,9 +1053,10 @@ describe("login_hint", () => {
   );
 
   it(
-    "one too long or with a control character: not shown",
+    "one too long or with a control, separator or bidirectional character: not shown",
     async () => {
-      for (const hint of ["x".repeat(129), "sam\nother", "sam\u0085other"]) {
+      const refused = ["x".repeat(129), "sam\nother", "sam\u0085other", "sam\u2028other"];
+      for (const hint of [...refused, "sam\u2029other", "sam\u202eother", "sam\u2066other"]) {
         const { html } = await shown(await get(query({ login_hint: hint }), "s-user"));
         expect(html).not.toMatch(note);
       }

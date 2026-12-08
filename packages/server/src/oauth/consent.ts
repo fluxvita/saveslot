@@ -22,6 +22,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type AuthorizationRequest,
+  BIDI_CONTROL,
   CODE_SECONDS,
   checkAuthorizationRequest,
   connectionNameOk,
@@ -452,13 +453,16 @@ const HINT_MAX = 128;
  * The request's `login_hint` when the page should say it is not the account signed in (05 §15):
  * read only to compare with `name`, never sent anywhere. Undefined when there is none, when it is
  * that account (case and surrounding space aside), or when it is longer than `HINT_MAX` or holds a
- * control character, which the page does not show.
+ * control character, a line or paragraph separator or a bidirectional control, which the page does
+ * not show.
  */
 export function hintOf(query: URLSearchParams, name: string): string | undefined {
   const hint = query.get("login_hint")?.trim();
   if (hint === undefined || hint === "" || [...hint].length > HINT_MAX) return undefined;
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses.
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(hint)) return undefined;
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(hint) || BIDI_CONTROL.test(hint)) {
+    return undefined;
+  }
   return hint.toLowerCase() === name.trim().toLowerCase() ? undefined : hint;
 }
 
