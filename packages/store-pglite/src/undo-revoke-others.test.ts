@@ -159,8 +159,8 @@ async function sameFromEmpty(): Promise<{ result: string; same: boolean }> {
     const result = await replica.store
       .write(async (tx) => {
         for (const [table, rs] of [
-          ["events", events.rows],
-          ["content", content.rows],
+          ["log_events", events.rows],
+          ["log_content", content.rows],
         ] as const) {
           for (const e of rs as Record<string, unknown>[]) {
             const cols = Object.keys(e);

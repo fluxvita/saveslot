@@ -5,9 +5,9 @@
 // fault made in the new tables (or in the step's filtered reader) fails the step with its class
 // and `seq`, the store left of format 5 and upgraded at the next open. After the upgrade, the
 // deletion's blocks stay unread until it is cancelled, and a block whose checksum format 5 held in
-// upper case is cleared whole and leaves nothing in the store's files. On PGlite only
-// (scripts/test-postgres.ts); the fault cases copy a local data directory for each case.
-// Fictional data.
+// upper case is cleared whole and leaves nothing in the store's files. The cases without a fault
+// run on PostgreSQL too, in its run (the test backend); the fault cases copy a local data
+// directory for each case, and run on PGlite only. Fictional data.
 
 import { createHash, randomBytes } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -271,7 +271,7 @@ describe("the log's tables in the step from format 5 to 6", () => {
   );
 
   it(
-    "a store with mismatches (a checksum not of its value, an index column not of its header, an upper-case checksum, a hash that is not hex) and a cleared block: upgraded, each carried over as it was",
+    "a store with mismatches (a checksum not of its value, an index column not of its header, an upper-case checksum, a hash that is not hex): upgraded, each carried over as it was",
     async () => {
       const { dir, s } = await made();
       const pick = async (sql: string) =>
@@ -284,9 +284,11 @@ describe("the log's tables in the step from format 5 to 6", () => {
           AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)
           ORDER BY seq, path`,
       );
-      const [tampered, upper, cleared] = blocks;
-      if (tampered === undefined || upper === undefined || cleared === undefined)
-        throw new Error("too few blocks");
+      // No cleared block among them: a store of format 5 has none, as no tombstone was applied
+      // before format 6, and the step refuses a log with one (format-6-upgrade.test.ts). A block
+      // whose upper-case checksum a tombstone clears is tested after the real upgrade, below.
+      const [tampered, upper] = blocks;
+      if (tampered === undefined || upper === undefined) throw new Error("too few blocks");
       expect(new Set(blocks.map((b) => b.seq)).size).toBeGreaterThan(1);
       const last = (
         await s.read((tx) => tx.query<{ m: unknown }>("SELECT max(seq) AS m FROM log_events"))
@@ -294,35 +296,6 @@ describe("the log's tables in the step from format 5 to 6", () => {
       const lastSeq = Number(last);
 
       await s.write(async (tx) => {
-        const slot = (await tx.query<{ id: string }>("SELECT id FROM slots")).rows[0]?.id;
-        // An upper-case checksum on a block a tombstone then clears: both checksum columns
-        // emptied with its value (02-architecture §8 «存储格式 v1»).
-        await tx.query(
-          `UPDATE log_content SET checksum_text = upper(encode(checksum, 'hex')), checksum = NULL
-            WHERE seq = $1 AND path = $2`,
-          [cleared.seq, cleared.path],
-        );
-        const op = await appendOperation(tx, {
-          actor: "system",
-          now: "2026-11-06T08:00:00.000Z",
-          events: [
-            {
-              type: "deletion.executed",
-              slot,
-              trigger: "deletion_expiry",
-              blocks: {
-                target: { deletion: `pi_${"7".repeat(16)}`, confirmed_event: 2, reason: "expiry" },
-                positions: [cleared],
-              },
-            } as never,
-          ],
-        });
-        expect(await clearBlocks(tx, op.op, [cleared])).toBe(1);
-        const c = await tx.query(
-          "SELECT body, checksum, checksum_text FROM log_content WHERE seq = $1 AND path = $2",
-          [cleared.seq, cleared.path],
-        );
-        expect(c.rows).toEqual([{ body: null, checksum: null, checksum_text: null }]);
         // A value changed without its checksum.
         await tx.query(`UPDATE log_content SET body = '"tampered"' WHERE seq = $1 AND path = $2`, [
           tampered.seq,
@@ -346,7 +319,6 @@ describe("the log's tables in the step from format 5 to 6", () => {
         );
       });
       const before = await logOf(s);
-      expect(before.verify.removed).toBe(1);
       expect(before.verify.checksum_mismatch).toContainEqual(tampered);
       expect(before.verify.index_mismatch).toContainEqual({ seq: tampered.seq });
       expect(before.verify.chain).toEqual({ intact: false, broken_at: lastSeq - 1 });

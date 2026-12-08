@@ -517,12 +517,12 @@ describe("a cell a tombstone closed at o (01-objects «版本标记 `ver`»)", (
             const e = Number(at) + 1;
             await tx.query(
               `INSERT INTO log_events (seq, header, header_hash, type, actor, at, op)
-               VALUES ($1, '{}', '', 'deletion.confirmed', 'system', '2026-11-10T09:00:00.000Z', $1)`,
+               VALUES ($1, '{}', sha256('{}'), 'deletion.confirmed', 'system', '2026-11-10T09:00:00.000Z', $1)`,
               [e],
             );
             if (outcome !== null)
               await tx.query(
-                "INSERT INTO log_content (seq, path, body, checksum) VALUES ($1, 'results/0/target', $2, '')",
+                "INSERT INTO log_content (seq, path, body, checksum) VALUES ($1, 'results/0/target', $2, sha256(convert_to($2, 'UTF8')))",
                 [e, JSON.stringify({ table: "t1", row: "r_x", outcome })],
               );
             if (stretch)
