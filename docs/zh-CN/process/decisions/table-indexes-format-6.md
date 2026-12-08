@@ -6,7 +6,7 @@
 >
 > 2026-11-28 又补一节：第 3 节「磁盘：校验和、块路径与索引」，评估 #59 提出的三项能不能随格式 6 一起做，审过再定做不做。
 >
-> 2026-12-09 修订：`entity_keys` 的「最近写过」一列由 `last_rec_from`（非 `schema_switch` 格子的最大 `rec_from`）改为 `last_ver`，口径与 `rowVer` 相同：这个实体的 `ver` 所在的操作，算进被删除确认或撤回关掉的格子与 `deletion_versions`。原因：这张表只是给现有结果加速，`write/keys.ts` 的「最近写过」已改按 `ver` 排（删除确认、撤回改到实体也算写过），按旧定义两者的次序会不同；「最近写过」只能有一个定义。维护随之多两处：删除确认或撤回写 `deletion_versions` 之后、墓碑抹掉一段之后，对被碰到的实体重算；升级补行排在 `deletion_versions` 之后。格式 6 没有发布过，列名可以改。
+> 2026-12-09 修订：`entity_keys` 的「最近写过」一列由 `last_rec_from`（非 `schema_switch` 格子的最大 `rec_from`）改为 `last_ver`，口径与 `rowVer` 相同：这个实体的 `ver` 所在的操作，算进被删除确认或撤回关掉的格子与 `deletion_versions`。原因：这张表只是给现有结果加速，`write/keys.ts` 的「最近写过」已改按 `ver` 排（删除确认、撤回改到实体也算写过），按旧定义两者的次序会不同；「最近写过」只能有一个定义。维护随之多两处：删除确认或撤回写 `deletion_versions` 之后、墓碑抹掉一段之后，对被碰到的实体重算；升级补行排在 `deletion_versions` 之后。格式 6 没有发布过，列名可以改。顺带修 `write/keys.ts` 的一处排序差异：它先按给出版本的格子筛、再按实体分组，只剩 `schema_switch` 格子、又被删除确认改过的实体排成 0，按 01-objects 它的 `ver` 是那次确认。
 >
 > 2026-12-04 实现时修订：`text` 值的哈希表达式由 `sha256(convert_to(列, 'UTF8'))` 改为内核函数 `saveslot_text_sha256(列)`（第 3 节「疑似重复的索引里，`text` 字段按哈希建」），`entity_keys` 的按键定位同样。原因：`convert_to` 是 `STABLE`，不能进索引表达式，按原写法建不成索引。
 >
@@ -157,7 +157,7 @@
 | `key_token` | 键的规范形式：各键字段按 `entity_key` 的次序取值，写成 JCS（`write/keys.ts` `keyToken`）。按键定位时就按它比较。可为空：键字段的块有一个在存储里已被清空（见下文「墓碑」），就为空 |
 | `key_values` | 存储里读得到的键字段的值（JCS 对象，按字段 ID），供 `existing_keys`、`similar_keys` 显示与比较；块已被清空的字段不出现，全部被清空时是空对象 |
 | `origin_seq` | 给出这个键的那次写入，与 `row_origins.origin_seq` 相同 |
-| `last_ver` | 「最近写过」的位置，不为空：这个实体的 `ver` 所在的操作，与无时间表的 `last_ver` 同一个定义（01-objects「版本标记 `ver`」，`store/version-ops.ts` 的 `rowVer`）。在它所在的版本表里（当前的表是当前版本的那张；被切换丢掉的退役表是它退役时的那张，见下文「表重建之下」）取给出版本的格子（`intent` 不是 `schema_switch` 的格子开的版本，与被删除确认或撤回关掉的格子）的最大操作号，与 `deletion_versions` 里这个实体的最大 `op`，两者较大的那个；没有一格给出版本时写 0（此时不看 `deletion_versions`，与 `write/keys.ts` 现在按格子分组的结果相同）。见下文「与现在的结果一致」与「表重建」 |
+| `last_ver` | 「最近写过」的位置，不为空：这个实体的 `ver` 所在的操作，与无时间表的 `last_ver` 同一个定义（01-objects「版本标记 `ver`」，`store/version-ops.ts` 的 `rowVer`）。在它所在的版本表里（当前的表是当前版本的那张；被切换丢掉的退役表是它退役时的那张，见下文「表重建之下」）取给出版本的格子（`intent` 不是 `schema_switch` 的格子开的版本，与被删除确认或撤回关掉的格子）的最大操作号，与 `deletion_versions` 里这个实体的最大 `op`，两者较大的那个，与 `lastVerSql` 同一个算法（改到它的删除确认或撤回本身就是它的一个版本，开没开、关没关格子都算）；两样都没有时写 0。见下文「与现在的结果一致」与「表重建」 |
 
 索引两条：
 - `(table_id, saveslot_text_sha256(key_token))`：按键定位。`key_token` 是几个键字段值的 JCS，键里可以有几个 8 KB 的 `text` 字段，直接建在列上会撞上 B-tree 索引项的上限（与疑似重复同一个问题），所以建在哈希上；查找写成「哈希相等 AND `key_token` 相等」；
@@ -256,7 +256,7 @@
 4. **建 `entity_keys` 并补行。** 按第 3 节「内核自己的表」建表与两条索引。然后对每张声明了 `entity_key` 的状态类表（当前的与退役的，按第 1 步定出的定义）补行：
    - 实体与创建事件取自 `row_origins`；
    - `key_token`、`key_values` 按存着的块算，读的是这一步先换好的 `log_content`（[`log-tables-in-an-upgrade.md`](log-tables-in-an-upgrade.md) 第 5 条：先换日志的表、做完证明，再补这里），与 `apply` 写这张表、墓碑重算时调同一个函数（第 3 节「怎么算」）：已执行过的删除清空了的块当作没有，所以补出的行与从空存储重放出的相同；待执行的删除不影响补值，读的时候再判；
-   - `last_ver` 按第 1 步为这张物理表定出的版本表与 `deletion_versions` 算（当前的表是当前版本的那张，退役表是它退役时的那张），定义同第 3 节，没有一格给出版本时写 0；所以这一部分排在 `deletion_versions` 补行之后。
+   - `last_ver` 按第 1 步为这张物理表定出的版本表与 `deletion_versions` 算（当前的表是当前版本的那张，退役表是它退役时的那张），定义同第 3 节，两样都没有时写 0；所以这一部分排在 `deletion_versions` 补行之后。
    
    **分工**：建表、这一步补行、把 `entity_keys` 登记进规格 02「存储格式 v1」的内核表清单，归格式 6 的升级（U3）；`apply` 的维护与 `write/keys.ts` 的读法，归写入线。
 5. **把 `storage_format` 改成 6**（后端在 `run` 之后执行，见上文）。
