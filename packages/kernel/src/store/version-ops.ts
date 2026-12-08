@@ -94,6 +94,18 @@ export function rowVer(v: string, physical: string, row: string, upTo?: string):
 }
 
 /**
+ * The FROM clause for many rows' `rowVer` at once, grouped by `u.id` (the row to give `rowVer`):
+ * each row of `ids` (an SQL text array, e.g. `$1`) with its cells of version table `from` (alias
+ * `v`, of physical table `physical`) that give a version (`versionOps(...).where`, up to `upTo`).
+ * A row none of whose cells gives one is kept, with no cell, so its deletions still give its `ver`
+ * as they do in `lastVerSql`; filtering and grouping the cells alone would give it no group.
+ */
+export function eachRowsCells(ids: string, from: string, physical: string, upTo?: string): string {
+  return `unnest(CAST(${ids} AS text[])) AS u(id)
+     LEFT JOIN ${from} v ON v.row_id = u.id AND ${versionOps("v", physical, upTo).where}`;
+}
+
+/**
  * The statement that sets `last_ver` of timeless table `table`'s row `$1` from its version table
  * and its deletions: the operation of its `ver` (`rowVer`), NULL when nothing gives one (a row left
  * with only a schema switch's cells). `apply` runs it after a row's cells change; the upgrade to

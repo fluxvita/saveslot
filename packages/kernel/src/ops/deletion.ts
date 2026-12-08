@@ -61,7 +61,7 @@ import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
-import { rowVer, versionOps } from "../store/version-ops.ts";
+import { eachRowsCells, rowVer } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { WriteError } from "../write/errors.ts";
 import { readSlots } from "../write/reads.ts";
@@ -806,13 +806,12 @@ export async function versionsAt(
   for (const [tableId, ids] of byTable) {
     const t = tables.find((x) => x.id === tableId);
     if (t === undefined || t.kind !== "base") continue;
-    const at = versionOps("v", t.physical.table, "$2");
     const r = await tx.query<{ id: string; v: unknown }>(
-      `SELECT v.row_id AS id, ${rowVer("v", t.physical.table, "v.row_id", "$2")} AS v FROM "${t.physical.table}__ver" v
-       WHERE v.row_id = ANY($1) AND ${at.where} GROUP BY v.row_id`,
+      `SELECT u.id, ${rowVer("v", t.physical.table, "u.id", "$2")} AS v
+       FROM ${eachRowsCells("$1", `"${t.physical.table}__ver"`, t.physical.table, "$2")} GROUP BY u.id`,
       [ids, upTo] as never,
     );
-    for (const x of r.rows) out.set(x.id, Number(x.v));
+    for (const x of r.rows) if (x.v !== null) out.set(x.id, Number(x.v));
   }
   return out;
 }

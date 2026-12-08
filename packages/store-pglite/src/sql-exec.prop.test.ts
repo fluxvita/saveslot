@@ -108,9 +108,10 @@ function functionsIn(tree: unknown, out: Set<string> = new Set()): Set<string> {
 /**
  * The functions of the kernel's own lookups for the read record. The lookup of a row's version
  * (store/version-ops.ts) reads `events` for the deletions that closed its cells, and so is one of
- * these; it takes `max` of the versions and `bool_or` of whether one is a correction.
+ * these; it takes `max` of the versions and `bool_or` of whether one is a correction, over each
+ * row asked for (`unnest` of the rows' IDs, so a row with no cell giving a version is kept).
  */
-const LOOKUP = new Set(["to_char", "max", "bool_or"]);
+const LOOKUP = new Set(["to_char", "max", "bool_or", "unnest"]);
 const SESSION = "SELECT name, setting FROM pg_settings ORDER BY name";
 const counts = { samples: 0, executed: 0, refused: 0, rows: 0 };
 const KERNEL_SET = /^(SET LOCAL|SHOW|SELECT set_config)/;
