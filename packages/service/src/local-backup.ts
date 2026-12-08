@@ -58,7 +58,30 @@ export interface UpgradeAheadOf {
   readonly from: number;
   readonly to: number;
   readonly marks: UpgradeMarks;
+  /** The files of the data directory that belong to no relation (store-pglite `StrayFiles`). */
+  readonly stray: StrayFilesOf;
 }
+
+/** Files in the data directory that belong to no relation: how many, their total size. */
+export interface StrayFilesOf {
+  readonly count: number;
+  readonly bytes: number;
+}
+
+/**
+ * Past this share of the data directory, `saveslot doctor` gives the way to reclaim the files that
+ * belong to no relation, not only their number and size (06-cli §3 step 7; a kernel constant, an
+ * initial value).
+ */
+export const STRAY_FILES_RECLAIM_SHARE = 0.01;
+
+/**
+ * The backup next to the home against the store at this open (the check of «已有备份时»): of this
+ * very state, of other data, or none there.
+ */
+export type BackupFound =
+  | { readonly state: "matches" | "differs"; readonly from: number }
+  | { readonly state: "none"; readonly from: number };
 
 /**
  * A backend the local tenant opens with: the storage port's, and the hook before an upgrade
@@ -70,6 +93,7 @@ export interface LocalStorageBackend {
     opts: {
       readonly create?: boolean;
       readonly beforeUpgrade?: (ahead: UpgradeAheadOf) => Promise<void>;
+      readonly onStrayFiles?: (stray: StrayFilesOf) => void | Promise<void>;
     },
   ): Promise<TenantStore>;
 }
@@ -91,12 +115,15 @@ export class LocalBackupError extends Error {
   readonly differs: readonly BackupDiffers[];
   /** With `copy_failed`: the file system error's code (`EACCES`, `ENOSPC`, …), when it has one. */
   readonly errno: string | undefined;
+  /** With `no_space`: the files in the data directory that belong to no relation, when there are. */
+  readonly stray: StrayFilesOf | undefined;
   constructor(
     code: LocalBackupErrorCode,
     message: string,
     opts: {
       readonly differs?: readonly BackupDiffers[];
       readonly errno?: string;
+      readonly stray?: StrayFilesOf;
       readonly cause?: unknown;
     } = {},
   ) {
@@ -104,6 +131,7 @@ export class LocalBackupError extends Error {
     this.code = code;
     this.differs = opts.differs ?? [];
     this.errno = opts.errno;
+    this.stray = opts.stray;
   }
 }
 
@@ -121,6 +149,12 @@ export interface LocalBackupOptions {
     event: BackupEvent,
     fields: Readonly<Record<string, string | number>>,
   ) => void;
+  /**
+   * Told what backup is next to the home against the store now (`BackupFound`), before the space
+   * is checked, and again once a backup is made; `saveslot doctor` reads it for the way to reclaim
+   * files that belong to no relation.
+   */
+  readonly onBackupFound?: (found: BackupFound) => void | Promise<void>;
   /** @internal Tests only: the free bytes of the file system `path` is on (statfs otherwise). */
   readonly freeBytes?: (path: string) => number | Promise<number>;
   /**
@@ -177,37 +211,41 @@ async function backUp(o: LocalBackupOptions, ahead: UpgradeAheadOf): Promise<voi
   const partial = `${done}.partial`;
   const parent = dirname(done);
   const freeOf = async (path: string) => (o.freeBytes ?? freeBytes)(path);
-  // The upgrade itself, on the data directory's file system, whatever is done about the backup.
+  // The upgrade itself, on the data directory's file system, whatever is done about the backup:
+  // of the directory less the files that belong to no relation, which the step does not copy.
   const dataBytes = await treeBytes(ahead.dir);
-  const upgradeBytes = UPGRADE_ROOM_FACTOR * dataBytes;
+  const upgradeBytes = UPGRADE_ROOM_FACTOR * Math.max(0, dataBytes - ahead.stray.bytes);
+  const stray = ahead.stray.count > 0 ? ahead.stray : undefined;
   const room = async (needs: readonly { path: string; bytes: number }[]) => {
     for (const n of needs) {
       const free = await freeOf(n.path);
       if (free < n.bytes) {
         throw new LocalBackupError(
           "no_space",
-          `not enough free space for the backup and the upgrade: ${n.bytes} bytes needed on the file system of ${n.path}, ${free} free`,
+          `not enough free space for the backup and the upgrade: ${n.bytes} bytes needed on the file system of ${n.path}, ${free} free${
+            stray !== undefined
+              ? `; the data directory holds ${stray.count} files that belong to no relation, ${stray.bytes} bytes, left by a crash or a full disk: saveslot doctor says how to reclaim them`
+              : ""
+          }`,
+          stray !== undefined ? { stray } : {},
         );
       }
     }
   };
+  const found = async (state: BackupFound["state"]) =>
+    o.onBackupFound?.({ state, from: ahead.from });
   // A copy a crash left is never a backup: gone first, whatever follows.
   await rm(partial, { recursive: true, force: true });
   if (o.skip === true) {
+    await found((await exists(done)) ? await stateOf(o.home, done, ahead) : "none");
     await room([{ path: ahead.dir, bytes: upgradeBytes }]);
     o.onEvent?.("upgrade_backup_skipped", fields);
     return;
   }
-  const record = {
-    format: 1,
-    from: ahead.from,
-    to: ahead.to,
-    log_end: ahead.marks.logEnd,
-    reads_end: ahead.marks.readsEnd,
-    control: await treeDigest(control),
-  };
+  const record = await recordOf(o.home, ahead);
   if (await exists(done)) {
     const differs = await compare(join(done, BACKUP_RECORD), record);
+    await found(differs.length > 0 ? "differs" : "matches");
     if (differs.length > 0) {
       throw new LocalBackupError(
         "backup_differs",
@@ -219,6 +257,7 @@ async function backUp(o: LocalBackupOptions, ahead: UpgradeAheadOf): Promise<voi
     o.onEvent?.("upgrade_backup_reused", fields);
     return;
   }
+  await found("none");
   const backupBytes = dataBytes + (await treeBytes(control));
   await room(
     (await stat(parent)).dev === (await stat(ahead.dir)).dev
@@ -243,7 +282,38 @@ async function backUp(o: LocalBackupOptions, ahead: UpgradeAheadOf): Promise<voi
   await o.beforeRename?.();
   await rename(partial, done);
   await fsyncPath(parent);
+  await found("matches");
   o.onEvent?.("upgrade_backup_made", { ...fields, bytes: backupBytes });
+}
+
+/** What a backup's `backup.json` records of the store before its upgrade. */
+async function recordOf(home: string, ahead: UpgradeAheadOf): Promise<Record<string, unknown>> {
+  return {
+    format: 1,
+    from: ahead.from,
+    to: ahead.to,
+    log_end: ahead.marks.logEnd,
+    reads_end: ahead.marks.readsEnd,
+    control: await treeDigest(controlDir(home)),
+  };
+}
+
+/**
+ * The backup at `done` against the store now, when the upgrade goes on without a backup: of this
+ * very state or not. What cannot be read of it (a link in `control/`, say) counts as differing:
+ * it only decides what `saveslot doctor` advises, never the upgrade.
+ */
+async function stateOf(
+  home: string,
+  done: string,
+  ahead: UpgradeAheadOf,
+): Promise<"matches" | "differs"> {
+  try {
+    const differs = await compare(join(done, BACKUP_RECORD), await recordOf(home, ahead));
+    return differs.length > 0 ? "differs" : "matches";
+  } catch {
+    return "differs";
+  }
 }
 
 /** What differs between the record kept at `file` and `now`. */

@@ -85,6 +85,8 @@ describe("doctor without a service", () => {
       credentials: "pass",
       "run directory": "pass",
       "data directory": "pass",
+      // No start opened the storage yet: nothing recorded of its files.
+      "stray files": "skipped",
       runtime: nodeSupported(process.versions.node) ? "pass" : "fail",
       service: "fail",
       "start at login": "skipped",

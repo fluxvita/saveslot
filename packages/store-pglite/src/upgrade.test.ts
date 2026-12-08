@@ -241,7 +241,9 @@ describe("before the upgrade, a caller's hook with PGlite shut down and the lock
         },
       });
       try {
-        expect(called).toEqual([{ dir, from: F, to: F + 1, marks: ends }]);
+        expect(called).toEqual([
+          { dir, from: F, to: F + 1, marks: ends, stray: { count: 0, bytes: 0 } },
+        ]);
         expect(other).toBe("store_locked");
         expect(await formatOf(s)).toBe(F + 1);
         expect(await tables(s)).toEqual(["up_h"]);

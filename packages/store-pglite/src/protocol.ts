@@ -44,6 +44,23 @@ export interface OpenParams {
    * (db-worker.ts `stale`), or every time (tests looking for an order a query does not fix).
    */
   readonly analyze: AnalyzeMode;
+  /**
+   * Compare the database directory's files with the relations' at this open (`OpenResult`
+   * `stray`). Asked at a store's first open in a `PgliteBackend.open`, not when it is opened again
+   * around its upgrade.
+   */
+  readonly findStray?: boolean;
+}
+
+/**
+ * Files in the database directory that belong to no relation of the database (02-architecture §8
+ * «磁盘满», «本机模式崩溃或写满留下的文件»): a step, a migration rebuilding a table or the residue
+ * clean-up rewriting one that crashed, or a disk that filled while writing the WAL, can leave a new
+ * table's files that crash recovery does not remove. Their number and their total size.
+ */
+export interface StrayFiles {
+  readonly count: number;
+  readonly bytes: number;
 }
 
 /** See OpenParams `analyze`. */
@@ -101,6 +118,8 @@ export interface OpenResult {
    * and to which format. No ANALYZE at open then: the one after the upgrade takes its place.
    */
   readonly upgrade?: { readonly from: number; readonly to: number };
+  /** With `findStray`: the files of the database directory that belong to no relation. */
+  readonly stray?: StrayFiles;
 }
 
 /**

@@ -16,4 +16,4 @@ export {
   osFileLock,
 } from "./lock.ts";
 export { OWNER_FILE } from "./owner.ts";
-export type { Durability, HostSyncStats } from "./protocol.ts";
+export type { Durability, HostSyncStats, StrayFiles } from "./protocol.ts";

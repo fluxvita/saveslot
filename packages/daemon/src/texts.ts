@@ -113,7 +113,7 @@ export const TEXTS = {
     "warning: the store is upgraded without a backup (upgrade.backup = false, or --no-upgrade-backup). Once upgraded, older versions of saveslot cannot open it, and there is no copy to go back to.",
   /** The backup before an upgrade not made, or one in place of other data (02-architecture §8). */
   startUpgradeBackupFailed:
-    "error: the saveslot service did not start (upgrade_failed): the backup before upgrading the store's storage format was not made, and nothing was upgraded. The service log (run/saveslot.log under the home) says why: backup=no_space (free disk space), backup=copy_failed (the copy failed; the log's code= is the error, e.g. EACCES: a directory next to the home that is not writable, ENOSPC: the disk is full), backup=link (a symbolic link inside the data directory or control/: put the file or directory itself back in its place, or skip the backup), or backup=backup_differs (a backup is already next to the home, <home>.format-<n>-backup, of other data than the store now: move it away, or go back to it first). Then start again. To upgrade without a backup, start with --no-upgrade-backup.",
+    "error: the saveslot service did not start (upgrade_failed): the backup before upgrading the store's storage format was not made, and nothing was upgraded. The service log (run/saveslot.log under the home) says why: backup=no_space (free disk space; with stray_files= in the log, files a crash or a full disk left in the data directory hold part of it: saveslot doctor says how to reclaim them), backup=copy_failed (the copy failed; the log's code= is the error, e.g. EACCES: a directory next to the home that is not writable, ENOSPC: the disk is full), backup=link (a symbolic link inside the data directory or control/: put the file or directory itself back in its place, or skip the backup), or backup=backup_differs (a backup is already next to the home, <home>.format-<n>-backup, of other data than the store now: move it away, or go back to it first). Then start again. To upgrade without a backup, start with --no-upgrade-backup.",
   /** An upgrade that failed (02-architecture §8): what is left, and what to do. */
   startUpgradeFailed: (step: string | undefined) =>
     `error: the saveslot service did not start (upgrade_failed): upgrading the store's storage format failed${step !== undefined ? ` at step ${step}` : ""}. That step was undone; the steps before it stay done. The service log (run/saveslot.log under the home) gives the database's error code when the database refused the step (53100: the disk is full): deal with that (free disk space), then start again, and the upgrade goes on from that step. With no error code there, the step failed in saveslot itself: this version cannot upgrade the store; report it, and keep using the version that wrote the store, or go back to the backup made before the upgrade.`,
@@ -278,6 +278,15 @@ export const TEXTS = {
         : "no record of a cold start",
     ].join("; "),
   doctorScaleOk: "every table within the comfortable line",
+  doctorStrayUnread:
+    "not checked: no record yet of the files in the data directory (written each time the service opens the storage)",
+  doctorStrayNone: (at: string) => `no file in the data directory outside the database (${at})`,
+  doctorStray: (count: number, bytes: number, at: string) =>
+    `${count} files in the data directory belong to nothing in the database, ${(bytes / 1024 / 1024).toFixed(1)} MiB (${at}); a crash or a full disk during an upgrade, a table rebuild or a clean-up left them, and saveslot never deletes them itself`,
+  doctorStrayFixBackup: (backup: string) =>
+    `the backup made before the upgrade, ${backup}, still matches this storage: stop the service, put its data/ and control/ back in the home (data/ where the home records the data directory), and start again to upgrade once more`,
+  doctorStrayFixExport:
+    "putting the backup back is not advised (it would lose what was written since, or there is none): export with a saveslot version that opens this storage (saveslot export > file), make a new home with this version (saveslot init --home <new>), and import into it (saveslot import file)",
   doctorSlotNamesOk: "no slot name has the shape of a slot ID",
   doctorSlotNameLikeId: (name: string, id: string) =>
     `the slot ${name} (${id}) has a name of the shape of a slot ID: where a name or an ID is taken, that name is read as an ID`,

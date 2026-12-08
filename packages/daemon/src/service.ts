@@ -52,6 +52,7 @@ import type { HealthBody, LocalListener, ToolResultSeen } from "@fluxvita/savesl
 import { listenLocal } from "@fluxvita/saveslot-server";
 import {
   type BackupEvent,
+  type BackupFound,
   ControlFileError,
   Credentials,
   CredentialsCorrupt,
@@ -74,6 +75,7 @@ import {
   pruneCredentials,
   removeStaleTemps,
   runLocalDueDeletions,
+  type StrayFilesOf,
   writePrivate,
 } from "@fluxvita/saveslot-service";
 import {
@@ -190,6 +192,14 @@ export const lastFailureFile = (home: string): string => join(runDir(home), "las
  * Local running state only: lost or unreadable, doctor says there is no record.
  */
 export const lastStartFile = (home: string): string => join(runDir(home), "last-start.json");
+/**
+ * The files in the data directory that belong to no relation, as the last open of the storage
+ * found them (02-architecture §8 «本机模式崩溃或写满留下的文件»): `{count, bytes, at}`, and, from an
+ * open that was to upgrade until the service is ready, the backup next to the home against the
+ * store (`backup`, local-backup.ts `BackupFound`). Overwritten at each open, 0600; `saveslot doctor`
+ * reads it without opening the storage.
+ */
+export const strayFilesFile = (home: string): string => join(runDir(home), "stray-files.json");
 /**
  * The evaluation results (02-architecture §11): with the test clock, each MCP tool call's
  * connection instance, tool, arguments and contract result, one JSON line each; new at each start
@@ -320,12 +330,15 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       fields["reason"] !== "ownership_lost"
     ) {
       const step = fields["step"];
+      const backup = fields["backup"];
       writeFile(
         lastFailureFile(o.home),
         `${JSON.stringify({
           at,
           reason: String(fields["reason"] ?? "internal"),
           ...(typeof step === "string" ? { step } : {}),
+          // Why the backup before an upgrade was not made (`no_space`, …): doctor reads it.
+          ...(typeof backup === "string" ? { backup } : {}),
         })}\n`,
         { mode: 0o600 },
       ).catch(() => {});
@@ -377,12 +390,28 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   const openTenant = o.testing?.openTenant ?? openLocalTenant;
   /** Aborted by a stop: a backup before an upgrade halts there (local-backup.ts `signal`). */
   const stopped = new AbortController();
+  // What the last open of the storage found of the files that belong to no relation, and of the
+  // backup next to the home (strayFilesFile). Not written is no failure of the start.
+  let stray: { count: number; bytes: number; at: string; backup?: BackupFound } | undefined;
+  const writeStray = () =>
+    writeFile(strayFilesFile(o.home), `${JSON.stringify(stray)}\n`, { mode: 0o600 }).catch(() =>
+      say("stray_files_not_written", {}),
+    );
+  const onStrayFiles = async (found: StrayFilesOf) => {
+    stray = { count: found.count, bytes: found.bytes, at: new Date().toISOString() };
+    await writeStray();
+  };
   const backup = {
     ...o.testing?.backup,
     signal: stopped.signal,
     skip: o.upgradeBackup === false,
     onEvent: (event: BackupEvent, fields: Readonly<Record<string, string | number>>) =>
       say(event, fields),
+    onBackupFound: async (found: BackupFound) => {
+      if (stray === undefined) return;
+      stray = { ...stray, backup: found };
+      await writeStray();
+    },
   };
   const leftover = (_path: string, e: unknown) =>
     say("import_leftover_not_removed", { code: codeOf(e) });
@@ -693,6 +722,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         home: o.home,
         backend: tenantBackend,
         backup,
+        onStrayFiles,
         onLeftover: leftover,
         now,
         onDeletionDeferred: (deletion, reason) => say("deletion_overdue", { deletion, reason }),
@@ -725,6 +755,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         home: o.home,
         backend: tenantBackend,
         backup,
+        onStrayFiles,
         onLeftover: leftover,
         now,
         onDeletionDeferred: (deletion, reason) => say("deletion_overdue", { deletion, reason }),
@@ -836,6 +867,10 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
                     ...(e.cause.differs.length > 0 ? { differs: e.cause.differs.join(",") } : {}),
                     // The error's code only (EACCES, ENOSPC, …): its message holds paths.
                     ...(e.cause.errno !== undefined ? { code: e.cause.errno } : {}),
+                    // Files that belong to no relation, which the space check left out.
+                    ...(e.cause.stray !== undefined
+                      ? { stray_files: e.cause.stray.count, stray_bytes: e.cause.stray.bytes }
+                      : {}),
                   }
                 : {}),
             }
@@ -845,6 +880,12 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     }
     // Gone before the service says it is ready: whoever sees it ready finds no failure kept.
     await rm(lastFailureFile(o.home), { force: true });
+    // Ready, the store is written from now on: what the open found of the backup no longer holds.
+    if (stray?.backup !== undefined) {
+      const { backup: _, ...rest } = stray;
+      stray = rest;
+      await writeStray();
+    }
     // How long this start took, from the call to ready; not written is no failure of the start.
     await writeFile(
       lastStartFile(o.home),
