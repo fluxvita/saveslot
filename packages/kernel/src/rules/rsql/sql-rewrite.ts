@@ -153,8 +153,9 @@ export interface RewriteInput {
    */
   readonly linked?: ReadonlyMap<string, readonly Readonly<Record<string, unknown>>[]>;
   /**
-   * A linked table fetched whole for a derived rule (read/sql.ts): the default window its direct
-   * references with no time clause keep, by table ID.
+   * A linked table fetched over more than its default window (read/sql.ts): the window its direct
+   * references with no time clause keep, by table ID; instants, or on a table whose event time is
+   * a `date`, the slot's dates.
    */
   readonly linkedWindows?: ReadonlyMap<string, { readonly from: string; readonly to: string }>;
 }
@@ -407,14 +408,17 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     const clause = f.time;
     if (t.time.type !== "event") return text;
     const timeField = t.time.field;
+    const byDay = t.fields.find((x) => x.id === timeField)?.type === "date";
     if (clause === undefined || clause.k !== "during") {
-      // Fetched whole for a rule: a direct reference with no time clause keeps its default window.
+      // Fetched over more than its default window (whole for a rule, or with another reference's
+      // range): a reference with no time clause keeps its default window, on a table by day its
+      // ends given as the slot's dates.
       const w = input.linkedWindows?.get(t.id);
       if (w === undefined || clause !== undefined) return text;
       const col = `"f_${timeField}"`;
-      return `${text} WHERE ${col} >= ${book.add(w.from, "timestamptz")} AND ${col} < ${book.add(w.to, "timestamptz")}`;
+      const type = byDay ? "date" : "timestamptz";
+      return `${text} WHERE ${col} >= ${book.add(w.from, type)} AND ${col} < ${book.add(w.to, type)}`;
     }
-    const byDay = t.fields.find((x) => x.id === timeField)?.type === "date";
     const g = byDay ? "date" : "instant";
     const a = call.operand(clause.from, g, slot.timezone);
     const b = call.operand(clause.to, g, slot.timezone);

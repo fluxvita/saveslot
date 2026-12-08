@@ -64,16 +64,47 @@ export function linkedWindowHours(t: CompiledLinkedTable): number {
   return Math.min(LINKED_DEFAULT_WINDOW_HOURS, t.link.default_window_hours ?? Infinity);
 }
 
-/** The default window's range, ending at `now`. */
+/**
+ * The default window's range (04-contract «读外部只读表»): the hours up to `now`; on a table whose
+ * event time is a `date`, whole days of the slot's zone instead, as many as the hours make (rounded
+ * up), today the last: from the start of the first to the start of tomorrow. The provider is asked
+ * these ends and the kernel keeps the rows within them, the same pair.
+ */
 export function linkedWindow(
   t: CompiledLinkedTable,
   now: Instant,
+  zone: string,
 ): { readonly range: { from: Instant; to: Instant }; readonly defaultWindowHours: number } {
   const hours = linkedWindowHours(t);
+  if (!byDay(t))
+    return {
+      range: { from: instantText(Date.parse(now) - hours * HOUR_MS) as Instant, to: now },
+      defaultWindowHours: hours,
+    };
+  const today = zonedText(now, zone).slice(0, 10);
+  const days = Math.max(1, Math.ceil(hours / 24));
   return {
-    range: { from: instantText(Date.parse(now) - hours * HOUR_MS) as Instant, to: now },
+    range: {
+      from: instantText(startOfDay(shiftDays(today, 1 - days) as never, zone)) as Instant,
+      to: instantText(startOfDay(nextDay(today as never), zone)) as Instant,
+    },
     defaultWindowHours: hours,
   };
+}
+
+/** Whether the table's event time is a `date`: its ranges are whole days of the slot's zone. */
+export function byDay(t: CompiledLinkedTable): boolean {
+  if (t.time.type !== "event") return false;
+  const field = t.time.field;
+  return t.fields.find((f) => f.id === field)?.type === "date";
+}
+
+/** A `YYYY-MM-DD` date `n` days later (earlier when negative). */
+function shiftDays(date: string, n: number): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  const t = new Date(0);
+  t.setUTCFullYear(y, m - 1, d + n);
+  return t.toISOString().slice(0, 10);
 }
 
 /**
@@ -160,7 +191,7 @@ export function linkedRange(params: Obj, named: NamedTable, now: Instant): Linke
     if (to <= from) throw invalid("malformed", "valid_during/1");
     return { range: { from: instantText(from) as Instant, to: instantText(to) as Instant } };
   }
-  return linkedWindow(t, now);
+  return linkedWindow(t, now, zone);
 }
 
 /** The linked table as a base table, for the parameter checks shared with base tables. */

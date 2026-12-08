@@ -210,6 +210,45 @@ describe("sql over a linked table", () => {
   );
 
   it(
+    "one reference with a range, one without: fetched once over both, each keeping its own rows",
+    async () => {
+      answer = async () => ({
+        outcome: "rows",
+        rows: [
+          {
+            start_at: "2026-10-01T23:00:00+08:00[Asia/Shanghai]",
+            minutes: "500",
+            deep: null,
+          },
+          ...NIGHTS,
+        ],
+        filtered: [],
+      });
+      const r = await run(
+        `SELECT (SELECT count(*) FROM health.sleep FOR VALID_TIME FROM '2026-10-01T00:00:00+08:00' TO '2026-10-03T00:00:00+08:00') AS old,
+                (SELECT count(*) FROM health.sleep) AS direct`,
+      );
+      expect(asked).toHaveLength(1);
+      expect(asked[0].range).toEqual({ from: "2026-09-30T16:00:00.000Z", to: NOW });
+      // The October night is in the range asked for the first; the second keeps its default
+      // window (336 hours), so it counts the three December nights only.
+      expect(r.rows).toEqual([["1", "3"]]);
+    },
+    T,
+  );
+
+  it(
+    "FOR VALID_TIME's end is not in it: a row at its start is read, one at its end is not",
+    async () => {
+      const r = await run(
+        "SELECT minutes FROM health.sleep FOR VALID_TIME FROM '2026-12-05T23:30:00+08:00' TO '2026-12-06T22:45:00+08:00'",
+      );
+      expect(r.rows).toEqual([["380"]]);
+    },
+    T,
+  );
+
+  it(
     "joined with a slot's own table",
     async () => {
       await write(s.store, ctx(), {
@@ -266,6 +305,59 @@ describe("sql over a linked table", () => {
   );
 
   it(
+    "a table by day with no time clause: the default window is whole days of the slot's zone, today the last",
+    async () => {
+      await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: {
+            slot: "health",
+            base_version: 1,
+            timezone: "Asia/Shanghai",
+            tables: [linkedTable("steps", "watch/steps")],
+          },
+        },
+        { linked: providers },
+      );
+      answer = async () => ({
+        outcome: "rows",
+        rows: [
+          { day: "2026-11-07", steps: "1" },
+          { day: "2026-11-08", steps: "20" },
+          { day: "2026-12-07", steps: "300" },
+        ],
+        filtered: [],
+      });
+      const r = await run(
+        `SELECT (SELECT sum(steps) FROM health.steps) AS window,
+                (SELECT sum(steps) FROM health.steps FOR VALID_TIME FROM '2026-11-01' TO '2026-11-08') AS before`,
+      );
+      // Now is 2026-12-07 11:00 in Shanghai: the kernel's 720 hours make 30 days, 11-08 to the
+      // start of 12-08; the reference with no time clause keeps them, the first day and today in.
+      expect(asked[0].range).toEqual({
+        from: "2026-11-01T00:00:00+08:00",
+        to: "2026-12-08T00:00:00+08:00",
+      });
+      expect(r.rows).toEqual([["320", "1"]]);
+      const alone = await run("SELECT sum(steps) AS n FROM health.steps");
+      expect(asked[1].range).toEqual({
+        from: "2026-11-08T00:00:00+08:00",
+        to: "2026-12-08T00:00:00+08:00",
+      });
+      expect(alone.rows).toEqual([["320"]]);
+      expect(alone.linked).toEqual([
+        {
+          table: "health.steps",
+          range: { from: "2026-11-07T16:00:00.000Z", to: "2026-12-07T16:00:00.000Z" },
+          default_window_hours: 720,
+        },
+      ]);
+    },
+    T,
+  );
+
+  it(
     "over the statement's limits (20,000 rows over its linked tables): too_large, nothing run",
     async () => {
       const names = ["a", "b", "c", "d", "e"];
@@ -300,7 +392,13 @@ describe("sql over a linked table", () => {
       );
       expect(e).toMatchObject({
         code: "too_large",
-        detail: { reason: "linked", limit_rows: 20_000, limit_bytes: 16 * 1024 * 1024 },
+        // The table whose rows went over: the fifth.
+        detail: {
+          reason: "linked",
+          table: "many.e",
+          limit_rows: 20_000,
+          limit_bytes: 16 * 1024 * 1024,
+        },
       });
     },
     T,

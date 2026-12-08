@@ -16,6 +16,7 @@ import {
   type LinkedResolution,
   loadRsql,
   query,
+  resolve,
   schemaDraft,
   sql,
 } from "@fluxvita/saveslot-kernel";
@@ -242,6 +243,104 @@ describe("a derived rule over a linked table", () => {
           limit_rows: 5_000,
         },
       });
+    },
+    T,
+  );
+
+  it(
+    "sql through it, over a linked table's limits: too_large naming the derived table too",
+    async () => {
+      answer = async () => ({
+        outcome: "rows",
+        rows: Array.from({ length: 5_001 }, () => NIGHTS[1] as Any),
+        filtered: [],
+      });
+      expect(
+        await refused(
+          sql(
+            s.store,
+            ctx(),
+            { sql: "SELECT nights FROM health.sleep_total" },
+            { linked: providers },
+          ),
+        ),
+      ).toMatchObject({
+        code: "too_large",
+        detail: {
+          reason: "linked",
+          table: "health.sleep",
+          derived: "health.sleep_total",
+          limit_rows: 5_000,
+        },
+      });
+    },
+    T,
+  );
+
+  it(
+    "sql: another slot's rule made to read a linked table between the fetch and the statement: handle_expired",
+    async () => {
+      const work = (tables: unknown[], base: number | null) => ({
+        document: { slot: "work", base_version: base, timezone: "UTC", tables },
+      });
+      const TASKS = {
+        name: "tasks",
+        kind: "base",
+        description: "one row per task",
+        time: { type: "none" },
+        fields: [{ name: "n", type: "integer", description: "how many" }],
+      };
+      const FOCUS = { ...SLEEP_TABLE, name: "focus", description: "focus, from the watch" };
+      await schemaDraft(
+        s.store,
+        ctx(),
+        work(
+          [TASKS, FOCUS, derived("done", "SELECT count(n) AS n FROM tasks", ["n"], "none")],
+          null,
+        ),
+        { linked: providers },
+      );
+      let once = false;
+      answer = async () => {
+        if (!once) {
+          once = true;
+          // `done` is a stored rule when the statement is read; now it reads `focus`, a linked
+          // table the call did not fetch.
+          const d = (await schemaDraft(
+            s.store,
+            ctx(),
+            work([derived("done", "SELECT count(minutes) AS n FROM focus", ["n"])], 1),
+            { linked: providers },
+          )) as Any;
+          if (d.outcome === "pending")
+            await resolve(s.store, ctx(), {
+              id: d.item.id,
+              decision: "confirm",
+              item_ver: d.item.item_ver,
+            } as never);
+        }
+        return { outcome: "rows", rows: NIGHTS, filtered: [] };
+      };
+      expect(
+        await refused(
+          sql(
+            s.store,
+            ctx(),
+            {
+              sql: "SELECT (SELECT count(*) FROM health.sleep) AS a, (SELECT n FROM work.done) AS b",
+            },
+            { linked: providers },
+          ),
+        ),
+      ).toMatchObject({ code: "handle_expired", detail: { reason: "definition_changed" } });
+      // Asked again, it reads both.
+      const r = (await sql(
+        s.store,
+        ctx(),
+        { sql: "SELECT (SELECT count(*) FROM health.sleep) AS a, (SELECT n FROM work.done) AS b" },
+        { linked: providers },
+      )) as Any;
+      expect(r.rows).toEqual([["3", "4"]]);
     },
     T,
   );

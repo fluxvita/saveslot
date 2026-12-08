@@ -331,6 +331,47 @@ describe("query of a linked table", () => {
   );
 
   it(
+    "a table by day with no range: the default window is whole days of the slot's zone, today the last",
+    async () => {
+      answer = async () => ({
+        outcome: "rows",
+        rows: [
+          { day: "2026-11-07", steps: "1000" },
+          { day: "2026-11-08", steps: "2000" },
+          { day: "2026-12-07", steps: "3000" },
+        ],
+        filtered: [],
+      });
+      const r = await read({ table: "steps" });
+      // Now is 2026-12-07 11:00 in Shanghai; the kernel's 720 hours make 30 days: from 11-08
+      // to the start of tomorrow, the same ends asked and kept.
+      expect(asked[0].range).toEqual({
+        from: "2026-11-08T00:00:00+08:00",
+        to: "2026-12-08T00:00:00+08:00",
+      });
+      expect(r.rows.map((x: Any) => x.values.day)).toEqual(["2026-12-07", "2026-11-08"]);
+      expect(r.linked).toEqual({
+        table: "health.steps",
+        range: { from: "2026-11-07T16:00:00.000Z", to: "2026-12-07T16:00:00.000Z" },
+        default_window_hours: 720,
+      });
+    },
+    T,
+  );
+
+  it(
+    "valid_during's end is not in it: a row at its start is read, one at its end is not",
+    async () => {
+      const r = await read({
+        table: "sleep",
+        valid_during: ["2026-12-05T23:30:00+08:00", "2026-12-06T22:45:00+08:00"],
+      });
+      expect(r.rows.map((x: Any) => x.values.minutes)).toEqual(["380"]);
+    },
+    T,
+  );
+
+  it(
     "the table re-pointed between the fetch and the read: handle_expired, definition_changed",
     async () => {
       answer = async () => {
@@ -440,6 +481,51 @@ describe("catalog of linked tables", () => {
       asked.length = 0;
       await catalog(s.store, ctx(), {}, undefined, { linked: providers });
       expect(asked).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "two tables pointing at one target: the target asked once, its facts given on both",
+    async () => {
+      await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: {
+            slot: "health",
+            base_version: 1,
+            timezone: "Asia/Shanghai",
+            tables: [
+              {
+                name: "nights",
+                kind: "linked",
+                description: "the same nights, by another name",
+                link: { provider: "channels", target: "watch/sleep" },
+              },
+            ],
+          },
+        },
+        { linked: providers },
+      );
+      facts = async () => ({
+        outcome: "catalog",
+        entries: [{ target: "watch/sleep", rows: 412 }],
+      });
+      asked.length = 0;
+      const ts = (
+        (await catalog(s.store, ctx(), { level: "table", tables: ["sleep", "nights"] }, undefined, {
+          linked: providers,
+        })) as Any
+      ).tables;
+      expect(asked).toEqual([
+        {
+          catalog: expect.objectContaining({
+            targets: [{ target: "watch/sleep", structure_version: "1" }],
+          }),
+        },
+      ]);
+      expect([factsOf(ts, "sleep"), factsOf(ts, "nights")]).toEqual([{ rows: 412 }, { rows: 412 }]);
     },
     T,
   );

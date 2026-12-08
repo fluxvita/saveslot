@@ -31,6 +31,7 @@ import {
   type LinkedRange,
   LinkedRowShape,
   type LinkedSqlFetch,
+  type LinkedSqlRef,
   linkedRange,
   type NamedTable,
   type PendingReadResult,
@@ -739,14 +740,26 @@ export async function sql(
       ...(r.range !== undefined ? { range: r.range } : {}),
       ...(r.defaultWindowHours !== undefined ? { defaultWindowHours: r.defaultWindowHours } : {}),
     };
-    const f = await fetchLinked(ctx, r, asked, options.linked ?? NO_LINKED_PROVIDERS);
+    // Read for a derived table computed from it: too_large names that table too, as `query` of it
+    // does (04-contract «读外部只读表»; `too_large` in 04-contract-types).
+    const forRule = r.derived !== undefined ? { derived: r.derived } : {};
+    let f: LinkedFetch;
+    try {
+      f = await fetchLinked(ctx, r, asked, options.linked ?? NO_LINKED_PROVIDERS);
+    } catch (e) {
+      if (e instanceof ReadError && e.code === "too_large" && r.derived !== undefined)
+        throw new ReadError("too_large", e.message, { ...(e.detail ?? {}), ...forRule } as never);
+      throw e;
+    }
     rows += f.rows.length;
     bytes += Buffer.byteLength(JSON.stringify(f.rows), "utf8");
     if (rows > SQL_LINKED_ROWS_MAX || bytes > SQL_LINKED_BYTES_MAX)
       throw new ReadError("too_large", "the linked tables' rows are over the statement's limits", {
         reason: "linked",
+        table: `${r.slot.name}.${r.table.name}`,
         limit_rows: SQL_LINKED_ROWS_MAX,
         limit_bytes: SQL_LINKED_BYTES_MAX,
+        ...forRule,
       } as never);
     let decoded: ReturnType<typeof decodeLinkedRows>;
     try {
@@ -780,8 +793,24 @@ export async function sql(
     store,
     params,
     async (tx, p) => {
+      const now = await visibleSlots(tx, ctx.visibility);
+      // The linked tables the statement reads now, against those fetched: a definition changed
+      // since in a slot not otherwise checked can make it read one more (a derived table's rule
+      // now reading a linked table): handle_expired as any definition changed after the fetch.
+      if (refs.length > 0 || now.some((x) => x.compiled.tables.some((t) => t.kind === "linked"))) {
+        const key = (x: readonly LinkedSqlRef[]) =>
+          x
+            .map((r) => `${r.slot.slot}/${r.table.id}${r.whole === true ? "/whole" : ""}`)
+            .sort()
+            .join(" ");
+        const again = await sqlLinkedRefs(tx, { ...base, params });
+        if (key(again) !== key(refs))
+          throw new ReadError("handle_expired", "a linked table's definition changed", {
+            reason: "definition_changed",
+            param: "sql",
+          } as never);
+      }
       if (refs.length > 0) {
-        const now = await visibleSlots(tx, ctx.visibility);
         for (const r of refs) {
           const s = now.find((x) => x.slot === r.slot.slot);
           const t = s?.compiled.tables.find((x) => x.id === r.table.id);

@@ -57,9 +57,9 @@ import {
   type TableRead,
 } from "../rules/index.ts";
 import { type ReadTx, type SqlValue, sqlStateOf } from "../store/ports.ts";
-import { startOfDay } from "../time/index.ts";
+import { startOfDay, zonedText } from "../time/index.ts";
 import { formerVersions } from "./former.ts";
-import { linkedWindow } from "./linked.ts";
+import { byDay, linkedWindow } from "./linked.ts";
 import { digest } from "./page.ts";
 import { checkRange, rangeOf } from "./rows.ts";
 import {
@@ -137,15 +137,34 @@ export interface LinkedSqlRef {
    * version). The references that read it directly still keep their own range or default window.
    */
   readonly whole?: true;
-  /** The default window of the references that read it directly with no time clause. */
-  readonly window?: { readonly from: Instant; readonly to: Instant };
+  /** Fetched whole for a rule: the derived table (`slot.table`) whose rule reads it, the first. */
+  readonly derived?: string;
+  /**
+   * The default window of the references that read it directly with no time clause, when the rows
+   * are fetched over more (whole for a rule, or a union with another reference's range).
+   */
+  readonly window?: { readonly from: string; readonly to: string };
+}
+
+/**
+ * A default window's ends as the statement compares them: instants, or on a table whose event time
+ * is a `date`, the slot's dates (the window's ends are the starts of days there).
+ */
+function windowOf(
+  ref: LinkedSqlRef,
+  from: Instant,
+  to: Instant,
+): { readonly from: string; readonly to: string } {
+  if (!byDay(ref.table)) return { from, to };
+  const day = (i: Instant) => zonedText(i, ref.slot.timezone).slice(0, 10);
+  return { from: day(from), to: day(to) };
 }
 
 /** What was fetched for one linked table: its rows by field ID, as columns hold them, and its read. */
 export interface LinkedSqlFetch {
   readonly cells: readonly Readonly<Record<string, unknown>>[];
-  /** Fetched whole for a rule: the default window its direct references keep (LinkedSqlRef). */
-  readonly window?: { readonly from: Instant; readonly to: Instant };
+  /** Fetched over more than it: the default window its direct references keep (LinkedSqlRef). */
+  readonly window?: { readonly from: string; readonly to: string };
   readonly fetchedRows: number;
   readonly read: {
     readonly table: string;
@@ -817,7 +836,10 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
       const ids = new Set(t.rule.depends_on.map((d) => d.table as string));
       for (const l of slot.tables)
         if (l.kind === "linked" && ids.has(l.id))
-          byTable.set(l.id, [...(byTable.get(l.id) ?? []), { slot, table: l, whole: true }]);
+          byTable.set(l.id, [
+            ...(byTable.get(l.id) ?? []),
+            { slot, table: l, whole: true, derived: `${slot.name}.${t.name}` },
+          ]);
       continue;
     }
     if (t.kind !== "linked") continue;
@@ -832,7 +854,7 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
       };
       one = { slot, table: t, range: { from: end(ref.time.from), to: end(ref.time.to) } };
     } else if (t.time.type === "event") {
-      one = { slot, table: t, ...linkedWindow(t, at as Instant) };
+      one = { slot, table: t, ...linkedWindow(t, at as Instant, zone) };
     } else one = { slot, table: t };
     byTable.set(t.id, [...(byTable.get(t.id) ?? []), one]);
   }
@@ -840,13 +862,15 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
   return [...byTable.values()].map((refs) => {
     const first = refs[0] as LinkedSqlRef;
     const direct = refs.find((r) => r.defaultWindowHours !== undefined && r.range !== undefined);
-    if (refs.some((r) => r.whole === true))
+    const forRule = refs.find((r) => r.whole === true);
+    if (forRule !== undefined)
       return {
         slot: first.slot,
         table: first.table,
         whole: true,
+        ...(forRule.derived !== undefined ? { derived: forRule.derived } : {}),
         ...(direct?.range?.to !== undefined
-          ? { window: { from: direct.range.from, to: direct.range.to } }
+          ? { window: windowOf(first, direct.range.from, direct.range.to) }
           : {}),
       };
     const ranges = refs.map((r) => r.range).filter((r) => r !== undefined);
@@ -864,6 +888,11 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
       table: first.table,
       range: { from, ...(to !== undefined ? { to } : {}) },
       ...(all ? { defaultWindowHours: first.defaultWindowHours as number } : {}),
+      // Another reference with a range of its own: the ones with no time clause keep only their
+      // default window of the rows fetched over the union (11-restricted-sql «事件类的外部只读表»).
+      ...(!all && direct?.range?.to !== undefined
+        ? { window: windowOf(first, direct.range.from, direct.range.to) }
+        : {}),
     };
   });
 }
