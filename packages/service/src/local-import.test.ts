@@ -335,6 +335,11 @@ describe("an import into the local tenant", () => {
       expect(reasonOf(e)).toEqual({ code: "import_rejected", reason: "replay_failed" });
       // Said as what it is: a deletion in its grace period exported as placeholders.
       expect((e as ContractError).detail["kind"]).toBe("pending_deletion_placeholder");
+      // And the message carries the kernel's words to the user: why, and both ways out.
+      const refusal = (e as ContractError).message;
+      expect(refusal).toContain("a deletion in its grace period as placeholders");
+      expect(refusal).toContain("export again once the deletion has been carried out");
+      expect(refusal).toContain("--include-pending-deletion");
     },
     T,
   );

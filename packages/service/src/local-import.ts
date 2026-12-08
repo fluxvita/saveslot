@@ -35,6 +35,7 @@ import {
   type ImportId,
   ImportRejected,
   importContractError,
+  importContractMessage,
   importIntoStaging,
   newImportId,
   readTail,
@@ -410,5 +411,5 @@ function asContractError(e: unknown): unknown {
   const c = importContractError(e);
   if (c === undefined || c.code === "internal") return e;
   const { code, ...detail } = c;
-  return new ContractError(code, "the import was refused", detail);
+  return new ContractError(code, importContractMessage(e), detail);
 }
