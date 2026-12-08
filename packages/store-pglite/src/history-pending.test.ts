@@ -472,6 +472,62 @@ describe("history changes: the side a removed contribution gave is not given, th
     T,
   );
 
+  // One write revoking two neighbouring stretches, each op with its own evidence: the revoke's own
+  // entry is cut at the removed op's end on its after side, the update's on its before side.
+  it(
+    "existence: one write's two neighbouring revokes, only one op's evidence deleted",
+    async () => {
+      const a = await w("budget is 5000 from november 1", [
+        { intent: "insert", table: "budget", valid_from: "2026-11-01", set: { amount: "5000" } },
+      ]);
+      const entity = a.ops[0].target.entity as string;
+      const revoke = (valid_from: string, valid_to: string, ref: number) => ({
+        intent: "revoke",
+        table: "budget",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from,
+        valid_to,
+        evidence_refs: [ref],
+      });
+      const b: Any = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [
+          { kind: "user_message", text: "KEPT-WORDS: none to nov 4" },
+          { kind: "user_message", text: "DELETED-WORDS: none to nov 7" },
+        ],
+        idempotency_key: `k-${++n}`,
+        ops: [revoke("2026-11-01", "2026-11-04", 0), revoke("2026-11-04", "2026-11-07", 1)],
+      });
+      const c = await w("budget was 3000 in early november", [
+        {
+          intent: "update",
+          table: "budget",
+          entity,
+          ver: b.ops[1].ver,
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-07",
+          set: { amount: "3000" },
+        },
+      ]);
+      await deleteSource("DELETED-WORDS");
+      const r = await changesSince("budget", 0);
+      const revoked = entryAt(r, b.seq);
+      expect(revoked.fields["*"]).toEqual([
+        { before: true, after: false, valid: nov("01", "04", "03") },
+        { before: true, valid: nov("04", "07", "06") },
+      ]);
+      expect(revoked.partially_deleted).toBe(true);
+      const made = entryAt(r, c.seq);
+      expect(made.fields["*"]).toEqual([
+        { before: false, after: true, valid: nov("01", "04", "03") },
+        { after: true, valid: nov("04", "07", "06") },
+      ]);
+      expect(made.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
   // Carried out, the entity's record from o to c is erased: between them only the entries at o
   // and at c, of fixed shape (04-contract «`history`», how the two are recognized).
   it(
