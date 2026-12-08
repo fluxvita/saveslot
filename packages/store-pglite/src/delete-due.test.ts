@@ -199,6 +199,33 @@ describe("the deletions that fall due", () => {
   );
 
   it(
+    "carried out by another run between this run's reading of the log and of the registry: not reported",
+    async () => {
+      const id = await deletedLunch("a lunch of 12");
+      // This run reads the log (pending), then the registry; the other run carries the deletion
+      // out, and writes its registry entry, in between.
+      let reads = 0;
+      const racing = new Proxy(anchor, {
+        get(target, key) {
+          const v = Reflect.get(target, key, target);
+          if (key === "read")
+            return async (tenant: never) => {
+              reads += 1;
+              if (reads === 1) expect((await run(DUE)).executed.map((x) => x.id)).toEqual([id]);
+              return target.read(tenant);
+            };
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const r = await runDueDeletions(s.store, racing, { tenant: TENANT as never, now: DUE });
+      expect(r).toEqual({ executed: [], failed: [] });
+      expect(await stateOf(id)).toBe("executed");
+      expect(await tombstones()).toBe(1);
+    },
+    T,
+  );
+
+  it(
     "a deletion whose transaction throws: reported, still pending, the others carried out; the next run carries it out",
     async () => {
       const a = await deletedLunch("a lunch of 12");

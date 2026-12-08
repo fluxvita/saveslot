@@ -9,7 +9,8 @@
 // pending and due), so two callers reaching the same deletion carry it out once. Before it, the
 // registry entry is checked: the registry and the log must both say pending; an entry saying
 // otherwise is a combination reconciliation on opening resolves or stops on, so it is left as it
-// is and reported. The other way round, a registry entry pending and due that the log does not have
+// is and reported, once the log, read again, still has the deletion pending (another process may
+// have carried it out in between). The other way round, a registry entry pending and due that the log does not have
 // pending (the registry's write after a tombstone failed, left to reconciliation; an entry a restore
 // left) has the run reconcile the registry (./deletion-registry.ts), and is reported when that does
 // not settle it: else the server's scan, which reads the registry, would find the tenant at every
@@ -84,7 +85,10 @@ export async function runDueDeletions(
   for (const d of due) {
     const state = entries.get(d.id);
     if (state !== "pending") {
-      failed.push({ id: d.id, reason: "registry_mismatch" });
+      // Read again in the log: another process may have carried it out, and written its registry
+      // entry, between this run's reading of the log and of the registry. Only a log still saying
+      // pending against a registry saying otherwise is a mismatch.
+      if (await stillPending(store, d.id)) failed.push({ id: d.id, reason: "registry_mismatch" });
       continue;
     }
     try {
@@ -100,4 +104,12 @@ export async function runDueDeletions(
     }
   }
   return { executed, failed };
+}
+
+/** Whether the log still has the deletion pending. */
+async function stillPending(store: TenantStore, id: string): Promise<boolean> {
+  const r = await store.read((tx) =>
+    tx.query<{ state: string }>("SELECT state FROM deletions WHERE id = $1", [id]),
+  );
+  return r.rows[0]?.state === "pending";
 }

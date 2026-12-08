@@ -50,6 +50,7 @@ beforeAll(async () => {
 }, T);
 afterAll(async () => {
   await s?.close();
+  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
 }, T);
 beforeEach(async () => {
   await s.reset();
