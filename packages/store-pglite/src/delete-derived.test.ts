@@ -1,9 +1,10 @@
 // Privacy deletion on a base table a derived table reads (03-data-model/03-deletion «结果怎么落进日志»,
 // «由源数据派生出的内容»; 09-event-format §4.4, §5.7): the confirmation appends a derived write for
 // every partition an affected row falls in before or after, its result changed or not; it lists the
-// `key` block holding the mapping of a group it empties, and every `checksum` (and `key` no longer
-// holding its mapping) whose read set holds a contribution it deletes. The derived table is then
-// what replaying the log gives. Fictional data.
+// `key` block holding the mapping of a group with no rows after it (emptied by it, or empty before
+// it) when it takes from a table the holder reads and the holder's read set holds a contribution
+// deleted, and every `checksum` (and `key` no longer holding its mapping) whose read set holds a
+// contribution it deletes. The derived table is then what replaying the log gives. Fictional data.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -652,6 +653,201 @@ describe("a deletion on a table a derived table reads", () => {
       const { receipt } = await deleteSaid("C 1 on the third");
       expect(await daily()).toEqual([]);
       expect(await derivedListed((receipt as Any).seq as number)).toContainEqual([holder, "key"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a group already empty when the holder's source is deleted (09 §5.7: three conditions)", () => {
+  /** Revokes the row meal receipt `r` wrote. */
+  const revoke = (r: Any) =>
+    write(s.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: `drop ${r.seq}` }],
+      ops: [{ intent: "revoke", table: "meals", row: r.ops[0].target.row, ver: r.ops[0].ver }],
+    });
+  /** The `key` blocks deletions not withdrawn list now. */
+  const keysPending = async () =>
+    (await rows("SELECT DISTINCT seq FROM pending_blocks WHERE path = 'key' ORDER BY seq")).map(
+      (x) => Number(x["seq"]),
+    );
+
+  it(
+    "emptied by a revoke: deleting the holder's source lists its key",
+    async () => {
+      await meal("2026-11-01", 500, "breakfast 500 on the first");
+      const snack = (await meal("2026-11-02", 300, "snack 300 on the second")) as Any;
+      const second = (await partitionOf("2026-11-02")) as string;
+      const [holder] = await writesOf(second);
+      await revoke(snack);
+      expect(await daily()).toEqual([["2026-11-01", "500"]]);
+      // The group has no rows, its key still held and not pending.
+      expect(await keysPending()).toEqual([]);
+      const { receipt } = await deleteSaid("snack 300");
+      const listed = await derivedListed((receipt as Any).seq as number);
+      expect(listed).toContainEqual([holder?.seq, "key"]);
+      expect(listed).toContainEqual([holder?.seq, "checksum"]);
+      expect(await keysPending()).toEqual([holder?.seq]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "emptied by an earlier deletion that rightly kept the key: deleting the holder's source lists it",
+    async () => {
+      // Alpha registers the group; beta joins it after (no key). Alpha revoked: beta alone keeps it.
+      // Beta's source deleted empties the group, but the holder read nothing beta's deletion takes
+      // (beta came after its read_pos): the key stays. Alpha's source deleted then lists it.
+      const alpha = (await meal("2026-11-05", 500, "alpha 500 on the fifth")) as Any;
+      const fifth = (await partitionOf("2026-11-05")) as string;
+      const [holder] = await writesOf(fifth);
+      await meal("2026-11-05", 300, "beta 300 on the fifth");
+      await revoke(alpha);
+      const first = await deleteSaid("beta 300");
+      expect(await derivedListed((first.receipt as Any).seq as number)).not.toContainEqual([
+        holder?.seq,
+        "key",
+      ]);
+      expect(await daily()).toEqual([]);
+      const { receipt } = await deleteSaid("alpha 500");
+      expect(await derivedListed((receipt as Any).seq as number)).toContainEqual([
+        holder?.seq,
+        "key",
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "condition 2 at any position: the holder's source deleted first, the later row revoked, then deleted",
+    async () => {
+      // Alpha registers the group; beta joins after the holder's read_pos. Alpha's source deleted:
+      // beta keeps the group, the key stays. Beta revoked: empty. Beta's source deleted: its
+      // contribution is after the holder's read_pos, the holder's own was taken earlier: listed.
+      await meal("2026-11-05", 500, "alpha 500 on the fifth");
+      const fifth = (await partitionOf("2026-11-05")) as string;
+      const [holder] = await writesOf(fifth);
+      const beta = (await meal("2026-11-05", 300, "beta 300 on the fifth")) as Any;
+      const first = await deleteSaid("alpha 500");
+      expect(await derivedListed((first.receipt as Any).seq as number)).not.toContainEqual([
+        holder?.seq,
+        "key",
+      ]);
+      await revoke(beta);
+      const { receipt } = await deleteSaid("beta 300");
+      expect(await derivedListed((receipt as Any).seq as number)).toContainEqual([
+        holder?.seq,
+        "key",
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a deletion only on a table the derived table does not read: the empty group's key not listed",
+    async () => {
+      await switchTo([MEALS, DAILY, DRINKS], 1);
+      await meal("2026-11-05", 500, "alpha 500 on the fifth");
+      const fifth = (await partitionOf("2026-11-05")) as string;
+      const [holder] = await writesOf(fifth);
+      const beta = (await meal("2026-11-05", 300, "beta 300 on the fifth")) as Any;
+      await deleteSaid("alpha 500");
+      // At the slot's version after the switch.
+      await write(s.store, ctx(), {
+        sv: 2,
+        evidence: [{ kind: "user_message", text: "drop beta" }],
+        ops: [
+          { intent: "revoke", table: "meals", row: beta.ops[0].target.row, ver: beta.ops[0].ver },
+        ],
+      });
+      expect(await daily()).toEqual([]);
+      await write(s.store, ctx(), {
+        sv: 2,
+        evidence: [{ kind: "user_message", text: "juice 120 on the fifth" }],
+        ops: [{ intent: "insert", table: "drinks", set: { date: "2026-11-05", kcal: 120 } }],
+      });
+      const { receipt } = await deleteSaid("juice 120");
+      expect(await derivedListed((receipt as Any).seq as number)).not.toContainEqual([
+        holder?.seq,
+        "key",
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "listed once: a later deletion on the same table, the group still empty, does not list it again",
+    async () => {
+      await meal("2026-11-01", 500, "breakfast 500 on the first");
+      const snack = (await meal("2026-11-02", 300, "snack 300 on the second")) as Any;
+      const [holder] = await writesOf((await partitionOf("2026-11-02")) as string);
+      await revoke(snack);
+      await deleteSaid("snack 300");
+      expect(await keysPending()).toEqual([holder?.seq]);
+      const { receipt } = await deleteSaid("breakfast 500");
+      expect(await derivedListed((receipt as Any).seq as number)).not.toContainEqual([
+        holder?.seq,
+        "key",
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a group keyed by free text emptied by a revoke: the preview counts its key as cleared",
+    async () => {
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "visits",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "visits",
+              kind: "base",
+              description: "one row per visit",
+              time: { type: "event", field: "date" },
+              fields: [
+                { name: "date", type: "date", required: true, description: "the day" },
+                { name: "place", type: "text", required: true, description: "where" },
+              ],
+            },
+            {
+              name: "per_place",
+              kind: "derived",
+              description: "visits per place",
+              rule: {
+                sql: "SELECT place, count(date) AS n FROM visits GROUP BY place",
+                time_dependency: "none",
+              },
+              fields: [
+                { name: "place", description: "where" },
+                { name: "n", description: "how many visits" },
+              ],
+            },
+          ],
+        },
+      });
+      const v = (await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "visited the harbour cafe on the first" }],
+        ops: [
+          { intent: "insert", table: "visits", set: { date: "2026-11-01", place: "harbour cafe" } },
+        ],
+      })) as Any;
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "drop the harbour visit" }],
+        ops: [{ intent: "revoke", table: "visits", row: v.ops[0].target.row, ver: v.ops[0].ver }],
+      });
+      const { preview } = await deleteSaid("harbour cafe");
+      expect(preview.group_keys_cleared).toEqual([{ table: "per_place", count: 1 }]);
       await replaysTheSame();
     },
     T,

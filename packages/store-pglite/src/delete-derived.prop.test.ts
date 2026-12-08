@@ -5,8 +5,10 @@
 // deletion:
 //
 // - the derived blocks it lists are those the reference works out from the log before it: the
-//   holding `key` of each partition it empties, and the `checksum` (and a `key` no longer holding
-//   its mapping) of each derived write whose read set holds a contribution it takes away;
+//   holding `key` of each partition with no rows after it (emptied by it, or empty before it
+//   through a revoke, a correction or an earlier deletion) under the three conditions of 09 §5.7,
+//   and the `checksum` (and a `key` no longer holding its mapping) of each derived write whose read
+//   set holds a contribution it takes away;
 // - the derived table is the rule over the base rows as they now are;
 // - the mappings (`partitions`) are those the log's derived writes leave.
 //
@@ -45,6 +47,7 @@ import {
   derivedBlocksListed,
   groupsOf,
   keysDue,
+  keysListedNow,
   keyText,
   mappingsOf,
   type SimpleRule,
@@ -344,6 +347,8 @@ const seen = {
   deletions: 0,
   refused: 0,
   emptied: 0,
+  /** Groups with a mapping that were empty before a deletion (revoked, corrected away, deleted). */
+  alreadyEmpty: 0,
   switched: 0,
   keyChanged: 0,
   revoked: 0,
@@ -528,12 +533,18 @@ async function run(plan: readonly Step[]): Promise<void> {
         const groupsAfter = groupsOf(rule, await baseRows());
         const emptiedKeys = [...groupsBefore.keys()].filter((k) => !groupsAfter.has(k));
         seen.emptied += emptiedKeys.length;
+        // Every group with a mapping and no rows after the deletion: emptied by it, or before it.
+        const empty = [...partitionOfKey]
+          .filter(([k]) => !groupsAfter.has(k))
+          .map(([, partition]) => partition);
+        seen.alreadyEmpty += empty.length - emptiedKeys.length;
         const expected = derivedBlocksListed({
           writes: log.written,
           takenAway: await takenAwayBy(chosen.map((w) => w.op)),
           takenEarlier: await takenAwayBy(earlier),
           holders,
-          emptied: emptiedKeys.flatMap((k) => partitionOfKey.get(k) ?? []),
+          empty,
+          keysListed: keysListedNow(log.entries),
           current: new Set([dailyId]),
         });
         const listed = (
@@ -715,6 +726,7 @@ describe("deletions on a table a derived table reads, against the reference eval
     // switch reached. The shapes that matter are fixed cases in delete-derived.test.ts.
     expect(seen.deletions).toBeGreaterThan(RUNS / 2);
     expect(seen.emptied).toBeGreaterThan(0);
+    expect(seen.alreadyEmpty).toBeGreaterThan(0);
     expect(seen.switched).toBeGreaterThan(0);
     expect(seen.keyChanged).toBeGreaterThan(0);
     expect(seen.revoked).toBeGreaterThan(0);

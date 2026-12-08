@@ -54,6 +54,7 @@ import {
   type FieldValue,
   isId,
   type JsonValue,
+  type PartitionId,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
@@ -195,6 +196,11 @@ export interface DeletionPlan {
   readonly positions: readonly BlockAddress[];
   /** The derived writes the deletion appends, as its trial worked them out; none without one. */
   readonly derived?: readonly DerivedWrite[];
+  /**
+   * The groups whose holding `key` block it lists, so their key is cleared with it (09 §5.7), by
+   * derived table ID; none without a trial.
+   */
+  readonly keysCleared?: readonly { readonly table: string; readonly partition: PartitionId }[];
   readonly affected: AffectedSet;
   /** SHA-256 of the JCS of `affected`, hex. */
   readonly hash: string;
