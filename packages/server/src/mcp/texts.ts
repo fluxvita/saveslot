@@ -356,7 +356,7 @@ export const PENDING = {
 export const WRITE = {
   title: "Save, update or correct this user's records",
   description: [
-    "Write one or more records to base tables of one slot. Not all or nothing: an error refuses the whole request, but the part of an op that conflicts (e.g. the row changed after the `ver` you read) or waits for confirmation is held back, and the rest takes effect. The `pending` receipt gives each field's result (`applied`, `candidate`, `awaiting`, ...): follow it, do not resend the op. To undo what took effect, `revert` each row or entity written; the held-back part's items stay open.",
+    "Write one or more records to base tables of one slot. Not all or nothing: an error refuses the whole request, but the part of an op that conflicts or awaits confirmation is held back and the rest takes effect; the `pending` receipt gives each field's result: follow it, do not resend. To undo what took effect, `revert` each row or entity written; held-back items stay open.",
     "The intent is one of four: `insert` a new record; `update` when something changed or more is known; `correct` when the value was recorded wrongly in the first place; `revoke` when the record should not exist (its history is kept).",
     { text: "A `correct` also finds the tasks that read the wrong value.", later: "P2" },
     "When changing an existing row, bring back the `ver` and `sv` you read.",
