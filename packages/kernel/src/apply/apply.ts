@@ -2690,6 +2690,10 @@ async function purgeSlot(tx: Tx, slot: string, tables: readonly string[]): Promi
     "DELETE FROM partitions WHERE derived_table_id = ANY($1)",
     "DELETE FROM derived_reads WHERE base_table_id = ANY($1)",
     "DELETE FROM premise_decls WHERE dep_table = ANY($1) OR target_table = ANY($1)",
+    // A deletion by source in the slot carried out or confirmed before: its stretches and versions,
+    // keyed by table IDs the numbering floor never hands out again (as `slot_remove` drops them).
+    "DELETE FROM erased_stretches WHERE table_id = ANY($1)",
+    "DELETE FROM deletion_versions WHERE table_id = ANY($1)",
   ];
   for (const sql of byTable) await tx.query(sql, [[...tables]] as never);
 }
