@@ -663,8 +663,8 @@ interface AnchorStore {
 | `base_sources` | `(事件 seq, 行或实体 ID, 字段 ID, 项的下标, 序号)`；"存在"项的字段 ID 用固定值 `existence`（主键与常量补值的说明见下） | 种类（值 / 操作 / schema 常量 / 区间）；指向源数据，或指向被搬运的贡献（事件、字段、项）；每一项的每种来源各写一行；这一项当前的生效状态与解析区间；最近一次给出这一项内容的块（`given_seq`、`given_path`）；是否佐证及其显式端点（`corroboration_ends`）；是否已被某次回掉登记（各列的说明见下） | 基础写入、删除生命周期、切换（转换旧版各项，登记常量 `backfill` 补出的贡献） | 是 |
 | `block_deps` | `(块所在事件的 seq, path, 序号)` | 这个块依赖的贡献（`write.base` 的 `seq`、字段、项，或"存在"），以及依赖的种类（`deps` / `carried`）。隐私删除用它找出"由被删或被重述的贡献求得"的块，列进位置列表 | 基础写入、事项、删除生命周期 | 是 |
 | `row_origins` | 行或实体 ID | 首次创建它的那条 `write.base` 的 `seq`（最近一次给出的为准） | 基础写入、删除生命周期 | 是 |
-| `erased_stretches` | `(表 ID, 行或实体 ID, rec_to)` | `rec_from`：一项已执行的删除在这一行或实体上抹掉的记录时间 [`rec_from`, `rec_to`)，两端都是操作号（`rec_to` 是那项删除的确认，data-model 03-deletion「删除执行时的版本表」）。表 ID 是逻辑表的，schema 切换不用搬它；没有字段、业务时间与值 | 删除生命周期（墓碑落账）、移除 slot（删去这个 slot 的表的行） | 是 |
-| `deletion_versions` | `(表 ID, 行或实体 ID, op)` | 无：按元数据改动了这一行或实体的删除确认或撤回（`op`；它的 `results/*/target` 列了这一行、结果不是 `sources_changed`），不论开没开、关没关格：它的一个版本（data-model 01-objects「版本标记 `ver`」）。表 ID 是逻辑表的；只有 ID 与操作号 | 删除生命周期（确认、撤回）、移除 slot（删去这个 slot 的表的行） | 是 |
+| `erased_stretches` | `(表 ID, 行或实体 ID, rec_to)` | `rec_from`：一项已执行的删除在这一行或实体上抹掉的记录时间 [`rec_from`, `rec_to`)，两端都是操作号（`rec_to` 是那项删除的确认，data-model 03-deletion「删除执行时的版本表」）。表 ID 是逻辑表的，schema 切换不用搬它；没有字段、业务时间与值 | 删除生命周期（墓碑落账）、移除 slot 与整个 slot 的删除（删去这个 slot 的表的行） | 是 |
+| `deletion_versions` | `(表 ID, 行或实体 ID, op)` | 无：按元数据改动了这一行或实体的删除确认或撤回（`op`；它的 `results/*/target` 列了这一行、结果不是 `sources_changed`），不论开没开、关没关格：它的一个版本（data-model 01-objects「版本标记 `ver`」）。表 ID 是逻辑表的；只有 ID 与操作号 | 删除生命周期（确认、撤回）、移除 slot 与整个 slot 的删除（删去这个 slot 的表的行） | 是 |
 | `sources` | 源数据事件的 `seq` | 对外 ID `s_…`、种类、声明级别、slot、删除状态（在 / 待删除 / 已移除） | 源数据、删除生命周期 | 是 |
 | 派生表 `d_<表ID>_v<n>` | `partition_id` | 结果列 | 派生写入 | 是 |
 | `partitions` | `(派生表 ID, partition_id)`；`partition_id` 在租户内唯一，不只在本表内 | 分组键值（内容，随删除清空） | 派生写入 | 是 |
