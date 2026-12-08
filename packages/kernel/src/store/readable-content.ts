@@ -19,7 +19,7 @@ import type { ReadTx } from "./ports.ts";
 export const pendingBy = (a: string): string =>
   `LEAST((SELECT min(p.deletion_seq) FROM pending_blocks p WHERE p.seq = ${a}.seq AND p.path = ${a}.path),
      CASE WHEN (SELECT EXISTS (SELECT 1 FROM slots WHERE frozen_by IS NOT NULL)) THEN
-       (SELECT d.confirmed_seq FROM events fe JOIN slots fs ON fs.id = fe.slot
+       (SELECT d.confirmed_seq FROM log_events fe JOIN slots fs ON fs.id = fe.slot
           JOIN deletions d ON d.id = fs.frozen_by
           WHERE fe.seq = ${a}.seq AND fe.op <= d.confirmed_seq) END)`;
 

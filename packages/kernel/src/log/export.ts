@@ -102,8 +102,8 @@ async function slotDeletions(
     slot: string | null;
     body: string | null;
   }>(
-    `SELECT e.seq, e.type, e.slot, c.body FROM events e
-     JOIN content c ON c.seq = e.seq AND c.path = 'target'
+    `SELECT e.seq, e.type, e.slot, c.body FROM log_events e
+     JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.seq <= $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed')
      ORDER BY e.seq`,
     [upto],
@@ -159,7 +159,7 @@ async function writesPlaceholder(
   let at = { seq: after, path: "" };
   for (;;) {
     const r = await tx.query<{ seq: unknown; type: string; path: string }>(
-      `SELECT c.seq, e.type, c.path FROM events e JOIN content c ON c.seq = e.seq
+      `SELECT c.seq, e.type, c.path FROM log_events e JOIN log_content c ON c.seq = e.seq
        WHERE e.slot = $1 AND e.op <= $2 AND c.seq <= $3 AND (c.seq, c.path) > ($4, $5)
          AND c.removed_by IS NULL AND c.body IS NOT NULL
        ORDER BY c.seq, c.path LIMIT $6`,

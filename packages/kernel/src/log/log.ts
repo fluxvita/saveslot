@@ -165,7 +165,7 @@ export async function readAppended(
   to: Seq,
 ): Promise<{ seq: Seq; header: Record<string, JsonValue>; blocks: Map<string, BlockState> }[]> {
   const evs = await tx.query<{ seq: unknown; header: string }>(
-    "SELECT seq, header FROM events WHERE seq BETWEEN $1 AND $2 ORDER BY seq",
+    "SELECT seq, header FROM log_events WHERE seq BETWEEN $1 AND $2 ORDER BY seq",
     [from, to],
   );
   const blocks = await tx.query<{
@@ -175,7 +175,7 @@ export async function readAppended(
     removed_by: unknown;
     placeholder_of: unknown;
   }>(
-    `SELECT seq, path, body, removed_by, placeholder_of FROM content
+    `SELECT seq, path, body, removed_by, placeholder_of FROM log_content
      WHERE seq BETWEEN $1 AND $2 ORDER BY seq, path COLLATE "C"`,
     [from, to],
   );
@@ -283,7 +283,7 @@ export async function readMetaBlocks(
   seqs: readonly Seq[],
 ): Promise<Map<Seq, Map<string, JsonValue>>> {
   const r = await tx.query<{ seq: unknown; type: string; path: string; body: string | null }>(
-    `SELECT c.seq, e.type, c.path, c.body FROM ${rawContentOf("$1")} c JOIN events e ON e.seq = c.seq
+    `SELECT c.seq, e.type, c.path, c.body FROM ${rawContentOf("$1")} c JOIN log_events e ON e.seq = c.seq
      WHERE c.removed_by IS NULL AND c.body IS NOT NULL`,
     [[...seqs]] as never,
   );
@@ -340,7 +340,7 @@ export async function clearSlotBlocks(
   upto: Seq,
 ): Promise<number> {
   const r = await tx.query<{ seq: unknown; type: string; path: string }>(
-    `SELECT e.seq, e.type, c.path FROM events e JOIN content c ON c.seq = e.seq
+    `SELECT e.seq, e.type, c.path FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.slot = $1 AND e.seq <= $2 AND c.removed_by IS NULL`,
     [slot, upto],
   );
@@ -348,7 +348,7 @@ export async function clearSlotBlocks(
   let cleared = 0;
   for (const bs of slices(data)) {
     const u = await tx.query(
-      `UPDATE content SET body = NULL, checksum = NULL, removed_by = $1, placeholder_of = NULL
+      `UPDATE log_content SET body = NULL, checksum = NULL, removed_by = $1, placeholder_of = NULL
        FROM unnest(CAST($2 AS bigint[]), CAST($3 AS text[])) AS u(seq, path)
        WHERE content.seq = u.seq AND content.path = u.path AND content.removed_by IS NULL`,
       [tombstone, bs.map((x) => n(x.seq)), bs.map((x) => x.path)] as never,
@@ -366,7 +366,7 @@ export async function clearSlotBlocks(
  */
 export async function wholeSlotTombstones(tx: ReadTx): Promise<ReadonlySet<string>> {
   const r = await tx.query<{ slot: string; body: string | null }>(
-    `SELECT e.slot, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+    `SELECT e.slot, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.type = 'deletion.executed' AND e.slot IS NOT NULL`,
   );
   const out = new Set<string>();

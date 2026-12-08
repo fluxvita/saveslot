@@ -111,7 +111,7 @@ const appendApply = (events: NewEvent[]) =>
     return op;
   });
 const lastSeq = async () =>
-  Number((await rows<{ seq: unknown }>("SELECT max(seq) AS seq FROM events"))[0]?.seq);
+  Number((await rows<{ seq: unknown }>("SELECT max(seq) AS seq FROM log_events"))[0]?.seq);
 
 const confirm = async (
   slot: string,
@@ -245,8 +245,8 @@ describe("a whole slot's deletion, applied", () => {
       const tb = (await tombstone(diary, { upto: c, confirmed: c })).events[0]?.seq as number;
 
       const left = await rows<{ type: string; path: string; removed_by: unknown; held: boolean }>(
-        `SELECT e.type, c.path, c.removed_by, (c.body IS NOT NULL) AS held FROM content c
-         JOIN events e ON e.seq = c.seq WHERE e.slot = $1 AND e.seq <= $2 ORDER BY c.seq, c.path`,
+        `SELECT e.type, c.path, c.removed_by, (c.body IS NOT NULL) AS held FROM log_content c
+         JOIN log_events e ON e.seq = c.seq WHERE e.slot = $1 AND e.seq <= $2 ORDER BY c.seq, c.path`,
         [diary, c],
       );
       // Every data block of the slot cleared by the tombstone; metadata kept (target, ctx, ...).
@@ -265,7 +265,7 @@ describe("a whole slot's deletion, applied", () => {
       expect(left.some((b) => b.path === "target" && b.held)).toBe(true);
       // The other slot's blocks are as they were.
       const other = await rows<{ n: unknown }>(
-        `SELECT count(*) AS n FROM content c JOIN events e ON e.seq = c.seq
+        `SELECT count(*) AS n FROM log_content c JOIN log_events e ON e.seq = c.seq
          WHERE e.slot = $1 AND c.removed_by IS NOT NULL`,
         [ledger],
       );
@@ -584,7 +584,7 @@ describe("a frozen slot in its grace period", () => {
       });
       const source = (
         await rows<{ seq: unknown }>(
-          `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+          `SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.type = 'source.recorded' AND c.path = 'text' AND position($1 in c.body) > 0`,
           [said],
         )
@@ -592,7 +592,7 @@ describe("a frozen slot in its grace period", () => {
       const compiled = (
         await rows<{ body: string }>(
           `SELECT c.body FROM schema_versions v
-           JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+           JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
            WHERE v.state = 'current' AND v.slot_id = $1`,
           [diary],
         )
@@ -684,14 +684,13 @@ describe("a frozen slot in its grace period", () => {
         ops: [{ intent: "insert", table: "ledger.spend", set: { what: "tea" } }],
       });
       await confirm(diary);
-      const all = await rows<{ seq: unknown }>("SELECT seq FROM events ORDER BY seq");
+      const all = await rows<{ seq: unknown }>("SELECT seq FROM log_events ORDER BY seq");
       const seqs = all.map((x) => Number(x.seq));
       const meta = await s.store.read((tx) => readMetaBlocks(tx, seqs as never));
       const types = new Map(
-        (await rows<{ seq: unknown; type: string }>("SELECT seq, type FROM events")).map((x) => [
-          Number(x.seq),
-          x.type,
-        ]),
+        (await rows<{ seq: unknown; type: string }>("SELECT seq, type FROM log_events")).map(
+          (x) => [Number(x.seq), x.type],
+        ),
       );
       let n = 0;
       for (const [seq, blocks] of meta)
@@ -862,7 +861,7 @@ describe("found in review", () => {
       expect(again).toBe(0);
       expect(
         await rows(
-          "SELECT DISTINCT removed_by::int AS by FROM content WHERE removed_by IS NOT NULL",
+          "SELECT DISTINCT removed_by::int AS by FROM log_content WHERE removed_by IS NOT NULL",
         ),
       ).toEqual([{ by: tb }]);
     },
@@ -981,7 +980,7 @@ describe("the tombstone against its confirmation, and what it clears", () => {
       const tb = (await tombstone(diary, { upto: c, confirmed: c })).events[0]?.seq as number;
       expect(
         await rows<{ path: string; by: number; held: boolean }>(
-          `SELECT path, removed_by::int AS by, (body IS NOT NULL) AS held FROM content
+          `SELECT path, removed_by::int AS by, (body IS NOT NULL) AS held FROM log_content
            WHERE seq = $1 AND path IN ('task', 'idempotency') ORDER BY path`,
           [c],
         ),
@@ -1003,7 +1002,7 @@ describe("the tombstone against its confirmation, and what it clears", () => {
       await note("one");
       const w = await lastSeq();
       const [kept] = await rows<{ path: string; body: string; checksum: string }>(
-        `SELECT path, body, checksum FROM content WHERE seq = $1 AND path LIKE 'fields/%'`,
+        `SELECT path, body, checksum FROM log_content WHERE seq = $1 AND path LIKE 'fields/%'`,
         [w],
       );
       expect(kept).toBeDefined();
@@ -1013,7 +1012,7 @@ describe("the tombstone against its confirmation, and what it clears", () => {
       // Put one cleared block back, with its own checksum: only the tombstone says it should be gone.
       await s.store.write((tx) =>
         tx.query(
-          "UPDATE content SET body = $3, checksum = $4, removed_by = NULL WHERE seq = $1 AND path = $2",
+          "UPDATE log_content SET body = $3, checksum = $4, removed_by = NULL WHERE seq = $1 AND path = $2",
           [w, kept?.path, kept?.body, kept?.checksum] as never,
         ),
       );

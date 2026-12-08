@@ -333,7 +333,7 @@ async function run(sc: Scenario) {
     const source = (
       await rowsOf<{ seq: unknown }>(
         live,
-        `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+        `SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
          WHERE e.type = 'source.recorded' AND c.path = 'text' AND position($1 in c.body) > 0`,
         [first.said],
       )
@@ -341,7 +341,7 @@ async function run(sc: Scenario) {
     const compiled = (
       await rowsOf<{ body: string }>(
         live,
-        `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+        `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
          WHERE v.state = 'current' AND v.slot_id = $1`,
         [S],
       )
@@ -462,13 +462,13 @@ async function run(sc: Scenario) {
   const logRows = await live.store.read(async (tx) => ({
     events: (
       await tx.query<Record<string, unknown>>(
-        "SELECT * FROM events WHERE slot IS DISTINCT FROM $1 ORDER BY seq",
+        "SELECT * FROM log_events WHERE slot IS DISTINCT FROM $1 ORDER BY seq",
         [S],
       )
     ).rows,
     content: (
       await tx.query<Record<string, unknown>>(
-        `SELECT c.* FROM content c JOIN events e ON e.seq = c.seq WHERE e.slot IS DISTINCT FROM $1`,
+        `SELECT c.* FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.slot IS DISTINCT FROM $1`,
         [S],
       )
     ).rows,

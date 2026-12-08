@@ -448,6 +448,10 @@ class VerifyFeed {
         body: b.body,
         checksum: b.checksum,
         removed_by: nOrNull(b.removed_by),
+        // The block's event, as `verify` reads it with the block (a missing event row is reported
+        // by the digest, not here).
+        event_slot: e?.slot ?? null,
+        event_type: e?.type ?? "",
       };
       if (row.removed_by === null) this.#v.addBlock(row);
       else this.#removed.push(row);

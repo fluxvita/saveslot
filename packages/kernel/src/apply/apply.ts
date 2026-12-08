@@ -1376,7 +1376,7 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
 async function readSlotTombstone(tx: ReadTx, slot: string): Promise<SlotTombstoneInput> {
   const r = await tx.query<{ body: string | null }>(
     `SELECT c.body FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE v.slot_id = $1 ORDER BY v.sv`,
     [slot],
   );
@@ -2661,7 +2661,7 @@ async function sameConfirmation(
  */
 async function purgeSlot(tx: Tx, slot: string, tables: readonly string[]): Promise<void> {
   await purgeReads(tx, slot, tables);
-  const events = "SELECT seq FROM events WHERE slot = $1";
+  const events = "SELECT seq FROM log_events WHERE slot = $1";
   const items = "SELECT id FROM pending_items WHERE slot_id = $1";
   const bySlot: readonly string[] = [
     `DELETE FROM pending_entries WHERE item_id IN (${items})`,

@@ -491,7 +491,7 @@ describe("found in the author's review", () => {
       expect(
         await rows(
           staging,
-          "SELECT count(*)::int AS n FROM content WHERE placeholder_of IS NOT NULL",
+          "SELECT count(*)::int AS n FROM log_content WHERE placeholder_of IS NOT NULL",
         ),
       ).toEqual([{ n: 0 }]);
     },
@@ -511,7 +511,7 @@ describe("found in the author's review", () => {
       const source = (
         await rows<{ seq: unknown }>(
           s,
-          `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+          `SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.type = 'source.recorded' AND c.path = 'text' AND position($1 in c.body) > 0`,
           [said],
         )
@@ -519,7 +519,7 @@ describe("found in the author's review", () => {
       const compiled = (
         await rows<{ body: string }>(
           s,
-          `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+          `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
            WHERE v.state = 'current' AND v.slot_id = $1`,
           [diary],
         )
