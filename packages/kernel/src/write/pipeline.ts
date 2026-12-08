@@ -1239,7 +1239,7 @@ async function createdWithKey(tx: ReadTx, table: CompiledBaseTable, row: string)
   );
   if (gave.rows.length === 0) return false;
   const opOf = await tx.query<{ op: unknown }>(
-    "SELECT COALESCE(op, seq) AS op FROM events WHERE seq = $1",
+    "SELECT COALESCE(op, seq) AS op FROM log_events WHERE seq = $1",
     [Number(base)],
   );
   const op = opOf.rows[0]?.op;

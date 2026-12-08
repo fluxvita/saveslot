@@ -707,7 +707,7 @@ async function erasedMeets(
   const r = await tx.query(
     `SELECT 1 FROM erased_stretches s WHERE s.table_id = $1
        ${row === undefined ? "" : "AND s.row_id = $4"}
-       AND EXISTS (SELECT 1 FROM events e WHERE e.op = e.seq AND e.seq > $2 AND e.seq <= $3
+       AND EXISTS (SELECT 1 FROM log_events e WHERE e.op = e.seq AND e.seq > $2 AND e.seq <= $3
          AND e.seq >= s.rec_from AND e.seq < s.rec_to)
      LIMIT 1`,
     (row === undefined ? [table, since, until] : [table, since, until, row]) as never,

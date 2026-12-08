@@ -88,7 +88,7 @@ const rows = async (q: string, params: unknown[] = []) =>
 const sourceId = async (text: string) =>
   (
     await rows(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${JSON.stringify(text)}%`],
     )
@@ -130,7 +130,7 @@ const replay = async (): Promise<unknown[] | string> => {
  */
 const tamper = async (seq: number, rowId: string, how: Tamper = "change"): Promise<string> => {
   const t = await rows(
-    "SELECT path, body FROM content WHERE seq = $1 AND path LIKE 'results/%/target' AND body IS NOT NULL",
+    "SELECT path, body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target' AND body IS NOT NULL",
     [seq],
   );
   const hit = t.find((x) => {
@@ -140,18 +140,18 @@ const tamper = async (seq: number, rowId: string, how: Tamper = "change"): Promi
   if (hit === undefined) throw new Error(`event ${seq} gives no result for ${rowId}`);
   const n = (hit["path"] as string).split("/")[1];
   if (how === "drop") {
-    await upd("DELETE FROM content WHERE seq = $1 AND path LIKE $2", [seq, `results/${n}/%`]);
+    await upd("DELETE FROM log_content WHERE seq = $1 AND path LIKE $2", [seq, `results/${n}/%`]);
     return "dropped";
   }
   const f = await rows(
-    "SELECT path, body FROM content WHERE seq = $1 AND path LIKE $2 AND body IS NOT NULL ORDER BY path",
+    "SELECT path, body FROM log_content WHERE seq = $1 AND path LIKE $2 AND body IS NOT NULL ORDER BY path",
     [seq, `results/${n}/fields/%`],
   );
   const valued = f.find((x) => (JSON.parse(x["body"] as string).sources ?? []).length > 0);
   if (valued !== undefined) {
     const b = JSON.parse(valued["body"] as string);
     b.value = "changed";
-    await upd("UPDATE content SET body = $1 WHERE seq = $2 AND path = $3", [
+    await upd("UPDATE log_content SET body = $1 WHERE seq = $2 AND path = $3", [
       JSON.stringify(b),
       seq,
       valued["path"],
@@ -159,13 +159,13 @@ const tamper = async (seq: number, rowId: string, how: Tamper = "change"): Promi
     return "value";
   }
   const ex = await rows(
-    "SELECT body FROM content WHERE seq = $1 AND path = $2 AND body IS NOT NULL",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = $2 AND body IS NOT NULL",
     [seq, `results/${n}/existence`],
   );
   if (ex[0] !== undefined) {
     const b = JSON.parse(ex[0]["body"] as string);
     b.gaps = [{ from: "1900-01-01", to: "1900-01-02" }];
-    await upd("UPDATE content SET body = $1 WHERE seq = $2 AND path = $3", [
+    await upd("UPDATE log_content SET body = $1 WHERE seq = $2 AND path = $3", [
       JSON.stringify(b),
       seq,
       `results/${n}/existence`,
@@ -175,7 +175,7 @@ const tamper = async (seq: number, rowId: string, how: Tamper = "change"): Promi
   const b = JSON.parse(hit["body"] as string);
   if (b.outcome === "deleted") throw new Error(`event ${seq} gives ${rowId} nothing to change`);
   b.outcome = "deleted";
-  await upd("UPDATE content SET body = $1 WHERE seq = $2 AND path = $3", [
+  await upd("UPDATE log_content SET body = $1 WHERE seq = $2 AND path = $3", [
     JSON.stringify(b),
     seq,
     hit["path"],
@@ -592,7 +592,7 @@ const play = async (c: Case) => {
     });
   }
   const cancelled = (
-    await rows("SELECT max(seq)::int AS seq FROM events WHERE type = 'deletion.cancelled'")
+    await rows("SELECT max(seq)::int AS seq FROM log_events WHERE type = 'deletion.cancelled'")
   )[0]?.["seq"] as number | null;
   return { ds, cancelled };
 };

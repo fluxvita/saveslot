@@ -53,7 +53,7 @@ async function basesIn(
   const lo = Math.min(...stretches.map((s) => s.from));
   const hi = Math.max(...stretches.map((s) => s.to));
   const r = await tx.query<{ op: unknown; seq: unknown }>(
-    `SELECT COALESCE(op, seq) AS op, seq FROM events
+    `SELECT COALESCE(op, seq) AS op, seq FROM log_events
      WHERE type = 'write.base' AND target_table = $1 AND target_row = $2
        AND COALESCE(op, seq) >= $3 AND COALESCE(op, seq) < $4`,
     [table, row, lo, hi],
@@ -110,7 +110,7 @@ export async function touchedIn(
   // before and after it, a giver swapped is not listed, and `apply` opened a cell all the same.
   for (const s of stretches) {
     const confirmations = await tx.query<{ seq: unknown }>(
-      `SELECT seq FROM events WHERE type = 'deletion.confirmed' AND seq >= $1 AND seq < $2`,
+      `SELECT seq FROM log_events WHERE type = 'deletion.confirmed' AND seq >= $1 AND seq < $2`,
       [s.from, s.to],
     );
     for (const x of confirmations.rows) {
@@ -210,7 +210,7 @@ export async function ownWriteInStretch(
   const stretches = await stretchesOf(tx, table, row);
   if (stretches.length === 0) return undefined;
   const r = await tx.query<{ op: unknown }>(
-    `SELECT COALESCE(b.op, b.seq) AS op FROM events b JOIN events h ON h.seq = COALESCE(b.op, b.seq)
+    `SELECT COALESCE(b.op, b.seq) AS op FROM log_events b JOIN log_events h ON h.seq = COALESCE(b.op, b.seq)
      WHERE b.type = 'write.base' AND b.target_table = $1 AND b.target_row = $2
        AND h.actor = $3 AND ${taskKnown("h.seq")}
        AND ${taskOfOperation("h.seq")} IS NOT DISTINCT FROM $4::text`,

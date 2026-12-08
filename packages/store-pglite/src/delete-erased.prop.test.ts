@@ -305,7 +305,7 @@ async function dump(): Promise<unknown> {
   }
   const ids = (
     await rows(
-      "SELECT target_row FROM events WHERE target_row IS NOT NULL GROUP BY 1 ORDER BY min(seq)",
+      "SELECT target_row FROM log_events WHERE target_row IS NOT NULL GROUP BY 1 ORDER BY min(seq)",
     )
   ).map((x) => x["target_row"] as string);
   const text = JSON.stringify(out);
@@ -493,7 +493,7 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
             async (t) =>
               (
                 await rows(
-                  `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+                  `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
                    WHERE c.path = 'text' AND c.body LIKE $1`,
                   [`%${JSON.stringify(t)}%`],
                 )

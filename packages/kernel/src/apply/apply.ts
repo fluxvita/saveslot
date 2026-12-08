@@ -1103,7 +1103,7 @@ async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<Exe
   }
   const confirmed = Number(row.confirmed_seq) as Seq;
   const tgt = await tx.query<{ body: string }>(
-    "SELECT body FROM content WHERE seq = $1 AND path = 'target'",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'target'",
     [confirmed],
   );
   const sources = (JSON.parse(tgt.rows[0]?.body ?? "{}") as { sources?: Seq[] }).sources ?? [];
@@ -1128,7 +1128,7 @@ async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<Exe
     );
     const h = await tx.query<{ partition_id: string; derived_seq: unknown }>(
       `SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq
-       FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       FROM derived_reads d JOIN log_content c ON c.seq = d.derived_seq AND c.path = 'key'
        JOIN partitions pt ON pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL
        WHERE d.partition_id = ANY($1) AND d.derived_seq < $2
        ORDER BY d.partition_id, d.derived_seq DESC`,
@@ -1163,7 +1163,7 @@ async function physicalTablesOf(
   const out = new Map<string, { name: string; timeless: boolean }[]>();
   if (ids.size === 0) return out;
   const r = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions s JOIN content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
+    `SELECT c.body FROM schema_versions s JOIN log_content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
      WHERE s.state IN ('current', 'retired')
        AND s.slot_id IN (SELECT slot_id FROM catalog WHERE table_id = ANY($1))`,
     [[...ids]] as never,
@@ -1255,17 +1255,17 @@ async function clearedLater(
   if (!ahead) return { later: false, stale: false };
   if (gone.some((p) => /^restated\/\d+$/.test(p))) return { later: true, stale: false };
   const ofRestated = await tx.query<Cleared>(
-    `SELECT c.seq, c.path, ${pendingHere} AS pending FROM events e JOIN content c ON c.seq = e.seq
+    `SELECT c.seq, c.path, ${pendingHere} AS pending FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $2
        AND c.path LIKE 'restated/%' AND c.removed_by > $2
-       AND (EXISTS (SELECT 1 FROM content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
+       AND (EXISTS (SELECT 1 FROM log_content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
            AND r.body IS NOT NULL AND r.body::jsonb ->> 'table' = $4
            AND COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity') = $5)
-         OR EXISTS (SELECT 1 FROM content q,
+         OR EXISTS (SELECT 1 FROM log_content q,
              jsonb_array_elements(q.body::jsonb) AS pos
            WHERE q.path = 'positions' AND q.body IS NOT NULL
              AND q.seq = CASE WHEN e.type = 'deletion.confirmed' THEN e.seq ELSE
-               (SELECT d.confirmed_seq FROM content t JOIN deletions d
+               (SELECT d.confirmed_seq FROM log_content t JOIN deletions d
                   ON d.id = (t.body::jsonb ->> 'deletion')
                 WHERE t.seq = e.seq AND t.path = 'target') END
              AND (pos ->> 'seq')::bigint = ANY($1)

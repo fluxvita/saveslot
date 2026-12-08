@@ -515,7 +515,7 @@ export async function openItems(tx: ReadTx, table: string, row: string): Promise
  */
 export async function everConfirmsOthers(tx: ReadTx, slot: string): Promise<boolean> {
   const r = await tx.query<{ n: unknown }>(
-    `SELECT count(*) AS n FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
+    `SELECT count(*) AS n FROM log_events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
      WHERE e.type = 'slot.policy_set' AND e.slot = $1
        AND (c.body::jsonb ->> 'undo_revoke_others') = 'user_confirms'`,
     [slot],
@@ -536,14 +536,14 @@ export async function proposalPolicies(
   const out = new Map<number, { actor: string; confirmsOthers: boolean }>();
   if (origins.length === 0) return out;
   const heads = await tx.query<{ seq: unknown; slot: string; actor: string; ctx: string | null }>(
-    `SELECT o.seq, o.slot, h.actor, c.body AS ctx FROM events o JOIN events h ON h.seq = COALESCE(o.op, o.seq)
+    `SELECT o.seq, o.slot, h.actor, c.body AS ctx FROM log_events o JOIN log_events h ON h.seq = COALESCE(o.op, o.seq)
      LEFT JOIN ${READABLE_CONTENT} c ON c.seq = h.seq AND c.path = 'ctx'
      WHERE o.seq = ANY($1)`,
     [origins] as never,
   );
   const slots = [...new Set(heads.rows.map((h) => h.slot))];
   const policies = await tx.query<{ slot: string; body: string }>(
-    `SELECT e.slot, c.body FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
+    `SELECT e.slot, c.body FROM log_events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
      WHERE e.type = 'slot.policy_set' AND e.slot = ANY($1)`,
     [slots] as never,
   );

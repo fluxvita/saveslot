@@ -210,7 +210,7 @@ describe("policy.set", () => {
       const policyEvents = async () =>
         (
           await rows(
-            `SELECT e.header, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'policy'
+            `SELECT e.header, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'policy'
              WHERE e.type = 'slot.policy_set' ORDER BY e.seq`,
           )
         ).map((r) => ({

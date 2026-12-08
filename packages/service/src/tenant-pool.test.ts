@@ -1629,7 +1629,7 @@ describe("TenantPool.runDue: the deletions that fell due", () => {
         (
           await t.store.read((tx) =>
             tx.query<{ n: number }>(
-              "SELECT count(*)::int AS n FROM events WHERE type = 'deletion.executed'",
+              "SELECT count(*)::int AS n FROM log_events WHERE type = 'deletion.executed'",
             ),
           )
         ).rows[0]?.n,

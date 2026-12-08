@@ -75,6 +75,14 @@ const ALLOWED: Readonly<Record<string, { readonly uses: number; readonly why: st
     uses: 4,
     why: "the step's tests: the store before it holds the old tables, and one case breaks the chain in them",
   },
+  "store-pglite/src/format-6-upgrade.test.ts": {
+    uses: 2,
+    why: "the step refused on a format 5 store whose log has a tombstone, put in its old `events` table",
+  },
+  "store-pglite/src/previous-release-no-value.test.ts": {
+    uses: 1,
+    why: "a script run by the previous release, on its store of format 5",
+  },
   "store-postgres/src/upgrade.test.ts": {
     uses: 3,
     why: "the step failing on PostgreSQL leaves the old tables: which log tables are there, and another session's lock on one and a view on one, which the drop meets",

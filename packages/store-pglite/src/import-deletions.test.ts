@@ -367,7 +367,7 @@ describe("an export holding a deletion carried out, imported into an empty tenan
         async (tx) =>
           (
             await tx.query<{ source_id: string }>(
-              `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+              `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
                WHERE c.path = 'text' AND c.body LIKE '%99x17%'`,
             )
           ).rows[0]?.source_id as string,

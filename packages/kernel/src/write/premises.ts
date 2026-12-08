@@ -498,7 +498,7 @@ async function stateWhenWritten(
     const deletions = new Set(
       (
         await tx.query<{ seq: unknown }>(
-          `SELECT seq FROM events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+          `SELECT seq FROM log_events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
           [later] as never,
         )
       ).rows.map((x) => Number(x.seq)),

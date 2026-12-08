@@ -140,7 +140,7 @@ export async function deletionOverdueNotices(
     const ids = await involved(tx, slots, refs);
     if (ids.size === 0) return [];
     const r = await tx.query<{ id: string; slot_id: string }>(
-      `SELECT d.id, e.slot AS slot_id FROM deletions d JOIN events e ON e.seq = d.confirmed_seq
+      `SELECT d.id, e.slot AS slot_id FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
         WHERE d.state = 'pending' AND d.due_at <= $2 AND e.slot = ANY($1)
         ORDER BY d.due_at, d.id LIMIT ${MAX_NOTICES}`,
       [[...ids], now] as never,

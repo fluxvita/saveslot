@@ -587,7 +587,7 @@ describe("reads after a deletion carried out by its tombstone", () => {
         });
         const [source] = (
           await rows<{ source_id: string }>(
-            `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+            `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
              WHERE c.path = 'text' AND position('no, it says two' in c.body) > 0`,
           )
         ).map((x) => x.source_id);
@@ -694,7 +694,7 @@ describe("a row two deletions touch, both carried out: live and replayed read th
         const sourceOf = async (text: string) =>
           (
             await rows<{ source_id: string }>(
-              `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+              `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
                WHERE c.path = 'text' AND position($1 in c.body) > 0`,
               [text],
             )
@@ -723,7 +723,9 @@ describe("a row two deletions touch, both carried out: live and replayed read th
         await scratch.reset();
         const r = await reconcileLog({ live: s.store, scratch: scratch.store });
         expect(r.mismatches).toEqual([]);
-        const tail = Number((await rows<{ n: unknown }>("SELECT max(seq) AS n FROM events"))[0]?.n);
+        const tail = Number(
+          (await rows<{ n: unknown }>("SELECT max(seq) AS n FROM log_events"))[0]?.n,
+        );
         const reads = async (store: ReusableStore["store"]) => {
           // A read the store refuses (the entity deleted whole, as of now) is compared as its refusal.
           const at = async (p: Record<string, unknown>) => {
@@ -802,7 +804,7 @@ describe("found in the author's review", () => {
         expect(first.next_position).toBeDefined();
         const [source] = (
           await rows<{ source_id: string }>(
-            `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+            `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
              WHERE c.path = 'text' AND position('no, b is bb' in c.body) > 0`,
           )
         ).map((x) => x.source_id);

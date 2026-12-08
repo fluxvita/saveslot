@@ -546,7 +546,7 @@ describe("deletion_versions", () => {
         const id = (
           await s.read((tx) =>
             tx.query<{ source_id: string }>(
-              `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+              `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
                 WHERE c.path = 'text' AND c.body LIKE $1`,
               [`%${JSON.stringify(text)}%`],
             ),
@@ -732,7 +732,7 @@ describe("a store of format 5 whose deletions restated items as having no value"
         tx.query<{ item: string }>(
           `SELECT DISTINCT concat_ws('/', c.body::jsonb ->> 'event', e.target_row,
                   c.body::jsonb ->> 'field', c.body::jsonb ->> 'k') AS item
-             FROM content c JOIN events e ON e.seq = (c.body::jsonb ->> 'event')::bigint
+             FROM log_content c JOIN log_events e ON e.seq = (c.body::jsonb ->> 'event')::bigint
             WHERE c.path LIKE 'restated/%' AND c.body IS NOT NULL
               AND c.body::jsonb ->> 'field' IS NOT NULL
               AND (c.body::jsonb ? 'no_value' OR c.body::jsonb ? 'uncovered') ORDER BY 1`,
@@ -764,7 +764,7 @@ describe("a store of format 5 whose deletions restated items as having no value"
         const id = (
           await s.read((tx) =>
             tx.query<{ source_id: string }>(
-              `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+              `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
                 WHERE c.path = 'text' AND c.body LIKE $1`,
               [`%${JSON.stringify(text)}%`],
             ),
@@ -844,7 +844,7 @@ describe("a store of format 5 whose deletions restated items as having no value"
       const now = await sourceRows(s);
       const givesValue = await s.read((tx) =>
         tx.query(
-          `SELECT 1 FROM base_sources b JOIN content c ON c.seq = b.given_seq AND c.path = b.given_path
+          `SELECT 1 FROM base_sources b JOIN log_content c ON c.seq = b.given_seq AND c.path = b.given_path
             WHERE c.body::jsonb ? 'value'`,
         ),
       );
@@ -867,7 +867,7 @@ describe("a store of format 5 whose deletions restated items as having no value"
           const own = JSON.parse(
             (
               await tx.query<{ body: string }>(
-                "SELECT body FROM content WHERE seq = $1 AND path = $2",
+                "SELECT body FROM log_content WHERE seq = $1 AND path = $2",
                 [Number(ev), `sources/${field}/${kk}`] as never,
               )
             ).rows[0]?.body ?? "[]",

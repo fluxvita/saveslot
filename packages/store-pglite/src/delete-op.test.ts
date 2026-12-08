@@ -3059,7 +3059,7 @@ describe("a deletion as a change of a row: the row its result names, and the fal
       // judgement cannot tell whether the deletion changed a row; it fails closed.
       await s.store.write(async (tx) => {
         await tx.query(
-          `UPDATE content SET body = NULL, checksum = NULL
+          `UPDATE log_content SET body = NULL, checksum = NULL
            WHERE seq = $1 AND path LIKE 'results/%/target' AND body::jsonb ->> 'row' = $2`,
           [made.seq, rx] as never,
         );

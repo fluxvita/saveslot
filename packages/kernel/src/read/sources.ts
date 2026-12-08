@@ -218,8 +218,8 @@ async function removals(
   if (seqs.length === 0) return out;
   const r = await tx.query<{ seq: unknown; at: string; body: string | null }>(
     `SELECT DISTINCT ON (c.seq) c.seq, e.at, t.body FROM ${rawContentOf("$1", "x.removed_by IS NOT NULL")} c
-     JOIN events e ON e.seq = c.removed_by
-     JOIN content t ON t.seq = c.removed_by AND t.path = 'target'
+     JOIN log_events e ON e.seq = c.removed_by
+     JOIN log_content t ON t.seq = c.removed_by AND t.path = 'target'
      ORDER BY c.seq, c.removed_by`,
     [seqs] as never,
   );

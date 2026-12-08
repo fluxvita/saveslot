@@ -94,7 +94,7 @@ const rows = async (q: string, params: unknown[] = []) =>
 const sourceId = async (text: string) =>
   (
     await rows(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${text}%`],
     )
@@ -117,14 +117,14 @@ const execute = async (id: string) =>
 /** The positions a deletion's confirmation listed. */
 const positionsOf = async (seq: number) =>
   JSON.parse(
-    ((await rows("SELECT body FROM content WHERE seq = $1 AND path = 'positions'", [seq]))[0]?.[
+    ((await rows("SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'", [seq]))[0]?.[
       "body"
     ] as string) ?? "[]",
   ) as { seq: number; path: string }[];
 const blockState = async (p: { seq: number; path: string }) =>
   (
     await rows(
-      "SELECT body IS NULL AS empty, checksum IS NULL AS no_sum, removed_by FROM content WHERE seq = $1 AND path = $2",
+      "SELECT body IS NULL AS empty, checksum IS NULL AS no_sum, removed_by FROM log_content WHERE seq = $1 AND path = $2",
       [p.seq, p.path],
     )
   )[0];
@@ -204,7 +204,9 @@ describe("a deletion carried out", () => {
         ]);
       }
       // The tombstone lists them, by position only.
-      const t = await rows("SELECT path, body FROM content WHERE seq = $1 ORDER BY path", [seq]);
+      const t = await rows("SELECT path, body FROM log_content WHERE seq = $1 ORDER BY path", [
+        seq,
+      ]);
       expect(t.map((x) => x["path"])).toEqual(["positions", "target"]);
       expect(JSON.parse(t[1]?.["body"] as string)).toEqual({
         deletion: receipt.deletion.id,
@@ -277,7 +279,9 @@ describe("a deletion carried out", () => {
       const second = await execute(b.deletion.id);
       const t = JSON.parse(
         ((
-          await rows("SELECT body FROM content WHERE seq = $1 AND path = 'positions'", [second.seq])
+          await rows("SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'", [
+            second.seq,
+          ])
         )[0]?.["body"] as string) ?? "[]",
       ) as { seq: number; path: string }[];
       for (const p of shared) {
@@ -298,7 +302,7 @@ describe("a deletion carried out", () => {
       const id = await sourceId(text);
       const receipt = await deleteSaid(text);
       const { seq } = await execute(receipt.deletion.id);
-      const at = (await rows("SELECT at FROM events WHERE seq = $1", [seq]))[0]?.["at"];
+      const at = (await rows("SELECT at FROM log_events WHERE seq = $1", [seq]))[0]?.["at"];
       const removed = { state: "removed", at, reason: "expiry" };
       const got = (await sources(s.store, ctx(), { mode: "get", id } as never)) as Any;
       expect(got).toMatchObject({ id, deletion: removed });
