@@ -811,6 +811,26 @@ const CLEAR_STATISTICS_SQL = `SELECT count(pg_clear_attribute_stats(n.nspname::t
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
   WHERE a.attnum > 0 AND NOT a.attisdropped
     AND (c.oid = $1::regclass OR c.oid IN (SELECT indexrelid FROM pg_index WHERE indrelid = $1::regclass))`;
+/**
+ * What a step of the clean-up refused for want of a grant is missing (04-contract-types §4.8: a
+ * residue refused so is listed with `missing`): the grant that lets the role run it, or
+ * `wal_recycle` for its re-check. A step not here (`wait_snapshots`) has none: its refusal is
+ * `horizon_unreadable`, not `purge_permission`.
+ */
+const STEP_GRANT: Readonly<Record<string, ResidueGrant>> = {
+  rewrite: "pg_maintain",
+  clear_statistics: "pg_maintain",
+  analyze: "pg_maintain",
+  rewrite_statistics: "pg_maintain",
+  checkpoint: "pg_checkpoint",
+  switch_wal: "pg_switch_wal",
+  wal_recycle: "wal_recycle",
+};
+/** `PurgePermissionError`'s `missing` for a refusal at `step`: its grant, when it has one. */
+const missingAt = (step: string): readonly ResidueGrant[] => {
+  const grant = STEP_GRANT[step];
+  return grant === undefined ? [] : [grant];
+};
 /** A table of this database's `public` schema, quoted for SQL. */
 const quotedTable = (t: string): string => `public."${t.replaceAll('"', '""')}"`;
 /** Thrown between two steps of a clean-up whose signal was aborted. */
@@ -1075,6 +1095,7 @@ export class PostgresTenantStore implements TenantStore {
       throw new PurgePermissionError(
         `the role may not run the residue clean-up's ${step}: ${relation} was not rewritten`,
         step,
+        { missing: missingAt(step) },
       );
     }
   }
@@ -1098,6 +1119,7 @@ export class PostgresTenantStore implements TenantStore {
         throw new PurgePermissionError(
           `the role may not run the residue clean-up's analyze: no MAINTAIN on ${relation}`,
           "analyze",
+          { missing: missingAt("analyze") },
         );
       }
     }
@@ -1118,6 +1140,7 @@ export class PostgresTenantStore implements TenantStore {
       throw new PurgePermissionError(
         "the instance runs with wal_recycle on: the residue clean-up cannot be done in place",
         "wal_recycle",
+        { missing: missingAt("wal_recycle") },
       );
     }
   }
@@ -1156,9 +1179,7 @@ export class PostgresTenantStore implements TenantStore {
           throw new PurgePermissionError(
             `the role may not run the residue clean-up's ${step}`,
             step,
-            {
-              cause: e,
-            },
+            { cause: e, missing: missingAt(step) },
           );
         }
         throw storeError(e, "connection_lost");

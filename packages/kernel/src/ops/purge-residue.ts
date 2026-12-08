@@ -132,7 +132,10 @@ export interface ResidueNotDone {
    * refused or skipped (`grants`: refused before any step).
    */
   readonly step?: string;
-  /** `purge_permission`: what is missing, when the backend knows (every grant, or `wal_recycle`). */
+  /**
+   * `purge_permission`: what is missing, when the backend knows (before any step, every grant or
+   * `wal_recycle`; at a step, the one it needs).
+   */
   readonly missing?: readonly ResidueGrant[];
   /** When it was found not done (the context's `now`). */
   readonly at: Instant;

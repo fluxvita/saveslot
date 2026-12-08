@@ -1647,8 +1647,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
         : ["wal_recycle"];
     const modeOf = (missing: readonly string[]) =>
       missing.length === 0 ? "in_place" : { inPlace: false, missing };
-    const stepOf = (e: unknown) =>
-      e instanceof PurgePermissionError ? [e.code, e.step] : [String(e)];
+    const missingOf = (e: unknown) =>
+      e instanceof PurgePermissionError ? [e.code, e.step, e.missing] : [String(e)];
     /**
      * Not in place: the clean-up refused at its start (`grants`), naming `missing`, and table
      * `notes` not rewritten (its file node as before), however often it is asked.
@@ -1845,14 +1845,22 @@ describe.skipIf(cell === undefined)("against a server", () => {
       TP,
     );
 
-    for (const [step, owns] of [
-      ["rewrite", false],
-      ["rewrite_statistics", true],
+    // Each refusal during a run names the grant its step needs (04-contract-types §4.8: the
+    // residue is listed with `missing`), whichever way PostgreSQL refuses it: a VACUUM FULL that
+    // leaves the file as it was, no MAINTAIN before ANALYZE, a statement refused with 42501.
+    for (const [step, grant, owns, how] of [
+      ["rewrite", "pg_maintain", false, "the step is skipped"],
+      ["rewrite_statistics", "pg_maintain", true, "the step is skipped"],
+      ["analyze", "pg_maintain", false, "no MAINTAIN"],
+      ["checkpoint", "pg_checkpoint", false, "the statement refused"],
+      ["switch_wal", "pg_switch_wal", false, "the statement refused"],
     ] as const) {
       it(
-        `pg_maintain revoked during the clean-up, before ${step}: the step is skipped, purge_permission`,
+        `${grant} revoked during the clean-up, before ${step}: ${how}, purge_permission naming ${grant}`,
         async (ctx) => {
           let revoked = false;
+          // A function's grant is kept in the store's database: revoked there.
+          let store = "";
           await asRole(
             () => ctx.skip(),
             // Owning `notes`, the role rewrites and analyzes it without pg_maintain: only
@@ -1860,17 +1868,20 @@ describe.skipIf(cell === undefined)("against a server", () => {
             { maintain: true, checkpoint: true, switchWal: true, ownsNotes: owns },
             async (s, db) => {
               if ((await walMissing(db)).length > 0) ctx.skip();
+              store = db;
               const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-              expect({ revoked, outcome: stepOf(e) }).toEqual({
+              expect({ revoked, outcome: missingOf(e) }).toEqual({
                 revoked: true,
-                outcome: ["purge_permission", step],
+                outcome: ["purge_permission", step, [grant]],
               });
             },
             (role) => ({
               purgeBeforeStep: async (at) => {
                 if (at === step && !revoked) {
                   revoked = true;
-                  await pg.admin(`REVOKE pg_maintain FROM ${role}`);
+                  if (grant === "pg_switch_wal")
+                    await pg.sql(store, `REVOKE EXECUTE ON FUNCTION pg_switch_wal() FROM ${role}`);
+                  else await pg.admin(`REVOKE ${grant} FROM ${role}`);
                 }
               },
             }),
@@ -1913,7 +1924,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
           }
           if (!on) ctx.skip();
           const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-          expect(stepOf(e)).toEqual(["purge_permission", "wal_recycle"]);
+          expect(missingOf(e)).toEqual(["purge_permission", "wal_recycle", ["wal_recycle"]]);
         } finally {
           await pg
             .admin(

@@ -107,5 +107,23 @@ describe("residueStateOf", () => {
         },
       }),
     ).toEqual({ place: "residue", state: "retained", since: EXECUTED, missing: ["pg_checkpoint"] });
+    // Refused during the run, at a step: the same, with the grant that step needs.
+    expect(
+      residueStateOf({
+        confirmedAt: CONFIRMED,
+        executed,
+        progress: 0,
+        notDone: {
+          fromSeq: 40,
+          upTo: 40,
+          why: "purge_permission",
+          step: "analyze",
+          missing: ["pg_maintain"],
+          at: EXECUTED,
+          nextAt: null,
+          delayMs: null,
+        },
+      }),
+    ).toEqual({ place: "residue", state: "retained", since: EXECUTED, missing: ["pg_maintain"] });
   });
 });
