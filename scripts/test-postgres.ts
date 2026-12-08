@@ -22,7 +22,9 @@
 // and is the same on any run; the local service its syncs write to keeps its store on PGlite.
 
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { globSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
+import config from "../vitest.config.ts";
 
 export const TESTED = [
   "packages/store-pglite/src",
@@ -98,6 +100,80 @@ export const EXCLUDED: readonly { readonly file: string; readonly why: string }[
   },
 ];
 
+/** Vitest options that take a value as the next argument, which is then not a file filter. */
+const VALUE_OPTIONS = new Set([
+  "-t",
+  "--testNamePattern",
+  "--reporter",
+  "--outputFile",
+  "--project",
+  "-c",
+  "--config",
+  "-r",
+  "--root",
+  "--dir",
+  "--shard",
+  "--maxWorkers",
+  "--pool",
+  "--environment",
+  "--exclude",
+  "--testTimeout",
+  "--hookTimeout",
+  "--teardownTimeout",
+  "--bail",
+  "--retry",
+  "--mode",
+  "--sequence.seed",
+]);
+
+/**
+ * The test files that the file filters among `args` bring into the run although they are not in
+ * `tested`. Vitest takes every argument that is not an option as a file filter and runs a file
+ * that any filter matches, so a filter given here adds files to the run besides `tested`: one
+ * outside it would run with `SAVESLOT_TEST_BACKEND=postgres`, which it was not written for, and
+ * fail. A filter matches as Vitest matches it: the file's path from the repository, lower case,
+ * contains the filter, or an absolute filter is a prefix of the file's path. `testFiles` are paths
+ * from the repository.
+ */
+export function outsideTheList(
+  args: readonly string[],
+  tested: readonly string[],
+  testFiles: readonly string[],
+  repo: string,
+): { readonly filter: string; readonly files: readonly string[] }[] {
+  const filters: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a.startsWith("-")) {
+      if (!a.includes("=") && VALUE_OPTIONS.has(a)) i++;
+      continue;
+    }
+    filters.push(a);
+  }
+  const inList = (file: string) => tested.some((t) => file === t || file.startsWith(`${t}/`));
+  return filters
+    .map((raw) => {
+      const f = raw.replace(/:\d+$/, "");
+      const rel = isAbsolute(f) ? relative(repo, f) : f.replace(/^\.\//, "");
+      const files = testFiles.filter((file) => {
+        if (isAbsolute(f) && resolve(repo, file).startsWith(f)) return true;
+        const lower = file.toLowerCase();
+        return lower.includes(f.toLowerCase()) || lower.includes(rel.toLowerCase());
+      });
+      return { filter: raw, files: files.filter((file) => !inList(file)) };
+    })
+    .filter((x) => x.files.length > 0);
+}
+
+/**
+ * Every test file Vitest would run in this repository, as paths from it: the `include` patterns of
+ * vitest.config.ts, so that what is checked is what Vitest selects from.
+ */
+export function testFilesOf(repo: string): string[] {
+  const include = config.test?.include ?? [];
+  return globSync(include, { cwd: repo }).filter((f) => !f.split("/").includes("node_modules"));
+}
+
 if (import.meta.main) {
   const url = process.env["SAVESLOT_TEST_POSTGRES_URL"];
   if (url === undefined || url === "") {
@@ -109,9 +185,19 @@ if (import.meta.main) {
   const onlyConnectorCore = process.argv[2] === "--connector-core";
   const args = process.argv.slice(onlyConnectorCore ? 3 : 2);
   const tested = onlyConnectorCore ? [CONNECTOR_CORE] : TESTED;
+  const repo = resolve(import.meta.dirname, "..");
+  const outside = outsideTheList(args, tested, testFilesOf(repo), repo);
+  if (outside.length > 0) {
+    for (const x of outside) {
+      console.error(`not in this run's list: ${x.filter} brings in\n  ${x.files.join("\n  ")}`);
+    }
+    console.error(
+      "These are not tests for PostgreSQL: run them as check-unit does, with pnpm vitest run and without SAVESLOT_TEST_BACKEND. Here, give only files of this run's list (TESTED in scripts/test-postgres.ts).",
+    );
+    process.exit(2);
+  }
   const excluded = EXCLUDED.filter((x) => tested.some((dir) => x.file.startsWith(`${dir}/`)));
   for (const x of excluded) console.error(`not run on PostgreSQL: ${x.file}\n  ${x.why}`);
-  const repo = resolve(import.meta.dirname, "..");
   const r = spawnSync(
     process.execPath,
     [
