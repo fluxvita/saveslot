@@ -137,7 +137,7 @@ try {
 } catch (e) {
   out = { rejected: { name: e.name, reason: e.reason, kind: e.kind, seq: e.seq } };
 }
-const last = await staging.read((tx) => tx.query("SELECT max(seq)::int8 AS s FROM log_events"));
+const last = await staging.read((tx) => tx.query("SELECT max(seq)::int8 AS s FROM events"));
 out.applied = Number(last.rows[0]?.s ?? 0);
 await staging.close();
 process.stdout.write(JSON.stringify(out));
