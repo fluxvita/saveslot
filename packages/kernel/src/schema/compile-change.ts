@@ -244,13 +244,14 @@ function dropFilled(t: Obj, c: CompiledDerivedTable, all: CompiledSchema, text: 
  * listed, `change_rule`).
  */
 function sameRuleOutputs(a: CompiledDerivedTable, b: CompiledDerivedTable): boolean {
-  const shape = (t: CompiledDerivedTable) =>
-    JSON.stringify({
-      fields: t.fields.map(({ description: _d, aliases: _a, ...rest }) => rest),
-      time_dependency: t.rule.time_dependency,
-      scope: t.rule.scope,
-    });
-  return shape(a) === shape(b);
+  // Compared as JSON values, the keys in any order: a rule's table as stored and as compiled again
+  // need not list its fields' keys in the same order.
+  const shape = (t: CompiledDerivedTable) => ({
+    fields: t.fields.map(({ description: _d, aliases: _a, ...rest }) => rest),
+    time_dependency: t.rule.time_dependency,
+    scope: t.rule.scope,
+  });
+  return sameJson(shape(a), shape(b));
 }
 
 /**
