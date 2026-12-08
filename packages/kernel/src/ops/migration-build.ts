@@ -1,23 +1,26 @@
 // A migration's build and switch, in one write transaction (03-data-model/08-schema-migration.md
 // «状态机», «物理做法»: «构建与切换（一个写事务）», «失败与崩溃»; 09-event-format §5.5
 // `schema.switched`, `schema.migration_failed`; the decision record
-// `schema-migration-one-transaction.md`). The internal operation `migrationStep`
-// (02-architecture §4 «契约操作与内部操作») runs it for one migration, named by its ID: right after
-// the confirmation that started it, and again on opening a tenant left with it started.
+// `schema-migration-one-transaction.md`, its scheduling replaced by
+// `rebuild-a-table-online-in-batches.md`, whose first step this is). The internal operation
+// `migrationStep` (02-architecture §4 «契约操作与内部操作») runs it for one migration, named by its
+// ID: right after the confirmation that started it, and again on opening a tenant left with it
+// started.
 //
 // The build and switch, in a write transaction of their own:
 // 1. the fill positions of the constant `backfill`, worked out on the version switched from
 //    (./migration-positions.ts);
-// 2. a trial switch under a savepoint: the operation appended with the `tables/<t>` blocks cleared
-//    (a block not there is not checked), applied, each rebuilt table's rows counted and checksummed
-//    (09 §5.13), and the derived tables the switch fills computed on the rebuilt tables
-//    (06-derived «schema 切换时怎么填»; a rule failing on the data fails the build), then rolled
-//    back to the savepoint;
-// 3. the switch: the same operation with the counts and checksums, and the fill's `write.derived`
-//    right after `schema.switched`, appended and applied; `apply` rebuilds by the same code
-//    (apply/rebuild.ts, by row) and checks them, so building and replaying from empty are one piece
-//    of code. It takes the partitions the trial computed: the rebuilt tables they were computed on
-//    are the ones it builds, by the same code and checked against the same counts.
+// 2. the build: each rebuilt table's new physical tables made and every row converted into them by
+//    the function a replay from empty runs at the switch (apply/rebuild.ts, by row), with a
+//    placeholder in place of the switch's event and operation, which are not there yet; then each
+//    table's rows counted and checksummed (09 §5.13), and the derived tables the switch fills
+//    computed on the built tables (06-derived «schema 切换时怎么填»; a rule failing on the data
+//    fails the build);
+// 3. the switch: the operation with the counts and checksums, and the fill's `write.derived` right
+//    after `schema.switched`, appended and applied; `apply` takes the built tables over (the
+//    placeholder rewritten to the switch's own event and operation, the constants' sources
+//    registered) and checks them against the counts. A replay from empty builds them at the switch
+//    by the same function, so building and replaying from empty are one piece of code.
 //
 // A build that fails is not recorded in its own transaction: a statement that fails marks the
 // transaction failed for good, and it rolls back whole. It is thrown out, and the failure is
@@ -34,12 +37,19 @@
 // (the third retried SQLSTATE, or an opening that finds the count there). The count is cleared as the
 // migration switches or fails.
 //
-// The two passes are the shape a batched build keeps: only how the rows are gone through changes.
+// The rows are built once, before the switch: a batched build keeps this shape, only how the rows
+// are gone through changes.
 
-import type { CompiledSchema, JsonValue } from "@fluxvita/saveslot-contract-core";
-import { type ApplyEvent, applyEvents, eventsOf } from "../apply/apply.ts";
+import type { CompiledSchema, JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
+import {
+  applyEvents,
+  backfillOf,
+  baseTableDdl,
+  buildRebuiltOnline,
+  eventsOf,
+} from "../apply/apply.ts";
 import { tableMapOf, tightenedOf } from "../apply/convert.ts";
-import { RebuildFailed } from "../apply/model.ts";
+import { RebuildFailed, SWITCH_PLACEHOLDER } from "../apply/model.ts";
 import { tableChecksum } from "../apply/rebuild.ts";
 import type { SlotVersion } from "../apply/shapes.ts";
 import { appendOperation, type NewEvent, readTail } from "../log/index.ts";
@@ -49,13 +59,7 @@ import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { backfillBlocks } from "./migration-positions.ts";
 import { brokenBy } from "./schema-change.ts";
 import { tightenedWithout } from "./schema-checks.ts";
-import {
-  FillFailed,
-  heldMappings,
-  switchFill,
-  tablesToBuild,
-  writtenTables,
-} from "./schema-common.ts";
+import { FillFailed, switchFill, tablesToBuild, writtenTables } from "./schema-common.ts";
 import { itemsSuperseded, premisesDropped } from "./schema-resolve.ts";
 
 /**
@@ -232,16 +236,13 @@ export async function startedMigrations(tx: ReadTx): Promise<string[]> {
   return r.rows.map((x) => x.id);
 }
 
-/** A placeholder of a `tables/<t>` block for the trial switch, which clears it before applying. */
-const TRIAL_CHECK = { rows: 0, checksum: "0".repeat(64) };
-
 /** For tests only: what the switch's checks are turned into before it is appended. */
 export interface MigrationStepTesting {
   readonly checks?: (checks: Record<string, JsonValue>) => Record<string, JsonValue>;
   /** Runs `sql` in the build's transaction at that point (an injected failure). */
-  readonly at?: (point: "versions" | "positions" | "trial" | "switch") => string | undefined;
+  readonly at?: (point: "versions" | "positions" | "build" | "switch") => string | undefined;
   /** Waits at that point, inside the build's transaction (a request queued behind it). */
-  readonly pause?: (point: "versions" | "positions" | "trial" | "switch") => Promise<void>;
+  readonly pause?: (point: "versions" | "positions" | "build" | "switch") => Promise<void>;
 }
 
 /**
@@ -297,7 +298,7 @@ async function buildAndSwitch(
   // converts them all (write/switched.ts `recordsInShape`), and takes one that does not as the log
   // at odds with itself; so it fails the build here, by the same criterion as the cells.
   await valuesConvert(tx, m.slot, { sv: m.from, compiled: from.compiled }, to, rebuilt);
-  const inject = async (point: "versions" | "positions" | "trial" | "switch") => {
+  const inject = async (point: "versions" | "positions" | "build" | "switch") => {
     await testing?.pause?.(point);
     const sql = testing?.at?.(point);
     if (sql !== undefined) await tx.query(sql);
@@ -317,7 +318,7 @@ async function buildAndSwitch(
     );
   }
 
-  // The switch's operation, worked out once: the two passes differ in its `tables/<t>` blocks only.
+  // The switch's operation, worked out once.
   const switchedSeq = (((await readTail(tx))?.seq ?? 0) + 1) as number;
   const followers: NewEvent[] = [];
   for (const item of await itemsSuperseded(tx, from.compiled, to.compiled, to.changes))
@@ -353,35 +354,27 @@ async function buildAndSwitch(
     ...followers,
   ];
 
-  // The mappings the derived tables it fills held, read before the trial applies the switch, which
-  // no longer holds them (09 §5.5): a group of the same key keeps its partition ID.
-  const held = await heldMappings(tx, from.compiled, to.compiled);
-  // 2. The trial: applied with its checks cleared, counted, rolled back. A failure in it throws out
-  // of the transaction (a failed statement leaves it failed).
-  await tx.query("SAVEPOINT migration_trial");
-  const trial = await appendOperation(tx, {
-    actor: "system" as never,
-    now: now as never,
-    events: events(Object.fromEntries(rebuilt.map((t) => [`tables/${t}`, TRIAL_CHECK]))),
-  });
-  await applyEvents(
-    tx,
-    eventsOf(trial).map(
-      (ev): ApplyEvent =>
-        ev.header["type"] !== "schema.switched"
-          ? ev
-          : {
-              ...ev,
-              blocks: new Map(
-                [...ev.blocks].map(([path, b]) => [
-                  path,
-                  path.startsWith("tables/") ? { state: "removed", by: ev.seq } : b,
-                ]),
-              ),
-            },
-    ),
-  );
-  await inject("trial");
+  // 2. The build: each rebuilt table made and its rows converted, the switch's event and operation
+  // held by a placeholder (apply/rebuild.ts); then each counted and checksummed (09 §5.13), and the
+  // derived tables the switch fills computed on them (a rule failing on the data fails the build).
+  const built = new Set<string>();
+  for (const t of rebuilt) {
+    const was = from.compiled.tables.find((x) => x.id === t);
+    const next = to.compiled.tables.find((x) => x.id === t);
+    if (was?.kind !== "base" || next?.kind !== "base") continue;
+    const map = tableMapOf(was, next, tightenedOf(to.changes, t));
+    await buildRebuiltOnline(tx, {
+      slot: m.slot,
+      from: was,
+      to: next,
+      map,
+      version: { sv: m.to, compiled: to.compiled, changes: to.changes },
+      ddl: baseTableDdl(next),
+      backfill: backfillOf(SWITCH_PLACEHOLDER as Seq, fills, next, map),
+    });
+    built.add(next.physical.table);
+  }
+  await inject("build");
   let checks: Record<string, JsonValue> = {};
   for (const t of rebuilt) {
     const next = to.compiled.tables.find((x) => x.id === t);
@@ -389,7 +382,7 @@ async function buildAndSwitch(
   }
   let fill: Awaited<ReturnType<typeof switchFill>>;
   try {
-    fill = await switchFill(tx, from.compiled, to.compiled, switchedSeq, held);
+    fill = await switchFill(tx, from.compiled, to.compiled, switchedSeq);
   } catch (e) {
     if (!(e instanceof FillFailed)) throw e;
     throw new MigrationFailed(
@@ -397,18 +390,18 @@ async function buildAndSwitch(
       `derived table ${e.table.id}: its rule fails on the rebuilt data`,
     );
   }
-  await tx.query("ROLLBACK TO SAVEPOINT migration_trial");
-  await tx.query("RELEASE SAVEPOINT migration_trial");
   if (testing?.checks !== undefined) checks = testing.checks(checks);
 
-  // 3. The switch, checked by `apply` against the counts.
+  // 3. The switch: `apply` takes the built tables over, the placeholder rewritten to its own event
+  // and operation, and checks them against the counts. A replay from empty builds them there, by
+  // the same code (apply/rebuild.ts, by row), so building and replaying are one piece of code.
   const op = await appendOperation(tx, {
     actor: "system" as never,
     now: now as never,
     events: events(checks, fill.events),
   });
   await inject("switch");
-  await applyEvents(tx, eventsOf(op), { recomputed: fill.recomputed });
+  await applyEvents(tx, eventsOf(op), { recomputed: fill.recomputed, built });
   await clearCount(tx, m.id);
   return { outcome: "switched", migration: m.id, to: m.to };
 }
