@@ -191,27 +191,33 @@ The image holds no credential; the workflow pushes with its own token, scoped to
 ## Credentials
 
 - The release workflow publishes with npm trusted publishing: each published package trusts the
-  GitHub Actions workflow `release.yml` of `fluxvita/saveslot`, with "Allow npm publish" and "Allow
-  npm dist-tag" on. pnpm (12.12.1 or later) trades the job's OIDC token (`id-token: write`) for a
-  short-lived npm token, for `pnpm publish` and `pnpm dist-tag`. The repository stores no npm token,
+  GitHub Actions workflow `release.yml` of `fluxvita/saveslot`, in the environment `npm`, with
+  "Allow npm publish" and "Allow npm dist-tag" on. pnpm (12.12.1 or later) trades the job's OIDC
+  token (`id-token: write`) for a short-lived npm token, for `pnpm publish` and `pnpm dist-tag`. The repository stores no npm token,
   and the workflow configures none.
 - A package added to the published set gets the same trusted publisher before the release that first
   publishes it. A trusted publisher that has not published within 2 days of being created expires, so
   it is set up shortly before that release.
-- A package on its own line trusts the workflow `release-line.yml` instead, in the environment
-  `npm` (same repository, "Allow npm publish" and "Allow npm dist-tag" on). The workflow's publish
-  job runs in that GitHub environment, whose deployment branches are limited to `main`, so a copy
-  of the workflow changed on another branch gets no token npm accepts. Set up once, before the first
-  release of any line:
+- A package on its own line trusts the workflow `release-line.yml` instead, in the same environment
+  `npm` (same repository, "Allow npm publish" and "Allow npm dist-tag" on).
+- Both workflows' publish jobs run in the GitHub environment `npm`, whose deployment branches are
+  `main` and `release/**`: `release.yml` runs on `main` when `ci` finishes on a release branch (a
+  `workflow_run` run is on the default branch) and on a release branch when retried by hand;
+  `release-line.yml` runs on `main` only, by its own condition. A copy of either workflow changed on
+  another branch gets no token npm accepts. Every published package's trusted publisher on npm,
+  for either workflow, names the environment `npm`; one that does not refuses the workflow once it
+  runs in the environment. Set up once:
   1. A repository admin creates the environment `npm` (Settings → Environments), with "Deployment
-     branches and tags" set to "Selected branches and tags" and the one rule `main`. Check that `npm`
-     exists with that rule before the workflow first runs: a run that names an environment not
-     there yet makes it, with no branch rule.
-  2. An owner of the `@fluxvita` scope adds, for each package on its own line, the trusted publisher
-     on npm (the package's Settings → Trusted publishing → GitHub Actions): repository
-     `fluxvita/saveslot`, workflow file `release-line.yml`, environment `npm`. It is set up shortly
-     before the line's first release (`connector-ts` is on npm already, 0.0.1, so its trusted
-     publisher can be set up first).
+     branches and tags" set to "Selected branches and tags" and the rules `main` and `release/**`.
+     Check that `npm` exists with those rules before a workflow that names it first runs: a run that
+     names an environment not there yet makes it, with no branch rule.
+  2. An owner of the `@fluxvita` scope sets, for each published package, the trusted publisher on
+     npm (the package's Settings → Trusted publishing → GitHub Actions): repository
+     `fluxvita/saveslot`, environment `npm`, and the workflow file `release.yml` for the fixed
+     group or `release-line.yml` for a package on its own line. A fixed-group package's trusted
+     publisher gets the environment once `release.yml` on `main` names it, before the next release.
+     A package on its own line's is set up shortly before the line's first release (`connector-ts`
+     is on npm already, 0.0.1, so its trusted publisher can be set up first).
 
   Where npm sets up a trusted publisher only for a package that is on npm already, that first
   version is published by an owner by hand instead, with two-factor authentication, from the
