@@ -6,6 +6,9 @@
 // checked against the file (`incomplete`). No operation writes these events yet, so the tests
 // append them by hand. Fictional IDs and data.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   appendImportEvent,
   appendOperation,
@@ -13,17 +16,20 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  executeDeletion,
   ImportRejected,
   importIntoStaging,
   type NewEvent,
   query,
   readTail,
   reconcileLog,
+  runDueDeletions,
   schemaDraft,
   verifyLog,
   write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { confirmDeletion } from "./testing/deletion.fixture.ts";
 import { bodyOf, replicated } from "./testing/export-file.fixture.ts";
@@ -413,6 +419,43 @@ describe("an export in the grace period of a whole slot's deletion", () => {
       expect(manifest(lines).slot_deletions).toBeUndefined();
       const staged = await imported(lines);
       expect(staged.placeholders).toEqual([]);
+      expect(await rows(staging, "SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+        { frozen_by: DEL },
+      ]);
+      expect(await rows(staging, "SELECT state, confirmed_seq::int AS seq FROM deletions")).toEqual(
+        [{ state: "pending", seq: c }],
+      );
+    },
+    T,
+  );
+
+  it(
+    "imported pending, its due time past: the due-time run leaves it, nothing appended, the slot frozen",
+    async () => {
+      const diary = await diaryId();
+      const c = await confirmDiary();
+      await imported(await exported({ included: true }));
+      const tail = async () => (await staging.store.read((tx) => readTail(tx)))?.seq;
+      const before = await tail();
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-due-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        const r = await runDueDeletions(staging.store, anchor, {
+          tenant: TENANT as never,
+          now: "2026-11-13T03:00:00.000Z",
+        });
+        expect(r).toEqual({ executed: [], failed: [] });
+        // Asked directly, it is refused, not written in the form of a deletion by source.
+        const e = await executeDeletion(staging.store, anchor, {
+          tenant: TENANT as never,
+          id: DEL,
+          now: "2026-11-13T03:00:00.000Z",
+        }).catch((x: unknown) => x);
+        expect(e).toMatchObject({ code: "internal", detail: { reason: "not_implemented" } });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+      expect(await tail()).toBe(before);
       expect(await rows(staging, "SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
         { frozen_by: DEL },
       ]);
