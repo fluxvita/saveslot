@@ -99,6 +99,21 @@ export const taskKnown = (seq: string): string =>
  * `withholding`: whether this tenant has any confirmed deletion (`withholdingIn`). Without one no
  * block is pending or cleared, and the test is not made at all: `FALSE`.
  */
+/**
+ * SQL: whether deletion event `e` (an alias of `events`) is a confirmation whose deletion was
+ * cancelled at or before operation `at` (an SQL expression). Its restatements no longer count from
+ * the cancellation on (03-deletion, undo step 6: a block a cancelled deletion gave is not counted
+ * afterwards), so a cell recorded then is given by the latest earlier restatement, or the item's own
+ * block. A cancellation's own restatements always count. The cancellation's `target` is read off
+ * the content table itself: metadata, by its deletion ID.
+ */
+export const cancelledBy = (e: string, at: string): string =>
+  `(${e}.type = 'deletion.confirmed' AND EXISTS (
+     SELECT 1 FROM deletions cd JOIN content ct ON ct.path = 'target'
+       AND ct.body::jsonb ->> 'deletion' = cd.id
+     JOIN events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
+     WHERE cd.confirmed_seq = ${e}.seq AND cd.state = 'cancelled' AND ce.seq <= ${at}))`;
+
 export const cellWithheld = (v: string, withholding: boolean): string =>
   !withholding
     ? "FALSE"
@@ -116,6 +131,7 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
            AND (rc.body::jsonb ->> 'event')::bigint = ${v}.src_event
            AND rc.body::jsonb ->> 'field' = ${v}.src_field
            AND (rc.body::jsonb ->> 'k')::int = ${v}.src_k
+           AND NOT ${cancelledBy("re", `${v}.rec_from`)}
          ORDER BY rc.seq DESC LIMIT 1
        ) AS r ON TRUE
      ) AS g
@@ -174,6 +190,7 @@ export const cellEnds = (v: string, withholding: boolean): string =>
            AND (rc.body::jsonb ->> 'event')::bigint = ${v}.src_event
            AND rc.body::jsonb ->> 'field' = ${v}.src_field
            AND (rc.body::jsonb ->> 'k')::int = ${v}.src_k
+           AND NOT ${cancelledBy("re", `${v}.rec_from`)}
          ORDER BY rc.seq DESC LIMIT 1
        ) AS r ON TRUE
      ) AS g
