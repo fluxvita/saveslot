@@ -294,6 +294,74 @@ describe("history changes: the side a removed contribution gave is not given, th
     },
     T,
   );
+
+  // `*` as a field: a side only a removed revoke gave is not given, the entry marked.
+  it(
+    "existence: the side only a removed revoke gave is left out",
+    async () => {
+      const a = await w("budget is 5000 from november 5", [
+        { intent: "insert", table: "budget", valid_from: "2026-11-05", set: { amount: "5000" } },
+      ]);
+      const entity = a.ops[0].target.entity as string;
+      const b = await w("DELETED-WORDS: no budget in early november", [
+        {
+          intent: "revoke",
+          table: "budget",
+          entity,
+          ver: a.ops[0].ver,
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-07",
+        },
+      ]);
+      const c = await w("budget was 3000 in early november", [
+        {
+          intent: "update",
+          table: "budget",
+          entity,
+          ver: b.ops[0].ver,
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-07",
+          set: { amount: "3000" },
+        },
+      ]);
+      const entryOf = (r: Any, seq: number) => r.changes.find((e: Any) => e.seq === seq);
+      // Before the deletion: the revoke's side is given.
+      const seen = entryOf(await changesSince("budget", 0), c.seq);
+      expect(seen.fields["*"]).toEqual([
+        {
+          before: false,
+          after: true,
+          valid: {
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-07",
+            valid_to_inclusive: "2026-11-06",
+          },
+        },
+      ]);
+      expect(seen.partially_deleted).toBeUndefined();
+      await deleteSource("DELETED-WORDS");
+      const r = await changesSince("budget", 0);
+      const made = entryOf(r, c.seq);
+      expect(made.fields["*"]).toEqual([
+        {
+          after: true,
+          valid: {
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-07",
+            valid_to_inclusive: "2026-11-06",
+          },
+        },
+      ]);
+      expect(made.partially_deleted).toBe(true);
+      // The revoke's own entry: its after side is the removed revoke's.
+      const revoked = entryOf(r, b.seq);
+      expect(text(revoked.fields["*"] ?? [])).not.toContain("false");
+      expect(revoked.partially_deleted).toBe(true);
+      // The insert gave nothing removed.
+      expect(entryOf(r, a.seq).partially_deleted).toBeUndefined();
+    },
+    T,
+  );
 });
 
 /** How a read ends: refused with [code, reason], or "given". */

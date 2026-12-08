@@ -32,7 +32,12 @@ import { actorsNow } from "../pending/index.ts";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
+import {
+  cellEnds,
+  cellWithheld,
+  readableContentOf,
+  withholdingIn,
+} from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
 import {
   type HistoryInput,
@@ -72,6 +77,8 @@ type Cell = RowCell & {
   rec_to: unknown;
   intent: string;
   src_event: unknown;
+  /** A revoke's on a state table: whether its interval a pending deletion took (`cellEnds`). */
+  removed?: boolean | null;
 };
 
 /**
@@ -95,6 +102,43 @@ const decodeOrPlaceholder: typeof decode = (f, raw) =>
 
 const effective = (c: Cell, s: number): boolean =>
   Number(c.rec_from) <= s && (c.rec_to === null || Number(c.rec_to) > s);
+
+/**
+ * Where a state entity's absence on each side of an operation comes only from revokes a pending
+ * deletion removed (`removed`): no other revoke in effect there. `split` cuts a stretch at those
+ * revokes' ends, so that each piece is wholly in or out of them; `before` and `after` say whether a
+ * point is in such a place. Business times compare as text, as `stateFromCells` gives them.
+ */
+function removedOnly(before: readonly Cell[], after: readonly Cell[]) {
+  const revokes = (cs: readonly Cell[], removed: boolean) =>
+    cs.filter(
+      (c) => c.field_id === "existence" && c.revoked === true && (c.removed === true) === removed,
+    );
+  const within = (cs: readonly Cell[], p: string) =>
+    cs.some((c) => (c.vf ?? "") <= p && (c.vt === null || p < c.vt));
+  const only = (cs: readonly Cell[]) => {
+    const [removed, kept] = [revokes(cs, true), revokes(cs, false)];
+    return (p: string) => within(removed, p) && !within(kept, p);
+  };
+  const ends = [...revokes(before, true), ...revokes(after, true)].flatMap((c) =>
+    [c.vf ?? "", c.vt].filter((x): x is string => x !== null),
+  );
+  return {
+    before: only(before),
+    after: only(after),
+    split<S extends { readonly from: string; readonly to: string | null }>(s: S): S[] {
+      const cuts = [...new Set(ends)]
+        .filter((x) => x > s.from && (s.to === null || x < s.to))
+        .sort();
+      if (cuts.length === 0) return [s];
+      const points = [s.from, ...cuts, s.to];
+      return cuts
+        .map((_, i) => i)
+        .concat(cuts.length)
+        .map((i) => ({ ...s, from: points[i] as string, to: points[i + 1] as string | null }));
+    },
+  };
+}
 
 /** The `shape` of a `history` read of a table (`target: null`) or of one row or entity. */
 const historyShape = (mode: string, table: string, target: string | null, partial = false) =>
@@ -281,9 +325,17 @@ export async function changesInTx(
       target.id === undefined ? [since, until] : [since, until, target.id],
     );
     if (touched.rows.length > 0) {
+      const withholding = await withholdingIn(tx);
+      // A revoke with an interval is content: once a pending deletion took that interval, the
+      // revoke gives nothing (03-deletion «撤销分两种»), as `as_of` reads its ends (`cellEnds`).
+      const removed =
+        state && withholding
+          ? `CASE WHEN v.field_id = 'existence' AND v.revoked
+               THEN (${cellEnds("v", true)} ->> 'taken')::boolean END`
+          : "NULL";
       const r = await tx.query<Cell>(
         `SELECT row_id, field_id, ${interval}, rec_from, rec_to, intent, src_event, revoked, no_value,
-           ${cellWithheld("v", await withholdingIn(tx))} AS withheld, ${columns.join(", ")}
+           ${cellWithheld("v", withholding)} AS withheld, ${removed} AS removed, ${columns.join(", ")}
          FROM ${versions} v
          WHERE row_id = ANY($3) AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $1)`,
         [since, until, touched.rows.map((x) => x.row_id)] as never,
@@ -416,26 +468,42 @@ export async function changesInTx(
         // A state table's: by stretch.
         // The stretches revoked or taken back, not those a write gave a value (a creation);
         // neighbours that read the same run together.
-        const gone: { before: boolean; after: boolean; from: string; to: string | null }[] = [];
-        for (const p of existence?.stretches ?? []) {
+        // A side only a removed revoke made `false` is not given, as a withheld field's side.
+        const hidden = removedOnly(before, after);
+        const gone: {
+          before: boolean;
+          after: boolean;
+          hideBefore: boolean;
+          hideAfter: boolean;
+          from: string;
+          to: string | null;
+        }[] = [];
+        for (const p of (existence?.stretches ?? []).flatMap((x) => hidden.split(x))) {
           if (p.before === undefined && p.after === true) continue;
           const [before, after] = [(p.before ?? true) as boolean, p.after as boolean];
+          const hideBefore = before === false && hidden.before(p.from);
+          const hideAfter = after === false && hidden.after(p.from);
           const last = gone.at(-1);
           if (
             last !== undefined &&
             last.to === p.from &&
             last.before === before &&
-            last.after === after
+            last.after === after &&
+            last.hideBefore === hideBefore &&
+            last.hideAfter === hideAfter
           )
             last.to = p.to;
-          else gone.push({ before, after, from: p.from, to: p.to });
+          else gone.push({ before, after, hideBefore, hideAfter, from: p.from, to: p.to });
         }
         if (gone.length > 0)
-          fields["*"] = gone.map((p) => ({
-            before: p.before,
-            after: p.after,
-            valid: valid(p.from, p.to),
-          }));
+          fields["*"] = gone.map((p) => {
+            if (p.hideBefore || p.hideAfter) partial = true;
+            return {
+              ...(p.hideBefore ? {} : { before: p.before }),
+              ...(p.hideAfter ? {} : { after: p.after }),
+              valid: valid(p.from, p.to),
+            };
+          });
         for (const f of t.fields) {
           const stretches = delta.get(f.id)?.stretches;
           if (stretches !== undefined && stretches.length > 0)
