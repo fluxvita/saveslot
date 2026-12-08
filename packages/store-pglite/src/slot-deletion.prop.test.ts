@@ -475,8 +475,8 @@ async function run(sc: Scenario) {
   }));
   await oracle.store.write(async (tx) => {
     for (const [name, rows] of [
-      ["events", logRows.events],
-      ["content", logRows.content],
+      ["log_events", logRows.events],
+      ["log_content", logRows.content],
     ] as const)
       for (const r of rows) {
         const cols = Object.keys(r);

@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { KERNEL_TABLES } from "../store/format-v1.ts";
-import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { pendingBy, READABLE_CONTENT } from "../store/readable-content.ts";
 import { FILTERED_LOG_CONTENT, LOG_TABLES_DDL } from "./log-tables.ts";
 
 const ddlOf = (name: string) => KERNEL_TABLES.find((t) => t.name === name)?.ddl;
@@ -20,7 +20,13 @@ describe("the step to format 6's own copies", () => {
     expect(ddlOf("content")).toBeUndefined();
   });
 
-  it("read through pending_blocks as the kernel's lowest block reader does", () => {
-    expect(FILTERED_LOG_CONTENT).toBe(READABLE_CONTENT);
+  it("read through pending_blocks as the kernel's lowest block reader does, but for its frozen-slot branch", () => {
+    // The kernel's pending check is the least of the pending_blocks one and the frozen slot's; a
+    // store of format 5 has no frozen slot, so the step's copy is the first alone.
+    const listed =
+      "(SELECT min(p.deletion_seq) FROM pending_blocks p WHERE p.seq = rc.seq AND p.path = rc.path)";
+    expect(pendingBy("rc").startsWith(`LEAST(${listed},`)).toBe(true);
+    expect(READABLE_CONTENT.includes(pendingBy("rc"))).toBe(true);
+    expect(FILTERED_LOG_CONTENT).toBe(READABLE_CONTENT.replace(pendingBy("rc"), listed));
   });
 });

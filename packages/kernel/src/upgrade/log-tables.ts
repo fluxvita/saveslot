@@ -217,7 +217,10 @@ const FORMAT_6: SideReader = {
 /**
  * `log_content` read through `pending_blocks` (a block a pending deletion lists has no body), as
  * the kernel's lowest block reader of the version that wrote this step does it
- * (../store/readable-content.ts `READABLE_CONTENT`): this step's own copy.
+ * (../store/readable-content.ts `READABLE_CONTENT`): this step's own copy. Without that reader's
+ * branch for a slot a whole-slot deletion froze: a store of format 5 has no frozen slot (0.3 has no
+ * such deletion, and `slots.frozen_by` comes with a later part of this step), so the branch is
+ * never taken there, and reads a column this step has not made yet.
  */
 export const FILTERED_LOG_CONTENT = `(SELECT rc.seq, rc.path, rc.removed_by, pb.deletion AS pending_by,
      CASE WHEN pb.deletion IS NULL THEN rc.body END AS body, (rc.body IS NOT NULL) AS held

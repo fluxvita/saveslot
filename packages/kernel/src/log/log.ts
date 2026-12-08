@@ -348,9 +348,10 @@ export async function clearSlotBlocks(
   let cleared = 0;
   for (const bs of slices(data)) {
     const u = await tx.query(
-      `UPDATE log_content SET body = NULL, checksum = NULL, removed_by = $1, placeholder_of = NULL
+      `UPDATE log_content SET body = NULL, checksum = NULL, checksum_text = NULL, removed_by = $1,
+         placeholder_of = NULL
        FROM unnest(CAST($2 AS bigint[]), CAST($3 AS text[])) AS u(seq, path)
-       WHERE content.seq = u.seq AND content.path = u.path AND content.removed_by IS NULL`,
+       WHERE log_content.seq = u.seq AND log_content.path = u.path AND log_content.removed_by IS NULL`,
       [tombstone, bs.map((x) => n(x.seq)), bs.map((x) => x.path)] as never,
     );
     cleared += u.affectedRows ?? 0;
