@@ -2304,7 +2304,7 @@ type ValidationDetailCode =
   | "key_not_applicable"            // 键或它的取值用在不适用的类型或表上（如 min 写在 text 字段上、entity_key 写在非状态类表上、ref.target 与目标表的时间类型不符）
   | "out_of_bounds"                 // 取值越界：min 大于 max、超出类型的范围、scale 不在 0–12、个数或长度超限
   | "duplicate_entry"               // 同一个列表里重复的项：枚举值重复、键列表里同一字段出现两次、一个字段进了两个 together 组
-  | "timezone_unknown";             // slot 的 timezone 不是认得的时区名
+  | "timezone_unknown";             // slot 的时区未知：没写 timezone，或不是认得的时区名
 ```
 
 每个错误码的附带字段：

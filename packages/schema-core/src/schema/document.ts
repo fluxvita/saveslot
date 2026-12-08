@@ -24,9 +24,10 @@ type Obj = Record<string, unknown>;
 export const isObject = (v: unknown): v is Obj =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 
-const TOP_KEYS = ["slot", "base_version", "timezone", "tables"];
+const TOP_KEYS = ["slot", "base_version", "tables"];
 /** Top-level keys a document may leave out: the slot's description (07 «schema 文档格式»). */
-const TOP_OPTIONAL = ["description"];
+// Left out, the time zone is unknown: validation refuses it (timezone_unknown), so the caller can fill in one it knows.
+const TOP_OPTIONAL = ["description", "timezone"];
 /** Keys only base tables take. */
 const BASE_TABLE_KEYS = ["time", "entity_key", "external_key", "together", "duplicate_keys"];
 /** Every table key of the vocabulary. */
@@ -334,7 +335,7 @@ export function readDocument(doc: Obj): DocSlot | CompileError {
     if (!Array.isArray(tables)) throw malformed("tables");
     return {
       slot: string(d["slot"], "slot"),
-      timezone: string(d["timezone"], "timezone"),
+      timezone: "timezone" in d ? string(d["timezone"], "timezone") : "",
       ...("description" in d ? { description: string(d["description"], "description") } : {}),
       tables: tables.map((t, i) => table(t, `tables/${i}`)),
     };

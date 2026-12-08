@@ -442,8 +442,8 @@ export function validate(doc: DocSlot, existingSlotNames: readonly string[]): Sc
     // Each table past the bound is not looked at: the document is refused already.
     return out.list;
   }
-  // A slot holds something to write to: at least one base table.
-  if (!doc.tables.some((t) => t.kind !== "derived")) {
+  // A slot may start with no tables; a derived table needs a base table to read.
+  if (doc.tables.length > 0 && !doc.tables.some((t) => t.kind !== "derived")) {
     out.add("tables", "out_of_bounds", { min: "1" });
   }
   const seen = new Set<string>();
