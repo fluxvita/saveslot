@@ -27,6 +27,7 @@ import {
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { confirmDeletion } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -565,6 +566,69 @@ describe("replaying a log with a whole slot's deletion (K12)", () => {
 });
 
 describe("a frozen slot in its grace period", () => {
+  it(
+    "a write to another slot that checks a row's ver reads past a deletion by source confirmed in the frozen slot",
+    async () => {
+      const diary = await slotId("diary");
+      const said = "a quiet walk by the river";
+      // biome-ignore lint/suspicious/noExplicitAny: receipts read loosely in a test
+      const walk: any = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: said }],
+        ops: [{ intent: "insert", table: "diary.notes", set: { what: "walk" } }],
+      });
+      // biome-ignore lint/suspicious/noExplicitAny: receipts read loosely in a test
+      const coffee: any = await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "ledger.spend", set: { what: "coffee" } }],
+      });
+      const source = (
+        await rows<{ seq: unknown }>(
+          `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+           WHERE e.type = 'source.recorded' AND c.path = 'text' AND position($1 in c.body) > 0`,
+          [said],
+        )
+      ).map((x) => Number(x.seq));
+      const compiled = (
+        await rows<{ body: string }>(
+          `SELECT c.body FROM schema_versions v
+           JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+           WHERE v.state = 'current' AND v.slot_id = $1`,
+          [diary],
+        )
+      )[0]?.body as string;
+      // biome-ignore lint/suspicious/noExplicitAny: a compiled schema read loosely in a test
+      const notes = (JSON.parse(compiled).tables as any[]).find((t) => t.name === "notes");
+      await confirmDeletion(s.store, {
+        slot: diary,
+        table: notes,
+        row: walk.ops[0].target.row,
+        sources: source,
+        id: DEL_OTHER,
+        actor: USER,
+        now: now(),
+      });
+      await confirm(diary, DEL, undefined, {
+        deletions: [{ deletion: DEL_OTHER, kind: "privacy" }],
+      });
+      // The deletion by source is metadata of the log, read as it is though its slot is frozen.
+      const tea = await write(s.store, ctx(), {
+        sv: 1,
+        ops: [
+          {
+            intent: "update",
+            table: "ledger.spend",
+            row: coffee.ops[0].target.row,
+            ver: coffee.ops[0].ver,
+            set: { what: "tea" },
+          },
+        ],
+      });
+      expect(tea.status).toBe("saved");
+    },
+    T,
+  );
+
   it(
     "is no slot to reads, writes and the catalog; its name stays taken; cancelled, it is back",
     async () => {
