@@ -271,10 +271,15 @@ describe("an end from deleted content, read by record time", () => {
       });
       await deleteSource("DELETED 4000 from 11-20");
       const r = await asOf(entity, b.seq);
-      // 11-20 is #1's own stated end too.
-      expect(shape(r)[0]).toEqual(["2026-10-01", "2026-11-20", "5000", false]);
-      // The removed write's own stretch: its start is #1's end... and its own words: left out whole.
-      expect(r.rows).toHaveLength(1);
+      // 11-20 is #1's own stated end too: the day is given, at both stretches it bounds (an end is
+      // judged by its point, 03-deletion «版本表»). So the removed write's stretch has a start given
+      // and is listed, its value and its open end left out, as a stretch whose value only is
+      // withheld (not left out whole: that is for a stretch whose start is withheld as well).
+      expect(shape(r)).toEqual([
+        ["2026-10-01", "2026-11-20", "5000", false],
+        ["2026-11-20", "—", "·", true],
+      ]);
+      expect(text(r)).not.toContain("SECRET");
     },
     T,
   );

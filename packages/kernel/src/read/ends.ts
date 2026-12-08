@@ -97,10 +97,16 @@ function vote(
   if (before === undefined && after === undefined) return undefined;
   const own = start ? after : before;
   const other = start ? before : after;
+  // By the point, not the side: P is one day whether it starts this stretch or ends the one next
+  // to it, so where either cell states it from content kept, it is given (a day kept content shows
+  // already is not withheld again next to it); withheld only where every cell stating it has it
+  // withheld (03-deletion «版本表»).
+  const stated: boolean[] = [];
   if (own !== undefined && endsAt(own, start ? "from" : "to", p))
-    return withheld(own, start ? "from" : "to");
+    stated.push(withheld(own, start ? "from" : "to"));
   if (other !== undefined && endsAt(other, start ? "to" : "from", p))
-    return withheld(other, start ? "to" : "from");
+    stated.push(withheld(other, start ? "to" : "from"));
+  if (stated.length > 0) return stated.every((x) => x);
   // A revoke covering the stretch from P (a change that took the value away): its own end there.
   const covering = revokes.find((c) => (start ? c.vf === p : c.vt === p));
   if (covering !== undefined && endsAt(covering, start ? "from" : "to", p))
