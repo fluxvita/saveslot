@@ -120,7 +120,10 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   { from: 1, run: "ALTER TABLE tenants ADD COLUMN import_holder text" },
   { from: 2, run: CREDENTIALS_GRANT_INDEX },
   // The connection state table is new and empty: each tenant's opening makes it from its log.
-  { from: 3, run: `${SERVER_GENERATION_ROW}; ${ANCHOR_DELETIONS_DUE_INDEX}; ${ANCHOR_PRINCIPALS_TABLE}` },
+  {
+    from: 3,
+    run: `${SERVER_GENERATION_ROW}; ${ANCHOR_DELETIONS_DUE_INDEX}; ${ANCHOR_PRINCIPALS_TABLE}`,
+  },
 ];
 
 const DDL = `

@@ -971,7 +971,7 @@ describe("the control database's format 4: the due-time index", () => {
       await cp.anchors.putDeletion(TENANT, deletionEntry(1));
       await db.write((tx) =>
         tx.exec(
-          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; UPDATE control_meta SET value = '3' WHERE key = 'format'",
+          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_principals; UPDATE control_meta SET value = '3' WHERE key = 'format'",
         ),
       );
       const told: ControlUpgradeEvent[] = [];
