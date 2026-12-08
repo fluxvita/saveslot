@@ -215,6 +215,10 @@ button.primary:active,.handoff:not(.denied) .actions a:active{background:#cf972b
 .actions a .arrow{flex:none;transition:transform .16s cubic-bezier(.16,1,.3,1)}
 .actions a:hover .arrow{transform:translateX(2px)}
 form.sent button{opacity:.6;cursor:progress}
+.switch{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+button.link{padding:0;font-size:13px;font-weight:600;color:#8a5a08;background:none;box-shadow:none;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+button.link:hover{color:#161a2b;box-shadow:none}
+button.link:active{background:none}
 .handoff{display:flex;flex-direction:column}
 .handoff h1{margin:0 0 14px}
 .status{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;margin-bottom:12px;animation:pop .26s cubic-bezier(.16,1,.3,1)}
@@ -349,6 +353,28 @@ export function handOff(
   );
 }
 
+/**
+ * The answer to "use another account": the sign-in ended (`cookies` clear it), a page that moves on
+ * to `location`, a path of this service, by a refresh. Not a redirect: every redirect after a form's
+ * answer is checked against the page's `form-action`, and the sign-in the next request starts may
+ * send the browser to the platform's login address, another origin.
+ */
+function moveOn(
+  res: ServerResponse,
+  t: OAuthTexts,
+  location: string,
+  cookies: readonly SetCookie[],
+): number {
+  const to = escapeHtml(location);
+  const body = `<div class="handoff" role="status"><h1>${escapeHtml(t.switching)}</h1><div class="fallback"><div><div class="actions"><a href="${to}">${escapeHtml(t.switchingLink)}${ARROW_ICON}</a></div></div></div></div>`;
+  return sendPage(
+    res,
+    200,
+    page(t, body, t.title, "", `<meta http-equiv="refresh" content="0;url=${to}">`),
+    cookies,
+  );
+}
+
 export function identityResponse(res: ServerResponse, r: IdentityResponse): number {
   if (r.kind === "redirect") return redirect(res, r.location, r.cookies);
   if (r.kind === "page") return sendPage(res, r.status, r.html, r.cookies, r.headers);
@@ -415,6 +441,49 @@ interface Shown {
   readonly nameProblem?: boolean;
   /** 200 when not given. */
   readonly status?: number;
+  /** The client's `login_hint`, when it is not the account signed in (`hintOf`). */
+  readonly hint?: string;
+}
+
+/** The longest `login_hint` the page says anything of. */
+const HINT_MAX = 128;
+
+/**
+ * The request's `login_hint` when the page should say it is not the account signed in (05 §15):
+ * read only to compare with `name`, never sent anywhere. Undefined when there is none, when it is
+ * that account (case and surrounding space aside), or when it is longer than `HINT_MAX` or holds a
+ * control character, which the page does not show.
+ */
+export function hintOf(query: URLSearchParams, name: string): string | undefined {
+  const hint = query.get("login_hint")?.trim();
+  if (hint === undefined || hint === "" || [...hint].length > HINT_MAX) return undefined;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses.
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(hint)) return undefined;
+  return hint.toLowerCase() === name.trim().toLowerCase() ? undefined : hint;
+}
+
+/** `query` with no `prompt`, every other field as it was. */
+function withoutPrompt(query: string): string {
+  const q = new URLSearchParams(query);
+  q.delete("prompt");
+  return q.toString();
+}
+
+/** What `/oauth/authorize` does for the request's `prompt` (05 §15). */
+export type Prompt =
+  | { readonly none: true }
+  | { readonly none: false; readonly login: boolean }
+  | "invalid";
+
+/**
+ * The request's `prompt` (OpenID Connect Core §3.1.2.1), the first one given: values apart by
+ * spaces; `none` with any other is `invalid`; a value it does not know is left aside. `consent` and
+ * `select_account` change nothing: the consent page is always shown, with its "use another account".
+ */
+export function promptOf(query: URLSearchParams): Prompt {
+  const values = new Set((query.get("prompt") ?? "").split(" ").filter((v) => v !== ""));
+  if (values.has("none")) return values.size === 1 ? { none: true } : "invalid";
+  return { none: false, login: values.has("login") };
 }
 
 /** A known app's notice as HTML: every character escaped, its one link the only markup. */
@@ -512,7 +581,10 @@ async function consentPage(
     '<div class="actions">',
     `<button type="submit" class="primary" name="decision" value="allow" data-busy="${escapeHtml(r.client.builtIn ? t.allowingCli : t.allowing)}">${escapeHtml(r.client.builtIn ? t.allowCli : t.allow)}</button>`,
     `<button type="submit" name="decision" value="deny">${escapeHtml(t.deny)}</button>`,
-    "</div></form>",
+    "</div>",
+    // After the answers, so that Enter still gives "allow"; sent without the name's check.
+    `<p class="fine switch">${s.hint === undefined ? "" : `<span>${escapeHtml(t.hintDiffers(s.hint))}</span>`}<button type="submit" class="link" name="decision" value="switch" formnovalidate>${escapeHtml(t.switchAccount)}</button></p>`,
+    "</form>",
   );
   return sendPage(
     res,
@@ -567,6 +639,13 @@ export async function handleAuthorize(
     );
   }
   const r = checked;
+  // Read on the request that shows a page; an answer comes from a page shown already.
+  const prompt: Prompt =
+    req.method === "GET" ? promptOf(url.searchParams) : { none: false, login: false };
+  // The client's redirect URI checked: what is wrong with `prompt` goes back to it, as OIDC gives.
+  const refuse = (error: string) =>
+    redirect(res, redirectWith(r.redirectUri, { error, state: r.state, iss: ctx.deps.external }));
+  if (prompt === "invalid") return refuse("invalid_request");
 
   const form = req.method === "POST" ? await readForm(req) : undefined;
   const ident: IdentityRequest = {
@@ -581,10 +660,19 @@ export async function handleAuthorize(
   const who = await ctx.identity.currentUser(ident);
   // A login that ends before a code could be redeemed would give a code that fails at the token
   // endpoint: sign in again first, on GET and on the answer alike.
-  if (who === undefined || Date.parse(who.expiresAt) - Date.parse(now) < CODE_SECONDS * 1000) {
+  const signedIn =
+    who !== undefined && Date.parse(who.expiresAt) - Date.parse(now) >= CODE_SECONDS * 1000;
+  // `none`: no page. A sign-in would be needed, or else the consent, which is always asked.
+  if (prompt.none) return refuse(signedIn ? "consent_required" : "login_required");
+  if (who === undefined || !signedIn || prompt.login) {
+    // `login`: the sign-in there is is not used. The way back leaves `prompt` out, so the request
+    // comes back from the new sign-in to the consent page, not to another sign-in.
+    const back = prompt.login
+      ? safeReturnTo(`${OAUTH_AUTHORIZE}?${withoutPrompt(query)}`)
+      : returnTo;
     return identityResponse(
       res,
-      await ctx.identity.beginLogin(ident, returnTo, { client: r.client.id }),
+      await ctx.identity.beginLogin(ident, back ?? returnTo, { client: r.client.id }),
     );
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
@@ -595,12 +683,17 @@ export async function handleAuthorize(
     return errorPage(res, t, 403, t.errors.tenant);
   }
 
+  // The client's `login_hint`, said on the page when it is not this account; sent nowhere.
+  const shownHint = hintOf(url.searchParams, who.name);
+  const hint = shownHint === undefined ? {} : { hint: shownHint };
+
   if (req.method === "GET") {
     return consentPage(ctx, res, t, {
       request: r,
       query,
       userName: who.name,
       session: who.session,
+      ...hint,
       ...(r.client.builtIn
         ? {}
         : {
@@ -633,6 +726,7 @@ export async function handleAuthorize(
       query,
       userName: who.name,
       session: who.session,
+      ...hint,
       ...(r.client.builtIn
         ? {}
         : {
@@ -647,8 +741,16 @@ export async function handleAuthorize(
     });
   }
   const decision = form.getAll("decision");
-  if (decision.length !== 1 || (decision[0] !== "allow" && decision[0] !== "deny")) {
+  if (
+    decision.length !== 1 ||
+    (decision[0] !== "allow" && decision[0] !== "deny" && decision[0] !== "switch")
+  ) {
     return errorPage(res, t, 400, t.errors.form);
+  }
+  if (decision[0] === "switch") {
+    // "Use another account": this sign-in ends, and the same request starts a new one; nothing
+    // goes back to the client.
+    return moveOn(res, t, returnTo, await ctx.identity.endLogin(ident));
   }
   if (decision[0] === "deny") {
     return handOff(
@@ -680,6 +782,7 @@ export async function handleAuthorize(
         query,
         userName: who.name,
         session: who.session,
+        ...hint,
         name: wanted,
         ticked: given,
         problem,

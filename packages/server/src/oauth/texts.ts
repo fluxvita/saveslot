@@ -18,7 +18,13 @@ export interface OAuthTexts {
   readonly gap: string;
   readonly title: string;
   readonly signedInAs: (name: string) => string;
+  /** The consent page's action that ends this sign-in and signs in again (05 §15). */
   readonly switchAccount: string;
+  /** Next to it, when the client's `login_hint` is not the account signed in; escaped by the caller. */
+  readonly hintDiffers: (hint: string) => string;
+  /** The page that, once "use another account" is answered, moves on to sign in again; its link. */
+  readonly switching: string;
+  readonly switchingLink: string;
   /** `client` and `host` are escaped by the caller. */
   readonly asksAccess: (client: string, host: string) => string;
   readonly redirectsTo: (host: string) => string;
@@ -91,7 +97,10 @@ const EN: OAuthTexts = {
   gap: " ",
   title: "Authorize access to saveslot",
   signedInAs: (name) => `Signed in as ${name}.`,
-  switchAccount: "Not you? Sign in with another account.",
+  switchAccount: "Use another account",
+  hintDiffers: (hint) => `This app asked for ${hint}.`,
+  switching: "Signing in again",
+  switchingLink: "Continue",
   asksAccess: (client, host) => `${client} (${host}) wants access to your saveslot.`,
   redirectsTo: (host) => `You will return to ${host}.`,
   knownAsks: (app) => `${app} wants access to your saveslot.`,
@@ -166,7 +175,10 @@ const ZH: OAuthTexts = {
   gap: "",
   title: "授权访问 saveslot",
   signedInAs: (name) => `当前登录：${name}。`,
-  switchAccount: "不是你？换一个账户登录。",
+  switchAccount: "换一个账户登录",
+  hintDiffers: (hint) => `应用要求的账户：${hint}。`,
+  switching: "正在重新登录",
+  switchingLink: "继续",
   asksAccess: (client, host) => `${client}（${host}）请求访问你的 saveslot。`,
   redirectsTo: (host) => `完成后回到 ${host}。`,
   knownAsks: (app) => `${app} 请求访问你的 saveslot。`,

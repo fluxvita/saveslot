@@ -59,6 +59,8 @@ const SIGN_INS = new Map([
   ["s-user-60", { user: USER, session: "session-5", name: "Alex <Example>", expiresAt: left(60) }],
 ]);
 let loginsBegun: string[] = [];
+/** The `sid` cookie of each sign-in ended, in order. */
+let loginsEnded: string[] = [];
 /** The client each sign-in begun was given, in order: undefined where none was. */
 let clientsBegun: (string | undefined)[] = [];
 const identity: IdentityProvider = {
@@ -72,6 +74,11 @@ const identity: IdentityProvider = {
     };
   },
   userState: async (user) => (user === DISABLED ? "disabled" : "active"),
+  // Ends the sign-in of the browser's `sid` cookie: recorded, and the cookie cleared.
+  endLogin: async (req) => {
+    loginsEnded.push(req.cookies.get("sid") ?? "");
+    return [{ name: "sid", value: "", path: "/", maxAgeSeconds: 0, secure: true }];
+  },
   paths: new Set<string>(),
   handle: async () => undefined,
   // Sessions are the token endpoint's (`bed.deps.identity`), never the page's.
@@ -138,6 +145,7 @@ afterAll(async () => {
 beforeEach(async () => {
   loginsBegun = [];
   clientsBegun = [];
+  loginsEnded = [];
   clientName = "Example <Agent>";
   redirects = [REDIRECT];
   known = undefined;
@@ -899,4 +907,175 @@ describe("redirectSource", () => {
     expect(redirectSource("com.example.app:/cb; script-src *")).toBe("com.example.app:");
     expect(redirectSource("not a URI")).toBeUndefined();
   });
+});
+
+describe("use another account", () => {
+  it(
+    "the page offers it after its answers, so that Enter still allows, sent without the name's check",
+    async () => {
+      const { html } = await shown(await get(query(), "s-user"));
+      const allowAt = html.indexOf('name="decision" value="allow"');
+      const switchAt = html.indexOf('name="decision" value="switch"');
+      expect(allowAt).toBeGreaterThan(0);
+      expect(switchAt).toBeGreaterThan(allowAt);
+      expect(html).toMatch(
+        /<button type="submit" class="link" name="decision" value="switch" formnovalidate>Use another account<\/button><\/p>\s*<\/form>/,
+      );
+      // The CLI's page has it too.
+      const cli = await shown(
+        await get(
+          query({ client_id: "saveslot-cli", redirect_uri: "http://127.0.0.1:8123/callback" }),
+          "s-user",
+        ),
+      );
+      expect(cli.html).toContain('value="switch"');
+    },
+    T,
+  );
+
+  it(
+    "answered: the sign-in ends, and a page moves on to the same request; no code, the form used",
+    async () => {
+      const q = query({ scope: "saveslot.read saveslot.write" });
+      const { token } = await shown(await get(q, "s-user"));
+      const r = await post(q, "s-user", `form_token=${encodeURIComponent(token)}&decision=switch`);
+      expect(r.status).toBe(200);
+      expectPageHeaders(r);
+      expect(loginsEnded).toEqual(["s-user"]);
+      expect(r.headers.get("set-cookie")).toMatch(/^sid=; Path=\/; Max-Age=0;/);
+      expect(r.headers.get("location")).toBeNull();
+      const html = await r.text();
+      const to = `/oauth/authorize?${q}`;
+      expect(
+        entities(/<meta http-equiv="refresh" content="0;url=([^"]+)">/.exec(html)?.[1] ?? ""),
+      ).toBe(to);
+      expect(entities(/<a href="([^"]+)">Continue/.exec(html)?.[1] ?? "")).toBe(to);
+      expect(html).not.toContain("code=");
+      // The token was used: allowing with it now is refused, and the page shown again.
+      const again = await post(q, "s-user", allow(token));
+      expect(again.status).toBe(400);
+      expect(loginsEnded).toEqual(["s-user"]);
+    },
+    T,
+  );
+
+  it(
+    "with a form that is not good: nothing ended, the page shown again",
+    async () => {
+      const q = query();
+      const r = await post(q, "s-user", "form_token=not-one&decision=switch");
+      expect(r.status).toBe(400);
+      expect(loginsEnded).toEqual([]);
+      expect(await r.text()).toContain('name="form_token"');
+    },
+    T,
+  );
+});
+
+describe("prompt", () => {
+  const back = (o: Record<string, string>) =>
+    `${REDIRECT}?${new URLSearchParams({ ...o, state: "st-1", iss: EXT }).toString()}`;
+
+  it(
+    "login: a sign-in, signed in or not, coming back without prompt, so to the consent page",
+    async () => {
+      for (const sid of ["s-user", undefined]) {
+        loginsBegun = [];
+        const r = await get(query({ prompt: "login", scope: "saveslot.read" }), sid);
+        expect(r.status).toBe(302);
+        expect(loginsBegun).toEqual([`/oauth/authorize?${query({ scope: "saveslot.read" })}`]);
+        expect(loginsEnded).toEqual([]);
+      }
+      // With another value beside it, the same.
+      loginsBegun = [];
+      await get(query({ prompt: "consent login" }), "s-user");
+      expect(loginsBegun).toEqual([`/oauth/authorize?${query()}`]);
+    },
+    T,
+  );
+
+  it(
+    "none: no page; login_required signed out, consent_required signed in; with another value, invalid_request",
+    async () => {
+      const out = await get(query({ prompt: "none" }));
+      expect([out.status, out.headers.get("location")]).toEqual([
+        302,
+        back({ error: "login_required" }),
+      ]);
+      // A sign-in ending before a code could be redeemed is one to make again.
+      const ending = await get(query({ prompt: "none" }), "s-user-ending");
+      expect(ending.headers.get("location")).toBe(back({ error: "login_required" }));
+      const signedIn = await get(query({ prompt: "none" }), "s-user");
+      expect([signedIn.status, signedIn.headers.get("location")]).toEqual([
+        302,
+        back({ error: "consent_required" }),
+      ]);
+      const both = await get(query({ prompt: "none login" }), "s-user");
+      expect(both.headers.get("location")).toBe(back({ error: "invalid_request" }));
+      expect(loginsBegun).toEqual([]);
+      // A redirect URI that is not the client's: a page, never a redirect.
+      const bad = await get(query({ prompt: "none", redirect_uri: "https://evil.example/cb" }));
+      expect(bad.status).toBe(400);
+      expect(bad.headers.get("location")).toBeNull();
+    },
+    T,
+  );
+
+  it(
+    "consent, select_account, and a value it does not know: the consent page as without prompt",
+    async () => {
+      for (const prompt of ["consent", "select_account", "consent select_account", "later"]) {
+        const r = await get(query({ prompt }), "s-user");
+        expect(r.status).toBe(200);
+        expect(await r.text()).toContain('value="switch"');
+      }
+      expect(loginsBegun).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("login_hint", () => {
+  const note = /<span>This app asked for ([^<]*)\.<\/span>/;
+
+  it(
+    "another account than the one signed in: said next to the switch, escaped; the same account: nothing",
+    async () => {
+      const other = await shown(await get(query({ login_hint: "Sam <Other>" }), "s-user"));
+      expect(entities(note.exec(other.html)?.[1] ?? "")).toBe("Sam <Other>");
+      expect(other.html).not.toContain("Sam <Other>");
+      // The signed-in account, in other case and with space around it.
+      const same = await shown(await get(query({ login_hint: "  alex <EXAMPLE> " }), "s-user"));
+      expect(same.html).not.toMatch(note);
+      expect((await shown(await get(query(), "s-user"))).html).not.toMatch(note);
+    },
+    T,
+  );
+
+  it(
+    "one too long or with a control character: not shown",
+    async () => {
+      for (const hint of ["x".repeat(129), "sam\nother", "sam\u0085other"]) {
+        const { html } = await shown(await get(query({ login_hint: hint }), "s-user"));
+        expect(html).not.toMatch(note);
+      }
+      const { html } = await shown(await get(query({ login_hint: "x".repeat(128) }), "s-user"));
+      expect(html).toMatch(note);
+    },
+    T,
+  );
+
+  it(
+    "said again on the page shown again for a form that is not good",
+    async () => {
+      const r = await post(
+        query({ login_hint: "sam@example.com" }),
+        "s-user",
+        "form_token=x&decision=allow",
+      );
+      expect(r.status).toBe(400);
+      expect(await r.text()).toMatch(note);
+    },
+    T,
+  );
 });

@@ -57,6 +57,7 @@ const identity: IdentityProvider = {
     };
   },
   userState: async () => "active",
+  endLogin: async () => [],
   paths: new Set<string>(),
   handle: async () => undefined,
   // Sessions are the token endpoint's (`bed.deps.identity`), never the page's.

@@ -1579,6 +1579,41 @@ describe("the platform's sign-out", () => {
     ).rows;
 
   it(
+    "of this browser's login (endLogin): that login and what it issued end, not another's; the platform session goes on",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const s1 = sid();
+      const one = await loginWithGrant(p, sub, s1);
+      const two = await loginWithGrant(p, sub, s1);
+      const cleared = await p.endLogin(
+        request({ cookies: new Map([[LOGIN, one.cookie as string]]) }),
+      );
+      expect(cleared).toEqual([
+        { name: LOGIN, value: "", maxAgeSeconds: 0, path: "/", secure: true },
+      ]);
+      expect(await current(p, one.cookie)).toBeUndefined();
+      expect((await current(p, two.cookie))?.user).toBe(one.user);
+      expect(await voided(one.grant)).toEqual({ voided: true, creds: 0 });
+      expect(await voided(two.grant)).toEqual({ voided: false, creds: 1 });
+      // Nothing recorded as ended: a new sign-in of that platform session is taken.
+      expect(await endedRows(s1)).toEqual([]);
+      const state = await begin(p);
+      const again = await callback(p, {
+        state,
+        assertion: authorizeFor(state, sub, (c) => ({ ...c, sid: s1 })),
+      });
+      expect((await current(p, cookieOf(again, LOGIN)))?.user).toBe(one.user);
+      // A browser with no login, or one ended already: only the cookie cleared.
+      expect(await p.endLogin(request({}))).toEqual(cleared);
+      expect(
+        await p.endLogin(request({ cookies: new Map([[LOGIN, one.cookie as string]]) })),
+      ).toEqual(cleared);
+    },
+    T,
+  );
+
+  it(
     "of a platform session: that session's logins and user sessions end, not another's; it is recorded",
     async () => {
       const p = signingOut();

@@ -305,8 +305,7 @@ export class LocalIdentity implements IdentityProvider {
     };
   }
 
-  async #logout(req: IdentityRequest): Promise<IdentityResponse> {
-    if (this.#foreign(req)) return this.#refused(403);
+  async endLogin(req: IdentityRequest): Promise<readonly SetCookie[]> {
     const cookie = req.cookies.get(LOGIN_COOKIE);
     if (cookie !== undefined) {
       const at = new Date(this.#now()).toISOString();
@@ -323,10 +322,15 @@ export class LocalIdentity implements IdentityProvider {
         await voidLoginGrants(tx, login.user_id as UserId, { login: login.id }, at);
       });
     }
+    return [this.#cookie("", 0)];
+  }
+
+  async #logout(req: IdentityRequest): Promise<IdentityResponse> {
+    if (this.#foreign(req)) return this.#refused(403);
     return {
       kind: "redirect",
       location: "/account/login?return_to=%2Foauth%2F",
-      cookies: [this.#cookie("", 0)],
+      cookies: await this.endLogin(req),
     };
   }
 

@@ -87,6 +87,7 @@ beforeAll(async () => {
         },
         beginLogin: async () => ({ kind: "redirect", location: "/account/login" }),
         userState: async () => "active",
+        endLogin: async () => [],
         paths: new Set<string>(),
         handle: async () => undefined,
         issueUserSession: async () => {
