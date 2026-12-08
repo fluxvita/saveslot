@@ -5,7 +5,12 @@
 // Pure: the states before and after the replay, and the replay's restatements. The outcome is
 // worked out separately (`outcomeOf`).
 
-import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import {
+  canonicalize,
+  type FieldId,
+  type FieldValue,
+  type JsonValue,
+} from "@fluxvita/saveslot-contract-core";
 import {
   canonical,
   type Interval,
@@ -307,7 +312,9 @@ function valuesOf(state: RowState, f: FieldId): string {
   const out: { valid: Interval[]; value: string }[] = [];
   for (const x of v.fields[f] ?? []) {
     if (x.value === null) continue;
-    const value = JSON.stringify(x.value);
+    // Canonical, as apply tells a value renewed (write-base.ts): both sides here are read from log
+    // blocks, stored canonical, so key order cannot differ today; one rule for both all the same.
+    const value = canonicalize(x.value as JsonValue);
     const last = out[out.length - 1];
     const first = x.valid[0];
     if (
