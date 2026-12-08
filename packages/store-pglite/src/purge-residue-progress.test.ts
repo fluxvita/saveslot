@@ -13,7 +13,7 @@ import {
   createOpsContext,
   createTenant,
   KERNEL_TABLES,
-  nextResidueDelay,
+  nextRetryDelay,
   type PurgeOptions,
   type PurgeOutcome,
   PurgePermissionError,
@@ -21,8 +21,8 @@ import {
   planOf,
   RESIDUE_KERNEL_TABLES,
   RESIDUE_PURGED_KERNEL_TABLES,
-  RESIDUE_RETRY_FIRST_MS,
-  RESIDUE_RETRY_MAX_MS,
+  RETRY_FIRST_MS,
+  RETRY_MAX_MS,
   residueStatus,
   runResidueCleanUp,
   schemaDraft,
@@ -572,11 +572,11 @@ describe("the back-off", () => {
     const waits: number[] = [];
     let d: number | null = null;
     for (let i = 0; i < 9; i++) {
-      d = nextResidueDelay(d);
+      d = nextRetryDelay(d);
       waits.push(d / 60_000);
     }
     expect(waits).toEqual([1, 2, 4, 8, 16, 32, 60, 60, 60]);
-    expect([RESIDUE_RETRY_FIRST_MS, RESIDUE_RETRY_MAX_MS]).toEqual([60_000, 3_600_000]);
+    expect([RETRY_FIRST_MS, RETRY_MAX_MS]).toEqual([60_000, 3_600_000]);
   });
 
   it(

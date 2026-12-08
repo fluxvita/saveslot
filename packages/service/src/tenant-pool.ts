@@ -3,6 +3,13 @@
 // plane's routing, and kept open while it is used; closed when it has gone unused for a while,
 // after its buffered reads are written and its high water moved up to the log's end (§8).
 //
+// A storage format upgrade that fails on opening (`upgrade_failed`: a statement of the step, or its
+// proof) is remembered by tenant, in this process only (§8 «升级机制», its failures): until the
+// back-off (`nextRetryDelay`) has passed, a use of that tenant is refused with the same error, before
+// it takes a place and without opening the storage, and the first refused in each wait is told
+// (`onUpgradeBackoff`). Then the next use opens it again, and with it the step; opened, the tenant
+// is forgotten. Any other failure of an opening is not remembered.
+//
 // A tenant is lent, never handed over: `use` runs a function with the open tenant and does not close
 // it meanwhile. `exclusive` waits for the uses in progress, holds new ones back, closes the tenant
 // and runs its function (an import's swap, a restore); the next use opens it again, reading its
@@ -91,6 +98,7 @@ import {
   finishImport,
   importEventInLog,
   META_KEYS,
+  nextRetryDelay,
   type OpenTenantDecision,
   type OpenTenantStop,
   openTenant,
@@ -167,6 +175,15 @@ export interface TenantPoolOptions {
   ) => void;
   /** An opening of a tenant that failed, with its error, once an opening (its uses get it too). */
   readonly onOpenFailed?: (tenant: TenantId, error: unknown) => void;
+  /**
+   * Told when a use is refused because the tenant's storage format upgrade failed and its back-off
+   * has not passed: once a wait, at its first refusal. With the error the failure gave (refused with
+   * it again), the storage it failed on, and when the upgrade is tried again.
+   */
+  readonly onUpgradeBackoff?: (
+    tenant: TenantId,
+    o: { readonly error: unknown; readonly ref: TenantEntry["ref"]; readonly nextAt: string },
+  ) => void;
   readonly now?: () => string;
   /**
    * Told what went wrong closing a tenant, which the pool throws at no one. By default written to
@@ -282,6 +299,18 @@ export const OPEN_WAIT_MS = 5_000;
 
 /** The SQLSTATE with which PostgreSQL refuses a connection past its `max_connections`. */
 const TOO_MANY_CONNECTIONS = "53300";
+
+/** A storage format upgrade that failed on opening, and when it is tried again. */
+interface UpgradeFailure {
+  /** The failure's error: a use refused meanwhile gets it again. */
+  readonly error: unknown;
+  /** The storage whose upgrade failed. */
+  readonly ref: TenantEntry["ref"];
+  readonly delayMs: number;
+  readonly nextAt: string;
+  /** The first refusal of this wait was told. */
+  told: boolean;
+}
 
 interface Slot {
   /** The opening in progress or done; none while closed. */
@@ -427,6 +456,8 @@ export class TenantPool {
    * while someone waits, not again and again; forgotten when the line is empty.
    */
   readonly #retried = new Set<TenantId>();
+  /** Tenants whose storage format upgrade failed on opening, and their back-off (see the head). */
+  readonly #upgradeFailed = new Map<TenantId, UpgradeFailure>();
 
   constructor(o: TenantPoolOptions) {
     this.options = o;
@@ -531,6 +562,11 @@ export class TenantPool {
     }
     slot.uses++;
     try {
+      // An upgrade that failed and is waiting out its back-off: refused before taking a place.
+      if (slot.opening === undefined && !slot.place) {
+        const refused = this.#backingOff(tenant);
+        if (refused !== undefined) throw refused.error;
+      }
       if (slot.opening === undefined && !slot.place) {
         // One place for the tenant, however many of its uses need it: the first waits, the others
         // wait with it. Nothing closes it meanwhile: it has uses.
@@ -1042,7 +1078,7 @@ export class TenantPool {
    * that no sealed storage stays with no holder to lift it.
    */
   async #finishAbandoned(tenant: TenantId, entry: TenantEntry, hold: ImportHold): Promise<void> {
-    const store = await this.options.backend.open(entry.ref, {});
+    const store = await this.#openStore(tenant, entry.ref);
     try {
       const discard = async () => {
         if (entry.staging !== undefined) await this.options.discardStaging(tenant, entry.staging);
@@ -1072,12 +1108,55 @@ export class TenantPool {
     }
   }
 
+  /**
+   * The tenant's storage opened, as the backend opens it (a storage format upgrade included): every
+   * opening of the pool goes through here. Refused with the failure's error while an upgrade that
+   * failed waits out its back-off; an upgrade that fails is remembered, its back-off doubled from
+   * the last; an opening that succeeds forgets the tenant.
+   */
+  async #openStore(tenant: TenantId, ref: TenantEntry["ref"]): Promise<TenantStore> {
+    const refused = this.#backingOff(tenant);
+    if (refused !== undefined) throw refused.error;
+    try {
+      const store = await this.options.backend.open(ref, {});
+      this.#upgradeFailed.delete(tenant);
+      return store;
+    } catch (e) {
+      if ((e as { code?: unknown } | null)?.code === "upgrade_failed") {
+        const delayMs = nextRetryDelay(this.#upgradeFailed.get(tenant)?.delayMs ?? null);
+        this.#upgradeFailed.set(tenant, {
+          error: e,
+          ref,
+          delayMs,
+          nextAt: new Date(Date.parse(this.#now()) + delayMs).toISOString(),
+          told: false,
+        });
+      }
+      throw e;
+    }
+  }
+
+  /** The tenant's failed upgrade while its back-off has not passed, told once a wait; else none. */
+  #backingOff(tenant: TenantId): UpgradeFailure | undefined {
+    const f = this.#upgradeFailed.get(tenant);
+    if (f === undefined || Date.parse(this.#now()) >= Date.parse(f.nextAt)) return undefined;
+    if (!f.told) {
+      f.told = true;
+      try {
+        this.options.onUpgradeBackoff?.(tenant, { error: f.error, ref: f.ref, nextAt: f.nextAt });
+      } catch {
+        // A report that fails is not the pool's failure.
+      }
+    }
+    return f;
+  }
+
   async #open(
     tenant: TenantId,
     /** Opened again once already: the directory named another database under the holder lock. */
     again = false,
   ): Promise<OpenTenant & { readonly ref: TenantEntry["ref"] }> {
-    const { control, backend } = this.options;
+    const { control } = this.options;
     const entry = await control.tenant(tenant);
     if (entry === undefined) throw new TenantPoolError("unknown_tenant", "no such tenant");
     // An import began since the use looked (its holder settled there): it holds the tenant, and
@@ -1093,7 +1172,7 @@ export class TenantPool {
       if (staging !== undefined) await this.options.discardStaging(tenant, staging);
     };
     await this.options.discardScratch(tenant).catch((e) => this.#reportScratchDiscard(tenant, e));
-    const store = await backend.open(entry.ref, {}).catch((e: unknown) => {
+    const store = await this.#openStore(tenant, entry.ref).catch((e: unknown) => {
       // Past the database's max_connections: as full as a pool with no place (the error carries
       // the backend's code and SQLSTATE; this package does not depend on the backend's error class).
       const { code, sqlState } = (e ?? {}) as { code?: unknown; sqlState?: unknown };

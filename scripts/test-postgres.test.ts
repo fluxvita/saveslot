@@ -1,5 +1,6 @@
 // The run on PostgreSQL (./test-postgres.ts): what it leaves out is there to be left out.
 
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -19,6 +20,22 @@ describe("the run on PostgreSQL", () => {
       expect(x.file).toMatch(/\.test\.ts$/);
       expect(x.why.length, x.file).toBeGreaterThan(40);
     }
+  });
+
+  it("runs every test file that asks for a PostgreSQL server (testCell), or none would run it", () => {
+    const asking = execFileSync("git", ["grep", "-l", "testCell(", "--", "packages/*.test.ts"], {
+      cwd: REPO,
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((f) => f !== "");
+    expect(asking.length).toBeGreaterThan(0);
+    const missing = asking.filter(
+      (f) => !TESTED.some((dir) => f === dir || f.startsWith(`${dir}/`)),
+    );
+    // Add each to TESTED in scripts/test-postgres.ts: without a server the file is skipped, so
+    // only the run on PostgreSQL runs it.
+    expect(missing).toEqual([]);
   });
 
   it("is a script of the repository: pnpm test:postgres, and connector-core's alone", () => {
