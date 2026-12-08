@@ -24,7 +24,7 @@ import { segmentsOf as segmentsFrom } from "../delta/index.ts";
 import { compare, rationalOf } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, withholdingIn } from "../store/readable-content.ts";
-import { rowVer, versionOps } from "../store/version-ops.ts";
+import { eachRowsCells, rowVer } from "../store/version-ops.ts";
 import type { Condition, Literal, QueryPlan } from "./params.ts";
 import {
   correctSpansOf,
@@ -36,9 +36,6 @@ import {
   type SelectedRow,
   selectOf,
 } from "./select.ts";
-
-/** The versions of a version-table row `v` (../store/version-ops.ts). */
-const VER_AT = (physical: string) => versionOps("v", physical, "$2");
 
 /** A cell of one row or entity: field, business interval, record start, revoke, values. */
 export type RowCell = {
@@ -328,12 +325,12 @@ export async function rowFactsAsOf(
   const corrected = new Set<string>();
   if (unique.length > 0) {
     const vr = await tx.query<{ id: string; v: unknown; c: boolean }>(
-      `SELECT v.row_id AS id, ${rowVer("v", versions, "v.row_id", "$2")} AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
-       WHERE v.row_id = ANY($1) AND ${VER_AT(versions).where} GROUP BY v.row_id`,
+      `SELECT u.id, ${rowVer("v", versions, "u.id", "$2")} AS v, bool_or(v.intent = 'correct') AS c
+       FROM ${eachRowsCells("$1", versions, versions, "$2")} GROUP BY u.id`,
       [unique, s] as never,
     );
     for (const x of vr.rows) {
-      ver.set(x.id, Number(x.v));
+      if (x.v !== null) ver.set(x.id, Number(x.v));
       if (x.c === true) corrected.add(x.id);
     }
     if (t.time.type !== "state") {

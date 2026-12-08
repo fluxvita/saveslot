@@ -84,13 +84,28 @@ export function deletionVerSql(physical: string, row: string, upTo?: string): st
 
 /**
  * A row's `ver` operation, as an aggregate over its cells, alias `v` of version table `physical`
- * filtered by `versionOps(...).where` (grouped by row where many rows are read): the latest
- * version its cells give and its deletions give (`deletionVerSql`), whichever is later. `row` is
- * the row as an SQL expression the aggregate may name (`v.row_id` when grouped by it, else the
- * parameter the query is filtered by).
+ * filtered by `versionOps(...).where` (grouped by row where many rows are read, from
+ * `eachRowsCells`): the latest version its cells give and its deletions give (`deletionVerSql`),
+ * whichever is later. `row` is the row as an SQL expression the aggregate may name (`u.id` when
+ * grouped by it, else the parameter the query is filtered by).
  */
 export function rowVer(v: string, physical: string, row: string, upTo?: string): string {
   return `GREATEST(max(${versionOps(v, physical, upTo).op}), ${deletionVerSql(physical, row, upTo)})`;
+}
+
+/**
+ * The FROM clause for many rows' `rowVer` at once, grouped by `u.id` (the row to give `rowVer`):
+ * each row of `ids` (an SQL text array, e.g. `$1`) with its cells of version table `from` (alias
+ * `v`, of physical table `physical`) that give a version (`versionOps(...).where`, up to `upTo`).
+ * A row none of whose cells gives one is kept, with no cell, so its deletions still give its `ver`
+ * as they do in `lastVerSql`; filtering and grouping the cells alone would give it no group.
+ */
+export function eachRowsCells(ids: string, from: string, physical: string, upTo?: string): string {
+  // `v.row_id = ANY` beside the join's equality keeps PostgreSQL on the version table's index
+  // when the list is long: with the equality alone it hashes a scan of the whole table.
+  return `unnest(CAST(${ids} AS text[])) AS u(id)
+     LEFT JOIN ${from} v ON v.row_id = u.id AND v.row_id = ANY(CAST(${ids} AS text[]))
+       AND ${versionOps("v", physical, upTo).where}`;
 }
 
 /**

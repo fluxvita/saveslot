@@ -44,6 +44,7 @@ export {
 } from "./judge/scenarios.fixture.ts";
 // Which judged steps give a row a new version, as the version table has it.
 export { cellsOf, givesVersion, seenAsVersions, versionsOf } from "./judge/versions.fixture.ts";
+export { versionsAt } from "./ops/deletion.ts";
 // An item's entries as its events give them (tests check a detail against them).
 export { actorsNow, itemEntries } from "./pending/index.ts";
 export { CREATIONS_SQL } from "./read/changes.ts";
