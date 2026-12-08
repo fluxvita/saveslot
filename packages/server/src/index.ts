@@ -10,4 +10,5 @@ export * from "./oauth/known-apps.ts";
 export * from "./oauth/origin.ts";
 export * from "./oauth/routes.ts";
 export * from "./oauth/texts.ts";
+export * from "./security-headers.ts";
 export * from "./status.ts";
