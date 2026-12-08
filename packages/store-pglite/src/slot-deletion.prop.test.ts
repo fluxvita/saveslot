@@ -2,7 +2,8 @@
 // 02-architecture «物理删除后的事件», K12): two slots, S and K, written in a random interleaving
 // (inserts, updates, revocations, sometimes a schema change of S), sometimes an earlier whole-slot
 // deletion of S confirmed and cancelled in between (S written on after it), sometimes a deletion by
-// source in S pending when S is confirmed; then S confirmed and executed, K written before and
+// source in S, carried out at its due time before S is confirmed, or while S is frozen, or pending
+// until S's tombstone carries it out with S; then S confirmed and executed, K written before and
 // after, and sometimes a slot of S's name created and written after the tombstone. The oracle is the
 // same log without any event of S, copied into an empty store and given to apply as it is (no
 // skipped slots, no tombstone of S), with the numbering floor S left added by hand. Checked:
@@ -13,17 +14,21 @@
 //   names (this deletion executed, each one it lists in the state listed, closed by it);
 // - the catalog lists no S; a slot created next gets the same table numbers in both, above S's;
 // - the log replayed from an empty store gives the live state (log.reconcile).
-// Not generated here: reads (read records), rules and derived tables in S; a deletion by source
-// in S executed before S's (its tombstone is applied by a later step).
+// Not generated here: reads (read records), rules and derived tables in S.
 // Fictional IDs and data.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  type AnchorStore,
   appendOperation,
   applyEvents,
   catalog,
   createOpsContext,
   createTenant,
   eventsOf,
+  executeDeletion,
   isMetaBlock,
   KERNEL_TABLES,
   type NewEvent,
@@ -34,6 +39,7 @@ import {
   write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -48,7 +54,7 @@ const USER = `u_${"1".repeat(26)}`;
 const DEL = `pi_${"A".repeat(16)}`;
 /** An earlier whole-slot deletion of S, cancelled. */
 const DEL_EARLIER = `pi_${"C".repeat(16)}`;
-/** A deletion by source in S, pending when S is confirmed. */
+/** A deletion by source in S. */
 const DEL_SOURCE = `pi_${"D".repeat(16)}`;
 const DUE = "2026-11-12T03:00:00.000Z";
 /** The due time the deletion fixture gives a deletion by source. */
@@ -73,6 +79,8 @@ const doc = (slot: string, base: number | null, ...tables: string[]) => ({
 let live: ReusableStore;
 let oracle: ReusableStore;
 let replay: ReusableStore;
+let anchorDir: string;
+let anchor: AnchorStore;
 let minute = 0;
 const now = () => {
   minute++;
@@ -95,11 +103,14 @@ beforeAll(async () => {
   live = await openReusable("saveslot-slot-deletion-prop-live-");
   oracle = await openReusable("saveslot-slot-deletion-prop-oracle-");
   replay = await openReusable("saveslot-slot-deletion-prop-replay-");
+  anchorDir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-prop-anchor-"));
+  anchor = openFileAnchorStore(join(anchorDir, "anchor.json"));
 }, T);
 afterAll(async () => {
   await live?.close();
   await oracle?.close();
   await replay?.close();
+  if (anchorDir !== undefined) rmSync(anchorDir, { recursive: true, force: true });
 }, T);
 
 type Step = {
@@ -121,8 +132,13 @@ const scenario = fc.record({
   after: fc.nat(2),
   /** Before which step an earlier whole-slot deletion of S is confirmed and cancelled, if one is. */
   cancelled: fc.option(fc.nat(12), { nil: undefined }),
-  /** Whether a deletion by source in S is pending when S is confirmed. */
-  bySource: fc.boolean(),
+  /**
+   * A deletion by source in S, if one is: carried out at its due time before S is confirmed
+   * (`executed`), while S is frozen (`frozen`), or pending until S's tombstone (`pending`).
+   */
+  bySource: fc.option(fc.constantFrom("pending" as const, "executed" as const, "frozen" as const), {
+    nil: undefined,
+  }),
   /** Whether a slot of S's name is created and written after the tombstone. */
   sameName: fc.boolean(),
 });
@@ -162,6 +178,13 @@ async function state(st: ReusableStore): Promise<Record<string, string[]>> {
 }
 
 type Scenario = typeof scenario extends fc.Arbitrary<infer X> ? X : never;
+
+/** A deletion by source carried out at its due time, by its own tombstone. */
+const carryOut = async (id: string): Promise<number> => {
+  const r = await executeDeletion(live.store, anchor, { tenant: TENANT as never, id, now: now() });
+  expect(r?.seq).toBeGreaterThan(0);
+  return Number(r?.seq);
+};
 
 async function run(sc: Scenario) {
   await live.reset();
@@ -300,9 +323,13 @@ async function run(sc: Scenario) {
     .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const maxTable = used.at(-1) ?? null;
   const first = held.S[0];
+  /** The tombstone of the deletion by source, when it is carried out on its own. */
+  let sourceTombstone: number | undefined;
   if (sc.bySource && first !== undefined) {
-    // A deletion by source of the words that inserted one of S's rows, pending when S is
-    // confirmed: S's tombstone executes it with S and lists it as executed.
+    // A deletion by source of the words that inserted one of S's rows. Pending when S is
+    // confirmed, S's tombstone executes it with S; carried out before, or while S is frozen, by its
+    // own tombstone (03-deletion «删除执行时的版本表»: its stretches and versions, in S's tables).
+    // Every way, S's confirmation lists it and S's tombstone lists it as executed.
     const source = (
       await rowsOf<{ seq: unknown }>(
         live,
@@ -336,6 +363,7 @@ async function run(sc: Scenario) {
       due_at: SOURCE_DUE,
       state: "executed",
     });
+    if (sc.bySource === "executed") sourceTombstone = await carryOut(DEL_SOURCE);
     bySource++;
   }
   const next = ((await live.store.read((tx) => readTail(tx)))?.seq ?? 0) + 1;
@@ -360,6 +388,7 @@ async function run(sc: Scenario) {
       },
     },
   ]);
+  if (sc.bySource === "frozen" && first !== undefined) sourceTombstone = await carryOut(DEL_SOURCE);
   for (let i = 0; i < sc.grace; i++) await apply("K", "insert", 500 + i);
   // In the grace period an export holds none of S's content: every data block of its events up to
   // the confirmation a placeholder, its metadata as it is.
@@ -374,13 +403,29 @@ async function run(sc: Scenario) {
     .map((l) => JSON.parse(l) as Any)
     .filter((x) => x.h.slot === S);
   expect(ofS.length).toBeGreaterThan(0);
+  // A block the deletion by source cleared before (its tombstone in the log) is written removed.
+  const form = (b: Any) =>
+    "pending_deletion" in b
+      ? "placeholder"
+      : "removed_by" in b
+        ? `removed by ${b.removed_by}`
+        : "as it is";
+  let removed = 0;
   for (const x of ofS)
-    for (const [path, b] of Object.entries((x.c ?? {}) as Record<string, object>))
-      expect({ seq: x.h.seq, path, placeholder: "pending_deletion" in b }).toEqual({
+    for (const [path, b] of Object.entries((x.c ?? {}) as Record<string, Any>)) {
+      const cleared = sourceTombstone !== undefined && b.removed_by === sourceTombstone;
+      if (cleared) removed++;
+      expect({ seq: x.h.seq, path, form: form(b) }).toEqual({
         seq: x.h.seq,
         path,
-        placeholder: !isMetaBlock(x.h.type, path),
+        form: isMetaBlock(x.h.type, path)
+          ? "as it is"
+          : cleared
+            ? `removed by ${sourceTombstone}`
+            : "placeholder",
       });
+    }
+  expect(removed > 0).toBe(sourceTombstone !== undefined);
   await append(
     [
       {
@@ -504,7 +549,8 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
       const seed = SEED ?? Math.floor(Math.random() * 2 ** 31);
       console.log(`seed ${seed}`);
       // Every kind at once, in every run: S written before and after an earlier deletion of it
-      // was cancelled, a deletion by source pending in it, a slot of its name after.
+      // was cancelled, a deletion by source in it (pending, carried out before S is confirmed,
+      // carried out while S is frozen: one example each), a slot of its name after.
       const every: Scenario = {
         steps: [
           { slot: "S", kind: "insert", n: 1 },
@@ -516,11 +562,14 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
         grace: 1,
         after: 1,
         cancelled: 2,
-        bySource: true,
+        bySource: "pending",
         sameName: true,
       };
+      const ways = (["pending", "executed", "frozen"] as const).map((bySource) => [
+        { ...every, bySource },
+      ]);
       await fc.assert(fc.asyncProperty(scenario, run), {
-        examples: [[every]],
+        examples: ways as [Scenario][],
         numRuns: RUNS,
         seed,
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
