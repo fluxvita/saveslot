@@ -141,7 +141,7 @@ export async function changesIn(
   const out: number[] = [];
   if (bases.length > 0) {
     const r = await tx.query<{ seq: unknown; path: string; removed: boolean }>(
-      // Block paths and whether each was removed, never a body, by `content`'s key, one event at a
+      // Block paths and whether each was removed, never a body, by `log_content`'s key, one event at a
       // time (`rawContentOf`): a removed block reads as removed, not as absent.
       `SELECT seq, path, removed_by IS NOT NULL AS removed FROM ${rawContentOf("$1")} c`,
       [bases.map((b) => b.seq)] as never,

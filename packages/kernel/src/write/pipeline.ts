@@ -1518,7 +1518,7 @@ const closedEmpty = (slot: NonNullable<NewEvent["slot"]>, item: ItemId, by: Seq)
  * writer had read it as the request began (not one this request joined), refreshed otherwise; an
  * open item on a row the request wrote that no op reached is refreshed when its entries,
  * recomputed, changed (their impact does not go stale, 01-objects «影响»). Each item gets one of
- * these at most. Appends to `events`; returns how many it appended.
+ * these at most. Appends to `log_events`; returns how many it appended.
  */
 export async function settleItems(
   tx: Tx,
