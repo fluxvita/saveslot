@@ -49,10 +49,12 @@ const NIGHTS = [
 ];
 
 let answer: () => Promise<LinkedReadAnswer>;
+/** What the provider resolves each target to: the source's structure, as a case changes it. */
+let resolutions: (target: string) => LinkedResolution;
 const asked: Any[] = [];
 const provider: LinkedProvider = {
   ...unsupportedProvider(),
-  resolve: async () => ({ outcome: "resolved", resolution: SLEEP }),
+  resolve: async (input) => ({ outcome: "resolved", resolution: resolutions(input.target) }),
   read: async (input) => {
     asked.push(input);
     return answer();
@@ -114,6 +116,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await s.reset();
   asked.length = 0;
+  resolutions = () => SLEEP;
   answer = async () => ({ outcome: "rows", rows: NIGHTS, filtered: [] });
   await createTenant(s.store, ctx());
   await schemaDraft(
@@ -293,6 +296,156 @@ describe("a derived rule over a linked table", () => {
         code: "invalid_argument",
         detail: { reason: "malformed", param: "position" },
       });
+    },
+    T,
+  );
+});
+
+// 07 «外部只读表的改动»: re-pointed or resolved again, the derived rules reading the table follow
+// «依赖方» in the draft, as for a base table whose fields change.
+describe("a linked table read by derived rules, re-pointed or resolved again", () => {
+  const WITHOUT_MINUTES: LinkedResolution = {
+    ...SLEEP,
+    fields: [SLEEP.fields[0] as LinkedResolution["fields"][number]],
+    structure_version: "2",
+  };
+  const MINUTES_AS = (to: Record<string, unknown>): LinkedResolution => ({
+    ...SLEEP,
+    fields: SLEEP.fields.map((f) => (f.name === "minutes" ? ({ ...f, ...to } as typeof f) : f)),
+    structure_version: "3",
+  });
+  const sleepWith = (link: Record<string, unknown>) => ({
+    ...SLEEP_TABLE,
+    link: { ...SLEEP_TABLE.link, ...link },
+  });
+  const draft = (tables: unknown[], extra: Record<string, unknown> = {}) =>
+    schemaDraft(
+      s.store,
+      ctx(),
+      { document: { ...document(tables, 1).document, ...extra } },
+      {
+        linked: providers,
+      },
+    ) as Promise<Any>;
+
+  it(
+    "refresh dropping a field rules read: still_referenced at link/refresh, naming the rules",
+    async () => {
+      resolutions = () => WITHOUT_MINUTES;
+      const e = await refused(draft([RUNS, sleepWith({ refresh: true })]));
+      expect(e).toMatchObject({ code: "validation_failed" });
+      expect(e.detail.details).toEqual([
+        {
+          path: "tables/1/link/refresh",
+          code: "still_referenced",
+          referenced_by: ["sleep_total", "long_nights"],
+        },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "re-pointed to a target without it: still_referenced at link/target",
+    async () => {
+      resolutions = (target) => (target === "watch/sleep-2" ? WITHOUT_MINUTES : SLEEP);
+      const e = await refused(draft([RUNS, sleepWith({ target: "watch/sleep-2" })]));
+      expect(e.detail.details).toEqual([
+        {
+          path: "tables/1/link/target",
+          code: "still_referenced",
+          referenced_by: ["sleep_total", "long_nights"],
+        },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "the rules dropped or changed in the same draft: accepted, the changed one compiled on what is left",
+    async () => {
+      resolutions = () => WITHOUT_MINUTES;
+      const r = await draft(
+        [
+          RUNS,
+          sleepWith({ refresh: true }),
+          derived("sleep_total", "SELECT count(start_at) AS nights FROM sleep", ["nights"]),
+        ],
+        { drop_tables: ["long_nights"] },
+      );
+      expect(r.changes.map((c: Any) => c.change).sort()).toEqual([
+        "change_link_target",
+        "change_rule",
+        "drop_table",
+      ]);
+      // A changed rule still reading the field gone: refused at the rule, as any rule is.
+      const e = await refused(
+        draft(
+          [
+            RUNS,
+            sleepWith({ refresh: true }),
+            derived("sleep_total", "SELECT sum(minutes) AS minutes FROM sleep", ["minutes"]),
+          ],
+          { drop_tables: ["long_nights"] },
+        ),
+      );
+      expect(e).toMatchObject({ code: "validation_failed" });
+      expect(e.detail.details).toEqual([
+        expect.objectContaining({
+          code: "rule_sql_rejected",
+          path: expect.stringMatching(/^tables\/2\//),
+        }),
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a field rules read changing type: every rule reading the table compiled again, change_rule where its outputs change",
+    async () => {
+      resolutions = () => MINUTES_AS({ type: "decimal", scale: 1 });
+      const r = await draft([RUNS, sleepWith({ refresh: true })]);
+      // sum(minutes) is a decimal now: sleep_total's outputs changed, change_rule; long_nights'
+      // did not, compiled again with no change of its own listed.
+      expect(r.changes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ change: "change_link_target", auto: false }),
+          expect.objectContaining({ change: "change_rule", auto: false }),
+        ]),
+      );
+      expect(r.changes).toHaveLength(2);
+    },
+    T,
+  );
+
+  it(
+    "a field rules read changing type so that the rules no longer compile: rule_sql_rejected at the key",
+    async () => {
+      resolutions = () => MINUTES_AS({ type: "text" });
+      const e = await refused(draft([RUNS, sleepWith({ refresh: true })]));
+      expect(e).toMatchObject({ code: "validation_failed" });
+      // Both rules read it, neither listed in the draft: each reported at the key that resolved
+      // the table again (sum over text; text compared with a number).
+      expect(e.detail.details).toEqual([
+        expect.objectContaining({ code: "rule_sql_rejected", path: "tables/1/link/refresh" }),
+        expect.objectContaining({ code: "rule_sql_rejected", path: "tables/1/link/refresh" }),
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "every field still there as it was: the rules as they are, the change applied",
+    async () => {
+      resolutions = () => ({ ...SLEEP, structure_version: "1b" });
+      const moved = await draft([RUNS, sleepWith({ target: "watch/sleep-2" })]);
+      expect(moved.changes.map((c: Any) => [c.change, c.auto])).toEqual([
+        ["change_link_target", true],
+      ]);
+      const q = (await query(s.store, ctx(), { table: "sleep_total" }, undefined, {
+        linked: providers,
+      })) as Any;
+      expect(q.rows[0].values).toEqual({ minutes: "1755", nights: "4" });
     },
     T,
   );

@@ -1803,6 +1803,42 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     };
     const again = compileLinkedTable(t, c.id as TableId, r, fieldId);
     relinked.set(id, again);
+    // The derived rules reading it follow 07 «依赖方» (07 «外部只读表的改动»), reported at the key
+    // that resolved it again: a field one reads gone is `still_referenced`, unless the rule is
+    // dropped or changed in the same draft (a changed rule is compiled against the table as
+    // re-pointed, below); a field one reads changed in anything but its name's case and its
+    // description compiles every rule reading the table again. A linked table has no rows stored,
+    // so no rule over it has values to convert: never `not_in_this_version` here.
+    const at = `${t.path}/link/${
+      t.link.target !== c.link.target ? "target" : moved ? "provider" : "refresh"
+    }`;
+    const gone = c.fields.filter(
+      (f) => readByRule(c.id, f.id) && !again.fields.some((g) => g.id === f.id),
+    );
+    if (gone.length > 0) {
+      const by = current.tables
+        .filter(
+          (x) =>
+            x.kind === "derived" &&
+            !dropped.has(x.id) &&
+            !reruled.has(x.id) &&
+            x.rule.depends_on.some((d) => d.table === c.id && gone.some((f) => f.id === d.field)),
+        )
+        .map((x) => x.name);
+      if (by.length > 0) late.push({ path: at, code: "still_referenced", referenced_by: by });
+    }
+    const what = (f: CompiledLinkedTable["fields"][number]) => {
+      const { name: _n, description: _d, ...rest } = f;
+      return rest;
+    };
+    for (const f of c.fields) {
+      const g = again.fields.find((x) => x.id === f.id);
+      if (g === undefined || !readByRule(c.id, f.id) || sameJson(what(g), what(f))) continue;
+      reread.add(c.id);
+      const atField = rereadAt.get(c.id) ?? new Map<string, string>();
+      if (!atField.has(f.id)) atField.set(f.id, at);
+      rereadAt.set(c.id, atField);
+    }
     const unitOfField = (f: CompiledLinkedTable["fields"][number]) =>
       "unit" in f ? f.unit.code : undefined;
     // Every field kept with its type and unit, and the table's time as it was (its type, and on an
