@@ -274,11 +274,14 @@ jobs:
           POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C
         ports:
           - 5432:5432
+        # Docker gives a container 64 MB of /dev/shm; a parallel query takes its shared memory
+        # there (32 MB per segment), and several at once in the concurrent tests exhaust it.
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+          --shm-size 1g
     env:
       SAVESLOT_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/postgres
       # The release before this line's, for packages/daemon/src/previous-release.test.ts. That
@@ -361,11 +364,14 @@ jobs:
           POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C
         ports:
           - 5432:5432
+        # Docker gives a container 64 MB of /dev/shm; a parallel query takes its shared memory
+        # there (32 MB per segment), and several at once in the concurrent tests exhaust it.
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+          --shm-size 1g
     env:
       SAVESLOT_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/postgres
     steps:
