@@ -827,7 +827,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       open: (tenant, fn) => residuePool.use(tenant as TenantId, (t) => fn(t.store)),
       ctxFor: residueContext,
       now,
-      warn: (event, fields) => warn(event, fields),
+      warn,
       tryLock: controlResidueLock(db),
     });
     // Checked when the configuration was read: an entry not taken refuses it.
