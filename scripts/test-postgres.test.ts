@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CONNECTOR_CORE, EXCLUDED, outsideTheList, TESTED } from "./test-postgres.ts";
+import { CONNECTOR_CORE, EXCLUDED, outsideTheList, TESTED, testFilesOf } from "./test-postgres.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
 
@@ -82,5 +82,25 @@ describe("the run on PostgreSQL: file filters outside its list", () => {
     expect(outside(["upgrade"])).toEqual([
       { filter: "upgrade", files: ["packages/daemon/src/upgrade.test.ts"] },
     ]);
+  });
+});
+
+describe("the run on PostgreSQL: the test files it checks against", () => {
+  const files = testFilesOf(REPO);
+
+  it("are those of Vitest's include, the evaluation tools' and nested scripts' among them", () => {
+    expect(files.some((f) => f.startsWith("packages/store-pglite/src/"))).toBe(true);
+    expect(files.some((f) => f.startsWith("evals/tools/"))).toBe(true);
+    expect(files.some((f) => f.includes("/node_modules/"))).toBe(false);
+  });
+
+  it("a filter that brings in the evaluation tools' tests names them", () => {
+    const named = outsideTheList(["evals"], TESTED, files, REPO).flatMap((x) => x.files);
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.every((f) => f.startsWith("evals/tools/"))).toBe(true);
+  });
+
+  it("each entry of the list, given as a filter, brings in nothing outside it", () => {
+    expect(outsideTheList(TESTED, TESTED, files, REPO)).toEqual([]);
   });
 });

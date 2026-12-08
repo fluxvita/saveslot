@@ -24,6 +24,7 @@
 import { spawnSync } from "node:child_process";
 import { globSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import config from "../vitest.config.ts";
 
 export const TESTED = [
   "packages/store-pglite/src",
@@ -164,6 +165,15 @@ export function outsideTheList(
     .filter((x) => x.files.length > 0);
 }
 
+/**
+ * Every test file Vitest would run in this repository, as paths from it: the `include` patterns of
+ * vitest.config.ts, so that what is checked is what Vitest selects from.
+ */
+export function testFilesOf(repo: string): string[] {
+  const include = config.test?.include ?? [];
+  return globSync(include, { cwd: repo }).filter((f) => !f.split("/").includes("node_modules"));
+}
+
 if (import.meta.main) {
   const url = process.env["SAVESLOT_TEST_POSTGRES_URL"];
   if (url === undefined || url === "") {
@@ -176,10 +186,7 @@ if (import.meta.main) {
   const args = process.argv.slice(onlyConnectorCore ? 3 : 2);
   const tested = onlyConnectorCore ? [CONNECTOR_CORE] : TESTED;
   const repo = resolve(import.meta.dirname, "..");
-  const testFiles = globSync(["packages/*/src/**/*.test.ts", "scripts/*.test.ts"], {
-    cwd: repo,
-  }).filter((f) => !f.includes("/node_modules/"));
-  const outside = outsideTheList(args, tested, testFiles, repo);
+  const outside = outsideTheList(args, tested, testFilesOf(repo), repo);
   if (outside.length > 0) {
     for (const x of outside) {
       console.error(`not in this run's list: ${x.filter} brings in\n  ${x.files.join("\n  ")}`);
