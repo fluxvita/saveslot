@@ -178,6 +178,19 @@ const DRINKS = {
     { name: "kcal", type: "integer", required: true, description: "energy" },
   ],
 };
+const DRINKS_DAILY = {
+  name: "drinks_daily",
+  kind: "derived",
+  description: "energy from drinks per day",
+  rule: {
+    sql: "SELECT date, sum(kcal) AS total FROM drinks GROUP BY date",
+    time_dependency: "bucketed",
+  },
+  fields: [
+    { name: "date", description: "the day" },
+    { name: "total", description: "energy from drinks that day" },
+  ],
+};
 /** A draft of `tables` (and `extra`, such as `drop_tables`) on version `base`, confirmed. */
 const switchTo = async (tables: unknown[], base: number, extra: Record<string, unknown> = {}) => {
   const d = (await schemaDraft(s.store, ctx(), {
@@ -748,9 +761,12 @@ describe("a group already empty when the holder's source is deleted (09 §5.7: t
   );
 
   it(
-    "a deletion only on a table the derived table does not read: the empty group's key not listed",
+    "a deletion only on a table the holder does not read: the empty group's key not listed",
     async () => {
-      await switchTo([MEALS, DAILY, DRINKS], 1);
+      // A second derived table reads drinks, so the deletion of the juice does reach the derived
+      // tables; the meals group is empty and its holder's own source was taken earlier, but the
+      // holder reads nothing this deletion takes away (condition 2).
+      await switchTo([MEALS, DAILY, DRINKS, DRINKS_DAILY], 1);
       await meal("2026-11-05", 500, "alpha 500 on the fifth");
       const fifth = (await partitionOf("2026-11-05")) as string;
       const [holder] = await writesOf(fifth);
@@ -771,10 +787,77 @@ describe("a group already empty when the holder's source is deleted (09 §5.7: t
         ops: [{ intent: "insert", table: "drinks", set: { date: "2026-11-05", kcal: 120 } }],
       });
       const { receipt } = await deleteSaid("juice 120");
+      // It reached the derived tables: the drinks group it empties has a derived write.
+      expect(await derivedOf((receipt as Any).seq as number)).toEqual([
+        { partition: expect.stringMatching(/^p_/), emptied: true, key: false, checksum: false },
+      ]);
       expect(await derivedListed((receipt as Any).seq as number)).not.toContainEqual([
         holder?.seq,
         "key",
       ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a group the deletion's own derived writes fill again: its key not listed",
+    async () => {
+      // Only meals over 100 kcal count. The breakfast on the first comes before the holder, so the
+      // holder's read set holds it. Alpha registers the fifth; corrected to 50 it leaves the fifth
+      // empty. Deleting the correction's source with the breakfast's puts alpha back at 500: the
+      // fifth has a row again after the deletion, so its holding key stays (condition 1).
+      await switchTo(
+        [
+          MEALS,
+          {
+            ...DAILY,
+            rule: {
+              sql: "SELECT date, sum(kcal) AS total FROM meals WHERE kcal > 100 GROUP BY date",
+              time_dependency: "bucketed",
+            },
+          },
+        ],
+        1,
+      );
+      await write(s.store, ctx(), {
+        sv: 2,
+        evidence: [{ kind: "user_message", text: "breakfast 400 on the first" }],
+        ops: [{ intent: "insert", table: "meals", set: { date: "2026-11-01", kcal: 400 } }],
+      });
+      const alpha = (await write(s.store, ctx(), {
+        sv: 2,
+        evidence: [{ kind: "user_message", text: "alpha 500 on the fifth" }],
+        ops: [{ intent: "insert", table: "meals", set: { date: "2026-11-05", kcal: 500 } }],
+      })) as Any;
+      const fifth = (await partitionOf("2026-11-05")) as string;
+      const holder = (await writesOf(fifth)).at(-1);
+      expect(holder).toMatchObject({ key: true });
+      await write(s.store, ctx(), {
+        sv: 2,
+        evidence: [{ kind: "user_message", text: "alpha was only 50" }],
+        ops: [
+          {
+            intent: "update",
+            table: "meals",
+            row: alpha.ops[0].target.row,
+            ver: alpha.ops[0].ver,
+            set: { kcal: 50 },
+          },
+        ],
+      });
+      expect(await daily()).toEqual([["2026-11-01", "400"]]);
+      const { receipt } = await deleteSaid("alpha was only 50", "breakfast 400");
+      const op = (receipt as Any).seq as number;
+      expect(await daily()).toEqual([["2026-11-05", "500"]]);
+      expect(await derivedOf(op)).toContainEqual({
+        partition: fifth,
+        emptied: false,
+        key: false,
+        checksum: true,
+      });
+      expect(await derivedListed(op)).not.toContainEqual([holder?.seq, "key"]);
+      expect(await partitionOf("2026-11-05")).toBe(fifth);
       await replaysTheSame();
     },
     T,
