@@ -33,6 +33,11 @@ jobs:
       github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # The environment's deployment branches are main and release/** (a `workflow_run` run is on main,
+    # a retry by hand on a release branch), and the packages' trusted publishers on npm name it: a
+    # copy of this file on another branch gets no OIDC token npm accepts (RELEASING.md,
+    # "Credentials"). Publishing and moving `next` are both in this job; `image` does not touch npm.
+    environment: npm
     permissions:
       contents: write # the tags
       id-token: write # npm trusted publishing (OIDC), and provenance

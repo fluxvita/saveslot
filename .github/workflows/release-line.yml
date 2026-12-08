@@ -29,9 +29,10 @@ jobs:
     if: github.repository == 'fluxvita/saveslot' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # The environment's deployment branches are limited to main, and the packages' trusted publishers
-    # on npm name it: a copy of this file on another branch, with the ref check above removed, gets
-    # no OIDC token npm accepts (RELEASING.md, "Credentials").
+    # The environment `npm`, shared with release.yml: its deployment branches are main and
+    # release/**, and the packages' trusted publishers on npm name it, so a copy of this file on
+    # another branch gets no OIDC token npm accepts (RELEASING.md, "Credentials"). This job's own
+    # `if` above lets it run on main only.
     environment: npm
     permissions:
       contents: write # the tag and the GitHub Release
