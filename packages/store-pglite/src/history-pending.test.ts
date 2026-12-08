@@ -14,6 +14,7 @@ import {
   confirmDeletion,
   createOpsContext,
   createTenant,
+  executeDeletion,
   history,
   previewDeletion,
   query,
@@ -291,6 +292,263 @@ describe("history changes: the side a removed contribution gave is not given, th
       const entries = r.changes ?? r.rows ?? r.entries;
       expect(entries.length).toBeGreaterThanOrEqual(2);
       for (const e of entries) expect(e.marks ?? e).toMatchObject({ partially_deleted: true });
+    },
+    T,
+  );
+
+  // `*` as a field: a side only a removed revoke gave is not given, the entry marked.
+  it(
+    "existence: the side only a removed revoke gave is left out",
+    async () => {
+      const a = await w("budget is 5000 from november 5", [
+        { intent: "insert", table: "budget", valid_from: "2026-11-05", set: { amount: "5000" } },
+      ]);
+      const entity = a.ops[0].target.entity as string;
+      const b = await w("DELETED-WORDS: no budget in early november", [
+        {
+          intent: "revoke",
+          table: "budget",
+          entity,
+          ver: a.ops[0].ver,
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-07",
+        },
+      ]);
+      const c = await w("budget was 3000 in early november", [
+        {
+          intent: "update",
+          table: "budget",
+          entity,
+          ver: b.ops[0].ver,
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-07",
+          set: { amount: "3000" },
+        },
+      ]);
+      const entryOf = (r: Any, seq: number) => r.changes.find((e: Any) => e.seq === seq);
+      // Before the deletion: the revoke's side is given.
+      const seen = entryOf(await changesSince("budget", 0), c.seq);
+      expect(seen.fields["*"]).toEqual([
+        {
+          before: false,
+          after: true,
+          valid: {
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-07",
+            valid_to_inclusive: "2026-11-06",
+          },
+        },
+      ]);
+      expect(seen.partially_deleted).toBeUndefined();
+      await deleteSource("DELETED-WORDS");
+      const r = await changesSince("budget", 0);
+      const made = entryOf(r, c.seq);
+      expect(made.fields["*"]).toEqual([
+        {
+          after: true,
+          valid: {
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-07",
+            valid_to_inclusive: "2026-11-06",
+          },
+        },
+      ]);
+      expect(made.partially_deleted).toBe(true);
+      // The revoke's own entry: its after side is the removed revoke's.
+      const revoked = entryOf(r, b.seq);
+      expect(text(revoked.fields["*"] ?? [])).not.toContain("false");
+      expect(revoked.partially_deleted).toBe(true);
+      // The insert gave nothing removed.
+      expect(entryOf(r, a.seq).partially_deleted).toBeUndefined();
+    },
+    T,
+  );
+
+  /**
+   * A budget of 5000 from November 1, revoked over [Nov 1, Nov 4) by `first` and over
+   * [Nov 4, Nov 7) by `second`, then 3000 over [Nov 1, Nov 7): the entity, and the update's seq.
+   */
+  async function revokedTwice(first: string, second: string) {
+    const a = await w("budget is 5000 from november 1", [
+      { intent: "insert", table: "budget", valid_from: "2026-11-01", set: { amount: "5000" } },
+    ]);
+    const entity = a.ops[0].target.entity as string;
+    const revoke = (ver: unknown, valid_from: string, valid_to: string) => ({
+      intent: "revoke",
+      table: "budget",
+      entity,
+      ver,
+      valid_from,
+      valid_to,
+    });
+    const b = await w(first, [revoke(a.ops[0].ver, "2026-11-01", "2026-11-04")]);
+    const c = await w(second, [revoke(b.ops[0].ver, "2026-11-04", "2026-11-07")]);
+    const d = await w("budget was 3000 in early november", [
+      {
+        intent: "update",
+        table: "budget",
+        entity,
+        ver: c.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-07",
+        set: { amount: "3000" },
+      },
+    ]);
+    return { entity, seq: d.seq as number };
+  }
+  const entryAt = (r: Any, seq: number) => r.changes.find((e: Any) => e.seq === seq);
+
+  const nov = (from: string, to: string, inclusive: string) => ({
+    valid_from: `2026-11-${from}`,
+    valid_to: `2026-11-${to}`,
+    valid_to_inclusive: `2026-11-${inclusive}`,
+  });
+
+  // A removed revoke next to a kept one: the stretch is cut at their common end, the kept part's
+  // side still given. Not cutting there, or running the pieces together without comparing what
+  // each hides, gives one stretch.
+  it(
+    "existence: a removed revoke next to a kept one, the kept one's side still given",
+    async () => {
+      const { seq } = await revokedTwice(
+        "KEPT-WORDS: none to nov 4",
+        "DELETED-WORDS: none to nov 7",
+      );
+      const seen = entryAt(await changesSince("budget", 0), seq);
+      expect(seen.fields["*"]).toEqual([
+        { before: false, after: true, valid: nov("01", "07", "06") },
+      ]);
+      expect(seen.partially_deleted).toBeUndefined();
+      await deleteSource("DELETED-WORDS");
+      const made = entryAt(await changesSince("budget", 0), seq);
+      expect(made.fields["*"]).toEqual([
+        { before: false, after: true, valid: nov("01", "04", "03") },
+        { after: true, valid: nov("04", "07", "06") },
+      ]);
+      expect(made.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "existence: of two revokes only the first removed, the second's side still given",
+    async () => {
+      const { seq } = await revokedTwice(
+        "DELETED-ONE: none to nov 4",
+        "DELETED-TWO: none to nov 7",
+      );
+      await deleteSource("DELETED-ONE");
+      const made = entryAt(await changesSince("budget", 0), seq);
+      expect(made.fields["*"]).toEqual([
+        { after: true, valid: nov("01", "04", "03") },
+        { before: false, after: true, valid: nov("04", "07", "06") },
+      ]);
+      expect(made.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "existence: the deletion cancelled, the entry reads as before it, unmarked",
+    async () => {
+      const { entity, seq } = await revokedTwice(
+        "KEPT-WORDS: none to nov 4",
+        "DELETED-WORDS: none to nov 7",
+      );
+      const seen = entryAt(await changesSince("budget", 0), seq);
+      const del = await deleteSource("DELETED-WORDS");
+      const { table, slot } = await compiledOf("budget");
+      await cancelDeletion(s.store, {
+        slot,
+        table,
+        row: entity,
+        sources: [(await sourceOf("DELETED-WORDS")).seq],
+        id: del.deletion.id,
+        actor: USER,
+        now: ctx().now,
+      });
+      expect(entryAt(await changesSince("budget", 0), seq)).toEqual(seen);
+    },
+    T,
+  );
+
+  // One write revoking two neighbouring stretches, each op with its own evidence: the revoke's own
+  // entry is cut at the removed op's end on its after side, the update's on its before side.
+  it(
+    "existence: one write's two neighbouring revokes, only one op's evidence deleted",
+    async () => {
+      const a = await w("budget is 5000 from november 1", [
+        { intent: "insert", table: "budget", valid_from: "2026-11-01", set: { amount: "5000" } },
+      ]);
+      const entity = a.ops[0].target.entity as string;
+      const revoke = (valid_from: string, valid_to: string, ref: number) => ({
+        intent: "revoke",
+        table: "budget",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from,
+        valid_to,
+        evidence_refs: [ref],
+      });
+      const b: Any = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [
+          { kind: "user_message", text: "KEPT-WORDS: none to nov 4" },
+          { kind: "user_message", text: "DELETED-WORDS: none to nov 7" },
+        ],
+        idempotency_key: `k-${++n}`,
+        ops: [revoke("2026-11-01", "2026-11-04", 0), revoke("2026-11-04", "2026-11-07", 1)],
+      });
+      const c = await w("budget was 3000 in early november", [
+        {
+          intent: "update",
+          table: "budget",
+          entity,
+          ver: b.ops[1].ver,
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-07",
+          set: { amount: "3000" },
+        },
+      ]);
+      await deleteSource("DELETED-WORDS");
+      const r = await changesSince("budget", 0);
+      const revoked = entryAt(r, b.seq);
+      expect(revoked.fields["*"]).toEqual([
+        { before: true, after: false, valid: nov("01", "04", "03") },
+        { before: true, valid: nov("04", "07", "06") },
+      ]);
+      expect(revoked.partially_deleted).toBe(true);
+      const made = entryAt(r, c.seq);
+      expect(made.fields["*"]).toEqual([
+        { before: false, after: true, valid: nov("01", "04", "03") },
+        { after: true, valid: nov("04", "07", "06") },
+      ]);
+      expect(made.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  // Carried out, the entity's record from o to c is erased: between them only the entries at o
+  // and at c, of fixed shape (04-contract «`history`», how the two are recognized).
+  it(
+    "existence: the deletion carried out, only the entries at o and at c",
+    async () => {
+      const { seq } = await revokedTwice(
+        "KEPT-WORDS: none to nov 4",
+        "DELETED-WORDS: none to nov 7",
+      );
+      const del = await deleteSource("DELETED-WORDS");
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: del.deletion.id,
+        now: ctx().now,
+      });
+      const r = await changesSince("budget", 0);
+      expect(entryAt(r, seq)).toBeUndefined();
+      const ends = r.changes.filter((e: Any) => e.intent === "deletion");
+      expect(ends.map((e: Any) => e.fields["*"])).toEqual([{ after: true }, { before: true }]);
+      const [c, o] = ends.map((e: Any) => e.seq as number);
+      expect(r.changes.filter((e: Any) => e.seq > o && e.seq < c)).toEqual([]);
     },
     T,
   );
