@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CONNECTOR_CORE, EXCLUDED, TESTED } from "./test-postgres.ts";
+import { CONNECTOR_CORE, EXCLUDED, outsideTheList, TESTED } from "./test-postgres.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
 
@@ -34,5 +34,53 @@ describe("the run on PostgreSQL", () => {
   it("runs connector-core's tests in the whole run too", () => {
     expect(existsSync(resolve(REPO, CONNECTOR_CORE))).toBe(true);
     expect(TESTED).toContain(CONNECTOR_CORE);
+  });
+});
+
+describe("the run on PostgreSQL: file filters outside its list", () => {
+  const files = [
+    "packages/store-pglite/src/delete-op.test.ts",
+    "packages/store-pglite/src/upgrade.test.ts",
+    "packages/daemon/src/commands.test.ts",
+    "packages/daemon/src/upgrade.test.ts",
+    "packages/daemon/src/server-commands.test.ts",
+  ];
+  const tested = ["packages/store-pglite/src", "packages/daemon/src/server-commands.test.ts"];
+  const outside = (args: string[]) => outsideTheList(args, tested, files, REPO);
+
+  it("a file or directory of the list, and options, bring in nothing else", () => {
+    expect(outside([])).toEqual([]);
+    expect(outside(["packages/store-pglite/src/delete-op.test.ts"])).toEqual([]);
+    expect(outside(["./packages/store-pglite/src/delete-op.test.ts:12"])).toEqual([]);
+    expect(outside(["packages/daemon/src/server-commands.test.ts", "--reporter=default"])).toEqual(
+      [],
+    );
+  });
+
+  it("an option's value is not a filter: -t commands names a test, not a file", () => {
+    expect(outside(["-t", "commands", "--reporter", "default"])).toEqual([]);
+  });
+
+  it("a file outside the list, as given or as an absolute path, is named", () => {
+    expect(outside(["packages/daemon/src/commands.test.ts"])).toEqual([
+      {
+        filter: "packages/daemon/src/commands.test.ts",
+        files: ["packages/daemon/src/commands.test.ts"],
+      },
+    ]);
+    const abs = resolve(REPO, "packages/daemon/src/commands.test.ts");
+    expect(outside([abs]).map((x) => x.files)).toEqual([["packages/daemon/src/commands.test.ts"]]);
+  });
+
+  it("a directory or a name that also matches files outside the list names those only", () => {
+    expect(outside(["packages/daemon"])).toEqual([
+      {
+        filter: "packages/daemon",
+        files: ["packages/daemon/src/commands.test.ts", "packages/daemon/src/upgrade.test.ts"],
+      },
+    ]);
+    expect(outside(["upgrade"])).toEqual([
+      { filter: "upgrade", files: ["packages/daemon/src/upgrade.test.ts"] },
+    ]);
   });
 });
