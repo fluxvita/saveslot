@@ -1944,7 +1944,7 @@ describe("saveslot_sql over linked tables: a sentence a table after the rows (05
   it("the default window, with the way to ask another range in sql", () => {
     expect(out).toContain("health.sleep");
     expect(out).toContain(
-      "(no time condition given: the last 14 days; add FOR VALID_TIME FROM … TO … after the table's name for another range)",
+      "(the references with no time condition keep the last 14 days; add FOR VALID_TIME FROM … TO … after the table's name for another range)",
     );
     expect(out).toContain("Not shown to you by the provider");
   });
@@ -1960,6 +1960,27 @@ describe("saveslot_sql over linked tables: a sentence a table after the rows (05
       "all of it, with no time range (fetched whole for a derived table computed from it)",
     );
     expect(out).not.toContain("a table with no time");
+  });
+
+  it("fetched over more than the default window: the references with no time condition said to keep it", () => {
+    const wider = renderStrict(sq.tool, {
+      ...sq.result,
+      linked: [
+        { table: "health.sleep", whole: true, default_window_hours: 336 },
+        {
+          table: "health.steps",
+          range: { from: "2026-10-01T00:00:00.000Z", to: "2026-12-07T03:00:00.000Z" },
+          default_window_hours: 336,
+        },
+      ],
+    });
+    const lines = wider.split("\n").filter((l) => l.includes("Fetched from its provider"));
+    expect(lines).toHaveLength(2);
+    for (const l of lines)
+      expect(l).toContain(
+        "(the references with no time condition keep the last 14 days; add FOR VALID_TIME FROM … TO … after the table's name for another range)",
+      );
+    expect(lines[0]).toContain("all of it, with no time range");
   });
 
   it("the provider's reason inside a boundary of its own, outside the result table's", () => {

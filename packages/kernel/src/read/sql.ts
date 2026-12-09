@@ -870,6 +870,10 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
         table: first.table,
         whole: true,
         ...(forRule.derived !== undefined ? { derived: forRule.derived } : {}),
+        // A reference with no time clause read beside it keeps its default window: said too.
+        ...(direct !== undefined
+          ? { defaultWindowHours: direct.defaultWindowHours as number }
+          : {}),
         ...(direct?.range?.to !== undefined
           ? { window: windowOf(first, direct.range.from, direct.range.to) }
           : {}),
@@ -883,12 +887,13 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
           .map((r) => r.to as string)
           .sort()
           .at(-1) as Instant);
-    const all = refs.every((r) => r.defaultWindowHours !== undefined);
     return {
       slot: first.slot,
       table: first.table,
       range: { from, ...(to !== undefined ? { to } : {}) },
-      ...(all ? { defaultWindowHours: first.defaultWindowHours as number } : {}),
+      // The references with no time clause keep the default window, however wide the fetch: said
+      // whenever there is one (04-contract-types `LinkedRead`).
+      ...(direct !== undefined ? { defaultWindowHours: direct.defaultWindowHours as number } : {}),
       // A reference with no time clause keeps (and is recorded with) its default window, whatever
       // range the fetch took (11-restricted-sql «事件类的外部只读表»).
       ...(direct?.range?.to !== undefined

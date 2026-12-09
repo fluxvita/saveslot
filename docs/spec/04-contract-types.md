@@ -584,7 +584,7 @@ interface LinkedRead {
   table: TableName;
   /** The business time range asked of the provider, start included, end not (no to when valid_during's end is null); none on a timeless table. */
   range?: { from: Instant; to?: Instant };
-  /** The caller gave no business time condition, and range is the default window: this many hours; on a table whose time field is a date, range is the whole days they make (the contract's "Reading linked tables"). */
+  /** The references with no business time condition read the default window of this many hours (on a table whose time field is a date, the whole days they make: the contract's "Reading linked tables"); when nothing else widened the fetch, range is that window. In sql, when another reference to the table has a range or the table is fetched whole for a derived table, range or whole says what was fetched, and this says what the references with no time condition keep. */
   default_window_hours?: number;
   /** Fetched whole, with no time range, for a derived table computed from it (`sql` reading it through the derived table); range is then absent. */
   whole?: true;

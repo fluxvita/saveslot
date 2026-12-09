@@ -585,7 +585,7 @@ interface LinkedRead {
   table: TableName;
   /** 向提供方要的业务时间范围，含起不含止（valid_during 的止为 null 时没有 to）；无时间类的表没有。 */
   range?: { from: Instant; to?: Instant };
-  /** 调用方没给业务时间条件，range 是缺省窗口：这么多小时；时间字段是日期的表，range 是按它取的整日（契约「读外部只读表」）。 */
+  /** 没给业务时间条件的引用读的是这么多小时的缺省窗口（时间字段是日期的表按它取整日，契约「读外部只读表」）；没有别的引用把取数放宽时，range 就是这个窗口。sql 里同一张表另有带范围的引用、或为派生表整张取回时，range 或 whole 说的是取了多少，这一项说没写时间条件的引用只留哪一段。 */
   default_window_hours?: number;
   /** 为从它算出的派生表整张取回、不限时间（`sql` 经由派生表读它时）；这时没有 range。 */
   whole?: true;

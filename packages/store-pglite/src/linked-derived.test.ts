@@ -220,7 +220,8 @@ describe("a derived rule over a linked table", () => {
       expect(r.rows).toEqual([["4", "3"]]);
       // Said as fetched whole, with no range: not as a table with no time (04-contract-types
       // `LinkedRead`).
-      expect(r.linked).toEqual([{ table: "health.sleep", whole: true }]);
+      // The direct reference with no time clause keeps its default window: said with it.
+      expect(r.linked).toEqual([{ table: "health.sleep", whole: true, default_window_hours: 336 }]);
     },
     T,
   );

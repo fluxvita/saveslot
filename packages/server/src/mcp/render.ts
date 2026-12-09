@@ -984,10 +984,20 @@ function linkedOf(x: unknown, of: "query" | "sql" = "query"): Line[] {
         ? t`${stored(String(range["from"]))} to ${range["to"] !== undefined ? stored(String(range["to"])) : t`now and on`}`
         : t`no time range (a table with no time)`;
   const hours = int(x["default_window_hours"]);
+  const last =
+    hours === undefined
+      ? []
+      : hours % 24 === 0
+        ? t`the last ${num(hours / 24)} days`
+        : t`the last ${num(hours)} hours`;
+  // In sql the fetch may be wider than the default window (another reference's range, or the table
+  // fetched whole for a rule): the references with no time condition keep it all the same.
   const window =
-    hours !== undefined
-      ? t` (no time condition given: the last ${hours % 24 === 0 ? t`${num(hours / 24)} days` : t`${num(hours)} hours`}; ${another} for another range)`
-      : [];
+    hours === undefined
+      ? []
+      : of === "sql"
+        ? t` (the references with no time condition keep ${last}; ${another} for another range)`
+        : t` (no time condition given: ${last}; ${another} for another range)`;
   const out: Line[] = [
     t`${which}Fetched from its provider just now, for ${asked}${window}; rows of a linked table have no ver and may differ next time.`,
   ];
