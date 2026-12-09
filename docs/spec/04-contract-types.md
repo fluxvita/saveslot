@@ -2248,7 +2248,7 @@ interface ChannelsTablesResult {
       slot: SlotName;
       table: TableName;
       structure_version: string;   // the structure version registered
-      newer?: true;                // the provider's structure is newer than the one registered: re-point with change_link_target to take it
+      newer?: true;                // the provider's structure is newer than the one registered: write "refresh": true in its link in a draft to take it
     }>;
   }>;
 }

@@ -618,7 +618,7 @@ describe("what 05 §6 asks for", () => {
     );
     expect(tables).toMatch(
       new RegExp(
-        `^  already linked as health.sleep at structure version ${B}1${E}; the channel's is newer: re-point it \\(change_link_target\\) to take it$`,
+        `^  already linked as health.sleep at structure version ${B}1${E}; the channel's is newer: to take it, write "refresh": true in its link in a draft$`,
         "m",
       ),
     );

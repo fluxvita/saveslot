@@ -2737,7 +2737,7 @@ function channels(r: R): Line[] {
       const g = obj(x);
       out.push(
         g["newer"] === true
-          ? t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)} at structure version ${text(g["structure_version"])}; the channel's is newer: re-point it (change_link_target) to take it`
+          ? t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)} at structure version ${text(g["structure_version"])}; the channel's is newer: to take it, write "refresh": true in its link in a draft`
           : t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)}`,
       );
     }

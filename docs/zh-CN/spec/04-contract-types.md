@@ -2251,7 +2251,7 @@ interface ChannelsTablesResult {
       slot: SlotName;
       table: TableName;
       structure_version: string;   // 登记时的结构版本
-      newer?: true;                // 提供方的结构比登记时新：用 change_link_target 重新指向才用上
+      newer?: true;                // 提供方的结构比登记时新：在草稿里给它的 link 写 "refresh": true 重新解析才用上
     }>;
   }>;
 }
