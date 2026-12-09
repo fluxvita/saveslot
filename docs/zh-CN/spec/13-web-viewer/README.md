@@ -1,0 +1,32 @@
+# saveslot · 网页查看界面（目录）
+
+[English](../../../spec/13-web-viewer/README.md) · 简体中文
+
+**网页查看界面是定位里「App」这一面的实现**（[`../01-positioning.md`](../01-positioning.md)「分层与接入面」）：人在浏览器里看自己的 slot 与数据，完成只有人能做的环节。它随服务一起发布，本机与服务器模式都能用；托管部署可以关掉它，用自己的前端。
+
+**数据只读**：界面不编辑表格单元格，不新增或删除记录。写数据的是 Agent 与程序；人要改一条记录，交代给 Agent。
+
+为什么这样设计、哪些做法没选，见决定稿 [`../../process/decisions/viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md)。本目录只写机制：界面在哪个来源、怎么登录、凭什么调用、本机怎么打开。页面、导航与视觉不在规格里。
+
+## 做什么
+
+| 类 | 内容 | 对应操作 |
+|---|---|---|
+| 浏览 | slot 与表、记录（分页、筛选、排序）、行的历史与来源、待处理事项、读取审计、连接实例 | `catalog`、`query`、`history`、`sources`、`pending`、`reads.list`、`connections.list` |
+| 人的环节 | 确认、冲突裁决、回退；删除的预览、确认与撤回 | `resolve`、`deletion_preview`、`delete` |
+| 管理 | 吊销连接实例、改名、收窄 slot 范围；移除空 slot | `connections.revoke` / `update`、`slots.remove` |
+| Artifact | 列出、打开、切换参数、调整版式（只改展示部分）、恢复修订、删除、健康检查 | `artifact.list`、`artifact.get`、`artifact.evaluate`、`artifact.update`、`artifact.restore`、`artifact.delete`、`artifact.health`（[`../12-artifacts/`](../12-artifacts/README.md)）；不含 `artifact.create` |
+
+**先发布的范围**：上表的 Artifact 一行，以及本目录的机制（两个来源、网页会话、本机访问、打包与开关）。浏览、人的环节与管理随之后的版本加入。
+
+签发连接实例、放宽 slot 范围、改 slot 策略、导出这类高后果的操作，要在查看界面之外、绑定参数地重新验证之后才能做；它们的机制另行规定，在那之前网页会话做不了它们（[`02-sessions.md`](02-sessions.md) §1）。
+
+**不做**：编辑表格、新增或删除记录、新建 Artifact、改 Artifact 的查询（交给 Agent）；导入、日志校验与对拍（留在命令行）。
+
+## 各份
+
+| 文件 | 内容 |
+|---|---|
+| [`01-origins.md`](01-origins.md) | 两个来源、打包与开关、响应头、渲染的边界 |
+| [`02-sessions.md`](02-sessions.md) | 网页会话：形态、操作集合、服务器模式怎么得到、作废、`/web` 与 `/v1` 的不同、存储、端点 |
+| [`03-local-access.md`](03-local-access.md) | 本机模式：回环监听、一次性码、短期令牌 |

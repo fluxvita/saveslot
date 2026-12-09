@@ -2473,7 +2473,7 @@ interface ArtifactSummary {
   updated_by: Actor;
   /** The latest conclusion, not live: written only by evaluations with the parameters at their defaults done within the budget, and by health checks (04-contract section 18). Writing it makes no revision and does not change updated_at / updated_by; it is written only while the revision it was computed from is still the current revision (written after comparing the revision number). */
   health: "ok" | "broken" | "source_removed";
-  link?: string;                       // the address to view it at; no link in local mode
+  link?: string;                       // the address to view it at; absent when no address is configured, and in local mode (13-web-viewer/01-origins §2)
 }
 ```
 
@@ -2507,7 +2507,8 @@ interface ArtifactGetParams extends CommonParams, PageParams {
 interface ArtifactGetResult extends CommonResult, PageResult {
   artifact: ArtifactSummary;
   spec: ArtifactSpec;                  // the stored JSON source, written into the result as it is (the order of keys unchanged); the whole of it is untrusted text
-  revisions: Array<{ rev: number; rev_token: string; at: Instant; actor: Actor; note?: UntrustedText }>;  // newest first
+  /** Newest first. queries_same: this revision's query part (queries and params) is the same as the current revision's; a web session can restore only to such a revision (04-contract section 18). */
+  revisions: Array<{ rev: number; rev_token: string; at: Instant; actor: Actor; note?: UntrustedText; queries_same: boolean }>;
   evaluation?: ArtifactEvaluation;
   health?: ArtifactHealthResult["health"];   // with check: true
   problems?: ArtifactProblem[];             // with check: true, when there are problems

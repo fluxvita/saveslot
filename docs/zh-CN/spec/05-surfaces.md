@@ -531,7 +531,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **`artifact_blocks`**：每种区块一行（类型、形状、一句说明），给了 `block_type` 时附它的 JSON Schema 与最小示例，最后是页面套路与写法指引；区块目录是 saveslot 自己的文字，不在边界里。
 
-**`artifact_list`**：每个 Artifact 一行：ID、标题（不可信）、引用的 slot、修订号、健康状态、链接（有 `link` 时；本机模式不给链接）。只列这个连接实例看得到的：引用的 slot 在它范围内、而且没有被移除（[`04-contract.md`](04-contract.md) §18「可见性」）；slot 已被移除的 Artifact 只有用户会话看得到，所以这里不会出现 `source_removed`。
+**`artifact_list`**：每个 Artifact 一行：ID、标题（不可信）、引用的 slot、修订号、健康状态、链接（有 `link` 时；本机模式写 `saveslot open /artifacts/{id}`，[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。只列这个连接实例看得到的：引用的 slot 在它范围内、而且没有被移除（[`04-contract.md`](04-contract.md) §18「可见性」）；slot 已被移除的 Artifact 只有用户会话看得到，所以这里不会出现 `source_removed`。
 
 **`artifact_get`**：写摘要（含修订标记 `rev_token`）、修订列表（按页，写明还有没有更早的）与 Spec 的 JSON 原文（存下的原文，整份放进一个边界，第 5 节）；带 `check: true` 时写健康状态与每个问题的 `path`、错误码、受影响的区块；附带求值时，每条查询按 `saveslot_sql` 的写法给列、单位、行、标记与截断，放在边界里，失败的给错误码；超出结果预算时按查询逐条截断，每条写明显示了几行、共几行，并提示在查询里加条件或改用 `saveslot_sql` 分页读。
 
@@ -678,7 +678,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `saveslot_delete` | 执行一次已预览的删除，参数是 `deletion_preview` 返回的 `dc_…`。删除去掉这些原话和由它们得出的一切值，其余记录按剩下的来源重算。**一条行为要求**：执行前让用户确认预览里的范围（4.3「例外二」）。预览与回执列出删除后仍保留、但不再支撑任何数据的源数据，要一并忘掉就把它们也列入删除。确认后 24 小时内可撤回，回执给出撤回方法。〔有 saveslot.write〕记录不该存在而原话可以保留时，用 `saveslot_write` 的 `revoke` |
 | `saveslot_channels` | 列出用户账户下的通道（数据来自的设备与服务）：连上没有、最近一次同步与是否失败、没连上的去哪里连、能给哪些表；给了 `channel` 时列出它的表：字段、时间字段、结构版本、加成外部只读表要用的 `target`，以及已经指向它的外部只读表（通道的结构比它们新时标出）。不读任何记录：外部只读表的行与别的表一样读。用户问接入了哪些数据、或要找一张表的 `target` 时用它。〔有 saveslot.schema〕每张表带现成的 `target` 与 `link`：一份 `saveslot_schema_draft`、每张表一项，就把整个通道加进一个 slot |
 | `artifact_blocks` | 列出 Artifact 能用的区块：每种的形状、示例与写法指引。Use for：写或改一个 Spec。Effect：read。Returns：目录；给了 `block_type` 时附它的 JSON Schema 与最小示例 |
-| `artifact_list` | 列出给用户做的看板与报告（Artifact：数据始终最新的视图，每次查看时现查）。Use for：用户问有哪些看板，或要打开、修改某一个。Effect：read。Returns：ID、标题、slot、修订号、健康状态、链接（本机模式没有链接） |
+| `artifact_list` | 列出给用户做的看板与报告（Artifact：数据始终最新的视图，每次查看时现查）。Use for：用户问有哪些看板，或要打开、修改某一个。Effect：read。Returns：ID、标题、slot、修订号、健康状态、链接（本机模式写 `saveslot open /artifacts/{id}`） |
 | `artifact_get` | 读一个 Artifact 的 Spec 与修订。Use for：修改之前取当前的 Spec 与修订标记；找出哪条查询、哪个区块失效。Effect：read。Returns：摘要、修订列表、Spec 的 JSON 原文（可原样改后交给 `artifact_update`）；`evaluate: true` 时附一次求值；`check: true` 时附失效的查询与区块及它们的 `path` |
 | `artifact_create` | 新建一个 Artifact，保存前按引用的 slot 校验并试跑每条查询。Use for：用户要一个会随数据更新的看板或报告。Not for：一次性的图或回答 → 直接回答。Effect：view-save（#667 第 4 节）。Returns：修订号与链接；不合格时每处错误的 `path` 与明细码。`{{查询.列}}` 显示时带单位 |
 | `artifact_update` | 修改一个 Artifact：整份替换或 JSON Patch，带 `base_rev`（修订标记）。Use for：用户要改已有的看板。Not for：另做一个 → `artifact_create`。Effect：view-save。Returns：新修订号与提醒。patch 可带 `test` 核对区块的 `id` |
@@ -857,8 +857,8 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 - 表名在路径里拆成两段：`/v1/slots/{slot}/tables/{table}`；在凭证的可见范围内不重名时可用 `/v1/tables/{table}`。单段路由收到带 slot 的名字（`slot.table`）时报 `invalid_argument`（`malformed`，`param: "table"`），两段都合名字的写法时 `example` 给出两段路径（`{"path": "/v1/slots/<slot>/tables/<table>"}`）。路径参数按 RFC 3986 百分号编码。
 - 不按结果预算截断，只按 `limit` 分页；`sql` 支持 `cursor`。第 2 节表里 MCP 收窄的字段在 HTTP 全部开放。
 - **脚本必须看回执的 `status`**：`pending` 是成功的状态码，但含义不是"已生效"。
-- **调用 ID（服务器模式）**：通过了认证、并且路径是一条已有路由的 `/v1` 应答都带应答头 `Saveslot-Call`，值是这次调用的 ID（`call_` 加 32 位十六进制），与部署方开启的调用记录里那一条的 `call` 相同（[`02-architecture.md`](02-architecture.md) §9「调用记录」）；不论调用记录开没开都带，被拒的（权限不够、被限流、契约错误）也带。没通过认证的应答、服务还没就绪时的 503、不存在的路径不带。导出这种流式应答，头在流开始之前发出。`/mcp` 上不给。本机模式不带。
-- **浏览器里的跨源调用（服务器模式）**：部署方在 `SAVESLOT_ALLOWED_ORIGINS`（[`06-cli.md`](06-cli.md) §4.1「服务器模式的配置」）里列出的来源，它的页面可以在浏览器里直接调用 `/v1/*`、`/oauth/token` 与 `/oauth/revoke`（例如托管的网页控制台）。列出的来源与请求的 `Origin` 原样比较，不支持通配。请求恰好带一个 `Origin` 且它在列表里时：响应带 `Access-Control-Allow-Origin: <这个来源>`、`Vary: Origin` 与 `Access-Control-Expose-Headers: Retry-After, WWW-Authenticate, Saveslot-Call`（页面据此在限流后退避、处理会话过期与 scope 不足，并读到这次调用的 ID）；这几个路径上的预检（`OPTIONS`）以 204 回答，允许的方法是 `GET`、`POST`、`PATCH`、`DELETE`，允许的请求头是 HTTP 面定义的请求头，目前是 `Authorization`、`Content-Type`、`Idempotency-Key`、`X-Task-Id`。列表不空时，这几个路径上的每个响应都带 `Vary: Origin`，不论请求带不带 `Origin`、带的在不在列表里：响应随 `Origin` 而不同，缓存不能把不带上述头的响应交给列出的来源。**任何响应都不带 `Access-Control-Allow-Credentials`**：令牌放在 `Authorization` 里，不靠 cookie。不在列表里的来源照常处理，只是响应不带这些头，浏览器拦下响应（`/v1` 上它按第 14 节报 403）。`/mcp` 不在此列：带了不是对外地址的 `Origin` 一律 403，列出的来源也一样。列表缺省为空：不允许任何浏览器跨源调用。
+- **调用 ID（服务器模式）**：通过了认证、并且路径是一条已有路由的 `/v1` 与 `/web` 应答都带应答头 `Saveslot-Call`，值是这次调用的 ID（`call_` 加 32 位十六进制），与部署方开启的调用记录里那一条的 `call` 相同（[`02-architecture.md`](02-architecture.md) §9「调用记录」）；不论调用记录开没开都带，被拒的（权限不够、被限流、契约错误）也带。没通过认证的应答、服务还没就绪时的 503、不存在的路径不带。导出这种流式应答，头在流开始之前发出。`/mcp` 上不给。本机模式不带。
+- **浏览器里的跨源调用（服务器模式）**：部署方在 `SAVESLOT_ALLOWED_ORIGINS`（[`06-cli.md`](06-cli.md) §4.1「服务器模式的配置」）里列出的来源，它的页面可以在浏览器里直接调用 `/v1/*`、`/oauth/token` 与 `/oauth/revoke`（例如托管的网页控制台）。列出的来源与请求的 `Origin` 原样比较，不支持通配。请求恰好带一个 `Origin` 且它在列表里时：响应带 `Access-Control-Allow-Origin: <这个来源>`、`Vary: Origin` 与 `Access-Control-Expose-Headers: Retry-After, WWW-Authenticate, Saveslot-Call`（页面据此在限流后退避、处理会话过期与 scope 不足，并读到这次调用的 ID）；这几个路径上的预检（`OPTIONS`）以 204 回答，允许的方法是 `GET`、`POST`、`PATCH`、`DELETE`，允许的请求头是 HTTP 面定义的请求头，目前是 `Authorization`、`Content-Type`、`Idempotency-Key`、`X-Task-Id`。列表不空时，这几个路径上的每个响应都带 `Vary: Origin`，不论请求带不带 `Origin`、带的在不在列表里：响应随 `Origin` 而不同，缓存不能把不带上述头的响应交给列出的来源。**任何响应都不带 `Access-Control-Allow-Credentials`**：令牌放在 `Authorization` 里，不靠 cookie。不在列表里的来源照常处理，只是响应不带这些头，浏览器拦下响应（`/v1` 上它按第 14 节报 403）。`/mcp` 不在此列：带了不是对外地址的 `Origin` 一律 403，列出的来源也一样。列表缺省为空：不允许任何浏览器跨源调用。自带的网页查看界面不走这一条：它只调用它自己来源上的 `/web/…`，凭网页会话，不跨源（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §3）。
 
 ## 14. 端点
 
@@ -941,6 +941,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/channels/{channel}/tables` | `channels.tables` | — | `saveslot.read`，范围为全部 slot |
 | `POST /v1/log/reconcile` | `log.reconcile`：同步返回，耗时随日志大小增长 | — | 用户会话 |
 | `GET /v1/export` | `export` | `after_seq`、`include_pending_deletion` | 用户会话 |
+| `POST /v1/web/open` | 查看界面的地址（`saveslot open` 用）：请求体 `{path?}`。本机模式在需要时打开查看界面的回环监听并签一次性码，回 `{url, expires_at}`；服务器模式回 `{url}`（`SAVESLOT_WEB_ORIGIN` 加路径，不带码）。查看界面没打开时报 `not_found`（[`13-web-viewer/03-local-access.md`](13-web-viewer/03-local-access.md)） | 请求体 | 用户会话 |
 | `POST /v1/import` | `import`：把一份导出装进一个空租户；同步返回 | 请求体是导出文件的 NDJSON，`Content-Type: application/x-ndjson`，流式上传；按 `after` 续传切出的几段按顺序接在同一个请求体里 | 用户会话 |
 
 **导出格式**：`Content-Type: application/x-ndjson`（社区通行的写法，没有在 IANA 登记），流式输出。第一行是清单（contract-types 的 `ExportHeader`），之后每行一条事件（事件头 + 内容块与校验和），形状以 [`09-event-format.md`](09-event-format.md) 第 8 节为准。宽限期内待删除的内容块默认换成占位，清单的 `pending_deletions` 写明是否包含。**端点不提供加密**：在请求里传口令，它会经过代理与日志，而且等于把口令交给本来就看得到明文的一方；传输途中已有 HTTPS 或只对当前系统用户开放的套接字。加密是 CLI 的可选项（06-cli 4.8），直接调 HTTP 的人把响应接到任何 age 实现上即可。
@@ -957,6 +958,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /oauth/token` | 换取与刷新令牌：`authorization_code`、`refresh_token`；CLI 登录另用设备码（RFC 8628）；身份提供者收身份声明时（外部登录），另收 `urn:ietf:params:oauth:grant-type:jwt-bearer`（RFC 7523）：表单里每个参数至多一次、`assertion` 恰好一个且非空，先核这些再问提供者；声明由身份提供者核（第一次见到的账户按请求的来源计数），换来 15 分钟的用户会话，不发刷新令牌；这个会话记在以提供者给的 `session` 为 ID、客户端为 `saveslot-console` 的授权下，先记授权再签会话，提供者不签（账户此间被停用、租户不在启用状态）时这次授权作废。提供者不收声明时回 `unsupported_grant_type`，声明不被接受或用户没有租户时回 `invalid_grant`。授权服务器元数据的 `grant_types_supported` 只在收声明时列出它 |
 | `POST /oauth/device` | 设备码授权的发起（`saveslot login --device`） |
 | `GET`、`POST /oauth/device/verify` | 设备码的验证页：用户在已登录的浏览器里输入终端上显示的代码，批准、拒绝或换一个账户登录 |
+| `GET /oauth/web?code_challenge=…` | 网页查看界面的登录入口：已登录就签一次性码（绑定这次登录与 `code_challenge`）、跳回查看界面的来源；没登录、或登录剩下不到 60 秒时，先送去登录（打开了查看界面时才有，[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §2.1） |
 | `POST /oauth/revoke` | 吊销令牌（RFC 7009） |
 | `POST /oauth/register` | 动态客户端注册（RFC 7591），见下「动态客户端注册」；部署者关掉时没有这个端点 |
 | `POST /oauth/identity/logout` | 平台的退出通知（只有外部登录；OpenID Connect Back-Channel Logout 1.0），见下「退出登录」；没配外部登录时没有这个端点 |
@@ -1065,7 +1067,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | 端点 | 用途 |
 |---|---|
 | `GET /account/login?return_to=…` | 登录表单。`return_to` 不合 architecture §12 的规则时报 400 |
-| `POST /account/login` | 表单字段 `form_token`、`return_to`、`name`、`password`。成功：设登录态的 cookie，跳回 `return_to` |
+| `POST /account/login` | 表单字段 `form_token`、`return_to`、`name`、`password`。成功：设登录态的 cookie，跳回 `return_to`。登录态的 cookie 名带 `__Host-` 前缀（`Secure`、`Path=/`、不设 `Domain`；对外地址是回环 `http` 时不带前缀），外部登录的登录回调设的登录态 cookie 同此：查看界面与服务常是同一注册域下的兄弟主机，前缀让兄弟主机塞不进、盖不住它（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §1）。改用这个名字的版本升级之后，浏览器里原有的登录要重新登录一次，命令行的登录不受影响 |
 | `POST /account/logout` | 结束这个浏览器的登录态，清掉它的 cookie，回到登录表单；同时作废这次登录签发的用户会话、未兑换的授权码与未取走的设备码（上面「退出登录」） |
 
 - **表单令牌绑在浏览器上**：显示表单时同时设一个只用于这一步的 cookie（`SameSite=Strict`；对外地址是 HTTPS 时带 `__Host-` 前缀），令牌在有效期内（30 分钟）、只和这个 cookie 一起有效。别人替自己取来的令牌，拿到另一个浏览器里提交无效，不能把那个浏览器登进别人的账户。令牌是到期时刻、密钥标识，与这个 cookie、到期时刻的 HMAC；密钥由句柄签名密钥文件派生（02-architecture §5「控制面存储」），各进程相同，不占内存：一个进程发出的表单另一个进程收得下，重启也不过期；密钥文件换掉之后，换之前发出、而新文件里已经没有那把密钥的表单失效。令牌缺失、过期或与 cookie 对不上，都报 400，重新给一张表单。
