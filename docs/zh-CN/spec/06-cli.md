@@ -35,13 +35,13 @@
 - **写入只收与 MCP 相同的参数**：`saveslot record write`、`record undo`、`record upsert` 收的就是对应 MCP 工具的 JSON 参数（`--args '<json>'`，或 `--args -` 从标准输入读），证据规则相同，写入者是运行它的凭证。把用户的话变成意图、行、值与证据是 Agent 的事（positioning「数据层」）；没有 Agent 的脚本照样可以走 HTTP `POST /v1/writes`。
 - **不直接打开数据目录**：除 `saveslot init` 外不碰 PGlite，所有读写都经 saveslot 服务，单写者锁与审计不被绕过。
 - **不判断内核规则**：冲突、高影响、删除结果都由内核算出，CLI 只渲染契约返回的结构化字段。
-- **不改宿主的配置文件，也不改宿主的指令文件**：只打印宿主自带的添加命令或配置片段，`--apply` 与 `saveslot setup` 时代为执行宿主自己的命令，不直接编辑 `~/.claude.json`、`~/.codex/config.toml` 之类文件；写进宿主长期记忆或规则文件的文案（3.4）由用户在接入收尾时发给 Agent、由 Agent 自己存进它的记忆或规则文件（只在界面里设置的宿主由用户粘贴），saveslot CLI 自身不写 `CLAUDE.md`、`AGENTS.md` 之类文件。**例外是 skill**（3.5）：在宿主的 skill 目录里新建、替换、删除 saveslot 自己的那个目录。理由下面第 1 条只有一半在这里成立（目录的位置归宿主、各宿主不同，由 3.4 的宿主表与宿主自己的安装命令承担），第 2–4 条都不成立：目录里只有 saveslot 的内容，不碰别人写的任何文件；装之前逐字显示写到哪里、写哪些文件；`uninstall` 整个删掉。不做这个例外的理由如下：
+- **不改宿主的配置文件；宿主的指令文件只改 saveslot 自己那一节**：MCP 配置只打印宿主自带的添加命令或配置片段，`--apply` 与 `saveslot setup` 时代为执行宿主自己的命令，不直接编辑 `~/.claude.json`、`~/.codex/config.toml` 之类文件。**两个例外**，都只动 saveslot 自己的那一份、动之前逐字显示写到哪里与写什么、得到同意再写：宿主用户级指令文件里的 `## saveslot` 一节（3.4，如 `~/.claude/CLAUDE.md`、Codex 的 `AGENTS.md`）；宿主 skill 目录里 saveslot 的那个目录（3.5）。对这两个例外，下面四条理由各自怎样被承担：第 1 条（位置归宿主、各宿主不同）由 3.4 的宿主表承担，发布前逐个核实；第 2 条（文件里不只有 saveslot）由只动自己那一节或那个目录承担：其余内容一字不动，写入是原子的、保留符号链接，写不进去时不算失败、改为打印文案让用户自己放；第 3 条（同意的对象能逐字展示）由写之前的展示与同意承担，与接入的那一次同意合在一起（第 1 节）；第 4 条（撤销对称）由 `saveslot snippet --remove <宿主>`、`saveslot skill uninstall <宿主>` 承担，只删 saveslot 那一份。不做例外时的理由如下：
   1. **格式与位置归宿主所有，而且在变。** 同一个宿主有几处配置（按作用域分几处；有的宿主有两套 MCP 配置、其中一套将被移除），格式各异（JSON、带注释的 JSON、TOML）。宿主自己的命令跟着宿主走；saveslot 自己写文件，就得追着每个宿主的每次改动。
   2. **那些文件里不只有 saveslot。** 里面是用户别的 MCP 服务、别的密钥与设置。saveslot 的写入一旦出错（宿主正在运行时并发改写、丢掉注释与格式、写了一半），坏掉的是与 saveslot 无关的东西，而且用户很难知道是谁干的。指令文件更敏感：它是用户亲手写的、直接决定模型怎么做事的文字。
   3. **同意的对象可以逐字展示。** 展示给用户的就是将要执行的那条命令，它是宿主文档里写着的、用户自己也能敲的命令；"saveslot 将修改某某文件的某一段"做不到同样的确定。悄悄改别的程序的配置是不受欢迎的软件的行为方式，宿主与安全软件将来也可能拦截。
   4. **撤销是对称的**：用宿主的移除命令就能完整撤掉，不留 saveslot 自己的痕迹。
 
-  代价是没有添加命令的宿主只能手动粘贴配置——这是第 1 节设计要求的已知例外，接受它，不为此破例去改文件。
+  代价是没有添加命令的宿主只能手动粘贴配置——这是第 1 节设计要求的已知例外，接受它，不为此破例去改 MCP 配置文件。
 
 ### 与 HTTP、MCP 的关系
 
@@ -420,7 +420,11 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `slot_list` 查），**也不写工具名**：规则说的是做什么、什么时候先问，用不着点名工具；这样工具改名时，用户文件里已经存着的文案不会失效。**按凭证的 scope 出不同版本**：只读的连接（没有 `saveslot.write`）的版本里没有写入的规则（R2、R4、R5、R6），没有 `saveslot.schema` 的版本里没有建 slot 与改结构的那几句。这个宿主装了 skill（3.5）时，文案仍带全部编号规则，只去掉 skill 里另有的做法与选用表：skill 只在宿主按描述判断适用时才加载，文案却在每次对话里，同意的规则（R1、R3、R5）不能只在加载了 skill 的对话里才有。
 
-**接入收尾：连上并读回一次后，由 Agent 自己存好。** 接入流程不是停在把 MCP 配上，而是停在这段文案就位：
+**接入收尾：文案由 `setup` / `connect` 写进宿主的用户级指令文件。** 接入流程不是停在把 MCP 配上，而是停在这段文案就位：
+
+- **CLI 写得了的宿主**（宿主表里"CLI 能否写"一列为能的）：`saveslot setup` 与 `saveslot connect <宿主>` 在接入的那一次同意里列出要写的文件与这一节的全文，同意后写入。文件里已有 `## saveslot` 这一节时原地替换它（到下一个同级或更高级标题之前，或文件末尾；代码块里的 `##` 不算标题），不追加第二份，其余内容一字不动；文件不存在时新建。写入先写同目录的临时文件再改名，路径是符号链接时写到它指向的文件。写不进去（权限、只读文件系统）时不让接入失败，汇总里写明，并改为下面的做法。
+- **CLI 写不了的宿主**（只在界面里设、或 CLI 写不进去时）：由用户发给 Agent 的接入收尾话术让 Agent 自己存，步骤如下；只能在界面里设的，由用户照提示粘贴。
+
 
 1. 用户在宿主里发给 Agent 的接入收尾话术（由 `saveslot connect <宿主>` 在末尾直接给出，也可经 `saveslot snippet <宿主> [--lang en|zh-CN]` 取得）让 Agent 先调一次 `slot_list` 验证连通。
 2. 连接通、且完成一次读回后，在 Agent 能写自己记忆或规则文件的宿主里，Agent **不再多问用户**，直接把这段 `## saveslot` 文案写入该宿主的长期记忆或规则文件，并在回复里写明存到了哪里。
@@ -434,20 +438,20 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 **各宿主放在哪里，以及哪些宿主有无法去掉的自带确认**（建议放用户级：saveslot 是按人的，不是按项目的；未标注实测版本的确认与记忆行为均标明"未实测"）：
 
-| 宿主 | 用户级 | 项目级 | Agent 能否自己写 | 宿主自带、无法去掉的确认 |
-|---|---|---|---|---|
-| Claude Code | `~/.claude/CLAUDE.md` | `./CLAUDE.md` 或 `./.claude/CLAUDE.md` | 能（规则文件） | 首次调用 MCP 工具会询问是否允许（2.1.323 / 2.1.327 实测）；写工作区外的 `~/.claude/CLAUDE.md` 会触发文件编辑确认（未实测） |
-| Codex | `~/.codex/AGENTS.md`（设了 `CODEX_HOME` 时是其中的 `AGENTS.md`） | 项目根到当前目录各层的 `AGENTS.md` | 能（规则文件） | 默认沙箱与审批策略下，写工作区外的 `~/.codex/AGENTS.md` 会触发宿主审批确认（未实测） |
-| VS Code（Copilot） | `~/.copilot/copilot-instructions.md` | `.github/copilot-instructions.md` 或 `AGENTS.md` | 能（规则文件） | Agent 模式下调用 MCP 工具及修改工作区外文件会弹出宿主确认（未实测） |
-| Cursor | 只能在界面里设（User Rules） | `AGENTS.md`，或 `.cursor/rules/` 下带头部的 `.mdc` 文件 | 用户级不能（仅界面）；项目级能 | User Rules 只能由用户在设置界面粘贴；调用 MCP 工具的宿主确认（未实测） |
-| Gemini CLI | `~/.gemini/GEMINI.md` | 工作区及上层目录的 `GEMINI.md` | 能（规则文件） | 默认审批模式下，调用 MCP 工具与写工作区外文件会触发宿主确认（未实测） |
-| Antigravity CLI | `~/.gemini/AGENTS.md` 或 `~/.gemini/GEMINI.md` | 从启动目录往上到仓库根的 `AGENTS.md`、`GEMINI.md` 或 `.agents/rules/*.md` | 能（规则文件） | 需要审批时，调用 MCP 工具或写工作区外文件会触发宿主确认（未实测） |
-| Claude 桌面端与网页端 | 设置 → Your Claude → Instructions（界面）；内置记忆（开启 Memory 时，未实测） | 项目说明（界面） | Instructions 不能（仅界面）；开启 Memory 时可写记忆（未实测） | Instructions 只能由用户在设置界面粘贴；每次新对话首次调用 MCP 工具会弹出工具权限确认（未实测） |
-| ChatGPT | 设置 → 个性化里的自定义指令（界面）；Saved Memories（开启记忆时，未实测） | 项目说明（界面） | 自定义指令不能（仅界面）；开启记忆时可写记忆（未实测） | 自定义指令只能由用户在设置界面粘贴；写操作类 MCP 调用可能触发连接器确认（未实测） |
+| 宿主 | 用户级 | 项目级 | Agent 能否自己写 | 宿主自带、无法去掉的确认 | CLI 能否写（3.4） | skill 目录（3.5） |
+|---|---|---|---|---|---|---|
+| Claude Code | `~/.claude/CLAUDE.md` | `./CLAUDE.md` 或 `./.claude/CLAUDE.md` | 能（规则文件） | 首次调用 MCP 工具会询问是否允许（2.1.323 / 2.1.327 实测）；写工作区外的 `~/.claude/CLAUDE.md` 会触发文件编辑确认（未实测） | 能 | `~/.claude/skills/saveslot/` |
+| Codex | `~/.codex/AGENTS.md`（设了 `CODEX_HOME` 时是其中的 `AGENTS.md`） | 项目根到当前目录各层的 `AGENTS.md` | 能（规则文件） | 默认沙箱与审批策略下，写工作区外的 `~/.codex/AGENTS.md` 会触发宿主审批确认（未实测） | 能 | `$CODEX_HOME/skills/saveslot/`（没设时 `~/.codex/skills/saveslot/`），另装 `~/.agents/skills/saveslot/` |
+| VS Code（Copilot） | `~/.copilot/copilot-instructions.md` | `.github/copilot-instructions.md` 或 `AGENTS.md` | 能（规则文件） | Agent 模式下调用 MCP 工具及修改工作区外文件会弹出宿主确认（未实测） | 后续（未实测） | 未实测 |
+| Cursor | 只能在界面里设（User Rules） | `AGENTS.md`，或 `.cursor/rules/` 下带头部的 `.mdc` 文件 | 用户级不能（仅界面）；项目级能 | User Rules 只能由用户在设置界面粘贴；调用 MCP 工具的宿主确认（未实测） | 不能（用户级仅界面） | 未实测 |
+| Gemini CLI | `~/.gemini/GEMINI.md` | 工作区及上层目录的 `GEMINI.md` | 能（规则文件） | 默认审批模式下，调用 MCP 工具与写工作区外文件会触发宿主确认（未实测） | 后续（未实测） | 未实测 |
+| Antigravity CLI | `~/.gemini/AGENTS.md` 或 `~/.gemini/GEMINI.md` | 从启动目录往上到仓库根的 `AGENTS.md`、`GEMINI.md` 或 `.agents/rules/*.md` | 能（规则文件） | 需要审批时，调用 MCP 工具或写工作区外文件会触发宿主确认（未实测） | 后续（未实测） | 未实测 |
+| Claude 桌面端与网页端 | 设置 → Your Claude → Instructions（界面）；内置记忆（开启 Memory 时，未实测） | 项目说明（界面） | Instructions 不能（仅界面）；开启 Memory 时可写记忆（未实测） | Instructions 只能由用户在设置界面粘贴；每次新对话首次调用 MCP 工具会弹出工具权限确认（未实测） | 不能（仅界面） | 界面里添加（未实测） |
+| ChatGPT | 设置 → 个性化里的自定义指令（界面）；Saved Memories（开启记忆时，未实测） | 项目说明（界面） | 自定义指令不能（仅界面）；开启记忆时可写记忆（未实测） | 自定义指令只能由用户在设置界面粘贴；写操作类 MCP 调用可能触发连接器确认（未实测） | 不能（仅界面） | — |
 
 这张表随宿主的文档变，由适配表一起维护；发布前逐个核实。Gemini CLI 与 Antigravity CLI 并存：Antigravity CLI 面向所有用户，Gemini CLI 仍可经企业许可与付费 API 密钥使用；两者都读 `~/.gemini/GEMINI.md`，放在那里两边都生效。
 
-**为什么由 Agent（或用户）而不是 saveslot CLI 直接写文件**：saveslot CLI 自身不直接编辑宿主的指令文件（理由见第 2 节"不做什么"）。在能写自己规则文件或记忆的宿主里，由用户在接入收尾时发一句话交给 Agent 自己写入并在回复里报备——文案就在用户自己发出的那条消息里，发之前已逐字看过（与第 2 节理由 2"指令文件是用户亲手写的、直接决定模型怎么做事的文字"相接）——既不让 CLI 越界改别的程序的文件，也不把放文案留成容易被跳过的一步；在仅靠设置界面配置的宿主里，则由用户照提示粘贴（或交给宿主的长期记忆）。评测的主配置带着这段文案、按它算通过线，不带文案的作为无文案变体只记录、单独报告（[`10-evals.md`](10-evals.md)「Agent 一侧」）。
+**为什么由 CLI 写**：靠用户在宿主里再发一句话、由 Agent 自己存，这一步容易被跳过，没存上文案的宿主在不交出 `instructions` 时就没有规则可依。CLI 在接入时写，用户的参与仍是那一次同意，展示的就是要写进去的全文（第 2 节例外的理由）。用户的指令文件里只动 `## saveslot` 这一节，其余是用户亲手写的文字，一字不动。评测的主配置带着这段文案、按它算通过线，不带文案的作为无文案变体只记录、单独报告（[`10-evals.md`](10-evals.md)「Agent 一侧」）。
 
 ### 3.5 skill
 
@@ -464,7 +468,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 
 ## 4. 命令清单
 
-**命令名是「组 动作」，与 MCP 工具一一对应**：MCP 工具名就是命令去掉 `saveslot`、各词用 `_` 连起来（`saveslot record write` 就是 `record_write`，[`05-surfaces.md`](05-surfaces.md) 第 1 节），参数与结果的文本也相同；写入类命令收工具的 JSON 参数（`--args '<json>'` 或 `--args -`），读取类命令另有常用的简写（如 `--where 'distance>5km'`）。**没有 MCP 对应的命令**（测试按这份清单检查一一对应）：服务与运维（4.1、4.2）；只有用户本人能做的（`connect`、`connection …`、`policy …`、`slot remove`、`reads`、`verify`、`export`、`import`，8.3）；`slot templates`；`deletion cancel`、`deletion status`；`snippet`、`skill`、`skill install`、`skill uninstall`、`help agent`；`artifact restore`、`artifact health`。**旧写法**（`query`、`sql`、`sources`、`history <表> <行>`、`slot show`、`schema templates`、`schema get`、`schema draft`、`connection …`、`delete …`）在 0.5.x 仍可用，照新命令执行，并在标准错误上提示新写法；下一个小版本移除。`schema draft <文件>` 按文档里有没有 slot 的 ID 分派到 `slot create` 或 `slot change`；`delete --source` 照旧是预览后提问。
+**命令名是「组 动作」，与 MCP 工具一一对应**：MCP 工具名就是命令去掉 `saveslot`、各词用 `_` 连起来（`saveslot record write` 就是 `record_write`，[`05-surfaces.md`](05-surfaces.md) 第 1 节），参数与结果的文本也相同；写入类命令收工具的 JSON 参数（`--args '<json>'` 或 `--args -`），读取类命令另有常用的简写（4.7）。**没有 MCP 对应的命令**（测试按这份清单检查一一对应）：服务与运维（4.1、4.2）；只有用户本人能做的（`connect`、`connection …`、`policy …`、`slot remove`、`reads`、`verify`、`export`、`import`，8.3）；`slot templates`；`deletion cancel`、`deletion status`；`snippet`、`skill`、`skill install`、`skill uninstall`、`help agent`；`artifact restore`、`artifact health`。**旧写法**（`query`、`sql`、`sources`、`history <表> <行>`、`slot show`、`schema templates`、`schema get`、`schema draft`、`connection …`、`delete …`）在 0.5.x 仍可用，照新命令执行，并在标准错误上提示新写法；下一个小版本移除。`schema draft <文件>` 按文档里有没有 slot 的 ID 分派到 `slot create` 或 `slot change`；`delete --source` 照旧是预览后提问。
 
 全局参数：`--home <目录>`（主目录，缺省 `~/.saveslot`：配置、凭证、本机服务的运行目录与套接字都在它下面）、`--profile <名字>`、`--json`（输出契约的结构化结果，见第 6 节）、`--limit` / `--cursor`（分页，同契约）、`--untrusted-tags`（6.4）。服务组命令（`init`、`start`、`stop`、`status`、`service`、`doctor`、`config`、`mcp`，4.1、4.2）只管本机，全局参数里只收 `--home`，给了别的是用法错误；它们也没有 `--json` 输出。`server …` 只取环境变量（4.1），不收全局参数。`--yes`（非交互式确认，见第 5 节）不是全局参数，只有要确认的命令收它：`setup`、`slot remove`、`connection revoke`、`pending resolve`、`deletion apply`、`deletion cancel`、`skill install`、`skill uninstall`、`export`、`import`；旧写法 `saveslot delete --source … --yes` 缺绑定令牌，按 5.4 拒绝（退出码 8）；别的命令给了是用法错误。`saveslot --version`（单独使用）打印这个 saveslot 的版本并退出 0：与服务在 `/health` 报的、`saveslot start` 比较的、`saveslot status` 写作"这个 saveslot"的是同一个版本；不连服务。`saveslot --help` 打印用法。"出现于"列对应第 7 节的实现步骤。
 
@@ -573,7 +577,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot connection rename <名字或 ID> <新名字>` | `connections.update` | — | 新旧名字；历史里的 actor 不变，只是显示名变 | P6 |
 | `saveslot connection slots <名字或 ID> <slot>[,<slot>…]`；`… --add <slot>[,<slot>…]`、`… --remove <slot>[,<slot>…]`；`… --all` | `connections.update`（`slots`） | `--add`、`--remove`、`--all`、`--yes` | 四种写法：slot 名的逗号列表**整个替换**范围；`--add` 加进、`--remove` 去掉（这两个可以一起给，也都可以重复）；`--all` 改成全部（含以后新建的）。逗号列表、`--add`/`--remove`、`--all` 三者只能给一种，都不给、同一个 slot 既加又去、范围是全部时用 `--remove`（要改成列表就给出完整的逗号列表）：用法错误，退出码 2。先读当前范围（`connections.list`，含已吊销与已停用的），按 ID、再按名字找连接实例（同 `revoke`）；找不到退出 4；它已吊销或已停用：不发请求，说明它不能再改范围，退出 5。改后的完整范围由 CLI 按当前范围与参数算出、整份发出（契约只收全量）。算出的范围一个 slot 都不剩（`--remove` 去掉了 `connections.list` 列出的全部 slot）：CLI 自己拒绝，不发请求，说明要收回全部访问就吊销这个连接实例（`saveslot connection revoke`），退出码 2。**"与现在相同"按 `connections.list` 列出的范围比**（它不列已移除的 slot，与内核的比法相同，契约第 12 节）：相同时说"没有变化"、不发请求、退出 0；`--add` 一个已在范围里的 slot、`--remove` 一个不在范围里的，照常算，只是不变。确认屏写明连接实例的名字与 ID，再分三行：**加进来的** slot、**去掉的** slot（各写"无"也照列；"全部"写明含以后新建的），以及改后的完整范围；去掉的不为空时另提示：用到这些 slot 的宿主或连接器从下一个请求起看不到它们。没有终端可问又没给 `--yes`：不执行，退出 8。输出同样列出加进来的、去掉的与改后的范围；`--json` 给 `Connection`。从这个连接实例的下一个请求起生效，不换令牌 | P6 |
 | `saveslot connection revoke <名字或 ID>` | `connections.revoke` | `--yes` | 吊销时刻；之后该令牌的请求一律拒绝。先在全部连接实例里按 ID 精确匹配，没有才按名字；按名字匹配到不止一个时拒绝（退出码 2）并列出它们的 ID——这是防御性检查：同一用户下连接实例的名字唯一，已吊销、已停用的也占用（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」），所以不会发生 | P1 |
-| `saveslot snippet [<宿主>]` | 无（打印 CLI 自带的文案，不连 saveslot 服务） | `--lang en\|zh-CN` | 写入宿主长期记忆或规则文件的文案、放置位置与接入收尾指令（3.4）；`--json` 输出 `{snippet, host?, prompt?}` | P1（文案初稿；按评测结果在 P6 定稿） |
+| `saveslot snippet [<宿主>]` | 无（打印 CLI 自带的文案，不连 saveslot 服务） | `--lang en\|zh-CN`；`--write`（把这一节写进这个宿主的用户级指令文件，展示后同意，3.4）、`--remove`（删掉那个文件里的 `## saveslot` 一节） | 写入宿主长期记忆或规则文件的文案、放置位置与接入收尾指令（3.4）；`--json` 输出 `{snippet, host?, prompt?}` | P1（文案初稿；按评测结果在 P6 定稿） |
 | `saveslot connect shell` | `connections.issue` | `--name`、`--scope`、`--slots` | 给有 shell 的 Agent 签发一个连接实例，打印它的令牌与设置 `SAVESLOT_TOKEN` 的写法（只此一次）；只有用户会话能运行（8.3） | 后续 |
 | `saveslot skill [--path]` | 无（打印包里的 skill，不连 saveslot 服务） | `--path` | skill 正文，或包里那个目录的路径（3.5） | 后续 |
 | `saveslot skill install <宿主>` / `saveslot skill uninstall <宿主>` | 无（在宿主的 skill 目录里装、删 saveslot 自己的目录） | `--yes`、`--force`（只对 `uninstall`） | 写到或删掉了哪个目录、哪些文件；目录不是 saveslot 装的、或被改过时不动它并说明（3.5） | 后续 |
