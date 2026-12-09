@@ -226,14 +226,20 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
     const all = core.forgetAccount("acc_both");
     await gate.held;
     let oneDone = false;
-    const one = core.forgetSourceAccount("acc_both", phone.sourceAccount).finally(() => {
+    // Its outcome taken at once: it may fail before `all` is awaited, and a rejection with no
+    // handler yet would be reported as unhandled.
+    const one = core.forgetSourceAccount("acc_both", phone.sourceAccount).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    void one.finally(() => {
       oneDone = true;
     });
     await new Promise((r) => setTimeout(r, 500));
     const oneWaited = !oneDone;
     gate.release();
     expect(await all).toEqual({ connections: ["kc_both"] });
-    await expect(one).rejects.toMatchObject({ status: 404, extra: { reason: "source_account" } });
+    expect(await one).toMatchObject({ status: 404, extra: { reason: "source_account" } });
     expect(oneWaited).toBe(true);
   });
 
@@ -264,13 +270,19 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
       )
       .finally(() => {
         inserted = true;
-      });
+      })
+      // Its outcome taken at once: the insert may fail before `forgetting` is awaited, and a
+      // rejection with no handler yet would be reported as unhandled.
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
     await new Promise((r) => setTimeout(r, 500));
     const insertWaited = !inserted;
     gate.release();
     // Not inserted, so not removed by the cascade with its connection given to no one.
     expect(await forgetting).toEqual({ connections: [] });
-    await expect(inserting).rejects.toMatchObject({ code: "23503" });
+    expect(await inserting).toMatchObject({ code: "23503" });
     expect(insertWaited).toBe(true);
     const { rows } = await pool.query(
       `select id from ${SCHEMA}.subscriptions where id = 'sb_late'`,
