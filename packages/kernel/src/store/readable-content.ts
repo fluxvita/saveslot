@@ -564,7 +564,7 @@ export async function underItems(
  * existence over part of a revoke's gap, its cell is gone there, and a field the write did not set
  * keeps a cell no contribution gave, cut at the revoke's days: those days are the revoke's
  * (03-deletion «版本表», an end of a stretch cut by a revoke goes with that revoke's interval), so
- * it votes on them where nothing else does (read/ends.ts). Its ends: stated as the head's
+ * it votes on them beside the other ends there (read/ends.ts `cutVotes`). Its ends: stated as the head's
  * `ops/<i>/valid` gives them, `taken` when that block (the interval parameter, the revoke's content)
  * is listed by a deletion still pending confirmed after the giving, `listed` when the interval block
  * is. Reads addresses, `status`, intervals and the head's modes; never a value.
@@ -585,6 +585,7 @@ export async function revokeItems(
     status: string | null;
     vf: string | null;
     vt: string | null;
+    spanned: boolean;
     listed_by: unknown;
     taken_by: unknown;
     fm: string | null;
@@ -614,7 +615,7 @@ export async function revokeItems(
        WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $3
      )
      SELECT g.row_id, g.event, g.k, g.op, g.status, g.cancel_op,
-            g.valid ->> 'from' AS vf, g.valid ->> 'to' AS vt,
+            g.valid ->> 'from' AS vf, g.valid ->> 'to' AS vt, g.valid IS NOT NULL AS spanned,
             (SELECT max(p.deletion_seq) FROM pending_blocks p
               WHERE p.seq = g.gseq AND p.path = g.gpath) AS listed_by,
             (SELECT max(p.deletion_seq) FROM pending_blocks p
@@ -627,7 +628,6 @@ export async function revokeItems(
      LEFT JOIN log_content tg ON tg.seq = g.event AND tg.path = 'target'
      LEFT JOIN log_content hv ON hv.seq = ev.op
        AND hv.path = 'ops/' || (tg.body::jsonb ->> 'op_index') || '/valid'
-     WHERE g.valid IS NOT NULL
      ORDER BY g.row_id, g.event, g.k, g.op, g.gseq`,
     [table, rows, upTo] as never,
   );
@@ -639,7 +639,8 @@ export async function revokeItems(
   const out: UncelledItem[] = [];
   for (const givings of byItem.values())
     for (const { g: x, from: op, to } of inEffect(givings)) {
-      if (x.status !== "applied") continue;
+      // A giving without an interval (a `dropped` restatement) still closes the one before.
+      if (x.status !== "applied" || !x.spanned) continue;
       const vf = x.vf ?? null;
       const vt = x.vt ?? null;
       const from_mode = x.fm === "given" && x.fv === vf ? x.fm : null;
