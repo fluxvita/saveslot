@@ -15,6 +15,7 @@
 import { isIPv4, isIPv6 } from "node:net";
 import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { UserId } from "./control-plane.ts";
+import { BIDI_CONTROL } from "./oauth-registration.ts";
 import { isInstant } from "./server-control-plane.ts";
 import { newToken, tokenHash } from "./tokens.ts";
 
@@ -123,6 +124,34 @@ export interface CurrentUser {
   readonly sid?: string;
 }
 
+/** Options for starting a browser login through an identity provider. */
+export interface BeginLoginOptions {
+  /** OAuth client of the authorization request that started this login, when one did. */
+  readonly client?: string;
+  /** Ask an external login provider to show sign-in again rather than reuse an existing session. */
+  readonly promptLogin?: boolean;
+  /** Validated `login_hint` from the authorization request (external login only). */
+  readonly loginHint?: string;
+}
+
+/** The longest `login_hint` shown on a page or forwarded to an external login address. */
+export const LOGIN_HINT_MAX = 128;
+
+/**
+ * `raw` trimmed when it is safe to show on a page or forward to an external login address, else
+ * undefined: non-empty, at most `LOGIN_HINT_MAX` code points, and holding no control character
+ * (C0, C1, DEL), line or paragraph separator (U+2028, U+2029) or Unicode bidirectional control.
+ */
+export function validLoginHint(raw: string | undefined): string | undefined {
+  const hint = raw?.trim();
+  if (hint === undefined || hint === "" || [...hint].length > LOGIN_HINT_MAX) return undefined;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses.
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(hint) || BIDI_CONTROL.test(hint)) {
+    return undefined;
+  }
+  return hint;
+}
+
 export interface IdentityProvider {
   /** The person this browser's request is from, by the provider's own login state. */
   currentUser(req: IdentityRequest): Promise<CurrentUser | undefined>;
@@ -130,12 +159,13 @@ export interface IdentityProvider {
    * Sends a browser with no person to sign in, coming back to `returnTo` (a path of this service,
    * checked by `safeReturnTo`). `client` is the OAuth client of the authorization request that
    * started it, when one did; the external login keeps it for the platform (02-architecture §12
-   * «发起登录的客户端»), the local accounts do not read it.
+   * «发起登录的客户端»), the local accounts do not read it. `promptLogin` and `loginHint` ask an
+   * external login provider to re-authenticate or preselect an account; local accounts ignore them.
    */
   beginLogin(
     req: IdentityRequest,
     returnTo: string,
-    o?: { readonly client?: string },
+    o?: BeginLoginOptions,
   ): Promise<IdentityResponse>;
   /**
    * Ends this browser's login, as its sign-out does (02-architecture «退出登录»): the login deleted

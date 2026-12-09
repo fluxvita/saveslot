@@ -22,7 +22,6 @@ import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type AuthorizationRequest,
-  BIDI_CONTROL,
   CODE_SECONDS,
   checkAuthorizationRequest,
   connectionNameOk,
@@ -45,6 +44,7 @@ import {
   setCookieHeader,
   type TenantId,
   tokenHash,
+  validLoginHint,
 } from "@fluxvita/saveslot-service";
 import { HANDHELD_IMAGE } from "./handheld.ts";
 import { type KnownAppNotice, type KnownApps, knownApp, noticeFor } from "./known-apps.ts";
@@ -360,7 +360,7 @@ export function handOff(
  * answer is checked against the page's `form-action`, and the sign-in the next request starts may
  * send the browser to the platform's login address, another origin.
  */
-function moveOn(
+export function moveOn(
   res: ServerResponse,
   t: OAuthTexts,
   location: string,
@@ -446,30 +446,28 @@ interface Shown {
   readonly hint?: string;
 }
 
-/** The longest `login_hint` the page says anything of. */
-const HINT_MAX = 128;
-
 /**
- * The request's `login_hint` when the page should say it is not the account signed in (05 §15):
- * read only to compare with `name`, never sent anywhere. Undefined when there is none, when it is
- * that account (case and surrounding space aside), or when it is longer than `HINT_MAX` or holds a
- * control character, a line or paragraph separator or a bidirectional control, which the page does
- * not show.
+ * The request's `login_hint` when the page should say it is not the account signed in (05 §15).
+ * Undefined when there is none, when it is that account (case and surrounding space aside), or when
+ * it fails `validLoginHint`.
  */
 export function hintOf(query: URLSearchParams, name: string): string | undefined {
-  const hint = query.get("login_hint")?.trim();
-  if (hint === undefined || hint === "" || [...hint].length > HINT_MAX) return undefined;
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses.
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(hint) || BIDI_CONTROL.test(hint)) {
-    return undefined;
-  }
+  const hint = validLoginHint(query.get("login_hint") ?? undefined);
+  if (hint === undefined) return undefined;
   return hint.toLowerCase() === name.trim().toLowerCase() ? undefined : hint;
 }
 
 /** `query` with no `prompt`, every other field as it was. */
-function withoutPrompt(query: string): string {
+export function withoutPrompt(query: string): string {
   const q = new URLSearchParams(query);
   q.delete("prompt");
+  return q.toString();
+}
+
+/** `query` with `prompt=login`, every other field as it was. */
+function withPromptLogin(query: string): string {
+  const q = new URLSearchParams(query);
+  q.set("prompt", "login");
   return q.toString();
 }
 
@@ -674,9 +672,14 @@ export async function handleAuthorize(
     const back = prompt.login
       ? safeReturnTo(`${OAUTH_AUTHORIZE}?${withoutPrompt(query)}`)
       : returnTo;
+    const loginHint = validLoginHint(url.searchParams.get("login_hint") ?? undefined);
     return identityResponse(
       res,
-      await ctx.identity.beginLogin(ident, back ?? returnTo, { client: r.client.id }),
+      await ctx.identity.beginLogin(ident, back ?? returnTo, {
+        client: r.client.id,
+        ...(prompt.login ? { promptLogin: true } : {}),
+        ...(loginHint === undefined ? {} : { loginHint }),
+      }),
     );
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
@@ -687,7 +690,7 @@ export async function handleAuthorize(
     return errorPage(res, t, 403, t.errors.tenant);
   }
 
-  // The client's `login_hint`, said on the page when it is not this account; sent nowhere.
+  // The client's `login_hint`, said on the page when it is not this account.
   const shownHint = hintOf(url.searchParams, who.name);
   const hint = shownHint === undefined ? {} : { hint: shownHint };
 
@@ -752,9 +755,11 @@ export async function handleAuthorize(
     return errorPage(res, t, 400, t.errors.form);
   }
   if (decision[0] === "switch") {
-    // "Use another account": this sign-in ends, and the same request starts a new one; nothing
-    // goes back to the client.
-    return moveOn(res, t, returnTo, await ctx.identity.endLogin(ident));
+    // "Use another account": this sign-in ends, and the same request starts a new one with
+    // `prompt=login` so an external login prompts for an account rather than reusing its session;
+    // nothing goes back to the client.
+    const next = safeReturnTo(`${OAUTH_AUTHORIZE}?${withPromptLogin(query)}`) ?? returnTo;
+    return moveOn(res, t, next, await ctx.identity.endLogin(ident));
   }
   if (decision[0] === "deny") {
     return handOff(

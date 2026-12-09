@@ -63,11 +63,17 @@ let loginsBegun: string[] = [];
 let loginsEnded: string[] = [];
 /** The client each sign-in begun was given, in order: undefined where none was. */
 let clientsBegun: (string | undefined)[] = [];
+/** The options each sign-in begun was given, in order. */
+let optionsBegun: (
+  | { readonly client?: string; readonly promptLogin?: boolean; readonly loginHint?: string }
+  | undefined
+)[] = [];
 const identity: IdentityProvider = {
   currentUser: async (req: IdentityRequest) => SIGN_INS.get(req.cookies.get("sid") ?? ""),
   beginLogin: async (_req, returnTo, o) => {
     loginsBegun.push(returnTo);
     clientsBegun.push(o?.client);
+    optionsBegun.push(o);
     return {
       kind: "redirect",
       location: `/account/login?return_to=${encodeURIComponent(returnTo)}`,
@@ -145,6 +151,7 @@ afterAll(async () => {
 beforeEach(async () => {
   loginsBegun = [];
   clientsBegun = [];
+  optionsBegun = [];
   loginsEnded = [];
   clientName = "Example <Agent>";
   redirects = [REDIRECT];
@@ -945,7 +952,7 @@ describe("use another account", () => {
       expect(r.headers.get("set-cookie")).toMatch(/^sid=; Path=\/; Max-Age=0;/);
       expect(r.headers.get("location")).toBeNull();
       const html = await r.text();
-      const to = `/oauth/authorize?${q}`;
+      const to = `/oauth/authorize?${query({ scope: "saveslot.read saveslot.write", prompt: "login" })}`;
       expect(
         entities(/<meta http-equiv="refresh" content="0;url=([^"]+)">/.exec(html)?.[1] ?? ""),
       ).toBe(to);
@@ -981,15 +988,27 @@ describe("prompt", () => {
     async () => {
       for (const sid of ["s-user", undefined]) {
         loginsBegun = [];
+        optionsBegun = [];
         const r = await get(query({ prompt: "login", scope: "saveslot.read" }), sid);
         expect(r.status).toBe(302);
         expect(loginsBegun).toEqual([`/oauth/authorize?${query({ scope: "saveslot.read" })}`]);
+        expect(optionsBegun).toEqual([{ client: ID, promptLogin: true }]);
         expect(loginsEnded).toEqual([]);
       }
       // With another value beside it, the same.
       loginsBegun = [];
-      await get(query({ prompt: "consent login" }), "s-user");
-      expect(loginsBegun).toEqual([`/oauth/authorize?${query()}`]);
+      optionsBegun = [];
+      await get(query({ prompt: "consent login", login_hint: "  sam@example.com " }), "s-user");
+      expect(loginsBegun).toEqual([
+        `/oauth/authorize?${query({ login_hint: "  sam@example.com " })}`,
+      ]);
+      expect(optionsBegun).toEqual([
+        { client: ID, promptLogin: true, loginHint: "sam@example.com" },
+      ]);
+      // An invalid login_hint is dropped before reaching beginLogin.
+      optionsBegun = [];
+      await get(query({ prompt: "login", login_hint: "sam\u202eother" }), "s-user");
+      expect(optionsBegun).toEqual([{ client: ID, promptLogin: true }]);
     },
     T,
   );
