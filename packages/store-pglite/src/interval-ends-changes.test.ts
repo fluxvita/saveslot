@@ -2124,3 +2124,54 @@ describe("changes: an executed deletion's entry at c, another deletion pending",
     T,
   );
 });
+
+describe("changes: a revoke over no existence, a removed write starting at its day", () => {
+  // The row from 11-05; a revoke 11-01..11-03, where the row does not exist, so it holds no cell;
+  // then `amount` from 11-01, its words deleted, pending. 11-01 is that write's start: the `note`
+  // cell no contribution gave starts there only because the write's existence does, and the revoke
+  // cuts nothing there. So only removed content states 11-01, and the deletion's entry does not give
+  // it (03-deletion «版本表», "Who gave an end decides"; the decision on interval ends of deleted
+  // content, §1). Red now: after the deletion nothing meets 11-01, and the revoke's interval votes
+  // there all the same (read/ends.ts `cutVotes`, through `sideVote`), so the side after gives it.
+  it(
+    "the deletion's entry does not give the removed write's start, which the revoke's interval shares",
+    async () => {
+      const a = await w("5000 from 11-05, a note", {
+        intent: "insert",
+        valid_from: "2026-11-05",
+        set: { amount: "5000", note: "n" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r = await w("none from 11-01 to 11-03", {
+        intent: "revoke",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+      });
+      const u: Any = await w("DELETED 6000 from 11-01", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: "2026-11-01",
+        set: { amount: "6000" },
+      });
+      const item = u.pending?.[0]?.id as string | undefined;
+      if (item !== undefined) {
+        const d = (await pending(s.store, ctx(), { id: item })) as Any;
+        await resolve(s.store, ctx(), {
+          id: item,
+          decision: "confirm",
+          item_ver: d.item_ver,
+        } as never);
+      }
+      const del = await deleteSource("DELETED 6000 from 11-01");
+      const ch = await changesSince(0);
+      const entry = (ch.changes as Any[]).find((e) => e.seq === del.seq);
+      expect(entry?.partially_deleted).toBe(true);
+      expect(daysOf(entry)).not.toContain("2026-11-01");
+      expect(text(ch)).not.toContain("6000");
+    },
+    T,
+  );
+});

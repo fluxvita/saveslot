@@ -1032,39 +1032,73 @@ const giverStates = (
      * (`underGiving`).
      */
     /**
-     * A field cell meeting the day where its item has no end there, recorded by a revoke: cut by the
-     * revoke's interval (03-deletion «版本表», decision §1: "when what is adjacent is a gap left by a
-     * revoke, by that revoke's interval"), its gap since recorded over by another operation. The
-     * revoke's `span/existence/<k>` states the day on the side facing the cell: kept unless that
-     * block or the head's `ops/<i>/valid` is listed by a deletion still pending confirmed after the
-     * cell was recorded.
+     * A field cell meeting the day where its item has no end there, cut by a revoke's interval
+     * (03-deletion «版本表», decision §1: "when what is adjacent is a gap left by a revoke, by that
+     * revoke's interval"), its gap since recorded over by another operation: "an end left by a
+     * revoke whose cell a later write restoring existence has recorded over ... goes with that
+     * revoke request's own interval (a revoke request in effect at the read whose interval states
+     * the day ...)". So any revoke request in effect at `at`, not only one recorded at the cell's
+     * own `rec_from`: the cell outside the gap may have been recorded again later (by a deletion's
+     * replay, say). In effect: the latest giving of its `existence/<k>` up to `at` (its own
+     * `span/existence/<k>`, or a deletion's or cancellation's restatement of it) is `applied`, and
+     * its interval states the day on the side facing the cell (the cell ends where the gap starts,
+     * or starts where it ends). Kept unless that block or the head's `ops/<i>/valid` is listed by a
+     * deletion still pending confirmed after the giving.
      */
-    const revokeCut = async (c: EndCellRow): Promise<Giving> => {
+    const revokeCut = async (at: number, c: EndCellRow): Promise<Giving> => {
       if (day === null || c.field_id === "existence") return "none";
       const side = c.vf === day ? "to" : c.vt === day ? "from" : undefined;
       if (side === undefined) return "none";
       const r = await tx.query<{
-        seq: unknown;
+        event: unknown;
+        k: number;
+        head: unknown;
+        i: number | null;
         op: unknown;
-        path: string;
-        body: string;
-        t: string;
+        gseq: unknown;
+        gpath: string;
+        status: string | null;
+        valid: string | null;
       }>(
-        `SELECT b.seq, b.op, sp.path, sp.body, t.body AS t FROM log_events b
+        `WITH base AS (
+           SELECT b.seq, b.op, (t.body::jsonb ->> 'op_index')::int AS i FROM log_events b
            JOIN log_content t ON t.seq = b.seq AND t.path = 'target' AND t.body IS NOT NULL
-           JOIN log_content sp ON sp.seq = b.seq AND sp.path ~ '^span/existence/[0-9]+$' AND sp.body IS NOT NULL
-         WHERE b.type = 'write.base' AND b.target_row = $1 AND b.op = $2
-           AND t.body::jsonb ->> 'intent' = 'revoke'`,
-        [ENTITY, Number(c.rec_from)],
+             AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'cause' = 'request'
+           WHERE b.type = 'write.base' AND b.target_row = $1 AND b.op <= $2
+         )
+         SELECT * FROM (
+           SELECT b.seq AS event, split_part(x.path, '/', 2)::int AS k, b.op AS head, b.i,
+                  b.op, b.seq AS gseq, 'span/' || x.path AS gpath,
+                  x.body::jsonb ->> 'status' AS status,
+                  (SELECT sp.body::jsonb -> 'valid' FROM log_content sp
+                    WHERE sp.seq = b.seq AND sp.path = 'span/' || x.path)::text AS valid
+           FROM base b JOIN log_content x ON x.seq = b.seq AND x.path ~ '^existence/[0-9]+$'
+             AND x.body IS NOT NULL
+           UNION ALL
+           SELECT b.seq, (rc.body::jsonb ->> 'existence')::int, b.op, b.i, re.op, rc.seq, rc.path,
+                  rc.body::jsonb ->> 'status', (rc.body::jsonb -> 'valid')::text
+           FROM log_events re
+           JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+             AND rc.body::jsonb ? 'existence'
+           JOIN base b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
+           WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $2
+             AND NOT (re.type = 'deletion.confirmed' AND EXISTS (
+                SELECT 1 FROM deletions cd JOIN log_content ct ON ct.path = 'target'
+                  AND ct.body::jsonb ->> 'deletion' = cd.id
+                JOIN log_events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
+                WHERE cd.confirmed_seq = re.seq AND cd.state = 'cancelled' AND ce.op <= $2))
+         ) g ORDER BY g.op, g.gseq`,
+        [ENTITY, at],
       );
       let out: Giving = "none";
-      for (const x of r.rows) {
-        const v = (JSON.parse(x.body) as { valid?: { from?: string; to?: string } }).valid;
-        if (v?.[side] !== day) continue;
-        const i = (JSON.parse(x.t) as { op_index?: number }).op_index ?? 0;
+      for (const key of new Set(r.rows.map((x) => `${Number(x.event)}/${x.k}`))) {
+        const last = r.rows.filter((x) => `${Number(x.event)}/${x.k}` === key).at(-1);
+        if (last === undefined || last.status !== "applied" || last.valid === null) continue;
+        const v = JSON.parse(last.valid) as { from?: string; to?: string };
+        if (v[side] !== day) continue;
         const listed =
-          (await listedAfter(Number(x.seq), x.path, Number(c.rec_from))) ||
-          (await listedAfter(Number(x.op), `ops/${i}/valid`, Number(c.rec_from)));
+          (await listedAfter(Number(last.gseq), last.gpath, Number(last.op))) ||
+          (await listedAfter(Number(last.head), `ops/${last.i ?? 0}/valid`, Number(last.op)));
         out = either(out, listed ? "removed" : "kept");
       }
       return out;
@@ -1078,7 +1112,7 @@ const giverStates = (
         out = either(out, g);
         if (g === "none" && c.field_id === "existence" && c.revoked === true) lent.push(c);
         if (g === "none" && c.src_event !== null) {
-          const cut = await revokeCut(c);
+          const cut = await revokeCut(at, c);
           if (cut === "kept") return "kept";
           out = either(out, cut);
         }
@@ -1819,6 +1853,221 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       await listedBy(cancelled, "restated/9", d2 + 100);
       await listedBy(d1, "restated/1", d2 + 100);
       expect((await bAsOf(d2)).values).toContain("1");
+    },
+  );
+
+  // The days check (`changesDaysInAsOf`) on three samples of the property, as it built them.
+  it.runIf(isState)(
+    "the days check: a kept revoke request gives the day it cut a field at, the cut cell recorded again by a later operation (fixed sample)",
+    async () => {
+      // Seed 1 (path 34:0:0:0:0:0:0:0:0:7:6:6:7:9:9:9:11:1:2:7:1:9:9:9:9:9:12:38:14:12:10:10:13:10:13:10:3:3:4):
+      // an insert from 10-01 (#10); a revoke 11-03..11-09, its interval its own source (#20); a
+      // candidate 11-01..11-07 of f2 only, taken on existence (#30, #40): existence restored over
+      // 11-03..11-07, f3 cut at 11-03; f2 from 11-01 (#50). #10 deleted and cancelled, the revoke's
+      // source deleted and cancelled, #50 deleted. At that deletion `as_of` gives 11-03 (f3 "a" to
+      // no value): only the revoke states it, kept, and the f3 cell ending there was recorded again
+      // by the cancellation, not by the revoke (03-deletion «版本表», "a revoke request in effect at
+      // the read whose interval states the day"). The check looked for the revoke at the cell's
+      // own operation only.
+      await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "revoke",
+            op: 20,
+            event: 21,
+            seen: 10,
+            valid: {
+              from: { mode: "given", value: "2026-11-03" },
+              to: { mode: "given", value: "2026-11-09" },
+            },
+            validSources: ["S20"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 10,
+            valid: {
+              from: { mode: "given", value: "2026-11-01" },
+              to: { mode: "given", value: "2026-11-07" },
+            },
+            fields: { f2: { value: "2", sources: ["S30"] } },
+          },
+          {
+            kind: "resolve",
+            op: 40,
+            event: 41,
+            decision: "take_candidate",
+            candidates: [31],
+            take: 31,
+            unit: "existence",
+          },
+          {
+            kind: "write",
+            op: 50,
+            event: 51,
+            seen: 40,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S3"], explicit: false } },
+            acknowledge: ["overwrite"],
+          },
+        ] as Op[],
+        [],
+        [724755868, 985056087, 1381176205],
+        1415236036,
+      );
+    },
+  );
+
+  it.runIf(isState)(
+    "the days check: a revoke over no existence gives no day only a removed write states, the side after not meeting it (fixed sample)",
+    async () => {
+      // Seed 42 (path 2:0:0:0:0:0:0:0:0:0:2:1:1:4:4:2:2:2:2:3:4:9:7:7:8:2:2:2:4:2:2:6:4:6:8:5:4:3:2:3:23):
+      // the row from 11-05 (#10); a revoke 11-01..11-03 (#60) over no existence, so with no cell;
+      // f2 from 11-01 (#70), its interval its own source, which is deleted. The deletion's entry
+      // gives the removed stretch's start 11-01, which only #70 states (the f3 cell no contribution
+      // gave starts there because #70's existence does); `as_of` leaves it out at #70 and at the
+      // deletion. Red until the kernel's `cutVotes` counts a revoke only where a cell of the side
+      // read meets the day (interval-ends-changes.test.ts, "a revoke over no existence").
+      await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-11-05" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            valid: {
+              from: { mode: "given", value: "2026-11-05" },
+              to: { mode: "given", value: "2026-11-09" },
+            },
+            fields: { f3: { value: "b", sources: ["S20"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 10,
+            valid: {
+              from: { mode: "given", value: "2026-11-01" },
+              to: { mode: "given", value: "2026-11-07" },
+            },
+            fields: { f3: { value: "c", sources: ["S30"] } },
+          },
+          {
+            kind: "resolve",
+            op: 50,
+            event: 51,
+            decision: "take_candidate",
+            candidates: [31],
+            take: 31,
+            unit: "f3",
+          },
+          {
+            kind: "revoke",
+            op: 60,
+            event: 61,
+            seen: 50,
+            valid: {
+              from: { mode: "given", value: "2026-11-01" },
+              to: { mode: "given", value: "2026-11-03" },
+            },
+            validSources: ["S1"],
+          },
+          {
+            kind: "write",
+            op: 70,
+            event: 71,
+            seen: 60,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S4"], explicit: false } },
+            acknowledge: ["overwrite"],
+          },
+        ] as Op[],
+        [],
+        [713278150],
+        268435328,
+      );
+    },
+  );
+
+  it.runIf(isState)(
+    "the days check: a revoke whose cell a deletion's replay took away gives no day only a removed write states (fixed sample)",
+    async () => {
+      // Seed 777777 (path 15:0:0:0:0:0:0:0:0:0:0:0:0:4:4:4:4:6:9:14:12:14:15:11:6:6:11:13:13:10):
+      // an insert from 10-01 (#10); a revoke 11-03..11-09 (#20); a candidate 11-05..11-07 (#30);
+      // f2 11-07..11-09 awaiting (#40), its interval its own source. #10 deleted: the replay leaves
+      // the row only 11-05..11-09, the revoke with no cell; #40's interval source deleted: the
+      // deletion's entry gives the removed stretch's end 11-09, which only #40 (and that first
+      // deletion's results, listed) states. Same cause as the sample above: the side after the
+      // deletion has nothing at 11-09, and the revoke votes there all the same.
+      await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "revoke",
+            op: 20,
+            event: 21,
+            seen: 10,
+            valid: {
+              from: { mode: "given", value: "2026-11-03" },
+              to: { mode: "given", value: "2026-11-09" },
+            },
+            validSources: ["S20"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 10,
+            valid: {
+              from: { mode: "given", value: "2026-11-05" },
+              to: { mode: "given", value: "2026-11-07" },
+            },
+            fields: { f2: { value: "2", sources: ["S30"] }, f3: { value: "b", sources: ["S30"] } },
+          },
+          {
+            kind: "write",
+            op: 40,
+            event: 41,
+            seen: 30,
+            valid: {
+              from: { mode: "given", value: "2026-11-07" },
+              to: { mode: "given", value: "2026-11-09" },
+            },
+            fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+          },
+        ] as Op[],
+        [],
+        [0, 174608922, 0],
+        61580720,
+      );
     },
   );
 
