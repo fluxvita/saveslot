@@ -55,6 +55,8 @@ export const TESTED = [
   "packages/daemon/src/server-contract.test.ts",
   // Two processes of one build on one tenant, the newer upgrading its storage format, over HTTP.
   "packages/daemon/src/tenant-format-two-processes.test.ts",
+  // A tenant's failed storage format upgrade backing off in the server, over HTTP.
+  "packages/daemon/src/upgrade-backoff.test.ts",
   // The previous release and this build on one control database and one cell (the previous
   // release installed where SAVESLOT_TEST_PREVIOUS says; skipped without it, but in CI).
   "packages/daemon/src/previous-release.test.ts",

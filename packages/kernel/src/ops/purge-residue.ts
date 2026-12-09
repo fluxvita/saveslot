@@ -32,16 +32,7 @@ import {
 } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
-
-/** First wait before trying again after a clean-up that was not done (02 §7 «物理删除按时执行»). */
-export const RESIDUE_RETRY_FIRST_MS = 60_000;
-/** Longest wait between two tries. */
-export const RESIDUE_RETRY_MAX_MS = 3_600_000;
-
-/** The wait after one that was `previous` (none: the first); doubling, at most the longest. */
-export function nextResidueDelay(previous: number | null): number {
-  return previous === null ? RESIDUE_RETRY_FIRST_MS : Math.min(previous * 2, RESIDUE_RETRY_MAX_MS);
-}
+import { nextRetryDelay } from "./retry.ts";
 
 /**
  * Each kernel table of the storage format, for the residue clean-up: `purge` when a tombstone
@@ -251,7 +242,7 @@ export async function runResidueCleanUp(
       detail = { step: e.step, ...(e.missing.length > 0 ? { missing: e.missing } : {}) };
     }
     const delayMs =
-      why === "purge_permission" ? null : nextResidueDelay(state.notDone?.delayMs ?? null);
+      why === "purge_permission" ? null : nextRetryDelay(state.notDone?.delayMs ?? null);
     const notDone: ResidueNotDone = {
       fromSeq: plan.fromSeq,
       why,
