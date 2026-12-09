@@ -12,6 +12,7 @@ import {
   confirmDeletion,
   createOpsContext,
   createTenant,
+  executeDeletion,
   history,
   pending,
   previewDeletion,
@@ -2071,6 +2072,54 @@ describe("changes: a revoke taken away, its gap since restored by a write of one
       const r = await changesSince(0);
       expect(daysOf(r)).not.toContain("2026-11-10");
       expect(entryAt(r, deletion)?.partially_deleted).toBe(true);
+    },
+    T,
+  );
+});
+
+describe("changes: an executed deletion's entry at c, another deletion pending", () => {
+  it(
+    "the stretches at c give no day only the pending deletion's content states",
+    async () => {
+      // 5000 from 10-01; a note from 10-15 (S1); 4000 for 11-10..11-20 (S2). S1 deleted, then S2;
+      // the first deletion executed. Its entry at c gives the fields' stretches after it, each end
+      // judged as any entry's (03-deletion «版本表»): 11-10 and 11-20 only S2 states, and S2's
+      // deletion is pending, so they are not given, as as_of at that operation leaves them out.
+      const a = await w("5000 from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const n1 = await w("DEL1 a note from 10-15", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-15",
+        set: { note: "x" },
+      });
+      await w("DEL2 4000 for 11-10 to 11-20", {
+        intent: "update",
+        entity,
+        ver: n1.ops[0].ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { amount: "4000" },
+      });
+      const d1 = await deleteSource("DEL1 a note from 10-15");
+      await deleteSource("DEL2 4000 for 11-10 to 11-20");
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: d1.deletion.id,
+        now: ctx().now,
+      });
+      const c = d1.seq as number;
+      const r = await changesSince(0);
+      const atC = (r.changes as Any[]).filter((e) => e.seq === c);
+      expect(atC.length).toBeGreaterThan(0);
+      expect(daysOf(atC)).not.toContain("2026-11-10");
+      expect(daysOf(atC)).not.toContain("2026-11-20");
+      expect(daysOf(await asOf(entity, c))).not.toContain("2026-11-10");
     },
     T,
   );

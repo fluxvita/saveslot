@@ -431,13 +431,16 @@ export async function changesInTx(
    * The entry at an end of an erased stretch, in its fixed shape (04-contract «`history`»): at o,
    * `"*"` with `before` only (the row existed before o; `false` when it was revoked then); at c,
    * `"*"` with `after` only and every field with a value then, `after` only (a state entity's by
-   * stretch, `"*"` still one object). None when the row had no cell on that side.
+   * stretch, `"*"` still one object; each stretch's ends judged as any entry's, `validOf`). None
+   * when the row had no cell on that side.
    */
   const erasedEnd = (
     atC: boolean,
     asOf: (s: number) => Cell[],
     op: number,
     options: { readonly decode: typeof decodeOrPlaceholder },
+    endsAsOf: (s: number) => EndCell[],
+    prior: (revoke: EndCell) => readonly EndCell[],
   ): Change["fields"] | undefined => {
     const cells = asOf(atC ? op : op - 1);
     if (cells.length === 0) return undefined;
@@ -460,7 +463,10 @@ export async function changesInTx(
         const list = st.segments.flatMap((g) => {
           const v = g.values[f.id] ?? null;
           const a = v === null ? undefined : side(v);
-          return a === undefined ? [] : [{ after: a, valid: valid(g.from, g.to) }];
+          // Each end judged as any entry's, on the side at c (03-deletion «版本表»).
+          return a === undefined
+            ? []
+            : [{ after: a, valid: validOf([endsAsOf(op)], f.id, g.from, g.to, prior) }];
         });
         if (list.length > 0) fields[f.name] = list;
       }
@@ -504,6 +510,8 @@ export async function changesInTx(
           asOf,
           op,
           options,
+          endsAsOf,
+          prior,
         );
         if (end !== undefined)
           found.push({ op, row, intent: "deletion", fields: end, partial: true });
