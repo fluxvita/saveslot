@@ -1137,7 +1137,7 @@ describe("catalog", () => {
       "not a target",
     ];
     statements.length = 0;
-    expect(await core.linked.catalog("acc_ada", targets)).toEqual([
+    expect(await core.linked.catalog("acc_ada", targets, USER)).toEqual([
       {
         target: targets[0],
         ok: true,
@@ -1159,28 +1159,93 @@ describe("catalog", () => {
     const { sourceAccount, token } = await wearable();
     const target = `cc1:${sourceAccount}/body/heart_rate`;
     await write(core, token, [hrOp("a", "2026-11-30T10:00:00Z", 61)]);
-    expect(await core.linked.catalog("acc_ada", [target])).toMatchObject([{ rows: 1 }]);
+    expect(await core.linked.catalog("acc_ada", [target], USER)).toMatchObject([{ rows: 1 }]);
     await write(core, token, [hrOp("b", "2026-11-30T11:00:00Z", 62)]);
     time.advance(29_999);
     statements.length = 0;
-    expect(await core.linked.catalog("acc_ada", [target])).toMatchObject([{ rows: 1 }]);
+    expect(await core.linked.catalog("acc_ada", [target], USER)).toMatchObject([{ rows: 1 }]);
     expect(statements).toHaveLength(0);
     // Not another account's: the cache is the account's.
-    expect(await core.linked.catalog("acc_bob", [target])).toMatchObject([{ ok: false }]);
+    expect(await core.linked.catalog("acc_bob", [target], USER)).toMatchObject([{ ok: false }]);
     time.advance(1);
-    expect(await core.linked.catalog("acc_ada", [target])).toMatchObject([{ rows: 2 }]);
+    expect(await core.linked.catalog("acc_ada", [target], USER)).toMatchObject([{ rows: 2 }]);
   });
 
   it("reads every time with the cache off", async () => {
     await start({ catalogCacheMs: 0 });
     const { sourceAccount, token } = await wearable();
     const target = `cc1:${sourceAccount}/body/heart_rate`;
-    expect(await core.linked.catalog("acc_ada", [target, target])).toMatchObject([
+    expect(await core.linked.catalog("acc_ada", [target, target], USER)).toMatchObject([
       { rows: 0 },
       { rows: 0 },
     ]);
     await write(core, token, [hrOp("a", "2026-11-30T10:00:00Z", 61)]);
-    expect(await core.linked.catalog("acc_ada", [target])).toMatchObject([{ rows: 1 }]);
+    expect(await core.linked.catalog("acc_ada", [target], USER)).toMatchObject([{ rows: 1 }]);
+  });
+
+  it("leaves out of a connection's figures the rows its read policy holds back, not the fields", async () => {
+    const asked: ReadPolicyInput[] = [];
+    await start({
+      catalogCacheMs: 0,
+      readPolicy: (input) => {
+        asked.push(input);
+        return {
+          withhold: [
+            { from: "2026-11-30T12:00:00Z", reason: "the source's terms keep these from AI" },
+            { fields: ["bpm"], reason: "kept from AI" },
+          ],
+        };
+      },
+    });
+    const { sourceAccount, token } = await wearable();
+    await write(core, token, [
+      hrOp("a", "2026-11-30T10:00:00Z", 61),
+      hrOp("b", "2026-11-30T11:00:00Z", 62),
+      hrOp("c", "2026-11-30T12:00:00Z", 63),
+    ]);
+    const target = `cc1:${sourceAccount}/body/heart_rate`;
+    expect(await core.linked.catalog("acc_ada", [target], AGENT)).toEqual([
+      {
+        target,
+        ok: true,
+        rows: 2,
+        earliest: "2026-11-30T10:00:00.000Z",
+        latest: "2026-11-30T11:00:00.000Z",
+      },
+    ]);
+    expect(asked[0]).toMatchObject({
+      account: "acc_ada",
+      caller: AGENT,
+      sourceAccount,
+      slot: "body",
+      table: "heart_rate",
+    });
+    // A person's own session is not asked about and sees every row.
+    asked.length = 0;
+    expect(await core.linked.catalog("acc_ada", [target], USER)).toMatchObject([
+      { rows: 3, latest: "2026-11-30T12:00:00.000Z" },
+    ]);
+    expect(asked).toHaveLength(0);
+  });
+
+  it("gives a connection nothing of a table whose rows are all held back, from the cache too", async () => {
+    await start({ readPolicy: () => ({ withhold: [{ reason: "kept from AI" }] }) });
+    const { sourceAccount, token } = await wearable();
+    await write(core, token, [hrOp("a", "2026-11-30T10:00:00Z", 61)]);
+    const target = `cc1:${sourceAccount}/body/heart_rate`;
+    expect(await core.linked.catalog("acc_ada", [target], USER)).toMatchObject([{ rows: 1 }]);
+    statements.length = 0;
+    expect(await core.linked.catalog("acc_ada", [target], AGENT)).toEqual([
+      { target, ok: true, rows: 0, earliest: null, latest: null },
+    ]);
+    expect(statements).toHaveLength(0);
+  });
+
+  it("refuses a call without a caller", async () => {
+    await start();
+    await expect(
+      core.linked.catalog("acc_ada", [], undefined as unknown as LinkedCaller),
+    ).rejects.toMatchObject({ status: 400 });
   });
 });
 

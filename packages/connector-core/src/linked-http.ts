@@ -166,7 +166,7 @@ async function read(provider: LinkedProvider, body: Json): Promise<Json> {
 
 async function catalog(provider: LinkedProvider, body: Json): Promise<Json> {
   only(body, ["tenant", "caller", "targets"]);
-  caller(body);
+  const who = caller(body);
   const targets = body["targets"];
   if (!Array.isArray(targets) || targets.length === 0)
     throw bad("targets", "a list of { target, structure_version }");
@@ -176,7 +176,7 @@ async function catalog(provider: LinkedProvider, body: Json): Promise<Json> {
     text(t, "structure_version", `targets/${i}/`);
     return text(t, "target", `targets/${i}/`);
   });
-  const entries = await provider.catalog(tenant(body), names);
+  const entries = await provider.catalog(tenant(body), names, who);
   return {
     outcome: "catalog",
     entries: entries.map((e) =>

@@ -411,7 +411,7 @@ await core.linked.tables(account, sourceAccount, caller, registered?);
 
 ### Catalog figures
 
-`core.linked.catalog(account, targets)` gives, for several targets at once and in their order, `{ target, ok: true, rows, earliest, latest }` (the rows a read can give, the earliest and latest event time) or `{ target, ok: false, code: "link_target_not_found" }`. It reads them in one statement, and answers from what it read for `catalogCacheMs` (30 seconds by default; `0` turns it off): they are hints, not data.
+`core.linked.catalog(account, targets, caller)` gives, for several targets at once and in their order, `{ target, ok: true, rows, earliest, latest }` (the rows a read by `caller` can give, the earliest and latest event time) or `{ target, ok: false, code: "link_target_not_found" }`. It reads them in one statement, and answers from what it read for `catalogCacheMs` (30 seconds by default; `0` turns it off): they are hints, not data. For a connection, `readPolicy` is asked as for a read: rows it holds back are left out of the count and the times (a table held back whole gives 0 rows and no times), so that the figures tell nothing a read would not; fields held back leave them as they are, those rows being read. The policy is asked every time, the cache holding only the whole table's figures.
 
 ### After the person removed a linked table
 

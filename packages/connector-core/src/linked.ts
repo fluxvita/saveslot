@@ -358,8 +358,16 @@ export interface LinkedProvider {
     caller: LinkedCaller,
     registered?: readonly RegisteredLink[],
   ): Promise<ChannelTablesView>;
-  /** Row counts and earliest and latest event times of several linked tables at once, in the order given. */
-  catalog(account: string, targets: readonly string[]): Promise<CatalogEntry[]>;
+  /**
+   * Row counts and earliest and latest event times of several linked tables at once, in the order
+   * given, as `caller` may read them: rows the read policy holds back from a connection are left
+   * out of its counts and times.
+   */
+  catalog(
+    account: string,
+    targets: readonly string[],
+    caller: LinkedCaller,
+  ): Promise<CatalogEntry[]>;
   /**
    * The person removed the linked table `target` points at from `slot`: for a while
    * (`holdAfterRevoke`), a connection adding it to that slot again is refused. A target that points
@@ -449,7 +457,77 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
   const s = ctx.s;
   const hold = options.holdAfterRevoke ?? DEFAULT_HOLD;
   const cacheMs = options.catalogCacheMs ?? DEFAULT_CATALOG_CACHE;
-  const cache = new Map<string, { readonly at: number; readonly entry: CatalogEntry }>();
+  /** The catalog's figures of a whole table, and what the read policy is asked about it. */
+  interface Figures {
+    readonly at: number;
+    readonly entry: CatalogEntry;
+    readonly table?: {
+      readonly source: string;
+      readonly sourceAccount: string;
+      readonly slot: string;
+      readonly name: string;
+      readonly fields: readonly string[];
+      readonly byTime: boolean;
+    };
+  }
+  const cache = new Map<string, Figures>();
+
+  /**
+   * A whole table's figures as `caller` may read them: the read policy's parts that hold back whole
+   * rows (not those holding back fields: those rows are still read) are left out of the count and
+   * the times. Not cached: the policy is asked every time.
+   */
+  const figuresFor = async (
+    account: string,
+    caller: LinkedCaller,
+    f: Figures,
+  ): Promise<CatalogEntry> => {
+    const { entry, table } = f;
+    if (!entry.ok || !table || caller.kind === "user" || !options.readPolicy) return entry;
+    const whole = checkPolicy(
+      await options.readPolicy({
+        account,
+        caller,
+        source: table.source,
+        sourceAccount: table.sourceAccount,
+        slot: table.slot,
+        table: table.name,
+        fields: [...table.fields],
+      }),
+    ).filter((w) => w.fields === undefined);
+    if (whole.length === 0) return entry;
+    if (!table.byTime || whole.some((w) => w.from === undefined && w.to === undefined)) {
+      return { ...entry, rows: 0, earliest: null, latest: null };
+    }
+    const params: unknown[] = [table.sourceAccount, table.slot, table.name];
+    const param = (v: unknown) => `$${params.push(v)}`;
+    const held = whole.map(
+      (w) =>
+        `not (${[
+          ...(w.from === undefined ? [] : [`event_at >= ${toTimestamp(param(w.from))}`]),
+          ...(w.to === undefined ? [] : [`event_at < ${toTimestamp(param(w.to))}`]),
+        ].join(" and ")})`,
+    );
+    const { rows } = await ctx.db.query<{
+      n: string;
+      earliest: string | null;
+      latest: string | null;
+    }>(
+      `select count(*)::text as n, ${epochMs("min(event_at)")} as earliest,
+              ${epochMs("max(event_at)")} as latest
+       from ${s}.records
+       where source_account_id = $1 and slot = $2 and table_name = $3 and event_at is not null
+         and ${held.join(" and ")}`,
+      params,
+    );
+    const r = rows[0];
+    return {
+      ...entry,
+      rows: Number(r?.n ?? 0),
+      earliest: r?.earliest == null ? null : new Date(Number(r.earliest)).toISOString(),
+      latest: r?.latest == null ? null : new Date(Number(r.latest)).toISOString(),
+    };
+  };
 
   const find = async (account: string, parts: TargetParts): Promise<Found | undefined> => {
     const { rows } = await ctx.db.query<{
@@ -860,34 +938,37 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
       return { channel: { sourceAccount, source: sa.source }, tables, registered: checks };
     },
 
-    async catalog(account, targets) {
+    async catalog(account, targets, caller) {
       checkAccount(account);
       if (!Array.isArray(targets)) throw invalid("targets", "targets must be a list");
+      checkCaller(caller, "caller");
       const now = ctx.now().getTime();
-      const out = new Map<string, CatalogEntry>();
+      const out = new Map<string, Figures>();
       const asked: { target: string; parts: TargetParts }[] = [];
       for (const target of new Set(targets)) {
         const hit = cacheMs > 0 ? cache.get(`${account}\n${target}`) : undefined;
         if (hit && now - hit.at < cacheMs) {
-          out.set(target, hit.entry);
+          out.set(target, hit);
           continue;
         }
         const parts = parseTarget(target);
-        if (!parts) out.set(target, { target, ok: false, code: "link_target_not_found" });
-        else asked.push({ target, parts });
+        if (!parts) {
+          out.set(target, { at: now, entry: { target, ok: false, code: "link_target_not_found" } });
+        } else asked.push({ target, parts });
       }
       if (asked.length > 0) {
         // One statement for all of them: each table's records, by the event-time index where
         // the table has a time.
         const { rows } = await ctx.db.query<{
           i: number;
+          source: string | null;
           slot: string | null;
           definition: TableDocument | null;
           n: string | null;
           earliest: string | null;
           latest: string | null;
         }>(
-          `select q.i, t.slot, t.definition, c.n, c.earliest, c.latest
+          `select q.i, a.source, t.slot, t.definition, c.n, c.earliest, c.latest
            from unnest($2::text[], $3::text[], $4::text[]) with ordinality as q(sa, slot, tbl, i)
            left join ${s}.source_accounts a on a.id = q.sa and a.account = $1
            left join ${s}.layout_tables t on t.source_account_id = a.id
@@ -923,12 +1004,29 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
                 latest: r.latest === null ? null : new Date(Number(r.latest)).toISOString(),
               }
             : { target: a.target, ok: false, code: "link_target_not_found" };
-          out.set(a.target, entry);
-          if (cacheMs > 0) cache.set(`${account}\n${a.target}`, { at: now, entry });
+          const figures: Figures =
+            view?.ok && r.definition && r.slot !== null && r.source !== null
+              ? {
+                  at: now,
+                  entry,
+                  table: {
+                    source: r.source,
+                    sourceAccount: a.parts.sourceAccount,
+                    slot: r.slot,
+                    name: r.definition.name,
+                    fields: view.fields.map((f) => f.name),
+                    byTime: view.time.type === "event",
+                  },
+                }
+              : { at: now, entry };
+          out.set(a.target, figures);
+          if (cacheMs > 0) cache.set(`${account}\n${a.target}`, figures);
         }
       }
+      const answered = new Map<string, CatalogEntry>();
+      for (const [target, f] of out) answered.set(target, await figuresFor(account, caller, f));
       return targets.map(
-        (t) => out.get(t) ?? { target: t, ok: false, code: "link_target_not_found" },
+        (t) => answered.get(t) ?? { target: t, ok: false, code: "link_target_not_found" },
       );
     },
 

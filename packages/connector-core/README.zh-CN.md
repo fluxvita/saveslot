@@ -410,7 +410,7 @@ await core.linked.tables(account, sourceAccount, caller, registered?);
 
 ### catalog 现取信息
 
-`core.linked.catalog(account, targets)` 一次给多个 target 的信息，顺序与传入相同：`{ target, ok: true, rows, earliest, latest }`（读得到的行数、最早与最晚的事件时间）或 `{ target, ok: false, code: "link_target_not_found" }`。一条语句读完，`catalogCacheMs` 内（默认 30 秒；`0` 关掉）用读过的结果回答：这些是提示，不是数据。
+`core.linked.catalog(account, targets, caller)` 一次给多个 target 的信息，顺序与传入相同：`{ target, ok: true, rows, earliest, latest }`（`caller` 读得到的行数、最早与最晚的事件时间）或 `{ target, ok: false, code: "link_target_not_found" }`。一条语句读完，`catalogCacheMs` 内（默认 30 秒；`0` 关掉）用读过的结果回答：这些是提示，不是数据。对连接，和读取时一样问 `readPolicy`：被扣下的整行不计入行数和起止时间（整张表都扣下时给 0 行、没有时间），这样这些数字不会透露读取拿不到的东西；只扣字段时不影响，那些行照样读得到。策略每次都问，缓存里只放整张表的数字。
 
 ### 用户删掉外部只读表之后
 
