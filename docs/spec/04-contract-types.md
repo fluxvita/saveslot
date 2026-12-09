@@ -2211,7 +2211,6 @@ Example:
 ### 8.7 `channels.list` / `channels.tables`
 
 Callable by a credential with `saveslot.read` whose range is all slots ([`04-contract.md`](04-contract.md) section 17). The channels of linked tables, both asked of the provider (02-architecture "The provider of linked tables"); they manage and read no data. Every text the provider gives is `UntrustedText`.
-The channels of linked tables: the account's channels, and the tables a channel can give (02-architecture "The provider of linked tables"). Their shapes are those of the provider interface's `channels` and `channel_tables` answers, with the linked tables of this tenant that already point to a table added (`registered`); they manage and read no data. Every text the provider gives is `UntrustedText`.
 
 ```ts
 /** channels.list takes no parameters. */
@@ -2343,8 +2342,7 @@ type ValidationDetailCode =
   | "key_not_applicable"            // a key or its value is used on an inapplicable type or table (such as min on a text field, entity_key on a table that is not a state table, a ref.target that does not match the time type of the target table)
   | "out_of_bounds"                 // a value is out of bounds: min greater than max, beyond the range of the type, scale not within 0–12, too many items or too long
   | "duplicate_entry"               // a repeated item in the same list: a repeated enum value, the same field twice in a key list, one field in two together groups
-  | "timezone_unknown";             // the slot's time zone is unknown: timezone left out, or not a recognized name
-  | "timezone_unknown"              // the slot's timezone is not a recognized time zone name
+  | "timezone_unknown"              // the slot's time zone is unknown: timezone left out, or not a recognized name
   // linked tables (02-architecture "The provider of linked tables"; data model "Changes to linked tables")
   | "link_target_not_found"         // link.target does not exist, or is not this tenant's (path at tables/<i>/link/target); gone at a read is invalid_argument linked_target_not_found
   | "link_refused"                  // a rule of the provider's own about the submitter refused the target; provider_reason is the reason it gave

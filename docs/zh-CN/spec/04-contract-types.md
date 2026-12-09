@@ -2214,7 +2214,6 @@ interface SlotsRemoveResult {
 ### 8.7 `channels.list` / `channels.tables`
 
 有 `saveslot.read`、范围为全部 slot 的凭证可调用（[`04-contract.md`](04-contract.md) 第 17 节）。外部只读表的通道，都问提供方（02-architecture「外部只读表的提供方」）；只管理、不读数据。提供方给的文字都是 `UntrustedText`。
-外部只读表的通道：账户下的通道，与一个通道能给的表（02-architecture「外部只读表的提供方」）。形状与提供方接口的 `channels`、`channel_tables` 应答相同，另加本租户里已经指向它的外部只读表（`registered`）；只管理、不读数据。提供方给的文字都是 `UntrustedText`。
 
 ```ts
 /** channels.list 不带参数。 */
@@ -2346,8 +2345,7 @@ type ValidationDetailCode =
   | "key_not_applicable"            // 键或它的取值用在不适用的类型或表上（如 min 写在 text 字段上、entity_key 写在非状态类表上、ref.target 与目标表的时间类型不符）
   | "out_of_bounds"                 // 取值越界：min 大于 max、超出类型的范围、scale 不在 0–12、个数或长度超限
   | "duplicate_entry"               // 同一个列表里重复的项：枚举值重复、键列表里同一字段出现两次、一个字段进了两个 together 组
-  | "timezone_unknown";             // slot 的时区未知：没写 timezone，或不是认得的时区名
-  | "timezone_unknown"              // slot 的 timezone 不是认得的时区名
+  | "timezone_unknown"              // slot 的时区未知：没写 timezone，或不是认得的时区名
   // 外部只读表（02-architecture「外部只读表的提供方」；data-model「外部只读表的改动」）
   | "link_target_not_found"         // link.target 不存在，或不属于这个租户（path 指到 tables/<i>/link/target）；读时已经没有了报 invalid_argument linked_target_not_found
   | "link_refused"                  // 提供方自己对提交方的规则拒绝了这个指向；provider_reason 是提供方给的原因
