@@ -50,7 +50,7 @@ On Linux the `saveslot` package needs glibc. musl distributions such as Alpine (
 
 ## 2. How an agent connects
 
-An agent connects to saveslot through **MCP** (introduced in chapter 1: a general protocol by which an agent calls external tools, supported by agents such as Claude Code and Codex). Once connected, the agent's tool list gains saveslot's group of tools. A tool's name is "group_action": the group is a kind of thing in saveslot and the action follows it (`record_write` writes to records). Hosts show the service's name with a tool, so the names themselves carry no prefix.
+An agent connects to saveslot through **MCP** (introduced in chapter 1: a general protocol by which an agent calls external tools, supported by agents such as Claude Code and Codex). Once connected, the agent's tool list gains saveslot's group of tools. A tool's name is "group_action": the group is a kind of thing in saveslot and the action follows it, one to one with the CLI's commands (`record_write` is `saveslot record write`). Hosts show the service's name with a tool, so the names themselves carry no prefix.
 
 ### The tools
 
