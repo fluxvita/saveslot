@@ -120,6 +120,35 @@ describe("resolveDraftLinks", () => {
     expect(asked).toEqual([]);
   });
 
+  it.each([
+    ["a link not of two strings", { name: "x", kind: "linked", link: { provider: 1 } }],
+    ["no link at all", { name: "x", kind: "linked" }],
+    [
+      "a base table made linked",
+      { id: "t1", name: "runs", kind: "linked", link: { provider: "channels", target: "runs-v1" } },
+    ],
+    [
+      "refresh on one the slot has",
+      linked("sleep-v1", {
+        id: "t2",
+        link: { provider: "channels", target: "sleep-v1", refresh: true },
+      }),
+    ],
+  ])(
+    "%s, by a connection with a limited range: insufficient_scope first, before the compiler's fault (07 «谁能加、删、改指向»)",
+    async (_, table) => {
+      asked.length = 0;
+      const e = await errorOf(
+        run({ tables: [table] }, provider({ outcome: "not_found" }), { kind: "scoped", slots: [] }),
+      );
+      expect(e).toMatchObject({
+        code: "insufficient_scope",
+        detail: { required_scope: "all_slots" },
+      });
+      expect(asked).toEqual([]);
+    },
+  );
+
   it("resolved: by the table's path", async () => {
     const r = await run(
       { tables: [linked("steps-v1", { name: "steps" })] },

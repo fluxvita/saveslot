@@ -59,6 +59,37 @@ export function linksToResolve(
   return out;
 }
 
+/**
+ * Whether `document` adds or re-points a linked table, as the range check reads it (07 «外部只读表的
+ * 改动» «谁能加、删、改指向»: before compiling, whatever else is wrong with the draft): an entry of
+ * `kind: "linked"` that the slot does not have as it is, its `link` well formed or not, another
+ * kind of table made linked included.
+ */
+export function addsOrRepointsLinked(
+  document: unknown,
+  current: CompiledSchema | undefined,
+): boolean {
+  if (!isObject(document) || !Array.isArray(document["tables"])) return false;
+  return document["tables"].some((t) => {
+    if (!isObject(t) || t["kind"] !== "linked") return false;
+    const id = t["id"];
+    const name = t["name"];
+    const was = current?.tables.find((x) =>
+      typeof id === "string"
+        ? x.id === id
+        : typeof name === "string" && fold(x.name) === fold(name),
+    );
+    if (was?.kind !== "linked") return true;
+    const link = t["link"];
+    return (
+      !isObject(link) ||
+      link["provider"] !== was.link.provider ||
+      link["target"] !== was.link.target ||
+      link["refresh"] === true
+    );
+  });
+}
+
 /** Who submits, as a provider is told: a user session or a connection, and its range. */
 export function callerOf(actor: string, visibility: Visibility): LinkedCaller {
   return {
@@ -83,14 +114,16 @@ export async function resolveDraftLinks(o: {
   readonly actor: string;
   readonly visibility: Visibility;
 }): Promise<ReadonlyMap<string, LinkedResolution>> {
-  const links = linksToResolve(o.document, o.current);
-  if (links.length === 0) return new Map();
-  if (o.visibility.kind !== "all")
+  // The range first, for every draft that adds or re-points one (07 «谁能加、删、改指向»), a link
+  // the compiler would refuse included: a limited submitter learns that before any other fault.
+  if (o.visibility.kind !== "all" && addsOrRepointsLinked(o.document, o.current))
     throw new SchemaDraftError(
       "insufficient_scope",
       "adding or re-pointing a linked table needs every slot in range",
       { required_scope: "all_slots" },
     );
+  const links = linksToResolve(o.document, o.current);
+  if (links.length === 0) return new Map();
   const r = await resolveLinks({
     providers: o.providers,
     tenant: o.tenant,
