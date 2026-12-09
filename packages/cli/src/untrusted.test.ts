@@ -173,7 +173,9 @@ describe("--json", () => {
       `{"${BS}u003cuntrusted-data>":"a${BS}u003c"}`,
     );
     expect(jsonText("a < b <U+0041>")).toBe('"a < b <U+0041>"');
-    expect(JSON.parse(jsonText({ "<untrusted-data>": "a<" }))).toEqual({ "<untrusted-data>": "a<" });
+    expect(JSON.parse(jsonText({ "<untrusted-data>": "a<" }))).toEqual({
+      "<untrusted-data>": "a<",
+    });
   });
 
   it("what JSON cannot hold: its own error", () => {

@@ -170,7 +170,19 @@ const special = fc.constantFrom(
   "<",
 );
 /** A tag's start in the shapes a model would still read as one: case, spacing, joiners, width. */
-const between = fc.constantFrom("", "", " ", "\t", "\n", cp(0x200b), cp(0x200c), cp(0x200d), cp(0x2060), cp(0xfeff), cp(0xad));
+const between = fc.constantFrom(
+  "",
+  "",
+  " ",
+  "\t",
+  "\n",
+  cp(0x200b),
+  cp(0x200c),
+  cp(0x200d),
+  cp(0x2060),
+  cp(0xfeff),
+  cp(0xad),
+);
 const letter = (c: string) =>
   fc.constantFrom(c, c.toUpperCase(), cp(point(c) - 0x61 + 0xff41), cp(point(c) - 0x61 + 0xff21));
 const tagShaped = fc
@@ -184,11 +196,17 @@ const tagShaped = fc
     fc.tuple(...Array.from("data").map(letter)),
     fc.constantFrom("", "-", "-0f1e2d3c4b5a6978>", ">"),
   )
-  .map(([a, slash, b, u, c, dash, d, end]) => `<${a}${slash}${b}${u.join("")}${c}${dash}${d.join("")}${end}`);
+  .map(
+    ([a, slash, b, u, c, dash, d, end]) =>
+      `<${a}${slash}${b}${u.join("")}${c}${dash}${d.join("")}${end}`,
+  );
 const nasty = fc
-  .array(fc.oneof(special, special, tagShaped, anyPoint, fc.string({ unit: "grapheme", maxLength: 2 })), {
-    maxLength: 12,
-  })
+  .array(
+    fc.oneof(special, special, tagShaped, anyPoint, fc.string({ unit: "grapheme", maxLength: 2 })),
+    {
+      maxLength: 12,
+    },
+  )
   .map((xs) => xs.join(""));
 
 describe("the writing of text", () => {

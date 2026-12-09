@@ -169,7 +169,11 @@ describe("escaping (05 §4.1, §5)", () => {
       `<${cp(0x200d)}/untrusted-data-${M}>`,
       `${esc(0x3c)}${cp(0x200d)}/untrusted-data-${M}>`,
     ],
-    ["full-width letters", `<${cp(0xff55)}ntrusted-data>`, `${esc(0x3c)}${cp(0xff55)}ntrusted-data>`],
+    [
+      "full-width letters",
+      `<${cp(0xff55)}ntrusted-data>`,
+      `${esc(0x3c)}${cp(0xff55)}ntrusted-data>`,
+    ],
     ["a full-width `<`, whatever follows", `${cp(0xff1c)}b`, `${esc(0xff1c)}b`],
     ["the text ends while a tag could still begin", "a</untr", `a${esc(0x3c)}/untr`],
   ])("a `<` that would begin a tag or ends the text is escaped: %s", (_, s, w) => {
