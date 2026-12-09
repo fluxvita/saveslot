@@ -513,7 +513,7 @@ Beyond the tables, fields, types, descriptions and derivation rules the "Catalog
   One `sql` may reference tables of several slots in the visible range: it is read-only and involves no version ownership or atomicity, and the result gives the schema version per slot. Derivation rules and `ref` fields still do not cross slots.
   - **The main line of defense is at the saveslot layer**: libpg_query (PostgreSQL's own parser) parses it into a syntax tree, and statements, nodes and functions are validated against allowlists,
     explicitly forbidding `SET` / `RESET` / `set_config()` / `COPY` / `DO` and all DDL / DML; table names are rewritten to point at the physical tables of that user at the current version; a single statement.
-  - **The second line of defense** (native PostgreSQL): a non-superuser read-only role, a read-only transaction, `statement_timeout`.
+  - **The second line of defense** (native PostgreSQL): a read-only transaction, a `statement_timeout` per call, `search_path` fixed to contain only `pg_catalog`. There is no separate read-only role (architecture §7).
   - **On PGlite**: the role can be escaped with `SET ROLE` and `statement_timeout` does not take effect (measured), so it relies only on the syntax-tree allowlist;
     queries and writes are queued in that dedicated DB Worker, and a timeout can only terminate the whole Worker (the cost is in architecture §7), so the main line of defense is admission estimation beforehand and rejection at compile time.
   - The result is wrapped in an untrusted-data boundary, to guard against prompt injection.
