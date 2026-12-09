@@ -30,7 +30,7 @@ The terms in the diagram (idempotent waiting, handles, control-plane storage, `o
 | **Kernel** | The code that holds the data rules. The log, `apply`, conflict judgement and the computation of deletion results are all here | Turns "lunch 45" into the four events #21–#24 and applies them to the tables |
 | **Service layer** | Answers "who is calling, what can they do, which slots can they see", and handles matters of call experience | Recognizes that this call comes from connection A, that A has write permission and can see `ledger` |
 | **Operation contract** | A definition independent of the transport: which operations exist, what parameters each takes, what result it returns, what errors it reports | The shape of the parameters and the receipt of the `write` operation |
-| **Surface** | Carries the contract onto some concrete way of connecting | An agent calls `record_write` through MCP; a person types `saveslot query` in a terminal |
+| **Surface** | Carries the contract onto some concrete way of connecting | An agent calls `record_write` through MCP; an agent with a shell runs `saveslot record read` in a terminal |
 
 **The core is the first three: kernel + service layer + operation contract.** Surfaces can be added or removed: HTTP, MCP and CLI all implement the same contract and have equal standing, and adding an App or a developer SDK later is just one more surface. The correctness of saveslot does not depend on any one surface existing; all checks are in the kernel and the service layer.
 

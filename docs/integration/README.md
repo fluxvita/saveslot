@@ -22,7 +22,7 @@ This version has both local mode and server mode. The full list is in [spec `07-
 - Credentials: one for each agent and each program, issued with permissions and a slot scope, and revocable; the slot scope can be changed after it is issued.
 - Writing (including writes by external key, which connectors use), reading, history, viewing and resolving pending items.
 - Structure changes, on a table that has been written to as well (adding or removing a field, tightening a constraint, changing precision or unit: the table is rebuilt once the change is confirmed); changing a slot's policy over HTTP and the command line.
-- **Privacy deletion** by source: a preview first, then the confirmation (over MCP `deletion_preview` and `deletion_apply`; over HTTP `POST /v1/deletions/preview` and `POST /v1/deletions`; on the command line `saveslot delete`). The deleted content can no longer be read at once; within the grace period the deletion can be cancelled, and when it expires the content is erased. Deleting and cancelling need the `saveslot.delete` permission.
+- **Privacy deletion** by source: a preview first, then the confirmation (over MCP `deletion_preview` and `deletion_apply`; over HTTP `POST /v1/deletions/preview` and `POST /v1/deletions`; on the command line `saveslot deletion preview` and `saveslot deletion apply`). The deleted content can no longer be read at once; within the grace period the deletion can be cancelled, and when it expires the content is erased. Deleting and cancelling need the `saveslot.delete` permission.
 - The log: export (optionally with a passphrase), `saveslot import` into an empty tenant (the way from local mode to a server), and `saveslot verify`.
 
 **It does not have yet:**
@@ -130,7 +130,7 @@ Success check: the list has a read other than the self-check. If it does not, ru
 ### 1.6 Stop and clean up
 
 ```sh
-saveslot connections revoke "MacBook · Claude Code"
+saveslot connection revoke "MacBook · Claude Code"
 saveslot stop
 ```
 
@@ -242,7 +242,7 @@ Success check: `rows` contains the row just written, with a `ver`. Send the `ver
 ### 2.6 Stop and clean up
 
 ```sh
-saveslot connections revoke "ledger sync script"
+saveslot connection revoke "ledger sync script"
 saveslot stop
 ```
 
@@ -275,7 +275,7 @@ saveslot connect claude-code --name "iMac · Claude Code" --scope -schema
 
 The first is read-only: removing `write` alone is not enough, since the `schema` left can still create slots. The second lets the agent read and write but not create slots.
 
-**Slot scope** is set with `--slots`. A slot outside the scope looks to that credential as if it did not exist. The scope can be changed afterwards without a new token: `saveslot connections slots "<name>" <slot>,<slot>` (or `--all`); over HTTP it is `PATCH /v1/connections/{id}` with the body `{"slots": [...]}`, accepted from a user session only; it takes effect from the credential's next request. To change permissions, revoke the credential and issue a new one under another name: the name of a revoked connection stays taken, so that in the history one name means one caller.
+**Slot scope** is set with `--slots`. A slot outside the scope looks to that credential as if it did not exist. The scope can be changed afterwards without a new token: `saveslot connection slots "<name>" <slot>,<slot>` (or `--all`); over HTTP it is `PATCH /v1/connections/{id}` with the body `{"slots": [...]}`, accepted from a user session only; it takes effect from the credential's next request. To change permissions, revoke the credential and issue a new one under another name: the name of a revoked connection stays taken, so that in the history one name means one caller.
 
 **Keeping the token:**
 
@@ -286,8 +286,8 @@ The first is read-only: removing `write` alone is not enough, since the `schema`
 **Revoking:**
 
 ```sh
-saveslot connections list
-saveslot connections revoke "ledger sync script"
+saveslot connection list
+saveslot connection revoke "ledger sync script"
 ```
 
 Revocation takes effect at once. It only makes later requests with that credential fail; it deletes no data.
@@ -353,4 +353,4 @@ Sources: [guide chapter 11, section 6](../guide/11-deployment.md#6-export-backup
 
 ## Operating saveslot yourself
 
-Resolving pending items and reading history are done by a person on the command line, which is a separate path (so is deleting, with `saveslot delete`): [guide chapter 11, section 3](../guide/11-deployment.md#3-how-people-use-it-the-command-line).
+Resolving pending items and reading history are done by a person on the command line, which is a separate path (so is deleting, with `saveslot deletion preview` and `saveslot deletion apply`): [guide chapter 11, section 3](../guide/11-deployment.md#3-how-people-use-it-the-command-line).
