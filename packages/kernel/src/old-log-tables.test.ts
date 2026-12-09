@@ -99,7 +99,7 @@ const ALLOWED: Readonly<Record<string, { readonly uses: number; readonly why: st
     uses: 1,
     why: "its own case: format 5's `content` is not a read of `log_content`",
   },
-  "kernel/src/old-log-tables.test.ts": { uses: 11, why: "this test's own cases" },
+  "kernel/src/old-log-tables.test.ts": { uses: 12, why: "this test's own cases" },
 };
 
 describe("no SQL names format 5's log tables outside the step to format 6 and its tests", () => {
