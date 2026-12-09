@@ -71,11 +71,14 @@ export { type SqlInput, type SqlOutput, sqlInTx } from "./read/sql.ts";
 export { decodeColumns } from "./request/index.ts";
 export * from "./store/anchor-conformance.fixture.ts";
 export { scratchAnchorStore } from "./store/anchor-scratch.fixture.ts";
-// An operation's events and their blocks, as receipts read them (store-pglite receipt-blocks.test).
+// An operation's events and their blocks, as receipts read them (store-pglite receipt-blocks.test);
+// and the revokes of an interval in effect by record time, as the reads of ends take them
+// (`revokeItems`, store-pglite interval-ends-as-of.test).
 export {
   READABLE_CONTENT,
   rawContentOf,
   readableContentOf,
+  revokeItems,
 } from "./store/readable-content.ts";
 export { versionOps } from "./store/version-ops.ts";
 // A store of format 6 taken back to the shape of format 5, for the step from 5 to 6 on either

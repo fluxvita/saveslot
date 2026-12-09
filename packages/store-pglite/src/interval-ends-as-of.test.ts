@@ -23,8 +23,9 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { revokeItems } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cancelDeletion } from "./testing/deletion.fixture.ts";
+import { cancelDeletion, confirmDeletion as confirmByFixture } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -991,6 +992,83 @@ describe("whether a removed write's stretch is listed, on a row of two fields", 
       const r = await asOf(entity, x.seq);
       expect(shape(r)).toEqual([["2026-10-01", "2026-11-20", "5000", false]]);
       expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+});
+
+describe("a revoke request's existence restated as dropped", () => {
+  // A deletion's restatement of an item as `dropped` gives it no interval: the item is no longer a
+  // contribution from that deletion on, and the giving before it closes there (09 §5.9
+  // `restated/<k>`; 03-deletion «版本表»). No operation restates a revoke request's existence so in
+  // this version (its interval is the caller's, never resolved away; deleting its words deletes
+  // it), so the restatement is laid onto a fixture deletion of another write on the entity: the
+  // reads of ends must take the revoke as out of effect from there, not run its earlier giving on.
+  it(
+    "the revoke's giving closes at the deletion that restates it as dropped",
+    async () => {
+      const a = await w("5000 from 11-10", {
+        intent: "insert",
+        valid_from: "2026-11-10",
+        set: { amount: "5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r = await w("kept none from 11-01 to 11-03", {
+        intent: "revoke",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+      });
+      const x = await w("DELETED 7000 for 11-20 to 11-25", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: "2026-11-20",
+        valid_to: "2026-11-25",
+        set: { amount: "SECRET-7000" },
+      });
+      const compiled = await compiledOf("budget");
+      const items = (upTo: number) =>
+        s.store.read((tx) => revokeItems(tx, compiled.table.id, [entity], upTo));
+      const before = await items(x.seq);
+      expect(before.map((i) => [i.vf, i.vt, i.rec_to])).toEqual([
+        ["2026-11-01", "2026-11-03", null],
+      ]);
+      // The revoke's own event (its `write.base`), which a restatement names.
+      const event = await s.store.read(async (tx) =>
+        Number(
+          (
+            await tx.query<{ seq: unknown }>(
+              "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
+              [r.seq],
+            )
+          ).rows[0]?.seq,
+        ),
+      );
+      const del = await confirmByFixture(s.store, {
+        slot: compiled.slot,
+        table: compiled.table,
+        row: entity,
+        sources: [(await sourceOf("DELETED 7000 for 11-20 to 11-25")).seq],
+        actor: USER,
+        now: ctx().now,
+        tamper: (b) => {
+          const k = Object.keys(b).filter((p) => p.startsWith("restated/")).length;
+          b[`restated/${k}`] = { event, existence: 0, status: "dropped" };
+        },
+      });
+      const delOp = await s.store.read(async (tx) =>
+        Number(
+          (await tx.query<{ op: unknown }>("SELECT op FROM log_events WHERE seq = $1", [del.self]))
+            .rows[0]?.op,
+        ),
+      );
+      // In effect from the revoke's operation up to the deletion's, and not after it.
+      const after = await items(delOp);
+      expect(after.map((i) => [i.vf, i.vt, i.rec_from, i.rec_to])).toEqual([
+        ["2026-11-01", "2026-11-03", before[0]?.rec_from, delOp],
+      ]);
     },
     T,
   );
