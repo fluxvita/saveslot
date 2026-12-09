@@ -182,6 +182,10 @@ export const TAG_SAMPLES: readonly (readonly [string, readonly number[]])[] = [
   ["<", [0]],
   ["a<", [1]],
   ["<<", [1]],
+  // Only white space after it: the string ends before the name can be read.
+  ["a<  ", [1]],
+  ["a< \n", [1]],
+  ["a< b", []],
   ["<untrusted-data-0f1e2d3c4b5a6978>", [0]],
   ["</untrusted-data-0f1e2d3c4b5a6978>", [0]],
   [`x</untrusted-data-${"7".repeat(32)}>y`, [1]],
