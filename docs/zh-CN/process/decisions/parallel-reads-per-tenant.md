@@ -2,7 +2,7 @@
 
 > 不改事件格式，不改 K1–K14，不改操作契约，不加错误码。改 02-architecture §7 的连接模型、06-cli 4.1 的设置与连接预算。本机模式不变。
 >
-> 状态：草稿。标「待定」的三处等拍板，其余是推荐做法。
+> 状态：草稿。标「待定」的两处（A、B）等拍板，其余是推荐做法。
 
 ## 要解决什么
 
@@ -115,4 +115,4 @@ PGlite 不变：PGlite 是单连接实例，同一个目录不能有第二个实
 
 ## 不在本文
 
-02-architecture §7 与 03-data-model/04-write-and-read 写受限 SQL 在 PostgreSQL 上的第二道防线是「只读角色、只读事务、`statement_timeout`」，而实现里没有单独的只读角色（只读事务与 `statement_timeout` 有）。与本决定无关，另开单跟。
+02-architecture §7 与 03-data-model/04-write-and-read 写受限 SQL 在 PostgreSQL 上的第二道防线是「只读角色、只读事务、`statement_timeout`」，而实现里没有单独的只读角色（只读事务与 `statement_timeout` 有）。与本决定无关，在 #671 跟。
