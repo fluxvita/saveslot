@@ -31,6 +31,7 @@ import {
   derivedSchema,
   fc,
   generatedRule,
+  INPUTS,
   propRuns,
   rule,
   TABLES,
@@ -38,6 +39,13 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 300_000 });
+
+/** `PROP_SEED` fixes the seed (and `PROP_PATH` with it replays one counterexample). */
+const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
+const REPLAY = {
+  ...(SEED !== undefined ? { seed: SEED } : {}),
+  ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
+};
 
 type CompiledBaseTable = (typeof TABLES)[number];
 type FieldValue = DerivedRow["key"][number];
@@ -612,6 +620,37 @@ async function boundRows(
   return attempt("s_log", `SELECT ${cols.join(", ")} FROM (${bound}) AS "r"`);
 }
 
+/**
+ * The bound text's rows with the evaluation's input count. A rule over the whole table gives one
+ * row on each side, and decoding reads that count, which only the evaluation's statement gives
+ * (a value refused there means the count is not 0). A grouped rule's rows have none to carry.
+ */
+function withInputs(
+  bound: readonly Record<string, unknown>[],
+  evaluated: readonly Record<string, unknown>[],
+): readonly Record<string, unknown>[] {
+  if (!evaluated.some((r) => Object.hasOwn(r, INPUTS))) return bound;
+  if (bound.length !== evaluated.length)
+    throw new Error(`${bound.length} rows of the bound text, ${evaluated.length} evaluated`);
+  return bound.map((r, i) => ({ ...r, [INPUTS]: evaluated[i]?.[INPUTS] }));
+}
+
+/**
+ * The bound text, where it is run, decoded as the evaluation's rows were (`evaluated`): what
+ * decoding refuses, `undefined` for nothing. Not run, or refused by the database: `undefined` as
+ * a whole.
+ */
+async function boundRefusal(
+  e: RuleEvaluation,
+  derived: Parameters<typeof boundRows>[0],
+  atRead: boolean,
+  evaluated: readonly Record<string, unknown>[],
+): Promise<{ readonly refused: string | undefined } | undefined> {
+  const asStored = await boundRows(derived, atRead);
+  if (asStored === undefined || "error" in asStored) return undefined;
+  return { refused: decodeRefusal(e, withInputs(asStored.rows, evaluated)) };
+}
+
 describe("A: rewriting keeps the meaning (generated rules)", () => {
   it("over the physical table = the body over the logical table = the bound text, decoded", async () => {
     const counts = {
@@ -660,9 +699,8 @@ describe("A: rewriting keeps the meaning (generated rules)", () => {
         const refused = decodeRefusal(e, phys.rows);
         if (refused !== undefined) {
           counts.dataErrors++;
-          const asStored = await boundRows(derived, atRead);
-          if (asStored !== undefined && !("error" in asStored))
-            expect(decodeRefusal(e, asStored.rows), where).toBe(refused);
+          const bound = await boundRefusal(e, derived, atRead, phys.rows);
+          if (bound !== undefined) expect(bound.refused, where).toBe(refused);
           return;
         }
         if (
@@ -701,7 +739,7 @@ describe("A: rewriting keeps the meaning (generated rules)", () => {
         expect(sorted(got), where).toEqual(sorted(want));
         counts.againstBound++;
       }),
-      { numRuns: propRuns(300) },
+      { numRuns: propRuns(300), ...REPLAY },
     );
     if (process.env["RSQL_FORMS"] !== undefined) console.log(JSON.stringify(counts));
     // Most samples reach the comparison with the bound text; decimal keys (EXTRACT) are run.
@@ -748,6 +786,44 @@ describe("A, a fixed case: a value the field cannot hold", () => {
   });
 });
 
+describe("A, a fixed case: a value the field cannot hold, the bound text run too", () => {
+  it("a whole-table rule not computed when read: the bound text's row is refused alike", async () => {
+    // Found by A (seed 870604338): a sum of products past 18 integer digits, in a rule over the
+    // whole table with no time dependency, so its bound text is run and decoded as well.
+    const g = {
+      sql: "SELECT sum(((distance) * 2000000000) * 2000000000) AS a0, sum(ceil((round((length(feeling))::numeric(24, 4)))::numeric(24, 4))) AS a1, count(DISTINCT route) AS a2 FROM runs",
+      fields: ["a0", "a1", "a2"],
+      timeDependency: "none",
+    } as const;
+    expect(compileDerivedRule(rule(g.sql, [...g.fields], g.timeDependency)).ok).toBe(true);
+    const schema = fromLog(derivedSchema(rule(g.sql, [...g.fields], g.timeDependency)));
+    const derived = schema.tables.find((t) => t.id === "t9");
+    if (derived === undefined || derived.kind !== "derived") throw new Error("no t9");
+    expect(computedAtRead(derived)).toBe(false);
+    const cells = {
+      f1: "2025-12-29",
+      f2: "0.25",
+      f3: null,
+      f4: null,
+      f5: null,
+      f6: null,
+      f7: null,
+      f8: null,
+      f9: null,
+      f10: null,
+      f11: null,
+    };
+    await load(tableOf("t1"), [{ revoked: false, cells }] as never);
+    const e = evaluateRule(schema, "t9");
+    const phys = await attempt("s_phys", e.all.sql, e.all.params);
+    if ("error" in phys) throw new Error("a database error");
+    expect(decodeRefusal(e, phys.rows)).toBe("number_out_of_range");
+    expect(await boundRefusal(e, derived, false, phys.rows)).toEqual({
+      refused: "number_out_of_range",
+    });
+  });
+});
+
 describe("B: the values are the rule's meaning (restricted shapes)", () => {
   it("decoded rows = exact aggregation of the same rows, rounded to each field's precision", async () => {
     const runs = tableOf("t1");
@@ -783,7 +859,7 @@ describe("B: the values are the rule's meaning (restricted shapes)", () => {
         await partitionsAgree(e, out.rows, sql);
         checked++;
       }),
-      { numRuns: propRuns(200) },
+      { numRuns: propRuns(200), ...REPLAY },
     );
     expect(checked).toBeGreaterThan(0);
   });
