@@ -344,7 +344,9 @@ export interface UncelledItem {
     readonly under?: true;
     /**
      * A revoke of an interval in effect, its own cell possibly gone where a later write restored
-     * existence (`revokeItems`): it votes on a point only where nothing else does.
+     * existence (`revokeItems`): it votes on its day beside the other ends there, only where it cut
+     * a field's cell whose item came before it (read/ends.ts `cutVotes`); not on whether a stretch is
+     * listed.
      */
     readonly cut?: true;
     readonly listed: boolean;
@@ -672,7 +674,10 @@ export async function revokeItems(
   return out;
 }
 
-/** The items with no cell of their own that vote on ends: `restoredExistence` and `underItems`. */
+/**
+ * The items with no cell of their own that vote on ends: `restoredExistence`, `underItems` and
+ * `revokeItems`.
+ */
 export async function uncelledItems(
   tx: ReadTx,
   table: string,
