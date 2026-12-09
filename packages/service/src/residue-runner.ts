@@ -17,7 +17,7 @@
 
 import {
   createOpsContext,
-  nextResidueDelay,
+  nextRetryDelay,
   type OpsContext,
   type PurgeResidueResult,
   planOf,
@@ -201,7 +201,7 @@ export class ResidueRunner {
       // Held by another process (or by a tenant whose key it shares): that one runs; this one is
       // tried again, a waiting retry kept as it is.
       if (!this.#retries.has(tenant)) {
-        this.#lockDelay.set(tenant, nextResidueDelay(this.#lockDelay.get(tenant) ?? null));
+        this.#lockDelay.set(tenant, nextRetryDelay(this.#lockDelay.get(tenant) ?? null));
         this.#again(tenant, later(this.#o.now(), this.#lockDelay.get(tenant) as number));
       }
       return { outcome: "busy" };
@@ -270,7 +270,7 @@ export class ResidueRunner {
    * (none known: nothing kept, as none can be named), and tried again after the back-off.
    */
   #failed(tenant: string, fromSeq: number | undefined): void {
-    const delayMs = nextResidueDelay(this.#failDelay.get(tenant) ?? null);
+    const delayMs = nextRetryDelay(this.#failDelay.get(tenant) ?? null);
     this.#failDelay.set(tenant, delayMs);
     const at = this.#o.now();
     const nextAt = later(at, delayMs);

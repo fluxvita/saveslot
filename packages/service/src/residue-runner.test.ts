@@ -6,11 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  type PurgeOutcome,
-  RESIDUE_RETRY_MAX_MS,
-  type TenantStore,
-} from "@fluxvita/saveslot-kernel";
+import { type PurgeOutcome, RETRY_MAX_MS, type TenantStore } from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
@@ -86,7 +82,7 @@ const throwing = (store: TenantStore): TenantStore =>
   }) as TenantStore;
 
 /** The back-off from the first wait, doubling, until it is held at the longest. */
-const BACK_OFF = [60_000, 120_000, 240_000, 480_000, 960_000, 1_920_000, RESIDUE_RETRY_MAX_MS];
+const BACK_OFF = [60_000, 120_000, 240_000, 480_000, 960_000, 1_920_000, RETRY_MAX_MS];
 
 /** A runner over `store`, its scheduled runs kept to be fired by the case. */
 function runnerOver(
@@ -377,8 +373,8 @@ describe("ResidueRunner", () => {
         scheduled[i - 1]?.run();
         await expect.poll(() => scheduled.length).toBe(i + 1);
       }
-      expect(scheduled.map((x) => x.ms)).toEqual([...BACK_OFF, RESIDUE_RETRY_MAX_MS]);
-      expect(runner.notDone(TENANT)).toMatchObject({ delayMs: RESIDUE_RETRY_MAX_MS });
+      expect(scheduled.map((x) => x.ms)).toEqual([...BACK_OFF, RETRY_MAX_MS]);
+      expect(runner.notDone(TENANT)).toMatchObject({ delayMs: RETRY_MAX_MS });
     },
     T,
   );
@@ -393,7 +389,7 @@ describe("ResidueRunner", () => {
         scheduled[i - 1]?.run();
         await expect.poll(() => scheduled.length).toBe(i + 1);
       }
-      expect(scheduled.map((x) => x.ms)).toEqual([...BACK_OFF, RESIDUE_RETRY_MAX_MS]);
+      expect(scheduled.map((x) => x.ms)).toEqual([...BACK_OFF, RETRY_MAX_MS]);
       expect(opened()).toBe(0);
     },
     T,
