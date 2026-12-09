@@ -1357,7 +1357,7 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
       ...(blocked !== undefined ? { deletions: [...blocked.deletions] } : {}),
     });
   }
-  const events = await rowEvents(tx, ctx.table, id);
+  const events = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
   // In the current version's shape, with the constants schema switches gave it.
   const state = stateFromRecord(
     ctx.shape,
