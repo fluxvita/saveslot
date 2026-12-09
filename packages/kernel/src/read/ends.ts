@@ -112,10 +112,6 @@ function vote(
   if (other !== undefined && endsAt(other, start ? "to" : "from", p))
     stated.push(withheld(other, start ? "to" : "from"));
   if (stated.length > 0) return stated.every((x) => x);
-  // A revoke covering the stretch from P (a change that took the value away): its own end there.
-  const covering = revokes.find((c) => (start ? c.vf === p : c.vt === p));
-  if (covering !== undefined && endsAt(covering, start ? "from" : "to", p))
-    return withheld(covering, start ? "from" : "to");
   // A gap a revoke leaves next to the stretch: its interval gives the end.
   const gap = revokes.find((c) => (start ? c.vt === p : c.vf === p));
   if (gap !== undefined && endsAt(gap, start ? "to" : "from", p))

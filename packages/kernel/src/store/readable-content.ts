@@ -204,7 +204,11 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
  * contribution gave that a deletion's confirmation or cancellation recorded (from its `results`)
  * has `own` (its ends are the cell's own bounds, resolved, not stated) and `listed`, any block of
  * that event's results for its row and target listed by a deletion still pending confirmed after
- * the cell (more withheld rather than any given). NULL for any other cell no contribution gave,
+ * the cell (more withheld rather than any given). It is found by the operation that recorded the
+ * cell (`rec_from`): a cell of this kind that a later write records again (what is left of it after
+ * a cut) would lose it. This version does not reach that state, as a deletion or cancellation on a
+ * row written after an earlier deletion is refused (`ops_after_deletion`); to be revisited when
+ * that is allowed. NULL for any other cell no contribution gave,
  * and for every cell when `withholding` is false (no deletion was ever confirmed: nothing is
  * withheld).
  */
