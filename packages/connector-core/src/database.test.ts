@@ -155,7 +155,7 @@ describe("migrating", () => {
       { id: "sa_1" },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 4 },
+      { version: 5 },
     ]);
   });
 
@@ -196,7 +196,34 @@ describe("migrating", () => {
       { n: 0 },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 4 },
+      { version: 5 },
+    ]);
+  });
+
+  it("upgrades version 4: a table of the linked tables the person removed, records untouched", async () => {
+    const pg = new PGlite();
+    const db = pgliteDatabase(pg);
+    await migrate(db, "connector_core", keyed);
+    await db.query(
+      "insert into connector_core.source_accounts values ('sa_1', 'acc_ada', 'hc', now())",
+    );
+    await db.query("insert into connector_core.layouts values ('sa_1', 'health', 'UTC', now())");
+    await db.query(
+      `insert into connector_core.records (source_account_id, slot, table_name, record_key, data, digest, deleted, seq, updated_at)
+       values ('sa_1', 'health', 'sleep', '["n1"]', '{"record_id":"n1"}', 'd1', false, 1, now())`,
+    );
+    // As version 4 left it: no table of removed linked tables.
+    await db.query("drop table connector_core.linked_revocations");
+    await db.query("update connector_core.meta set version = 4");
+    await migrate(db, "connector_core", keyed);
+    expect(
+      (await db.query("select count(*)::int as n from connector_core.linked_revocations")).rows,
+    ).toEqual([{ n: 0 }]);
+    expect((await db.query("select record_key, data from connector_core.records")).rows).toEqual([
+      { record_key: '["n1"]', data: { record_id: "n1" } },
+    ]);
+    expect((await db.query("select version from connector_core.meta")).rows).toEqual([
+      { version: 5 },
     ]);
   });
 
@@ -204,10 +231,10 @@ describe("migrating", () => {
     const pg = new PGlite();
     const db = pgliteDatabase(pg);
     await migrate(db, "connector_core", keyed);
-    await db.query("update connector_core.meta set version = 5");
-    await expect(migrate(db, "connector_core", keyed)).rejects.toThrow(/newer version \(5\)/);
+    await db.query("update connector_core.meta set version = 6");
+    await expect(migrate(db, "connector_core", keyed)).rejects.toThrow(/newer version \(6\)/);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 5 },
+      { version: 6 },
     ]);
   });
 
@@ -369,7 +396,7 @@ describe("migrating to records in the clear (version 4)", () => {
       },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 4 },
+      { version: 5 },
     ]);
     const { rows: columns } = await db.query<{ data_type: string }>(
       `select data_type from information_schema.columns
@@ -440,7 +467,7 @@ describe("migrating to records in the clear (version 4)", () => {
     const empty = await version3();
     await createConnectorCore({ database: empty, ...zeros }).migrate();
     expect((await empty.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 4 },
+      { version: 5 },
     ]);
     const deletedOnly = await version3();
     await put(deletedOnly, [["sleep", "n1", null]]);
@@ -530,6 +557,7 @@ async function columns(db: CoreDatabase) {
 
 /** Turns a database this build migrated back into what version 3 left: records sealed, as text. */
 async function asVersion3(db: CoreDatabase): Promise<void> {
+  await db.query("drop table connector_core.linked_revocations");
   await db.query("drop index connector_core.records_by_event_at");
   await db.query("alter table connector_core.records drop column event_at");
   await db.query(

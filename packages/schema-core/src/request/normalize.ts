@@ -32,11 +32,11 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, isId } from "@fluxvita/saveslot-contract-core";
+import { instantText, parseDateTime, validDate } from "../shared/times.ts";
 import { dateInZone, nextDay, startOfDay } from "../time/zone.ts";
 import { echoName, echoPath, fold, nearest, qualifiedTable, splitTableName } from "./names.ts";
 import { isJsonNumber } from "./number.ts";
 import { get, has, isDenseArray, isObj, keysOf, type Obj } from "./own.ts";
-import { instantText, parseDateTime, validDate } from "./times.ts";
 import type {
   ChangedFields,
   EvidenceSegment,

@@ -5,8 +5,10 @@
 
 import { randomBytes } from "node:crypto";
 import type { CoreDatabase } from "./database.ts";
-import { epochMs, MIN_INSTANT, parseInstant, toTimestamp } from "./event-time.ts";
+import { epochMs, instantMs, timeRange, toTimestamp } from "./event-time.ts";
 import { handleGateway } from "./gateway.ts";
+import { createLinkedProvider, type LinkedOptions, type LinkedProvider } from "./linked.ts";
+import { handleLinked } from "./linked-http.ts";
 import { type Context, CoreError, isObject, type TableDocument } from "./model.ts";
 import { migrate, SCHEMA_NAME } from "./schema.ts";
 import { digest, newId, sealer } from "./seal.ts";
@@ -34,6 +36,8 @@ export interface ConnectorCoreOptions {
   readonly onSynced?: (event: SyncedEvent) => void;
   /** A sync that failed; it is tried again on the next change or catch-up. */
   readonly onSyncError?: (subscription: string, error: unknown) => void;
+  /** What the host gives the functions that serve linked tables (`linked`); all of it optional. */
+  readonly linked?: LinkedOptions;
 }
 
 export interface SyncedEvent {
@@ -251,6 +255,12 @@ export interface ConnectorCore {
     account: string,
     sourceAccount: string,
   ): Promise<{ readonly connections: readonly string[] }>;
+  /**
+   * Serves a slot's linked tables from what the account's channels reported (linked.ts); `handle`
+   * answers saveslot's calls of the provider interface over HTTP (linked-http.ts): mount it where
+   * saveslot reaches the provider.
+   */
+  readonly linked: LinkedProvider & { handle(request: Request): Promise<Response> };
 }
 
 export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCore {
@@ -380,7 +390,13 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
     }));
   };
 
+  const provider = createLinkedProvider(ctx, options.linked);
   return {
+    linked: {
+      ...provider,
+      handle: (request) => handleLinked(provider, options.linked?.key, request),
+    },
+
     migrate: () => migrate(ctx.db, s, ctx.sealer),
 
     async handle(request) {
@@ -842,48 +858,4 @@ function readCursor(
     });
   }
   return { key: parsed["k"], at: typeof parsed["w"] === "number" ? parsed["w"] : undefined };
-}
-
-/** Epoch milliseconds of an instant PostgreSQL keeps (a `Date` cannot go past its latest). */
-function instantMs(v: unknown): v is number {
-  return Number.isSafeInteger(v) && (v as number) >= MIN_INSTANT && (v as number) <= 8.64e15;
-}
-
-/** The range of event time `records` is given, checked: its ends in epoch milliseconds. */
-function timeRange(
-  time: unknown,
-  table: TableDocument,
-): { from: number | undefined; to: number | undefined } {
-  const refuse = (message: string): never => {
-    throw new CoreError(400, "invalid_argument", message, { reason: "time" });
-  };
-  if (!isObject(time) || time instanceof Date) {
-    return refuse("time must be a range: { from?, to? }");
-  }
-  // A misspelled end would otherwise read as an open one, and give more than was asked for.
-  const unknown = Object.keys(time).filter((k) => k !== "from" && k !== "to");
-  if (unknown.length > 0) {
-    return refuse(`time takes from and to only, not ${unknown.join(", ")}`);
-  }
-  if (table.time.type !== "event") {
-    return refuse(`the table ${table.name} is not an event table: its records have no event time`);
-  }
-  const end = (name: "from" | "to"): number | undefined => {
-    const v = time[name];
-    if (v === undefined) return undefined;
-    const at =
-      v instanceof Date ? v.getTime() : typeof v === "string" ? parseInstant(v) : undefined;
-    if (at === undefined || !instantMs(at)) {
-      return refuse(
-        `time.${name} must be an instant: a Date, or RFC 3339 text with its offset, to the millisecond`,
-      );
-    }
-    return at;
-  };
-  const from = end("from");
-  const to = end("to");
-  if (from !== undefined && to !== undefined && from > to) {
-    return refuse("time.from is after time.to");
-  }
-  return { from, to };
 }

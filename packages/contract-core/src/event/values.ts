@@ -6,6 +6,8 @@
 // examples type-check as written. Lengths and alphabets cannot be expressed in a type; the runtime
 // predicates below check the full shape.
 
+import type { DateStr, Instant } from "../shared/dates.ts";
+
 // ---------------------------------------------------------------------------------------------
 // Identifiers (§1.4)
 
@@ -66,10 +68,9 @@ export const MAX_EVENT_INTEGER = Number.MAX_SAFE_INTEGER;
 // ---------------------------------------------------------------------------------------------
 // Strings with a fixed syntax (§1.2)
 
-/** UTC instant with millisecond precision: `2026-11-10T04:41:07.123Z`. */
-export type Instant = `${number}-${number}-${number}T${number}:${number}:${number}.${number}Z`;
-/** Calendar date: `YYYY-MM-DD`. */
-export type DateStr = `${number}-${number}-${number}`;
+// `Instant`, `DateStr`, `isInstant` and `isDate` are the workspace's shared source
+// (`shared/contract-values/dates.ts`, built into this package as ../shared/dates.ts).
+export { type DateStr, type Instant, isDate, isInstant } from "../shared/dates.ts";
 /** A point in business time: a date on `date`-granularity tables, an instant on `instant` ones. */
 export type BizPoint = DateStr | Instant;
 /**
@@ -205,8 +206,6 @@ export function hasSlotIdShape(name: string): boolean {
   return SLOT_ID_SHAPE.test(name);
 }
 
-const INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
 /** §1.2 canonical decimal; `-0` is excluded separately. */
 const CANONICAL_DECIMAL_RE = /^-?(0|[1-9][0-9]*)(\.[0-9]*[1-9])?$/;
@@ -216,18 +215,6 @@ const CANONICAL_INTEGER_RE = /^-?(0|[1-9][0-9]*)$/;
  * a caller's JSON number text alike. Exponents are allowed; leading zeros are not.
  */
 const RAW_DECIMAL_RE = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/;
-
-/** A syntactically and calendrically valid UTC instant with millisecond precision. */
-export function isInstant(s: string): boolean {
-  if (!INSTANT_RE.test(s)) return false;
-  const t = Date.parse(s);
-  return Number.isFinite(t) && new Date(t).toISOString() === s;
-}
-
-/** A syntactically and calendrically valid `YYYY-MM-DD` date. */
-export function isDate(s: string): boolean {
-  return DATE_RE.test(s) && isInstant(`${s}T00:00:00.000Z`);
-}
 
 export function isHash(s: string): boolean {
   return HASH_RE.test(s);

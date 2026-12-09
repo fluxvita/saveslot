@@ -18,7 +18,6 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { isDate, isId } from "@fluxvita/saveslot-contract-core";
 import { unitCandidates, unitOf } from "../schema/units.ts";
-import { localYear, zonedText } from "../time/zone.ts";
 import {
   canonical,
   compare,
@@ -31,10 +30,11 @@ import {
   type Rational,
   rationalOf,
   round,
-} from "../values/decimal.ts";
+} from "../shared/decimal.ts";
+import { instantText, parseDateTime, validDate } from "../shared/times.ts";
+import { localYear, zonedText } from "../time/zone.ts";
 import { decimalText } from "./number.ts";
 import { get, has, isObj, keysOf } from "./own.ts";
-import { instantText, parseDateTime, validDate } from "./times.ts";
 import type { ExampleValue, WriteValidationDetail, WriteWarning } from "./types.ts";
 
 /** 10 «字段类型与取值范围»: a decimal's integer part has at most 18 digits. */
