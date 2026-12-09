@@ -116,7 +116,7 @@ const itemKey = (event: unknown, field: string, k: unknown): string => `${event}
 const SOURCE_COLUMNS = `b.row_id, b.event_seq, b.field_id, b.k, b.carried_event, b.carried_field,
        b.carried_k, b.status, b.valid_from, b.valid_to, b.reverted, c.body`;
 const SOURCE_FROM = `FROM base_sources b
-     JOIN events e ON e.seq = b.event_seq
+     JOIN log_events e ON e.seq = b.event_seq
      LEFT JOIN ${READABLE_CONTENT} c ON c.seq = b.event_seq
        AND c.path = 'fields/' || b.field_id || '/' || b.k`;
 

@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { treeDigest, upgradeBackupDir } from "@fluxvita/saveslot-service";
+import { treeDigest, UPGRADE_ROOM_FACTOR, upgradeBackupDir } from "@fluxvita/saveslot-service";
 import { createLocalHome } from "@fluxvita/saveslot-service/testing";
 import type { PgliteBackendOptions } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -191,7 +191,7 @@ describe("the backup before an upgrade", () => {
     try {
       const tail = await st.read((tx) =>
         tx.query<{ seq: unknown; header_hash: string }>(
-          "SELECT seq, header_hash FROM events ORDER BY seq DESC LIMIT 1",
+          "SELECT seq, encode(header_hash, 'hex') AS header_hash FROM log_events ORDER BY seq DESC LIMIT 1",
         ),
       );
       expect({ seq: Number(tail.rows[0]?.seq), hash: tail.rows[0]?.header_hash }).toEqual(
@@ -272,9 +272,9 @@ describe("the backup before an upgrade", () => {
         (h) =>
           onStore(
             join(h, "data"),
-            `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
-             SELECT seq + 1, header, repeat('0', 64), type, actor, at, seq + 1
-             FROM events ORDER BY seq DESC LIMIT 1`,
+            `INSERT INTO log_events (seq, header, header_hash, type, actor, at, op)
+             SELECT seq + 1, header, decode(repeat('0', 64), 'hex'), type, actor, at, seq + 1
+             FROM log_events ORDER BY seq DESC LIMIT 1`,
           ),
       ],
       [
@@ -407,10 +407,12 @@ describe("the backup before an upgrade", () => {
     expect(lineOf(lines, "failed")).toContain("backup=copy_failed code=EIO");
   });
 
-  it("the space check counts the upgrade's own room besides the backup's", async () => {
+  it("the space check counts the upgrade's own room besides the backup's: three data directories", async () => {
     const h = home();
-    const data = bytesOf(join(h, "data"));
-    const backup = data + bytesOf(join(h, "control"));
+    expect(UPGRADE_ROOM_FACTOR).toBe(3);
+    const dataDir = bytesOf(join(h, "data"));
+    const backup = dataDir + bytesOf(join(h, "control"));
+    const data = UPGRADE_ROOM_FACTOR * dataDir;
     const lines: string[] = [];
     // Room for the backup, and for the upgrade but one byte.
     const s = await service(h, [STEP()], lines, { freeBytes: () => backup + data - 1 });

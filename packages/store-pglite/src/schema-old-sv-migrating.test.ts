@@ -83,7 +83,7 @@ const pairs = (base: number, a: Record<string, unknown>, more: Record<string, un
 const begin = (draftId: string, from: number, to: number) =>
   s.store.write(async (tx) => {
     const r = await tx.query<{ header: string; seq: unknown }>(
-      "SELECT header, (SELECT max(seq) FROM events) AS seq FROM events WHERE type = 'schema.compiled' ORDER BY seq DESC LIMIT 1",
+      "SELECT header, (SELECT max(seq) FROM log_events) AS seq FROM log_events WHERE type = 'schema.compiled' ORDER BY seq DESC LIMIT 1",
     );
     const x = r.rows[0] as { header: string; seq: unknown };
     const seq = Number(x.seq) + 1;

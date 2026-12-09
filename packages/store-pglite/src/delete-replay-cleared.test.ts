@@ -89,7 +89,7 @@ const rows = async (q: string, params: unknown[] = []) =>
 const sourceId = async (text: string) =>
   (
     await rows(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${JSON.stringify(text)}%`],
     )

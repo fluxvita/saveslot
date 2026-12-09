@@ -238,8 +238,8 @@ async function cellsOf(table: TableName, id: string, inTx?: ReadTx): Promise<Cel
       no_value_item: boolean | null;
     }>(
       `SELECT ${time}, v.field_id, v.revoked, v.no_value, v.f_f2, v.f_f3,
-         (SELECT e.op FROM events e WHERE e.seq = v.src_event) AS op,
-         EXISTS (SELECT 1 FROM content c WHERE c.seq = v.src_event
+         (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS op,
+         EXISTS (SELECT 1 FROM log_content c WHERE c.seq = v.src_event
                  AND c.path = 'fields/' || v.field_id || '/' || v.src_k::text
                  AND c.body LIKE '%"no_value":true%') AS no_value_item
        FROM "t_${t.id}_v1__ver" v WHERE v.row_id = $1 AND v.rec_to IS NULL`,

@@ -491,7 +491,7 @@ async function readInputs(
     // The definitions of the two versions, and whether the ID is taken.
     const t = p.present["target"] as Obj;
     const r = await tx.query<{ sv: unknown; body: string | null }>(
-      `SELECT v.sv, c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+      `SELECT v.sv, c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.slot_id = $1 AND v.sv IN ($2, $3)`,
       [ev.header["slot"] as string, t["from_version"] as number, t["to_version"] as number],
     );
@@ -516,7 +516,7 @@ async function readInputs(
     // The definition switched to: the slot's `schema.compiled` of this draft and version.
     const t = p.present["target"] as Obj;
     const rows = await tx.query<{ seq: unknown; path: string; body: string | null }>(
-      `SELECT c.seq, c.path, c.body FROM content c JOIN events e ON e.seq = c.seq
+      `SELECT c.seq, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
        WHERE e.slot = $1 AND e.type = 'schema.compiled' AND e.seq < $2
          AND c.path IN ('target', 'compiled', 'changes') ORDER BY c.seq, c.path COLLATE "C"`,
       [ev.header["slot"] as string, ev.seq],
@@ -547,7 +547,7 @@ async function readInputs(
     // A switch from an earlier version: that version's definition, the slot's current one.
     if (switchTo !== undefined && "from_version" in t) {
       const f = await tx.query<{ body: string | null }>(
-        `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+        `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
          WHERE v.slot_id = $1 AND v.sv = $2`,
         [ev.header["slot"] as string, t["from_version"] as number],
       );
@@ -583,7 +583,7 @@ async function readInputs(
     const r = await tx.query<{ current_sv: unknown; body: string | null }>(
       `SELECT s.current_sv, c.body FROM slots s
        LEFT JOIN schema_versions v ON v.slot_id = s.id AND v.sv = s.current_sv
-       LEFT JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       LEFT JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE s.id = $1`,
       [ev.header["slot"] as string],
     );
@@ -614,7 +614,7 @@ async function readInputs(
       op: unknown;
       type: string;
       target_row: string | null;
-    }>(`SELECT seq, op, type, target_row FROM events WHERE seq IN (${params})`, list);
+    }>(`SELECT seq, op, type, target_row FROM log_events WHERE seq IN (${params})`, list);
     const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(
       `SELECT seq, path, body FROM ${rawContentOf("$1")} c`,
       [list] as never,
@@ -711,7 +711,7 @@ async function readDerived(
 ): Promise<DerivedInput | undefined> {
   const slot = ev.header["slot"] as string;
   const cur = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+    `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE v.slot_id = $1 AND v.state = 'current'`,
     [slot],
   );
@@ -819,7 +819,7 @@ async function readDerived(
           await tx.query(
             `SELECT 1 FROM (
                SELECT d.derived_seq FROM derived_reads d
-               JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+               JOIN log_content c ON c.seq = d.derived_seq AND c.path = 'key'
                WHERE d.partition_id = $1 AND d.derived_seq < $2
                ORDER BY d.derived_seq DESC LIMIT 1
              ) h
@@ -856,7 +856,7 @@ async function retiredDerivedOf(
 ): Promise<string[]> {
   if (tables.size === 0) return [];
   const r = await tx.query<{ state: string; body: string | null }>(
-    `SELECT s.state, c.body FROM schema_versions s JOIN content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
+    `SELECT s.state, c.body FROM schema_versions s JOIN log_content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
      WHERE s.slot_id = $1 AND s.state IN ('current', 'retired')`,
     [slot],
   );
@@ -879,7 +879,7 @@ async function retiredDerivedOf(
  * What a `deletion.confirmed` touches (./deletion.ts): every row with an item whose own block it
  * lists or that it restates, and every row its results list, each with its `write.base` events,
  * its source table items, its open version cells and row count. The events' blocks are read from
- * `content` directly, pending ones too: a deletion's rows are rebuilt from every block they have.
+ * `log_content` directly, pending ones too: a deletion's rows are rebuilt from every block they have.
  */
 async function readDeletion(
   tx: ReadTx,
@@ -900,7 +900,7 @@ async function readDeletion(
   }
   if (cancel !== undefined) {
     const r = await tx.query<{ body: string }>(
-      "SELECT body FROM content WHERE seq = $1 AND path LIKE 'restated/%' AND body IS NOT NULL",
+      "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'restated/%' AND body IS NOT NULL",
       [cancel.seq],
     );
     for (const x of r.rows) events.add((JSON.parse(x.body) as Obj)["event"] as Seq);
@@ -915,14 +915,14 @@ async function readDeletion(
   }
   if (events.size > 0) {
     const r = await tx.query<{ target_table: string; target_row: string }>(
-      `SELECT DISTINCT target_table, target_row FROM events
+      `SELECT DISTINCT target_table, target_row FROM log_events
        WHERE type = 'write.base' AND seq = ANY($1)`,
       [[...events]] as never,
     );
     for (const x of r.rows) targets.set(x.target_row, x.target_table);
   }
   const v = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions s JOIN content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
+    `SELECT c.body FROM schema_versions s JOIN log_content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
      WHERE s.slot_id = $1 AND s.state = 'current'`,
     [ev.header["slot"] as string],
   );
@@ -944,7 +944,7 @@ async function readDeletion(
     // The row's writes before this event: a replay appends a batch of events before applying
     // them, so a later write may be in the table already.
     const evs = await tx.query<{ seq: unknown; op: unknown }>(
-      `SELECT seq, op FROM events WHERE type = 'write.base' AND target_table = $1 AND target_row = $2
+      `SELECT seq, op FROM log_events WHERE type = 'write.base' AND target_table = $1 AND target_row = $2
        AND seq < $3 ORDER BY seq`,
       [tableId, rowId, ev.seq],
     );
@@ -1030,7 +1030,7 @@ async function readDeletion(
     const lastRestated = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const contentHeld = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const givers = await tx.query<{ seq: unknown; path: string; body: string }>(
-      `SELECT e.seq, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+      `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
        WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.slot = $1
          AND c.path LIKE 'restated/%' AND c.body IS NOT NULL AND e.seq < $2
          AND NOT (e.type = 'deletion.confirmed'
@@ -1103,7 +1103,7 @@ async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<Exe
   }
   const confirmed = Number(row.confirmed_seq) as Seq;
   const tgt = await tx.query<{ body: string }>(
-    "SELECT body FROM content WHERE seq = $1 AND path = 'target'",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'target'",
     [confirmed],
   );
   const sources = (JSON.parse(tgt.rows[0]?.body ?? "{}") as { sources?: Seq[] }).sources ?? [];
@@ -1128,7 +1128,7 @@ async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<Exe
     );
     const h = await tx.query<{ partition_id: string; derived_seq: unknown }>(
       `SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq
-       FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       FROM derived_reads d JOIN log_content c ON c.seq = d.derived_seq AND c.path = 'key'
        JOIN partitions pt ON pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL
        WHERE d.partition_id = ANY($1) AND d.derived_seq < $2
        ORDER BY d.partition_id, d.derived_seq DESC`,
@@ -1163,7 +1163,7 @@ async function physicalTablesOf(
   const out = new Map<string, { name: string; timeless: boolean }[]>();
   if (ids.size === 0) return out;
   const r = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions s JOIN content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
+    `SELECT c.body FROM schema_versions s JOIN log_content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
      WHERE s.state IN ('current', 'retired')
        AND s.slot_id IN (SELECT slot_id FROM catalog WHERE table_id = ANY($1))`,
     [[...ids]] as never,
@@ -1255,17 +1255,17 @@ async function clearedLater(
   if (!ahead) return { later: false, stale: false };
   if (gone.some((p) => /^restated\/\d+$/.test(p))) return { later: true, stale: false };
   const ofRestated = await tx.query<Cleared>(
-    `SELECT c.seq, c.path, ${pendingHere} AS pending FROM events e JOIN content c ON c.seq = e.seq
+    `SELECT c.seq, c.path, ${pendingHere} AS pending FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $2
        AND c.path LIKE 'restated/%' AND c.removed_by > $2
-       AND (EXISTS (SELECT 1 FROM content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
+       AND (EXISTS (SELECT 1 FROM log_content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
            AND r.body IS NOT NULL AND r.body::jsonb ->> 'table' = $4
            AND COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity') = $5)
-         OR EXISTS (SELECT 1 FROM content q,
+         OR EXISTS (SELECT 1 FROM log_content q,
              jsonb_array_elements(q.body::jsonb) AS pos
            WHERE q.path = 'positions' AND q.body IS NOT NULL
              AND q.seq = CASE WHEN e.type = 'deletion.confirmed' THEN e.seq ELSE
-               (SELECT d.confirmed_seq FROM content t JOIN deletions d
+               (SELECT d.confirmed_seq FROM log_content t JOIN deletions d
                   ON d.id = (t.body::jsonb ->> 'deletion')
                 WHERE t.seq = e.seq AND t.path = 'target') END
              AND (pos ->> 'seq')::bigint = ANY($1)
@@ -1304,7 +1304,7 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
   }
   const cancelled = Number(row.confirmed_seq);
   const pos = await tx.query<{ body: string }>(
-    "SELECT body FROM content WHERE seq = $1 AND path = 'positions' AND body IS NOT NULL",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions' AND body IS NOT NULL",
     [cancelled],
   );
   const positions = JSON.parse(pos.rows[0]?.body ?? "[]") as { seq: Seq; path: string }[];
@@ -1312,12 +1312,12 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
   // at, not executed ones: no deletion is executed in this version (`deletion.executed` is not
   // applied yet), so none can still hold a source this one gives back.
   const tgt = await tx.query<{ body: string }>(
-    "SELECT body FROM content WHERE seq = $1 AND path = 'target'",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'target'",
     [cancelled],
   );
   const deleted = (JSON.parse(tgt.rows[0]?.body ?? "{}") as { sources?: Seq[] }).sources ?? [];
   const others = await tx.query<{ body: string }>(
-    `SELECT c.body FROM deletions d JOIN content c ON c.seq = d.confirmed_seq AND c.path = 'target'
+    `SELECT c.body FROM deletions d JOIN log_content c ON c.seq = d.confirmed_seq AND c.path = 'target'
      WHERE d.state = 'pending' AND d.confirmed_seq <> $1`,
     [cancelled],
   );
@@ -1339,7 +1339,7 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
       );
     }
     const created = await tx.query<{ body: string }>(
-      `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+      `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
        WHERE e.type = 'item.created' AND (c.body::jsonb ->> 'item') = $1`,
       [item],
     );
@@ -1349,7 +1349,7 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
       throw new ApplyError("inconsistent", ev.seq, `no item ${item} to put back`);
     }
     const scope = await tx.query<{ body: string | null }>(
-      `SELECT c.body FROM pending_entries e JOIN content c ON c.seq = e.content_seq AND c.path = e.content_path
+      `SELECT c.body FROM pending_entries e JOIN log_content c ON c.seq = e.content_seq AND c.path = e.content_path
        WHERE e.item_id = $1 AND e.content_path = 'scope_valid' ORDER BY e.n DESC LIMIT 1`,
       [item],
     );
@@ -1376,7 +1376,7 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
 async function readSlotTombstone(tx: ReadTx, slot: string): Promise<SlotTombstoneInput> {
   const r = await tx.query<{ body: string | null }>(
     `SELECT c.body FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE v.slot_id = $1 ORDER BY v.sv`,
     [slot],
   );
@@ -1408,7 +1408,7 @@ async function lastGiven(
 ): Promise<Map<string, StoredItem>> {
   const isState = table.time.type === "state";
   const r = await tx.query<{ seq: unknown; path: string; body: string }>(
-    `SELECT e.seq, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+    `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.slot = $1
        AND c.path LIKE 'restated/%' AND c.body IS NOT NULL AND e.seq <> $2 AND e.seq < $3
        AND NOT (e.type = 'deletion.confirmed'
@@ -1546,7 +1546,7 @@ async function readRow(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<WriteBase
   // The slot's versions in effect so far, the current one with its definition: one statement.
   const v = await tx.query<{ sv: unknown; state: string; body: string | null }>(
     `SELECT s.sv, s.state, c.body FROM schema_versions s
-     LEFT JOIN content c ON s.state = 'current' AND c.seq = s.compiled_seq AND c.path = 'compiled'
+     LEFT JOIN log_content c ON s.state = 'current' AND c.seq = s.compiled_seq AND c.path = 'compiled'
      WHERE s.slot_id = $1 AND s.state IN ('current', 'retired')`,
     [ev.header["slot"] as string],
   );
@@ -2661,7 +2661,7 @@ async function sameConfirmation(
  */
 async function purgeSlot(tx: Tx, slot: string, tables: readonly string[]): Promise<void> {
   await purgeReads(tx, slot, tables);
-  const events = "SELECT seq FROM events WHERE slot = $1";
+  const events = "SELECT seq FROM log_events WHERE slot = $1";
   const items = "SELECT id FROM pending_items WHERE slot_id = $1";
   const bySlot: readonly string[] = [
     `DELETE FROM pending_entries WHERE item_id IN (${items})`,

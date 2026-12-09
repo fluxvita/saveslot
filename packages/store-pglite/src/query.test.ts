@@ -185,8 +185,8 @@ beforeAll(async () => {
   await written();
   seed = {
     ...(await s.store.read(async (tx) => ({
-      events: (await tx.query("SELECT * FROM events ORDER BY seq")).rows as object[],
-      content: (await tx.query("SELECT * FROM content ORDER BY seq, path")).rows as object[],
+      events: (await tx.query("SELECT * FROM log_events ORDER BY seq")).rows as object[],
+      content: (await tx.query("SELECT * FROM log_content ORDER BY seq, path")).rows as object[],
     }))),
     tables: await s.store.read(snapshot),
     minute,
@@ -206,8 +206,8 @@ afterEach(() => {
 beforeEach(async () => {
   await s.reset();
   await s.store.write(async (tx) => {
-    await insertRows(tx, "events", seed.events as Record<string, unknown>[]);
-    await insertRows(tx, "content", seed.content as Record<string, unknown>[]);
+    await insertRows(tx, "log_events", seed.events as Record<string, unknown>[]);
+    await insertRows(tx, "log_content", seed.content as Record<string, unknown>[]);
     await applyEvents(tx, await readEvents(tx, 1, (await readTail(tx))?.seq ?? 0));
   });
   minute = seed.minute;
@@ -1054,7 +1054,7 @@ describe("a later page's path: the state after an operation, conditions evaluate
     const run = (asOf: boolean) =>
       s.store.read(async (tx) => {
         const latest = Number(
-          (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events")).rows[0]?.op,
+          (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]?.op,
         );
         return (
           await queryInTx(tx, {

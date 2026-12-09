@@ -65,7 +65,7 @@ async function involved(
   }
   if ((refs.operations ?? []).length > 0) {
     const r = await tx.query<{ slot: string | null }>(
-      "SELECT DISTINCT slot FROM events WHERE seq = ANY($1) AND slot IS NOT NULL",
+      "SELECT DISTINCT slot FROM log_events WHERE seq = ANY($1) AND slot IS NOT NULL",
       [[...(refs.operations ?? [])]] as never,
     );
     for (const x of r.rows) {
@@ -140,7 +140,7 @@ export async function deletionOverdueNotices(
     const ids = await involved(tx, slots, refs);
     if (ids.size === 0) return [];
     const r = await tx.query<{ id: string; slot_id: string }>(
-      `SELECT d.id, e.slot AS slot_id FROM deletions d JOIN events e ON e.seq = d.confirmed_seq
+      `SELECT d.id, e.slot AS slot_id FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
         WHERE d.state = 'pending' AND d.due_at <= $2 AND e.slot = ANY($1)
         ORDER BY d.due_at, d.id LIMIT ${MAX_NOTICES}`,
       [[...ids], now] as never,
@@ -229,8 +229,8 @@ export async function schemaUpdatedNoticesWith(
 async function changedBetween(tx: ReadTx, s: VisibleSlot, from: number): Promise<string[]> {
   const r = await tx.query<{ sv: unknown; compiled: string | null; changes: string | null }>(
     `SELECT v.sv, c.body AS compiled, ch.body AS changes FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     JOIN content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
      WHERE v.slot_id = $1 AND v.state IN ('current', 'retired') AND v.sv <= $2 ORDER BY v.sv DESC`,
     [s.slot, s.sv],
   );

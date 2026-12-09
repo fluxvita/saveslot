@@ -103,7 +103,7 @@ const draftPolicyVersion = async () =>
   JSON.parse(
     (
       await rows(
-        `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'ctx'
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'ctx'
          WHERE e.type = 'schema.draft_submitted' ORDER BY e.seq DESC LIMIT 1`,
       )
     )[0]?.["body"] as string,
@@ -147,7 +147,7 @@ describe("policy.set", () => {
       const created = JSON.parse(
         (
           await rows(
-            `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+            `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
              WHERE e.type = 'item.created' ORDER BY e.seq DESC LIMIT 1`,
           )
         )[0]?.["body"] as string,
@@ -172,7 +172,7 @@ describe("policy.set", () => {
       const initial = JSON.parse(
         (
           await rows(
-            `SELECT c.body FROM slots s JOIN content c ON c.seq = s.policy_seq AND c.path = 'policy'`,
+            `SELECT c.body FROM slots s JOIN log_content c ON c.seq = s.policy_seq AND c.path = 'policy'`,
           )
         )[0]?.["body"] as string,
       );
@@ -182,7 +182,7 @@ describe("policy.set", () => {
       const c = (await catalog(s.store, ctx(), { level: "schema", slot: "ledger" })) as Any;
       expect(c.policy).toMatchObject(expected);
       const appended = await rows(
-        "SELECT seq, type, op, header FROM events WHERE seq > $1 ORDER BY seq",
+        "SELECT seq, type, op, header FROM log_events WHERE seq > $1 ORDER BY seq",
         [before],
       );
       expect(appended.map((e) => [e["type"], Number(e["op"]) === Number(e["seq"])])).toEqual([
@@ -192,7 +192,7 @@ describe("policy.set", () => {
       expect([header.v, header.actor, "op" in header]).toEqual([2, USER, false]);
       // The whole policy, the keys not changed copied over.
       const body = (
-        await rows("SELECT path, body FROM content WHERE seq = $1 ORDER BY path", [
+        await rows("SELECT path, body FROM log_content WHERE seq = $1 ORDER BY path", [
           Number(appended[0]?.["seq"]),
         ])
       ).map((r) => [r["path"], JSON.parse(r["body"] as string)]);
@@ -210,7 +210,7 @@ describe("policy.set", () => {
       const policyEvents = async () =>
         (
           await rows(
-            `SELECT e.header, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'policy'
+            `SELECT e.header, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'policy'
              WHERE e.type = 'slot.policy_set' ORDER BY e.seq`,
           )
         ).map((r) => ({
@@ -376,7 +376,7 @@ describe("policy.set", () => {
       });
       // The policy event of the second set is on the slot named so.
       const last = await rows(
-        "SELECT slot FROM events WHERE type = 'slot.policy_set' ORDER BY seq DESC LIMIT 1",
+        "SELECT slot FROM log_events WHERE type = 'slot.policy_set' ORDER BY seq DESC LIMIT 1",
       );
       expect(last).toEqual([{ slot: second }]);
     },
@@ -424,18 +424,17 @@ async function setPolicyVersion(tx: Tx, seq: number, version: number): Promise<v
   const body = JSON.parse(
     (
       await tx.query<{ body: string }>(
-        "SELECT body FROM content WHERE seq = $1 AND path = 'policy'",
+        "SELECT body FROM log_content WHERE seq = $1 AND path = 'policy'",
         [seq],
       )
     ).rows[0]?.body as string,
   );
   body.policy_version = version;
   const text = JSON.stringify(body);
-  await tx.query("UPDATE content SET body = $2, checksum = $3 WHERE seq = $1 AND path = 'policy'", [
-    seq,
-    text,
-    createHash("sha256").update(text).digest("hex"),
-  ]);
+  await tx.query(
+    "UPDATE log_content SET body = $2, checksum = decode($3, 'hex'), checksum_text = NULL WHERE seq = $1 AND path = 'policy'",
+    [seq, text, createHash("sha256").update(text).digest("hex")],
+  );
 }
 
 describe("the log replayed", () => {
@@ -444,9 +443,9 @@ describe("the log replayed", () => {
   async function replayed(edit?: (tx: Tx) => Promise<void>) {
     const replica = await openReusable("saveslot-policy-set-replica-");
     try {
-      const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+      const events = await s.store.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
       const content = await s.store.read((tx) =>
-        tx.query("SELECT * FROM content ORDER BY seq, path"),
+        tx.query("SELECT * FROM log_content ORDER BY seq, path"),
       );
       const result = await replica.store
         .write(async (tx) => {
@@ -459,11 +458,11 @@ describe("the log replayed", () => {
               );
             }
           };
-          await insert("events", events.rows as never);
-          await insert("content", content.rows as never);
+          await insert("log_events", events.rows as never);
+          await insert("log_content", content.rows as never);
           await edit?.(tx);
           const end = Number(
-            (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM events")).rows[0]?.n,
+            (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM log_events")).rows[0]?.n,
           );
           await applyEvents(tx, await readEvents(tx, 1, end));
           return "applied";
@@ -519,14 +518,14 @@ describe("the log replayed", () => {
       const result = (
         await replayed(async (tx) => {
           const end = Number(
-            (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM events")).rows[0]?.n,
+            (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM log_events")).rows[0]?.n,
           );
           const e = (
-            await tx.query<Record<string, unknown>>("SELECT * FROM events WHERE seq = $1", [at])
+            await tx.query<Record<string, unknown>>("SELECT * FROM log_events WHERE seq = $1", [at])
           ).rows[0] as Record<string, unknown>;
           const header = { ...JSON.parse(e["header"] as string), seq: end + 1 };
           await tx.query(
-            `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+            `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op, slot)
              VALUES ($1, $2, $3, $4, $5, $6, $1, $7)`,
             [
               end + 1,
@@ -539,8 +538,8 @@ describe("the log replayed", () => {
             ] as never,
           );
           await tx.query(
-            `INSERT INTO content (seq, path, body, checksum)
-             SELECT $1, path, body, checksum FROM content WHERE seq = $2`,
+            `INSERT INTO log_content (seq, path, body, checksum, checksum_text)
+             SELECT $1, path, body, checksum, checksum_text FROM log_content WHERE seq = $2`,
             [end + 1, at],
           );
           await setPolicyVersion(tx, end + 1, 3);

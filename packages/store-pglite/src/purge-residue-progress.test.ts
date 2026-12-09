@@ -145,15 +145,15 @@ const slotId = async (name: string) =>
 async function tombstone(slot: string | null, positions: { seq: number; path: string }[]) {
   return s.store.write(async (tx) => {
     const seq = Number(
-      (await tx.query<{ n: string }>("SELECT max(seq) + 1 AS n FROM events")).rows[0]?.n,
+      (await tx.query<{ n: string }>("SELECT max(seq) + 1 AS n FROM log_events")).rows[0]?.n,
     );
     await tx.query(
-      `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+      `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op, slot)
        VALUES ($1, '{}', 'h', 'deletion.executed', 'system', '2026-11-20T04:00:00.000Z', $1, $2)`,
       [seq, slot],
     );
     await tx.query(
-      "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'positions', $2, 'x')",
+      "INSERT INTO log_content (seq, path, body, checksum_text) VALUES ($1, 'positions', $2, 'x')",
       [seq, JSON.stringify(positions)],
     );
     return seq;

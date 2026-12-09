@@ -88,7 +88,7 @@ const rows = async (q: string, params: unknown[] = []) =>
 const sourceId = async (text: string) =>
   (
     await rows(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${JSON.stringify(text)}%`],
     )
@@ -109,7 +109,7 @@ const execute = (id: string) =>
   executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: now() });
 const positionsOf = async (seq: number) =>
   JSON.parse(
-    ((await rows("SELECT body FROM content WHERE seq = $1 AND path = 'positions'", [seq]))[0]?.[
+    ((await rows("SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'", [seq]))[0]?.[
       "body"
     ] as string) ?? "[]",
   ) as { seq: number; path: string }[];
@@ -176,7 +176,7 @@ const dump = async () => {
 const byPlace = async (x: unknown): Promise<unknown> => {
   const ids = (
     await rows(
-      "SELECT target_row FROM events WHERE target_row IS NOT NULL GROUP BY 1 ORDER BY min(seq)",
+      "SELECT target_row FROM log_events WHERE target_row IS NOT NULL GROUP BY 1 ORDER BY min(seq)",
     )
   ).map((r) => r["target_row"] as string);
   return JSON.parse(ids.reduce((t, id, i) => t.replaceAll(id, `row${i}`), JSON.stringify(x)));
@@ -512,17 +512,17 @@ describe("a cell a tombstone closed at o (01-objects «版本标记 `ver`»)", (
         const done = new Error("rolled back");
         await s.store
           .write(async (tx) => {
-            const at = (await tx.query<{ m: unknown }>("SELECT max(seq) AS m FROM events")).rows[0]
-              ?.m;
+            const at = (await tx.query<{ m: unknown }>("SELECT max(seq) AS m FROM log_events"))
+              .rows[0]?.m;
             const e = Number(at) + 1;
             await tx.query(
-              `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
-               VALUES ($1, '{}', '', 'deletion.confirmed', 'system', '2026-11-10T09:00:00.000Z', $1)`,
+              `INSERT INTO log_events (seq, header, header_hash, type, actor, at, op)
+               VALUES ($1, '{}', sha256('{}'), 'deletion.confirmed', 'system', '2026-11-10T09:00:00.000Z', $1)`,
               [e],
             );
             if (outcome !== null)
               await tx.query(
-                "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'results/0/target', $2, '')",
+                "INSERT INTO log_content (seq, path, body, checksum) VALUES ($1, 'results/0/target', $2, sha256(convert_to($2, 'UTF8')))",
                 [e, JSON.stringify({ table: "t1", row: "r_x", outcome })],
               );
             if (stretch)

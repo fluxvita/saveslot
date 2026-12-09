@@ -44,6 +44,9 @@ export {
 } from "./judge/scenarios.fixture.ts";
 // Which judged steps give a row a new version, as the version table has it.
 export { cellsOf, givesVersion, seenAsVersions, versionsOf } from "./judge/versions.fixture.ts";
+// The paths every event of a type has (09 §5): a block not among them is optional, and verify
+// cannot tell it went missing (store-pglite format-6-log-tables.test).
+export { requiredPaths } from "./log/verify.ts";
 export { versionsAt } from "./ops/deletion.ts";
 // An item's entries as its events give them (tests check a detail against them).
 export { actorsNow, itemEntries } from "./pending/index.ts";
@@ -73,6 +76,9 @@ export {
   readableContentOf,
 } from "./store/readable-content.ts";
 export { versionOps } from "./store/version-ops.ts";
+// A store of format 6 taken back to the shape of format 5, for the step from 5 to 6 on either
+// backend (store-pglite, store-postgres).
+export { toFormat5InTx } from "./upgrade/format-5.fixture.ts";
 export { failPremiseDetectionForTests } from "./write/detect-premises.ts";
 export {
   createKeyCache,

@@ -34,7 +34,7 @@ export async function touchedByDeletion(
   const c = confirmed;
   const positionsOf = async (seq: number) => {
     const r = await tx.query<{ body: string | null }>(
-      "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+      "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
       [seq],
     );
     return JSON.parse(r.rows[0]?.body ?? "[]") as { seq: number; path: string }[];
@@ -45,7 +45,7 @@ export async function touchedByDeletion(
     const out = new Map<string, { table: string; row: string; o: number }>();
     if (seqs.length === 0) return out;
     const r = await tx.query<{ op: unknown; target_table: string; target_row: string }>(
-      `SELECT COALESCE(op, seq) AS op, target_table, target_row FROM events
+      `SELECT COALESCE(op, seq) AS op, target_table, target_row FROM log_events
        WHERE type = 'write.base' AND seq = ANY($1)`,
       [seqs] as never,
     );
@@ -66,14 +66,14 @@ export async function touchedByDeletion(
   ];
   if (restatedIn.length > 0 && touched.size > 0) {
     const ev = await tx.query<{ seq: unknown; type: string; op: unknown }>(
-      `SELECT seq, type, COALESCE(op, seq) AS op FROM events
+      `SELECT seq, type, COALESCE(op, seq) AS op FROM log_events
        WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
       [restatedIn] as never,
     );
     for (const e of ev.rows) {
       const seq = Number(e.seq);
       const results = await tx.query<{ body: string | null }>(
-        "SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'",
+        "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'",
         [seq],
       );
       const inResults = new Set(
@@ -87,7 +87,7 @@ export async function touchedByDeletion(
       let ownSeq = seq;
       if (e.type === "deletion.cancelled") {
         const t = await tx.query<{ confirmed_seq: unknown }>(
-          `SELECT d.confirmed_seq FROM content c JOIN deletions d
+          `SELECT d.confirmed_seq FROM log_content c JOIN deletions d
              ON d.id = (c.body::jsonb ->> 'deletion')
            WHERE c.seq = $1 AND c.path = 'target' AND c.body IS NOT NULL`,
           [seq],

@@ -82,7 +82,7 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
   }>(
     `SELECT s.id, s.name, s.timezone, s.current_sv, s.policy_version, c.body, p.body AS policy
      FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.state = 'current'
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      LEFT JOIN ${READABLE_CONTENT} p ON p.seq = s.policy_seq AND p.path = 'policy'
      WHERE s.frozen_by IS NULL
      ORDER BY s.id`,
@@ -117,9 +117,9 @@ export interface RowEventsOptions {
 
 /**
  * The blocks of the events given, by their sequence numbers, as everything but a deletion's replay
- * reads them: `content`'s primary key `(seq, path)` finds them, so the cost is the events' blocks,
- * not the log's. (Joined with `events` on another column instead, the planner scans the whole of
- * `content`.) Blocks a deletion cleared, and blocks a pending deletion lists, are left out. In the
+ * reads them: `log_content`'s primary key `(seq, path)` finds them, so the cost is the events' blocks,
+ * not the log's. (Joined with `log_events` on another column instead, the planner scans the whole of
+ * `log_content`.) Blocks a deletion cleared, and blocks a pending deletion lists, are left out. In the
  * order of sequence number and path, as the log's own read (../log/log.ts `readEvents`): a receipt
  * takes its objects' key order from its blocks' order, and a replayed receipt gives the first one's
  * (04-contract §14), whatever order the database would scan them in.
@@ -134,7 +134,7 @@ export async function eventsAt(
   o: RowEventsOptions = {},
 ): Promise<StoredEvent[]> {
   const heads = await tx.query<{ seq: unknown; type: string; op: unknown }>(
-    `SELECT seq, type, op FROM events WHERE ${where} ORDER BY seq`,
+    `SELECT seq, type, op FROM log_events WHERE ${where} ORDER BY seq`,
     args as never,
   );
   if (heads.rows.length === 0) return [];
@@ -193,7 +193,7 @@ export async function rowEvents(
       ? []
       : await eventsAt(
           tx,
-          `type IN ('item.merged', 'item.refreshed', 'item.superseded', 'item.resolved') AND seq IN (SELECT c.seq FROM content c
+          `type IN ('item.merged', 'item.refreshed', 'item.superseded', 'item.resolved') AND seq IN (SELECT c.seq FROM log_content c
              WHERE c.path = 'target' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = ANY($1))`,
           [items],
           o,
@@ -271,7 +271,7 @@ export async function verFromWrite(
               WHERE v.row_id = $1 AND v.intent <> 'schema_switch'
              UNION SELECT d.op FROM deletion_versions d
               WHERE d.table_id = '${tableIdOf(verTable)}' AND d.row_id = $1) x
-       JOIN events e ON e.seq = x.v
+       JOIN log_events e ON e.seq = x.v
        WHERE e.actor = $2 AND ${taskKnown("e.seq")}
        ORDER BY same DESC, x.v DESC LIMIT ${PAGE} OFFSET ${offset}`,
       [row, actor, task],
@@ -305,7 +305,7 @@ export async function svFromWrite(
     same: boolean;
   }>(
     `SELECT e.seq, c.body, ${taskOf} AS read_task, (${byCaller("$2", "$3")}) AS same
-     FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'request'
+     FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'request'
      -- A write head's request is metadata no deletion lists (09 §5.9: only a source's is).
      WHERE e.type = 'write.head' AND e.slot = $1 AND e.actor = $2
        AND ${taskKnown("e.seq")}
@@ -401,14 +401,14 @@ export async function deletionChanges(
   before: number,
   listed = false,
 ): Promise<{ op: number; deletion: string }[]> {
-  // The deletion events in the range first, by `events`' key; then, by `content`'s key
+  // The deletion events in the range first, by `log_events`' key; then, by `log_content`'s key
   // (`rawContentOf`), only the result targets naming this row, filtered in the query: a deletion
-  // may list many rows, and only this one's is read. They are metadata, read from `content` itself:
+  // may list many rows, and only this one's is read. They are metadata, read from `log_content` itself:
   // a slot frozen by a whole-slot deletion has every block of its events pending
   // (`READABLE_CONTENT`), its deletions' metadata included, and they are still the log's. A result
   // target that cannot be read is met as well: a damaged log, as a deletion's own target.
   const deletions = await tx.query<{ seq: unknown }>(
-    `SELECT seq FROM events WHERE seq > $1 AND seq < $2 AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+    `SELECT seq FROM log_events WHERE seq > $1 AND seq < $2 AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
     [after, before],
   );
   if (deletions.rows.length === 0) return [];
@@ -473,7 +473,7 @@ export async function rowChangedSince(
   const deletions = new Set(
     (
       await tx.query<{ seq: unknown }>(
-        `SELECT seq FROM events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+        `SELECT seq FROM log_events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
         [after] as never,
       )
     ).rows.map((x) => Number(x.seq)),
@@ -515,7 +515,7 @@ export async function openItems(tx: ReadTx, table: string, row: string): Promise
  */
 export async function everConfirmsOthers(tx: ReadTx, slot: string): Promise<boolean> {
   const r = await tx.query<{ n: unknown }>(
-    `SELECT count(*) AS n FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
+    `SELECT count(*) AS n FROM log_events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
      WHERE e.type = 'slot.policy_set' AND e.slot = $1
        AND (c.body::jsonb ->> 'undo_revoke_others') = 'user_confirms'`,
     [slot],
@@ -536,14 +536,14 @@ export async function proposalPolicies(
   const out = new Map<number, { actor: string; confirmsOthers: boolean }>();
   if (origins.length === 0) return out;
   const heads = await tx.query<{ seq: unknown; slot: string; actor: string; ctx: string | null }>(
-    `SELECT o.seq, o.slot, h.actor, c.body AS ctx FROM events o JOIN events h ON h.seq = COALESCE(o.op, o.seq)
+    `SELECT o.seq, o.slot, h.actor, c.body AS ctx FROM log_events o JOIN log_events h ON h.seq = COALESCE(o.op, o.seq)
      LEFT JOIN ${READABLE_CONTENT} c ON c.seq = h.seq AND c.path = 'ctx'
      WHERE o.seq = ANY($1)`,
     [origins] as never,
   );
   const slots = [...new Set(heads.rows.map((h) => h.slot))];
   const policies = await tx.query<{ slot: string; body: string }>(
-    `SELECT e.slot, c.body FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
+    `SELECT e.slot, c.body FROM log_events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
      WHERE e.type = 'slot.policy_set' AND e.slot = ANY($1)`,
     [slots] as never,
   );

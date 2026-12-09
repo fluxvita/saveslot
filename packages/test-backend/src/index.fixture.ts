@@ -120,14 +120,23 @@ export const databaseOf = (dir: string): string =>
  * stands for it. The directory is made as PGlite makes it, and one that is not there is no
  * storage, so that what tests do around a store (make it, look for it, remove it) goes on working.
  */
-function postgresInPlaceOfPglite() {
+function postgresInPlaceOfPglite(formatUpgrade: PgliteBackendOptions["formatUpgrade"]) {
   const cell = cellFromEnv();
   if (cell === undefined) {
     throw new Error(
       "SAVESLOT_TEST_BACKEND=postgres, but SAVESLOT_TEST_POSTGRES_URL names no server to run on",
     );
   }
-  const backend = new PostgresBackend({ cells: { [CELL]: cell } });
+  // A test's own format and steps hold on PostgreSQL too; a hold before a step is PGlite's alone.
+  if (formatUpgrade?.beforeStep !== undefined) {
+    throw new TypeError("the test backend on PostgreSQL takes no `beforeStep`");
+  }
+  const backend = new PostgresBackend({
+    cells: { [CELL]: cell },
+    ...(formatUpgrade !== undefined
+      ? { formatUpgrade: { format: formatUpgrade.format, steps: formatUpgrade.steps } }
+      : {}),
+  });
   return {
     async open(tenant: TenantRef, opts: { readonly create?: boolean } = {}) {
       if (tenant.kind !== "pglite") {
@@ -179,10 +188,11 @@ export interface TestBackendOptions extends PgliteBackendOptions {
 /**
  * A backend for tests. On PGlite: `TEST_DURABILITY` unless the options name a durability; a new
  * storage copied from the run's template unless `template` is false. On PostgreSQL the options
- * are PGlite's own and are not used.
+ * are PGlite's own and are not used, but for `formatUpgrade`'s format and steps.
  */
 export function testBackend(opts: TestBackendOptions = {}): PgliteBackend {
-  if (TEST_BACKEND === "postgres") return postgresInPlaceOfPglite() as unknown as PgliteBackend;
+  if (TEST_BACKEND === "postgres")
+    return postgresInPlaceOfPglite(opts.formatUpgrade) as unknown as PgliteBackend;
   const { template = true, ...rest } = opts;
   const o = { durability: TEST_DURABILITY, analyze: TEST_ANALYZE, ...rest };
   const root = process.env[TEMPLATES_ENV];

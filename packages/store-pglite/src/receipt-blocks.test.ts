@@ -1,10 +1,10 @@
 // A receipt reads its operation's events and their blocks (kernel write/receipt.ts
-// `operationEvents`): the blocks by the events' sequence numbers, on `content`'s primary key.
+// `operationEvents`): the blocks by the events' sequence numbers, on `log_content`'s primary key.
 //
-// 1. It gives what the join it replaced gives (`content` joined with `events` on `seq`, `op` given),
+// 1. It gives what the join it replaced gives (`log_content` joined with `log_events` on `seq`, `op` given),
 //    for every operation of a log: one event or many, blocks a deletion cleared, an operation with
 //    no event.
-// 2. Its plan does not scan the whole of `content`, for a single write's operation nor for a batch
+// 2. Its plan does not scan the whole of `log_content`, for a single write's operation nor for a batch
 //    of thousands of events, on a log of batches with a few single writes. The join it replaced
 //    does for the batch (as on a real log of 8 million blocks, where it did for single writes too:
 //    the planner expected thousands of events per operation), so the check tells them apart.
@@ -21,7 +21,7 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 /** The statement the receipt read its blocks with before. */
 const JOINED =
-  "SELECT c.seq, c.path, c.body FROM content c JOIN events e ON e.seq = c.seq WHERE e.op = $1 AND c.body IS NOT NULL";
+  "SELECT c.seq, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.op = $1 AND c.body IS NOT NULL";
 
 /** Batches: operations of 2000 events each; then single writes of 5 events each. */
 const BATCHES = 100;
@@ -55,22 +55,22 @@ beforeAll(async () => {
   await store.write(async (tx) => {
     for (const [op, n] of groups)
       await tx.query(
-        `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
+        `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op)
          SELECT s, '{}', 'h', 'write.base', 'u_x', '2026-11-25T00:00:00.000Z', $1::bigint
          FROM generate_series($1::bigint, $1::bigint + $2::bigint - 1) AS s`,
         [op, n],
       );
     // Blocks: every fifth event's second block cleared by a deletion (body null).
     await tx.query(
-      `INSERT INTO content (seq, path, body, checksum, removed_by)
+      `INSERT INTO log_content (seq, path, body, checksum_text, removed_by)
        SELECT e.seq, 'b' || k,
               CASE WHEN e.seq % 5 = 0 AND k = 2 THEN NULL ELSE '{"k":' || k || ',"s":' || e.seq || '}' END,
               CASE WHEN e.seq % 5 = 0 AND k = 2 THEN NULL ELSE 'c' END,
               CASE WHEN e.seq % 5 = 0 AND k = 2 THEN 1 ELSE NULL END
-       FROM events e, generate_series(1, ${BLOCKS}) AS k`,
+       FROM log_events e, generate_series(1, ${BLOCKS}) AS k`,
     );
-    await tx.query("ANALYZE events");
-    await tx.query("ANALYZE content");
+    await tx.query("ANALYZE log_events");
+    await tx.query("ANALYZE log_content");
   });
 });
 
@@ -83,7 +83,7 @@ afterAll(async () => {
 async function joined(op: number) {
   return store.read(async (tx) => {
     const evs = await tx.query<{ seq: unknown; type: string; op: unknown }>(
-      "SELECT seq, type, op FROM events WHERE op = $1 ORDER BY seq",
+      "SELECT seq, type, op FROM log_events WHERE op = $1 ORDER BY seq",
       [op],
     );
     const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(JOINED, [
@@ -102,9 +102,9 @@ async function joined(op: number) {
   });
 }
 
-/** Whether a plan (EXPLAIN's JSON) scans `content` in sequence anywhere. */
+/** Whether a plan (EXPLAIN's JSON) scans `log_content` in sequence anywhere. */
 function scansContent(node: Record<string, unknown>): boolean {
-  if (String(node["Node Type"]).includes("Seq Scan") && node["Relation Name"] === "content")
+  if (String(node["Node Type"]).includes("Seq Scan") && node["Relation Name"] === "log_content")
     return true;
   return ((node["Plans"] as Record<string, unknown>[] | undefined) ?? []).some(scansContent);
 }

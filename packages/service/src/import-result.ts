@@ -87,7 +87,7 @@ const countRemoved = async (tx: ReadTx): Promise<number> =>
   Number(
     (
       await tx.query<{ n: unknown }>(
-        "SELECT count(*) AS n FROM content WHERE removed_by IS NOT NULL",
+        "SELECT count(*) AS n FROM log_content WHERE removed_by IS NOT NULL",
       )
     ).rows[0]?.n ?? 0,
   );

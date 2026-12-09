@@ -567,7 +567,7 @@ export { itemVer };
 export async function actorsOf(tx: ReadTx, ops: readonly number[]): Promise<Map<number, string>> {
   if (ops.length === 0) return new Map();
   const r = await tx.query<{ seq: unknown; actor: string }>(
-    "SELECT seq, actor FROM events WHERE seq = ANY($1)",
+    "SELECT seq, actor FROM log_events WHERE seq = ANY($1)",
     [ops] as never,
   );
   return new Map(r.rows.map((x) => [Number(x.seq), x.actor]));
@@ -575,7 +575,7 @@ export async function actorsOf(tx: ReadTx, ops: readonly number[]): Promise<Map<
 
 /**
  * The events of operation `op`, with their blocks: the blocks by the events' sequence numbers
- * (./reads.ts `BLOCKS_OF_EVENTS_SQL`), not by a join on `op`, which scans the whole of `content`.
+ * (./reads.ts `BLOCKS_OF_EVENTS_SQL`), not by a join on `op`, which scans the whole of `log_content`.
  */
 export const operationEvents = (tx: ReadTx, op: OpNumber): Promise<StoredEvent[]> =>
   eventsAt(tx, "op = $1", [op]);
@@ -791,7 +791,7 @@ async function verAsOf(
 async function opsOf(tx: ReadTx, seqs: readonly number[]): Promise<Map<number, number>> {
   if (seqs.length === 0) return new Map();
   const r = await tx.query<{ seq: unknown; op: unknown }>(
-    "SELECT seq, op FROM events WHERE seq = ANY($1)",
+    "SELECT seq, op FROM log_events WHERE seq = ANY($1)",
     [seqs] as never,
   );
   return new Map(r.rows.map((x) => [Number(x.seq), Number(x.op)]));
@@ -1231,7 +1231,7 @@ export async function readReceipt(
       reason: PendingRef["reason"] | null;
     }>(
       `SELECT p.id, p.state, p.decision, p.type,
-         (SELECT c.body::jsonb ->> 'reason' FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+         (SELECT c.body::jsonb ->> 'reason' FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
           WHERE e.type = 'item.created' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = p.id LIMIT 1) AS reason
        FROM pending_items p WHERE p.id = ANY($1)`,
       [touched] as never,

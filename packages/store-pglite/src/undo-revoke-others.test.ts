@@ -152,15 +152,15 @@ const failure = (p: Promise<unknown>): Promise<Any> =>
 async function sameFromEmpty(): Promise<{ result: string; same: boolean }> {
   const replica = await openReusable("saveslot-undo-others-replica-");
   try {
-    const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+    const events = await s.store.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
     const content = await s.store.read((tx) =>
-      tx.query("SELECT * FROM content ORDER BY seq, path"),
+      tx.query("SELECT * FROM log_content ORDER BY seq, path"),
     );
     const result = await replica.store
       .write(async (tx) => {
         for (const [table, rs] of [
-          ["events", events.rows],
-          ["content", content.rows],
+          ["log_events", events.rows],
+          ["log_content", content.rows],
         ] as const) {
           for (const e of rs as Record<string, unknown>[]) {
             const cols = Object.keys(e);
@@ -171,7 +171,7 @@ async function sameFromEmpty(): Promise<{ result: string; same: boolean }> {
           }
         }
         const end = Number(
-          (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM events")).rows[0]?.n,
+          (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM log_events")).rows[0]?.n,
         );
         await applyEvents(tx, await readEvents(tx, 1, end));
         return "applied";
@@ -200,14 +200,14 @@ const lastOf = async (type: string) =>
   s.store.read(async (tx) => {
     const e = (
       await tx.query<{ seq: unknown; header: string }>(
-        "SELECT seq, header FROM events WHERE type = $1 ORDER BY seq DESC LIMIT 1",
+        "SELECT seq, header FROM log_events WHERE type = $1 ORDER BY seq DESC LIMIT 1",
         [type],
       )
     ).rows[0];
     if (e === undefined) return undefined;
     const t = (
       await tx.query<{ body: string }>(
-        "SELECT body FROM content WHERE seq = $1 AND path = 'target'",
+        "SELECT body FROM log_content WHERE seq = $1 AND path = 'target'",
         [Number(e.seq)],
       )
     ).rows[0];
@@ -218,13 +218,13 @@ const lastCreated = async () =>
   s.store.read(async (tx) => {
     const e = (
       await tx.query<{ seq: unknown; header: string }>(
-        "SELECT seq, header FROM events WHERE type = 'item.created' ORDER BY seq DESC LIMIT 1",
+        "SELECT seq, header FROM log_events WHERE type = 'item.created' ORDER BY seq DESC LIMIT 1",
       )
     ).rows[0];
     if (e === undefined) return undefined;
     const t = (
       await tx.query<{ body: string }>(
-        "SELECT body FROM content WHERE seq = $1 AND path = 'target'",
+        "SELECT body FROM log_content WHERE seq = $1 AND path = 'target'",
         [Number(e.seq)],
       )
     ).rows[0];

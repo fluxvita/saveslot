@@ -83,7 +83,7 @@ const rows = async (q: string, params: unknown[] = []) =>
 const sourceId = async (text: string) =>
   (
     await rows(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${JSON.stringify(text)}%`],
     )
@@ -612,7 +612,7 @@ describe("a premise seen in the stretch (§7, fifth point)", () => {
       expect(after).toEqual({ state: "changed", since: (after as Any).since, reason: "deleted" });
       expect((after as Any).since).toBe(
         (
-          await rows("SELECT max(seq)::int AS c FROM events WHERE type = 'deletion.confirmed'")
+          await rows("SELECT max(seq)::int AS c FROM log_events WHERE type = 'deletion.confirmed'")
         )[0]?.["c"],
       );
     },
@@ -716,9 +716,10 @@ describe("the confirmer's fallback (§7, fourth point)", () => {
         } as never);
         const deletion = await deleteSaid("lunch at home for 12, said by S", C);
         const outcome = (
-          await rows(`SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`, [
-            deletion.seq,
-          ])
+          await rows(
+            `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+            [deletion.seq],
+          )
         ).map((x) => JSON.parse(x["body"] as string).outcome);
         expect(outcome).toEqual(["sources_changed"]);
         return { deletion, x: { row } };
@@ -1227,7 +1228,7 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
     expect(u.ops[0].ver).toBe(r.ops[0].ver);
     const deletion = await deleteSaid("12 from the first, said by S");
     const outcomes = await rows(
-      `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+      `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
       [deletion.seq],
     );
     expect(outcomes.map((x) => JSON.parse(x["body"] as string).outcome)).toEqual([
@@ -1237,12 +1238,15 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
     const changed = target.replace('"outcome":"sources_changed"', '"outcome":"resegmented"');
     expect(changed).not.toBe(target);
     await s.store.write(async (tx) => {
-      await tx.query("UPDATE content SET body = $3, checksum = $4 WHERE seq = $1 AND path = $2", [
-        deletion.seq,
-        "results/0/target",
-        changed,
-        createHash("sha256").update(changed).digest("hex"),
-      ]);
+      await tx.query(
+        "UPDATE log_content SET body = $3, checksum = decode($4, 'hex'), checksum_text = NULL WHERE seq = $1 AND path = $2",
+        [
+          deletion.seq,
+          "results/0/target",
+          changed,
+          createHash("sha256").update(changed).digest("hex"),
+        ],
+      );
       await tx.query("INSERT INTO deletion_versions (table_id, row_id, op) VALUES ($1, $2, $3)", [
         (JSON.parse(changed) as { table: string }).table,
         entity,

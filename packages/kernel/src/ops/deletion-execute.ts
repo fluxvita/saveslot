@@ -29,7 +29,7 @@ export type ExecutionReason =
 /** The tombstone's positions: the confirmation's, less those already cleared. */
 async function positionsToClear(tx: ReadTx, confirmed: Seq): Promise<{ seq: Seq; path: string }[]> {
   const r = await tx.query<{ body: string }>(
-    "SELECT body FROM content WHERE seq = $1 AND path = 'positions' AND body IS NOT NULL",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions' AND body IS NOT NULL",
     [confirmed],
   );
   const listed = JSON.parse(r.rows[0]?.body ?? "[]") as { seq: Seq; path: string }[];
@@ -72,7 +72,7 @@ export async function executeDeletion(
       due_at: string;
     }>(
       `SELECT d.state, d.kind, d.confirmed_seq, e.slot, d.due_at FROM deletions d
-       JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
+       JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
       [input.id],
     );
     const row = d.rows[0];

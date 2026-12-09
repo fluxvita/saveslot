@@ -165,7 +165,7 @@ async function storedMatches(
   params.push(limit);
   const r = await tx.query<{ row_id: string; last: unknown }>(
     `SELECT b.row_id,
-       (SELECT max(e.op) FROM ${ver} v JOIN events e ON e.seq = v.rec_from
+       (SELECT max(e.op) FROM ${ver} v JOIN log_events e ON e.seq = v.rec_from
          WHERE v.row_id = b.row_id AND v.rec_to IS NULL) AS last
      FROM ${table} b
      WHERE NOT b.revoked AND b.row_id <> $1 AND ${conds.join(" AND ")}
@@ -185,7 +185,7 @@ async function storedLast(
   if (rows.length === 0) return new Map();
   const ver = quote(`${t.physical.table}__ver`);
   const r = await tx.query<{ row_id: string; last: unknown }>(
-    `SELECT v.row_id, max(e.op) AS last FROM ${ver} v JOIN events e ON e.seq = v.rec_from
+    `SELECT v.row_id, max(e.op) AS last FROM ${ver} v JOIN log_events e ON e.seq = v.rec_from
      WHERE v.row_id = ANY($1) AND v.rec_to IS NULL GROUP BY v.row_id`,
     [rows] as never,
   );

@@ -139,7 +139,7 @@ const tail = async () => s.store.read(async (tx) => (await readTail(tx))?.seq ??
 const sourceId = (text: string) =>
   s.store.read(async (tx: ReadTx) => {
     const r = await tx.query<{ source_id: string }>(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${text}%`],
     );
@@ -185,7 +185,7 @@ const itemState = (id: string) =>
 const supersededAs = (id: string) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ body: string }>(
-      `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq
+      `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
        WHERE e.type = 'item.superseded' AND c.path = 'target' AND c.body LIKE $1`,
       [`%${id}%`],
     );

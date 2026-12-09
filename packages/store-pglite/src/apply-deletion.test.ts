@@ -81,7 +81,7 @@ const tail = async () => s.store.read(async (tx) => (await readTail(tx))?.seq ??
 const sourceOf = (text: string) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown }>(
-      `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+      `SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
        WHERE e.type = 'source.recorded' AND c.path = 'text' AND c.body LIKE $1`,
       [`%${text}%`],
     );
@@ -91,7 +91,7 @@ const sourceOf = (text: string) =>
 const compiled = (name: string) =>
   s.store.read(async (tx: ReadTx) => {
     const r = await tx.query<{ body: string }>(
-      `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+      `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.state = 'current'`,
     );
     const tables = JSON.parse(r.rows[0]?.body as string).tables as Any[];
@@ -221,7 +221,7 @@ describe("a deletion confirmed: the rows as its results say, the blocks it lists
       const said = await sourceOf("lunch was 45");
       const base = await s.store.read(async (tx) => {
         const r = await tx.query<{ seq: unknown }>(
-          "SELECT seq FROM events WHERE type = 'write.base' AND target_row = $1",
+          "SELECT seq FROM log_events WHERE type = 'write.base' AND target_row = $1",
           [row],
         );
         return Number(r.rows[0]?.seq);
@@ -920,7 +920,7 @@ describe("a write with a ver read before a deletion that changed the row: refuse
       // cell opened at the confirmation (09-event-format §5.9 «列哪些»).
       const listed = await s.store.read(async (tx) => {
         const r = await tx.query<{ body: string }>(
-          `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+          `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
           [made.self],
         );
         return r.rows.map((x) => (JSON.parse(x.body) as Any).row);
@@ -986,7 +986,7 @@ describe("a write with a ver read before a deletion that changed the row: refuse
       const said = await sourceOf("a snack of 9");
       const base = await s.store.read(async (tx) => {
         const r = await tx.query<{ seq: unknown }>(
-          "SELECT seq FROM events WHERE type = 'write.base' AND target_row = $1",
+          "SELECT seq FROM log_events WHERE type = 'write.base' AND target_row = $1",
           [row],
         );
         return Number(r.rows[0]?.seq);
@@ -1072,7 +1072,7 @@ describe("a write with a ver read before a deletion that changed the row: refuse
       // The deletion swapped the giver (B's now) and so opened a cell: a read gives its ver.
       const outcome = await s.store.read(async (tx) => {
         const r = await tx.query<{ body: string }>(
-          `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+          `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
           [made.self],
         );
         return r.rows.map((x) => (JSON.parse(x.body) as Any).outcome);
@@ -1089,7 +1089,7 @@ describe("a write with a ver read before a deletion that changed the row: refuse
       expect(r.ops[0].merged).toBeUndefined();
       const current = await s.store.read(async (tx) => {
         const x = await tx.query<{ body: string }>(
-          `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+          `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.type = 'write.head' AND e.seq = $1 AND c.path = 'ops/0/target'`,
           [r.seq],
         );

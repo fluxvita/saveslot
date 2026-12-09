@@ -71,7 +71,7 @@ export async function loggedDeletions(tx: ReadTx): Promise<LoggedDeletion[]> {
  */
 async function restoreCountsInLog(tx: ReadTx): Promise<Set<number>> {
   const r = await tx.query<{ header: string }>(
-    "SELECT header FROM events WHERE type = 'tenant.restored'",
+    "SELECT header FROM log_events WHERE type = 'tenant.restored'",
   );
   const counts = new Set<number>();
   for (const row of r.rows) {

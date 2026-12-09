@@ -70,7 +70,7 @@ const w = (ops: unknown[], evidence?: string): Promise<Any> =>
 const sourceOf = (text: string) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown }>(
-      `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+      `SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
        WHERE e.type = 'source.recorded' AND c.path = 'text' AND c.body LIKE $1`,
       [`%${text}%`],
     );
@@ -80,7 +80,7 @@ const sourceOf = (text: string) =>
 const compiled = (name: string) =>
   s.store.read(async (tx: ReadTx) => {
     const r = await tx.query<{ body: string }>(
-      `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+      `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.state = 'current'`,
     );
     return (JSON.parse(r.rows[0]?.body as string).tables as Any[]).find((t) => t.name === name);
@@ -313,7 +313,7 @@ async function snapshot() {
     const delSeqs = new Set(
       (
         await tx.query<{ seq: unknown }>(
-          "SELECT seq FROM events WHERE type IN ('deletion.confirmed','deletion.cancelled')",
+          "SELECT seq FROM log_events WHERE type IN ('deletion.confirmed','deletion.cancelled')",
         )
       ).rows.map((x) => Number(x.seq)),
     );
@@ -367,7 +367,7 @@ async function snapshot() {
                 : [g, r.given_path as string];
             const body = (
               await tx.query<{ body: string | null }>(
-                "SELECT body FROM content WHERE seq = $1 AND path = $2",
+                "SELECT body FROM log_content WHERE seq = $1 AND path = $2",
                 at,
               )
             ).rows[0]?.body;

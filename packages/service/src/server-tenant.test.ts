@@ -70,7 +70,7 @@ async function geneses(e: TenantEntry): Promise<number> {
   try {
     const r = await s.read((tx) =>
       tx.query<{ n: number }>(
-        "SELECT count(*)::int AS n FROM events WHERE type = 'tenant.genesis'",
+        "SELECT count(*)::int AS n FROM log_events WHERE type = 'tenant.genesis'",
       ),
     );
     return Number(r.rows[0]?.n);

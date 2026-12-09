@@ -40,9 +40,9 @@ export async function closingOf(tx: ReadTx, id: string) {
     actor: string;
     body: string;
   }>(
-    `SELECT e.type, e.seq, e.op, h.at, h.actor, c.body FROM events e
-     JOIN events h ON h.seq = e.op
-     JOIN content c ON c.seq = e.seq AND c.path = 'target' AND c.body IS NOT NULL
+    `SELECT e.type, e.seq, e.op, h.at, h.actor, c.body FROM log_events e
+     JOIN log_events h ON h.seq = e.op
+     JOIN log_content c ON c.seq = e.seq AND c.path = 'target' AND c.body IS NOT NULL
      WHERE e.type IN ('item.resolved', 'item.superseded') AND (c.body::jsonb ->> 'item') = $1
      ORDER BY e.seq DESC LIMIT 1`,
     [id],
@@ -52,7 +52,7 @@ export async function closingOf(tx: ReadTx, id: string) {
   const back =
     r.rows[0]?.type === "item.superseded"
       ? await tx.query(
-          `SELECT 1 FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'restored_items'
+          `SELECT 1 FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'restored_items'
            WHERE e.type = 'deletion.cancelled' AND e.seq > $2 AND c.body IS NOT NULL
              AND c.body::jsonb @> jsonb_build_array($1::text)
            LIMIT 1`,
@@ -63,7 +63,7 @@ export async function closingOf(tx: ReadTx, id: string) {
   const target = x === undefined ? undefined : (JSON.parse(x.body) as Blocks);
   let by: number | undefined;
   if (x?.type === "item.superseded" && typeof target?.["by_event"] === "number") {
-    const b = await tx.query<{ op: unknown }>("SELECT op FROM events WHERE seq = $1", [
+    const b = await tx.query<{ op: unknown }>("SELECT op FROM log_events WHERE seq = $1", [
       target["by_event"],
     ]);
     by = b.rows[0] === undefined ? undefined : Number(b.rows[0].op);
@@ -105,7 +105,7 @@ export async function closingOf(tx: ReadTx, id: string) {
  */
 async function noteOf(tx: ReadTx, resolved: number): Promise<string | undefined> {
   const r = await tx.query<{ body: string }>(
-    `SELECT q.body FROM content o
+    `SELECT q.body FROM log_content o
      CROSS JOIN LATERAL ${rawContentOf(
        "ARRAY(SELECT jsonb_array_elements_text(o.body::jsonb)::bigint)",
        "x.path = 'target' AND x.body IS NOT NULL AND (x.body::jsonb ->> 'kind') = 'api_call'",

@@ -229,7 +229,7 @@ async function draft2() {
   return read(async (tx) => {
     const r = await tx.query<{ draft_id: string; slot_id: string; body: string }>(
       `SELECT v.draft_id, v.slot_id, c.body FROM schema_versions v
-       JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.sv = 2 AND v.state = 'pending'`,
     );
     const x = r.rows[0] as { draft_id: string; slot_id: string; body: string };
@@ -327,7 +327,7 @@ async function draftFrom(base: number, tables: unknown[]) {
   return read(async (tx) => {
     const r = await tx.query<{ draft_id: string; slot_id: string; body: string }>(
       `SELECT v.draft_id, v.slot_id, c.body FROM schema_versions v
-       JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.sv = $1 AND v.state = 'pending'`,
       [base + 1],
     );
@@ -1180,7 +1180,7 @@ describe("a switch rebuilding tables", () => {
         async (tx) =>
           (
             await tx.query<Any>(
-              `SELECT so.source_id FROM sources so JOIN content c ON c.seq = so.seq
+              `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
                WHERE c.path = 'text' AND c.body LIKE $1`,
               [`%${JSON.stringify(said)}%`],
             )
@@ -1368,7 +1368,7 @@ describe("a switch rebuilding tables", () => {
       const src = await read(async (tx) =>
         (
           await tx.query<Any>(
-            `SELECT c.body FROM content c WHERE c.seq = $1 AND c.path LIKE 'sources/${owner}/%'`,
+            `SELECT c.body FROM log_content c WHERE c.seq = $1 AND c.path LIKE 'sources/${owner}/%'`,
             [un.seq + 2],
           )
         ).rows.map((x: Any) => JSON.parse(x.body)),
@@ -1600,7 +1600,7 @@ describe("a switch rebuilding tables", () => {
     read(async (tx) =>
       (
         await tx.query<Any>(
-          `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+          `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.op = $1 AND e.type = 'write.base' AND c.path LIKE $2 ORDER BY c.seq, c.path`,
           [op, `sources/${field}/%`],
         )
@@ -1610,7 +1610,7 @@ describe("a switch rebuilding tables", () => {
     read(async (tx) =>
       (
         await tx.query<Any>(
-          `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+          `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.op = $1 AND e.type = 'write.base' AND c.path LIKE $2 ORDER BY c.seq, c.path`,
           [op, `fields/${field}/%`],
         )
@@ -1626,7 +1626,7 @@ describe("a switch rebuilding tables", () => {
         async (tx) =>
           (
             await tx.query<Any>(
-              "SELECT coalesce(op, seq) AS op FROM events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
+              "SELECT coalesce(op, seq) AS op FROM log_events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
             )
           ).rows[0].op as number,
       );
@@ -2264,7 +2264,7 @@ describe("history across a rebuilding switch: in the current version (05-time «
       });
       const source = await read(async (tx) => {
         const r = await tx.query<{ source_id: string }>(
-          `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+          `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
            WHERE c.path = 'text' AND c.body LIKE $1`,
           [`%said ${n - 1}%`],
         );

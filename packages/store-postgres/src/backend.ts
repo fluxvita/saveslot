@@ -52,18 +52,19 @@ import {
   runUpgradeStep,
   SESSION_SETTINGS,
   type SnapshotRef,
-  type SqlUpgradeStep,
   type SqlValue,
   STORAGE_FORMAT_VERSION,
   type StorageBackend,
-  sqlStep,
   type TenantRef,
   type TenantStore,
   type Tx,
   UPGRADE_STEPS,
   type UpgradeStep,
+  UpgradeStepError,
+  type UpgradeStepSpec,
   type UpgradeTx,
   upgradePath,
+  upgradeStepOf,
 } from "@fluxvita/saveslot-kernel";
 import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
@@ -75,9 +76,10 @@ export interface PostgresBackendOptions {
   readonly cells: Readonly<Record<string, PostgresCell>>;
   /**
    * Tests only: the format this backend takes for the kernel's, and the upgrade steps to it, in
-   * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS (each made a step by the kernel's `sqlStep`).
+   * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS (each made a step by the kernel's
+   * `upgradeStepOf`: its statements, or the kernel's step from format 5 with a fault).
    */
-  readonly formatUpgrade?: { readonly format: number; readonly steps: readonly SqlUpgradeStep[] };
+  readonly formatUpgrade?: { readonly format: number; readonly steps: readonly UpgradeStepSpec[] };
   /** Tests only: how long the residue clean-up waits for other sessions' snapshots (default a minute). */
   readonly purgeSnapshotWaitMs?: number;
   /** Tests only: how long each statement of the residue clean-up waits for its locks (default `PURGE_LOCK_WAIT_MS`). */
@@ -88,8 +90,9 @@ export interface PostgresBackendOptions {
    * Where the backend reports an upgrade at open, each with the tenant's database: `upgrading`
    * (from, to) before its first step, `upgrade_step` (from, to: the step's) before each, `upgraded`
    * (from, to, ms) once done, `upgrade_failed` (step as `5->6`, and `sql_state` when the database
-   * gave one) when a step failed; never the database's message, which may quote what the store
-   * holds. The server writes them to its log.
+   * gave one, or `mismatch` and `seq` when the step's proof that it changed nothing failed) when a
+   * step failed; never the database's message, which may quote what the store holds. The server
+   * writes them to its log.
    */
   readonly onEvent?: (
     event: "upgrading" | "upgrade_step" | "upgraded" | "upgrade_failed",
@@ -202,7 +205,7 @@ export class PostgresBackend implements StorageBackend {
     this.#cells = opts.cells;
     this.#make = make;
     this.#format = opts.formatUpgrade?.format ?? STORAGE_FORMAT_VERSION;
-    this.#upgradeSteps = opts.formatUpgrade?.steps.map(sqlStep) ?? UPGRADE_STEPS;
+    this.#upgradeSteps = opts.formatUpgrade?.steps.map(upgradeStepOf) ?? UPGRADE_STEPS;
     this.#onEvent = opts.onEvent;
     this.#purgeSnapshotWaitMs = opts.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
     this.#purgeLockWaitMs = opts.purgeLockWaitMs ?? PURGE_LOCK_WAIT_MS;
@@ -328,6 +331,12 @@ export class PostgresBackend implements StorageBackend {
               database: db,
               step: e.step ?? "unknown",
               ...(e.sqlState !== undefined ? { sql_state: e.sqlState } : {}),
+              ...(e.mismatch !== undefined
+                ? {
+                    mismatch: e.mismatch.class,
+                    ...(e.mismatch.seq !== null ? { seq: e.mismatch.seq } : {}),
+                  }
+                : {}),
             });
           }
           throw e;
@@ -599,6 +608,7 @@ async function upgrade(
       } catch (e) {
         if (e instanceof Gone) throw e;
         const sqlState = e instanceof Refused ? e.sqlState : undefined;
+        const mismatch = e instanceof UpgradeStepError ? e.mismatch : undefined;
         throw new PostgresStoreError(
           "upgrade_failed",
           `upgrading storage format ${step.from} to ${step.from + 1}: ${(e as Error).message}`,
@@ -606,6 +616,7 @@ async function upgrade(
             cause: e,
             step: `${step.from}->${step.from + 1}`,
             ...(sqlState !== undefined ? { sqlState } : {}),
+            ...(mismatch !== undefined ? { mismatch } : {}),
           },
         );
       }

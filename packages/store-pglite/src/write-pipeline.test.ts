@@ -933,7 +933,7 @@ describe("idempotency", () => {
       const first = await send(params);
       await s.store.write((tx) =>
         tx.query(
-          "UPDATE content SET body = NULL, checksum = NULL WHERE seq = $1 AND path = 'request'",
+          "UPDATE log_content SET body = NULL, checksum = NULL WHERE seq = $1 AND path = 'request'",
           [first.seq],
         ),
       );

@@ -204,10 +204,10 @@ describe("a table never written, restructured", () => {
       });
       const before = await tail();
       expect(await confirm(d)).toMatchObject({ status: "resolved" });
-      const types = await rows("SELECT type FROM events WHERE seq > $1 ORDER BY seq", [before]);
+      const types = await rows("SELECT type FROM log_events WHERE seq > $1 ORDER BY seq", [before]);
       expect(types.map((x) => x["type"])).not.toContain("schema.migration_started");
       const switched = await rows(
-        `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
          WHERE e.type = 'schema.switched' AND e.seq > $1`,
         [before],
       );

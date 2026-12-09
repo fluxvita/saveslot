@@ -215,7 +215,7 @@ describe("reconcileLog", () => {
       ]) {
         expect(names).toContain(t);
       }
-      expect(names).not.toContain("events");
+      expect(names).not.toContain("log_events");
       expect(names).not.toContain("read_log");
       expect(r.tables.find((t) => t.name === "t_t1_v1")).toEqual({
         name: "t_t1_v1",
@@ -325,9 +325,9 @@ describe("reconcileLog", () => {
           now: now() as never,
         });
         await write(live.store, [expense("after the restore")]);
-        expect(await one("SELECT count(*) AS v FROM events WHERE type = 'tenant.restored'")).toBe(
-          "1",
-        );
+        expect(
+          await one("SELECT count(*) AS v FROM log_events WHERE type = 'tenant.restored'"),
+        ).toBe("1");
         const r = await reconcile();
         expect(r.mismatches).toEqual([]);
         expect(r.compared_to).toBeGreaterThan(restored.restoredSeq);

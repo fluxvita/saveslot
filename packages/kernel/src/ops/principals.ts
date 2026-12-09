@@ -113,11 +113,11 @@ function record(r: Row): ConnectionRecord {
 
 /** The principals' columns, with the times of their registration and revocation. */
 const PRINCIPALS = `SELECT p.*, r.at AS created_at,
-  (SELECT e.at FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'principal'
+  (SELECT e.at FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'principal'
    WHERE e.type = 'principal.revoked' AND c.body IS NOT NULL
      AND (c.body::jsonb ->> 'principal') = p.id
    ORDER BY e.seq DESC LIMIT 1) AS revoked_at
-  FROM principals p JOIN events r ON r.seq = p.registered_seq`;
+  FROM principals p JOIN log_events r ON r.seq = p.registered_seq`;
 
 async function principal(tx: ReadTx, id: string): Promise<Row | undefined> {
   const r = await tx.query<Row>(`${PRINCIPALS} WHERE p.id = $1`, [id]);

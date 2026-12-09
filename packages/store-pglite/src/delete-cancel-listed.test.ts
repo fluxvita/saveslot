@@ -166,7 +166,7 @@ async function history() {
     const id = (
       await s.store.read((tx: ReadTx) =>
         tx.query<{ source_id: string }>(
-          `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+          `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
               WHERE c.path = 'text' AND c.body LIKE $1`,
           [`%${JSON.stringify(text)}%`],
         ),
@@ -187,7 +187,7 @@ async function history() {
       async (tx: ReadTx) =>
         (
           await tx.query<{ path: string; body: string }>(
-            "SELECT path, body FROM content WHERE seq = $1 AND body IS NOT NULL",
+            "SELECT path, body FROM log_content WHERE seq = $1 AND body IS NOT NULL",
             [seq],
           )
         ).rows,
@@ -198,16 +198,17 @@ async function history() {
       .map((x) => ({ path: x.path, event: (JSON.parse(x.body) as { event: number }).event }));
   const base = (
     await s.store.read((tx: ReadTx) =>
-      tx.query<{ seq: unknown }>("SELECT seq FROM events WHERE type = 'write.base' AND op = $1", [
-        candidate.seq,
-      ]),
+      tx.query<{ seq: unknown }>(
+        "SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1",
+        [candidate.seq],
+      ),
     )
   ).rows.map((x) => Number(x.seq))[0] as number;
   const lastCancellation = async () =>
     (
       await s.store.read((tx: ReadTx) =>
         tx.query<{ seq: unknown }>(
-          "SELECT max(seq) AS seq FROM events WHERE type = 'deletion.cancelled'",
+          "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.cancelled'",
         ),
       )
     ).rows.map((x) => Number(x.seq))[0] as number;

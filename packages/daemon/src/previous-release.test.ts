@@ -563,7 +563,7 @@ describe.skipIf(previous === undefined)(
         const at = (
           await pg.sql(
             database,
-            "SELECT seq, header FROM events WHERE type = $1 ORDER BY seq DESC LIMIT 1",
+            "SELECT seq, header FROM log_events WHERE type = $1 ORDER BY seq DESC LIMIT 1",
             [type],
           )
         ).rows[0];
@@ -601,7 +601,7 @@ describe.skipIf(previous === undefined)(
           (
             await pg.sql(
               database,
-              "SELECT min(seq)::int8 AS s FROM events WHERE type = $1 AND (type <> 'schema.compiled' OR header LIKE '%\"v\":2%')",
+              "SELECT min(seq)::int8 AS s FROM log_events WHERE type = $1 AND (type <> 'schema.compiled' OR header LIKE '%\"v\":2%')",
               [type],
             )
           ).rows[0]?.["s"],

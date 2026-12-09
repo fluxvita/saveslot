@@ -379,7 +379,7 @@ describe("parseEvent: the compiled definition, value by value", () => {
     ],
     [
       "physical name with SQL in it",
-      (c) => ((tableOf(c, 1)["physical"] as Json)["table"] = 't_t3_v2"; DROP TABLE events; --'),
+      (c) => ((tableOf(c, 1)["physical"] as Json)["table"] = 't_t3_v2"; DROP TABLE log_events; --'),
       "compiled.tables[1].physical: table",
     ],
     [

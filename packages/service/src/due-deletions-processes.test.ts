@@ -101,8 +101,8 @@ describe.runIf(TEST_BACKEND === "postgres")("two processes reaching the same due
       const tombstones = await a.read(async (tx) =>
         (
           await tx.query<{ deletion: string }>(
-            `SELECT c.body::jsonb ->> 'deletion' AS deletion FROM events e
-             JOIN content c ON c.seq = e.seq AND c.path = 'target'
+            `SELECT c.body::jsonb ->> 'deletion' AS deletion FROM log_events e
+             JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
              WHERE e.type = 'deletion.executed' ORDER BY 1`,
           )
         ).rows.map((x) => x.deletion),

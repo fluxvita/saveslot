@@ -244,7 +244,7 @@ it(
             }
           });
           const logged = await rows(
-            `SELECT e.target_row, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'duplicate'
+            `SELECT e.target_row, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'duplicate'
                WHERE e.type = 'write.base' AND e.op = $1`,
             [r.seq],
           );
@@ -292,7 +292,7 @@ it(
           const open = await rows(
             `SELECT p.target_row, c.path, c.body FROM pending_items p
              JOIN pending_entries e ON e.item_id = p.id
-             JOIN content c ON c.seq = e.content_seq AND c.path = e.content_path
+             JOIN log_content c ON c.seq = e.content_seq AND c.path = e.content_path
              WHERE p.type = 'flagged' AND p.state = 'open' AND e.content_path LIKE 'matched/%'
              ORDER BY p.target_row, e.content_path`,
           );
@@ -306,7 +306,7 @@ it(
             Object.fromEntries([...items].map(([row, it]) => [row, it.listed]).sort()),
           );
           const flagged = await rows(
-            `SELECT count(*)::int AS n FROM events WHERE type = 'item.created' AND op = $1`,
+            `SELECT count(*)::int AS n FROM log_events WHERE type = 'item.created' AND op = $1`,
             [r.seq],
           );
           // A row flagged when written but left with nothing by the request's end opens no item.

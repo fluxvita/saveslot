@@ -103,13 +103,13 @@ describe("changed_by", () => {
       // The operation's events after its head, as the system's: a derived refresh or an item the
       // system opens would be.
       await s.store.write((tx) =>
-        tx.query("UPDATE events SET actor = 'system' WHERE op = $1 AND seq <> $1", [
+        tx.query("UPDATE log_events SET actor = 'system' WHERE op = $1 AND seq <> $1", [
           w.seq,
         ] as never),
       );
       const others = await s.store.read((tx) =>
         tx.query<{ n: unknown }>(
-          "SELECT count(*) AS n FROM events WHERE op = $1 AND actor = 'system'",
+          "SELECT count(*) AS n FROM log_events WHERE op = $1 AND actor = 'system'",
           [w.seq] as never,
         ),
       );

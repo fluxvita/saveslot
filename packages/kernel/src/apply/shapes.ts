@@ -48,8 +48,8 @@ export async function slotVersions(tx: ReadTx, slot: string): Promise<SlotVersio
   }>(
     `SELECT v.sv, v.switched_seq, c.body AS compiled, ch.body AS changes
      FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     LEFT JOIN content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     LEFT JOIN log_content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
      WHERE v.slot_id = $1 AND v.state IN ('current', 'retired') ORDER BY v.sv`,
     [slot],
   );

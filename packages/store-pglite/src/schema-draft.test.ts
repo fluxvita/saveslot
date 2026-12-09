@@ -155,7 +155,7 @@ describe("creating a slot", () => {
       const r = await draft({ document: structuredClone(DOCUMENT) });
       const body = await s.store.read((tx) =>
         tx.query<{ body: string }>(
-          `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'policy'
+          `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'policy'
            WHERE e.type = 'slot.policy_set' AND e.slot = $1`,
           [r.slot_id],
         ),
@@ -317,7 +317,7 @@ describe("a slot with a derived table", () => {
       param: "tables/2/rule",
     });
     const n = await s.store.read((tx) =>
-      tx.query<{ n: unknown }>("SELECT count(*) AS n FROM events WHERE type LIKE 'schema.%'"),
+      tx.query<{ n: unknown }>("SELECT count(*) AS n FROM log_events WHERE type LIKE 'schema.%'"),
     );
     expect(Number(n.rows[0]?.n)).toBe(0);
     expect(await slotCount()).toBe(0);

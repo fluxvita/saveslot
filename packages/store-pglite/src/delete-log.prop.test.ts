@@ -412,7 +412,7 @@ const citedOf = (store: PgliteTenantStore, isState: boolean) =>
       ...new Set(
         (
           await tx.query<{ body: string }>(
-            `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq
+            `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
              WHERE e.type = 'write.base' AND e.target_row = $1
                AND (c.path LIKE 'sources/%' OR c.path = 'valid_sources')`,
             [isState ? ENTITY : ROW],
@@ -451,7 +451,7 @@ async function itemsHeld(tx: ReadTx, row: string) {
     // The candidates as apply holds them (its entries table), not as the events give them.
     if (x.type === "conflict") {
       const held = await tx.query<{ body: string }>(
-        `SELECT c.body FROM pending_entries p JOIN content c
+        `SELECT c.body FROM pending_entries p JOIN log_content c
            ON c.seq = p.content_seq AND c.path = p.content_path
          WHERE p.item_id = $1 AND p.content_path LIKE 'candidates/%' AND c.body IS NOT NULL`,
         [x.id],
@@ -466,7 +466,7 @@ async function itemsHeld(tx: ReadTx, row: string) {
     }
     if (x.type === "awaiting_confirmation" && e.originEvent !== undefined) {
       const revert = await tx.query(
-        "SELECT 1 FROM content WHERE seq = $1 AND path = 'revert' AND body IS NOT NULL",
+        "SELECT 1 FROM log_content WHERE seq = $1 AND path = 'revert' AND body IS NOT NULL",
         [e.originEvent],
       );
       if (revert.rows.length === 0) awaiting.add(e.originEvent);
@@ -536,7 +536,7 @@ async function listedOf(
   idOfSeq: ReadonlyMap<number, string>,
 ): Promise<{ listed: string[]; unknown: string[] }> {
   const r = await tx.query<{ body: string }>(
-    "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
     [seq],
   );
   const positions = JSON.parse(r.rows[0]?.body ?? "[]") as { seq: number; path: string }[];
@@ -544,7 +544,7 @@ async function listedOf(
   const types = new Map(
     (
       await tx.query<{ seq: unknown; type: string }>(
-        "SELECT seq, type FROM events WHERE seq = ANY($1)",
+        "SELECT seq, type FROM log_events WHERE seq = ANY($1)",
         [seqs] as never,
       )
     ).rows.map((x) => [Number(x.seq), x.type]),
@@ -565,7 +565,7 @@ async function listedOf(
       restated !== null
     ) {
       const b = await tx.query<{ body: string }>(
-        "SELECT body FROM content WHERE seq = $1 AND path = $2",
+        "SELECT body FROM log_content WHERE seq = $1 AND path = $2",
         [p.seq, p.path],
       );
       const x = JSON.parse(b.rows[0]?.body ?? "{}") as {
@@ -621,7 +621,7 @@ async function criterionHolds(store: PgliteTenantStore, isState: boolean, seq: n
   await store.read(async (tx) => {
     const listed = (
       await tx.query<{ body: string }>(
-        `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+        `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
         [seq],
       )
     ).rows
@@ -737,7 +737,7 @@ function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
           JSON.parse(
             (
               await tx.query<{ body: string }>(
-                "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+                "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
                 [d.seq],
               )
             ).rows[0]?.body ?? "[]",
@@ -1073,7 +1073,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       Number(
         (
           await tx.query<{ seq: unknown }>(
-            "SELECT seq FROM events WHERE type = 'deletion.cancelled'",
+            "SELECT seq FROM log_events WHERE type = 'deletion.cancelled'",
           )
         ).rows[0]?.seq,
       ),
@@ -1094,7 +1094,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       const types = await store.read(async (tx) =>
         (
           await tx.query<{ seq: unknown; type: string }>(
-            "SELECT seq, type FROM events WHERE type LIKE 'deletion.%' ORDER BY seq",
+            "SELECT seq, type FROM log_events WHERE type LIKE 'deletion.%' ORDER BY seq",
           )
         ).rows.map((x) => [Number(x.seq), x.type]),
       );
@@ -1129,7 +1129,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const types = await main.store.read(async (tx) =>
       (
         await tx.query<{ seq: unknown; type: string }>(
-          "SELECT seq, type FROM events WHERE type LIKE 'deletion.%' ORDER BY seq",
+          "SELECT seq, type FROM log_events WHERE type LIKE 'deletion.%' ORDER BY seq",
         )
       ).rows.map((x) => [Number(x.seq), x.type] as const),
     );
@@ -1145,12 +1145,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   const restateB = (seq: number, k: number) =>
     main.store.write(async (tx) => {
       const body = JSON.stringify({ event: 11, field: "f2", k: 0, status: "kept" });
-      await tx.query("INSERT INTO content (seq, path, body, checksum) VALUES ($1, $2, $3, $4)", [
-        seq,
-        `restated/${k}`,
-        body,
-        createHash("sha256").update(body).digest("hex"),
-      ]);
+      await tx.query(
+        "INSERT INTO log_content (seq, path, body, checksum) VALUES ($1, $2, $3, decode($4, 'hex'))",
+        [seq, `restated/${k}`, body, createHash("sha256").update(body).digest("hex")],
+      );
     });
   /** Block (`seq`, `path`) listed by the deletion confirmed at `by`, pending. */
   const listedBy = (seq: number, path: string, by: number) =>
@@ -1573,7 +1571,7 @@ async function runFixed(f: Fixed) {
       const ids = await store.read(async (tx) => {
         const has = (
           await tx.query<{ seq: unknown; path: string }>(
-            `SELECT seq, path FROM content WHERE seq = ANY($1) AND body IS NOT NULL
+            `SELECT seq, path FROM log_content WHERE seq = ANY($1) AND body IS NOT NULL
                AND path IN ('task', 'request_key', 'idempotency')`,
             [heads] as never,
           )
@@ -1581,7 +1579,7 @@ async function runFixed(f: Fixed) {
         const listed = JSON.parse(
           (
             await tx.query<{ body: string }>(
-              "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+              "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
               [receipt.seq],
             )
           ).rows[0]?.body ?? "[]",
@@ -1595,7 +1593,7 @@ async function runFixed(f: Fixed) {
       const own = await store.read(async (tx) =>
         (
           await tx.query<{ seq: unknown; path: string }>(
-            `SELECT c.seq, c.path FROM content c JOIN sources s ON s.seq = c.seq
+            `SELECT c.seq, c.path FROM log_content c JOIN sources s ON s.seq = c.seq
              WHERE s.source_id = ANY($1) AND c.path <> 'target' AND c.body IS NOT NULL`,
             [sourceIds] as never,
           )
@@ -1682,7 +1680,9 @@ const take = (op: number, candidate: number): Op =>
 const eventsOf$ = (store: PgliteTenantStore, seq: number) =>
   store.read(async (tx) =>
     (
-      await tx.query<{ type: string }>("SELECT type FROM events WHERE op = $1 ORDER BY seq", [seq])
+      await tx.query<{ type: string }>("SELECT type FROM log_events WHERE op = $1 ORDER BY seq", [
+        seq,
+      ])
     ).rows.map((x) => x.type),
   );
 
@@ -1738,7 +1738,7 @@ describe("fixed histories through the delete operation's entry", () => {
     const outcome = await r.store.read(async (tx) =>
       (
         await tx.query<{ body: string }>(
-          "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+          "SELECT body FROM log_content WHERE seq = $1 AND path = 'results/0/target'",
           [r.done[0]?.seq as number],
         )
       ).rows.map((x) => (JSON.parse(x.body) as { outcome: string }).outcome),
@@ -1769,7 +1769,7 @@ describe("fixed histories through the delete operation's entry", () => {
     const seen = await r.store.read(async (tx) => ({
       outcome: (
         await tx.query<{ body: string }>(
-          "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+          "SELECT body FROM log_content WHERE seq = $1 AND path = 'results/0/target'",
           [second],
         )
       ).rows.map((x) => (JSON.parse(x.body) as { outcome: string }).outcome),
@@ -1801,7 +1801,7 @@ describe("fixed histories through the delete operation's entry", () => {
     const restated = await r.store.read(async (tx) =>
       (
         await tx.query<{ body: string }>(
-          "SELECT body FROM content WHERE seq = $1 AND path LIKE 'restated/%'",
+          "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'restated/%'",
           [r.done[0]?.seq as number],
         )
       ).rows.map((x) => JSON.parse(x.body) as { event: number; status: string }),
@@ -1952,7 +1952,7 @@ describe("fixed histories through the delete operation's entry", () => {
     // it covers, what is in effect now, the proposal and what taking it would change.
     const entries = await r.store.read(async (tx) => {
       const x = await tx.query<{ path: string; body: string }>(
-        `SELECT c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+        `SELECT c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
          WHERE e.type = 'item.created' AND e.op = $1 AND c.body IS NOT NULL ORDER BY c.path`,
         [r.done[0]?.seq as number],
       );
@@ -2004,7 +2004,7 @@ describe("fixed histories through the delete operation's entry", () => {
     // The row written: in effect as the reference evaluator gives that write alone.
     const base = await r.store.read(async (tx) => {
       const x = await tx.query<{ seq: unknown; op: unknown }>(
-        "SELECT seq, op FROM events WHERE type = 'write.base' AND target_row = $1",
+        "SELECT seq, op FROM log_events WHERE type = 'write.base' AND target_row = $1",
         [OTHER_ROW],
       );
       return { seq: Number(x.rows[0]?.seq), op: Number(x.rows[0]?.op) };

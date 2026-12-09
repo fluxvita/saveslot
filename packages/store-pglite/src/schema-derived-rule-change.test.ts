@@ -130,9 +130,9 @@ async function mappings(table: string): Promise<Map<string, string>> {
 async function eventsAfter(seq: number) {
   const out = await rows(
     `SELECT e.seq, e.type, e.op,
-            (SELECT c.body FROM content c WHERE c.seq = e.seq AND c.path = 'target') AS target,
-            (SELECT c.body FROM content c WHERE c.seq = e.seq AND c.path = 'key') AS key
-     FROM events e WHERE e.seq > $1 ORDER BY e.seq`,
+            (SELECT c.body FROM log_content c WHERE c.seq = e.seq AND c.path = 'target') AS target,
+            (SELECT c.body FROM log_content c WHERE c.seq = e.seq AND c.path = 'key') AS key
+     FROM log_events e WHERE e.seq > $1 ORDER BY e.seq`,
     [seq],
   );
   return out.map((x) => ({

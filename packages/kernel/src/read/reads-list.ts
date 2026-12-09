@@ -264,7 +264,7 @@ export async function readsListInTx(
     page.map((x) => x.entry.actor),
   );
   // Reads are kept from the tenant's creation (no pruning yet).
-  const created = await tx.query<{ at: string }>("SELECT at FROM events WHERE seq = 1");
+  const created = await tx.query<{ at: string }>("SELECT at FROM log_events WHERE seq = 1");
   return {
     total: listed.length,
     ...(next !== undefined ? { next_position: next } : {}),

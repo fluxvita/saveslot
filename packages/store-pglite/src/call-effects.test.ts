@@ -63,7 +63,7 @@ type Any = any;
 /** The latest operation's number in the log. */
 const lastOp = async () =>
   Number(
-    (await s.store.read((tx) => tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events")))
+    (await s.store.read((tx) => tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")))
       .rows[0]?.op,
   );
 

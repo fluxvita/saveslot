@@ -127,7 +127,7 @@ const rows = async (q: string, params: unknown[] = []) =>
 const sourceId = async (text: string) =>
   (
     await rows(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${JSON.stringify(text)}%`],
     )
@@ -1179,14 +1179,14 @@ describe("a counterexample, as a fixed case", () => {
         await s.store.write(async (tx) => {
           const body = (
             await tx.query<{ body: string }>(
-              "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+              "SELECT body FROM log_content WHERE seq = $1 AND path = 'results/0/target'",
               [d.seq],
             )
           ).rows[0]?.body as string;
           const changed = body.replace('"outcome":"sources_changed"', '"outcome":"resegmented"');
           expect(changed).not.toBe(body);
           await tx.query(
-            "UPDATE content SET body = $2, checksum = $3 WHERE seq = $1 AND path = 'results/0/target'",
+            "UPDATE log_content SET body = $2, checksum = decode($3, 'hex'), checksum_text = NULL WHERE seq = $1 AND path = 'results/0/target'",
             [d.seq, changed, createHash("sha256").update(changed).digest("hex")],
           );
           const t = JSON.parse(changed) as { table: string; entity: string };
@@ -1276,7 +1276,7 @@ describe("two deletions on a row, the first only swapping a giver, inside the se
         ];
         if (carry) for (const d of ds) await execute(d.deletion.id);
         const outcomes = await rows(
-          `SELECT seq, body FROM content WHERE path LIKE 'results/%/target' ORDER BY seq`,
+          `SELECT seq, body FROM log_content WHERE path LIKE 'results/%/target' ORDER BY seq`,
         );
         return {
           c1: Number(ds[0].seq),
@@ -1324,7 +1324,7 @@ describe("exception one, a deletion: listing the row as sources_changed with no 
         if (carry) for (const d of ds) await execute(d.deletion.id);
         const c1 = Number(ds[0].seq);
         const outcomes = await rows(
-          `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+          `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
           [c1],
         );
         return {
@@ -1371,9 +1371,10 @@ describe("a deletion that touched a revoked row without listing it, inside a lat
         const c1 = Number(ds[0].seq);
         return {
           listed: (
-            await rows(`SELECT 1 FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`, [
-              c1,
-            ])
+            await rows(
+              `SELECT 1 FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+              [c1],
+            )
           ).length,
           write: await writeWith(a, `v${c1}.0`, "amount"),
         };

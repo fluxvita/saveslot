@@ -99,7 +99,7 @@ export async function rowDetails(
   const recorded = new Map<number, string>();
   if (vers.length > 0) {
     const r = await tx.query<{ seq: unknown; at: string }>(
-      "SELECT seq, at FROM events WHERE seq = ANY($1)",
+      "SELECT seq, at FROM log_events WHERE seq = ANY($1)",
       [vers] as never,
     );
     for (const x of r.rows) recorded.set(Number(x.seq), x.at);

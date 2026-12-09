@@ -67,7 +67,7 @@ async function deletedLunch(text: string): Promise<string> {
   });
   const source = (
     await rows(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${text}%`],
     )
@@ -80,7 +80,9 @@ const run = (now: string) => runDueDeletions(s.store, anchor, { tenant: TENANT a
 const stateOf = async (id: string) =>
   (await rows("SELECT state FROM deletions WHERE id = $1", [id]))[0]?.["state"];
 const tombstones = async () =>
-  (await rows("SELECT count(*)::int AS n FROM events WHERE type = 'deletion.executed'"))[0]?.["n"];
+  (await rows("SELECT count(*)::int AS n FROM log_events WHERE type = 'deletion.executed'"))[0]?.[
+    "n"
+  ];
 
 beforeAll(async () => {
   s = await openReusable("saveslot-delete-due-");

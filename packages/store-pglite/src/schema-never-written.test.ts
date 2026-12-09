@@ -160,11 +160,11 @@ describe("a table never written", () => {
       const r = await confirm(d);
       expect(r).toMatchObject({ status: "resolved" });
       // Switched in the confirmation: no migration, nothing listed as rebuilt.
-      const types = await rows("SELECT type FROM events WHERE seq > $1 ORDER BY seq", [before]);
+      const types = await rows("SELECT type FROM log_events WHERE seq > $1 ORDER BY seq", [before]);
       expect(types.map((x) => x["type"])).not.toContain("schema.migration_started");
       expect(types.map((x) => x["type"])).toContain("schema.switched");
       const switched = await rows(
-        `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
          WHERE e.type = 'schema.switched' AND e.seq > $1`,
         [before],
       );
@@ -244,7 +244,9 @@ describe("a table never written", () => {
       expect(r).toMatchObject({ outcome: "applied", sv: 2 });
       expect(await rows("SELECT current_sv FROM slots")).toEqual([{ current_sv: 2 }]);
       expect(
-        await rows("SELECT count(*)::int AS n FROM events WHERE type = 'schema.migration_started'"),
+        await rows(
+          "SELECT count(*)::int AS n FROM log_events WHERE type = 'schema.migration_started'",
+        ),
       ).toEqual([{ n: 0 }]);
       expect(await rows(`SELECT count(*)::int AS n FROM "t_${id}_v2"`)).toEqual([{ n: 0 }]);
       expect(
@@ -273,7 +275,7 @@ describe("a table never written", () => {
       });
       const before = await tail();
       expect(await confirm(d)).toMatchObject({ status: "resolved" });
-      const types = await rows("SELECT type FROM events WHERE seq > $1 ORDER BY seq", [before]);
+      const types = await rows("SELECT type FROM log_events WHERE seq > $1 ORDER BY seq", [before]);
       expect(types.map((x) => x["type"])).toContain("schema.switched");
       expect(types.map((x) => x["type"])).not.toContain("schema.migration_started");
       expect(await rows(`SELECT count(*)::int AS n FROM "t_${id}_v2"`)).toEqual([{ n: 0 }]);
