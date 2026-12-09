@@ -66,8 +66,15 @@ vi.setConfig({ testTimeout: 600_000 });
 fc.configureGlobal({ interruptAfterTimeLimit: 420_000, markInterruptAsFailure: true });
 
 const RUNS = propRuns(12);
-/** `PROP_SEED` fixes the seed (and `PROP_PATH` with it replays one counterexample). */
-const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
+/**
+ * `PROP_SEED` fixes the seed (and `PROP_PATH` with it replays one counterexample). Without it one is
+ * drawn here and passed on, so that a failure of the guards after a property, which fast-check does
+ * not report, still names the seed to run again.
+ */
+const SEED =
+  process.env["PROP_SEED"] === undefined
+    ? Math.floor(Math.random() * 2 ** 31)
+    : Number(process.env["PROP_SEED"]);
 
 type Schema = ReturnType<typeof derivedSchema>;
 type Derived = Extract<Schema["tables"][number], { kind: "derived" }>;
@@ -1009,7 +1016,7 @@ describe.skipIf(cell === undefined)("a log replayed on the other backend", () =>
 
   const options = {
     numRuns: RUNS,
-    ...(SEED !== undefined ? { seed: SEED } : {}),
+    seed: SEED,
     ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
   };
   const history = fc.array(step, { minLength: 4, maxLength: 24 });
@@ -1017,6 +1024,14 @@ describe.skipIf(cell === undefined)("a log replayed on the other backend", () =>
   /**
    * The random histories of one direction, then a guard against a generator gone degenerate (a
    * comparison of empty tables always agrees). Not when one counterexample is replayed.
+   *
+   * The guard is not what makes the comparison cover derived tables: the fixed history `EVERY`
+   * below asserts rows in every derived table, written on either backend. It only fails a run
+   * whose samples saved almost nothing or derived nothing at all. Its bounds were set from 180
+   * samples (seeds 11, 674 and 20261210, 60 samples each): a sample saves 6.3 steps on average and
+   * gives no derived row in 31% of samples. With 12 samples, a sound generator fails
+   * `saved > 2 × samples` with a chance below 2e-5 and `derivedRows > 0` with one near 1e-6. (The
+   * earlier `derivedRows > samples` failed in about 0.07% of runs.)
    */
   const property = async (
     written: () => Reusable<TenantStore>,
@@ -1030,9 +1045,10 @@ describe.skipIf(cell === undefined)("a log replayed on the other backend", () =>
       options,
     );
     if (options.path !== undefined) return;
-    expect(seen.samples).toBeGreaterThanOrEqual(RUNS);
-    expect(seen.saved).toBeGreaterThan(2 * seen.samples);
-    expect(seen.derivedRows).toBeGreaterThan(seen.samples);
+    const again = `run again with PROP_SEED=${SEED}`;
+    expect(seen.samples, again).toBeGreaterThanOrEqual(RUNS);
+    expect(seen.saved, again).toBeGreaterThan(2 * seen.samples);
+    expect(seen.derivedRows, again).toBeGreaterThan(0);
   };
 
   it("written on PGlite, replayed on PostgreSQL: the compared tables are the same", async () => {
