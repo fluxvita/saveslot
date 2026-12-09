@@ -105,6 +105,9 @@ function vote(
   if (before === undefined && after === undefined) return undefined;
   const own = start ? after : before;
   const other = start ? before : after;
+  // `bySide`: only the stretch's own item votes on whether it is listed; a field whose cell in the
+  // stretch has no item end at P (no cell there, or one no contribution gave) does not vote.
+  if (bySide && (own === undefined || !endsAt(own, start ? "from" : "to", p))) return undefined;
   // By the point, not the side: P is one day whether it starts this stretch or ends the one next
   // to it, so where either cell states it from content kept, it is given (a day kept content shows
   // already is not withheld again next to it); withheld only where every cell stating it has it
@@ -112,10 +115,9 @@ function vote(
   // `bySide`: the stretch's own item decides where it states the end, for whether a stretch is
   // listed at all (the decision on interval ends, §1, §2).
   const stated: boolean[] = [];
-  if (own !== undefined && endsAt(own, start ? "from" : "to", p)) {
-    if (bySide) return withheld(own, start ? "from" : "to");
+  if (bySide) return withheld(own as EndCell, start ? "from" : "to");
+  if (own !== undefined && endsAt(own, start ? "from" : "to", p))
     stated.push(withheld(own, start ? "from" : "to"));
-  }
   if (other !== undefined && endsAt(other, start ? "to" : "from", p))
     stated.push(withheld(other, start ? "to" : "from"));
   if (stated.length > 0) return stated.every((x) => x);

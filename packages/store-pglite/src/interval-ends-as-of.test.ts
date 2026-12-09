@@ -933,3 +933,65 @@ describe("a kept revoke of an interval, a removed write's end at its day", () =>
     T,
   );
 });
+
+describe("whether a removed write's stretch is listed, on a row of two fields", () => {
+  // It goes with the stretch's own item in each field (decision §1, §2; 03-deletion «版本表»): a
+  // field with no cell of its own in the stretch does not vote, so another field's kept end at the
+  // day does not list it.
+  it(
+    "the note ends at the day by the insert's own interval: the stretch is not listed",
+    async () => {
+      const a = await w("5000 and a note for october to 11-20", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        valid_to: "2026-11-20",
+        set: { amount: "5000", note: "b" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const x = await w("DELETED 4000 from 11-20", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-20",
+        set: { amount: "SECRET-4000" },
+      });
+      await deleteSource("DELETED 4000 from 11-20");
+      const r = await asOf(entity, x.seq);
+      expect(shape(r)).toEqual([["2026-10-01", "2026-11-20", "5000", false]]);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+
+  it(
+    "the note ends at the day by another kept write: the stretch is not listed",
+    async () => {
+      const a = await w("5000 from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const n = await w("a note for october to 11-20", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-01",
+        valid_to: "2026-11-20",
+        set: { note: "b" },
+      });
+      const x = await w("DELETED 4000 from 11-20", {
+        intent: "update",
+        entity,
+        ver: n.ops[0].ver,
+        valid_from: "2026-11-20",
+        set: { amount: "SECRET-4000" },
+      });
+      await deleteSource("DELETED 4000 from 11-20");
+      const r = await asOf(entity, x.seq);
+      expect(shape(r)).toEqual([["2026-10-01", "2026-11-20", "5000", false]]);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+});
