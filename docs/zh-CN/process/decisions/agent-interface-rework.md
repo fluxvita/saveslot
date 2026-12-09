@@ -229,7 +229,7 @@ skill（一个目录，里面是带描述头的 `SKILL.md`，可附参考文件�
 | 05-surfaces §1、§2、§3 | 工具表、工具与操作多对一、工具数的软目标作废；MCP 与契约的差异（字符串形式的 `as_of` / `since` / `until`、拆开的区间参数、顶层的 `premises`）；读工具的结果上限写在每个工具里 |
 | 05-surfaces §4.3、§8、§9、§9.1、§10.1 | 两处例外换成 `Precondition:`；`Effect:` 的固定措辞；注解表与 `title` 表；`instructions` 的四部分与规则；每个工具要说清的；参数要说清的；prompts |
 | 05-surfaces §5 | 第 7 节的规则 |
-| 05-surfaces §6、§10、§15 | 事项详情里只能由本人确认时的文字（指向确认链接与命令，不再说「以用户身份登录的客户端」）；§10「没有 elicitation 时的确认」去掉「能运行本机 CLI 的 Agent 可以用用户会话确认」，并写明表单模式的 elicitation 不算本人确认；确认链接的端点与页面（POST、CSRF、10 分钟一次性、绑定事项内容、禁止嵌入），以及带出链接的回执与详情字段 |
+| 05-surfaces §6、§7、§10、§15 | 事项详情里、以及 §7 `insufficient_scope` 报错里只能由本人确认时的文字（本机指向命令，服务器模式指向确认链接，不再说「以用户身份登录的客户端」）；§10「没有 elicitation 时的确认」去掉「能运行本机 CLI 的 Agent 可以用用户会话确认」，并写明表单模式的 elicitation 不算本人确认；确认链接的端点与页面（POST、CSRF、10 分钟一次性、绑定事项内容、禁止嵌入），以及带出链接的回执与详情字段 |
 | 06-cli §4.3 的策略说明与 §5.4（去掉「能跑命令行的 Agent 可以用本机的用户会话确认」，改为 R8 的说法：照实写明挡不住，但不是给 Agent 走的路）、§2（skill 目录的例外）、§3.4（宿主表加 skill 目录；装了 skill 的宿主，文案保留全部编号规则，只去掉 skill 里另有的做法与选用表）、§4、§6.4、§8.3；新增 `saveslot skill`、`saveslot skill install` / `uninstall`；仓库根下的 `skills/saveslot/` | 定位；文案；命令清单与别名；边界；`connect shell` 与非交互使用的标明、确认链接 |
 | 10-evals | 第 12 节的用例与对比 |
 | 讲解（两版） | `02-walkthrough`、`04-architecture`、`09-schema`、`11-deployment` 里的工具名与示例 |
