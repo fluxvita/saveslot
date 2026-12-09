@@ -90,7 +90,7 @@ const rows = async (q: string, params: unknown[] = []) =>
 const sourceId = async (text: string) =>
   (
     await rows(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${JSON.stringify(text)}%`],
     )
@@ -284,12 +284,12 @@ describe("entity_keys at states made by hand", () => {
         const key = (
           await one(
             tx,
-            "SELECT path FROM content WHERE seq = $1 AND path LIKE 'fields/f1/%' AND body IS NOT NULL",
+            "SELECT path FROM log_content WHERE seq = $1 AND path LIKE 'fields/f1/%' AND body IS NOT NULL",
             [origin],
           )
         )["path"] as string;
         expect(key).toBeDefined();
-        const last = Number((await one(tx, "SELECT max(seq) AS m FROM events"))["m"]);
+        const last = Number((await one(tx, "SELECT max(seq) AS m FROM log_events"))["m"]);
         await writeChangeForTests(
           tx,
           last as never,
@@ -333,7 +333,7 @@ describe("entity_keys at states made by hand", () => {
             )
           )["o"],
         );
-        const c = Number((await one(tx, "SELECT max(seq) AS m FROM events"))["m"]);
+        const c = Number((await one(tx, "SELECT max(seq) AS m FROM log_events"))["m"]);
         expect(o).toBeLessThan(c);
         expect(await existingKeys(tx, t, 100)).toEqual(["Eve", "Dee"]);
         await writeChangeForTests(
@@ -373,7 +373,7 @@ describe("entity_keys at states made by hand", () => {
       const t = await table();
       const ver = `"${t.physical.table}__ver"`;
       await rolledBack(async (tx) => {
-        const d = Number((await one(tx, "SELECT max(seq) AS m FROM events"))["m"]);
+        const d = Number((await one(tx, "SELECT max(seq) AS m FROM log_events"))["m"]);
         await tx.query(`UPDATE ${ver} SET intent = 'schema_switch' WHERE row_id = $1`, [dee]);
         await tx.query("INSERT INTO deletion_versions (table_id, row_id, op) VALUES ($1, $2, $3)", [
           t.id,

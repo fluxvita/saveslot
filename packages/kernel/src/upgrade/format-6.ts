@@ -228,5 +228,4 @@ async function run(tx: UpgradeTx, fault: LogTablesFault | undefined): Promise<vo
 const builtIn = (t: CompiledBaseTable): number =>
   Number(/_v([1-9][0-9]*)$/.exec(t.physical.table)?.[1] ?? 0);
 
-
 export const STEP_5_TO_6: UpgradeStep = step5To6();

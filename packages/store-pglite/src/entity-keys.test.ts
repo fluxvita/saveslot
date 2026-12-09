@@ -116,7 +116,7 @@ const compiled = () =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ body: string; slot_id: string }>(
       `SELECT c.body, v.slot_id FROM schema_versions v
-       JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled' WHERE v.state = 'current'`,
+       JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled' WHERE v.state = 'current'`,
     );
     const tables = JSON.parse(r.rows[0]?.body as string).tables as Any[];
     const by = (name: string) => tables.find((t) => t.name === name);
@@ -125,7 +125,7 @@ const compiled = () =>
 const sourceOf = (words: string) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ source_id: string; seq: unknown }>(
-      `SELECT so.source_id, so.seq FROM sources so JOIN content c ON c.seq = so.seq
+      `SELECT so.source_id, so.seq FROM sources so JOIN log_content c ON c.seq = so.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${words}%`],
     );

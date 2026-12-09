@@ -4,7 +4,7 @@
 // recently written keys do not read every entity of the table.
 //
 // What a row holds is what the store holds: its key from the blocks of the entity's creating event
-// (`row_origins`) as stored in `content` (a cleared block counts as absent), not as readable while a
+// (`row_origins`) as stored in `log_content` (a cleared block counts as absent), not as readable while a
 // deletion is pending; that is judged when the row is read (../write/keys.ts). The one computation
 // here serves `apply` (a row set with its `row_origins` row, recomputed after a tombstone and at a
 // switch), the upgrade to format 6, and nothing else: an entity's row is a function of the log, so a
@@ -85,7 +85,7 @@ export async function keyVersionsOf(tx: ReadTx, table: string): Promise<KeyVersi
 
 /**
  * The stored keys of the table's entities (of `only`, when given) that `row_origins` names: from
- * the key fields' `fields/<f>/…` blocks of each one's creating event as `content` holds them, the
+ * the key fields' `fields/<f>/…` blocks of each one's creating event as `log_content` holds them, the
  * first block of a field giving its value (a key field has one value over the entity's time). A
  * value written before a schema switch is converted to the shape of the slot's latest version
  * (07 «确定性转换怎么重放»), as every read of an item's value; one that does not convert throws
@@ -99,7 +99,7 @@ export async function storedKeys(
 ): Promise<Map<string, StoredKey>> {
   const fields = keyFields(t);
   const ids = new Set<string>(fields.map((f) => f.id));
-  // A direct read of `content`: what the store holds, a block a pending deletion lists included
+  // A direct read of `log_content`: what the store holds, a block a pending deletion lists included
   // (content-readers.test.ts lists it). The key fields' blocks only: other fields may hold long
   // texts.
   const r = await tx.query<{
@@ -109,7 +109,7 @@ export async function storedKeys(
     body: string | null;
   }>(
     `SELECT o.row_id, o.origin_seq, c.path, c.body FROM row_origins o
-     LEFT JOIN content c ON c.seq = o.origin_seq AND c.path LIKE ANY($2) AND c.body IS NOT NULL
+     LEFT JOIN log_content c ON c.seq = o.origin_seq AND c.path LIKE ANY($2) AND c.body IS NOT NULL
      WHERE o.table_id = $1 ${only === undefined ? "" : "AND o.row_id = ANY($3)"}
      ORDER BY o.row_id, c.path`,
     [
@@ -247,9 +247,9 @@ export async function entityKeysAfterClear(
     ...new Set(positions.filter((p) => p.path.startsWith("fields/")).map((p) => p.seq)),
   ];
   if (seqs.length === 0) return;
-  // The creating events cleared, by their target (`events.target_row`), each entity by its key.
+  // The creating events cleared, by their target (`log_events.target_row`), each entity by its key.
   const hit = await tx.query<{ entity_id: string; table_id: string }>(
-    `SELECT k.entity_id, k.table_id FROM events ev
+    `SELECT k.entity_id, k.table_id FROM log_events ev
      JOIN entity_keys k ON k.entity_id = ev.target_row AND k.origin_seq = ev.seq
      WHERE ev.seq = ANY($1) ORDER BY k.entity_id`,
     [seqs] as never,
