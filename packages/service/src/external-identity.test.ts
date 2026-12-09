@@ -2055,3 +2055,40 @@ describe("the platform's sign-out", () => {
     );
   });
 });
+
+describe("beginLogin handoff parameters", () => {
+  it(
+    "forwards prompt=login and a validated login_hint, and drops invalid hints",
+    async () => {
+      const p = provider();
+      const plain = await p.beginLogin(request({}), "/oauth/authorize?state=a");
+      expect(plain.kind).toBe("redirect");
+      if (plain.kind !== "redirect") throw new Error("expected redirect");
+      const plainUrl = new URL(plain.location);
+      expect(plainUrl.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]+$/);
+      expect(plainUrl.searchParams.has("prompt")).toBe(false);
+      expect(plainUrl.searchParams.has("login_hint")).toBe(false);
+
+      const withBoth = await p.beginLogin(request({}), "/oauth/authorize?state=b", {
+        promptLogin: true,
+        loginHint: "  sam@example.com  ",
+      });
+      expect(withBoth.kind).toBe("redirect");
+      if (withBoth.kind !== "redirect") throw new Error("expected redirect");
+      const bothUrl = new URL(withBoth.location);
+      expect(bothUrl.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]+$/);
+      expect(bothUrl.searchParams.get("prompt")).toBe("login");
+      expect(bothUrl.searchParams.get("login_hint")).toBe("sam@example.com");
+
+      for (const bad of ["", "   ", "x".repeat(129), "a\nb", "a\u2028b", "a\u202eb"]) {
+        const r = await p.beginLogin(request({}), "/oauth/authorize?state=c", {
+          loginHint: bad,
+        });
+        expect(r.kind).toBe("redirect");
+        if (r.kind !== "redirect") throw new Error("expected redirect");
+        expect(new URL(r.location).searchParams.has("login_hint")).toBe(false);
+      }
+    },
+    T,
+  );
+});
