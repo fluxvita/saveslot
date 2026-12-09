@@ -956,7 +956,7 @@ export const TEXTS = {
         [
           "## saveslot",
           "My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.",
-          "- At the start of a session or whenever my plans, numbers, habits, progress, or past decisions come up, proactively call `saveslot_catalog` first and read the relevant table (`saveslot_query` or `saveslot_sql`) before answering, rather than waiting for me to ask or answering from memory.",
+          "- When I ask about my own plans, numbers, habits, progress, or past decisions, call `saveslot_catalog` first and read the relevant table (`saveslot_query` or `saveslot_sql`) before answering, rather than answering from memory.",
           "- When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.",
           "- Do not wait for me to remind you to save: whenever I share a new fact, measurement, decision, progress update, or correction, automatically archive it with `saveslot_write` using my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.",
           "- Before creating a slot or making a change to its tables or fields that takes effect at once (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.",
@@ -970,7 +970,7 @@ export const TEXTS = {
         [
           "## saveslot",
           "我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。",
-          "- 每次会话开始或聊到我的计划、数字、习惯、进展与过往决定时，主动先调用 `saveslot_catalog` 查清有哪些表，再按需用 `saveslot_query` 或 `saveslot_sql` 读取，不要等我提醒，也不要凭记忆回答。",
+          "- 我问到自己的计划、数字、习惯、进展与过往决定时，先调用 `saveslot_catalog` 查清有哪些表，再按需用 `saveslot_query` 或 `saveslot_sql` 读取，不要凭记忆回答。",
           "- 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 saveslot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。",
           "- 不要等我提醒才记：只要我说出新事实、数值、决定、进展更新或更正之前的事，主动用 `saveslot_write` 自动归档，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。",
           "- 建新 slot 或对它的表和字段做当场生效的改动前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；要等我确认的改动（如改名），我要求了就可以直接提交。",

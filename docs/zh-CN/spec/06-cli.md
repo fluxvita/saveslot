@@ -449,7 +449,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 这张表随宿主的文档变，由适配表一起维护；发布前逐个核实。Gemini CLI 与 Antigravity CLI 并存：Antigravity CLI 面向所有用户，Gemini CLI 仍可经企业许可与付费 API 密钥使用；两者都读 `~/.gemini/GEMINI.md`，放在那里两边都生效。
 
-**为什么由 `saveslot setup` 自动写入规则文件与 Skill（并保留 `snippet` 兜底）**：只靠人类每次记得提醒 AI 查表或记账，Agent 很容易退回靠上下文猜测或忘记录入。对 `saveslot setup` 能自动接入的宿主（Claude Code、Codex），在同意屏明示路径后直接原地更新 `CLAUDE.md` / `AGENTS.md` 的 `## saveslot` 一节并写入 `skills/saveslot/SKILL.md`，让 Agent 在每次会话开始就主动查表、在用户说出新事实/决定/更正时自动归档；只动独立 `## saveslot` 一节且原子写盘，不破坏用户其余手写规则。对没有自动接入或仅靠设置界面配置的宿主（Cursor、Claude 桌面端、ChatGPT 等），以及写入受阻的场合，仍由 `saveslot connect` / `saveslot snippet` 提供接入收尾话术与粘贴指引。评测的主配置带着这段文案、按它算通过线，不带文案的作为无文案变体只记录、单独报告（[`10-evals.md`](10-evals.md)「Agent 一侧」）。
+**为什么由 `saveslot setup` 自动写入规则文件与 Skill（并保留 `snippet` 兜底）**：只靠人类每次记得提醒 AI 查表或记账，Agent 很容易退回靠上下文猜测或忘记录入。对 `saveslot setup` 能自动接入的宿主（Claude Code、Codex），在同意屏明示路径后直接原地更新 `CLAUDE.md` / `AGENTS.md` 的 `## saveslot` 一节并写入 `skills/saveslot/SKILL.md`，让 Agent 在用户问到自己的记录时先查表、在用户说出新事实/决定/更正时自动归档；只动独立 `## saveslot` 一节且原子写盘，不破坏用户其余手写规则。对没有自动接入或仅靠设置界面配置的宿主（Cursor、Claude 桌面端、ChatGPT 等），以及写入受阻的场合，仍由 `saveslot connect` / `saveslot snippet` 提供接入收尾话术与粘贴指引。评测的主配置带着这段文案、按它算通过线，不带文案的作为无文案变体只记录、单独报告（[`10-evals.md`](10-evals.md)「Agent 一侧」）。
 
 ## 4. 命令清单
 
