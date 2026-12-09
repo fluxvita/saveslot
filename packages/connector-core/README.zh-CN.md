@@ -327,7 +327,8 @@ const core = createConnectorCore({
   },
 });
 
-// saveslot 找提供方的地方：任何以调用名结尾的路径。
+// saveslot 找提供方的地方：handle 取路径最后一段作调用名，所以挂在它自己的前缀下
+// （`/linked/resolve`，`/linked/x/resolve` 也一样）。
 app.all("/linked/*", (c) => core.linked.handle(c.req.raw));
 // saveslot 的服务器配置：提供方地址 https://host.example/linked/，密钥同上。
 ```

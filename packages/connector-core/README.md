@@ -328,7 +328,8 @@ const core = createConnectorCore({
   },
 });
 
-// Where saveslot reaches the provider: any path ending with the call's name.
+// Where saveslot reaches the provider: handle takes the call's name from the last segment of the
+// path, so mount it under a prefix of its own (`/linked/resolve`, also `/linked/x/resolve`).
 app.all("/linked/*", (c) => core.linked.handle(c.req.raw));
 // saveslot's server configuration: the provider's address https://host.example/linked/ and the same key.
 ```

@@ -258,13 +258,13 @@ function resolution(
   fields: readonly LinkedField[],
   time: LinkedTime,
   version: string,
-  windowDays: number | null,
+  windowHours: number | null,
 ): Json {
   return {
     fields: fields.map((f) => ({ ...f, description: clip(f.description) })),
     time,
     structure_version: version,
-    ...(windowDays === null ? {} : { default_window_hours: windowDays }),
+    ...(windowHours === null ? {} : { default_window_hours: windowHours }),
   };
 }
 
