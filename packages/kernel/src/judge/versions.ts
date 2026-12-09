@@ -13,9 +13,11 @@
 //
 // The judged state gives what the cells hold through its public methods: on a state table, for
 // each piece of business time, `hasValue`, `fieldState`, and `noValueBy` give the same cells as
-// `settleState` in apply/settle.ts. On event tables and tables without time, the view with
-// `noValueGivers` lists the values and the items giving them (including `no_value` write-backs);
-// their "existence" cell is a rule read from 02-architecture §8 rather than computed from the
+// `settleState` in apply/settle.ts. On event tables and tables without time, the field cells are
+// read from the items as `settleRow` reads them: a row that exists or is revoked has one for every
+// field, from its last value or no-value item in effect, a revoke left aside (a revoke changes only
+// existence, so a field written back on a revoked row opens a cell all the same); their "existence"
+// cell is a rule read from 02-architecture §8 rather than computed from the
 // judged state: a revoke adds an existence cell, and so does a restore ("a restore also adds a cell
 // (its provenance is that restore item)"), so a step with a revoke or restore item in effect gives
 // a new version, unless the row is not in the version table after it: a row that neither exists
@@ -23,6 +25,7 @@
 // it so opens none. Undoing a revoke of such a row only closes its cells: a version is a cell a
 // step opens (its `rec_from`), and the row's latest version stays the revoke's.
 
+import { WHOLE } from "../time/index.ts";
 import { view } from "./judge.ts";
 import type { Judgement } from "./model.ts";
 import { EVERYTHING, effective, type Item, later, type RowState } from "./state.ts";
@@ -91,17 +94,53 @@ function stateCells(state: RowState): Cells {
  * only closes give no version (04-contract §2 `ver`).
  */
 function opensStateCell(before: RowState, after: RowState): boolean {
+  return opensCell(stateCells(before), stateCells(after));
+}
+
+/** Whether `after` holds a cell, by field, business interval and what it holds, `before` does not. */
+function opensCell(before: Cells, after: Cells): boolean {
   const key = (f: string, c: readonly unknown[]) => JSON.stringify([f, ...c]);
-  const was = new Set(
-    Object.entries(stateCells(before)).flatMap(([f, cs]) => cs.map((c) => key(f, c))),
-  );
-  return Object.entries(stateCells(after)).some(([f, cs]) => cs.some((c) => !was.has(key(f, c))));
+  const was = new Set(Object.entries(before).flatMap(([f, cs]) => cs.map((c) => key(f, c))));
+  return Object.entries(after).some(([f, cs]) => cs.some((c) => !was.has(key(f, c))));
+}
+
+/**
+ * An event or timeless table's field cells as the version table settles them (apply/settle.ts
+ * `settleRow`): a row that exists or is revoked has a cell for every field, from the field's last
+ * value or no-value item in effect not registered as reverted, a revoke left aside (on these tables
+ * a revoke changes only existence: the field values and their cells stay as they would be without
+ * it); a row that neither exists nor is revoked has none.
+ */
+function rowCells(state: RowState): Cells {
+  const out: Cells = {};
+  if (!present(state)) return out;
+  for (const f of state.table.fields) {
+    let best: Item | undefined;
+    for (const x of state.items) {
+      if (x.status !== "applied" || x.target !== f) continue;
+      if (x.content.kind !== "value" && x.content.kind !== "no_value") continue;
+      if (state.registeredOn(x, WHOLE, EVERYTHING)) continue;
+      if (best === undefined || later(x, best)) best = x;
+    }
+    out[f] =
+      best === undefined
+        ? [[null, null, "empty"]]
+        : [
+            [
+              null,
+              null,
+              best.content.kind === "value"
+                ? `value ${JSON.stringify(best.content.value)} ${best.event}/${best.target}/${best.k}`
+                : `empty ${best.event}/${best.target}/${best.k}`,
+            ],
+          ];
+  }
+  return out;
 }
 
 /** The cells of a row or entity, as far as the judged state gives them. */
 export function cellsOf(state: RowState): string {
-  if (state.isState) return JSON.stringify(stateCells(state));
-  return JSON.stringify(view(state, state.table.fields, true).fields);
+  return JSON.stringify(state.isState ? stateCells(state) : rowCells(state));
 }
 
 /** Whether a judged step gives the row a new version, after the state `before` (none: the first). */
@@ -111,7 +150,8 @@ export function givesVersion(
 ): boolean {
   if (before === undefined) return true;
   if (step.state.isState) return opensStateCell(before, step.state);
-  if (cellsOf(before) !== cellsOf(step.state)) return true;
+  // A field cell the step opens, the row revoked or not (a step that only closes cells gives none).
+  if (opensCell(rowCells(before), rowCells(step.state))) return true;
   const r = step.judgement.record;
   return (
     "items" in r &&
