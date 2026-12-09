@@ -18,7 +18,7 @@ npm install @fluxvita/saveslot-connector-ts
 
 It is released on a version line of its own, from 0.1.0, apart from the saveslot packages (the service and the command line). Before 1.0 a minor version may change its interface; a patch version does not. Node.js 24.22.1 or later on the 24 line, or 26.12.1 or later; it uses only the runtime's `fetch`.
 
-**Which connector-core.** 0.2.x works with [`@fluxvita/saveslot-connector-core`](../connector-core/README.md) 0.2.x, which takes `revoke`, keeps `labels`, and adds tables and optional fields to a layout already made. Against the service itself, `revoke` is refused and `labels` are left out (see [`init()`](#init)). Against connector-core 0.1.x, everything works but adding to a layout already made, which it refuses (`not_in_this_version`). 0.0.1, from before `revoke`, has none of these.
+**Which connector-core.** 0.2.x works with [`@fluxvita/saveslot-connector-core`](../connector-core/README.md) 0.3.x, which takes `revoke`, keeps `labels`, and adds tables and optional fields to a layout already made. Against the service itself, `revoke` is refused and `labels` are left out (see [`init()`](#init)). Against connector-core 0.1.x or 0.2.x, everything works but adding to a layout already made, which it refuses (`not_in_this_version`). 0.0.1, from before `revoke`, has none of these.
 
 ## What you need from the service
 
