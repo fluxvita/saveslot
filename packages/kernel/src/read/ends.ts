@@ -55,8 +55,8 @@ export interface EndCell {
   readonly vt: string | null;
   readonly revoked: boolean | null;
   readonly ends: CellEnds | null | undefined;
-  /** The operation of the event that gave the cell's item; absent or null when none gave it. */
-  readonly src_op?: unknown;
+  /** The event that gave the cell's item (a revoke's own `write.base`); absent or null when none did. */
+  readonly src_event?: unknown;
 }
 
 /**
@@ -166,13 +166,14 @@ function rowEndWithheld(
  */
 function cutVotes(cells: readonly EndCell[], p: string): boolean[] {
   // Only where the revoke left a cut at P: a field's cell outside its gap meets P there, its own
-  // item has no end at P, and that item was recorded before the revoke, so the revoke cut it
+  // item has no end at P, and that item's event was recorded before the revoke's (in one request, an
+  // op before the revoke's), so the revoke cut it
   // (03-deletion «版本表», "a cut only in a field that write did not set"). A revoke that cut nothing
   // at P (over no existence, with no cell in the state read, or where a later write's cell meets
   // P only because another write's end is there) does not give the day.
   const fields = cells.filter((c) => c.field_id !== "existence");
   const before = (c: EndCell, w: EndCell): boolean =>
-    c.src_op !== null && c.src_op !== undefined && Number(c.src_op) < Number(w.src_op);
+    c.src_event !== null && c.src_event !== undefined && Number(c.src_event) < Number(w.src_event);
   const out: boolean[] = [];
   for (const w of cells) {
     if (w.field_id !== "existence" || w.ends?.cut !== true) continue;

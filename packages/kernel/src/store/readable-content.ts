@@ -329,8 +329,8 @@ export interface UncelledItem {
   readonly revoked: false;
   readonly rec_from: number;
   readonly rec_to: number | null;
-  /** The operation of the revoke's own event (`revokeItems` only). */
-  readonly src_op?: number;
+  /** The revoke's own `write.base` event (`revokeItems` only). */
+  readonly src_event?: number;
   readonly ends: {
     readonly from?: string | null;
     readonly to?: string | null;
@@ -590,7 +590,6 @@ export async function revokeItems(
     spanned: boolean;
     listed_by: unknown;
     taken_by: unknown;
-    rop: unknown;
     fm: string | null;
     fv: string | null;
     tm: string | null;
@@ -617,7 +616,7 @@ export async function revokeItems(
        JOIN base b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
        WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $3
      )
-     SELECT g.row_id, g.event, g.k, g.op, g.status, g.cancel_op, ev.op AS rop,
+     SELECT g.row_id, g.event, g.k, g.op, g.status, g.cancel_op,
             g.valid ->> 'from' AS vf, g.valid ->> 'to' AS vt, g.valid IS NOT NULL AS spanned,
             (SELECT max(p.deletion_seq) FROM pending_blocks p
               WHERE p.seq = g.gseq AND p.path = g.gpath) AS listed_by,
@@ -657,7 +656,7 @@ export async function revokeItems(
         revoked: false,
         rec_from: op,
         rec_to: to,
-        src_op: Number(x.rop),
+        src_event: Number(x.event),
         ends: {
           from: vf,
           to: vt,

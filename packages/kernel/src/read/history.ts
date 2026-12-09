@@ -477,7 +477,7 @@ async function cellsAsOf(tx: ReadTx, t: CompiledBaseTable, id: string, s: number
   const cols = t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`));
   const withholding = await withholdingIn(tx);
   const r = await tx.query<Cell>(
-    `SELECT field_id, ${interval}, rec_from, intent, revoked, no_value,
+    `SELECT field_id, ${interval}, rec_from, intent, revoked, no_value, src_event,
        (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op,
        ${cellWithheld("v", withholding)} AS withheld,
        ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${cols.join(", ")}
