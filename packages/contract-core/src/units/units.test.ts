@@ -3,8 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import { parseListOne, render } from "../../../../scripts/gen-currencies.ts";
+import { CURRENCY_MINOR_UNITS, ISO_4217_PUBLISHED } from "../shared/units-currency.ts";
 import { defaultScale, unitCandidates, unitCodes, unitOf } from "./units.ts";
-import { CURRENCY_MINOR_UNITS, ISO_4217_PUBLISHED } from "./units-currency.ts";
 
 describe("units@1", () => {
   // The table of 10 «单位词表», row by row.

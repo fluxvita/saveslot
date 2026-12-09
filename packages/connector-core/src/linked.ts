@@ -11,7 +11,6 @@
 // choose some of its fields.
 
 import { createHash } from "node:crypto";
-import { defaultScale, unitOf } from "@fluxvita/saveslot-schema-core/schema";
 import { contractValue } from "./contract-values.ts";
 import { epochMs, parseInstant, timeRange, toTimestamp } from "./event-time.ts";
 import {
@@ -22,6 +21,7 @@ import {
   isObject,
   type TableDocument,
 } from "./model.ts";
+import { defaultScale, unitOf } from "./shared/units.ts";
 
 // ── Targets ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -987,7 +987,7 @@ const DEFAULT_SCALE = 6;
 /**
  * The scale of a field the connector declared none for: a quantity's by its unit (a currency's
  * minor unit by ISO 4217, CNY and USD 2, JPY 0; 6 for any other unit, or one the unit vocabulary
- * does not have), a decimal's 6. schema-core's, as the kernel defaults it.
+ * does not have), a decimal's 6. The shared source's, as the kernel defaults it.
  */
 function scaleOf(f: FieldDocument): number {
   const unit = typeof f["unit"] === "string" ? unitOf(f["unit"]) : undefined;

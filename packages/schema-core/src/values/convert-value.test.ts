@@ -3,7 +3,7 @@
 
 import type { CompiledUnit } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
-import { type Converted, convertValue, type NumberShape } from "./convert-value.ts";
+import { type Converted, convertValue, type NumberShape } from "../shared/convert-value.ts";
 
 const unit = (code: string, dimension: string, to_base?: string): CompiledUnit =>
   ({ code, dimension, ...(to_base !== undefined ? { to_base } : {}) }) as CompiledUnit;

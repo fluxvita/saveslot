@@ -6,13 +6,14 @@
 // field (it was reported for a type this build does not check, or in a unit that does not convert to
 // the field's) is given as null.
 //
-// Units, their conversion and rounding are schema-core's, as the kernel has them (03-data-model/10
-// «精度与舍入», «单位词表»).
+// Units, their conversion and rounding, and date-time text are the kernel's own (03-data-model/10
+// «精度与舍入», «单位词表»): the workspace's shared source, built into this package as ./shared/
+// (scripts/shared-sources.ts), the same files schema-core and contract-core build in.
 
-import { instantText, parseDateTime } from "@fluxvita/saveslot-schema-core/request";
-import { unitOf } from "@fluxvita/saveslot-schema-core/schema";
-import { zonedText } from "@fluxvita/saveslot-schema-core/time";
-import { convertValue } from "@fluxvita/saveslot-schema-core/values";
+import { convertValue } from "./shared/convert-value.ts";
+import { instantText, parseDateTime } from "./shared/times.ts";
+import { unitOf } from "./shared/units.ts";
+import { zonedText } from "./shared/zone.ts";
 
 /** What a value's encoding depends on: its field's type, scale, unit and values. */
 export interface ValueField {
@@ -65,7 +66,7 @@ export function contractValue(field: ValueField, v: unknown, timezone: string): 
  * zone, to the millisecond when that is not zero, the offset `±HH:MM`, the zone in brackets. A value
  * that names no zone is in the layout's, as a write without one is in the slot's; one without an
  * offset is read in that zone, a local time it skips later by the gap, one it repeats the earlier.
- * schema-core's reading and writing, so that it is what a read of any other table gives. Null when
+ * The kernel's reading and writing, so that it is what a read of any other table gives. Null when
  * it is not one, or out of the years 0001–9999.
  */
 function zoned(v: string, timezone: string): string | null {

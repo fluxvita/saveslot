@@ -3,8 +3,8 @@
 // give back the same instant and zone.
 
 import { describe, expect, it } from "vitest";
+import { parseDateTime } from "../shared/times.ts";
 import { offsetAt, offsetToMinute, valueOut, zonedText } from "../time/zone.ts";
-import { parseDateTime } from "./times.ts";
 import { normalizeValue } from "./values.ts";
 
 describe("a zoned date-time as the contract writes it (04-contract-types §1.3 `ZonedDateTime`)", () => {

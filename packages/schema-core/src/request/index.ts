@@ -2,6 +2,7 @@
 // write request (04-contract §1; 04-write-and-read «判定顺序» step 1). Imported as
 // `@fluxvita/saveslot-schema-core/request`.
 
+export * from "../shared/times.ts";
 // The keys written alike (`keymatch@1`, 10-types-and-units «相近的键»).
 export * from "./keymatch/index.ts";
 export {
@@ -39,6 +40,5 @@ export {
 } from "./normalize.ts";
 export * from "./number.ts";
 export * from "./own.ts";
-export * from "./times.ts";
 export type * from "./types.ts";
 export * from "./values.ts";

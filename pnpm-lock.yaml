@@ -232,10 +232,6 @@ importers:
         version: link:../contract
 
   packages/connector-core:
-    dependencies:
-      '@fluxvita/saveslot-schema-core':
-        specifier: workspace:*
-        version: link:../schema-core
     devDependencies:
       '@electric-sql/pglite':
         specifier: 0.5.16

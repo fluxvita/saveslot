@@ -1,4 +1,4 @@
-// Generates packages/contract-core/src/units/units-currency.ts from ISO 4217 "list one" (the current
+// Generates shared/contract-values/units-currency.ts (and its copies, scripts/shared-sources.ts) from ISO 4217 "list one" (the current
 // currency and funds codes), as published by the maintenance agency (SIX).
 //
 // docs/zh-CN/spec/03-data-model/10-types-and-units.md «精度与舍入»: the default scale of a currency
@@ -10,10 +10,11 @@
 // testing and "no currency" codes) are left out: a quantity in them has no default precision.
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { writeCopies } from "./shared-sources.ts";
 
 const SOURCE =
   "https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml";
-const OUT = new URL("../packages/contract-core/src/units/units-currency.ts", import.meta.url);
+const OUT = new URL("../shared/contract-values/units-currency.ts", import.meta.url);
 
 /** The published date and the minor unit of every code that has one, from the XML text. */
 export function parseListOne(xml: string): { published: string; minor: Map<string, number> } {
@@ -73,5 +74,6 @@ if (import.meta.main) {
   const xml = path !== undefined ? readFileSync(path, "utf8") : await (await fetch(SOURCE)).text();
   const { published, minor } = parseListOne(xml);
   writeFileSync(OUT, render(published, minor));
+  writeCopies(new URL("..", import.meta.url).pathname);
   console.log(`${minor.size} codes, published ${published}`);
 }

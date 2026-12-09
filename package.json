@@ -20,6 +20,7 @@
     "test:postgres:connector-core": "node scripts/test-postgres.ts --connector-core",
     "smoke:install": "node scripts/smoke-install.ts",
     "release:line": "node scripts/release-line.ts",
+    "shared": "node scripts/shared-sources.ts",
     "deps": "depcruise packages --config .dependency-cruiser.cjs",
     "docs:links": "node scripts/check-doc-links.ts",
     "docs:json": "node scripts/check-json-examples.ts",
@@ -33,7 +34,7 @@
     "mr-title": "node scripts/check-mr-title.ts",
     "terms": "node scripts/check-forbidden-terms.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm test:unit && pnpm test:prop && pnpm deps && pnpm docs:links && pnpm docs:json && pnpm docs:translations && pnpm docs:claims && pnpm docs:spec-refs && pnpm conflict-markers && pnpm company-name",
-    "check:static": "pnpm typecheck && pnpm lint && pnpm deps && pnpm docs:links && pnpm docs:json && pnpm docs:translations && pnpm docs:claims && pnpm docs:spec-refs && pnpm conflict-markers && pnpm company-name",
+    "check:static": "pnpm typecheck && pnpm shared && pnpm lint && pnpm deps && pnpm docs:links && pnpm docs:json && pnpm docs:translations && pnpm docs:claims && pnpm docs:spec-refs && pnpm conflict-markers && pnpm company-name",
     "ci:resources": "node scripts/ci-resources.ts",
     "clean": "tsc -b --clean",
     "changeset": "changeset"

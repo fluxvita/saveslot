@@ -4,15 +4,15 @@
 // the new rounding, exactly. One implementation for every place a value or a bound crosses a
 // change: judging whether a draft tightens a bound, counting what breaks it, building a version.
 
-import type { CompiledUnit } from "@fluxvita/saveslot-contract-core";
 import { canonical, divide, integerDigits, multiply, rationalOf, round } from "./decimal.ts";
+import type { Unit } from "./unit.ts";
 
 /** 10 «字段类型与取值范围»: a decimal's integer part has at most 18 digits. */
 export const DECIMAL_INTEGER_DIGITS = 18;
 
 /** A number field's shape as far as its values go: its unit (a quantity) and its precision. */
 export interface NumberShape {
-  readonly unit?: CompiledUnit;
+  readonly unit?: Unit;
   readonly scale: number;
   readonly rounding: "half_up" | "half_even";
 }

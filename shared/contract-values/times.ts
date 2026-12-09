@@ -4,11 +4,10 @@
 // with an optional `[Zone]` suffix (`UTC` or Area/Location, known to the runtime). Every instant lies
 // in 0001–9999 in UTC. Precision is the millisecond: finer digits must be zeros. A
 // local time a transition skips resolves later by the gap, one it repeats to the earlier instant
-// (../time/zone.ts).
+// (./zone.ts).
 
-import type { DateStr, Instant } from "@fluxvita/saveslot-contract-core";
-import { isDate } from "@fluxvita/saveslot-contract-core";
-import { instantsAt, localToInstant, offsetAt, offsetToMinute, zoneName } from "../time/zone.ts";
+import { type DateStr, type Instant, isDate } from "./dates.ts";
+import { instantsAt, localToInstant, offsetAt, offsetToMinute, zoneName } from "./zone.ts";
 
 const DATE_TIME =
   /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|z|[+-]\d{2}:\d{2})?(?:\[([^\]!=\s]+)\])?$/;
@@ -31,7 +30,7 @@ export type ParsedDateTime =
       readonly epochMs: number;
       /** Neither an offset nor a zone was written: read in the default zone. */
       readonly assumed: boolean;
-      /** The zone written in brackets, normalized (../time/zone.ts `zoneName`), if any. */
+      /** The zone written in brackets, normalized (./zone.ts `zoneName`), if any. */
       readonly zone: string | undefined;
       /** The zone as written in brackets, if any. */
       readonly zoneText: string | undefined;

@@ -26,9 +26,9 @@ const PACKAGE_DEPS = {
   // The TypeScript connector SDK is a caller of the service over HTTP, like a script: it imports no package.
   "connector-ts": [],
   // Keeps what connectors report and syncs it into subscribed slots: a caller of the service over HTTP too.
-  // Serving linked tables, it gives values as the kernel would (units, scales): schema-core's, as any
-  // caller without the kernel does.
-  "connector-core": ["schema-core"],
+  // Serving linked tables, it writes values as the kernel does (units, scales, date-time text) with
+  // the workspace's shared source built in (scripts/shared-sources.ts), not by importing a package.
+  "connector-core": [],
 };
 
 /**
@@ -123,10 +123,13 @@ const KERNEL_MODULE_DEPS = {
  * `fold.ts` at its root is `apply`'s folding of names, which imports nothing.
  */
 const SCHEMA_CORE_MODULE_DEPS = {
-  values: [],
-  time: [],
-  schema: ["time", "values"],
-  request: ["schema", "time", "values"],
+  // The workspace's shared source built in (scripts/shared-sources.ts): decimals, units, zones and
+  // date-time text, the same files connector-core builds in. It imports nothing but itself.
+  shared: [],
+  values: ["shared"],
+  time: ["shared"],
+  schema: ["time", "values", "shared"],
+  request: ["schema", "time", "values", "shared"],
 };
 /** schema-core's part → the kernel module that owns it. */
 const SCHEMA_CORE_OWNER = {
