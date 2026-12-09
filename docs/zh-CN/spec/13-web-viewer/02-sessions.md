@@ -1,0 +1,125 @@
+# saveslot · 网页查看界面 · 02 网页会话
+
+[English](../../../spec/13-web-viewer/02-sessions.md) · 简体中文
+
+## 1. 是什么
+
+**网页会话**是第三类凭证（[`../04-contract.md`](../04-contract.md) 第 12 节）。它不是新的主体，而是**用户主体加一个收窄的操作集合**。
+
+| 凭证 | 主体 | 能做什么 |
+|---|---|---|
+| 用户会话 | 用户 | 一切 |
+| 连接实例 | 连接实例 | 按 scope 与 slot 范围 |
+| **网页会话** | 用户 | [`README.md`](README.md)「做什么」表里逐个列出的操作；不含签发连接实例、放宽 slot 范围、改 slot 策略、导出这类要重新验证的操作 |
+
+- 读写、确认、裁决都记在**用户主体**名下，事件里 `via` 仍为 `call`，事件格式不改。
+- 网页会话只在查看界面的来源上、只对 `/web/…` 有效；`/v1` 照旧只认 `Authorization` 里的用户会话或连接实例令牌。
+- **认证时核的状态与用户会话相同**：账户停用、租户不在启用状态、用户主体已停用（例如导入之后，[`../04-contract.md`](../04-contract.md) 第 17 节），一律 `unauthenticated`，`reason` 同用户会话。网页会话绑在用户主体的 ID 上，导入之后不会落到新的主体上。
+- **网页会话的读取不做兜底的依据**：它读到的版本不作为命令行或 API 的用户会话写入时 `ver` / `sv` 兜底的读取，也不作为后者的 `my_last_read`（[`../04-contract.md`](../04-contract.md) 第 2 节）。网页会话自己的写入照常按它自己的读取兜底；先发布的范围里只有 Artifact 的操作，没有要兜底的写入。
+
+## 2. 服务器模式
+
+### 2.1 怎么得到
+
+查看界面发现没有网页会话时：
+
+1. 生成一个 `code_verifier`（RFC 7636，43 到 128 个字符），连同当前要看的路径（如 `/artifacts/ar_…`）存在这个标签页里（`sessionStorage`）；整页跳转到服务来源的登录入口 `GET /oauth/web?code_challenge=<S256 摘要>`（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节）。`code_challenge` 不是 43 个 base64url 字符时回 400。
+2. 服务来源：
+   - 已经登录：签一个**一次性码**，绑定这次登录与 `code_challenge`，整页跳回 `SAVESLOT_WEB_ORIGIN/#code=…`。这次登录剩下的时间不到一个码的有效期（60 秒）时不签码，先让人重新登录，同授权页与设备码验证页（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节）；
+   - 没有登录：经身份提供者的 `beginLogin` 送去登录（本地账户的登录页，或外部登录的平台；不给发起登录的客户端，[`../02-architecture.md`](../02-architecture.md) §12），`returnTo` 就是这一次的 `/oauth/web?code_challenge=…`，登录后回到这里，再签码跳回；
+   - 账户已停用、用户没有启用的租户：不签码，显示与登录页相同的错误页。
+3. 查看界面用码与 `code_verifier` 换网页会话（`POST /web/session`，请求体 `{code, code_verifier}`），服务端核对摘要；然后用 `history.replaceState` 去掉片段，回到第 1 步存下的路径。**只兑换一次，不重试**：第二次兑换会作废第一次换出的会话，重试的请求会把人从刚拿到的会话里登出；兑换有任何失败，都丢掉片段与存下的 `code_verifier`，从第 1 步重来。
+
+- **码只能凭这个标签页兑换**：码泄漏到浏览器历史、扩展或别的地方，没有 `code_verifier` 也换不出会话；别人把他自己的码塞给用户，用户的标签页里没有对应的 `code_verifier`，同样换不出，用户不会被登进别人的账户。
+- 一次性码只能用一次，60 秒内过期；跳回的地址只能是配置的 `SAVESLOT_WEB_ORIGIN`。**同一个码第二次兑换**时，除了拒绝，还作废第一次用它换出的网页会话（同 RFC 6749 §4.1.2 的做法）。
+- 码与网页会话令牌都至少 128 位随机数；CSRF 令牌由会话令牌派生（§2.2）。
+- 码放在 URL 的片段里，不进服务器的访问日志与 `Referer`。
+
+### 2.2 存放与请求
+
+**存放**：查看界面来源上的 Cookie `__Host-saveslot-web`：`Path=/`、不设 `Domain`、`HttpOnly`、`Secure`、`SameSite=Strict`。`__Host-` 前缀让同站的别的子域塞不进同名 Cookie；请求里同名 Cookie 不止一个时拒绝（`unauthenticated`）。服务端存令牌的哈希。
+
+**写请求**：一切非 GET 请求（含 Artifact 求值的 `POST`）校验 `Origin` 等于查看界面的来源，并在 `X-CSRF-Token` 请求头里带 CSRF 令牌（`GET /web/session` 取得，§5）。**CSRF 令牌不存**：它是网页会话令牌的 HMAC-SHA256，密钥由句柄签名密钥按「网页 CSRF」这一用途派生（[`../02-architecture.md`](../02-architecture.md) §5，与 05-surfaces 表单令牌的做法相同）；页面刷新之后只剩 Cookie，`GET /web/session` 从 Cookie 里的会话令牌重算出它交给页面，请求带来时同样重算比较。例外是 `POST /web/session`：兑换时还没有会话，它只核 `Origin`，安全靠 `code_verifier`；已有会话 Cookie 时，换出的新会话替换旧的，旧的作废。
+
+### 2.3 时长与作废
+
+**时长**：12 小时，从兑换时算；不随派生它的那次登录过期而失效（外部登录的登录态只有 10 分钟，跟着它会每 10 分钟掉线）；不续期，到期后重新登录。
+
+**作废**：网页会话随派生它的那次登录一起作废，用的是授权服务器「退出登录」的同一个操作（[`../02-architecture.md`](../02-architecture.md) §12）：
+
+- **在网页上退出**（`POST /web/logout`，带 CSRF 令牌）：作废这个网页会话，并结束服务来源的那次登录；按 §12，从这次登录得来的命令行用户会话也一并结束。
+- **平台的退出通知**（外部登录）：按（用户，平台会话 ID）找到要作废的网页会话与一次性码。网页会话记着派生它的那次登录的平台会话 ID，所以那次登录过期、它的行删掉之后，平台的退出通知照样作废得到它。
+- **改口令**：作废这个用户全部的网页会话与一次性码。
+- **停用账户**：不删，认证时拒绝；再启用后照常可用，同用户会话（[`../06-cli.md`](../06-cli.md) 4.1 `server user disable`）。
+- **控制面库从备份还原之后**：控制面库自己发现不了被还原，部署方要运行 `saveslot server web revoke-all`，作废全部网页会话与一次性码（[`../06-cli.md`](../06-cli.md) 4.1），否则已经退出的会话会随备份回来。
+
+作废的次序与兑换的锁见 [`../02-architecture.md`](../02-architecture.md) §12：先删一次性码、再删网页会话；兑换时对账户行与那次登录取共享锁，并核对登录还在。所以退出与兑换同时发生时，不会留下一个没被作废的会话。
+
+## 3. `/web` 与 `/v1`
+
+`/web/…` 的路径是 `/web` 加上同一个 `/v1` 路径（例如 `POST /web/artifacts/{id}/evaluate`），**语义相同，以下各项除外**：
+
+| 项 | `/web` |
+|---|---|
+| 认证 | 只认网页会话；带了 `Authorization` 一律拒绝，不两个都认 |
+| 401 | 不带 OAuth 的 `WWW-Authenticate` 与受保护资源元数据；响应体给出登录地址，同 `GET /web/session` |
+| 允许的操作 | §1 的操作集合 |
+| 集合之外的操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
+| 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求 |
+| 幂等的「调用方」 | 网页会话所属的用户主体（与这个用户的用户会话同一个调用方），契约第 14 节其余规则照旧。**先核操作集合与「不能改查询部分」，再查幂等记录**：否则网页会话拿用户会话用过的键与同样的内容重发，就能回放出它本来做不了的操作的结果 |
+| `Idempotency-Key`、`X-Task-Id` | 收，同 `/v1` |
+| 限流 | 与 `/v1` 同样计入租户的限流，一个请求计一个 |
+| `Saveslot-Call` 应答头 | 给，同 `/v1` |
+| 跨源与 CSRF | 不进 `SAVESLOT_ALLOWED_ORIGINS`；一切非 GET 请求要求 `Origin` 等于查看界面的来源，并带 CSRF 令牌（`POST /web/session` 除外，§2.2） |
+| 调用记录 | 一个请求一条，`via` 为 `session`，`route` 是 `/web` 的路由名；调用记录的格式不改（[`../02-architecture.md`](../02-architecture.md) §9） |
+| Artifact 求值的 `304` | 网页会话算所有者（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7） |
+
+本机模式另有不同，见 [`03-local-access.md`](03-local-access.md)。
+
+## 4. 存储
+
+控制面库新增一组表「网页」，有自己的格式版本（`control_meta` 加一行 `web_format`，从 1 起），按「控制面库的升级」升级（[`../02-architecture.md`](../02-architecture.md) §5、§8）。之后的功能（重新验证、共享、公开链接）各自按步骤加表，格式号随之加一：
+
+| 表 | 内容 |
+|---|---|
+| `web_sessions` | 网页会话令牌的哈希 → 用户、派生它的那次登录（登录 ID，外部登录时另有平台会话 ID）、换出它的一次性码、建立与过期时刻。按用户、登录、平台会话 ID 建索引。CSRF 令牌不存（§2.2） |
+| `web_codes` | 一次性码的哈希 → 用户、那次登录（登录 ID 与平台会话 ID）、`code_challenge`、过期时刻、是否已用 |
+
+本机模式没有控制面库：网页会话与一次性码只在服务进程的内存里，服务重启即失效。
+
+## 5. 端点
+
+| 端点 | 在哪 | 做什么 |
+|---|---|---|
+| `GET /oauth/web?code_challenge=…` | 服务来源 | 登录入口（§2.1） |
+| `POST /web/session` | 查看界面的来源 | 用一次性码换网页会话（请求体 `{code, code_verifier}`；本机模式见 [`03-local-access.md`](03-local-access.md)）；返回 `WebSession` |
+| `GET /web/session` | 查看界面的来源 | 有网页会话时返回 `WebSession`（下面）；没有时回 401，响应体 `{"error": {"code": "unauthenticated", …}, "login": "<登录地址>"}`，本机模式没有 `login` |
+| `POST /web/logout` | 查看界面的来源 | 退出（§2.3） |
+| `/web/…` 其余 | 查看界面的来源 | §3 |
+
+**`/web` 上这些检查的应答**（响应体是 `{"error": {...}}`；这几个错误码只出现在 `/web/…` 上，不进契约的 `ErrorCode`）：
+
+| 情形 | 状态码 | `error.code` | `reason` | 页面怎么做 |
+|---|---|---|---|---|
+| 非 GET 请求没有 `Origin`，或不是查看界面的来源（两种模式） | 403 | `origin_mismatch` | — | 不该在正常使用里出现；显示错误 |
+| `X-CSRF-Token` 缺失或与会话对不上 | 403 | `csrf_mismatch` | — | 重新读 `GET /web/session` 拿当前的令牌，再重发一次；常见于另一个标签页换出了新会话、替换了 Cookie |
+| `POST /web/session`：码不存在或已过期 | 400 | `code_invalid` | `unknown`、`expired` | 丢掉码，从 §2.1 第 1 步重来 |
+| `POST /web/session`：`code_verifier` 对不上 | 400 | `code_invalid` | `verifier_mismatch` | 同上 |
+| `POST /web/session`：码对应的那次登录已结束 | 400 | `code_invalid` | `login_ended` | 同上 |
+| `POST /web/session`：码已经被兑换过（同时作废第一次换出的会话） | 400 | `code_used` | — | 显示「这个码已被使用」；本机模式另提示检查本机是否有别的用户（[`03-local-access.md`](03-local-access.md) §2） |
+| 请求的 `Host` 不是查看界面的来源（服务器模式按 [`01-origins.md`](01-origins.md) §1；本机是 [`03-local-access.md`](03-local-access.md) §1 的三种写法之外） | 421 | —（纯文本） | — | 不该在正常使用里出现 |
+| 没有网页会话，或会话已过期、已作废 | 401 | `unauthenticated` | 同用户会话 | 去登录（§2.1） |
+
+```ts
+interface WebSession {
+  user: { id: string; name: string };   // id：用户 ID（u_…）；name：账户名或外部登录给的显示名
+  mode: "local" | "server";
+  expires_at: Instant;                  // 到期时刻，不续期
+  csrf?: string;                        // 只在服务器模式：一切非 GET 请求放进 X-CSRF-Token 请求头
+  /** 这个部署打开的可选能力。每一项随定义它的规格加入（如共享、公开链接）；现在为空数组。界面只按这里与 mode 决定显示什么，不认得的项忽略。 */
+  features: string[];
+  help_url?: string;                    // 部署方配置的帮助链接（SAVESLOT_WEB_HELP_URL）；没配时不给
+}
+```
+
+**界面按能力裁剪**：同一份界面在本机、自部署与托管部署上运行，只看 `mode` 与 `features` 决定显示什么，不判断是哪个部署。这个部署做不到的功能不显示；有等价做法的给等价路径。

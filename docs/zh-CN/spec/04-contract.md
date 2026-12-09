@@ -744,12 +744,13 @@
 
 ## 12. 调用方：凭证与 scope
 
-**两类凭证**（第一版单节点，没有节点凭证）：
+**三类凭证**（第一版单节点，没有节点凭证）：
 
 | 凭证 | 谁持有 | 能做什么 |
 |---|---|---|
-| 用户会话 | 人：本地由 `saveslot init` 生成，服务器模式经 CLI 登录（App 后续） | 一切，包括签发与吊销连接实例、审计、导出 |
+| 用户会话 | 人：本地由 `saveslot init` 生成，服务器模式经 CLI 登录 | 一切，包括签发与吊销连接实例、审计、导出 |
 | 连接实例 | 一个 Agent 或脚本（本地：写进 MCP 配置的令牌；远程：一次 OAuth 授权，或用户会话签发的静态令牌——给走不了 OAuth 的脚本） | 按 scope 与 slot 范围 |
+| 网页会话 | 人，在网页查看界面里：服务器模式经服务来源的登录换得，本机经 `saveslot open` | 主体是用户，只对 `/web/…` 有效；操作是一个收窄的集合，不含签发连接实例、放宽 slot 范围、改 slot 策略、导出（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)） |
 
 - actor 一律由凭证得出，请求里不能填。确认与数据真实性委托给调用方，见 architecture §3。
 - **scope**（签发连接实例时选）：
@@ -894,6 +895,7 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 - Spec 与修订说明（`note`）里任何字符串含不可信边界标记，报 `validation_failed`（`untrusted_marker`），同 `schema_draft`。
 - `get` 的 `rev` 与 `restore` 的 `to_rev` 是修订号：已删掉的修订或比当前大的号报 `not_found`（`revision`）。
 - 引用的 slot 不能改：要换 slot，新建一个 Artifact。
+- **网页会话不能改查询部分**（Spec 的 `queries` 与 `params`；其余是展示部分）：`update` 或 `restore` 的结果与 `base_rev` 的查询部分不同，报 `invalid_argument`（`queries_need_agent`）。改查询交给 Agent；人在查看界面里只调整版式（[`13-web-viewer/`](13-web-viewer/README.md)）。 比较时把 `queries` 与 `params`（含各参数的 `custom`、`max_days` 等全部键；没有 `params` 等于 `{}`）各按 RFC 8785（JCS）规范化后逐字节比较。
 - 幂等按第 14 节，在应用层存储里实现：没给 `idempotency_key` 时请求键 = 调用方 + `task` + 规范化后的请求内容，窗口 10 分钟；给了键 24 小时，同一个键配不同的内容报 `invalid_argument`；只对产生了结果的请求去重。请求键上有唯一约束：两个进程收到同一个请求，只有一个执行，另一个等它结束或读它的结果。幂等记录只存重放要用的 Artifact ID、修订号与修订标记（删除另记修订数；只有成功的请求留下记录），不存标题、Spec、修订说明这类用户文字；重放的回执按当前状态重建：`create`、`update`、`restore` 给 Artifact 当前的摘要，Artifact 已被删除时只给 ID、修订号与修订标记；`delete` 给不带标题的摘要（ID、修订号、修订标记）与删掉的修订数（types 第 10.3 节）。过了窗口的幂等记录在过期之后一天之内物理删除（architecture「应用层存储」）。
 - `artifact.delete` 删除 Artifact、它的修订与幂等记录，不动 slot 数据。删掉的 Artifact 记进锚点存储的 Artifact 删除登记，租户从备份恢复之后再删一次，不随恢复回来（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2）。
 

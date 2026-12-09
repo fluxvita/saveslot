@@ -1,0 +1,42 @@
+# saveslot · 网页查看界面 · 01 来源与打包
+
+[English](../../../spec/13-web-viewer/01-origins.md) · 简体中文
+
+## 1. 两个来源
+
+查看界面与服务的页面**不同源**。
+
+| | 查看界面的来源 | 服务来源 |
+|---|---|---|
+| 是什么 | 服务器模式：部署方另配的一个主机名（`SAVESLOT_WEB_ORIGIN`，[`../06-cli.md`](../06-cli.md) 4.1）。本机模式：单独的一个回环端口（[`03-local-access.md`](03-local-access.md)） | 现有的对外地址（服务器模式 `SAVESLOT_PUBLIC_URL`）；本机模式是 unix socket |
+| 提供 | 查看界面的静态文件、`/web/…` | `/v1/…`、`/mcp`、`/oauth/…`、登录页、授权页、设备码验证页 |
+| 不提供 | `/v1`、`/mcp`、`/oauth`、登录页、授权页、设备码页 | 查看界面的静态文件、`/web/…` |
+
+- 同一个服务进程按 `Host` 区分两个来源（本机按监听区分）。`Host` 照请求原样取，不读 `X-Forwarded-Host`：反向代理要原样转发 `Host`。打开了查看界面时，`Host` 不是这两者之一的请求拒绝（421），只有 `/health`、`/ready` 不论 `Host`（容器探针与负载均衡器常用地址访问它们）；没打开时照旧，不看 `Host`。两个来源必须是不同的主机名（或本机的不同端口）；配置得相同时服务拒绝启动。
+- **为什么分开**：同源时，查看界面里被注入的脚本可以直接 `fetch()` 服务来源的页面（同源、带着 Cookie），读出授权页、设备码页上的一次性表单令牌、替用户提交；也可以 `window.open()` 这些页面，同源弹窗的页面由打开它的脚本控制。分成两个来源，浏览器的同源策略就挡住了：查看界面的脚本读不到服务来源的响应，查看界面的 Cookie 只属于它自己的主机。
+- 查看界面不能把服务来源的页面嵌进自己（服务来源的页面一律 `frame-ancestors 'none'`），只能整页跳转过去、再跳回来。
+- 托管部署本来就把自己的前端与服务放在不同的主机名上；关掉查看界面时（§2）不需要 `SAVESLOT_WEB_ORIGIN`。
+
+## 2. 打包与开关
+
+- 查看界面构建成静态文件，随服务一起发布：npm 的入口包与容器镜像都带上它，版本与服务相同（[`../02-architecture.md`](../02-architecture.md) §11）。
+- 配置项 `SAVESLOT_WEB`（[`../06-cli.md`](../06-cli.md) 4.1）：服务器模式缺省关；打开时必须同时给 `SAVESLOT_WEB_ORIGIN`。关掉时不提供查看界面的来源，`/web/…` 不存在。本机模式由 `saveslot open` 按需打开（[`03-local-access.md`](03-local-access.md)）。
+- 托管部署关掉它、用自己的前端时，那个前端按现有做法经 `/v1` 调用（[`../05-surfaces.md`](../05-surfaces.md) §13 的 `SAVESLOT_ALLOWED_ORIGINS`），不受本目录网页会话的约束；是否采用网页会话，是托管方的选择。
+- 所有页面是同一个应用的客户端路由；Artifact 的固定链接是查看界面来源上的 `/artifacts/{id}`，链接不随标题、slot 名、修订号变化。
+- **契约里 Artifact 的 `link`**（[`../04-contract-types.md`](../04-contract-types.md) §10）按下面的先后取：设了 `SAVESLOT_ARTIFACT_URL`（[`../06-cli.md`](../06-cli.md) 4.1）就用它，把其中的 `{id}` 换成 Artifact ID，托管部署用它指向自己的前端；否则查看界面打开时是 `SAVESLOT_WEB_ORIGIN` 加 `/artifacts/{id}`；都没有时不给 `link`。本机模式不给 `link`（回环端口每次启动可以不同，打开还要一次性码），MCP 与 CLI 在原处改写成 `saveslot open /artifacts/{id}`。
+
+## 3. 响应头
+
+查看界面的页面：
+
+- `Content-Security-Policy`：`default-src 'self'`；`script-src 'self'`（不允许内联脚本与 `eval`）；`style-src 'self'`；`img-src 'self' data:`；`connect-src 'self'`；`frame-ancestors 'none'`；`form-action 'self'`；`base-uri 'none'`；`object-src 'none'`。
+- `X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin`、`Cross-Origin-Opener-Policy: same-origin`。
+- 带构建哈希的静态文件 `Cache-Control: public, max-age=31536000, immutable`；入口页 `index.html` 不带哈希，`Cache-Control: no-cache`，升级之后打开就拿到新版；`/web/…` 的响应 `Cache-Control: no-store`、`Cross-Origin-Resource-Policy: same-origin`。
+- `style-src` 不放 `'unsafe-inline'`：组件经 DOM 的样式接口（CSSOM）设置样式不受它限制，但不能写 `style` 属性字符串或内联 `<style>`；选图表与表格组件时要核对这一点。
+- **滚动升级时的静态文件**：新旧两个版本的进程同时在负载均衡之后时，新版入口页引用的文件可能落到旧进程上找不到（404）。查看界面加载自己的文件失败时整页重载一次；仍失败就提示稍后再试。
+
+## 4. 渲染的边界
+
+- 页面上显示的一切用户内容（slot、表、字段的名字与说明，记录的值，Artifact 的标题与文字，查询结果）一律按纯文本显示，不解释 HTML、Markdown、链接。
+- 不加载任何远程资源（字体、图片、图标、统计脚本）；图表与表格组件随应用一起打包。
+- Artifact 的区块由渲染器画出，规则见 [`../12-artifacts/02-blocks.md`](../12-artifacts/02-blocks.md)。

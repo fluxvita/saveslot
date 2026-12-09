@@ -744,12 +744,13 @@ For the shape of the error object, the fields each error code carries, and which
 
 ## 12. Callers: credentials and scope
 
-**Two kinds of credentials** (the first version is a single node and has no node credential):
+**Three kinds of credentials** (the first version is a single node and has no node credential):
 
 | Credential | Held by | What it can do |
 |---|---|---|
-| User session | A person: generated locally by `saveslot init`, and in server mode logged in through the CLI (the App is later) | Everything, including issuing and revoking connections, audit, export |
+| User session | A person: generated locally by `saveslot init`, and in server mode logged in through the CLI | Everything, including issuing and revoking connections, audit, export |
 | Connection | An agent or a script (local: a token written into the MCP configuration; remote: one OAuth authorization, or a static token issued by a user session, for scripts that cannot do OAuth) | According to scope and slot range |
+| Web session | A person, in the web viewer: in server mode obtained in exchange for a login on the service origin, locally through `saveslot open` | The principal is the user, valid only for `/web/…`; its operations are a narrowed set, without issuing connections, widening a slot range, changing a slot policy or export ([`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)) |
 
 - The actor is always derived from the credential and cannot be filled in in the request. Confirmation and the authenticity of data are delegated to the caller, see architecture §3.
 - **scope** (chosen when a connection is issued):
@@ -894,6 +895,7 @@ An Artifact is a lasting view of slot data that an Agent makes for the user: a d
 - Any string in the Spec or in the revision note (`note`) that contains untrusted boundary marks reports `validation_failed` (`untrusted_marker`), as `schema_draft` does.
 - The `rev` of `get` and the `to_rev` of `restore` are revision numbers: a revision already deleted, or a number larger than the current one, reports `not_found` (`revision`).
 - The referenced slot cannot be changed: to switch slots, create a new Artifact.
+- **A web session cannot change the query part** (the Spec's `queries` and `params`; the rest is the display part): when the result of `update` or `restore` differs from `base_rev` in the query part, it reports `invalid_argument` (`queries_need_agent`). Changing queries is left to Agents; in the viewer a person only adjusts the layout ([`13-web-viewer/`](13-web-viewer/README.md)). The comparison normalizes `queries` and `params` (all their keys, each parameter's `custom`, `max_days` and so on included; no `params` equals `{}`) each by RFC 8785 (JCS) and compares them byte for byte.
 - Idempotency follows section 14, implemented in application-layer storage: without an `idempotency_key`, request key = caller + `task` + the normalized request content, with a window of 10 minutes; with a key, 24 hours, and the same key with different content reports `invalid_argument`; only requests that produced a result are deduplicated. The request key has a unique constraint: when two processes receive the same request, only one executes it, and the other waits for it to end or reads its result. An idempotency record stores only the Artifact ID, revision number and revision token a replay needs (for a deletion, the number of revisions as well; only successful requests leave a record), and no user text such as titles, Specs or revision notes; a replay's receipt is rebuilt from the current state: `create`, `update` and `restore` give the Artifact's current summary, and only the ID, revision number and revision token when the Artifact has been deleted; `delete` gives a summary without a title (ID, revision number, revision token) and the number of revisions deleted (types section 10.3). Idempotency records past their window are physically deleted within one day after they expire (architecture "Application-layer storage").
 - `artifact.delete` deletes the Artifact, its revisions and its idempotency records, without touching slot data. A deleted Artifact is recorded in the Artifact deletion register of anchor storage, and is deleted once more after the tenant is restored from a backup, so it does not come back with the restore ([`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2).
 

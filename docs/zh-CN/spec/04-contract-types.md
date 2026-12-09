@@ -2475,7 +2475,7 @@ interface ArtifactSummary {
   updated_by: Actor;
   /** 最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值与健康检查写下（04-contract 第 18 节）。写它不生成修订、不改 updated_at / updated_by；只在算出它的修订仍是当前修订时写（按修订号比较后写入）。 */
   health: "ok" | "broken" | "source_removed";
-  link?: string;                       // 查看的地址；本机模式不给链接
+  link?: string;                       // 查看的地址；没有配置地址时、本机模式不给（13-web-viewer/01-origins §2）
 }
 ```
 
@@ -2509,7 +2509,8 @@ interface ArtifactGetParams extends CommonParams, PageParams {
 interface ArtifactGetResult extends CommonResult, PageResult {
   artifact: ArtifactSummary;
   spec: ArtifactSpec;                  // 存下的 JSON 原文，原样写进结果（键的次序不变）；整份是不可信文本
-  revisions: Array<{ rev: number; rev_token: string; at: Instant; actor: Actor; note?: UntrustedText }>;  // 新的在前
+  /** 新的在前。queries_same：这个修订的查询部分（queries 与 params）与当前修订相同；网页会话只能恢复到这样的修订（04-contract 第 18 节）。 */
+  revisions: Array<{ rev: number; rev_token: string; at: Instant; actor: Actor; note?: UntrustedText; queries_same: boolean }>;
   evaluation?: ArtifactEvaluation;
   health?: ArtifactHealthResult["health"];   // check: true 时
   problems?: ArtifactProblem[];             // check: true 且有问题时
