@@ -325,8 +325,8 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 - **命令写绝对路径**：宿主启动 `saveslot mcp` 时的 PATH 未必包含 npm 全局目录（图形界面启动的宿主、用版本管理器切换 Node 的环境），所以生成的命令一律用 `saveslot` 可执行文件的绝对路径；`saveslot doctor` 经宿主自己的查看命令检查条目里的路径是否还在。
 - **入口文件可以直接执行**：宿主拿到的是入口文件的路径，由它直接执行，所以入口文件首行是 `#!/usr/bin/env node`，并带执行位；构建在编译之后给它设执行位，入口不以这一行开头时构建失败。从源码检出运行：`pnpm install && pnpm build` 之后入口是 `packages/saveslot/dist/bin.js`，直接执行它（`packages/saveslot/dist/bin.js setup`），或用 `node packages/saveslot/dist/bin.js setup`；两种写法登记给宿主的都是这个文件的绝对路径。
 - **`--scope` 的写法**：不给时是 `saveslot.read saveslot.write saveslot.schema`（读写，并能让 Agent 经 `saveslot_schema_draft` 新建 slot；不能删除，MCP 上也没有删 slot 的入口）。scope 在签发时定下，之后不变：之前签发的、没有 `saveslot.schema` 的连接实例要获得建 slot 的能力，重新 `connect`。两种写法，不能混用：
-  - 增减式：`--scope +delete`（在默认上加）、`--scope -schema`、`--scope -write`（从默认里去掉；不让 Agent 建 slot 就是 `--scope -schema`，只读就是 `--scope -write,-schema`）；可重复或用逗号连写（`--scope +delete,-schema`）。`+schema` 已在默认里，仍是合法写法。
-  - 完整式：`--scope read,write,schema`，列出的就是全部。
+  - 增减式：`--scope +delete`、`--scope +artifact`（在默认上加）、`--scope -schema`、`--scope -write`（从默认里去掉；不让 Agent 建 slot 就是 `--scope -schema`，只读就是 `--scope -write,-schema`）；可重复或用逗号连写（`--scope +delete,-schema`）。`+schema` 已在默认里，仍是合法写法。
+  - 完整式：`--scope read,write,schema`，列出的就是全部（可用的名字：`read`、`write`、`schema`、`delete`、`artifact`）。
   - 名字可以省略 `saveslot.` 前缀。**每个连接实例都必须有 `saveslot.read`**：`-read`、或完整式里不含 `read`，是用法错误（退出码 2），不发请求。
   - scope 签发后不能改，要改就吊销后重签（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」）。
 - **签发之前先查的**（任一不行就不签发，退出码 1）：
@@ -463,7 +463,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 |---|---|---|---|---|
 | `saveslot setup` | 一条命令完成上手：编排初始化、启动、建 slot、接入宿主（3.3） | `--template`（可重复）、`--timezone`、`--host`（可重复）、`--scope`、`--yes`、`--profile`（服务器模式）、`--device`（服务器模式下登录用设备码） | 每一步"已有 / 本次完成 / 失败"；每个宿主的连接实例与是否已接入；末尾提示 `saveslot snippet` | P1（`--profile` P5） |
 | `saveslot init` | 建目录、写租户创世、生成用户会话令牌 | `--data-dir`、`--rotate-session` | 各目录与权限；同步盘警告 | P1 |
-| `saveslot start` / `saveslot stop` | 启动 / 停止 saveslot 服务 | `--foreground`、`--restored`（数据目录刚从备份恢复：先走恢复流程；P3，0.2.0 尚未提供：这一版 `start` 不收它，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节）、`--eval-clock`（测试时钟，只用于评测，第 3 节第 3 步）、`--no-upgrade-backup`（这次启动要升级存储格式时不先备份，第 3 节第 3 步） | pid、监听地址；走了恢复流程时写明补删了几项；`stop` 时有宽限期内的删除就提醒"到期时若 saveslot 没在运行，物理删除在下次启动时执行" | P1（`--restored` P3） |
+| `saveslot start` / `saveslot stop` | 启动 / 停止 saveslot 服务 | `--foreground`、`--restored`（数据目录刚从备份恢复：先走恢复流程；P3，0.2.0 尚未提供：这一版 `start` 不收它，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节）、`--eval-clock`（测试时钟，只用于评测，第 3 节第 3 步）、`--no-upgrade-backup`（这次启动要升级存储格式时不先备份，第 3 节第 3 步） | pid、监听地址；走了恢复流程时写明补删了几项，并列出回来的 Artifact（ID、标题、回到的修订号：本机模式下运维方就是用户本人；备份之后删掉的已按 Artifact 删除登记再删一次，只给个数、不列出，12-artifacts/04-lifecycle §2）；`stop` 时有宽限期内的删除就提醒"到期时若 saveslot 没在运行，物理删除在下次启动时执行" | P1（`--restored` P3） |
 | `saveslot status` | 进程状态 + 概况 | — | 版本、数据目录、监听、单写者锁（经 `/health` 的 `writer_lock`）、省内存设置是开是关（经 `/health` 的 `low_memory`，按服务进程自己的启动参数，不是 `config.toml`）、启动时补跑了哪些到期任务；待处理事项数（经 `pending`）；逾期未物理删除的删除；残留清理未完成时一行（经 `/health` 的 `residue`：自哪条墓碑起、原因、时刻、下次什么时候试；等待超时时挡着它的持有者，锁等待超时时是哪一步，做不了原地清理时缺的各项）；提醒：系统时钟比日志末端的记录时刻早 5 分钟以上（日志末端经 `log.end`，与待处理数一样带用户会话；取不到时这一条不出，也不报错）、行数超过舒适线或实测线的表；服务没在运行而上一次启动失败了时，加一行写出失败的原因码与时刻（`run/last-failure.json`，服务就绪后删掉；只有原因码与时刻，存储格式升级失败时另有失败的那一步）；服务在升级存储格式或升级失败时，加一行写出从哪个格式到哪个格式、正在做或失败在哪一步；以测试时钟运行时，第一行写明测试时钟的当前时刻，时钟落后的提醒也按它算 | P1（删除相关 P3；规模提醒随 P2 的目录概况） |
 | `saveslot mcp` | 给 MCP 宿主的 stdio 桥 | 令牌取环境变量 `SAVESLOT_TOKEN`；`--record <文件>`（调用记录，只用于评测，[`05-surfaces.md`](05-surfaces.md) §11） | 不给人看；固定连本地；saveslot 服务未运行时先拉起（细节见 [`05-surfaces.md`](05-surfaces.md) §11「本机的 stdio 桥」） | P1 |
 | `saveslot service install` / `uninstall` | 开机自启 | — | 写入的系统服务位置。作业里记的 Node 写成升级后仍在的路径：包管理器把每个版本放在带版本号的目录里（如 Homebrew 的 `Cellar/node/<版本>/bin/node`，升级后就没了），而固定的几处（`/opt/homebrew/bin`、`/usr/local/bin`、`/home/linuxbrew/.linuxbrew/bin`、`/usr/bin`、`/bin`；不读 PATH，那里可能有只在当前 shell 存活的链接目录）的 `node` 实际指向的正是这个 Node 时，写那个链接；找不到就写当前进程的路径。作业的命令行按安装时的 `service.low_memory` 带不带 Node 的 `--liftoff-only`。`saveslot doctor` 检查作业记的 Node 与 saveslot 入口还在不在、Node 版本够不够，不满足时给出重新 install 的命令；作业里的省内存设置与 `config.toml` 不同时提醒重新 install | P6 |
@@ -477,7 +477,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | `saveslot server start` | 以服务器模式启动（前台，交给 systemd 或容器管理），收到 SIGTERM 或 SIGINT 后分三步下线，每一步有时限：① `/health` 的状态变为 `stopping`、`GET /ready` 回 503，其余请求照常处理，持续 `SAVESLOT_SHUTDOWN_DRAIN` 秒，让负载均衡器发现并停止转发；② 不再接受新连接，还开着的连接上新来的请求回 `unavailable`（`stopping`；`/v1` 以外的路径回 503），中止还在上传请求体的导入，等进行中的请求做完，至多 `SAVESLOT_SHUTDOWN_TIMEOUT` 秒，到时仍未结束的连接被关闭；③ 关掉租户（至多 10 秒）、放锁、关控制面库，退出码 0。到时还没关掉的租户不再等：卡在它上面的使用（例如在等这个租户的写锁）握着的数据库连接随进程退出断开，它的事务随之回滚，它的客户端在 ② 已被断开；进程照样在放锁之后退出，退出码不变，日志里记一条警告。下线期间再收到 SIGTERM 或 SIGINT，跳过 ①、② 余下的等待直接进 ③，仍然放锁。容器的终止宽限期不得短于这三段之和。`GET /ready` 与 `/health` 一样不需要令牌，给负载均衡器的健康检查与容器的就绪探针用：状态为 `ready` 时回 200，其余（`starting`、`stopping`、`failed`）回 503，响应体与 `/health` 相同；`/health` 在任何状态下都回 200，状态只在响应体里。启动时先取同一个控制面库上的"服务器在运行"锁，运行期间一直持有，多个 `server start` 可以同时运行（[`02-architecture.md`](02-architecture.md) §9「一个部署多个进程」）：先试独占地取，取到了就升级控制面库、记下配置的指纹，再降为共享（先取共享、再放独占，中间不留空档）；取不到就等，至多 30 秒，每次先试独占、再试共享：取到独占的同样升级、记指纹，再降为共享；取到共享的什么都不升级、不记录；等的时候不另占连接，收到 SIGTERM 或 SIGINT 立即退出（退出码 0，什么都不做）。等不到退出码 7，什么都不做，报错写明锁被独占持有（`server restore`、控制面库的升级，或另一个正在启动的 `server start`）；`server restore` 这期间也取不到。锁在控制面库的连接上：运行中这条连接断了（数据库重启、主备切换、中间设备掐断空闲连接），锁也随之没了。这时立即切断本进程打开着的租户连接、不接新工作（`/health` 报 `starting`，原因 `control_database_lost`；`/ready` 回 503；其余请求回可重试的 `unavailable`（`starting`）或 503），同时重连，至多 30 秒；连上后重新取到共享的锁、核对服务器代数，都对就接着服务（[`02-architecture.md`](02-architecture.md) §7「控制面库断开」）。30 秒内没接回去、锁被别的会话独占着、或代数变了（断开期间有人独占过），才停止服务（`/health` 报 `failed`），关掉租户后退出，退出码 7，由进程管理器重新启动、重新取锁。控制面库里的表只核对、不建：控制面的表、远程授权的表与所选身份提供者的表（下面「服务器模式的配置」的 `SAVESLOT_IDENTITY_*`）都由 `server init` 建，不在时退出码 5，提示先运行 `server init`；格式不认识时退出码 5，什么都不改（取到独占时先加的服务器代数除外，[`02-architecture.md`](02-architecture.md) §7「控制面库断开」）；换了身份提供者，也要先用新的设置重跑一次 `server init`。控制面库里的表（控制面、远程授权、本地账户、外部登录四组）格式比这个 saveslot 旧时例外：先核全部已存在组的格式号，有这个版本不认识的，什么都不改（取到独占时先加的服务器代数除外），退出码 5；持有独占的锁就按 [`02-architecture.md`](02-architecture.md) §8「控制面库的升级」的次序把旧的升上来再往下做，一步失败退出码 5，报出哪组表、哪一步与 SQLSTATE；没有独占的锁就拒绝启动，退出码 5，报出哪组表，说明要先停下所有进程。之后比对配置指纹（下面「各进程相同的配置」）|
 | `saveslot server user add <名字>` / `list` / `disable <名字>` / `enable <名字>`；设了外部登录时 `disable` / `enable --subject <账户 ID> [--issuer <签发方>]` | 管理内置的本地账户；不开放注册。设了外部登录时账户由外部平台管：只有 `disable` / `enable` 可用，按外部平台给的账户 ID（`--subject`）与签发方（`--issuer`，不给时取配置的 `SAVESLOT_IDENTITY_ISSUER`）认账户，效果与本地账户的停用、启用相同（见下）。打开控制面库之后先核全部已存在组的格式号，有旧的或不认识的，退出码 5，不升（[`02-architecture.md`](02-architecture.md) §8「控制面库的升级」）；账户还没在这里登录过、所以不在时退出码 4，外部登录的表不在（没有 `server init`）时退出码 5。其余子命令、按名字的 `disable` / `enable`，在打开控制面库之前就拒绝，退出码 5；没设外部登录却给了 `--subject` / `--issuer`，`disable` / `enable` 以外的子命令给了它们，或者 `--subject` 不止一个、为空、与名字同给，`--issuer` 不止一个、为空、只给 `--issuer`，都是用法错误，退出码 2（不论设没设外部登录，都在打开控制面库之前）。不取"服务器在运行"锁，服务器运行期间也可以执行。`add` 同时为这个用户建租户。`list` 按名字每个账户一行：名字、状态（`active` / `disabled`）、租户 ID（`server restore --tenant` 用的就是它）。`disable` 停用账户：停用期间，这个用户的租户的全部凭证（用户会话与连接实例，含经 OAuth 授权得来的）在认证时一律被拒，`unauthenticated`，`reason` 为 `account_disabled`（[`04-contract.md`](04-contract.md) 第 16 节）；不吊销任何凭证，不往租户日志里写任何事件，租户与数据不动。`enable` 重新启用：这些凭证原样恢复，停用期间到期的照常过期。要彻底停掉某个连接实例，用 `connections.revoke` 吊销它 |
 | `saveslot server user passwd <名字>` | 改一个本地账户的口令，并作废这个用户现有的登录与用户会话（改之前签发的会话也续不了期）；连接实例不受影响，日志里不写任何事件。账户不在时退出码 4 |
-| `saveslot server restore --tenant <租户>` / `--user <名字>` | 一个租户库从备份放回之后、再对外服务之前，在它上面走恢复流程：追加"恢复"事件、按删除登记补删、补跑已到期的删除；中途被打断可以重跑，接着做完（[`02-architecture.md`](02-architecture.md) §8）。打开控制面库之后先核全部已存在组的格式号，有旧的或不认识的，退出码 5，不升（§8「控制面库的升级」）。租户用 ID 指定（`--tenant`），或用内置本地账户的名字指定（`--user`：恢复这个账户的租户）；两个恰好给一个、给一次，否则用法错误（退出码 2）。`--user` 按名字找账户，与 `server user disable` 一样：没有这个名字的账户（含不合账户名规则的名字）退出码 4；账户在而它的租户还没建完（`server user add` 中途停下，用同一个名字再运行一次 `add` 补完）退出码 5；已停用的账户照常恢复（停用只管认证）。`--user` 只用于内置本地账户：设了外部登录时在打开控制面库之前就拒绝，退出码 5，租户用 `--tenant` 指定。按名字找账户也在下面那把锁里做。控制面库不放回：恢复流程按它里面的删除登记与 `seq` 高水位做。只在同一个控制面库上没有服务器运行时执行：先取 `server start` 运行期间持有的同一把锁，取不到就什么都不做，退出码 7，提示先停服务器；执行期间一直持有，这期间 `server start` 起不来。没走这条命令就换了库、被打开时发现的，服务拒绝对外服务并提示运行它 |
+| `saveslot server restore --tenant <租户>` / `--user <名字>` | 一个租户库从备份放回之后、再对外服务之前，在它上面走恢复流程：追加"恢复"事件、按删除登记补删、补跑已到期的删除；中途被打断可以重跑，接着做完（[`02-architecture.md`](02-architecture.md) §8）。然后按锚点里的 Artifact 删除登记，把还原回来的、备份之后删掉的 Artifact 与修订、幂等记录再删一次，清掉这个租户全部 Artifact 的 `insight` 比较基准（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2）。结束时列出回来的 Artifact，每个只有 ID 与回到的修订号，不列标题：这份输出给的是运维方，标题是用户写的文字，可能转述了个人数据；再删掉的只给个数，不列出。打开控制面库之后先核全部已存在组的格式号，有旧的或不认识的，退出码 5，不升（§8「控制面库的升级」）。租户用 ID 指定（`--tenant`），或用内置本地账户的名字指定（`--user`：恢复这个账户的租户）；两个恰好给一个、给一次，否则用法错误（退出码 2）。`--user` 按名字找账户，与 `server user disable` 一样：没有这个名字的账户（含不合账户名规则的名字）退出码 4；账户在而它的租户还没建完（`server user add` 中途停下，用同一个名字再运行一次 `add` 补完）退出码 5；已停用的账户照常恢复（停用只管认证）。`--user` 只用于内置本地账户：设了外部登录时在打开控制面库之前就拒绝，退出码 5，租户用 `--tenant` 指定。按名字找账户也在下面那把锁里做。控制面库不放回：恢复流程按它里面的删除登记与 `seq` 高水位做。只在同一个控制面库上没有服务器运行时执行：先取 `server start` 运行期间持有的同一把锁，取不到就什么都不做，退出码 7，提示先停服务器；执行期间一直持有，这期间 `server start` 起不来。没走这条命令就换了库、被打开时发现的，服务拒绝对外服务并提示运行它 |
 
 `server init`、`user add` 与 `user passwd` 的口令只从终端或口令文件（`--password-file <路径>`）读，不接受命令行参数里的口令：参数会进 shell 历史与进程列表。没有终端又没给 `--password-file` 时什么都不做，退出码 8（同 `export --encrypt`）。终端上不回显，输两遍，两遍不同就重输，三次都不同什么都不做；口令文件按 `SAVESLOT_HANDLE_KEY_FILE` 那样核对（跟随符号链接之后是普通文件，本进程读得到，"其他人"没有任何权限位，组可读也可以；管道不收），取第一行（去掉行尾，以及开头的 UTF-8 BOM）。文件不在、不是普通文件、读不到、对其他人开放、第一行为空，各报一种原因，什么都不做，退出码 2；口令本身的规则（8 到 1024 个字符）不合时退出码 5。`server init --user` 给了口令文件时，这些都在建任何东西之前核对；从终端读时，要等表建好、确定要建这个账户时才问，这时三次两遍不同（2）、口令不合规（5）或按 Ctrl-C（130）都只是这个账户没建：密钥文件与表已就位，提示如实说明，重跑 `server init --user` 即可。
 
@@ -536,7 +536,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 |---|---|---|---|---|
 | `saveslot slot list` | `catalog`（`level: list`） | — | slot（有说明时接着写它的说明）→ 表名、一句话说明、派生表标"只读" | P1 |
 | `saveslot slot show <slot> [表…]` | `catalog`（`level: table`） | `--tables` | 字段、类型、单位、说明、规则原文、数据概况（同 MCP `saveslot_catalog` 的文本） | P1 |
-| `saveslot slot remove <slot 名或 sl_…>` | `slots.remove` | `--yes` | 移除的 slot 名与 ID；名字之后可以重用。先在全部 slot 里按 ID 精确匹配，没有才按名字；把名字解析成 `slot_id` 后在确认屏上显示，再按 `slot_id` 发（名字可以重用，按名字发的重试可能删掉同名新建的 slot）。没有终端可问、又没给 `--yes` 时不执行。有记录的 slot 拒绝（`slot_not_empty`） | P1 |
+| `saveslot slot remove <slot 名或 sl_…>` | `slots.remove` | `--yes` | 移除的 slot 名与 ID；名字之后可以重用。先在全部 slot 里按 ID 精确匹配，没有才按名字；把名字解析成 `slot_id` 后在确认屏上显示，再按 `slot_id` 发（名字可以重用，按名字发的重试可能删掉同名新建的 slot）。没有终端可问、又没给 `--yes` 时不执行。有记录的 slot 拒绝（`slot_not_empty`）。有引用这个 slot 的 Artifact 时，确认屏与结果列出它们（它们保留，健康状态变为 `source_removed`） | P1 |
 | `saveslot schema templates` | 无（列 CLI 自带的模板） | — | 模板名、包含的表 | P1 |
 | `saveslot slot create <名字>` | `schema_draft`（`base_version: null`） | `--template` / `--file`、`--timezone` | slot 名、schema 版本（`schema v1`）、表名；没给 `--timezone` 时写明取的是本机时区；回填的表 / 字段 ID 在 `--json` 里；编译失败逐条列出位置 | P1 |
 | `saveslot schema get <slot>` | `catalog`（`level: schema`） | `-o <文件>` | 完整 schema 文档（已填 `base_version`），可直接改了提交 | P4 |
@@ -596,13 +596,30 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 `--where` 的简写只是把 `字段 运算符 值` 拆成契约的 `{field, op, value}`；带单位的量把单位写在数值后面（`'distance>5km'`），没写单位报用法错误；其余不支持的写法同样报用法错误；复杂条件用 `--where-json`（一个条件对象或条件数组，可与 `--where` 同给，合并成一个列表）。值按字段类型给：整数与小数照写（按十进制文本发送，不限位数），布尔写 `true` / `false`，其余照原样作字符串；字段类型取自这张表的 `catalog`（只在带 `--where` 时多读这一次）。含 `<`、`>` 的条件要加引号，否则会被 shell 当成重定向。`--valid-during` 写成 `<起>,<止>`，止留空表示开放；`history --as-of` 给操作号或时刻，`--as-of-read` 给读取 ID。`saveslot sql` 的语句是一个参数（整条加引号）；`--param` 可重复，按出现顺序对应 `$1`、`$2`…，一律作字符串发送，服务按 `$n` 在语句里的用法定类型（日期、数、文本都这样给）；布尔值与 `NULL` 直接写在语句里。每页行数用 `--max-rows`（默认 100，上限 1,000），不收 `--limit`；翻页用 `--cursor`；`--at` 是求值时刻。CLI 的读取与 Agent 的一样记入 read_log，actor 是用户；设了 `SAVESLOT_TOKEN` 时是该连接实例。
 
+#### Artifact
+
+| 命令 | 契约操作 | 关键参数 | 输出要点 |
+|---|---|---|---|
+| `saveslot artifact blocks [<区块类型>]` | `artifact.catalog` | — | 每种区块一行；给了区块类型时附它的 JSON Schema 与最小示例 |
+| `saveslot artifact list` | `artifact.list` | `--slot` | 每个 Artifact 一行：ID、标题、slot、修订号、健康状态 |
+| `saveslot artifact get <ar_…>` | `artifact.get` | `--rev <修订号>`、`--eval`（附带一次求值；`--param <名>=<值>` 可重复）、`--json` | 摘要（含修订标记）、修订列表与 Spec 原文；`--eval` 时每条查询的结果，写法同 `saveslot sql`。`--json` 给契约的结果，其中的 `spec` 是存下的原文 |
+| `saveslot artifact create <slot> <文件>` | `artifact.create` | `--note` | 新修订号、修订标记与链接（本机模式不给链接）；校验失败时逐条列出 `path` 与明细码 |
+| `saveslot artifact update --id <ar_…> --base-rev <修订标记> <文件>`；`… --patch <文件>` | `artifact.update`（整份替换；`--patch`：文件是 JSON Patch 数组） | `--note` | 新修订号、修订标记与提醒 |
+| `saveslot artifact delete --id <ar_…> --base-rev <修订标记>` | `artifact.delete` | `--yes` | 先显示要删的内容（Artifact 与修订数）再确认；写明 slot 数据不动 |
+| `saveslot artifact restore --id <ar_…> --base-rev <修订标记> --to <修订号>` | `artifact.restore` | — | 新修订号与修订标记 |
+| `saveslot artifact health <ar_…>` | `artifact.health` | — | 总的状态；每个问题的 `path`、错误码、受影响的区块 |
+
+前六个与 MCP 的 Artifact 工具一一对应（`saveslot <组> <动作>`）。`restore` 与 `health` 是给人用的命令，没有对应的 MCP 工具：恢复旧修订是人做的决定，健康检查在 MCP 上由 `artifact_get` 带 `check` 做（05-surfaces 第 1 节）。`create`、`update` 的文件是 Spec 的 JSON；也收 `saveslot artifact get --json` 的输出，取其中的 `spec`。所以把一个 Artifact 带到另一个 slot 或另一个租户，就是 `get --json` 存成文件、再 `create`（导出与导入不带 Artifact，契约第 17 节）。
+
+凭证照本章的规则：默认用户会话；设了 `SAVESLOT_TOKEN` 时用连接实例令牌，按它的 scope（写操作要 `saveslot.artifact`）与 slot 范围。用连接实例令牌时，引用的 slot 已被移除的 Artifact 一律看不到（`list` 不列，其余命令报 `not_found`），不论它的 slot 范围；读它、删它要用用户会话（[`04-contract.md`](04-contract.md) §18「可见性」）。
+
 ### 4.8 审计、导出、导入、校验
 
 | 命令 | 契约操作 | 关键参数 | 输出要点 | 出现于 |
 |---|---|---|---|---|
 | `saveslot reads` | `reads.list` | `--connection`、`--since` | 时刻、连接实例、`task`、操作、读到的表 / 行与版本（`saveslot connect` 的自检标"自检"）；只给版本，不给值 | P1 |
 | `saveslot export` | `export` | `-o <文件> [--force]`（默认标准输出）、`--after-seq`、`--include-pending-deletion`、`--encrypt`、`--passphrase-file <路径>` | NDJSON；加了 `--encrypt` 时是 age v1 的二进制文件（建议以 `.ndjson.age` 结尾）。结束时在标准错误写事件数、末尾 `seq`、是否含待删除内容；加密时另写"下次续传用 --after-seq <upto>"与解密命令 | P3 |
-| `saveslot import <文件>…` | `import` | `--passphrase-file <路径>`（文件是 age 加密的导出时）、`--yes`、`--profile` | 执行前：原租户 ID、事件数、导出时刻、是否含待删除内容，以及"这份导出之后在原处做的删除不在其中"；结束时：停用了多少主体、补了多少墓碑、带不过来的东西（读取记录、凭证、外部文件），并提示用 `saveslot connect` 重新签发 | P5 |
+| `saveslot import <文件>…` | `import` | `--passphrase-file <路径>`（文件是 age 加密的导出时）、`--yes`、`--profile` | 执行前：原租户 ID、事件数、导出时刻、是否含待删除内容，以及"这份导出之后在原处做的删除不在其中"；结束时：停用了多少主体、补了多少墓碑、带不过来的东西（读取记录、凭证、外部文件、Artifact），并提示用 `saveslot connect` 重新签发、用 `saveslot artifact get --json` 与 `create` 搬 Artifact | P5 |
 | `saveslot verify` | `log.verify` | — | 事件总数；事件头链完整与否（或自第 k 条起断裂）；校验和不符的位置；索引列与事件头不符的位置；已按删除移除的位置；恢复留下的 `seq` 空档 | P1 |
 | `saveslot verify --replay` | `log.reconcile` | — | 比较到的 `seq`；从空存储重放日志与线上的 (b) 类逻辑表逐表比较的结果；不一致时列出表与行（只给 ID）。执行时显示进度（重放、追平、比较），进入比较阶段时提示"写入暂时排队"；输出末尾写明它查不出 `delete` 自己算错的结果 | P2 |
 
@@ -701,6 +718,7 @@ runs r_01JC… 整行删除：date 只来自这句话
 ```
 
 - 预览的各段按 [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「预览与回执要写明的内容」渲染；"原本未生效、将会生效的写入"单列，没有也写"（无）"，让人知道看过这一项。连接实例做过的、删除之后会去掉别的主体写下的值的撤回、撤销与处理（`now_removes_others`）有时单列，写明它们照记录生效、不再经用户确认。
+- 预览有 `affected_artifacts` 时，确认屏另列引用这个 slot 的 Artifact（ID 与标题），写明它们的 Spec 不会被删除、旧修订保留原文，要去掉全部修订只能 `saveslot artifact delete`；删除回执同样列出。
 - **确认要输入 `delete`，不接受单键 `y`**：删除是唯一在宽限期后不可逆的操作。
 - 确认时用的就是刚展示的那份预览的 `dc_`。`preview_outdated` 时契约给出新预览：交互式重新展示、重新提问；非交互式退出码 3，输出新的 `dc_`。`handle_expired`（超过 10 分钟）同理，提示重新预览。
 - **`saveslot delete apply <dc_…>`**：先用这个 `dc_` 向契约重取预览（`deletion_preview` 的 `{confirm}`），照上面的样子展示，再要求输入 `delete`——拿到的 `dc_` 可能是别的调用方生成的，人要看到它删什么才确认。带 `--yes` 时不展示、不提问，这条路上的保证是"执行的就是生成这个 `dc_` 时算出的范围"。

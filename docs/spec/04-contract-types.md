@@ -966,6 +966,9 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   premise_affected?: PremiseAffected;
   /** Local mode: if saveslot is not running at expiry, the physical erasure is carried out at the next start. */
   local_deferred?: true;
+  /** The Artifacts that reference this slot (worked out by the service layer from application-layer storage, 12-artifacts/04-lifecycle §4). Their Specs are not in the cascade, and old revisions keep the original text;
+   *  removing all revisions can only be done by deleting that Artifact (artifact.delete). Absent when there are none. */
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
   reextract?: Array<{ target: TargetRef; fields: FieldName[] }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;     // @later
   collateral_rows?: TargetRef[];                                   // @later
@@ -1699,6 +1702,8 @@ interface SchemaDraftResult extends CommonResult {
   migration?: MigrationStatus;               // @later: in the first version a draft that rebuilds the physical table of a table that has been written to is never applied (those changes have auto false); after a confirmation, the migration's state is in ResolveReceipt.schema and the item's detail
   item?: { id: ItemId; item_ver: ItemVer };  // outcome: pending. This receipt already gives the whole content of the item, so it counts as read
   superseded_draft?: DraftId;                // the older draft superseded by this submission
+  /** When this draft drops a table or a field, or renames: the Artifacts whose queries in the current revision refer to those tables or fields (computed by the service layer, 12-artifacts/04-lifecycle §5). */
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the draft is submitted, no error is raised, and the receipt is truncated with the truncation listed: changes (the last entries of the per-change list); document (the full document is cut; the text hint says to re-read it with the schema level of catalog and the draft).
    *  The draft ID, the target sv, the new sv and the generated item ID are not truncated. */
@@ -1865,6 +1870,7 @@ interface DeleteResult extends CommonResult {
   orphaned_sources_total: number;
   premise_affected?: PremiseAffected;   // dependent rows whose premise value the deletion changed: premise_changed (reason: deleted) is already attached
   local_deferred?: true;
+  affected_artifacts?: DeletionPreviewResult["affected_artifacts"];
   derived: DerivedChange[];
   derived_total: number;
   states: DeletionState[];
@@ -1954,7 +1960,13 @@ type Warning =
   | { code: "sql_rewritten"; from: string; to: string; line?: number }                               // sql: an expression the caller wrote was read as another form (11-restricted-sql "Time"), one each.
                                                                                                      // from is that expression in the caller's original text (not the whole statement), to the form it was read as (with the instants computed and the time zone used), line its line number in the original text
   | { code: "group_key_free_text"; table: TableName }                                                // schema_draft: the group key of a derived table comes from a free-text field and is cleared along with the group on deletion
-  | { code: "job_items_appended"; op: number; job: JobId };                                          // @later
+  | { code: "job_items_appended"; op: number; job: JobId }                                           // @later
+  // saving an Artifact (section 10; path is a JSON pointer into the Spec)
+  | { code: "query_empty"; path: string }                                                            // a query returns 0 rows in the trial run
+  | { code: "scalar_missing"; path: string }                                                         // the value of a scalar binding is null in the trial run
+  | { code: "query_unused"; path: string }                                                           // a query is not referred to by any block
+  | { code: "derived_candidate"; path: string; table?: TableName }                                   // an aggregate in a query has the same rule as an existing derived table, or recurs in other Artifacts that reference the same slot
+  | { code: "insight_literal_number"; path: string };                                                // a number appears in the body of an insight outside {{…}}
 
 /** Hints about this call, at most 3. Each kind is computed only within the caller's visible range: a slot outside the visible range does not appear in any hint. */
 type Notice =
@@ -1977,13 +1989,13 @@ Except for `policy.get`, only given to user sessions; not exposed through MCP.
 ### 8.1 `connections.*`
 
 ```ts
-type Scope = "saveslot.read" | "saveslot.write" | "saveslot.schema" | "saveslot.delete";
+type Scope = "saveslot.read" | "saveslot.write" | "saveslot.schema" | "saveslot.delete" | "saveslot.artifact";
 
 interface ConnectionsIssueParams {
   /** Recommended form: "device · agent". Unique under the same user; a duplicate reports invalid_argument (duplicate_name, param: "name"); compared code point by code point on the stored string, without case folding; the name of a revoked or disabled connection is still occupied (in the history one name refers to only one principal). */
   name: string;
-  /** Must include saveslot.read. Default ["saveslot.read", "saveslot.write", "saveslot.schema"]: can read and write and can create slots, cannot delete; `saveslot.delete` must always be given explicitly.
-   *  When an OAuth authorization request has no requested scope, all four are offered, all preselected (04-contract section 12). */
+  /** Must include saveslot.read. Default ["saveslot.read", "saveslot.write", "saveslot.schema"]: can read and write and can create slots, cannot delete; `saveslot.delete` and `saveslot.artifact` must always be given explicitly.
+   *  When an OAuth authorization request has no requested scope, all five are offered, all preselected (04-contract section 12). */
   scopes?: Scope[];
   /** Slot scope: an array of slot names or slot_ids. Not given = all (including ones created later). When given: each must exist (otherwise not_found / slot), and it must not be an empty array (invalid_argument / empty_slots).
    *  It can be changed after issuing by connections.update. */
@@ -2081,6 +2093,7 @@ interface ReadsListParams extends PageParams {
   slot?: SlotName; table?: TableName;
   of_task?: string;                     // filter: list only reads that carry this task identifier. On HTTP it is a query parameter of the same name; it is not CommonParams.task
   since?: Instant; until?: Instant;    // [since, until)
+  origin_artifact?: ArtifactId;         // filter: only reads whose read origin is this Artifact (section 10)
 }
 
 interface ReadsListResult extends PageResult {
@@ -2101,6 +2114,7 @@ interface ReadsListResult extends PageResult {
     source?: SourceId;           // what was read is the original text of source data
     /** A linked table read: the rows fetched from its provider (the table in coarse, the range in valid; no row versions, no target). */
     fetched_rows?: number;
+    origin?: ReadOrigin;         // read origin: filled in by the server, cannot be filled in by the caller (10.4)
   }>;
 }
 ```
@@ -2145,7 +2159,7 @@ interface ImportResult {
   removed: number;                // the number of content blocks that were already "removed" at import
   pending_deletions: { executed: number; carried: number };   // those for which a tombstone was added; those still waiting to be executed
   exported_at: string;
-  not_imported: Array<"read_log" | "credentials" | "external_files">;
+  not_imported: Array<"read_log" | "credentials" | "external_files" | "artifacts">;   // artifacts: Artifacts are in application-layer storage, not in the export (04-contract section 17)
 }
 
 interface ExportParams {
@@ -2205,6 +2219,8 @@ interface SlotsRemoveResult {
   name: SlotName;     // the name at the time of removal
   sv: Sv;             // the current version at the time of removal
   removed_at: Instant;
+  /** The Artifacts that reference this slot: they are kept, and their health state becomes source_removed (12-artifacts/04-lifecycle §3). Absent when there are none. */
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
 }
 ```
 
@@ -2307,7 +2323,9 @@ interface ValidationDetail {
     | "count" | "length" | "empty" | "control"
     | "surrounding_space" | "repeat" | "name";   // used only for alias_invalid: which rule is violated. count: more than 8; length: more than 64 characters (both carry max); empty: empty after normalization; control: contains a line break (including U+2028, U+2029) or a control character; surrounding_space: starts or ends with whitespace; repeat: duplicates an earlier alias of the same object; name: equals a name that is still resolvable in the same scope; when one item violates several, the first in this order is taken
   /** rule_sql_rejected, nondeterministic_function, unit_inference_failed, migrate_failed, rule_eval_failed: the finer cause, with the same set of values as the reason of sql_rejected. */
-  sql_reason?: "syntax" | "not_select" | "function" | "node" | "system_time" | "unknown_name" | "type" | "limit" | "runtime";
+  sql_reason?: "syntax" | "not_select" | "function" | "node" | "system_time" | "unknown_name" | "type" | "limit" | "runtime"
+    | "timeout";                   // only for an Artifact's query_failed: this query timed out in the trial run
+  columns?: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;   // binding_* of an Artifact: the columns the query actually has
   provider_reason?: UntrustedText; // link_refused only: the reason the provider gave, outside text shown as untrusted content; at most 512 code points
   provider_reason_truncated?: true; // link_refused: the provider's reason was longer and is cut
   suggestion?: string;           // a machine-usable correction: such as the replaced SQL fragment; in a write, for a type_mismatch where a zoned_datetime was written as an object {instant, zone?}, the string that should be written (2026-11-12T09:30:00+08:00[Asia/Shanghai]; when no zone is written, the slot's time zone is used)
@@ -2323,7 +2341,8 @@ type ErrorCode =
   // outer errors (contract)
   | "unauthenticated" | "insufficient_scope" | "rate_limited" | "handle_expired"
   | "not_in_this_version" | "unavailable" | "internal"
-  | "import_rejected";                                     // the administrative operation import
+  | "import_rejected"                                      // the administrative operation import
+  | "artifact_outdated";                                  // Artifact operations (section 10): base_rev is not the current revision
 
 type ValidationDetailCode =
   // write
@@ -2355,19 +2374,33 @@ type ValidationDetailCode =
   // linked tables (02-architecture "The provider of linked tables"; data model "Changes to linked tables")
   | "link_target_not_found"         // link.target does not exist, or is not this tenant's (path at tables/<i>/link/target); gone at a read is invalid_argument linked_target_not_found
   | "link_refused"                  // a rule of the provider's own about the submitter refused the target; provider_reason is the reason it gave
-  | "linked_structure";             // what cannot change on a linked table: its time or fields (the fields' descriptions and aliases included), or writing external_key, entity_key, duplicate_keys, together or ref
+  | "linked_structure"              // what cannot change on a linked table: its time or fields (the fields' descriptions and aliases included), or writing external_key, entity_key, duplicate_keys, together or ref
+  // saving an Artifact (section 10; path is a JSON pointer into the Spec. The malformed, out_of_bounds, duplicate_name, unknown_reference and untrusted_marker above are also used)
+  | "unknown_key"                   // the Spec has an unknown key
+  | "spec_version"                  // an unrecognized spec_version
+  | "unknown_block_type"            // an unrecognized block type
+  | "args_mismatch"                 // the number of $n in a query differs from that of args
+  | "query_failed"                  // in the trial run, restricted SQL rejects the query or it fails while running; carries sql_reason, line
+  | "binding_column_missing"        // a column a block binds is not in the query result; carries columns
+  | "binding_type_mismatch"         // the column's type or unit does not fit this binding; carries columns
+  | "binding_shape"                 // the shape of the query does not fit this block (such as the trial run of a scalar binding returning several rows)
+  | "missing_query"                 // the block needs data and has no query (such as a hero given a value)
+  | "template_query_not_based_on"   // a {{query.column}} in an insight's body references a query not in based_on
+  | "trial_budget_exceeded"         // the time budget of the whole evaluation ran out in the trial run, and some query was not run
+  | "patch_test_failed"             // a test of the JSON Patch does not hold; path is "/patch/<n>"
+  | "patch_path_missing";           // the path of an operation of the JSON Patch does not exist in the Spec; path is "/patch/<n>"
 ```
 
 The accompanying fields of each error code:
 
 | `code` | `reason` | Other accompanying fields |
 |---|---|---|
-| `invalid_argument` | `missing` / `malformed` (including a given `valid_to` that is not later than the start of the interval: also when the start is not given and "now" is used) / `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target` (the target of `undo` is an insert or a first creation, a candidate or awaiting-confirmation write that never took effect, the operation number of a schema switch, or there is no change that can be undone: only a same-value corroboration was made, all are no-ops, and so on; see data-model "What write n is") / `event_table_valid_at` / `no_value_now` (a correction without an interval on a state table, where the field has no value at the point "now") / `no_time_table` / `not_state_table` / `state_table` (write: `row` was given on a state table) / `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table` (the `changes` of `history` targets a derived table; `query` gave `valid_at` / `valid_during` on a derived table) / `linked_table` (the operation does not apply to a linked table: a write, revoke or `undo` targets one; `history` targets one, which has no history; with `table`) / `linked_structure_changed` (reading a linked table, the provider can no longer serve the structure version recorded at resolve: with `table`, `registered_version` and `current_version`; resolve it again by writing `"refresh": true` in its `link` in a draft; not retryable) / `linked_target_not_found` (reading a linked table, the provider no longer has its `target`: with `table`; not retryable: connect the channel again, re-point with `change_link_target`, or drop the table) / `pending_deletion_source` / `pending_deletion_target` (resolving an item or `undo` on a row / entity affected by a deletion during the grace period; with `target: TargetRef`, `deletions: ItemId[]` (sorted by operation number), `expires_at: Instant` (the latest expiry among them)) / `cross_slot` (the sources of a preview span slots; a premise points to a table visible in another slot; the ops of a write fall in different slots; the `source_ref` of evidence points to source data visible in another slot. `param` tells which one) / `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots` (`slots` is an empty array at issuing or when changing the range) / `connection_inactive` (`connections.update` changing the range: the connection is revoked or disabled) / `slot_not_empty` (`slots.remove`: the slot has records under its name, or has an open schema change item) / `duplicate_name` (`connections.issue`, `update`: duplicate connection name; write: two ops in the same request have the same temporary name `as`) / `tenant_not_empty` (the target tenant of the import is not empty) / writes by external key: `insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / premises of a write: `premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target` (two premises of the same op resolve to the same target) / `premise_target_pending` (the premise points to a row newly created by this request, and that creation did not take effect at the end of the request; with `as?` and `op`) / `no_change` (`schema_draft`: the draft has no change compared with the slot's current version) | `param`; `candidates?: string[]` (the candidate table names of `ambiguous_table`); for `candidate_required`, `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>` (the candidates of the item: index, the write it belongs to, the writer); `example?: object` (a complete correct example of that mode or that parameter); `allowed_values?: string[]` (when the parameter takes a limited set of values: the values accepted in the first version); for `duplicate_external_key`, `ops: number[]` (the indexes of the two ops with the same key); for `premise_duplicate_target`, `premises: number[]` (the indexes of the two premises pointing to the same target); for `external_key_in_use`, `deletions?: ItemId[]` (the key is frozen: all the deletions that freeze it) or `holder?: RowId` (the row that holds it and is not revoked); for `external_key_not_transferable` and `external_key_transferred`, `holder: RowId` (the row that holds, or now holds, this key); for `slot_not_empty` only because of an open schema change item, `cause: "open_schema_change"` and `item: ItemId` (which item to handle first) |
+| `invalid_argument` | `missing` / `malformed` (including a given `valid_to` that is not later than the start of the interval: also when the start is not given and "now" is used) / `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target` (the target of `undo` is an insert or a first creation, a candidate or awaiting-confirmation write that never took effect, the operation number of a schema switch, or there is no change that can be undone: only a same-value corroboration was made, all are no-ops, and so on; see data-model "What write n is") / `event_table_valid_at` / `no_value_now` (a correction without an interval on a state table, where the field has no value at the point "now") / `no_time_table` / `not_state_table` / `state_table` (write: `row` was given on a state table) / `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table` (the `changes` of `history` targets a derived table; `query` gave `valid_at` / `valid_during` on a derived table) / `linked_table` (the operation does not apply to a linked table: a write, revoke or `undo` targets one; `history` targets one, which has no history; with `table`) / `linked_structure_changed` (reading a linked table, the provider can no longer serve the structure version recorded at resolve: with `table`, `registered_version` and `current_version`; resolve it again by writing `"refresh": true` in its `link` in a draft; not retryable) / `linked_target_not_found` (reading a linked table, the provider no longer has its `target`: with `table`; not retryable: connect the channel again, re-point with `change_link_target`, or drop the table) / `pending_deletion_source` / `pending_deletion_target` (resolving an item or `undo` on a row / entity affected by a deletion during the grace period; with `target: TargetRef`, `deletions: ItemId[]` (sorted by operation number), `expires_at: Instant` (the latest expiry among them)) / `cross_slot` (the sources of a preview span slots; a premise points to a table visible in another slot; the ops of a write fall in different slots; the `source_ref` of evidence points to source data visible in another slot. `param` tells which one) / `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots` (`slots` is an empty array at issuing or when changing the range) / `connection_inactive` (`connections.update` changing the range: the connection is revoked or disabled) / `slot_not_empty` (`slots.remove`: the slot has records under its name, or has an open schema change item) / `duplicate_name` (`connections.issue`, `update`: duplicate connection name; write: two ops in the same request have the same temporary name `as`) / `tenant_not_empty` (the target tenant of the import is not empty) / `too_many_artifacts` (`artifact.create`: the tenant already has 200 Artifacts) / `unknown_block_type` (`artifact.catalog`: a `block_type` not known) / writes by external key: `insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / premises of a write: `premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target` (two premises of the same op resolve to the same target) / `premise_target_pending` (the premise points to a row newly created by this request, and that creation did not take effect at the end of the request; with `as?` and `op`) / `no_change` (`schema_draft`: the draft has no change compared with the slot's current version) | `param`; `candidates?: string[]` (the candidate table names of `ambiguous_table`); for `candidate_required`, `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>` (the candidates of the item: index, the write it belongs to, the writer); `example?: object` (a complete correct example of that mode or that parameter); `allowed_values?: string[]` (when the parameter takes a limited set of values: the values accepted in the first version); for `duplicate_external_key`, `ops: number[]` (the indexes of the two ops with the same key); for `premise_duplicate_target`, `premises: number[]` (the indexes of the two premises pointing to the same target); for `external_key_in_use`, `deletions?: ItemId[]` (the key is frozen: all the deletions that freeze it) or `holder?: RowId` (the row that holds it and is not revoked); for `external_key_not_transferable` and `external_key_transferred`, `holder: RowId` (the row that holds, or now holds, this key); for `slot_not_empty` only because of an open schema change item, `cause: "open_schema_change"` and `item: ItemId` (which item to handle first) |
 | `unknown_table` / `unknown_field` | — | `name`, `nearest: string[]` (only visible names, at most 3; an object whose alias equals `name` after the folding comparison of `keymatch@1` has its name first; the rest by edit distance after folding from small to large, ties by the `C` ordering of the name) |
-| `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `channel` (`channels.tables`: the provider has no such channel) / `route` (HTTP: no such endpoint) | `deletions?: ItemId[]` (when a row is removed entirely by a deletion during the grace period: all pending deletions that touch its contributions, sorted by operation number; content is not echoed); `sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
+| `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `channel` (`channels.tables`: the provider has no such channel) / `artifact` / `revision` (an Artifact's revision has been deleted, or the revision number is larger than the current one) / `route` (HTTP: no such endpoint) | `deletions?: ItemId[]` (when a row is removed entirely by a deletion during the grace period: all pending deletions that touch its contributions, sorted by operation number; content is not echoed); `sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`, `revoked_by: Seq` (restore with `revert: {undo}`) |
 | `derived_readonly` | — | `table`, `base_tables: TableName[]` |
-| `validation_failed` | `write` / `schema` | `details[]`, `current_sv?` (the detail codes of `write` include `rule_eval_failed` and `migrate_failed`: during a migration, a write carrying the old `sv` failed to evaluate against the new version, and this write is rejected instead of making the switch fail) |
+| `validation_failed` | `write` / `schema` / `artifact` | `details[]`, `current_sv?` (the detail codes of `write` include `rule_eval_failed` and `migrate_failed`: during a migration, a write carrying the old `sv` failed to evaluate against the new version, and this write is rejected instead of making the switch fail) |
 | `read_first` | `no_read` / `task_mismatch` | `target: "row" \| "item" \| "slot" \| "table"`, `ref?: TargetRef \| ItemId \| SlotName`; for `task_mismatch`, `read_task: string \| null` (the `task` of the read that was found; read under other `task`s more than once, the read of the latest position seen, and of those the least `task` by code point), `task: string \| null` (the `task` of this call); `null` means that read or this call carried no `task` |
 | `schema_incompatible` | — | `current_sv`, `changed_fields: Array<{field, change}>` (a `field` of `"*"` means the whole table: this table's structure was changed through `restructure_unused`, or it has been dropped) |
 | `too_large` | `evidence_segment` / `request` (the total bytes of evidence in one request) / `ops` (the number of ops in one write) / `evidence_segments` (the number of evidence segments in one request, including `source_ref` segments) / `request_body` (HTTP: the request body exceeds the limit the service can accept) / `admission` / `result_budget` / `premise_entries` / `premise_fan_in` / `import_line` (a line in the export file being imported exceeds 16 MiB) / `linked` (what reading a linked table fetched is over the limits: 5,000 rows and 8 MiB a table, 20,000 rows and 16 MiB over one `sql`; with `table`, `limit_rows`, `limit_bytes`, and `derived` when it was read for a derived table computed from it) | `limit_bytes?`, `actual_bytes?` (`evidence_segment`, `request`: bytes); for `ops`, `limit`, `actual` (the number of ops); for `evidence_segments`, `limit`, `actual` (the number of segments); for `admission`, `estimated_rows`, `suggested_batch` (in the first version the whole rule is recomputed, the cost does not vary with the request size, and admission neither rejects nor reports `admission`; it is enabled after estimating by affected partition); for `result_budget`, `narrow_by: string[]`; for `premise_fan_in`, `target: TargetRef`, `count` (how many valid declarations currently point to the target). All these causes occur before anything is recorded; when the receipt of an operation that is already recorded exceeds the budget, no error is reported and it is truncated with `omitted[]` |
@@ -2379,8 +2412,9 @@ The accompanying fields of each error code:
 | `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?` (the same shape as the item detail); `expired` (the grace period of the `deletion` has passed): if already executed, gives `resolution` (the execute branch); if not yet executed, gives `expires_at` |
 | `preview_outdated` | — | `preview: DeletionPreviewResult` (with the new `dc_`) |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
+| `artifact_outdated` | — | `current_rev`, `current_rev_token` (section 10) |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
-| `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) | `retry_after` |
+| `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) / `min_interval` (`artifact.evaluate` with `if_none_match`: the same caller, Artifact and parameters again within 30 seconds) | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range in 0.4.0; re-read from the first page, also when the range did not change) / `definition_changed` (reading a linked table, the slot's schema version or the table's definition changed after the fetch: send the same request again, unchanged) | `deletion?: ItemId` (the `dc_` that has already been executed) |
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is followed by deletion confirmations or cancellations that count as changes of its target, that is, whose per-row results list the target with an outcome other than `sources_changed`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4); `kind?: string` (with `reason` `not_implemented`: which case this version cannot reach yet, the values in [`07-scope-v1.md`](07-scope-v1.md) §7, the paragraphs on privacy deletion and on cancelling a deletion); `item?: ItemId` (a deletion refused whole with the error's `kind` `revoke_awaiting_now_effective`: the undecided revoke to decide first, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured` (no provider of linked tables of that name is configured; not retryable) / `linked_unreachable` (the provider cannot be reached or timed out) / `linked_unsupported` (the provider's interface version does not support the call; not retryable) | `retry_after?` (always with `linked_unreachable`; never with `linked_not_configured` or `linked_unsupported`) |
@@ -2411,3 +2445,196 @@ Which operations return which error codes:
 | `policy.set` | `not_found` (`slot`), `invalid_argument` (`missing`: neither `auto_apply` nor `undo_revoke_others` given; `auto_apply`: an unknown or repeated category; `undo_revoke_others`: neither `apply` nor `user_confirms`), `not_in_this_version` (`param` names a policy key that cannot be changed), `insufficient_scope` (`required_scope: "user_session"`) |
 | `log.reconcile` | `rate_limited` (`busy`: the same tenant already has one running) |
 | `import` | `invalid_argument` (`tenant_not_empty`), `import_rejected`, `rate_limited` (`busy`: this tenant already has an import in progress), `too_large` (`import_line`) |
+| `artifact.catalog` | `invalid_argument` (`unknown_block_type`) |
+| `artifact.list` | `not_found` (`slot`: the slot given in the `slot` filter does not exist or is not visible) |
+| `artifact.create` / `update` / `restore` | `validation_failed` (`artifact`; including `patch_test_failed`, `patch_path_missing`, `trial_budget_exceeded`), `artifact_outdated`, `not_found` (`artifact`, `slot`; the `to_rev` of `restore` no longer exists: `revision`), `insufficient_scope` (`saveslot.artifact`), `invalid_argument` (including `too_many_artifacts`), `unavailable` (`outdated`: the stored Spec has a form this process does not know, 12-artifacts/01-spec-format §7) |
+| `artifact.delete` | `artifact_outdated`, `not_found` (`artifact`), `insufficient_scope` (`saveslot.artifact`) |
+| `artifact.get` / `evaluate` / `health` | `not_found` (`artifact`; the `rev` of `get` no longer exists: `revision`), `invalid_argument` (`param` names an invalid parameter), `rate_limited` (`min_interval`: only for `evaluate` with `if_none_match`), `unavailable` (`outdated`: as above, with an evaluation or a check) |
+
+---
+
+## 10. Artifacts
+
+The mechanism of Artifacts is in [`12-artifacts/`](12-artifacts/README.md), and the rules in [`04-contract.md`](04-contract.md) §18. The structure of the Spec itself (`ArtifactSpec`, `Block` and so on) is defined by [`12-artifacts/01-spec-format.md`](12-artifacts/01-spec-format.md) and [`12-artifacts/02-blocks.md`](12-artifacts/02-blocks.md), and is not repeated here. These operations belong to `contract` (the outer wrapping), not to `contract-core`: Artifacts are stored in application-layer storage, and the kernel does not know them.
+
+### 10.1 Identifier and summary
+
+```ts
+type ArtifactId = string;              // "ar_" + 16 characters, unique within the tenant
+
+interface ArtifactSummary {
+  id: ArtifactId;
+  slot: SlotId;                        // the referenced slot; cannot be changed after creation
+  title: UntrustedText;
+  rev: number;                         // the current revision number, starting from 1; for display
+  rev_token: string;                   // the current revision's token, "<rev>.<restore count>" (such as "3.0"); passed back as base_rev when changing it (12-artifacts/04-lifecycle §1)
+  updated_at: Instant;
+  updated_by: Actor;
+  /** The latest conclusion, not live: written only by evaluations with the parameters at their defaults done within the budget, and by health checks (04-contract section 18). Writing it makes no revision and does not change updated_at / updated_by; it is written only while the revision it was computed from is still the current revision (written after comparing the revision number). */
+  health: "ok" | "broken" | "source_removed";
+  link?: string;                       // the address to view it at; no link in local mode
+}
+```
+
+### 10.2 Reads
+
+```ts
+/** artifact.catalog: the block catalog. Reads no user data. */
+interface ArtifactCatalogParams extends CommonParams { block_type?: string }
+interface ArtifactCatalogResult extends CommonResult {
+  spec_version: 1;
+  /** Without block_type: one line of description and the shape for each kind of block; with it: the JSON Schema and a minimal example of that kind of block. */
+  blocks: Array<{ type: string; summary: string; shape: "scalar" | "series" | "rows" | "none";
+                  schema?: object; example?: object }>;
+  /** Common page patterns and writing guidance (12-artifacts/02-blocks §7). */
+  patterns?: Array<{ name: string; summary: string; blocks: string[] }>;
+  guidance?: string[];
+}
+
+/** artifact.list: lists only what the caller can see (04-contract section 18 "Visibility"). A connection does not get those whose referenced slot is outside its range, nor those whose referenced slot has been removed (whatever the range); a user session gets all. */
+interface ArtifactListParams extends CommonParams, PageParams { slot?: SlotName | SlotId }
+interface ArtifactListResult extends CommonResult, PageResult { artifacts: ArtifactSummary[] }
+
+/** artifact.get. Paging (limit, cursor) applies only to revisions: default 20, at most 100. */
+interface ArtifactGetParams extends CommonParams, PageParams {
+  artifact: ArtifactId;
+  rev?: number;                        // a revision number; when not given, the current revision. Deleted or larger than the current one: not_found (revision)
+  evaluate?: boolean;                  // also do one evaluation (as the caller). Default false
+  params?: Record<ParamName, ParamValue>;
+  check?: boolean;                     // also do a health check (as artifact.health: the current revision, the parameters' defaults, the binding check). Default false
+}
+interface ArtifactGetResult extends CommonResult, PageResult {
+  artifact: ArtifactSummary;
+  spec: ArtifactSpec;                  // the stored JSON source, written into the result as it is (the order of keys unchanged); the whole of it is untrusted text
+  revisions: Array<{ rev: number; rev_token: string; at: Instant; actor: Actor; note?: UntrustedText }>;  // newest first
+  evaluation?: ArtifactEvaluation;
+  health?: ArtifactHealthResult["health"];   // with check: true
+  problems?: ArtifactProblem[];             // with check: true, when there are problems
+}
+
+/** artifact.evaluate */
+interface ArtifactEvaluateParams extends CommonParams {
+  artifact: ArtifactId;
+  params?: Record<ParamName, ParamValue>;
+  if_none_match?: string;              // the previous etag; when nothing has changed, the result is ArtifactNotModified (12-artifacts/03-evaluation §7)
+}
+
+/** The result of artifact.evaluate is ArtifactEvaluation, or ArtifactNotModified with if_none_match when nothing has changed (HTTP is still 200, not 304). */
+interface ArtifactNotModified {
+  not_modified: true;
+  etag: string;
+}
+
+type ParamValue = string | { preset: DateRangePreset } | { from: DateStr; to: DateStr };
+
+/** artifact.health: one evaluation and binding check with the current revision and the parameters' default values; apart from writing ArtifactSummary.health as 04-contract section 18 says, nothing is saved. */
+interface ArtifactHealthParams extends CommonParams { artifact: ArtifactId }
+interface ArtifactHealthResult extends CommonResult {
+  health: "ok" | "broken" | "source_removed";
+  problems?: ArtifactProblem[];
+}
+
+interface ArtifactProblem { path: string; code: ValidationDetailCode | ErrorCode; sql_reason?: ValidationDetail["sql_reason"]; blocks: string[] }   // sql_reason has the same set of values as ValidationDetail's
+```
+
+### 10.3 Writes
+
+```ts
+/** artifact.create */
+interface ArtifactCreateParams extends WriteCommonParams {
+  slot: SlotName | SlotId;             // when given by name, resolved to slot_id and stored as such
+  spec: ArtifactSpec;                  // saved as the JSON source received (12-artifacts/01-spec-format §1)
+  note?: string;                       // a note on this revision, at most 200 characters; checked for untrusted boundary marks as the Spec is
+}
+
+/** artifact.update: replace the whole Spec, or change it by JSON Patch; exactly one of the two is given. */
+interface ArtifactUpdateParams extends WriteCommonParams {
+  artifact: ArtifactId;
+  base_rev: string;                    // a revision token (ArtifactSummary.rev_token)
+  spec?: ArtifactSpec;
+  /** A subset of RFC 6902: test, add, remove, replace, move; paths are JSON pointers into the Spec. Applied in order to the Spec of base_rev;
+   *  if any test fails (validation_failed, patch_test_failed) or a path does not exist (patch_path_missing), none of the patch is applied, and path is "/patch/<n>". After applying, the whole Spec is validated. At most 50 operations. */
+  patch?: Array<{ op: "test" | "add" | "remove" | "replace" | "move"; path: string; from?: string; value?: unknown }>;
+  note?: string;
+}
+
+/** artifact.restore: save the Spec of an old revision as a new revision, validating it and running the trial run again against the current schema. */
+interface ArtifactRestoreParams extends WriteCommonParams {
+  artifact: ArtifactId;
+  base_rev: string;                    // a revision token
+  to_rev: number;                      // a revision number; deleted or larger than the current one: not_found (revision)
+}
+
+/** artifact.delete: delete the Artifact, its revisions and its idempotency records. Slot data is not touched. */
+interface ArtifactDeleteParams extends WriteCommonParams {
+  artifact: ArtifactId;
+  base_rev: string;                    // a revision token; required, and one that is not the current revision's token reports artifact_outdated
+}
+
+/** A summary without text: given when, on a replay, the Artifact no longer exists, or the replay is of a deletion (04-contract section 18 "Writes"). */
+interface ArtifactRef {
+  id: ArtifactId;
+  rev: number;
+  rev_token: string;
+}
+
+/** The result of artifact.create / update / restore. */
+interface ArtifactWriteResult extends CommonResult {   // warnings may include the Artifact warnings (section 7)
+  /** First time: the summary after the new revision, the new revision's token being in artifact.rev_token.
+   *  Replayed: while the Artifact exists, its current summary (if it has been changed since, rev and rev_token are of the later revision);
+   *  when it has been deleted, only the stored ID and the revision number and revision token this request made (ArtifactRef). */
+  artifact: ArtifactSummary | ArtifactRef;
+  rev: number;                         // the revision number this request made; the same as the first time on a replay
+  replayed?: true;
+}
+
+/** The result of artifact.delete. */
+interface ArtifactDeleteResult extends CommonResult {
+  /** First time: the summary before the deletion. Replayed: no title or other text, only the ID and the revision number and revision token before the deletion (ArtifactRef). */
+  artifact: ArtifactSummary | ArtifactRef;
+  revisions: number;                   // the number of revisions deleted; the same as the first time on a replay
+  replayed?: true;
+}
+```
+
+A replay's receipt is rebuilt from the idempotency record and the current state: the idempotency record stores only the Artifact ID, the revision number, the revision token and, for a deletion, the number of revisions (only successful requests leave a record), and no title, Spec, revision note or other user text (architecture §8 "Application-layer storage"), so the text in a replay's receipt is always taken from the current Artifact, and is not given when the Artifact no longer exists. Warnings (`warnings`) are not given on a replay, as with the replay of a write in section 14.
+
+### 10.4 Evaluation result and read origin
+
+```ts
+interface ArtifactEvaluation {
+  artifact: ArtifactId;
+  rev: number;
+  at: Instant;                                    // the evaluation instant
+  params: Record<ParamName, ResolvedParam>;       // the parameters actually used
+  sv: Sv;                                         // the schema version of the referenced slot
+  etag: string;                                   // 12-artifacts/03-evaluation §7
+  queries: Record<QueryName, QueryOutcome>;
+  /** When each insight block was written; stale is given only to the owner's own user session (12-artifacts/03-evaluation §5). */
+  blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
+}
+
+type ResolvedParam =
+  | { kind: "choice"; value: string }
+  | { kind: "date_range"; preset?: DateRangePreset; from: DateStr; to: DateStr };
+
+type QueryOutcome =
+  | {
+      status: "ok";
+      columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;
+      rows: Array<Array<string | number | boolean | null>>;   // as SqlResult.rows; untrusted text
+      truncated?: true;
+      truncated_by?: "response_size";             // truncated because the whole response exceeds 4 MiB; absent when it exceeds max_rows (12-artifacts/03-evaluation §4)
+      marks_summary?: SqlResult["marks_summary"];
+    }
+  | { status: "failed"; error: { code: ErrorCode; reason?: string } }
+  | { status: "skipped" }                                       // the time budget of the whole evaluation ran out
+  | { status: "source_removed" };                               // the referenced slot has been removed (user sessions only)
+
+/** The read origin in the read record (8.3). Filled in by the server; a caller that brings it gets invalid_argument. Adding keys later does not change the storage format (the column that stores it is added by storage format 7). */
+interface ReadOrigin {
+  artifact: ArtifactId;                // in a trial run at creation, the new ID is assigned before the trial run
+  rev: number;                         // 0 for a trial run whose save did not succeed
+  trial?: true;                        // the trial run at save time
+}
+```

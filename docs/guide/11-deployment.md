@@ -52,7 +52,7 @@ On Linux the `saveslot` package needs glibc. musl distributions such as Alpine (
 
 An agent connects to saveslot through **MCP** (introduced in chapter 1: a general protocol by which an agent calls external tools, supported by agents such as Claude Code and Codex). Once connected, the agent's tool list gains a group of tools whose names begin with `saveslot_`.
 
-### The 10 tools open in the first version
+### The tools that are open
 
 | Tool | Read / write | What it does |
 | ----------------------- | ----- | -------------------------------------------------- |
@@ -66,8 +66,13 @@ An agent connects to saveslot through **MCP** (introduced in chapter 1: a genera
 | `saveslot_resolve`      | Write | Resolve one pending item |
 | `saveslot_schema_draft` | Write | Submit a schema draft: create a slot, change an existing slot's schema (which changes take effect in 0.2.0: chapter 9) |
 | `saveslot_delete`       | Write | Execute a deletion that has been previewed (not provided yet in 0.2.0) |
+| `artifact_blocks`, `artifact_list`, `artifact_get` | Read | See the block catalog of Artifacts; list and read Artifacts, optionally with an evaluation. Shown only when the connection has `saveslot.artifact` |
+| `artifact_create`, `artifact_update` | Write | Create and change Artifacts |
+| `artifact_delete` | Write | Delete an Artifact, without touching slot data |
 
 The complete design has two more tools related to "re-extraction"; they come later, together with that feature.
+
+An Artifact is a board or report that an agent makes for the user, with data that is always current: what is saved is a declaration (what to query, which blocks to show it with), and each time it is viewed the data is queried and drawn afresh (specification: [`../spec/12-artifacts/`](../spec/12-artifacts/README.md)).
 
 What an agent receives after calling a tool is a piece of text. What it looks like has three examples earlier: the write receipt in the first step of chapter 2, the receipt for "becoming a candidate" in the third step, and the query result in chapter 6, section 3.
 
@@ -132,7 +137,7 @@ Each of the two agents starts its own `saveslot mcp`, but behind them is the sam
 
 The agent's host uses remote MCP directly, with an address of the form `https://<domain>/mcp`. Authorization uses OAuth: the host opens the authorization page, the user confirms on the page the name and permissions of this connection, and clicks "Authorize" once, and this agent becomes a connection.
 
-Every item on the authorization page has a default: the name is the name the host reports for itself, and the permissions are those the host asks for, all ticked in advance (all four when the host asks for none; see the permission table below); if nothing is changed, one click is all it takes.
+Every item on the authorization page has a default: the name is the name the host reports for itself, and the permissions are those the host asks for, all ticked in advance (all five when the host asks for none; see the permission table below); if nothing is changed, one click is all it takes.
 
 A host tells the server who it is in one of two ways. Most hosts put a description under their own domain (a client ID metadata document), and the authorization page shows that domain. A host that publishes none (such as Cursor) uses **dynamic registration**: it registers itself automatically, gets a client ID and then comes to authorize. The name it registers is its own and nobody has checked it, so on the authorization page the only thing that serves as identity is where it returns after authorizing (a web address's domain, this computer, or an app), with the name in quotes as its own claim; what is ticked by default is the same as for other hosts: whatever the app asks for, and the user unticks what they will not give. Registering leaves no record on the server. The deployer can turn dynamic registration off with `SAVESLOT_OAUTH_DCR=off` (chapter 13, section 2). The deployer can also give a list of apps with `SAVESLOT_KNOWN_APPS` (a name, an icon and the app's domains): when a request comes from a listed app's domain, the authorization page shows the listed name and icon and no longer calls the name the app's own claim. A connection authorized this way can see all slots (including ones created later). To get a credential that touches only some slots (for a connector, say), issue a static token on the command line with `saveslot connect http --profile <name> --slots …`. One authorization is one connection; afterwards `saveslot connections list` on the command line shows it, and renaming and revoking work as usual.
 
@@ -196,9 +201,9 @@ Every integration of every agent has its own connection, named by the user; the 
 
 Giving each agent its own credential is the precondition for being able to say "who did it": if two agents share one credential, their reads and writes can no longer be told apart.
 
-### Four permissions
+### Five permissions
 
-Permissions are chosen when a connection is issued, and come in four kinds by action; the specification calls them scopes:
+Permissions are chosen when a connection is issued, and come in five kinds by action; the specification calls them scopes:
 
 | Permission | Allows | Default |
 |---|---|---|
@@ -206,11 +211,12 @@ Permissions are chosen when a connection is issued, and come in four kinds by ac
 | `saveslot.write` | Writing; handling items related to writing | Given |
 | `saveslot.schema` | Submitting schema drafts; handling schema-change items | Given when issued on the command line; on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all, and the user unticks it if they will not give it |
 | `saveslot.delete` | Executing deletions; cancelling a deletion (not provided yet in 0.2.0) | Not given when issued on the command line, must be asked for explicitly; on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all |
+| `saveslot.artifact` | Creating, changing and deleting Artifacts | Not given when issued on the command line, must be asked for explicitly (`--scope +artifact`); on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all. Connections issued and apps authorized before it existed do not have it; to use Artifacts, authorize again or issue again |
 
 When issuing on the command line, adjust with `--scope`. There are two forms, which cannot be mixed:
 
-- Add to or remove from the default (read + write + create slots): `--scope +delete`, `--scope -schema`, `--scope -write`. To keep an agent from creating slots, use `--scope -schema`; a read-only connection is `--scope -write,-schema`. The scope is fixed at issuance: for a connection issued earlier to gain the ability to create slots, run `connect` again.
-- List in full: `--scope read,write,schema`, where what is listed is everything.
+- Add to or remove from the default (read + write + create slots): `--scope +delete`, `--scope +artifact`, `--scope -schema`, `--scope -write`. To keep an agent from creating slots, use `--scope -schema`; a read-only connection is `--scope -write,-schema`. The scope is fixed at issuance: for a connection issued earlier to gain the ability to create slots, run `connect` again.
+- List in full: `--scope read,write,schema`, where what is listed is everything (the names available: `read`, `write`, `schema`, `delete`, `artifact`).
 
 Removing the read permission is a usage error: a connection without read permission can do nothing, and cannot even read before writing.
 

@@ -52,7 +52,7 @@ Linux 上 `saveslot` 这个包需要 glibc。Alpine 这类 musl 发行版（包�
 
 Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具的一种通用协议，Claude Code、Codex 这类 Agent 都支持）。接上以后，Agent 的工具列表里会多出一组 `saveslot_` 开头的工具。
 
-### 第一版开放的 10 个工具
+### 开放的工具
 
 | 工具                      | 读 / 写 | 做什么                                                |
 | ----------------------- | ----- | -------------------------------------------------- |
@@ -66,8 +66,13 @@ Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具�
 | `saveslot_resolve`      | 写     | 处理一个待处理事项                                          |
 | `saveslot_schema_draft` | 写     | 提交 schema 草稿：建 slot、改已有 slot 的 schema（0.2.0 能生效哪些改动见第 9 章） |
 | `saveslot_delete`       | 写     | 执行一次已预览的删除（0.2.0 尚未提供）                              |
+| `artifact_blocks`、`artifact_list`、`artifact_get` | 读 | 看 Artifact 的区块目录；列出、读取 Artifact，可附带一次求值。只在连接有 `saveslot.artifact` 时出现 |
+| `artifact_create`、`artifact_update` | 写 | 新建、修改 Artifact |
+| `artifact_delete` | 写 | 删除一个 Artifact，不动 slot 数据 |
 
 完整设计里还有两个与"重新抽取"有关的工具，随那部分功能后做。
+
+Artifact 是 Agent 为用户做的、数据始终最新的看板或报告：保存的是一份声明（查什么、用哪些区块展示），每次查看时现查现画（规格 [`../spec/12-artifacts/`](../spec/12-artifacts/README.md)）。
 
 Agent 调用工具后收到的是一段文本。它长什么样，前面有三份实例：第 2 章第一步的写入回执、第三步"成为候选"的回执，第 6 章第 3 节的查询结果。
 
@@ -132,7 +137,7 @@ Codex       ──启动──▶ saveslot mcp ──套接字──▶     （�
 
 Agent 的宿主直接走远程 MCP，地址形如 `https://<域名>/mcp`。授权用 OAuth：宿主打开授权页，用户在页上确认这次接入的名字和权限，点一次"授权"，这个 Agent 就成了一个连接实例。
 
-授权页上每一项都有默认值：名字取宿主自报的名称，权限是宿主请求的那些、全部预先勾上（宿主什么都没请求时是全部四项，见下面的权限表）；不改就只点一次。
+授权页上每一项都有默认值：名字取宿主自报的名称，权限是宿主请求的那些、全部预先勾上（宿主什么都没请求时是全部五项，见下面的权限表）；不改就只点一次。
 
 宿主怎么向服务器表明自己是谁，有两种做法。多数宿主在自己的域名下放一份说明（客户端 ID 元数据文档），授权页上显示的是这个域名。不放说明的宿主（Cursor 这类）走**动态注册**：先自动登记一下，拿到一个客户端 ID 再来授权。登记的名称是它自己填的，没人核实，所以这时授权页上能当作身份的只有"授权后回到哪里"（一个网址的域名、这台电脑，或者某个应用），名称放在引号里当作自述；权限的默认勾选和别的宿主一样，应用请求的都预先勾上，不想给的自己去掉。登记本身不在服务器里留任何记录。部署方可以用 `SAVESLOT_OAUTH_DCR=off` 关掉动态注册（第 13 章第 2 节）。部署方还可以用 `SAVESLOT_KNOWN_APPS` 给一份应用名单（名称、图标和它的域名）：请求来自名单上应用的域名时，授权页显示名单上的名称和图标，不再说"自称"。这样授权出来的连接实例能看到全部 slot（含以后新建的）。要一个只碰某几个 slot 的凭证（比如连接器），在命令行里用 `saveslot connect http --profile <名字> --slots …` 签发静态令牌。一次授权就是一个连接实例；之后在命令行里用 `saveslot connections list` 能看到它，改名、吊销照常。
 
@@ -196,9 +201,9 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 
 给每个 Agent 单独的凭证，是"谁做的"能说清的前提：两个 Agent 共用一个凭证，它们的读写就分不开了。
 
-### 四种权限
+### 五种权限
 
-权限在签发连接实例时选定，按动作分四种，规格里叫 scope：
+权限在签发连接实例时选定，按动作分五种，规格里叫 scope：
 
 | 权限 | 允许 | 默认 |
 |---|---|---|
@@ -206,11 +211,12 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | `saveslot.write` | 写入；处理与写入有关的事项 | 给 |
 | `saveslot.schema` | 提交 schema 草稿；处理 schema 变更事项 | 命令行签发时给；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选，不想给的自己去掉 |
 | `saveslot.delete` | 执行删除；撤回删除（0.2.0 尚未提供） | 命令行签发时不给，要显式要求；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选 |
+| `saveslot.artifact` | 新建、修改、删除 Artifact | 命令行签发时不给，要显式要求（`--scope +artifact`）；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选。之前签发的连接实例、授权过的应用没有它，要用 Artifact 得重新授权或重新签发 |
 
 命令行签发时用 `--scope` 调整。两种写法，不能混用：
 
-- 在默认（读 + 写 + 新建 slot）上增减：`--scope +delete`、`--scope -schema`、`--scope -write`。不让 Agent 建 slot 就是 `--scope -schema`，只读的连接实例就是 `--scope -write,-schema`。scope 在签发时定下：之前签发的连接实例要获得建 slot 的能力，重新 `connect`。
-- 完整列出：`--scope read,write,schema`，列出的就是全部。
+- 在默认（读 + 写 + 新建 slot）上增减：`--scope +delete`、`--scope +artifact`、`--scope -schema`、`--scope -write`。不让 Agent 建 slot 就是 `--scope -schema`，只读的连接实例就是 `--scope -write,-schema`。scope 在签发时定下：之前签发的连接实例要获得建 slot 的能力，重新 `connect`。
+- 完整列出：`--scope read,write,schema`，列出的就是全部（可用的名字：`read`、`write`、`schema`、`delete`、`artifact`）。
 
 去掉读权限是用法错误：没有读权限的连接实例什么都做不了，也没法先读再写。
 

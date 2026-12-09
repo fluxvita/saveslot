@@ -50,6 +50,10 @@
 
 ## 三、可以开发后再定
 
+- **Artifact 的求值预算**：整次求值的时间预算、每条查询的超时（服务器与本机），以及限流的数值。用合成数据压测后定；候选：单条查询 2–3 秒（[`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §4、§9）。
+- **Artifact 的候选区块**：`chips`、`sequence`、`matrix` 的字段与绑定未定；加入时只做加法（[`12-artifacts/02-blocks.md`](12-artifacts/02-blocks.md) §6）。
+- **slot 的变更通知**：让查看中的 Artifact 在有写入时才重查（[`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §7）。比 Artifact 更基础的能力，单独设计。
+
 - **按数据归属设中心**：哪些数据从一开始就必须"永不离开设备"？（多节点才用；slot 的"归属节点"字段已留。）
 - **社区 Schema + SKILL 的安全**：SKILL 由用户的 Agent 执行，权限声明与审核怎么做（提示注入风险）？第一版的模板随 CLI 打包，不引入远程来源。
 - **`unavailable` 缺一个"服务已失败"的原因**：本机服务失败（打开租户时核对不过等，留在失败状态直到被停止，02-architecture §7）时，`/v1` 现在回 `unavailable`、原因 `stopping`、不带 `retry_after`：契约的原因里没有"失败"，`stopping`（不再接新的请求）最接近。它不准的地方：服务并没有在停止，不会自己好起来，要人看 `saveslot status` / `saveslot doctor` 处理之后重启；MCP 对 `stopping` 的文字"saveslot is stopping; try again shortly"在这种情形下会让模型白白重试。考虑给契约加原因 `failed`（不带 `retry_after`，文字指向 `saveslot status` / `doctor`），这是操作契约的改动，要先有决定稿。
