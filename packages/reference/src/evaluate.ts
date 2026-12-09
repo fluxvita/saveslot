@@ -2782,6 +2782,13 @@ class Replay {
    */
   recordLatest(by: string, cancelled?: string): void {
     const groups = new Map<string, Item[]>();
+    // The replay's items only: an undo still awaiting confirmation gives no item here, so a block
+    // a deletion restates for it (`awaitingWritten`, awaiting) is not added to the history. Under
+    // an index its write gave, that changes nothing this evaluator gives: the index lands by its
+    // write-time block (`assignIndices`). Under an index its write did not give, a later
+    // cancellation would not list that index as dropped nor count it as used; but such a deletion
+    // numbers the (event, target) anew, which this version refuses (07-scope
+    // «0.4.0 起提供的隐私删除»: `item_numbered_anew`), so no history compared with the kernel has one.
     for (const x of this.items) {
       const key = etKey(x.event, x.target);
       groups.set(key, [...(groups.get(key) ?? []), x]);
