@@ -726,16 +726,29 @@ describe.skipIf(TEST_BACKEND !== "postgres")("saveslot server start: the connect
         stopped: () => new Promise<void>(() => {}),
       });
       await up;
-      // Ended and waited for: without a timeout, pg_terminate_backend returns once the signal is
-      // sent, and the ended session may still hold the server lock (a session lock) when the next
-      // statement runs.
-      const ended = await pg.admin(
-        `SELECT pg_terminate_backend(pid, 5000) AS ended FROM pg_stat_activity
-           WHERE datname = $1 AND pid <> pg_backend_pid()`,
-        [name],
+      // The server's sessions, ended, then waited for until none is left: the ended session may
+      // still hold the server lock (a session lock) when the next statement runs. Not judged by
+      // what pg_terminate_backend answers: it answers false for a session already gone (the server
+      // may close its other connection once one is ended), which is what is waited for anyway.
+      const pids = (
+        await pg.admin(
+          "SELECT pid FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
+          [name],
+        )
+      ).rows.map((x) => Number(x["pid"]));
+      expect(pids.length).toBeGreaterThan(0);
+      const listed = pids.join(", ");
+      await pg.admin(
+        `SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE pid IN (${listed})`,
       );
-      expect(ended.rows.length).toBeGreaterThan(0);
-      expect(ended.rows.map((x) => x["ended"])).toEqual(ended.rows.map(() => true));
+      const left = async () =>
+        Number(
+          (await pg.admin(`SELECT count(*) AS n FROM pg_stat_activity WHERE pid IN (${listed})`))
+            .rows[0]?.["n"],
+        );
+      for (let i = 0; i < 200 && (await left()) > 0; i++)
+        await new Promise((r) => setTimeout(r, 50));
+      expect(await left()).toBe(0);
       // The lock is free now: another takes it alone; then the server may open the database again.
       const other = await openControlDatabase(pg.cell, name);
       try {
