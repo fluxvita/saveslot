@@ -1168,6 +1168,8 @@ describe("forgetting a source account with subscriptions", () => {
     await core.idle();
     await core.catchUp();
     expect(sent).toEqual([]);
+  });
+});
 
 describe("a layout that grows", () => {
   it("leaves a subscription as it is, and a new field reaches a slot only by a new subscription", async () => {
