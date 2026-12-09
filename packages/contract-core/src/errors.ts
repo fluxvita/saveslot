@@ -46,6 +46,8 @@ export const DOMAIN_ERROR_REASONS = {
     "insert_with_entity_key",
     "candidate_required",
     "derived_table",
+    "linked_table",
+    "linked_structure_changed",
     "pending_deletion_source",
     "pending_deletion_target",
     "cross_slot",
@@ -134,6 +136,8 @@ export const KERNEL_OUTER_ERROR_REASONS = {
     "format_changed",
   ],
   insufficient_scope: [],
+  /** A provider of linked tables not configured, not reached, or too old for the call. */
+  unavailable: ["linked_not_configured", "linked_unreachable", "linked_unsupported"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type KernelOuterErrorCode = keyof typeof KERNEL_OUTER_ERROR_REASONS;

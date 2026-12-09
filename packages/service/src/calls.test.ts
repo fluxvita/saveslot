@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSyn
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ReadNotRecorded } from "@fluxvita/saveslot-kernel";
+import { LinkedResolutionMalformed, ReadNotRecorded } from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Principal } from "./auth.ts";
 import { contractResult, kernelCall } from "./calls.ts";
@@ -500,6 +500,21 @@ describe("contractError", () => {
         code: "internal",
         cause: "WriteError",
         cause_code: "not_found",
+      },
+    ]);
+  });
+
+  it("a linked table's provider answering what the kernel cannot use: internal with an incident; what is wrong in the log only", () => {
+    const e = contractError(new LinkedResolutionMalformed("time_field"), warn);
+    expect(e.code).toBe("internal");
+    expect(Object.keys(e.detail)).toEqual(["incident"]);
+    expect(JSON.stringify([e.message, e.detail])).not.toContain("time_field");
+    expect(warnings.at(-1)).toEqual([
+      "internal",
+      {
+        incident: e.detail["incident"],
+        error: "LinkedResolutionMalformed",
+        linked_problem: "time_field",
       },
     ]);
   });

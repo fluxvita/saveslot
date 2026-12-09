@@ -14,6 +14,7 @@ import type {
   CompiledBaseField,
   CompiledBaseTable,
   CompiledDerivedTable,
+  CompiledLinkedTable,
   CompiledSchema,
   CompiledTable,
 } from "@fluxvita/saveslot-contract-core";
@@ -46,6 +47,24 @@ function baseField(f: CompiledBaseField, tableName: (id: string) => string): Obj
     out["rounding"] = g.precision.rounding;
   }
   if (g.ref !== undefined) out["ref"] = { table: tableName(g.ref.table), target: g.ref.target };
+  return out;
+}
+
+/**
+ * A linked table as a document holds it: its link (provider and target) and the fields and time
+ * type its provider resolved, read only; the provider's structure version and read window are the
+ * compiler's, not the document's.
+ */
+export function linkedTableDocument(t: CompiledLinkedTable): Obj {
+  const field = (id: string) => t.fields.find((f) => f.id === id)?.name ?? id;
+  const out: Obj = withAliases(
+    { id: t.id, name: t.name, kind: "linked", description: t.description },
+    t.aliases,
+  );
+  out["link"] = { provider: t.link.provider, target: t.link.target };
+  out["time"] =
+    t.time.type === "event" ? { type: "event", field: field(t.time.field) } : { type: "none" };
+  out["fields"] = t.fields.map((f) => baseField(f as CompiledBaseField, () => ""));
   return out;
 }
 
@@ -136,7 +155,9 @@ export function documentOf(
     tables: compiled.tables.map((t) =>
       t.kind === "base"
         ? baseTable(t, tableName)
-        : derivedTableDocument(t, compiled.tables, ruleText(t.id)),
+        : t.kind === "linked"
+          ? linkedTableDocument(t)
+          : derivedTableDocument(t, compiled.tables, ruleText(t.id)),
     ),
   };
 }

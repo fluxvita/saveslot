@@ -353,6 +353,7 @@ export const SCHEMA_CHANGE_CODES = [
   "change_time_field",
   "add_external_key",
   "drop_external_key",
+  "change_link_target",
   "change_time_type",
   "change_entity_key",
   "change_granularity",
@@ -391,7 +392,7 @@ export const FIELD_TYPES = [
 ] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
-export const TABLE_KINDS = ["base", "derived"] as const;
+export const TABLE_KINDS = ["base", "derived", "linked"] as const;
 export type TableKind = (typeof TABLE_KINDS)[number];
 
 export const TIME_TYPES = ["none", "event", "state"] as const;

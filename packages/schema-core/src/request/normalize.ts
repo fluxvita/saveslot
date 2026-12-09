@@ -359,6 +359,8 @@ function baseTable(
     const bases = [...new Set(table.rule.depends_on.map((d) => byId.get(d.table) ?? d.table))];
     return refuse({ code: "derived_readonly", param: at, table: table.name, base_tables: bases });
   }
+  // A linked table is read only: no write, revoke or `undo` (its rows are its provider's).
+  if (table.kind === "linked") return invalid("linked_table", at, { table: table.name });
   return table;
 }
 

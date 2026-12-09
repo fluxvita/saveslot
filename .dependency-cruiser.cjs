@@ -49,6 +49,7 @@ const TEST_FILE = "\\.(test|fixture)\\.ts$";
 const KERNEL_MODULE_DEPS = {
   store: [],
   values: [],
+  linked: [],
   log: ["store"],
   audit: ["store"],
   flags: ["store"],
@@ -102,6 +103,7 @@ const KERNEL_MODULE_DEPS = {
     "sync",
     "maintenance",
     "values",
+    "linked",
   ],
 };
 

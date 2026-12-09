@@ -44,6 +44,7 @@ export {
 } from "./judge/scenarios.fixture.ts";
 // Which judged steps give a row a new version, as the version table has it.
 export { cellsOf, givesVersion, seenAsVersions, versionsOf } from "./judge/versions.fixture.ts";
+export { unsupportedProvider } from "./linked/provider.fixture.ts";
 // The paths every event of a type has (09 §5): a block not among them is optional, and verify
 // cannot tell it went missing (store-pglite format-6-log-tables.test).
 export { requiredPaths } from "./log/verify.ts";

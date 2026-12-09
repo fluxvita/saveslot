@@ -45,6 +45,7 @@ import {
   compileChange,
   compiledWarnings,
   filledDocument,
+  type LinkedTableResolution,
   type TightenedCheck,
 } from "../schema/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
@@ -234,6 +235,8 @@ export async function draftChangeInTx(
     readonly key: Readonly<Record<string, JsonValue>>;
     /** Where its effect is handed back (log/effect.ts; the restore count is the caller's). */
     readonly effect?: EffectSlot;
+    /** The resolutions of the linked tables it adds or re-points, by path (./schema-linked.ts). */
+    readonly linked?: ReadonlyMap<string, LinkedTableResolution>;
   },
 ): Promise<SchemaChangeReceipt> {
   const { document } = input;
@@ -324,6 +327,7 @@ export async function draftChangeInTx(
     targetVersion,
     formerNames: { tables: tableNames, fields: fieldNames },
     ruleTexts: await ruleTextsOf(tx, slot.slot),
+    ...(input.linked !== undefined ? { linked: input.linked } : {}),
   });
   if (!result.ok) {
     const e = result.error;

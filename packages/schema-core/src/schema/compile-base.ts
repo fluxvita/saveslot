@@ -12,12 +12,22 @@
 import type {
   CompiledBaseField,
   CompiledBaseTable,
+  CompiledLinkedField,
+  CompiledLinkedTable,
   CompiledUnit,
   FieldId,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { isObject, notYet, readDocument, unsupportedKey } from "./document.ts";
-import type { CompileError, DocDerivedTable, DocField, DocSlot, DocTable } from "./model.ts";
+import type {
+  CompileError,
+  DocAnyTable,
+  DocField,
+  DocLinkedTable,
+  DocSlot,
+  DocTable,
+  LinkedTableResolution,
+} from "./model.ts";
 import { defaultScale, unitOf } from "./units.ts";
 import { refTable, validate } from "./validate.ts";
 
@@ -45,7 +55,7 @@ export function checkNewSlotDocument(
 
 /** Field and table IDs by name, for the references inside the definition. */
 export interface Ids {
-  readonly table: ReadonlyMap<DocTable | DocDerivedTable, TableId>;
+  readonly table: ReadonlyMap<DocAnyTable, TableId>;
   readonly field: (t: DocTable, name: string) => FieldId;
 }
 
@@ -103,4 +113,63 @@ export function compileTable(t: DocTable, doc: DocSlot, ids: Ids, sv = 1): Compi
     out["duplicate_keys"] = t.duplicate_keys.map((g) => g.map(ref));
   if (t.external_key !== undefined) out["external_key"] = t.external_key.map(ref);
   return out as unknown as CompiledBaseTable;
+}
+
+/**
+ * A linked table as compiled from its provider's resolution (07 «外部只读表的改动»; 09 §7): its name,
+ * description and aliases the document's; its link, time and fields the provider's, each field under
+ * the ID `fieldId` gives it; no physical table. The resolution is checked by the caller (a unit the
+ * vocabulary does not have is the provider's defect, not the document's): a unit not found here is
+ * a mistake of the caller's, thrown.
+ */
+export function compileLinkedTable(
+  t: DocLinkedTable,
+  id: TableId,
+  r: LinkedTableResolution,
+  fieldId: (name: string, position: number) => FieldId,
+): CompiledLinkedTable {
+  const ids = r.fields.map((f, i) => fieldId(f.name, i));
+  const fields = r.fields.map((f, i): CompiledLinkedField => {
+    const out: Record<string, unknown> = {
+      id: ids[i],
+      name: f.name,
+      type: f.type,
+      description: f.description,
+    };
+    if (f.type === "enum") out["values"] = [...(f.values ?? [])];
+    let unit: CompiledUnit | undefined;
+    if (f.type === "quantity") {
+      unit = unitOf(f.unit ?? "");
+      if (unit === undefined) throw new Error(`a unit not in the vocabulary: ${String(f.unit)}`);
+      out["unit"] = { ...unit };
+    }
+    if (f.type === "decimal" || f.type === "quantity")
+      out["precision"] = {
+        scale: f.scale ?? (unit !== undefined ? defaultScale(unit) : 6),
+        rounding: "half_up",
+      };
+    return out as unknown as CompiledLinkedField;
+  });
+  const time = r.time;
+  const timeField =
+    time.type === "event" ? ids[r.fields.findIndex((f) => f.name === time.field)] : undefined;
+  if (time.type === "event" && timeField === undefined)
+    throw new Error("a resolution whose time field is not one of its fields");
+  return {
+    id,
+    name: t.name,
+    kind: "linked",
+    description: t.description as string,
+    ...(t.aliases !== undefined && t.aliases.length > 0 ? { aliases: [...t.aliases] } : {}),
+    link: {
+      provider: t.link.provider,
+      target: t.link.target,
+      structure_version: r.structure_version,
+      ...(r.default_window_days !== undefined
+        ? { default_window_days: r.default_window_days }
+        : {}),
+    },
+    time: time.type === "event" ? { type: "event", field: timeField as FieldId } : { type: "none" },
+    fields,
+  };
 }

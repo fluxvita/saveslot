@@ -5,6 +5,7 @@
 export { fold } from "../fold.ts";
 export * from "./compile-base.ts";
 export { isObject, readDocument, unsupportedKey } from "./document.ts";
+export * from "./linked.ts";
 export type * from "./model.ts";
 export { FIELD_TYPE_SET } from "./model.ts";
 export * from "./units.ts";

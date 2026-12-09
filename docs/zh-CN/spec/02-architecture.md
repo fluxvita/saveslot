@@ -115,6 +115,17 @@
 | K12 | 没有后台抽样对账：发现绕过 `apply` 的改动要靠用户会话运行全量对拍 |
 | K6 | 重建表的迁移在一个写事务里构建并切换（data-model「物理做法」）：这个事务进行时，同一进程里对这个租户的读排在它后面（本机模式即全部读），"读不停"只对不重建表的切换成立。原因：用户接受了确认之后整段暂停，换来构建与切换的原子性；以后改成分批构建，读不再等 |
 
+**外部只读表的行不在这四条的范围里**（决定稿 [`linked-tables.md`](../process/decisions/linked-tables.md)；data-model「对象」的外部只读表）。定义一条不改，只写明适用范围：
+
+| 不变量 | 怎么写 |
+|---|---|
+| K12 | 外部只读表的**定义**在日志里，重放照样得到；它的**行**不是租户存储里的状态，不在三类之列，也不在重放比对的范围里。「日志是唯一事实来源」对 slot 自己的数据成立 |
+| K10 | 读外部只读表记表 ID 与 `sv`、业务时间范围、取回的行数、提供方应答的时刻，不记行版本（它没有），也不记 `target`（它在编译结果里，可能带用户选的筛选值） |
+| K11 | 外部只读表的行不在任何删除的范围里；删除预览写明，它的数据要到数据源那边删 |
+| K5 | 读外部只读表的派生规则只能读时现算（`computed_at_read`），不缓存：缓存的值在日志里找不到来源，重放对不上 |
+
+其余不受影响：外部只读表没有写入，K4、K8、K13、K14 碰不到它；K3、K7 照旧（读的「现在」取自调用上下文）；K9 见 data-model「受限 SQL」里外部只读表的执行。
+
 ### 日志是唯一事实来源
 
 **租户存储里的每一项状态必须归入三类之一**：
@@ -231,6 +242,7 @@
 | L1 | `audit` 读取审计 | read_log 的缓冲、落盘与查询（查询条件按结构指纹记，算法见 data-model「读取 · 读取记录里记什么形状」）；"最近读到的版本"（`ver`、`sv`、事项版本的兜底）；`possibly_affected` 标记的存取；按名字读写字段的使用统计 | store | 有 |
 | L1 | `flags` 数据标记 | `disputed`、`awaiting`、`flagged`、`stale`、`pending_extraction` 的存取；由 `apply` 写、各读路径读。`corrected`、`dangling_ref`、`partially_deleted`、`premise_changed` 不存，由 `read` 读时现算 | store | `stale`、`pending_extraction` 后续；0.2.0 尚未作为独立模块落地 |
 | L1 | `values` 值的运算 | 十进制精确运算、同量纲单位换算、按精度与舍入方式重算；纯函数 | 无 | 有 |
+| L1 | `linked` 外部只读表的提供方 | 提供方的接口（解析指向；读行与目录信息随读取一起）与按名字取得配置的提供方；提交草稿时在写事务之外解析外部只读表的指向，把提供方的回答映射成契约的错误（§「外部只读表的提供方」）。只定义接口，不依赖任何实现；不读时钟，等待的上限由实现负责 | 无 | 有 |
 | L2 | `rules` 规则引擎 | 受限 SQL 解析与白名单（清单见 data-model「受限 SQL」）、名字到物理名的改写、可见范围改写、依赖分析与重算范围、派生刷新的计算、准入估算、查询执行；当前规则版本与认识的规则版本集合 | store | 有 |
 | L2 | `time` 时间 | 表的时间类型、区间的基本运算、`valid_at` / `valid_during` / `as_of` 的查询改写 | store | 有 |
 | L2 | `delta` 值的差异 | **同值判据只有一份实现**（`sameValue`，只收规范化之后的值）；按版本位置从版本表取一个目标的状态（`stateAt`）；比较同一目标的两个状态，给出哪些字段、哪些业务时间区间的值变了、只换了出处项或没变（`targetDelta`，状态类表按两侧段边界合并后逐小段判，只重新切段不算变化）。读取的 `changes` 与写入的"前提"共用 | store | 有 |
@@ -301,6 +313,22 @@
 
 ### 外部只读表的提供方
 
+  一份草稿里有几张外部只读表时逐个解析：遇到第一个 `unavailable` 就停，整份草稿拒绝；两个明细码对所有指向一起给出。
+- **读时按登记的结构版本**：源头的表结构会变。提供方能按登记时的结构版本给，就照旧给：源头结构变新了，已有的外部只读表照常能读，不用人去动。那个版本给不了了，提供方明说，并附它现在的结构版本；内核报 `invalid_argument`（`reason: "linked_structure_changed"`），附 `table`、登记时的结构版本与提供方现在的结构版本，提示在草稿里给这张表的 `link` 写 `"refresh": true` 重新解析（data-model「外部只读表的改动」：同一个 `target` 也再问提供方，按 `change_link_target` 的规则对字段）。不可重试：等一等不会好，重新解析一次就好。
+- **提供方给回的东西内核用不了**：解析时给回的表定义不合 schema 文档自己的规则：提供方的回答当作外来、未定类型的输入，在编译与写日志之前逐项查，与草稿里的字段同一套规则：名字的写法与长度、保留名、不分 ASCII 大小写重名、至多 200 个字段、类型（没有 `ref`）、精度 0–12、枚举的取值、说明（非空、至多 500 个码点、除 tab 与换行外不含控制字符、不含边界标记）、时间类型只能是事件类或无时间类且事件类的时间字段是它的日期或时刻字段、结构版本（非空、至多 256 个码点、不含控制字符）、缺省窗口（正整数天）；提供方抛出的任何东西都算（`provider_error`：一律不透传，不带它的文字、名字或任何码），接口没有的回答也算。提供方客户端要说自己的情形（部署的密钥被拒）用接口的回答，不靠抛错误：回答 `key_refused`，报 `internal`，`linked_problem` 为 `key_refused`，或者读时提供方声称按登记的结构版本给、给回的行却和编译结果的类型对不上：报 `internal`，附 `incident`（[`04-contract.md`](04-contract.md) 错误码表里的 `internal`）。在调用方看来提供方是服务端的一部分，这是它的缺陷，调用方自己改不了。哪里不对记进服务日志（`internal` 带 `linked_problem`，§9），不放进应答。不用 `linked_unsupported`：那是「接口版本不支持这次调用」；也不用 `linked_structure_changed`：那是提供方明说给不了那个版本。
+- **提供方给的原因是外来内容**：至多 512 个码点（初值，08），超出的截断，并带 `provider_reason_truncated: true` 标明；MCP 里与别的用户可控内容一样放在边界之内、按同样的规则转义，不出现在边界之外（[`05-surfaces.md`](05-surfaces.md) 第 5 节「不可信边界」）；服务日志不记它，只记明细码。
+- **提供方拒绝加的理由只有两类**：`target` 不存在或不属于这个租户；提供方自己对提交方的规则。按数据源条款过滤一律在读时做、标 `linked_filtered`，从来不是拒绝加的理由。
+  | 情况 | 错误 |
+  |---|---|
+  | 没有配置这个名字的提供方 | `unavailable`（`reason: "linked_not_configured"`，不带 `retry_after`） |
+  | 提供方取不到或超时 | `unavailable`（`reason: "linked_unreachable"`，带 `retry_after`） |
+  | 提供方的接口版本不支持这次调用 | `unavailable`（`reason: "linked_unsupported"`，不带 `retry_after`） |
+  | `target` 不存在，或不属于这个租户 | `validation_failed`，明细码 `link_target_not_found`，`path` 指到 `tables/<i>/link/target` |
+  | 提供方自己对提交方的规则 | `validation_failed`，明细码 `link_refused`，同一个 `path`，带提供方给的原因 `provider_reason`（外部文字，见下） |
+- **解析在提交草稿时、写事务之外做一次**：写入串行（§7「进程、单写者、串行写」），一次网络调用放进写事务会让这个租户的写入都等它。解析在提交草稿的请求进入写队列之前完成，结果作为编译的输入；编译本身不调提供方。`schema.compiled` 在提交时写下、确认时不重新编译（09-event-format §5.5），所以要确认的草稿，确认时也不再问提供方，提供方对提交方的检查以提交那一刻为准。重放只读编译结果，不需要提供方。
+- **等待的上限**：解析与读都是 5 秒（初值，[`08-open-questions.md`](08-open-questions.md)「接口的数值与细则」），到时间没回答按「取不到」处理。计时由提供方的实现负责：内核不读时钟（K7），只等它的回答。
+- **解析失败怎么报**：
+外部只读表（`kind: "linked"`，data-model「对象」）的定义在日志里，行不在：读的时候向**提供方**现取，定义的字段在编译时向提供方解析一次（决定稿 [`linked-tables.md`](../process/decisions/linked-tables.md)）。内核只定义提供方的接口（`linked` 模块），实现在内核之外，由部署按名字配置（表的 `link.provider`）；内核不依赖任何实现（§11 的依赖方向不变）。没有配置提供方的部署里，外部只读表、通道管理操作与 MCP 的 `saveslot_channels` 都不出现。
 外部只读表（决定稿 [`linked-tables.md`](../process/decisions/linked-tables.md)）的行不在日志里：读的时候向**提供方**现取，表的字段在加表时向提供方解析一次。本节写内核与提供方之间的接口：两边在什么时候交换什么，以及这个接口在 HTTP 上的细则。提供方的实现在内核之外，由部署配置。
 
 | 时机 | 内核给提供方 | 提供方给内核 |
@@ -1037,7 +1065,7 @@ interface AnchorStore {
   | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
   | `read_not_recorded` | 一次读的读取记录没能写进去，这次读不交出内容（§7「read_log 的持久性」） |
   | `sql_database_error` | 受限 SQL 的一条语句被数据库拒绝（只带 SQLSTATE） |
-  | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码） |
+  | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码；外部只读表的提供方给回的东西用不了时另带 `linked_problem`：哪一项不对，取值固定（`answer_shape`、`provider_error`、`key_refused`、`no_fields`、`too_many_fields`、`field_name`、`duplicate_field`、`field_type`、`description`、`enum_without_values`、`enum_values`、`quantity_without_unit`、`decimal_without_scale`、`scale`、`time_type`、`time_field`、`no_structure_version`、`structure_version`、`default_window`），不带提供方的文字，§4「外部只读表的提供方」） |
   | `not_implemented` | 契约调用走到这一版没有做的路径，回 `not_in_this_version`（按结构写出的参数路径） |
   | `tool_result_observer_failed` | 观察工具结果的那一方出错（只在评测时有） |
   | `oauth.authorize_failed` | 授权页以没有处理的错误结束 |

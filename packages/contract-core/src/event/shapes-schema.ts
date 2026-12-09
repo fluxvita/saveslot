@@ -85,15 +85,30 @@ function sqlExpr(v: Json, at: string, issues: Issues): void {
   check(text(v["sql"]), at, "sql", issues);
 }
 
-function field(v: Json, at: string, issues: Issues, base: boolean, tables: ReadonlySet<Json>) {
+/** Keys a base field takes that a linked table's does not: it is not written, and not referred to. */
+const NOT_LINKED = ["min", "max", "ref"];
+
+function field(
+  v: Json,
+  at: string,
+  issues: Issues,
+  kind: "base" | "derived" | "linked",
+  tables: ReadonlySet<Json>,
+) {
+  const base = kind === "base";
   const type = isObject(v) ? v["type"] : undefined;
-  if (!oneOf(FIELD_TYPES, type)) {
+  // A linked table's field is never a reference: its rows have no stable identity (§7).
+  if (!oneOf(FIELD_TYPES, type) || (kind === "linked" && type === "ref")) {
     issues.push(`${at}: type`);
     return;
   }
   const t = TYPE_KEYS[type as string] as { base: string[]; derived: string[]; needs: string[] };
-  const extra = base ? [...t.base, ...BASE_ONLY] : t.derived;
-  const needs = base || type === "decimal" || type === "quantity" ? t.needs : [];
+  const extra = base
+    ? [...t.base, ...BASE_ONLY]
+    : kind === "linked"
+      ? t.base.filter((k) => !NOT_LINKED.includes(k))
+      : t.derived;
+  const needs = kind !== "derived" || type === "decimal" || type === "quantity" ? t.needs : [];
   const optional = [...extra.filter((k) => !needs.includes(k)), "aliases"];
   if (!keys(v, at, ["id", "name", "type", "description", ...needs], optional, issues)) return;
   check(id("field", v["id"]), at, "id", issues);
@@ -181,6 +196,7 @@ function table(
   fieldsOf: ReadonlyMap<Json, ReadonlySet<Json>>,
 ) {
   const kind = isObject(v) ? v["kind"] : undefined;
+  if (kind === "linked") return linkedTable(v, at, issues, fieldsOf);
   if (kind !== "base" && kind !== "derived") {
     issues.push(`${at}: kind`);
     return;
@@ -217,7 +233,13 @@ function table(
   }
 
   const tables = new Set(fieldsOf.keys());
-  list(v["fields"], `${at}.fields`, issues, (f, fat, fi) => field(f, fat, fi, base, tables), true);
+  list(
+    v["fields"],
+    `${at}.fields`,
+    issues,
+    (f, fat, fi) => field(f, fat, fi, base ? "base" : "derived", tables),
+    true,
+  );
   const ids = Array.isArray(v["fields"])
     ? v["fields"].map((f) => (isObject(f) ? f["id"] : undefined))
     : [];
@@ -317,13 +339,124 @@ function table(
   } else issues.push(`${rat}.scope: kind`);
 }
 
+/**
+ * A linked table (§7): its link as resolved, an event or timeless time on one of its date or
+ * zoned_datetime fields, the fields as the provider gave them; no physical table, no write-side key.
+ */
+/** A linked table's bounds (§7), as the schema document's: names, reserved names, counts, text. */
+const LINKED_NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
+const LINKED_RESERVED: ReadonlySet<string> = new Set([
+  "valid",
+  "valid_from",
+  "valid_to",
+  "row_id",
+  "entity_id",
+]);
+const LINKED_FIELDS_MAX = 200;
+/** Text of at most `max` code points with no control character (tab and line feed allowed when `lines`). */
+const boundedText = (v: Json, max: number, lines = false): boolean =>
+  text(v) &&
+  [...(v as string)].length <= max &&
+  !/\p{Cc}/u.test(lines ? (v as string).replace(/[\t\n]/g, "") : (v as string));
+/** The boundary markers of untrusted text (05 §5), never in a description. */
+const MARKERS = ["<untrusted-data-", "</untrusted-data-"];
+
+function linkedTable(
+  v: Json,
+  at: string,
+  issues: Issues,
+  fieldsOf: ReadonlyMap<Json, ReadonlySet<Json>>,
+) {
+  if (
+    !keys(
+      v,
+      at,
+      ["id", "name", "kind", "description", "link", "time", "fields"],
+      ["aliases"],
+      issues,
+    )
+  )
+    return;
+  check(id("table", v["id"]), at, "id", issues);
+  check(text(v["name"]), at, "name", issues);
+  check(text(v["description"]), at, "description", issues);
+  if ("aliases" in v) strings(v["aliases"], `${at}.aliases`, issues);
+  const l = v["link"];
+  const lat = `${at}.link`;
+  if (keys(l, lat, ["provider", "target", "structure_version"], ["default_window_days"], issues)) {
+    for (const k of ["provider", "target", "structure_version"]) check(text(l[k]), lat, k, issues);
+    if ("default_window_days" in l) {
+      const d = l["default_window_days"];
+      check(int(d) && (d as number) >= 1, lat, "default_window_days", issues);
+    }
+  }
+  const tables = new Set(fieldsOf.keys());
+  list(
+    v["fields"],
+    `${at}.fields`,
+    issues,
+    (f, fat, fi) => field(f, fat, fi, "linked", tables),
+    true,
+  );
+  const fields = Array.isArray(v["fields"]) ? v["fields"] : [];
+  const ids = fields.map((f) => (isObject(f) ? f["id"] : undefined));
+  check(new Set(ids).size === ids.length, `${at}.fields`, "unique ids", issues);
+  // The schema document's bounds, which the kernel held the provider's resolution to (§7): a
+  // definition that breaks them is not one a compiler of this version writes.
+  check(fields.length <= LINKED_FIELDS_MAX, `${at}.fields`, "at most 200", issues);
+  const folded = new Set<string>();
+  fields.forEach((f, i) => {
+    if (!isObject(f)) return;
+    const fat = `${at}.fields[${i}]`;
+    const name = f["name"];
+    const ok = typeof name === "string" && LINKED_NAME.test(name);
+    check(ok && !LINKED_RESERVED.has((name as string).toLowerCase()), fat, "name", issues);
+    if (ok) {
+      check(!folded.has((name as string).toLowerCase()), fat, "name unique when folded", issues);
+      folded.add((name as string).toLowerCase());
+    }
+    const d = f["description"];
+    check(
+      boundedText(d, 500, true) && !MARKERS.some((m) => (d as string).includes(m)),
+      fat,
+      "description",
+      issues,
+    );
+    // An enum's values as a document's (§7): at most 200, each at most 64 code points.
+    if (Array.isArray(f["values"]))
+      check(
+        f["values"].length <= 200 &&
+          f["values"].every((x) => typeof x === "string" && [...x].length <= 64),
+        fat,
+        "values",
+        issues,
+      );
+    check(!("aliases" in f), fat, "no aliases on a linked table's field", issues);
+  });
+  if (isObject(l))
+    check(boundedText(l["structure_version"], 256), lat, "structure_version", issues);
+  const time = v["time"];
+  const type = isObject(time) ? time["type"] : undefined;
+  if (type === "none") keys(time, `${at}.time`, ["type"], [], issues);
+  else if (type === "event") {
+    if (keys(time, `${at}.time`, ["type", "field"], [], issues)) {
+      const f = fields.find((x) => isObject(x) && x["id"] === time["field"]);
+      const ft = isObject(f) ? f["type"] : undefined;
+      check(ft === "date" || ft === "zoned_datetime", `${at}.time`, "field", issues);
+    }
+  } else issues.push(`${at}.time: type`);
+}
+
 const compiled: ShapeChecker = (v, at, issues) => {
   const req = ["compiler", "rsql", "slot", "name", "sv", "timezone", "tables"];
   if (!keys(v, at, req, ["description"], issues)) return;
-  // §7: compiler 2 exactly when the definition has the slot's description; whether the event may
-  // carry either is its version's (parse.ts, schema.compiled at v = 2).
+  // §7: compiler 3 exactly when the definition has a linked table, else 2 exactly when it has the
+  // slot's description; whether the event may carry either is its version's (parse.ts,
+  // schema.compiled at v = 2 and 3).
   const described = "description" in v;
-  check(v["compiler"] === (described ? 2 : 1), at, "compiler", issues);
+  const linked =
+    Array.isArray(v["tables"]) && v["tables"].some((t) => isObject(t) && t["kind"] === "linked");
+  check(v["compiler"] === (linked ? 3 : described ? 2 : 1), at, "compiler", issues);
   // A text, as a table's description is; its length and content are the compiler's rules.
   if (described) check(text(v["description"]), at, "description", issues);
   check(str(v["rsql"]) && RSQL.test(v["rsql"]), at, "rsql", issues);
@@ -332,10 +465,11 @@ const compiled: ShapeChecker = (v, at, issues) => {
   check(version(v["sv"]), at, "sv", issues);
   check(text(v["timezone"]), at, "timezone", issues);
   const tables = Array.isArray(v["tables"]) ? v["tables"] : [];
-  // The fields of each table, for references inside the definition.
+  // The fields of each table, for references inside the definition. A linked table's are not among
+  // them: its rows have no stable identity, so no `ref` or derived rule may name it (§7).
   const fieldsOf = new Map<Json, Set<Json>>();
   for (const t of tables) {
-    if (!isObject(t)) continue;
+    if (!isObject(t) || t["kind"] === "linked") continue;
     const fs = Array.isArray(t["fields"]) ? t["fields"] : [];
     fieldsOf.set(t["id"], new Set(fs.map((f) => (isObject(f) ? f["id"] : undefined))));
   }

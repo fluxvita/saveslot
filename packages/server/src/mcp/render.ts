@@ -3382,6 +3382,12 @@ function errorLines(error: R, now: Date): Line[] {
     if (x["suggestion"] !== undefined) {
       lines.push(t`    suggestion: ${stored(String(x["suggestion"]))}`);
     }
+    // A provider's reason for refusing a linked table's target: outside text, inside the boundary.
+    if (x["provider_reason"] !== undefined) {
+      lines.push(
+        t`    the provider says: ${stored(String(x["provider_reason"]))}${x["provider_reason_truncated"] === true ? t` (cut short)` : []}`,
+      );
+    }
     lines.push(...detailGuide(x));
   }
   if (details.length > DETAILS_SHOWN) {

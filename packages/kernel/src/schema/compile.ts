@@ -23,6 +23,7 @@ import type {
   ChangesBlock,
   CompiledBaseTable,
   CompiledDerivedTable,
+  CompiledLinkedTable,
   CompiledSchema,
   CompiledUnit,
   FieldId,
@@ -36,8 +37,11 @@ import {
   type CompileResult,
   type CompileWarning,
   checkNewSlotDocument,
+  compileLinkedTable,
   compileTable,
+  type DocAnyTable,
   type DocDerivedTable,
+  type DocLinkedTable,
   type DocSlot,
   type DocTable,
   fold,
@@ -79,6 +83,7 @@ export function compileRule(
     slot: { name: doc.slot },
     tables: bases,
     derivedTables: doc.tables.filter((x) => x.kind === "derived").map((x) => x.name),
+    linkedTables: doc.tables.filter((x) => x.kind === "linked").map((x) => x.name),
     computedAtReadTables: doc.tables
       .filter((x) => x.kind === "derived" && computedAtRead(x))
       .map((x) => x.name),
@@ -112,6 +117,7 @@ export function ruleError(results: readonly DerivedRuleResult[]): CompileError |
 
 export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
   const { document, slotId, nextTableNumber, nextRuleNumber, existingSlotNames } = input;
+  const resolutions = input.linked ?? new Map();
   if (!isId("slot", slotId)) throw new Error(`not a slot ID: ${JSON.stringify(slotId)}`);
   for (const [what, n] of [
     ["table", nextTableNumber],
@@ -125,6 +131,7 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
 
   const bases = doc.tables.filter((t): t is DocTable => t.kind === "base");
   const derived = doc.tables.filter((t): t is DocDerivedTable => t.kind === "derived");
+  const linked = doc.tables.filter((t): t is DocLinkedTable => t.kind === "linked");
   if (nextTableNumber + doc.tables.length - 1 > MAX_SHORT_NUMBER) {
     throw new Error("table IDs exhausted");
   }
@@ -133,8 +140,8 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
   }
   // IDs in document order: tables from the tenant's next free number, fields from 1 in each table,
   // rules from the tenant's next free rule number.
-  const tableIds = new Map<DocTable | DocDerivedTable, TableId>(
-    doc.tables.map((t, i): [DocTable | DocDerivedTable, TableId] => [t, `t${nextTableNumber + i}`]),
+  const tableIds = new Map<DocAnyTable, TableId>(
+    doc.tables.map((t, i): [DocAnyTable, TableId] => [t, `t${nextTableNumber + i}`]),
   );
   const fieldIds = new Map<DocTable, Map<string, FieldId>>(
     bases.map((t) => [
@@ -179,9 +186,23 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
     }),
   );
 
+  // Each linked table from its provider's resolution (./ops/schema-linked.ts resolved and checked
+  // them), its fields numbered from 1 as a base table's are.
+  const compiledLinked = new Map(
+    linked.map((t): [DocLinkedTable, CompiledLinkedTable] => {
+      const r = resolutions.get(t.path);
+      if (r === undefined) throw new Error(`no resolution for the linked table at ${t.path}`);
+      return [
+        t,
+        compileLinkedTable(t, tableIds.get(t) as TableId, r, (_, i) => `f${i + 1}` as FieldId),
+      ];
+    }),
+  );
+
   const compiled = {
-    // 2 for a definition with the slot's description (09 §7), so one without keeps its bytes.
-    compiler: doc.description !== undefined ? 2 : 1,
+    // 3 for a definition with a linked table, else 2 for one with the slot's description (09 §7),
+    // so one with neither keeps its bytes.
+    compiler: linked.length > 0 ? 3 : doc.description !== undefined ? 2 : 1,
     rsql: CURRENT_RSQL_VERSION,
     slot: slotId,
     name: doc.slot,
@@ -191,7 +212,11 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
     // Goes with `create_slot`, not a change of its own (07 «schema 文档格式»).
     ...(doc.description !== undefined ? { description: doc.description } : {}),
     tables: doc.tables.map((t) =>
-      t.kind === "base" ? compiledBases.get(t) : compiledDerived.get(t),
+      t.kind === "base"
+        ? compiledBases.get(t)
+        : t.kind === "linked"
+          ? compiledLinked.get(t)
+          : compiledDerived.get(t),
     ),
   } as CompiledSchema;
 
@@ -205,7 +230,8 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
     { target: { slot: true }, change: "create_slot", ...created },
     ...doc.tables.map((t) => ({
       target: { table: tableIds.get(t) },
-      change: t.kind === "base" ? "add_table" : "add_derived_table",
+      // A linked table is added as a base table is (07 «外部只读表的改动»: `add_table`).
+      change: t.kind === "derived" ? "add_derived_table" : "add_table",
       ...created,
     })),
   ] as unknown as ChangesBlock;
@@ -237,6 +263,7 @@ export function compiledWarnings(
         ? [{ code: "single_field_external_key", table: t.name }]
         : [];
     }
+    if (t.kind === "linked") return [];
     const scope = t.rule.scope;
     return scope.kind === "group" && scope.key_from_free_text
       ? [{ code: "group_key_free_text", table: t.name }]

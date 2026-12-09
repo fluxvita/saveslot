@@ -342,6 +342,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     const slot = slotOf.get(rt.slot);
     const table = slot?.tables.find((t) => t.id === rt.table);
     if (slot === undefined || table === undefined) throw new Error("a table the call cannot see");
+    if (table.kind === "linked") throw new SqlNotImplemented("reading a linked table");
     tablesRead.set(`${slot.slot}/${table.id}`, {
       slot: slot.slot as SlotId,
       slotName: slot.name,

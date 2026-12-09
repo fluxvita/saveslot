@@ -7,6 +7,7 @@ import type {
   CompiledSchema,
   JsonValue,
 } from "@fluxvita/saveslot-contract-core";
+import { hasPhysicalTable } from "@fluxvita/saveslot-contract-core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildOperation, type NewEvent } from "../log/index.ts";
 import { loadRsql } from "../rules/index.ts";
@@ -917,7 +918,9 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
     ({
       ...c,
       sv,
-      tables: c.tables.map((t) => ({ ...t, physical: { ...t.physical, since: 1 } })),
+      tables: c.tables.map((t) =>
+        hasPhysicalTable(t) ? { ...t, physical: { ...t.physical, since: 1 } } : t,
+      ),
     }) as Def;
   const switched = (
     target: Record<string, JsonValue> = {},

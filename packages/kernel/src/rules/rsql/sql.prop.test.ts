@@ -10,7 +10,7 @@
 // 3. Text that is mostly not a statement never throws, and is refused for a reason of the contract,
 //    with a line that is in the text, no physical name, and no "not compiled yet".
 
-import { SQL_REASONS } from "@fluxvita/saveslot-contract-core";
+import { hasPhysicalTable, SQL_REASONS } from "@fluxvita/saveslot-contract-core";
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { loadRsql, rsqlParser } from "./load.ts";
@@ -44,7 +44,9 @@ const shape = (q: unknown): string =>
   );
 const cols = (r: ReturnType<typeof check>) =>
   r.ok ? r.analysis.columns.map((c) => `${c.name}:${c.type}:${c.unit ?? ""}`).join(",") : "";
-const physical = healthSchema().tables.map((t) => t.physical.table);
+const physical = healthSchema()
+  .tables.filter(hasPhysicalTable)
+  .map((t) => t.physical.table);
 
 /** What every refusal must satisfy, however the text came about. */
 function wellFormedRefusal(sql: string, r: ReturnType<typeof check>): void {

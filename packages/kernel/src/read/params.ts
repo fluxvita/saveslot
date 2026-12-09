@@ -372,6 +372,7 @@ export function queryPlan(
 ): QueryPlan {
   for (const k of keysOf(params)) if (!QUERY_KEYS.has(k)) throw invalid("malformed", k);
   if (named.table.kind === "derived") throw notImplemented("table", "reading a derived table");
+  if (named.table.kind === "linked") throw notImplemented("table", "reading a linked table");
   const t = named.table;
   const kind = kindOf(t);
   const zone = named.slot.timezone;

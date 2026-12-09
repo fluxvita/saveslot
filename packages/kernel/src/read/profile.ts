@@ -64,6 +64,8 @@ export async function profileOf(
   // A derived table computed when read has no stored rows to count, and computing its rule is not
   // the catalog's to do: no profile (04-contract §10 «`catalog`»).
   if (t.kind === "derived" && computedAtRead(t)) return undefined;
+  // A linked table's rows are its provider's, asked for at read time, not counted here.
+  if (t.kind === "linked") return undefined;
   let sql: string;
   if (t.kind === "derived") {
     sql = `SELECT count(*) AS n, NULL::text AS lo, NULL::text AS hi FROM "${derivedLayout(t).table}"`;

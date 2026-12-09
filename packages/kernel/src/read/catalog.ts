@@ -75,7 +75,7 @@ export interface CatalogListResult {
     readonly description?: string;
     readonly tables: readonly {
       readonly table: string;
-      readonly kind: "base" | "derived";
+      readonly kind: "base" | "derived" | "linked";
       readonly description: string;
       readonly aliases?: readonly string[];
     }[];
@@ -87,9 +87,11 @@ export interface CatalogTable {
   readonly slot: string;
   readonly sv: number;
   readonly timezone: string;
-  readonly kind: "base" | "derived";
+  readonly kind: "base" | "derived" | "linked";
   readonly description: string;
   readonly aliases?: readonly string[];
+  /** A linked table: the provider its rows are read from. */
+  readonly link?: { readonly provider: string };
   readonly time?:
     | { readonly type: "none" }
     | { readonly type: "event"; readonly field: string }
@@ -239,6 +241,18 @@ function tableOf(slot: VisibleSlot, t: CompiledTable, sql: string | undefined): 
           (d) => `${all.find((x) => x.id === d.table)?.name ?? d.table}.${name(d.table, d.field)}`,
         ),
       },
+    };
+  }
+  if (t.kind === "linked") {
+    // Its definition, and the provider it is read from; what must be fetched from the provider
+    // (rows, the time it covers) is not here.
+    return {
+      ...base,
+      link: { provider: t.link.provider },
+      time:
+        t.time.type === "event"
+          ? { type: "event" as const, field: own(t.time.field) }
+          : { type: "none" as const },
     };
   }
   const time =

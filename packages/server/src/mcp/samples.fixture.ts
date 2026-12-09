@@ -745,6 +745,19 @@ export const SAMPLES: Readonly<
 };
 
 export const ERRORS: Readonly<Record<string, Record<string, unknown>>> = {
+  error_link_refused: {
+    code: "validation_failed",
+    reason: "schema",
+    details: [
+      {
+        path: "tables/1/link/target",
+        code: "link_refused",
+        provider_reason: "the user withdrew this channel a minute ago",
+        provider_reason_truncated: true,
+      },
+    ],
+    message: "a linked table's target does not resolve",
+  },
   error_unknown_table: {
     param: "table",
     name: "expensez",
