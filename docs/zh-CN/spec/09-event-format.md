@@ -103,6 +103,7 @@
 |---|---|
 | 1 | 截至 0.3.x 的全部类型与 `v`：§6.1 里除 `principal.scope_changed` 之外的各类型 `v` = 1，另加 `slot.policy_set` 的 `v` = 2 |
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
+| 3 | 版本 2，加上 Artifact 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3） |
 
 - **一种形状归第一个读懂它的发布版**：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 在 0.4.0 发布时定下，0.4.0 之前落进来的新形状都归它。
@@ -527,7 +528,9 @@
 | `principal` | 元 | `{"principal": <主体 ID>, "kind": "connection", "scopes": ["saveslot.read","saveslot.write"], "slots": ["sl_4KTZ…"], "via": "token" \| "oauth", "client": <OAuth 客户端标识>}`。`client` 在 `via` 为 `oauth` 时必有、否则没有，是客户端软件的标识，不是用户内容。`slots` 见下 |
 | `name` | 数 | `{"name": "MacBook · Claude Code"}`。用户起的名字。来源：无，不在隐私删除的级联范围内；删除预览的 `not_deleted` 里以 `connection_names` 如实列出 |
 
-`scopes` 不重复、必含 `saveslot.read`，按 `Scope` 枚举的列出顺序（`saveslot.read`、`saveslot.write`、`saveslot.schema`、`saveslot.delete`）排列：同一组权限只有一种写法。
+`scopes` 不重复、必含 `saveslot.read`，按 `Scope` 枚举的列出顺序（`saveslot.read`、`saveslot.write`、`saveslot.schema`、`saveslot.delete`、`saveslot.artifact`）排列：同一组权限只有一种写法。
+
+**版本**：`saveslot.artifact` 是 0.4 之后加的枚举值（§1.6）。`scopes` 含它的 `principal.registered` 写 `v` = 2，不含的照旧写 `v` = 1；`scopes` 含它的 `principal.scope_changed` 写 `v` = 3，不含的照旧写 `v` = 2（它照记全量的 `scopes`）。块的形状不变，原有的 `v` 照旧可读。这两个新的 `v` 都属于事件格式版本 3（§1.7）。不认识它们的内核按 §1.6 停下，报「版本不认识」，而不是不认识这个 scope 时把它当作不合法的事件。
 
 `slots` 是这个连接实例的 **slot 范围**：slot ID 的数组，按 ID 升序、不重复、不为空。**缺省 = 全部**，含之后新建的 slot（缺省字段不编码，不限定范围的登记事件里没有这个键）。同一组 `scopes` 对范围内的每个 slot 一样。它只含 saveslot 分配的不透明 ID，与 `scopes` 同放在元数据块里；主体事件是租户级事件，事件头没有 `slot`，范围也不进事件头。`scopes` 签发后不能改；范围之后可以由 `principal.scope_changed` 改。服务层按 `principals` 里记下的范围构造调用上下文的可见范围，控制面不另存一份。
 
@@ -549,7 +552,7 @@
 - 发起的用户主体（契约 `connections.update` 的 `slots`），不带 `trigger`。`slots` 不为空：契约不收空数组（`empty_slots`），要收回全部访问就吊销。
 - `system`，`trigger: "restore"`：恢复备份时，恢复流程把备份之后改过的范围补回成这个连接实例最后的范围（#381）。补回的范围去掉恢复出的日志里没有出现过或已经移除的 slot ID，去完可能为空，**空数组只在这个写法里允许**：这个连接实例照常能认证，看不到任何 slot，也不能新建 slot（空数组是列表，契约第 12 节「限定了范围的凭证不能新建 slot」），直到用户改它的范围或吊销它。不吊销它，是因为用户留着它；不保留备份时的范围，是因为那正是要补回的放宽。
 
-两种写法的块形状相同、`apply` 相同，都是 `v` = 2：这个类型在事件格式版本 2 引入，第一个 `v` 就是 2（§1.6、§1.7），没有 `v` = 1。`v` = 2 只改范围：`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。将来开放修改 scope 时这个类型的 `v` 加一（2 → 3），让只认 `v` = 2 的内核停下，而不是照块里的 `scopes` 悄悄给出它不允许的权限。改成与当前相同的范围不产生事件；已吊销、已停用的连接实例不能改，也不产生事件。
+两种写法的块形状相同、`apply` 相同。这个类型在事件格式版本 2 引入，第一个 `v` 就是 2（§1.6、§1.7），没有 `v` = 1；`scopes` 含 `saveslot.artifact` 时是 `v` = 3，否则是 `v` = 2（§5.3「版本」）。这两个版本都只改范围：`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。将来开放修改 scope 时这个类型的 `v` 再加一（到 4），让只认 `v` = 2 或 3 的内核停下，而不是照块里的 `scopes` 悄悄给出它不允许的权限。改成与当前相同的范围不产生事件；已吊销、已停用的连接实例不能改，也不产生事件。
 
 `apply`：用块里的 `scopes` 与 `slots` 覆盖 `principals` 里这个主体的 scope 与 slot 范围（缺省 `slots` 覆盖成全部）。改之前是什么，看这个主体之前最近的一条 `principal.registered` 或 `principal.scope_changed`。下面几种日志里出现时 `apply` 停止（内核不会写出这样的事件）：`actor` 既不是用户主体，也不是带 `trigger: "restore"` 的 `system`（`system` 不带 `trigger` 或带别的值都算）；`principal` 在这条事件之前没有登记过、不是连接实例，或已吊销、已停用；`scopes` 与这个连接实例当前的 `scopes` 不同（当前的总是合法的写法，所以重复、次序不对、缺 `saveslot.read` 都在这一条里）；`actor` 是用户主体而 `slots` 是空数组；`slots` 不按 ID 升序、有重复，或含有这条事件之前日志里没有出现过、或已经移除（`slot.removed`）的 slot ID。被整体删除的 slot 的 ID 不在此列：连接实例的范围里可以留着它（它对读写与目录都不存在，留着不给任何权限），改范围时的全量状态里带着它不让 `apply` 停止。
 
@@ -2141,7 +2144,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 大写入作业 | 新事件类型 `job.accepted`（请求内容按 op 切块）、`job.completed`、`job.failed`；`trigger` 加 `job`；数据标记 `stale` |
 | 退役表清理 | 新事件类型 `schema.retired_purged`（`actor: "system"`，`trigger: "retired_purge"`），列出被清理的物理表 |
 | 策略指定的高影响 | `high_impact`、`user_session_only` 开始有内容（`slot.policy_set` 照 §5.4 叠键的办法另取更高的 `v`）；成因码 `policy_high_impact` |
-| scope 变更 | `principal.scope_changed` 的 `scopes` 开始可以与当前不同，这个类型的 `v` 加一（2 → 3，块的形状不变）；`v` = 2 只改 slot 范围，`scopes` 与当前不同时停止（§5.3） |
+| scope 变更 | `principal.scope_changed` 的 `scopes` 开始可以与当前不同，这个类型的 `v` 加一（到 4，块的形状不变）；`v` = 2 与 `v` = 3 只改 slot 范围，`scopes` 与当前不同时停止（§5.3） |
 | 外部权威级别（`external_authority`） | `principal.registered` 的 `principal` 块加可选键，记这个连接实例是否被授予声明这一级别（授予只能由用户会话在签发时做）；源数据 `target.level` 启用保留值 `external_authority` |
 | 以派生行为前提 | `ops/<i>/premises/<j>` 的目标加可选键 `partition`；`premise.changed` 由派生写入触发 |
 | 官方 schema（`extends` / `compatibility`） | `compiled` 顶层加可选键 `extends`：`{"id", "version", "hash"}`（只记标识、版本与官方定义的内容哈希，定义全文已在 `tables` 里）；表与字段加可选键 `official`：`{"id"}`（官方给的稳定句柄，字段 ID 仍由 saveslot 分配）；`compatibility` 暂不留键，随升级流程一起加；改动码加 `declare_extends`（类别 `metadata`）。用到这些键的 `schema.compiled` 的 `v` 与 `compiler` 加一。草稿里出现 `extends` / `compatibility` 在实现之前整份报 `not_in_this_version` |

@@ -76,4 +76,13 @@
 
 | 编号 | 断言 | 预言 | 测试 | 状态 | 归属 |
 |---|---|---|---|---|---|
-| C1 | 任何一个发布过的格式（0.1.0 及以后）写下的数据，都能被当前版本打开并升级到当前格式；升级之后由日志得出的表与从空存储重放这条日志的结果一致（[格式版本检查与跨版本的数据兼容](02-architecture.md#格式版本导出导入与恢复)；[K12](02-architecture.md#内核不变量)） | 应当比：对夹具里每个发布过的格式的每一份样本（本机模式、服务器模式），用当前版本打开、升级，读出样本存下时记的固定值，再从空存储重放日志与表对拍，连同每张表的索引集合（名字与定义，含退役表）；打开之后存储的格式是当前格式。格式 5 的样本（0.1.0 起的本机与服务器样本，含一份带退役表与改过 `duplicate_keys` 的切换）由格式 6 的版本打开 | `packages/daemon/src/format-sample.test.ts` › `$name: opens with this version, with the values it was packed with`<br>`packages/daemon/src/format-sample-server.test.ts` › `$name: opens with this version, with the values it was dumped with` | 成立 | `kernel/src/upgrade`、`daemon` |
+| C1 | 任何一个发布过的格式（0.1.0 及以后）写下的数据，都能被当前版本打开并升级到当前格式；升级之后由日志得出的表与从空存储重放这条日志的结果一致（[格式版本检查与跨版本的数据兼容](02-architecture.md#格式版本导出导入与恢复)；[K12](02-architecture.md#内核不变量)） | 应当比：对夹具里每个发布过的格式的每一份样本（本机模式、服务器模式），用当前版本打开、升级，读出样本存下时记的固定值，再从空存储重放日志与表对拍，连同每张表的索引集合（名字与定义，含退役表）；打开之后存储的格式是当前格式。格式 5 的样本（0.1.0 起的本机与服务器样本，含一份带退役表与改过 `duplicate_keys` 的切换）由格式 6 的版本打开；格式 6 的样本（0.4.0 的本机与服务器样本）由格式 7 的版本打开，`read_log` 的 `origin` 列在已有的行上为空 | `packages/daemon/src/format-sample.test.ts` › `$name: opens with this version, with the values it was packed with`<br>`packages/daemon/src/format-sample-server.test.ts` › `$name: opens with this version, with the values it was dumped with` | 成立 | `kernel/src/upgrade`、`daemon` |
+
+## Artifact
+
+规则在 [`12-artifacts/`](12-artifacts/README.md) 与 [`02-architecture.md`](02-architecture.md#应用层存储)「应用层存储」。
+
+| 编号 | 断言 | 预言 | 测试 | 状态 | 归属 |
+|---|---|---|---|---|---|
+| A1 | 受限 SQL 到不了应用层 schema：任何 `sql` 调用与 Artifact 的查询，名字都只按内核目录解析，读不到应用层 schema 的表（[应用层存储](02-architecture.md#应用层存储)；[三种场合](03-data-model/11-restricted-sql.md#三种场合)） | 应当比：对应用层 schema 里每张表的名字（含带 schema 前缀的写法、引号写法）各发一条 `sql`，都报找不到这张表，且不出现在任何结果里；不比报错的措辞 | — | 无测试 | `kernel/src/read`、`service` |
+

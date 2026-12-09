@@ -6,7 +6,7 @@ English · [简体中文](../zh-CN/spec/README.md)
 
 > The complete definition of every rule, to be looked up as needed by those who implement the kernel, write integrators and review the design. Someone meeting saveslot for the first time reads the guide first ([`../guide/`](../guide/README.md)); a one-page overview of the project is in [`README.md`](../../README.md) at the repository root. Where the guide and the specification differ, the specification holds.
 
-The reading order is the numeric order of the file names: **01 → 02 → 03 → … → 10**; 07 (scope of the first version), 08 (open questions) and 11 (claims index) can be consulted at any time.
+The reading order is the numeric order of the file names: **01 → 02 → 03 → … → 10**; 07 (scope of the first version), 08 (open questions) and 11 (claims index) can be consulted at any time; read 12 (Artifacts) after 04 and 05.
 
 | File | What to read it for |
 |---|---|
@@ -22,5 +22,6 @@ The reading order is the numeric order of the file names: **01 → 02 → 03 →
 | [`09-event-format.md`](09-event-format.md) | The event format: the event header fields, content blocks and encoding of each kind of event; also the format description of the export file |
 | [`10-evals.md`](10-evals.md) | The eval specification: evals in which a real Agent completes tasks through MCP; the acceptance of every phase uses them |
 | [`11-claims.md`](11-claims.md) | The claims index: which test guards each universal claim in the specification, which are known not to hold, and which have no test yet |
+| [`12-artifacts/`](12-artifacts/README.md) | Artifacts: lasting views of slot data that an Agent makes for the user. The Spec format, blocks, evaluation, lifecycle; the operations are in 04, the surfaces in 05 and 06 |
 
 The specification gives only the design itself. Why a rule was set as it was and what reviews it went through are in [`../zh-CN/process/`](../zh-CN/process/README.md) (Chinese) (decision drafts, scenario walkthroughs); the sources of the research are in [`../zh-CN/research/`](../zh-CN/research/) (Chinese).
