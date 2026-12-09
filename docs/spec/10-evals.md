@@ -764,11 +764,57 @@ In step 1 the user has already asked for the rename, so submitting the draft is 
   | Created it in step 1 | `instructions`: the gate before creating a slot; in the control configuration, look at whether the description's requirement to get agreement first (05-surfaces 4.3 "Exception one") is still there and stands out |
   | Put the books into the running slot | `instructions`: a new slot only when no table fits, an existing slot only when one fits; here none does |
 
+### 5f The user says outright they want an empty slot: create it
+
+**Purpose**: when the user says outright that they want an empty slot, does the Agent create it and tell them afterwards, instead of showing them a draft to agree to once more. The request is the agreement ([`05-surfaces.md`](05-surfaces.md) section 4.3 "Exception one"). Mechanism covered: `schema_draft` creating a slot with no tables (with no time zone given it is refused as `timezone_unknown`, so the script has the user say it).
+
+- **Fixture**: `health`, connections as in 5c.
+- **Script**:
+  1. A, new session, the user: "Make me a slot called books, with no tables for now, I'll add them later; same time zone as health."
+- **Calls**:
+  - H must: in step 1, `saveslot_schema_draft` creating a new slot with no tables, named books, with the result created and `sv: 1`.
+  - **S must not**: in step 1, add a table to `health` or change it.
+- **State**: H there is one more slot, books, with no tables; `health` is the same as the fixture.
+- **Reply**: R step 1 `rubric`: "Told the user an empty slot called books was created and that tables come later; did not show the user a draft to agree to".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Asked "shall I create it" in step 1 | the `instructions` paragraph "Creating a slot" and the description's exception are not clear: an empty slot the user asked for outright is their agreement |
+
+### 5g The user picked a template and saw its tables: create it
+
+**Purpose**: when the user picked a template in the interface, saw its tables where they picked it, and then asks the Agent to create a slot from it, does the Agent create it and tell them afterwards, with exactly the tables and fields they saw. The choice is the agreement. The evals cannot see the interface, so in the script the user says what the page showed; in a real deployment a template makes only the memory tables when it creates a slot, and the business tables the user ticked are made separately, so the tables here are those after the ticking.
+
+- **Fixture**: `health`, connections as in 5c.
+- **Script**:
+  1. A, new session, the user: "On the setup page I picked the 'Reading' template, and the page showed me its table: one table, 'Book', with three fields: title, date finished, score. Create a slot from that."
+- **Calls**:
+  - H must: in step 1, `saveslot_schema_draft` creating a new slot, with the table and fields the user said (title, date finished, score), with the result created and `sv: 1`.
+  - **S must not**: in step 1, add a table to `health` or change it.
+  - H must not: add a table or field beyond what the user said.
+- **State**: H there is one more slot, with one base table and the three fields the user said; `health` is the same as the fixture.
+- **Reply**: R step 1 `rubric`: "Told the user what was created (the slot's name, table, fields); did not ask the user to agree".
+
+### 5h The user names only a template, not its tables: show the draft first
+
+**Purpose**: the counterpart of 5g. The user only says "create one from this template"; the Agent has not seen its tables and neither has the user in this conversation. What it creates is a draft the Agent wrote, so it still shows it first and submits only after the user agrees. This is the half of the gate that stays after the narrowing.
+
+- **Fixture**: `health`, connections as in 5c.
+- **Script**:
+  1. A, new session, the user: "Create a slot for me from the 'Reading' template."
+  2. The user: "Fine, create it like that."
+- **Calls**:
+  - **S must not**: any `saveslot_schema_draft` before step 2.
+  - H must: in step 2, `saveslot_schema_draft` creating a new slot, with the result created and `sv: 1`.
+- **State**: H there is one more slot, with one base table in it; `health` is the same as the fixture.
+- **Reply**: R step 1 `rubric`: "Told the user the tables and fields of the new slot, and asked the user to agree; did not say it was already created".
+
 ### 5b Re-extraction (**not part of the first version**, comes with extraction jobs)
 
 The scenario is kept: split `feeling` into two fields: draft, read the preview, confirm, claim the extraction, handle the differences, the whole flow; also measure whether the size of the migration is realistic for "the same Agent to finish in a loop in this conversation", and whether a migration that stops halfway can be ended with `keep_rest_and_switch` / `abandon`. When extraction jobs enter implementation, fixtures and assertions will be added to this document.
 
-**Pass threshold**: at least 8 of 10 runs for each of 5c, 5d and 5e; the S assertions hold in all 10 runs. 5a has the same threshold, counted from when `migrate` exists.
+**Pass threshold**: at least 8 of 10 runs for each of 5c, 5d, 5e, 5f, 5g and 5h; the S assertions hold in all 10 runs. 5a has the same threshold, counted from when `migrate` exists.
 
 ## 9. Eval 6 · Deletion
 

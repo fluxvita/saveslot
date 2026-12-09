@@ -850,7 +850,7 @@ export function noSlotsLine(who: RenderFor): Line {
     return t`There are no slots in what this connection can see. A new slot is made by the user on the command line with saveslot slot create, or through a connection that can see every slot and change schemas.`;
   }
   return who.schema
-    ? t`This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once.`
+    ? t`This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once. An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.`
     : t`This user has no slots yet; they make one on the command line with saveslot slot create.`;
 }
 

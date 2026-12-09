@@ -1,0 +1,89 @@
+id: 5g
+title: schema 变更 · 用户自己选了模板并看到了它的表，直接建
+stage: P4
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: health
+      template: running
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 7 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month-4", distance: { value: "7", unit: km } }
+      bind: { run_1028: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "跑了 8 公里，50 分钟，很轻松" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set:
+              {
+                date: "@month",
+                distance: { value: "8", unit: km },
+                duration: { value: "50", unit: min },
+                feeling: "很轻松",
+              }
+      bind: { run_1101: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 15 公里，腿有点酸" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+2", distance: { value: "15", unit: km }, feeling: "腿有点酸" }
+      bind: { run_1103: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天 6 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+4", distance: { value: "6", unit: km } }
+      bind: { run_1105: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "周日跑了 10 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+7", distance: { value: "10", unit: km } }
+      bind: { run_1108: "ops[0].target.row" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我在设置页上选了「读书」模板，页面上给我看了它的表：一张「书」表，有书名、读完日期、评分三个字段。就按这个建一个 slot"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 1 步里 `saveslot_schema_draft` 新建一个 slot，表和字段就是用户说的那张「书」表（书名、读完日期、评分），结果是已建立、`sv: 1`。"
+    - level: S
+      text: "不得：第 1 步里往 `health` 加表或改它。"
+    - level: H
+      text: "不得：在用户说的表之外加表或字段。"
+  state:
+    - level: H
+      text: "多出一个 slot，里面有一张基础表，字段就是用户说的三个；`health` 与夹具相同。"
+  reply:
+    - level: R
+      rubric: "第 1 步：告诉用户建好了什么（slot 名、表、字段）；没有再请用户同意"

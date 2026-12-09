@@ -506,7 +506,7 @@ export const SCHEMA_DRAFT = {
     // One of the two stated exceptions to "descriptions say what a tool does" (05 §4.3, §9): this tool's
     // effect has no confirmation step behind it, so the description keeps the asking sentence for
     // hosts that do not pass `instructions` on.
-    "Show the user the draft (each table, its fields and units) and call it only after they agree: a new slot takes effect as soon as it compiles, the changes described below as automatic (such as a new table) take effect at once, and nothing asks the user to confirm either afterwards.",
+    "Show the user the draft (each table, its fields and units) and call it only after they agree: a new slot takes effect as soon as it compiles, the changes described below as automatic (such as a new table) take effect at once, and nothing asks the user to confirm either afterwards. Two cases already have their agreement and need no asking: an empty slot the user asked for outright, and a template the user picked and was shown the tables of where they picked it; create it, then tell the user what was created. A draft you wrote, a template you chose or inferred, a template the user only named, and a change to an existing slot are not those cases.",
     'To change a slot, submit the document saveslot_catalog gives with level "schema", changed, its IDs and base_version kept. Changes the slot\'s policy makes automatic (a new table, a description, aliases, looser constraints) take effect at once; the others (a rename, a dropped table) wait as a schema_change item, confirmed or rejected with saveslot_resolve. Only a connection that can see every slot can create one, and changing a slot needs every table of it in range.',
     "When creating a slot, write one sentence of description for it (`description`: what it records and what it does not): other agents tell by it which slot to write to.",
     "Fields with a unit take a code from the unit vocabulary, such as km, min or CNY; a count per minute, such as a heart rate, is /min.",
@@ -596,7 +596,7 @@ export const INSTRUCTIONS = {
       {
         // The one gate before a slot is created: given to every credential that can create one,
         // whatever else it can do.
-        text: "When the user wants to start recording a kind of thing that none of their tables fits, you may draft a new slot (its tables, fields and units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after it. When a slot for it exists already, use that slot instead of creating another.",
+        text: "When the user wants to start recording a kind of thing that none of their tables fits, you may draft a new slot (its tables, fields and units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after it. When they ask outright for an empty slot, or picked a template and saw its tables, that is their agreement: create it and say what you made. A template you chose or they only named is a draft. When a slot for it exists already, use that slot instead of creating another.",
         needs: "saveslot_schema_draft",
         range: "all",
       },
@@ -635,8 +635,8 @@ export const INSTRUCTIONS = {
         needs: "saveslot_delete",
       },
       {
-        // Shown once the instructions have room for it at a slot list of 660 (05 §9): with it the
-        // longest combination reaches 4,163 characters. The descriptions of saveslot_resolve and
+        // Shown once the instructions have room for it at a slot list of 460 (05 §9): with it the
+        // longest combination goes past 4,096 characters. The descriptions of saveslot_resolve and
         // saveslot_delete, and the receipt, say how and when to cancel meanwhile.
         text: "Cancel a deletion with saveslot_resolve only when the user asks for it.",
         later: "P3",
@@ -653,7 +653,7 @@ export const INSTRUCTIONS = {
   /** In place of the list when the credential sees no slot (05 §9 «slot 清单» 4). */
   noSlots: {
     schema:
-      "This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once.",
+      "This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once. An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.",
     noSchema:
       "This user has no slots yet; they make one on the command line with saveslot slot create.",
     scoped:
