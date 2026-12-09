@@ -3758,7 +3758,12 @@ function cancelDeletion(
     // prevent this, it is not protected either), every item in effect before the cancellation,
     // and not so without this deletion. Kept when, besides, a baseline write saw a version not
     // earlier than the operation from which every item has been in effect (`effectiveSince`).
+    // Only a write or a revoke is kept: an undo's write-back is not, the undo goes back to what
+    // the replay without this deletion gives it (07-scope «0.4.0 起提供的撤回删除»: `kept_effective`
+    // is always empty in this version).
+    const writer = ops.find((o) => o.event === event);
     const madeEffective =
+      (writer?.kind === "write" || writer?.kind === "revoke") &&
       atWrite.length > 0 &&
       !atWrite.every((x) => effective(x.status)) &&
       allEffective(preCancel.statusOf(event, target)) &&
