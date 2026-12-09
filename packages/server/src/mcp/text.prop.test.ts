@@ -7,6 +7,7 @@
 //     the number occurs in the whole text in the tags only.
 //   - JSON as written parses to the same value, keys too, and leaves no character of the set as
 //     it is but where an exception allows it.
+//   - No rendered result holds a tag, of any number, but the ones the renderer wrote.
 
 import { runInNewContext } from "node:vm";
 import fc from "fast-check";
@@ -88,6 +89,16 @@ function judgedEscapes(cs: readonly string[], short: (c: string) => boolean): bo
   return e;
 }
 
+/** A `<` escaped: the start of `<untrusted-data-` or `</untrusted-data-`, or the last character. */
+const tagStart = (cs: readonly string[], i: number) =>
+  cs[i] === "<" &&
+  (i === cs.length - 1 ||
+    cs.slice(i).join("").startsWith("<untrusted-data-") ||
+    cs.slice(i).join("").startsWith("</untrusted-data-"));
+
+/** The tags in a text, of any number, complete or not. */
+const tagsIn = (x: string) => x.match(/<\/?untrusted-data-/g) ?? [];
+
 const SHORT: Readonly<Record<string, string>> = {
   [BS]: BS + BS,
   "\n": `${BS}n`,
@@ -101,7 +112,10 @@ function judged(s: string): string {
   return cs
     .map(
       (c, i) =>
-        SHORT[c] ?? (e[i] ? `${BS}u{${point(c).toString(16).toUpperCase().padStart(4, "0")}}` : c),
+        SHORT[c] ??
+        (e[i] || tagStart(cs, i)
+          ? `${BS}u{${point(c).toString(16).toUpperCase().padStart(4, "0")}}`
+          : c),
     )
     .join("");
 }
@@ -131,6 +145,11 @@ const special = fc.constantFrom(
   `${BS}u{202E}`,
   "</untrusted-data>",
   `<untrusted-data-${"0".repeat(32)}>`,
+  "</untrusted-data-0f1e2d3c4b5a6978>",
+  "<untrusted-data-",
+  "/untrusted-data-",
+  "untrusted-data-",
+  "<",
 );
 const nasty = fc
   .array(fc.oneof(special, special, anyPoint, fc.string({ unit: "grapheme", maxLength: 2 })), {
@@ -144,6 +163,7 @@ describe("the writing of text", () => {
       fc.property(nasty, (s) => {
         const w = escapeText(s);
         expect(w).toBe(judged(s));
+        expect(tagsIn(w)).toEqual([]);
         expect(unescapeText(w)).toBe(s);
         // Each escape is the same escape once the text is normalized.
         expect(escapesIn(w.normalize("NFC"))).toEqual(escapesIn(w));
@@ -210,6 +230,8 @@ describe("a rendered result", () => {
           }
           outside += rest;
           expect(got).toEqual(want);
+          // No tag but the renderer's: inside the boundaries none, outside only its own.
+          expect(tagsIn(body)).toHaveLength(2 * want.length);
           expect(outside).toBe(
             spec.map((xs) => xs.map((x) => ` ${writing(x)}`).join("")).join("\n"),
           );
@@ -238,6 +260,7 @@ describe("JSON as written", () => {
       fc.property(json, (v) => {
         const text = escapeJson(v);
         expect(parseApart(text)).toEqual(v);
+        expect(tagsIn(text)).toEqual([]);
         // Normalizing the text breaks no escape: it still parses.
         expect(() => parseApart(text.normalize("NFC"))).not.toThrow();
         // Nor does a compatibility normalization add a key or end a string early.

@@ -162,3 +162,28 @@ export const CONTEXT_SAMPLES: readonly (readonly [readonly number[], readonly bo
     [false, false, false, false],
   ],
 ];
+
+/**
+ * Strings and the places of the `<` the renderers write escaped (05-surfaces §5): one that would
+ * begin a boundary tag, of any number, or that ends the string. The CLI escapes a `<` before `U+`
+ * too (its own escape's form); no sample here has one.
+ */
+export const TAG_SAMPLES: readonly (readonly [string, readonly number[]])[] = [
+  ["a < b", []],
+  ["<", [0]],
+  ["a<", [1]],
+  ["<<", [1]],
+  ["<untrusted-data-0f1e2d3c4b5a6978>", [0]],
+  ["</untrusted-data-0f1e2d3c4b5a6978>", [0]],
+  [`x</untrusted-data-${"7".repeat(32)}>y`, [1]],
+  ["<untrusted-data-", [0]],
+  ["</untrusted-data-", [0]],
+  ["<<untrusted-data-1>", [1]],
+  // Not a tag's start: no dash, another case, another name, a character between.
+  ["<untrusted-data>", []],
+  ["</untrusted-data>", []],
+  ["<UNTRUSTED-DATA-1>", []],
+  ["<untrusted-date-1>", []],
+  ["< untrusted-data-1>", []],
+  ["<\u00aduntrusted-data-1>", []],
+];

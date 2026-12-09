@@ -17,9 +17,9 @@
 // that: no string of a result reaches `t` but as a part.
 //
 // Escaping (05 §5): which code points of a string are written as escapes is decided once, on the
-// string itself (`escapes`); the text writes them as `\u{XXXX}` (with `\\`, `\n`, `\t`, `\|` for
-// those four), JSON as written as `\uXXXX`. Every backslash in the text starts an escape, and
-// `unescapeText` undoes exactly what `escapeText` writes.
+// string itself (`escapes`, and `lessThanEscaped` for a `<`); the text writes them as `\u{XXXX}`
+// (with `\\`, `\n`, `\t`, `\|` for those four), JSON as written as `\uXXXX`. Every backslash in
+// the text starts an escape, and `unescapeText` undoes exactly what `escapeText` writes.
 
 import { MAX_CONFIRM } from "@fluxvita/saveslot-service";
 import { boundaryNumber, type Draw } from "./boundary.ts";
@@ -252,6 +252,19 @@ function emojiBase(cs: readonly string[], j: number): boolean {
 }
 
 /**
+ * Whether the `<` at `i` of `cs` is written as an escape (05 §5): one that would begin a boundary
+ * tag (`<untrusted-data-`, `</untrusted-data-`), or that ends the string (what follows is not the
+ * string's to decide). So a stored value holds nothing shaped like a tag, whatever its number. The
+ * CLI escapes the same `<` (cli/src/untrusted.ts); a table of the contract's testing fixtures holds
+ * the two to one another.
+ */
+export function lessThanEscaped(cs: readonly string[], i: number): boolean {
+  if (cs[i] !== "<") return false;
+  if (i === cs.length - 1) return true;
+  return /^\/?untrusted-data-/.test(cs.slice(i + 1, i + 17).join(""));
+}
+
+/**
  * Which code points of `cs` are written as escapes (05 §5): those of the set but for the two
  * exceptions, and combining characters with nothing written as it is before them.
  *   - Exception 2: one U+FE0E or U+FE0F right after an emoji base. Every other variation
@@ -293,8 +306,10 @@ const SHORT_TEXT: Readonly<Record<string, string>> = {
 /** A data part's writing in the text (05 §4.1, §5). */
 export function escapeText(s: string): string {
   const cs = Array.from(mustString(s));
+  // An escaped `<` is last, or followed by `u` or `/`: never by a combining character.
+  const lt = cs.map((_, i) => lessThanEscaped(cs, i));
   const e = escapes(cs, (c) => c in SHORT_TEXT);
-  return cs.map((c, i) => SHORT_TEXT[c] ?? (e[i] ? `\\u{${hex(cpOf(c))}}` : c)).join("");
+  return cs.map((c, i) => SHORT_TEXT[c] ?? (e[i] || lt[i] ? `\\u{${hex(cpOf(c))}}` : c)).join("");
 }
 
 /** What `escapeText` was given, from exactly what it writes; anything else throws. */
@@ -337,9 +352,10 @@ function jsonString(s: string, o: { readonly key?: boolean } = {}): string {
     cut.n++;
     cs.length = SHOWN_CHARS;
   }
+  const lt = cs.map((_, i) => lessThanEscaped(cs, i));
   const set = escapes(cs, (c) => c === '"' || c === "\\");
   const whole = o.key === true && s.normalize("NFKC") !== s;
-  const e = whole ? cs.map((c, i) => set[i] === true || cpOf(c) >= 0x80) : set;
+  const e = cs.map((c, i) => set[i] === true || lt[i] === true || (whole && cpOf(c) >= 0x80));
   const body = cs
     .map((c, i) => {
       if (e[i]) {

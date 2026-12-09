@@ -105,8 +105,13 @@ function escapeChar(c: string): string {
     : `<U+${cp.toString(16).toUpperCase().padStart(4, "0")}>`;
 }
 
-/** Whether a `<` at `i` would read as the start of an escape or a tag, or ends the value. */
-function lessThanEscaped(cs: readonly string[], i: number): boolean {
+/**
+ * Whether a `<` at `i` would read as the start of an escape or a tag, or ends the value. Past
+ * `<U+`, the same `<` as the MCP renderer escapes (05 §5); a table of the contract's testing
+ * fixtures holds the two to one another.
+ */
+export function lessThanEscaped(cs: readonly string[], i: number): boolean {
+  if (cs[i] !== "<") return false;
   if (i === cs.length - 1) return true;
   return /^(?:U\+|\/?untrusted-data-)/.test(cs.slice(i + 1, i + 17).join(""));
 }
@@ -120,7 +125,7 @@ export function escapeUntrusted(s: string): string {
   cs.forEach((c, i) => {
     spaces = c === " " ? spaces + 1 : 0;
     if (c === BACKSLASH) out += BACKSLASH + BACKSLASH;
-    else if (c === "<" && lessThanEscaped(cs, i)) out += "<U+003C>";
+    else if (lessThanEscaped(cs, i)) out += "<U+003C>";
     else if (c === " " && spaces >= 3) out += escapeChar(c);
     else out += e[i] ? escapeChar(c) : c;
   });
