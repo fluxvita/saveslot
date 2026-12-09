@@ -16,6 +16,7 @@ import { execFile } from "node:child_process";
 import { access, constants, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  backupControlMatches,
   checkMode,
   credentialsDir,
   hasSlotIdShape,
@@ -24,6 +25,7 @@ import {
   sessionFile,
   upgradeBackupDir,
 } from "@fluxvita/saveslot-service";
+import { OWNER_FILE } from "@fluxvita/saveslot-store-pglite";
 import { autostartFile, jobProgram, type System } from "./autostart.ts";
 import { readConfig } from "./config.ts";
 import { health } from "./local-request.ts";
@@ -151,13 +153,30 @@ async function lastStart(home: string): Promise<{ ms: number; at: string } | und
   }
 }
 
+/** A count and a size of files, when of that form. */
+function filesOf(v: unknown): { count: number; bytes: number } | undefined {
+  if (v === null || typeof v !== "object") return undefined;
+  const { count, bytes } = v as Record<string, unknown>;
+  return typeof count === "number" &&
+    Number.isSafeInteger(count) &&
+    count >= 0 &&
+    typeof bytes === "number" &&
+    Number.isSafeInteger(bytes) &&
+    bytes >= 0
+    ? { count, bytes }
+    : undefined;
+}
+
 /** What the last open of the storage found (./service.ts `strayFilesFile`), when of its form. */
 async function strayRecord(home: string): Promise<
   | {
       count: number;
       bytes: number;
       at: string;
-      backup: { state: string; from: number } | undefined;
+      owner: string | undefined;
+      backup:
+        | { state: string; from: number; stray: { count: number; bytes: number } | undefined }
+        | undefined;
     }
   | undefined
 > {
@@ -169,6 +188,7 @@ async function strayRecord(home: string): Promise<
     if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return undefined;
     if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) return undefined;
     if (typeof at !== "string" || Number.isNaN(Date.parse(at))) return undefined;
+    const owner = typeof v["owner"] === "string" ? v["owner"] : undefined;
     const b = v["backup"] as Record<string, unknown> | undefined;
     const backup =
       b !== null &&
@@ -176,9 +196,9 @@ async function strayRecord(home: string): Promise<
       typeof b["state"] === "string" &&
       typeof b["from"] === "number" &&
       Number.isSafeInteger(b["from"])
-        ? { state: b["state"], from: b["from"] }
+        ? { state: b["state"], from: b["from"], stray: filesOf(b["stray"]) }
         : undefined;
-    return { count, bytes, at: new Date(Date.parse(at)).toISOString(), backup };
+    return { count, bytes, at: new Date(Date.parse(at)).toISOString(), owner, backup };
   } catch {
     return undefined;
   }
@@ -194,12 +214,24 @@ async function lastBackupFailure(home: string): Promise<string | undefined> {
   }
 }
 
+/** The owner token in the data directory's `saveslot.owner`: the storage's last opener. */
+async function ownerToken(data: string): Promise<string | undefined> {
+  try {
+    const v = JSON.parse(await readFile(join(data, OWNER_FILE), "utf8")) as Record<string, unknown>;
+    return typeof v["token"] === "string" ? v["token"] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Files in the data directory that belong to no relation (06-cli §3 step 7; 02-architecture §8):
  * as the service found them the last time it opened the storage, read from the run directory, so
  * the storage is never opened here. Past a share of the data directory, or when an upgrade found
  * too little space with them there, the way to reclaim them: the backup put back when it still
- * matches the storage, an export into a new home otherwise.
+ * matches the storage and holds fewer of them, an export into a new home otherwise. Still matches:
+ * it matched at that open, no open came after it (the owner token in `saveslot.owner` is that
+ * open's), and `control/` is what the backup holds.
  */
 async function strayFinding(home: string, data: string | undefined): Promise<Finding> {
   const r = await strayRecord(home);
@@ -212,6 +244,14 @@ async function strayFinding(home: string, data: string | undefined): Promise<Fin
   const reclaim =
     (size !== undefined && r.bytes > STRAY_FILES_RECLAIM_SHARE * size) ||
     (await lastBackupFailure(home)) === "no_space";
+  const restore = async (): Promise<string | undefined> => {
+    const b = r.backup;
+    if (b?.state !== "matches" || b.stray === undefined || r.bytes <= b.stray.bytes) return;
+    if (r.owner === undefined || data === undefined || (await ownerToken(data)) !== r.owner) return;
+    if (!(await backupControlMatches(home, b.from))) return;
+    return upgradeBackupDir(home, b.from);
+  };
+  const backup = reclaim ? await restore() : undefined;
   return {
     verdict: "remind",
     item: "stray files",
@@ -219,9 +259,7 @@ async function strayFinding(home: string, data: string | undefined): Promise<Fin
     ...(reclaim
       ? {
           fix:
-            r.backup?.state === "matches"
-              ? TEXTS.doctorStrayFixBackup(upgradeBackupDir(home, r.backup.from))
-              : TEXTS.doctorStrayFixExport,
+            backup !== undefined ? TEXTS.doctorStrayFixBackup(backup) : TEXTS.doctorStrayFixExport,
         }
       : {}),
   };

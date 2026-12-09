@@ -282,11 +282,11 @@ export const TEXTS = {
     "not checked: no record yet of the files in the data directory (written each time the service opens the storage)",
   doctorStrayNone: (at: string) => `no file in the data directory outside the database (${at})`,
   doctorStray: (count: number, bytes: number, at: string) =>
-    `${count} files in the data directory belong to nothing in the database, ${(bytes / 1024 / 1024).toFixed(1)} MiB (${at}); a crash or a full disk during an upgrade, a table rebuild or a clean-up left them, and saveslot never deletes them itself`,
+    `${count} ${count === 1 ? "file" : "files"} in the data directory belong${count === 1 ? "s" : ""} to nothing in the database, ${(bytes / 1024 / 1024).toFixed(1)} MiB (${at}); a crash or a full disk during an upgrade, a table rebuild or a clean-up left them, and saveslot never deletes them itself`,
   doctorStrayFixBackup: (backup: string) =>
-    `the backup made before the upgrade, ${backup}, still matches this storage: stop the service, put its data/ and control/ back in the home (data/ where the home records the data directory), and start again to upgrade once more`,
+    `the backup made before the upgrade, ${backup}, still matches this storage and holds fewer of these files: stop the service, put its data/ and control/ back in the home (data/ where the home records the data directory), and start again to upgrade once more`,
   doctorStrayFixExport:
-    "putting the backup back is not advised (it would lose what was written since, or there is none): export with a saveslot version that opens this storage (saveslot export > file), make a new home with this version (saveslot init --home <new>), and import into it (saveslot import file)",
+    "putting the backup back is not advised (it would lose what was written since, it holds these files too, or there is none): export with a saveslot version that opens this storage (saveslot export > file), make a new home with this version (saveslot init --home <new>), and import into it (saveslot import file)",
   doctorSlotNamesOk: "no slot name has the shape of a slot ID",
   doctorSlotNameLikeId: (name: string, id: string) =>
     `the slot ${name} (${id}) has a name of the shape of a slot ID: where a name or an ID is taken, that name is read as an ID`,

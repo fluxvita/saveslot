@@ -96,7 +96,7 @@ export const EXCLUDED: readonly { readonly file: string; readonly why: string }[
   },
   {
     file: "packages/store-pglite/src/stray-files.test.ts",
-    why: "tests the files a local store's data directory holds that belong to no relation, found by PgliteBackend at open (its `onStrayFiles` option and the DB Worker's comparison with the database directory). On PostgreSQL saveslot does not see the server's data directory, and finds no such files (02-architecture §8, a full disk while writing the WAL in server mode).",
+    why: "tests the files a local store's data directory holds that belong to no relation, found by PgliteBackend at open (its `onStrayFiles` option and the DB Worker's comparison with the database directory). On PostgreSQL saveslot does not see the server's data directory, and does not look for such files (02-architecture §8, a full disk while writing the WAL in server mode).",
   },
   {
     file: "packages/store-pglite/src/size-budget.slow.test.ts",

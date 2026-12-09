@@ -97,10 +97,15 @@ async function applySessionSettings(pg: PGlite, settings: readonly string[]): Pr
 }
 
 /**
- * Not a relation's: what PostgreSQL keeps in a database directory besides the relations' files.
+ * Not a relation's: what PostgreSQL keeps in a database directory besides the relations' files,
+ * and the temporary names it writes them under (`pg_filenode.map.tmp`, `pg_internal.init.<pid>`).
  * A temporary relation's files (`t<backend>_<node>`) are not compared either.
  */
-const NOT_RELATIONS = new Set(["PG_VERSION", "pg_filenode.map", "pg_internal.init"]);
+const notRelation = (name: string): boolean =>
+  name === "PG_VERSION" ||
+  name.startsWith("pg_filenode.map") ||
+  name.startsWith("pg_internal.init") ||
+  name.startsWith("t");
 
 /** A relation's file: its file node, a fork (`_fsm`, `_vm`, `_init`), a segment (`.1`, …). */
 const RELATION_FILE = /^(\d+)(?:_(?:fsm|vm|init))?(?:\.\d+)?$/;
@@ -131,7 +136,7 @@ async function strayFiles(pg: PGlite, pgdata: string): Promise<StrayFiles> {
   let count = 0;
   let bytes = 0;
   for (const e of await readdir(dir, { withFileTypes: true })) {
-    if (!e.isFile() || NOT_RELATIONS.has(e.name) || e.name.startsWith("t")) continue;
+    if (!e.isFile() || notRelation(e.name)) continue;
     const node = RELATION_FILE.exec(e.name)?.[1];
     if (node !== undefined && nodes.has(node)) continue;
     count += 1;
@@ -210,7 +215,14 @@ async function open(p: OpenParams): Promise<OpenResult> {
 
     // Files that belong to no relation (02-architecture §8 «本机模式崩溃或写满留下的文件»):
     // compared before this open's first write transaction, and before an upgrade's space check.
-    const stray = p.findStray === true ? await strayFiles(pg, p.pgdata) : undefined;
+    // A diagnostic only: a failed comparison is reported (its error's code, no path), not the open's.
+    const stray =
+      p.findStray === true
+        ? await strayFiles(pg, p.pgdata).catch((e: unknown) => {
+            const code = (e as { code?: unknown } | null)?.code;
+            return { failed: typeof code === "string" ? code : "unknown" };
+          })
+        : undefined;
 
     // Ownership epoch + 1 (02-architecture §7).
     const walSyncsBefore = hostSyncStats().wal;

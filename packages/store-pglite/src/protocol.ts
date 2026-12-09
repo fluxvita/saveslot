@@ -118,8 +118,11 @@ export interface OpenResult {
    * and to which format. No ANALYZE at open then: the one after the upgrade takes its place.
    */
   readonly upgrade?: { readonly from: number; readonly to: number };
-  /** With `findStray`: the files of the database directory that belong to no relation. */
-  readonly stray?: StrayFiles;
+  /**
+   * With `findStray`: the files of the database directory that belong to no relation, or the code
+   * of the error (`ENOENT`, a SQLSTATE, …) that stopped the comparison.
+   */
+  readonly stray?: StrayFiles | { readonly failed: string };
 }
 
 /**

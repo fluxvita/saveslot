@@ -2,7 +2,7 @@
 // «本机模式崩溃或写满留下的文件»): compared at each open, before an upgrade's hook, and told to
 // the caller (`onStrayFiles`) and to the hook (`UpgradeAhead` `stray`).
 
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { STORAGE_FORMAT_VERSION } from "@fluxvita/saveslot-kernel";
@@ -48,11 +48,13 @@ async function made(): Promise<{ dir: string; db: string }> {
 }
 
 /** Opens the store at `dir`, keeping what `onStrayFiles` is told; closed again. */
-async function found(dir: string): Promise<StrayFiles[]> {
-  const told: StrayFiles[] = [];
+async function found(dir: string): Promise<(StrayFiles | undefined)[]> {
+  const told: (StrayFiles | undefined)[] = [];
   const s = await testBackend().open(ref(dir), {
-    onStrayFiles: (x) => {
+    onStrayFiles: (x, owner) => {
       told.push(x);
+      // The owner token told is this open's, the one in `saveslot.owner`.
+      expect(JSON.parse(readFileSync(join(dir, "saveslot.owner"), "utf8")).token).toBe(owner);
     },
   });
   await s.close();
@@ -77,6 +79,9 @@ describe("files that belong to no relation, at each open", () => {
       writeFileSync(join(db, "987654.1"), Buffer.alloc(100));
       writeFileSync(join(db, "987654_fsm"), Buffer.alloc(24));
       writeFileSync(join(db, "t3_987655"), Buffer.alloc(8192));
+      // The temporary names PostgreSQL writes its own files under.
+      writeFileSync(join(db, "pg_filenode.map.tmp"), Buffer.alloc(512));
+      writeFileSync(join(db, "pg_internal.init.4242"), Buffer.alloc(512));
       expect(statSync(join(db, "PG_VERSION")).isFile()).toBe(true);
       expect(await found(dir)).toEqual([{ count: 3, bytes: 8192 + 100 + 24 }]);
     },
@@ -118,7 +123,7 @@ describe("files that belong to no relation, at each open", () => {
         },
       }).open(ref(dir), {
         onStrayFiles: (x) => {
-          order.push(`stray ${x.count} ${x.bytes}`);
+          order.push(`stray ${x?.count} ${x?.bytes}`);
         },
         beforeUpgrade: async (a) => {
           order.push("before");

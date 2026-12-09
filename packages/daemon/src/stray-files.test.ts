@@ -142,8 +142,42 @@ describe("found at each open, in run/stray-files.json", () => {
     expect(8192).toBeLessThanOrEqual(STRAY_FILES_RECLAIM_SHARE * bytesOf(join(h, "data")));
     const f = await strayFinding(h);
     expect(f).toMatchObject({ verdict: "remind" });
-    expect(f?.says).toContain("1 files");
+    expect(f?.says).toContain("1 file in the data directory belongs");
     expect(f?.fix).toBeUndefined();
+  });
+
+  it("not compared at an open: reported in the log, the open goes on, and the last open's record is gone", async () => {
+    const h = home();
+    stray(h, 8192);
+    await (await service(h, [], [])).stop();
+    expect(record(h)).toMatchObject({ count: 1 });
+    const lines: string[] = [];
+    const s = await runService({
+      home: h,
+      version: "t",
+      signals: false,
+      log: (l) => lines.push(l),
+      testing: {
+        backend: (o) => {
+          // As the backend does when the DB Worker could not compare: tells no files.
+          const b = testBackend(o);
+          const open = b.open.bind(b);
+          b.open = (t, opts = {}) =>
+            open(t, {
+              ...opts,
+              onStrayFiles: async (_x, owner) => opts.onStrayFiles?.(undefined, owner),
+            });
+          return b;
+        },
+      },
+    });
+    try {
+      expect(s.state).toBe("ready");
+    } finally {
+      await s.stop();
+    }
+    expect(existsSync(strayFilesFile(h))).toBe(false);
+    expect((await strayFinding(h))?.verdict).toBe("skipped");
   });
 
   it("no record yet: doctor skips the item and says why", async () => {
@@ -192,18 +226,86 @@ describe("the space before an upgrade", () => {
     }
   });
 
-  it("past 1% after a backup was made and the step failed: doctor says to put the backup back", async () => {
+  it("under 1% after a failure for want of space: doctor gives the way to reclaim them", async () => {
+    const h = home();
+    stray(h, 8192);
+    expect(8192).toBeLessThanOrEqual(STRAY_FILES_RECLAIM_SHARE * bytesOf(join(h, "data")));
+    const s = await service(h, [STEP()], [], { freeBytes: () => 0 });
+    expect([s.state, s.reason]).toEqual(["failed", "upgrade_failed"]);
+    await s.stop();
+    expect(await strayFinding(h)).toMatchObject({
+      verdict: "remind",
+      fix: TEXTS.doctorStrayFixExport,
+    });
+  });
+
+  it("the no_space error names the stray files only for the data directory's file system", async () => {
+    const h = home();
+    stray(h, 8192);
+    const lines: string[] = [];
+    // Separate file systems in the test are not set up: the backup's need is the data directory's
+    // here, so it names them; a backup elsewhere short of space is covered by local-backup's tests.
+    const s = await service(h, [STEP()], lines, { freeBytes: () => 0 });
+    await s.stop();
+    expect(lineOf(lines, "failed")).toContain("stray_files=1");
+  });
+
+  /** A home whose first upgrade failed after its backup was made, with no stray file then. */
+  async function failedAfterBackup(): Promise<string> {
+    const h = home();
+    const s = await service(h, [{ from: F, statements: ["SELECT 1/0"] }], []);
+    expect([s.state, s.reason]).toEqual(["failed", "upgrade_failed"]);
+    await s.stop();
+    expect(
+      JSON.parse(readFileSync(join(upgradeBackupDir(h, F), "backup.json"), "utf8")),
+    ).toMatchObject({ stray: { count: 0, bytes: 0 } });
+    // A step that crashed after the backup was made left files; the next start fails again.
+    stray(h, 1024 * 1024);
+    const t = await service(h, [{ from: F, statements: ["SELECT 1/0"] }], []);
+    expect([t.state, t.reason]).toEqual(["failed", "upgrade_failed"]);
+    await t.stop();
+    expect(record(h)).toMatchObject({
+      count: 1,
+      backup: { state: "matches", from: F, stray: { count: 0, bytes: 0 } },
+    });
+    expect(1024 * 1024).toBeGreaterThan(STRAY_FILES_RECLAIM_SHARE * bytesOf(join(h, "data")));
+    return h;
+  }
+
+  it("past 1%, left after the backup was made, the backup still matching: doctor says to put the backup back", async () => {
+    const h = await failedAfterBackup();
+    expect(await strayFinding(h)).toMatchObject({
+      verdict: "remind",
+      fix: TEXTS.doctorStrayFixBackup(upgradeBackupDir(h, F)),
+    });
+  });
+
+  it("past 1%, but the backup holds the same files: doctor says export", async () => {
     const h = home();
     stray(h, 1024 * 1024);
     const s = await service(h, [{ from: F, statements: ["SELECT 1/0"] }], []);
     expect([s.state, s.reason]).toEqual(["failed", "upgrade_failed"]);
     await s.stop();
-    expect(record(h)).toMatchObject({ count: 1, backup: { state: "matches", from: F } });
-    expect(1024 * 1024).toBeGreaterThan(STRAY_FILES_RECLAIM_SHARE * bytesOf(join(h, "data")));
-    expect(await strayFinding(h)).toMatchObject({
-      verdict: "remind",
-      fix: TEXTS.doctorStrayFixBackup(upgradeBackupDir(h, F)),
+    expect(record(h)).toMatchObject({
+      count: 1,
+      backup: { state: "matches", from: F, stray: { count: 1, bytes: 1024 * 1024 } },
     });
+    expect(existsSync(join(upgradeBackupDir(h, F), "data", DB, "987654"))).toBe(true);
+    expect(await strayFinding(h)).toMatchObject({ fix: TEXTS.doctorStrayFixExport });
+  });
+
+  it("past 1%, the storage opened since by another version: doctor says export", async () => {
+    const h = await failedAfterBackup();
+    // An older version opening the storage after the failure names itself in saveslot.owner.
+    const s = await testBackend().open({ kind: "pglite", dir: join(h, "data") }, {});
+    await s.close();
+    expect(await strayFinding(h)).toMatchObject({ fix: TEXTS.doctorStrayFixExport });
+  });
+
+  it("past 1%, control/ changed since: doctor says export", async () => {
+    const h = await failedAfterBackup();
+    writeFileSync(join(h, "control", "extra"), "x");
+    expect(await strayFinding(h)).toMatchObject({ fix: TEXTS.doctorStrayFixExport });
   });
 
   it("past 1% with a backup of other data: doctor says export", async () => {

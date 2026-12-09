@@ -390,15 +390,26 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   const openTenant = o.testing?.openTenant ?? openLocalTenant;
   /** Aborted by a stop: a backup before an upgrade halts there (local-backup.ts `signal`). */
   const stopped = new AbortController();
-  // What the last open of the storage found of the files that belong to no relation, and of the
-  // backup next to the home (strayFilesFile). Not written is no failure of the start.
-  let stray: { count: number; bytes: number; at: string; backup?: BackupFound } | undefined;
-  const writeStray = () =>
-    writeFile(strayFilesFile(o.home), `${JSON.stringify(stray)}\n`, { mode: 0o600 }).catch(() =>
-      say("stray_files_not_written", {}),
-    );
-  const onStrayFiles = async (found: StrayFilesOf) => {
-    stray = { count: found.count, bytes: found.bytes, at: new Date().toISOString() };
+  // What the last open of the storage found of the files that belong to no relation, the owner
+  // token of that open, and the backup next to the home (strayFilesFile). Written in place by a
+  // rename, so a reader never sees half of it; not written is no failure of the start.
+  let stray:
+    | { count: number; bytes: number; at: string; owner: string; backup?: BackupFound }
+    | undefined;
+  const writeStray = async () => {
+    try {
+      if (stray === undefined) await rm(strayFilesFile(o.home), { force: true });
+      else writePrivate(strayFilesFile(o.home), `${JSON.stringify(stray)}\n`);
+    } catch {
+      say("stray_files_not_written", {});
+    }
+  };
+  // Not compared at this open: no record, rather than the last open's.
+  const onStrayFiles = async (found: StrayFilesOf | undefined, owner: string) => {
+    stray =
+      found === undefined
+        ? undefined
+        : { count: found.count, bytes: found.bytes, at: new Date().toISOString(), owner };
     await writeStray();
   };
   const backup = {
@@ -779,7 +790,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       // their form; hashes of principals that do not exist or no longer authenticate go.
       try {
         // Holding the home's lock: what a write killed before its rename left goes first.
-        removeStaleTemps([join(o.home, "control"), join(o.home, "credentials")]);
+        removeStaleTemps([join(o.home, "control"), join(o.home, "credentials"), runDir(o.home)]);
         await checkLocalHome(o.home);
         // A data directory put elsewhere (06 §3, §8.1): this user's alone, as the home is. The
         // default one is inside the home's 0700 and not checked (a home made before init made it
