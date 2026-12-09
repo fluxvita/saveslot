@@ -2113,7 +2113,8 @@ async function runFixed(f: Fixed) {
       ]);
     const now = "now" in step.input ? (step.input.now as string) : "2026-11-05";
     if (o.kind === "resolve") {
-      // A take of the open conflict item's candidate, at the item's current version.
+      // The op's decision (a take of its candidate unless it names another) on the open conflict
+      // item, at the item's current version.
       const [item] = await store.read(async (tx) =>
         (
           await tx.query<{ id: string; v: unknown }>(
@@ -2125,7 +2126,7 @@ async function runFixed(f: Fixed) {
       await resolveOp(store, opsCtx(`step-${k}`, `${now}T04:00:00.000Z`), {
         id: item.id,
         item_ver: item.ver,
-        decision: "take_candidate",
+        decision: (o as { decision?: "take_previous" }).decision ?? "take_candidate",
         idempotency_key: `step-${k}`,
       });
       continue;
@@ -2809,7 +2810,9 @@ describe("fixed histories through the delete operation's entry", () => {
     // entry gives 11-07 (the start of the revoke's stretch): the revoke cell from 11-07 is cut there by the existence #4 restored,
     // whose interval is kept (03-deletion «版本表», "an end cut by existence a later write-back
     // restored goes with that write-back's interval"). In the property's sample `as_of` gave it at
-    // neither operation; here it does, so the giver is asked directly as well.
+    // neither operation; here it does, so the giver is asked directly as well. The f2 cell #4
+    // adopted states 11-07 too, and the check accepts the day by that cell (`cellGiving`); the case
+    // below has existence a write-back restored as the only giver.
     const r = await runFixed({
       schema: STATE,
       ops: [
@@ -2839,6 +2842,46 @@ describe("fixed histories through the delete operation's entry", () => {
     const entry = (ch.changes as Json[]).find((e) => e.seq === at && e.target?.entity === ENTITY);
     expect(daysUnder(entry?.fields?.["*"], ["valid_from", "valid_to"])).toContain("2026-11-07");
     expect(await giverStates(r.store, [at, at - 1], "all", "2026-11-07")).toBe(true);
+    await daysCheck(r);
+  });
+
+  it("the days check: an end cut by existence a write-back restored, no cell giving it (state table)", async () => {
+    // An insert from 11-05 (#1); a revoke 11-03..11-09 (#2); a write 11-01..11-07 seen at #1, a
+    // candidate (#3); the item resolved by taking the previous (#4): existence written back up to
+    // 11-07, the fields #1's, running on into the revoke's cell from 11-07; an unrelated write
+    // (#5) deleted. At #4 `as_of` gives 11-07: no field's cell has an end there, the revoke's cell
+    // from 11-07 does not state it, and just before the revoke nothing ends there; only the
+    // written-back existence does, which has no cell (03-deletion «版本表», "an end cut by
+    // existence a later write-back restored goes with that write-back's interval"). Its block is
+    // listed by no deletion: given, and the check accepts it only through `restoredGiving`.
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "1", "2026-11-05", undefined, {
+          fields: { f2: { value: "1", sources: ["S1"] }, f3: { value: "a", sources: ["S1"] } },
+        } as Partial<Op>),
+        { kind: "revoke", op: 2, event: 3, seen: 1, ...span("2026-11-03", "2026-11-09") } as Op,
+        sv(3, 1, "2", "2026-11-01", "2026-11-07", { acknowledge: undefined } as Partial<Op>),
+        {
+          kind: "resolve",
+          op: 4,
+          event: 5,
+          decision: "take_previous",
+          candidates: [32],
+          unit: "existence",
+        } as unknown as Op,
+        sv(5, 4, "9", "2026-12-01", "2026-12-05"),
+      ],
+      deletions: [[5]],
+    });
+    const at: Json = await history(r.store, READ_CTX(), {
+      table: "entities",
+      entity: ENTITY,
+      mode: "as_of",
+      as_of: 40,
+    } as never);
+    expect(daysUnder(at.rows, ["valid_to"])).toContain("2026-11-07");
+    expect(await giverStates(r.store, [40], "all", "2026-11-07")).toBe(true);
     await daysCheck(r);
   });
 });

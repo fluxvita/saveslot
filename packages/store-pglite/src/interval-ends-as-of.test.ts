@@ -410,6 +410,68 @@ describe("an end from deleted content, read by record time", () => {
   );
 
   it(
+    "a cell a first deletion recorded, its interval's block listed by a second: the end it gives is left out",
+    async () => {
+      const { entity, ver } = await base();
+      const y = await w("TWO 2000 from 12-01", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-12-01",
+        set: { amount: "2000" },
+      });
+      // Its end resolved at #2's 12-01 (its interval block has #2 among its deps).
+      const x = await w("3000 from 11-10", {
+        intent: "update",
+        entity,
+        ver: y.ops[0].ver,
+        valid_from: "2026-11-10",
+        set: { amount: "3000" },
+      });
+      await w("ONE 9 for 11-15 to 12-01", {
+        intent: "update",
+        entity,
+        ver: x.ops[0].ver,
+        valid_from: "2026-11-15",
+        valid_to: "2026-12-01",
+        set: { amount: "9" },
+      });
+      // The first deletion records #3's cell over 11-15..12-01 again, given by #3's own interval
+      // block (#4 is not among its deps: no restatement).
+      const d1 = await deleteSource("ONE 9 for 11-15 to 12-01");
+      const cells = await s.store.read(async (tx) => {
+        const t = (
+          await tx.query<{ t: string }>(
+            "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE '%\\_\\_ver' AND table_name LIKE 't\\_%'",
+          )
+        ).rows[0]?.t;
+        return (
+          await tx.query<{ vf: string; vt: string }>(
+            `SELECT v.valid_from::text AS vf, v.valid_to::text AS vt FROM "${t}" v
+             WHERE v.row_id = $1 AND v.field_id <> 'existence' AND v.rec_from = $2
+               AND (SELECT e.op FROM events e WHERE e.seq = v.src_event) = $3`,
+            [entity, d1.seq, x.seq],
+          )
+        ).rows;
+      });
+      expect(cells.map((c) => c.vt)).toContain("2026-12-01");
+      expect(shape(await asOf(entity, d1.seq))).toContainEqual([
+        "2026-11-10",
+        "2026-12-01",
+        "3000",
+        false,
+      ]);
+      // The second deletion lists #3's interval block (deletion_seq > the cell's rec_from, d1):
+      // read as of d1, the end that cell gives is withheld (03-deletion «版本表»), #3's value kept.
+      await deleteSource("TWO 2000 from 12-01");
+      const after2 = await asOf(entity, d1.seq);
+      expect(shape(after2)).toContainEqual(["2026-11-10", "—", "3000", true]);
+      expect(daysIn(after2)).not.toContain("2026-12-01");
+    },
+    T,
+  );
+
+  it(
     "only the value's evidence deleted, the sentence stating the dates kept: the dates are not given either",
     async () => {
       const { entity, ver } = await base();

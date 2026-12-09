@@ -1415,6 +1415,60 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
     },
     T,
   );
+  it(
+    "a revoke's cell recorded again: its end goes with the cells just before the revoke's own operation, not the recording one's",
+    async () => {
+      // A (deleted) 1 from 10-01; X (kept) 2 for 11-01..11-03; F (deleted) 3 over X; the whole
+      // entity revoked; A and F deleted together, which records the revoke's cell again as
+      // 11-01..11-03. The end 11-03 the revoke does not state goes with the cells just before the
+      // revoke (03-deletion «版本表»): F's, removed, so it is not given. X, kept, states the same
+      // day, but only as an item under the revoke, and its own entry gives the day already: this
+      // withholds more, leaks nothing (08-open-questions, the cases the test for an end withholds
+      // more).
+      const a = await w("DELETED-A5 1 from 10-01", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "1" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const x = await w("2 for 11-01 to 11-03", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+        set: { amount: "2" },
+      });
+      const f = await w("DELETED-F5 3 for 11-01 to 11-03", {
+        intent: "update",
+        entity,
+        ver: x.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+        set: { amount: "3" },
+      });
+      const gone = await w("gone", { intent: "revoke", entity, ver: f.ops[0].ver });
+      const d1 = await deleteSources("DELETED-A5 1 from 10-01", "DELETED-F5 3 for 11-01 to 11-03");
+      // The revoke's cell, recorded again by d1 over X's 11-01..11-03 (A and F removed).
+      expect(await revokeCells(entity, gone.seq)).toContainEqual({
+        rec_from: d1.seq,
+        vf: "2026-11-01",
+        vt: "2026-11-03",
+      });
+      // By the spec, worked out by hand: the revoke's cell ends at 11-03, an end it does not state;
+      // it goes with the cells that gave it just before the revoke (03-deletion «版本表»): F's,
+      // an end F stated, its contribution taken away by d1: not given in d1's entry. X, kept, lies
+      // under the revoke with the same end, but the items under it are looked at only where
+      // nothing else gives the day. Just before d1, where the cell was recorded again, no cell
+      // meets 11-03 (the revoke's cell then ran from 10-01 on): read there, X would give it.
+      const r = await changesSince(0);
+      const e = (r.changes as Any[]).find((c) => c.seq === d1.seq);
+      expect(e?.fields["*"]).toBeDefined();
+      expect(daysOf(e)).not.toContain("2026-11-03");
+      expect(e?.partially_deleted).toBe(true);
+    },
+    T,
+  );
   /**
    * A from 11-05; R revokes 11-03..11-09; W, from A's ver, a candidate over 11-01..11-07; the item
    * resolved by taking the previous: the existence written back over 11-03..11-07; then W's source
