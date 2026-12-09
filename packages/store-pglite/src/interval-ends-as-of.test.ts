@@ -449,7 +449,7 @@ describe("an end from deleted content, read by record time", () => {
           await tx.query<{ vf: string; vt: string }>(
             `SELECT v.valid_from::text AS vf, v.valid_to::text AS vt FROM "${t}" v
              WHERE v.row_id = $1 AND v.field_id <> 'existence' AND v.rec_from = $2
-               AND (SELECT e.op FROM events e WHERE e.seq = v.src_event) = $3`,
+               AND (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) = $3`,
             [entity, d1.seq, x.seq],
           )
         ).rows;
@@ -784,7 +784,7 @@ describe("a revoke taken away, its gap since restored by a write of one field", 
       }),
     );
     const at = await s.store.read(async (tx) =>
-      Number((await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events")).rows[0]?.op),
+      Number((await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]?.op),
     );
     await deleteSource("DELETED none from 11-10 to 11-20");
     return { entity, at };

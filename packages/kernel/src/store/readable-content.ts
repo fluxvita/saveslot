@@ -124,7 +124,7 @@ const giverOf = (v: string): string => `(
          -- The restatement giving the cell, read off the content table itself, for its identity
          -- (event, field, k), never its value: it may be the very block a later deletion lists,
          -- which READABLE_CONTENT reads as empty and could not then be told apart.
-         SELECT rc.seq, rc.path FROM content rc JOIN events re ON re.seq = rc.seq
+         SELECT rc.seq, rc.path FROM log_content rc JOIN log_events re ON re.seq = rc.seq
          WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= ${v}.rec_from
            AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
            AND (rc.body::jsonb ->> 'event')::bigint = ${v}.src_event
@@ -222,10 +222,10 @@ export const cellEnds = (v: string, withholding: boolean): string =>
      SELECT jsonb_build_object('own', TRUE, 'taken', FALSE, 'spanned', TRUE,
          'listed', bool_or(COALESCE((SELECT max(p.deletion_seq) FROM pending_blocks p
                    WHERE p.seq = rb.seq AND p.path = rb.path) > ${v}.rec_from, FALSE)))
-     FROM events de
-     JOIN content rt ON rt.seq = de.seq AND rt.path LIKE 'results/%/target'
+     FROM log_events de
+     JOIN log_content rt ON rt.seq = de.seq AND rt.path LIKE 'results/%/target'
        AND ${v}.row_id IN (rt.body::jsonb ->> 'entity', rt.body::jsonb ->> 'row')
-     JOIN content rb ON rb.seq = de.seq AND rb.path LIKE left(rt.path, -length('target'))
+     JOIN log_content rb ON rb.seq = de.seq AND rb.path LIKE left(rt.path, -length('target'))
        || CASE WHEN ${v}.field_id = 'existence' THEN 'existence' ELSE 'fields/' || ${v}.field_id || '/%' END
      WHERE de.op = ${v}.rec_from AND de.type IN ('deletion.confirmed', 'deletion.cancelled')
      HAVING count(*) > 0
@@ -379,7 +379,7 @@ export async function restoredExistence(
     listed_by: unknown;
   }>(
     `WITH base AS (
-       SELECT e.seq, e.op, e.target_row AS row_id FROM events e
+       SELECT e.seq, e.op, e.target_row AS row_id FROM log_events e
        WHERE e.type = 'write.base' AND e.target_table = $1 AND e.target_row = ANY($2) AND e.op <= $3
      ), given AS (
        SELECT b.row_id, b.seq AS event, substring(x.path FROM 11)::int AS k,
@@ -387,15 +387,15 @@ export async function restoredExistence(
               x.body::jsonb ->> 'status' AS status,
               COALESCE((x.body::jsonb ->> 'restored')::boolean, FALSE) AS restored,
               sp.body::jsonb -> 'valid' AS valid, NULL::bigint AS cancel_op
-       FROM base b JOIN content x ON x.seq = b.seq AND x.path LIKE 'existence/%' AND x.body IS NOT NULL
-       LEFT JOIN content sp ON sp.seq = b.seq AND sp.path = 'span/' || x.path
+       FROM base b JOIN log_content x ON x.seq = b.seq AND x.path LIKE 'existence/%' AND x.body IS NOT NULL
+       LEFT JOIN log_content sp ON sp.seq = b.seq AND sp.path = 'span/' || x.path
        UNION ALL
        SELECT b.row_id, b.seq, (rc.body::jsonb ->> 'existence')::int, re.seq, rc.path, re.op,
               rc.body::jsonb ->> 'status',
               COALESCE((rc.body::jsonb ->> 'restored')::boolean, FALSE),
               rc.body::jsonb -> 'valid', ${cancellationOf("re")}
-       FROM events re
-       JOIN content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+       FROM log_events re
+       JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
        JOIN base b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
        WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $3
          AND rc.body::jsonb ? 'existence'
@@ -479,7 +479,7 @@ export async function underItems(
     tv: string | null;
   }>(
     `WITH base AS (
-       SELECT e.seq, e.op, e.target_row AS row_id FROM events e
+       SELECT e.seq, e.op, e.target_row AS row_id FROM log_events e
        WHERE e.type = 'write.base' AND e.target_table = $1 AND e.target_row = ANY($2) AND e.op <= $3
      ), given AS (
        SELECT b.row_id, b.seq AS event, split_part(sp.path, '/', 2) AS field,
@@ -487,14 +487,14 @@ export async function underItems(
               fx.body::jsonb ->> 'status' AS status, sp.body::jsonb -> 'valid' AS valid,
               NULL::bigint AS cancel_op
        FROM base b
-       JOIN content sp ON sp.seq = b.seq AND sp.path ~ '^span/f[0-9]+/[0-9]+$' AND sp.body IS NOT NULL
-       LEFT JOIN content fx ON fx.seq = b.seq AND fx.path = 'fields/' || substring(sp.path FROM 6)
+       JOIN log_content sp ON sp.seq = b.seq AND sp.path ~ '^span/f[0-9]+/[0-9]+$' AND sp.body IS NOT NULL
+       LEFT JOIN log_content fx ON fx.seq = b.seq AND fx.path = 'fields/' || substring(sp.path FROM 6)
        UNION ALL
        SELECT b.row_id, b.seq, rc.body::jsonb ->> 'field', (rc.body::jsonb ->> 'k')::int, re.seq,
               rc.path, re.op, rc.body::jsonb ->> 'status', rc.body::jsonb -> 'valid',
               ${cancellationOf("re")}
-       FROM events re
-       JOIN content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+       FROM log_events re
+       JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
        JOIN base b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
        WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $3
          AND rc.body::jsonb ? 'field'
@@ -508,9 +508,9 @@ export async function underItems(
             hv.body::jsonb -> 'from' ->> 'mode' AS fm, hv.body::jsonb -> 'from' ->> 'value' AS fv,
             hv.body::jsonb -> 'to' ->> 'mode' AS tm, hv.body::jsonb -> 'to' ->> 'value' AS tv
      FROM given g
-     JOIN events ev ON ev.seq = g.event
-     LEFT JOIN content tg ON tg.seq = g.event AND tg.path = 'target'
-     LEFT JOIN content hv ON hv.seq = ev.op
+     JOIN log_events ev ON ev.seq = g.event
+     LEFT JOIN log_content tg ON tg.seq = g.event AND tg.path = 'target'
+     LEFT JOIN log_content hv ON hv.seq = ev.op
        AND hv.path = 'ops/' || (tg.body::jsonb ->> 'op_index') || '/valid'
      ORDER BY g.row_id, g.event, g.field, g.k, g.op, g.gseq`,
     [table, rows, upTo] as never,
@@ -593,8 +593,8 @@ export async function revokeItems(
     tv: string | null;
   }>(
     `WITH base AS (
-       SELECT e.seq, e.op, e.target_row AS row_id FROM events e
-       JOIN content t ON t.seq = e.seq AND t.path = 'target'
+       SELECT e.seq, e.op, e.target_row AS row_id FROM log_events e
+       JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
          AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'cause' = 'request'
        WHERE e.type = 'write.base' AND e.target_table = $1 AND e.target_row = ANY($2) AND e.op <= $3
      ), given AS (
@@ -602,13 +602,13 @@ export async function revokeItems(
               sp.path AS gpath, b.op, x.body::jsonb ->> 'status' AS status,
               sp.body::jsonb -> 'valid' AS valid, NULL::bigint AS cancel_op
        FROM base b
-       JOIN content sp ON sp.seq = b.seq AND sp.path ~ '^span/existence/[0-9]+$' AND sp.body IS NOT NULL
-       JOIN content x ON x.seq = b.seq AND x.path = substring(sp.path FROM 6) AND x.body IS NOT NULL
+       JOIN log_content sp ON sp.seq = b.seq AND sp.path ~ '^span/existence/[0-9]+$' AND sp.body IS NOT NULL
+       JOIN log_content x ON x.seq = b.seq AND x.path = substring(sp.path FROM 6) AND x.body IS NOT NULL
        UNION ALL
        SELECT b.row_id, b.seq, (rc.body::jsonb ->> 'existence')::int, re.seq, rc.path, re.op,
               rc.body::jsonb ->> 'status', rc.body::jsonb -> 'valid', ${cancellationOf("re")}
-       FROM events re
-       JOIN content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+       FROM log_events re
+       JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
          AND rc.body::jsonb ? 'existence'
        JOIN base b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
        WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $3
@@ -623,9 +623,9 @@ export async function revokeItems(
             hv.body::jsonb -> 'from' ->> 'mode' AS fm, hv.body::jsonb -> 'from' ->> 'value' AS fv,
             hv.body::jsonb -> 'to' ->> 'mode' AS tm, hv.body::jsonb -> 'to' ->> 'value' AS tv
      FROM given g
-     JOIN events ev ON ev.seq = g.event
-     LEFT JOIN content tg ON tg.seq = g.event AND tg.path = 'target'
-     LEFT JOIN content hv ON hv.seq = ev.op
+     JOIN log_events ev ON ev.seq = g.event
+     LEFT JOIN log_content tg ON tg.seq = g.event AND tg.path = 'target'
+     LEFT JOIN log_content hv ON hv.seq = ev.op
        AND hv.path = 'ops/' || (tg.body::jsonb ->> 'op_index') || '/valid'
      WHERE g.valid IS NOT NULL
      ORDER BY g.row_id, g.event, g.k, g.op, g.gseq`,

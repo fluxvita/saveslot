@@ -749,7 +749,7 @@ const giverStates = (
       k: number,
     ): Promise<boolean> => {
       const base = await tx.query<{ path: string; body: string | null }>(
-        "SELECT path, body FROM content WHERE seq = $1 AND path IN ('target', 'valid_sources', $2)",
+        "SELECT path, body FROM log_content WHERE seq = $1 AND path IN ('target', 'valid_sources', $2)",
         [event, `sources/${field}/${k}`],
       );
       const at = (p: string) => {
@@ -765,14 +765,14 @@ const giverStates = (
         return false;
       const head = (
         await tx.query<{ h: number | null }>(
-          "SELECT max(seq)::int AS h FROM events WHERE type = 'write.head' AND seq < $1",
+          "SELECT max(seq)::int AS h FROM log_events WHERE type = 'write.head' AND seq < $1",
           [event],
         )
       ).rows[0]?.h;
       if (head === null || head === undefined) return false;
       const valid = (
         await tx.query<{ body: string | null }>(
-          "SELECT body FROM content WHERE seq = $1 AND path = $2",
+          "SELECT body FROM log_content WHERE seq = $1 AND path = $2",
           [head, `ops/${i}/valid`],
         )
       ).rows[0]?.body;
@@ -809,7 +809,7 @@ const giverStates = (
       if (c.src_event === null || c.src_field === null) return "none";
       const b = await tx.query<{ seq: unknown; path: string; body: string | null }>(
         `SELECT g.seq, g.path, g.body FROM (
-           (SELECT rc.seq, rc.path, rc.body, 1 AS o FROM content rc JOIN events re ON re.seq = rc.seq
+           (SELECT rc.seq, rc.path, rc.body, 1 AS o FROM log_content rc JOIN log_events re ON re.seq = rc.seq
             WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= $1
               AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
               AND (rc.body::jsonb ->> 'event')::bigint = $2 AND rc.body::jsonb ->> 'field' = $3
@@ -817,13 +817,13 @@ const giverStates = (
               -- A cancelled deletion's restatement counts no more from the cancellation on
               -- (03-deletion, undo step 6).
               AND NOT (re.type = 'deletion.confirmed' AND EXISTS (
-                SELECT 1 FROM deletions cd JOIN content ct ON ct.path = 'target'
+                SELECT 1 FROM deletions cd JOIN log_content ct ON ct.path = 'target'
                   AND ct.body::jsonb ->> 'deletion' = cd.id
-                JOIN events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
+                JOIN log_events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
                 WHERE cd.confirmed_seq = re.seq AND cd.state = 'cancelled' AND ce.op <= $1))
             ORDER BY rc.seq DESC LIMIT 1)
            UNION ALL
-           (SELECT seq, path, body, 2 AS o FROM content
+           (SELECT seq, path, body, 2 AS o FROM log_content
             WHERE seq = $2 AND path = 'span/' || $3 || '/' || $4::text)
          ) g ORDER BY g.o LIMIT 1`,
         [Number(c.rec_from), Number(c.src_event), c.src_field, c.src_k ?? 0],
@@ -856,7 +856,7 @@ const giverStates = (
     const ownGiving = async (c: EndCellRow): Promise<Giving> => {
       const rec = Number(c.rec_from);
       const r = await tx.query<{ seq: unknown; path: string; body: string }>(
-        `SELECT c.seq, c.path, c.body FROM content c JOIN events de ON de.seq = c.seq
+        `SELECT c.seq, c.path, c.body FROM log_content c JOIN log_events de ON de.seq = c.seq
          WHERE de.op = $1 AND de.type IN ('deletion.confirmed', 'deletion.cancelled')
            AND c.path LIKE 'results/%' AND c.body IS NOT NULL`,
         [rec],
@@ -900,9 +900,9 @@ const giverStates = (
            SELECT b.seq AS event, split_part(x.path, '/', 2)::int AS k, b.op, b.seq AS gseq,
                   'span/' || x.path AS gpath, x.body::jsonb ->> 'status' AS status,
                   COALESCE((x.body::jsonb ->> 'restored')::boolean, FALSE) AS restored,
-                  (SELECT sp.body::jsonb -> 'valid' FROM content sp
+                  (SELECT sp.body::jsonb -> 'valid' FROM log_content sp
                     WHERE sp.seq = b.seq AND sp.path = 'span/' || x.path)::text AS valid
-           FROM events b JOIN content x ON x.seq = b.seq AND x.path ~ '^existence/[0-9]+$'
+           FROM log_events b JOIN log_content x ON x.seq = b.seq AND x.path ~ '^existence/[0-9]+$'
              AND x.body IS NOT NULL
            WHERE b.type = 'write.base' AND b.target_row = $1 AND b.op <= $2
            UNION ALL
@@ -910,16 +910,16 @@ const giverStates = (
                   rc.body::jsonb ->> 'status',
                   COALESCE((rc.body::jsonb ->> 'restored')::boolean, FALSE),
                   (rc.body::jsonb -> 'valid')::text
-           FROM events re
-           JOIN content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+           FROM log_events re
+           JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
              AND rc.body::jsonb ? 'existence'
-           JOIN events b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
+           JOIN log_events b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
              AND b.type = 'write.base' AND b.target_row = $1
            WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $2
              AND NOT (re.type = 'deletion.confirmed' AND EXISTS (
-                SELECT 1 FROM deletions cd JOIN content ct ON ct.path = 'target'
+                SELECT 1 FROM deletions cd JOIN log_content ct ON ct.path = 'target'
                   AND ct.body::jsonb ->> 'deletion' = cd.id
-                JOIN events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
+                JOIN log_events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
                 WHERE cd.confirmed_seq = re.seq AND cd.state = 'cancelled' AND ce.op <= $2))
          ) g ORDER BY g.op, g.gseq`,
         [ENTITY, at],
@@ -967,24 +967,24 @@ const giverStates = (
            SELECT b.seq AS event, split_part(sp.path, '/', 2) AS field,
                   split_part(sp.path, '/', 3)::int AS k, b.op, fx.body::jsonb ->> 'status' AS status,
                   sp.body::jsonb -> 'valid' AS valid, b.seq AS gseq, sp.path AS gpath
-           FROM events b
-           JOIN content sp ON sp.seq = b.seq AND sp.path ~ '^span/f[0-9]+/[0-9]+$'
+           FROM log_events b
+           JOIN log_content sp ON sp.seq = b.seq AND sp.path ~ '^span/f[0-9]+/[0-9]+$'
              AND sp.body IS NOT NULL
-           LEFT JOIN content fx ON fx.seq = b.seq AND fx.path = 'fields/' || substring(sp.path FROM 6)
+           LEFT JOIN log_content fx ON fx.seq = b.seq AND fx.path = 'fields/' || substring(sp.path FROM 6)
            WHERE b.type = 'write.base' AND b.target_row = $1 AND b.op <= $2
            UNION ALL
            SELECT b.seq, rc.body::jsonb ->> 'field', (rc.body::jsonb ->> 'k')::int, re.op,
                   rc.body::jsonb ->> 'status', rc.body::jsonb -> 'valid', rc.seq, rc.path
-           FROM events re
-           JOIN content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
-           JOIN events b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
+           FROM log_events re
+           JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+           JOIN log_events b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
              AND b.type = 'write.base' AND b.target_row = $1
            WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $2
              AND rc.body::jsonb ? 'field'
              AND NOT (re.type = 'deletion.confirmed' AND EXISTS (
-                SELECT 1 FROM deletions cd JOIN content ct ON ct.path = 'target'
+                SELECT 1 FROM deletions cd JOIN log_content ct ON ct.path = 'target'
                   AND ct.body::jsonb ->> 'deletion' = cd.id
-                JOIN events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
+                JOIN log_events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
                 WHERE cd.confirmed_seq = re.seq AND cd.state = 'cancelled' AND ce.op <= $2))
          ) g
          ORDER BY g.event, g.field, g.k, g.op DESC, g.gseq DESC`,
@@ -1049,9 +1049,9 @@ const giverStates = (
         body: string;
         t: string;
       }>(
-        `SELECT b.seq, b.op, sp.path, sp.body, t.body AS t FROM events b
-           JOIN content t ON t.seq = b.seq AND t.path = 'target' AND t.body IS NOT NULL
-           JOIN content sp ON sp.seq = b.seq AND sp.path ~ '^span/existence/[0-9]+$' AND sp.body IS NOT NULL
+        `SELECT b.seq, b.op, sp.path, sp.body, t.body AS t FROM log_events b
+           JOIN log_content t ON t.seq = b.seq AND t.path = 'target' AND t.body IS NOT NULL
+           JOIN log_content sp ON sp.seq = b.seq AND sp.path ~ '^span/existence/[0-9]+$' AND sp.body IS NOT NULL
          WHERE b.type = 'write.base' AND b.target_row = $1 AND b.op = $2
            AND t.body::jsonb ->> 'intent' = 'revoke'`,
         [ENTITY, Number(c.rec_from)],
@@ -1087,7 +1087,7 @@ const giverStates = (
       if (out === "kept") return out;
       for (const c of lent) {
         const own = (
-          await tx.query<{ op: unknown }>("SELECT op FROM events WHERE seq = $1", [
+          await tx.query<{ op: unknown }>("SELECT op FROM log_events WHERE seq = $1", [
             Number(c.src_event),
           ])
         ).rows[0]?.op;

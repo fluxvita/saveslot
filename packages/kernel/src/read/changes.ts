@@ -344,7 +344,7 @@ export async function changesInTx(
     if (touched.rows.length > 0) {
       const r = await tx.query<Cell>(
         `SELECT row_id, field_id, ${interval}, rec_from, rec_to, intent, src_event,
-           (SELECT e.op FROM events e WHERE e.seq = v.src_event) AS src_op, revoked, no_value,
+           (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op, revoked, no_value,
            ${cellWithheld("v", withholding)} AS withheld, ${cellGiver("v", withholding)} AS giver,
            ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${columns.join(", ")}
          FROM ${versions} v

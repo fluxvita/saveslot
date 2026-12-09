@@ -73,7 +73,7 @@ const text = (x: unknown) => JSON.stringify(x);
 const sourceOf = (words: string) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ source_id: string; seq: unknown }>(
-      `SELECT so.source_id, so.seq FROM sources so JOIN content c ON c.seq = so.seq
+      `SELECT so.source_id, so.seq FROM sources so JOIN log_content c ON c.seq = so.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${words}%`],
     );
@@ -179,7 +179,7 @@ const revokeCells = (entity: string, op: number) =>
     ).rows[0]?.t;
     const r = await tx.query<{ rec_from: number; vf: string; vt: string | null }>(
       `SELECT v.rec_from::int AS rec_from, v.valid_from::text AS vf, v.valid_to::text AS vt
-       FROM "${t}" v JOIN events e ON e.seq = v.src_event
+       FROM "${t}" v JOIN log_events e ON e.seq = v.src_event
        WHERE v.row_id = $1 AND v.field_id = 'existence' AND v.revoked AND e.op = $2`,
       [entity, op],
     );
@@ -496,7 +496,7 @@ describe("changes: the existence entry, a revocation, an insert and an open end 
 const fieldIds = (name: string): Promise<string[]> =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ body: string }>(
-      `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+      `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.state = 'current'`,
     );
     const ids: string[] = [];
@@ -540,7 +540,7 @@ const giverStates = (
       day: string,
     ): Promise<boolean> => {
       const base = await tx.query<{ path: string; body: string | null }>(
-        "SELECT path, body FROM content WHERE seq = $1 AND path IN ('target', 'valid_sources', $2)",
+        "SELECT path, body FROM log_content WHERE seq = $1 AND path IN ('target', 'valid_sources', $2)",
         [event, `sources/${field}/${k}`],
       );
       const at = (p: string) => {
@@ -556,14 +556,14 @@ const giverStates = (
         return false;
       const head = (
         await tx.query<{ h: number | null }>(
-          "SELECT max(seq)::int AS h FROM events WHERE type = 'write.head' AND seq < $1",
+          "SELECT max(seq)::int AS h FROM log_events WHERE type = 'write.head' AND seq < $1",
           [event],
         )
       ).rows[0]?.h;
       if (head === null || head === undefined) return false;
       const valid = (
         await tx.query<{ body: string | null }>(
-          "SELECT body FROM content WHERE seq = $1 AND path = $2",
+          "SELECT body FROM log_content WHERE seq = $1 AND path = $2",
           [head, `ops/${i}/valid`],
         )
       ).rows[0]?.body;
@@ -618,17 +618,17 @@ const giverStates = (
            SELECT b.seq AS event, split_part(sp.path, '/', 2) AS field,
                   split_part(sp.path, '/', 3)::int AS k, b.op, fx.body::jsonb ->> 'status' AS status,
                   sp.body::jsonb -> 'valid' AS valid, b.seq AS gseq, sp.path AS gpath
-           FROM events b
-           JOIN content sp ON sp.seq = b.seq AND sp.path ~ '^span/f[0-9]+/[0-9]+$'
+           FROM log_events b
+           JOIN log_content sp ON sp.seq = b.seq AND sp.path ~ '^span/f[0-9]+/[0-9]+$'
              AND sp.body IS NOT NULL
-           LEFT JOIN content fx ON fx.seq = b.seq AND fx.path = 'fields/' || substring(sp.path FROM 6)
+           LEFT JOIN log_content fx ON fx.seq = b.seq AND fx.path = 'fields/' || substring(sp.path FROM 6)
            WHERE b.type = 'write.base' AND b.target_row = $1 AND b.op <= $2
            UNION ALL
            SELECT b.seq, rc.body::jsonb ->> 'field', (rc.body::jsonb ->> 'k')::int, re.op,
                   rc.body::jsonb ->> 'status', rc.body::jsonb -> 'valid', rc.seq, rc.path
-           FROM events re
-           JOIN content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
-           JOIN events b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
+           FROM log_events re
+           JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+           JOIN log_events b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
              AND b.type = 'write.base' AND b.target_row = $1
            WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $2
              AND rc.body::jsonb ? 'field'
@@ -673,14 +673,14 @@ const giverStates = (
         if (c.src_event === null || c.src_field === null) continue;
         const b = await tx.query<{ seq: unknown; path: string; body: string | null }>(
           `SELECT g.seq, g.path, g.body FROM (
-             (SELECT rc.seq, rc.path, rc.body, 1 AS o FROM content rc JOIN events re ON re.seq = rc.seq
+             (SELECT rc.seq, rc.path, rc.body, 1 AS o FROM log_content rc JOIN log_events re ON re.seq = rc.seq
               WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= $1
                 AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
                 AND (rc.body::jsonb ->> 'event')::bigint = $2 AND rc.body::jsonb ->> 'field' = $3
                 AND (rc.body::jsonb ->> 'k')::int = $4
               ORDER BY rc.seq DESC LIMIT 1)
              UNION ALL
-             (SELECT seq, path, body, 2 AS o FROM content
+             (SELECT seq, path, body, 2 AS o FROM log_content
               WHERE seq = $2 AND path = 'span/' || $3 || '/' || $4::text)
            ) g ORDER BY g.o LIMIT 1`,
           [Number(c.rec_from), Number(c.src_event), c.src_field, c.src_k ?? 0],
@@ -718,7 +718,7 @@ const giverStates = (
           // Just before the revoke's own operation, not a later one that recorded its cell again
           // (03-deletion «版本表»: "the cells that gave that end just before the revoke").
           const own = (
-            await tx.query<{ op: unknown }>("SELECT op FROM events WHERE seq = $1", [
+            await tx.query<{ op: unknown }>("SELECT op FROM log_events WHERE seq = $1", [
               Number(c.src_event),
             ])
           ).rows[0]?.op;
@@ -1247,7 +1247,7 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const after = await s.store.read(async (tx) => {
         const written = (
           await tx.query<{ b: number }>(
-            "SELECT min(seq)::int AS b FROM events WHERE type = 'write.base' AND seq > $1",
+            "SELECT min(seq)::int AS b FROM log_events WHERE type = 'write.base' AND seq > $1",
             [n.seq],
           )
         ).rows[0]?.b;
