@@ -609,6 +609,21 @@ describe("list with include_profiles (04-contract §10 «`catalog`»)", () => {
     expect(listed(p2)["settings"]).toEqual({ rows: 0 });
   });
 
+  it("an empty slot: listed as without include_profiles", async () => {
+    await schemaDraft(s.store, ctx(), {
+      document: { slot: "empty", base_version: null, timezone: "UTC", tables: [] },
+    });
+    const plain = await c({});
+    const withProfiles = await c({ include_profiles: true });
+    const shape = (r: Record<string, unknown>) =>
+      (r["slots"] as { slot: string; tables: { table: string }[] }[]).map((x) => [
+        x.slot,
+        x.tables.map((t) => t.table),
+      ]);
+    expect(shape(withProfiles)).toEqual(shape(plain));
+    expect(withProfiles["total"]).toBe(plain["total"]);
+  });
+
   it("include_profiles not a boolean: malformed; not taken at the table or schema level", async () => {
     expect(await refused({ include_profiles: "yes" })).toEqual({
       code: "invalid_argument",
