@@ -117,7 +117,7 @@ export interface RowEventsOptions {
    * Of an operation's head event, read only the blocks outside `ops/` and those of the row's own
    * ops (`ops/<i>/…`, `i` from the row's `write.base` of that operation): a row written by a
    * request of many ops does not read every op's blocks (#500). A head with no `write.base` of the
-   * row is read whole. For a caller that reads only its own ops of a head (`decodeRecords`).
+   * row, or with one that has no `op_index` (written by a `resolve`), is read whole. For a caller that reads only its own ops of a head (`decodeRecords`).
    */
   readonly ownOpsOnly?: boolean;
 }
@@ -227,20 +227,25 @@ export async function rowEvents(
         .map((e) => e.header.op),
     ),
   ];
-  // A head's own ops: the op index of each `write.base` of the row in that operation.
-  const own = new Map<number, Set<number>>();
+  // A head's own ops: the op index of each `write.base` of the row in that operation. One with no
+  // `op_index` (a `resolve` writes it, 09 §5.7 `write.base`) names no op: that head is read whole.
+  const own = new Map<number, Set<number> | "whole">();
   if (o.ownOpsOnly === true)
     for (const e of rowOwn)
       if (e.header.type === "write.base") {
-        const i = (e.blocks["target"] as { op_index?: number } | undefined)?.op_index ?? 0;
+        const i = (e.blocks["target"] as { op_index?: number } | undefined)?.op_index;
         const op = e.header.op ?? e.header.seq;
-        own.set(op, (own.get(op) ?? new Set()).add(i));
+        const had = own.get(op);
+        if (i === undefined || had === "whole") own.set(op, "whole");
+        else own.set(op, (had ?? new Set<number>()).add(i));
       }
   const paths =
     o.ownOpsOnly === true
       ? ops.flatMap((op) => {
           const is = op === undefined ? undefined : own.get(op);
-          return is === undefined ? [`${op}|%`] : [...is].map((i) => `${op}|ops/${i}/%`);
+          return is === undefined || is === "whole"
+            ? [`${op}|%`]
+            : [...is].map((i) => `${op}|ops/${i}/%`);
         })
       : undefined;
   const heads = ops.length === 0 ? [] : await eventsAt(tx, "seq = ANY($1)", [ops], o, paths);

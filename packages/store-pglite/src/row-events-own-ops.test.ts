@@ -8,6 +8,7 @@ import {
   createOpsContext,
   createTenant,
   type ReadTx,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -153,6 +154,117 @@ describe("a row's head event blocks", () => {
       expect(listed in seen.whole).toBe(false);
       expect(listed in seen.own).toBe(false);
       expect(seen.own).toEqual(ownOf(seen.whole, i));
+    },
+    T,
+  );
+});
+
+describe("a row written by a resolve after requests of many ops", () => {
+  let r: ReusableStore;
+  beforeAll(async () => {
+    r = await openReusable("saveslot-row-events-resolve-");
+  }, T);
+  afterAll(async () => {
+    await r?.close();
+  }, T);
+
+  it(
+    "a write.base with no op_index (09 §5.7: a resolve writes it): its head read whole, the row's events as the whole read gives them",
+    async () => {
+      await createTenant(r.store, ctx());
+      await schemaDraft(r.store, ctx(), {
+        document: {
+          slot: "shop",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "orders",
+              kind: "base",
+              description: "an order",
+              time: { type: "none" },
+              fields: [
+                { name: "origin", type: "text", description: "the source system" },
+                { name: "external_id", type: "text", description: "its ID there" },
+                { name: "total", type: "integer", description: "the total" },
+              ],
+              external_key: ["origin", "external_id"],
+            },
+          ],
+        },
+      });
+      const byKey = (total: (i: number) => number) => ({
+        sv: 1,
+        ops: Array.from({ length: OPS }, (_, i) => ({
+          intent: "update",
+          table: "orders",
+          external_key: { origin: "shop", external_id: `o-${i}` },
+          set: { total: total(i) },
+        })),
+      });
+      const first = (await write(
+        r.store,
+        ctx(),
+        byKey((i) => i),
+      )) as Any;
+      expect(first.status).toBe("saved");
+      const i = 77;
+      const row = first.ops[i].target.row as string;
+      // Changed since: the next request by key, which names no version, meets it as a conflict.
+      const between = (await write(r.store, ctx(), {
+        sv: 1,
+        ops: [
+          { intent: "update", table: "orders", row, ver: first.ops[i].ver, set: { total: -1 } },
+        ],
+      })) as Any;
+      expect(between.status).toBe("saved");
+      const again = (await write(
+        r.store,
+        ctx(),
+        byKey((j) => j + 1000),
+      )) as Any;
+      // The row's op met the change as a conflict: its candidate's item.
+      const itemId = again.ops[i].fields.total.item as string;
+      const item = (again.pending as Any[] | undefined)?.find((p) => p.id === itemId);
+      expect(item).toBeDefined();
+      const taken = (await resolve(r.store, ctx(), {
+        id: item.id,
+        decision: "take_candidate",
+        item_ver: item.item_ver,
+      } as never)) as Any;
+      expect(taken.write).toBeDefined();
+      const tableId = (
+        await r.store.read((tx: ReadTx) =>
+          tx.query<{ table_id: string }>("SELECT table_id FROM row_origins WHERE row_id = $1", [
+            row,
+          ]),
+        )
+      ).rows[0]?.table_id as string;
+      const [whole, own] = await r.store.read(async (tx: ReadTx) => [
+        await rowEvents(tx, tableId, row),
+        await rowEvents(tx, tableId, row, { ownOpsOnly: true }),
+      ]);
+      // A write.base of the row with no op_index: the resolve's.
+      const unindexed = whole.filter(
+        (e) =>
+          e.header.type === "write.base" &&
+          (e.blocks["target"] as { op_index?: number }).op_index === undefined,
+      );
+      expect(unindexed.length).toBeGreaterThan(0);
+      const resolveHeads = unindexed.map((e) => e.header.op);
+      // Its head is the resolve's `item.resolved`, which holds no `ops/` block today: reading it
+      // whole and reading it as op 0 give the same. Read whole all the same, as a write.base with
+      // no op_index names no op; were such a head to hold ops/ blocks, this would say so first.
+      const resolveHeadPaths = whole
+        .filter((e) => resolveHeads.includes(e.header.seq as never))
+        .flatMap((e) => Object.keys(e.blocks));
+      expect(resolveHeadPaths.length).toBeGreaterThan(0);
+      expect(resolveHeadPaths.filter((p) => p.startsWith("ops/"))).toEqual([]);
+      for (const op of resolveHeads) {
+        const a = whole.find((e) => e.header.seq === op);
+        const b = own.find((e) => e.header.seq === op);
+        expect(b).toEqual(a);
+      }
     },
     T,
   );
