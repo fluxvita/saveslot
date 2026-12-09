@@ -162,6 +162,7 @@ describe("the server mode's configuration", () => {
       ["ftp://channels.internal/", "not an http(s):// URL"],
       ["http://user:pw@channels.internal/", "has a user or password"],
       ["http://channels.internal/#x", "has a fragment"],
+      ["https://channels.internal?x=1", "has a query"],
     ] as const) {
       expect(problems({ ...GOOD, ...linked, SAVESLOT_LINKED_PROVIDER_URL: url })).toEqual([
         { kind: "malformed", variable: "SAVESLOT_LINKED_PROVIDER_URL", what },

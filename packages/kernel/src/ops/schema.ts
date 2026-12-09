@@ -311,7 +311,8 @@ export async function schemaDraft(
       },
       {
         type: "schema.compiled",
-        // 2 when it uses the slot's description (09 §5.5), else 1 with the bytes it always had.
+        // 3 when the definition has a linked table or the change re-points one, else 2 when it uses
+        // the slot's description (09 §5.5), else 1 with the bytes it always had.
         v: compiledEventVersion(compiled, result.changes),
         slot: slotId,
         blocks: {

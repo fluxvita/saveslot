@@ -373,7 +373,10 @@ const LINKED_VARIABLES = [
   "SAVESLOT_LINKED_PROVIDER_KEY_FILE",
 ] as const;
 
-/** A provider's internal address: http or https, no user, password or fragment. */
+/**
+ * A provider's internal address: http or https, no user, password, query or fragment (a call's
+ * name is appended to its path, 02 «调用与形状»).
+ */
 function providerUrl(text: string): string {
   let u: URL;
   try {
@@ -384,6 +387,7 @@ function providerUrl(text: string): string {
   if (u.protocol !== "https:" && u.protocol !== "http:") throw new Bad("not an http(s):// URL");
   if (u.username !== "" || u.password !== "") throw new Bad("has a user or password");
   if (u.hash !== "") throw new Bad("has a fragment");
+  if (u.search !== "") throw new Bad("has a query");
   return u.toString().replace(/\/+$/, "");
 }
 
