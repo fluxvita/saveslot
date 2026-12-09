@@ -288,6 +288,8 @@ class Replay {
   readonly regs = new Map<string, Registration[]>();
   readonly reverts: RevertResult[] = [];
   readonly revertRecords = new Map<OpNumber, RevertEntry[]>();
+  /** An undo awaiting confirmation: the items its write gives, as `assignIndices` numbers them. */
+  readonly awaitingWritten = new Map<OpNumber, Item[]>();
   readonly revertStatus = new Map<OpNumber, RevertResult["status"]>();
   readonly rejectedRevoked = new Set<OpNumber>();
   readonly mergeBases = new Map<OpNumber, { mergeBase: OpNumber }>();
@@ -2416,6 +2418,23 @@ class Replay {
     });
     this.revertStatus.set(n, status);
     if (!this.revertRecords.has(n)) this.revertRecords.set(n, [...record]);
+    if (status === "awaiting") {
+      // An undo awaiting confirmation: its write.base gives its items, awaiting, under the indices
+      // they would have in effect. They are not contributions now, but those indices are the
+      // write's own (09 §5.7: an original item keeps its index and, once a contribution again, is
+      // reused, never numbered anew), so they are recorded with the write (`recordOp`).
+      const groups = new Map<string, Item[]>();
+      for (const it of fresh) {
+        const key = etKey(it.event, it.target);
+        groups.set(key, [...(groups.get(key) ?? []), it]);
+      }
+      this.awaitingWritten.set(
+        n,
+        [...groups.values()].flatMap((g) =>
+          g[0] === undefined ? [] : this.assignIndices(g[0].event, g[0].target, g),
+        ),
+      );
+    }
     if (status !== "applied") return;
     // Step 7: no write-back when nothing in R is still a contribution or every range is empty.
     for (const { key, reg } of registrations)
@@ -2637,6 +2656,9 @@ class Replay {
     // Items as last given that are no longer items and were not deleted: `dropped`.
     {
       const present = new Set(this.items.map(refKey));
+      // An undo still awaiting confirmation: its items are given, awaiting, not dropped.
+      for (const [op, xs] of this.awaitingWritten)
+        if (this.revertStatus.get(op) === "awaiting") for (const x of xs) present.add(refKey(x));
       // Every index the log has given: one given only by a cancelled deletion was restated as
       // dropped by the cancellation.
       for (const [et, hist] of this.rec.history) {
@@ -2709,7 +2731,11 @@ class Replay {
     const rec = this.rec;
     rec.judged.add(o.op);
     const groups = new Map<string, Item[]>();
-    for (const x of this.items) {
+    const awaiting = (this.awaitingWritten.get(o.op) ?? []).map((x) => ({
+      ...x,
+      status: "awaiting" as const,
+    }));
+    for (const x of [...this.items, ...awaiting]) {
       if (x.op !== o.op) continue;
       const key = etKey(x.event, x.target);
       groups.set(key, [...(groups.get(key) ?? []), x]);
