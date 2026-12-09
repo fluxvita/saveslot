@@ -815,10 +815,11 @@ export async function asOfInTx(
         toWithheld: boolean;
       }[] = [];
       for (const [i, s] of segments.entries()) {
-        const { fromWithheld, toWithheld } = ends[i] as (typeof ends)[number];
-        // Nothing left: no value given and no start, only an end that would draw the removed
-        // write's range again (§2).
-        if (fromWithheld && Object.values(s.values).every((x) => x === null)) {
+        const { fromWithheld, toWithheld, ownFromWithheld } = ends[i] as (typeof ends)[number];
+        // Nothing left: no value given and no start of its own, only an end that would draw the
+        // removed write's range again (§1, §2): judged by the stretch's own item, not by the point,
+        // since its start given by a neighbour would still show where the removed write began.
+        if (ownFromWithheld && Object.values(s.values).every((x) => x === null)) {
           partial = true;
           continue;
         }

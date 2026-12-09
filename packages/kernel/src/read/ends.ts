@@ -90,6 +90,7 @@ function vote(
   revokes: readonly EndCell[],
   p: string | null,
   start: boolean,
+  bySide = false,
 ): boolean | undefined {
   const before = p === null ? undefined : cells.find((c) => c.vt === p);
   const after = p === null ? undefined : cells.find((c) => c.vf === p);
@@ -106,9 +107,13 @@ function vote(
   // to it, so where either cell states it from content kept, it is given (a day kept content shows
   // already is not withheld again next to it); withheld only where every cell stating it has it
   // withheld (03-deletion «版本表»).
+  // `bySide`: the stretch's own item decides where it states the end, for whether a stretch is
+  // listed at all (the decision on interval ends, §1, §2).
   const stated: boolean[] = [];
-  if (own !== undefined && endsAt(own, start ? "from" : "to", p))
+  if (own !== undefined && endsAt(own, start ? "from" : "to", p)) {
+    if (bySide) return withheld(own, start ? "from" : "to");
     stated.push(withheld(own, start ? "from" : "to"));
+  }
   if (other !== undefined && endsAt(other, start ? "to" : "from", p))
     stated.push(withheld(other, start ? "to" : "from"));
   if (stated.length > 0) return stated.every((x) => x);
@@ -125,12 +130,13 @@ function rowEndWithheld(
   cells: readonly EndCell[],
   p: string | null,
   start: boolean,
+  bySide = false,
 ): boolean {
   const revokes = cells.filter((c) => c.field_id === "existence" && c.revoked === true);
   const votes: boolean[] = [];
   for (const f of t.fields) {
     const mine = cells.filter((c) => c.field_id === f.id);
-    const v = vote(mine, revokes, p, start);
+    const v = vote(mine, revokes, p, start, bySide);
     if (v !== undefined) votes.push(v);
   }
   // Existence: a revoke's own end, where the stretch meets its gap; where the gap's end there is not
@@ -294,14 +300,19 @@ function underVotes(cells: readonly EndCell[], p: string, side: "from" | "to"): 
   return out;
 }
 
-/** For each stretch, whether its start and its end are withheld. */
+/**
+ * For each stretch, whether its start and its end are withheld (by the point), and whether its
+ * start is withheld as its own item gives it (`ownFromWithheld`, for whether it is listed).
+ */
 export function stretchEnds(
   t: CompiledBaseTable,
   cells: readonly EndCell[],
   stretches: readonly { readonly from: string; readonly to: string | null }[],
-): { fromWithheld: boolean; toWithheld: boolean }[] {
+): { fromWithheld: boolean; toWithheld: boolean; ownFromWithheld: boolean }[] {
   return stretches.map((s) => ({
     fromWithheld: rowEndWithheld(t, cells, s.from, true),
     toWithheld: rowEndWithheld(t, cells, s.to, false),
+    // The start as the stretch's own item gives it: whether the stretch is listed at all.
+    ownFromWithheld: rowEndWithheld(t, cells, s.from, true, true),
   }));
 }
