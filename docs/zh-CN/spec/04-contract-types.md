@@ -587,6 +587,8 @@ interface LinkedRead {
   range?: { from: Instant; to?: Instant };
   /** 调用方没给业务时间条件，range 是缺省窗口：这么多小时；时间字段是日期的表，range 是按它取的整日（契约「读外部只读表」）。 */
   default_window_hours?: number;
+  /** 为从它算出的派生表整张取回、不限时间（`sql` 经由派生表读它时）；这时没有 range。 */
+  whole?: true;
   /** 提供方给这个调用方过滤掉的部分：范围、扣下的字段（这张表的字段名）与原因，不给值。 */
   filtered?: Array<{ from?: Instant; to?: Instant; fields?: FieldName[]; reason: UntrustedText; reason_truncated?: true }>;
 }

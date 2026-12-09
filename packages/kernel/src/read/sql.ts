@@ -170,6 +170,7 @@ export interface LinkedSqlFetch {
     readonly table: string;
     readonly range?: { readonly from: Instant; readonly to?: Instant };
     readonly default_window_hours?: number;
+    readonly whole?: true;
     readonly filtered?: readonly Readonly<Record<string, unknown>>[];
   };
 }

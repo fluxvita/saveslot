@@ -586,6 +586,8 @@ interface LinkedRead {
   range?: { from: Instant; to?: Instant };
   /** The caller gave no business time condition, and range is the default window: this many hours; on a table whose time field is a date, range is the whole days they make (the contract's "Reading linked tables"). */
   default_window_hours?: number;
+  /** Fetched whole, with no time range, for a derived table computed from it (`sql` reading it through the derived table); range is then absent. */
+  whole?: true;
   /** What the provider filtered out for this caller: the stretches, the fields withheld (the table's field names), and why; never the values. */
   filtered?: Array<{ from?: Instant; to?: Instant; fields?: FieldName[]; reason: UntrustedText; reason_truncated?: true }>;
 }

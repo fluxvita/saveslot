@@ -819,6 +819,7 @@ export async function sql(
         ...(r.defaultWindowHours !== undefined
           ? { default_window_hours: r.defaultWindowHours }
           : {}),
+        ...(r.whole === true ? { whole: true } : {}),
         ...(f.filtered.length > 0 ? { filtered: f.filtered.map((x) => ({ ...x })) } : {}),
       },
     });
