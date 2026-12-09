@@ -8,6 +8,13 @@ import { CONNECTOR_CORE, EXCLUDED, outsideTheList, TESTED, testFilesOf } from ".
 
 const REPO = resolve(import.meta.dirname, "..");
 
+/**
+ * A test file that asks for a PostgreSQL server: a cell of one, a test run only when the backend
+ * under test is PostgreSQL, or the server's address.
+ */
+const ASKS_FOR_POSTGRES =
+  /testCell\(|TEST_BACKEND"?\]?\s*[!=]==?\s*"postgres"|"postgres"\s*[!=]==?\s*[\w.[\]"]*TEST_BACKEND|SAVESLOT_TEST_POSTGRES_URL/;
+
 describe("the run on PostgreSQL", () => {
   it("leaves out files that exist, are tests of what it runs, and each for a reason", () => {
     expect(EXCLUDED.length).toBeGreaterThan(0);
@@ -22,20 +29,38 @@ describe("the run on PostgreSQL", () => {
     }
   });
 
-  it("runs every test file that asks for a PostgreSQL server (testCell), or none would run it", () => {
-    const asking = execFileSync("git", ["grep", "-l", "testCell(", "--", "packages/*.test.ts"], {
+  it("runs every test file that asks for a PostgreSQL server, or none would run it", () => {
+    const asking = execFileSync("git", ["ls-files", "--", "packages/*.test.ts"], {
       cwd: REPO,
       encoding: "utf8",
     })
       .split("\n")
-      .filter((f) => f !== "");
+      .filter((f) => f !== "" && ASKS_FOR_POSTGRES.test(readFileSync(resolve(REPO, f), "utf8")));
     expect(asking.length).toBeGreaterThan(0);
     const missing = asking.filter(
-      (f) => !TESTED.some((dir) => f === dir || f.startsWith(`${dir}/`)),
+      (f) =>
+        !TESTED.some((dir) => f === dir || f.startsWith(`${dir}/`)) &&
+        !EXCLUDED.some((x) => x.file === f),
     );
     // Add each to TESTED in scripts/test-postgres.ts: without a server the file is skipped, so
     // only the run on PostgreSQL runs it.
     expect(missing).toEqual([]);
+  });
+
+  it("takes a file for one asking for a PostgreSQL server by each way a file asks", () => {
+    for (const asks of [
+      "const cell = testCell(root);",
+      'describe.skipIf(TEST_BACKEND !== "postgres")("on PostgreSQL", () => {});',
+      'if (TEST_BACKEND === "postgres") return;',
+      'it.runIf("postgres" === TEST_BACKEND)("x", () => {});',
+      'process.env["SAVESLOT_TEST_BACKEND"] === "postgres"',
+      'const url = process.env["SAVESLOT_TEST_POSTGRES_URL"] ?? "";',
+    ]) {
+      expect(ASKS_FOR_POSTGRES.test(asks), asks).toBe(true);
+    }
+    for (const not of ['describe.skipIf(TEST_BACKEND !== "pglite")', "TEST_BACKEND"]) {
+      expect(ASKS_FOR_POSTGRES.test(not), not).toBe(false);
+    }
   });
 
   it("is a script of the repository: pnpm test:postgres, and connector-core's alone", () => {

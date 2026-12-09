@@ -4,11 +4,14 @@
 // after its buffered reads are written and its high water moved up to the log's end (§8).
 //
 // A storage format upgrade that fails on opening (`upgrade_failed`: a statement of the step, or its
-// proof) is remembered by tenant, in this process only (§8 «升级机制», its failures): until the
-// back-off (`nextRetryDelay`) has passed, a use of that tenant is refused with the same error, before
-// it takes a place and without opening the storage, and the first refused in each wait is told
-// (`onUpgradeBackoff`). Then the next use opens it again, and with it the step; opened, the tenant
-// is forgotten. Any other failure of an opening is not remembered.
+// proof) is remembered by tenant, with the storage it failed on, in this process only (§8 «升级机制»,
+// its failures): until the back-off (`nextRetryDelay`) has passed, a use of that tenant is refused
+// with the same error, before it takes a place and without opening the storage, and the first refused
+// in each wait is told (`onUpgradeBackoff`). Then the next use opens it again, and with it the step;
+// opened, the tenant is forgotten. Forgotten too when the directory names another storage for the
+// tenant (an import's swap, a rebuild into a new database): that one has not failed. A clock set
+// back before the failure ends the wait, so that it never outlasts the back-off. Any other failure
+// of an opening is not remembered.
 //
 // A tenant is lent, never handed over: `use` runs a function with the open tenant and does not close
 // it meanwhile. `exclusive` waits for the uses in progress, holds new ones back, closes the tenant
@@ -307,6 +310,8 @@ interface UpgradeFailure {
   /** The storage whose upgrade failed. */
   readonly ref: TenantEntry["ref"];
   readonly delayMs: number;
+  /** When it failed (`now`): a clock set back before it ends the wait. */
+  readonly failedAt: string;
   readonly nextAt: string;
   /** The first refusal of this wait was told. */
   told: boolean;
@@ -564,7 +569,7 @@ export class TenantPool {
     try {
       // An upgrade that failed and is waiting out its back-off: refused before taking a place.
       if (slot.opening === undefined && !slot.place) {
-        const refused = this.#backingOff(tenant);
+        const refused = this.#backingOff(tenant, entry?.ref);
         if (refused !== undefined) throw refused.error;
       }
       if (slot.opening === undefined && !slot.place) {
@@ -1115,7 +1120,7 @@ export class TenantPool {
    * the last; an opening that succeeds forgets the tenant.
    */
   async #openStore(tenant: TenantId, ref: TenantEntry["ref"]): Promise<TenantStore> {
-    const refused = this.#backingOff(tenant);
+    const refused = this.#backingOff(tenant, ref);
     if (refused !== undefined) throw refused.error;
     try {
       const store = await this.options.backend.open(ref, {});
@@ -1123,12 +1128,18 @@ export class TenantPool {
       return store;
     } catch (e) {
       if ((e as { code?: unknown } | null)?.code === "upgrade_failed") {
-        const delayMs = nextRetryDelay(this.#upgradeFailed.get(tenant)?.delayMs ?? null);
+        // Doubled from the last failure of the same storage; another storage starts again.
+        const last = this.#upgradeFailed.get(tenant);
+        const delayMs = nextRetryDelay(
+          last !== undefined && sameRef(last.ref, ref) ? last.delayMs : null,
+        );
+        const failedAt = this.#now();
         this.#upgradeFailed.set(tenant, {
           error: e,
           ref,
           delayMs,
-          nextAt: new Date(Date.parse(this.#now()) + delayMs).toISOString(),
+          failedAt,
+          nextAt: new Date(Date.parse(failedAt) + delayMs).toISOString(),
           told: false,
         });
       }
@@ -1136,10 +1147,19 @@ export class TenantPool {
     }
   }
 
-  /** The tenant's failed upgrade while its back-off has not passed, told once a wait; else none. */
-  #backingOff(tenant: TenantId): UpgradeFailure | undefined {
+  /**
+   * The tenant's failed upgrade while its back-off has not passed, told once a wait; else none.
+   * With the storage the directory names now (when known): a failure of another one is forgotten.
+   */
+  #backingOff(tenant: TenantId, ref: TenantEntry["ref"] | undefined): UpgradeFailure | undefined {
     const f = this.#upgradeFailed.get(tenant);
-    if (f === undefined || Date.parse(this.#now()) >= Date.parse(f.nextAt)) return undefined;
+    if (f === undefined) return undefined;
+    if (ref !== undefined && !sameRef(f.ref, ref)) {
+      this.#upgradeFailed.delete(tenant);
+      return undefined;
+    }
+    const now = Date.parse(this.#now());
+    if (now >= Date.parse(f.nextAt) || now < Date.parse(f.failedAt)) return undefined;
     if (!f.told) {
       f.told = true;
       try {

@@ -2,13 +2,16 @@
 // «升级机制», its failures): remembered by tenant; until its back-off has passed, a use is refused
 // with the same error, without opening the storage or taking a place, and the first refused in each
 // wait is told; then the next use opens it again; the back-off doubles while it keeps failing and is
-// forgotten once the tenant opens. Any other failure of an opening is not remembered. The backend's
+// forgotten once the tenant opens, or once the directory names another storage for the tenant. A clock
+// set back before the failure ends the wait. Any other failure of an opening is not remembered. The backend's
 // upgrade is stood in for: the step itself is the backends' own tests'. Fictional IDs.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createOpsContext,
+  createTenant,
   readTail,
   type StorageBackend,
   type TenantRef,
@@ -18,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import type { TenantId } from "./control-plane.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
-import { createServerTenant } from "./server-tenant.ts";
+import { createServerTenant, databaseOf } from "./server-tenant.ts";
 import { TenantPool, type TenantPoolOptions } from "./tenant-pool.ts";
 
 const T = 120_000;
@@ -157,6 +160,69 @@ describe("TenantPool: a storage format upgrade that failed", () => {
       h.clock = at(60_000 + 120_000 + 1);
       await expect(use(t)).rejects.toBe(later);
       expect(h.told.at(-1)?.nextAt).toBe(at(60_000 + 120_000 + 60_000));
+      await pool.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "the directory naming another storage for the tenant during the wait (an import's swap): that one opened, not refused",
+    async () => {
+      const t = await tenant();
+      const { h, pool, use } = harness();
+      const failure = upgradeFailed({ sqlState: "55P03" });
+      h.next.push(failure);
+      await expect(use(t)).rejects.toBe(failure);
+      // Another database for the tenant, its genesis written at another time, swapped in.
+      const entry = await cp.tenant(t);
+      if (entry === undefined) throw new Error("the tenant is in the directory");
+      const staging = `${databaseOf(t)}_staging`;
+      const s = await realBackend.open(
+        { kind: "postgres", cell: CELL, database: staging },
+        { create: true },
+      );
+      const later = "2026-12-07T11:00:00.000Z";
+      try {
+        await createTenant(
+          s,
+          createOpsContext({
+            tenant: t,
+            actor: entry.owner,
+            trigger: null,
+            task: null,
+            visibility: { kind: "all" },
+            idempotency_key_window: 0,
+            idempotency_window: 0,
+            now: later,
+            confirmation: null,
+          }),
+        );
+      } finally {
+        await s.close();
+      }
+      await cp.setStaging(t, staging);
+      await cp.swapInStaging(t);
+      // Within the minute, the new database is opened: its upgrade has not failed.
+      h.clock = at(10_000);
+      expect((await use(t))?.at).toBe(later);
+      expect([h.asked, h.told]).toEqual([2, []]);
+      await pool.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a clock set back before the failure: the wait ends, the next use opens again",
+    async () => {
+      const t = await tenant();
+      const { h, pool, use } = harness();
+      const failure = upgradeFailed({ sqlState: "53100" });
+      h.clock = at(10_000);
+      h.next.push(failure);
+      await expect(use(t)).rejects.toBe(failure);
+      h.clock = at(9_999);
+      expect(await use(t)).toBeDefined();
+      expect(h.asked).toBe(2);
       await pool.closeAll();
     },
     T,
