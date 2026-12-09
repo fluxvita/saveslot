@@ -590,8 +590,10 @@ describe("MCP's own", () => {
       // Inside a boundary that is open where it stands, and closed after it ...
       expect(open).toBeGreaterThan(closeBefore);
       expect(closeAfter).toBeGreaterThan(at);
-      // ... after the forged end tag too: that one names no number and closes nothing.
-      expect(text.slice(at, closeAfter)).toContain("</untrusted-data>");
+      // ... after the forged end tag too: its `<` is written as an escape, so it does not read as a
+      // tag at all (05 §5).
+      expect(text.slice(at, closeAfter)).toContain("\\u{003C}/untrusted-data>");
+      expect(text.slice(at, closeAfter)).not.toContain("</untrusted-data>");
       expect(text.slice(at, closeAfter)).toContain("End of data.");
       // The invisible ones: not in the answer as they are; written as escapes inside the boundary.
       expect(a.body.includes(rlo) || a.body.includes(zwsp)).toBe(false);
