@@ -206,7 +206,7 @@ describe("revoking a connection in the server mode", () => {
       state: "revoked",
     });
     const tail = await store.read((tx) =>
-      tx.query<{ seq: number }>("SELECT max(seq) AS seq FROM events"),
+      tx.query<{ seq: number }>("SELECT max(seq) AS seq FROM log_events"),
     );
     expect(anchor.highWater).toBe(Number(tail.rows[0]?.seq));
     // The clean-up asked the OAuth tables to drop the connection's refresh tokens.

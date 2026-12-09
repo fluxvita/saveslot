@@ -55,7 +55,7 @@ async function loggedConnection(tx: ReadTx, id: string): Promise<LoggedConnectio
 /** The connections the log has a `principal.revoked` or `principal.scope_changed` of, ascending. */
 async function changedConnections(tx: ReadTx): Promise<string[]> {
   const r = await tx.query<{ body: string }>(
-    `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'principal'
+    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'principal'
       WHERE e.type IN ('principal.revoked', 'principal.scope_changed') AND c.body IS NOT NULL`,
   );
   const ids = new Set(r.rows.map((x) => (JSON.parse(x.body) as { principal: string }).principal));
