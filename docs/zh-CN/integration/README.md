@@ -22,7 +22,7 @@ saveslot 有两种接入方式，按你要接的东西选：
 - 凭证：每个 Agent、每个程序一个，按权限和 slot 范围签发，可以吊销；签发之后可以改它的 slot 范围。
 - 写入（包括连接器用的按来源键写入）、读取、历史、待处理事项的查看与解决。
 - 改结构，写入过的表也可以（加字段、删字段、收紧约束、改精度、换单位：改动确认之后重建这张表）；经 HTTP 和命令行修改 slot 策略。
-- **隐私删除**，按源数据删：先预览，再确认（MCP 上是 `deletion_preview` 与 `deletion_apply`；HTTP 上是 `POST /v1/deletions/preview` 与 `POST /v1/deletions`；命令行上是 `saveslot delete`）。被删的内容随即读不到；宽限期内可以撤回，到期后物理删除。删除与撤回删除要 `saveslot.delete` 权限。
+- **隐私删除**，按源数据删：先预览，再确认（MCP 上是 `deletion_preview` 与 `deletion_apply`；HTTP 上是 `POST /v1/deletions/preview` 与 `POST /v1/deletions`；命令行上是 `saveslot deletion preview` 与 `saveslot deletion apply`）。被删的内容随即读不到；宽限期内可以撤回，到期后物理删除。删除与撤回删除要 `saveslot.delete` 权限。
 - 日志：导出（可以加口令）、`saveslot import` 导入到空租户（从本机模式搬到服务器的办法）、`saveslot verify`。
 
 **还没有的**：
@@ -130,7 +130,7 @@ saveslot reads --connection "MacBook · Claude Code" --since 10m
 ### 6. 停止与清理
 
 ```sh
-saveslot connections revoke "MacBook · Claude Code"
+saveslot connection revoke "MacBook · Claude Code"
 saveslot stop
 ```
 
@@ -242,7 +242,7 @@ curl --unix-socket ~/.saveslot/run/saveslot.sock \
 ### 6. 停止与清理
 
 ```sh
-saveslot connections revoke "账单同步脚本"
+saveslot connection revoke "账单同步脚本"
 saveslot stop
 ```
 
@@ -275,7 +275,7 @@ saveslot connect claude-code --name "iMac · Claude Code" --scope -schema
 
 第一条是只读：只去掉 `write` 不够，剩下的 `schema` 还能新建 slot。第二条让 Agent 能读写、不能新建 slot。
 
-**slot 范围**用 `--slots` 限定。范围外的 slot 对这个凭证和不存在一样。范围之后可以改，不换令牌：`saveslot connections slots "<名字>" <slot>,<slot>`（或 `--all`），HTTP 是 `PATCH /v1/connections/{id}`，请求体 `{"slots": [...]}`，只认用户会话；从这个凭证的下一个请求起生效。要改权限，吊销后换一个名字重新签发：吊销的连接实例名字仍然占用，历史里同一个名字只指一个调用方。
+**slot 范围**用 `--slots` 限定。范围外的 slot 对这个凭证和不存在一样。范围之后可以改，不换令牌：`saveslot connection slots "<名字>" <slot>,<slot>`（或 `--all`），HTTP 是 `PATCH /v1/connections/{id}`，请求体 `{"slots": [...]}`，只认用户会话；从这个凭证的下一个请求起生效。要改权限，吊销后换一个名字重新签发：吊销的连接实例名字仍然占用，历史里同一个名字只指一个调用方。
 
 **保管令牌**：
 
@@ -286,8 +286,8 @@ saveslot connect claude-code --name "iMac · Claude Code" --scope -schema
 **吊销**：
 
 ```sh
-saveslot connections list
-saveslot connections revoke "账单同步脚本"
+saveslot connection list
+saveslot connection revoke "账单同步脚本"
 ```
 
 吊销立即生效。它只让这个凭证之后的请求被拒，不删除任何数据。
@@ -353,4 +353,4 @@ saveslot export --encrypt -o saveslot-export.ndjson.age
 
 ## 人怎么操作
 
-处理待处理事项、看历史这些由人做的事，经命令行，是另一条路径（删除也是，用 `saveslot delete`）：[讲解第 11 章第 3 节](../guide/11-deployment.md#3-人怎么用命令行)。
+处理待处理事项、看历史这些由人做的事，经命令行，是另一条路径（删除也是，用 `saveslot deletion preview` 与 `saveslot deletion apply`）：[讲解第 11 章第 3 节](../guide/11-deployment.md#3-人怎么用命令行)。
