@@ -15,6 +15,7 @@ export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "ClientError",
   "ConfigFingerprintMismatch",
   "ConfigFingerprintNotRecorded",
+  "ConnectionStateError",
   "ControlFileError",
   "ControlPlaneError",
   "CredentialsCorrupt",
