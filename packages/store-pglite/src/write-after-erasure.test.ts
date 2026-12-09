@@ -1181,11 +1181,12 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
    * A state entity: #a from the first, 12, noted home (S); #b revoked whole; #r refilled, 20 from the
    * first, from #b's ver; #u the undo of #b, which changes nothing (its receipt's ver stays #r's). S
    * deleted. The deletion leaves amount 20 and the note with no value from the first, as before it:
-   * its outcome is `sources_changed` (09 §5.9). This history was recorded as `resegmented` until
-   * stretches of no value were told apart wrongly (an item of no value against nothing); whether any
-   * history the operations reach gives `resegmented` with no cell opened or closed is open. So the
-   * deletion's change of the entity by its metadata is made in the stored state directly: its result
-   * target says `resegmented`, and the entity has the deletion version apply records for it. No
+   * its outcome is `sources_changed` (09 §5.9). An earlier version recorded it as
+   * `resegmented`, telling an item of no value apart from nothing, and no history the operations
+   * reach gives `resegmented` with no cell opened or closed (in this version a row's deletion version
+   * coincides with a cell moved). So the log an earlier version wrote for this
+   * history is put in the stored state: its result target says `resegmented`, and the entity has the
+   * deletion version apply records for it. No
    * cell is opened or closed before the execution. 01-objects «版本标记 `ver`»: the confirmation c is
    * one of its versions all the same.
    */

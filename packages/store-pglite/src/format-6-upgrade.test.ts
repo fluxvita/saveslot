@@ -592,11 +592,11 @@ describe("deletion_versions", () => {
       };
       // A state entity changed by a deletion that opens no cell (01-objects «版本标记 `ver`»): an
       // insert (S), revoked whole, refilled, the revoke's undo changing nothing; S deleted. That
-      // deletion leaves the values as they were, so its outcome is `sources_changed` (09 §5.9); it
-      // was recorded as `resegmented` until stretches of no value were told apart wrongly, and
-      // whether any history the operations reach gives `resegmented` with no cell moved is open. So
-      // its change of the entity is made in the stored state directly, below: its result target
-      // says `resegmented` in the log, and the entity has the deletion version apply records.
+      // deletion leaves the values as they were, so its outcome is `sources_changed` (09 §5.9); an
+      // earlier version recorded it as `resegmented`, telling an item of no value apart from
+      // nothing, and no history the operations reach gives `resegmented` with no cell moved. So the log an earlier
+      // version wrote for this history is put in the stored state, below: its result target says
+      // `resegmented`, and the entity has the deletion version apply records.
       const a = await say(
         [
           {

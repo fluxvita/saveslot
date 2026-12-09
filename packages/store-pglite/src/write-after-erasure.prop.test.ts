@@ -1156,11 +1156,11 @@ describe("a counterexample, as a fixed case", () => {
       // A state table. #10 an entity from 2026-11-01, 12 at home (S); #13 revoked; #16 the amount v2
       // from #13's ver (it lives again); #19 the undo of #13, which changes nothing (its receipt's
       // ver stays #16). S deleted (c = 22): the stretch is [10, 22). A write with #16's ver. The
-      // deletion leaves the values as they were, so its outcome is `sources_changed` (09 §5.9); it
-      // was recorded as `resegmented` until stretches of no value were told apart wrongly, and
-      // whether any history the operations reach gives `resegmented` with no cell moved is open.
-      // So its change of the entity is made in the stored state directly: its result target says
-      // `resegmented` in the log, and the entity has the deletion version apply records.
+      // deletion leaves the values as they were, so its outcome is `sources_changed` (09 §5.9); an
+      // earlier version recorded it as `resegmented`, telling an item of no value apart from
+      // nothing, and no history the operations reach gives `resegmented` with no cell moved. So the log an earlier
+      // version wrote for this history is put in the stored state: its result target says
+      // `resegmented`, and the entity has the deletion version apply records.
       const steps: Step[] = [
         { k: "revoke", by: 0 },
         { k: "update", field: 0, stale: null, by: 0 },
