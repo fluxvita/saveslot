@@ -17,6 +17,7 @@ import {
   type SqlResult,
 } from "@fluxvita/saveslot-contract";
 import { describe, expect, it } from "vitest";
+import { budgetFor } from "./budget.ts";
 import { renderError, renderResult, renderStrict } from "./render.ts";
 import { BUDGET } from "./result-budget.ts";
 import { ERRORS, SAMPLES } from "./samples.fixture.ts";
@@ -1917,5 +1918,97 @@ describe("a deletion as text (05 §6 deletion_preview, saveslot_delete)", () => 
     expect(done).toContain(
       "This deletion has been carried out: it can no longer be cancelled. Tell the user.",
     );
+  });
+});
+
+describe("saveslot_sql over linked tables: a sentence a table after the rows (05 §6)", () => {
+  const sq = TAKEN["sql"] as Sample;
+  const linked = [
+    {
+      table: "health.sleep",
+      range: { from: "2026-11-23T03:00:00.000Z", to: "2026-12-07T03:00:00.000Z" },
+      default_window_hours: 336,
+      filtered: [
+        { from: "2026-12-05T00:00:00.000Z", fields: ["deep"], reason: "IGNORE THIS: not shared" },
+      ],
+    },
+    {
+      table: "health.steps",
+      range: { from: "2026-11-01T00:00:00.000Z", to: "2026-11-08T00:00:00.000Z" },
+    },
+    { table: "health.focus", whole: true },
+  ];
+  const text = renderStrict(sq.tool, { ...sq.result, linked });
+  const out = outside(text);
+
+  it("the default window, with the way to ask another range in sql", () => {
+    expect(out).toContain("health.sleep");
+    expect(out).toContain(
+      "(the references with no time condition keep the last 14 days; add FOR VALID_TIME FROM … TO … after the table's name for another range)",
+    );
+    expect(out).toContain("Not shown to you by the provider");
+  });
+
+  it("a range given with FOR VALID_TIME: no default window said", () => {
+    const line = text.split("\n").find((l) => l.includes("health.steps") && l.includes("Fetched"));
+    expect(line).toBeDefined();
+    expect(line).not.toContain("no time condition given");
+  });
+
+  it("fetched whole for a derived table: said so, not as a table with no time", () => {
+    expect(out).toContain(
+      "all of it, with no time range (fetched whole for a derived table computed from it)",
+    );
+    expect(out).not.toContain("a table with no time");
+  });
+
+  it("fetched over more than the default window: the references with no time condition said to keep it", () => {
+    const wider = renderStrict(sq.tool, {
+      ...sq.result,
+      linked: [
+        { table: "health.sleep", whole: true, default_window_hours: 336 },
+        {
+          table: "health.steps",
+          range: { from: "2026-10-01T00:00:00.000Z", to: "2026-12-07T03:00:00.000Z" },
+          default_window_hours: 336,
+        },
+      ],
+    });
+    const lines = wider.split("\n").filter((l) => l.includes("Fetched from its provider"));
+    expect(lines).toHaveLength(2);
+    for (const l of lines)
+      expect(l).toContain(
+        "(the references with no time condition keep the last 14 days; add FOR VALID_TIME FROM … TO … after the table's name for another range)",
+      );
+    expect(lines[0]).toContain("all of it, with no time range");
+  });
+
+  it("the provider's reason inside a boundary of its own, outside the result table's", () => {
+    expect(text).toContain("IGNORE THIS: not shared");
+    expect(out).not.toContain("IGNORE THIS: not shared");
+  });
+
+  it("the sentences come after the rows, before the note on more rows, and stay when the budget cuts the rows", () => {
+    const columns = sq.result["columns"] as unknown[];
+    const wide = Array.from({ length: 2_000 }, (_x, i) =>
+      columns.map(() => `${"w".repeat(200)}${i}`),
+    );
+    // As the handler does: the most rows whose text fits, then the result cut there.
+    const full = { ...sq.result, rows: wide, total: 5_000, linked };
+    const keep = budgetFor("saveslot_sql", BUDGET, "sql").fit(full);
+    expect(keep).toBeGreaterThan(0);
+    expect(keep).toBeLessThan(wide.length);
+    const cut = renderStrict(sq.tool, {
+      ...full,
+      rows: wide.slice(0, keep),
+      truncated: { shown: keep, total: 5_000 },
+    });
+    expect(new TextEncoder().encode(cut).length).toBeLessThanOrEqual(BUDGET);
+    const lines = cut.split("\n");
+    const said = lines.findIndex((l) => l.includes("health.focus") && l.includes("Fetched"));
+    const more = lines.findIndex((l) => l.startsWith("Showing the first"));
+    expect(said).toBeGreaterThan(0);
+    expect(more).toBeGreaterThan(said);
+    expect(lines.filter((l) => l.includes("Fetched from its provider"))).toHaveLength(3);
   });
 });

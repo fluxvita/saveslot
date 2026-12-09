@@ -969,19 +969,37 @@ function oneEntity(rows: readonly unknown[]): unknown {
  * asked of its provider, whether it was the default window, and what the provider filtered out for
  * this caller, its reason as outside text.
  */
-function linkedOf(x: unknown): Line[] {
+function linkedOf(x: unknown, of: "query" | "sql" = "query"): Line[] {
   if (!isObj(x)) return [];
   const range = obj(x["range"]);
-  const asked = isObj(x["range"])
-    ? t`${stored(String(range["from"]))} to ${range["to"] !== undefined ? stored(String(range["to"])) : t`now and on`}`
-    : t`no time range (a table with no time)`;
+  // sql (05 §6 `saveslot_sql`): which table, and another range asked after its name; fetched
+  // whole for a derived table computed from it, no range at all.
+  const which = of === "sql" ? t`${tableOf(x["table"])}: ` : [];
+  const another =
+    of === "sql" ? t`add FOR VALID_TIME FROM … TO … after the table's name` : t`pass valid_during`;
+  const asked =
+    x["whole"] === true
+      ? t`all of it, with no time range (fetched whole for a derived table computed from it)`
+      : isObj(x["range"])
+        ? t`${stored(String(range["from"]))} to ${range["to"] !== undefined ? stored(String(range["to"])) : t`now and on`}`
+        : t`no time range (a table with no time)`;
   const hours = int(x["default_window_hours"]);
+  const last =
+    hours === undefined
+      ? []
+      : hours % 24 === 0
+        ? t`the last ${num(hours / 24)} days`
+        : t`the last ${num(hours)} hours`;
+  // In sql the fetch may be wider than the default window (another reference's range, or the table
+  // fetched whole for a rule): the references with no time condition keep it all the same.
   const window =
-    hours !== undefined
-      ? t` (no time condition given: the last ${hours % 24 === 0 ? t`${num(hours / 24)} days` : t`${num(hours)} hours`}; pass valid_during for another range)`
-      : [];
+    hours === undefined
+      ? []
+      : of === "sql"
+        ? t` (the references with no time condition keep ${last}; ${another} for another range)`
+        : t` (no time condition given: ${last}; ${another} for another range)`;
   const out: Line[] = [
-    t`Fetched from its provider just now, for ${asked}${window}; rows of a linked table have no ver and may differ next time.`,
+    t`${which}Fetched from its provider just now, for ${asked}${window}; rows of a linked table have no ver and may differ next time.`,
   ];
   for (const f of arr(x["filtered"])) {
     const g = obj(f);
@@ -1177,7 +1195,10 @@ function sql(r: R, now: Date): Table {
       return unit !== undefined ? `${String(c["name"])} (${unit})` : String(c["name"]);
     }),
     rows: rows as readonly (readonly unknown[])[],
+    // What each linked table read used, before the note on more rows; kept however few rows the
+    // budget shows (05 §6 `saveslot_sql`).
     tail: [
+      ...arr(r["linked"]).flatMap((x) => linkedOf(x, "sql")),
       ...(more
         ? [
             total !== undefined

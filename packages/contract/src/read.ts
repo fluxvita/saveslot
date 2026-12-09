@@ -323,6 +323,8 @@ export interface LinkedRead {
   range?: { from: Instant; to?: Instant };
   /** No business time condition was given: `range` is the default window of this many hours. */
   default_window_hours?: number;
+  /** Fetched whole, with no time range, for a derived table computed from it (`sql` through it). */
+  whole?: true;
   /**
    * What the provider filtered out for the caller: the stretches, the fields withheld (by the
    * table's field names), and why (outside text).

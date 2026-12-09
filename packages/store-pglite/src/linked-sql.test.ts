@@ -237,6 +237,15 @@ describe("sql over a linked table", () => {
       // The October night is in the range asked for the first; the second keeps its default
       // window (336 hours), so it counts the three December nights only.
       expect(r.rows).toEqual([["1", "3"]]);
+      // The fetch's range is the union; the reference with no time clause kept the default
+      // window, and the result says so (04-contract-types `LinkedRead`).
+      expect(r.linked).toEqual([
+        {
+          table: "health.sleep",
+          range: { from: "2026-09-30T16:00:00.000Z", to: NOW },
+          default_window_hours: 336,
+        },
+      ]);
     },
     T,
   );
