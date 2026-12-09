@@ -21,6 +21,9 @@ vi.setConfig({ testTimeout: 60_000 });
 fc.configureGlobal({ interruptAfterTimeLimit: 50_000, markInterruptAsFailure: true });
 
 const RUNS = propRuns(1500);
+/** `PROP_SEED` fixes the seed (and `PROP_PATH` with it replays one counterexample). */
+const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
+const PATH = process.env["PROP_PATH"];
 
 /** The row's items in effect with their registrations, as apply reads them from storage. */
 function settleItems(state: RowState): SettleItem[] {
@@ -198,7 +201,11 @@ describe.each(both)("%s table", (_, schema, isState) => {
           if (sample.registered) hits.hit();
         }),
       ),
-      { numRuns: RUNS },
+      {
+        numRuns: RUNS,
+        ...(SEED !== undefined ? { seed: SEED } : {}),
+        ...(PATH !== undefined ? { path: PATH } : {}),
+      },
     );
     if (process.env["JUDGE_STATS"])
       console.log(schema.kind, JSON.stringify({ ...seen, hits: hits.hits }));
