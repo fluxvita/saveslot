@@ -35,6 +35,7 @@ import type { ReadTx } from "../store/ports.ts";
 import { nextDay, startOfDay, valueOut, zonedText } from "../time/index.ts";
 import { limitOf } from "./page.ts";
 import {
+  bizPoint,
   bool,
   CONTROL,
   type Condition,
@@ -141,6 +142,8 @@ export interface LinkedRange {
   readonly range?: { readonly from: Instant; readonly to?: Instant };
   /** No business time condition was given: the range is the default window of this many hours. */
   readonly defaultWindowHours?: number;
+  /** How the range's ends were read (`time_truncated`, `timezone_assumed`), as for a base table. */
+  readonly warnings?: readonly ReadWarning[];
 }
 
 /** A row the provider gave that does not fit the compiled definition. */
@@ -151,11 +154,21 @@ export class LinkedRowShape extends Error {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** A business time point: a date (its start in the slot's zone) or a moment. */
-function point(v: unknown, param: string, zone: string): number {
-  if (typeof v === "string" && DATE.test(v)) return startOfDay(v as never, zone);
-  const p = typeof v === "string" ? parseDateTime(v, zone, false) : undefined;
-  if (p === undefined || !p.ok) throw invalid("malformed", param);
-  return p.epochMs;
+/**
+ * An end of `valid_during`, read as a base table's is (read/params.ts `bizPoint`): on a table
+ * whose event time is a `date`, an instant takes its day in the slot's zone (`time_truncated`);
+ * on one whose event time is an instant, a date takes its day's first instant; a time with no
+ * offset is in the slot's zone (`timezone_assumed`).
+ */
+function point(
+  v: unknown,
+  param: string,
+  t: CompiledLinkedTable,
+  zone: string,
+  warnings: ReadWarning[],
+): number {
+  if (byDay(t)) return startOfDay(bizPoint(v, param, "date", zone, warnings) as never, zone);
+  return Date.parse(bizPoint(v, param, "instant", zone, warnings, true));
 }
 
 /**
@@ -185,11 +198,16 @@ export function linkedRange(params: Obj, named: NamedTable, now: Instant): Linke
   if (during) {
     const v = get(params, "valid_during");
     if (!Array.isArray(v) || v.length !== 2) throw invalid("malformed", "valid_during");
-    const from = point(v[0], "valid_during/0", zone);
-    if (v[1] === null) return { range: { from: instantText(from) as Instant } };
-    const to = point(v[1], "valid_during/1", zone);
+    const warnings: ReadWarning[] = [];
+    const told = () => (warnings.length > 0 ? { warnings } : {});
+    const from = point(v[0], "valid_during/0", t, zone, warnings);
+    if (v[1] === null) return { range: { from: instantText(from) as Instant }, ...told() };
+    const to = point(v[1], "valid_during/1", t, zone, warnings);
     if (to <= from) throw invalid("malformed", "valid_during/1");
-    return { range: { from: instantText(from) as Instant, to: instantText(to) as Instant } };
+    return {
+      range: { from: instantText(from) as Instant, to: instantText(to) as Instant },
+      ...told(),
+    };
   }
   return linkedWindow(t, now, zone);
 }
@@ -316,7 +334,7 @@ export async function queryLinked(
   const qualified = `${named.slot.name}.${t.name}`;
   const zone = named.slot.timezone;
   for (const k of Object.keys(params)) if (!QUERY_KEYS.has(k)) throw invalid("malformed", k);
-  const warnings: ReadWarning[] = [];
+  const warnings: ReadWarning[] = [...(asked.warnings ?? [])];
 
   let task = input.task;
   if (has(params, "task")) {

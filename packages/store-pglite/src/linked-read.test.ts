@@ -360,6 +360,58 @@ describe("query of a linked table", () => {
   );
 
   it(
+    "valid_during on a table by day given moments: each taken to its day in the slot's zone, said, no day lost",
+    async () => {
+      answer = async () => ({
+        outcome: "rows",
+        rows: ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"].map((day) => ({
+          day,
+          steps: "1000",
+        })),
+        filtered: [],
+      });
+      const r = await read({
+        table: "steps",
+        valid_during: ["2026-12-01T12:00:00+08:00", "2026-12-05T12:00:00"],
+      });
+      expect(asked[0].range).toEqual({
+        from: "2026-12-01T00:00:00+08:00",
+        to: "2026-12-05T00:00:00+08:00",
+      });
+      expect(r.rows.map((x: Any) => x.values.day).sort()).toEqual([
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+      ]);
+      expect(r.warnings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: "time_truncated",
+            param: "valid_during/0",
+            to: "2026-12-01",
+          }),
+          expect.objectContaining({ code: "timezone_assumed", param: "valid_during/1" }),
+          expect.objectContaining({
+            code: "time_truncated",
+            param: "valid_during/1",
+            to: "2026-12-05",
+          }),
+        ]),
+      );
+      // A table whose time is a moment, given dates: each its day's first moment, nothing said.
+      asked.length = 0;
+      const nights = await read({ table: "sleep", valid_during: ["2026-12-05", "2026-12-07"] });
+      expect(asked[0].range).toEqual({
+        from: "2026-12-04T16:00:00.000Z",
+        to: "2026-12-06T16:00:00.000Z",
+      });
+      expect(nights).not.toHaveProperty("warnings");
+    },
+    T,
+  );
+
+  it(
     "valid_during's end is not in it: a row at its start is read, one at its end is not",
     async () => {
       const r = await read({
