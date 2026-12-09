@@ -17,9 +17,9 @@
 // that: no string of a result reaches `t` but as a part.
 //
 // Escaping (05 §5): which code points of a string are written as escapes is decided once, on the
-// string itself (`escapes`); the text writes them as `\u{XXXX}` (with `\\`, `\n`, `\t`, `\|` for
-// those four), JSON as written as `\uXXXX`. Every backslash in the text starts an escape, and
-// `unescapeText` undoes exactly what `escapeText` writes.
+// string itself (`escapes`, and `lessThanEscaped` for a `<`); the text writes them as `\u{XXXX}`
+// (with `\\`, `\n`, `\t`, `\|` for those four), JSON as written as `\uXXXX`. Every backslash in
+// the text starts an escape, and `unescapeText` undoes exactly what `escapeText` writes.
 
 import { MAX_CONFIRM } from "@fluxvita/saveslot-service";
 import { boundaryNumber, type Draw } from "./boundary.ts";
@@ -226,14 +226,17 @@ const KEYCAP = 0x20e3;
 
 const cpOf = (c: string | undefined) => c?.codePointAt(0) ?? -1;
 
-/** What the writing gives a meaning to: the escape, the quote of JSON, the cell separator. */
-const SYNTAX = /[\\"|]/;
+/**
+ * What the writing gives a meaning to: the escape, the quote of JSON, the cell separator, and the
+ * `<` of a boundary tag.
+ */
+const SYNTAX = /[\\"|<]/;
 
 /**
  * Whether a character is of the set written as escapes, its context aside. With the set by
- * property: the characters a compatibility normalization (NFKC) turns into a backslash, a quote
- * or a vertical bar, so that a host normalizing the text cannot make one where the writing put
- * none (an escape that is none, a JSON string that ends, a cell that splits).
+ * property: the characters a compatibility normalization (NFKC) turns into a backslash, a quote,
+ * a vertical bar or a `<`, so that a host normalizing the text cannot make one where the writing
+ * put none (an escape that is none, a JSON string that ends, a cell that splits, a tag's start).
  */
 export function inEscapedSet(c: string): boolean {
   return (
@@ -249,6 +252,45 @@ function emojiBase(cs: readonly string[], j: number): boolean {
   const c = cs[j];
   if (c === undefined || inEscapedSet(c) || !EMOJI.test(c)) return false;
   return cpOf(c) >= 0x80 || cpOf(cs[j + 2]) === KEYCAP;
+}
+
+const TAG = "untrusted-data";
+/** What is skipped when reading on from a `<`: ASCII white space and default ignorable code points. */
+const SKIPPED = /[\t\n\f\r \p{Default_Ignorable_Code_Point}]/gv;
+const MARK = /^\p{M}$/v;
+
+/**
+ * What follows the `<` at `i`, as a model may read it: normalized (NFKC) as one text, lower case,
+ * without what is skipped. Read up to the first character past the name's length that is no mark
+ * (a mark composes with what is before it, so it is read with it); further on cannot change
+ * whether it begins the name.
+ */
+function readOn(cs: readonly string[], i: number): string {
+  let raw = "";
+  let seen = 0;
+  for (let j = i + 1; j < cs.length; j++) {
+    const c = cs[j] as string;
+    if (seen > TAG.length && !MARK.test(c)) break;
+    raw += c;
+    seen += c.normalize("NFKC").toLowerCase().replace(SKIPPED, "").length;
+  }
+  return raw.normalize("NFKC").toLowerCase().replace(SKIPPED, "");
+}
+
+/**
+ * Whether the `<` at `i` of `cs` is written as an escape (05 §5): one that what follows it, read
+ * after NFKC with case folded and ASCII white space and default ignorable code points skipped,
+ * begins `untrusted-data` or `/untrusted-data` (with or without the dash and a number), or could
+ * still begin it when the string ends first (what follows is not the string's to decide; a `<`
+ * last is one). So a stored value holds nothing a model would read as a boundary tag, whatever its
+ * number, case or spacing. The CLI escapes the same `<` (cli/src/untrusted.ts); a table of the
+ * contract's testing fixtures holds the two to one another.
+ */
+export function lessThanEscaped(cs: readonly string[], i: number): boolean {
+  if (cs[i] !== "<") return false;
+  const ahead = readOn(cs, i);
+  const name = ahead.startsWith("/") ? ahead.slice(1) : ahead;
+  return name.startsWith(TAG) || TAG.startsWith(name);
 }
 
 /**
@@ -293,8 +335,11 @@ const SHORT_TEXT: Readonly<Record<string, string>> = {
 /** A data part's writing in the text (05 §4.1, §5). */
 export function escapeText(s: string): string {
   const cs = Array.from(mustString(s));
+  // An escaped `<` is never followed by a combining character: one is not skipped, and is no
+  // letter of the name.
+  const lt = cs.map((_, i) => lessThanEscaped(cs, i));
   const e = escapes(cs, (c) => c in SHORT_TEXT);
-  return cs.map((c, i) => SHORT_TEXT[c] ?? (e[i] ? `\\u{${hex(cpOf(c))}}` : c)).join("");
+  return cs.map((c, i) => SHORT_TEXT[c] ?? (e[i] || lt[i] ? `\\u{${hex(cpOf(c))}}` : c)).join("");
 }
 
 /** What `escapeText` was given, from exactly what it writes; anything else throws. */
@@ -337,9 +382,10 @@ function jsonString(s: string, o: { readonly key?: boolean } = {}): string {
     cut.n++;
     cs.length = SHOWN_CHARS;
   }
+  const lt = cs.map((_, i) => lessThanEscaped(cs, i));
   const set = escapes(cs, (c) => c === '"' || c === "\\");
   const whole = o.key === true && s.normalize("NFKC") !== s;
-  const e = whole ? cs.map((c, i) => set[i] === true || cpOf(c) >= 0x80) : set;
+  const e = cs.map((c, i) => set[i] === true || lt[i] === true || (whole && cpOf(c) >= 0x80));
   const body = cs
     .map((c, i) => {
       if (e[i]) {

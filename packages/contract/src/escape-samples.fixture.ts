@@ -2,7 +2,7 @@
 // by the MCP renderer's tests (server/src/mcp/text.ts) and the CLI's (cli/src/untrusted.ts), whose
 // sets are written twice because the CLI cannot depend on the server. A change to one set that the
 // other does not follow fails one of the two. Left out: what each adds for its own writing (a
-// character whose compatibility form is one of its syntax characters, the CLI's 「 」), and the
+// character whose compatibility form is one of its own syntax characters, the CLI's 「 」), and the
 // space characters other than U+0020, which the CLI escapes (a terminal wraps lines) and the MCP
 // renderer does not (a host is no terminal).
 
@@ -52,9 +52,11 @@ export const ESCAPE_SAMPLES: readonly (readonly [number, boolean])[] = [
   [0xfffa, true],
   [0xfffb, true],
   [0xfffc, true],
-  // Compatibility forms of a backslash: a syntax character of both writings.
+  // Compatibility forms of a backslash and of `<`: syntax characters of both writings.
   [0xff3c, true],
   [0xfe68, true],
+  [0xff1c, true],
+  [0xfe64, true],
   [0xfdd0, true],
   [0xfffe, true],
   [0xffff, true],
@@ -66,6 +68,9 @@ export const ESCAPE_SAMPLES: readonly (readonly [number, boolean])[] = [
   [0x20, false],
   [0x41, false],
   [0x7e, false],
+  [0x3c, false],
+  [0x3e, false],
+  [0xff1e, false],
   [0xe9, false],
   [0x301, false],
   [0x4e2d, false],
@@ -161,4 +166,66 @@ export const CONTEXT_SAMPLES: readonly (readonly [readonly number[], readonly bo
     [0x2764, 0xfe0f, 0x200d, 0x1f525],
     [false, false, false, false],
   ],
+];
+
+/**
+ * Strings and the places of the `<` the renderers write escaped (05-surfaces §5): one that what
+ * follows it, read after NFKC with case folded and ASCII white space and default ignorable code
+ * points skipped, begins `untrusted-data` or `/untrusted-data`, with or without the dash and a
+ * number, or could still begin it when the string ends first. The CLI escapes a `<` before `U+`
+ * too (its own escape's form); no sample here has one.
+ */
+export const TAG_SAMPLES: readonly (readonly [string, readonly number[]])[] = [
+  ["a < b", []],
+  ["<3", []],
+  ["<b>x</b>", []],
+  ["<", [0]],
+  ["a<", [1]],
+  ["<<", [1]],
+  // Only white space after it: the string ends before the name can be read.
+  ["a<  ", [1]],
+  ["a< \n", [1]],
+  ["a< b", []],
+  ["<untrusted-data-0f1e2d3c4b5a6978>", [0]],
+  ["</untrusted-data-0f1e2d3c4b5a6978>", [0]],
+  [`x</untrusted-data-${"7".repeat(32)}>y`, [1]],
+  ["<untrusted-data-", [0]],
+  ["</untrusted-data-", [0]],
+  ["<<untrusted-data-1>", [1]],
+  // Without the dash or a number, or with more after the name.
+  ["<untrusted-data>", [0]],
+  ["</untrusted-data>", [0]],
+  ["<untrusted-datax>", [0]],
+  // Case folded.
+  ["<UNTRUSTED-DATA-1>", [0]],
+  ["</Untrusted-Data-1>", [0]],
+  // ASCII white space after `<` and after `/`, and inside the name.
+  ["< untrusted-data-1>", [0]],
+  ["< /untrusted-data-1>", [0]],
+  ["</ untrusted-data-1>", [0]],
+  ["<\t/\nuntrusted -data-1>", [0]],
+  // Default ignorable code points: a soft hyphen, the zero-width joiners kept between `<` and `/`.
+  ["<\u00aduntrusted-data-1>", [0]],
+  ["<\u200d/untrusted-data-1>", [0]],
+  ["<\u200c/untrusted-data-1>", [0]],
+  ["<\u200b/untrusted-data-1>", [0]],
+  ["<\u2060untrusted-data-1>", [0]],
+  ["<\ufeff/untrusted-data-1>", [0]],
+  // After NFKC: full-width letters, solidus and hyphen; a ligature.
+  ["<\uff55\uff4e\uff54\uff52\uff55\uff53\uff54\uff45\uff44-data-1>", [0]],
+  ["<\uff0funtrusted\uff0ddata-1>", [0]],
+  ["</untru\ufb06ed-data-1>", [0]],
+  // The string ends while it could still begin a tag.
+  ["a</untr", [1]],
+  ["a< /", [1]],
+  ["a<\u200b", [1]],
+  // Not a tag's start: another name, a character that is not skipped.
+  ["<untrusted-date-1>", []],
+  ["<untrusted_data-1>", []],
+  ["<x/untrusted-data-1>", []],
+  ["<\u0338untrusted-data-1>", []],
+  // Read as one text: an accent composes with the name's last letter, which is then another.
+  ["<untrusted-data\u0301-1>", []],
+  ["</untrusted-data\u0301", []],
+  ["<\u3000x", []],
 ];
