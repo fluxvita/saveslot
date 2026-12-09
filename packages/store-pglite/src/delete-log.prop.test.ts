@@ -1724,6 +1724,66 @@ describe("fixed histories through the delete operation's entry", () => {
     expect(lists.some((xs) => xs.some((b) => b.kind === "confirm"))).toBe(true);
   });
 
+  it("two adjacent stretches of one value from different contributions becoming one is not resegmented (state table)", async () => {
+    // 1 from 10-01 (#1); 2 from 11-01 (#2); 1 from 11-01 again (#3, seen at #2). Deleting #2 makes
+    // #3 a no-op in the replay: the value is 1 from 10-01 before and after, in two stretches given by
+    // #1 and #3 before, one given by #1 after. The segmentation of the outcome is by value (09 §5.9
+    // `outcome`): adjacent stretches of one value are one, so only the giver changed:
+    // `sources_changed`.
+    const r = await runFixed({
+      schema: STATE,
+      ops: [sv(1, 0, "1", "2026-10-01"), sv(2, 1, "2", "2026-11-01"), sv(3, 2, "1", "2026-11-01")],
+      deletions: [[2]],
+    });
+    const outcome = await r.store.read(async (tx) =>
+      (
+        await tx.query<{ body: string }>(
+          "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+          [r.done[0]?.seq as number],
+        )
+      ).rows.map((x) => (JSON.parse(x.body) as { outcome: string }).outcome),
+    );
+    expect(outcome).toEqual(["sources_changed"]);
+  });
+
+  it("a field left with no value either way is not resegmented: an empty item gone where the field had no value (state table)", async () => {
+    // From seed 424242 of the property: B from 10-01 (#1); C from 11-03 (#2); a write over
+    // 11-01..11-03 seen at #1, a candidate (#3). Deleting #1 leaves the entity on 11-01..11-03
+    // alone, B 9 (the candidate), C with an item of no value there (it rests on #2). Deleting #2
+    // then takes that item away: C has no value on 11-01..11-03 before and after, the values and
+    // their stretches (no-value ones included) are the same, so the outcome is `sources_changed`
+    // (09 §5.9 `outcome`), and the version table, which shows the same, moves no cell.
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "1", "2026-10-01"),
+        {
+          ...sv(2, 1, "1", "2026-11-03"),
+          fields: { f3: { value: "1", sources: ["S20"] } },
+        } as Op,
+        sv(3, 1, "9", "2026-11-01", "2026-11-03", { acknowledge: undefined } as Partial<Op>),
+      ],
+      deletions: [[1], [2]],
+    });
+    const second = r.done[1]?.seq as number;
+    const seen = await r.store.read(async (tx) => ({
+      outcome: (
+        await tx.query<{ body: string }>(
+          "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+          [second],
+        )
+      ).rows.map((x) => (JSON.parse(x.body) as { outcome: string }).outcome),
+      moved: (
+        await tx.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM t_t2_v1__ver
+           WHERE row_id = $1 AND (rec_from = $2 OR rec_to = $2) AND intent <> 'schema_switch'`,
+          [ENTITY, second],
+        )
+      ).rows[0]?.n,
+    }));
+    expect(seen).toEqual({ outcome: ["sources_changed"], moved: 0 });
+  });
+
   it("rule 2's carried branch: a take resting on the item it carries, restated as dropped (event table)", async () => {
     // #4 (seen #2) writes 1, a candidate against #3; #5 takes it, carrying it. Deleting #2 makes
     // #4's seen version #1's 1: #4 a no-op, restated as dropped, the take's block resting on it.

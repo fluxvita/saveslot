@@ -5,7 +5,12 @@
 // Pure: the states before and after the replay, and the replay's restatements. The outcome is
 // worked out separately (`outcomeOf`).
 
-import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import {
+  canonicalize,
+  type FieldId,
+  type FieldValue,
+  type JsonValue,
+} from "@fluxvita/saveslot-contract-core";
 import {
   canonical,
   type Interval,
@@ -295,13 +300,21 @@ export type Outcome =
   | "resegmented"
   | "sources_changed";
 
-/** A field's values along the row, givers left out: what a reader sees of it. */
+/**
+ * A field's values along the row, givers left out: what a reader sees of it. A stretch with no
+ * value is left out: where the row exists a reader sees no value there whether an item of no value
+ * gives it or nothing does, and the row's own gaps are compared apart (`outcomeOf`). So a stretch
+ * of no value that only moves from one to the other is not a change of the values.
+ */
 function valuesOf(state: RowState, f: FieldId): string {
   const v = view(state);
   if (!v.exists) return "absent";
   const out: { valid: Interval[]; value: string }[] = [];
   for (const x of v.fields[f] ?? []) {
-    const value = JSON.stringify(x.value);
+    if (x.value === null) continue;
+    // Canonical, as apply tells a value renewed (write-base.ts): both sides here are read from log
+    // blocks, stored canonical, so key order cannot differ today; one rule for both all the same.
+    const value = canonicalize(x.value as JsonValue);
     const last = out[out.length - 1];
     const first = x.valid[0];
     if (

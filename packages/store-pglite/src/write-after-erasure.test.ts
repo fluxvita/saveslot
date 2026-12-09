@@ -5,6 +5,7 @@
 // twice from an empty storage, once without carrying out the deletion and once carrying it out,
 // and the two answers compared. Fictional names.
 
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1177,10 +1178,17 @@ describe("two deletions' stretches overlap", () => {
 
 describe("a deletion that changed an entity without a cell: its confirmation is a version, read and written alike", () => {
   /**
-   * A state entity: #a from the first, 12, noted home (S); #b revoked whole; #r refilled, 20 from the first,
-   * from #b's ver; #u the undo of #b, which changes nothing (its receipt's ver stays #r's). S
-   * deleted: the entity re-segmented (outcome `resegmented`), no cell opened or closed before the
-   * execution. 01-objects «版本标记 `ver`»: the confirmation c is one of its versions all the same.
+   * A state entity: #a from the first, 12, noted home (S); #b revoked whole; #r refilled, 20 from the
+   * first, from #b's ver; #u the undo of #b, which changes nothing (its receipt's ver stays #r's). S
+   * deleted. The deletion leaves amount 20 and the note with no value from the first, as before it:
+   * its outcome is `sources_changed` (09 §5.9). An earlier version recorded it as
+   * `resegmented`, telling an item of no value apart from nothing, and no history the operations
+   * reach gives `resegmented` with no cell opened or closed (in this version a row's deletion version
+   * coincides with a cell moved). So the log an earlier version wrote for this
+   * history is put in the stored state: its result target says `resegmented`, and the entity has the
+   * deletion version apply records for it. No
+   * cell is opened or closed before the execution. 01-objects «版本标记 `ver`»: the confirmation c is
+   * one of its versions all the same.
    */
   async function resegmented() {
     const a = await w(
@@ -1222,7 +1230,25 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
       `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
       [deletion.seq],
     );
-    expect(outcomes.map((x) => JSON.parse(x["body"] as string).outcome)).toEqual(["resegmented"]);
+    expect(outcomes.map((x) => JSON.parse(x["body"] as string).outcome)).toEqual([
+      "sources_changed",
+    ]);
+    const target = outcomes[0]?.["body"] as string;
+    const changed = target.replace('"outcome":"sources_changed"', '"outcome":"resegmented"');
+    expect(changed).not.toBe(target);
+    await s.store.write(async (tx) => {
+      await tx.query("UPDATE content SET body = $3, checksum = $4 WHERE seq = $1 AND path = $2", [
+        deletion.seq,
+        "results/0/target",
+        changed,
+        createHash("sha256").update(changed).digest("hex"),
+      ]);
+      await tx.query("INSERT INTO deletion_versions (table_id, row_id, op) VALUES ($1, $2, $3)", [
+        (JSON.parse(changed) as { table: string }).table,
+        entity,
+        deletion.seq,
+      ]);
+    });
     return { deletion, x: { entity, r, c: deletion.seq as number } };
   }
   type X = { entity: string; r: Any; c: number };

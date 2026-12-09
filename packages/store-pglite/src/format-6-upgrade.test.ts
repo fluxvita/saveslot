@@ -590,8 +590,13 @@ describe("deletion_versions", () => {
           handle: `dc_${++k}`,
         })) as Any;
       };
-      // A state entity re-segmented by a deletion that opens no cell (01-objects «版本标记 `ver`»):
-      // an insert (S), revoked whole, refilled, the revoke's undo changing nothing; S deleted.
+      // A state entity changed by a deletion that opens no cell (01-objects «版本标记 `ver`»): an
+      // insert (S), revoked whole, refilled, the revoke's undo changing nothing; S deleted. That
+      // deletion leaves the values as they were, so its outcome is `sources_changed` (09 §5.9); an
+      // earlier version recorded it as `resegmented`, telling an item of no value apart from
+      // nothing, and no history the operations reach gives `resegmented` with no cell moved. So the log an earlier
+      // version wrote for this history is put in the stored state, below: its result target says
+      // `resegmented`, and the entity has the deletion version apply records.
       const a = await say(
         [
           {
@@ -623,6 +628,25 @@ describe("deletion_versions", () => {
       );
       await say([{ table: "budgets", entity, ver: r.ops[0].ver, revert: { undo: b.seq } }], "S3");
       const d1 = await deleteSaid("S0");
+      await s.write(async (tx) => {
+        const body = (
+          await tx.query<{ body: string }>(
+            "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+            [d1.seq],
+          )
+        ).rows[0]?.body as string;
+        const changed = body.replace('"outcome":"sources_changed"', '"outcome":"resegmented"');
+        expect(changed).not.toBe(body);
+        await tx.query(
+          "UPDATE content SET body = $2, checksum = $3 WHERE seq = $1 AND path = 'results/0/target'",
+          [d1.seq, changed, createHash("sha256").update(changed).digest("hex")],
+        );
+        await tx.query("INSERT INTO deletion_versions (table_id, row_id, op) VALUES ($1, $2, $3)", [
+          (JSON.parse(changed) as { table: string }).table,
+          entity,
+          d1.seq,
+        ]);
+      });
       // A timeless row whose value a deletion takes back (a change), and one whose giver only is
       // swapped (`sources_changed`: no version).
       const n = await say([{ intent: "insert", table: "notes", set: { what: "one" } }], "N0");
