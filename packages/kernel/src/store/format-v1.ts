@@ -537,7 +537,10 @@ CREATE INDEX premise_edges_target ON premise_edges (target);`,
   -- A derived table computed when read (02-integrity «纠错影响查询»): the version of its rule and the
   -- evaluation time (at, which may differ from the entry's "now"). NULL on any other read.
   rule_version INTEGER,
-  evaluated_at ${T}
+  evaluated_at ${T},
+  -- A linked table read (04-contract «读外部只读表»): the rows its provider gave. NULL on any other
+  -- read. Last, as the step from format 5 adds it (../upgrade/format-6.ts).
+  fetched_rows BIGINT
 );
 CREATE INDEX read_log_at ON read_log (at);
 CREATE INDEX read_log_actor ON read_log (actor, n);`,

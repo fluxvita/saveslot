@@ -518,9 +518,20 @@ export async function runOperation(o: {
     const result = await (async (): Promise<unknown> => {
       switch (o.operation) {
         case "catalog":
-          return catalog(store, ctx, params, fit);
+          return catalog(store, ctx, params, fit, {
+            ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
+            // Its linked tables marked unavailable, catalog answered all the same; a provider at
+            // fault (its key refused, an answer not of its shape, a throw) is logged as at a read.
+            onLinkedProblem: (problem) => o.warn("linked_catalog", { linked_problem: problem }),
+          });
         case "query":
-          return query(store, ctx, params, fit);
+          return query(
+            store,
+            ctx,
+            params,
+            fit,
+            o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {},
+          );
         case "history":
           return history(store, ctx, params, fit);
         case "sql":
@@ -529,6 +540,7 @@ export async function runOperation(o: {
             // A statement the database refused: its SQLSTATE in the service's warnings, never the
             // database's text (it can quote the statement's values).
             onDatabaseError: (e) => o.warn("sql_database_error", { code: sqlStateOf(e) ?? "" }),
+            ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
           });
         case "pending":
           return decisionsFor(o.call.scopes, await pending(store, ctx, params, fit));

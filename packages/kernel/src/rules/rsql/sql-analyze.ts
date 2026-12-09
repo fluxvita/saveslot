@@ -1319,6 +1319,23 @@ class SqlAnalyzer extends ExprTyper {
   // --- FOR VALID_TIME ----------------------------------------------------------------------
 
   #timeClause(c: TimeClause, table: CompiledTable, ref: TableRef): void {
+    // An event linked table: `FROM … TO …` is the range asked of its provider (04-contract
+    // «读外部只读表»); `AS OF` names a point no event is at, and a timeless one has no time.
+    if (table.kind === "linked" && table.time.type === "event") {
+      if (c.k !== "during")
+        reject(
+          "rule_sql_rejected",
+          "node",
+          ref.loc,
+          "FOR VALID_TIME AS OF on a linked table",
+          "give the range to read with FOR VALID_TIME FROM … TO …",
+          "FOR VALID_TIME",
+        );
+      const field = table.fields.find((f) => f.id === (table.time as { field: string }).field);
+      const granularity = field?.type === "date" ? "date" : "instant";
+      for (const o of [c.from, c.to]) this.#timeOperand(o, granularity);
+      return;
+    }
     if (table.kind !== "base" || table.time.type !== "state") {
       reject(
         "rule_sql_rejected",
@@ -1708,7 +1725,11 @@ function outTy(t: Ty): Ty {
  * everything it depends on is visible too (11 «名字 · 可见范围»).
  */
 function visibleOf(s: SqlSlot): readonly CompiledTable[] {
-  const ids = new Set(s.tables.filter((t) => t.kind === "base").map((t) => t.id as string));
+  // A linked table is read like a base table: its rows come from its provider (04-contract
+  // «读外部只读表»).
+  const ids = new Set(
+    s.tables.filter((t) => t.kind === "base" || t.kind === "linked").map((t) => t.id as string),
+  );
   let changed = true;
   const shown = new Set<string>();
   while (changed) {
@@ -1722,7 +1743,7 @@ function visibleOf(s: SqlSlot): readonly CompiledTable[] {
       }
     }
   }
-  return s.tables.filter((t) => t.kind === "base" || shown.has(t.id));
+  return s.tables.filter((t) => t.kind === "base" || t.kind === "linked" || shown.has(t.id));
 }
 
 // --- the entry ----------------------------------------------------------------------------------

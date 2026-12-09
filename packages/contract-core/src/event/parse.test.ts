@@ -783,7 +783,7 @@ describe("parseEvent: format versions by type (§1.6)", () => {
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(3))
         .map(([t]) => t),
-    ).toEqual(["slot.policy_set"]);
+    ).toEqual(["slot.policy_set", "schema.compiled"]);
   });
 
   it("a parser knowing slot.policy_set at v = 1 only (as before this version) refuses v = 2: it does not read it as 1", () => {

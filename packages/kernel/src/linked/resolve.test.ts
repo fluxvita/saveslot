@@ -157,7 +157,7 @@ describe("resolveLinks", () => {
         ],
       },
     ],
-    ["default_window", { ...SLEEP, default_window_days: 1.5 }],
+    ["default_window", { ...SLEEP, default_window_hours: 1.5 }],
   ] as const)(
     "a resolution the kernel cannot use (%s): the provider's defect, thrown with what is wrong",
     async (problem, bad) => {

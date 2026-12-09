@@ -14,7 +14,7 @@ const GOOD = {
   ],
   time: { type: "event", field: "start_at" },
   structure_version: "1",
-  default_window_days: 14,
+  default_window_hours: 336,
 };
 type R = typeof GOOD & Record<string, unknown>;
 const withField = (i: number, f: Record<string, unknown>): R => ({
@@ -104,7 +104,8 @@ describe("a provider's resolution", () => {
       { ...GOOD, structure_version: "1\n2" },
       "structure_version",
     ],
-    ["a window of 1.5 days", { ...GOOD, default_window_days: 1.5 }, "default_window"],
+    ["a window of 1.5 hours", { ...GOOD, default_window_hours: 1.5 }, "default_window"],
+    ["a window in days", { ...GOOD, default_window_days: 14 }, "answer_shape"],
   ] as const)("%s: %s", (_, r, problem) => {
     expect(linkedResolutionProblem(r)).toBe(problem);
   });

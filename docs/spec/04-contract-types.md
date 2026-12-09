@@ -354,6 +354,8 @@ interface Marks {
   premise_changed_total?: number;  // when premise_changed has more than 10 entries: the total count
   /** A derived row is computed at read time (the rule depends on "now", or a state table is read without a valid-time qualifier): the value depends on the time of the read, and this row carries no ver. */
   computed_at_read?: true;
+  /** A linked table's row: fetched from the provider at read time; no ver, no sources, no history, and it may differ between two reads (04-contract "Reading linked tables"). */
+  linked?: true;
   stale?: { job: JobId };                        // @later
   pending_extraction?: { fields: FieldName[] };  // @later
 }
@@ -385,7 +387,7 @@ interface InputMarks {
 ```ts
 interface Row extends TargetRef {
   /** Always present on a base table row. Derived rows carry it too: the operation number of the latest operation that changed its value; it cannot be used for writes.
-   *  A derived row computed at read time (marks.computed_at_read) does not carry it: it has no derived write, and its value depends on the moment of the read. */
+   *  A derived row computed at read time (marks.computed_at_read) does not carry it: it has no derived write, and its value depends on the moment of the read. Nor does a linked table's row (marks.linked). */
   ver?: Ver | HistoricalVer;
   historical?: true;             // a historical version read with as_of
   values: Values;                // field name → value. Contains only the requested fields (all by default)
@@ -457,7 +459,7 @@ interface CatalogTables extends CommonResult {
     kind: "base" | "derived" | "linked";
     description: UntrustedText;
     aliases?: UntrustedText[];                   // aliases of the table, at most 8; they take no part in name resolution
-    link?: { provider: string };                 // a linked table: the provider its rows come from (not the target)
+    link?: { provider: string; facts?: { rows?: number; earliest?: Instant; latest?: Instant } | { unavailable: true } };   // a linked table: its provider (not the target), and the provider's facts, asked once for this catalog (hints; unavailable when it cannot tell them now)                 // a linked table: the provider its rows come from (not the target)
     /** Not given for derived tables: none of the three values applies to a derived table. */
     time?: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" };
     entity_key?: FieldName[];
@@ -577,9 +579,21 @@ interface QueryParams extends CommonParams, PageParams {
  */
 type WhereOp = "=" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "contains" | "is_null";
 
+/** One linked table a read used (04-contract "Reading linked tables"). */
+interface LinkedRead {
+  table: TableName;
+  /** The business time range asked of the provider, start included, end not (no to when valid_during's end is null); none on a timeless table. */
+  range?: { from: Instant; to?: Instant };
+  /** The caller gave no business time condition, and range is the default window: this many hours; on a table whose time field is a date, range is the whole days they make (the contract's "Reading linked tables"). */
+  default_window_hours?: number;
+  /** What the provider filtered out for this caller: the stretches, the fields withheld (the table's field names), and why; never the values. */
+  filtered?: Array<{ from?: Instant; to?: Instant; fields?: FieldName[]; reason: UntrustedText; reason_truncated?: true }>;
+}
+
 interface QueryResult extends CommonResult, PageResult {
   table: TableName; slot: SlotName; sv: Sv;
   rows: Row[];
+  linked?: LinkedRead;           // when it reads a linked table
   /** Read at a moment (a later page reads at its first page's), and a row of the table lies then in a stretch an executed deletion erased: such a row is not listed (data-model 03-deletion "Reading as of one moment"). */
   partially_deleted?: true;
 }
@@ -648,6 +662,7 @@ interface SqlResult extends CommonResult {
   truncated?: { shown: number; total?: number };
   /** A summary of flags computed from the set of row versions this query read. */
   marks_summary?: InputMarks & { possibly_affected?: number; partially_deleted?: true };
+  linked?: LinkedRead[];         // when it references linked tables: one each
 }
 ```
 
@@ -2075,6 +2090,8 @@ interface ReadsListResult extends PageResult {
     coarse?: Array<{ table: TableName; pos: Seq }>;
     valid?: { at?: BizTime; during?: [BizTime, BizTime | null] };   // the valid time asked about
     source?: SourceId;           // what was read is the original text of source data
+    /** A linked table read: the rows fetched from its provider (the table in coarse, the range in valid; no row versions, no target). */
+    fetched_rows?: number;
   }>;
 }
 ```
@@ -2226,7 +2243,6 @@ interface ChannelsTablesResult {
     fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
     time: { type: "event"; field: FieldName } | { type: "none" };
     structure_version: string;
-    default_window_days?: number;
     default_window_hours?: number;
     /** The linked tables of this tenant that already point to it, in the slots the credential sees; an empty array when none. */
     registered: Array<{
@@ -2347,7 +2363,7 @@ The accompanying fields of each error code:
 | `validation_failed` | `write` / `schema` | `details[]`, `current_sv?` (the detail codes of `write` include `rule_eval_failed` and `migrate_failed`: during a migration, a write carrying the old `sv` failed to evaluate against the new version, and this write is rejected instead of making the switch fail) |
 | `read_first` | `no_read` / `task_mismatch` | `target: "row" \| "item" \| "slot" \| "table"`, `ref?: TargetRef \| ItemId \| SlotName`; for `task_mismatch`, `read_task: string \| null` (the `task` of the read that was found; read under other `task`s more than once, the read of the latest position seen, and of those the least `task` by code point), `task: string \| null` (the `task` of this call); `null` means that read or this call carried no `task` |
 | `schema_incompatible` | — | `current_sv`, `changed_fields: Array<{field, change}>` (a `field` of `"*"` means the whole table: this table's structure was changed through `restructure_unused`, or it has been dropped) |
-| `too_large` | `evidence_segment` / `request` (the total bytes of evidence in one request) / `ops` (the number of ops in one write) / `evidence_segments` (the number of evidence segments in one request, including `source_ref` segments) / `request_body` (HTTP: the request body exceeds the limit the service can accept) / `admission` / `result_budget` / `premise_entries` / `premise_fan_in` / `import_line` (a line in the export file being imported exceeds 16 MiB) | `limit_bytes?`, `actual_bytes?` (`evidence_segment`, `request`: bytes); for `ops`, `limit`, `actual` (the number of ops); for `evidence_segments`, `limit`, `actual` (the number of segments); for `admission`, `estimated_rows`, `suggested_batch` (in the first version the whole rule is recomputed, the cost does not vary with the request size, and admission neither rejects nor reports `admission`; it is enabled after estimating by affected partition); for `result_budget`, `narrow_by: string[]`; for `premise_fan_in`, `target: TargetRef`, `count` (how many valid declarations currently point to the target). All these causes occur before anything is recorded; when the receipt of an operation that is already recorded exceeds the budget, no error is reported and it is truncated with `omitted[]` |
+| `too_large` | `evidence_segment` / `request` (the total bytes of evidence in one request) / `ops` (the number of ops in one write) / `evidence_segments` (the number of evidence segments in one request, including `source_ref` segments) / `request_body` (HTTP: the request body exceeds the limit the service can accept) / `admission` / `result_budget` / `premise_entries` / `premise_fan_in` / `import_line` (a line in the export file being imported exceeds 16 MiB) / `linked` (what reading a linked table fetched is over the limits: 5,000 rows and 8 MiB a table, 20,000 rows and 16 MiB over one `sql`; with `table`, `limit_rows`, `limit_bytes`, and `derived` when it was read for a derived table computed from it) | `limit_bytes?`, `actual_bytes?` (`evidence_segment`, `request`: bytes); for `ops`, `limit`, `actual` (the number of ops); for `evidence_segments`, `limit`, `actual` (the number of segments); for `admission`, `estimated_rows`, `suggested_batch` (in the first version the whole rule is recomputed, the cost does not vary with the request size, and admission neither rejects nor reports `admission`; it is enabled after estimating by affected partition); for `result_budget`, `narrow_by: string[]`; for `premise_fan_in`, `target: TargetRef`, `count` (how many valid declarations currently point to the target). All these causes occur before anything is recorded; when the receipt of an operation that is already recorded exceeds the budget, no error is reported and it is truncated with `omitted[]` |
 | `sql_rejected` | `syntax` (a syntax error, or the text is not well-formed Unicode) / `not_select` / `function` / `node` / `system_time` / `unknown_name` / `type` (type or unit mismatch) / `limit` (a limit exceeded) / `runtime` (an evaluation error, such as 64-bit integer overflow) | `line`, `node` (physical names are not exposed), `use?: "history"` |
 | `sql_timeout` | — | `elapsed_ms` |
 | `draft_outdated` | `base_version` / `migrating` / `table_written` (at confirmation, the table whose structure the draft changes has been written) / `migrate_failed` (at confirmation, `migrate` failed to evaluate against writes made after the trial run) / `name_taken` (at confirmation, the slot name the draft changes to is already used by another slot) / `backfill_required` (at confirmation, a constraint the draft tightened without giving a `backfill` is violated by values written in the meantime) / `rule_eval_failed` (at confirmation, a derived table the switch is to fill by the new rule fails to evaluate over the current base data) | `current_sv`; for `migrating`, `migration: MigrationStatus`; for `backfill_required`, `details` (the same shape as the `backfill_required` detail of `schema_draft`) |
@@ -2358,7 +2374,7 @@ The accompanying fields of each error code:
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) | `retry_after` |
-| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range in 0.4.0; re-read from the first page, also when the range did not change) | `deletion?: ItemId` (the `dc_` that has already been executed) |
+| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range in 0.4.0; re-read from the first page, also when the range did not change) / `definition_changed` (reading a linked table, the slot's schema version or the table's definition changed after the fetch: send the same request again, unchanged) | `deletion?: ItemId` (the `dc_` that has already been executed) |
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is followed by deletion confirmations or cancellations that count as changes of its target, that is, whose per-row results list the target with an outcome other than `sources_changed`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4); `kind?: string` (with `reason` `not_implemented`: which case this version cannot reach yet, the values in [`07-scope-v1.md`](07-scope-v1.md) §7, the paragraphs on privacy deletion and on cancelling a deletion); `item?: ItemId` (a deletion refused whole with the error's `kind` `revoke_awaiting_now_effective`: the undecided revoke to decide first, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured` (no provider of linked tables of that name is configured; not retryable) / `linked_unreachable` (the provider cannot be reached or timed out) / `linked_unsupported` (the provider's interface version does not support the call; not retryable) | `retry_after?` (always with `linked_unreachable`; never with `linked_not_configured` or `linked_unsupported`) |
 | `internal` | — | `incident: string` (a number for troubleshooting, with no content) |
@@ -2372,8 +2388,8 @@ Which operations return which error codes:
 |---|---|
 | General (all operations) | `invalid_argument`, `unauthenticated`, `insufficient_scope`, `rate_limited`, `not_in_this_version`, `unavailable`, `internal` |
 | `catalog` | `unknown_table`, `not_found` (`slot`; `draft`), `too_large` (`result_budget`), `handle_expired` |
-| `query` | `unknown_table`, `unknown_field`, `handle_expired` |
-| `sql` | `sql_rejected` (including `unknown_name`: the table does not exist or is not visible), `sql_timeout`, `handle_expired` |
+| `query` | `unknown_table`, `unknown_field`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
+| `sql` | `sql_rejected` (including `unknown_name`: the table does not exist or is not visible), `sql_timeout`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
 | `history` | `unknown_table`, `unknown_field`, `not_found` (including `as_of: {read}` pointing to a read that is not visible), `read_first`, `handle_expired` |
 | `sources` | `not_found` (including `slot`), `handle_expired` |
 | `deletion_preview` | `not_found`, `handle_expired`, `preview_outdated`, `too_large` (`result_budget`) |

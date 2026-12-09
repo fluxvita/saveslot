@@ -107,6 +107,7 @@ export const DOMAIN_ERROR_REASONS = {
     "premise_entries",
     "premise_fan_in",
     "import_line",
+    "linked",
   ],
   sql_rejected: SQL_REASONS,
   sql_timeout: [],
@@ -146,6 +147,7 @@ export const KERNEL_OUTER_ERROR_REASONS = {
     "deletion_changed",
     "scope_changed",
     "format_changed",
+    "definition_changed",
   ],
   insufficient_scope: [],
   /** A provider of linked tables not configured, not reached, or too old for the call. */

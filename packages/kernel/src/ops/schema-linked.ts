@@ -96,6 +96,9 @@ export async function resolveDraftLinks(o: {
     tenant: o.tenant,
     caller: callerOf(o.actor, o.visibility),
     links,
+    ...(isObject(o.document) && typeof o.document["slot"] === "string"
+      ? { slot: o.document["slot"] }
+      : {}),
     // Held to the schema document's rules before anything is compiled or logged.
     check: linkedResolutionProblem,
   });

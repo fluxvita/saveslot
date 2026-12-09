@@ -74,6 +74,8 @@ export async function toFormat5InTx(tx: Tx): Promise<void> {
   await tx.query("ALTER TABLE request_keys ADD PRIMARY KEY (key)");
   await tx.query("DROP TABLE erased_stretches");
   await tx.query("DROP TABLE deletion_versions");
+  // The column a linked table's read records its rows in.
+  await tx.query("ALTER TABLE read_log DROP COLUMN fetched_rows");
   for (const s of FORMAT_5_LOG) await tx.query(s);
   await tx.query("UPDATE meta SET value = '5' WHERE key = $1", [META_KEYS.storageFormat]);
 }

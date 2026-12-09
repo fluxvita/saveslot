@@ -22,6 +22,7 @@ import {
 } from "@fluxvita/saveslot-contract/linked-provider";
 import {
   type LinkedCaller,
+  type LinkedCatalogEntry,
   type LinkedChannel,
   type LinkedChannelTable,
   type LinkedFiltered,
@@ -87,6 +88,15 @@ const bad = (): never => {
 };
 const str = (v: unknown): string => (typeof v === "string" ? v : bad());
 const optStr = (v: unknown): string | undefined => (v === undefined ? undefined : str(v));
+/**
+ * A name the provider is given back as it is (a channel, a table, a target, where to connect): not
+ * cut, as a cut one would name something else; longer than 512 code points or empty, the
+ * provider's defect (02 «调用与形状»).
+ */
+const ident = (v: unknown): string => {
+  const s = str(v);
+  return s !== "" && Array.from(s).length <= PROVIDER_REASON_MAX ? s : bad();
+};
 
 function resolutionOf(v: unknown): LinkedResolution {
   if (!isObj(v) || !Array.isArray(v["fields"]) || !isObj(v["time"])) return bad();
@@ -112,15 +122,21 @@ function resolutionOf(v: unknown): LinkedResolution {
       : t["type"] === "event"
         ? ({ type: "event", field: str(t["field"]) } as const)
         : bad();
-  const window = v["default_window_days"];
+  const window = v["default_window_hours"];
   return {
     fields,
     time,
     structure_version: str(v["structure_version"]),
     ...(window !== undefined
-      ? { default_window_days: typeof window === "number" ? window : bad() }
+      ? { default_window_hours: typeof window === "number" ? window : bad() }
       : {}),
   };
+}
+
+/** A read answer cut at the rows or bytes asked for: said, or not said. */
+function truncatedOf(v: unknown): { readonly truncated?: "rows" | "bytes" } {
+  if (v === undefined) return {};
+  return v === "rows" || v === "bytes" ? { truncated: v } : bad();
 }
 
 function filteredOf(v: unknown): LinkedFiltered[] {
@@ -131,9 +147,12 @@ function filteredOf(v: unknown): LinkedFiltered[] {
     const from = optStr(x["from"]);
     const to = optStr(x["to"]);
     const reason = clip(str(x["reason"]));
+    const fields = x["fields"];
+    if (fields !== undefined && (!Array.isArray(fields) || fields.length === 0)) return bad();
     return {
       ...(from !== undefined ? { from } : {}),
       ...(to !== undefined ? { to } : {}),
+      ...(fields !== undefined ? { fields: (fields as unknown[]).map(str) } : {}),
       reason: reason.text,
       ...(reason.truncated ? { reason_truncated: true } : {}),
     };
@@ -143,22 +162,47 @@ function filteredOf(v: unknown): LinkedFiltered[] {
 function channelOf(v: unknown): LinkedChannel {
   if (!isObj(v) || typeof v["connected"] !== "boolean" || !Array.isArray(v["tables"])) return bad();
   const lastSync = optStr(v["last_sync"]);
-  const connectAt = optStr(v["connect_at"]);
+  const connectAt = v["connect_at"] === undefined ? undefined : ident(v["connect_at"]);
   const failing = v["failing"];
   return {
-    channel: str(v["channel"]),
+    channel: ident(v["channel"]),
     name: clip(str(v["name"])).text,
     connected: v["connected"],
     ...(lastSync !== undefined ? { last_sync: lastSync } : {}),
     ...(failing !== undefined ? { failing: typeof failing === "boolean" ? failing : bad() } : {}),
     ...(connectAt !== undefined ? { connect_at: connectAt } : {}),
-    tables: v["tables"].map(str),
+    tables: v["tables"].map(ident),
+  };
+}
+
+/** An RFC 3339 moment, or the provider's defect. */
+const moment = (v: unknown): string => {
+  const s = str(v);
+  return /^\d{4}-\d{2}-\d{2}T/.test(s) && Number.isFinite(Date.parse(s)) ? s : bad();
+};
+
+/** One entry of a catalog answer: facts by their shapes, or unavailable. */
+function catalogEntryOf(v: unknown): LinkedCatalogEntry {
+  if (!isObj(v)) return bad();
+  const target = ident(v["target"]);
+  if (v["unavailable"] !== undefined) {
+    if (v["unavailable"] !== true || Object.keys(v).length !== 2) return bad();
+    return { target, unavailable: true };
+  }
+  const rows = v["rows"];
+  if (rows !== undefined && !(typeof rows === "number" && Number.isSafeInteger(rows) && rows >= 0))
+    return bad();
+  return {
+    target,
+    ...(rows !== undefined ? { rows } : {}),
+    ...(v["earliest"] !== undefined ? { earliest: moment(v["earliest"]) } : {}),
+    ...(v["latest"] !== undefined ? { latest: moment(v["latest"]) } : {}),
   };
 }
 
 function channelTableOf(v: unknown): LinkedChannelTable {
   if (!isObj(v)) return bad();
-  return { ...resolutionOf(v), table: str(v["table"]), target: str(v["target"]) };
+  return { ...resolutionOf(v), table: ident(v["table"]), target: ident(v["target"]) };
 }
 
 /** The wait the provider asks for, in seconds, within 1 s and 1 h; 30 s when it gives none. */
@@ -353,11 +397,13 @@ export class HttpLinkedProvider implements LinkedProvider {
     readonly tenant: string;
     readonly target: string;
     readonly caller: LinkedCaller;
+    readonly slot?: string;
   }): Promise<LinkedResolveAnswer> {
     const r = await this.#call("resolve", {
       tenant: input.tenant,
       target: input.target,
       caller: callerOut(input.caller),
+      ...(input.slot !== undefined ? { slot: input.slot } : {}),
     });
     if (r.outcome !== "body") return r;
     const b = r.body;
@@ -398,6 +444,7 @@ export class HttpLinkedProvider implements LinkedProvider {
           outcome: "rows",
           rows: rows.map((x) => (isObj(x) ? (x as LinkedRow) : bad())),
           filtered: filteredOf(b["filtered"]),
+          ...truncatedOf(b["truncated"]),
         };
       }
       case "structure_unavailable":
@@ -407,6 +454,21 @@ export class HttpLinkedProvider implements LinkedProvider {
       default:
         return bad();
     }
+  }
+
+  async #catalog(input: Parameters<LinkedProvider["catalog"]>[0]) {
+    const r = await this.#call("catalog", {
+      tenant: input.tenant,
+      caller: callerOut(input.caller),
+      targets: input.targets.map((t) => ({
+        target: t.target,
+        structure_version: t.structure_version,
+      })),
+    });
+    if (r.outcome !== "body") return r;
+    const list = r.body["entries"];
+    if (r.body["outcome"] !== "catalog" || !Array.isArray(list)) return bad();
+    return { outcome: "catalog" as const, entries: list.map(catalogEntryOf) };
   }
 
   async #channels(input: Parameters<LinkedProvider["channels"]>[0]) {
@@ -440,6 +502,9 @@ export class HttpLinkedProvider implements LinkedProvider {
   }
   read(input: Parameters<LinkedProvider["read"]>[0]): Promise<LinkedReadAnswer> {
     return shaped(() => this.#read(input));
+  }
+  catalog(input: Parameters<LinkedProvider["catalog"]>[0]) {
+    return shaped(() => this.#catalog(input));
   }
   channels(input: Parameters<LinkedProvider["channels"]>[0]) {
     return shaped(() => this.#channels(input));

@@ -37,7 +37,7 @@ const SLEEP_V1: LinkedResolution = {
   ],
   time: { type: "event", field: "start_at" },
   structure_version: "1",
-  default_window_days: 14,
+  default_window_hours: 336,
 };
 /** The same table in a newer layout: `score` gone, `deep_minutes` added. */
 const SLEEP_V2: LinkedResolution = {
@@ -143,7 +143,7 @@ describe("a linked table added", () => {
           provider: "channels",
           target: "sleep-v1",
           structure_version: "1",
-          default_window_days: 14,
+          default_window_hours: 336,
         },
         time: { type: "event" },
       });
@@ -773,7 +773,7 @@ describe("a draft sent again, and what a linked table is not", () => {
   );
 
   it(
-    "a base table made linked: not_in_this_version, the provider not asked; a rule over it the same",
+    "a base table made linked: not_in_this_version, the provider not asked; a rule over it computed when read",
     async () => {
       await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [RUNS, SLEEP] });
       const doc = await documentNow();
@@ -796,7 +796,11 @@ describe("a draft sent again, and what a linked table is not", () => {
         rule: { sql: "SELECT sum(minutes) AS total FROM sleep", time_dependency: "none" },
         fields: [{ name: "total", description: "minutes" }],
       });
-      expect(await refused(ruled)).toMatchObject({ code: "not_in_this_version" });
+      // A rule may read a linked table, and is computed when read: declared otherwise, refused with
+      // the time dependency to write (linked-derived.test.ts reads such a table).
+      const e = await refused(ruled);
+      expect(e).toMatchObject({ code: "validation_failed" });
+      expect(JSON.stringify(e.details ?? e.detail)).toContain('\\"time_dependency\\": \\"now\\"');
     },
     T,
   );

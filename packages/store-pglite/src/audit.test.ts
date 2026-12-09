@@ -105,6 +105,8 @@ describe("writeReads", () => {
         source_id: null,
         rule_version: null,
         evaluated_at: null,
+        // Only a linked table's read has rows fetched.
+        fetched_rows: null,
       },
     ]);
     expect(await rowsOf("SELECT * FROM read_log_rows ORDER BY k")).toEqual([

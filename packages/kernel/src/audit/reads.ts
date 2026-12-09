@@ -102,6 +102,8 @@ export interface ReadEntry {
    */
   readonly ruleVersion?: number;
   readonly evaluatedAt?: Instant;
+  /** A linked table read: the rows its provider gave (decision linked-tables §3 «读取记录»). */
+  readonly fetchedRows?: number;
   /** Rows read with their versions: one per entity on state tables. */
   readonly rows: readonly ReadRow[];
   /** Tables recorded at table level (read beyond the threshold): no rows. */
@@ -207,8 +209,8 @@ export async function writeReads(tx: Tx, entries: readonly ReadEntry[]): Promise
   for (const e of entries) {
     await tx.query(
       `INSERT INTO read_log (read_id, actor, task, at, pos, operation, selfcheck, historical,
-         slot_id, sv, table_id, shape, valid, source_id, rule_version, evaluated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+         slot_id, sv, table_id, shape, valid, source_id, rule_version, evaluated_at, fetched_rows)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
       [
         e.read,
         e.actor,
@@ -226,6 +228,7 @@ export async function writeReads(tx: Tx, entries: readonly ReadEntry[]): Promise
         e.source ?? null,
         e.ruleVersion ?? null,
         e.evaluatedAt ?? null,
+        e.fetchedRows ?? null,
       ],
     );
     const rows: [TableId, string | null, ReadVersion | undefined][] = [

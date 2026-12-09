@@ -209,8 +209,8 @@ export interface CompiledLink {
   readonly target: string;
   /** The provider's version of the target's structure when it was resolved. */
   readonly structure_version: string;
-  /** The provider's default read window for this table, in days; absent: the kernel's own. */
-  readonly default_window_days?: number;
+  /** The provider's default read window for this table, in whole hours; absent: the kernel's own. */
+  readonly default_window_hours?: number;
 }
 
 /**

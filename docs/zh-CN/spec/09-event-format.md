@@ -1923,14 +1923,14 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | | `migrate` | 这一版对该字段做的确定性转换：`{"sql": <按上一版的表 ID、字段 ID 绑定的表达式>}`。第一版表达式里只能出现本字段在上一版里的 ID 与常量；只对带值的项求值。同量纲换单位不写 `migrate`，按新旧单位换算（[`03-data-model/07`](03-data-model/07-schema-evolution.md)「确定性转换怎么重放」） |
 | | `backfill` | 收紧约束时对违反行的补值：`{"sql": …}`（同样只引用本字段；只对有旧值的位置求值）或 `{"const": <值>}`（没有旧值的位置只有它给值；新增必填字段、可选改必填一律必须是这一种，不看表里有没有行）。两种形式不同时出现 |
 | | `from` | 这一版的该字段在上一版里对应的字段 ID（改名、换类型时）。新增字段没有 |
-| 外部只读表 | `link` | `{"provider", "target", "structure_version", "default_window_days"?}`：提供方的名字、对内核不透明的指向、提供方给的结构版本、缺省读取窗口（整天数，可缺）。都取自提交时向提供方的解析（[`02-architecture.md`](02-architecture.md)「外部只读表的提供方」），重放照记下的用 |
+| 外部只读表 | `link` | `{"provider", "target", "structure_version", "default_window_hours"?}`：提供方的名字、对内核不透明的指向、提供方给的结构版本、缺省读取窗口（整小时数，可缺）。都取自提交时向提供方的解析（[`02-architecture.md`](02-architecture.md)「外部只读表的提供方」），重放照记下的用 |
 | | `time` | `{"type": "none"}` / `{"type": "event", "field": <字段 ID>}`，没有状态类。事件类的 `field` 是本表一个 `date` 或 `zoned_datetime` 字段 |
 | 外部只读表的字段 | `id`、`name`、`type`、`description`、`values`、`unit`、`precision`（没有 `aliases`） | 同基础表的字段，取自提供方的解析；没有 `required`、`min`、`max`、`ref`、`migrate`、`backfill`、`from`。外部只读表上没有 `entity_key`、`together`、`duplicate_keys`、`external_key` |
 | 派生表 | `rule.id`、`rule.version` | 规则 ID 与版本。规则文本或它依赖的字段定义有变化时版本加 1 |
 | | `rule.rsql` | 这条规则编译时用的白名单版本。规则按它求值，重放也按它。一条规则只在它因别的原因重新编译时才换用当前白名单版本；没被改到的规则一直按记下的版本求值，原样抄进之后各版的 `compiled`。所以同一份 `compiled` 里的规则可以停在不同版本，与顶层 `rsql` 也可以不同。换用时，用到受影响项的规则版本加 1。内核不认识的版本：`apply` 停止（§1.6） |
 | | `rule.sql` | 按表 ID、字段 ID 绑定后的受限 SQL，输出列名是派生字段 ID |
 | | `rule.time_dependency` | `none` / `bucketed` / `now` |
-| | `rule.depends_on` | 静态列级依赖 |
+| | `rule.depends_on` | 静态列级依赖；它点到的表可以是外部只读表（这样的规则是 `time_dependency: "now"`，读时现算），`ref` 不能点到外部只读表 |
 | | `rule.scope` | 重算范围：`{"kind": "group", "key": [<派生字段 ID>], "key_from_free_text": <布尔>}` 或 `{"kind": "tenant"}`。`group` 时 `key_from_free_text` 必有，表示分组键来自自由文本字段 |
 | 派生表的字段 | `type`、`unit`、`precision` | 由编译器推断回填 |
 | | `aliases` | 别名，同表的 `aliases` |

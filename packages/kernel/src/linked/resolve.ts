@@ -124,8 +124,8 @@ export function checkResolution(r: LinkedResolution): void {
   }
   if (r.structure_version === "") bad("no_structure_version");
   if (
-    r.default_window_days !== undefined &&
-    (!Number.isSafeInteger(r.default_window_days) || r.default_window_days < 1)
+    r.default_window_hours !== undefined &&
+    (!Number.isSafeInteger(r.default_window_hours) || r.default_window_hours < 1)
   )
     bad("default_window");
 }
@@ -136,6 +136,8 @@ export async function resolveLinks(o: {
   readonly tenant: TenantId;
   readonly caller: LinkedCaller;
   readonly links: readonly LinkToResolve[];
+  /** The slot the draft is for: told to the provider, which may refuse by slot. */
+  readonly slot?: string;
   /**
    * The check of a resolution, as untyped input: the schema document's rules (the caller's,
    * ops/schema-linked.ts); this module's own `checkResolution` when not given.
@@ -166,7 +168,12 @@ export async function resolveLinks(o: {
     // is never passed on as it is, its text being outside content (02 «提供方给回的东西内核用不了»).
     let a: Awaited<ReturnType<typeof provider.resolve>>;
     try {
-      a = await provider.resolve({ tenant: o.tenant, target: l.target, caller: o.caller });
+      a = await provider.resolve({
+        tenant: o.tenant,
+        target: l.target,
+        caller: o.caller,
+        ...(o.slot !== undefined ? { slot: o.slot } : {}),
+      });
     } catch {
       // Anything a provider throws is its defect, and nothing of it travels on: not its message,
       // its stack, its name nor any code it carries (02 «提供方给回的东西内核用不了»). What a

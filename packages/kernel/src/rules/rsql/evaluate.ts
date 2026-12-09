@@ -47,6 +47,7 @@ import type { Analysis, Column, DeclaredField } from "./analyze.ts";
 import { computedAtRead } from "./at-read.ts";
 import { checkedBoundRule } from "./derived.ts";
 import type { Expr, RuleStatement } from "./ir.ts";
+import { isLinkedView, linkedRuleTables } from "./linked-rule.ts";
 import { INPUTS, printRule } from "./print.ts";
 import { COMPILED_RSQL_VERSION } from "./whitelist.ts";
 
@@ -64,7 +65,15 @@ export interface RuleQuery {
 export interface RuleCall {
   readonly now: string;
   readonly today: string;
+  /**
+   * The rows fetched for the linked table the rule reads, by its table ID: each row's cells by
+   * `f_<field ID>`, as `sql` holds them (read/sql.ts). Given when the rule reads one.
+   */
+  readonly linked?: ReadonlyMap<string, readonly Readonly<Record<string, unknown>>[]>;
 }
+
+/** A value the evaluation places as a parameter, and the type it is cast to. */
+type Placed = "date" | "timestamptz" | "jsonb";
 
 /** One derived row: its values by field ID (09 §1.3), and its group key in the rule's key order. */
 export interface DerivedRow {
@@ -110,7 +119,7 @@ export interface RuleEvaluation {
    * with no input row has no row. `place` gives the text of each of the call's values (each is
    * placed once). Not checked against the whitelist again: the kernel's own text.
    */
-  rowsText(place: (value: string, type: "date" | "timestamptz") => string): string;
+  rowsText(place: (value: string, type: Placed) => string): string;
   /**
    * The rule's members: every row of the base table the rule reads after WHERE, with the group key
    * it falls in (the key of the same expressions, decoded alike). A group HAVING drops has members
@@ -437,6 +446,32 @@ function logicalTable(
   return `"${t.id}" AS (SELECT ${keys}, ${cols.join(", ")} FROM (${mergedSegments(t, from)}) AS "s" WHERE "valid_from" <= ${p} AND ("valid_to" IS NULL OR "valid_to" > ${p}))`;
 }
 
+/**
+ * The logical table of a linked table a rule reads (linked-rule.ts): the rows fetched for it, a
+ * parameter row set of the compiled types, numbered as `row_id` (the members query's identity; a
+ * linked row has none of its own and no flags to mark).
+ */
+function linkedLogicalTable(t: CompiledBaseTable, data: () => string, also?: string): string {
+  const cols = t.fields.map((f) => {
+    if (!FIELD_ID.test(f.id)) internal(`not a field ID: ${JSON.stringify(f.id)}`);
+    return f;
+  });
+  const held = (type: string) =>
+    type === "integer"
+      ? "bigint"
+      : type === "decimal" || type === "quantity"
+        ? "numeric"
+        : type === "boolean"
+          ? "boolean"
+          : type === "date"
+            ? "date"
+            : type === "zoned_datetime"
+              ? "timestamptz"
+              : "text";
+  const rows = `SELECT row_number() OVER () AS row_id, ${cols.map((f) => `"f_${f.id}" AS "${f.id}"`).join(", ")} FROM jsonb_to_recordset(${data()}) AS "x"(${cols.map((f) => `"f_${f.id}" ${held(f.type)}`).join(", ")})`;
+  return `"${t.id}" AS (SELECT * FROM (${rows}) AS "l"${also === undefined ? "" : ` WHERE ${also}`})`;
+}
+
 /** PostgreSQL's numeric text rounded to `scale` places, in the canonical form (09 §1.2). */
 export function roundDecimalText(
   text: string,
@@ -537,6 +572,7 @@ function checkRule(schema: CompiledSchema, table: TableId): Checked {
   if (rule.rsql !== COMPILED_RSQL_VERSION) internal(`rule of ${rule.rsql}`);
   const bases = schema.tables.filter((t): t is CompiledBaseTable => t.kind === "base");
   const { stmt, analysis: a } = checkedBoundRule({
+    linkedTables: linkedRuleTables(schema.tables),
     sql: rule.sql,
     declaredTimeDependency: rule.time_dependency,
     fields: derived.fields.map(declared),
@@ -676,7 +712,7 @@ export function evaluateRule(
    * The rule printed with `add` placing each of the call's values: the logical table, the rule's
    * body and its members' body.
    */
-  const printed = (add: (v: string, type: "date" | "timestamptz") => string, schema = "") => {
+  const printed = (add: (v: string, type: Placed) => string, schema = "") => {
     const point = (type: "date" | "timestamptz") => {
       if (call === undefined) return internal("a state table read with no instant");
       return add(type === "date" ? call.today : call.now, type);
@@ -702,15 +738,27 @@ export function evaluateRule(
     } as const;
     // Printed when asked for: a statement places only the values of the parts it prints.
     return {
-      logical: (also?: string) => logicalTable(a.table, point, schema, also),
+      logical: (also?: string) =>
+        isLinkedView(a.table)
+          ? linkedLogicalTable(
+              a.table,
+              () => {
+                const rows = call?.linked?.get(a.table.id);
+                if (rows === undefined)
+                  return internal(`no rows fetched for linked table ${a.table.id}`);
+                return add(JSON.stringify(rows), "jsonb");
+              },
+              also,
+            )
+          : logicalTable(a.table, point, schema, also),
       body: () => printRule(stmt, names),
       membersBody: () => printRule(stmt, { ...names, members: true }),
     };
   };
   /** `place` called once per value however often it is printed: one placeholder per type. */
-  const once = (place: (v: string, type: "date" | "timestamptz") => string) => {
+  const once = (place: (v: string, type: Placed) => string) => {
     const placed = new Map<string, string>();
-    return (v: string, type: "date" | "timestamptz") => {
+    return (v: string, type: Placed) => {
       let ph = placed.get(type);
       if (ph === undefined) {
         ph = place(v, type);

@@ -38,8 +38,8 @@ export interface LinkedResolution {
   readonly time: { readonly type: "event"; readonly field: string } | { readonly type: "none" };
   /** The provider's version of the target's structure. */
   readonly structure_version: string;
-  /** Its default read window in days, for a dense table; absent: the kernel's own. */
-  readonly default_window_days?: number;
+  /** Its default read window in whole hours, for a dense table; absent: the kernel's own. */
+  readonly default_window_hours?: number;
 }
 
 /**
@@ -94,6 +94,8 @@ export type LinkedRow = Readonly<Record<string, unknown>>;
 export interface LinkedFiltered {
   readonly from?: string;
   readonly to?: string;
+  /** The fields withheld from the caller (a source's terms allowing some and not others). */
+  readonly fields?: readonly string[];
   /** Outside text, at most 512 code points. */
   readonly reason: string;
   /** The provider's reason was longer and is cut. */
@@ -103,7 +105,7 @@ export interface LinkedFiltered {
 /**
  * A provider's answer to a read, in the structure version recorded at resolve (linked-tables
  * decision §3 «读时按登记的结构版本»):
- * - `rows`: in that version, with what was filtered out for the caller;
+ * - `rows`: in that version, with what was filtered out for the caller, and whether it was cut;
  * - `structure_unavailable`: that version can no longer be served; the provider's current one;
  * - `target_not_found`: the target is gone (the channel disconnected, say): not retryable;
  * - `unreachable`, `unsupported`.
@@ -113,6 +115,11 @@ export type LinkedReadAnswer =
       readonly outcome: "rows";
       readonly rows: readonly LinkedRow[];
       readonly filtered: readonly LinkedFiltered[];
+      /**
+       * The range holds more rows than were given: cut at the rows or the bytes asked for. The
+       * kernel never gives a cut answer as a complete one.
+       */
+      readonly truncated?: "rows" | "bytes";
     }
   | { readonly outcome: "structure_unavailable"; readonly current_version: string }
   | { readonly outcome: "target_not_found" }
@@ -141,12 +148,30 @@ export interface LinkedChannelTable extends LinkedResolution {
   readonly target: string;
 }
 
+/**
+ * What the provider tells of one target for `catalog` (02 «调用与形状», `catalog`): hints, not data,
+ * possibly from its short-lived cache; or that it cannot tell them now (a target it does not have
+ * among them).
+ */
+export type LinkedCatalogEntry =
+  | {
+      readonly target: string;
+      /** Its rows. */
+      readonly rows?: number;
+      /** The earliest and latest business time, RFC 3339 moments. */
+      readonly earliest?: string;
+      readonly latest?: string;
+    }
+  | { readonly target: string; readonly unavailable: true };
+
 /** A provider of linked tables. */
 export interface LinkedProvider {
   resolve(input: {
     readonly tenant: TenantId;
     readonly target: string;
     readonly caller: LinkedCaller;
+    /** The slot the table is added to, or re-pointed in: the provider may refuse by slot. */
+    readonly slot?: string;
   }): Promise<LinkedResolveAnswer>;
   /** A linked table's rows, in the structure version recorded at resolve. */
   read(input: {
@@ -159,6 +184,18 @@ export interface LinkedProvider {
     readonly fields: readonly string[];
     readonly limits: { readonly rows: number; readonly bytes: number };
   }): Promise<LinkedReadAnswer>;
+  /** Catalog facts of some targets, asked once for a `catalog`: one entry a target. */
+  catalog(input: {
+    readonly tenant: TenantId;
+    readonly caller: LinkedCaller;
+    readonly targets: readonly { readonly target: string; readonly structure_version: string }[];
+  }): Promise<
+    | { readonly outcome: "catalog"; readonly entries: readonly LinkedCatalogEntry[] }
+    | LinkedUnreachable
+    | LinkedUnsupported
+    | LinkedKeyRefused
+    | LinkedAnswerShape
+  >;
   /** The account's channels (manages, reads no data). */
   channels(input: {
     readonly tenant: TenantId;
