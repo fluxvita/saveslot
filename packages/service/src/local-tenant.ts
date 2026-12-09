@@ -42,6 +42,7 @@ import {
   type LocalBackupOptions,
   type LocalStorageBackend,
   localBackupBeforeUpgrade,
+  type StrayFilesOf,
 } from "./local-backup.ts";
 import {
   LocalControlPlane,
@@ -141,6 +142,12 @@ export async function openLocalTenant(o: {
    * `onEvent`.
    */
   readonly backup?: Omit<LocalBackupOptions, "home">;
+  /**
+   * Told, at the open, of the files in the data directory that belong to no relation
+   * (02-architecture §8 «本机模式崩溃或写满留下的文件»; undefined when they could not be compared)
+   * and of the open's owner token, before an upgrade's backup and space check.
+   */
+  readonly onStrayFiles?: (stray: StrayFilesOf | undefined, owner: string) => void | Promise<void>;
   /** Told when an import's leftover next to the data directory could not be removed. */
   readonly onLeftover?: (path: string, error: unknown) => void;
   /** @internal Tests only: fsyncs a directory (`fsyncDirectory` otherwise). */
@@ -186,7 +193,10 @@ export async function openLocalTenant(o: {
   repairLocalSwap(dir.dataDir, (await anchor.read(dir.tenant)).importInProgress, fsyncDir);
   const store = await o.backend.open(
     { kind: "pglite", dir: dir.dataDir },
-    { beforeUpgrade: localBackupBeforeUpgrade({ ...o.backup, home: o.home }) },
+    {
+      beforeUpgrade: localBackupBeforeUpgrade({ ...o.backup, home: o.home }),
+      ...(o.onStrayFiles !== undefined ? { onStrayFiles: o.onStrayFiles } : {}),
+    },
   );
   try {
     // A `log.reconcile` scratch storage a crash left (02-architecture §3). Only once the store is

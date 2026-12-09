@@ -51,6 +51,7 @@ import type {
   QueryReply,
   Reply,
   Request,
+  StrayFiles,
   UpgradeReply,
   WireError,
 } from "./protocol.ts";
@@ -114,7 +115,8 @@ export type StoreEvent =
   | "upgrading"
   | "upgrade_step"
   | "upgrade_backup"
-  | "upgraded";
+  | "upgraded"
+  | "stray_files_not_compared";
 
 /**
  * What a local store is, just before its format is upgraded (see `BeforeUpgrade`): its tenant
@@ -130,6 +132,11 @@ export interface UpgradeAhead {
     /** The largest `n` of `read_log` (null when nothing was read). */
     readonly readsEnd: number | null;
   };
+  /**
+   * The files of the database directory that belong to no relation, compared at this open;
+   * undefined when they could not be compared.
+   */
+  readonly stray: StrayFiles | undefined;
 }
 
 /**
@@ -240,7 +247,20 @@ export class PgliteBackend implements StorageBackend {
 
   async open(
     tenant: TenantRef,
-    opts: { readonly create?: boolean; readonly beforeUpgrade?: BeforeUpgrade } = {},
+    opts: {
+      readonly create?: boolean;
+      readonly beforeUpgrade?: BeforeUpgrade;
+      /**
+       * Told, at each open, of the files in the database directory that belong to no relation
+       * (02-architecture §8 «本机模式崩溃或写满留下的文件»; undefined when they could not be
+       * compared), and of this open's owner token (`saveslot.owner`), before any step of an upgrade
+       * and its `beforeUpgrade`. When it throws, the open fails.
+       */
+      readonly onStrayFiles?: (
+        stray: StrayFiles | undefined,
+        owner: string,
+      ) => void | Promise<void>;
+    } = {},
   ): Promise<PgliteTenantStore> {
     if (tenant.kind !== "pglite") {
       throw new TypeError(`PgliteBackend cannot open a ${tenant.kind} tenant`);
@@ -284,7 +304,17 @@ export class PgliteBackend implements StorageBackend {
         checkpointAfterBytes: this.#checkpointAfterBytes,
         analyze: this.#analyze,
       };
-      let r = await worker.call<OpenResult>({ kind: "open", params: openParams });
+      let r = await worker.call<OpenResult>({
+        kind: "open",
+        params: { ...openParams, findStray: true },
+      });
+      // Not compared (an error reading the directory): reported, and the upgrade's space check
+      // counts the whole directory.
+      let stray: StrayFiles | undefined;
+      if (r.stray !== undefined && "failed" in r.stray) {
+        this.#onEvent?.("stray_files_not_compared", { code: r.stray.failed });
+      } else stray = r.stray;
+      await opts.onStrayFiles?.(stray, token);
       reportAnalyzed(this.#onEvent, "open", r.analyzed);
       writeOwner(dir, { token, startedAt, epoch: r.epoch });
       let formatVersion = r.formatVersion;
@@ -302,7 +332,7 @@ export class PgliteBackend implements StorageBackend {
           worker = undefined;
           this.#onEvent?.("upgrade_backup", { from, to });
           try {
-            await opts.beforeUpgrade({ dir, from, to, marks });
+            await opts.beforeUpgrade({ dir, from, to, marks, stray });
           } catch (e) {
             throw new PgliteStoreError(
               "upgrade_failed",

@@ -95,6 +95,10 @@ export const EXCLUDED: readonly { readonly file: string; readonly why: string }[
     why: "takes a local store back to format 5's shape and opens it with PgliteBackend's `formatUpgrade` option, its error class and its SQLSTATE. The step from 5 to 6 on PostgreSQL is tested by the server samples of format 5 (opened, upgraded, compared with a replay, indexes included) in packages/daemon/src/format-sample-server.test.ts, and the upgrade's transaction there by packages/store-postgres/src/upgrade.test.ts.",
   },
   {
+    file: "packages/store-pglite/src/stray-files.test.ts",
+    why: "tests the files a local store's data directory holds that belong to no relation, found by PgliteBackend at open (its `onStrayFiles` option and the DB Worker's comparison with the database directory). On PostgreSQL saveslot does not see the server's data directory, and does not look for such files (02-architecture §8, a full disk while writing the WAL in server mode).",
+  },
+  {
     file: "packages/store-pglite/src/size-budget.slow.test.ts",
     why: "bounds the disk a local home takes per row (#59), measured on PGlite: on PostgreSQL the size depends on the server's own settings and on what else shares the database, and the server's operator sizes its disk.",
   },

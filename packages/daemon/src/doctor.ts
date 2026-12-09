@@ -6,8 +6,8 @@
 // links; run/ only once a start made it), the data directory there and out of a synced folder, the service answering and ready,
 // its version this saveslot's, the home's single-writer lock held by the process that answers (the
 // pid file names it), and a start-at-login job whose program is still there. The reminders: the
-// clock behind the log's end, and tables over the comfortable line or the tested one (the
-// catalog's `scale`). What the service is not there for is skipped and said so, not passed.
+// clock behind the log's end, tables over the comfortable line or the tested one (the catalog's
+// `scale`), and files in the data directory that belong to no relation (from the run directory). What the service is not there for is skipped and said so, not passed.
 //
 // Not in this version: overdue physical deletions (07-scope-v1 §7; the check is not shown at all,
 // rather than always passing).
@@ -16,19 +16,30 @@ import { execFile } from "node:child_process";
 import { access, constants, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  backupControlMatches,
   checkMode,
   credentialsDir,
   hasSlotIdShape,
   readTenantDirectory,
+  STRAY_FILES_RECLAIM_SHARE,
   sessionFile,
+  upgradeBackupDir,
 } from "@fluxvita/saveslot-service";
+import { OWNER_FILE } from "@fluxvita/saveslot-store-pglite";
 import { autostartFile, jobProgram, type System } from "./autostart.ts";
 import { readConfig } from "./config.ts";
 import { health } from "./local-request.ts";
 import { daemonVersion } from "./main.ts";
 import { clockBehind, looksSynced, withSession } from "./probes.ts";
 import { NODE_FLOOR_TEXT, nodeSupported } from "./runtime.ts";
-import { lastStartFile, pidFile, runDir, socketFile } from "./service.ts";
+import {
+  lastFailureFile,
+  lastStartFile,
+  pidFile,
+  runDir,
+  socketFile,
+  strayFilesFile,
+} from "./service.ts";
 import { TEXTS } from "./texts.ts";
 
 export type Verdict = "pass" | "fail" | "remind" | "skipped";
@@ -140,6 +151,118 @@ async function lastStart(home: string): Promise<{ ms: number; at: string } | und
   } catch {
     return undefined;
   }
+}
+
+/** A count and a size of files, when of that form. */
+function filesOf(v: unknown): { count: number; bytes: number } | undefined {
+  if (v === null || typeof v !== "object") return undefined;
+  const { count, bytes } = v as Record<string, unknown>;
+  return typeof count === "number" &&
+    Number.isSafeInteger(count) &&
+    count >= 0 &&
+    typeof bytes === "number" &&
+    Number.isSafeInteger(bytes) &&
+    bytes >= 0
+    ? { count, bytes }
+    : undefined;
+}
+
+/** What the last open of the storage found (./service.ts `strayFilesFile`), when of its form. */
+async function strayRecord(home: string): Promise<
+  | {
+      count: number;
+      bytes: number;
+      at: string;
+      owner: string | undefined;
+      backup:
+        | { state: string; from: number; stray: { count: number; bytes: number } | undefined }
+        | undefined;
+    }
+  | undefined
+> {
+  try {
+    const v = JSON.parse(await readFile(strayFilesFile(home), "utf8")) as Record<string, unknown>;
+    const count = v["count"];
+    const bytes = v["bytes"];
+    const at = v["at"];
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return undefined;
+    if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) return undefined;
+    if (typeof at !== "string" || Number.isNaN(Date.parse(at))) return undefined;
+    const owner = typeof v["owner"] === "string" ? v["owner"] : undefined;
+    const b = v["backup"] as Record<string, unknown> | undefined;
+    const backup =
+      b !== null &&
+      typeof b === "object" &&
+      typeof b["state"] === "string" &&
+      typeof b["from"] === "number" &&
+      Number.isSafeInteger(b["from"])
+        ? { state: b["state"], from: b["from"], stray: filesOf(b["stray"]) }
+        : undefined;
+    return { count, bytes, at: new Date(Date.parse(at)).toISOString(), owner, backup };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why the last failed start's backup was not made (./service.ts `lastFailureFile`), when it says. */
+async function lastBackupFailure(home: string): Promise<string | undefined> {
+  try {
+    const v = JSON.parse(await readFile(lastFailureFile(home), "utf8")) as Record<string, unknown>;
+    return typeof v["backup"] === "string" ? v["backup"] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The owner token in the data directory's `saveslot.owner`: the storage's last opener. */
+async function ownerToken(data: string): Promise<string | undefined> {
+  try {
+    const v = JSON.parse(await readFile(join(data, OWNER_FILE), "utf8")) as Record<string, unknown>;
+    return typeof v["token"] === "string" ? v["token"] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Files in the data directory that belong to no relation (06-cli §3 step 7; 02-architecture §8):
+ * as the service found them the last time it opened the storage, read from the run directory, so
+ * the storage is never opened here. Past a share of the data directory, or when an upgrade found
+ * too little space with them there, the way to reclaim them: the backup put back when it still
+ * matches the storage and holds fewer of them, an export into a new home otherwise. Still matches:
+ * it matched at that open, no open came after it (the owner token in `saveslot.owner` is that
+ * open's), and `control/` is what the backup holds.
+ */
+async function strayFinding(home: string, data: string | undefined): Promise<Finding> {
+  const r = await strayRecord(home);
+  if (r === undefined) {
+    return { verdict: "skipped", item: "stray files", says: TEXTS.doctorStrayUnread };
+  }
+  if (r.count === 0)
+    return { verdict: "pass", item: "stray files", says: TEXTS.doctorStrayNone(r.at) };
+  const size = data !== undefined ? await sizeOf(data) : undefined;
+  const reclaim =
+    (size !== undefined && r.bytes > STRAY_FILES_RECLAIM_SHARE * size) ||
+    (await lastBackupFailure(home)) === "no_space";
+  const restore = async (): Promise<string | undefined> => {
+    const b = r.backup;
+    if (b?.state !== "matches" || b.stray === undefined || r.bytes <= b.stray.bytes) return;
+    if (r.owner === undefined || data === undefined || (await ownerToken(data)) !== r.owner) return;
+    if (!(await backupControlMatches(home, b.from))) return;
+    return upgradeBackupDir(home, b.from);
+  };
+  const backup = reclaim ? await restore() : undefined;
+  return {
+    verdict: "remind",
+    item: "stray files",
+    says: TEXTS.doctorStray(r.count, r.bytes, r.at),
+    ...(reclaim
+      ? {
+          fix:
+            backup !== undefined ? TEXTS.doctorStrayFixBackup(backup) : TEXTS.doctorStrayFixExport,
+        }
+      : {}),
+  };
 }
 
 /** What `node --version` says of the Node at `path` (`24.22.3`); undefined when it does not say. */
@@ -265,6 +388,10 @@ export async function findings(
   } else {
     add({ verdict: "pass", item: "data directory", says: data });
   }
+
+  // Files a crash or a full disk left in the data directory: from the run directory, whether the
+  // service runs or not.
+  if (data !== undefined) add(await strayFinding(home, data));
 
   // The Node this saveslot runs on: one `engines` allows.
   const node = o.node ?? process.versions.node;

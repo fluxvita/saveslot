@@ -5,6 +5,8 @@
 // their runner): the worker is started from the package's own files, and without the workspace's
 // "source" condition it resolves the kernel to its build (`dist`), which must then be current.
 
+import { readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { parentPort } from "node:worker_threads";
 import { type Extension, PGlite } from "@electric-sql/pglite";
 import {
@@ -30,6 +32,7 @@ import type {
   QueryReply,
   Reply,
   Request,
+  StrayFiles,
   UpgradeReply,
   WireError,
 } from "./protocol.ts";
@@ -91,6 +94,55 @@ async function startPglite(
 
 async function applySessionSettings(pg: PGlite, settings: readonly string[]): Promise<void> {
   for (const s of settings) await pg.exec(s);
+}
+
+/**
+ * Not a relation's: what PostgreSQL keeps in a database directory besides the relations' files,
+ * and the temporary names it writes them under (`pg_filenode.map.tmp`, `pg_internal.init.<pid>`).
+ * A temporary relation's files (`t<backend>_<node>`) are not compared either.
+ */
+const notRelation = (name: string): boolean =>
+  name === "PG_VERSION" ||
+  name.startsWith("pg_filenode.map") ||
+  name.startsWith("pg_internal.init") ||
+  name.startsWith("t");
+
+/** A relation's file: its file node, a fork (`_fsm`, `_vm`, `_init`), a segment (`.1`, …). */
+const RELATION_FILE = /^(\d+)(?:_(?:fsm|vm|init))?(?:\.\d+)?$/;
+
+/**
+ * The files of the database directory that belong to no relation of the database: the file of
+ * every relation in `pg_class` (`pg_relation_filepath`, which knows the mapped catalogs too), read
+ * in one read-only transaction, against the directory's files. Nothing writes the store meanwhile:
+ * the directory's lock is held and the store is not handed out yet.
+ */
+async function strayFiles(pg: PGlite, pgdata: string): Promise<StrayFiles> {
+  const r = await pg.transaction(async (tx) => {
+    await tx.exec("SET TRANSACTION READ ONLY");
+    const db = await tx.query<{ oid: string }>(
+      "SELECT oid::text AS oid FROM pg_database WHERE datname = current_database()",
+    );
+    const files = await tx.query<{ path: string }>(
+      "SELECT pg_relation_filepath(c.oid) AS path FROM pg_class c WHERE pg_relation_filepath(c.oid) IS NOT NULL",
+    );
+    return { db: db.rows[0]?.oid, paths: files.rows.map((x) => x.path) };
+  });
+  if (r.db === undefined) throw new Error("the current database is not in pg_database");
+  const prefix = `base/${r.db}/`;
+  const nodes = new Set(
+    r.paths.filter((x) => x.startsWith(prefix)).map((x) => x.slice(prefix.length)),
+  );
+  const dir = join(pgdata, "base", r.db);
+  let count = 0;
+  let bytes = 0;
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    if (!e.isFile() || notRelation(e.name)) continue;
+    const node = RELATION_FILE.exec(e.name)?.[1];
+    if (node !== undefined && nodes.has(node)) continue;
+    count += 1;
+    bytes += (await stat(join(dir, e.name))).size;
+  }
+  return { count, bytes };
 }
 
 async function create(p: CreateParams): Promise<null> {
@@ -161,6 +213,17 @@ async function open(p: OpenParams): Promise<OpenResult> {
       );
     }
 
+    // Files that belong to no relation (02-architecture §8 «本机模式崩溃或写满留下的文件»):
+    // compared before this open's first write transaction, and before an upgrade's space check.
+    // A diagnostic only: a failed comparison is reported (its error's code, no path), not the open's.
+    const stray =
+      p.findStray === true
+        ? await strayFiles(pg, p.pgdata).catch((e: unknown) => {
+            const code = (e as { code?: unknown } | null)?.code;
+            return { failed: typeof code === "string" ? code : "unknown" };
+          })
+        : undefined;
+
     // Ownership epoch + 1 (02-architecture §7).
     const walSyncsBefore = hostSyncStats().wal;
     const epoch = await pg.transaction(async (tx) => {
@@ -193,6 +256,7 @@ async function open(p: OpenParams): Promise<OpenResult> {
         epoch,
         analyzed: { ran: false },
         upgrade: { from: formatVersion, to: p.supportedFormat },
+        ...(stray !== undefined ? { stray } : {}),
       };
     }
     // Statistics before the store serves (02-architecture §7 «统计信息»): a failure is reported,
@@ -204,7 +268,7 @@ async function open(p: OpenParams): Promise<OpenResult> {
       const w = toWire(e);
       analyzed = { failed: w.sqlState ?? w.code ?? "unknown" };
     }
-    return { formatVersion, epoch, analyzed };
+    return { formatVersion, epoch, analyzed, ...(stray !== undefined ? { stray } : {}) };
   } catch (e) {
     await pg.close().catch(() => {});
     throw e;
