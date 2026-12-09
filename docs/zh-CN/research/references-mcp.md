@@ -1,5 +1,7 @@
 # 参考：MCP 与相关系统的接口设计
 
+> **部分建议已被取代**：工具名的 `saveslot_` 前缀与"至多 15 个工具"不再采用，工具按"组_动作"命名、由 token 预算约束（[`05-surfaces.md`](../spec/05-surfaces.md) 第 1 节，决定记录 [`agent-interface-rework.md`](../process/decisions/agent-interface-rework.md)）。下文照原样保留，作为当时的调研。
+
 > 2026-11-09 调研（3 个子任务分别读了官方文档与源码，链接锚定到读过的版本）。服务于 saveslot 的 MCP / API 接口设计；
 > saveslot 自己的设计见 [`data-model`](../spec/03-data-model/README.md)，MCP 与 HTTP 外化面见 [`05-surfaces.md`](../spec/05-surfaces.md)。第一节的 `instructions` / prompts 两列与第二节的描述原则另按各家文档复查过，来源见当处。标"未核实"的需上线前实测。
 

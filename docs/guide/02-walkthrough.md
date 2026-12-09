@@ -317,7 +317,7 @@ Here we assume the user has given A the permission to delete. When a credential 
 
 Why two steps: the consequences of a privacy deletion are often not intuitive (case 2 shows "delete one sentence and the whole row is gone"), and letting an agent or the user execute directly could easily delete something unexpected. So a **trial calculation** comes first: it tells you what would happen if you deleted, but deletes nothing.
 
-**First step, preview.** A calls `deletion_preview` (through MCP, the `deletion_preview` tool), with the parameters: kind privacy deletion, target `s_2`. saveslot computes the result as if `s_2` had never existed, and returns:
+**First step, preview.** A calls `deletion_preview` with the source data to delete: `s_2`. saveslot computes the result as if `s_2` had never existed, and returns:
 
 - The totals: 1 source deleted, 1 row affected, 1 derived value recomputed;
 - The result for each row, with the reason: the lunch row's **amount goes back to 45**;
