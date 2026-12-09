@@ -679,37 +679,74 @@ const daysUnder = (x: unknown, keys: readonly string[]): Set<string> =>
   );
 
 /**
- * Whether a cell that gave the end `day` of an entry of operation `op` on `ENTITY` states that day
- * itself in a block still kept (listed by no deletion still pending). The cells looked at are the
- * entity's version-table cells in effect at `op` (the side after) and at `op - 1` (the side
- * before) with an end at `day`, of the entry's field (`ids`, existence's cells with them; for `*`,
- * every cell). Each cell's interval block is found as the version table's giver is: the latest
- * restatement of its item (`restated/<k>` on a deletion or a cancellation, other than `dropped`)
- * up to the cell, else the item's own `span/<target>/<k>`. A revoke cell whose block does not state
- * the day has it from the existence it revoked: the cells in effect just before the revoke are
- * looked at in turn. Read off the version table and the content table, by the stated dates only.
+ * What one side gives for an end: a giver whose content is kept states it (`kept`); only givers
+ * whose content a deletion still pending took away or listed do (`removed`); or nothing does.
+ */
+type Giving = "kept" | "removed" | "none";
+const either = (a: Giving, b: Giving): Giving =>
+  a === "kept" || b === "kept" ? "kept" : a === "removed" || b === "removed" ? "removed" : "none";
+
+/** A version-table cell of `ENTITY` meeting the end looked at. */
+interface EndCellRow {
+  field_id: string;
+  src_event: unknown;
+  src_field: string | null;
+  src_k: number | null;
+  revoked: boolean | null;
+  rec_from: unknown;
+  vf: string | null;
+  vt: string | null;
+  at_to: boolean;
+}
+
+/**
+ * Whether a giver still kept states the end `day` (a date, or `null` for an open end) of `ENTITY`
+ * in the state as recorded at one of `ats` (`changes`: the entry's operation, then the one before;
+ * `as_of`: the operation read), by the rules of 03-deletion «版本表» ("Who gave an end decides"),
+ * read off the version table and the content table, not the implementation's readers. `ids`: the
+ * fields of a field's entry (`changes`), or `all` for a row's end (existence, `as_of`'s stretches).
+ * A field's own cells meeting the day decide for it; only where they are cut short there (none of
+ * their items ends at the day) does the end go to existence: every cell meeting it, of any field
+ * or a revoke, decides, and a revoke cell meeting it with an end it does not state looks further
+ * (`existence`).
  */
 const giverStates = (
   store: PgliteTenantStore,
-  op: number,
+  ats: readonly number[],
   ids: readonly string[] | "all",
-  day: string,
+  day: string | null,
 ): Promise<boolean> =>
   store.read(async (tx) => {
+    const listedAfter = async (seq: number, path: string, after: number) =>
+      (
+        await tx.query(
+          "SELECT 1 FROM pending_blocks WHERE seq = $1 AND path = $2 AND deletion_seq > $3",
+          [seq, path, after],
+        )
+      ).rows.length > 0;
+    /** Whether an interval `{from, to}` (`to` absent: open) has the end `day` on `side`. */
+    const hasEnd = (
+      v: { from?: string | null; to?: string | null } | undefined,
+      side: "from" | "to" | "either",
+    ): boolean => {
+      if (v === undefined || v === null) return false;
+      if (day === null) return side !== "from" && (v.to === undefined || v.to === null);
+      return (side !== "to" && v.from === day) || (side !== "from" && v.to === day);
+    };
     /**
      * Whether `day` is an end the write stated itself for the item `field`/`k` of the write whose
      * `write.base` is `event`, its contribution not taken away by a deletion still pending confirmed
-     * after the cell was recorded (`recFrom`): 03-deletion «版本表», an end the write stated is
-     * withheld only then; "Whether a contribution is present", its value source and the source of
-     * its interval parameters. Stated: the head's `ops/<i>/valid` gives the day, mode `given`. A
-     * carried value (an adopted candidate, a write-back) is not looked at here.
+     * after the cell was recorded (`recFrom`): 03-deletion «版本表», "an end the write stated is
+     * withheld when that item's contribution was taken away by a deletion still pending confirmed
+     * after the record"; "Whether a contribution is present", its value source and the source of
+     * its interval parameters. Stated: the head's `ops/<i>/valid` gives the day, mode `given` (an
+     * open end: `open`). A carried value (an adopted candidate, a write-back) is not looked at here.
      */
     const statedKept = async (
       recFrom: number,
       event: number,
       field: string,
       k: number,
-      day: string,
     ): Promise<boolean> => {
       const base = await tx.query<{ path: string; body: string | null }>(
         "SELECT path, body FROM content WHERE seq = $1 AND path IN ('target', 'valid_sources', $2)",
@@ -741,10 +778,13 @@ const giverStates = (
       ).rows[0]?.body;
       if (valid === null || valid === undefined) return false;
       const v = JSON.parse(valid);
-      const stated = [v.from, v.to].some(
-        (e: { mode?: string; value?: string } | undefined) =>
-          e?.mode === "given" && e.value === day,
-      );
+      const stated =
+        day === null
+          ? v.to?.mode === "open"
+          : [v.from, v.to].some(
+              (e: { mode?: string; value?: string } | undefined) =>
+                e?.mode === "given" && e.value === day,
+            );
       if (!stated) return false;
       const sources = [
         ...new Set([...intervalFrom, ...valueFrom.map((x: { source?: unknown }) => x.source)]),
@@ -758,22 +798,159 @@ const giverStates = (
       return taken.rows.length === 0;
     };
     /**
-     * Whether a field item of the row, in effect at `at`, lies under a revoke cell whose end at `day`
-     * (on `side`) is not the revoke's own, and gives that day from content still kept: its latest
-     * giving up to `at` (its own `span/<f>/<k>` with the `status` of `fields/<f>/<k>`, or a
-     * restatement of it) is `applied` or `corroborated`, its interval ends at `day` on `side`, and
-     * that block is listed by no deletion still pending confirmed after it, or `day` is an end the
-     * write stated itself and its contribution is not taken away (`statedKept`). A revoke cell is
-     * given where a field item in effect lies under it (apply/settle.ts); an end the write stated
-     * or a resolved one is given unless taken away or listed (03-deletion «版本表», "Who gave an
-     * end"). Read off the content table, not the implementation's readers.
+     * A cell a contribution gave: its interval block is found as the version table's giver is (the
+     * latest restatement of its item, `restated/<k>` on a deletion or a cancellation, up to the
+     * cell, else the item's own `span/<target>/<k>`). It gives the day when that block states it
+     * (and is not `dropped`); kept when the block is listed by no deletion still pending, or the day
+     * is an end the write stated and its contribution is not taken away (`statedKept`). The
+     * pending test leaves out "confirmed after the cell" (stricter than the rule: more refused).
      */
-    const underKept = async (
-      row: string,
-      at: number,
-      side: "from" | "to",
-      day: string,
-    ): Promise<boolean> => {
+    const cellGiving = async (c: EndCellRow): Promise<Giving> => {
+      if (c.src_event === null || c.src_field === null) return "none";
+      const b = await tx.query<{ seq: unknown; path: string; body: string | null }>(
+        `SELECT g.seq, g.path, g.body FROM (
+           (SELECT rc.seq, rc.path, rc.body, 1 AS o FROM content rc JOIN events re ON re.seq = rc.seq
+            WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= $1
+              AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+              AND (rc.body::jsonb ->> 'event')::bigint = $2 AND rc.body::jsonb ->> 'field' = $3
+              AND (rc.body::jsonb ->> 'k')::int = $4
+              -- A cancelled deletion's restatement counts no more from the cancellation on
+              -- (03-deletion, undo step 6).
+              AND NOT (re.type = 'deletion.confirmed' AND EXISTS (
+                SELECT 1 FROM deletions cd JOIN content ct ON ct.path = 'target'
+                  AND ct.body::jsonb ->> 'deletion' = cd.id
+                JOIN events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
+                WHERE cd.confirmed_seq = re.seq AND cd.state = 'cancelled' AND ce.op <= $1))
+            ORDER BY rc.seq DESC LIMIT 1)
+           UNION ALL
+           (SELECT seq, path, body, 2 AS o FROM content
+            WHERE seq = $2 AND path = 'span/' || $3 || '/' || $4::text)
+         ) g ORDER BY g.o LIMIT 1`,
+        [Number(c.rec_from), Number(c.src_event), c.src_field, c.src_k ?? 0],
+      );
+      const g = b.rows[0];
+      const body =
+        g?.body === null || g?.body === undefined ? undefined : (JSON.parse(g.body) as Json);
+      const states =
+        body?.status !== "dropped" && hasEnd(body?.valid ?? body?.seen_valid, "either");
+      if (!states || g === undefined) return "none";
+      const pending =
+        (
+          await tx.query("SELECT 1 FROM pending_blocks WHERE seq = $1 AND path = $2", [
+            Number(g.seq),
+            g.path,
+          ])
+        ).rows.length > 0;
+      if (!pending) return "kept";
+      if (await statedKept(Number(c.rec_from), Number(c.src_event), c.src_field, c.src_k ?? 0))
+        return "kept";
+      return "removed";
+    };
+    /**
+     * A cell no contribution gave, recorded by a deletion's confirmation or cancellation from its
+     * `results`: 03-deletion «版本表», "a cell a deletion's confirmation or cancellation recorded
+     * from its `results`, which no contribution gave, has its ends counted as resolved, and they are
+     * not given when any block of that event's `results` for this row and target (a field or
+     * existence) is listed by a later deletion still pending". Its ends are its own bounds.
+     */
+    const ownGiving = async (c: EndCellRow): Promise<Giving> => {
+      const rec = Number(c.rec_from);
+      const r = await tx.query<{ seq: unknown; path: string; body: string }>(
+        `SELECT c.seq, c.path, c.body FROM content c JOIN events de ON de.seq = c.seq
+         WHERE de.op = $1 AND de.type IN ('deletion.confirmed', 'deletion.cancelled')
+           AND c.path LIKE 'results/%' AND c.body IS NOT NULL`,
+        [rec],
+      );
+      const blocks = r.rows.filter((x) => {
+        const m = /^results\/(\d+)\//.exec(x.path);
+        if (m === null) return false;
+        const t = r.rows.find((y) => y.seq === x.seq && y.path === `results/${m[1]}/target`);
+        const target = t === undefined ? undefined : (JSON.parse(t.body) as Json);
+        if (target?.entity !== ENTITY && target?.row !== ENTITY) return false;
+        return c.field_id === "existence"
+          ? x.path === `results/${m[1]}/existence`
+          : x.path.startsWith(`results/${m[1]}/fields/${c.field_id}/`);
+      });
+      if (blocks.length === 0) return "none";
+      for (const x of blocks) if (await listedAfter(Number(x.seq), x.path, rec)) return "removed";
+      return "kept";
+    };
+    /**
+     * Existence a write-back restored (`existence/<k>` with `restored` on a `write.base`: an adopted
+     * candidate, a return to the merge base), which has no cell: its latest giving up to `at` (its
+     * own `span/existence/<k>`, or a deletion's or cancellation's restatement of it), `applied`,
+     * with an end at `day`. 03-deletion «版本表»: "an end cut by existence a later write-back
+     * restored goes with that write-back's interval, judged by the block recording it"; a
+     * write-back's interval is a resolved end, withheld when "the interval block recording it is
+     * listed by such a deletion".
+     */
+    const restoredGiving = async (at: number): Promise<Giving> => {
+      if (day === null) return "none";
+      const r = await tx.query<{
+        event: unknown;
+        k: number;
+        op: unknown;
+        gseq: unknown;
+        gpath: string;
+        status: string | null;
+        restored: boolean;
+        valid: string | null;
+      }>(
+        `SELECT * FROM (
+           SELECT b.seq AS event, split_part(x.path, '/', 2)::int AS k, b.op, b.seq AS gseq,
+                  'span/' || x.path AS gpath, x.body::jsonb ->> 'status' AS status,
+                  COALESCE((x.body::jsonb ->> 'restored')::boolean, FALSE) AS restored,
+                  (SELECT sp.body::jsonb -> 'valid' FROM content sp
+                    WHERE sp.seq = b.seq AND sp.path = 'span/' || x.path)::text AS valid
+           FROM events b JOIN content x ON x.seq = b.seq AND x.path ~ '^existence/[0-9]+$'
+             AND x.body IS NOT NULL
+           WHERE b.type = 'write.base' AND b.target_row = $1 AND b.op <= $2
+           UNION ALL
+           SELECT b.seq, (rc.body::jsonb ->> 'existence')::int, re.op, rc.seq, rc.path,
+                  rc.body::jsonb ->> 'status',
+                  COALESCE((rc.body::jsonb ->> 'restored')::boolean, FALSE),
+                  (rc.body::jsonb -> 'valid')::text
+           FROM events re
+           JOIN content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+             AND rc.body::jsonb ? 'existence'
+           JOIN events b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
+             AND b.type = 'write.base' AND b.target_row = $1
+           WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $2
+             AND NOT (re.type = 'deletion.confirmed' AND EXISTS (
+                SELECT 1 FROM deletions cd JOIN content ct ON ct.path = 'target'
+                  AND ct.body::jsonb ->> 'deletion' = cd.id
+                JOIN events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
+                WHERE cd.confirmed_seq = re.seq AND cd.state = 'cancelled' AND ce.op <= $2))
+         ) g ORDER BY g.op, g.gseq`,
+        [ENTITY, at],
+      );
+      let out: Giving = "none";
+      for (const key of new Set(r.rows.map((x) => `${Number(x.event)}/${x.k}`))) {
+        const givings = r.rows.filter((x) => `${Number(x.event)}/${x.k}` === key);
+        if (!givings.some((x) => x.restored)) continue;
+        const last = givings.at(-1);
+        if (last === undefined || last.status !== "applied" || last.valid === null) continue;
+        if (!hasEnd(JSON.parse(last.valid), "either")) continue;
+        const listed = await listedAfter(Number(last.gseq), last.gpath, Number(last.op));
+        out = either(out, listed ? "removed" : "kept");
+      }
+      return out;
+    };
+    /**
+     * The field items lying under the revoke cell `c` (in effect at `at`, no cell of their own
+     * there), with their end at `day` on the side of the cell's own end there: 03-deletion «版本表»,
+     * "an end that no other cell or item gives, which only a field item lying under a revoke gives,
+     * goes with that item, as an end it stated or a resolved one" (a revoke of an interval holds
+     * cells where "a field item in effect lay under it"). Called only where nothing else gives the
+     * day (`existence`). Each item's latest giving up to `at` (its own `span/<f>/<k>` with the
+     * `status` of `fields/<f>/<k>`, or a restatement of it) is `applied` or `corroborated`, overlaps
+     * the cell, and ends at `day` on that side; kept when that block is listed by no deletion still
+     * pending confirmed after it, or the day is an end the write stated and its contribution is not
+     * taken away (`statedKept`).
+     */
+    const underGiving = async (at: number, c: EndCellRow): Promise<Giving> => {
+      if (day === null) return "none";
+      const side = c.at_to ? "to" : "from";
       const r = await tx.query<{
         event: number;
         field: string;
@@ -804,121 +981,164 @@ const giverStates = (
              AND b.type = 'write.base' AND b.target_row = $1
            WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $2
              AND rc.body::jsonb ? 'field'
+             AND NOT (re.type = 'deletion.confirmed' AND EXISTS (
+                SELECT 1 FROM deletions cd JOIN content ct ON ct.path = 'target'
+                  AND ct.body::jsonb ->> 'deletion' = cd.id
+                JOIN events ce ON ce.seq = ct.seq AND ce.type = 'deletion.cancelled'
+                WHERE cd.confirmed_seq = re.seq AND cd.state = 'cancelled' AND ce.op <= $2))
          ) g
          ORDER BY g.event, g.field, g.k, g.op DESC, g.gseq DESC`,
-        [row, at],
+        [ENTITY, at],
       );
+      let out: Giving = "none";
       for (const g of r.rows) {
         if (g.status !== "applied" && g.status !== "corroborated") continue;
         if (g.valid === null) continue;
         const v = JSON.parse(g.valid) as { from?: string; to?: string };
-        if ((side === "to" ? v.to : v.from) !== day) continue;
-        const listed =
-          (
-            await tx.query(
-              "SELECT 1 FROM pending_blocks WHERE seq = $1 AND path = $2 AND deletion_seq > $3",
-              [g.gseq, g.gpath, g.op],
-            )
-          ).rows.length > 0;
-        if (!listed) return true;
-        if (await statedKept(g.op, g.event, g.field, g.k, day)) return true;
+        if (!hasEnd(v, side)) continue;
+        // Under the cell: the item's interval overlaps the cell's.
+        const under =
+          (c.vt === null || v.from === undefined || v.from < c.vt) &&
+          (v.to === undefined || v.to === null || c.vf === null || v.to > c.vf);
+        if (!under) continue;
+        if (!(await listedAfter(g.gseq, g.gpath, g.op))) return "kept";
+        if (await statedKept(g.op, g.event, g.field, g.k)) return "kept";
+        out = "removed";
       }
-      return false;
+      return out;
     };
-    const visit = async (at: number): Promise<boolean> => {
-      const r = await tx.query<{
-        field_id: string;
-        src_event: unknown;
-        src_field: string | null;
-        src_k: number | null;
-        revoked: boolean | null;
-        rec_from: unknown;
-        at_to: boolean;
-      }>(
-        `SELECT field_id, src_event, src_field, src_k, revoked, rec_from, valid_to::text = $3 AS at_to FROM t_t2_v1__ver
-         WHERE row_id = $1 AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)
-           AND (valid_from::text = $3 OR valid_to::text = $3)`,
-        [ENTITY, at, day],
-      );
-      for (const c of r.rows) {
-        if (ids !== "all" && c.field_id !== "existence" && !ids.includes(c.field_id)) continue;
-        if (c.src_event === null || c.src_field === null) continue;
-        const b = await tx.query<{ seq: unknown; path: string; body: string | null }>(
-          `SELECT g.seq, g.path, g.body FROM (
-             (SELECT rc.seq, rc.path, rc.body, 1 AS o FROM content rc JOIN events re ON re.seq = rc.seq
-              WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= $1
-                AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
-                AND (rc.body::jsonb ->> 'event')::bigint = $2 AND rc.body::jsonb ->> 'field' = $3
-                AND (rc.body::jsonb ->> 'k')::int = $4
-              ORDER BY rc.seq DESC LIMIT 1)
-             UNION ALL
-             (SELECT seq, path, body, 2 AS o FROM content
-              WHERE seq = $2 AND path = 'span/' || $3 || '/' || $4::text)
-           ) g ORDER BY g.o LIMIT 1`,
-          [Number(c.rec_from), Number(c.src_event), c.src_field, c.src_k ?? 0],
-        );
-        const g = b.rows[0];
-        const body =
-          g?.body === null || g?.body === undefined ? undefined : (JSON.parse(g.body) as Json);
-        const pending =
-          g !== undefined &&
-          (
-            await tx.query("SELECT 1 FROM pending_blocks WHERE seq = $1 AND path = $2", [
-              Number(g.seq),
-              g.path,
-            ])
-          ).rows.length > 0;
-        const v = body?.valid ?? body?.seen_valid;
-        const states = body?.status !== "dropped" && (v?.from === day || v?.to === day);
-        if (states && !pending) return true;
-        // The block giving the cell is listed, but the day is an end the write stated itself and
-        // its contribution is not taken away: given (03-deletion «版本表», "Who gave an end").
-        if (
-          states &&
-          (await statedKept(
-            Number(c.rec_from),
-            Number(c.src_event),
-            c.src_field,
-            c.src_k ?? 0,
-            day,
-          ))
+    const cellsAt = async (at: number): Promise<EndCellRow[]> => [
+      ...(
+        await tx.query<EndCellRow>(
+          `SELECT field_id, src_event, src_field, src_k, revoked, rec_from,
+                  valid_from::text AS vf, valid_to::text AS vt,
+                  ${day === null ? "valid_to IS NULL" : "valid_to::text = $3"} AS at_to
+           FROM t_t2_v1__ver
+           WHERE row_id = $1 AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)
+             AND ${day === null ? "valid_to IS NULL" : "(valid_from::text = $3 OR valid_to::text = $3)"}`,
+          day === null ? [ENTITY, at] : [ENTITY, at, day],
         )
-          return true;
-        if (!states && c.field_id === "existence" && c.revoked === true) {
-          // A field item in effect lying under the revoke cell, its end there kept (`underKept`).
-          if (await underKept(ENTITY, at, c.at_to ? "to" : "from", day)) return true;
-          // Just before the revoke's own operation, not a later one that recorded its cell again
-          // (03-deletion «版本表»: "the cells that gave that end just before the revoke").
-          const own = (
-            await tx.query<{ op: unknown }>("SELECT op FROM events WHERE seq = $1", [
-              Number(c.src_event),
-            ])
-          ).rows[0]?.op;
-          if (await visit(Number(own ?? c.rec_from) - 1)) return true;
+      ).rows,
+    ];
+    /**
+     * Existence's end at `day` on the side recorded at `at` (a row's end: 03-deletion «版本表», "a
+     * row's end only when every field's end on it is withheld"): any cell meeting the day that gives
+     * it, of a field or a revoke, or a cell a deletion's results recorded. A revoke cell meeting the
+     * day with an end it does not state ("an end of a revoke that the revoke does not state itself")
+     * goes on to existence a write-back restored (`restoredGiving`) and to "the cells that gave that
+     * end just before the revoke" (its own operation's, not a later one that recorded its cell
+     * again); only where none of those gives the day at all, to the field items under it
+     * (`underGiving`).
+     */
+    /**
+     * A field cell meeting the day where its item has no end there, recorded by a revoke: cut by the
+     * revoke's interval (03-deletion «版本表», decision §1: "when what is adjacent is a gap left by a
+     * revoke, by that revoke's interval"), its gap since recorded over by another operation. The
+     * revoke's `span/existence/<k>` states the day on the side facing the cell: kept unless that
+     * block or the head's `ops/<i>/valid` is listed by a deletion still pending confirmed after the
+     * cell was recorded.
+     */
+    const revokeCut = async (c: EndCellRow): Promise<Giving> => {
+      if (day === null || c.field_id === "existence") return "none";
+      const side = c.vf === day ? "to" : c.vt === day ? "from" : undefined;
+      if (side === undefined) return "none";
+      const r = await tx.query<{
+        seq: unknown;
+        op: unknown;
+        path: string;
+        body: string;
+        t: string;
+      }>(
+        `SELECT b.seq, b.op, sp.path, sp.body, t.body AS t FROM events b
+           JOIN content t ON t.seq = b.seq AND t.path = 'target' AND t.body IS NOT NULL
+           JOIN content sp ON sp.seq = b.seq AND sp.path ~ '^span/existence/[0-9]+$' AND sp.body IS NOT NULL
+         WHERE b.type = 'write.base' AND b.target_row = $1 AND b.op = $2
+           AND t.body::jsonb ->> 'intent' = 'revoke'`,
+        [ENTITY, Number(c.rec_from)],
+      );
+      let out: Giving = "none";
+      for (const x of r.rows) {
+        const v = (JSON.parse(x.body) as { valid?: { from?: string; to?: string } }).valid;
+        if (v?.[side] !== day) continue;
+        const i = (JSON.parse(x.t) as { op_index?: number }).op_index ?? 0;
+        const listed =
+          (await listedAfter(Number(x.seq), x.path, Number(c.rec_from))) ||
+          (await listedAfter(Number(x.op), `ops/${i}/valid`, Number(c.rec_from)));
+        out = either(out, listed ? "removed" : "kept");
+      }
+      return out;
+    };
+    const existence = async (at: number, cells: readonly EndCellRow[]): Promise<Giving> => {
+      let out: Giving = "none";
+      const lent: EndCellRow[] = [];
+      for (const c of cells) {
+        const g = c.src_event === null ? await ownGiving(c) : await cellGiving(c);
+        if (g === "kept") return "kept";
+        out = either(out, g);
+        if (g === "none" && c.field_id === "existence" && c.revoked === true) lent.push(c);
+        if (g === "none" && c.src_event !== null) {
+          const cut = await revokeCut(c);
+          if (cut === "kept") return "kept";
+          out = either(out, cut);
         }
       }
-      return false;
+      if (lent.length === 0) return out;
+      out = either(out, await restoredGiving(at));
+      if (out === "kept") return out;
+      for (const c of lent) {
+        const own = (
+          await tx.query<{ op: unknown }>("SELECT op FROM events WHERE seq = $1", [
+            Number(c.src_event),
+          ])
+        ).rows[0]?.op;
+        const before = Number(own ?? c.rec_from) - 1;
+        out = either(out, await existence(before, await cellsAt(before)));
+        if (out === "kept") return out;
+      }
+      if (out === "none") for (const c of lent) out = either(out, await underGiving(at, c));
+      return out;
     };
-    return (await visit(op)) || (await visit(op - 1));
+    /**
+     * One side: a field's own cells meeting the day decide where one of their items has its end
+     * there; where none has (the field cut short by existence: "where the field's cell is cut short
+     * by existence"), existence's end decides.
+     */
+    const sideGiving = async (at: number): Promise<Giving> => {
+      const cells = await cellsAt(at);
+      if (ids === "all") return existence(at, cells);
+      const mine = cells.filter((c) => ids.includes(c.field_id));
+      if (mine.length === 0) return "none";
+      let out: Giving = "none";
+      for (const c of mine)
+        out = either(out, c.src_event === null ? await ownGiving(c) : await cellGiving(c));
+      return out !== "none" ? out : existence(at, cells);
+    };
+    for (const at of ats) if ((await sideGiving(at)) === "kept") return true;
+    return false;
   });
 
 /**
- * On a state table, under the deletions pending: every day a `changes` entry gives is one `as_of`
- * gives at the entry's operation or just before it (the decision on interval ends of deleted
- * content: both reads give the same days; an end comes from the side after the operation first,
- * else the side before). `changes` giving a day `as_of` leaves out would be a day of removed
- * content. Two differences are accepted, each because it is no such day:
- * - `valid_to_inclusive`: it is `valid_to` less a day, and `valid_to` is checked; `as_of` may give
- *   that `valid_to` as a start only, without its inclusive form;
- * - a day a cell that gave that end states itself in a block still kept (`giverStates`): `as_of`
- *   leaves such a day out where the stretches on both sides of it hold the same value after the
- *   operation (merged) and the side before is withheld or not listed (revoked). A day only removed
- *   content states has no such cell: the block of a kept item resolved from removed content has
- *   it among its `deps` and is on that deletion's list of positions (09 §3.5 rule 1).
+ * On a state table, under the deletions pending, two checks of the days the reads give.
+ *
+ * `as_of`, at each operation probed (each `changes` entry's and the one before): every end of a
+ * stretch it gives, a date or open, is stated by a giver still kept (`giverStates`, `all`). A day
+ * only removed content states has no such giver: the block of a kept item resolved from removed
+ * content has it among its `deps` and is on that deletion's list of positions (09 §3.5 rule 1).
+ *
+ * `changes`: every day an entry gives is one `as_of` gives at the entry's operation or just before
+ * it, or one a giver still kept states (`giverStates`, the entry's field, the side after then the
+ * side before). `as_of` leaves out such a day where the stretches on both sides of it hold the
+ * same value after the operation (merged) and the side before is withheld or not listed (revoked).
+ * `valid_to_inclusive` is not checked: it is `valid_to` less a day, and `valid_to` is.
  */
 async function changesDaysInAsOf(
   store: PgliteTenantStore,
-  seen: { daysChecked: number; giverDays: number; endsLeftOut: number },
+  seen: {
+    daysChecked: number;
+    giverDays: number;
+    endsLeftOut: number;
+    asOfEndsChecked: number;
+  },
 ) {
   const ctx = READ_CTX();
   const ch: Json = await history(store, ctx, {
@@ -926,13 +1146,19 @@ async function changesDaysInAsOf(
     mode: "changes",
     since: 0,
   } as never);
-  const asOf = async (op: number): Promise<Json> =>
-    history(store, ctx, {
+  const read = new Map<number, Json>();
+  const asOf = async (op: number): Promise<Json> => {
+    const had = read.get(op);
+    if (had !== undefined) return had;
+    const r = await history(store, ctx, {
       table: "entities",
       entity: ENTITY,
       mode: "as_of",
       as_of: op,
     } as never).catch(() => ({ rows: [] }));
+    read.set(op, r);
+    return r;
+  };
   const ENDS = ["valid_from", "valid_to"] as const;
   for (const e of ch.changes as Json[]) {
     if (e.target?.entity !== ENTITY) continue;
@@ -948,7 +1174,7 @@ async function changesDaysInAsOf(
           seen.daysChecked++;
           if (known.has(day)) continue;
           const ids = name === "*" ? "all" : Object.keys(NAME).filter((f) => NAME[f] === name);
-          if (await giverStates(store, e.seq, ids, day)) {
+          if (await giverStates(store, [e.seq, e.seq - 1], ids, day)) {
             seen.giverDays++;
             continue;
           }
@@ -963,6 +1189,27 @@ async function changesDaysInAsOf(
             before,
           }).toMatchObject({ accepted: true });
         }
+      }
+    }
+  }
+  for (const [op, r] of read) {
+    const checked = new Set<string>();
+    for (const row of (r.rows ?? []) as Json[]) {
+      for (const end of ENDS) {
+        if (!(end in row)) continue;
+        const day = row[end] as string | null;
+        if (end === "valid_from" && typeof day !== "string") continue;
+        if (checked.has(String(day))) continue;
+        checked.add(String(day));
+        seen.asOfEndsChecked++;
+        if (await giverStates(store, [op], "all", day)) continue;
+        expect({ as_of: op, end, day, rows: r.rows, accepted: false }).toEqual({
+          as_of: op,
+          end,
+          day,
+          rows: r.rows,
+          accepted: true,
+        });
       }
     }
   }
@@ -1101,6 +1348,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     endsLeftOut: 0,
     /** Of those, days `as_of` leaves out that a cell giving them states itself (`giverStates`). */
     giverDays: 0,
+    /** Ends of `as_of` stretches checked against their givers (`giverStates`), at the ops probed. */
+    asOfEndsChecked: 0,
   };
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
@@ -1641,6 +1890,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           seen.intervalSource > 0 &&
           seen.revokeInterval > 0 &&
           seen.daysChecked > 0 &&
+          seen.asOfEndsChecked > 0 &&
           seen.endsLeftOut > 0,
         counts,
       }).toEqual({
@@ -2523,5 +2773,72 @@ describe("fixed histories through the delete operation's entry", () => {
       deletions: [[3]],
     });
     expect(await eventsOf$(r.store, r.done[0]?.seq as number)).toContain("item.refreshed");
+  });
+
+  /** The days checks of the property (`changesDaysInAsOf`) on a fixed history, after its deletions. */
+  const daysCheck = async (r: Awaited<ReturnType<typeof runFixed>>) => {
+    const counts = { daysChecked: 0, giverDays: 0, endsLeftOut: 0, asOfEndsChecked: 0 };
+    await changesDaysInAsOf(r.store, counts);
+    expect(counts.daysChecked).toBeGreaterThan(0);
+    expect(counts.asOfEndsChecked).toBeGreaterThan(0);
+  };
+
+  it("the days check: a field item under a whole-entity revoke does not outvote the cells just before it (state table)", async () => {
+    // X from 11-05 (kept); A from 11-05 over it (#2); the whole entity revoked (#3); A deleted. The
+    // revoke's start goes with A's cells just before it, A's contribution taken away: no kept giver
+    // gives 11-05 there, though X (in effect, superseded) has the same start; the items under the
+    // revoke are looked at only where nothing else gives the day (interval-ends-changes.test.ts,
+    // "the fallback does not outvote the cells just before a revoke").
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "5", "2026-11-05"),
+        sv(2, 1, "6", "2026-11-05"),
+        { kind: "revoke", op: 3, event: 4, seen: 2 } as Op,
+      ],
+      deletions: [[2]],
+    });
+    expect(await giverStates(r.store, [30, 29], "all", "2026-11-05")).toBe(false);
+    await daysCheck(r);
+  });
+
+  it("the days check: an end cut by existence an adopted candidate restored (state table)", async () => {
+    // Seed 224419035 (path 32:0:0:0:0:0:0:0:0:0:0:2:1:2:2:2:2:2:2:2:3:2:9:11:3:3:3:1:7:2:4:5:5:5:5:5:5):
+    // an insert from 11-05 (#1); a revoke 11-03..11-09 (#2); a write 11-01..11-07 seen at #1, a
+    // candidate (#3); its candidate taken on existence (#4); #1 deleted. The deletion's existence
+    // entry gives 11-07 (the start of the revoke's stretch): the revoke cell from 11-07 is cut there by the existence #4 restored,
+    // whose interval is kept (03-deletion «版本表», "an end cut by existence a later write-back
+    // restored goes with that write-back's interval"). In the property's sample `as_of` gave it at
+    // neither operation; here it does, so the giver is asked directly as well.
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "1", "2026-11-05", undefined, {
+          fields: { f2: { value: "1", sources: ["S1"] }, f3: { value: "a", sources: ["S1"] } },
+        } as Partial<Op>),
+        { kind: "revoke", op: 2, event: 3, seen: 1, ...span("2026-11-03", "2026-11-09") } as Op,
+        sv(3, 1, "2", "2026-11-01", "2026-11-07", { acknowledge: undefined } as Partial<Op>),
+        {
+          kind: "resolve",
+          op: 4,
+          event: 5,
+          decision: "take_candidate",
+          candidates: [32],
+          take: 32,
+          unit: "existence",
+        } as unknown as Op,
+      ],
+      deletions: [[1]],
+    });
+    const at = r.done[0]?.seq as number;
+    const ch: Json = await history(r.store, READ_CTX(), {
+      table: "entities",
+      mode: "changes",
+      since: 0,
+    } as never);
+    const entry = (ch.changes as Json[]).find((e) => e.seq === at && e.target?.entity === ENTITY);
+    expect(daysUnder(entry?.fields?.["*"], ["valid_from", "valid_to"])).toContain("2026-11-07");
+    expect(await giverStates(r.store, [at, at - 1], "all", "2026-11-07")).toBe(true);
+    await daysCheck(r);
   });
 });
