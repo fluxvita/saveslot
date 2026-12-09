@@ -132,16 +132,26 @@ await sdk.revoke(deletedRecords);
 await core.disconnect(account, connection.id);
 
 // 删除这个来源账户和为它保存的一切，在一个事务里。
+// 1. 宿主先记下它的订阅用的服务连接：它们只返回一次。
+const kept = (await core.subscriptions(account))
+  .filter((s) => s.sourceAccount === connection.sourceAccount && s.connection !== null)
+  .map((s) => s.connection as string);
+await saveForRevocation(kept);
+// 2. 删除。
 const { connections } = await core.forgetSourceAccount(account, connection.sourceAccount);
-for (const id of connections) await revokeServiceConnection(id); // 宿主自己调服务吊销
+// 3. 先记下的和返回的，一起吊销。
+for (const id of new Set([...kept, ...connections])) await revokeServiceConnection(id); // 宿主自己调服务吊销
 ```
 
 `forgetSourceAccount` 删除这个来源账户的连接（每次安装的凭证从此都返回 401）、结构、记录和幂等键，以及从它取数据的订阅和这些订阅放在一边的记录。返回这些订阅用的服务连接，宿主要吊销，和 `unsubscribe` 一样。正在写进这个来源账户的写入先做完，再和其余的一起删掉。
 
-- Slot 里已同步的数据不受影响，归用户自己管理：它们已经是 slot 自己的数据。从调用的那一刻起，不再往 slot 里同步。删除来源后，不要对用户说 slot 里的副本也删了。
+- **按这个顺序吊销。** 服务连接只返回一次：再调一次是 `404`，订阅也已经删了。宿主在调用之后崩溃、或吊销失败，就再也找不到这些连接，它们在服务上一直有效。所以先从 `subscriptions` 读出来记下，再删除，再把两份一起吊销，如上例。早先版本建的订阅没有记下连接（`connection: null`）：它连同令牌一起删掉，宿主没有要吊销的。
+- Slot 里已同步的数据不受影响，归用户自己管理：它们已经是 slot 自己的数据。删除来源后，不要对用户说 slot 里的副本也删了。
+- **什么时候不再同步。** 调用会等本进程里这些订阅的同步做完，所以返回之后不会再有它们的批次写进 slot。别的进程里正在进行的同步，调用服务时不持有锁：它已经读出的一批，在宿主吊销返回的连接之前仍可能写进去。吊销之后就不再同步。
 - 这一步不可逆：connector-core 为这个来源保存的东西都没了。
 - 只能删这个账号自己的来源账户：别的账号的返回 `404 not_found`（`reason: source_account`），什么也不删。
-- 已经删掉的来源账户再调一次，返回 `404 not_found`（`reason: source_account`）：宿主可以当作已完成，没有剩下要吊销的。
+- 已经删掉的来源账户再调一次，返回 `404 not_found`（`reason: source_account`）。
+- 同一个来源账户上同时进行的调用：`subscribe` 在目标表建好之后因数据库外键错误失败（为它签发的服务连接要吊销）；`connect` 同样失败；删除之前刚通过认证的连接器写入得到 `404 unknown_table`。都不会留下东西。
 - 同一个来源再连接，是一个新的来源账户，里面什么也没有。
 
 ## 连接器上报的数据

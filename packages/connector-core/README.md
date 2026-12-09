@@ -133,16 +133,26 @@ Ending a connection and removing what a source reported are two calls; the host 
 await core.disconnect(account, connection.id);
 
 // Removes the source account and everything kept for it, in one transaction.
+// 1. Its subscriptions' service connections, kept by the host first: they are given only once.
+const kept = (await core.subscriptions(account))
+  .filter((s) => s.sourceAccount === connection.sourceAccount && s.connection !== null)
+  .map((s) => s.connection as string);
+await saveForRevocation(kept);
+// 2. Forget.
 const { connections } = await core.forgetSourceAccount(account, connection.sourceAccount);
-for (const id of connections) await revokeServiceConnection(id); // the host's own call to the service
+// 3. Revoke them all, those kept first and those returned.
+for (const id of new Set([...kept, ...connections])) await revokeServiceConnection(id); // the host's own call to the service
 ```
 
 `forgetSourceAccount` removes the source account's connections (every installation's credential answers 401 from then on), its layouts, records and idempotency keys, and the subscriptions that take from it, with the records they set aside. It gives the service connections of those subscriptions, which the host must revoke, as with `unsubscribe`. A write into the source account under way finishes first and is removed with the rest.
 
-- The data already synced into a slot is not affected: it is the slot's own data now, which the person manages in the slot. From the call on, nothing more is synced into it. Do not tell people the slot's copy was deleted when a source was forgotten.
+- **Revoke in this order.** The connections are returned once: a call made again is `404`, and the source account's subscriptions are gone, so a host that crashed, or whose revocation failed, after the call would have nothing left to name them by, and they would stay valid on the service. Read them from `subscriptions` first and keep them, then forget, then revoke both lists together, as in the example. A subscription made by an earlier build has no connection recorded (`connection: null`): it is removed with its token, and there is nothing for the host to revoke for it.
+- The data already synced into a slot is not affected: it is the slot's own data now, which the person manages in the slot. Do not tell people the slot's copy was deleted when a source was forgotten.
+- **When syncing stops.** The call waits for this process's syncs of those subscriptions, so none of its batches lands after it returns. A sync under way in another process holds no lock while it calls the service: a batch it has already read can still land until the host has revoked the returned connections. Once they are revoked, nothing more is synced.
 - It cannot be undone: what connector-core kept for the source is gone.
 - Only the account's own source accounts: another account's is `404 not_found` (`reason: source_account`), and nothing is removed.
-- Called again for a source account already removed, it is `404 not_found` (`reason: source_account`): the host can take that as done, as there is nothing left to revoke.
+- Called again for a source account already removed, it is `404 not_found` (`reason: source_account`).
+- Calls on the same source account at the same time: a `subscribe` fails with the database's foreign key error, after the target table was made (revoke the service connection issued for it); a `connect` fails the same way; a connector's write authenticated just before gets `404 unknown_table`. None of them leaves anything behind.
 - Connecting the same source again makes a new source account, with nothing in it.
 
 ## What a connector reports

@@ -241,10 +241,11 @@ export interface ConnectorCore {
    * Removes one source account of `account` and everything kept for it, in one transaction: its
    * connections (their credentials answer 401 from then on), layouts, records, idempotency keys, and
    * the subscriptions that take from it, with what they set aside and their row maps. Gives the
-   * service connections of those subscriptions, which the host must revoke, as with `unsubscribe`.
-   * Rows already synced into a slot stay there. `404` (`reason: source_account`) when the source
-   * account is not the account's, or is already removed: a call made again after one that succeeded
-   * gets that, and has nothing left to revoke.
+   * service connections of those subscriptions, which the host must revoke, as with `unsubscribe`:
+   * they are given once, so a host that must not lose them reads them from `subscriptions` first
+   * (README, "Disconnect, or forget a source"). Waits for this process's syncs of those
+   * subscriptions. Rows already synced into a slot stay there. `404` (`reason: source_account`)
+   * when the source account is not the account's, or is already removed.
    */
   forgetSourceAccount(
     account: string,
@@ -305,6 +306,14 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
     })();
     running.set(sub.id, run);
     return run;
+  };
+
+  /**
+   * Waits for this process's syncs of subscriptions just removed: a batch one of them read before
+   * the removal is sent by then (and its run ends, finding its subscription gone).
+   */
+  const settle = async (ids: readonly string[]) => {
+    await Promise.all(ids.map((id) => running.get(id)?.catch(() => {})));
   };
 
   const loadSubscription = async (id: string): Promise<SubscriptionRow | undefined> => {
@@ -727,22 +736,31 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
     },
 
     async forgetAccount(account) {
-      return ctx.db.transaction(async (tx) => {
-        const { rows } = await tx.query<{ kernel_connection: string | null }>(
-          `delete from ${s}.subscriptions where account = $1 returning kernel_connection`,
+      const forgotten = await ctx.db.transaction(async (tx) => {
+        // Its source accounts first, in one order, as `forgetSourceAccount` takes one: the two then
+        // lock the same rows in the same order, and one waits for the other rather than deadlock.
+        await tx.query(
+          `select id from ${s}.source_accounts where account = $1 order by id for update`,
+          [account],
+        );
+        const { rows } = await tx.query<{ id: string; kernel_connection: string | null }>(
+          `delete from ${s}.subscriptions where account = $1 returning id, kernel_connection`,
           [account],
         );
         await tx.query(`delete from ${s}.source_accounts where account = $1`, [account]);
-        return {
-          connections: rows.flatMap((r) => (r.kernel_connection ? [r.kernel_connection] : [])),
-        };
+        return rows;
       });
+      await settle(forgotten.map((r) => r.id));
+      return { connections: connectionsOf(forgotten) };
     },
 
     async forgetSourceAccount(account, sourceAccount) {
-      return ctx.db.transaction(async (tx) => {
-        // Taken first, and held: a write into it under way commits before (a write takes it
-        // `for no key update`), and one after finds it gone.
+      const forgotten = await ctx.db.transaction(async (tx) => {
+        // Taken first, and held to the end. A write into it under way commits before (a write
+        // takes it `for no key update`), and one after finds it gone. A subscription made meanwhile
+        // waits for it too (its foreign key takes it `for key share`) and then fails, rather than
+        // being inserted after the subscriptions were deleted and going with the cascade, its
+        // service connection given to no one.
         const { rows: found } = await tx.query(
           `select id from ${s}.source_accounts where id = $2 and account = $1 for update`,
           [account, sourceAccount],
@@ -751,19 +769,24 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           throw new CoreError(404, "not_found", "no such source account", {
             reason: "source_account",
           });
-        const { rows } = await tx.query<{ kernel_connection: string | null }>(
-          `delete from ${s}.subscriptions where source_account_id = $1 returning kernel_connection`,
+        const { rows } = await tx.query<{ id: string; kernel_connection: string | null }>(
+          `delete from ${s}.subscriptions where source_account_id = $1 returning id, kernel_connection`,
           [sourceAccount],
         );
-        // The rest goes with it: connections and their idempotency keys, layouts and their tables,
-        // records (each references the source account `on delete cascade`).
+        // The rest goes with it, by `on delete cascade`: its connections and their idempotency
+        // keys, its layouts, and with them their tables and records.
         await tx.query(`delete from ${s}.source_accounts where id = $1`, [sourceAccount]);
-        return {
-          connections: rows.flatMap((r) => (r.kernel_connection ? [r.kernel_connection] : [])),
-        };
+        return rows;
       });
+      await settle(forgotten.map((r) => r.id));
+      return { connections: connectionsOf(forgotten) };
     },
   };
+}
+
+/** The service connections of removed subscriptions, those an earlier build recorded none for left out. */
+function connectionsOf(rows: readonly { kernel_connection: string | null }[]): string[] {
+  return rows.flatMap((r) => (r.kernel_connection ? [r.kernel_connection] : []));
 }
 
 /** Records on a page when the host does not say, and the most it may ask for. */
