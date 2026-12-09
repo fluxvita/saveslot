@@ -238,4 +238,64 @@ describe("channels.list, channels.tables", () => {
     },
     T,
   );
+
+  it(
+    "one channels.tables call, one schema_draft: every table of the channel added (04-contract «管理类操作»)",
+    async () => {
+      const day = { name: "day", type: "date" as const, description: "the day" };
+      const tableOf = (table: string, unit: string) => ({
+        table,
+        target: `watch/${table}`,
+        fields: [day, { name: unit, type: "integer" as const, description: `${unit} that day` }],
+        time: { type: "event" as const, field: "day" },
+        structure_version: "1",
+      });
+      const many = [
+        tableOf("steps", "steps"),
+        tableOf("floors", "floors"),
+        tableOf("calm", "minutes"),
+      ];
+      const whole: LinkedProvider = {
+        ...unsupportedProvider(),
+        resolve: async ({ target }) => {
+          const x = many.find((m) => m.target === target);
+          if (x === undefined) return { outcome: "not_found" };
+          return {
+            outcome: "resolved",
+            resolution: { fields: x.fields, time: x.time, structure_version: x.structure_version },
+          };
+        },
+        channelTables: async () => ({ outcome: "tables", tables: many }),
+      };
+      const r = (await channelsTables(served(whole), ctx(), { channel: "ch_watch" })) as {
+        tables: { table: string; link: unknown }[];
+      };
+      expect(r.tables.map((x) => x.table)).toEqual(["steps", "floors", "calm"]);
+      const receipt = (await schemaDraft(
+        store,
+        ctx(),
+        {
+          document: {
+            slot: "watch_days",
+            base_version: null,
+            timezone: "UTC",
+            tables: r.tables.map((x) => ({
+              name: x.table,
+              kind: "linked",
+              description: `${x.table}, from the watch`,
+              link: x.link,
+            })),
+          },
+        },
+        { linked: (n: string) => (n === "channels" ? whole : undefined) },
+      )) as unknown as { outcome: string; document: { tables: { name: string; kind: string }[] } };
+      expect(receipt.outcome).toBe("applied");
+      expect(receipt.document.tables.map((x) => [x.name, x.kind])).toEqual([
+        ["steps", "linked"],
+        ["floors", "linked"],
+        ["calm", "linked"],
+      ]);
+    },
+    T,
+  );
 });

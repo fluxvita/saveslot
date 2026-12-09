@@ -105,7 +105,7 @@ function tableOut(
         slot: r.slot,
         table: r.table,
         structure_version: r.structure_version,
-        // The source's structure is newer than when it was registered: re-point to take it.
+        // The source's structure is newer than when it was registered: link.refresh takes it.
         ...(r.structure_version !== x.structure_version ? { newer: true as const } : {}),
       })),
   };
