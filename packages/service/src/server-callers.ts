@@ -156,8 +156,16 @@ export function serverCallers(o: {
           params,
           via: "token",
         }),
-      revoke: (ctx, id) =>
-        revokeServerConnection({ control: o.control, oauth, tenant, store: t.store, ctx, id }),
+      revoke: (ctx, id, after) =>
+        revokeServerConnection({
+          control: o.control,
+          oauth,
+          tenant,
+          store: t.store,
+          ctx,
+          id,
+          ...(after ?? {}),
+        }),
     },
   });
   return {

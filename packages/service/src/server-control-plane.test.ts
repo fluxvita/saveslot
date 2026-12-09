@@ -8,7 +8,11 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TenantStore } from "@fluxvita/saveslot-kernel";
-import { anchorStoreConformance, deletionEntry } from "@fluxvita/saveslot-kernel/testing";
+import {
+  anchorStoreConformance,
+  deletionEntry,
+  principalEntry,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   databaseOf,
@@ -76,7 +80,7 @@ afterAll(async () => {
 async function controlPlane(): Promise<{ cp: ServerControlPlane; db: TenantStore }> {
   await shared.write((tx) =>
     tx.exec(
-      "DELETE FROM credentials; DELETE FROM tenants; DELETE FROM anchor_deletions; DELETE FROM anchors",
+      "DELETE FROM credentials; DELETE FROM tenants; DELETE FROM anchor_deletions; DELETE FROM anchor_principals; DELETE FROM anchors",
     ),
   );
   return { cp: sharedCp, db: shared };
@@ -148,7 +152,7 @@ describe("initControlPlane", () => {
 async function asFormat1(db: TenantStore): Promise<void> {
   await db.write((tx) =>
     tx.exec(
-      "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+      "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_principals; UPDATE control_meta SET value = '1' WHERE key = 'format'",
     ),
   );
 }
@@ -193,7 +197,7 @@ describe("the server generation", () => {
       await initControlPlane(db);
       await db.write((tx) =>
         tx.exec(
-          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; UPDATE control_meta SET value = '3' WHERE key = 'format'",
+          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_principals; UPDATE control_meta SET value = '3' WHERE key = 'format'",
         ),
       );
       const told: ControlUpgradeEvent[] = [];
@@ -721,12 +725,14 @@ describe("the anchor store's writes are the control database's own", () => {
     async () => {
       const { cp } = await controlPlane();
       await cp.anchors.putDeletion(TENANT, deletionEntry(1));
+      await cp.anchors.putPrincipal(TENANT, principalEntry(1));
       await cp.anchors.advanceHighWater(TENANT, 5);
       await expect(cp.anchors.endRestore(TENANT, "rs_1", 9)).rejects.toMatchObject({
         code: "not_in_progress",
       });
       expect(await cp.anchors.read(TENANT)).toEqual({
         deletions: [deletionEntry(1)],
+        principals: [principalEntry(1)],
         highWater: 5,
         restoreCount: 0,
       });
@@ -965,7 +971,7 @@ describe("the control database's format 4: the due-time index", () => {
       await cp.anchors.putDeletion(TENANT, deletionEntry(1));
       await db.write((tx) =>
         tx.exec(
-          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; UPDATE control_meta SET value = '3' WHERE key = 'format'",
+          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_principals; UPDATE control_meta SET value = '3' WHERE key = 'format'",
         ),
       );
       const told: ControlUpgradeEvent[] = [];

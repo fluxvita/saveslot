@@ -6,12 +6,16 @@
 //   2. `tenant.restored` is appended (a new node ID, the count, the restore point, the high water
 //      mark; its `seq` follows the larger of the log's end and the high water mark: no `seq` is
 //      reused);
-//   3. the deletions the registry holds and the restored log lacks are made up (`backfill`);
-//   4. the marker is cleared and the high water mark advanced to the log's end (`endRestore`).
+//   3. the revocations and changes of range the anchor's connection state has and the restored log
+//      lacks are appended, in one transaction (`reapplyConnectionState`; 03-deletion «连接状态»),
+//      then the host's clean-up of revoked connections runs (`revokedCleanup`);
+//   4. the deletions the registry holds and the restored log lacks are made up (`backfill`);
+//   5. the marker is cleared and the high water mark advanced to the log's end (`endRestore`).
 //
 // The anchor store and the tenant storage share no transaction, so the flow re-enters on the
 // marker: any step done is found done (step 2 by the marker's restore ID in a `tenant.restored`
-// header) and not done again. Step 3 is the deletion flow's; until it exists, a registry with
+// header, step 3 by comparing again and finding nothing to append) and not done again. Step 4 is
+// the deletion flow's; until it exists, a registry with
 // entries is refused (`deletion_backfill_not_implemented`) before anything is changed, never
 // restored over: a restore that skipped it would let a deleted thing come back.
 
@@ -20,6 +24,12 @@ import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, forgetRestores, readTail } from "../log/index.ts";
 import type { Anchor, AnchorStore, RestoreId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
+import {
+  ConnectionStateError,
+  impossibleConnections,
+  type ReappliedState,
+  reapplyConnectionState,
+} from "./connection-state.ts";
 import { OpsError } from "./errors.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
 
@@ -48,10 +58,16 @@ export interface RestoreInput {
   readonly tenant: TenantId;
   readonly now: Instant;
   /**
-   * Step 3: makes up, from the registry, the deletions the restored log lacks and runs the ones
+   * After step 3: the host's clean-up of each connection the anchor has revoked (the server mode
+   * drops its OAuth grants' refresh tokens). Called on every re-entry, whatever step 3 appended: it
+   * must be idempotent.
+   */
+  readonly revokedCleanup?: (connections: readonly string[]) => Promise<void>;
+  /**
+   * Step 4: makes up, from the registry, the deletions the restored log lacks and runs the ones
    * due. Called after `tenant.restored` is in the log, with the anchor as `beginRestore` left it.
    * Absent: the registry must be empty. **Called again on every re-entry** until the marker is
-   * cleared (a crash after it and before step 4 calls it a second time): it must be idempotent.
+   * cleared (a crash after it and before step 5 calls it a second time): it must be idempotent.
    */
   readonly backfill?: (a: Anchor) => Promise<void>;
   /** For tests: the IDs a new restore takes. */
@@ -70,6 +86,8 @@ export interface RestoreResult {
   readonly resumed: boolean;
   /** `tenant.restored` was already in the log: this call did not append it. */
   readonly eventWasThere: boolean;
+  /** What this call put back of the connection state (step 3); nothing on a done restore. */
+  readonly reapplied: ReappliedState;
 }
 
 /** The `tenant.restored` event for `restore`, if the log has one. */
@@ -106,6 +124,10 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   if ((await o.store.read((tx) => readTail(tx))) === undefined) {
     throw new RestoreError("log_empty", "the storage has no log to restore into");
   }
+  // A connection state normal running cannot leave: refused before anything changes, as the
+  // registry's refusals are.
+  const impossible = await o.store.read((tx) => impossibleConnections(tx, before.principals));
+  if (impossible.length > 0) throw new ConnectionStateError(impossible);
 
   const resumed = before.restoreInProgress !== undefined;
   const restore = before.restoreInProgress ?? o.ids?.restore ?? newRestoreId();
@@ -122,6 +144,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
         logEnd: end?.seq ?? done.seq,
         resumed: false,
         eventWasThere: true,
+        reapplied: { revoked: [], ranges: [] },
       };
     }
   }
@@ -160,9 +183,19 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   }
 
   // Step 3.
+  const reapplied = await o.store.write((tx) =>
+    reapplyConnectionState(tx, o.anchor, o.tenant, o.now),
+  );
+  if (o.revokedCleanup !== undefined) {
+    await o.revokedCleanup(
+      a.principals.filter((e) => e.state === "revoked").map((e) => e.principal),
+    );
+  }
+
+  // Step 4.
   if (o.backfill !== undefined) await o.backfill(a);
 
-  // Step 4: the high water mark goes to the log's end, where the flow left it.
+  // Step 5: the high water mark goes to the log's end, where the flow left it.
   const end = await o.store.read((tx) => readTail(tx));
   const logEnd = end?.seq ?? event.seq;
   await o.anchor.endRestore(o.tenant, restore, logEnd);
@@ -173,5 +206,6 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
     logEnd,
     resumed,
     eventWasThere,
+    reapplied,
   };
 }

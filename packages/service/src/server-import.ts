@@ -406,7 +406,6 @@ async function importHeld(
       // Through the hold: an import whose lock went meanwhile rolls back no later import.
       anchors: hold === undefined ? o.control.anchors : fencedMarker(o.control.anchors, hold),
       tenant: o.tenant,
-      logEnd: tail?.seq ?? 0,
       discardStaging: async () => {
         if (entry.staging !== undefined) await discard(o.tenant, entry.staging);
       },

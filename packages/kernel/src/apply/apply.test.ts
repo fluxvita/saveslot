@@ -171,8 +171,9 @@ describe("apply stops, never skips", () => {
   it("on a format version above the type's: unknown_version, not invalid (09 §1.6)", () => {
     const ev = event("principal.revoked", { ctx, principal: { principal: CONN } });
     expect(reason(ev)).toBe("applied");
-    expect(reason({ ...ev, header: { ...ev.header, v: 2 } })).toBe(
-      "unknown_version @2: apply stopped at seq 2: unknown format version 2",
+    // `principal.revoked` is known at 1 and 2 (2 only by `system` on a restore); 3 is above it.
+    expect(reason({ ...ev, header: { ...ev.header, v: 3 } })).toBe(
+      "unknown_version @2: apply stopped at seq 2: unknown format version 3",
     );
     // Not an integer, or below the first version: a malformed header.
     for (const v of [0, "2"]) {

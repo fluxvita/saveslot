@@ -514,6 +514,13 @@ export async function runOperation(o: {
     effect = effectOf(r);
     return r;
   };
+  // A revocation or a range change committed, its high water not advanced: reported as the close's
+  // failure to advance is; the close advances it.
+  const highWaterNotAdvanced = (e: unknown) =>
+    o.warn("high_water_not_advanced", {
+      tenant: o.tenant.tenant,
+      code: String((e as { code?: unknown } | null)?.code ?? "error"),
+    });
   try {
     const result = await (async (): Promise<unknown> => {
       switch (o.operation) {
@@ -692,10 +699,13 @@ export async function runOperation(o: {
             );
           }
           const c = noted(
-            await changeConnectionSlots(store, ctx, {
-              id: params["id"] as never,
-              slots: slots as never,
-            }),
+            await changeConnectionSlots(
+              store,
+              o.tenant.anchor,
+              ctx,
+              { id: params["id"] as never, slots: slots as never },
+              { onHighWaterError: highWaterNotAdvanced },
+            ),
           );
           return connectionOut(c, (await slotNames(o.tenant)).name);
         }
@@ -719,7 +729,11 @@ export async function runOperation(o: {
         case "connections.revoke": {
           keysOnly(params, ["id"]);
           text(params, "id");
-          const c = noted(await o.tenant.connections.revoke(ctx, params["id"] as never));
+          const c = noted(
+            await o.tenant.connections.revoke(ctx, params["id"] as never, {
+              onHighWaterError: highWaterNotAdvanced,
+            }),
+          );
           return connectionOut(c, (await slotNames(o.tenant)).name);
         }
       }

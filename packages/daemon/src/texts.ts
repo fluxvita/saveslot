@@ -515,14 +515,36 @@ export const TEXTS = {
         log_empty:
           "error: the tenant's database has no log: put back the backup first. Nothing was done",
       })[code],
+    restoreConnectionStateImpossible: (connections: readonly string[]) =>
+      `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. Nothing was changed. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again`,
     restored: (
       tenant: string,
-      r: { readonly restoreCount: number; readonly logEnd: number; readonly resumed: boolean },
+      r: {
+        readonly restoreCount: number;
+        readonly logEnd: number;
+        readonly resumed: boolean;
+        readonly reapplied: {
+          readonly revoked: readonly { readonly id: string; readonly name: string }[];
+          readonly ranges: readonly { readonly id: string; readonly name: string }[];
+        };
+      },
     ) =>
       [
         r.resumed
           ? `Finished the restore of tenant ${tenant} that an earlier run began`
           : `Restored tenant ${tenant}`,
+        ...(r.reapplied.revoked.length === 0
+          ? []
+          : [
+              "Revoked again (revoked in the control database, not in the restored database):",
+              ...r.reapplied.revoked.map((c) => `  ${c.name} (${c.id})`),
+            ]),
+        ...(r.reapplied.ranges.length === 0
+          ? []
+          : [
+              "Slot range put back (the control database has another range than the restored database):",
+              ...r.reapplied.ranges.map((c) => `  ${c.name} (${c.id})`),
+            ]),
         `Its restore count is ${r.restoreCount}; its log ends at seq ${r.logEnd}. The server can be started`,
       ].join("\n"),
   },

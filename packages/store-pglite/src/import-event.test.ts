@@ -29,6 +29,7 @@ import {
   type TenantStore,
   verifyLog,
 } from "@fluxvita/saveslot-kernel";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -89,7 +90,7 @@ async function importedLog(): Promise<{ store: TenantStore; desk: string; phone:
   await createTenant(store, ctx(0));
   const desk = (await issueConnection(store, ctx(1), { name: "desk", via: "token" })).id;
   const phone = (await issueConnection(store, ctx(2), { name: "phone", via: "token" })).id;
-  await revokeConnection(store, ctx(3), { id: phone as never });
+  await revokeConnection(store, scratchAnchorStore(), ctx(3), { id: phone as never });
   return { store, desk, phone };
 }
 

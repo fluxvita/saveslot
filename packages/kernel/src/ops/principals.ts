@@ -2,6 +2,11 @@
 // (docs/zh-CN/spec/04-contract.md §12, §17; docs/zh-CN/spec/04-contract-types.md §8.1;
 // docs/zh-CN/spec/09-event-format.md §5.3).
 //
+// A revocation and a change of range write the connection's state to the anchor store first, under
+// the tenant's write lock and before their transaction commits, as a confirmation writes its
+// `intent` entry: the anchor is never wider than the committed log, and a restore puts the change
+// back (03-data-model/03-deletion.md «连接状态»).
+//
 // Management operations are for user sessions only; a revocation is also made by the connection
 // itself (its OAuth client revoked its grant) or by `system` (a refresh token replayed; 09 §5.3).
 // Each entry opens one write transaction,
@@ -31,6 +36,7 @@ import {
   restoreCount,
 } from "../read/index.ts";
 import { RULESET_VERSION } from "../rules/version.ts";
+import type { AnchorStore, PrincipalEntry, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
@@ -292,10 +298,13 @@ export async function renameConnection(
  */
 export async function changeConnectionSlots(
   store: TenantStore,
+  anchor: AnchorStore,
   ctx: OpsContext,
   params: { readonly id: ConnectionId; readonly slots: readonly SlotId[] | "all" },
+  o: AfterCommit = {},
 ): Promise<ConnectionRecord> {
-  return store.write(async (tx) => {
+  let committed: Seq | undefined;
+  const out = await store.write(async (tx) => {
     const actor = await begin(tx, ctx);
     const row = await connection(tx, params.id);
     if (row.state !== "active") {
@@ -314,20 +323,78 @@ export async function changeConnectionSlots(
         ? kept === slots
         : kept.length === slots.length && kept.every((s, i) => s === slots[i]);
     if (same) return noteEffect(record(row), { effect: "none" });
+    // At `v` = 1 the scopes stay: the current ones, written in full (09 §5.3).
+    const scopes = JSON.parse(row.scopes ?? "[]") as Scope[];
+    await anchor.putPrincipal(
+      ctx.tenant as TenantId,
+      stateEntry(params.id, "active", scopes, slots),
+    );
     const seq = await commit(tx, ctx, actor, {
       type: "principal.scope_changed",
       blocks: {
         ctx: ctxBlock(ctx),
         principal: {
           principal: params.id,
-          // At `v` = 1 the scopes stay: the current ones, written in full (09 §5.3).
-          scopes: JSON.parse(row.scopes ?? "[]") as Scope[],
+          scopes,
           ...(slots === undefined ? {} : { slots }),
         },
       },
     });
+    committed = seq;
     return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
   });
+  await advanceAfterCommit(anchor, ctx, committed, o);
+  return out;
+}
+
+/** What a revocation or a range change tells its caller after it has committed. */
+export interface AfterCommit {
+  /**
+   * Told when the high water mark could not be advanced after the commit (the change stands; the
+   * tenant's close advances it), for the host to report as it reports the close's failure to.
+   */
+  readonly onHighWaterError?: (error: unknown) => void;
+}
+
+/**
+ * Once a revocation or a range change commits, the high water mark goes up to its seq (02 §8): a
+ * backup older than the change then fails the high water check on opening, so the opening's
+ * correction never reads a log that went back past it as a change that did not commit. Left to
+ * the tenant's close when this fails, and reported (`onHighWaterError`): the change has committed
+ * either way.
+ */
+async function advanceAfterCommit(
+  anchor: AnchorStore,
+  ctx: OpsContext,
+  seq: Seq | undefined,
+  o: AfterCommit,
+): Promise<void> {
+  if (seq === undefined) return;
+  try {
+    await anchor.advanceHighWater(ctx.tenant as TenantId, seq);
+  } catch (e) {
+    // The close advances it to the committed tail.
+    try {
+      o.onHighWaterError?.(e);
+    } catch {
+      // A report that fails is not the change's failure.
+    }
+  }
+}
+
+/** A connection's state as the anchor store keeps it (`slots` ascending; absent: all). */
+export function stateEntry(
+  id: string,
+  state: PrincipalEntry["state"],
+  scopes: readonly string[],
+  slots: readonly string[] | undefined,
+): PrincipalEntry {
+  return {
+    principal: id,
+    state,
+    scopes: [...scopes],
+    ...(slots === undefined ? {} : { slots: [...new Set(slots)].sort() }),
+  };
 }
 
 /** The slots of `ids` that are not removed, nor frozen by a whole slot's deletion, ascending. */
@@ -376,21 +443,36 @@ async function revoker(tx: ReadTx, ctx: OpsContext, id: ConnectionId): Promise<P
  */
 export async function revokeConnection(
   store: TenantStore,
+  anchor: AnchorStore,
   ctx: OpsContext,
   params: { readonly id: ConnectionId },
+  o: AfterCommit = {},
 ): Promise<ConnectionRecord> {
-  return store.write(async (tx) => {
+  let committed: Seq | undefined;
+  const out = await store.write(async (tx) => {
     const actor = await revoker(tx, ctx, params.id);
     const row = await connection(tx, params.id);
     // Revoked or disabled already: nothing appended.
     if (row.state !== "active") return noteEffect(record(row), { effect: "none" });
+    await anchor.putPrincipal(
+      ctx.tenant as TenantId,
+      stateEntry(
+        params.id,
+        "revoked",
+        JSON.parse(row.scopes ?? "[]") as Scope[],
+        row.slots === null ? undefined : (JSON.parse(row.slots) as SlotId[]),
+      ),
+    );
     const seq = await commit(tx, ctx, actor, {
       type: "principal.revoked",
       ...(actor === "system" ? { trigger: "oauth_refresh_replay" as const } : {}),
       blocks: { ctx: ctxBlock(ctx), principal: { principal: params.id } },
     });
+    committed = seq;
     return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
   });
+  await advanceAfterCommit(anchor, ctx, committed, o);
+  return out;
 }
 
 /** `connections.list` parameters (04-contract-types §8.1); `position` is the service's unsigned page. */

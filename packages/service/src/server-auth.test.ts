@@ -204,7 +204,7 @@ describe("authenticateServer", () => {
     "refuses a connection revoked in the log as revoked, its hash still in the control plane",
     async () => {
       const c = await connection();
-      await pool.use(tenant.id, (t) => revokeConnection(t.store, ctx(), { id: c.id }));
+      await pool.use(tenant.id, (t) => revokeConnection(t.store, t.anchor, ctx(), { id: c.id }));
       expect((await cp.credential(tokenHash(c.token)))?.principal).toBe(c.id);
       expect(await auth(`Bearer ${c.token}`)).toEqual({
         code: "unauthenticated",

@@ -26,6 +26,7 @@ import {
   write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { confirmDeletion } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -760,15 +761,18 @@ describe("found in review", () => {
         name: "laptop",
         via: "token",
       } as never)) as Any;
-      await changeConnectionSlots(s.store, ctx(), {
+      await changeConnectionSlots(s.store, scratchAnchorStore(), ctx(), {
         id: c.id,
         slots: [diary, ledger].sort(),
       } as never);
       const conf = (await confirm(diary)).events[0]?.seq as number;
       await tombstone(diary, { upto: conf, confirmed: conf });
       // The range still names it; changed again, the whole range is stated again.
-      await changeConnectionSlots(s.store, ctx(), { id: c.id, slots: [ledger] } as never);
-      await changeConnectionSlots(s.store, ctx(), {
+      await changeConnectionSlots(s.store, scratchAnchorStore(), ctx(), {
+        id: c.id,
+        slots: [ledger],
+      } as never);
+      await changeConnectionSlots(s.store, scratchAnchorStore(), ctx(), {
         id: c.id,
         slots: [diary, ledger].sort(),
       } as never).catch(() => undefined);
@@ -913,7 +917,10 @@ describe("found in review", () => {
         via: "token",
       } as never)) as Any;
       await expect(
-        changeConnectionSlots(s.store, ctx(), { id: c.id, slots: [diary] } as never),
+        changeConnectionSlots(s.store, scratchAnchorStore(), ctx(), {
+          id: c.id,
+          slots: [diary],
+        } as never),
       ).rejects.toThrow(/no slot/);
       await expect(removeSlot(s.store, ctx(), { slot_id: diary } as never)).rejects.toThrow(
         /no such slot/,

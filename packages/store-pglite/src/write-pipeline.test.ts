@@ -28,6 +28,7 @@ import {
   createSlotEvents,
   resolveInTx,
   SLOT,
+  scratchAnchorStore,
   writeInTx,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -1819,7 +1820,8 @@ describe("a receipt names principals as of its own operation (04-contract-types 
     ).id;
   const rename = (id: string, name = LAPTOP) =>
     renameConnection(s.store, ops(41), { id: id as never, name });
-  const revoke = (id: string) => revokeConnection(s.store, ops(42), { id: id as never });
+  const revoke = (id: string) =>
+    revokeConnection(s.store, scratchAnchorStore(), ops(42), { id: id as never });
 
   /** A row the connection changed last, and a request that writes it from the older version. */
   const stale = async (d: string, initial = "x") => {

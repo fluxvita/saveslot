@@ -9,7 +9,8 @@
 // - `v` is the type's format version (§1.6): 1 for every type; 2 for `slot.policy_set` as a head
 //   event (`policy.set`), 3 when its policy holds `undo_revoke_others`; 2 for a `schema.compiled`
 //   that uses the slot's description (§5.5); 2 for an `item.created` or `item.refreshed` that uses a
-//   shape of `other_writer` (§5.8). FORMAT_VERSIONS lists the versions of each type.
+//   shape of `other_writer` (§5.8); 2 for a `principal.revoked` by `system` in the restore flow
+//   (§5.3). FORMAT_VERSIONS lists the versions of each type.
 
 import type { Trigger } from "./enums.ts";
 import type {
@@ -48,7 +49,7 @@ type CallerHead<
 };
 
 /** Head event produced by the kernel itself: `actor` is `system`, with a `trigger`. */
-type SystemHead<T extends string, G extends Trigger> = HeaderBase<T> & {
+type SystemHead<T extends string, G extends Trigger, V extends number = 1> = HeaderBase<T, V> & {
   readonly actor: SystemPrincipal;
   readonly op?: never;
   readonly trigger: G;
@@ -103,12 +104,15 @@ export type PrincipalScopeChangedHeader =
   | (CallerHead<"principal.scope_changed", UserId> & TenantLevel)
   | (SystemHead<"principal.scope_changed", "restore"> & TenantLevel);
 /**
- * By a user principal; by the connection revoked, only itself (its `principal` block names its
- * actor, checked by `parseEvent`); or by `system` when a refresh token is replayed.
+ * At `v` = 1: by a user principal; by the connection revoked, only itself (its `principal` block
+ * names its actor, checked by `parseEvent`); or by `system` when a refresh token is replayed. At
+ * `v` = 2: by `system` when a restore puts back a revocation the restored log lacks, a trigger a
+ * kernel that knows only `v` = 1 does not accept (§1.6).
  */
 export type PrincipalRevokedHeader =
   | (CallerHead<"principal.revoked"> & TenantLevel)
-  | (SystemHead<"principal.revoked", "oauth_refresh_replay"> & TenantLevel);
+  | (SystemHead<"principal.revoked", "oauth_refresh_replay"> & TenantLevel)
+  | (SystemHead<"principal.revoked", "restore", 2> & TenantLevel);
 
 // --- §5.4 slot policy -------------------------------------------------------------------------
 
@@ -342,8 +346,8 @@ export const HEADER_RULES = {
 /**
  * The format versions of each event type (§1.6): the one place where a type gains a version. A
  * header whose `v` is not listed for its type is refused when parsed, so `apply` stops on it rather
- * than read it as another version. Every type is at 1; `slot.policy_set` and
- * `schema.compiled` also at 2, `schema.compiled` at 3 too; `slot.policy_set` at 3
+ * than read it as another version. Every type is at 1; `slot.policy_set`, `schema.compiled` and
+ * `principal.revoked` also at 2, `schema.compiled` at 3 too; `slot.policy_set` at 3
  * (`undo_revoke_others`); `item.created` and `item.refreshed` at 2 (the shapes of `other_writer`).
  */
 export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly number[] } = {
@@ -353,7 +357,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "principal.registered": [1],
   "principal.renamed": [1],
   "principal.scope_changed": [1],
-  "principal.revoked": [1],
+  "principal.revoked": [1, 2],
   "slot.policy_set": [1, 2, 3],
   "slot.removed": [1],
   "schema.draft_submitted": [1],
@@ -381,7 +385,8 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
 
 /**
  * The header rules of a type at a version other than 1, where they differ from HEADER_RULES:
- * `slot.policy_set` at `v` = 2 is a head event by a user principal (§5.4).
+ * `slot.policy_set` at `v` = 2 is a head event by a user principal (§5.4); `principal.revoked` at
+ * `v` = 2 is a head event by `system` with the trigger `restore` (§5.3).
  */
 export const VERSIONED_HEADER_RULES: {
   readonly [T in keyof EventHeaders]?: Readonly<Record<number, HeaderRule>>;
@@ -389,6 +394,9 @@ export const VERSIONED_HEADER_RULES: {
   "slot.policy_set": {
     2: { head: "head", actor: "user", slot: true, triggers: [], extra: [] },
     3: { head: "head", actor: "user", slot: true, triggers: [], extra: [] },
+  },
+  "principal.revoked": {
+    2: { head: "head", actor: "system", slot: false, triggers: ["restore"], extra: [] },
   },
 };
 

@@ -1,8 +1,9 @@
 // The anchor store port (docs/zh-CN/spec/02-architecture.md §8 «锚点存储»;
-// entries: docs/zh-CN/spec/03-data-model/03-deletion.md «删除登记»).
+// entries: docs/zh-CN/spec/03-data-model/03-deletion.md «删除登记», «连接状态：恢复备份不让吊销与范围
+// 变化失效»).
 //
 // The anchor store keeps what must be remembered after a tenant's storage is replaced as a whole:
-// the deletion registry, the `seq` high water mark, the restore count, and the "restore in progress"
+// the deletion registry, the connection state, the `seq` high water mark, the restore count, and the "restore in progress"
 // and "import in progress" markers. It must be stored and backed up separately from the tenant
 // storage. Every write must be durable before the returned promise resolves.
 
@@ -69,9 +70,28 @@ export interface DeletionEntry {
   readonly absentAtRestore?: number;
 }
 
+/** A connection instance's state, as `principals` has it. */
+export const PRINCIPAL_STATES = ["active", "revoked", "disabled"] as const;
+export type PrincipalState = (typeof PRINCIPAL_STATES)[number];
+
+/**
+ * One connection instance's latest state (03-deletion «连接状态»): kept for every connection the log
+ * has a `principal.revoked` or `principal.scope_changed` of. No name, no content.
+ */
+export interface PrincipalEntry {
+  /** The connection's ID (`ci_…`). */
+  readonly principal: string;
+  readonly state: PrincipalState;
+  readonly scopes: readonly string[];
+  /** Slot IDs, ascending. Absent: all slots, including later ones. */
+  readonly slots?: readonly string[];
+}
+
 /** Everything the anchor store holds for one tenant. */
 export interface Anchor {
   readonly deletions: readonly DeletionEntry[];
+  /** The connection state, one entry per connection instance, in the order first written. */
+  readonly principals: readonly PrincipalEntry[];
   /** Highest `seq` known to have been allocated. Never decreases; never above the committed log end. */
   readonly highWater: Seq;
   /** Restore count; starts at 0, +1 on each restore and on import. */
@@ -85,7 +105,7 @@ export interface Anchor {
 /**
  * Why an anchor store refused or failed an operation. `code` is stable; the message is for people
  * and never carries the stored content.
- * - `invalid_entry`: a deletion entry, seq or count given to a write is not of the port's shape.
+ * - `invalid_entry`: a deletion entry, connection state, seq or count given to a write is not of the port's shape.
  * - `not_in_progress`: `endRestore` / `endImport` / `abortImport` with no such marker, or with
  *   another ID.
  * - `import_refused`: `beginImport` on an anchor that is not empty.
@@ -117,6 +137,11 @@ export interface AnchorStore {
   read(tenant: TenantId): Promise<Anchor>;
   /** Adds an entry or replaces the entry with the same deletion ID as a whole. */
   putDeletion(tenant: TenantId, entry: DeletionEntry): Promise<void>;
+  /**
+   * Adds the connection state of `entry.principal`, or replaces it as a whole. Written before the
+   * tenant transaction that records the change commits: it is never wider than the committed log.
+   */
+  putPrincipal(tenant: TenantId, entry: PrincipalEntry): Promise<void>;
   /** Removes the entry with this deletion ID; nothing when there is none. */
   removeDeletion(tenant: TenantId, deletion: DeletionId): Promise<void>;
   /** Only increases; a lower value is ignored. */
@@ -133,12 +158,13 @@ export interface AnchorStore {
   endRestore(tenant: TenantId, restore: RestoreId, highWater: Seq): Promise<void>;
   /**
    * Sets "import in progress". Refused (`import_refused`) when the anchor is not empty: any
-   * deletion entry, a non-zero restore count, or any in-progress marker, including this import's.
+   * deletion entry or connection state, a non-zero restore count, or any in-progress marker, including this import's.
    */
   beginImport(tenant: TenantId, importId: ImportId): Promise<void>;
   /**
    * Writes, in one durable write, the deletion entries derived from the imported log, the high
-   * water mark (never lowering it) and the restore count, and clears the marker.
+   * water mark (never lowering it) and the restore count, and clears the marker. Writes no
+   * connection state: the next opening's correction makes it from the imported log.
    * `not_in_progress` when no import, or another import, is in progress.
    */
   endImport(

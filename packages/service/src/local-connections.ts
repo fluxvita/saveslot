@@ -58,8 +58,16 @@ export async function revokeLocalConnection(o: {
   readonly tenant: LocalTenant;
   readonly ctx: OpsContext;
   readonly id: `ci_${string}`;
+  /** Told when the high water mark was not advanced after the revocation committed. */
+  readonly onHighWaterError?: (error: unknown) => void;
 }): Promise<ConnectionRecord> {
-  return revokeConnection(o.tenant.store, o.ctx, { id: o.id });
+  return revokeConnection(
+    o.tenant.store,
+    o.tenant.anchor,
+    o.ctx,
+    { id: o.id },
+    o.onHighWaterError !== undefined ? { onHighWaterError: o.onHighWaterError } : {},
+  );
 }
 
 /**

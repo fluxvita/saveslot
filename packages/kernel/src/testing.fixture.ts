@@ -70,6 +70,7 @@ export { Params } from "./read/select.ts";
 export { type SqlInput, type SqlOutput, sqlInTx } from "./read/sql.ts";
 export { decodeColumns } from "./request/index.ts";
 export * from "./store/anchor-conformance.fixture.ts";
+export { scratchAnchorStore } from "./store/anchor-scratch.fixture.ts";
 // An operation's events and their blocks, as receipts read them (store-pglite receipt-blocks.test).
 export {
   READABLE_CONTENT,

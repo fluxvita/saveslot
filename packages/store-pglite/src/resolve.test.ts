@@ -27,6 +27,7 @@ import {
   COMPILED_V1,
   createSlotEvents,
   resolveInTx,
+  scratchAnchorStore,
   writeInTx,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -1411,7 +1412,8 @@ describe("an error's details name principals as they are now (04-contract-types 
     (await issueConnection(s.store, ops(40), { name: "Desk · Host", via: "token" })).id;
   const rename = (id: string) =>
     renameConnection(s.store, ops(41), { id: id as never, name: "Laptop · Host" });
-  const revoke = (id: string) => revokeConnection(s.store, ops(42), { id: id as never });
+  const revoke = (id: string) =>
+    revokeConnection(s.store, scratchAnchorStore(), ops(42), { id: id as never });
 
   it(
     "candidate_required: each candidate's writer, renamed since the write",

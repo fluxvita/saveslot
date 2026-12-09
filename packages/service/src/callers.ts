@@ -5,6 +5,7 @@
 // runs the request inside `use`: the tenant is lent for that, never kept past it.
 
 import type {
+  AfterCommit,
   AnchorStore,
   ConnectionRecord,
   IssueConnectionParams,
@@ -42,7 +43,7 @@ export interface ConnectionIssuer {
     ctx: OpsContext,
     params: Omit<IssueConnectionParams, "via" | "client" | "id">,
   ): Promise<{ readonly connection: ConnectionRecord; readonly token: string }>;
-  revoke(ctx: OpsContext, id: `ci_${string}`): Promise<ConnectionRecord>;
+  revoke(ctx: OpsContext, id: `ci_${string}`, o?: AfterCommit): Promise<ConnectionRecord>;
 }
 
 /** A request's caller: who it is, and its tenant, lent while `fn` runs. */
@@ -89,7 +90,7 @@ export function localServedTenant(tenant: LocalTenant, credentials: Credentials)
     anchor: tenant.anchor,
     connections: {
       issue: (ctx, params) => issueLocalConnection({ tenant, credentials, ctx, params }),
-      revoke: (ctx, id) => revokeLocalConnection({ tenant, ctx, id }),
+      revoke: (ctx, id, after) => revokeLocalConnection({ tenant, ctx, id, ...(after ?? {}) }),
     },
   };
 }

@@ -246,7 +246,7 @@
 | `schema.draft_submitted` | 提交一份 schema 草稿 |
 | `schema.switched`、`schema.migration_failed` | 迁移走到切换或失败 |
 | `slot.policy_set` | slot 策略。`v` = 1：建 slot 时的初始策略，属于 `schema.draft_submitted` 的操作；`v` = 2、3：改策略（契约 `policy.set`），头事件，由用户会话产生；策略里 `undo_revoke_others` 为 `user_confirms` 时写 `v` = 3（§5.4） |
-| `principal.registered`、`principal.renamed`、`principal.scope_changed`、`principal.revoked` | 主体管理 |
+| `principal.registered`、`principal.renamed`、`principal.scope_changed`、`principal.revoked` | 主体管理。`principal.revoked` 的 `v` = 1：用户吊销，或 `system` 因刷新令牌重放吊销；`v` = 2：恢复流程按连接状态补回的吊销（§5.3） |
 | `tenant.genesis`、`tenant.restored`、`tenant.imported` | 建租户、恢复、导入到空租户 |
 
 `premise.changed`（§5.10）不是头事件：它只作为写入、解决、删除确认、撤回删除、schema 切换（新版删除了前提声明所声明的字段时）这几种操作的一员出现。
@@ -378,7 +378,7 @@
 
 ### 4.6 后台任务与恢复
 
-内核自己发起的操作，头事件的 `actor` 是 `system`，并带 `trigger`。第一版有七种：到期物理删除（`deletion.executed`）、迁移切换或失败、恢复流程里追加的 `tenant.restored`、恢复流程里按删除登记补出的删除事件（`deletion.confirmed`、`deletion.cancelled`、`deletion.executed`）、恢复流程补回的连接实例范围（`principal.scope_changed`，`trigger: "restore"`，§5.3）、导入时为占位的待删除项补的墓碑（`deletion.executed`，`trigger: "import"`）、刷新令牌被重放时吊销连接实例（`principal.revoked`，`trigger: "oauth_refresh_replay"`）。导入本身的 `tenant.imported` 由发起导入的用户主体做，不是 `system`。
+内核自己发起的操作，头事件的 `actor` 是 `system`，并带 `trigger`。第一版有八种：到期物理删除（`deletion.executed`）、迁移切换或失败、恢复流程里追加的 `tenant.restored`、恢复流程里按删除登记补出的删除事件（`deletion.confirmed`、`deletion.cancelled`、`deletion.executed`）、恢复流程按连接状态补回的连接实例范围（`principal.scope_changed`，`trigger: "restore"`，§5.3）、恢复流程按连接状态补回的吊销（`principal.revoked`，`trigger: "restore"`，`v` = 2，§5.3）、导入时为占位的待删除项补的墓碑（`deletion.executed`，`trigger: "import"`）、刷新令牌被重放时吊销连接实例（`principal.revoked`，`trigger: "oauth_refresh_replay"`）。导入本身的 `tenant.imported` 由发起导入的用户主体做，不是 `system`。
 
 读取记录的落盘与清理、残留清理、高水位推进、对拍、日志校验、导出都不产生事件。
 
@@ -546,7 +546,9 @@
 |---|---|---|
 | `principal` | 元 | `{"principal": <主体 ID>}` |
 
-`actor` 有三种：发起吊销的用户主体（`connections.revoke`）；被吊销的连接实例自己（经 OAuth 吊销端点吊销自己的授权，[`05-surfaces.md`](05-surfaces.md) 第 15 节），这时 `actor` 必须等于 `principal` 块里的主体，连接实例不能吊销别的主体，日志里出现这样的事件时 `apply` 停止；`system`，`trigger: "oauth_refresh_replay"`（同一张刷新令牌被第二次使用，按令牌泄露处理）。用户主体与连接实例发起的不带 `trigger`。三种的 `apply` 相同。对已经吊销或停用的主体再吊销，不论谁发起，都不产生事件：已吊销、已停用的连接实例也写不出一条吊销自己的事件。
+`actor` 有三种：发起吊销的用户主体（`connections.revoke`）；被吊销的连接实例自己（经 OAuth 吊销端点吊销自己的授权，[`05-surfaces.md`](05-surfaces.md) 第 15 节），这时 `actor` 必须等于 `principal` 块里的主体，连接实例不能吊销别的主体，日志里出现这样的事件时 `apply` 停止；`system`，`trigger` 是 `oauth_refresh_replay`（同一张刷新令牌被第二次使用，按令牌泄露处理）或 `restore`（恢复流程按锚点存储里的连接状态补回备份之后的吊销，[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「连接状态：恢复备份不让吊销与范围变化失效」）。用户主体与连接实例发起的不带 `trigger`。三种的 `apply` 相同。
+
+两个 `v`（§1.6）：`trigger` 是 `restore` 的这一种是 `v` = 2，其余照旧是 `v` = 1，字节与以前相同。`restore` 是 0.4.0 才给这个类型加的取值，只认 `v` = 1 的内核不接受它；按 §1.6 带了旧内核不认识的形状就要更高的 `v`，这样 0.3.x 在这条事件上报「版本不认识」（`unknown_version`），导入报 `newer_version`，而不是「事件不合法」。`v` = 2 只有这一种写法：`actor` 是 `system`，`trigger` 是 `restore`。对已经吊销或停用的主体再吊销，不论谁发起，都不产生事件：已吊销、已停用的连接实例也写不出一条吊销自己的事件。
 
 `apply`：维护 `principals`（种类、名称、scope、slot 范围、状态；scope 与 slot 范围由最近一条 `principal.registered` 或 `principal.scope_changed` 得出）。状态由事件得出：`principal.revoked` 之后是已吊销（`revoked`）；`tenant.imported` 把它之前登记、仍有效的主体置为已停用（`disabled`，§5.2），已吊销的保持已吊销；都没有的是有效的。令牌本身不在日志里，在控制面。
 
@@ -1846,7 +1848,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 |---|---|
 | `deletion_expiry` | 到期物理删除 |
 | `migration` | 迁移的切换与失败 |
-| `restore` | `tenant.restored`；恢复流程按登记重新生成的删除确认与撤回；恢复流程补回的连接实例范围（`principal.scope_changed`，§5.3） |
+| `restore` | `tenant.restored`；恢复流程按登记重新生成的删除确认与撤回；恢复流程按连接状态补回的连接实例范围（`principal.scope_changed`，§5.3）与吊销（`v` = 2 的 `principal.revoked`） |
 | `restore_backfill` | 恢复流程补的墓碑 |
 | `import` | 导入时为占位的待删除项补的墓碑 |
 | `oauth_refresh_replay` | 刷新令牌被重放时吊销这次授权的连接实例（`principal.revoked`） |

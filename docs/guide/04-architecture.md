@@ -493,11 +493,12 @@ The second interface holds **what must still be remembered after the tenant stor
 Why it is needed: suppose a user deleted a sentence, and later the database broke and was restored from an earlier backup. That backup contains the sentence, and has no record at all that it was ever deleted. If "what was deleted" were recorded only in the tenant storage, it would be turned back along with everything else. So this kind of information must be kept outside the tenant storage:
 
 - **The deletion register**: which deletions are confirmed, when they come due, and the addresses of the deleted content. Only addresses are recorded, not content. (Privacy deletion is not provided yet in 0.2.0, so the deletion register comes into use only once it is; see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.)
+- **Connection state**: the latest state of each connection instance that has been revoked or had its slot range changed. When a backup is restored, the revocations and range changes made after the backup are put back from it, so that a revoked token cannot work again.
 - **The highest sequence number**: up to which number the log of this tenant has been numbered.
 - **The restore count**: how many times this tenant has been restored from a backup.
 - **The "restore in progress" and "import in progress" marks.**
 
-This interface is implemented from outside: the saveslot service implements it with the control plane (in local mode a file in the configuration directory, in server mode a table in the control database); the kernel's own tests implement it with a file. It must be stored separately from the tenant storage and backed up separately. If the two are restored together, the register also goes back to the past, and the kernel can neither make up for it nor detect it; this is a boundary that is stated explicitly.
+This interface is implemented from outside: the saveslot service implements it with the control plane (in local mode a file in the configuration directory, in server mode a table in the control database); the kernel's own tests implement it with a file. It must be stored separately from the tenant storage and backed up separately. If the two are restored together, the register and the connection state also go back to the past, and the kernel can neither make up for it nor detect it; this is a boundary that is stated explicitly.
 
 How it is used to guarantee that "what was deleted does not come back" is in chapter 8.
 
