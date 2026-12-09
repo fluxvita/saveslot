@@ -7,6 +7,7 @@ export {
   type CatalogSchemaResult,
   type CatalogTablesResult,
   catalogInTx,
+  type LinkedCatalogFacts,
   policyGetInTx,
   type SlotPolicy,
 } from "./catalog.ts";
@@ -21,6 +22,7 @@ export {
   historyTarget,
 } from "./history.ts";
 export { historyInTx } from "./history-op.ts";
+export * from "./linked.ts";
 export {
   deletionOverdueNotices,
   type LastSv,
@@ -54,6 +56,8 @@ export { type ReadsListResult, readsListInTx } from "./reads-list.ts";
 export { rangeOf } from "./rows.ts";
 export { logPosition, restoreCount } from "./select.ts";
 export {
+  type NamedTable,
+  resolveTableAt,
   slotCreators,
   type Visibility,
   type VisibleSlot,
@@ -70,6 +74,8 @@ export {
   sourcesInTx,
 } from "./sources.ts";
 export {
+  type LinkedSqlFetch,
+  type LinkedSqlRef,
   READ_ROWS_THRESHOLD,
   SQL_DEFAULT_ROWS,
   SQL_MAX_ROWS,
@@ -79,6 +85,7 @@ export {
   type SqlOutput,
   type SqlReadResult,
   sqlInTx,
+  sqlLinkedRefs,
 } from "./sql.ts";
 export { timelineInTx } from "./timeline.ts";
 export * from "./types.ts";

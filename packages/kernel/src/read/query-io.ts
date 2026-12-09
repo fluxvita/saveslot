@@ -15,6 +15,11 @@ export interface QueryInput {
   readonly params: unknown;
   /** The ID the read is recorded under. */
   readonly read: ReadId;
+  /**
+   * A derived table computed when read whose rule reads linked tables: their rows, fetched before
+   * the transaction (ops/read.ts), as cells by `f_<field ID>`, by table ID.
+   */
+  readonly linkedRows?: ReadonlyMap<string, readonly Readonly<Record<string, unknown>>[]>;
   /** Tests only: read the state after this operation, as a later page does. */
   readonly asOf?: number;
   /** Tests only: the whole read, never pushed down: the standard a pushed-down page is held to. */

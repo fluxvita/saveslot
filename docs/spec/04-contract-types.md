@@ -354,6 +354,8 @@ interface Marks {
   premise_changed_total?: number;  // when premise_changed has more than 10 entries: the total count
   /** A derived row is computed at read time (the rule depends on "now", or a state table is read without a valid-time qualifier): the value depends on the time of the read, and this row carries no ver. */
   computed_at_read?: true;
+  /** A linked table's row: fetched from the provider at read time; no ver, no sources, no history, and it may differ between two reads (04-contract "Reading linked tables"). */
+  linked?: true;
   stale?: { job: JobId };                        // @later
   pending_extraction?: { fields: FieldName[] };  // @later
 }
@@ -385,7 +387,7 @@ interface InputMarks {
 ```ts
 interface Row extends TargetRef {
   /** Always present on a base table row. Derived rows carry it too: the operation number of the latest operation that changed its value; it cannot be used for writes.
-   *  A derived row computed at read time (marks.computed_at_read) does not carry it: it has no derived write, and its value depends on the moment of the read. */
+   *  A derived row computed at read time (marks.computed_at_read) does not carry it: it has no derived write, and its value depends on the moment of the read. Nor does a linked table's row (marks.linked). */
   ver?: Ver | HistoricalVer;
   historical?: true;             // a historical version read with as_of
   values: Values;                // field name → value. Contains only the requested fields (all by default)
@@ -446,7 +448,7 @@ interface CatalogList extends CommonResult, PageResult {
     description?: UntrustedText;                 // the slot's description (the schema document's slot-level description); not given when there is none
     migration?: MigrationStatus;                 // while a migration is in progress
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
-    tables: Array<{ table: TableName; kind: "base" | "derived"; description: UntrustedText; aliases?: UntrustedText[] }>;
+    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[] }>;
   }>;
 }
 
@@ -454,9 +456,10 @@ interface CatalogTables extends CommonResult {
   level: "table";
   tables: Array<{
     table: TableName; slot: SlotName; sv: Sv; timezone: string;
-    kind: "base" | "derived";
+    kind: "base" | "derived" | "linked";
     description: UntrustedText;
     aliases?: UntrustedText[];                   // aliases of the table, at most 8; they take no part in name resolution
+    link?: { provider: string; facts?: { rows?: number; earliest?: Instant; latest?: Instant } | { unavailable: true } };   // a linked table: its provider (not the target), and the provider's facts, asked once for this catalog (hints; unavailable when it cannot tell them now)                 // a linked table: the provider its rows come from (not the target)
     /** Not given for derived tables: none of the three values applies to a derived table. */
     time?: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" };
     entity_key?: FieldName[];
@@ -576,9 +579,21 @@ interface QueryParams extends CommonParams, PageParams {
  */
 type WhereOp = "=" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "contains" | "is_null";
 
+/** One linked table a read used (04-contract "Reading linked tables"). */
+interface LinkedRead {
+  table: TableName;
+  /** The business time range asked of the provider, start included, end not (no to when valid_during's end is null); none on a timeless table. */
+  range?: { from: Instant; to?: Instant };
+  /** The caller gave no business time condition, and range is the default window: this many hours; on a table whose time field is a date, range is the whole days they make (the contract's "Reading linked tables"). */
+  default_window_hours?: number;
+  /** What the provider filtered out for this caller: the stretches, the fields withheld (the table's field names), and why; never the values. */
+  filtered?: Array<{ from?: Instant; to?: Instant; fields?: FieldName[]; reason: UntrustedText; reason_truncated?: true }>;
+}
+
 interface QueryResult extends CommonResult, PageResult {
   table: TableName; slot: SlotName; sv: Sv;
   rows: Row[];
+  linked?: LinkedRead;           // when it reads a linked table
   /** Read at a moment (a later page reads at its first page's), and a row of the table lies then in a stretch an executed deletion erased: such a row is not listed (data-model 03-deletion "Reading as of one moment"). */
   partially_deleted?: true;
 }
@@ -647,6 +662,7 @@ interface SqlResult extends CommonResult {
   truncated?: { shown: number; total?: number };
   /** A summary of flags computed from the set of row versions this query read. */
   marks_summary?: InputMarks & { possibly_affected?: number; partially_deleted?: true };
+  linked?: LinkedRead[];         // when it references linked tables: one each
 }
 ```
 
@@ -1705,6 +1721,7 @@ type SchemaChangeCode =
   | "add_table" | "add_derived_table" | "drop_table" | "rename_table"
   | "change_duplicate_keys" | "change_together" | "change_time_field"
   | "add_external_key" | "drop_external_key"
+  | "change_link_target"
   // table: made only on a table never written; on a table that has been written, the whole draft reports not_in_this_version (reason: table_written)
   | "change_time_type" | "change_entity_key" | "change_granularity"
   | "change_table_kind"             // only one direction, base to derived; derived to base is not supported
@@ -1745,7 +1762,8 @@ The correspondence between change codes, classes and the automatic-effect catego
 | `create_slot` | `create` | Always takes effect directly |
 | `rename_slot` | `metadata` | — |
 | `change_timezone` | `deterministic` | — |
-| `add_table` | `create` | `add_table` |
+| `add_table` (base tables and linked tables) | `create` | `add_table` |
+| `change_link_target` (re-pointing a linked table, or resolving it again with `link.refresh`) | `metadata` | when every existing field stays with the same type and unit, and the time type and time field stay too: `add_table`; otherwise — (needs confirmation, whatever the policy) |
 | `add_derived_table` | `create` | `add_derived_table` |
 | `drop_table` | `metadata` | — |
 | `rename_table`, `rename_field` | `metadata` | `rename_unused` (when no connection other than the submitter has used it in the last 30 days) |
@@ -2072,6 +2090,8 @@ interface ReadsListResult extends PageResult {
     coarse?: Array<{ table: TableName; pos: Seq }>;
     valid?: { at?: BizTime; during?: [BizTime, BizTime | null] };   // the valid time asked about
     source?: SourceId;           // what was read is the original text of source data
+    /** A linked table read: the rows fetched from its provider (the table in coarse, the range in valid; no row versions, no target). */
+    fetched_rows?: number;
   }>;
 }
 ```
@@ -2190,7 +2210,7 @@ Example:
 
 ### 8.7 `channels.list` / `channels.tables`
 
-The channels of linked tables: the account's channels, and the tables a channel can give (02-architecture "The provider of linked tables"). Their shapes are those of the provider interface's `channels` and `channel_tables` answers, with the linked tables of this tenant that already point to a table added (`registered`); they manage and read no data. Every text the provider gives is `UntrustedText`.
+Callable by a credential with `saveslot.read` whose range is all slots ([`04-contract.md`](04-contract.md) section 17). The channels of linked tables, both asked of the provider (02-architecture "The provider of linked tables"); they manage and read no data. Every text the provider gives is `UntrustedText`.
 
 ```ts
 /** channels.list takes no parameters. */
@@ -2217,6 +2237,8 @@ interface ChannelsTablesResult {
   tables: Array<{
     table: TableName;
     target: string;                // link.target when adding it as a linked table
+    /** The link ready made: a draft's table copies it as its link ({name, kind: "linked", description, link}). */
+    link: { provider: string; target: string };
     fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
     time: { type: "event"; field: FieldName } | { type: "none" };
     structure_version: string;
@@ -2226,7 +2248,7 @@ interface ChannelsTablesResult {
       slot: SlotName;
       table: TableName;
       structure_version: string;   // the structure version registered
-      newer?: true;                // the provider's structure is newer than the one registered: re-point with change_link_target to take it
+      newer?: true;                // the provider's structure is newer than the one registered: write "refresh": true in its link in a draft to take it
     }>;
   }>;
 }
@@ -2277,6 +2299,8 @@ interface ValidationDetail {
     | "surrounding_space" | "repeat" | "name";   // used only for alias_invalid: which rule is violated. count: more than 8; length: more than 64 characters (both carry max); empty: empty after normalization; control: contains a line break (including U+2028, U+2029) or a control character; surrounding_space: starts or ends with whitespace; repeat: duplicates an earlier alias of the same object; name: equals a name that is still resolvable in the same scope; when one item violates several, the first in this order is taken
   /** rule_sql_rejected, nondeterministic_function, unit_inference_failed, migrate_failed, rule_eval_failed: the finer cause, with the same set of values as the reason of sql_rejected. */
   sql_reason?: "syntax" | "not_select" | "function" | "node" | "system_time" | "unknown_name" | "type" | "limit" | "runtime";
+  provider_reason?: UntrustedText; // link_refused only: the reason the provider gave, outside text shown as untrusted content; at most 512 code points
+  provider_reason_truncated?: true; // link_refused: the provider's reason was longer and is cut
   suggestion?: string;           // a machine-usable correction: such as the replaced SQL fragment; in a write, for a type_mismatch where a zoned_datetime was written as an object {instant, zone?}, the string that should be written (2026-11-12T09:30:00+08:00[Asia/Shanghai]; when no zone is written, the slot's time zone is used)
 }
 
@@ -2318,22 +2342,26 @@ type ValidationDetailCode =
   | "key_not_applicable"            // a key or its value is used on an inapplicable type or table (such as min on a text field, entity_key on a table that is not a state table, a ref.target that does not match the time type of the target table)
   | "out_of_bounds"                 // a value is out of bounds: min greater than max, beyond the range of the type, scale not within 0–12, too many items or too long
   | "duplicate_entry"               // a repeated item in the same list: a repeated enum value, the same field twice in a key list, one field in two together groups
-  | "timezone_unknown";             // the slot's time zone is unknown: timezone left out, or not a recognized name
+  | "timezone_unknown"              // the slot's time zone is unknown: timezone left out, or not a recognized name
+  // linked tables (02-architecture "The provider of linked tables"; data model "Changes to linked tables")
+  | "link_target_not_found"         // link.target does not exist, or is not this tenant's (path at tables/<i>/link/target); gone at a read is invalid_argument linked_target_not_found
+  | "link_refused"                  // a rule of the provider's own about the submitter refused the target; provider_reason is the reason it gave
+  | "linked_structure";             // what cannot change on a linked table: its time or fields (the fields' descriptions and aliases included), or writing external_key, entity_key, duplicate_keys, together or ref
 ```
 
 The accompanying fields of each error code:
 
 | `code` | `reason` | Other accompanying fields |
 |---|---|---|
-| `invalid_argument` | `missing` / `malformed` (including a given `valid_to` that is not later than the start of the interval: also when the start is not given and "now" is used) / `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target` (the target of `undo` is an insert or a first creation, a candidate or awaiting-confirmation write that never took effect, the operation number of a schema switch, or there is no change that can be undone: only a same-value corroboration was made, all are no-ops, and so on; see data-model "What write n is") / `event_table_valid_at` / `no_value_now` (a correction without an interval on a state table, where the field has no value at the point "now") / `no_time_table` / `not_state_table` / `state_table` (write: `row` was given on a state table) / `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table` (the `changes` of `history` targets a derived table; `query` gave `valid_at` / `valid_during` on a derived table) / `pending_deletion_source` / `pending_deletion_target` (resolving an item or `undo` on a row / entity affected by a deletion during the grace period; with `target: TargetRef`, `deletions: ItemId[]` (sorted by operation number), `expires_at: Instant` (the latest expiry among them)) / `cross_slot` (the sources of a preview span slots; a premise points to a table visible in another slot; the ops of a write fall in different slots; the `source_ref` of evidence points to source data visible in another slot. `param` tells which one) / `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots` (`slots` is an empty array at issuing or when changing the range) / `connection_inactive` (`connections.update` changing the range: the connection is revoked or disabled) / `slot_not_empty` (`slots.remove`: the slot has records under its name, or has an open schema change item) / `duplicate_name` (`connections.issue`, `update`: duplicate connection name; write: two ops in the same request have the same temporary name `as`) / `tenant_not_empty` (the target tenant of the import is not empty) / writes by external key: `insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / premises of a write: `premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target` (two premises of the same op resolve to the same target) / `premise_target_pending` (the premise points to a row newly created by this request, and that creation did not take effect at the end of the request; with `as?` and `op`) / `no_change` (`schema_draft`: the draft has no change compared with the slot's current version) | `param`; `candidates?: string[]` (the candidate table names of `ambiguous_table`); for `candidate_required`, `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>` (the candidates of the item: index, the write it belongs to, the writer); `example?: object` (a complete correct example of that mode or that parameter); `allowed_values?: string[]` (when the parameter takes a limited set of values: the values accepted in the first version); for `duplicate_external_key`, `ops: number[]` (the indexes of the two ops with the same key); for `premise_duplicate_target`, `premises: number[]` (the indexes of the two premises pointing to the same target); for `external_key_in_use`, `deletions?: ItemId[]` (the key is frozen: all the deletions that freeze it) or `holder?: RowId` (the row that holds it and is not revoked); for `external_key_not_transferable` and `external_key_transferred`, `holder: RowId` (the row that holds, or now holds, this key); for `slot_not_empty` only because of an open schema change item, `cause: "open_schema_change"` and `item: ItemId` (which item to handle first) |
+| `invalid_argument` | `missing` / `malformed` (including a given `valid_to` that is not later than the start of the interval: also when the start is not given and "now" is used) / `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target` (the target of `undo` is an insert or a first creation, a candidate or awaiting-confirmation write that never took effect, the operation number of a schema switch, or there is no change that can be undone: only a same-value corroboration was made, all are no-ops, and so on; see data-model "What write n is") / `event_table_valid_at` / `no_value_now` (a correction without an interval on a state table, where the field has no value at the point "now") / `no_time_table` / `not_state_table` / `state_table` (write: `row` was given on a state table) / `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table` (the `changes` of `history` targets a derived table; `query` gave `valid_at` / `valid_during` on a derived table) / `linked_table` (the operation does not apply to a linked table: a write, revoke or `undo` targets one; `history` targets one, which has no history; with `table`) / `linked_structure_changed` (reading a linked table, the provider can no longer serve the structure version recorded at resolve: with `table`, `registered_version` and `current_version`; resolve it again by writing `"refresh": true` in its `link` in a draft; not retryable) / `linked_target_not_found` (reading a linked table, the provider no longer has its `target`: with `table`; not retryable: connect the channel again, re-point with `change_link_target`, or drop the table) / `pending_deletion_source` / `pending_deletion_target` (resolving an item or `undo` on a row / entity affected by a deletion during the grace period; with `target: TargetRef`, `deletions: ItemId[]` (sorted by operation number), `expires_at: Instant` (the latest expiry among them)) / `cross_slot` (the sources of a preview span slots; a premise points to a table visible in another slot; the ops of a write fall in different slots; the `source_ref` of evidence points to source data visible in another slot. `param` tells which one) / `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots` (`slots` is an empty array at issuing or when changing the range) / `connection_inactive` (`connections.update` changing the range: the connection is revoked or disabled) / `slot_not_empty` (`slots.remove`: the slot has records under its name, or has an open schema change item) / `duplicate_name` (`connections.issue`, `update`: duplicate connection name; write: two ops in the same request have the same temporary name `as`) / `tenant_not_empty` (the target tenant of the import is not empty) / writes by external key: `insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / premises of a write: `premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target` (two premises of the same op resolve to the same target) / `premise_target_pending` (the premise points to a row newly created by this request, and that creation did not take effect at the end of the request; with `as?` and `op`) / `no_change` (`schema_draft`: the draft has no change compared with the slot's current version) | `param`; `candidates?: string[]` (the candidate table names of `ambiguous_table`); for `candidate_required`, `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>` (the candidates of the item: index, the write it belongs to, the writer); `example?: object` (a complete correct example of that mode or that parameter); `allowed_values?: string[]` (when the parameter takes a limited set of values: the values accepted in the first version); for `duplicate_external_key`, `ops: number[]` (the indexes of the two ops with the same key); for `premise_duplicate_target`, `premises: number[]` (the indexes of the two premises pointing to the same target); for `external_key_in_use`, `deletions?: ItemId[]` (the key is frozen: all the deletions that freeze it) or `holder?: RowId` (the row that holds it and is not revoked); for `external_key_not_transferable` and `external_key_transferred`, `holder: RowId` (the row that holds, or now holds, this key); for `slot_not_empty` only because of an open schema change item, `cause: "open_schema_change"` and `item: ItemId` (which item to handle first) |
 | `unknown_table` / `unknown_field` | — | `name`, `nearest: string[]` (only visible names, at most 3; an object whose alias equals `name` after the folding comparison of `keymatch@1` has its name first; the rest by edit distance after folding from small to large, ties by the `C` ordering of the name) |
-| `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `route` (HTTP: no such endpoint) | `deletions?: ItemId[]` (when a row is removed entirely by a deletion during the grace period: all pending deletions that touch its contributions, sorted by operation number; content is not echoed); `sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
+| `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `channel` (`channels.tables`: the provider has no such channel) / `route` (HTTP: no such endpoint) | `deletions?: ItemId[]` (when a row is removed entirely by a deletion during the grace period: all pending deletions that touch its contributions, sorted by operation number; content is not echoed); `sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`, `revoked_by: Seq` (restore with `revert: {undo}`) |
 | `derived_readonly` | — | `table`, `base_tables: TableName[]` |
 | `validation_failed` | `write` / `schema` | `details[]`, `current_sv?` (the detail codes of `write` include `rule_eval_failed` and `migrate_failed`: during a migration, a write carrying the old `sv` failed to evaluate against the new version, and this write is rejected instead of making the switch fail) |
 | `read_first` | `no_read` / `task_mismatch` | `target: "row" \| "item" \| "slot" \| "table"`, `ref?: TargetRef \| ItemId \| SlotName`; for `task_mismatch`, `read_task: string \| null` (the `task` of the read that was found; read under other `task`s more than once, the read of the latest position seen, and of those the least `task` by code point), `task: string \| null` (the `task` of this call); `null` means that read or this call carried no `task` |
 | `schema_incompatible` | — | `current_sv`, `changed_fields: Array<{field, change}>` (a `field` of `"*"` means the whole table: this table's structure was changed through `restructure_unused`, or it has been dropped) |
-| `too_large` | `evidence_segment` / `request` (the total bytes of evidence in one request) / `ops` (the number of ops in one write) / `evidence_segments` (the number of evidence segments in one request, including `source_ref` segments) / `request_body` (HTTP: the request body exceeds the limit the service can accept) / `admission` / `result_budget` / `premise_entries` / `premise_fan_in` / `import_line` (a line in the export file being imported exceeds 16 MiB) | `limit_bytes?`, `actual_bytes?` (`evidence_segment`, `request`: bytes); for `ops`, `limit`, `actual` (the number of ops); for `evidence_segments`, `limit`, `actual` (the number of segments); for `admission`, `estimated_rows`, `suggested_batch` (in the first version the whole rule is recomputed, the cost does not vary with the request size, and admission neither rejects nor reports `admission`; it is enabled after estimating by affected partition); for `result_budget`, `narrow_by: string[]`; for `premise_fan_in`, `target: TargetRef`, `count` (how many valid declarations currently point to the target). All these causes occur before anything is recorded; when the receipt of an operation that is already recorded exceeds the budget, no error is reported and it is truncated with `omitted[]` |
+| `too_large` | `evidence_segment` / `request` (the total bytes of evidence in one request) / `ops` (the number of ops in one write) / `evidence_segments` (the number of evidence segments in one request, including `source_ref` segments) / `request_body` (HTTP: the request body exceeds the limit the service can accept) / `admission` / `result_budget` / `premise_entries` / `premise_fan_in` / `import_line` (a line in the export file being imported exceeds 16 MiB) / `linked` (what reading a linked table fetched is over the limits: 5,000 rows and 8 MiB a table, 20,000 rows and 16 MiB over one `sql`; with `table`, `limit_rows`, `limit_bytes`, and `derived` when it was read for a derived table computed from it) | `limit_bytes?`, `actual_bytes?` (`evidence_segment`, `request`: bytes); for `ops`, `limit`, `actual` (the number of ops); for `evidence_segments`, `limit`, `actual` (the number of segments); for `admission`, `estimated_rows`, `suggested_batch` (in the first version the whole rule is recomputed, the cost does not vary with the request size, and admission neither rejects nor reports `admission`; it is enabled after estimating by affected partition); for `result_budget`, `narrow_by: string[]`; for `premise_fan_in`, `target: TargetRef`, `count` (how many valid declarations currently point to the target). All these causes occur before anything is recorded; when the receipt of an operation that is already recorded exceeds the budget, no error is reported and it is truncated with `omitted[]` |
 | `sql_rejected` | `syntax` (a syntax error, or the text is not well-formed Unicode) / `not_select` / `function` / `node` / `system_time` / `unknown_name` / `type` (type or unit mismatch) / `limit` (a limit exceeded) / `runtime` (an evaluation error, such as 64-bit integer overflow) | `line`, `node` (physical names are not exposed), `use?: "history"` |
 | `sql_timeout` | — | `elapsed_ms` |
 | `draft_outdated` | `base_version` / `migrating` / `table_written` (at confirmation, the table whose structure the draft changes has been written) / `migrate_failed` (at confirmation, `migrate` failed to evaluate against writes made after the trial run) / `name_taken` (at confirmation, the slot name the draft changes to is already used by another slot) / `backfill_required` (at confirmation, a constraint the draft tightened without giving a `backfill` is violated by values written in the meantime) / `rule_eval_failed` (at confirmation, a derived table the switch is to fill by the new rule fails to evaluate over the current base data) | `current_sv`; for `migrating`, `migration: MigrationStatus`; for `backfill_required`, `details` (the same shape as the `backfill_required` detail of `schema_draft`) |
@@ -2344,9 +2372,9 @@ The accompanying fields of each error code:
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) | `retry_after` |
-| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range in 0.4.0; re-read from the first page, also when the range did not change) | `deletion?: ItemId` (the `dc_` that has already been executed) |
+| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range in 0.4.0; re-read from the first page, also when the range did not change) / `definition_changed` (reading a linked table, the slot's schema version or the table's definition changed after the fetch: send the same request again, unchanged) | `deletion?: ItemId` (the `dc_` that has already been executed) |
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is followed by deletion confirmations or cancellations that count as changes of its target, that is, whose per-row results list the target with an outcome other than `sources_changed`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4); `kind?: string` (with `reason` `not_implemented`: which case this version cannot reach yet, the values in [`07-scope-v1.md`](07-scope-v1.md) §7, the paragraphs on privacy deletion and on cancelling a deletion); `item?: ItemId` (a deletion refused whole with the error's `kind` `revoke_awaiting_now_effective`: the undecided revoke to decide first, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
-| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
+| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured` (no provider of linked tables of that name is configured; not retryable) / `linked_unreachable` (the provider cannot be reached or timed out) / `linked_unsupported` (the provider's interface version does not support the call; not retryable) | `retry_after?` (always with `linked_unreachable`; never with `linked_not_configured` or `linked_unsupported`) |
 | `internal` | — | `incident: string` (a number for troubleshooting, with no content) |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`, `path?` (positions only, no content echoed); `kind?`: always with `unsupported_format`, `newer_version` / `unrecognized`; with `replay_failed` only on a shape this version deliberately does not take, `pending_deletion_placeholder` ([`04-contract.md`](04-contract.md)) |
 | `referenced` (`@later`) | — | `referrers`, `alternatives` |
@@ -2358,8 +2386,8 @@ Which operations return which error codes:
 |---|---|
 | General (all operations) | `invalid_argument`, `unauthenticated`, `insufficient_scope`, `rate_limited`, `not_in_this_version`, `unavailable`, `internal` |
 | `catalog` | `unknown_table`, `not_found` (`slot`; `draft`), `too_large` (`result_budget`), `handle_expired` |
-| `query` | `unknown_table`, `unknown_field`, `handle_expired` |
-| `sql` | `sql_rejected` (including `unknown_name`: the table does not exist or is not visible), `sql_timeout`, `handle_expired` |
+| `query` | `unknown_table`, `unknown_field`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
+| `sql` | `sql_rejected` (including `unknown_name`: the table does not exist or is not visible), `sql_timeout`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
 | `history` | `unknown_table`, `unknown_field`, `not_found` (including `as_of: {read}` pointing to a read that is not visible), `read_first`, `handle_expired` |
 | `sources` | `not_found` (including `slot`), `handle_expired` |
 | `deletion_preview` | `not_found`, `handle_expired`, `preview_outdated`, `too_large` (`result_budget`) |

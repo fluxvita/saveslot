@@ -178,15 +178,76 @@ export interface CompiledDerivedTable extends TableBase {
   readonly fields: readonly CompiledDerivedField[];
 }
 
-export type CompiledTable = CompiledBaseTable | CompiledDerivedTable;
+/**
+ * A field of a linked table, as the provider gave it when the table was compiled: type, unit and
+ * precision. None of a base field's write-side keys (no write), and no `ref`: a linked table's rows
+ * have no stable identity to refer to or from.
+ */
+export type CompiledLinkedField =
+  | FieldBase<"text">
+  | FieldBase<"boolean">
+  | FieldBase<"date">
+  | FieldBase<"zoned_datetime">
+  | (FieldBase<"enum"> & { readonly values: readonly string[] })
+  | FieldBase<"integer">
+  | (FieldBase<"decimal"> & { readonly precision: CompiledPrecision })
+  | (FieldBase<"quantity"> & {
+      readonly unit: CompiledUnit;
+      readonly precision: CompiledPrecision;
+    });
+
+/** Time type of a linked table: an event table or a timeless one (no state table). */
+export type CompiledLinkedTime =
+  | { readonly type: "none" }
+  | { readonly type: "event"; readonly field: FieldId };
+
+/** Where a linked table's rows are read from, as the provider resolved it at compile time. */
+export interface CompiledLink {
+  /** The provider the deployment configures under this name. */
+  readonly provider: string;
+  /** Opaque to the kernel: kept and handed back to the provider as given. */
+  readonly target: string;
+  /** The provider's version of the target's structure when it was resolved. */
+  readonly structure_version: string;
+  /** The provider's default read window for this table, in whole hours; absent: the kernel's own. */
+  readonly default_window_hours?: number;
+}
+
+/**
+ * A linked table (`kind: "linked"`): defined in the log, its rows not stored by the kernel but read
+ * from a provider at read time. No physical table, no write, no history.
+ */
+export interface CompiledLinkedTable extends Omit<TableBase, "physical"> {
+  readonly kind: "linked";
+  readonly link: CompiledLink;
+  readonly time: CompiledLinkedTime;
+  readonly fields: readonly CompiledLinkedField[];
+}
+
+export type CompiledTable = CompiledBaseTable | CompiledDerivedTable | CompiledLinkedTable;
+
+/**
+ * What a table is, by what is asked of it, so that a third kind of table is decided once here and
+ * not at every check of `kind`:
+ * - `hasPhysicalTable`: a base or derived table, stored in a physical table of the tenant's storage;
+ * - `isWritable`: a base table, the only one written to (writes, revokes, `undo`, deletions);
+ * - `hasRowHistory`: a base or derived table, whose rows have versions, history, items and sources;
+ * - `isLinked`: a linked table, read from its provider.
+ */
+export const hasPhysicalTable = (t: CompiledTable): t is CompiledBaseTable | CompiledDerivedTable =>
+  t.kind !== "linked";
+export const isWritable = (t: CompiledTable): t is CompiledBaseTable => t.kind === "base";
+export const hasRowHistory = (t: CompiledTable): t is CompiledBaseTable | CompiledDerivedTable =>
+  t.kind !== "linked";
+export const isLinked = (t: CompiledTable): t is CompiledLinkedTable => t.kind === "linked";
 
 /** The whole compiled definition of one schema version: every table, not only the changed ones. */
 export interface CompiledSchema {
   /**
-   * Compiler output format version: 2 for a definition with the slot's `description`, else 1;
-   * unknown values stop `apply` (§1.6, §7).
+   * Compiler output format version: 3 for a definition with a linked table, else 2 for one with the
+   * slot's `description`, else 1; unknown values stop `apply` (§1.6, §7).
    */
-  readonly compiler: 1 | 2;
+  readonly compiler: 1 | 2 | 3;
   /** Restricted SQL whitelist version (e.g. `rsql@1`); unknown versions stop `apply`. */
   readonly rsql: string;
   readonly slot: SlotId;
@@ -202,14 +263,22 @@ export interface CompiledSchema {
 }
 
 /**
- * The format version of a `schema.compiled` event (§1.6, §5.5): 2 when its definition has the
- * slot's `description` or its changes have a slot-level `change_description`, else 1, so that an
- * event using neither keeps the bytes it had before either existed.
+ * The format version of a `schema.compiled` event (§1.6, §5.5): 3 when its definition has a linked
+ * table or its changes re-point one (`change_link_target`); else 2 when its definition has the
+ * slot's `description` or its changes have a slot-level `change_description`; else 1, so that an
+ * event using none of them keeps the bytes it had before they existed.
  */
 export function compiledEventVersion(
-  compiled: { readonly description?: string },
+  compiled: {
+    readonly description?: string;
+    readonly tables?: readonly { readonly kind: string }[];
+  },
   changes: readonly { readonly target: object; readonly change: string }[],
-): 1 | 2 {
+): 1 | 2 | 3 {
+  const linked =
+    (compiled.tables ?? []).some((t) => t.kind === "linked") ||
+    changes.some((c) => c.change === "change_link_target");
+  if (linked) return 3;
   const slotDescription = changes.some(
     (c) => "slot" in c.target && c.change === "change_description",
   );

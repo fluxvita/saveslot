@@ -26,6 +26,7 @@ import {
   canonicalize,
   type FieldId,
   type FieldValue,
+  hasPhysicalTable,
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
@@ -131,6 +132,7 @@ export function baseTableDdl(t: CompiledBaseTable): string {
 
 /** What the catalog keeps of a table (02-architecture §8 `catalog`): its definition as compiled. */
 const structureOf = (t: CompiledTable): string => {
+  if (!hasPhysicalTable(t)) return canonicalize(t as unknown as JsonValue);
   const { physical: _, ...rest } = t;
   return canonicalize(rest as unknown as JsonValue);
 };
@@ -150,6 +152,8 @@ function admit(
   const base: CompiledBaseTable[] = [];
   const derived: CompiledDerivedTable[] = [];
   for (const t of c.tables) {
+    // A linked table has no physical table: nothing to build, ever.
+    if (!hasPhysicalTable(t)) continue;
     // Built in an earlier version and kept: nothing to build.
     if ((t.physical.since ?? c.sv) !== c.sv) continue;
     if (t.kind === "derived") {
@@ -198,7 +202,12 @@ export interface SwitchInput {
 export function rebuilds(current: CompiledSchema, next: CompiledSchema): boolean {
   return next.tables.some((t) => {
     const was = current.tables.find((x) => x.id === t.id);
-    return was !== undefined && was.physical.table !== t.physical.table;
+    return (
+      was !== undefined &&
+      hasPhysicalTable(was) &&
+      hasPhysicalTable(t) &&
+      was.physical.table !== t.physical.table
+    );
   });
 }
 
@@ -226,6 +235,7 @@ export interface RemoveInput {
 function dropStatements(c: CompiledSchema, ifExists = false): string[] {
   const drop = ifExists ? "DROP TABLE IF EXISTS" : "DROP TABLE";
   return c.tables.flatMap((t) => {
+    if (!hasPhysicalTable(t)) return [];
     if (t.kind === "derived") return [`${drop} "${derivedLayout(t).table}";`];
     const name = t.physical.table;
     if (!new RegExp(`^t_${t.id}_v[1-9][0-9]{0,8}$`).test(name) || !/^t[1-9][0-9]{0,8}$/.test(t.id))
@@ -302,7 +312,9 @@ export function planSchema(
       const c = block("compiled") as unknown as CompiledSchema;
       admit(seq, c);
       // A slot being created has no earlier version: every table is built in this one.
-      const kept = c.tables.find((x) => (x.physical.since ?? c.sv) !== c.sv);
+      const kept = c.tables
+        .filter(hasPhysicalTable)
+        .find((x) => (x.physical.since ?? c.sv) !== c.sv);
       if (kept !== undefined)
         throw new ApplyError(
           "inconsistent",
@@ -399,7 +411,9 @@ export function planSchema(
         throw new ApplyError("inconsistent", seq, `no compiled version ${String(t["to_version"])}`);
       }
       const c = to.compiled;
-      const kept = c.tables.find((x) => (x.physical.since ?? c.sv) !== c.sv);
+      const kept = c.tables
+        .filter(hasPhysicalTable)
+        .find((x) => (x.physical.since ?? c.sv) !== c.sv);
       if (kept !== undefined)
         throw new ApplyError(
           "inconsistent",
@@ -465,6 +479,8 @@ export function planSchema(
  * from one version to the next.
  */
 function physicalShape(t: CompiledTable): string {
+  // A linked table has none: kept or re-pointed, nothing physical changes.
+  if (!hasPhysicalTable(t)) return canonicalize({ kind: "linked" });
   const fields = t.fields.map((f) => `${f.id}:${f.type}`).sort();
   return t.kind === "derived"
     ? canonicalize({ kind: "derived", table: derivedLayout(t).table, fields })
@@ -570,6 +586,8 @@ function planSwitchFrom(
   for (const x of c.tables) {
     if (isNew.has(x.id) || recreated.has(x.id) || reruled.has(x.id)) continue;
     const was = prev.tables.find((y) => y.id === x.id);
+    // A linked table added in this version: it has no physical table, so nothing is built.
+    if (was === undefined && !hasPhysicalTable(x)) continue;
     if (was === undefined)
       throw inconsistent(`table ${x.id} is kept, but version ${prev.sv} does not have it`);
     if (physicalShape(was) !== physicalShape(x))

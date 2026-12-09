@@ -60,6 +60,7 @@ import type {
   CompiledBaseField,
   CompiledBaseTable,
   CompiledDerivedTable,
+  CompiledLinkedTable,
   CompiledSchema,
   CompiledTable,
   CompiledUnit,
@@ -69,7 +70,7 @@ import type {
   SchemaChangeCode,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { SCHEMA_CHANGE_CODES } from "@fluxvita/saveslot-contract-core";
+import { hasPhysicalTable, isLinked, SCHEMA_CHANGE_CODES } from "@fluxvita/saveslot-contract-core";
 import {
   type ChangeError,
   type CompileChangeInput,
@@ -78,9 +79,12 @@ import {
   type CompileWarning,
   compareDecimal,
   compileField,
+  compileLinkedTable,
   compileTable,
+  type DocAnyTable,
   type DocDerivedTable,
   type DocField,
+  type DocLinkedTable,
   type DocSlot,
   type DocTable,
   defaultScale,
@@ -98,7 +102,7 @@ import {
 import type { DerivedRuleResult } from "../rules/index.ts";
 import { convertValue, type NumberShape } from "../values/index.ts";
 import { compiledWarnings, compileRule, ruleError } from "./compile.ts";
-import { derivedTableDocument } from "./document-of.ts";
+import { derivedTableDocument, linkedTableDocument } from "./document-of.ts";
 
 /**
  * The IDs `compileField` takes, for a field compiled anew on a kept table: only a `ref` field reads
@@ -175,6 +179,8 @@ interface Extras {
      * `rule` the current derived table with another rule or other fields (`change_rule`).
      */
     readonly derived?: "add" | "kind" | "meta" | "rule";
+    /** A linked table as the draft lists it: `add` a new one, `kept` the slot's own (`id` its). */
+    readonly linked?: "add" | "kept";
   }[];
   /** `backfill_both_forms`: a `backfill` with its constant and its expression form both given. */
   readonly bothForms: readonly string[];
@@ -238,13 +244,14 @@ function dropFilled(t: Obj, c: CompiledDerivedTable, all: CompiledSchema, text: 
  * listed, `change_rule`).
  */
 function sameRuleOutputs(a: CompiledDerivedTable, b: CompiledDerivedTable): boolean {
-  const shape = (t: CompiledDerivedTable) =>
-    JSON.stringify({
-      fields: t.fields.map(({ description: _d, aliases: _a, ...rest }) => rest),
-      time_dependency: t.rule.time_dependency,
-      scope: t.rule.scope,
-    });
-  return shape(a) === shape(b);
+  // Compared as JSON values, the keys in any order: a rule's table as stored and as compiled again
+  // need not list its fields' keys in the same order.
+  const shape = (t: CompiledDerivedTable) => ({
+    fields: t.fields.map(({ description: _d, aliases: _a, ...rest }) => rest),
+    time_dependency: t.rule.time_dependency,
+    scope: t.rule.scope,
+  });
+  return sameJson(shape(a), shape(b));
 }
 
 /**
@@ -334,6 +341,43 @@ function extract(
         tables.push({ dropFields: [], fieldIds: [], backfills: [] });
         continue;
       }
+      // A linked table in a change (07 «外部只读表的改动»): a new one is `add_table`, the slot's own
+      // keeps its fields, which are the provider's. Its time and fields as the catalog gives them
+      // are no change and taken out here; written otherwise they are left, for the document's
+      // checks to report (`linked_structure`).
+      if (t["kind"] === "linked") {
+        const claimed = new Set(
+          (Array.isArray(doc["tables"]) ? doc["tables"] : []).flatMap((x) =>
+            isObject(x) && typeof x["id"] === "string" ? [x["id"]] : [],
+          ),
+        );
+        const byName = (c: CompiledTable) =>
+          typeof t["name"] === "string" && fold(c.name) === fold(t["name"]);
+        const was = current.tables.find((c) =>
+          typeof t["id"] === "string" ? c.id === t["id"] : byName(c) && !claimed.has(c.id),
+        );
+        if (
+          typeof t["id"] !== "string" &&
+          current.tables.some((c) => byName(c) && claimed.has(c.id))
+        )
+          return {
+            code: "validation_failed",
+            details: [{ path: `${at}/name`, code: "name_renamed_away" }],
+          };
+        if ("id" in t && was === undefined) return malformed(`${at}/id`);
+        // Another kind of table made linked, or the other way: not a change this version has.
+        if (was !== undefined && was.kind !== "linked")
+          return { code: "not_in_this_version", param: `${at}/kind` };
+        delete t["id"];
+        if (was === undefined) {
+          tables.push({ dropFields: [], fieldIds: [], backfills: [], linked: "add" });
+          continue;
+        }
+        const want = linkedTableDocument(was);
+        for (const k of ["time", "fields"]) if (k in t && sameJson(t[k], want[k])) delete t[k];
+        tables.push({ id: was.id, dropFields: [], fieldIds: [], backfills: [], linked: "kept" });
+        continue;
+      }
       // A derived table in a change (07 «改动分类与迁移手段», the derived rows; 06-derived «schema 切换
       // 时怎么填»): a new one is `add_derived_table`; a base table written as derived is
       // `change_table_kind`; the slot's own with other descriptions or aliases only is
@@ -372,6 +416,7 @@ function extract(
           tables.push({ id: was.id, dropFields: [], fieldIds: [], backfills: [], derived: "kind" });
           continue;
         }
+        if (was.kind === "linked") return { code: "not_in_this_version", param: `${at}/kind` };
         const text = ruleTexts.get(was.id);
         // Unchanged, as the catalog gives it: as if not listed. A stand-in of the document's form
         // keeps the positions of the tables after it.
@@ -591,6 +636,35 @@ function docDerivedOf(
   };
 }
 
+/** A linked table of the current version as the document would write it, for the rules to check. */
+function docLinkedOf(c: CompiledLinkedTable, path: string): DocLinkedTable {
+  return {
+    kind: "linked",
+    path,
+    keys: new Set(),
+    name: c.name,
+    description: c.description,
+    ...(c.aliases !== undefined ? { aliases: c.aliases } : {}),
+    link: { provider: c.link.provider, target: c.link.target },
+  };
+}
+
+/** Two JSON values alike, objects whatever the order of their keys. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b))
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((x, i) => sameJson(x, b[i]))
+    );
+  if (isObject(a) && isObject(b)) {
+    const ka = Object.keys(a);
+    return ka.length === Object.keys(b).length && ka.every((k) => k in b && sameJson(a[k], b[k]));
+  }
+  return a === b;
+}
+
 // --- matching -------------------------------------------------------------------------------------
 
 interface TableMatch {
@@ -696,6 +770,14 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     }
     matches.push({ doc: t, extra, current: c, fields });
   }
+  // The slot's own linked tables the draft lists are matched too: listed twice is a duplicate, and
+  // listed and dropped is a duplicate entry of `drop_tables` below.
+  for (const [i, t] of doc.tables.entries()) {
+    const id = extras.tables[i]?.linked === "kept" ? extras.tables[i]?.id : undefined;
+    if (t.kind !== "linked" || id === undefined) continue;
+    if (matchedTables.has(id)) findings.push({ path: `${t.path}/name`, code: "duplicate_name" });
+    matchedTables.add(id);
+  }
   // A new table or field named what another of this draft is renamed away from: which one the
   // name means is not guessed.
   const renamedAway = new Set(
@@ -787,28 +869,40 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     if (e?.derived === "add") derivedAdded.push(t);
     else if (e?.id !== undefined) derivedListed.set(e.id, t);
   }
+  // The linked tables the draft lists (extract): new ones, and the slot's own by table ID.
+  const linkedListed = new Map<string, DocLinkedTable>();
+  const linkedAdded: DocLinkedTable[] = [];
+  for (const [i, t] of doc.tables.entries()) {
+    if (t.kind !== "linked") continue;
+    const e = extras.tables[i];
+    if (e?.linked === "add") linkedAdded.push(t);
+    else if (e?.id !== undefined) linkedListed.set(e.id, t);
+  }
   const merged: DocSlot = {
     slot: extras.renameTo ?? doc.slot,
     timezone: doc.timezone,
     ...(doc.description !== undefined ? { description: doc.description } : {}),
     tables: [
-      ...current.tables.flatMap((t, k): (DocTable | DocDerivedTable)[] => {
+      ...current.tables.flatMap((t, k): DocAnyTable[] => {
         if (dropped.has(t.id)) return [];
         const m = bySub.get(t.id);
         if (m !== undefined) return [m.doc];
-        const d = derivedListed.get(t.id);
+        const d = derivedListed.get(t.id) ?? linkedListed.get(t.id);
         if (d !== undefined) return [d];
         const path = `${UNLISTED}/${k}`;
         return [
           t.kind === "base"
             ? docTableOf(t, path, (id) => finalName.get(id) ?? id)
-            : docDerivedOf(t, path),
+            : t.kind === "linked"
+              ? docLinkedOf(t, path)
+              : docDerivedOf(t, path),
         ];
       }),
       ...doc.tables.filter(
         (t, i) =>
           (t.kind === "base" && matches.some((m) => m.doc === t && m.current === undefined)) ||
-          extras.tables[i]?.derived === "add",
+          extras.tables[i]?.derived === "add" ||
+          extras.tables[i]?.linked === "add",
       ),
     ],
   };
@@ -1570,11 +1664,12 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   for (const t of current.tables) {
     if (!dropped.has(t.id)) continue;
     // A derived table has no values of its own to lose, nor writes (07 «改动分类与迁移手段», the
-    // row dropping a derived table).
-    const derived = t.kind === "derived";
+    // row dropping a derived table); a linked table has no rows here at all (07 «外部只读表的改动»).
+    // Never automatic, whoever submits it.
+    const kept = t.kind !== "base";
     record({ table: t.id }, "drop_table", "metadata", {
-      compatible: derived,
-      destructive: !derived,
+      compatible: kept,
+      destructive: !kept,
     });
   }
 
@@ -1645,16 +1740,135 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     }
   }
 
+  // The slot's own linked tables the draft lists (07 «外部只读表的改动»): other descriptions or
+  // aliases change the catalog only; another target is resolved again (the caller resolved it:
+  // ops/schema-linked.ts), the fields kept by name keeping their IDs and the new ones numbered from
+  // the table's next free number. Re-pointed with every field kept, its type and unit unchanged,
+  // it is in the `add_table` class; else it waits to be confirmed, whatever the policy.
+  const resolutions = input.linked ?? new Map();
+  const relinked = new Map<string, CompiledLinkedTable>();
+  for (const [id, t] of linkedListed) {
+    const c = currentById.get(id) as CompiledLinkedTable;
+    // Its name is not among what may change on it (07 «外部只读表的改动»): added, dropped,
+    // re-pointed, its description and aliases.
+    if (t.name !== c.name) return fail({ code: "not_in_this_version", param: `${t.path}/name` });
+    const tid: ChangeTarget = { table: c.id as TableId };
+    if (t.description !== c.description)
+      record(tid, "change_description", "metadata", { compatible: true, autoClass: "description" });
+    if (!same(aliasesOf(t.aliases), aliasesOf(c.aliases)))
+      record(tid, "change_aliases", "metadata", { compatible: true, autoClass: "description" });
+    const moved = t.link.provider !== c.link.provider || t.link.target !== c.link.target;
+    /** What the provider decides of it: all but its description and aliases. */
+    const shape = (x: CompiledLinkedTable) => {
+      const { description: _d, aliases: _a, ...rest } = x;
+      return rest;
+    };
+    /** A field's ID by name as the table has it; a field it does not have gets none of its. */
+    const idHad = (name: string): FieldId =>
+      c.fields.find((f) => fold(f.name) === fold(name))?.id ?? ("f0" as FieldId);
+    const asIs = () => {
+      const { aliases: _a, ...rest } = c;
+      relinked.set(id, {
+        ...rest,
+        description: t.description as string,
+        ...(aliasesOf(t.aliases).length > 0 ? { aliases: [...aliasesOf(t.aliases)] } : {}),
+      });
+    };
+    if (!moved && t.link.refresh !== true) {
+      asIs();
+      continue;
+    }
+    // The same target resolved again (`refresh`, 07 «重新解析»): what is unchanged is no change.
+    const r0 = resolutions.get(t.path);
+    if (
+      !moved &&
+      r0 !== undefined &&
+      sameJson(shape(compileLinkedTable(t, c.id as TableId, r0, idHad)), shape(c))
+    ) {
+      asIs();
+      continue;
+    }
+    const r = resolutions.get(t.path);
+    if (r === undefined) throw new Error(`no resolution for the linked table at ${t.path}`);
+    let next: number | undefined;
+    const fieldId = (name: string): FieldId => {
+      const had = c.fields.find((f) => fold(f.name) === fold(name));
+      if (had !== undefined) return had.id;
+      if (input.nextFieldNumber === undefined)
+        throw new Error("a linked table's new field without nextFieldNumber");
+      next ??= input.nextFieldNumber(c.id);
+      if (!Number.isSafeInteger(next) || next < 1 || next > 999_999_999)
+        throw new Error(`not a field number: ${next}`);
+      return `f${next++}` as FieldId;
+    };
+    const again = compileLinkedTable(t, c.id as TableId, r, fieldId);
+    relinked.set(id, again);
+    // The derived rules reading it follow 07 «依赖方» (07 «外部只读表的改动»), reported at the key
+    // that resolved it again: a field one reads gone is `still_referenced`, unless the rule is
+    // dropped or changed in the same draft (a changed rule is compiled against the table as
+    // re-pointed, below); a field one reads changed in anything but its name's case and its
+    // description compiles every rule reading the table again. A linked table has no rows stored,
+    // so no rule over it has values to convert: never `not_in_this_version` here.
+    const at = `${t.path}/link/${
+      t.link.target !== c.link.target ? "target" : moved ? "provider" : "refresh"
+    }`;
+    const gone = c.fields.filter(
+      (f) => readByRule(c.id, f.id) && !again.fields.some((g) => g.id === f.id),
+    );
+    if (gone.length > 0) {
+      const by = current.tables
+        .filter(
+          (x) =>
+            x.kind === "derived" &&
+            !dropped.has(x.id) &&
+            !reruled.has(x.id) &&
+            x.rule.depends_on.some((d) => d.table === c.id && gone.some((f) => f.id === d.field)),
+        )
+        .map((x) => x.name);
+      if (by.length > 0) late.push({ path: at, code: "still_referenced", referenced_by: by });
+    }
+    const what = (f: CompiledLinkedTable["fields"][number]) => {
+      const { name: _n, description: _d, ...rest } = f;
+      return rest;
+    };
+    for (const f of c.fields) {
+      const g = again.fields.find((x) => x.id === f.id);
+      if (g === undefined || !readByRule(c.id, f.id) || sameJson(what(g), what(f))) continue;
+      reread.add(c.id);
+      const atField = rereadAt.get(c.id) ?? new Map<string, string>();
+      if (!atField.has(f.id)) atField.set(f.id, at);
+      rereadAt.set(c.id, atField);
+    }
+    const unitOfField = (f: CompiledLinkedTable["fields"][number]) =>
+      "unit" in f ? f.unit.code : undefined;
+    // Every field kept with its type and unit, and the table's time as it was (its type, and on an
+    // event table the same field): only then in the `add_table` class. A time type changed
+    // changes how every read of it takes a time range, so it waits to be confirmed as a field's
+    // type changed does.
+    const kept =
+      c.fields.every((f) => {
+        const g = again.fields.find((x) => x.id === f.id);
+        return g !== undefined && g.type === f.type && unitOfField(g) === unitOfField(f);
+      }) && sameJson(again.time, c.time);
+    record(tid, "change_link_target", "metadata", {
+      compatible: true,
+      ...(kept ? { autoClass: "add_table" } : { auto: false }),
+    });
+  }
+
   // New tables: numbered from the tenant's next free number in the draft's order, built in the
   // next version.
   const sv = input.targetVersion;
   if (!Number.isSafeInteger(sv) || sv <= current.sv) throw new Error(`not a next version: ${sv}`);
   const fresh = matches.filter((m) => m.current === undefined);
   const newDocs = doc.tables.filter(
-    (t) => fresh.some((m) => m.doc === t) || derivedAdded.includes(t as DocDerivedTable),
+    (t) =>
+      fresh.some((m) => m.doc === t) ||
+      derivedAdded.includes(t as DocDerivedTable) ||
+      linkedAdded.includes(t as DocLinkedTable),
   );
   if (nextTableNumber + newDocs.length - 1 > 999_999_999) throw new Error("table IDs exhausted");
-  const tableIds = new Map<DocTable | DocDerivedTable, TableId>();
+  const tableIds = new Map<DocAnyTable, TableId>();
   for (const m of matches) if (m.current !== undefined) tableIds.set(m.doc, m.current.id);
   for (const [i, t] of newDocs.entries()) tableIds.set(t, `t${nextTableNumber + i}`);
   for (const [id, t] of madeDerived) tableIds.set(t, id as TableId);
@@ -1767,6 +1981,19 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   for (const t of compiledFresh) {
     record({ table: t.id }, "add_table", "create", { compatible: true, autoClass: "add_table" });
   }
+  // New linked tables, from their providers' resolutions, their fields numbered from 1.
+  const compiledLinked = linkedAdded.map((t) => {
+    const r = resolutions.get(t.path);
+    if (r === undefined) throw new Error(`no resolution for the linked table at ${t.path}`);
+    const c = compileLinkedTable(
+      t,
+      tableIds.get(t) as TableId,
+      r,
+      (_, i) => `f${i + 1}` as FieldId,
+    );
+    record({ table: c.id }, "add_table", "create", { compatible: true, autoClass: "add_table" });
+    return c;
+  });
 
   // Derived tables built in the version (06-derived «schema 切换时怎么填»), each rule compiled
   // against the base tables as the version has them, a physical table of this version filled by the
@@ -1810,7 +2037,15 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       ),
       ...compiledFresh,
     ];
-    const rules = toCompile.map((t) => compileRule(t, merged, bases));
+    // The linked tables as the version has them: the slot's own not dropped (re-pointed ones as
+    // they are re-pointed), and the new ones.
+    const linkedNow = [
+      ...current.tables.flatMap((t): CompiledLinkedTable[] =>
+        t.kind === "linked" && !dropped.has(t.id) ? [relinked.get(t.id) ?? t] : [],
+      ),
+      ...compiledLinked,
+    ];
+    const rules = toCompile.map((t) => compileRule(t, merged, bases, linkedNow));
     const found = ruleError(rules);
     // A rule the draft does not list, compiled again because a field it reads changed (07 «依赖方»):
     // what is wrong with it is reported at the key of the draft whose change brought it about, the
@@ -1885,37 +2120,45 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   // Kept tables keep their physical tables: `since` says which version built them, which an omitted
   // `since` no longer would (it means this version).
   // A table rebuilt gets a physical table of this version (`since` left out: this version).
-  const carry = <T extends CompiledTable>(t: T): T =>
-    rebuilt.has(t.id)
-      ? { ...t, physical: { table: `t_${t.id}_v${sv}` } }
-      : { ...t, physical: { table: t.physical.table, since: t.physical.since ?? current.sv } };
+  // A linked table has none: kept as it is, or as the draft lists it (`relinked`).
+  const carry = (t: CompiledTable): CompiledTable =>
+    !hasPhysicalTable(t)
+      ? (relinked.get(t.id) ?? t)
+      : rebuilt.has(t.id)
+        ? { ...t, physical: { table: `t_${t.id}_v${sv}` } }
+        : { ...t, physical: { table: t.physical.table, since: t.physical.since ?? current.sv } };
   const { description: _currentDescription, ...currentRest } = current;
+  const tablesAfter = [
+    ...current.tables.flatMap((t): CompiledTable[] =>
+      dropped.has(t.id)
+        ? []
+        : [
+            compiledDerived.get(t.id) ??
+              carry(
+                (patched.get(t.id) ??
+                  (describedDerived.get(t.id) as CompiledTable | undefined) ??
+                  t) as CompiledTable,
+              ),
+          ],
+    ),
+    ...newDocs.flatMap((d): CompiledTable[] => {
+      const id = tableIds.get(d) as TableId;
+      const c =
+        compiledDerived.get(id) ??
+        compiledFresh.find((x) => x.id === id) ??
+        compiledLinked.find((x) => x.id === id);
+      return c === undefined ? [] : [c];
+    }),
+  ];
   const compiled: CompiledSchema = {
     ...currentRest,
-    // 2 for a definition with the slot's description (09 §7), else 1: removing it goes back to 1.
-    compiler: doc.description !== undefined ? 2 : 1,
+    // 3 for a definition with a linked table, else 2 for one with the slot's description (09 §7),
+    // else 1: removing either goes back.
+    compiler: tablesAfter.some(isLinked) ? 3 : doc.description !== undefined ? 2 : 1,
     ...(doc.description !== undefined ? { description: doc.description } : {}),
     name: extras.renameTo ?? current.name,
     sv,
-    tables: [
-      ...current.tables.flatMap((t): CompiledTable[] =>
-        dropped.has(t.id)
-          ? []
-          : [
-              compiledDerived.get(t.id) ??
-                carry(
-                  (patched.get(t.id) ??
-                    (describedDerived.get(t.id) as CompiledTable | undefined) ??
-                    t) as CompiledTable,
-                ),
-            ],
-      ),
-      ...newDocs.flatMap((d): CompiledTable[] => {
-        const id = tableIds.get(d) as TableId;
-        const c = compiledDerived.get(id) ?? compiledFresh.find((x) => x.id === id);
-        return c === undefined ? [] : [c];
-      }),
-    ],
+    tables: tablesAfter,
   };
 
   // A key of one field, on a new table or one whose key the draft changes (07 «来源键»).

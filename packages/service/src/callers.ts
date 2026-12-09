@@ -8,6 +8,7 @@ import type {
   AnchorStore,
   ConnectionRecord,
   IssueConnectionParams,
+  LinkedProviders,
   OpsContext,
   TenantStore,
 } from "@fluxvita/saveslot-kernel";
@@ -31,6 +32,8 @@ export interface ServedTenant {
    * connection gone throws `RetryOnLostConnection`, and the use lends it once more (opened again).
    */
   readonly retryOnLost?: boolean;
+  /** The providers of linked tables the deployment configures; absent: none. */
+  readonly linked?: LinkedProviders;
 }
 
 export interface ConnectionIssuer {

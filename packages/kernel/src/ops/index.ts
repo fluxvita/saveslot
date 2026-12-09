@@ -16,6 +16,7 @@ export { newConnectionId, newReadId, randomCrockford } from "./ids.ts";
 export * from "./import.ts";
 export * from "./import-event.ts";
 export * from "./import-finish.ts";
+export * from "./linked-registered.ts";
 export * from "./log.ts";
 export * from "./maintenance.ts";
 export {
@@ -37,6 +38,7 @@ export * from "./resolve.ts";
 export * from "./restore.ts";
 export * from "./retry.ts";
 export * from "./schema.ts";
+export { callerOf } from "./schema-linked.ts";
 export * from "./slots.ts";
 export * from "./tenant.ts";
 export * from "./write.ts";

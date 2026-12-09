@@ -45,6 +45,7 @@ import {
 import type { Principal, Scope } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
 import { contractResult, type KernelCall, type Operation } from "./calls.ts";
+import { channelsList, channelsTables } from "./channels.ts";
 import {
   ContractError,
   contractError,
@@ -464,6 +465,8 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "sql",
   "pending",
   "policy.get",
+  // Not channels.list nor channels.tables: they are mostly a call to the provider of linked
+  // tables, which a run once more would repeat; a lost connection there is answered as any.
   "sources",
   // A preview deletes nothing (04-contract «deletion_preview»), by its sources or by its handle.
   "deletion_preview",
@@ -515,9 +518,20 @@ export async function runOperation(o: {
     const result = await (async (): Promise<unknown> => {
       switch (o.operation) {
         case "catalog":
-          return catalog(store, ctx, params, fit);
+          return catalog(store, ctx, params, fit, {
+            ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
+            // Its linked tables marked unavailable, catalog answered all the same; a provider at
+            // fault (its key refused, an answer not of its shape, a throw) is logged as at a read.
+            onLinkedProblem: (problem) => o.warn("linked_catalog", { linked_problem: problem }),
+          });
         case "query":
-          return query(store, ctx, params, fit);
+          return query(
+            store,
+            ctx,
+            params,
+            fit,
+            o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {},
+          );
         case "history":
           return history(store, ctx, params, fit);
         case "sql":
@@ -526,11 +540,16 @@ export async function runOperation(o: {
             // A statement the database refused: its SQLSTATE in the service's warnings, never the
             // database's text (it can quote the statement's values).
             onDatabaseError: (e) => o.warn("sql_database_error", { code: sqlStateOf(e) ?? "" }),
+            ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
           });
         case "pending":
           return decisionsFor(o.call.scopes, await pending(store, ctx, params, fit));
         case "policy.get":
           return policyGet(store, ctx, params);
+        case "channels.list":
+          return channelsList(o.tenant, ctx, params);
+        case "channels.tables":
+          return channelsTables(o.tenant, ctx, params);
         case "sources":
           return sources(store, ctx, params, fit);
         case "deletion_preview":
@@ -566,7 +585,14 @@ export async function runOperation(o: {
             }),
           );
         case "schema_draft":
-          return noted(await schemaDraft(store, ctx, params));
+          return noted(
+            await schemaDraft(
+              store,
+              ctx,
+              params,
+              o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {},
+            ),
+          );
         case "reads.list":
           return readsList(store, ctx, params);
         case "log.verify":

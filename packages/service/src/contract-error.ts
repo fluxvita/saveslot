@@ -10,7 +10,12 @@
 
 import { randomBytes } from "node:crypto";
 import { ERROR_CODES, type ErrorCode, type ErrorReason } from "@fluxvita/saveslot-contract";
-import { type KERNEL_OUTER_ERROR_REASONS, ReadNotRecorded } from "@fluxvita/saveslot-kernel";
+import {
+  type KERNEL_OUTER_ERROR_REASONS,
+  LinkedResolutionMalformed,
+  ReadNotRecorded,
+} from "@fluxvita/saveslot-kernel";
+import { loggedName } from "./logged-errors.ts";
 
 // The outer codes the kernel raises are the contract's, with the contract's reasons, but for
 // `internal`: its reasons (`not_implemented`, `inconsistent`) are the kernel's own, and are never
@@ -23,7 +28,12 @@ const kernelOuterIsTheContracts: {
       ? true
       : false
     : false;
-} = { not_in_this_version: true, handle_expired: true, insufficient_scope: true };
+} = {
+  not_in_this_version: true,
+  handle_expired: true,
+  insufficient_scope: true,
+  unavailable: true,
+};
 void kernelOuterIsTheContracts;
 
 export type { ErrorCode };
@@ -290,7 +300,7 @@ export function contractError(
     } else {
       const cause = e.cause;
       warn("read_not_recorded", {
-        ...(cause instanceof Error ? { cause: cause.name } : {}),
+        ...(cause instanceof Error ? { cause: loggedName(cause) } : {}),
         ...(typeof (cause as { code?: unknown })?.code === "string"
           ? { cause_code: (cause as { code: string }).code }
           : {}),
@@ -346,7 +356,7 @@ export function contractError(
       // every segment that is not an index or one of the contract's parameter names starred
       // (a field or table name is the caller's).
       warn("not_implemented", {
-        error: e.name,
+        error: loggedName(e),
         ...(typeof detail["param"] === "string" ? { param: structuralPath(detail["param"]) } : {}),
       });
       return new ContractError("not_in_this_version", e.message, detail);
@@ -356,7 +366,12 @@ export function contractError(
   // Another table not there is a defect (a name wrong in our own SQL, a table a migration did not
   // make): internal, the relation named (an internal table's name, no caller's content).
   const relation = state === TABLE_GONE ? missingRelation(e) : undefined;
-  return internalError(e, warn, relation !== undefined ? { relation } : {});
+  // A provider's answer the kernel cannot use: what is wrong with it, from a fixed set.
+  const problem = e instanceof LinkedResolutionMalformed ? e.problem : undefined;
+  return internalError(e, warn, {
+    ...(relation !== undefined ? { relation } : {}),
+    ...(problem !== undefined ? { linked_problem: problem } : {}),
+  });
 }
 
 /**
@@ -372,11 +387,12 @@ export function internalError(
   // The error it was caused by, if any: by name and code too (an internal error raised over
   // another, e.g. a detail that could not be read for a mismatch).
   const cause = e instanceof Error ? e.cause : undefined;
+  // Names from the fixed list only (./logged-errors.ts): a provider's own error names nothing here.
   warn("internal", {
     incident,
-    error: e instanceof Error ? e.name : typeof e,
+    error: loggedName(e),
     ...(isKernelError(e) ? { code: e.code } : {}),
-    ...(cause instanceof Error ? { cause: cause.name } : {}),
+    ...(cause instanceof Error ? { cause: loggedName(cause) } : {}),
     ...(isKernelError(cause) ? { cause_code: cause.code } : {}),
     ...more,
   });

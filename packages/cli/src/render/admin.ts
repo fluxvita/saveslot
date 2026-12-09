@@ -52,10 +52,15 @@ export function readsList(r: ReadsListResult): Line[] {
       ? t`  at business time ${untrusted(JSON.stringify(e["valid"]))}`
       : [];
     const source = e["source"] !== undefined ? t`  source ${idOf(e["source"])}` : [];
+    // A linked table read: how many rows its provider gave (no versions: they have none).
+    const fetched =
+      typeof e["fetched_rows"] === "number"
+        ? t`  ${num(e["fetched_rows"])} rows fetched from its provider`
+        : [];
     // `task` is the caller's word; the mark is the service's own (`selfcheck`), not a guarantee.
     const selfcheck = e["selfcheck"] === true ? t`  self-check (saveslot connect)` : [];
     out.push(
-      t`${time(String(e["at"] ?? ""))}  ${actorOf(e["actor"])}  ${code(String(e["operation"] ?? ""), OPERATIONS)}${where}${sv}${rowsRead}${tables}${valid}${source}${task}${selfcheck}`,
+      t`${time(String(e["at"] ?? ""))}  ${actorOf(e["actor"])}  ${code(String(e["operation"] ?? ""), OPERATIONS)}${where}${sv}${rowsRead}${tables}${fetched}${valid}${source}${task}${selfcheck}`,
     );
   }
   const next = str(x["next_cursor"]);

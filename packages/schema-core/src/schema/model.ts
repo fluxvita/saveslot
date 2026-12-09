@@ -19,6 +19,8 @@ import type {
 
 /** The detail codes the compiler reports (04-contract-types `ValidationDetailCode`, schema part). */
 export type SchemaDetailCode =
+  /** A linked table's time, fields or write-side key written (07 «外部只读表的改动»). */
+  | "linked_structure"
   | "reserved_name"
   | "duplicate_name"
   | "description_missing"
@@ -175,6 +177,8 @@ export interface CompileNewSlotInput {
   readonly nextRuleNumber: number;
   /** The names of the tenant's slots, for `duplicate_name`. */
   readonly existingSlotNames: readonly string[];
+  /** The resolutions of the document's linked tables, by their path (`tables/<i>`). */
+  readonly linked?: ReadonlyMap<string, LinkedTableResolution>;
 }
 
 export type CompileResult =
@@ -242,6 +246,8 @@ export interface CompileChangeInput {
     raw: unknown,
     path: string,
   ) => { readonly value: FieldValue } | { readonly detail: SchemaDetail };
+  /** The resolutions of the linked tables the draft adds or re-points, by their path (`tables/<i>`). */
+  readonly linked?: ReadonlyMap<string, LinkedTableResolution>;
   readonly formerNames: {
     readonly tables: readonly string[];
     readonly fields: ReadonlyMap<string, readonly string[]>;
@@ -342,12 +348,49 @@ export interface DocDerivedTable {
   readonly fields: readonly DocDerivedField[];
 }
 
+/**
+ * A linked table as written (07 «外部只读表的改动»): its name, description, aliases and link. Its
+ * time and fields are the provider's: a draft writing them, or a key only base tables take, is
+ * found in `keys` and reported (`linked_structure`), never read.
+ */
+export interface DocLinkedTable {
+  readonly kind: "linked";
+  readonly path: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly aliases?: readonly string[];
+  readonly keys: ReadonlySet<string>;
+  /** `refresh`: resolve the same target again (07 «外部只读表的改动 · 重新解析»); this draft only. */
+  readonly link: { readonly provider: string; readonly target: string; readonly refresh?: boolean };
+}
+
+/**
+ * What a provider resolved a linked table's target to (02-architecture «外部只读表的提供方»), checked
+ * by the caller before it compiles: fields, each with a unit the vocabulary has; an event table's
+ * time field one of them.
+ */
+export interface LinkedTableResolution {
+  readonly fields: readonly {
+    readonly name: string;
+    readonly type: Exclude<FieldType, "ref">;
+    readonly description: string;
+    readonly values?: readonly string[];
+    readonly unit?: string;
+    readonly scale?: number;
+  }[];
+  readonly time: { readonly type: "event"; readonly field: string } | { readonly type: "none" };
+  readonly structure_version: string;
+  readonly default_window_hours?: number;
+}
+
+export type DocAnyTable = DocTable | DocDerivedTable | DocLinkedTable;
+
 export interface DocSlot {
   readonly slot: string;
   readonly timezone: string;
   /** The slot's description, when the document writes one (07 «schema 文档格式»). */
   readonly description?: string;
-  readonly tables: readonly (DocTable | DocDerivedTable)[];
+  readonly tables: readonly DocAnyTable[];
 }
 
 export const FIELD_TYPE_SET: ReadonlySet<string> = new Set<FieldType>([

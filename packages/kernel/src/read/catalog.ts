@@ -75,21 +75,39 @@ export interface CatalogListResult {
     readonly description?: string;
     readonly tables: readonly {
       readonly table: string;
-      readonly kind: "base" | "derived";
+      readonly kind: "base" | "derived" | "linked";
       readonly description: string;
       readonly aliases?: readonly string[];
     }[];
   }[];
 }
 
+/**
+ * What the provider of a linked table tells of its rows for `catalog` (02 «调用与形状», `catalog`;
+ * linked-tables decision §3): hints, not data, the earliest and latest business time as UTC
+ * instants; or that it cannot tell them now (not configured, not reached in time, too old, or at
+ * fault).
+ */
+export type LinkedCatalogFacts =
+  | { readonly rows?: number; readonly earliest?: string; readonly latest?: string }
+  | { readonly unavailable: true };
+
 export interface CatalogTable {
   readonly table: string;
   readonly slot: string;
   readonly sv: number;
   readonly timezone: string;
-  readonly kind: "base" | "derived";
+  readonly kind: "base" | "derived" | "linked";
   readonly description: string;
   readonly aliases?: readonly string[];
+  /**
+   * A linked table: the provider its rows are read from, and what it tells of them for `catalog`
+   * (ops/read.ts asks it after the read): hints, or that it cannot tell them now.
+   */
+  readonly link?: {
+    readonly provider: string;
+    readonly facts?: LinkedCatalogFacts;
+  };
   readonly time?:
     | { readonly type: "none" }
     | { readonly type: "event"; readonly field: string }
@@ -239,6 +257,18 @@ function tableOf(slot: VisibleSlot, t: CompiledTable, sql: string | undefined): 
           (d) => `${all.find((x) => x.id === d.table)?.name ?? d.table}.${name(d.table, d.field)}`,
         ),
       },
+    };
+  }
+  if (t.kind === "linked") {
+    // Its definition, and the provider it is read from; what must be fetched from the provider
+    // (rows, the time it covers) is asked once for the whole catalog, after this read (ops/read.ts).
+    return {
+      ...base,
+      link: { provider: t.link.provider },
+      time:
+        t.time.type === "event"
+          ? { type: "event" as const, field: own(t.time.field) }
+          : { type: "none" as const },
     };
   }
   const time =

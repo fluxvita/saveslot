@@ -19,8 +19,10 @@
 import { FIELD_TYPES, hasSlotIdShape } from "@fluxvita/saveslot-contract-core";
 import { fold } from "../fold.ts";
 import type {
+  DocAnyTable,
   DocDerivedTable,
   DocField,
+  DocLinkedTable,
   DocSlot,
   DocTable,
   SchemaDetail,
@@ -32,11 +34,17 @@ import { unitCandidates, unitOf } from "./units.ts";
 // ASCII case folding: names are unique without ASCII case (10 «名字不分 ASCII 大小写唯一»).
 export { fold };
 
-const NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
+export const NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
 /** Field names reserved by the write and query parameters and the restricted SQL system columns. */
-const RESERVED_FIELDS = new Set(["valid", "valid_from", "valid_to", "row_id", "entity_id"]);
+export const RESERVED_FIELDS: ReadonlySet<string> = new Set([
+  "valid",
+  "valid_from",
+  "valid_to",
+  "row_id",
+  "entity_id",
+]);
 /** Boundary markers of the surfaces' untrusted text (04-contract §8). */
-const MARKERS = ["<untrusted-data-", "</untrusted-data-"];
+export const MARKERS = ["<untrusted-data-", "</untrusted-data-"];
 
 const codePoints = (s: string): number => [...s].length;
 
@@ -66,7 +74,7 @@ const TYPE_BOUNDS: ReadonlyMap<string, Partial<SchemaDetail>> = new Map([
   ["quantity", { min: `-${DECIMAL_BOUND}`, max: DECIMAL_BOUND }],
 ]);
 const SCALE_BOUNDS = { min: "0", max: "12" };
-const DESCRIPTION_MAX = 500;
+export const DESCRIPTION_MAX = 500;
 /** The types an event table's time field may have. */
 const TIME_FIELD_TYPES = ["date", "zoned_datetime"];
 
@@ -178,7 +186,7 @@ export function fieldsByName(t: DocTable): Map<string, DocField> {
   return m;
 }
 
-type AnyTable = DocTable | DocDerivedTable;
+type AnyTable = DocAnyTable;
 
 const TABLES = new WeakMap<DocSlot, ReadonlyMap<string, AnyTable>>();
 
@@ -271,8 +279,9 @@ function field(
     const target = refTable(doc, f.ref.table);
     if (target === "cross_slot") out.add(`${at}/ref/table`, "cross_slot_ref");
     else if (target === undefined) out.add(`${at}/ref/table`, "unknown_reference");
-    // References are between base tables (07 «表间关系»).
-    else if (target.kind === "derived") out.add(`${at}/ref/table`, "key_not_applicable");
+    // References are between base tables (07 «表间关系»): a linked table's rows have no stable
+    // identity either (07 «外部只读表的改动»).
+    else if (target.kind !== "base") out.add(`${at}/ref/table`, "key_not_applicable");
     else {
       // A row is referenced on an event or timeless table, an entity on a state table.
       const state = target.time.type === "state";
@@ -305,6 +314,7 @@ function table(t: DocTable, doc: DocSlot, out: Findings): void {
   const at = t.path;
   const byName = fieldsByName(t);
   if (t.keys.has("rule")) out.add(`${at}/rule`, "key_not_applicable");
+  if (t.keys.has("link")) out.add(`${at}/link`, "key_not_applicable");
   if (t.fields.length === 0) out.add(`${at}/fields`, "out_of_bounds", { min: "1" });
   const seen = new Set<string>();
   const fieldNames = new Set(t.fields.map((f) => fold(f.name)));
@@ -380,6 +390,17 @@ const BASE_FIELD_KEYS = ["required", "min", "max", "values", "ref"];
 const BASE_TABLE_KEYS = ["time", "entity_key", "together", "duplicate_keys"];
 
 /**
+ * The keys of a linked table that are the provider's or a base table's (07 «外部只读表的改动»): its
+ * time and fields, and the write-side keys. Each one written is `linked_structure` at it.
+ */
+const LINKED_STRUCTURE_KEYS = ["time", "fields", "rule", "external_key", ...BASE_TABLE_KEYS];
+
+function linkedTable(t: DocLinkedTable, out: Findings): void {
+  for (const k of new Set(LINKED_STRUCTURE_KEYS))
+    if (t.keys.has(k)) out.add(`${t.path}/${k}`, "linked_structure");
+}
+
+/**
  * A derived table: its fields' names and descriptions as a base table's; a declared `type` only
  * `decimal`, a declared `unit` from `units@1`, a scale in 0–12. Its rule is compiled after these.
  */
@@ -387,6 +408,7 @@ function derivedTable(t: DocDerivedTable, out: Findings): void {
   const at = t.path;
   for (const k of BASE_TABLE_KEYS) if (t.keys.has(k)) out.add(`${at}/${k}`, "key_not_applicable");
   if (t.keys.has("external_key")) out.add(`${at}/external_key`, "external_key_table_kind");
+  if (t.keys.has("link")) out.add(`${at}/link`, "key_not_applicable");
   if (t.fields.length === 0) out.add(`${at}/fields`, "out_of_bounds", { min: "1" });
   const seen = new Set<string>();
   const fieldNames = new Set(t.fields.map((f) => fold(f.name)));
@@ -442,14 +464,15 @@ export function validate(doc: DocSlot, existingSlotNames: readonly string[]): Sc
     // Each table past the bound is not looked at: the document is refused already.
     return out.list;
   }
-  // A slot may start with no tables; a derived table needs a base table to read.
-  if (doc.tables.length > 0 && !doc.tables.some((t) => t.kind !== "derived")) {
+  // A slot may start with no tables; one with a derived table has a base table (08 «接口的数值与细则»:
+  // a linked table is not one).
+  if (doc.tables.some((t) => t.kind === "derived") && !doc.tables.some((t) => t.kind === "base")) {
     out.add("tables", "out_of_bounds", { min: "1" });
   }
   const seen = new Set<string>();
   const tableNames = new Set(doc.tables.map((t) => fold(t.name)));
   for (const t of doc.tables) {
-    if (t.fields.length > FIELDS_MAX) {
+    if (t.kind !== "linked" && t.fields.length > FIELDS_MAX) {
       out.add(`${t.path}/fields`, "out_of_bounds", { max: String(FIELDS_MAX) });
       continue;
     }
@@ -459,6 +482,7 @@ export function validate(doc: DocSlot, existingSlotNames: readonly string[]): Sc
     description(t.description, t.path, out);
     aliases(t.aliases, t.path, tableNames, out);
     if (t.kind === "derived") derivedTable(t, out);
+    else if (t.kind === "linked") linkedTable(t, out);
     else table(t, doc, out);
   }
   return out.list;

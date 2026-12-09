@@ -354,6 +354,8 @@ interface Marks {
   premise_changed_total?: number;  // premise_changed 超过 10 条时：总条数
   /** 派生行是读时算出的（规则依赖"现在"，或读状态类表而不带业务时间限定）：值随读取时刻而定，这一行不带 ver。 */
   computed_at_read?: true;
+  /** 外部只读表的行：读的时候向提供方现取，没有 ver、出处与历史，两次读之间可能不同（04-contract「读外部只读表」）。 */
+  linked?: true;
   stale?: { job: JobId };                        // @later
   pending_extraction?: { fields: FieldName[] };  // @later
 }
@@ -386,7 +388,7 @@ interface InputMarks {
 ```ts
 interface Row extends TargetRef {
   /** 基础表的行必带。派生行也带：最近一次改动它的值的操作号，不能用于写入。
-   *  读时计算的派生行（marks.computed_at_read）不带：它没有派生写入，值随读取时刻而定。 */
+   *  读时计算的派生行（marks.computed_at_read）不带：它没有派生写入，值随读取时刻而定。外部只读表的行（marks.linked）也不带。 */
   ver?: Ver | HistoricalVer;
   historical?: true;             // as_of 读到的历史版本
   values: Values;                // 字段名 → 值。只含请求的 fields（默认全部）
@@ -447,7 +449,7 @@ interface CatalogList extends CommonResult, PageResult {
     description?: UntrustedText;                 // slot 的说明（schema 文档 slot 一级的 description）；没有时不给
     migration?: MigrationStatus;                 // 迁移进行中时
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
-    tables: Array<{ table: TableName; kind: "base" | "derived"; description: UntrustedText; aliases?: UntrustedText[] }>;
+    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[] }>;
   }>;
 }
 
@@ -455,9 +457,10 @@ interface CatalogTables extends CommonResult {
   level: "table";
   tables: Array<{
     table: TableName; slot: SlotName; sv: Sv; timezone: string;
-    kind: "base" | "derived";
+    kind: "base" | "derived" | "linked";
     description: UntrustedText;
     aliases?: UntrustedText[];                   // 表的别名，至多 8 个；不参与名字解析
+    link?: { provider: string; facts?: { rows?: number; earliest?: Instant; latest?: Instant } | { unavailable: true } };   // 外部只读表：它的行由哪个提供方给（不给 target），以及提供方说的概况：这次 catalog 批量问一次（提示，不是数据；现在给不了时 unavailable）
     /** 派生表不给：三种取值都不适用于派生表。 */
     time?: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" };
     entity_key?: FieldName[];
@@ -577,9 +580,21 @@ interface QueryParams extends CommonParams, PageParams {
  */
 type WhereOp = "=" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "contains" | "is_null";
 
+/** 一次读取用到的一张外部只读表（04-contract「读外部只读表」）。 */
+interface LinkedRead {
+  table: TableName;
+  /** 向提供方要的业务时间范围，含起不含止（valid_during 的止为 null 时没有 to）；无时间类的表没有。 */
+  range?: { from: Instant; to?: Instant };
+  /** 调用方没给业务时间条件，range 是缺省窗口：这么多小时；时间字段是日期的表，range 是按它取的整日（契约「读外部只读表」）。 */
+  default_window_hours?: number;
+  /** 提供方给这个调用方过滤掉的部分：范围、扣下的字段（这张表的字段名）与原因，不给值。 */
+  filtered?: Array<{ from?: Instant; to?: Instant; fields?: FieldName[]; reason: UntrustedText; reason_truncated?: true }>;
+}
+
 interface QueryResult extends CommonResult, PageResult {
   table: TableName; slot: SlotName; sv: Sv;
   rows: Row[];
+  linked?: LinkedRead;           // 读的是外部只读表时
   /** 按某一时刻读（后面的页按第一页的时刻读），而这时表里有一行落在一项已执行的删除抹掉的段里：这一行不列出（data-model 03-deletion「按一个时刻读」）。 */
   partially_deleted?: true;
 }
@@ -648,6 +663,7 @@ interface SqlResult extends CommonResult {
   truncated?: { shown: number; total?: number };
   /** 从这次查询读到的行版本集合算出的标记汇总。 */
   marks_summary?: InputMarks & { possibly_affected?: number; partially_deleted?: true };
+  linked?: LinkedRead[];         // 引用了外部只读表时：每张一项
 }
 ```
 
@@ -1709,6 +1725,7 @@ type SchemaChangeCode =
   | "add_table" | "add_derived_table" | "drop_table" | "rename_table"
   | "change_duplicate_keys" | "change_together" | "change_time_field"
   | "add_external_key" | "drop_external_key"
+  | "change_link_target"
   // 表：只在从未被写入的表上做；写入过的表上整份草稿报 not_in_this_version（reason: table_written）
   | "change_time_type" | "change_entity_key" | "change_granularity"
   | "change_table_kind"             // 只有 base 改 derived 一个方向；derived 改 base 不支持
@@ -1749,7 +1766,8 @@ interface SchemaImpact {
 | `create_slot` | `create` | 总是直接生效 |
 | `rename_slot` | `metadata` | — |
 | `change_timezone` | `deterministic` | — |
-| `add_table` | `create` | `add_table` |
+| `add_table`（基础表与外部只读表） | `create` | `add_table` |
+| `change_link_target`（改外部只读表的指向，或写 `link.refresh` 重新解析） | `metadata` | 原有字段全都保留、类型与单位不变，时间类型与时间字段也不变时：`add_table`；否则 —（要确认，不看策略） |
 | `add_derived_table` | `create` | `add_derived_table` |
 | `drop_table` | `metadata` | — |
 | `rename_table`、`rename_field` | `metadata` | `rename_unused`（最近 30 天没有提交者以外的连接实例用过它时） |
@@ -2075,6 +2093,8 @@ interface ReadsListResult extends PageResult {
     coarse?: Array<{ table: TableName; pos: Seq }>;
     valid?: { at?: BizTime; during?: [BizTime, BizTime | null] };   // 问的业务时间
     source?: SourceId;           // 读的是源数据原文
+    /** 读外部只读表：从提供方取回的行数（表在 coarse 里，范围在 valid 里；没有行版本，也不记 target）。 */
+    fetched_rows?: number;
   }>;
 }
 ```
@@ -2193,7 +2213,7 @@ interface SlotsRemoveResult {
 
 ### 8.7 `channels.list` / `channels.tables`
 
-外部只读表的通道：账户下的通道，与一个通道能给的表（02-architecture「外部只读表的提供方」）。形状与提供方接口的 `channels`、`channel_tables` 应答相同，另加本租户里已经指向它的外部只读表（`registered`）；只管理、不读数据。提供方给的文字都是 `UntrustedText`。
+有 `saveslot.read`、范围为全部 slot 的凭证可调用（[`04-contract.md`](04-contract.md) 第 17 节）。外部只读表的通道，都问提供方（02-architecture「外部只读表的提供方」）；只管理、不读数据。提供方给的文字都是 `UntrustedText`。
 
 ```ts
 /** channels.list 不带参数。 */
@@ -2220,6 +2240,8 @@ interface ChannelsTablesResult {
   tables: Array<{
     table: TableName;
     target: string;                // 加成外部只读表时 link.target 填它
+    /** 现成的 link：草稿里这张表的 link 照抄它即可（{name, kind: "linked", description, link}）。 */
+    link: { provider: string; target: string };
     fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
     time: { type: "event"; field: FieldName } | { type: "none" };
     structure_version: string;
@@ -2229,7 +2251,7 @@ interface ChannelsTablesResult {
       slot: SlotName;
       table: TableName;
       structure_version: string;   // 登记时的结构版本
-      newer?: true;                // 提供方的结构比登记时新：用 change_link_target 重新指向才用上
+      newer?: true;                // 提供方的结构比登记时新：在草稿里给它的 link 写 "refresh": true 重新解析才用上
     }>;
   }>;
 }
@@ -2280,6 +2302,8 @@ interface ValidationDetail {
     | "surrounding_space" | "repeat" | "name";   // 只用于 alias_invalid：违反的是哪一条。count 超过 8 个、length 超过 64 个字符（两者都带 max）、empty 规范化后为空、control 含换行（含 U+2028、U+2029）或控制字符、surrounding_space 首尾是空白、repeat 与同一对象里排在前面的别名重复、name 与同一作用域里仍可解析的名字相同；一项同时违反几条时按这个顺序取第一条
   /** rule_sql_rejected、nondeterministic_function、unit_inference_failed、migrate_failed、rule_eval_failed：细分原因，与 sql_rejected 的 reason 同一套取值。 */
   sql_reason?: "syntax" | "not_select" | "function" | "node" | "system_time" | "unknown_name" | "type" | "limit" | "runtime";
+  provider_reason?: UntrustedText; // 只用于 link_refused：提供方给的原因，外部文字，按不可信内容呈现；至多 512 个码点
+  provider_reason_truncated?: true; // link_refused：提供方给的原因更长，已截断
   suggestion?: string;           // 机器可用的改法：如替换后的 SQL 片段；写入时 zoned_datetime 写成对象 {instant, zone?} 的 type_mismatch，给出应写的字符串（2026-11-12T09:30:00+08:00[Asia/Shanghai]，没写 zone 用 slot 的时区）
 }
 
@@ -2321,22 +2345,26 @@ type ValidationDetailCode =
   | "key_not_applicable"            // 键或它的取值用在不适用的类型或表上（如 min 写在 text 字段上、entity_key 写在非状态类表上、ref.target 与目标表的时间类型不符）
   | "out_of_bounds"                 // 取值越界：min 大于 max、超出类型的范围、scale 不在 0–12、个数或长度超限
   | "duplicate_entry"               // 同一个列表里重复的项：枚举值重复、键列表里同一字段出现两次、一个字段进了两个 together 组
-  | "timezone_unknown";             // slot 的时区未知：没写 timezone，或不是认得的时区名
+  | "timezone_unknown"              // slot 的时区未知：没写 timezone，或不是认得的时区名
+  // 外部只读表（02-architecture「外部只读表的提供方」；data-model「外部只读表的改动」）
+  | "link_target_not_found"         // link.target 不存在，或不属于这个租户（path 指到 tables/<i>/link/target）；读时已经没有了报 invalid_argument linked_target_not_found
+  | "link_refused"                  // 提供方自己对提交方的规则拒绝了这个指向；provider_reason 是提供方给的原因
+  | "linked_structure";             // 外部只读表上不能改的：改 time、fields（含字段的说明与别名），或写 external_key、entity_key、duplicate_keys、together、ref
 ```
 
 每个错误码的附带字段：
 
 | `code` | `reason` | 其余附带字段 |
 |---|---|---|
-| `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项） |
+| `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `linked_table`（这个操作对外部只读表不适用：写入、撤销、`undo` 的目标是外部只读表；`history` 以它为目标，它没有历史；附 `table`）/ `linked_structure_changed`（读外部只读表时提供方已给不了登记时的结构版本：附 `table`、`registered_version`、`current_version`，在草稿里给它的 `link` 写 `"refresh": true` 重新解析；不可重试）/ `linked_target_not_found`（读外部只读表时提供方那边已经没有它的 `target`：附 `table`；不可重试：重新连上通道、`change_link_target` 改指向或删掉这张表）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项） |
 | `unknown_table` / `unknown_field` | — | `name`、`nearest: string[]`（只取可见的名字，最多 3 个；别名与 `name` 按 `keymatch@1` 的折叠比较后相同的对象，其名字排在最前；其余按折叠之后的编辑距离从小到大，相同时按名字的 `C` 排序） |
-| `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `route`（HTTP：没有这个端点） | `deletions?: ItemId[]`（被宽限期内的删除整行去掉时：全部碰到它的贡献的待执行删除，按操作号排序；不回显内容）；`sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
+| `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `channel`（`channels.tables`：提供方没有这个通道）/ `route`（HTTP：没有这个端点） | `deletions?: ItemId[]`（被宽限期内的删除整行去掉时：全部碰到它的贡献的待执行删除，按操作号排序；不回显内容）；`sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`、`revoked_by: Seq`（用 `revert: {undo}` 恢复） |
 | `derived_readonly` | — | `table`、`base_tables: TableName[]` |
 | `validation_failed` | `write` / `schema` | `details[]`、`current_sv?`（`write` 的明细码含 `rule_eval_failed` 与 `migrate_failed`：迁移进行中带旧 `sv` 的写入对新版求值失败，拒绝这次写入而不是让切换失败） |
 | `read_first` | `no_read` / `task_mismatch` | `target: "row" \| "item" \| "slot" \| "table"`、`ref?: TargetRef \| ItemId \| SlotName`；`task_mismatch` 时 `read_task: string \| null`（找到的那次读取的 `task`；在别的 `task` 下读过不止一次时，取所见位置最晚的一次，位置相同时取 `task` 按码点最小的）、`task: string \| null`（这次调用的 `task`）；`null` 表示那次读取或这次调用没带 `task` |
 | `schema_incompatible` | — | `current_sv`、`changed_fields: Array<{field, change}>`（`field` 是 `"*"` 时表示整张表：这张表经 `restructure_unused` 改过结构，或已被删） |
-| `too_large` | `evidence_segment` / `request`（一次请求的证据总字节数）/ `ops`（一次写入的 op 个数）/ `evidence_segments`（一次请求的证据段数，含 `source_ref` 段）/ `request_body`（HTTP：请求体超过服务能接收的上限）/ `admission` / `result_budget` / `premise_entries` / `premise_fan_in` / `import_line`（导入的导出文件里有一行超过 16 MiB） | `limit_bytes?`、`actual_bytes?`（`evidence_segment`、`request`：字节数）；`ops` 时 `limit`、`actual`（op 个数）；`evidence_segments` 时 `limit`、`actual`（段数）；`admission` 时 `estimated_rows`、`suggested_batch`（第一版整条规则重算，代价不随请求大小变化，准入不拒绝、不报 `admission`；按受影响分区估算之后启用）；`result_budget` 时 `narrow_by: string[]`；`premise_fan_in` 时 `target: TargetRef`、`count`（目标当前被多少条有效声明指向）。这些原因都发生在落账之前；已经落账的操作回执超预算时不报错，截短并带 `omitted[]` |
+| `too_large` | `evidence_segment` / `request`（一次请求的证据总字节数）/ `ops`（一次写入的 op 个数）/ `evidence_segments`（一次请求的证据段数，含 `source_ref` 段）/ `request_body`（HTTP：请求体超过服务能接收的上限）/ `admission` / `result_budget` / `premise_entries` / `premise_fan_in` / `import_line`（导入的导出文件里有一行超过 16 MiB）/ `linked`（读外部只读表取回的超过上限：每张表 5,000 行、8 MiB，一条 `sql` 合计 20,000 行、16 MiB；附 `table`、`limit_rows`、`limit_bytes`，为从它算出的派生表而读时另附 `derived`） | `limit_bytes?`、`actual_bytes?`（`evidence_segment`、`request`：字节数）；`ops` 时 `limit`、`actual`（op 个数）；`evidence_segments` 时 `limit`、`actual`（段数）；`admission` 时 `estimated_rows`、`suggested_batch`（第一版整条规则重算，代价不随请求大小变化，准入不拒绝、不报 `admission`；按受影响分区估算之后启用）；`result_budget` 时 `narrow_by: string[]`；`premise_fan_in` 时 `target: TargetRef`、`count`（目标当前被多少条有效声明指向）。这些原因都发生在落账之前；已经落账的操作回执超预算时不报错，截短并带 `omitted[]` |
 | `sql_rejected` | `syntax`（语法错误，文本不是良构的 Unicode）/ `not_select` / `function` / `node` / `system_time` / `unknown_name` / `type`（类型或单位不合）/ `limit`（超出上限）/ `runtime`（求值出错，如 64 位整数溢出） | `line`、`node`（不暴露物理名）、`use?: "history"` |
 | `sql_timeout` | — | `elapsed_ms` |
 | `draft_outdated` | `base_version` / `migrating` / `table_written`（确认时，草稿所改结构的那张表已被写入）/ `migrate_failed`（确认时，`migrate` 对试跑之后的新写入求值失败）/ `name_taken`（确认时，草稿要改成的 slot 名已被另一个 slot 用着）/ `backfill_required`（确认时，草稿收紧而没给 `backfill` 的约束被其间写入的值违反）/ `rule_eval_failed`（确认时，切换要按新规则填的派生表在当前基础数据上求值出错） | `current_sv`；`migrating` 时 `migration: MigrationStatus`；`backfill_required` 时 `details`（形状同 `schema_draft` 的 `backfill_required` 明细） |
@@ -2347,9 +2375,9 @@ type ValidationDetailCode =
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑） | `retry_after` |
-| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，0.4.0 起所有位置多了调用方的范围；从首页重读，范围没变也一样） | `deletion?: ItemId`（已执行过的 `dc_`） |
+| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，0.4.0 起所有位置多了调用方的范围；从首页重读，范围没变也一样）/ `definition_changed`（读外部只读表时，取数之后 slot 的 schema 版本或这张表的定义变了：照原请求重读即可，不用改请求） | `deletion?: ItemId`（已执行过的 `dc_`） |
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有算目标改动的删除确认或撤回删除时，即逐行结果列了目标、结局不是 `sources_changed` 的：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4）；`kind?: string`（`reason` 为 `not_implemented` 时这一版还走不到的是哪一种情形，取值见 [`07-scope-v1.md`](07-scope-v1.md) §7 隐私删除与撤回删除两段）；`item?: ItemId`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的那个待确认撤销，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
-| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
+| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured`（没有配置这个名字的外部只读表提供方，不可重试）/ `linked_unreachable`（提供方取不到或超时）/ `linked_unsupported`（提供方的接口版本不支持这次调用，不可重试） | `retry_after?`（`linked_unreachable` 时必有；`linked_not_configured`、`linked_unsupported` 不带） |
 | `internal` | — | `incident: string`（供排查的编号，不含内容） |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：`unsupported_format` 时一定有，`newer_version` / `unrecognized`；`replay_failed` 时只在这一版有意不接的形状上有，`pending_deletion_placeholder`（[`04-contract.md`](04-contract.md)） |
 | `referenced`（`@later`） | — | `referrers`、`alternatives` |
@@ -2361,8 +2389,8 @@ type ValidationDetailCode =
 |---|---|
 | 通用（所有操作） | `invalid_argument`、`unauthenticated`、`insufficient_scope`、`rate_limited`、`not_in_this_version`、`unavailable`、`internal` |
 | `catalog` | `unknown_table`、`not_found`（`slot`；`draft`）、`too_large`（`result_budget`）、`handle_expired` |
-| `query` | `unknown_table`、`unknown_field`、`handle_expired` |
-| `sql` | `sql_rejected`（含 `unknown_name`：表不存在或不可见）、`sql_timeout`、`handle_expired` |
+| `query` | `unknown_table`、`unknown_field`、`handle_expired`；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`invalid_argument`（`linked_target_not_found`） |
+| `sql` | `sql_rejected`（含 `unknown_name`：表不存在或不可见）、`sql_timeout`、`handle_expired`；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`invalid_argument`（`linked_target_not_found`） |
 | `history` | `unknown_table`、`unknown_field`、`not_found`（含 `as_of: {read}` 指向不可见的读取）、`read_first`、`handle_expired` |
 | `sources` | `not_found`（含 `slot`）、`handle_expired` |
 | `deletion_preview` | `not_found`、`handle_expired`、`preview_outdated`、`too_large`（`result_budget`） |

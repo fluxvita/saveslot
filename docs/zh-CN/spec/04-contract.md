@@ -35,7 +35,7 @@
 | `extract_claim` / `extract_submit` | 写 | `saveslot.read` + `saveslot.write` | 领取、提交抽取工作项 | 后续 |
 | 管理类（第 17 节） | 读 / 写 | 用户会话¹ | 连接实例、移除空 slot、slot 策略（读与改 `auto_apply`、`undo_revoke_others`）、读取审计、日志校验、对拍、导出、导入到空租户 | 做 |
 
-¹ `policy.get` 例外：任何有 `saveslot.read` 的凭证都可以调用。
+¹ `policy.get` 例外：任何有 `saveslot.read` 的凭证都可以调用；`channels.*` 也例外：有 `saveslot.read`、范围为全部 slot 的凭证可以调用。
 
 "第一版"一列写的是第一版的设计范围。0.2.0 尚未提供其中的 `deletion_preview` 与 `delete`，以及管理类里的对拍 `log.reconcile`，这几项报 `not_in_this_version`；0.2.0 也还没有 `policy.set`（开头一段）。
 
@@ -469,6 +469,21 @@
 - 结果不带 `ver`、不自动加行 ID，不算逐行读、不能作兜底；带 `marks_summary`。整个 `rows` 是不可信文本。
 - 超时报 `sql_timeout`。时限只在 PostgreSQL（服务器模式）上强制；本机模式（PGlite）不强制超时。
 
+### 读外部只读表
+
+外部只读表（data-model「对象」）的行不在日志里，读的时候向提供方现取（architecture「外部只读表的提供方」）。`query`、`sql` 与 `catalog` 读它；`history` 指向它报 `invalid_argument`（`linked_table`）：它没有历史，以后也不会有；它也没有事项与源数据，`pending`、`sources` 里不会出现它。
+
+- **一次调用里每张表只取一次，不翻页**：同一张外部只读表在一次 `query` 或 `sql` 里只向提供方要一次，所有引用它的地方用同一批行；几处引用的业务时间条件不同时要它们的并集，每处只留自己范围里的行。结果不给 `next_position` / `next_cursor`。`query` 取回并按 `where` 筛过的行多于 `limit` 时给前 `limit` 行，`total` 是筛过的全部行数。
+- **上限**：每张表一次最多 5,000 行、8 MiB；一条 `sql` 里所有外部只读表合计最多 20,000 行、16 MiB（初值，open-questions「接口的数值与细则」）。超出报 `too_large`（`linked`），附 `table` 与上限，不给半截结果；缩小业务时间范围再读。提供方说它截在所给的行数或字节数上（`truncated`；内核要的行数比上限多一行），也按超出报：截过的应答不当完整结果给出去。
+- **业务时间范围下推给提供方**：事件类的外部只读表，`query` 的 `valid_during` 与 `sql` 里紧跟表名的 `FOR VALID_TIME FROM <起> TO <止>`（data-model「受限 SQL」）就是向提供方要的范围；`where` 里的条件在取回之后再筛。没给时取缺省窗口：截到求值时刻 `at`（不传时取调用上下文给的「现在」，`query`、`sql` 都是这样）为止的最近 30 天（720 小时），提供方给了更短的缺省读取窗口（整小时数）时取它。时间字段是日期的表，缺省窗口按 slot 时区的日历日取：含今天在内的天数为小时数除以 24、向上取整，从其中第一天的零点到明天的零点（720 小时即含今天在内的 30 天）；向提供方要的范围与取回后留下的行用同一对端点。结果的 `linked` 写明每张表用了什么范围、是不是缺省窗口。无时间类的外部只读表不传范围，只受上限约束。
+- **行**：带 `marks.linked`，不带 `ver`：没有出处、没有历史版本，两次读之间可能不同，不能用来写入，也不作 `ver` 兜底。`detail: "detailed"` 报 `not_in_this_version`。值按编译结果里字段的类型读（第 1 节「值的编码」）；提供方给回的行与类型对不上，是提供方的缺陷，报 `internal`。
+- **被提供方过滤的部分**：提供方按数据源条款给这个调用方过滤掉的业务时间段，在结果 `linked` 的 `filtered` 里写明范围、扣下的字段（按这张表自己的字段名；提供方写的别的名字丢掉）与原因（外来文字，至多 512 个码点），不给被过滤的值。
+- **读的时候结构版本给不了、`target` 已经没有了**：分别报 `invalid_argument` 的 `linked_structure_changed` 与 `linked_target_not_found`，附 `table`，不可重试，见 architecture「外部只读表的提供方」。提供方取不到、太旧、没有配置时报 `unavailable` 的三种原因。
+- **取数在读事务之外**：取数是网络调用，不进读事务（一个租户的读写在同一条队里轮流）。先读编译结果，再取数，最后在读事务里计算；计算时 slot 的 schema 版本或这张表的定义已经变了（被删、改了指向），这次调用报 `handle_expired`（`definition_changed`），照原请求重读即可、不用改请求，不拿旧定义去配新取回的行。
+- **读取记录**：照常记一条：表 ID 与 `sv`、业务时间范围、取回的行数；不记 `target`（它在编译结果里，又可能含用户选的筛选值），也不记行版本（它没有）。
+- **从外部只读表算出的派生表**：派生规则可以读外部只读表，这样的规则是 `time_dependency: "now"`（data-model「派生规则」），读时计算、不存任何东西，行带 `computed_at_read`。读它（`query`，或 `sql` 经由它）时，与直接读一样在事务外把外部只读表取回来，再按规则算；规则自己的 `WHERE` 在取回之后算。**这一版规则不向提供方下推任何条件**，连规则自己写的时间条件也不下推，也不用缺省窗口（缺省窗口会悄悄改掉「全部时间的合计」这类值的意思）：向提供方要整张表，受上面的上限约束。所以读密集的表的规则很容易碰到上限，报 `too_large`（`linked`），附 `derived` 写明是哪张派生表；出路是直接读那张外部只读表并给时间范围（`valid_during`，或 `FOR VALID_TIME FROM … TO …`）。把规则自己的时间条件下推留到以后的版本。不翻页；取数之后定义变了报 `handle_expired`（`definition_changed`）。一条 `sql` 里同一张外部只读表既被规则读、又被直接读时，整张取一次，没写时间子句的直接引用仍只留它的缺省窗口。
+- **`catalog`**：标出 `kind: "linked"` 与提供方。`table` 档里，行数与最早、最晚的业务时间这类要现取的信息，一次 `catalog` 在读事务之后对每个提供方批量问一次（提供方可以用短时间的缓存回答），写在 `link.facts` 里，时刻是 UTC；它们是提示，不是数据。等提供方照接口的时间上限（5 秒），没配置、取不到、超时、太旧或提供方的缺陷（密钥被拒、应答不合形状、抛错）都标 `{unavailable: true}`，`catalog` 照常回答、不报错，也不被提供方拖住；后三种照读时那样在服务日志记一行，带 `linked_problem`。`list` 档不给。
+
 ### `history`
 
 四种模式，参数按模式区分（MCP 的 `inputSchema` 怎么写见 surfaces 第 2 节）；模式与参数配错报 `invalid_argument`（`mode_mismatch`），`example` 给该模式完整的示例。
@@ -823,11 +838,11 @@
 | `code` | 什么时候 |
 |---|---|
 | `unauthenticated` | 凭证缺失（`missing`）、无效（`invalid`）、已吊销（`revoked`）、过期（`expired`）；服务器模式下租户属主的账户已停用（`account_disabled`） |
-| `insufficient_scope` | 凭证没有所需 scope（含 `resolve` 用了当前凭证不可用的处理方式）；连接实例调用只给用户会话的管理类操作（`required_scope: "user_session"`）；限定了 slot 范围的凭证新建 slot（`required_scope: "all_slots"`，见第 12 节） |
+| `insufficient_scope` | 凭证没有所需 scope（含 `resolve` 用了当前凭证不可用的处理方式）；连接实例调用只给用户会话的管理类操作（`required_scope: "user_session"`）；限定了 slot 范围的凭证新建 slot，或加外部只读表、改它的指向、调用 `channels.*`（`required_scope: "all_slots"`，见第 12 节与 data-model「外部只读表的改动」） |
 | `rate_limited` | 限流或配额（`quota`）；同一租户已有一次对拍或导入在跑（`busy`；服务器模式下包括在另一个进程里跑的导入） |
 | `handle_expired` | 签名句柄过期（`expired`）、恢复次数对不上（`restored`）、`dc_` 已经执行过而又拿它重出预览（`executed`）、翻页期间派生表被刷新过（`derived_changed`）、首页之后有删除被确认或撤回（`deletion_changed`）、首页之后调用方的可见范围变了（`scope_changed`）、位置是这一版之前的格式（`format_changed`：`history` 的 `as_of` 在状态类表上的位置、0.4.0 之前签发的不带范围的位置） |
 | `not_in_this_version` | 调用了第一版不实现、或 0.2.0 尚未提供的参数、取值或操作。`reason` 说明是哪一种，附是哪个；schema 草稿里只对从未被写入的表放开的改动用在写入过的表上时，`reason` 是 `table_written` |
-| `unavailable` | 暂时不能处理：租户被占用或此刻打不开——写入排队、加锁超时、它的存储还没释放；或服务器模式下这次使用撞上租户的连接已断开、确定没有提交，或一次读的读取记录没能在应答之前写进去、这次读不交出内容（`busy`）；租户正在走恢复流程（`restoring`）；租户正在导入（`importing`；服务器模式下，导入可能在另一个进程里，这次使用在租户目录里读到它的占有标记，也可能是写入撞上导入换入期间的封存标记；导入的进程中途退出时，发现它的请求收尾之后照常处理，同时发现的另一个请求回这个原因）；对拍进入比较阶段而排队超时（`reconciling`）；服务刚启动还在补跑到期任务（`starting`）；服务正在停止，不再接新的请求（`stopping`）；服务器模式下处理这次请求的进程比租户存储的格式旧、正在被换下（`outdated`：滚动更新时别的版本已把这个租户升级；照 `retry_after` 重试，换一个进程多半就好，[`05-surfaces.md`](05-surfaces.md) 第 14 节；隔一段时间，例如一分钟，仍是它，说明部署里还留着旧版本，或者服务被回滚到了比数据旧的版本，这不是调用方能修的，交给运维）。可重试时附 `retry_after` |
+| `unavailable` | 暂时不能处理：租户被占用或此刻打不开——写入排队、加锁超时、它的存储还没释放；或服务器模式下这次使用撞上租户的连接已断开、确定没有提交，或一次读的读取记录没能在应答之前写进去、这次读不交出内容（`busy`）；租户正在走恢复流程（`restoring`）；租户正在导入（`importing`；服务器模式下，导入可能在另一个进程里，这次使用在租户目录里读到它的占有标记，也可能是写入撞上导入换入期间的封存标记；导入的进程中途退出时，发现它的请求收尾之后照常处理，同时发现的另一个请求回这个原因）；对拍进入比较阶段而排队超时（`reconciling`）；服务刚启动还在补跑到期任务（`starting`）；服务正在停止，不再接新的请求（`stopping`）；服务器模式下处理这次请求的进程比租户存储的格式旧、正在被换下（`outdated`：滚动更新时别的版本已把这个租户升级；照 `retry_after` 重试，换一个进程多半就好，[`05-surfaces.md`](05-surfaces.md) 第 14 节；隔一段时间，例如一分钟，仍是它，说明部署里还留着旧版本，或者服务被回滚到了比数据旧的版本，这不是调用方能修的，交给运维）；外部只读表的提供方：这个部署没有配置它（`linked_not_configured`，不可重试）、暂时取不到或超时（`linked_unreachable`）、它的接口版本不支持这次调用（`linked_unsupported`，不可重试），见 [`02-architecture.md`](02-architecture.md)「外部只读表的提供方」。可重试时附 `retry_after` |
 | `internal` | 服务端内部错误。附 `incident`（供排查的编号，不含用户内容） |
 | `import_rejected` | 导入的文件不合格：格式不认识（`unsupported_format`）、不是从头开始（`not_from_start`）、续传的几段顺序不对（`segment_order`）、事件头链断裂（`chain_broken`）、内容校验和不符（`checksum_mismatch`）、条数或末尾对不上、清单与内容对不上（`incomplete`，如清单里的恢复次数不是导入的日志自己的）、重放失败（`replay_failed`）。只给位置（`seq`、`path`），不回显内容。格式不认识时 `kind` 说是哪一种：`newer_version` 是导出格式、事件格式、某个事件的 `v` 或事件里记的版本串比这个版本新（文件是更新的 saveslot 导出的，升级后再导入；事件格式 §1.6），`unrecognized` 是其余。重放失败、而且是这一版有意不接的形状时，`kind` 同样说是哪一种：`pending_deletion_placeholder` 是文件里有宽限期内的删除、按默认方式导出成了占位，这一版导入不了它（[`07-scope-v1.md`](07-scope-v1.md)「0.4.0 起提供的隐私删除」），等这项删除执行之后重新导出，或导出时带上待删除的内容（`include_pending_deletion`，CLI 的 `--include-pending-deletion`） |
 
@@ -836,13 +851,14 @@
 
 ## 17. 管理类操作
 
-契约的一部分，除 `policy.get` 外只给用户会话（连接实例调用报 `insufficient_scope`，`required_scope: "user_session"`）；不进 MCP（surfaces）。参数与结果见 types 第 8 节。
+契约的一部分，除 `policy.get` 与 `channels.*` 外只给用户会话（连接实例调用报 `insufficient_scope`，`required_scope: "user_session"`）；除 `channels.*` 外不进 MCP（surfaces）。参数与结果见 types 第 8 节。
 
 | 操作 | 做什么 |
 |---|---|
 | `connections.issue` | 签发连接实例：名字、scope、slot 范围（`slots`：slot 名或 `slot_id` 的数组，不给 = 全部；名字不分 ASCII 大小写，同一个 slot 列了几次只记一次；每个都必须存在且可见，否则 `not_found`（`slot`），按名字与按 ID 找不到的应答相同；空数组报 `invalid_argument`（`empty_slots`））。结果里的令牌只返回这一次，saveslot 只存它的哈希 |
 | `connections.list` / `update` / `revoke` | 列出（含每个连接实例的 slot 范围；`include_revoked: true` 时已吊销与已停用的都列出）、改名或改 slot 范围、吊销。`update` 一次只改一项（同时给 `name` 与 `slots` 报 `invalid_argument`（`mutually_exclusive`），都不给报 `invalid_argument`（`missing`））：`slots` 的校验同 `issue`，或为 `"all"`；改成当前的名字或当前的范围不记事件；已吊销、已停用的连接实例能改名、不能改范围（`invalid_argument`（`connection_inactive`））；吊销立即生效，重复吊销返回同一结果：吊销已吊销或已停用的连接实例不记事件，返回它的当前状态（已停用的仍是 `disabled`）。签发、改名、改范围、吊销都记为日志事件 |
 | `slots.remove` | 移除一个空的 slot。**只收 `slot_id`，不收名字**（`invalid_argument`，`param: "slot_id"`）：名字在 slot 移除后可以重用，按名字的移除一旦重发，会删掉后来同名新建的那个 slot；CLI 先把名字解析成 `slot_id`、在确认屏上显示，再按 ID 发。"空"按日志判：这个 slot 名下除结构（`schema.*`）与策略（`slot.policy_set`）外没有任何事件（结构变更事项的 `item.*` 也不算），在同一个写事务里判定并记下 `slot.removed`；不空报 `invalid_argument`（`slot_not_empty`）；判据与各事件类型的归类见 [`../process/decisions/remove-empty-slot.md`](../process/decisions/remove-empty-slot.md)，与表级的"从未被写入"并排见 data-model「schema 演进」。结构变更事项还开着时同样报 `slot_not_empty`，错误体顶层另带 `cause: "open_schema_change"` 与 `item`（先处理的事项 ID）。不存在的 `slot_id` 报 `not_found`（`slot`）。不收 `Idempotency-Key`：已移除的 slot 再移除一次，返回第一次的结果、不记事件。移除之后：名字可以重用，用同一个名字新建的是另一个 slot（另一个 `slot_id`），连接实例的 slot 范围、读取记录不会指到它；范围只剩已移除 slot 的连接实例什么都看不到（范围为空不等于不限 slot；恢复备份补回的范围也可能为空，见第 12 节），`connections.list` 里它的 `slots` 是空数组；读取记录照旧保留，列出时查不到名字的写原始 `slot_id`，按名字过滤一个已移除的 slot 报 `not_found` |
+| `channels.list` / `channels.tables` | 外部只读表的通道：账户下的通道（名字、连上没有、最近一次同步与是否失败、没连上时去哪里连、能给的表），一个通道能给的表：一次调用给出这个通道的每一张表（定义、结构版本、加成外部只读表要用的 `target` 与现成的 `link`，以及本租户里已经指向它的外部只读表：所在 slot、表名、登记时的结构版本，提供方的结构比登记时新的标 `newer`）。一份 `schema_draft` 给每张表写一项 `{name, kind: "linked", description, link}`（各为一条 `add_table`），就把整个通道放进一个 slot。都问提供方，只管理、不读数据。任何有 `saveslot.read`、范围为全部 slot 的凭证可调用，限定了范围的报 `insufficient_scope`（`required_scope: "all_slots"`，先于问提供方），与加外部只读表同一条；进 MCP（surfaces 的 `saveslot_channels`）。没有配置提供方报 `unavailable`（`linked_not_configured`），提供方取不到或太旧报 `linked_unreachable` / `linked_unsupported`；通道不存在报 `not_found`（`channel`）。通道的名字、去哪里连、表与字段的说明都是提供方给的外来文字 |
 | `policy.get` | slot 策略：策略版本（`policy_version`）、冲突期间的生效值规则（`effective_value_rule`）、来源级别的秩表（第一版只记不用）、哪些 schema 改动自动生效、撤回与撤销别的主体写下的值要不要用户会话放行（`undo_revoke_others`）。任何有 `saveslot.read` 的凭证可调用；slot 须在它的可见范围内，否则 `not_found`（`slot`） |
 | `policy.set` | 修改 slot 策略的 `auto_apply` 与 `undo_revoke_others`。两个键都可选，至少给一个，一个都没给报 `invalid_argument`（`missing`）；没给的键照当前策略原样不变。`auto_apply` 是八个类别（types 8.2）的任意子集，空集也可以，给的是改后的完整集合；`undo_revoke_others` 是 `apply` 或 `user_confirms`（第 6 节），别的取值报 `invalid_argument`（`param: "undo_revoke_others"`）。`effective_value_rule`、`rank`、`high_impact`、`user_session_only` 这一版不能改，请求里出现报 `not_in_this_version`（`param` 指到那个键）。`slot` 是 slot 的名字，与 `policy.get` 一样只按名字解析（名字可以长成 slot ID 的样子，同一个字符串不猜是名字还是 ID），找不到或不在范围报 `not_found`（`slot`）；未知或重复的类别报 `invalid_argument`（`param: "auto_apply"`）。改后的整份策略与当前相同时不记事件，返回当前策略（`policy_version` 不变）；否则记一条 `slot.policy_set`（事件格式 §5.4：`undo_revoke_others` 为 `user_confirms` 时 `v` = 3，否则 `v` = 2），策略版本加 1，返回改后的策略。**不追溯**：已经开着的 `schema_change` 事项照旧待确认、记下的策略版本不变，改策略不取代、不确认任何草稿，也不撤回已经生效的改动；只有之后提交的草稿按新策略判。`undo_revoke_others` 同样不追溯写入：一次撤回、撤销按它自己的策略版本判，打开期间写下、被这个键拦下来等用户的（判定成立过的），改回 `apply` 之后照旧等用户会话；打开期间写下、判定从没成立过的，不是被它拦下的，改回之后谁都能照常确认。例外是确认与处理本身：它们是新的操作，按自己的策略版本判，所以打开之后，打开之前就开着的撤回、撤销事项的确认与那几种处理同样受管，改回之后不再受管（第 6 节）。不收 `Idempotency-Key`：给出的每个键都是那个键改后的完整新值，重发同一个请求天然是同一个结果。不做版本前提 |
 | `reads.list` | 读取审计：哪个连接实例在什么时候读了哪些数据（含对源数据原文的读取）。只给版本，不给值；每条带 `task`；结果写明读取记录保留到哪一刻（没有清理时是租户创建的时刻）。`since` 含、`until` 不含；`slot` 不存在报 `not_found`（`slot`），`table` 不存在报 `unknown_table`（同别处按名字指表：带 `name` 与 `nearest`，给的是 `slot.table` 就列带 slot 的名字，只给表名就列表名）。一次读取在某张表上读到的行版本数超过阈值（初值 1,000，多见于受限 SQL 的聚合）时，这张表不逐行列，列在 `coarse` 里：只有表与这次读取所见状态的位置（data-model「读取记录」） |

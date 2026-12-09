@@ -80,7 +80,7 @@ function paramsOf(name: string): Set<string> {
 }
 
 const paramsType = (operation: string) =>
-  `${operation.replace(/(^|_)(\w)/g, (_, __, c: string) => c.toUpperCase())}Params`;
+  `${operation.replace(/(^|[_.])(\w)/g, (_, __, c: string) => c.toUpperCase())}Params`;
 
 group("each tool's parameters are its operation's", () => {
   it("the spec's interfaces are read (the parser finds what it is checked on)", () => {
@@ -96,7 +96,10 @@ group("each tool's parameters are its operation's", () => {
   it.each(TOOLS.map((t) => [t.name, t] as const))(
     "%s: every contract parameter exposed or named as withheld, nothing else",
     (_, tool) => {
-      const contract = paramsOf(paramsType(tool.operation));
+      // A tool of more than one operation: the parameters of any of them.
+      const contract = new Set(
+        (tool.operations ?? [tool.operation]).flatMap((o) => [...paramsOf(paramsType(o))]),
+      );
       // A parameter of the operation a mode reaches is that operation's (05 §1).
       const exposed = Object.keys(tool.params).filter((p) => tool.routed?.[p] === undefined);
       const withheld = Object.keys(tool.withheld);
@@ -327,6 +330,22 @@ group("scope", () => {
       "saveslot_resolve",
     ]);
     expect(toolsFor(principal([]))).toEqual([]);
+  });
+
+  it("saveslot_channels: listed where a provider is configured, to a limited range too", () => {
+    const names = (p: Principal, linked: boolean) => toolsFor(p, { linked }).map((t) => t.name);
+    const all = principal(["saveslot.read"]);
+    expect(names(all, true)).toContain("saveslot_channels");
+    expect(names(all, false)).not.toContain("saveslot_channels");
+    // A limited range: listed, refused when called (the operation's insufficient_scope, all_slots).
+    expect(
+      names({ ...all, visibility: { kind: "scoped", slots: [] } } as Principal, true),
+    ).toContain("saveslot_channels");
+    expect(names(principal(["saveslot.write"]), true)).not.toContain("saveslot_channels");
+    // The operation by the arguments: a channel given, its tables.
+    const tool = TOOLS.find((t) => t.name === "saveslot_channels");
+    expect(tool?.operationFor?.({})).toBe("channels.list");
+    expect(tool?.operationFor?.({ channel: "ch_x" })).toBe("channels.tables");
   });
 
   it("a call of a tool without its scope needs that scope; anything else needs nothing", () => {

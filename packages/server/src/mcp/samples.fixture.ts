@@ -560,6 +560,73 @@ export const SAMPLES: Readonly<
       ],
     },
   },
+  channels_list: {
+    tool: "saveslot_channels",
+    result: {
+      channels: [
+        {
+          channel: "ch_watch",
+          name: "Watch",
+          connected: true,
+          last_sync: "2026-12-07T04:00:00.000Z",
+          failing: true,
+          tables: ["sleep", "heart_rate"],
+        },
+        {
+          channel: "ch_scale",
+          name: "Scale",
+          connected: false,
+          connect_at: "https://example.com/connect/scale",
+          tables: ["weight"],
+        },
+      ],
+    },
+  },
+  channels_tables: {
+    tool: "saveslot_channels",
+    result: {
+      channel: "ch_watch",
+      tables: [
+        {
+          table: "sleep",
+          target: "watch/sleep",
+          fields: [
+            { name: "start_at", type: "zoned_datetime", description: "when the night began" },
+            { name: "minutes", type: "quantity", unit: "min", description: "how long" },
+            { name: "stage", type: "enum", values: ["light", "deep"], description: "the stage" },
+          ],
+          time: { type: "event", field: "start_at" },
+          structure_version: "2",
+          registered: [
+            { slot: "health", table: "sleep", structure_version: "1", newer: true },
+            { slot: "family", table: "naps", structure_version: "2" },
+          ],
+        },
+      ],
+    },
+  },
+  query_linked: {
+    tool: "saveslot_query",
+    result: {
+      table: "health.sleep",
+      slot: "health",
+      sv: 1,
+      total: 2,
+      rows: [
+        {
+          table: "health.sleep",
+          values: { start_at: "2026-12-06T22:45:00+08:00[Asia/Shanghai]", minutes: "455" },
+          marks: { linked: true },
+        },
+      ],
+      linked: {
+        table: "health.sleep",
+        range: { from: "2026-11-23T03:00:00.000Z", to: "2026-12-07T03:00:00.000Z" },
+        default_window_hours: 336,
+        filtered: [{ from: "2026-12-05T00:00:00.000Z", reason: "not shared with agents" }],
+      },
+    },
+  },
   write_insert: {
     tool: "saveslot_write",
     result: {
@@ -745,6 +812,19 @@ export const SAMPLES: Readonly<
 };
 
 export const ERRORS: Readonly<Record<string, Record<string, unknown>>> = {
+  error_link_refused: {
+    code: "validation_failed",
+    reason: "schema",
+    details: [
+      {
+        path: "tables/1/link/target",
+        code: "link_refused",
+        provider_reason: "the user withdrew this channel a minute ago",
+        provider_reason_truncated: true,
+      },
+    ],
+    message: "a linked table's target does not resolve",
+  },
   error_unknown_table: {
     param: "table",
     name: "expensez",

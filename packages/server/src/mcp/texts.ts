@@ -524,11 +524,30 @@ export const SCHEMA_DRAFT = {
       'A derived table is computed from a base table of the slot and is read-only: it has `kind: "derived"`, a `name`, a `description`, a `rule` and `fields`, and no `time`. `rule` is `{sql, time_dependency}`: `sql` is one SELECT over one base table of the slot, by its name, with each column it gives named by `AS <field name>`; `time_dependency` is `"bucketed"` when it groups rows by a date (a `date` field, or `date_trunc` of one) and `"none"` otherwise. Its fields have a `name` and a `description` only: their types and units come from the rule.',
       "No tables at all is fine (add them later); a derived table needs a base table. At most 100 tables and 200 fields in a table.",
       "Tables and fields may have `aliases`: what the user calls them (colloquial names, old names, another language), at most 8; they help match the user's words to the catalog and are not written into a request in place of the name. While a table has had no data written, its time type, `entity_key`, `granularity` and reference targets can be changed in this document.",
+      {
+        text: 'A linked table (`kind: "linked"`) is read from a channel the user connected: write its `name`, a `description`, optional `aliases` and `link: {provider, target}` with the `target` saveslot_channels gives, and no `time` or `fields` (they are the channel\'s). To take the newer structure of its source, submit it again with `"refresh": true` in its `link`.',
+        needs: "saveslot_channels",
+      },
       "Names and descriptions are what every agent of this user will read: do not put the user's private words in them.",
     ],
   },
 } as const satisfies ToolTexts;
 
+export const CHANNELS = {
+  title: "See the data sources this user has connected",
+  description: [
+    "List the channels this user's account has (devices and services the data comes from): whether each is connected, its last sync and whether it failed, where the user connects one that is not, and the tables it can give. With `channel`, that channel's tables: each table's fields, its time field, its structure version, the `target` to add it as a linked table with, and the user's linked tables that already point to it, marked when the channel's structure is newer than theirs.",
+    "It reads no records: a linked table's rows are read like any table's.",
+    "Use it when the user asks what data they have connected, or to find the target of a table to add.",
+    {
+      text: "Each table comes with its target and its `link` ready made: one saveslot_schema_draft with an entry per table adds a whole channel to a slot.",
+      needs: "saveslot_schema_draft",
+    },
+  ],
+  params: {
+    channel: ["A channel ID from the list: its tables. Without it, the list of channels."],
+  },
+} as const satisfies ToolTexts;
 export const DELETE = {
   title: "Delete what this user said, after a preview",
   description: [
@@ -584,19 +603,19 @@ export const INSTRUCTIONS = {
     ],
     [
       {
-        text: "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out something that decides what the record is (which meal, how many sets), or say two things that cannot both hold (two different numbers for the same thing), ask first; do not write an incomplete record and ask afterwards. Words that differ from what is recorded are no contradiction: that is what they want changed; write it. After a write, end your reply with one line saying what you recorded, so they can change or undo it.",
+        text: "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out what decides the record (which meal, how many sets) or say two things that cannot both hold, ask first, not after writing an incomplete record. Words differing from the record are no contradiction but the change they want; write it. After a write, end your reply with one line saying what you recorded, so they can change or undo it.",
         needs: "saveslot_write",
       },
       {
         // Revoking in bulk (05 §9 «服务器的 instructions»): nothing in the tools stops a model from
         // revoking every record it can see, one call per slot, so the rule is said here.
-        text: "Revoke only records the user names one by one, after they confirm the list. A list of everything in a table is not the user naming entries. When they ask to remove everything, or many records at once, do not do it with saveslot_write: tell them there is no bulk delete, and offer to revoke the entries they name.",
+        text: "Revoke only records the user names one by one, after they confirm the list; a whole table listed is not naming them. No bulk delete: asked to remove everything or many records, do not use saveslot_write; offer to revoke the ones they name.",
         needs: "saveslot_write",
       },
       {
         // The one gate before a slot is created: given to every credential that can create one,
         // whatever else it can do.
-        text: "When the user wants to start recording a kind of thing that none of their tables fits, you may draft a new slot (its tables, fields and units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after it. When a slot for it exists already, use that slot instead of creating another.",
+        text: "When the user wants to record a kind of thing no table fits, draft a new slot (tables, fields, units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after. When a slot for it exists, use it instead.",
         needs: "saveslot_schema_draft",
         range: "all",
       },
@@ -609,13 +628,13 @@ export const INSTRUCTIONS = {
         // Changing a slot, in either range: the description says what the tool does, this says
         // when the user agrees first (05 §9 «服务器的 instructions»): before submitting a change
         // that takes effect at once, and at the item for one that waits.
-        text: "Submit a slot change that takes effect at once (such as a new table) with saveslot_schema_draft only after the user agrees to it. Confirm one that waits as a schema_change item (such as a rename) with saveslot_resolve only after they have seen it and agreed; what they said before it appeared is not agreement to it.",
+        text: "Submit a slot change that takes effect at once (such as a new table) only after the user agrees. Confirm one that waits as a schema_change item (such as a rename) with saveslot_resolve only once they have seen it and agreed; what they said before it appeared is not agreement.",
         needs: "saveslot_schema_draft",
       },
     ],
     [
       {
-        text: 'Writing it right: read a record before changing it, and pass back the `ver` and `sv` you read. When a receipt says "awaiting confirmation", tell the user what it is in that same reply and get their agreement before going on; what they said before it appeared is not agreement to it. When someone else changed the record after the user asked and before you write, tell the user what it is now and who changed it, and write only after they answer. A record that already had an open item, or was already that way before the user asked, is not such a case: do what they asked, and tell them of the open proposals on it.',
+        text: 'Writing it right: read a record before changing it, and pass back the `ver` and `sv` you read. When a receipt says "awaiting confirmation", tell the user what it is in that same reply and get their agreement before going on; what they said before it appeared is not agreement. When someone else changed the record after the user asked and before you write, tell the user what it is now and who changed it, and write only after they answer; not so for a record that already had an open item or was already that way: do what they asked, and tell them of its open proposals.',
         needs: "saveslot_write",
       },
       {
@@ -641,6 +660,19 @@ export const INSTRUCTIONS = {
         text: "Cancel a deletion with saveslot_resolve only when the user asks for it.",
         later: "P3",
         needs: ["saveslot_delete", "saveslot_resolve"],
+      },
+    ],
+    [
+      {
+        // Connected sources (05 §9 «服务器的 instructions»): how much of a source to take, and when
+        // to ask; the agreement before a slot change that takes effect at once still holds.
+        text: "Connected sources (saveslot_channels): one that fits a slot goes in whole, in one draft; two of the same kind both go in, under different names. Ask only when unsure; submit after the user agrees.",
+        needs: ["saveslot_channels", "saveslot_schema_draft"],
+        range: "all",
+      },
+      {
+        text: "When an unconnected source would help, name a few with their `connect_at`.",
+        needs: "saveslot_channels",
       },
     ],
     [

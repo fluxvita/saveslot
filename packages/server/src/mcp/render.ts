@@ -318,6 +318,7 @@ function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
     );
   }
   if (k["computed_at_read"] === true) inline.push(t`computed when read, no ver`);
+  if (k["linked"] === true) inline.push(t`fetched from its provider, no ver`);
   const below: Line[] = [];
   for (const p of arr(k["premise_changed"])) {
     const x = obj(p);
@@ -793,6 +794,25 @@ function catalogField(fd: R): Line {
 }
 
 /**
+ * A linked table's facts from its provider (05 §6 `saveslot_catalog`; 04-contract «读外部只读表»):
+ * ` · from its provider, about 132 rows · … to …`, hints asked just now; or that it cannot tell them
+ * now. Nothing for another table.
+ */
+function linkFactsOf(tb: R): Part[] {
+  const link = obj(tb["link"]);
+  if (!isObj(link["facts"])) return [];
+  const f = link["facts"];
+  if (f["unavailable"] === true)
+    return t` · from its provider; its rows and time span cannot be told now`;
+  const rows = f["rows"] !== undefined ? t`, about ${count(f["rows"])} rows` : [];
+  const span =
+    f["earliest"] !== undefined && f["latest"] !== undefined
+      ? t` · ${inZone(f["earliest"], tb["timezone"])} to ${inZone(f["latest"], tb["timezone"])}`
+      : [];
+  return t` · from its provider${rows}${span} (as it says now)`;
+}
+
+/**
  * A table's data profile (05 §3 `saveslot_catalog`): ` · 132 rows · 2026-03-02 to 2026-11-08`, and
  * after it, as a fact, the scale hint when the table has one: the lines are the ones the result
  * gives (no thousands separators, 05 §4.1). Nothing is said of a table without a profile.
@@ -889,7 +909,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
           }`
         : [];
       out.push(
-        t`${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${ruled}${profileOf(tb)}`,
+        t`${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${ruled}${profileOf(tb)}${linkFactsOf(tb)}`,
       );
       const key = arr(tb["entity_key"]);
       if (key.length > 0) out.push(t`  entity key: ${join(key.map(fieldOf), t`, `)}`);
@@ -944,6 +964,39 @@ function oneEntity(rows: readonly unknown[]): unknown {
     : undefined;
 }
 
+/**
+ * What reading a linked table used (05 §6 `saveslot_query`; 04-contract «读外部只读表»): the range
+ * asked of its provider, whether it was the default window, and what the provider filtered out for
+ * this caller, its reason as outside text.
+ */
+function linkedOf(x: unknown): Line[] {
+  if (!isObj(x)) return [];
+  const range = obj(x["range"]);
+  const asked = isObj(x["range"])
+    ? t`${stored(String(range["from"]))} to ${range["to"] !== undefined ? stored(String(range["to"])) : t`now and on`}`
+    : t`no time range (a table with no time)`;
+  const hours = int(x["default_window_hours"]);
+  const window =
+    hours !== undefined
+      ? t` (no time condition given: the last ${hours % 24 === 0 ? t`${num(hours / 24)} days` : t`${num(hours)} hours`}; pass valid_during for another range)`
+      : [];
+  const out: Line[] = [
+    t`Fetched from its provider just now, for ${asked}${window}; rows of a linked table have no ver and may differ next time.`,
+  ];
+  for (const f of arr(x["filtered"])) {
+    const g = obj(f);
+    const span =
+      g["from"] !== undefined || g["to"] !== undefined
+        ? t` ${g["from"] !== undefined ? stored(String(g["from"])) : t`…`} to ${g["to"] !== undefined ? stored(String(g["to"])) : t`…`}`
+        : [];
+    const withheld = arr(g["fields"]).map((n) => String(n));
+    out.push(
+      t`Not shown to you by the provider${span}${withheld.length > 0 ? t`, fields ${stored(withheld.join(", "))}` : []}: ${stored(String(g["reason"] ?? ""))}${g["reason_truncated"] === true ? t` (cut)` : []}`,
+    );
+  }
+  return out;
+}
+
 function query(r: R, now: Date): Line[] {
   need(Array.isArray(r["rows"]) && typeof r["table"] === "string");
   const rows = arr(r["rows"]);
@@ -952,6 +1005,7 @@ function query(r: R, now: Date): Line[] {
     t`${tableOf(r["table"])} · ${tableOf(r["slot"])} schema v${count(r["sv"])}${entity !== undefined ? t` · entity ${namedValues(entity)}` : []} · ${ofTotal(rows.length, r["total"])} rows`,
     ...columnsOf(rows),
     ...rowsOf(rows),
+    ...linkedOf(r["linked"]),
     ...pageOf(
       r,
       rows.length,
@@ -2621,6 +2675,75 @@ function schemaDraft(r: R, now: Date): Line[] {
   return [...out, ...remindersOf(r, now), ...shortened];
 }
 
+/**
+ * The channels of linked tables (05 §6 `saveslot_channels`): the list, one channel a line; or a
+ * channel's tables, each with its target, time, structure version, its fields, and the linked
+ * tables of the user's slots that point to it. Everything the provider gives is untrusted, its
+ * names and moments too (they are not the service's), its field types excepted (the contract's
+ * codes).
+ */
+function channels(r: R): Line[] {
+  need(Array.isArray(r["channels"]) || Array.isArray(r["tables"]));
+  const text = (x: unknown): Part => untrusted(String(x ?? ""));
+  if (Array.isArray(r["channels"])) {
+    const list = arr(r["channels"]).map(obj);
+    if (list.length === 0) return [t`No channels.`];
+    return [
+      list.length === 1 ? t`1 channel` : t`${num(list.length)} channels`,
+      ...list.map((c) => {
+        const state =
+          c["connected"] === true
+            ? t`connected${c["last_sync"] !== undefined ? t` · last sync ${text(c["last_sync"])}` : []}${c["failing"] === true ? t` · its last sync failed` : []}`
+            : t`not connected${c["connect_at"] !== undefined ? t` · the user connects it at ${text(c["connect_at"])}` : []}`;
+        const tables = arr(c["tables"]);
+        return t`${text(c["channel"])} ${text(c["name"])} · ${state}${
+          tables.length > 0
+            ? t` · tables: ${join(
+                tables.map((x) => [text(x)]),
+                t`, `,
+              )}`
+            : []
+        }`;
+      }),
+    ];
+  }
+  const tables = arr(r["tables"]).map(obj);
+  const out: Line[] = [
+    t`Channel ${text(r["channel"])} · ${tables.length === 1 ? t`1 table` : t`${num(tables.length)} tables`}`,
+  ];
+  for (const tb of tables) {
+    const time = obj(tb["time"]);
+    const when =
+      time["type"] === "event" ? t`event table on ${text(time["field"])}` : t`no time field`;
+    out.push(
+      t`${text(tb["table"])} · target ${text(tb["target"])} · ${when} · structure version ${text(tb["structure_version"])}`,
+    );
+    for (const f of arr(tb["fields"])) {
+      const fd = obj(f);
+      const unit = fd["unit"] !== undefined ? t` ${text(fd["unit"])}` : [];
+      const values = arr(fd["values"]);
+      const oneOf =
+        values.length > 0
+          ? t` · one of ${join(
+              values.map((v) => [text(v)]),
+              t`, `,
+            )}`
+          : [];
+      out.push(
+        t`  ${text(fd["name"])}  ${codeIn(fd["type"], FIELD_TYPES)}${unit}  ${stored(String(fd["description"] ?? ""))}${oneOf}`,
+      );
+    }
+    for (const x of arr(tb["registered"])) {
+      const g = obj(x);
+      out.push(
+        g["newer"] === true
+          ? t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)} at structure version ${text(g["structure_version"])}; the channel's is newer: to take it, write "refresh": true in its link in a draft`
+          : t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)}`,
+      );
+    }
+  }
+  return out;
+}
 // --- deletion: the preview (saveslot_sources `deletion_preview`) and the receipt (saveslot_delete) ---
 
 /** How many of a count: `1 source`, `3 sources`. */
@@ -2975,6 +3098,7 @@ const RENDER: ReadonlyMap<ToolName, Renderer> = new Map<ToolName, Renderer>([
   ["saveslot_write", write],
   ["saveslot_resolve", resolve],
   ["saveslot_schema_draft", schemaDraft],
+  ["saveslot_channels", channels],
   ["saveslot_delete", deleteReceipt],
 ]);
 
@@ -3382,6 +3506,12 @@ function errorLines(error: R, now: Date): Line[] {
     if (x["suggestion"] !== undefined) {
       lines.push(t`    suggestion: ${stored(String(x["suggestion"]))}`);
     }
+    // A provider's reason for refusing a linked table's target: outside text, inside the boundary.
+    if (x["provider_reason"] !== undefined) {
+      lines.push(
+        t`    the provider says: ${stored(String(x["provider_reason"]))}${x["provider_reason_truncated"] === true ? t` (cut short)` : []}`,
+      );
+    }
     lines.push(...detailGuide(x));
   }
   if (details.length > DETAILS_SHOWN) {
@@ -3500,6 +3630,16 @@ function ownNext(error: R): Part[] | undefined {
   ) {
     const what = reason === "evidence_segment" ? t`one evidence segment` : t`a request's evidence`;
     return t`At most ${count(error["limit_bytes"])} bytes in ${what} (this has ${count(error["actual_bytes"])}): give a long text as a file_ref with the part that matters as its excerpt.`;
+  }
+  // 05 §7 too_large (linked): over a linked table's limits; read less of it by business time. A
+  // derived table computed from one asks its provider for all of it in this version: the way out is
+  // the linked table itself, read with a time range.
+  if (c === "too_large" && reason === "linked") {
+    const linked = error["table"] !== undefined ? tableOf(error["table"]) : t`its linked tables`;
+    const limits = t`${count(error["limit_rows"])} rows and ${count(error["limit_bytes"])} bytes`;
+    return error["derived"] !== undefined
+      ? t`${tableOf(error["derived"])} is computed from ${linked}, all of it (a derived rule asks its provider for no time range in this version), which is over ${limits}: read ${linked} itself with a time range instead (saveslot_query with valid_during, or saveslot_sql with FOR VALID_TIME FROM … TO …).`
+      : t`What the provider gives for ${linked} is over ${limits} for one read: read a narrower time range (valid_during, or FOR VALID_TIME FROM … TO … in saveslot_sql).`;
   }
   // 05 §7 too_large: the bound and the count, and what to do.
   if (c === "too_large" && reason === "evidence_segments" && int(error["limit"]) !== undefined) {

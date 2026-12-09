@@ -20,6 +20,8 @@
 //   key and operation; after the indexes;
 // - the source table rows of the items a deletion restated as having no value, written as `apply`
 //   now writes them: after the indexes and the part for removing a whole slot;
+// - `read_log.fetched_rows`, the rows a linked table's read was given: nullable, no backfill (a
+//   read before it read no linked table); after the parts above;
 // - the old `events` and `content` dropped, last, before the commit, in both modes (0.4.0 stops
 //   every process for its upgrade: no reader of them is left, 02-architecture §8 «升级机制»).
 //
@@ -198,6 +200,8 @@ async function run(tx: UpgradeTx, fault: LogTablesFault | undefined): Promise<vo
   await tx.query("ALTER TABLE request_keys ADD PRIMARY KEY (key, op)");
   // The source rows of items restated as having no value.
   await noValueSources(tx);
+  // The rows a linked table's read was given.
+  await tx.query("ALTER TABLE read_log ADD COLUMN fetched_rows BIGINT");
   await dropOldLogTables(tx);
 }
 

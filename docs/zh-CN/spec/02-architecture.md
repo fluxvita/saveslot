@@ -115,6 +115,17 @@
 | K12 | 没有后台抽样对账：发现绕过 `apply` 的改动要靠用户会话运行全量对拍 |
 | K6 | 重建表的迁移在一个写事务里构建并切换（data-model「物理做法」）：这个事务进行时，同一进程里对这个租户的读排在它后面（本机模式即全部读），"读不停"只对不重建表的切换成立。原因：用户接受了确认之后整段暂停，换来构建与切换的原子性；以后改成分批构建，读不再等 |
 
+**外部只读表的行不在这四条的范围里**（决定稿 [`linked-tables.md`](../process/decisions/linked-tables.md)；data-model「对象」的外部只读表）。定义一条不改，只写明适用范围：
+
+| 不变量 | 怎么写 |
+|---|---|
+| K12 | 外部只读表的**定义**在日志里，重放照样得到；它的**行**不是租户存储里的状态，不在三类之列，也不在重放比对的范围里。「日志是唯一事实来源」对 slot 自己的数据成立 |
+| K10 | 读外部只读表记表 ID 与 `sv`、业务时间范围与取回的行数，不记行版本（它没有），也不记 `target`（它在编译结果里，可能带用户选的筛选值） |
+| K11 | 外部只读表的行不在任何删除的范围里；删除预览写明，它的数据要到数据源那边删 |
+| K5 | 读外部只读表的派生规则只能读时现算（`computed_at_read`），不缓存：缓存的值在日志里找不到来源，重放对不上 |
+
+其余不受影响：外部只读表没有写入，K4、K8、K13、K14 碰不到它；K3、K7 照旧（读的「现在」取自调用上下文）；K9 见 data-model「受限 SQL」里外部只读表的执行。
+
 ### 日志是唯一事实来源
 
 **租户存储里的每一项状态必须归入三类之一**：
@@ -231,6 +242,7 @@
 | L1 | `audit` 读取审计 | read_log 的缓冲、落盘与查询（查询条件按结构指纹记，算法见 data-model「读取 · 读取记录里记什么形状」）；"最近读到的版本"（`ver`、`sv`、事项版本的兜底）；`possibly_affected` 标记的存取；按名字读写字段的使用统计 | store | 有 |
 | L1 | `flags` 数据标记 | `disputed`、`awaiting`、`flagged`、`stale`、`pending_extraction` 的存取；由 `apply` 写、各读路径读。`corrected`、`dangling_ref`、`partially_deleted`、`premise_changed` 不存，由 `read` 读时现算 | store | `stale`、`pending_extraction` 后续；0.2.0 尚未作为独立模块落地 |
 | L1 | `values` 值的运算 | 十进制精确运算、同量纲单位换算、按精度与舍入方式重算；纯函数 | 无 | 有 |
+| L1 | `linked` 外部只读表的提供方 | 提供方的接口（解析指向；读行与目录信息随读取一起）与按名字取得配置的提供方；提交草稿时在写事务之外解析外部只读表的指向，把提供方的回答映射成契约的错误（§「外部只读表的提供方」）。只定义接口，不依赖任何实现；不读时钟，等待的上限由实现负责 | 无 | 有 |
 | L2 | `rules` 规则引擎 | 受限 SQL 解析与白名单（清单见 data-model「受限 SQL」）、名字到物理名的改写、可见范围改写、依赖分析与重算范围、派生刷新的计算、准入估算、查询执行；当前规则版本与认识的规则版本集合 | store | 有 |
 | L2 | `time` 时间 | 表的时间类型、区间的基本运算、`valid_at` / `valid_during` / `as_of` 的查询改写 | store | 有 |
 | L2 | `delta` 值的差异 | **同值判据只有一份实现**（`sameValue`，只收规范化之后的值）；按版本位置从版本表取一个目标的状态（`stateAt`）；比较同一目标的两个状态，给出哪些字段、哪些业务时间区间的值变了、只换了出处项或没变（`targetDelta`，状态类表按两侧段边界合并后逐小段判，只重新切段不算变化）。读取的 `changes` 与写入的"前提"共用 | store | 有 |
@@ -301,27 +313,45 @@
 
 ### 外部只读表的提供方
 
-外部只读表（决定稿 [`linked-tables.md`](../process/decisions/linked-tables.md)）的行不在日志里：读的时候向**提供方**现取，表的字段在加表时向提供方解析一次。本节写内核与提供方之间的接口：两边在什么时候交换什么，以及这个接口在 HTTP 上的细则。提供方的实现在内核之外，由部署配置。
+外部只读表（`kind: "linked"`，data-model「对象」）的定义在日志里，行不在：读的时候向**提供方**现取，定义的字段在编译时向提供方解析一次（决定稿 [`linked-tables.md`](../process/decisions/linked-tables.md)）。内核只定义提供方的接口（`linked` 模块），实现在内核之外，由部署按名字配置（表的 `link.provider`）；内核不依赖任何实现（§11 的依赖方向不变）。没有配置提供方的部署里，外部只读表、通道管理操作与 MCP 的 `saveslot_channels` 都不出现。
 
 | 时机 | 内核给提供方 | 提供方给内核 |
 |---|---|---|
 | 编译（加外部只读表、改指向） | `target`；租户；提交方（主体 ID、是用户会话还是连接、连接的 Slot 范围是否为全部）；表要加进的 Slot | 字段、类型、单位、精度、时间类型（事件类或无时间类）、结构版本、缺省读取窗口（小时，可不给）；或拒绝 |
 | 读 | `target`；登记时的结构版本（编译结果里 `link.structure_version`）；租户；调用方（同上）；业务时间范围；要的字段；上限 | 按那个结构版本给的行（因上限没给全时标明截在哪个上限）；被过滤掉的部分的说明（业务时间段，或扣下的字段）；或「这个结构版本给不了了」（附提供方现在的结构版本）；或「这个 `target` 已经没有了」；或不可用 |
 
+- **解析在提交草稿时、写事务之外做一次**：写入串行（§7「进程、单写者、串行写」），一次网络调用放进写事务会让这个租户的写入都等它。解析在提交草稿的请求进入写队列之前完成，结果作为编译的输入；编译本身不调提供方。`schema.compiled` 在提交时写下、确认时不重新编译（09-event-format §5.5），所以要确认的草稿，确认时也不再问提供方，提供方对提交方的检查以提交那一刻为准。重放只读编译结果，不需要提供方。
+- **等待的上限**：解析与读都是 5 秒（初值，[`08-open-questions.md`](08-open-questions.md)「接口的数值与细则」），到时间没回答按「取不到」处理。计时由提供方的实现负责：内核不读时钟（K7），只等它的回答。
+- **解析失败怎么报**：
+
+  | 情况 | 错误 |
+  |---|---|
+  | 没有配置这个名字的提供方 | `unavailable`（`reason: "linked_not_configured"`，不带 `retry_after`） |
+  | 提供方取不到或超时 | `unavailable`（`reason: "linked_unreachable"`，带 `retry_after`） |
+  | 提供方的接口版本不支持这次调用 | `unavailable`（`reason: "linked_unsupported"`，不带 `retry_after`） |
+  | `target` 不存在，或不属于这个租户 | `validation_failed`，明细码 `link_target_not_found`，`path` 指到 `tables/<i>/link/target` |
+  | 提供方自己对提交方的规则 | `validation_failed`，明细码 `link_refused`，同一个 `path`，带提供方给的原因 `provider_reason`（外部文字，见下） |
+
+  一份草稿里有几张外部只读表时逐个解析：遇到第一个 `unavailable` 就停，整份草稿拒绝；两个明细码对所有指向一起给出。
+- **读时按登记的结构版本**：源头的表结构会变。提供方能按登记时的结构版本给，就照旧给：源头结构变新了，已有的外部只读表照常能读，不用人去动。那个版本给不了了，提供方明说，并附它现在的结构版本；内核报 `invalid_argument`（`reason: "linked_structure_changed"`），附 `table`、登记时的结构版本与提供方现在的结构版本，提示在草稿里给这张表的 `link` 写 `"refresh": true` 重新解析（data-model「外部只读表的改动」：同一个 `target` 也再问提供方，按 `change_link_target` 的规则对字段）。不可重试：等一等不会好，重新解析一次就好。
+- **读时 `target` 已经没有了**：提供方那边这个 `target` 不在了（如用户断开了通道），提供方明说；内核报 `invalid_argument`（`reason: "linked_target_not_found"`），与 `linked_structure_changed` 同一类、同一个形状，附 `table`，提示三种办法：重新连上通道、用 `change_link_target` 改指向、删掉这张表。不可重试。
+- **提供方给回的东西内核用不了**：解析时给回的表定义不合 schema 文档自己的规则：提供方的回答当作外来、未定类型的输入，在编译与写日志之前逐项查，与草稿里的字段同一套规则：名字的写法与长度、保留名、不分 ASCII 大小写重名、至多 200 个字段、类型（没有 `ref`）、精度 0–12、枚举的取值、说明（非空、至多 500 个码点、除 tab 与换行外不含控制字符、不含边界标记）、时间类型只能是事件类或无时间类且事件类的时间字段是它的日期或时刻字段、结构版本（非空、至多 256 个码点、不含控制字符）、缺省窗口（正整数小时）；提供方抛出的任何东西都算（`provider_error`：一律不透传，不带它的文字、名字或任何码），接口没有的回答也算。提供方客户端要说自己的情形（部署的密钥被拒）用接口的回答，不靠抛错误：回答 `key_refused`，报 `internal`，`linked_problem` 为 `key_refused`，或者读时提供方声称按登记的结构版本给、给回的行却和编译结果的类型对不上：报 `internal`，附 `incident`（[`04-contract.md`](04-contract.md) 错误码表里的 `internal`）。在调用方看来提供方是服务端的一部分，这是它的缺陷，调用方自己改不了。哪里不对记进服务日志（`internal` 带 `linked_problem`，§9），不放进应答。不用 `linked_unsupported`：那是「接口版本不支持这次调用」；也不用 `linked_structure_changed`：那是提供方明说给不了那个版本。
+- **提供方给的原因是外来内容**：至多 512 个码点（初值，08），超出的截断，并带 `provider_reason_truncated: true` 标明；MCP 里与别的用户可控内容一样放在边界之内、按同样的规则转义，不出现在边界之外（[`05-surfaces.md`](05-surfaces.md) 第 5 节「不可信边界」）；服务日志不记它，只记明细码。
+- **提供方拒绝加的理由只有两类**：`target` 不存在或不属于这个租户；提供方自己对提交方的规则。按数据源条款过滤一律在读时做、标 `linked_filtered`，从来不是拒绝加的理由。
 - **接口**：内核向提供方的调用走内网 HTTP，接口写成 JSON Schema，附一致性用例（都在 `@fluxvita/saveslot-contract/linked-provider`：每个调用的请求与应答各一份 Schema；`checkLinkedProvider` 对任意提供方地址跑一遍用例，报出不合的地方，只用 `fetch`。照规格行为的假提供方在 `/linked-provider/fake`，测试用。用例对解析结果按内核编译它时的同一套规则查：字段名的形式与保留名、名字不分 ASCII 大小写唯一、字段数、类型、`quantity` 的单位在单位词表里、精度、枚举值、描述、时间字段、结构版本、缺省窗口；单位词表与内核共用一份，其余规则在套件里另写一份，由测试拿同一组用例核对两边判定相同）：解析 `target`、读行、批量取目录信息、列通道、列通道的表（这一版就这五个调用，以后要加按接口版本加）。**版本与能力**：内核与提供方分开发布，内核先问提供方支持哪些调用；提供方遇到不认识的调用明确回答「不支持」，内核报 `linked_unsupported`，不因为对方旧而出怪错。
 - **HTTP 接口的细则**（服务器模式的实现）：
-  - 每个请求以 `Authorization: Bearer <服务密钥>` 带密钥，提供方对六个调用（含 `capabilities`）每一个都核对，不带或不对的一律回 401 或 403：给数据的是另外五个，提供方信任内核给的身份只靠这个密钥。提供方拒绝这个密钥（401、403）是部署的配置问题，用到它的调用答 `internal`，服务日志写明。
-  - 等待 5 秒（初值，08）。没有回答、连不上、5xx、429 都按取不到（`linked_unreachable`），`retry_after` 取提供方的 `Retry-After`，限在 1 秒到 1 小时之间，没给就是 30 秒。
+  - 每个请求以 `Authorization: Bearer <服务密钥>` 带密钥，提供方对六个调用（含 `capabilities`）每一个都核对，不带或不对的一律回 401 或 403：给数据的是另外五个，提供方信任内核给的身份只靠这个密钥。密钥在启动时从文件读一次：文件末尾的一个 LF 或 CRLF 去掉，剩下的必须全是可见 ASCII（0x21–0x7E），是合法的头值，否则拒绝启动（06-cli，`SAVESLOT_LINKED_PROVIDER_KEY_FILE`），免得一个放不进请求头的密钥被调用方看成提供方取不到。提供方拒绝这个密钥（401、403）是部署的配置问题，用到它的调用答 `internal`，服务日志写明。
+  - 每次 HTTP 请求等待 5 秒（初值，08）。一次调用可能连着发几次请求（先问能力，再调用；遇到「不认识」再问一次能力、再调用一次），每次各自计时，所以一次调用至多等四个 5 秒。没有回答、连不上、5xx、429 都按取不到（`linked_unreachable`），`retry_after` 取提供方的 `Retry-After`，限在 1 秒到 1 小时之间，没给就是 30 秒。
   - **能力交换**：每个提供方在本进程里第一次被用到时问一次它支持的接口版本与调用（`GET /capabilities`），结果缓存在进程里 10 分钟（初值，08），多进程各自缓存。提供方对某个调用回「不认识」（404、501）时立刻重问一次：同一个提供方在缓存过期之前，因此至多立刻重问一次，免得一个坏掉的提供方让每次调用都多一次往返；重问之后仍不支持，才报 `linked_unsupported`。问不到按 `linked_unreachable`，失败不缓存。能力的应答也是外来内容：接口版本与调用名照本进程认识的白名单取，认不出的忽略，不原样写进应答或日志。
-  - 提供方的每个应答都按形状读：不合接口形状的（不是 JSON、多出不认识的回答种类、字段的类型不在可用的取值里、读回的行数超过所给的上限）是提供方的缺陷，报 `internal`，服务日志记 `linked_problem: "answer_shape"`。提供方给的文字（拒绝的原因、被过滤部分的说明、通道的名字）都至多 512 个码点，超出截断；原因与说明截断时标明，通道的名字不另标。
+  - 提供方的每个应答都按形状读：不合接口形状的（不是 JSON、多出不认识的回答种类、字段的类型不在可用的取值里、读回的行数超过所给的上限）是提供方的缺陷，报 `internal`，服务日志记 `linked_problem: "answer_shape"`。提供方给的文字（拒绝的原因、被过滤部分的说明、通道的名字）都至多 512 个码点，超出截断；原因与说明截断时标明，通道的名字不另标。saveslot 要原样交回给提供方的（通道、通道里表的名字、`target`、连接地址）不截断，截了就成了别的东西：为空或超过 512 个码点，按应答不合形状处理。
   - **调用与形状**（接口版本 1）：地址是配置的提供方地址（去掉末尾的 `/`）加 `/` 与调用名；请求体与应答都是 JSON（UTF-8）；能力用 `GET`，其余都用 `POST`。调用方在请求里写成 `caller: {principal, kind: "user" | "connection", all_slots: boolean}`。
     - `GET capabilities` → `{interface_versions: number[], calls: string[]}`；这一版认识的接口版本是 `1`，调用是 `resolve`、`read`、`catalog`、`channels`、`channel_tables`。
     - `POST resolve`：`{tenant, target, caller, slot?}` → `{outcome: "resolved", resolution}`、`{outcome: "not_found"}` 或 `{outcome: "refused", reason}`。`slot` 是表要加进的 Slot 的名字（加表、改指向时给），提供方可以按 Slot 拒绝（比如用户刚从这个 Slot 删掉的来源又被 Agent 加回来）。`resolution` 是 `{fields, time, structure_version, default_window_hours?}`：`fields` 每项 `{name, type, description, values?, unit?, scale?}`，`type` 是 contract-types 的 `FieldType` 除 `ref` 外；`time` 是 `{type: "event", field}` 或 `{type: "none"}`；`structure_version` 是提供方给的字符串，内核只比较相等；`default_window_hours` 是缺省读取窗口，至少 1 的整数小时（一秒一行的表，一天就超过每张表的行数上限）。`decimal` 与 `quantity` 必须给 `scale`：提供方知道自己的来源（比如货币按 ISO 4217 的小数位），内核不替它猜。`quantity` 的单位由提供方在解析时声明，读回的值都按这个单位给，换算是提供方的事；连接器报的单位它换算不了时，就声明连接器报的那个单位（须在单位词表里）。
-    - `POST read`：`{tenant, target, structure_version, caller, range?: {from?, to?}, fields, limits: {rows, bytes}}` → `{outcome: "rows", rows, filtered?, truncated?}`、`{outcome: "structure_unavailable", current_version}` 或 `{outcome: "target_not_found"}`。`rows` 每行是字段名到值的对象，按请求里的结构版本，至多 `limits.rows` 行；范围里的行比给的多、截在 `limits.rows` 或 `limits.bytes` 上时，`truncated` 写 `"rows"` 或 `"bytes"`，内核不把截过的应答当完整结果给出去；每行恰好是请求的 `fields`，一个不多、一个不少，提供方已不再有的字段给 `null`；值沿用契约的值写法（contract-types §1：`integer`、`decimal` 写十进制字符串，`quantity` 带单位，日期与时刻照契约的写法：`zoned_datetime` 照 contract-types §1.3 给出时的写法，到秒、毫秒不为 0 才写，偏移写 `±HH:MM`、UTC 写 `+00:00[UTC]`，方括号里是时区名），与读别的表时给调用方的一致，内核不替提供方改写。`range` 的 `from`、`to` 是带时区偏移的时刻（RFC 3339），`from` 含、`to` 不含；事件时间是 `date` 的表，内核按 slot 的时区把日子换成时刻再交给提供方；应答体至多 `limits.bytes` 再加 64 KiB。事件类表的行，时间字段没有值的不在任何范围里，不给；时间字段是 `date` 的表，一个日期在范围里，指它不早于 `from` 的日期、早于 `to` 的日期，两端各按自己带的偏移取日期（提供方不知道 slot 的时区，内核换算时已按它取了日界）：内核把每一端写成 slot 时区里那一天的零点、带 slot 时区在那一刻的偏移，比如 +08:00 的 12 月 1 日写 `2026-12-01T00:00:00+08:00`，不写成 UTC 的 `2026-11-30T16:00:00Z`（那样按自己的偏移取日期是 11 月 30 日）。`filtered` 每项 `{from?, to?, fields?, reason}`：给调用方过滤掉的业务时间段，`fields` 是扣下不给的字段（来源的条款只许给部分字段时），以及原因；字段的事写在 `fields`，不写进 `reason`。
+    - `POST read`：`{tenant, target, structure_version, caller, range?: {from?, to?}, fields, limits: {rows, bytes}}` → `{outcome: "rows", rows, filtered?, truncated?}`、`{outcome: "structure_unavailable", current_version}` 或 `{outcome: "target_not_found"}`。`rows` 每行是字段名到值的对象，按请求里的结构版本，至多 `limits.rows` 行；范围里的行比给的多、截在 `limits.rows` 或 `limits.bytes` 上时，`truncated` 写 `"rows"` 或 `"bytes"`，内核不把截过的应答当完整结果给出去；每行恰好是请求的 `fields`，一个不多、一个不少，提供方已不再有的字段给 `null`；值沿用契约的值写法（contract-types §1：`integer`、`decimal` 写十进制字符串，`quantity` 带单位，日期与时刻照契约的写法：`zoned_datetime` 照 contract-types §1.3 给出时的写法，到秒、毫秒不为 0 才写，偏移写 `±HH:MM`、UTC 写 `+00:00[UTC]`，方括号里是时区名），与读别的表时给调用方的一致，内核不替提供方改写。`range` 的 `from`、`to` 是带时区偏移的时刻（RFC 3339），`from` 含、`to` 不含；事件时间是 `date` 的表，内核按 slot 的时区把日子换成时刻再交给提供方；应答体至多 `limits.bytes` 再加 64 KiB。事件类表的行，时间字段没有值的不在任何范围里，不给；时间字段是 `date` 的表，一个日期在范围里，指它不早于 `from` 的日期、早于 `to` 的日期，两端各按自己带的偏移取日期（提供方不知道 slot 的时区，内核换算时已按它取了日界）：内核把每一端写成 slot 时区里那一天的零点、带 slot 时区在那一刻的偏移，比如 +08:00 的 12 月 1 日写 `2026-12-01T00:00:00+08:00`，不写成 UTC 的 `2026-11-30T16:00:00Z`（那样按自己的偏移取日期是 11 月 30 日）。缺省窗口在这种表上也是整日（契约「读外部只读表」），两端同样是 slot 时区里一天的零点。`filtered` 每项 `{from?, to?, fields?, reason}`：给调用方过滤掉的业务时间段，`fields` 是扣下不给的字段（来源的条款只许给部分字段时），以及原因；字段的事写在 `fields`，不写进 `reason`。
     - `POST catalog`：`{tenant, caller, targets: [{target, structure_version}]}` → `{outcome: "catalog", entries}`，每个请求的 `target` 恰好一项：`{target, rows?, earliest?, latest?}`（行数与最早、最晚的业务时间，RFC 3339 时刻，`earliest` 不晚于 `latest`），或给不了时 `{target, unavailable: true}`（`target` 不存在也是这一种）。这是给 `catalog` 的提示，不是数据：提供方可以用短时间的缓存回答。
     - `POST channels`：`{tenant, caller}` → `{outcome: "channels", channels}`，每项 `{channel, name, connected, last_sync?, failing?, connect_at?, tables}`（contract-types 8.7）。只限部分 Slot 的连接（`all_slots: false`），内核不调 `channels` 与 `channel_tables`。
     - `POST channel_tables`：`{tenant, channel, caller}` → `{outcome: "tables", tables}` 或 `{outcome: "not_found"}`；`tables` 每项是 `resolution` 的各项再加 `table` 与 `target`。
-    - 别的 HTTP 状态按上面几条：401、403 是密钥被拒，404、501 是不认识这个调用，429、5xx 是取不到；成功只认 200，其余状态都按应答不合形状处理。
+    - 别的 HTTP 状态按上面几条：401、403 是密钥被拒，404、501 是不认识这个调用，429、5xx 是取不到；成功只认 200，其余状态都按应答不合形状处理：重定向（3xx）不跟，请求与密钥只发往配置的地址。应答边到边读，超过上限就停，不先整个收下再量。
 - **服务间凭证**：两边配置同一个密钥（提供方的地址与密钥在服务器配置里），请求里带租户与调用方；提供方信任内核给的身份，靠的就是这个密钥。本机模式默认不配置提供方。
 
 ## 5. 服务层
@@ -712,7 +742,7 @@ interface AnchorStore {
 | 表 | 归哪个模块 | 丢了会怎样 | 第一版 |
 |---|---|---|---|
 | `meta`：存储格式版本、租户 ID、所有权 epoch（本机模式）、固定的会话设置、建出现有内部日期列所用的时区库版本、封存标记（服务器模式，一次导入换入期间才有） | `store` | epoch 丢了（本机模式；服务器模式不读它）：下次打开重新加 1。时区库版本丢了：按版本不同处理，本地重建内部日期列与受影响的派生分区。恢复次数不存在这里，一律取日志里最后一条"恢复"或"导入"事件（没有则为 0）；当前租户 ID 以最近一条创世或导入事件为准 | 有 |
-| `read_log`（一次读取一行：读取 ID、时刻、actor、任务、所见状态的位置、是否按记录时刻读的历史、读了什么、结构指纹、业务时间条件） | `audit` | 导出后读取历史不随行；纠错影响查不到之前的读取 | 有 |
+| `read_log`（一次读取一行：读取 ID、时刻、actor、任务、所见状态的位置、是否按记录时刻读的历史、读了什么、结构指纹、业务时间条件；读外部只读表时另记取回的行数 `fetched_rows`，格式 6 起） | `audit` | 导出后读取历史不随行；纠错影响查不到之前的读取 | 有 |
 | `read_log_rows`（一次读取读到的行与版本，状态类表一个实体一条；表级记录不带行） | `audit` | 同上 | 有 |
 | `last_read`（最近读到的 `ver`、`sv`、事项版本） | `audit` | 兜底从零开始：没带版本的写入报 `read_first` | 有 |
 | `possibly_affected` | `audit` | 之前读到旧值的连接实例不再收到提醒 | 有 |
@@ -1037,7 +1067,8 @@ interface AnchorStore {
   | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
   | `read_not_recorded` | 一次读的读取记录没能写进去，这次读不交出内容（§7「read_log 的持久性」） |
   | `sql_database_error` | 受限 SQL 的一条语句被数据库拒绝（只带 SQLSTATE） |
-  | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码） |
+  | `linked_catalog` | `catalog` 向外部只读表的提供方要概况时提供方有缺陷：`linked_problem`（`key_refused`、`answer_shape` 或 `provider_error`）；`catalog` 照常回答，概况标为取不到 |
+  | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码；外部只读表的提供方给回的东西用不了时另带 `linked_problem`：哪一项不对，取值固定（`answer_shape`、`provider_error`、`key_refused`、`no_fields`、`too_many_fields`、`field_name`、`duplicate_field`、`field_type`、`description`、`enum_without_values`、`enum_values`、`quantity_without_unit`、`decimal_without_scale`、`scale`、`time_type`、`time_field`、`no_structure_version`、`structure_version`、`default_window`），不带提供方的文字，§4「外部只读表的提供方」） |
   | `not_implemented` | 契约调用走到这一版没有做的路径，回 `not_in_this_version`（按结构写出的参数路径） |
   | `tool_result_observer_failed` | 观察工具结果的那一方出错（只在评测时有） |
   | `oauth.authorize_failed` | 授权页以没有处理的错误结束 |

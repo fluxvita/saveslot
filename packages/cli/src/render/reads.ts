@@ -136,6 +136,7 @@ function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
     );
   }
   if (k["computed_at_read"] === true) inline.push(t`computed when read, no ver`);
+  if (k["linked"] === true) inline.push(t`fetched from its provider, no ver`);
   const below: Line[] = [];
   for (const p of arr(k["premise_changed"])) {
     const x = obj(p);

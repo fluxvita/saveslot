@@ -4,9 +4,11 @@ import type {
   JsonValue,
   SchemaChangeRecord,
   SlotId,
+  TenantId,
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, compiledEventVersion } from "@fluxvita/saveslot-contract-core";
-import { ApplyError, applyEvents, eventsOf, internalDetailOf } from "../apply/index.ts";
+import { ApplyError, applyEvents, eventsOf, fold, internalDetailOf } from "../apply/index.ts";
+import { type LinkedProviders, NO_LINKED_PROVIDERS } from "../linked/index.ts";
 import {
   appendOperation,
   type EffectSlot,
@@ -15,6 +17,7 @@ import {
   restoresAt,
   restoresOf,
 } from "../log/index.ts";
+import { visibleSlots } from "../read/index.ts";
 import { evaluationRefusal, loadRsql, RULESET_VERSION } from "../rules/index.ts";
 import {
   changesByName,
@@ -40,6 +43,7 @@ import {
   tag,
   unusedSlotId,
 } from "./schema-common.ts";
+import { resolveDraftLinks } from "./schema-linked.ts";
 
 export type { SchemaChangeReceipt } from "./schema-change.ts";
 export { type SchemaChange, SchemaDraftError } from "./schema-common.ts";
@@ -128,6 +132,8 @@ export async function schemaDraft(
   store: TenantStore,
   ctx: OpsContext,
   params: unknown,
+  /** The providers of linked tables the deployment configures; none by default. */
+  opts: { readonly linked?: LinkedProviders } = {},
 ): Promise<SchemaDraftReceipt | SchemaChangeReceipt> {
   if (!isObject(params)) throw invalid("malformed", "");
   for (const k of Object.keys(params)) if (!PARAM_KEYS.has(k)) throw invalid("malformed", k);
@@ -154,23 +160,48 @@ export async function schemaDraft(
   // Rules are compiled by the restricted SQL parser: loaded only when the document has them.
   const tables = isObject(document) && Array.isArray(document["tables"]) ? document["tables"] : [];
   if (tables.some((t) => isObject(t) && own(t, "rule"))) await loadRsql();
+  // The request key, as the write's (04-contract §14).
+  const key =
+    explicit !== undefined
+      ? sha256(canonicalize(["idempotency", ctx.actor, explicit]))
+      : sha256(canonicalize([ctx.actor, task ?? null, content]));
+  const fingerprint = explicit !== undefined ? sha256(content) : undefined;
+  const window = explicit !== undefined ? ctx.idempotency_key_window : ctx.idempotency_window;
+  const since = new Date(Date.parse(ctx.now) - window).toISOString();
+  const keyed = (tx: ReadTx) =>
+    tx.query<{ op: unknown; fingerprint: string | null }>(
+      // The key's latest operation: one used again past its window keeps a row for each.
+      "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2 ORDER BY op DESC LIMIT 1",
+      [key, since],
+    );
+  // The linked tables it adds or re-points, resolved with their providers once, outside the write
+  // transaction (./schema-linked.ts); the slot's definition read first, to leave out those it has
+  // as they are. The compiler takes the resolutions, by each table's path. A request sent again
+  // (its key recorded) is answered with the first result below: its provider is not asked again.
+  const linked = tables.some((t) => isObject(t) && t["kind"] === "linked");
+  const sentBefore = linked && (await store.read(async (tx) => (await keyed(tx)).rows.length > 0));
+  const linkedResolutions =
+    linked && !sentBefore
+      ? await resolveDraftLinks({
+          document,
+          current:
+            changing && isObject(document) && typeof document["slot"] === "string"
+              ? await store.read(async (tx) => {
+                  const name = document["slot"] as string;
+                  return (await visibleSlots(tx, ctx.visibility)).find(
+                    (s) => fold(s.name) === fold(name),
+                  )?.compiled;
+                })
+              : undefined,
+          providers: opts.linked ?? NO_LINKED_PROVIDERS,
+          tenant: ctx.tenant as TenantId,
+          actor: ctx.actor,
+          visibility: ctx.visibility,
+        })
+      : new Map();
 
   return store.write(async (tx) => {
-    // The request key, as the write's (04-contract §14).
-    const key =
-      explicit !== undefined
-        ? sha256(canonicalize(["idempotency", ctx.actor, explicit]))
-        : sha256(canonicalize([ctx.actor, task ?? null, content]));
-    const fingerprint = explicit !== undefined ? sha256(content) : undefined;
-    const window = explicit !== undefined ? ctx.idempotency_key_window : ctx.idempotency_window;
-    const since = new Date(Date.parse(ctx.now) - window).toISOString();
-    const hit = (
-      await tx.query<{ op: unknown; fingerprint: string | null }>(
-        // The key's latest operation: one used again past its window keeps a row for each.
-        "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2 ORDER BY op DESC LIMIT 1",
-        [key, since],
-      )
-    ).rows[0];
+    const hit = (await keyed(tx)).rows[0];
     if (hit !== undefined) {
       if (explicit !== undefined && hit.fingerprint !== fingerprint)
         throw new SchemaDraftError(
@@ -200,6 +231,7 @@ export async function schemaDraft(
       const slot: EffectSlot = {};
       const changed = await draftChangeInTx(tx, ctx, {
         effect: slot,
+        linked: linkedResolutions,
         document: document as Record<string, unknown>,
         task: task ?? null,
         key:
@@ -213,7 +245,12 @@ export async function schemaDraft(
     }
 
     const slotId = await unusedSlotId(tx);
-    const result = compileNewSlot({ document, slotId: slotId as never, ...(await numbering(tx)) });
+    const result = compileNewSlot({
+      document,
+      slotId: slotId as never,
+      ...(await numbering(tx)),
+      linked: linkedResolutions,
+    });
     if (!result.ok) {
       const e = result.error;
       if (e.code === "validation_failed")
@@ -274,7 +311,8 @@ export async function schemaDraft(
       },
       {
         type: "schema.compiled",
-        // 2 when it uses the slot's description (09 §5.5), else 1 with the bytes it always had.
+        // 3 when the definition has a linked table or the change re-points one, else 2 when it uses
+        // the slot's description (09 §5.5), else 1 with the bytes it always had.
         v: compiledEventVersion(compiled, result.changes),
         slot: slotId,
         blocks: {

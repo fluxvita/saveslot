@@ -10,6 +10,7 @@ import type {
   RowId,
   Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { hasPhysicalTable } from "@fluxvita/saveslot-contract-core";
 import { tableMapOf, tightenedOf } from "../apply/convert.ts";
 import {
   contentThrough,
@@ -72,7 +73,13 @@ export function tablesToBuild(
   return next.tables
     .filter((t) => {
       const was = current.tables.find((x) => x.id === t.id);
-      return was !== undefined && was.physical.table !== t.physical.table && written.has(t.id);
+      return (
+        was !== undefined &&
+        hasPhysicalTable(was) &&
+        hasPhysicalTable(t) &&
+        was.physical.table !== t.physical.table &&
+        written.has(t.id)
+      );
     })
     .map((t) => t.id);
 }

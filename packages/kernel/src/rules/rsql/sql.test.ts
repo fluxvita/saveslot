@@ -3,7 +3,7 @@
 // case the spec names is a fixed test here (./sql-cases.fixture.ts, ./sql-positive.fixture.ts); the
 // properties over spellings and random statements are in ./sql.prop.test.ts.
 
-import { SQL_REASONS } from "@fluxvita/saveslot-contract-core";
+import { hasPhysicalTable, SQL_REASONS } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it, vi } from "vitest";
 import { ExprTyper } from "./analyze.ts";
 import { convertQuery } from "./convert.ts";
@@ -147,11 +147,14 @@ describe("names that do not resolve: `unknown_name`", () => {
   it("says the name as the caller wrote it, and no physical name", () => {
     expect(refusal("SELECT * FROM Pg_Class")).toMatchObject({ node: "pg_class" });
     const all = JSON.stringify(refusal("SELECT * FROM nosuch"));
-    for (const t of healthSchema().tables) expect(all).not.toContain(t.physical.table);
+    for (const t of healthSchema().tables.filter(hasPhysicalTable))
+      expect(all).not.toContain(t.physical.table);
   });
 
   it("never lets a physical name or an internal one reach the caller", () => {
-    const physical = healthSchema().tables.map((t) => t.physical.table);
+    const physical = healthSchema()
+      .tables.filter(hasPhysicalTable)
+      .map((t) => t.physical.table);
     for (const c of REFUSED) {
       if (physical.some((p) => c.sql.includes(p))) continue;
       const r = check(stmt(c));
