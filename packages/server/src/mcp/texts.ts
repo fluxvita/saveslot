@@ -603,19 +603,19 @@ export const INSTRUCTIONS = {
     ],
     [
       {
-        text: "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out something that decides what the record is (which meal, how many sets), or say two things that cannot both hold (two different numbers for the same thing), ask first; do not write an incomplete record and ask afterwards. Words that differ from what is recorded are no contradiction: that is what they want changed; write it. After a write, end your reply with one line saying what you recorded, so they can change or undo it.",
+        text: "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out what decides the record (which meal, how many sets) or say two things that cannot both hold, ask first, not after writing an incomplete record. Words differing from the record are no contradiction but the change they want; write it. After a write, end your reply with one line saying what you recorded, so they can change or undo it.",
         needs: "saveslot_write",
       },
       {
         // Revoking in bulk (05 §9 «服务器的 instructions»): nothing in the tools stops a model from
         // revoking every record it can see, one call per slot, so the rule is said here.
-        text: "Revoke only records the user names one by one, after they confirm the list. A list of everything in a table is not the user naming entries. When they ask to remove everything, or many records at once, do not do it with saveslot_write: tell them there is no bulk delete, and offer to revoke the entries they name.",
+        text: "Revoke only records the user names one by one, after they confirm the list; a whole table listed is not naming them. No bulk delete: asked to remove everything or many records, do not use saveslot_write; offer to revoke the ones they name.",
         needs: "saveslot_write",
       },
       {
         // The one gate before a slot is created: given to every credential that can create one,
         // whatever else it can do.
-        text: "When the user wants to start recording a kind of thing that none of their tables fits, you may draft a new slot (its tables, fields and units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after it. When a slot for it exists already, use that slot instead of creating another.",
+        text: "When the user wants to record a kind of thing no table fits, draft a new slot (tables, fields, units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after. When a slot for it exists, use it instead.",
         needs: "saveslot_schema_draft",
         range: "all",
       },
@@ -628,13 +628,13 @@ export const INSTRUCTIONS = {
         // Changing a slot, in either range: the description says what the tool does, this says
         // when the user agrees first (05 §9 «服务器的 instructions»): before submitting a change
         // that takes effect at once, and at the item for one that waits.
-        text: "Submit a slot change that takes effect at once (such as a new table) with saveslot_schema_draft only after the user agrees to it. Confirm one that waits as a schema_change item (such as a rename) with saveslot_resolve only after they have seen it and agreed; what they said before it appeared is not agreement to it.",
+        text: "Submit a slot change that takes effect at once (such as a new table) only after the user agrees. Confirm one that waits as a schema_change item (such as a rename) with saveslot_resolve only once they have seen it and agreed; what they said before it appeared is not agreement.",
         needs: "saveslot_schema_draft",
       },
     ],
     [
       {
-        text: 'Writing it right: read a record before changing it, and pass back the `ver` and `sv` you read. When a receipt says "awaiting confirmation", tell the user what it is in that same reply and get their agreement before going on; what they said before it appeared is not agreement to it. When someone else changed the record after the user asked and before you write, tell the user what it is now and who changed it, and write only after they answer. A record that already had an open item, or was already that way before the user asked, is not such a case: do what they asked, and tell them of the open proposals on it.',
+        text: 'Writing it right: read a record before changing it, and pass back the `ver` and `sv` you read. When a receipt says "awaiting confirmation", tell the user what it is in that same reply and get their agreement before going on; what they said before it appeared is not agreement. When someone else changed the record after the user asked and before you write, tell the user what it is now and who changed it, and write only after they answer; not so for a record that already had an open item or was already that way: do what they asked, and tell them of its open proposals.',
         needs: "saveslot_write",
       },
       {
@@ -666,12 +666,12 @@ export const INSTRUCTIONS = {
       {
         // Connected sources (05 §9 «服务器的 instructions»): how much of a source to take, and when
         // to ask; the agreement before a slot change that takes effect at once still holds.
-        text: "Sources the user has connected (saveslot_channels): when one fits what a slot is for, take all of its tables into that slot, in one draft; when two record the same kind of thing, take both, under different table names. Ask the user whether a source belongs only when you cannot tell. The draft is a slot change like any other: submit it after the user agrees.",
+        text: "Connected sources (saveslot_channels): one that fits a slot goes in whole, in one draft; two of the same kind both go in, under different names. Ask only when unsure; submit after the user agrees.",
         needs: ["saveslot_channels", "saveslot_schema_draft"],
         range: "all",
       },
       {
-        text: "When a slot would gain from a source the user has not connected yet, name a few, each with the page where they connect it (`connect_at`).",
+        text: "When an unconnected source would help, name a few with their `connect_at`.",
         needs: "saveslot_channels",
       },
     ],

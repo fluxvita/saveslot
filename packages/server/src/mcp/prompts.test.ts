@@ -53,6 +53,24 @@ const TOOLSETS = {
     "saveslot_schema_draft",
     "saveslot_delete",
   ],
+  // The default scopes where a provider of linked tables is configured.
+  defaultLinked: [
+    "saveslot_catalog",
+    "saveslot_query",
+    "saveslot_history",
+    "saveslot_pending",
+    "saveslot_write",
+    "saveslot_resolve",
+    "saveslot_schema_draft",
+    "saveslot_channels",
+  ],
+  readOnlyLinked: [
+    "saveslot_catalog",
+    "saveslot_query",
+    "saveslot_history",
+    "saveslot_pending",
+    "saveslot_channels",
+  ],
 } as const satisfies Record<string, readonly ToolName[]>;
 const tools = (k: keyof typeof TOOLSETS) => new Set<ToolName>(TOOLSETS[k]);
 
@@ -80,18 +98,21 @@ const SCOPES: readonly Scope[] = [
   "saveslot.delete",
 ];
 const scopeCombinations = (): { label: string; listed: ReadonlySet<ToolName> }[] =>
-  Array.from({ length: 1 << SCOPES.length }, (_, mask) => {
-    const scopes = SCOPES.filter((_, i) => (mask & (1 << i)) !== 0);
-    const principal: Principal = {
-      kind: "connection",
-      actor: `ci_${"0".repeat(26)}`,
-      scopes,
-      visibility: { kind: "all" },
-    };
-    const listed = new Set<ToolName>(toolsFor(principal).map((t) => t.name));
-    if (scopes.includes("saveslot.delete")) listed.add("saveslot_delete");
-    return { label: scopes.join("+") || "none", listed };
-  });
+  // With and without a provider of linked tables configured (saveslot_channels listed or not).
+  [false, true].flatMap((linked) =>
+    Array.from({ length: 1 << SCOPES.length }, (_, mask) => {
+      const scopes = SCOPES.filter((_, i) => (mask & (1 << i)) !== 0);
+      const principal: Principal = {
+        kind: "connection",
+        actor: `ci_${"0".repeat(26)}`,
+        scopes,
+        visibility: { kind: "all" },
+      };
+      const listed = new Set<ToolName>(toolsFor(principal, { linked }).map((t) => t.name));
+      if (scopes.includes("saveslot.delete")) listed.add("saveslot_delete");
+      return { label: `${scopes.join("+") || "none"}${linked ? " (linked)" : ""}`, listed };
+    }),
+  );
 
 describe("instructions: the text of each kind of credential (golden)", () => {
   it.each([
@@ -99,6 +120,13 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     ["read only", "instructions-read-only.txt", "readOnly", TWO, false],
     ["read and create slots", "instructions-read-schema.txt", "readSchema", TWO, false],
     ["every tool", "instructions-every-tool.txt", "every", TWO, false],
+    [
+      "default scopes, a provider of linked tables configured",
+      "instructions-linked.txt",
+      "defaultLinked",
+      TWO,
+      false,
+    ],
     ["no slot, every tool", "instructions-no-slots-schema.txt", "every", [], false],
     ["no slot, no schema tool", "instructions-no-slots.txt", "readWrite", [], false],
     ["no slot in its range", "instructions-no-slots-scoped.txt", "every", [], true],
@@ -116,6 +144,22 @@ describe("instructions: the text of each kind of credential (golden)", () => {
       "untrusted-data-N",
     );
     await expect(text).toMatchFileSnapshot(golden(file));
+  });
+
+  it("the connected-sources guidance only with saveslot_channels, the slot part only with saveslot_schema_draft and every slot (05 §9)", () => {
+    const guidance = "Connected sources (saveslot_channels):";
+    const unconnected = "When an unconnected source would help";
+    const linked = instructionsFor(tools("defaultLinked"), TWO, { scoped: false });
+    expect(linked).toContain(guidance);
+    expect(linked).toContain(unconnected);
+    const plain = instructionsFor(tools("default"), TWO, { scoped: false });
+    expect(plain).not.toContain(guidance);
+    expect(plain).not.toContain(unconnected);
+    // Without saveslot_schema_draft, or with a range of some slots: no taking a source into a slot.
+    const readOnly = instructionsFor(tools("readOnlyLinked"), TWO, { scoped: false });
+    expect(readOnly).not.toContain(guidance);
+    expect(readOnly).toContain(unconnected);
+    expect(instructionsFor(tools("defaultLinked"), TWO, { scoped: true })).not.toContain(guidance);
   });
 
   it("more slots than fit: within the limit in code points, the rest counted (golden)", async () => {
@@ -208,12 +252,11 @@ describe("instructions: the text of each kind of credential (golden)", () => {
   });
 
   it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {
-    const rule = "Revoke only records the user names one by one, after they confirm the list.";
-    const bulk =
-      "When they ask to remove everything, or many records at once, do not do it with saveslot_write";
+    const rule = "Revoke only records the user names one by one, after they confirm the list";
+    const bulk = "asked to remove everything or many records, do not use saveslot_write";
     // Listing a whole table and taking one "revoke these" per table empties everything in a few
     // replies, so a whole-table list is said not to be naming.
-    const wholeTable = "A list of everything in a table is not the user naming entries.";
+    const wholeTable = "a whole table listed is not naming them";
     for (const set of ["default", "readWrite", "every"] as const) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(tools(set), TWO, { scoped });
@@ -227,7 +270,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).not.toContain("Revoke only");
         expect(text).not.toContain("bulk delete");
-        expect(text).not.toContain("naming entries");
+        expect(text).not.toContain("not naming them");
       }
     }
   });
