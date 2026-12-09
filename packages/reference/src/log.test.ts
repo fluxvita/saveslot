@@ -66,6 +66,7 @@ const del = (op: number, id: string, sources: string[]): LogEntry => ({
   sources,
 });
 const cancel = (op: number, id: string): LogEntry => ({ kind: "cancel", op, id });
+const given = (value: string) => ({ mode: "given" as const, value });
 
 // #11 9 (s15); #13 9.5 (s16); #15 10 with the version before #13: a candidate.
 const conflict: Op[] = [
@@ -121,7 +122,80 @@ describe("operations after a deletion are judged on the state it leaves", () => 
   });
 });
 
+/**
+ * An undo of #20 that awaits confirmation (high impact): #30 was written over the interval #20
+ * revoked, its interval citing S29. Deleting S29, or #30's value S30, makes the undo take effect.
+ */
+const awaitingUndo = [
+  {
+    kind: "write",
+    op: 10,
+    event: 11,
+    valid: { from: given("2026-11-05"), to: { mode: "open" } },
+    fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+    acknowledge: ["overwrite"],
+    validSources: ["S10"],
+  },
+  {
+    kind: "revoke",
+    op: 20,
+    event: 21,
+    seen: 10,
+    valid: { from: given("2026-11-01"), to: given("2026-11-07") },
+    validSources: ["S20"],
+    seenCurrent: true,
+  },
+  {
+    kind: "write",
+    op: 30,
+    event: 31,
+    valid: { from: given("2026-11-01"), to: given("2026-11-07") },
+    fields: { f2: { value: "2", sources: ["S30"] } },
+    validSources: ["S29"],
+  },
+  {
+    kind: "undo",
+    op: 33,
+    event: 34,
+    target: 20,
+    includeLater: true,
+    seen: 32,
+    acknowledge: ["overwrite"],
+  },
+] as unknown as LogEntry[];
+
 describe("cancellation", () => {
+  it("an undo awaiting confirmation keeps its write's index for the existence it restores, across a cancelled deletion", () => {
+    // 09 §5.7: an original item keeps its index and, once a contribution again, is reused, never
+    // numbered anew; 09 §5.9 `deletion.cancelled`: an item the cancelled deletion restated is
+    // restated again as it is after the cancellation. The undo's write gives its restored existence
+    // as index 0, awaiting; a deletion that makes it take effect, its cancellation and a later
+    // deletion that does again all say index 0.
+    const log: LogEntry[] = [
+      ...awaitingUndo,
+      // The interval of #30 deleted: the undo takes effect.
+      del(36, "pi_7777777777777777", ["S29"]),
+      cancel(38, "pi_7777777777777777"),
+      // The revoke's own source deleted: nothing left for the undo to take back.
+      del(39, "pi_8888888888888888", ["S20"]),
+      cancel(41, "pi_8888888888888888"),
+      // #30's value deleted: the undo takes effect again.
+      del(42, "pi_9999999999999999", ["S30"]),
+    ] as unknown as LogEntry[];
+    const existence = (n: number) =>
+      evaluateLog(STATE, log.slice(0, n))
+        .final.items.filter((x) => x.event === 34 && x.target === "existence")
+        .map((x) => `${x.k} ${x.status} ${x.content.kind}`);
+    expect([4, 5, 6, 7, 8, 9].map(existence)).toEqual([
+      [],
+      ["0 applied restore"],
+      [],
+      ["0 dropped noValue"],
+      [],
+      ["0 applied restore"],
+    ]);
+  });
+
   it("restores the conflict item the deletion superseded", () => {
     const steps = evaluateLog(STATE, [
       ...conflict,
@@ -259,6 +333,33 @@ describe("kept in effect at a cancellation", () => {
     w,
     cancel(20, "pi_a"),
   ];
+
+  it("an undo a deletion made take effect goes back to awaiting, though a grace-period write saw it", () => {
+    // As the kernel's `keptBy`: only a write or a revoke is kept in effect, an undo's write-back
+    // goes back and the undo awaits again. The specification has not settled whether an undo's
+    // write-back is kept (03-deletion «撤回与宽限期»); in this version a cancellation after a
+    // grace-period write on the row is refused (07-scope «0.4.0 起提供的撤回删除»:
+    // `ops_after_deletion`), so this case is not reached through the operations.
+    const g: WriteOp = {
+      kind: "write",
+      op: 37,
+      event: 38,
+      seen: 36,
+      valid: { from: { mode: "given", value: d("11-01") }, to: { mode: "open" } },
+      fields: { f3: { value: "b", sources: ["S37"] } },
+    };
+    const run = evaluateLog(STATE, [
+      ...awaitingUndo,
+      del(36, "pi_7777777777777777", ["S29"]),
+      g,
+      cancel(39, "pi_7777777777777777"),
+    ]);
+    const step = run.steps.at(-1);
+    expect(step?.refused).toBeFalsy();
+    expect(step?.keptEffective).toEqual([]);
+    expect(run.final.reverts.map((r) => `${r.op} ${r.status}`)).toEqual(["33 awaiting"]);
+    expect(run.final.items.filter((x) => x.event === 34)).toEqual([]);
+  });
 
   it("a grace-period write on another field counts", () => {
     const y: WriteOp = {

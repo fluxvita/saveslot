@@ -1229,6 +1229,68 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  it.runIf(isState)(
+    "an undo awaiting confirmation keeps its write's index across a cancelled deletion (fixed sample)",
+    async () => {
+      // A soak counterexample: write #10 from 11-05; revoke #20 over 11-01..11-07; write #30 over
+      // the same stretch, its interval citing a source of its own; an undo of #20 with
+      // `include_later`, awaiting confirmation (high impact), whose write gives the restored
+      // existence as index 0. Deleting #30's interval source makes the undo take effect; that
+      // deletion cancelled, deleting #30's value does again. The restored existence is index 0 throughout
+      // (09 §5.7: an original item keeps its index, never numbered anew), in the store and in the
+      // reference evaluator alike.
+      await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-11-05" }, to: { mode: "open" } },
+            fields: {
+              f2: { value: "1", sources: ["S10"] },
+              f3: { value: "a", sources: ["S10"] },
+            },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "revoke",
+            op: 20,
+            event: 21,
+            seen: 10,
+            valid: {
+              from: { mode: "given", value: "2026-11-01" },
+              to: { mode: "given", value: "2026-11-07" },
+            },
+            validSources: ["S20"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            valid: {
+              from: { mode: "given", value: "2026-11-01" },
+              to: { mode: "given", value: "2026-11-07" },
+            },
+            fields: { f2: { value: "2", sources: ["S30"] } },
+          },
+          {
+            kind: "resolve",
+            op: 40,
+            event: 41,
+            decision: "take_candidate",
+            candidates: [31],
+            take: 31,
+            unit: "existence",
+          },
+        ] as unknown as Op[],
+        [{ after: 1380385034, pick: 0, kind: "undo", flag: 7, focus: true }] as never,
+        [18, 2],
+        1494186234,
+      );
+    },
+  );
+
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     await fc.assert(
       fc.asyncProperty(

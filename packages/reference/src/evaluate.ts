@@ -288,6 +288,8 @@ class Replay {
   readonly regs = new Map<string, Registration[]>();
   readonly reverts: RevertResult[] = [];
   readonly revertRecords = new Map<OpNumber, RevertEntry[]>();
+  /** An undo awaiting confirmation: the items its write gives, as `assignIndices` numbers them. */
+  readonly awaitingWritten = new Map<OpNumber, Item[]>();
   readonly revertStatus = new Map<OpNumber, RevertResult["status"]>();
   readonly rejectedRevoked = new Set<OpNumber>();
   readonly mergeBases = new Map<OpNumber, { mergeBase: OpNumber }>();
@@ -2416,6 +2418,23 @@ class Replay {
     });
     this.revertStatus.set(n, status);
     if (!this.revertRecords.has(n)) this.revertRecords.set(n, [...record]);
+    if (status === "awaiting") {
+      // An undo awaiting confirmation: its write.base gives its items, awaiting, under the indices
+      // they would have in effect. They are not contributions now, but those indices are the
+      // write's own (09 §5.7: an original item keeps its index and, once a contribution again, is
+      // reused, never numbered anew), so they are recorded with the write (`recordOp`).
+      const groups = new Map<string, Item[]>();
+      for (const it of fresh) {
+        const key = etKey(it.event, it.target);
+        groups.set(key, [...(groups.get(key) ?? []), it]);
+      }
+      this.awaitingWritten.set(
+        n,
+        [...groups.values()].flatMap((g) =>
+          g[0] === undefined ? [] : this.assignIndices(g[0].event, g[0].target, g),
+        ),
+      );
+    }
     if (status !== "applied") return;
     // Step 7: no write-back when nothing in R is still a contribution or every range is empty.
     for (const { key, reg } of registrations)
@@ -2637,6 +2656,9 @@ class Replay {
     // Items as last given that are no longer items and were not deleted: `dropped`.
     {
       const present = new Set(this.items.map(refKey));
+      // An undo still awaiting confirmation: its items are given, awaiting, not dropped.
+      for (const [op, xs] of this.awaitingWritten)
+        if (this.revertStatus.get(op) === "awaiting") for (const x of xs) present.add(refKey(x));
       // Every index the log has given: one given only by a cancelled deletion was restated as
       // dropped by the cancellation.
       for (const [et, hist] of this.rec.history) {
@@ -2709,7 +2731,11 @@ class Replay {
     const rec = this.rec;
     rec.judged.add(o.op);
     const groups = new Map<string, Item[]>();
-    for (const x of this.items) {
+    const awaiting = (this.awaitingWritten.get(o.op) ?? []).map((x) => ({
+      ...x,
+      status: "awaiting" as const,
+    }));
+    for (const x of [...this.items, ...awaiting]) {
       if (x.op !== o.op) continue;
       const key = etKey(x.event, x.target);
       groups.set(key, [...(groups.get(key) ?? []), x]);
@@ -2756,6 +2782,17 @@ class Replay {
    */
   recordLatest(by: string, cancelled?: string): void {
     const groups = new Map<string, Item[]>();
+    // The replay's items only: an undo still awaiting confirmation gives no item here, so a block
+    // a deletion restates for it (`awaitingWritten`, awaiting) is not added to the history, nor an
+    // index of it a deletion restates as dropped (one that merges two of its items into one).
+    // Under an index its write gave, that changes nothing this evaluator gives while no deletion
+    // carried out has removed the write-time block: the index lands by that block
+    // (`assignIndices`), and a dropped entry is skipped there anyway (`latestBlocks`). Once one has,
+    // `assignIndices` falls back to the block as last given, which the history lacks here. Under
+    // an index its write did not give, a later cancellation would not list that index as dropped
+    // nor count it as used; but such a deletion numbers the (event, target) anew, which this
+    // version refuses (07-scope «0.4.0 起提供的隐私删除»: `item_numbered_anew`), so no history
+    // compared with the kernel has one.
     for (const x of this.items) {
       const key = etKey(x.event, x.target);
       groups.set(key, [...(groups.get(key) ?? []), x]);
@@ -3732,7 +3769,16 @@ function cancelDeletion(
     // prevent this, it is not protected either), every item in effect before the cancellation,
     // and not so without this deletion. Kept when, besides, a baseline write saw a version not
     // earlier than the operation from which every item has been in effect (`effectiveSince`).
+    // Only a write or a revoke is kept here, as the kernel's `keptBy` has it: an undo's
+    // write-back goes back with the cancellation. The specification has not settled whether an
+    // undo's write-back is kept in effect (03-deletion «撤回与宽限期» counts an undo as a write);
+    // it is settled before the refusal below is lifted. In this version the rule does not show: a
+    // cancellation is refused whole when an affected row was written or decided on after the
+    // deletion (07-scope «0.4.0 起提供的撤回删除»: `ops_after_deletion`), so `kept_effective` is
+    // always empty, for an undo's write-back as for any write.
+    const writer = ops.find((o) => o.event === event);
     const madeEffective =
+      (writer?.kind === "write" || writer?.kind === "revoke") &&
       atWrite.length > 0 &&
       !atWrite.every((x) => effective(x.status)) &&
       allEffective(preCancel.statusOf(event, target)) &&
