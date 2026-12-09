@@ -689,3 +689,65 @@ describe("a business time condition, the order and the pages", () => {
     T,
   );
 });
+
+describe("a revoke taken away, its gap since restored by a write of one field", () => {
+  // A revoke with an interval and its own words; a later write of `amount` over its gap (it awaits
+  // confirmation, being high impact, and is confirmed); the revoke's words then deleted, pending.
+  // `note` keeps no value over the revoke's stretch, in a cell no contribution gives, and the
+  // revoke's own cell is gone. The revoke's days are its content (03-deletion «撤销分两种»): only
+  // it states them, so they are not given (03-deletion «版本表»: an end of a stretch cut by a revoke
+  // goes with that revoke's interval).
+  const revokedThenFilled = async (fillTo: string) => {
+    const a = await w("5000 from october, a note", {
+      intent: "insert",
+      valid_from: "2026-10-01",
+      set: { amount: "5000", note: "n" },
+    });
+    const entity = a.ops[0].target.entity as string;
+    const r = await w("DELETED none from 11-10 to 11-20", {
+      intent: "revoke",
+      entity,
+      ver: a.ops[0].ver,
+      valid_from: "2026-11-10",
+      valid_to: "2026-11-20",
+    });
+    await confirmFirst(
+      await w("6000 from 11-05", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: "2026-11-05",
+        valid_to: fillTo,
+        set: { amount: "6000" },
+      }),
+    );
+    const at = await s.store.read(async (tx) =>
+      Number((await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events")).rows[0]?.op),
+    );
+    await deleteSource("DELETED none from 11-10 to 11-20");
+    return { entity, at };
+  };
+
+  it(
+    "the gap filled whole: neither of the revoke's days is given",
+    async () => {
+      const { entity, at } = await revokedThenFilled("2026-11-25");
+      const r = await asOf(entity, at);
+      expect(daysIn(r)).not.toContain("2026-11-10");
+      expect(daysIn(r)).not.toContain("2026-11-20");
+      expect(r.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "the gap filled in part: the revoke's start is not given",
+    async () => {
+      const { entity, at } = await revokedThenFilled("2026-11-15");
+      const r = await asOf(entity, at);
+      expect(daysIn(r)).not.toContain("2026-11-10");
+      expect(r.partially_deleted).toBe(true);
+    },
+    T,
+  );
+});
