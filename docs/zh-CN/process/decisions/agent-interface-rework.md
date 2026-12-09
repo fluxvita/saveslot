@@ -9,7 +9,7 @@
 1. **三层分开写。** 工具描述只写契约（做什么、收什么、效果、返回什么），用固定的几行格式；选用指引（什么问题用哪个工具）与行为规则（什么时候先问、别人看得到时怎么用）集中在 `instructions`，规则编号、每条只写一次。
 2. **一个工具一件事，但不过度拆分。** 拆的判据是效果不同、定位目标的方式不同、或模型选它的判断不同；只是同一件事的变体就不拆。9 个工具变为 21 个。
 3. **名字是「组_动作」，组名用单数名词，与 CLI 命令同构**：`record_write` 对应 `saveslot record write`。去掉 `saveslot_` 前缀。
-4. **「先征得同意」由通用规则约束**：规则按工具描述里固定措辞的 `Effect:` 行判断；当场生效且之后没有确认步骤、或撤不回的三个工具另带一行 `Precondition:`，给不交出 `instructions` 的宿主留一道闸。注解照 MCP 的定义如实填写，不当作同意的开关。
+4. **「先征得同意」由通用规则约束**：规则按工具描述里固定措辞的 `Effect:` 行判断；当场生效且之后没有确认步骤、或撤不回的工具（`slot_create`、`slot_change`、`deletion_apply`，以及 `artifact_delete`）另带一行 `Precondition:`，给不交出 `instructions` 的宿主留一道闸。注解照 MCP 的定义如实填写，不当作同意的开关。
 5. **不可信边界改为每行一层**：`query` 与 `as_of` 的一行里，各值按 JSON 写、合在一个边界里；行 ID、`ver` 与 saveslot 自己的标记仍在边界外。编号从 128 位改为 64 位。
 6. **所有配置的输入 schema 用同一种方言**：不用 `additionalProperties`、`prefixItems`、类型列表、`oneOf`，对象数组里不再嵌对象数组。服务端对参数的校验不放松。
 7. **CLI 只按 Agent 的需要设计**：命令与 MCP 工具一一对应（例外列明），写入类命令收与 MCP 相同的 JSON 参数。只有用户会话能做的操作，范围不变。
@@ -70,7 +70,7 @@
 
 写工具与 `pending_resolve` 的 `idempotentHint` 照旧为 true（服务端幂等），所有工具的 `openWorldHint` 为 false。
 
-- **组与动作**：`record`（lookup、read、sql、write、undo、upsert）、`history`（show、as_of、changes）、`slot`（list、describe、definition、create、change）、`source`（find、get）、`pending`（list、show、resolve）、`deletion`（preview、apply）。组名用单数：它表达的是概念，与表名用单数同理。`history` 单独成组：它是单独的契约操作，回答的是「怎么变成这样」。`lookup` 归进 `record`：单独一个 `lookup` 放进任何 MCP 都说得通。按来源键写入叫 `upsert` 而不叫 `sync`：它是插入或更新，不是触发一次同步。多词的动作用 `_` 连接，CLI 写作 `-`（`as_of` / `as-of`）。后续工具同此：`artifact_list`、`artifact_get`、`artifact_save`、`artifact_delete`（#475），`extraction_claim`、`extraction_submit`。
+- **组与动作**：`record`（lookup、read、sql、write、undo、upsert）、`history`（show、as_of、changes）、`slot`（list、describe、definition、create、change）、`source`（find、get）、`pending`（list、show、resolve）、`deletion`（preview、apply）。组名用单数：它表达的是概念，与表名用单数同理。`history` 单独成组：它是单独的契约操作，回答的是「怎么变成这样」。`lookup` 归进 `record`：单独一个 `lookup` 放进任何 MCP 都说得通。按来源键写入叫 `upsert` 而不叫 `sync`：它是插入或更新，不是触发一次同步。多词的动作用 `_` 连接，CLI 写作 `-`（`as_of` / `as-of`）。后续工具同此：Artifact 一组（#475）是 `artifact_blocks`、`artifact_list`、`artifact_get`、`artifact_create`、`artifact_update`、`artifact_delete`，细节由 Artifact 的规格定；它的工具，读的也一样，只在凭证有 `saveslot.artifact` 时列出（工具要的 scope 比契约上读操作要的 `saveslot.read` 窄，记在 05 §2「MCP 与契约的差异」）。抽取：`extraction_claim`、`extraction_submit`。
 - **拆分**：
   - 写入拆成三个，因为定位目标的方式不同：`record_write` 按行或实体与 `ver`，`record_undo` 按操作号，`record_upsert` 按来源键、不带 `ver`。撤销留在 `record_write`：它与更正定位相同、效果相同，模型做的是同一个判断（「这条记录要怎么改」）。
   - **前提与证据放在请求顶层**，避免对象数组嵌套：`premises: [{op, table, row | entity | entity_key, fields, ver, valid_at | valid_from, valid_to}]`，`op` 是它所属的 op 的下标；证据照旧是顶层的 `evidence`，op 用 `evidence_refs` 引用。insert、update、correct 照契约都能带前提，重申与清除的写法照契约。op 级的证据（#365）用同样的办法加。
@@ -85,7 +85,7 @@
 <一句话：对什么做什么>
 Use for: <用户意图或场景>. Not for: <情形> → <工具>.
 Effect: <固定措辞之一>
-[Precondition: <只有三个工具带>]
+[Precondition: <只有第 4 节列出的工具带>]
 Returns: <要点>
 <至多 3 条关键语义；只属于某个参数的细节放进那个参数的说明>
 ```
@@ -100,12 +100,15 @@ Returns: <要点>
 | no-confirm | `Takes effect at once; no confirmation follows.` | `slot_create` |
 | no-confirm-or-waits | `Some changes take effect at once with no confirmation; the rest wait for the user's decision, as the receipt says.` | `slot_change` |
 | for-good | `Removes data for good after 24 hours; until then pending_resolve can restore it.` | `deletion_apply` |
+| view-save | `Saves a new revision of the view; the slot's records are not changed; an earlier revision can be restored.` | `artifact_create`、`artifact_update` |
+| view-delete | `Deletes the view and all its revisions for good; the slot's records are not changed.` | `artifact_delete` |
 
-`Precondition:` 行只在三个工具上出现：
+`Precondition:` 行只在当场生效、之后没有确认步骤或撤不回的工具上出现：
 
 - `slot_create`：用户看过表、字段与单位并同意，或者用户在看得到模板各表的地方自己挑了这个模板，或者用户要一个空 slot（与 #652 一致：模型选的、推断的模板，或挑选时没看到它有哪些表的，仍要先给草稿）。
 - `slot_change`：用户看过这次改动并同意。
 - `deletion_apply`：用户看过预览并同意。
+- `artifact_delete`：用户要求删除这个视图，或看过它的名字并同意。
 
 参数说明一句话写清做什么、什么时候必须给、最常见的误用。每个工具都带、计入预算的：`task` 的隐私提示（短标签，不含用户的话或数据，05 §1）；读工具的结果上限（36,000 字节，长表先按时段读，05 §3）。共用的形状只在一处写全：`evidence` 的各字段写在 `record_write`，其他收证据的工具写「same shape as record_write `evidence`」。
 
@@ -164,7 +167,7 @@ skill（一个目录，里面是带描述头的 `SKILL.md`，可附参考文件�
 ## 6. 同意的约束与证据
 
 - **证据**：对照配置（宿主不交出 `instructions`）下，`schema_draft` 的描述只写事实时，Claude 8 次里 7 次在用户同意之前就提交；描述里保留行为要求时 0 次（10-evals 第 15.2 节）。所以当场生效、之后没有确认步骤、或撤不回的工具，不能只靠 `instructions` 里的规则。
-- **做法**：三个这样的工具带 `Precondition:`；其余写工具靠 R3 与要用户决定的回执里的指引（服务端在这类情形下本来就进待确认，这一道一直在）；注解照 MCP 的定义填，写入工具一律 `destructiveHint: true`（false 的定义是只做增量的修改，覆盖、撤销、回退都不是），宿主自带的确认框照旧弹出。`slot_create` 只新增，标 false。
+- **做法**：这样的工具（第 4 节列出的四个）带 `Precondition:`；其余写工具靠 R3 与要用户决定的回执里的指引（服务端在这类情形下本来就进待确认，这一道一直在）；注解照 MCP 的定义填，写入工具一律 `destructiveHint: true`（false 的定义是只做增量的修改，覆盖、撤销、回退都不是），宿主自带的确认框照旧弹出。`slot_create` 只新增，标 false。
 - **与 05 §4.3 的关系**：两处例外（`schema_draft`、`delete` 的描述各保留一条行为要求）换成 `Precondition:` 行，覆盖 `slot_create`、`slot_change`、`deletion_apply`；「两道闸要保持比别的句子重」照旧成立，第 12 节的评测证明不弱于现在。
 
 ## 7. 不可信边界
@@ -200,7 +203,7 @@ skill（一个目录，里面是带描述头的 `SKILL.md`，可附参考文件�
 ## 8. 输入 schema、预算与配置
 
 - **方言**：所有配置渲染出的输入 schema 只用一个严格的函数格式接受的构造：不用 `additionalProperties`、`prefixItems`、类型列表（可空写成唯一的非空类型）、`oneOf`；对象数组里不再嵌对象数组。服务端对参数的校验不放松（元组仍按对校验），所以 schema 写得宽不等于检查放宽。
-- **预算**：按第 3、4 节写出 21 个工具的完整定义实测：默认 scope 6,494 token（现状 9,237，−30%）；只读 3,611；全部 scope 6,662。其中 `record_lookup` 是新增的能力。`task` 在 21 个工具上都有，说明缩成一句之后合计约 320。**默认 scope 合计 6,500 是硬上限**，由测试守住：重写时补回该说的话超出了，就在别处压缩，不抬上限；抬上限要在 PR 里说明哪句话必须说、为什么别处压不出来。每个工具另有上限：重写后的实测值加 10%。设备读数记汇总这类做法从描述移进 R2 与 skill。
+- **预算**：按第 3、4 节写出 21 个工具的完整定义实测：默认 scope 6,494 token（现状 9,237，−30%）；只读 3,611；全部 scope 6,662。其中 `record_lookup` 是新增的能力。`task` 在 21 个工具上都有，说明缩成一句之后合计约 320。**两个口径各有硬上限**，由测试守住：命令行签发的默认 scope（read、write、schema）合计 ≤ 6,500；OAuth 授权时不请求 scope 的默认（全部 scope，含 `saveslot.delete` 与 `saveslot.artifact`）合计 ≤ 7,700，其中 Artifact 一组 ≤ 1,000。重写时补回该说的话超出了，就在别处压缩，不抬上限；抬上限要在 PR 里说明哪句话必须说、为什么别处压不出来。每个工具另有上限：重写后的实测值加 10%。设备读数记汇总这类做法从描述移进 R2 与 skill。
 - **固定配置**（#431、#432，按客户端选用的配置）：本决定之后，它与默认配置的差别只剩：`instructions` 固定、不带 slot 清单；工具集固定，不随 scope 变化；要用户决定的回执只给事实与可用的下一步；`evidence` 可选、只收来源的短注。schema 方言、写入工具不嵌套、`record_sql` 写明受限的方言、`slot_definition` 的名字，两种配置相同。
 
 ## 9. CLI
