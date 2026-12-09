@@ -346,6 +346,96 @@ describe("a derived rule over a linked table", () => {
   );
 
   it(
+    "query, a definition changed between the first look and the read so that the table now needs a fetch: handle_expired",
+    async () => {
+      const TASKS = {
+        name: "tasks",
+        kind: "base",
+        description: "one row per task",
+        time: { type: "none" },
+        fields: [{ name: "n", type: "integer", description: "how many" }],
+      };
+      await schemaDraft(
+        s.store,
+        ctx(),
+        document(
+          [
+            RUNS,
+            SLEEP_TABLE,
+            TASKS,
+            derived("done", "SELECT count(n) AS n FROM tasks", ["n"], "none"),
+          ],
+          1,
+        ),
+        { linked: providers },
+      );
+      // The store, its first read (the table's first look) followed by changes, each a draft
+      // confirmed: a table dropped, then one of its name added that needs a fetch (a derived table
+      // over the linked table; a linked table).
+      // Each change confirmed: the slot's version one more (the cases above leave it at 2).
+      let sv = 2;
+      const change = async (tables: unknown[], extra: Record<string, unknown> = {}) => {
+        const d = (await schemaDraft(
+          s.store,
+          ctx(),
+          { document: { ...document(tables, sv).document, ...extra } },
+          { linked: providers },
+        )) as Any;
+        if (d.outcome === "pending")
+          await resolve(s.store, ctx(), {
+            id: d.item.id,
+            decision: "confirm",
+            item_ver: d.item.item_ver,
+          } as never);
+        sv += 1;
+      };
+      const afterFirstRead = (then: () => Promise<void>) => {
+        let first = true;
+        return new Proxy(s.store, {
+          get(target, key, receiver) {
+            if (key !== "read") return Reflect.get(target, key, receiver);
+            return async (f: (tx: never) => Promise<unknown>) => {
+              const r = await target.read(f as never);
+              if (first) {
+                first = false;
+                await then();
+              }
+              return r;
+            };
+          },
+        });
+      };
+      const read = (store: typeof s.store, table: string) =>
+        refused(query(store, ctx(), { table }, undefined, { linked: providers }));
+      const dropThenAdd = (name: string, table: unknown) => async () => {
+        await change([], { drop_tables: [name] });
+        await change([table]);
+      };
+      expect(
+        await read(
+          afterFirstRead(
+            dropThenAdd("done", derived("done", "SELECT count(minutes) AS n FROM sleep", ["n"])),
+          ),
+          "done",
+        ),
+      ).toMatchObject({ code: "handle_expired", detail: { reason: "definition_changed" } });
+      expect(
+        await read(
+          afterFirstRead(
+            dropThenAdd("tasks", {
+              ...SLEEP_TABLE,
+              name: "tasks",
+              description: "tasks, from the watch",
+            }),
+          ),
+          "tasks",
+        ),
+      ).toMatchObject({ code: "handle_expired", detail: { reason: "definition_changed" } });
+    },
+    T,
+  );
+
+  it(
     "the definitions changed between the fetch and the rule: handle_expired, definition_changed",
     async () => {
       answer = async () => {

@@ -433,15 +433,38 @@ export async function query(
   const { result, entry } = await measured(
     store,
     params,
-    (tx, p) =>
-      queryInTx(tx, {
+    async (tx, p) => {
+      // Resolved again in this transaction: a definition changed since the first look may make
+      // the table one whose rows are fetched first (a linked table, or a derived table now over
+      // one): handle_expired, as any definition changed after the fetch (04-contract «读外部只读表»).
+      if (isObj(params)) {
+        const slots = await visibleSlots(tx, ctx.visibility);
+        if (slots.some((s) => s.compiled.tables.some((t) => t.kind === "linked"))) {
+          const now = await resolveTableAt(tx, params["table"], "table", slots).catch(
+            () => undefined,
+          );
+          const fetchedFirst =
+            now !== undefined &&
+            (now.table.kind === "linked" ||
+              (now.table.kind === "derived" &&
+                computedAtRead(now.table) &&
+                linkedReadBy(now.table, now.slot.compiled.tables).length > 0));
+          if (fetchedFirst)
+            throw new ReadError("handle_expired", "the table's definition changed", {
+              reason: "definition_changed",
+              param: "table",
+            } as never);
+        }
+      }
+      return queryInTx(tx, {
         actor: ctx.actor,
         task: ctx.task,
         now: ctx.now,
         visibility: ctx.visibility,
         params: p,
         read: newReadId(),
-      }),
+      });
+    },
     (r) => r.rows.length,
     fit,
   );
