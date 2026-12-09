@@ -50,7 +50,7 @@ Linux 上 `saveslot` 这个包需要 glibc。Alpine 这类 musl 发行版（包�
 
 ## 2. Agent 怎么连
 
-Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具的一种通用协议，Claude Code、Codex 这类 Agent 都支持）。接上以后，Agent 的工具列表里会多出 saveslot 的一组工具。工具名是"组_动作"：组是 saveslot 里的一类东西，动作写在后面（`record_write` 是往记录里写）。宿主显示时会带上服务名，所以名字本身不带前缀。
+Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具的一种通用协议，Claude Code、Codex 这类 Agent 都支持）。接上以后，Agent 的工具列表里会多出 saveslot 的一组工具。工具名是"组_动作"：组是 saveslot 里的一类东西，动作写在后面，与 CLI 的命令一一对应（`record_write` 就是 `saveslot record write`）。宿主显示时会带上服务名，所以名字本身不带前缀。
 
 ### 工具
 
