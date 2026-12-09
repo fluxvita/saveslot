@@ -27,7 +27,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize } from "@fluxvita/saveslot-contract-core";
 import type { ReadBuffer, ReadEntry } from "../audit/index.ts";
-import { stateFromCells, targetDelta } from "../delta/index.ts";
+import { sameValue, stateFromCells, targetDelta } from "../delta/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
@@ -460,9 +460,18 @@ export async function changesInTx(
       }
     } else {
       for (const f of t.fields) {
-        const list = st.segments.flatMap((g) => {
+        // The field's own stretches: neighbouring segments with the same value run together, as
+        // any entry's do (a segment of another field's change is not an end of this one's).
+        const runs: { v: FieldValue; from: string; to: string | null }[] = [];
+        for (const g of st.segments) {
           const v = g.values[f.id] ?? null;
-          const a = v === null ? undefined : side(v);
+          if (v === null) continue;
+          const last = runs.at(-1);
+          if (last !== undefined && last.to === g.from && sameValue(last.v, v)) last.to = g.to;
+          else runs.push({ v, from: g.from, to: g.to });
+        }
+        const list = runs.flatMap((g) => {
+          const a = side(g.v);
           // Each end judged as any entry's, on the side at c (03-deletion «版本表»).
           return a === undefined
             ? []

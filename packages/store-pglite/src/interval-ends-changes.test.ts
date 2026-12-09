@@ -2175,3 +2175,50 @@ describe("changes: a revoke over no existence, a removed write starting at its d
     T,
   );
 });
+
+describe("changes: an executed deletion's entry at c, a field unchanged where another changes", () => {
+  it(
+    "a field's stretches at c run together where its value does not change",
+    async () => {
+      // 5000 and a note "x" from 11-05; the note "y" from 11-07 (kept); 4000 for 11-05..11-09
+      // (DEL1), deleted and the deletion executed. At c `amount` is 5000 from 11-05 on: one
+      // stretch, as any entry gives a field's (04-contract «`changes` 与已执行的删除抹掉的段»). 11-07
+      // is the note's change only; it is no end of `amount`'s.
+      const a = await w("5000 and a note from 11-05", {
+        intent: "insert",
+        valid_from: "2026-11-05",
+        set: { amount: "5000", note: "x" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const n = await w("a note y from 11-07", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-07",
+        set: { note: "y" },
+      });
+      await w("DEL1 4000 for 11-05 to 11-09", {
+        intent: "update",
+        entity,
+        ver: n.ops[0].ver,
+        valid_from: "2026-11-05",
+        valid_to: "2026-11-09",
+        set: { amount: "4000" },
+      });
+      const d1 = await deleteSource("DEL1 4000 for 11-05 to 11-09");
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: d1.deletion.id,
+        now: ctx().now,
+      });
+      const c = d1.seq as number;
+      const atC = ((await changesSince(0)).changes as Any[]).filter((e) => e.seq === c);
+      expect(atC).toHaveLength(1);
+      expect(atC[0].fields.amount).toEqual([
+        { after: "5000", valid: { valid_from: "2026-11-05", valid_to: null } },
+      ]);
+      expect(atC[0].fields.note).toHaveLength(2);
+    },
+    T,
+  );
+});
