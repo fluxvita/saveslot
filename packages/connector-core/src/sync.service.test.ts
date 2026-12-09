@@ -138,10 +138,13 @@ async function issue(slots?: string[]): Promise<{ token: string; id: string }> {
 
 /** The service as the core reaches it: down while `down` is set; every write it is sent, counted. */
 let down = false;
+/** Set: each write waits for it before it reaches the service. */
+let writesWait: Promise<void> | undefined;
 const sent: { key: string | null; ops: number }[] = [];
 const toService: typeof fetch = async (input, init) => {
   if (down) throw new Error("the service is unreachable");
   if (init?.method === "POST" && pathOf(input) === "/v1/writes") {
+    await writesWait;
     const body = JSON.parse(String(init.body)) as { ops: unknown[] };
     sent.push({ key: new Headers(init.headers).get("idempotency-key"), ops: body.ops.length });
   }
@@ -169,6 +172,7 @@ function coreOn(db: TestDatabase): ConnectorCore {
 
 beforeEach(async () => {
   down = false;
+  writesWait = undefined;
   sent.length = 0;
   synced = [];
   errors = [];
@@ -1119,5 +1123,50 @@ describe("forgetting an account with subscriptions", () => {
     await core.catchUp();
     expect(sent).toEqual([]);
     expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+  });
+});
+
+describe("forgetting a source account with subscriptions", () => {
+  it("stops their syncs, gives their service connections, and leaves the rows already synced in the slot", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    expect(await core.forgetSourceAccount("acc_ada", sourceAccount)).toEqual({
+      connections: [sub.connection],
+    });
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
+    sent.length = 0;
+    await core.catchUp();
+    expect(sent).toEqual([]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+  });
+
+  it("returns only once a sync of this process under way has sent its batch", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    let letGo = () => {};
+    writesWait = new Promise<void>((r) => {
+      letGo = r;
+    });
+    // A write starts a sync, which reads its batch and waits to send it.
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    await new Promise((r) => setTimeout(r, 100));
+    let forgotten = false;
+    const forgetting = core.forgetSourceAccount("acc_ada", sourceAccount).finally(() => {
+      forgotten = true;
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(forgotten).toBe(false);
+    letGo();
+    await forgetting;
+    // The batch it had read went out before the call returned; nothing comes after.
+    expect(sent.map((w) => w.ops)).toEqual([1]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+    sent.length = 0;
+    await core.idle();
+    await core.catchUp();
+    expect(sent).toEqual([]);
   });
 });

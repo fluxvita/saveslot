@@ -29,10 +29,10 @@ if (url === "") {
 const SCHEMA = `connector_core_test_${process.pid}`;
 
 /**
- * A pool whose next commit, once `hold` is called, waits until it is let go: a write that is slow
- * to commit. `held` resolves when that commit has been reached.
+ * A pool whose next commit (or next statement `at` picks), once `hold` is called, waits until it is
+ * let go: a write that is slow to commit. `held` resolves when that statement has been reached.
  */
-function gatedPool(pool: pg.Pool) {
+function gatedPool(pool: pg.Pool, at: (sql: string) => boolean = (sql) => sql === "commit") {
   let armed = false;
   let reached = () => {};
   let release = () => {};
@@ -48,7 +48,7 @@ function gatedPool(pool: pg.Pool) {
       const client = await pool.connect();
       return {
         async query(sql: string, params?: unknown[]) {
-          if (armed && sql === "commit") {
+          if (armed && at(sql)) {
             armed = false;
             reached();
             await gate;
@@ -171,6 +171,111 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
     });
     // The watch's write waited for the phone's to commit: one write at a time per source account.
     expect(watchDoneFirst).toBe(false);
+  });
+  it("forgetting a source account waits for a write into it under way, and removes what it wrote", async () => {
+    const gate = gatedPool(pool);
+    const core: ConnectorCore = createConnectorCore({
+      database: pgPoolDatabase(gate.gated),
+      schema: SCHEMA,
+      key: KEY,
+      saveslot: { baseUrl: "http://saveslot.test/", fetch: fakeService().fetch },
+    });
+    await core.migrate();
+    const phone = await connected(core, "acc_forget", "inst_phone");
+    gate.hold();
+    const writing = write(core, phone.token, [nightOp("late", { minutes: 400 })]);
+    await gate.held;
+    let forgotten = false;
+    const forgetting = core.forgetSourceAccount("acc_forget", phone.sourceAccount).then((r) => {
+      forgotten = true;
+      return r;
+    });
+    await Promise.race([forgetting, new Promise((r) => setTimeout(r, 500))]);
+    const forgottenFirst = forgotten;
+    gate.release();
+    await writing;
+    expect(await forgetting).toEqual({ connections: [] });
+    expect(forgottenFirst).toBe(false);
+    const { rows } = await pool.query<{ n: number }>(
+      `select count(*)::int as n from ${SCHEMA}.records where source_account_id = $1`,
+      [phone.sourceAccount],
+    );
+    expect(rows).toEqual([{ n: 0 }]);
+    expect(await core.sources("acc_forget")).toEqual([]);
+  });
+  it("forgetting an account and one of its source accounts at once: one waits for the other, no deadlock", async () => {
+    // forgetAccount held after it deleted the subscriptions, before it deletes the source accounts.
+    const gate = gatedPool(pool, (sql) =>
+      sql.startsWith(`delete from ${SCHEMA}.source_accounts where account`),
+    );
+    const core: ConnectorCore = createConnectorCore({
+      database: pgPoolDatabase(gate.gated),
+      schema: SCHEMA,
+      key: KEY,
+      saveslot: { baseUrl: "http://saveslot.test/", fetch: fakeService().fetch },
+    });
+    await core.migrate();
+    const phone = await connected(core, "acc_both", "inst_phone");
+    await pool.query(
+      `insert into ${SCHEMA}.subscriptions (id, account, source_account_id, source_slot, source_table, fields,
+         target_slot, target_table, kernel_connection, kernel_token, created_at)
+       values ('sb_both', 'acc_both', $1, 'health', 'sleep', '["minutes"]', 'life', 'sleep', 'kc_both', 'sealed', now())`,
+      [phone.sourceAccount],
+    );
+    gate.hold();
+    const all = core.forgetAccount("acc_both");
+    await gate.held;
+    let oneDone = false;
+    const one = core.forgetSourceAccount("acc_both", phone.sourceAccount).finally(() => {
+      oneDone = true;
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    const oneWaited = !oneDone;
+    gate.release();
+    expect(await all).toEqual({ connections: ["kc_both"] });
+    await expect(one).rejects.toMatchObject({ status: 404, extra: { reason: "source_account" } });
+    expect(oneWaited).toBe(true);
+  });
+
+  it("a subscription made while a source account is forgotten waits for it and fails, rather than going unreported", async () => {
+    // forgetSourceAccount held after it deleted the subscriptions, before it deletes the source account.
+    const gate = gatedPool(pool, (sql) =>
+      sql.startsWith(`delete from ${SCHEMA}.source_accounts where id`),
+    );
+    const core: ConnectorCore = createConnectorCore({
+      database: pgPoolDatabase(gate.gated),
+      schema: SCHEMA,
+      key: KEY,
+      saveslot: { baseUrl: "http://saveslot.test/", fetch: fakeService().fetch },
+    });
+    await core.migrate();
+    const phone = await connected(core, "acc_late_sub", "inst_phone");
+    gate.hold();
+    const forgetting = core.forgetSourceAccount("acc_late_sub", phone.sourceAccount);
+    await gate.held;
+    // As `subscribe` inserts it, on another connection.
+    let inserted = false;
+    const inserting = pool
+      .query(
+        `insert into ${SCHEMA}.subscriptions (id, account, source_account_id, source_slot, source_table, fields,
+           target_slot, target_table, kernel_connection, kernel_token, created_at)
+         values ('sb_late', 'acc_late_sub', $1, 'health', 'sleep', '["minutes"]', 'life', 'sleep', 'kc_late', 'sealed', now())`,
+        [phone.sourceAccount],
+      )
+      .finally(() => {
+        inserted = true;
+      });
+    await new Promise((r) => setTimeout(r, 500));
+    const insertWaited = !inserted;
+    gate.release();
+    // Not inserted, so not removed by the cascade with its connection given to no one.
+    expect(await forgetting).toEqual({ connections: [] });
+    await expect(inserting).rejects.toMatchObject({ code: "23503" });
+    expect(insertWaited).toBe(true);
+    const { rows } = await pool.query(
+      `select id from ${SCHEMA}.subscriptions where id = 'sb_late'`,
+    );
+    expect(rows).toEqual([]);
   });
   it("migrates once when several processes start together on an empty schema", async () => {
     const schema = `${SCHEMA}_m`;

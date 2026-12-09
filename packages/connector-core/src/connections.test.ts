@@ -362,3 +362,154 @@ describe("forgetting an account", () => {
     await expect(core.forgetAccount("acc_nobody")).resolves.toEqual({ connections: [] });
   });
 });
+
+describe("forgetting a source account", () => {
+  /** Rows per table, of one source account (through its subscriptions where a table has no column for it). */
+  const countsOf = async (sourceAccount: string) => {
+    const out: Record<string, number> = {};
+    const bySource = (t: string) =>
+      `select count(*)::int as n from connector_core.${t} where source_account_id = $1`;
+    const bySubscription = (t: string) =>
+      `select count(*)::int as n from connector_core.${t} x join connector_core.subscriptions s
+         on s.id = x.subscription_id where s.source_account_id = $1`;
+    const queries: Record<string, string> = {
+      source_accounts:
+        "select count(*)::int as n from connector_core.source_accounts where id = $1",
+      connections: bySource("connections"),
+      layouts: bySource("layouts"),
+      layout_tables: bySource("layout_tables"),
+      records: bySource("records"),
+      idempotency: `select count(*)::int as n from connector_core.idempotency i
+        join connector_core.connections c on c.id = i.connection_id where c.source_account_id = $1`,
+      subscriptions: bySource("subscriptions"),
+      row_map: bySubscription("row_map"),
+      skipped: bySubscription("skipped"),
+    };
+    for (const [t, sql] of Object.entries(queries)) {
+      const { rows } = await pg.query<{ n: number }>(sql, [sourceAccount]);
+      out[t] = rows[0]?.n ?? -1;
+    }
+    return out;
+  };
+  const everything = {
+    source_accounts: 1,
+    connections: 1,
+    layouts: 1,
+    layout_tables: 1,
+    records: 1,
+    idempotency: 1,
+    subscriptions: 1,
+    row_map: 1,
+    skipped: 1,
+  };
+  const nothing = Object.fromEntries(Object.keys(everything).map((k) => [k, 0]));
+
+  /** A subscription on a source account, with a row synced and a record set aside. */
+  const subscribed = async (
+    id: string,
+    account: string,
+    sourceAccount: string,
+    kernelConnection: string | null,
+  ) => {
+    await pg.query(
+      `insert into connector_core.subscriptions (id, account, source_account_id, source_slot, source_table, fields,
+         target_slot, target_table, kernel_connection, kernel_token, created_at)
+       values ($1, $2, $3, 'health', 'sleep', '["minutes"]', 'sleep', 'sleep', $4, 'sealed', now())`,
+      [id, account, sourceAccount, kernelConnection],
+    );
+    await pg.query(`insert into connector_core.row_map values ($1, '["n1"]', 'r_1', 'v1')`, [id]);
+    await pg.query(
+      `insert into connector_core.skipped values ($1, '["n2"]', 1, 'invalid_argument', 'refused', now())`,
+      [id],
+    );
+  };
+
+  it("removes it and everything kept for it, and nothing of the account's other sources or another account's", async () => {
+    const phone = await connected(core, "acc_ada");
+    const watch = await connected(core, "acc_ada", "inst_watch");
+    expect(watch.sourceAccount).toBe(phone.sourceAccount);
+    const mail = await connected(core, "acc_ada", "inst_mail", "mailbox");
+    const bo = await connected(core, "acc_bo");
+    await write(core, phone.token, [nightOp("n1")], "run-1");
+    await write(core, mail.token, [nightOp("n1")], "run-1");
+    await write(core, bo.token, [nightOp("n1")], "run-1");
+    await subscribed("sb_phone", "acc_ada", phone.sourceAccount, "kc_phone");
+    // One made by an earlier build, without its service connection's ID: nothing to give back.
+    await subscribed("sb_phone_old", "acc_ada", phone.sourceAccount, null);
+    await subscribed("sb_mail", "acc_ada", mail.sourceAccount, "kc_mail");
+    await subscribed("sb_bo", "acc_bo", bo.sourceAccount, "kc_bo");
+    expect(await countsOf(phone.sourceAccount)).toEqual({
+      ...everything,
+      connections: 2,
+      subscriptions: 2,
+      row_map: 2,
+      skipped: 2,
+    });
+
+    expect(await core.forgetSourceAccount("acc_ada", phone.sourceAccount)).toEqual({
+      connections: ["kc_phone"],
+    });
+    expect(await countsOf(phone.sourceAccount)).toEqual(nothing);
+    expect(await countsOf(mail.sourceAccount)).toEqual(everything);
+    expect(await countsOf(bo.sourceAccount)).toEqual(everything);
+    // Its credentials stop working, all of them; the other source's goes on.
+    for (const token of [phone.token, watch.token]) {
+      expect(await call(core, "GET", "/v1/slots/health", { token })).toEqual(UNAUTHENTICATED);
+      expect(
+        await call(core, "POST", "/v1/writes", { token, body: { ops: [nightOp("n9")] } }),
+      ).toEqual(UNAUTHENTICATED);
+    }
+    expect((await call(core, "GET", "/v1/slots/health", { token: mail.token })).status).toBe(200);
+    expect((await core.sources("acc_ada")).map((s) => [s.id, s.records])).toEqual([
+      [mail.sourceAccount, 1],
+    ]);
+    expect((await core.connections("acc_ada")).map((c) => c.id)).toEqual([mail.connection]);
+    expect((await core.subscriptions("acc_ada")).map((s) => s.id)).toEqual(["sb_mail"]);
+    await expect(
+      core.records("acc_ada", phone.sourceAccount, { slot: "health", table: "sleep" }),
+    ).rejects.toMatchObject({ status: 404, extra: { reason: "source_account" } });
+    expect((await core.sources("acc_bo"))[0]?.records).toBe(1);
+    expect((await core.subscriptions("acc_bo")).map((s) => s.id)).toEqual(["sb_bo"]);
+  });
+
+  it("is not_found when made again, with nothing left to revoke", async () => {
+    const { sourceAccount } = await connected(core);
+    await subscribed("sb_phone", "acc_ada", sourceAccount, "kc_phone");
+    expect(await core.forgetSourceAccount("acc_ada", sourceAccount)).toEqual({
+      connections: ["kc_phone"],
+    });
+    await expect(core.forgetSourceAccount("acc_ada", sourceAccount)).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+      extra: { reason: "source_account" },
+    });
+    await expect(core.forgetSourceAccount("acc_ada", "sa_no_such")).rejects.toMatchObject({
+      status: 404,
+      extra: { reason: "source_account" },
+    });
+  });
+
+  it("cannot forget another account's source account", async () => {
+    const ada = await connected(core, "acc_ada");
+    await write(core, ada.token, [nightOp("n1")], "run-1");
+    await subscribed("sb_ada", "acc_ada", ada.sourceAccount, "kc_ada");
+    await expect(core.forgetSourceAccount("acc_bo", ada.sourceAccount)).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+      extra: { reason: "source_account" },
+    });
+    expect(await countsOf(ada.sourceAccount)).toEqual(everything);
+    expect((await call(core, "GET", "/v1/slots/health", { token: ada.token })).status).toBe(200);
+  });
+
+  it("leaves a source that connects again empty, under a new source account", async () => {
+    const before = await connected(core);
+    await write(core, before.token, [nightOp("n1")]);
+    await core.forgetSourceAccount("acc_ada", before.sourceAccount);
+    const after = await connected(core);
+    expect(after.sourceAccount).not.toBe(before.sourceAccount);
+    expect((await core.sources("acc_ada")).map((s) => [s.id, s.records])).toEqual([
+      [after.sourceAccount, 0],
+    ]);
+  });
+});

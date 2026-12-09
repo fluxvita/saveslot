@@ -26,6 +26,7 @@ connector-core is a **library, not a service**. A host server creates it, mounts
 - [Install](#install)
 - [Set it up in a host](#set-it-up-in-a-host)
 - [Connect a connector](#connect-a-connector)
+- [Disconnect, or forget a source](#disconnect-or-forget-a-source)
 - [What a connector reports](#what-a-connector-reports)
 - [Show a source's records](#show-a-sources-records)
 - [Names in people's languages](#names-in-peoples-languages)
@@ -121,6 +122,38 @@ await sdk.revoke(deletedRecords);
 ```
 
 The credential stops working when the host calls `disconnect`, or connects the same installation again. Either way every call answers **`401 unauthenticated`**, whatever the reason, and the SDK does not retry it: the host signs the person in again and connects again for a new credential. A phone that syncs in the background stops and tells the person the next time the app is open.
+
+## Disconnect, or forget a source
+
+Ending a connection and removing what a source reported are two calls; the host chooses by its own data policy, per source:
+
+```ts
+// Stops one connection: its credential answers 401. The source account, its records and its
+// subscriptions stay: connecting again goes on from them.
+await core.disconnect(account, connection.id);
+
+// Removes the source account and everything kept for it, in one transaction.
+// 1. Its subscriptions' service connections, kept by the host first: they are given only once.
+const kept = (await core.subscriptions(account))
+  .filter((s) => s.sourceAccount === connection.sourceAccount && s.connection !== null)
+  .map((s) => s.connection as string);
+await saveForRevocation(kept);
+// 2. Forget.
+const { connections } = await core.forgetSourceAccount(account, connection.sourceAccount);
+// 3. Revoke them all, those kept first and those returned.
+for (const id of new Set([...kept, ...connections])) await revokeServiceConnection(id); // the host's own call to the service
+```
+
+`forgetSourceAccount` removes the source account's connections (every installation's credential answers 401 from then on), its layouts, records and idempotency keys, and the subscriptions that take from it, with the records they set aside. It gives the service connections of those subscriptions, which the host must revoke, as with `unsubscribe`. A write into the source account under way finishes first and is removed with the rest.
+
+- **Revoke in this order.** The connections are returned once: a call made again is `404`, and the source account's subscriptions are gone, so a host that crashed, or whose revocation failed, after the call would have nothing left to name them by, and they would stay valid on the service. Read them from `subscriptions` first and keep them, then forget, then revoke both lists together, as in the example. A subscription made by an earlier build has no connection recorded (`connection: null`): it is removed with its token, and there is nothing for the host to revoke for it.
+- The data already synced into a slot is not affected: it is the slot's own data now, which the person manages in the slot. Do not tell people the slot's copy was deleted when a source was forgotten.
+- **When syncing stops.** The call waits for this process's syncs of those subscriptions, so none of its batches lands after it returns. A sync under way in another process holds no lock while it calls the service: a batch it has already read can still land until the host has revoked the returned connections. Once they are revoked, nothing more is synced.
+- It cannot be undone: what connector-core kept for the source is gone.
+- Only the account's own source accounts: another account's is `404 not_found` (`reason: source_account`), and nothing is removed.
+- Called again for a source account already removed, it is `404 not_found` (`reason: source_account`).
+- Calls on the same source account at the same time: a `subscribe` fails with the database's foreign key error, after the target table was made (revoke the service connection issued for it); a `connect` fails the same way; a connector's write authenticated just before gets `404 unknown_table`. None of them leaves anything behind.
+- Connecting the same source again makes a new source account, with nothing in it.
 
 ## What a connector reports
 
@@ -295,6 +328,7 @@ sequenceDiagram
 | `catchUp()` | Syncs every subscription that is behind; clears expired idempotency keys. |
 | `idle()` | Waits for the syncs under way (tests, shutdown). |
 | `forgetAccount(account)` | Deletes everything kept for the account: connections, records, subscriptions. `{ connections }`: the service connections of its subscriptions, to revoke. |
+| `forgetSourceAccount(account, sourceAccount)` | Deletes one source account of the account and everything kept for it: connections, layouts, records, the subscriptions that take from it. `{ connections }`: those subscriptions' service connections, to revoke. `404` when it is not the account's or is already deleted ([Disconnect, or forget a source](#disconnect-or-forget-a-source)). |
 
 ### Helpers
 
