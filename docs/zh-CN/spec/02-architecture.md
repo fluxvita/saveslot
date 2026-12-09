@@ -1043,6 +1043,7 @@ interface AnchorStore {
   | `tenant_drop_waited` | 移除 slot 时删表等不到锁，放弃了这次移除（§7「删表有等待上限」） |
   | `tenant_seal_lifted` | 打开租户时解除了一个没有导入为它负责的封存（§8「跨进程的占有」） |
   | `tenant_close_failed` | 关闭一个租户的某一步失败（`step`），租户留着、下次再试 |
+  | `high_water_not_advanced` | 吊销或改范围已提交，锚点的高水位没能推进到它的 `seq`（`tenant`、`code`）；留给关闭时推进、下次打开时纠正（§8「锚点存储」） |
   | `tenant_staging_left` | 导入留下的暂存库在打开租户时没能删掉，下次打开再试 |
   | `residue_cleanup_not_done` | 一次残留清理没成（§7「物理删除按时执行」）：`tenant`、`why`（`snapshot_timeout`、`horizon_unreadable`、`lock_timeout` 或 `purge_permission`）、`from`（自哪条墓碑起）、`next_at`（下次什么时候试，缺授权时没有）；等待超时另有 `holders`（挡着它的持有者：会话的库与 pid、两阶段事务的库与 GID、复制槽的名字与库，读得到时带开始时刻），视图读不到另有 `view` 与 `sql_state`，等锁超时另有 `step`（超时的语句是哪一步的），缺授权另有 `step`（一开头就拒绝时是 `grants`）与 `missing`（缺的各项，逗号隔开） |
   | `tenant_format_too_new` | 租户的存储比这个进程认得的新（§7「锁与格式核对」） |
