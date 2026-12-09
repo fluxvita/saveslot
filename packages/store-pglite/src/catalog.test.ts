@@ -568,6 +568,59 @@ describe("profile (04-contract §10 «`catalog`»)", () => {
   });
 });
 
+describe("list with include_profiles (04-contract §10 «`catalog`»)", () => {
+  const listed = (r: Record<string, unknown>) =>
+    Object.fromEntries(
+      (r["slots"] as { tables: { table: string; profile?: unknown }[] }[]).flatMap((x) =>
+        x.tables.map((t) => [t.table, t.profile]),
+      ),
+    );
+
+  it("each table with its profile, as the table level gives it; without it, the answer as before", async () => {
+    await w([expense("2026-11-03"), expense("2026-11-01")]);
+    await w([{ intent: "insert", table: "settings", set: { key: "a" } }]);
+    const withProfiles = listed(await c({ include_profiles: true }));
+    expect(withProfiles).toEqual(await profiles(["expenses", "accounts", "settings"]));
+    expect(withProfiles["expenses"]).toEqual({
+      rows: 2,
+      time_range: { from: "2026-11-01", to: "2026-11-03" },
+    });
+    // Without it, or with false: no profile at all.
+    for (const params of [{}, { include_profiles: false }]) {
+      const r = await c(params);
+      expect(Object.values(listed(r))).toEqual([undefined, undefined, undefined]);
+    }
+  });
+
+  it("only the tables in the visible range, counted as at the table level", async () => {
+    await w([expense("2026-11-01")]);
+    await w([{ intent: "insert", table: "settings", set: { key: "a" } }]);
+    const only = { kind: "scoped", slots: [{ slot: SLOT, tables: [{ table: "t1" }] }] };
+    expect(listed(await c({ include_profiles: true }, { visibility: only }))).toEqual({
+      expenses: { rows: 1, time_range: { from: "2026-11-01", to: "2026-11-01" } },
+    });
+  });
+
+  it("paged as without it, the profiles of the page's tables only", async () => {
+    const p1 = await c({ include_profiles: true, limit: 2 });
+    expect(Object.keys(listed(p1))).toEqual(["expenses", "accounts"]);
+    const p2 = await c({ include_profiles: true, limit: 2, position: p1["next_position"] });
+    expect(Object.keys(listed(p2))).toEqual(["settings"]);
+    expect(listed(p2)["settings"]).toEqual({ rows: 0 });
+  });
+
+  it("include_profiles not a boolean: malformed; not taken at the table or schema level", async () => {
+    expect(await refused({ include_profiles: "yes" })).toEqual({
+      code: "invalid_argument",
+      reason: "malformed",
+      param: "include_profiles",
+    });
+    expect(
+      await refused({ level: "table", tables: ["expenses"], include_profiles: true }),
+    ).toMatchObject({ code: "invalid_argument", reason: "malformed", param: "include_profiles" });
+  });
+});
+
 describe("schema", () => {
   it("gives the slot's document from its definition, IDs and base_version filled, and the policy", async () => {
     const r = await c({ level: "schema", slot: "ledger" });

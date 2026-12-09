@@ -818,7 +818,7 @@ Iterate on the number of calls, parameter errors and token usage.
 
 | Endpoint | Operation | Query parameters / request body | Required scope | Success status code |
 |---|---|---|---|---|
-| `GET /v1/slots` | `catalog` (`list`) | `limit`, `cursor` | `saveslot.read` | 200 |
+| `GET /v1/slots` | `catalog` (`list`) | `limit`, `cursor`, `include_profiles` (with `true`, each table carries its `profile`) | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}` | `catalog` (`list`, this slot only) | `limit`, `cursor` | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/schema` | `catalog` (`schema`) | `draft` | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables/{table}`, `GET /v1/tables/{table}` | `catalog` (`table`, one table) | — | `saveslot.read` | 200 |

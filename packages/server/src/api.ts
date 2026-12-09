@@ -375,7 +375,9 @@ function queryParams(search: URLSearchParams): Obj {
     out[key] =
       (key === "limit" || key === "after_seq") && /^(0|[1-9][0-9]{0,8})$/.test(v)
         ? Number(v)
-        : (key === "include_revoked" || key === "include_pending_deletion") &&
+        : (key === "include_revoked" ||
+              key === "include_pending_deletion" ||
+              key === "include_profiles") &&
             (v === "true" || v === "false")
           ? v === "true"
           : key === "tables"

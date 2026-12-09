@@ -175,7 +175,7 @@ export interface CatalogSchemaResult {
 export type CatalogResult = CatalogListResult | CatalogTablesResult | CatalogSchemaResult;
 
 const KEYS: Readonly<Record<string, readonly string[]>> = {
-  list: ["level", "slot", "limit", "position", "task"],
+  list: ["level", "slot", "limit", "include_profiles", "position", "task"],
   table: ["level", "tables", "task"],
   schema: ["level", "slot", "draft", "task"],
 };
@@ -401,6 +401,17 @@ export async function catalogInTx(
       range: rangeOf(input.visibility),
       limit,
     });
+    // Each table of the page with its profile, as `table` gives it (04-contract §10 «`catalog`»):
+    // none for a linked table (its rows are its provider's) or a derived table computed when read.
+    const withProfiles = has(params, "include_profiles") ? get(params, "include_profiles") : false;
+    if (typeof withProfiles !== "boolean") throw invalid("malformed", "include_profiles");
+    const profiles = new Map<string, TableProfile>();
+    if (withProfiles)
+      for (const { t } of page) {
+        if (t.kind === "linked") continue;
+        const p = await profileOf(tx, t, input.scaleBounds ?? SCALE_BOUNDS);
+        if (p !== undefined) profiles.set(t.id, p);
+      }
     const bySlot = new Map<VisibleSlot, CompiledTable[]>();
     for (const { s, t } of page) bySlot.set(s, [...(bySlot.get(s) ?? []), t]);
     shown = [...bySlot.keys()];
@@ -415,12 +426,16 @@ export async function catalogInTx(
         sv: s.sv,
         timezone: s.timezone,
         ...(s.compiled.description !== undefined ? { description: s.compiled.description } : {}),
-        tables: ts.map((t) => ({
-          table: t.name,
-          kind: t.kind,
-          description: t.description,
-          ...(hasAliases(t) ? { aliases: [...t.aliases] } : {}),
-        })),
+        tables: ts.map((t) => {
+          const profile = profiles.get(t.id);
+          return {
+            table: t.name,
+            kind: t.kind,
+            description: t.description,
+            ...(hasAliases(t) ? { aliases: [...t.aliases] } : {}),
+            ...(profile !== undefined ? { profile } : {}),
+          };
+        }),
       })),
     };
   } else if (level === "table") {

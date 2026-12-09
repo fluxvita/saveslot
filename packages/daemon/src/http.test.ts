@@ -452,6 +452,33 @@ describe("HTTP's own", () => {
     expect(table.body).toContain("expenses");
   });
 
+  it("GET /v1/slots?include_profiles=true: each table with its profile; another value malformed", async () => {
+    const r = await http({
+      method: "GET",
+      path: "/v1/slots?include_profiles=true",
+      token: session,
+    });
+    expect(r.status).toBe(200);
+    const tables = (
+      JSON.parse(r.body).slots as { tables: { profile?: { rows: number } }[] }[]
+    ).flatMap((x) => x.tables);
+    expect(tables.length).toBeGreaterThan(0);
+    for (const t of tables) expect(typeof t.profile?.rows).toBe("number");
+    const plain = await http({ method: "GET", path: "/v1/slots", token: session });
+    for (const x of JSON.parse(plain.body).slots as { tables: object[] }[])
+      for (const t of x.tables) expect(t).not.toHaveProperty("profile");
+    const bad = await http({
+      method: "GET",
+      path: "/v1/slots?include_profiles=yes",
+      token: session,
+    });
+    expect([bad.status, err(bad)["reason"], err(bad)["param"]]).toEqual([
+      400,
+      "malformed",
+      "include_profiles",
+    ]);
+  });
+
   it("a slot's tables with none named: tables is missing, not malformed (04-contract-types §9)", async () => {
     const none = await http({ method: "GET", path: "/v1/slots/ledger/tables", token: session });
     expect([none.status, err(none)["code"], err(none)["reason"], err(none)["param"]]).toEqual([
