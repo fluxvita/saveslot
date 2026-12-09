@@ -158,9 +158,9 @@ Specification: [`../spec/05-surfaces.md`](../spec/05-surfaces.md) (`instructions
 
 ## 3. How people use it: the command line
 
-The first version has no app with a graphical interface. Everything a person needs to do goes through the **command-line tool** `saveslot`, or is left to an agent.
+The **command-line tool** `saveslot` is mainly for agents that have a shell: its commands correspond one to one with the MCP tools (`saveslot record write` is `record_write`). People seldom type it themselves, and mostly leave it to an agent; what a person does with it is connecting, operating, and the few things only they can do (issuing and revoking connections, export and import, and so on), and then the agent hands the command to you to run.
 
-What people do with the command line:
+What can be done with the command line:
 
 | What to do | Command |
 |---|---|
@@ -168,11 +168,12 @@ What people do with the command line:
 | Step by step: initialize, start and stop the local service, check its status | `saveslot init`, `saveslot start`, `saveslot stop`, `saveslot status` |
 | Check item by item (service, permissions, synced folders, entries in each host, data scale) | `saveslot doctor` |
 | Create a slot | `saveslot slot create`; or let an agent draft it through `slot_create` and create it once you agree (a connection issued by default can do this) |
-| Issue, view and revoke credentials for agents | `saveslot connect`, `saveslot connections list / revoke` |
+| Issue, view and revoke credentials for agents | `saveslot connect`, `saveslot connection list / revoke`; to issue a token for an agent with a shell: `saveslot connect shell` |
 | Print the text for the host's long-term memory or rules file and the connecting message | `saveslot snippet` |
-| Handle pending items | `saveslot pending`, `saveslot pending show`, `saveslot pending resolve` |
-| Delete and cancel within the grace period (preview, confirm, apply a preview's handle, cancel) | `saveslot delete`, `saveslot delete preview`, `saveslot delete apply`, `saveslot delete cancel` |
-| Query data, see history | `saveslot query`, `saveslot history`, `saveslot sql`, `saveslot sources` |
+| Handle pending items | `saveslot pending list`, `saveslot pending show`, `saveslot pending resolve` |
+| Delete and cancel within the grace period (preview, confirm, apply a preview's handle, cancel) | `saveslot deletion preview`, `saveslot deletion apply`, `saveslot deletion cancel` |
+| Query data, see history | `saveslot record read`, `saveslot record sql`, `saveslot history show`, `saveslot source find` |
+| Write (only with an agent's connection token) | `saveslot record write`, `saveslot record undo`, `saveslot record upsert` |
 | See who read what | `saveslot reads` |
 | Verify, replay comparison (the replay comparison is not provided yet in this version) | `saveslot verify`, `saveslot verify --replay` |
 | Export (optionally encrypted with a passphrase), import into an empty account | `saveslot export`, `saveslot import` |
@@ -230,11 +231,11 @@ $ saveslot connect http --name "Wristband · Connector" --slots health
 - **For "A can write, B can only read", issue two connections.**
 - The first version can limit down to the slot; showing only some table or field to some agent is for later versions.
 
-The typical use is for connectors: a connector should touch only the slot it is responsible for. The connections issued by `saveslot setup` all have the range of all slots; to limit the range, issue one separately with `saveslot connect --slots`, or change its range afterwards with `saveslot connections slots`.
+The typical use is for connectors: a connector should touch only the slot it is responsible for. The connections issued by `saveslot setup` all have the range of all slots; to limit the range, issue one separately with `saveslot connect --slots`, or change its range afterwards with `saveslot connection slots`.
 
 Limits to be aware of:
 
-- **The permissions cannot be changed after issuance; the slot range can.** To change the permissions, revoke and issue again; the slot range can be widened or narrowed at any time with `saveslot connections slots <name> <slot>,<slot>` (or `--all`), without a new token, and it takes effect from this connection's next request.
+- **The permissions cannot be changed after issuance; the slot range can.** To change the permissions, revoke and issue again; the slot range can be widened or narrowed at any time with `saveslot connection slots <name> <slot>,<slot>` (or `--all`), without a new token, and it takes effect from this connection's next request.
 - **The token is shown only once.** saveslot stores only its hash. If it is lost, revoke and issue again.
 - **Revocation takes effect immediately.** When a token has leaked, this is how to take the permissions back. Revocation only makes the requests that this credential makes afterwards be refused; it deletes nothing: the data it wrote is still there, still recorded under its name, and the name is shown followed by "revoked"; items it initiated that are not yet handled (conflicts, items awaiting confirmation and so on) stay as they are, to be handled by the user or by another connection with permission. After revocation its name is **still occupied**, and no connection with the same name can be issued: in history one name refers to only one principal.
 
@@ -248,7 +249,7 @@ The reasons are straightforward: an agent that can issue credentials can give it
 
 In local mode, the user session's credential is a file in the user's home directory. An agent with shell access (one that can run commands in a terminal) can read it, and can also run `saveslot` commands directly, in which case everything it does is recorded under the user's name and cannot be told apart from a real person's actions. saveslot cannot guard against this kind of program.
 
-If you want an agent with a shell to leave its own trace too, give it a connection token and have it run the command-line tool with that token.
+This is a limit stated truthfully, not a route for agents: the agent's rules have it hand the commands only you can do to you to run, and not do them itself with your session. Give an agent with a shell a connection token of its own (`saveslot connect shell`, putting the token into the environment settings the host gives this agent, and not into your own login shell), and what it does is recorded under its name; the commands for business writes also accept only such a token. A command run with your session but not in a terminal is marked "non-interactive" in the read records, so it can be seen afterwards.
 
 ## 5. Getting started (local mode)
 

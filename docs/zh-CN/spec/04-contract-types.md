@@ -1085,7 +1085,7 @@ interface ItemBase {
    *  按查看时的状态与当前策略列出，只供参考：查看之后、resolve 之前判定可能变，以 resolve 时的判定为准。不随查看者变：take_candidate、take_previous、revoke 只在任何连接实例都做不了时列出（contract §6）。连接实例看到的 decisions 不列它们，也不列只有别的连接实例做得了的处理。没有时不给。 */
   user_session_only?: Decision[];
   /** 服务器模式、user_session_only 不为空时：一次性的本人确认页地址（surfaces 第 15 节「本人确认页」），交给用户在浏览器里以自己的身份确认。
-   *  每次查看详情（或回执里带出这个事项）时新签发，10 分钟内有效、用一次即失效，绑定这个事项与此刻的 item_ver；本机模式不给（本机给的是命令）。 */
+   *  每次查看详情（或回执里带出这个事项）时新签发，同一连接实例先前为这个事项签发的随之作废；10 分钟内有效、用一次即失效，绑定账户、这个事项与此刻的 item_ver；本机模式不给（本机给的是命令）。 */
   confirm_url?: string;
   resolution?: ItemResolution;                                        // status: resolved
   superseded?: { reason: SupersededReason; by?: Seq; at: Instant };   // status: superseded
