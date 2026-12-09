@@ -28,6 +28,7 @@ import {
   PurgeRunningError,
   type ReadTx,
   type ResidueGrant,
+  type ResidueMode,
   type TenantStore,
 } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
@@ -118,6 +119,8 @@ export type ResidueWhy =
 export interface ResidueNotDone {
   /** The first tombstone whose residue is not cleaned up. */
   readonly fromSeq: number;
+  /** The last tombstone the run was for: it is about `fromSeq` to `upTo`. */
+  readonly upTo: number;
   readonly why: ResidueWhy;
   /** `snapshot_timeout`: what still held the wait when it ran out, for the operator to find. */
   readonly holders?: readonly PurgeHolder[];
@@ -129,7 +132,10 @@ export interface ResidueNotDone {
    * refused or skipped (`grants`: refused before any step).
    */
   readonly step?: string;
-  /** `purge_permission`: what is missing, when the backend knows (every grant, or `wal_recycle`). */
+  /**
+   * `purge_permission`: what is missing, when the backend knows (before any step, every grant or
+   * `wal_recycle`; at a step, the one it needs).
+   */
   readonly missing?: readonly ResidueGrant[];
   /** When it was found not done (the context's `now`). */
   readonly at: Instant;
@@ -245,6 +251,7 @@ export async function runResidueCleanUp(
       why === "purge_permission" ? null : nextRetryDelay(state.notDone?.delayMs ?? null);
     const notDone: ResidueNotDone = {
       fromSeq: plan.fromSeq,
+      upTo: plan.upTo,
       why,
       ...detail,
       at: ctx.now,
@@ -346,4 +353,87 @@ export async function planOf(tx: ReadTx): Promise<Plan | undefined> {
 /** The ID of the slot table a physical table is of (`t_<id>_v<n>`, its `__ver`, `d_<id>_v<n>`). */
 export function slotTableOf(physicalName: string): string | undefined {
   return PHYSICAL.exec(physicalName)?.[1];
+}
+
+/**
+ * The residue of one privacy deletion, as the place `residue` of its states
+ * (04-contract-types §4.8 `DeletionState`, 02-architecture §7 «物理删除按时执行»):
+ * - where the store cannot clean up in place (its `residueMode`), from the confirmation, so that the
+ *   receipt says so: `retained` since the confirmation, `missing`, no `due`;
+ * - otherwise once the deletion is executed (its tombstone written): `retained` since the execution;
+ *   `due` the next try and `overdue` when a clean-up not done covered it; `missing` and no `due`
+ *   once a clean-up was refused for want of a grant;
+ * - not listed once cleaned up (the progress past its tombstone): no residue left.
+ */
+export interface ResiduePlaceState {
+  readonly place: "residue";
+  readonly state: "retained";
+  readonly since: Instant;
+  readonly due?: Instant;
+  readonly overdue?: true;
+  readonly missing?: readonly ResidueGrant[];
+}
+
+/**
+ * The residue's state of one deletion, from what is known of it and of the store; undefined: none.
+ * Only for a deletion confirmed and not withdrawn: a withdrawn one never reaches its execution and
+ * has no residue, but where the store cannot clean up in place this would list one for it from its
+ * confirmation. Callers leave withdrawn deletions out.
+ */
+export function residueStateOf(o: {
+  /** When the deletion was confirmed. */
+  readonly confirmedAt: Instant;
+  /** Its tombstone and when it was written, once executed; null before. */
+  readonly executed: { readonly seq: number; readonly at: Instant } | null;
+  /** The residue progress (`residueProgressOf`): the last tombstone cleaned up after, 0 for none. */
+  readonly progress: number;
+  readonly residueMode?: ResidueMode;
+  /** The last clean-up on this store not done (`residueStatus`), if it was. */
+  readonly notDone?: ResidueNotDone;
+}): ResiduePlaceState | undefined {
+  if (o.executed !== null && o.progress >= o.executed.seq) return undefined;
+  // Not in place on this store: from the confirmation.
+  if (o.residueMode !== undefined && o.residueMode !== "in_place") {
+    return {
+      place: "residue",
+      state: "retained",
+      since: o.confirmedAt,
+      missing: o.residueMode.missing,
+    };
+  }
+  if (o.executed === null) return undefined;
+  const since = o.executed.at;
+  if (o.notDone?.why === "purge_permission") {
+    const missing = o.notDone.missing ?? [];
+    return {
+      place: "residue",
+      state: "retained",
+      since,
+      ...(missing.length > 0 ? { missing } : {}),
+    };
+  }
+  // A clean-up not done was for this tombstone (its plan from `fromSeq` to `upTo`): overdue, due
+  // at its next try.
+  const covering =
+    o.notDone !== undefined &&
+    o.notDone.fromSeq <= o.executed.seq &&
+    o.executed.seq <= o.notDone.upTo
+      ? o.notDone
+      : undefined;
+  if (covering === undefined) return { place: "residue", state: "retained", since };
+  return {
+    place: "residue",
+    state: "retained",
+    since,
+    ...(covering.nextAt !== null ? { due: covering.nextAt } : {}),
+    overdue: true,
+  };
+}
+
+/** The residue progress: the last tombstone the clean-up was done after, 0 when none was. */
+export async function residueProgressOf(tx: ReadTx): Promise<number> {
+  const r = await tx.query<{ seq: string | number }>(
+    "SELECT tombstone_seq AS seq FROM residue_progress WHERE id = 1",
+  );
+  return r.rows[0] === undefined ? 0 : Number(r.rows[0].seq);
 }

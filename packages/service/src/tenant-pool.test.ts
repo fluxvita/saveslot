@@ -1671,6 +1671,43 @@ describe("TenantPool.runDue: the deletions that fell due", () => {
   );
 
   it(
+    "the residue clean-up is told after a scan that carried out deletions, and after every opening with what it carried out",
+    async () => {
+      const told: string[] = [];
+      const residue = {
+        afterDue: async (t: string, d: { executed: readonly { id: string }[] }) => {
+          told.push(`afterDue ${t} ${d.executed.map((x) => x.id).join(",")}`);
+          return undefined;
+        },
+        opened: async (t: string, d: { executed: readonly { id: string }[] }) => {
+          told.push(`opened ${t} ${d.executed.length}`);
+          return undefined;
+        },
+      };
+      const p = pool(60_000, { residue });
+      const a = await tenantWithDeletion(p);
+      // Its opening: nothing due yet, told all the same (one not done before is tried again).
+      expect(told).toEqual([`opened ${a.id} 0`]);
+      await p.runDue([a.id], BEFORE_DUE);
+      expect(told).toHaveLength(1);
+      await p.runDue([a.id], DUE);
+      expect(told).toEqual([`opened ${a.id} 0`, `afterDue ${a.id} ${a.deletion}`]);
+      await p.closeAll();
+
+      // An opening that carries out the deletion due: told with it, and no scan needed.
+      const first = pool(60_000);
+      const b = await tenantWithDeletion(first);
+      await first.closeAll();
+      told.length = 0;
+      const later = pool(60_000, { residue, now: () => DUE });
+      expect(await stateOf(later, b.id, b.deletion)).toBe("executed");
+      expect(told).toEqual([`opened ${b.id} 1`]);
+      await later.closeAll();
+    },
+    T,
+  );
+
+  it(
     "a deletion not carried out is told with its tenant, ID and reason, stays pending, and the next run carries it out",
     async () => {
       const told: string[] = [];

@@ -119,7 +119,10 @@ export class PurgePermissionError extends Error {
   readonly code = "purge_permission";
   /** The statement refused, as the step names it; `grants` when refused before any step. */
   readonly step: string;
-  /** What is missing, when known: every grant (or `wal_recycle`) the in-place clean-up lacks. */
+  /**
+   * What is missing: refused before any step, every grant (or `wal_recycle`) the in-place clean-up
+   * lacks; at a step, the one that step needs. Empty only where the backend cannot tell.
+   */
   readonly missing: readonly ResidueGrant[];
   constructor(
     message: string,

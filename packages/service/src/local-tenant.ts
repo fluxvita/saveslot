@@ -86,7 +86,15 @@ export interface LocalTenant {
 }
 
 export type OpenLocalTenantResult =
-  | { readonly ok: true; readonly tenant: LocalTenant }
+  | {
+      readonly ok: true;
+      readonly tenant: LocalTenant;
+      /**
+       * The deletions the opening's execution of due ones carried out (02-architecture
+       * «物理删除按时执行»), each its tombstone's position: for the residue clean-up after them.
+       */
+      readonly executed: readonly { readonly id: string; readonly seq: number }[];
+    }
   /** The storage is closed again; nothing of the tenant serves. */
   | {
       readonly ok: false;
@@ -278,6 +286,7 @@ export async function openLocalTenant(o: {
     // tenant serves (02-architecture «打开存储时先补跑已到期的任务»). Only with the registry
     // reconciled: an entry it could not read is left to the next opening. One that fails stays
     // pending (overdue) and is reported; the tenant serves.
+    let executed: readonly { readonly id: string; readonly seq: number }[] = [];
     if (registry !== undefined) {
       const due = await runDueDeletions(store, anchor, {
         tenant: dir.tenant,
@@ -287,6 +296,7 @@ export async function openLocalTenant(o: {
         failed: [{ id: "", reason: "error" as const, error: e }],
       }));
       for (const f of due.failed) (o.onDeletionDeferred ?? reportDeletionToStderr)(f.id, f.reason);
+      executed = due.executed;
     }
     // A migration a crash left started: built and switched, or its failure recorded, before the
     // tenant serves (08-schema-migration «失败与崩溃»).
@@ -309,6 +319,7 @@ export async function openLocalTenant(o: {
         dataDir: dir.dataDir,
         restorePoint: point,
       },
+      executed,
     };
   } catch (e) {
     await store.close().catch(() => {});

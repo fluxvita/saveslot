@@ -42,6 +42,29 @@ export interface HealthBody {
    * `5->6` (none yet before the first). No paths, no user data.
    */
   readonly upgrade?: { readonly from: number; readonly to: number; readonly step?: string };
+  /**
+   * The last residue clean-up of the home's tenant not done, while it is so (02-architecture §7
+   * «物理删除按时执行»): from which tombstone, why, when, when it is tried again (none for a missing
+   * grant); what held a wait (each holder's kind, database, pid, name and since, as the server
+   * showed it), the step whose lock wait ran out, or what is missing. Given by the local service; no
+   * paths, no user data.
+   */
+  readonly residue?: {
+    readonly from: number;
+    readonly why: string;
+    readonly at: string;
+    readonly next_at?: string;
+    readonly holders?: readonly {
+      readonly kind: string;
+      readonly database?: string;
+      readonly pid?: number;
+      readonly name?: string;
+      readonly since?: string;
+    }[];
+    /** `lock_timeout`: the step whose statement did not get its locks. */
+    readonly step?: string;
+    readonly missing?: readonly string[];
+  };
 }
 
 export interface LocalListener {
