@@ -69,6 +69,18 @@ const table = (name: string) => ({
   time: { type: "none" },
   fields: [{ name: "what", type: "text", required: true, description: "what it was" }],
 });
+/** A keyed state table: an entity of it has a row in `entity_keys`. */
+const PEOPLE = {
+  name: "people",
+  kind: "base",
+  description: "the people met",
+  time: { type: "state", granularity: "date" },
+  fields: [
+    { name: "who", type: "text", required: true, description: "who" },
+    { name: "note", type: "text", description: "a note" },
+  ],
+  entity_key: ["who"],
+};
 const doc = (slot: string, base: number | null, ...tables: string[]) => ({
   slot,
   base_version: base,
@@ -192,8 +204,26 @@ async function run(sc: Scenario) {
   await replay.reset();
   minute = 0;
   await createTenant(live.store, ctx());
-  await schemaDraft(live.store, ctx(), { document: doc("diary", null, "notes") });
-  await schemaDraft(live.store, ctx(), { document: doc("ledger", null, "spend") });
+  // Each slot also has a keyed state table with one entity, so that `entity_keys` holds a row of
+  // each: S's goes with S (its table retired by the switch below as well), K's stays.
+  const withPeople = (d: ReturnType<typeof doc>) => ({ ...d, tables: [...d.tables, PEOPLE] });
+  await schemaDraft(live.store, ctx(), { document: withPeople(doc("diary", null, "notes")) });
+  await schemaDraft(live.store, ctx(), { document: withPeople(doc("ledger", null, "spend")) });
+  for (const slot of ["diary", "ledger"]) {
+    const r = (await write(live.store, ctx(), {
+      sv: 1,
+      ops: [
+        {
+          intent: "update",
+          table: `${slot}.people`,
+          entity_key: { who: `Ada of ${slot}` },
+          set: { note: "met" },
+          valid_from: "2026-10-01",
+        },
+      ],
+    })) as Any;
+    expect(r.status).toBe("saved");
+  }
   const id = async (name: string) =>
     (await rowsOf<{ id: string }>(live, "SELECT id FROM slots WHERE name = $1", [name]))[0]
       ?.id as string;

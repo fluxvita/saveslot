@@ -2759,6 +2759,8 @@ async function purgeSlot(tx: Tx, slot: string, tables: readonly string[]): Promi
     // keyed by table IDs the numbering floor never hands out again (as `slot_remove` drops them).
     "DELETE FROM erased_stretches WHERE table_id = ANY($1)",
     "DELETE FROM deletion_versions WHERE table_id = ANY($1)",
+    // The entity key index of its keyed tables, retired ones included (as `slot_remove` drops it).
+    "DELETE FROM entity_keys WHERE table_id = ANY($1)",
   ];
   for (const sql of byTable) await tx.query(sql, [[...tables]] as never);
 }
