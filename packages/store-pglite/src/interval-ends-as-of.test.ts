@@ -759,7 +759,10 @@ describe("a revoke taken away, its gap since restored by a write of one field", 
   // revoke's own cell is gone. The revoke's days are its content (03-deletion «撤销分两种»): only
   // it states them, so they are not given (03-deletion «版本表»: an end of a stretch cut by a revoke
   // goes with that revoke's interval).
-  const revokedThenFilled = async (fillTo: string) => {
+  const revokedThenFilled = async (
+    fillTo: string,
+    deleted = "DELETED none from 11-10 to 11-20",
+  ) => {
     const a = await w("5000 from october, a note", {
       intent: "insert",
       valid_from: "2026-10-01",
@@ -774,7 +777,7 @@ describe("a revoke taken away, its gap since restored by a write of one field", 
       valid_to: "2026-11-20",
     });
     await confirmFirst(
-      await w("6000 from 11-05", {
+      await w("FILL 6000 from 11-05", {
         intent: "update",
         entity,
         ver: r.ops[0].ver,
@@ -786,7 +789,7 @@ describe("a revoke taken away, its gap since restored by a write of one field", 
     const at = await s.store.read(async (tx) =>
       Number((await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]?.op),
     );
-    await deleteSource("DELETED none from 11-10 to 11-20");
+    await deleteSource(deleted);
     return { entity, at };
   };
 
@@ -798,6 +801,20 @@ describe("a revoke taken away, its gap since restored by a write of one field", 
       expect(daysIn(r)).not.toContain("2026-11-10");
       expect(daysIn(r)).not.toContain("2026-11-20");
       expect(r.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "the revoke kept, the write that filled its gap deleted: the revoke's days are given",
+    async () => {
+      // The revoke's own words state 11-10 and 11-20 and are kept; only the fill is removed. The
+      // revoke votes beside the other ends there (03-deletion «版本表»: a point is withheld only where
+      // every end there is), so its days are given.
+      const { entity, at } = await revokedThenFilled("2026-11-20", "FILL 6000 from 11-05");
+      const r = await asOf(entity, at);
+      expect(daysIn(r)).toContain("2026-11-10");
+      expect(daysIn(r)).toContain("2026-11-20");
     },
     T,
   );

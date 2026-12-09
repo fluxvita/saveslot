@@ -2005,7 +2005,10 @@ describe("changes: a revoke taken away, its gap since restored by a write of one
   // As in interval-ends-as-of.test.ts: a revoke with an interval and its own words; a later write of
   // `amount` over its gap, confirmed; the revoke's words then deleted, pending. Only the revoke
   // states its days, and its cell is gone where `amount` restored existence: no entry gives them.
-  const revokedThenFilled = async (fillTo: string) => {
+  const revokedThenFilled = async (
+    fillTo: string,
+    deleted = "DELETED none from 11-10 to 11-20",
+  ) => {
     const a = await w("5000 from october, a note", {
       intent: "insert",
       valid_from: "2026-10-01",
@@ -2019,7 +2022,7 @@ describe("changes: a revoke taken away, its gap since restored by a write of one
       valid_from: "2026-11-10",
       valid_to: "2026-11-20",
     });
-    const u: Any = await w("6000 from 11-05", {
+    const u: Any = await w("FILL 6000 from 11-05", {
       intent: "update",
       entity,
       ver: r.ops[0].ver,
@@ -2030,7 +2033,7 @@ describe("changes: a revoke taken away, its gap since restored by a write of one
     const item = u.pending?.[0]?.id as string;
     const d = (await pending(s.store, ctx(), { id: item })) as Any;
     await resolve(s.store, ctx(), { id: item, decision: "confirm", item_ver: d.item_ver } as never);
-    const del = await deleteSource("DELETED none from 11-10 to 11-20");
+    const del = await deleteSource(deleted);
     return { entity, deletion: del.seq as number };
   };
   const entryAt = (r: Any, seq: number) => (r.changes as Any[]).find((e) => e.seq === seq);
@@ -2043,6 +2046,20 @@ describe("changes: a revoke taken away, its gap since restored by a write of one
       expect(daysOf(r)).not.toContain("2026-11-10");
       expect(daysOf(r)).not.toContain("2026-11-20");
       expect(entryAt(r, deletion)?.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "the revoke kept, the write that filled its gap deleted: its entry gives the revoke's days",
+    async () => {
+      // The revoke's words state 11-10 and 11-20 and are kept; the fill is removed. On the fill's
+      // own entry the revoke votes beside the other ends there (03-deletion «版本表»), so 11-20,
+      // which only the revoke states there, is given.
+      await revokedThenFilled("2026-11-20", "FILL 6000 from 11-05");
+      const r = await changesSince(0);
+      const fill = (r.changes as Any[]).filter((e) => e.intent === "update").at(-1);
+      expect(daysOf(fill)).toContain("2026-11-20");
     },
     T,
   );
