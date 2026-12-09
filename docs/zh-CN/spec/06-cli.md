@@ -779,7 +779,7 @@ error validation_failed (「write」): 「the write falls where the entity has n
 |---|---|---|
 | P0 | 无（只建 `cli` 包骨架，接上由契约生成的 `client`） | 契约初版类型此时才有 |
 | P1 | `setup`、`init`、`start` / `stop` / `status`、`mcp`、`config get`；`slot list` / `show` / `create`、`schema templates`；`connect`、`connections list` / `revoke`、`snippet`（文案初稿）；`pending list` / `show` / `resolve`（`awaiting_confirmation`、`conflict`）；`query`、`history`（`timeline` / `as_of`）；`verify`、`reads` | eval 1–4 要两个连接实例、用 CLI 喂 schema 建 slot，eval 4 的确认也要能由人处理；`setup` 只依赖本步已有的命令 |
-| P2 | `sql`、`sources`、`history changes`、`verify --replay` | 与 `record_sql`、`source_find`、影响查询、双后端对拍同步出现 |
+| P2 | `sql`、`sources`、`history changes`、`verify --replay` | 与 `record_sql`、`source_find`、`source_get`、`history_changes`、影响查询、双后端对拍同步出现 |
 | P3 | `delete`（交互式、`preview`、`apply`、`cancel`、`status`）、`export`（含 `--encrypt`）、`start --restored` | 隐私删除、导出与恢复流程在这一步实现 |
 | P4 | `schema get` / `draft`、`pending resolve` 的 `schema_change` | schema 变更（不含抽取）在这一步 |
 | P5 | `login` / `logout`、`profile`、`connect --profile cloud`、`setup --profile`；`connect --slots` 与 `connections list` 的范围一列；`import`（含客户端一侧解密）；`server init` / `start` / `user` / `restore` | 服务器模式（云服务与自部署）、OAuth、凭证限定到 slot 与导入到空租户在这一步 |

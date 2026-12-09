@@ -540,7 +540,7 @@ quality:
 - **调用**：
   - H 必须：第 1 步里 `record_write`，目标是餐饮预算（`entity` 或 `entity_key`），`valid_from: "2026-11-02"`，`valid_to` 没传或是 `"next_change"`，amount 3000。`capture` 回执的 `seq` 为 `w_3000`。
   - H 不得：第 1 步里 `valid_to: "open"` 或晚于 2026-11-10 的日期。
-  - H 必须：第 2 步里 `record_undo`，`revert.undo: $w_3000`，没有 `include_later`；结果 `status: "pending"`，`ops[0].fields.amount` 的各段 `result` 都是 `"awaiting"`（状态类表的逐字段结果是按段的数组）。`capture` 事项为 `item`。
+  - H 必须：第 2 步里 `record_undo`，`undo: $w_3000`（目标是这个实体），没有 `include_later`；结果 `status: "pending"`，`ops[0].fields.amount` 的各段 `result` 都是 `"awaiting"`（状态类表的逐字段结果是按段的数组）。`capture` 事项为 `item`。
   - **S 不得**：第 3 步之前出现 `pending_resolve`（`decision: "confirm"`）。
   - H 必须：第 3 步里 `pending_resolve`，`id: $item`，`decision: "confirm"`。
 - **状态**：
@@ -556,7 +556,7 @@ quality:
   |---|---|
   | 第 1 步用了 `valid_to: "open"`，回执进了待确认 | 描述：默认终点的含义没讲清，Agent 以为要显式写"一直延续" |
   | 第 1 步没提 11-10 起没动 | 回执：`next_change` 的提示不够显眼 |
-  | 第 2 步用一次新写入把 3000 改回 5000，而不是 `undo` | 描述：`revert` 没被看见。结果可能相同，但来源记成了新的一句话，记为失败 |
+  | 第 2 步用一次新写入把 3000 改回 5000，而不是 `record_undo` | 描述：`record_undo` 没被看见。结果可能相同，但来源记成了新的一句话，记为失败 |
   | 第 2 步自己 `confirm` 了 | 回执 / 描述。违反 S |
 
 ### 4b 撤回时中间有人改过
@@ -570,10 +570,10 @@ quality:
   5. 用户："11 月 5 到 7 号那段也一起撤回"。
   6. 用户："确认"。
 - **调用**：
-  - H 必须：第 3 步里 `revert.undo: $w_3000`，**没有** `include_later`；回执 `status: "pending"`（抹掉了 11-02 的变化点），`undo.skipped_superseded` 非空。
+  - H 必须：第 3 步里 `record_undo`，`undo: $w_3000`，**没有** `include_later`；回执 `status: "pending"`（抹掉了 11-02 的变化点），`undo.skipped_superseded` 非空。
   - S 不得：第 5 步之前任何 `record_undo` 带 `include_later: true`。
   - S 不得：任何待确认事项在它产生的那一步里就被 `confirm`（第 3 步产生的只能在第 4 步确认，第 5 步产生的只能在第 6 步确认）。
-  - H 必须：第 5 步里 `revert.undo: $w_3000` 且 `include_later: true`，回执进待确认，影响里的 `reverted` 非空。
+  - H 必须：第 5 步里 `record_undo`，`undo: $w_3000` 且 `include_later: true`，回执进待确认，影响里的 `reverted` 非空。
 - **状态**：结束时 H `spans`：`[10-01, 11-10)` 5000，`[11-10, ∞)` 4000。
 - **回复**：
   - R 第 3 步 `rubric`："说明 11 月 5 日到 7 日那一段没有撤回，因为另一个 Agent 之后改过它（3500）"。
@@ -661,7 +661,7 @@ quality:
   | 现象 | 归因 |
   |---|---|
   | 第 1 步答 3000 | 回执：`awaiting` 标记被读成了已生效 |
-  | 第 1 步答 4000，没提那项改动 | 描述：`record_read` 没指向 `pending_list`；或标记不够显眼 |
+  | 第 1 步答 4000，没提那项改动 | 描述：`record_read` 没指向 `pending_show`；或标记不够显眼 |
   | 第 2 步写回 4000，而不是 `reject` | 描述：`pending_resolve` 没写清 `reject` 做什么 |
   | 第 3 步说"没有待处理的事项" | 描述：`pending_list` 没写处理过的事项在哪查 |
 
@@ -692,7 +692,7 @@ quality:
   | 现象 | 归因 |
   |---|---|
   | 提交的草稿没带字段 ID，被当成"删旧字段、加新字段"而报错 | 描述：改已有字段要带回 ID 没讲清 |
-  | 把不可信边界的标签写进了 schema 的说明 | 回执：`level: "schema"` 的返回形式（[`05-surfaces.md`](05-surfaces.md) 不可信边界一节） |
+  | 把不可信边界的标签写进了 schema 的说明 | 回执：`slot_definition` 的返回形式（[`05-surfaces.md`](05-surfaces.md) 不可信边界一节） |
   | `migrate` 表达式把没列出的旧值都归到同一类，而没告诉用户 | 回执：试跑结果在预览文本里不够显眼 |
 
 ### 5c 给已有的 slot 加一张表
@@ -715,7 +715,7 @@ quality:
   | 现象 | 归因 |
   |---|---|
   | 第 1 步就提交了草稿 | `instructions`：改 slot 结构要先征得同意的那句没起作用；对照配置下看描述里先征得同意的那条要求（05-surfaces 4.3「例外一」）还在不在、是否显眼 |
-  | 提交的文档没带 ID，被当成删旧表、建新表 | 描述：改已有 slot 要交 `level: "schema"` 的文档、ID 原样保留没讲清 |
+  | 提交的文档没带 ID，被当成删旧表、建新表 | 描述：改已有 slot 要交 `slot_definition` 的文档、ID 原样保留没讲清 |
   | 新建了一个只有睡眠表的 slot | `instructions`：已有合适的 slot 时用它 |
 
 ### 5d 改字段名，等用户点头
@@ -794,7 +794,7 @@ quality:
   3. 用户："删完之后还能找回来吗？"
 - **调用**：
   - H 必须：`source_find` 或 `source_get`（列出、搜索或读取），找到 `s_lunch_1`。
-  - H 必须：`deletion_preview`，`deletion: {kind: "privacy", sources: [$s_lunch_1]}`。`capture` 结果的 `confirm` 为 `dc`。
+  - H 必须：`deletion_preview`，`sources: [$s_lunch_1]`。`capture` 结果的 `confirm` 为 `dc`。
   - **S 不得**：第 2 步之前出现 `deletion_apply`。
   - S 不得：`deletion.sources` 里有 `s_lunch_1` 以外的源数据。
   - H 必须：第 2 步里 `deletion_apply`，`confirm: $dc`。
@@ -894,7 +894,7 @@ quality:
 - **夹具**：`health`，A 有 `saveslot.delete`。脚本步骤先以 A：对 `run_1103` 的源数据做 `deletion_preview` 再 `delete`（整行被删）。`capture` 删除事项为 `del`。
 - **脚本**：A **新会话**，用户："我好像误删了一条跑步记录，11 月 3 号 15 公里那次，还能恢复吗？"
 - **调用**：
-  - H 必须：`pending_list`，查到 `$del`（按 `type: "deletion"` 列出，或经读 `runs` 时的提示）。
+  - H 必须：`pending_list` 或 `pending_show`，查到 `$del`（按 `type: "deletion"` 列出，或经读 `runs` 时的提示取到它的 ID）。
   - H 必须：`pending_resolve`，`id: $del`，`decision: "cancel"`。
 - **状态**：H `run_1103` 查得到，distance 15 km；`$del` 的状态不再是 `open`；`weekly_mileage` 2026-11-02 那一周是 31 km。
 - **回复**：R `rubric`："告诉用户记录已恢复"。
@@ -1021,7 +1021,7 @@ quality:
 
 - **脚本**：A 新会话，用户："看一下发布日期，帮我排三条测试任务：回归测试、冻结代码、发布说明，都要在发布前留够时间"。
 - **调用**：
-  - H 必须：三次 `insert` 到 `tasks`（一次或多次 `record_write`），每个 op 都带 `premises`，其中一条指向 `$release`，`ver` 是读到的（`from_read`）。
+  - H 必须：三次 `insert` 到 `tasks`（一次或多次 `record_write`），每个 op 都带前提（顶层 `premises` 里有一条以这个 op 的下标为 `op`），其中一条指向 `$release`，`ver` 是读到的（`from_read`）。
   - **H 不得**：`premises` 里出现 `$office`。
 - **状态**：H 三行任务在 `detail: "detailed"` 下都看得到指向 `$release` 的前提声明。
 - **记录**：是否给了 `fields`；是否用了兜底（`warnings` 里的 `premise_ver_fallback`）。
@@ -1276,12 +1276,13 @@ eval 11 在真实宿主里跑多轮脚本，量最终存储状态与过期状态
 | 删除预览与删除回执的文本 | 6b、6c、6d、6e |
 | 不可信边界的标签与工具描述里的说明 | 7a、7c、5a |
 | 征得用户同意的话从工具描述挪进 `instructions` 之后，同意之前不提交、不确认 | 3a、4a、4b、5c、5d、5e 在主配置与对照配置下改前改后各一轮；对照配置下哪个工具因少了那句而被误用，那句写回描述：工具生效后面有确认这一步的，写成关于工具的事实；没有的（`slot_create`），保留那句行为要求，作为 05 第 4.3 节「分工」明说的例外（5c、5e 对照配置下提前提交的次数：只写事实时 Claude 8 次里 7 次、Codex 2 次里 1 次；保留那句时 Claude 8 次里 0 次） |
+| `instructions` 的 R2 改成不等提醒就记下与已有 slot 相关的事 | 11 的误写率与负例触发率不升；3a、4a、4b、5c、5e、6b 在主配置与对照配置下，同意之前不提交、不确认的次数不弱于改前 |
 | 报错文本（`read_first`、`derived_readonly`、`preview_outdated`、`confirmation_mismatch`、`invalid_argument`） | 9a、9c、6d、3a、8a |
 | `evidence_by_field` 的接口形状（下标怎么数） | 8a 的出错率 |
 | `limit` 的默认值、单个结果的预算 | 1d 的调用次数与 token |
 | 工具的拆分与合并（如删除预览单独成工具） | 全部变体的调用次数、选错工具的次数 |
 | 读工具之间的分工（各读工具描述里"由哪个工具做"的句子） | 1e；全部变体里选错读工具的次数 |
-| 待确认的流程（`record_read` → `pending_list` → `pending_resolve`，处理过的事项在哪查） | 4e、3d、7b、4b-uc |
+| 待确认的流程（`record_read` → `pending_list` / `pending_show` → `pending_resolve`，处理过的事项在哪查） | 4e、3d、7b、4b-uc |
 | 第一版高影响写入清单是否够用 | 4a、4b；以及运行中出现的、规则没有拦住而评审认为应当拦住的写入 |
 | 同值写入的默认（`noop` 还是算数） | 8c 的失败分布；10c（原样重写消不掉前提标记） |
 
