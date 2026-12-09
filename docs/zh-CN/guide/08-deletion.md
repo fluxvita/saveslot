@@ -271,7 +271,7 @@ expenses r_01JC… 整行删除：date、category 只来自 s_1；amount 另有 
   同一次写入之外的证据：s_2「不对，午饭是 54 元」只给了 amount。要保留这一行，先按字段佐证 date、category，再重新预览
 monthly_total 2026-11：89 CNY → 35 CNY
 以下源数据删除后仍保留，但不再支撑任何数据；内容若也要忘掉，可一并列入删除：s_2
-不会删除：事件头与内部 ID 这类保留的记录（见 source_find 的说明）
+不会删除：事件头与内部 ID 这类保留的记录（见 deletion_preview 的说明）
 确认句柄 dc_8ZqK…（10 分钟内有效）。执行：deletion_apply；确认后 24 小时内可撤回
 ```
 

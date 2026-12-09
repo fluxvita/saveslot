@@ -271,7 +271,7 @@ expenses r_01JC… row deleted entirely: date and category come only from s_1; a
   Evidence outside the same write: s_2 "No, lunch was 54 yuan" gave only amount. To keep this row, corroborate date and category by field first, then preview again
 monthly_total 2026-11: 89 CNY → 35 CNY
 The following sources stay after the deletion but no longer support any data; if their content should be forgotten too, add them to the deletion: s_2
-Not deleted: retained records such as event headers and internal IDs (see the description of source_find)
+Not deleted: retained records such as event headers and internal IDs (see the description of deletion_preview)
 Confirmation handle dc_8ZqK… (valid for 10 minutes). Execute: deletion_apply; can be cancelled for 24 hours after confirmation
 ```
 

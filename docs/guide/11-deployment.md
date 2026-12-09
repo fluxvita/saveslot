@@ -50,7 +50,7 @@ On Linux the `saveslot` package needs glibc. musl distributions such as Alpine (
 
 ## 2. How an agent connects
 
-An agent connects to saveslot through **MCP** (introduced in chapter 1: a general protocol by which an agent calls external tools, supported by agents such as Claude Code and Codex). Once connected, the agent's tool list gains saveslot's group of tools. A tool's name is "group_action": the group is a kind of thing in saveslot and the action follows it, one to one with the CLI's commands (`record_write` is `saveslot record write`). Hosts show the service's name with a tool, so the names themselves carry no prefix.
+An agent connects to saveslot through **MCP** (introduced in chapter 1: a general protocol by which an agent calls external tools, supported by agents such as Claude Code and Codex). Once connected, the agent's tool list gains saveslot's group of tools. A tool's name is "group_action": the group is a kind of thing in saveslot and the action follows it (`record_write` writes to records). Hosts show the service's name with a tool, so the names themselves carry no prefix.
 
 ### The tools
 
@@ -65,6 +65,7 @@ An agent connects to saveslot through **MCP** (introduced in chapter 1: a genera
 | `pending` | `pending_list`, `pending_show` | Read | The list of pending items, and one item's detail |
 | `pending` | `pending_resolve` | Write | Resolve one pending item |
 | `deletion` | `deletion_preview`, `deletion_apply` | Read / write | Preview what a deletion would remove; carry out a previewed deletion |
+| `channel` | `channel_list`, `channel_tables` | Read | Which data sources are connected; which tables a source offers (only where the deployment has a provider of linked tables configured) |
 
 Under which scopes each tool appears, and which operation of the contract it maps to: spec [`05-surfaces.md`](../spec/05-surfaces.md) section 1.
 
@@ -75,7 +76,7 @@ What an agent receives after calling a tool is a piece of text. What it looks li
 A few design considerations that integrators should know:
 
 - **Designed for the weakest agent.** It depends only on the most basic capability: "call a tool, get text back". If the agent's host does not support confirmation pop-ups or structured results, the flow still works.
-- **The tool list is trimmed by permission.** A connection with read permission only has no write tools in its tool list at all. The six read tools are always there, because every connection has read permission. When a connection sees only some of the slots, the tool list does not change, and slots outside its range do not appear in any result or error (section 4).
+- **The tool list is trimmed by permission.** A connection with read permission only has no write tools in its tool list at all. The read tools are always there, because every connection has read permission. When a connection sees only some of the slots, the tool list does not change, and slots outside its range do not appear in any result or error (section 4).
 - **Flags always appear in the text.** Flags such as "disputed" and "has a change awaiting confirmation" are structured fields in the contract; when rendered as text, none of them is left out. Some hosts hand only text to the model, so they cannot be placed only in the structured result.
 - **IDs and version marks are always given in full.** The model must pass them back unchanged, so they are not abbreviated in the text.
 - **Text read back is wrapped in an untrusted boundary.** See chapter 10, section 6.
