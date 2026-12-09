@@ -514,7 +514,7 @@ schema 可以为事件类表与无时间表声明 `duplicate_keys`：一组或�
   一条 `sql` 可以引用可见范围内多个 slot 的表：它是只读的，不涉及版本归属与原子性，结果按 slot 分别给出 schema 版本。派生规则与 `ref` 字段仍不跨 slot。
   - **主防线在 saveslot 这一层**：用 libpg_query（PostgreSQL 自己的解析器）解析成语法树，按语句、节点、函数白名单校验，
     显式禁 `SET` / `RESET` / `set_config()` / `COPY` / `DO` 等与一切 DDL / DML；表名重写为指向该用户、当前版本的物理表；单语句。
-  - **第二道防线**（原生 PostgreSQL）：非超级用户的只读角色、只读事务、`statement_timeout`。
+  - **第二道防线**（原生 PostgreSQL）：只读事务、每次调用的 `statement_timeout`、`search_path` 固定为只含 `pg_catalog`。没有单独的只读角色（architecture §7）。
   - **PGlite 上**：角色可被 `SET ROLE` 逃逸、`statement_timeout` 不生效（实测），所以只靠语法树白名单；
     查询与写入同在那个专用的 DB Worker 里排队执行，超时只能终止整个 Worker（代价见 architecture §7），所以主防线是事前的准入估算与编译期拒绝。
   - 结果用不可信数据边界包裹，防提示注入。
