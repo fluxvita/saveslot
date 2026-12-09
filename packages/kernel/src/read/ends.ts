@@ -41,6 +41,11 @@ export interface CellEnds {
    * (store/readable-content.ts `underItems`); it votes only where nothing else does (`underVotes`).
    */
   readonly under?: boolean;
+  /**
+   * Not a cell: a revoke of an interval in effect, whose cell a later write may have recorded over
+   * (store/readable-content.ts `revokeItems`); it votes only where nothing else does (`cutVotes`).
+   */
+  readonly cut?: boolean;
 }
 
 /** A cell as the ends are worked out from: its field, its business interval, where its ends came from. */
@@ -141,8 +146,25 @@ function rowEndWithheld(
     else if (gap !== undefined) votes.push(...restoreVotes(cells, p));
     if (votes.length === 0 && gap !== undefined && !endsAt(gap, start ? "to" : "from", p))
       votes.push(...underVotes(cells, p, start ? "to" : "from"));
+    if (votes.length === 0) votes.push(...cutVotes(cells, p));
   }
   return votes.length > 0 && votes.every((x) => x);
+}
+
+/**
+ * The votes of the revokes of an interval in effect whose interval has an end at P (`revokeItems`):
+ * called only where nothing else votes. A later write restored existence over the revoke's gap, so
+ * its cell is gone, and a field the write did not set is cut at P by the revoke alone: P is the
+ * revoke's day (03-deletion «版本表»), given as its interval parameter and block are kept.
+ */
+function cutVotes(cells: readonly EndCell[], p: string): boolean[] {
+  const out: boolean[] = [];
+  for (const w of cells) {
+    if (w.field_id !== "existence" || w.ends?.cut !== true) continue;
+    if (endsAt(w, "to", p)) out.push(withheld(w, "to"));
+    else if (endsAt(w, "from", p)) out.push(withheld(w, "from"));
+  }
+  return out;
 }
 
 /**
@@ -238,6 +260,8 @@ function sideVote(
   // Nothing else gives the revoke cell's end there: the field items lying under it (`underVotes`).
   if (votes.length === 0 && p !== null)
     for (const c of lent) votes.push(...underVotes(cells, p, c.vf === p ? "from" : "to"));
+  // Nothing at all: a revoke whose cell another write has recorded over (`cutVotes`).
+  if (votes.length === 0 && p !== null) votes.push(...cutVotes(cells, p));
   if (votes.length > 0) return votes.every((x) => x);
   return undefined;
 }

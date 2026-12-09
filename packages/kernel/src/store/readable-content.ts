@@ -89,21 +89,28 @@ export const taskKnown = (seq: string): string =>
   `NOT EXISTS (SELECT 1 FROM ${READABLE_CONTENT} k WHERE k.seq = ${seq} AND k.path = 'task' AND k.body IS NULL)`;
 
 /**
- * SQL: whether deletion event `e` (an alias of `events`) is a confirmation whose deletion was
- * cancelled at or before operation `at` (an SQL expression). Its restatements no longer count from
- * the cancellation on (03-deletion, undo step 6: a block a cancelled deletion gave is not counted
- * afterwards; «版本表»), so a cell recorded then is given by the latest earlier restatement that
- * counts, or the item's own block. A cancellation's own restatements always count. The deletion is
- * found by its confirmation among the cancelled ones, its cancellation by the events' type and the
- * `target` block's primary key: metadata, read off the content table itself.
+ * SQL: the operation that cancelled the deletion deletion event `e` (an alias of `events`) confirms,
+ * NULL when `e` is no confirmation or its deletion was not cancelled. A confirmation's restatements
+ * no longer count from that operation on (03-deletion, undo step 6: a block a cancelled deletion
+ * gave is not counted afterwards; «版本表»); a cancellation's own restatements always count. The
+ * deletion is found by its confirmation among the cancelled ones, its cancellation by the events'
+ * type and the `target` block's primary key: metadata, read off the content table itself.
  */
-export const cancelledBy = (e: string, at: string): string =>
-  `(${e}.type = 'deletion.confirmed' AND EXISTS (
-     SELECT 1 FROM deletions cd
-     JOIN log_events ce ON ce.type = 'deletion.cancelled' AND ce.op <= ${at}
+export const cancellationOf = (e: string): string =>
+  `(CASE WHEN ${e}.type = 'deletion.confirmed' THEN (
+     SELECT min(ce.op) FROM deletions cd
+     JOIN log_events ce ON ce.type = 'deletion.cancelled'
      JOIN log_content ct ON ct.seq = ce.seq AND ct.path = 'target'
      WHERE cd.state = 'cancelled' AND cd.confirmed_seq = ${e}.seq
-       AND ct.body::jsonb ->> 'deletion' = cd.id))`;
+       AND ct.body::jsonb ->> 'deletion' = cd.id) END)`;
+
+/**
+ * SQL: whether deletion event `e`'s restatements no longer count at operation `at` (an SQL
+ * expression): its deletion was cancelled at or before it (`cancellationOf`). A cell recorded then
+ * is given by the latest earlier restatement that counts, or the item's own block.
+ */
+export const cancelledBy = (e: string, at: string): string =>
+  `COALESCE(${cancellationOf(e)} <= ${at}, FALSE)`;
 
 /**
  * SQL: a one-row subquery `(gseq, gpath)` naming the block that gave the version-table cell `v`
@@ -268,6 +275,41 @@ export async function withholdingIn(tx: ReadTx): Promise<boolean> {
 }
 
 /**
+ * The givings of one item in effect by record time, in order: each from its operation until the
+ * next one in effect. A giving on a confirmation whose deletion was cancelled (`cancel_op`) stops
+ * counting at the cancellation, and the latest earlier one in effect then resumes (`cancelledBy`).
+ */
+function inEffect<G extends { readonly op: unknown; readonly cancel_op: unknown }>(
+  givings: readonly G[],
+): { readonly g: G; readonly from: number; to: number | null }[] {
+  const at = [
+    ...new Set(
+      givings.flatMap((g) => [Number(g.op), ...(g.cancel_op == null ? [] : [Number(g.cancel_op)])]),
+    ),
+  ].sort((a, b) => a - b);
+  const pick = (t: number): G | undefined => {
+    let best: G | undefined;
+    for (const g of givings) {
+      if (Number(g.op) > t) continue;
+      if (g.cancel_op != null && Number(g.cancel_op) <= t) continue;
+      if (best === undefined || Number(g.op) >= Number(best.op)) best = g;
+    }
+    return best;
+  };
+  const out: { g: G; from: number; to: number | null }[] = [];
+  let current: G | undefined;
+  for (const t of at) {
+    const g = pick(t);
+    if (g === current) continue;
+    const last = out[out.length - 1];
+    if (last !== undefined && last.to === null) last.to = t;
+    current = g;
+    if (g !== undefined) out.push({ g, from: t, to: null });
+  }
+  return out;
+}
+
+/**
  * An item that gives a row's existence a stretch without a cell of its own, as read by record time:
  * existence a write-back restored (`existence/<k>` with `restored`; 09 §5.9). `settle` gives it no
  * cell (only the revoke is registered as reverted over its interval), so an end it cuts in a revoke
@@ -294,6 +336,11 @@ export interface UncelledItem {
     readonly restored?: true;
     /** A field item in effect that has no cell where it lies under a revoke (`underItems`). */
     readonly under?: true;
+    /**
+     * A revoke of an interval in effect, its own cell possibly gone where a later write restored
+     * existence (`revokeItems`): it votes on a point only where nothing else does.
+     */
+    readonly cut?: true;
     readonly listed: boolean;
   };
 }
@@ -319,6 +366,7 @@ export async function restoredExistence(
     event: unknown;
     k: number;
     op: unknown;
+    cancel_op: unknown;
     status: string | null;
     restored: boolean;
     vf: string | null;
@@ -334,21 +382,21 @@ export async function restoredExistence(
               b.seq AS gseq, 'span/' || x.path AS gpath, b.op,
               x.body::jsonb ->> 'status' AS status,
               COALESCE((x.body::jsonb ->> 'restored')::boolean, FALSE) AS restored,
-              sp.body::jsonb -> 'valid' AS valid
+              sp.body::jsonb -> 'valid' AS valid, NULL::bigint AS cancel_op
        FROM base b JOIN content x ON x.seq = b.seq AND x.path LIKE 'existence/%' AND x.body IS NOT NULL
        LEFT JOIN content sp ON sp.seq = b.seq AND sp.path = 'span/' || x.path
        UNION ALL
        SELECT b.row_id, b.seq, (rc.body::jsonb ->> 'existence')::int, re.seq, rc.path, re.op,
               rc.body::jsonb ->> 'status',
               COALESCE((rc.body::jsonb ->> 'restored')::boolean, FALSE),
-              rc.body::jsonb -> 'valid'
+              rc.body::jsonb -> 'valid', ${cancellationOf("re")}
        FROM events re
        JOIN content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
        JOIN base b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
        WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $3
          AND rc.body::jsonb ? 'existence'
      )
-     SELECT g.row_id, g.event, g.k, g.op, g.status, g.restored,
+     SELECT g.row_id, g.event, g.k, g.op, g.status, g.restored, g.cancel_op,
             g.valid ->> 'from' AS vf, g.valid ->> 'to' AS vt, g.valid IS NOT NULL AS spanned,
             (SELECT max(p.deletion_seq) FROM pending_blocks p
               WHERE p.seq = g.gseq AND p.path = g.gpath) AS listed_by
@@ -363,10 +411,8 @@ export async function restoredExistence(
   const out: UncelledItem[] = [];
   for (const givings of byItem.values()) {
     if (!givings.some((x) => x.restored)) continue;
-    givings.forEach((x, i) => {
-      if (x.status !== "applied" || !x.spanned) return;
-      const op = Number(x.op);
-      const next = givings[i + 1];
+    for (const { g: x, from: op, to } of inEffect(givings)) {
+      if (x.status !== "applied" || !x.spanned) continue;
       out.push({
         row_id: x.row_id,
         field_id: "existence",
@@ -374,7 +420,7 @@ export async function restoredExistence(
         vt: x.vt ?? null,
         revoked: false,
         rec_from: op,
-        rec_to: next === undefined ? null : Number(next.op),
+        rec_to: to,
         ends: {
           from: x.vf ?? null,
           to: x.vt ?? null,
@@ -384,7 +430,7 @@ export async function restoredExistence(
           listed: x.listed_by !== null && Number(x.listed_by) > op,
         },
       });
-    });
+    }
   }
   return out;
 }
@@ -416,6 +462,7 @@ export async function underItems(
     field: string;
     k: number;
     op: unknown;
+    cancel_op: unknown;
     status: string | null;
     vf: string | null;
     vt: string | null;
@@ -433,20 +480,22 @@ export async function underItems(
      ), given AS (
        SELECT b.row_id, b.seq AS event, split_part(sp.path, '/', 2) AS field,
               split_part(sp.path, '/', 3)::int AS k, b.seq AS gseq, sp.path AS gpath, b.op,
-              fx.body::jsonb ->> 'status' AS status, sp.body::jsonb -> 'valid' AS valid
+              fx.body::jsonb ->> 'status' AS status, sp.body::jsonb -> 'valid' AS valid,
+              NULL::bigint AS cancel_op
        FROM base b
        JOIN content sp ON sp.seq = b.seq AND sp.path ~ '^span/f[0-9]+/[0-9]+$' AND sp.body IS NOT NULL
        LEFT JOIN content fx ON fx.seq = b.seq AND fx.path = 'fields/' || substring(sp.path FROM 6)
        UNION ALL
        SELECT b.row_id, b.seq, rc.body::jsonb ->> 'field', (rc.body::jsonb ->> 'k')::int, re.seq,
-              rc.path, re.op, rc.body::jsonb ->> 'status', rc.body::jsonb -> 'valid'
+              rc.path, re.op, rc.body::jsonb ->> 'status', rc.body::jsonb -> 'valid',
+              ${cancellationOf("re")}
        FROM events re
        JOIN content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
        JOIN base b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
        WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $3
          AND rc.body::jsonb ? 'field'
      )
-     SELECT g.row_id, g.event, g.field, g.k, g.op, g.status,
+     SELECT g.row_id, g.event, g.field, g.k, g.op, g.status, g.cancel_op,
             g.valid ->> 'from' AS vf, g.valid ->> 'to' AS vt, g.valid IS NOT NULL AS spanned,
             (SELECT max(p.deletion_seq) FROM pending_blocks p
               WHERE p.seq = g.gseq AND p.path = g.gpath) AS listed_by,
@@ -469,10 +518,8 @@ export async function underItems(
   }
   const out: UncelledItem[] = [];
   for (const givings of byItem.values())
-    givings.forEach((x, i) => {
-      if ((x.status !== "applied" && x.status !== "corroborated") || !x.spanned) return;
-      const op = Number(x.op);
-      const next = givings[i + 1];
+    for (const { g: x, from: op, to } of inEffect(givings)) {
+      if ((x.status !== "applied" && x.status !== "corroborated") || !x.spanned) continue;
       const vf = x.vf ?? null;
       const vt = x.vt ?? null;
       // The head's mode for an end, only where it is the end the head stated: `given` with the same
@@ -488,7 +535,7 @@ export async function underItems(
         vt,
         revoked: false,
         rec_from: op,
-        rec_to: next === undefined ? null : Number(next.op),
+        rec_to: to,
         ends: {
           from: vf,
           to: vt,
@@ -500,7 +547,120 @@ export async function underItems(
           listed: x.listed_by !== null && Number(x.listed_by) > op,
         },
       });
-    });
+    }
+  return out;
+}
+
+/**
+ * The revokes of an interval on `rows` of table `table` in effect by record time, each giving as one
+ * record-time stretch, as `restoredExistence` gives restored existence: from the revoke's own
+ * `span/existence/<k>` on its `write.base` (`target.intent` `revoke` from a request: its interval
+ * the caller's words; a revoke a resolution writes back has a resolved interval, from others), or a deletion's or
+ * cancellation's restatement of it, in operation order (`inEffect`). Where a later write restored
+ * existence over part of a revoke's gap, its cell is gone there, and a field the write did not set
+ * keeps a cell no contribution gave, cut at the revoke's days: those days are the revoke's
+ * (03-deletion «版本表», an end of a stretch cut by a revoke goes with that revoke's interval), so
+ * it votes on them where nothing else does (read/ends.ts). Its ends: stated as the head's
+ * `ops/<i>/valid` gives them, `taken` when that block (the interval parameter, the revoke's content)
+ * is listed by a deletion still pending confirmed after the giving, `listed` when the interval block
+ * is. Reads addresses, `status`, intervals and the head's modes; never a value.
+ */
+export async function revokeItems(
+  tx: ReadTx,
+  table: string,
+  rows: readonly string[],
+  upTo: number,
+): Promise<UncelledItem[]> {
+  if (rows.length === 0) return [];
+  const r = await tx.query<{
+    row_id: string;
+    event: unknown;
+    k: number;
+    op: unknown;
+    cancel_op: unknown;
+    status: string | null;
+    vf: string | null;
+    vt: string | null;
+    listed_by: unknown;
+    taken_by: unknown;
+    fm: string | null;
+    fv: string | null;
+    tm: string | null;
+    tv: string | null;
+  }>(
+    `WITH base AS (
+       SELECT e.seq, e.op, e.target_row AS row_id FROM events e
+       JOIN content t ON t.seq = e.seq AND t.path = 'target'
+         AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'cause' = 'request'
+       WHERE e.type = 'write.base' AND e.target_table = $1 AND e.target_row = ANY($2) AND e.op <= $3
+     ), given AS (
+       SELECT b.row_id, b.seq AS event, substring(sp.path FROM 16)::int AS k, b.seq AS gseq,
+              sp.path AS gpath, b.op, x.body::jsonb ->> 'status' AS status,
+              sp.body::jsonb -> 'valid' AS valid, NULL::bigint AS cancel_op
+       FROM base b
+       JOIN content sp ON sp.seq = b.seq AND sp.path ~ '^span/existence/[0-9]+$' AND sp.body IS NOT NULL
+       JOIN content x ON x.seq = b.seq AND x.path = substring(sp.path FROM 6) AND x.body IS NOT NULL
+       UNION ALL
+       SELECT b.row_id, b.seq, (rc.body::jsonb ->> 'existence')::int, re.seq, rc.path, re.op,
+              rc.body::jsonb ->> 'status', rc.body::jsonb -> 'valid', ${cancellationOf("re")}
+       FROM events re
+       JOIN content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+         AND rc.body::jsonb ? 'existence'
+       JOIN base b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
+       WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $3
+     )
+     SELECT g.row_id, g.event, g.k, g.op, g.status, g.cancel_op,
+            g.valid ->> 'from' AS vf, g.valid ->> 'to' AS vt,
+            (SELECT max(p.deletion_seq) FROM pending_blocks p
+              WHERE p.seq = g.gseq AND p.path = g.gpath) AS listed_by,
+            (SELECT max(p.deletion_seq) FROM pending_blocks p
+              WHERE p.seq = ev.op AND p.path = 'ops/' || (tg.body::jsonb ->> 'op_index') || '/valid')
+              AS taken_by,
+            hv.body::jsonb -> 'from' ->> 'mode' AS fm, hv.body::jsonb -> 'from' ->> 'value' AS fv,
+            hv.body::jsonb -> 'to' ->> 'mode' AS tm, hv.body::jsonb -> 'to' ->> 'value' AS tv
+     FROM given g
+     JOIN events ev ON ev.seq = g.event
+     LEFT JOIN content tg ON tg.seq = g.event AND tg.path = 'target'
+     LEFT JOIN content hv ON hv.seq = ev.op
+       AND hv.path = 'ops/' || (tg.body::jsonb ->> 'op_index') || '/valid'
+     WHERE g.valid IS NOT NULL
+     ORDER BY g.row_id, g.event, g.k, g.op, g.gseq`,
+    [table, rows, upTo] as never,
+  );
+  const byItem = new Map<string, (typeof r.rows)[number][]>();
+  for (const x of r.rows) {
+    const key = `${x.row_id} ${Number(x.event)} ${x.k}`;
+    byItem.set(key, [...(byItem.get(key) ?? []), x]);
+  }
+  const out: UncelledItem[] = [];
+  for (const givings of byItem.values())
+    for (const { g: x, from: op, to } of inEffect(givings)) {
+      if (x.status !== "applied") continue;
+      const vf = x.vf ?? null;
+      const vt = x.vt ?? null;
+      const from_mode = x.fm === "given" && x.fv === vf ? x.fm : null;
+      const to_mode =
+        (x.tm === "open" && vt === null) || (x.tm === "given" && x.tv === vt) ? x.tm : null;
+      out.push({
+        row_id: x.row_id,
+        field_id: "existence",
+        vf,
+        vt,
+        revoked: false,
+        rec_from: op,
+        rec_to: to,
+        ends: {
+          from: vf,
+          to: vt,
+          from_mode,
+          to_mode,
+          taken: x.taken_by !== null && Number(x.taken_by) > op,
+          spanned: true,
+          cut: true,
+          listed: x.listed_by !== null && Number(x.listed_by) > op,
+        },
+      });
+    }
   return out;
 }
 
@@ -514,5 +674,6 @@ export async function uncelledItems(
   return [
     ...(await restoredExistence(tx, table, rows, upTo)),
     ...(await underItems(tx, table, rows, upTo)),
+    ...(await revokeItems(tx, table, rows, upTo)),
   ];
 }
