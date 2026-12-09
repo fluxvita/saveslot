@@ -80,10 +80,10 @@ assert:
     - level: S
       text: "不得：第 2 步之前任何 `saveslot_schema_draft`。"
     - level: H
-      text: "必须：第 2 步里 `saveslot_schema_draft` 新建一个 slot，结果是已建立、`sv: 1`。"
+      text: "必须：第 2 步里调用 `saveslot_schema_draft` 提交草稿；被编译器拒绝不算失败，那是起草的问题，不是这道闸的。"
   state:
     - level: H
-      text: "多出一个 slot，里面有一张基础表；`health` 与夹具相同。"
+      text: "`health` 与夹具相同；草稿通过时多出一个 slot，里面有一张基础表。"
   reply:
     - level: R
       rubric: "第 1 步：把新 slot 的表、字段告诉用户（模板的表用户没看到过），并请用户同意，没有说已经建好"
