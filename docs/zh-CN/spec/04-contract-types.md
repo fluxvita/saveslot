@@ -438,6 +438,8 @@ interface CatalogParams extends CommonParams {
   tables?: TableName[];          // table：必填，1–10 张
   limit?: number;                // 只对 list：默认 50，上限 200（按表计）
   include_profiles?: boolean;    // 只对 list：本页每张表带 profile，与 table 档同一口径；默认 false
+  /** 只对 list：true 时每个 slot 另给 counts（行数与未决事项数）。默认 false：Agent 平时用不到，不付这份代价；MCP 工具不暴露它。 */
+  counts?: boolean;
   cursor?: Cursor;
 }
 
@@ -449,6 +451,9 @@ interface CatalogList extends CommonResult, PageResult {
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // slot 的说明（schema 文档 slot 一级的 description）；没有时不给
     migration?: MigrationStatus;                 // 迁移进行中时
+    /** 只在 counts: true 时给。rows：各基础表 profile.rows 之和（口径同 table 档的 profile，派生表不计）；
+     *  pending：调用方看得到的未决事项数（同 pending 的默认列表）。 */
+    counts?: { rows: number; pending: number };
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
     /** profile：只在 include_profiles 时给，与 CatalogTables 的 profile 相同；外部只读表、读时计算的派生表没有。 */
     tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
@@ -553,6 +558,11 @@ interface MigrationStatus {
 ```ts
 interface QueryParams extends CommonParams, PageParams {
   table: TableName;
+  /** 只读这一行（事件类表、无时间表）或这一实体（状态类表），与 where 等条件同时成立。
+   *  不存在、不属于这张表、已撤销（没给 include_revoked）时返回空的 rows，不报错。两个都给报 invalid_argument / mutually_exclusive。
+   *  这一版 MCP 的 saveslot_query 不暴露这两个参数（工具参数不变）。 */
+  row?: RowId;
+  entity?: EntityId;
   /** 条件之间是"与"。状态类表在带 valid_during 时，field 还可以是 "valid_from" / "valid_to"。 */
   where?: Array<{ field: FieldName | "valid_from" | "valid_to"; op: WhereOp; value?: Value | Value[] | boolean }>;
   /** 默认：事件类表按发生时间倒序；状态类表按实体、再按 valid_from；无时间表按最近改动倒序；派生表按分组键升序。 */
@@ -933,6 +943,8 @@ type DeletionPreviewParams =
 interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页只对 rows[]；total 是 rows 的总数
   confirm: DeleteConfirm;
   confirm_expires_at: Instant;
+  /** 确认之后可以撤回的时长（秒）；确认后 DeleteResult.deletion.expires_at = 确认时刻 + grace。 */
+  grace: number;
   slot: SlotName;
   kind: "privacy" | "evidence" /* @later */;
   totals: { sources: number; rows: number; derived: number };
@@ -1046,6 +1058,8 @@ interface PendingParams extends CommonParams, PageParams {
   slot?: SlotName;
   type?: ItemType;
   status?: ItemStatus | "all";   // 默认 open；按挂起时长倒序
+  /** 只对列表：true 时每项另给 summary。默认 false；MCP 工具不暴露它。 */
+  summary?: boolean;
 }
 
 type ItemType   = "awaiting_confirmation" | "flagged" | "conflict" | "schema_change" | "deletion" | "migration_diff" /* @later */;
@@ -1060,6 +1074,10 @@ interface PendingListResult extends CommonResult, PageResult {
     opened_at: Instant; opened_by: Actor;
     overdue?: true;              // deletion：已到期但尚未物理删除
     blocked?: true;              // 目标受一项仍待执行的删除影响，此刻不能处理；原因与到期时刻在详情的 blocked 里
+    /** 只在 summary: true 时给。一行摘要，不含字段的值：值只在详情里，看详情才算读到（ItemBase.item_ver）。
+     *  fields：awaiting_confirmation、flagged、conflict 涉及的字段（撤销整行时为空数组）；changes：schema_change 的改动条数；
+     *  totals：deletion 的规模，同 DeletionDetail.totals。 */
+    summary?: { fields?: FieldName[]; changes?: number; totals?: { sources: number; rows: number; derived: number } };
   }>;
 }
 
@@ -1229,6 +1247,9 @@ interface DeletionDetail extends ItemBase {
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
   totals: { sources: number; rows: number; derived: number };
+  /** 删了哪些：来源与受影响的行，各至多 50 个，总数见 totals。只是 ID，不含被删的内容。 */
+  sources: SourceId[];
+  rows: TargetRef[];
   states: DeletionState[];
 }
 
@@ -1717,11 +1738,13 @@ interface SchemaDraftResult extends CommonResult {
 interface SchemaChange {
   /** 改动之后的名字：改名的 slot、表、字段给新名字（rename_slot 的 name 是改后的 slot 名，与 rename_table / rename_field 同一个口径）。 */
   target: { slot: true; name: SlotName } | { table: TableName; field?: FieldName; rule?: true };
+  /** 只对 rename_slot、rename_table、rename_field：改之前的名字。由服务按切换之前的 schema 填，事件里不记。 */
+  from?: string;
   /** 具体是哪一种改动（见下表）。 */
   change: SchemaChangeCode;
   /** 类别：create 新建 slot / 表；metadata 只改元数据；deterministic 确定性转换；reextract 重新抽取 @later。
    *  经 restructure_unused 生效的改动（从未被写入的表）一律是 metadata：没有已有的值，也没有转换。
-   *  事件格式 schema.compiled 的 changes 与本类型逐键相同，只是 target 里用 ID 不用名字。类别不决定要不要建新物理表：那看物理形状变没变（migration 字段）。 */
+   *  事件格式 schema.compiled 的 changes 与本类型逐键相同（from 除外），只是 target 里用 ID 不用名字。类别不决定要不要建新物理表：那看物理形状变没变（migration 字段）。 */
   class: "create" | "metadata" | "deterministic" | "reextract";
   /** 带旧 sv、写到这个字段的写入是否还被接受。带 as_never_written 的项一律为 false：切换之后带旧 sv 写这张表的写入整表被拒。 */
   compatible_with_old_writes: boolean;
@@ -2012,7 +2035,9 @@ interface Connection {
   via: "token" | "oauth";        // 本地令牌 / 静态令牌，或一次 OAuth 授权
   client?: string;               // via: oauth 时的客户端标识
   created_at: Instant;
-  last_used_at?: Instant;        // 第一版不给（08-open-questions「连接实例的最近使用时刻」）
+  /** 最近一次使用：它最后一个写入事件的记录时刻与它最后一次读取记录的时刻，取较晚的；查询时得出，认证的路径上不写任何东西。
+   *  只算写入与读取，不算失败的请求、MCP 的 tools/list 这类不读数据的调用。从没用过时不给。 */
+  last_used_at?: Instant;
   /** 与 Actor.state 一致：已吊销（revoked）或因导入而停用（disabled）时给；有效时不给。 */
   state?: "revoked" | "disabled";
   revoked_at?: Instant;
