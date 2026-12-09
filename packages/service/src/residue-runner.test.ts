@@ -37,16 +37,16 @@ async function storeAnswering(outcomes: PurgeOutcome[], gate?: Promise<void>) {
   open.push(real);
   await real.write(async (tx) => {
     const seq = Number(
-      (await tx.query<{ n: string }>("SELECT coalesce(max(seq), 0) + 1 AS n FROM events")).rows[0]
-        ?.n,
+      (await tx.query<{ n: string }>("SELECT coalesce(max(seq), 0) + 1 AS n FROM log_events"))
+        .rows[0]?.n,
     );
     await tx.query(
-      `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+      `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op, slot)
        VALUES ($1, '{}', 'h', 'deletion.executed', 'system', '2026-12-05T07:00:00.000Z', $1, NULL)`,
       [seq],
     );
     await tx.query(
-      "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'positions', '[]', 'x')",
+      "INSERT INTO log_content (seq, path, body, checksum_text) VALUES ($1, 'positions', '[]', 'x')",
       [seq],
     );
   });
@@ -402,11 +402,11 @@ describe("ResidueRunner", () => {
       const first = await testBackend().open({ kind: "pglite", dir }, { create: true });
       await first.write(async (tx) => {
         await tx.query(
-          `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+          `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op, slot)
            VALUES (1, '{}', 'h', 'deletion.executed', 'system', '2026-12-05T07:00:00.000Z', 1, NULL)`,
         );
         await tx.query(
-          "INSERT INTO content (seq, path, body, checksum) VALUES (1, 'positions', '[]', 'x')",
+          "INSERT INTO log_content (seq, path, body, checksum_text) VALUES (1, 'positions', '[]', 'x')",
         );
       });
       await first.close();
