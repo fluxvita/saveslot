@@ -1720,11 +1720,39 @@ async function one(
 }
 
 async function insert(tx: Tx, table: string, columns: readonly string[], row: readonly SqlValue[]) {
+  await insertAll(tx, table, columns, [row]);
+}
+
+/**
+ * At most this many bind parameters a statement: PostgreSQL and PGlite take 65,535; well under it,
+ * so that a statement's text and its parameters stay of a moderate size.
+ */
+const MAX_PARAMS = 30_000;
+
+/**
+ * The rows of one change, in their order, with one statement a batch (#405: they were a statement
+ * a row, a row's version table and source table rows one a field). The rows are those one
+ * statement each would insert; a batch that fails fails the transaction, as one row would.
+ */
+async function insertAll(
+  tx: Tx,
+  table: string,
+  columns: readonly string[],
+  rows: readonly (readonly SqlValue[])[],
+) {
   const cols = columns.map((x) => (x.startsWith("f_") ? `"${x}"` : x)).join(", ");
-  await tx.query(
-    `INSERT INTO ${table} (${cols}) VALUES (${row.map((_, i) => `$${i + 1}`).join(", ")})`,
-    row,
-  );
+  const per = Math.max(1, Math.floor(MAX_PARAMS / Math.max(1, columns.length)));
+  for (let i = 0; i < rows.length; i += per) {
+    const batch = rows.slice(i, i + per);
+    const params: SqlValue[] = [];
+    const tuples = batch.map((row) => {
+      if (row.length !== columns.length) throw new Error(`a row of ${table} of the wrong width`);
+      const at = params.length;
+      params.push(...row);
+      return `(${row.map((_, k) => `$${at + k + 1}`).join(", ")})`;
+    });
+    await tx.query(`INSERT INTO ${table} (${cols}) VALUES ${tuples.join(", ")}`, params);
+  }
 }
 
 async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Promise<void> {
@@ -2078,7 +2106,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       await tx.query("DELETE FROM flags WHERE item_id = $1", [c.item]);
       return;
     case "rows_insert":
-      for (const r of c.rows) await insert(tx, c.table, c.columns, r);
+      await insertAll(tx, c.table, c.columns, c.rows);
       return;
     case "base_sources_reverted":
       await one(
@@ -2100,7 +2128,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         "DELETE FROM base_sources WHERE row_id = $1 AND source_kind <> 'schema_const'",
         [c.row_id],
       );
-      for (const r of c.rows) await insert(tx, "base_sources", c.columns, r);
+      await insertAll(tx, "base_sources", c.columns, c.rows);
       return;
     case "row_origin_drop":
       await tx.query("DELETE FROM row_origins WHERE row_id = $1", [c.row_id]);
@@ -2274,7 +2302,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "rows_replace":
       await tx.query(`DELETE FROM "${c.table}" WHERE ${c.key} = $1`, [c.id]);
-      for (const r of c.rows) await insert(tx, `"${c.table}"`, c.columns, r);
+      await insertAll(tx, `"${c.table}"`, c.columns, c.rows);
       return;
     case "cells":
       for (const x of c.close) {
@@ -2298,7 +2326,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
           );
         }
       }
-      for (const r of c.rows) await insert(tx, `"${c.table}"`, c.columns, r);
+      await insertAll(tx, `"${c.table}"`, c.columns, c.rows);
       return;
     case "external_key_add": {
       // One entry a key (§5.12): the same row again is nothing new; another row holding it is two
