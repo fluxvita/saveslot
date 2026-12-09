@@ -40,6 +40,7 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  executeDeletion,
   history,
   JudgeError,
   type NewEvent,
@@ -1342,6 +1343,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     intervalSource: 0,
     revokeInterval: 0,
     cancelled: 0,
+    /** Samples where a deletion was carried out with another still pending, then checked. */
+    executedWithPending: 0,
     /** Days of `changes` entries checked against `as_of` (state table). */
     daysChecked: 0,
     /** Ends of `changes` entries left out (from removed content), among those checked. */
@@ -1597,6 +1600,28 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           expect(again.cancelled.rows).toEqual(receipt.cancelled.rows);
           expect(again.cancelled.restored).toEqual(receipt.cancelled.restored);
           await compare(store, entries, model, done, confirmed);
+        }
+      }
+      // A deletion carried out while another is still pending: the days both reads give are
+      // checked again (03-deletion «版本表»; the entries at the erased stretch's ends included).
+      if (isState && done.length >= 2) {
+        const first = done[0] as { id: string; seq: number };
+        let executed = true;
+        try {
+          await executeDeletion(store, anchor, {
+            tenant: TENANT as never,
+            id: first.id,
+            now: NOW_DELETE,
+          });
+        } catch (e) {
+          if (!(e instanceof WriteError && e.detail.reason === "not_implemented")) throw e;
+          const k = `execute ${String((e.detail as { kind?: unknown }).kind)}`;
+          refused[k] = (refused[k] ?? 0) + 1;
+          executed = false;
+        }
+        if (executed) {
+          seen.executedWithPending++;
+          await changesDaysInAsOf(store, seen);
         }
       }
     } finally {
