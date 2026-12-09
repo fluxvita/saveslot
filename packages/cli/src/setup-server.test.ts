@@ -460,6 +460,30 @@ describe("setup --profile: the server's failures said as the server's", () => {
     });
     expect([r.code, JSON.parse(r.out)]).toEqual([1, {}]);
   });
+
+  it("injects host rules and skill in server mode while preserving existing CLAUDE.md content", async () => {
+    await signIn();
+    const userHome = mkdtempSync(join(root, "user-home-"));
+    mkdirSync(join(userHome, ".claude"), { recursive: true });
+    const claudeMd = join(userHome, ".claude", "CLAUDE.md");
+    writeFileSync(claudeMd, "# My Rules\n\nKeep commits small.\n");
+    const r = await setup(["--yes", "--host", "claude-code"], {
+      env: { HOME: userHome },
+    });
+    expect(r.code).toBe(0);
+    const updated = readFileSync(claudeMd, "utf8");
+    expect(updated).toContain("# My Rules\n\nKeep commits small.");
+    expect(updated).toContain("## saveslot");
+    expect(updated).toContain("saveslot_catalog");
+    expect(updated).toContain("saveslot_write");
+    expect(
+      readFileSync(join(userHome, ".claude", "skills", "saveslot", "SKILL.md"), "utf8"),
+    ).toContain("name: saveslot");
+    expect(
+      readFileSync(join(userHome, ".agents", "skills", "saveslot", "SKILL.md"), "utf8"),
+    ).toContain("name: saveslot");
+    expect(r.out).toContain(TEXTS.rulesUpdated);
+  });
 });
 
 describe("setup --profile: refused before anything is done", () => {
