@@ -617,9 +617,11 @@ describe("sql over a linked table", () => {
       await run("SELECT minutes FROM health.sleep");
       const reads = (await readsList(s.store, ctx(), {})) as Any;
       const mine = reads.reads.find((x: Any) => x.operation === "sql");
+      // With no time clause, the default window is the range read (04-contract «读外部只读表»).
       expect(mine).toMatchObject({
         table: "health.sleep",
         coarse: [{ table: "health.sleep" }],
+        valid: { during: ["2026-11-23T03:00:00.000Z", NOW] },
         fetched_rows: 3,
       });
     },

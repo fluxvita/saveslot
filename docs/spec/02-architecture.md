@@ -120,7 +120,7 @@ Each is a single assertion that can be written as a test; the details are where 
 | Invariant | How it reads |
 |---|---|
 | K12 | A linked table's **definition** is in the log and is obtained by replay as any other; its **rows** are not state in the tenant storage, not in any of the three classes, and not in the replay comparison. "The log is the only source of truth" holds for the slot's own data |
-| K10 | A read of a linked table records the table ID and `sv`, the business time range, the number of rows fetched and when the provider answered; not row versions (it has none), and not the `target` (it is in the compiled definition and may carry filter values the user chose) |
+| K10 | A read of a linked table records the table ID and `sv`, the business time range and the number of rows fetched; not row versions (it has none), and not the `target` (it is in the compiled definition and may carry filter values the user chose) |
 | K11 | The rows of a linked table are in no deletion's scope; the deletion preview says that its data must be deleted at the data source |
 | K5 | A derived rule that reads a linked table can only be computed at read time (`computed_at_read`), not cached: a cached value would have no source in the log, and replay would not match |
 

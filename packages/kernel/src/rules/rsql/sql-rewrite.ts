@@ -415,6 +415,8 @@ export function rewriteSql(input: RewriteInput): Rewritten {
       // ends given as the slot's dates.
       const w = input.linkedWindows?.get(t.id);
       if (w === undefined || clause !== undefined) return text;
+      // The range read, recorded as a time clause's would be (04-contract «读外部只读表»).
+      times.set(f, { slot: slot.slot as SlotId, read: { during: [w.from, w.to] } });
       const col = `"f_${timeField}"`;
       const type = byDay ? "date" : "timestamptz";
       return `${text} WHERE ${col} >= ${book.add(w.from, type)} AND ${col} < ${book.add(w.to, type)}`;
