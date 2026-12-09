@@ -1,0 +1,5 @@
+---
+"@fluxvita/saveslot-connector-core": minor
+---
+
+A host can now make connector-core forget one source account of a person, and every record kept for it, for example when the person disconnects a data source and the host's policy for that source is to delete what it reported. `forgetSourceAccount(account, sourceAccount)` removes, in one transaction, the source account's connections (the credential of every installation reporting into it answers `401` from then on), its layouts, records and idempotency keys, and the subscriptions that take from it. It returns `{ connections }`: the service connections of those subscriptions, which the host revokes, as with `unsubscribe` and `forgetAccount`. A write into the source account already under way finishes first and is removed with the rest. What the subscriptions already synced into slots is the slots' own data and is left as it is; nothing more is synced into them. It cannot be undone. A source account of another account, or one already forgotten, is `404 not_found` (`reason: source_account`), and nothing is removed. `disconnect` is unchanged: it stops one connection's credential and keeps the records.
