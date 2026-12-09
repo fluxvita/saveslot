@@ -1062,6 +1062,8 @@ describe("TenantPool: at most maxOpen tenants open", () => {
       started = true;
       await gate;
     });
+    // Handled here, whatever the case asserts of it: a use refused is never an unhandled rejection.
+    void done.catch(() => {});
     return { done, release, started: () => started };
   }
 
@@ -1107,16 +1109,19 @@ describe("TenantPool: at most maxOpen tenants open", () => {
       const k = counted();
       const waited: { tenant: string; got: boolean; ms: number; open: number; limit: number }[] =
         [];
-      const p = capped(k.backend, {
-        openWaitMs: 300,
-        onWaited: (tenant, o) => waited.push({ tenant, ...o }),
-      });
+      const told = {
+        onWaited: (tenant: string, o: Omit<(typeof waited)[number], "tenant">) =>
+          waited.push({ tenant, ...o }),
+      };
+      // A wait far longer than the test takes to give a place back: a stalled runner does not
+      // make it run out first.
+      const p = capped(k.backend, { openWaitMs: 30_000, ...told });
       // No wait while a place is free: nothing told.
       const ua = held(p, (a as TenantEntry).id);
       const ub = held(p, (b as TenantEntry).id);
       await until(() => ua.started() && ub.started());
       expect(waited).toEqual([]);
-      // Waits about 100 ms, then gets the place b gives back.
+      // Waits at least the 100 ms the test sleeps, then gets the place b gives back.
       const uc = held(p, (c as TenantEntry).id);
       await until(() => p.stateForTests().line === 1);
       await sleep(100);
@@ -1126,8 +1131,17 @@ describe("TenantPool: at most maxOpen tenants open", () => {
         { tenant: (c as TenantEntry).id, got: true, ms: expect.any(Number), open: 2, limit: 2 },
       ]);
       expect(waited[0]?.ms).toBeGreaterThanOrEqual(90);
-      // Waits out its 300 ms: refused, and told so.
-      await expect(p.use((d as TenantEntry).id, async () => {})).rejects.toMatchObject({
+      ua.release();
+      uc.release();
+      await Promise.all([ua.done, ub.done, uc.done]);
+      await p.closeAll();
+      // Waits out its 300 ms on a full pool: refused, and told so. Nothing gives a place back
+      // here, so the wait is the pool's own, however slow the runner.
+      const q = capped(k.backend, { openWaitMs: 300, ...told });
+      const qa = held(q, (a as TenantEntry).id);
+      const qb = held(q, (b as TenantEntry).id);
+      await until(() => qa.started() && qb.started());
+      await expect(q.use((d as TenantEntry).id, async () => {})).rejects.toMatchObject({
         code: "pool_full",
       });
       expect(waited[1]).toEqual({
@@ -1138,9 +1152,9 @@ describe("TenantPool: at most maxOpen tenants open", () => {
         limit: 2,
       });
       expect(waited[1]?.ms).toBeGreaterThanOrEqual(290);
-      ua.release();
-      uc.release();
-      await p.closeAll();
+      qa.release();
+      qb.release();
+      await q.closeAll();
     },
     T,
   );
