@@ -818,8 +818,13 @@ export async function asOfInTx(
         const { fromWithheld, toWithheld, ownFromWithheld } = ends[i] as (typeof ends)[number];
         // Nothing left: no value given and no start of its own, only an end that would draw the
         // removed write's range again (§1, §2): judged by the stretch's own item, not by the point,
-        // since its start given by a neighbour would still show where the removed write began.
-        if (ownFromWithheld && Object.values(s.values).every((x) => x === null)) {
+        // since its start given by a neighbour would still show where the removed write began. A
+        // kept null is a value given: something must be withheld (03-deletion «版本表»).
+        if (
+          ownFromWithheld &&
+          s.withheld.length > 0 &&
+          Object.values(s.values).every((x) => x === null)
+        ) {
           partial = true;
           continue;
         }

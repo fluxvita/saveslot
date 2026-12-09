@@ -28,6 +28,17 @@ const T = 120_000;
 const TENANT = `tn_${"3".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
 
+/** A table with no required field: a stretch of kept content may hold only values of null. */
+const NOTES = {
+  name: "notes",
+  kind: "base",
+  description: "notes over time",
+  time: { type: "state", granularity: "date" },
+  fields: [
+    { name: "note", type: "text", description: "a note" },
+    { name: "tag", type: "text", description: "a tag" },
+  ],
+};
 const BUDGET = {
   name: "budget",
   kind: "base",
@@ -108,7 +119,7 @@ beforeEach(async () => {
   anchor = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(s.store, ctx());
   await schemaDraft(s.store, ctx(), {
-    document: { slot: "home", base_version: null, timezone: "UTC", tables: [BUDGET] },
+    document: { slot: "home", base_version: null, timezone: "UTC", tables: [BUDGET, NOTES] },
   });
 }, T);
 afterEach(() => {
@@ -2218,6 +2229,56 @@ describe("changes: an executed deletion's entry at c, a field unchanged where an
         { after: "5000", valid: { valid_from: "2026-11-05", valid_to: null } },
       ]);
       expect(atC[0].fields.note).toHaveLength(2);
+    },
+    T,
+  );
+});
+
+describe("as_of: a stretch of kept content with only values of null", () => {
+  it(
+    "is listed: a kept null is a value given, and nothing in it is withheld",
+    async () => {
+      // A table with no required field: a note from 10-01; the note cleared from 10-10, kept; a
+      // tag for 10-05..10-20, removed. After 10-20 the stretch holds the kept clear's null and no
+      // tag: nothing in it is withheld, so it is listed (03-deletion «版本表»: only a stretch whose
+      // values are all withheld and whose own item's start is withheld is not listed). Its start,
+      // stated only by the removed write, is left out.
+      const a = await w("a note from october", {
+        table: "notes",
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { note: "n" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const b = await w("the note cleared from 10-10", {
+        table: "notes",
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-10",
+        set: { note: null },
+      });
+      const x = await w("DELETED a tag for 10-05 to 10-20", {
+        table: "notes",
+        intent: "update",
+        entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-10-05",
+        valid_to: "2026-10-20",
+        set: { tag: "SECRET-x" },
+      });
+      await deleteSource("DELETED a tag for 10-05 to 10-20");
+      const r = (await history(s.store, ctx(), {
+        table: "notes",
+        entity,
+        mode: "as_of",
+        as_of: x.seq,
+      })) as Any;
+      expect(text(r)).not.toContain("SECRET");
+      const last = (r.rows as Any[]).at(-1);
+      expect(last.valid_to).toBeNull();
+      expect(last.values).toEqual({ note: null, tag: null });
+      expect("valid_from" in last).toBe(false);
     },
     T,
   );
