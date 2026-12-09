@@ -4,7 +4,8 @@
 // its content; one line ending at the end of the file not part of the key; one provider,
 // `channels`, the key on its requests. Fictional names.
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -32,11 +33,31 @@ describe("readLinkedProvider", () => {
     );
     const empty = join(dir, "empty");
     for (const content of ["", "\n", "\r\n"]) {
-      writeFileSync(empty, content);
+      writeFileSync(empty, content, { mode: 0o600 });
       await expect(readLinkedProvider(config(empty))).rejects.toThrow(
         new LinkedKeyRefused(`${empty} is empty`),
       );
     }
+  });
+
+  it("checked as every secret file of the server: open to others, not a file, a named pipe: refused, never waiting", async () => {
+    const open = join(dir, "open-key");
+    writeFileSync(open, "k-from-file\n", { mode: 0o600 });
+    chmodSync(open, 0o644);
+    await expect(readLinkedProvider(config(open))).rejects.toThrow(
+      new LinkedKeyRefused(`${open} is open to others`),
+    );
+    const folder = join(dir, "a-folder");
+    mkdirSync(folder);
+    await expect(readLinkedProvider(config(folder))).rejects.toThrow(
+      new LinkedKeyRefused(`${folder} is not a file`),
+    );
+    // A named pipe with no writer: opened without waiting, so the start is refused, not held up.
+    const pipe = join(dir, "a-pipe");
+    execFileSync("mkfifo", ["-m", "600", pipe]);
+    await expect(readLinkedProvider(config(pipe))).rejects.toThrow(
+      new LinkedKeyRefused(`${pipe} is not a file`),
+    );
   });
 
   it.each([
@@ -50,7 +71,7 @@ describe("readLinkedProvider", () => {
     "a key with %s: not a valid header value, refused, nothing of it in the message",
     async (_, content) => {
       const file = join(dir, "bad-key");
-      writeFileSync(file, content);
+      writeFileSync(file, content, { mode: 0o600 });
       const e = await readLinkedProvider(config(file)).then(
         () => undefined,
         (x: unknown) => x,
@@ -66,7 +87,7 @@ describe("readLinkedProvider", () => {
     ["no line ending", "k-from-file"],
   ])("a key file ending with %s: the key without it", async (_, content) => {
     const file = join(dir, "ok-key");
-    writeFileSync(file, content);
+    writeFileSync(file, content, { mode: 0o600 });
     let auth: string | null = null;
     const fetch = (async (_url: string, init: RequestInit) => {
       auth = new Headers(init.headers).get("authorization");
@@ -83,7 +104,7 @@ describe("readLinkedProvider", () => {
 
   it("configured: one provider, channels, sending the key read from the file", async () => {
     const file = join(dir, "key");
-    writeFileSync(file, "k-from-file\n");
+    writeFileSync(file, "k-from-file\n", { mode: 0o600 });
     const seen: { url: string; auth: string | null }[] = [];
     const fetch = (async (url: string, init: RequestInit) => {
       seen.push({ url, auth: new Headers(init.headers).get("authorization") });

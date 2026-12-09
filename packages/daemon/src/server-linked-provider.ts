@@ -3,8 +3,12 @@
 // the server starts, and a key it cannot use refuses the start. In this version one provider, named
 // `channels`.
 
-import { readFile } from "node:fs/promises";
-import { CHANNELS_PROVIDER, HttpLinkedProvider } from "@fluxvita/saveslot-service";
+import {
+  CHANNELS_PROVIDER,
+  HttpLinkedProvider,
+  readSecretFile,
+  SecretFileError,
+} from "@fluxvita/saveslot-service";
 import type { ServerConfig } from "./server-config.ts";
 
 /** The provider's name, as a linked table's `link.provider` gives it. */
@@ -27,10 +31,20 @@ export async function readLinkedProvider(
   if (at === undefined) return undefined;
   let key: string;
   try {
-    // One line ending at the end of the file is the file's, not the key's.
-    key = (await readFile(at.keyFile, "utf8")).replace(/\r?\n$/, "");
-  } catch {
-    throw new LinkedKeyRefused(`${at.keyFile} cannot be read`);
+    // As every secret file of the server (06-cli «服务器模式的配置»): a regular file, open to no
+    // one but its owner's group, read without waiting on a pipe. One line ending at the end of the
+    // file is the file's, not the key's.
+    key = (await readSecretFile(at.keyFile)).replace(/\r?\n$/, "");
+  } catch (e) {
+    if (e instanceof SecretFileError)
+      throw new LinkedKeyRefused(
+        e.code === "open_to_others"
+          ? `${at.keyFile} is open to others`
+          : e.code === "not_a_file"
+            ? `${at.keyFile} is not a file`
+            : `${at.keyFile} cannot be read`,
+      );
+    throw e;
   }
   if (key === "") throw new LinkedKeyRefused(`${at.keyFile} is empty`);
   // Sent as `Authorization: Bearer <key>`: visible ASCII only (0x21–0x7E), else every request
