@@ -599,14 +599,14 @@ describe("deletion_versions", () => {
       await s.write(async (tx) => {
         const body = (
           await tx.query<{ body: string }>(
-            "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+            "SELECT body FROM log_content WHERE seq = $1 AND path = 'results/0/target'",
             [d1.seq],
           )
         ).rows[0]?.body as string;
         const changed = body.replace('"outcome":"sources_changed"', '"outcome":"resegmented"');
         expect(changed).not.toBe(body);
         await tx.query(
-          "UPDATE content SET body = $2, checksum = $3 WHERE seq = $1 AND path = 'results/0/target'",
+          "UPDATE log_content SET body = $2, checksum = decode($3, 'hex'), checksum_text = NULL WHERE seq = $1 AND path = 'results/0/target'",
           [d1.seq, changed, createHash("sha256").update(changed).digest("hex")],
         );
         await tx.query("INSERT INTO deletion_versions (table_id, row_id, op) VALUES ($1, $2, $3)", [
