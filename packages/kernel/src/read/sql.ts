@@ -888,8 +888,6 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
       table: first.table,
       range: { from, ...(to !== undefined ? { to } : {}) },
       ...(all ? { defaultWindowHours: first.defaultWindowHours as number } : {}),
-      // Another reference with a range of its own: the ones with no time clause keep only their
-      // default window of the rows fetched over the union (11-restricted-sql «事件类的外部只读表»).
       // A reference with no time clause keeps (and is recorded with) its default window, whatever
       // range the fetch took (11-restricted-sql «事件类的外部只读表»).
       ...(direct?.range?.to !== undefined
