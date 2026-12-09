@@ -4,6 +4,8 @@
 // on another query is refused; a forged one is refused; an expired one is `handle_expired`.
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,6 +15,7 @@ import {
   CursorKeys,
   closeLocalTenant,
   flushLocalReads,
+  HttpLinkedProvider,
   initLocalHome,
   kernelCall,
   type LocalTenant,
@@ -473,6 +476,159 @@ describe("the operations run once more on a lost connection", () => {
       expect([operation, await end()]).toEqual([operation, before]);
     }
   });
+});
+
+// The providers of linked tables, carried by the served tenant (02-architecture §4 «外部只读表的
+// 提供方»): schema_draft hands a linked table's target to the provider to resolve before anything
+// is written, and the channel operations ask it.
+describe("a served tenant's provider of linked tables", () => {
+  it("schema_draft resolves a linked table's target with it; channels.list asks it", async () => {
+    const asked: string[] = [];
+    const provider = {
+      resolve: async ({ target }: { target: string }) => {
+        asked.push(`resolve ${target}`);
+        return { outcome: "not_found" as const };
+      },
+      read: async () => ({ outcome: "unsupported" as const }),
+      channels: async () => {
+        asked.push("channels");
+        return { outcome: "channels" as const, channels: [] };
+      },
+      channelTables: async () => ({ outcome: "unsupported" as const }),
+    };
+    const served = {
+      ...localServedTenant(t, credentials),
+      linked: (name: string) => (name === "channels" ? provider : undefined),
+    };
+    const run = async (operation: Operation, body: unknown) => {
+      try {
+        return (await runOperation({
+          tenant: served,
+          cursors,
+          operation,
+          call: kernelCall({
+            principal: user,
+            tenant: t,
+            operation,
+            body,
+            now: NOW,
+            windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+            cursors,
+          }),
+          warn: () => {},
+        })) as Record<string, unknown>;
+      } catch (e) {
+        if (e instanceof ContractError) return { refused: e.code, ...e.detail };
+        throw e;
+      }
+    };
+    const r = await run("schema_draft", {
+      document: {
+        slot: "nights",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "sleep",
+            kind: "linked",
+            description: "nights",
+            link: { provider: "channels", target: "sleep-v1" },
+          },
+        ],
+      },
+    });
+    expect(asked).toEqual(["resolve sleep-v1"]);
+    expect(r).toMatchObject({
+      refused: "validation_failed",
+      details: [{ path: "tables/0/link/target", code: "link_target_not_found" }],
+    });
+    expect(await run("channels.list", {})).toEqual({ channels: [] });
+    expect(asked).toEqual(["resolve sleep-v1", "channels"]);
+  });
+});
+
+// The deployment's key refused by the provider (02 «HTTP 接口的细则»): the provider over HTTP answers
+// 401 or 403 to every call. Each operation that asks it is `internal` with an incident, the line
+// in the service log names the problem (`key_refused`), and the key is in neither.
+describe("a key the provider refuses", () => {
+  const KEY = "deployment-key-not-to-be-seen-3f9c";
+  it.each([401, 403])(
+    "HTTP %i: channels.list, channels.tables, schema_draft are internal, the key nowhere",
+    async (status) => {
+      const server = createServer((_req, res) => {
+        res.writeHead(status).end();
+      });
+      await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+      try {
+        const provider = new HttpLinkedProvider({
+          url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+          key: KEY,
+        });
+        const served = {
+          ...localServedTenant(t, credentials),
+          linked: (name: string) => (name === "channels" ? provider : undefined),
+        };
+        const seen: [string, Readonly<Record<string, string>>][] = [];
+        const run = async (operation: Operation, body: unknown) => {
+          try {
+            return (await runOperation({
+              tenant: served,
+              cursors,
+              operation,
+              call: kernelCall({
+                principal: user,
+                tenant: t,
+                operation,
+                body,
+                now: NOW,
+                windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+                cursors,
+              }),
+              warn: (event, fields) => seen.push([event, fields]),
+            })) as Record<string, unknown>;
+          } catch (e) {
+            if (e instanceof ContractError) return { refused: e.code, ...e.detail };
+            throw e;
+          }
+        };
+        const answers = [
+          await run("channels.list", {}),
+          await run("channels.tables", { channel: "ch_watch" }),
+          await run("schema_draft", {
+            document: {
+              slot: "nights",
+              base_version: null,
+              timezone: "UTC",
+              tables: [
+                {
+                  name: "sleep",
+                  kind: "linked",
+                  description: "nights",
+                  link: { provider: "channels", target: "sleep-v1" },
+                },
+              ],
+            },
+          }),
+        ];
+        for (const a of answers)
+          expect(a).toEqual({ refused: "internal", incident: expect.any(String) });
+        expect(seen).toEqual(
+          answers.map((a) => [
+            "internal",
+            expect.objectContaining({
+              incident: (a as Record<string, unknown>)["incident"],
+              linked_problem: "key_refused",
+            }),
+          ]),
+        );
+        expect(JSON.stringify([answers, seen])).not.toContain(KEY.slice(0, 12));
+      } finally {
+        server.closeAllConnections();
+        await new Promise((ok) => server.close(ok));
+      }
+    },
+    T,
+  );
 });
 
 // A table not there (42P01), as a read on one process meets a slot's table another removed (02

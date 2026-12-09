@@ -592,6 +592,40 @@ describe("what 05 §6 asks for", () => {
   const B = "<untrusted-data-[0-9a-f]{32}>";
   const E = "</untrusted-data-[0-9a-f]{32}>";
 
+  it("channels: each channel's state; a channel's tables with their target, fields and the tables linked to them", () => {
+    const list = text("channels_list");
+    expect(list).toMatch(
+      new RegExp(
+        `^${B}ch_watch${E} ${B}Watch${E} · connected · last sync ${B}2026-12-07T04:00:00.000Z${E} · its last sync failed · tables: ${B}sleep${E}, ${B}heart_rate${E}$`,
+        "m",
+      ),
+    );
+    expect(list).toMatch(
+      new RegExp(
+        `^${B}ch_scale${E} ${B}Scale${E} · not connected · the user connects it at ${B}https://example.com/connect/scale${E} · tables: ${B}weight${E}$`,
+        "m",
+      ),
+    );
+    const tables = text("channels_tables");
+    expect(tables).toMatch(
+      new RegExp(
+        `^${B}sleep${E} · target ${B}watch/sleep${E} · event table on ${B}start_at${E} · structure version ${B}2${E}$`,
+        "m",
+      ),
+    );
+    expect(tables).toMatch(
+      new RegExp(`^  ${B}minutes${E}  quantity ${B}min${E}  ${B}how long${E}$`, "m"),
+    );
+    expect(tables).toMatch(
+      new RegExp(
+        `^  already linked as health.sleep at structure version ${B}1${E}; the channel's is newer: re-point it \\(change_link_target\\) to take it$`,
+        "m",
+      ),
+    );
+    expect(tables).toMatch(/^ {2}already linked as family.naps$/m);
+    expect(renderResult("saveslot_channels", { channels: [] })).toContain("No channels.");
+  });
+
   it("catalog list: each slot with its schema version and its description; each table with its kind", () => {
     const x = text("catalog_list");
     // The slot's description after the time zone, inside the boundary.

@@ -91,6 +91,11 @@ export const httpDriver =
         path: rest["mode"] === "get" ? `/v1/sources/${id}` : "/v1/sources",
       },
       "policy.get": { method: "GET", path: `/v1/slots/${String(rest["slot"])}/policy` },
+      "channels.list": { method: "GET", path: "/v1/channels" },
+      "channels.tables": {
+        method: "GET",
+        path: `/v1/channels/${encodeURIComponent(String(rest["channel"]))}/tables`,
+      },
       "policy.set": {
         method: "PUT",
         path: `/v1/slots/${String(rest["slot"])}/policy`,

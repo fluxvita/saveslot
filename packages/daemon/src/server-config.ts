@@ -33,6 +33,8 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_SETUP_URL",
   "SAVESLOT_OAUTH_DCR",
   "SAVESLOT_KNOWN_APPS",
+  "SAVESLOT_LINKED_PROVIDER_URL",
+  "SAVESLOT_LINKED_PROVIDER_KEY_FILE",
   "SAVESLOT_HSTS",
 ] as const;
 export type ServerVariable = (typeof SERVER_VARIABLES)[number];
@@ -44,6 +46,11 @@ export interface DatabaseAt {
 }
 
 export interface ServerConfig {
+  /**
+   * The provider of linked tables (02-architecture §4 «外部只读表的提供方»), named `channels`: its
+   * internal address and the file holding the key both sides share. Absent: none configured.
+   */
+  readonly linkedProvider?: { readonly url: string; readonly keyFile: string };
   readonly control: DatabaseAt;
   /** The one cell; its database is the maintenance database tenants' databases are made from. */
   readonly cell: PostgresCell;
@@ -361,6 +368,25 @@ const within =
     return Number(text);
   };
 
+const LINKED_VARIABLES = [
+  "SAVESLOT_LINKED_PROVIDER_URL",
+  "SAVESLOT_LINKED_PROVIDER_KEY_FILE",
+] as const;
+
+/** A provider's internal address: http or https, no user, password or fragment. */
+function providerUrl(text: string): string {
+  let u: URL;
+  try {
+    u = new URL(text);
+  } catch {
+    throw new Bad("not a URL");
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Bad("not an http(s):// URL");
+  if (u.username !== "" || u.password !== "") throw new Bad("has a user or password");
+  if (u.hash !== "") throw new Bad("has a fragment");
+  return u.toString().replace(/\/+$/, "");
+}
+
 const IDENTITY_VARIABLES = [
   "SAVESLOT_IDENTITY_ISSUER",
   "SAVESLOT_IDENTITY_LOGIN_URL",
@@ -376,7 +402,9 @@ export function readServerConfig(
   const env: Readonly<Record<string, string | undefined>> = {
     ...given,
     ...Object.fromEntries(
-      IDENTITY_VARIABLES.filter((v) => given[v]?.trim() === "").map((v) => [v, undefined]),
+      [...IDENTITY_VARIABLES, ...LINKED_VARIABLES]
+        .filter((v) => given[v]?.trim() === "")
+        .map((v) => [v, undefined]),
     ),
   };
   const take = <T>(variable: ServerVariable, required: boolean, parse: (s: string) => T) => {
@@ -446,6 +474,18 @@ export function readServerConfig(
       if (s === "off") return false;
       throw new Bad("on or off");
     }) ?? true;
+  // The provider of linked tables takes both or neither, as the external login takes its three.
+  const linkedSet = LINKED_VARIABLES.filter((v) => (env[v] ?? "") !== "");
+  const linked =
+    linkedSet.length === 0
+      ? undefined
+      : {
+          url: take("SAVESLOT_LINKED_PROVIDER_URL", true, providerUrl),
+          keyFile: take("SAVESLOT_LINKED_PROVIDER_KEY_FILE", true, (s) => {
+            if (!isAbsolute(s)) throw new Bad("not an absolute path");
+            return s;
+          }),
+        };
   const hsts = take("SAVESLOT_HSTS", false, (s) => {
     // Only a public address the browser reaches by https can ask it to keep to https.
     if (pub !== undefined && !pub.startsWith("https://")) {
@@ -483,6 +523,9 @@ export function readServerConfig(
     ...(setupUrl !== undefined ? { setupUrl } : {}),
     ...(knownAppsFile !== undefined ? { knownAppsFile } : {}),
     ...(dcr ? {} : { dynamicRegistrationOff: true as const }),
+    ...(linked !== undefined
+      ? { linkedProvider: { url: linked.url as string, keyFile: linked.keyFile as string } }
+      : {}),
     ...(hsts !== undefined ? { hsts } : {}),
   };
 }

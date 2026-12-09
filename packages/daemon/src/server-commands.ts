@@ -68,6 +68,7 @@ import {
   ServerIdentityRefused,
 } from "./server-identity.ts";
 import { KnownAppsRefused } from "./server-known-apps.ts";
+import { LinkedKeyRefused } from "./server-linked-provider.ts";
 import { releaseServerLock, takeServerLock } from "./server-lock.ts";
 import { restoreTarget, type ServerRestoreIO, serverRestore } from "./server-restore-command.ts";
 import { sayFormatRefused } from "./server-table-formats.ts";
@@ -521,6 +522,10 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     }
     if (e instanceof KnownAppsRefused) {
       io.err(TEXTS.server.knownAppsRefused(e.message));
+      return 5;
+    }
+    if (e instanceof LinkedKeyRefused) {
+      io.err(TEXTS.server.linkedKeyRefused(e.message));
       return 5;
     }
     if (e instanceof HandleKeyFileError) {

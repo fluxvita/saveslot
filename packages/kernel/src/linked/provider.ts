@@ -56,7 +56,8 @@ export type LinkedResolveAnswer =
   | { readonly outcome: "refused"; readonly reason: string }
   | LinkedUnreachable
   | LinkedUnsupported
-  | LinkedKeyRefused;
+  | LinkedKeyRefused
+  | LinkedAnswerShape;
 
 /** Not reached in time, or not at all: try again later (`retry_after` in seconds). */
 export interface LinkedUnreachable {
@@ -78,6 +79,14 @@ export interface LinkedKeyRefused {
   readonly outcome: "key_refused";
 }
 
+/**
+ * A provider client found the provider's answer not of the interface's shape (an HTTP client
+ * reading its body): the provider's defect, said by an answer, never by throwing.
+ */
+export interface LinkedAnswerShape {
+  readonly outcome: "answer_shape";
+}
+
 /** A row as the provider gives it: by field name, in the structure version asked for. */
 export type LinkedRow = Readonly<Record<string, unknown>>;
 
@@ -85,7 +94,10 @@ export type LinkedRow = Readonly<Record<string, unknown>>;
 export interface LinkedFiltered {
   readonly from?: string;
   readonly to?: string;
+  /** Outside text, at most 512 code points. */
   readonly reason: string;
+  /** The provider's reason was longer and is cut. */
+  readonly reason_truncated?: true;
 }
 
 /**
@@ -93,6 +105,7 @@ export interface LinkedFiltered {
  * decision §3 «读时按登记的结构版本»):
  * - `rows`: in that version, with what was filtered out for the caller;
  * - `structure_unavailable`: that version can no longer be served; the provider's current one;
+ * - `target_not_found`: the target is gone (the channel disconnected, say): not retryable;
  * - `unreachable`, `unsupported`.
  */
 export type LinkedReadAnswer =
@@ -102,9 +115,11 @@ export type LinkedReadAnswer =
       readonly filtered: readonly LinkedFiltered[];
     }
   | { readonly outcome: "structure_unavailable"; readonly current_version: string }
+  | { readonly outcome: "target_not_found" }
   | LinkedUnreachable
   | LinkedUnsupported
-  | LinkedKeyRefused;
+  | LinkedKeyRefused
+  | LinkedAnswerShape;
 
 /** A channel of the account, connected or one it could connect (linked-tables decision §4). */
 export interface LinkedChannel {
@@ -153,6 +168,7 @@ export interface LinkedProvider {
     | LinkedUnreachable
     | LinkedUnsupported
     | LinkedKeyRefused
+    | LinkedAnswerShape
   >;
   /** A channel's tables. */
   channelTables(input: {
@@ -165,6 +181,7 @@ export interface LinkedProvider {
     | LinkedUnreachable
     | LinkedUnsupported
     | LinkedKeyRefused
+    | LinkedAnswerShape
   >;
 }
 

@@ -366,6 +366,7 @@ export const TEXTS = {
     stoppedCleanly: "The saveslot server has stopped",
     identityRefused: (what: string) => `error: the external login's settings: ${what}`,
     knownAppsRefused: (what: string) => `error: SAVESLOT_KNOWN_APPS: ${what}`,
+    linkedKeyRefused: (what: string) => `error: SAVESLOT_LINKED_PROVIDER_KEY_FILE: ${what}`,
     alreadyRunning:
       "error: the server lock on this control database is held alone (a restore, an upgrade of the control database, or another server starting) and was not released within 30 seconds; try again once it is done",
     configProblem: (p: ServerConfigProblem) =>

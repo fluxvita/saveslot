@@ -201,6 +201,8 @@ export async function resolveLinks(o: {
         return { ok: false, failure: { code: "unavailable", reason: "linked_unsupported" } };
       case "key_refused":
         throw new LinkedResolutionMalformed("key_refused");
+      case "answer_shape":
+        throw new LinkedResolutionMalformed("answer_shape");
       default:
         throw new LinkedResolutionMalformed("answer_shape");
     }

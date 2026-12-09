@@ -524,11 +524,30 @@ export const SCHEMA_DRAFT = {
       'A derived table is computed from a base table of the slot and is read-only: it has `kind: "derived"`, a `name`, a `description`, a `rule` and `fields`, and no `time`. `rule` is `{sql, time_dependency}`: `sql` is one SELECT over one base table of the slot, by its name, with each column it gives named by `AS <field name>`; `time_dependency` is `"bucketed"` when it groups rows by a date (a `date` field, or `date_trunc` of one) and `"none"` otherwise. Its fields have a `name` and a `description` only: their types and units come from the rule.',
       "No tables at all is fine (add them later); a derived table needs a base table. At most 100 tables and 200 fields in a table.",
       "Tables and fields may have `aliases`: what the user calls them (colloquial names, old names, another language), at most 8; they help match the user's words to the catalog and are not written into a request in place of the name. While a table has had no data written, its time type, `entity_key`, `granularity` and reference targets can be changed in this document.",
+      {
+        text: 'A linked table (`kind: "linked"`) is read from a channel the user connected: write its `name`, a `description`, optional `aliases` and `link: {provider, target}` with the `target` saveslot_channels gives, and no `time` or `fields` (they are the channel\'s). To take the newer structure of its source, submit it again with `"refresh": true` in its `link`.',
+        needs: "saveslot_channels",
+      },
       "Names and descriptions are what every agent of this user will read: do not put the user's private words in them.",
     ],
   },
 } as const satisfies ToolTexts;
 
+export const CHANNELS = {
+  title: "See the data sources this user has connected",
+  description: [
+    "List the channels this user's account has (devices and services the data comes from): whether each is connected, its last sync and whether it failed, where the user connects one that is not, and the tables it can give. With `channel`, that channel's tables: each table's fields, its time field, its structure version, the `target` to add it as a linked table with, and the user's linked tables that already point to it, marked when the channel's structure is newer than theirs.",
+    "It reads no records: a linked table's rows are read like any table's.",
+    "Use it when the user asks what data they have connected, or to find the target of a table to add.",
+    {
+      text: "Each table comes with its target and its `link` ready made: one saveslot_schema_draft with an entry per table adds a whole channel to a slot.",
+      needs: "saveslot_schema_draft",
+    },
+  ],
+  params: {
+    channel: ["A channel ID from the list: its tables. Without it, the list of channels."],
+  },
+} as const satisfies ToolTexts;
 export const DELETE = {
   title: "Delete what this user said, after a preview",
   description: [
@@ -641,6 +660,19 @@ export const INSTRUCTIONS = {
         text: "Cancel a deletion with saveslot_resolve only when the user asks for it.",
         later: "P3",
         needs: ["saveslot_delete", "saveslot_resolve"],
+      },
+    ],
+    [
+      {
+        // Connected sources (05 §9 «服务器的 instructions»): how much of a source to take, and when
+        // to ask; the agreement before a slot change that takes effect at once still holds.
+        text: "Sources the user has connected (saveslot_channels): when one fits what a slot is for, take all of its tables into that slot, in one draft; when two record the same kind of thing, take both, under different table names. Ask the user whether a source belongs only when you cannot tell. The draft is a slot change like any other: submit it after the user agrees.",
+        needs: ["saveslot_channels", "saveslot_schema_draft"],
+        range: "all",
+      },
+      {
+        text: "When a slot would gain from a source the user has not connected yet, name a few, each with the page where they connect it (`connect_at`).",
+        needs: "saveslot_channels",
       },
     ],
     [
