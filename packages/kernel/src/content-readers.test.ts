@@ -155,8 +155,14 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
   {
     // Must see pending blocks.
     "store/readable-content.ts": {
-      why: "the definition every other reader goes through; rawContentOf, the definition of a direct read limited to some events (each use counted where it is); and which block gave a version cell its value (cellWithheld): a restatement's identity (event, field, k) only, never its value, and whether a block was cleared (removed_by), both of blocks a deletion may list; and where a cell's ends came from (cellEnds): the same restatement's identity, the interval (never the value) of the block giving it, the item's target and the modes its head recorded for its ends, blocks a deletion may list",
-      readers: { READABLE_CONTENT: 1, rawContentOf: 1, cellWithheld: 2, cellEnds: 4 },
+      why: "the definition every other reader goes through; rawContentOf, the definition of a direct read limited to some events (each use counted where it is); and which block gave a version cell its value (cellWithheld): a restatement's identity (event, field, k) only, never its value, and whether a block was cleared (removed_by), both of blocks a deletion may list; and where a cell's ends came from (cellEnds): the same restatement's identity, the interval (never the value) of the block giving it, the item's target and the modes its head recorded for its ends, blocks a deletion may list; and whether a restatement's deletion was cancelled by then (cancelledBy): a cancellation's `target`, metadata",
+      readers: {
+        READABLE_CONTENT: 1,
+        rawContentOf: 1,
+        cellWithheld: 2,
+        cellEnds: 4,
+        cancelledBy: 1,
+      },
     },
     "apply/apply.ts": {
       why: "apply: a deletion's and a cancellation's own rows and the content they restore; a whole slot's tombstone: the compiled definitions of the slot's versions, to drop their tables; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf, and physicalTablesOf: a touched table's physical tables, current and retired); which blocks a tombstone later in the log cleared on a row (clearedLater: addresses and `removed_by` only of the row's blocks and of earlier deletion events' `restated/*`; those events' `results/*/target` and `positions` and a cancellation's `target`, metadata); a tombstone's deletion's own `target` and the `key` blocks it holds (readExecution, addresses and metadata); else metadata",

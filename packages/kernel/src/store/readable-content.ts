@@ -89,11 +89,29 @@ export const taskKnown = (seq: string): string =>
   `NOT EXISTS (SELECT 1 FROM ${READABLE_CONTENT} k WHERE k.seq = ${seq} AND k.path = 'task' AND k.body IS NULL)`;
 
 /**
+ * SQL: whether deletion event `e` (an alias of `events`) is a confirmation whose deletion was
+ * cancelled at or before operation `at` (an SQL expression). Its restatements no longer count from
+ * the cancellation on (03-deletion, undo step 6: a block a cancelled deletion gave is not counted
+ * afterwards; «版本表»), so a cell recorded then is given by the latest earlier restatement that
+ * counts, or the item's own block. A cancellation's own restatements always count. The deletion is
+ * found by its confirmation among the cancelled ones, its cancellation by the events' type and the
+ * `target` block's primary key: metadata, read off the content table itself.
+ */
+export const cancelledBy = (e: string, at: string): string =>
+  `(${e}.type = 'deletion.confirmed' AND EXISTS (
+     SELECT 1 FROM deletions cd
+     JOIN events ce ON ce.type = 'deletion.cancelled' AND ce.op <= ${at}
+     JOIN content ct ON ct.seq = ce.seq AND ct.path = 'target'
+     WHERE cd.state = 'cancelled' AND cd.confirmed_seq = ${e}.seq
+       AND ct.body::jsonb ->> 'deletion' = cd.id))`;
+
+/**
  * SQL: the version-table cell `v` (an alias) holds a value a deletion removed (03-data-model/
  * 03-deletion «删除后的样子是一个新版本», «版本表»). Its value was given by one block, its
  * "giver": the latest `restated/<k>` naming the cell's item (`src_event`, `src_field`, `src_k`) on
  * a `deletion.confirmed` or `deletion.cancelled` up to the cell's operation (`rec_from`) — a
- * restatement keeps the item's `k`, 09 §5.9 — or, when none, the item's own `fields/<f>/<k>` on
+ * restatement keeps the item's `k`, 09 §5.9 — leaving out a confirmation whose deletion was
+ * cancelled by then (`cancelledBy`), or, when none, the item's own `fields/<f>/<k>` on
  * `src_event`. The cell is withheld when its giver is listed by a deletion still pending that was
  * confirmed after the cell was recorded. A cell recorded at a deletion or after holds the state
  * after it and is not withheld for it; a cancelled deletion lists nothing any more. A cell no
@@ -127,6 +145,7 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
            AND (rc.body::jsonb ->> 'event')::bigint = ${v}.src_event
            AND rc.body::jsonb ->> 'field' = ${v}.src_field
            AND (rc.body::jsonb ->> 'k')::int = ${v}.src_k
+           AND NOT ${cancelledBy("re", `${v}.rec_from`)}
          ORDER BY rc.seq DESC LIMIT 1
        ) AS r ON TRUE
      ) AS g
@@ -147,7 +166,7 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
  * SQL: where the ends of version-table cell `v` (an alias) came from, as a JSON object, for telling
  * whether an end a deletion removed is given (03-data-model/03-deletion «版本表», the decision on
  * interval ends): the interval of the block that gave the cell (the latest restatement of its item
- * up to the cell, as in `cellWithheld`, else the item's `span/<f>/<k>`; `span/existence/<k>` for a
+ * up to the cell that counts, as in `cellWithheld`, else the item's `span/<f>/<k>`; `span/existence/<k>` for a
  * revoke), `{"from", "to"}` with `to` absent when open; the modes the write head recorded for its
  * two ends (`ops/<i>/valid`: `given`, `now`, `open`, `next_change`, `corrected_span`; none for an
  * item no head gave an interval: a write-back, a backfill); and two marks:
@@ -185,6 +204,7 @@ export const cellEnds = (v: string, withholding: boolean): string =>
            AND (rc.body::jsonb ->> 'event')::bigint = ${v}.src_event
            AND rc.body::jsonb ->> 'field' = ${v}.src_field
            AND (rc.body::jsonb ->> 'k')::int = ${v}.src_k
+           AND NOT ${cancelledBy("re", `${v}.rec_from`)}
          ORDER BY rc.seq DESC LIMIT 1
        ) AS r ON TRUE
      ) AS g
