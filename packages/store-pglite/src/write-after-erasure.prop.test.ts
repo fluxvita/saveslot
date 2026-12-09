@@ -1179,14 +1179,14 @@ describe("a counterexample, as a fixed case", () => {
         await s.store.write(async (tx) => {
           const body = (
             await tx.query<{ body: string }>(
-              "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+              "SELECT body FROM log_content WHERE seq = $1 AND path = 'results/0/target'",
               [d.seq],
             )
           ).rows[0]?.body as string;
           const changed = body.replace('"outcome":"sources_changed"', '"outcome":"resegmented"');
           expect(changed).not.toBe(body);
           await tx.query(
-            "UPDATE content SET body = $2, checksum = $3 WHERE seq = $1 AND path = 'results/0/target'",
+            "UPDATE log_content SET body = $2, checksum = $3 WHERE seq = $1 AND path = 'results/0/target'",
             [d.seq, changed, createHash("sha256").update(changed).digest("hex")],
           );
           const t = JSON.parse(changed) as { table: string; entity: string };

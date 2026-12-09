@@ -100,8 +100,8 @@ export const taskKnown = (seq: string): string =>
 export const cancelledBy = (e: string, at: string): string =>
   `(${e}.type = 'deletion.confirmed' AND EXISTS (
      SELECT 1 FROM deletions cd
-     JOIN events ce ON ce.type = 'deletion.cancelled' AND ce.op <= ${at}
-     JOIN content ct ON ct.seq = ce.seq AND ct.path = 'target'
+     JOIN log_events ce ON ce.type = 'deletion.cancelled' AND ce.op <= ${at}
+     JOIN log_content ct ON ct.seq = ce.seq AND ct.path = 'target'
      WHERE cd.state = 'cancelled' AND cd.confirmed_seq = ${e}.seq
        AND ct.body::jsonb ->> 'deletion' = cd.id))`;
 

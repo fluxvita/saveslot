@@ -1238,12 +1238,15 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
     const changed = target.replace('"outcome":"sources_changed"', '"outcome":"resegmented"');
     expect(changed).not.toBe(target);
     await s.store.write(async (tx) => {
-      await tx.query("UPDATE content SET body = $3, checksum = $4 WHERE seq = $1 AND path = $2", [
-        deletion.seq,
-        "results/0/target",
-        changed,
-        createHash("sha256").update(changed).digest("hex"),
-      ]);
+      await tx.query(
+        "UPDATE log_content SET body = $3, checksum = $4 WHERE seq = $1 AND path = $2",
+        [
+          deletion.seq,
+          "results/0/target",
+          changed,
+          createHash("sha256").update(changed).digest("hex"),
+        ],
+      );
       await tx.query("INSERT INTO deletion_versions (table_id, row_id, op) VALUES ($1, $2, $3)", [
         (JSON.parse(changed) as { table: string }).table,
         entity,

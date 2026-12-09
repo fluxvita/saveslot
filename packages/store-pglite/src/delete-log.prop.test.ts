@@ -1073,7 +1073,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       Number(
         (
           await tx.query<{ seq: unknown }>(
-            "SELECT seq FROM events WHERE type = 'deletion.cancelled'",
+            "SELECT seq FROM log_events WHERE type = 'deletion.cancelled'",
           )
         ).rows[0]?.seq,
       ),
@@ -1094,7 +1094,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       const types = await store.read(async (tx) =>
         (
           await tx.query<{ seq: unknown; type: string }>(
-            "SELECT seq, type FROM events WHERE type LIKE 'deletion.%' ORDER BY seq",
+            "SELECT seq, type FROM log_events WHERE type LIKE 'deletion.%' ORDER BY seq",
           )
         ).rows.map((x) => [Number(x.seq), x.type]),
       );
@@ -1129,7 +1129,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const types = await main.store.read(async (tx) =>
       (
         await tx.query<{ seq: unknown; type: string }>(
-          "SELECT seq, type FROM events WHERE type LIKE 'deletion.%' ORDER BY seq",
+          "SELECT seq, type FROM log_events WHERE type LIKE 'deletion.%' ORDER BY seq",
         )
       ).rows.map((x) => [Number(x.seq), x.type] as const),
     );
@@ -1145,12 +1145,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   const restateB = (seq: number, k: number) =>
     main.store.write(async (tx) => {
       const body = JSON.stringify({ event: 11, field: "f2", k: 0, status: "kept" });
-      await tx.query("INSERT INTO content (seq, path, body, checksum) VALUES ($1, $2, $3, $4)", [
-        seq,
-        `restated/${k}`,
-        body,
-        createHash("sha256").update(body).digest("hex"),
-      ]);
+      await tx.query(
+        "INSERT INTO log_content (seq, path, body, checksum) VALUES ($1, $2, $3, $4)",
+        [seq, `restated/${k}`, body, createHash("sha256").update(body).digest("hex")],
+      );
     });
   /** Block (`seq`, `path`) listed by the deletion confirmed at `by`, pending. */
   const listedBy = (seq: number, path: string, by: number) =>
@@ -1740,7 +1738,7 @@ describe("fixed histories through the delete operation's entry", () => {
     const outcome = await r.store.read(async (tx) =>
       (
         await tx.query<{ body: string }>(
-          "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+          "SELECT body FROM log_content WHERE seq = $1 AND path = 'results/0/target'",
           [r.done[0]?.seq as number],
         )
       ).rows.map((x) => (JSON.parse(x.body) as { outcome: string }).outcome),
@@ -1771,7 +1769,7 @@ describe("fixed histories through the delete operation's entry", () => {
     const seen = await r.store.read(async (tx) => ({
       outcome: (
         await tx.query<{ body: string }>(
-          "SELECT body FROM content WHERE seq = $1 AND path = 'results/0/target'",
+          "SELECT body FROM log_content WHERE seq = $1 AND path = 'results/0/target'",
           [second],
         )
       ).rows.map((x) => (JSON.parse(x.body) as { outcome: string }).outcome),
