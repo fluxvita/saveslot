@@ -1239,7 +1239,7 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
     expect(changed).not.toBe(target);
     await s.store.write(async (tx) => {
       await tx.query(
-        "UPDATE log_content SET body = $3, checksum = $4 WHERE seq = $1 AND path = $2",
+        "UPDATE log_content SET body = $3, checksum = decode($4, 'hex'), checksum_text = NULL WHERE seq = $1 AND path = $2",
         [
           deletion.seq,
           "results/0/target",

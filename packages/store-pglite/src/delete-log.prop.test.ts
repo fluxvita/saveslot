@@ -1146,7 +1146,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     main.store.write(async (tx) => {
       const body = JSON.stringify({ event: 11, field: "f2", k: 0, status: "kept" });
       await tx.query(
-        "INSERT INTO log_content (seq, path, body, checksum) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO log_content (seq, path, body, checksum) VALUES ($1, $2, $3, decode($4, 'hex'))",
         [seq, `restated/${k}`, body, createHash("sha256").update(body).digest("hex")],
       );
     });
