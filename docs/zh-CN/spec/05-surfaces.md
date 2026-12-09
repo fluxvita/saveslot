@@ -820,7 +820,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | 端点 | 操作 | 查询参数 / 请求体 | 所需 scope | 成功状态码 |
 |---|---|---|---|---|
 | `GET /v1/slots` | `catalog`（`list`） | `limit`、`cursor`、`include_profiles`（`true` 时每张表带 `profile`） | `saveslot.read` | 200 |
-| `GET /v1/slots/{slot}` | `catalog`（`list`，只看这个 slot） | `limit`、`cursor` | `saveslot.read` | 200 |
+| `GET /v1/slots/{slot}` | `catalog`（`list`，只看这个 slot） | `limit`、`cursor`、`include_profiles`（同 `GET /v1/slots`） | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/schema` | `catalog`（`schema`） | `draft` | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables/{table}`、`GET /v1/tables/{table}` | `catalog`（`table`，一张表） | — | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables` | `catalog`（`table`，多张表） | `tables`（必填，最多 10 张） | `saveslot.read` | 200 |

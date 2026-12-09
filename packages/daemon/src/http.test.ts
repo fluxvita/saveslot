@@ -467,6 +467,18 @@ describe("HTTP's own", () => {
     const plain = await http({ method: "GET", path: "/v1/slots", token: session });
     for (const x of JSON.parse(plain.body).slots as { tables: object[] }[])
       for (const t of x.tables) expect(t).not.toHaveProperty("profile");
+    // One slot's page: the same list call, the same parameter.
+    const one = await http({
+      method: "GET",
+      path: "/v1/slots/ledger?include_profiles=true",
+      token: session,
+    });
+    expect(one.status).toBe(200);
+    const oneTables = (
+      JSON.parse(one.body).slots as { slot: string; tables: { profile?: { rows: number } }[] }[]
+    ).flatMap((x) => x.tables);
+    expect(oneTables.length).toBeGreaterThan(0);
+    for (const t of oneTables) expect(typeof t.profile?.rows).toBe("number");
     const bad = await http({
       method: "GET",
       path: "/v1/slots?include_profiles=yes",
