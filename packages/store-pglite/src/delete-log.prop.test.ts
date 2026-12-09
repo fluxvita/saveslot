@@ -110,7 +110,8 @@ const SEED =
       ? 20261127
       : undefined;
 /** The deletions' IDs, in turn. */
-const DELETIONS = [7, 8, 9].map((d) => `pi_${String(d).repeat(16)}`);
+// The property takes at most three; the fixed samples, up to five.
+const DELETIONS = [7, 8, 9, 6, 5].map((d) => `pi_${String(d).repeat(16)}`);
 let newItems = 0;
 
 /**
@@ -1812,6 +1813,50 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       );
     },
   );
+  /**
+   * Seed 777777's ops: f2 = 1 from 10-01 (#1, S10); f2 = 9 from 11-03 seen before #1, a candidate
+   * (#2, S20); f2 = 2 from 11-01 to the next change (#3, S30), open as written; an undo of #3 (#4),
+   * whose write-back rests on #3. `more`: further ops after them.
+   */
+  const returningOps = (more: readonly object[] = []) =>
+    [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+        fields: { f2: { value: "1", sources: ["S1"] } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 20,
+        event: 21,
+        seen: 0,
+        valid: { from: { mode: "given", value: "2026-11-03" }, to: { mode: "open" } },
+        fields: { f2: { value: "9", sources: ["S1"], explicit: false } },
+      },
+      {
+        kind: "write",
+        op: 30,
+        event: 31,
+        seen: 20,
+        valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
+        fields: { f2: { value: "2", sources: ["S5"], explicit: false } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "undo",
+        op: 40,
+        event: 41,
+        target: 30,
+        includeLater: false,
+        seen: 30,
+        acknowledge: ["overwrite"],
+      },
+      ...more,
+    ] as unknown as Op[];
 
   it.runIf(isState)(
     "an undo awaiting confirmation keeps its write's index across a cancelled deletion (fixed sample)",
@@ -1954,48 +1999,45 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // [11-01, ...) (no next change with S10 and S20 deleted), the same as its block as written;
       // the cancellation restates it even so (09 §5.9 «哪些项要重述» item 1), or the store would
       // read D1's [11-01, 11-03).
+      await checkSample(returningOps(), [] as never, [0, 592855937, 78835632], 0);
+    },
+  );
+
+  it.runIf(isState)(
+    "an item a cancellation brings back, listed by a deletion confirmed before another took it away (fixed sample)",
+    async () => {
+      // #3's interval cites a source of its own (S29), and #5 writes f3 (S50). D1 deletes S10 (#3
+      // restated over [11-01, 11-03)); D2 deletes S30; D3 deletes S20 and lists D1's restatement of
+      // #3; D4 deletes S29, then D2 is cancelled (#3 still away, by D4); D5 deletes S50, then D4 is
+      // cancelled: #3 comes back over [11-01, ...), its block last given D1's, which D3 lists. D3
+      // was confirmed before D4 took #3 away; the cancellation restates #3 all the same (09 §5.9
+      // «哪些项要重述» item 1).
       await checkSample(
-        [
+        returningOps([
           {
             kind: "write",
-            op: 10,
-            event: 11,
-            seen: 0,
-            valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
-            fields: { f2: { value: "1", sources: ["S1"] } },
-            acknowledge: ["overwrite"],
+            op: 50,
+            event: 51,
+            seen: 40,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: { f3: { value: "a", sources: ["S50"] } },
           },
-          {
-            kind: "write",
-            op: 20,
-            event: 21,
-            seen: 0,
-            valid: { from: { mode: "given", value: "2026-11-03" }, to: { mode: "open" } },
-            fields: { f2: { value: "9", sources: ["S1"], explicit: false } },
-          },
-          {
-            kind: "write",
-            op: 30,
-            event: 31,
-            seen: 20,
-            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
-            fields: { f2: { value: "2", sources: ["S5"], explicit: false } },
-            acknowledge: ["overwrite"],
-          },
-          {
-            kind: "undo",
-            op: 40,
-            event: 41,
-            target: 30,
-            includeLater: false,
-            seen: 30,
-            acknowledge: ["overwrite"],
-          },
-        ] as unknown as Op[],
+        ]),
         [] as never,
-        [0, 592855937, 78835632],
-        0,
+        [0, 2, 0, 48, 80],
+        8,
       );
+    },
+  );
+
+  it.runIf(isState)(
+    "a deletion after the cancellation lists the cancellation's restatement of an item it brought back (fixed sample)",
+    async () => {
+      // #3's interval cites a source of its own (S29). D1 deletes S10; D2 deletes S30; D3 deletes
+      // S20 and lists D1's restatement of #3, then D2 is cancelled: #3 comes back and is restated
+      // by the cancellation. D4 deletes S29: it lists that restatement (09 §3.5), as the block
+      // model expects.
+      await checkSample(returningOps(), [] as never, [0, 2, 48, 0], 8);
     },
   );
 
