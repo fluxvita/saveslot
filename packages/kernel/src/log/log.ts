@@ -76,34 +76,91 @@ export async function continueOperation(
   return prepared;
 }
 
-async function insertEvents(tx: Tx, prepared: PreparedOperation): Promise<void> {
-  for (const e of prepared.events) {
+/**
+ * At most this many bind parameters a statement: PostgreSQL and PGlite take 65,535; well under it,
+ * so that a statement's text and its parameters stay of a moderate size.
+ */
+const MAX_PARAMS = 30_000;
+
+/**
+ * Inserts `rows` into `table` with one statement per batch of rows (each batch under
+ * `MAX_PARAMS`), in their order: `columns` names the columns, `values` gives each column's value
+ * expression with `?` for its parameter (such as `decode(?, 'hex')`). The rows are the same as one
+ * statement a row would insert; a batch that fails fails the transaction, as one row would.
+ */
+async function insertRows(
+  tx: Tx,
+  table: string,
+  columns: readonly string[],
+  values: readonly string[],
+  rows: readonly (readonly SqlValue[])[],
+): Promise<void> {
+  const per = Math.max(1, Math.floor(MAX_PARAMS / columns.length));
+  for (let i = 0; i < rows.length; i += per) {
+    const batch = rows.slice(i, i + per);
+    const params: SqlValue[] = [];
+    const tuples = batch.map((row) => {
+      if (row.length !== columns.length) throw new Error(`a row of ${table} of the wrong width`);
+      const exprs = values.map((v, k) => {
+        params.push(row[k] as SqlValue);
+        return v.replace("?", `$${params.length}`);
+      });
+      return `(${exprs.join(", ")})`;
+    });
     await tx.query(
-      `INSERT INTO log_events (seq, header, header_hash, header_hash_text, type, actor, at, op,
-         slot, target_table, target_row, target_event)
-       VALUES ($1, $2, decode($3, 'hex'), $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [
-        e.seq,
-        e.header,
-        ...hashParams(e.hash),
-        e.type,
-        e.actor,
-        e.at,
-        e.op,
-        e.slot,
-        e.target.table,
-        e.target.row,
-        e.target.event,
-      ] satisfies SqlValue[],
+      `INSERT INTO ${table} (${columns.join(", ")}) VALUES ${tuples.join(", ")}`,
+      params,
     );
-    for (const b of e.blocks) {
-      await tx.query(
-        `INSERT INTO log_content (seq, path, body, checksum, checksum_text)
-         VALUES ($1, $2, $3, decode($4, 'hex'), $5)`,
-        [e.seq, b.path, b.body, ...hashParams(b.checksum)],
-      );
-    }
   }
+}
+
+/**
+ * A prepared operation's events and their blocks, the events first, each table's rows in one
+ * statement a batch (#405: the log's inserts were a statement per event and per block, the largest
+ * share of a write's statements). The rows and their order of `seq` are as before.
+ */
+async function insertEvents(tx: Tx, prepared: PreparedOperation): Promise<void> {
+  await insertRows(
+    tx,
+    "log_events",
+    [
+      "seq",
+      "header",
+      "header_hash",
+      "header_hash_text",
+      "type",
+      "actor",
+      "at",
+      "op",
+      "slot",
+      "target_table",
+      "target_row",
+      "target_event",
+    ],
+    ["?", "?", "decode(?, 'hex')", "?", "?", "?", "?", "?", "?", "?", "?", "?"],
+    prepared.events.map((e) => [
+      e.seq,
+      e.header,
+      ...hashParams(e.hash),
+      e.type,
+      e.actor,
+      e.at,
+      e.op,
+      e.slot,
+      e.target.table,
+      e.target.row,
+      e.target.event,
+    ]),
+  );
+  await insertRows(
+    tx,
+    "log_content",
+    ["seq", "path", "body", "checksum", "checksum_text"],
+    ["?", "?", "?", "decode(?, 'hex')", "?"],
+    prepared.events.flatMap((e) =>
+      e.blocks.map((b) => [e.seq, b.path, b.body, ...hashParams(b.checksum)]),
+    ),
+  );
 }
 
 /**
