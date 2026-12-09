@@ -50,22 +50,23 @@ On Linux the `saveslot` package needs glibc. musl distributions such as Alpine (
 
 ## 2. How an agent connects
 
-An agent connects to saveslot through **MCP** (introduced in chapter 1: a general protocol by which an agent calls external tools, supported by agents such as Claude Code and Codex). Once connected, the agent's tool list gains a group of tools whose names begin with `saveslot_`.
+An agent connects to saveslot through **MCP** (introduced in chapter 1: a general protocol by which an agent calls external tools, supported by agents such as Claude Code and Codex). Once connected, the agent's tool list gains saveslot's group of tools. A tool's name is "group_action": the group is a kind of thing in saveslot and the action follows it, one to one with the CLI's commands (`record_write` is `saveslot record write`). Hosts show the service's name with a tool, so the names themselves carry no prefix.
 
-### The 10 tools open in the first version
+### The tools
 
-| Tool | Read / write | What it does |
-| ----------------------- | ----- | -------------------------------------------------- |
-| `saveslot_catalog`      | Read  | See which slots, tables, fields and units there are |
-| `saveslot_query`        | Read  | Query data by condition, returning the `ver` of each row |
-| `saveslot_sql`          | Read  | Read-only SQL, for joins and aggregation |
-| `saveslot_history`      | Read  | See how something came to be the way it is now, or how it looked at some past moment |
-| `saveslot_sources`      | Read  | List, search and read source data; the impact preview before a deletion is here too (its `deletion_preview` mode) |
-| `saveslot_pending`      | Read  | List pending items, and see the details of one |
-| `saveslot_write`        | Write | Write: add, change, correct, revoke |
-| `saveslot_resolve`      | Write | Resolve one pending item |
-| `saveslot_schema_draft` | Write | Submit a schema draft: create a slot, change an existing slot's schema (which changes take effect in this version: chapter 9) |
-| `saveslot_delete`       | Write | Execute a deletion that has been previewed |
+| Group | Tools | Read / write | What they do |
+| --- | --- | --- | --- |
+| `slot` | `slot_list`, `slot_describe`, `slot_definition` | Read | See which slots and tables there are; see the fields and units of some tables; get one slot's full definition |
+| `slot` | `slot_create`, `slot_change` | Write | Create a slot; change an existing slot's structure (which changes take effect at once: chapter 9) |
+| `record` | `record_read`, `record_sql` | Read | Read rows of one table by condition (with each row's `ver`); read-only SQL, for totals and joins |
+| `record` | `record_write`, `record_undo`, `record_upsert` | Write | Add, change, correct, revoke; undo one write; write by another system's key |
+| `history` | `history_show`, `history_as_of`, `history_changes` | Read | How something came to be as it is; how it was recorded at a past point; what changed in a period |
+| `source` | `source_find`, `source_get` | Read | List and search source data; read one in full |
+| `pending` | `pending_list`, `pending_show` | Read | The list of pending items, and one item's detail |
+| `pending` | `pending_resolve` | Write | Resolve one pending item |
+| `deletion` | `deletion_preview`, `deletion_apply` | Read / write | Preview what a deletion would remove; carry out a previewed deletion |
+
+Under which scopes each tool appears, and which operation of the contract it maps to: spec [`05-surfaces.md`](../spec/05-surfaces.md) section 1.
 
 The complete design has two more tools related to "re-extraction"; they come later, together with that feature.
 
@@ -95,9 +96,9 @@ Having the tools connected does not mean the agent will use them at the right ti
 A few points to know:
 
 - **Generated per credential.** For a read-only connection, the description has no "when to write" and says "this connection is read-only" instead; slots outside the range are not listed; a connection without the schema-change permission does not see `track`.
-- **Only slot names and table counts are listed, not table names.** The agent looks up table names with `saveslot_catalog` (for why, see chapter 10, section 6). No separate notification is sent when a new slot is created; `saveslot_catalog` is the reference.
+- **Only slot names and table counts are listed, not table names.** The agent looks up table names with `slot_list` (for why, see chapter 10, section 6). No separate notification is sent when a new slot is created; `slot_list` is the reference.
 - **It says only "in what situations to use it".** It does not contain unconditional requirements such as "call it first in every conversation", and it states when not to use it. If written too broadly, the agent will record an offhand remark; if too narrowly, things that should be recorded will be missed. How much there is on each side is measured by evals (chapter 12, eval 11).
-- **A short text in the host's own long-term memory or rules file makes the agent look in saveslot first in every conversation.** Some hosts do not hand the service-level description to the model, or do not support shortcuts; keeping one short text in the host's own memory or rules file (custom instructions, a memory, `CLAUDE.md`, `AGENTS.md`, User Rules) puts it before the model in every conversation, whatever the host does with `instructions` and tool descriptions. The text states only that the user's own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot, to call `saveslot_catalog` before answering when one comes up, to record new facts and say what was recorded, and to use saveslot where others can read the replies only when asked—with no list of categories and no list of slots (lists go out of date). Connecting ends with this text in place: `saveslot connect <host>` prints a ready-to-send message at the end (also available from `saveslot snippet <host> [--lang en|zh-CN]`) telling the agent to verify with `saveslot_catalog` and, once a read comes back, store the `## saveslot` text in its host's memory or rules file without asking and say in its reply where it stored it; if a `## saveslot` section is already there, it replaces only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains and nothing else in the file is touched. The text is inside the message the user sends, so the user sees it word for word before sending; three things ask the user first: the draft before a slot is created or a change to its tables or fields takes effect at once, items awaiting confirmation (a change such as a rename is submitted and asked about there), and deletion. This instruction comes only from the user's side, never from the server's `instructions` or tool results. The saveslot CLI itself never edits the host's rules files directly (see section 5).
+- **A short text in the host's own long-term memory or rules file makes the agent look in saveslot first in every conversation.** Some hosts do not hand the service-level description to the model, or do not support shortcuts; keeping one short text in the host's own memory or rules file (custom instructions, a memory, `CLAUDE.md`, `AGENTS.md`, User Rules) puts it before the model in every conversation, whatever the host does with `instructions` and tool descriptions. The text states only that the user's own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot, to call `slot_list` before answering when one comes up, to record new facts and say what was recorded, and to use saveslot where others can read the replies only when asked—with no list of categories and no list of slots (lists go out of date). Connecting ends with this text in place: `saveslot connect <host>` prints a ready-to-send message at the end (also available from `saveslot snippet <host> [--lang en|zh-CN]`) telling the agent to verify with `slot_list` and, once a read comes back, store the `## saveslot` text in its host's memory or rules file without asking and say in its reply where it stored it; if a `## saveslot` section is already there, it replaces only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains and nothing else in the file is touched. The text is inside the message the user sends, so the user sees it word for word before sending; three things ask the user first: the draft before a slot is created or a change to its tables or fields takes effect at once, items awaiting confirmation (a change such as a rename is submitted and asked about there), and deletion. This instruction comes only from the user's side, never from the server's `instructions` or tool results. The saveslot CLI itself never edits the host's rules files directly (see section 5).
 
 Where each host keeps such a text, and which hosts ask for a confirmation of their own that cannot be removed (confirmation and memory behaviors without a tested version are marked "not verified"):
 
@@ -165,7 +166,7 @@ What people do with the command line:
 | Get started with one command: initialize, start, create the first slot, attach the agents installed on this machine | `saveslot setup` |
 | Step by step: initialize, start and stop the local service, check its status | `saveslot init`, `saveslot start`, `saveslot stop`, `saveslot status` |
 | Check item by item (service, permissions, synced folders, entries in each host, data scale) | `saveslot doctor` |
-| Create a slot | `saveslot slot create`; or let an agent draft it through `saveslot_schema_draft` and create it once you agree (a connection issued by default can do this) |
+| Create a slot | `saveslot slot create`; or let an agent draft it through `slot_create` and create it once you agree (a connection issued by default can do this) |
 | Issue, view and revoke credentials for agents | `saveslot connect`, `saveslot connections list / revoke` |
 | Print the text for the host's long-term memory or rules file and the connecting message | `saveslot snippet` |
 | Handle pending items | `saveslot pending`, `saveslot pending show`, `saveslot pending resolve` |
@@ -347,7 +348,7 @@ The token is shown only this once, and it will stay in several places: the comma
 
 `connect` can also take `--scope` (section 4) and `--slots` (to limit the slot range). To attach another agent, run it once more with a different name. At the end it prints the connecting message and `## saveslot` text for that host (in both local and server mode; for Chinese, run `saveslot snippet <host> --lang zh-CN`) to send to the agent so it verifies the connection and stores the reminder (section 2).
 
-**⑥ Verify and store the reminder.** Send the connecting message printed at the end of `connect` to the agent (it calls `saveslot_catalog` to confirm the connection, then stores `## saveslot` in the host's memory or rules file), and then:
+**⑥ Verify and store the reminder.** Send the connecting message printed at the end of `connect` to the agent (it calls `slot_list` to confirm the connection, then stores `## saveslot` in the host's memory or rules file), and then:
 
 ```
 $ saveslot reads --connection "MacBook · Claude Code" --since 10m
