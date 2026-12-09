@@ -31,6 +31,7 @@ import {
   type TenantStore,
   type Tx,
 } from "@fluxvita/saveslot-kernel";
+import { expect } from "vitest";
 import type { PgliteTenantStore } from "../backend.ts";
 import { testBackend } from "./test-backend.fixture.ts";
 
@@ -124,9 +125,11 @@ export async function reusable<S extends TenantStore>(
   );
   const kept = new Set((await store.read((tx) => tx.query<DbObject>(OBJECTS))).rows.map(keyOf));
   const blank = await store.read(snapshot);
-  const running = new Set<Promise<unknown>>();
+  // Each read or write while it runs, with the test that started it: one an earlier test left (it
+  // failed or timed out, and is reported as such) is waited for and does not fail the next test.
+  const running = new Map<Promise<unknown>, string | undefined>();
   const track = <T>(p: Promise<T>): Promise<T> => {
-    running.add(p);
+    running.set(p, expect.getState().currentTestName);
     const done = () => running.delete(p);
     p.then(done, done);
     return p;
@@ -151,10 +154,12 @@ export async function reusable<S extends TenantStore>(
     },
     reset: async () => {
       const left = running.size;
+      // Left by this test (a sample of it timed out): what fails next may be theirs, and is said so.
+      const own = [...running.values()].some((t) => t === expect.getState().currentTestName);
       if (left > 0) {
         let timer: NodeJS.Timeout | undefined;
         const waited = await Promise.race([
-          Promise.allSettled([...running]).then(() => true),
+          Promise.allSettled([...running.keys()]).then(() => true),
           new Promise<false>((r) => {
             timer = setTimeout(() => r(false), staleWait);
           }),
@@ -188,7 +193,7 @@ export async function reusable<S extends TenantStore>(
       readBufferOf(store).take();
       // The restore count kept for the store (log/effect.ts): the tables under it are new.
       forgetRestores(store);
-      if (left > 0) {
+      if (left > 0 && own) {
         throw new Error(
           `reset: ${left} read(s) or write(s) of this store were still running, left by an earlier test or sample (one that timed out goes on running); waited for them and reset the store, but what fails after this may be theirs`,
         );

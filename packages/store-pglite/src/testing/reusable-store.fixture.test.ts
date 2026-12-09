@@ -316,6 +316,42 @@ describe("reset", () => {
     T,
   );
 
+  // Left by an earlier test (it failed or timed out, and says so itself): waited for and reset,
+  // without failing the next test, which does not depend on the one before it.
+  describe("a write an earlier test left running", () => {
+    let s: Awaited<ReturnType<typeof openReusable>>;
+    let left: Promise<unknown>;
+    it(
+      "is started and left running",
+      async () => {
+        s = await openReusable("saveslot-reset-earlier-");
+        let open = () => {};
+        const gate = new Promise<void>((r) => {
+          open = r;
+        });
+        left = s.store.write(async (tx) => {
+          await gate;
+          await tx.exec("INSERT INTO meta (key, value) VALUES ('stale', '1')");
+        });
+        setTimeout(() => open(), 200);
+      },
+      T,
+    );
+    it(
+      "is waited for by the next test's reset, which resets the store and does not fail",
+      async () => {
+        try {
+          await s.reset();
+          await left;
+          expect(await state(s.store)).toEqual(fresh);
+        } finally {
+          await s.close();
+        }
+      },
+      T,
+    );
+  });
+
   it(
     "a write still running past the wait fails the reset, and the store is not reset",
     async () => {
