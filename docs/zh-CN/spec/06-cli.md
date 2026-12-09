@@ -7,7 +7,7 @@
 
 ## 1. 结论
 
-- **CLI 是第一版里人的入口**：第一版不做 App，签发 / 吊销连接实例、处理待处理事项、删除与撤回、导出与导入、校验、建 slot 都由人经 CLI 做，或由人交代调用方 Agent 经 MCP 做（确认已委托给调用方，见 [`02-architecture.md`](02-architecture.md) §3）。
+- **CLI 按 Agent 的需要设计**：人很少自己敲 CLI，多是交代 Agent 去做。CLI 是有 shell 的 Agent 与脚本的通道，命令与 MCP 工具一一对应（第 4 节，[`05-surfaces.md`](05-surfaces.md) 第 1 节）；没有 MCP 对应的命令只是接入、运维，与只有用户本人能做的那几件（8.3）。人亲手做的只有后者：Agent 把命令交给用户，不用用户会话去代做（8.3，`instructions` 的 R8）。
 - **CLI 不自定规则**：除了管本地进程的几条命令，每条命令都映射到契约里的一个操作（或操作序列），经 `client` 走 HTTP；它自己只决定交互、渲染与退出码。
 - **本地连接方式：saveslot 服务只在 unix domain socket 上监听**（第一版本地只支持 macOS 与 Linux；Windows 后续，届时用 named pipe），套接字文件只对当前系统用户可读写；CLI、`saveslot mcp`（给 MCP 宿主用的 stdio 桥）都经它调 HTTP / MCP。回环 TCP 是后续的（4.9）：这一版没有打开它的办法。
 - **用户会话凭证**：本地由 `saveslot init` 生成，存在 saveslot 配置目录（权限 0600）；云服务经 `saveslot login`（浏览器 + PKCE，无浏览器时用 OAuth 设备码）取得。
@@ -26,16 +26,16 @@
 
 | 使用者 | 用 CLI 做什么 |
 |---|---|
-| 用户本人 | 装好并启动本地 saveslot 服务（`saveslot setup` 一条命令，或分步）；建 slot；给每个 Agent 签发连接实例并接进宿主；处理待处理事项；删除与撤回；看谁读过什么；导出与导入；校验 |
-| 有 shell 的 Agent、脚本 | 查询与 `--json` 输出。**应当凭自己的连接实例令牌运行**（环境变量 `SAVESLOT_TOKEN`）：受 scope 限制，读写记在该连接实例名下。直接用用户会话时什么都能做，而且全记在用户名下（第 8 节写明这一边界） |
+| 有 shell 的 Agent、脚本 | 与 MCP 工具一一对应的命令：读、写、处理事项、建与改 slot、删除（第 4 节）；输出不是终端时默认是紧凑文本加不可信边界（6.4），要结构化用 `--json`。**凭自己的连接实例令牌运行**（环境变量 `SAVESLOT_TOKEN`，令牌由用户经 `saveslot connect shell` 签发）：受 scope 限制，读写记在该连接实例名下 |
+| 用户本人 | 接入与运维（`saveslot setup` 一条命令，或分步）；只有用户本人能做的操作（签发与吊销连接、改 slot 策略、移除 slot、确认只能由本人确认的事项、导出与导入、看读取审计，8.3）。这些由 Agent 把命令交给用户运行 |
 | MCP 宿主 | 只用 `saveslot mcp`：宿主按 stdio 启动它，它把 MCP 消息转发给本地 saveslot 服务 |
 
 ### 不做什么
 
-- **不做业务写入**：第一版没有 `saveslot write`。写入要把用户的话变成意图、行、值与证据，这是 Agent 的事（positioning「数据层」）；人要改数据，对 Agent 说，证据就是这句原话。没有 Agent 的脚本走 HTTP `POST /v1/writes`。
+- **写入只收与 MCP 相同的参数**：`saveslot record write`、`record undo`、`record upsert` 收的就是对应 MCP 工具的 JSON 参数（`--args '<json>'`，或 `--args -` 从标准输入读），证据规则相同，写入者是运行它的凭证。把用户的话变成意图、行、值与证据是 Agent 的事（positioning「数据层」）；没有 Agent 的脚本照样可以走 HTTP `POST /v1/writes`。
 - **不直接打开数据目录**：除 `saveslot init` 外不碰 PGlite，所有读写都经 saveslot 服务，单写者锁与审计不被绕过。
 - **不判断内核规则**：冲突、高影响、删除结果都由内核算出，CLI 只渲染契约返回的结构化字段。
-- **不改宿主的配置文件，也不改宿主的指令文件**：只打印宿主自带的添加命令或配置片段，`--apply` 与 `saveslot setup` 时代为执行宿主自己的命令，不直接编辑 `~/.claude.json`、`~/.codex/config.toml` 之类文件；写进宿主长期记忆或规则文件的文案（3.4）由用户在接入收尾时发给 Agent、由 Agent 自己存进它的记忆或规则文件（只在界面里设置的宿主由用户粘贴），saveslot CLI 自身不写 `CLAUDE.md`、`AGENTS.md` 之类文件。理由：
+- **不改宿主的配置文件，也不改宿主的指令文件**：只打印宿主自带的添加命令或配置片段，`--apply` 与 `saveslot setup` 时代为执行宿主自己的命令，不直接编辑 `~/.claude.json`、`~/.codex/config.toml` 之类文件；写进宿主长期记忆或规则文件的文案（3.4）由用户在接入收尾时发给 Agent、由 Agent 自己存进它的记忆或规则文件（只在界面里设置的宿主由用户粘贴），saveslot CLI 自身不写 `CLAUDE.md`、`AGENTS.md` 之类文件。**例外是 skill**（3.5）：在宿主的 skill 目录里新建、替换、删除 saveslot 自己的那个目录。理由下面第 1 条只有一半在这里成立（目录的位置归宿主、各宿主不同，由 3.4 的宿主表与宿主自己的安装命令承担），第 2–4 条都不成立：目录里只有 saveslot 的内容，不碰别人写的任何文件；装之前逐字显示写到哪里、写哪些文件；`uninstall` 整个删掉。不做这个例外的理由如下：
   1. **格式与位置归宿主所有，而且在变。** 同一个宿主有几处配置（按作用域分几处；有的宿主有两套 MCP 配置、其中一套将被移除），格式各异（JSON、带注释的 JSON、TOML）。宿主自己的命令跟着宿主走；saveslot 自己写文件，就得追着每个宿主的每次改动。
   2. **那些文件里不只有 saveslot。** 里面是用户别的 MCP 服务、别的密钥与设置。saveslot 的写入一旦出错（宿主正在运行时并发改写、丢掉注释与格式、写了一半），坏掉的是与 saveslot 无关的东西，而且用户很难知道是谁干的。指令文件更敏感：它是用户亲手写的、直接决定模型怎么做事的文字。
   3. **同意的对象可以逐字展示。** 展示给用户的就是将要执行的那条命令，它是宿主文档里写着的、用户自己也能敲的命令；"saveslot 将修改某某文件的某一段"做不到同样的确定。悄悄改别的程序的配置是不受欢迎的软件的行为方式，宿主与安全软件将来也可能拦截。
@@ -47,10 +47,10 @@
 
 | | MCP | HTTP | CLI |
 |---|---|---|---|
-| 主要调用方 | Agent | 脚本、程序 | 人 |
-| 凭证 | 连接实例 | 连接实例或用户会话 | 用户会话（默认）；设了 `SAVESLOT_TOKEN` 时用该连接实例令牌 |
+| 主要调用方 | Agent | 脚本、程序 | 有 shell 的 Agent；用户本人只做接入、运维与只有本人能做的操作 |
+| 凭证 | 连接实例 | 连接实例或用户会话 | 设了 `SAVESLOT_TOKEN` 时用该连接实例令牌（Agent 照此运行）；没设时用用户会话（用户本人运行） |
 | 管理类操作（[`04-contract.md`](04-contract.md)「管理类操作」） | 不提供 | 提供 | 提供，经 HTTP 管理类端点 |
-| op 级 `acknowledge` | 不开放 | 开放 | 不涉及（不做业务写入） |
+| op 级 `acknowledge` | 不开放 | 开放 | 不开放（同 MCP） |
 | 文本渲染 | MCP 渲染器（[`05-surfaces.md`](05-surfaces.md) 4.2「标记」、4.3「提醒与提示」） | 无，只有 JSON | CLI 渲染器：标记的写法同 MCP，下一步写成 CLI 命令 |
 
 **代码位置**（[`02-architecture.md`](02-architecture.md) §11）：`cli` 包只依赖 `client`；服务组命令（`init`、`start`、`stop`、`status`、`service`、`doctor`、`config`、`mcp`、`server …`）由 `daemon` 包提供；`saveslot` 可执行文件是一个只做分发的入口包，依赖 `cli` 与 `daemon`。`saveslot setup` 跨两组命令（初始化、启动属于服务组，签发与接入属于 `cli`），由入口包编排，每一步调用的仍是原命令的同一段实现。`cli` 包另依赖 age 的官方 JS 实现 `age-encryption`（锁定版本），只用于导出加密与导入前的解密（4.8）；内核、服务层、`daemon` 都不依赖它。
@@ -146,7 +146,7 @@ $ saveslot init
   run/           saveslot 服务运行时（0700）：saveslot.lock（服务进程一级的锁）、saveslot.pid、saveslot.sock、last-failure.json（上一次启动失败的原因码与时刻，存储格式升级失败时另带失败的那一步，升级前的备份没做成时另带原因（`backup`，取日志里 `backup=` 的值）；就绪后删掉）、stray-files.json（最近一次打开存储时数据目录里不属于任何关系的文件的个数、合计大小、对照的时刻，以及那次打开的所有者令牌（`owner`，与 `saveslot.owner` 里的相同）；那次打开是为了升级时，另带 home 旁边的备份与存储的核对结果（`backup`：对得上、对不上或没有，连同备份的旧格式；对得上的另带备份里这样的文件的个数与合计大小），服务就绪后去掉；每次打开时覆盖，对照失败时删掉，0600；`saveslot doctor` 不打开存储、读它；[`02-architecture.md`](02-architecture.md) §8「升级机制」）、last-start.json（上一次就绪的启动用了多久、在什么时刻，0600；`saveslot doctor` 读它报最近一次冷启动耗时，丢了或读不出时写没有记录）、saveslot.log（后台运行时服务的日志，0600，追加写；saveslot 自己写的行只记事件名与原因码，不含路径、令牌与用户数据。运行时与依赖写到标准输出、标准错误的内容（如依赖库的警告）也进这个文件，saveslot 不过滤它们。服务自己写这个文件，写完一行发现超过 10 MiB 就轮转：最旧的一份删掉，`saveslot.log.1` 改名为 `.2`，当前文件改名为 `.1`，再新开一个，最多留两份旧的；这些内容与 Node 崩溃时写到标准错误的内容进的是 `saveslot start` 交给进程的那个文件，轮转之后就是最新的那份旧文件）
 $ saveslot start
 saveslot 服务已在后台启动 · pid 4211 · 监听 ~/.saveslot/run/saveslot.sock
-$ saveslot schema templates
+$ saveslot slot templates
 running   跑步记录：runs（事件类）+ weekly_mileage（派生，每周跑量）
 spending  日常支出：expenses（事件类，CNY）+ monthly_total（派生）
 budget    预算：budgets（状态类，按 category）
@@ -187,7 +187,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 4. **建第一个 slot**：`saveslot slot create` 就是 `schema_draft`（`base_version: null`），新建 slot 编译通过即生效、返回 `sv: 1`（[`04-contract.md`](04-contract.md)「`schema_draft`」）；建 slot 同时由内核写一条默认 slot 策略事件。带 `saveslot.schema`、范围为全部的连接实例也可以让 Agent 经 MCP 的 `slot_create` 建 slot，走的是同一个操作（[`05-surfaces.md`](05-surfaces.md) 第 9 节）。
 5. **起步 schema 从哪来**：见第 3.1 节。
 6. **签发并接入宿主**：见第 3.2 节。
-7. **验证连通**：`saveslot connect` 用新令牌做一次 `catalog`（带固定的 `task: "saveslot-connect-selfcheck"`，`saveslot reads` 里标"自检"；`task` 是自报的，这个标记只为区分，不是保证），证明令牌、scope 与 saveslot 服务都通；宿主那一侧是否真的用上了，以 `saveslot reads` 里出现该连接实例**自检之外**的读取为准。签发的连接实例没有 `saveslot.schema` 时（显式去掉了它），输出另写一句"Agent 经这个连接实例能读写已有的表（只读的实例写"能读"），但不能新建 slot；要让它建，重新接时让 scope 里有 schema（不带 `--scope -schema`，或在 `--scope` 的完整列表里写上 schema）"；`setup` 的汇总里，本次接上了宿主而发出的连接实例没有 `saveslot.schema` 时，末尾写同一句；没有接上任何宿主、什么都没签发时不写。`saveslot doctor` 逐项检查：saveslot 服务在运行、套接字权限、凭证文件权限、数据目录不在同步盘、单写者锁持有者、版本一致、有没有逾期未物理删除的删除（随删除，P3；这一版没有这一项）、残留清理有没有未完成的（经 `/health` 的 `residue`，是提醒，不是不通过，写法同 `saveslot status` 那一行）、各宿主里的 saveslot 条目指向的可执行文件路径是否还在（经宿主自己的查看命令，如 `claude mcp get saveslot`；没有查看命令的宿主不查、写明"未检查"，不读它的配置文件；没装的宿主不列）。宿主条目另有三种情形是"提醒"：条目里看不出这个 saveslot 的路径（它可能跑着另一个 saveslot，也可能只是宿主换了写法；修法是用宿主的移除命令移掉再 `saveslot setup`）；这个 saveslot 自己的路径说不准（经 npx 运行时），没法比；宿主的查看命令 5 秒内没有结束，这次没查。此外还有三项结果是"提醒"：系统时钟比日志末端的记录时刻早 5 分钟以上，以及**数据规模**——行数超过舒适线或实测线的表（表名、行数、级别），与租户一级的事件总数、数据目录大小、最近一次冷启动耗时（对照 architecture「容量边界与实测数值」的实测范围）；以及**宿主还没有经连接实例读过**——对每个查到 saveslot 条目的宿主，看 `saveslot connections list` 里未吊销、名字属于这个宿主的连接实例（3.3 第 7 条的两档合看：名字等于宿主显示名，或以" · <宿主显示名>"结尾，可带序号）；有这样的实例、而读取记录里它们都没有自检之外的读取时，给一条提醒，写明"这个宿主里的 Agent 还没有经 saveslot 读过任何东西；如果已经让它记过而没有记上，多半是宿主没有允许它使用 saveslot 的工具"，后面是这个宿主的放行办法：Claude Code 写"第一次调用时它会问一次，选允许；没有终端可问时（`claude -p`）加 `--allowedTools "mcp__saveslot"`"，别的宿主写"在宿主里确认它可以使用 saveslot 的工具"。这一条是从 saveslot 自己的读取记录推出的，不是查到的：宿主拒绝的工具调用到不了 saveslot，Claude Code 没有查看放行规则的命令，它的设置文件同样不读；所以刚接上还没用过的宿主、超过读取记录保留期没用过的宿主也会得到这一条，宿主经它读过一次就不再出现。没有这样的连接实例（名字是用户自己起的）时这一条不写。名字是 `slot_id` 形状的 slot（不分 ASCII 大小写；这条名字规则之前起的，见契约「slot」）也是一条提醒，每个写明名字与 `slot_id`，修法是给它改名；收名字或 ID 的参数里这个名字会按 ID 解析。**数据目录里多出来的文件**也是一条提醒：不属于库里任何关系的文件（进程崩溃或磁盘写满时一步升级、一次重建物理表的迁移或残留清理的改写表留下的，怎么认出见 architecture §8「升级机制」的「磁盘满」），报个数与合计大小；合计不超过数据目录的 1%（内核常量，初值）时只报这两样；超过时，或升级因空间不够失败（`backup=no_space`）而有这样的文件时，附回收的办法：升级前的备份仍对得上这份存储、且其中这样的文件比数据目录现在的少（备份复制整个数据目录，做备份时已经在的文件也在里面，放回它收不回这些），放回备份、再升级一次。仍对得上是指：最近一次打开时对得上（与 architecture §8「升级前的备份」里「已有备份时」同一个核对）、之后没再打开过存储（`saveslot.owner` 里的所有者令牌仍是那次打开的）、`control/` 仍与备份里的一样。对不上（崩溃之后又用旧版本打开或写过、或 `control/` 改过）、备份里这样的文件一样多或更多、或没有备份时，不建议放回备份（那会丢掉其间写下的一切，或什么也收不回），改为用能打开它的版本导出，再导入到新版本建的一个新 home。saveslot 不自动删这些文件。服务停在失败状态或没在运行时，这一项读 `run/stray-files.json`（服务最近一次打开存储时记下的），不打开存储。每项结果是"通过 / 不通过 / 提醒 / 跳过"之一：跳过是这一项这次没法查，并写明为什么（服务没有就绪时的时钟、数据规模与 slot 名、读不到目录概况时的数据规模、没装开机自启、宿主没有查看命令或里面没有 saveslot 条目）；提醒与跳过都不算不通过，不影响退出码。
+7. **验证连通**：`saveslot connect` 用新令牌做一次 `catalog`（带固定的 `task: "saveslot-connect-selfcheck"`，`saveslot reads` 里标"自检"；`task` 是自报的，这个标记只为区分，不是保证），证明令牌、scope 与 saveslot 服务都通；宿主那一侧是否真的用上了，以 `saveslot reads` 里出现该连接实例**自检之外**的读取为准。签发的连接实例没有 `saveslot.schema` 时（显式去掉了它），输出另写一句"Agent 经这个连接实例能读写已有的表（只读的实例写"能读"），但不能新建 slot；要让它建，重新接时让 scope 里有 schema（不带 `--scope -schema`，或在 `--scope` 的完整列表里写上 schema）"；`setup` 的汇总里，本次接上了宿主而发出的连接实例没有 `saveslot.schema` 时，末尾写同一句；没有接上任何宿主、什么都没签发时不写。`saveslot doctor` 逐项检查：saveslot 服务在运行、套接字权限、凭证文件权限、数据目录不在同步盘、单写者锁持有者、版本一致、有没有逾期未物理删除的删除（随删除，P3；这一版没有这一项）、残留清理有没有未完成的（经 `/health` 的 `residue`，是提醒，不是不通过，写法同 `saveslot status` 那一行）、各宿主里的 saveslot 条目指向的可执行文件路径是否还在（经宿主自己的查看命令，如 `claude mcp get saveslot`；没有查看命令的宿主不查、写明"未检查"，不读它的配置文件；没装的宿主不列）。宿主条目另有三种情形是"提醒"：条目里看不出这个 saveslot 的路径（它可能跑着另一个 saveslot，也可能只是宿主换了写法；修法是用宿主的移除命令移掉再 `saveslot setup`）；这个 saveslot 自己的路径说不准（经 npx 运行时），没法比；宿主的查看命令 5 秒内没有结束，这次没查。此外还有三项结果是"提醒"：系统时钟比日志末端的记录时刻早 5 分钟以上，以及**数据规模**——行数超过舒适线或实测线的表（表名、行数、级别），与租户一级的事件总数、数据目录大小、最近一次冷启动耗时（对照 architecture「容量边界与实测数值」的实测范围）；以及**宿主还没有经连接实例读过**——对每个查到 saveslot 条目的宿主，看 `saveslot connection list` 里未吊销、名字属于这个宿主的连接实例（3.3 第 7 条的两档合看：名字等于宿主显示名，或以" · <宿主显示名>"结尾，可带序号）；有这样的实例、而读取记录里它们都没有自检之外的读取时，给一条提醒，写明"这个宿主里的 Agent 还没有经 saveslot 读过任何东西；如果已经让它记过而没有记上，多半是宿主没有允许它使用 saveslot 的工具"，后面是这个宿主的放行办法：Claude Code 写"第一次调用时它会问一次，选允许；没有终端可问时（`claude -p`）加 `--allowedTools "mcp__saveslot"`"，别的宿主写"在宿主里确认它可以使用 saveslot 的工具"。这一条是从 saveslot 自己的读取记录推出的，不是查到的：宿主拒绝的工具调用到不了 saveslot，Claude Code 没有查看放行规则的命令，它的设置文件同样不读；所以刚接上还没用过的宿主、超过读取记录保留期没用过的宿主也会得到这一条，宿主经它读过一次就不再出现。没有这样的连接实例（名字是用户自己起的）时这一条不写。名字是 `slot_id` 形状的 slot（不分 ASCII 大小写；这条名字规则之前起的，见契约「slot」）也是一条提醒，每个写明名字与 `slot_id`，修法是给它改名；收名字或 ID 的参数里这个名字会按 ID 解析。**数据目录里多出来的文件**也是一条提醒：不属于库里任何关系的文件（进程崩溃或磁盘写满时一步升级、一次重建物理表的迁移或残留清理的改写表留下的，怎么认出见 architecture §8「升级机制」的「磁盘满」），报个数与合计大小；合计不超过数据目录的 1%（内核常量，初值）时只报这两样；超过时，或升级因空间不够失败（`backup=no_space`）而有这样的文件时，附回收的办法：升级前的备份仍对得上这份存储、且其中这样的文件比数据目录现在的少（备份复制整个数据目录，做备份时已经在的文件也在里面，放回它收不回这些），放回备份、再升级一次。仍对得上是指：最近一次打开时对得上（与 architecture §8「升级前的备份」里「已有备份时」同一个核对）、之后没再打开过存储（`saveslot.owner` 里的所有者令牌仍是那次打开的）、`control/` 仍与备份里的一样。对不上（崩溃之后又用旧版本打开或写过、或 `control/` 改过）、备份里这样的文件一样多或更多、或没有备份时，不建议放回备份（那会丢掉其间写下的一切，或什么也收不回），改为用能打开它的版本导出，再导入到新版本建的一个新 home。saveslot 不自动删这些文件。服务停在失败状态或没在运行时，这一项读 `run/stray-files.json`（服务最近一次打开存储时记下的），不打开存储。每项结果是"通过 / 不通过 / 提醒 / 跳过"之一：跳过是这一项这次没法查，并写明为什么（服务没有就绪时的时钟、数据规模与 slot 名、读不到目录概况时的数据规模、没装开机自启、宿主没有查看命令或里面没有 saveslot 条目）；提醒与跳过都不算不通过，不影响退出码。
 
 ### 3.1 起步 schema：随 CLI 打包的模板
 
@@ -338,11 +338,11 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
   - 自检失败（用新令牌调 `catalog` 不通）：CLI 立即吊销刚签发的连接实例，不显示令牌，退出码 1，并写明自检报的错误；被吊销的名字仍然占用，提示换一个名字再 connect。
   - 标准输出写不出去（被关闭）：令牌只在这份输出里，CLI 尽力吊销刚签发的连接实例，退出码 1；`--apply` 已经成功时不吊销（令牌在宿主那里）。
   - `--apply` 执行宿主命令失败（非零退出、被信号终止、系统执行不了这个文件、60 秒内没结束）：连接实例保留，打印完整的那条命令（含令牌）让人自己执行，退出码 1；标准错误写明是哪一种。超时时宿主连同它启动的进程一起停掉（它在自己的进程组里）。宿主不经 shell 执行，它自己的输出读出后丢弃，不转给用户（它可能回显收到的参数）。
-- **`--slots` 的写法**：slot 名的逗号列表，不给 = 全部（含以后新建的）。给了的每个都必须存在（否则 `not_found`（`slot`）），不能为空。限定了范围的连接实例只看得到这几个 slot，不能新建 slot，之后别人新建的 slot 也不纳入；范围之后可以用 `saveslot connections slots` 改（4.4），不用重签（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」）。自检的那次 `catalog` 照常做，它只会看到范围内的 slot。
+- **`--slots` 的写法**：slot 名的逗号列表，不给 = 全部（含以后新建的）。给了的每个都必须存在（否则 `not_found`（`slot`）），不能为空。限定了范围的连接实例只看得到这几个 slot，不能新建 slot，之后别人新建的 slot 也不纳入；范围之后可以用 `saveslot connection slots` 改（4.4），不用重签（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」）。自检的那次 `catalog` 照常做，它只会看到范围内的 slot。
 - **名字建议写"设备 · 宿主"**，它会出现在历史、事项发起者与读取审计里。
 - **连接器取得凭证**：连接器（定时把外部系统的数据搬进 saveslot 的程序，不是 saveslot 的一部分）用 `saveslot connect http --name "手环 · 连接器" --slots health` 取得一个只碰它负责的 slot 的静态令牌，经 HTTP 写入（[`05-surfaces.md`](05-surfaces.md) 第 13 节）。
 - **完成时的收尾指令**：`connect`（本机模式与服务器模式，打印与 `--apply` 成功时）在结束时为 `saveslot snippet` 认得的每个宿主输出接入收尾指令与 `## saveslot` 文案（3.4），由用户在宿主里发给 Agent，让 Agent 在连通并完成一次 `slot_list` 读回后直接把文案存入该宿主的长期记忆或规则文件并在回复里说明（`--apply` 执行宿主命令失败时不输出这一段）；`setup` 在汇总末尾为每个已接上或已有的宿主各写一行下一步提示（CLI 原文 `next: saveslot snippet <宿主>`）。`saveslot snippet` 不认的宿主没有这一段：`connect generic`、`connect http` 结束时不写。
-- **服务器模式（云服务或自部署）**：宿主走远程 MCP 自己做 OAuth 授权，`saveslot connect claude-code --profile cloud`（自部署换成它的 profile）打印远程形式的添加命令 `claude mcp add saveslot --scope user --transport http https://<域名>/mcp`，`saveslot connect codex --profile cloud` 打印 `codex mcp add saveslot --url https://<域名>/mcp`（这两条都还没有对宿主实测）；这些命令里**没有令牌**，所以 `--apply` 与 `saveslot setup --profile` 会代为执行它。授权页上由用户命名、选 scope，两项都有默认值；经授权得到的连接实例 slot 范围是全部，用户不改就只点一次"授权"（[`05-surfaces.md`](05-surfaces.md) 第 15 节）。授权完成后用 `saveslot connections list` 能看到它，改名、吊销照常。这时 CLI 不签发任何东西，`--name`、`--scope`、`--slots` 是用法错误（它们在授权页上定；要静态令牌用 `connect http`）；没有添加命令的宿主拿到的是要粘贴的条目（`cursor`：它的远程授权走动态客户端注册（[`05-surfaces.md`](05-surfaces.md) 第 15 节），宿主自己授权，给出 `mcpServers` 里的一项 `{"url": "https://<域名>/mcp"}`；另写一句：服务器关掉了动态注册时 Cursor 授权不了，改用 `saveslot connect http --profile <profile> --name <名字>` 签发静态令牌，作为这一项的 `Authorization: Bearer <令牌>` 头。没有对宿主实测；`--json` 照样是 `{host, server, url}`。`generic`：`{"url": …}`）、只打印的添加命令（`vscode`：`code --add-mcp '{"name": "saveslot", "type": "http", "url": "https://<域名>/mcp"}'`，1.147.0 实测写进 `mcp.json` 的是 `{"type": "http", "url": …}`，它能不能凭这一项自己走完授权还没有实测；同名照样覆盖，条目里没有令牌，所以不提文件权限）或要在宿主界面里填的地址（`claude-desktop`：自定义连接器）。只有网页界面的宿主（Claude 网页端、ChatGPT）没有命令可执行，`connect` 也没有它们的名字：`saveslot connect generic --profile <profile>` 给出要在宿主界面里填的地址（`{"url": …}`），这是设计要求的已知例外。没有 Agent 的脚本与连接器走不了 OAuth：`saveslot connect http --profile cloud [--slots …]` 由用户会话签发一个静态令牌，与本地一样按 scope 与 slot 范围、可吊销。
+- **服务器模式（云服务或自部署）**：宿主走远程 MCP 自己做 OAuth 授权，`saveslot connect claude-code --profile cloud`（自部署换成它的 profile）打印远程形式的添加命令 `claude mcp add saveslot --scope user --transport http https://<域名>/mcp`，`saveslot connect codex --profile cloud` 打印 `codex mcp add saveslot --url https://<域名>/mcp`（这两条都还没有对宿主实测）；这些命令里**没有令牌**，所以 `--apply` 与 `saveslot setup --profile` 会代为执行它。授权页上由用户命名、选 scope，两项都有默认值；经授权得到的连接实例 slot 范围是全部，用户不改就只点一次"授权"（[`05-surfaces.md`](05-surfaces.md) 第 15 节）。授权完成后用 `saveslot connection list` 能看到它，改名、吊销照常。这时 CLI 不签发任何东西，`--name`、`--scope`、`--slots` 是用法错误（它们在授权页上定；要静态令牌用 `connect http`）；没有添加命令的宿主拿到的是要粘贴的条目（`cursor`：它的远程授权走动态客户端注册（[`05-surfaces.md`](05-surfaces.md) 第 15 节），宿主自己授权，给出 `mcpServers` 里的一项 `{"url": "https://<域名>/mcp"}`；另写一句：服务器关掉了动态注册时 Cursor 授权不了，改用 `saveslot connect http --profile <profile> --name <名字>` 签发静态令牌，作为这一项的 `Authorization: Bearer <令牌>` 头。没有对宿主实测；`--json` 照样是 `{host, server, url}`。`generic`：`{"url": …}`）、只打印的添加命令（`vscode`：`code --add-mcp '{"name": "saveslot", "type": "http", "url": "https://<域名>/mcp"}'`，1.147.0 实测写进 `mcp.json` 的是 `{"type": "http", "url": …}`，它能不能凭这一项自己走完授权还没有实测；同名照样覆盖，条目里没有令牌，所以不提文件权限）或要在宿主界面里填的地址（`claude-desktop`：自定义连接器）。只有网页界面的宿主（Claude 网页端、ChatGPT）没有命令可执行，`connect` 也没有它们的名字：`saveslot connect generic --profile <profile>` 给出要在宿主界面里填的地址（`{"url": …}`），这是设计要求的已知例外。没有 Agent 的脚本与连接器走不了 OAuth：`saveslot connect http --profile cloud [--slots …]` 由用户会话签发一个静态令牌，与本地一样按 scope 与 slot 范围、可吊销。
 
 ### 3.3 `saveslot setup`：一条命令完成上手
 
@@ -373,8 +373,8 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
    - 这些参数在交互式下也可以给，给了的那一项不再提问。
    - `--host` 与 `--template` 里重复的值只算一次（保持首次出现的次序），不报错；`--timezone` 只用于 `--template` 建的 slot，单独给是用法错误，退出码 2。
    - 建 slot 与 `saveslot slot create --template` 同一段：时区不合法时报同样的错误与提示，退出码按那个错误。
-7. **重复运行是安全的**：每一步先看状态再决定做不做（上表最右一列）。"宿主里已有 saveslot 条目"用宿主自己的查看命令判断（Claude Code 的 `claude mcp get saveslot`；Codex 的 `codex mcp get saveslot`）。所以第二次运行只会补上没做完的步骤、接上新装的宿主，不会重复签发，也不会撞上"同名已存在"的报错。要换掉一个已有的接入：先用宿主的移除命令去掉条目、`saveslot connections revoke` 吊销旧的连接实例，再运行一次。
-   - **宿主里有条目，不等于接入有效**：令牌不保存，`setup` 无法从条目反查它用的是哪个连接实例。按"已有条目"跳过时，先看条目里有没有这个 saveslot 的绝对路径：查看命令的标准输出与标准错误都看，先去掉终端转义序列（CSI、OSC 与单个 ESC），每条流最多读 1 MiB；路径两侧紧挨着的字符都不是路径字符（字母、数字、`.`、`_`、`-`、`/`、`~`、`+`、`@`），或者路径就在开头或结尾，才算"有"（`…/saveslot-old`、`…/saveslot+x`、`…/saveslot@2`、`…/saveslot~`、`/opt/usr/local/bin/saveslot`、`~/usr/local/bin/saveslot` 都不算；路径前后是括号、逗号、颜色码都算）。宿主换一种写法写路径（解析过的符号链接、`~`、加引号或转义）时看不出来；实测 Claude Code 2.1.327 与 Codex 0.167.2 都按添加时的原样写路径（不解析符号链接、不写 `~`，带空格也不加引号），所以按上面的规则能看到。实测的另两点：没有条目时两者都以退出码 1 结束、标准输出为空；`claude mcp get` 会启动服务器显示状态，启动失败时退出码仍是 0，所以查看命令成功只说明条目在，不说明它能用。看不到路径：记为"未确认"（`path_not_seen`），写明"没能确认它指向这个 saveslot；宿主里用着正常就不用管，否则移除后重跑"，并给出宿主的移除命令。看到路径：再看 `saveslot connections list` 里这个宿主的、未吊销的连接实例，分两档。第一档是名字正好等于 `setup` 在当前主机名下会起的名字（"<主机名> · <宿主显示名>"，可带序号）的：恰好一个，汇总记为"已有"并给出它；不止一个，仍记为"已有"，但**不指认**其中哪一个（令牌不保存，也不为了判断去读查看输出里的令牌），列出全部这些实例（ID、名字、最后一次自检之外的读取，没有就写明），由用户吊销不用的。没有第一档、只有第二档的——名字等于宿主显示名、或以" · <宿主显示名>"结尾（可带序号），也就是在别的主机名下签的（主机名会变：macOS 按网络给机器改名），或用户自己这样起的：不指认，记为"未确认"（`instance_unsure`），列出这些实例，写明"宿主里用着正常就不用管，否则移除后重跑"，给出宿主的移除命令，不新签发。两档都没有：记为"未确认"（`no_instance`），写明"宿主里有 saveslot 条目，但没有找到对应的有效连接实例"，给出宿主的移除命令。"未确认"不改变退出码。
+7. **重复运行是安全的**：每一步先看状态再决定做不做（上表最右一列）。"宿主里已有 saveslot 条目"用宿主自己的查看命令判断（Claude Code 的 `claude mcp get saveslot`；Codex 的 `codex mcp get saveslot`）。所以第二次运行只会补上没做完的步骤、接上新装的宿主，不会重复签发，也不会撞上"同名已存在"的报错。要换掉一个已有的接入：先用宿主的移除命令去掉条目、`saveslot connection revoke` 吊销旧的连接实例，再运行一次。
+   - **宿主里有条目，不等于接入有效**：令牌不保存，`setup` 无法从条目反查它用的是哪个连接实例。按"已有条目"跳过时，先看条目里有没有这个 saveslot 的绝对路径：查看命令的标准输出与标准错误都看，先去掉终端转义序列（CSI、OSC 与单个 ESC），每条流最多读 1 MiB；路径两侧紧挨着的字符都不是路径字符（字母、数字、`.`、`_`、`-`、`/`、`~`、`+`、`@`），或者路径就在开头或结尾，才算"有"（`…/saveslot-old`、`…/saveslot+x`、`…/saveslot@2`、`…/saveslot~`、`/opt/usr/local/bin/saveslot`、`~/usr/local/bin/saveslot` 都不算；路径前后是括号、逗号、颜色码都算）。宿主换一种写法写路径（解析过的符号链接、`~`、加引号或转义）时看不出来；实测 Claude Code 2.1.327 与 Codex 0.167.2 都按添加时的原样写路径（不解析符号链接、不写 `~`，带空格也不加引号），所以按上面的规则能看到。实测的另两点：没有条目时两者都以退出码 1 结束、标准输出为空；`claude mcp get` 会启动服务器显示状态，启动失败时退出码仍是 0，所以查看命令成功只说明条目在，不说明它能用。看不到路径：记为"未确认"（`path_not_seen`），写明"没能确认它指向这个 saveslot；宿主里用着正常就不用管，否则移除后重跑"，并给出宿主的移除命令。看到路径：再看 `saveslot connection list` 里这个宿主的、未吊销的连接实例，分两档。第一档是名字正好等于 `setup` 在当前主机名下会起的名字（"<主机名> · <宿主显示名>"，可带序号）的：恰好一个，汇总记为"已有"并给出它；不止一个，仍记为"已有"，但**不指认**其中哪一个（令牌不保存，也不为了判断去读查看输出里的令牌），列出全部这些实例（ID、名字、最后一次自检之外的读取，没有就写明），由用户吊销不用的。没有第一档、只有第二档的——名字等于宿主显示名、或以" · <宿主显示名>"结尾（可带序号），也就是在别的主机名下签的（主机名会变：macOS 按网络给机器改名），或用户自己这样起的：不指认，记为"未确认"（`instance_unsure`），列出这些实例，写明"宿主里用着正常就不用管，否则移除后重跑"，给出宿主的移除命令，不新签发。两档都没有：记为"未确认"（`no_instance`），写明"宿主里有 saveslot 条目，但没有找到对应的有效连接实例"，给出宿主的移除命令。"未确认"不改变退出码。
    - **添加之后不靠路径定成败**：添加之前查过没有条目、添加命令成功、之后查到有条目，就是接上了，记为"本次完成"（`done`）；条目里看不到路径只多写一行说明（宿主各有各的写法）。"添加成功、条目却指向别的路径"只可能发生在添加之前就有条目时，而那时根本不会去添加。之后查不到条目是失败（第 8 条）。
    - **同时只能有一个 `setup` 在运行**：`setup` 确定要往下做时，在初始化之前（`~/.saveslot/` 与 `run/` 不存在就先以 0700 建出来）在 `~/.saveslot/run/setup/` 下取一把独占锁；非交互式又没给 `--yes` 时只写出将要做的步骤、什么都不建，也不取锁，home 无法照原样使用时也在取锁之前就拒绝（第 8 条）。这把锁与 saveslot 服务的锁分开，到结束才放；拿不到时什么都不做，退出码 7，提示"另一个 saveslot setup 正在运行"。否则两个终端会同时看到"没有 slot""没有条目"，各自去建、去签发，再各自报失败。
 8. **失败在中途时的状态与恢复**：
@@ -387,17 +387,17 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
    | 签发 | 该宿主没有连接实例 | 这个宿主记为失败，继续下一个宿主 |
    | 自检 | 无：刚签发的连接实例立即吊销（同 `connect`） | 同上 |
    | 宿主的添加命令失败 | **无：刚签发的连接实例立即吊销** | 标准错误写明宿主命令的退出状态；继续下一个宿主；重跑会重试这个宿主 |
-   | 宿主命令成功，之后查看命令查不到条目（或查看没有结束） | 连接实例保留（宿主可能已经在用它） | 汇总写明"宿主命令执行了，但查看命令里没有名为 saveslot 的条目"，并给出撤回的两条命令：宿主的移除命令与 `saveslot connections revoke <ID>`；这个宿主记为失败（`no_entry`；查看没有结束时是 `lookup_failed`） |
+   | 宿主命令成功，之后查看命令查不到条目（或查看没有结束） | 连接实例保留（宿主可能已经在用它） | 汇总写明"宿主命令执行了，但查看命令里没有名为 saveslot 的条目"，并给出撤回的两条命令：宿主的移除命令与 `saveslot connection revoke <ID>`；这个宿主记为失败（`no_entry`；查看没有结束时是 `lookup_failed`） |
    | 添加之前的查看命令没有结束（5 秒） | 该宿主没有连接实例 | 这个宿主记为失败（`lookup_failed`），继续下一个宿主 |
    | 收到 SIGINT / SIGTERM / SIGHUP（终端关了）/ SIGQUIT | 正在执行的宿主命令（添加、`--version`、查看）连同它的进程组被杀，等服务就绪的那段也不再等；刚签发而宿主命令没有成功的连接实例尽力吊销，这个宿主照常记进结果（`interrupted`，带它的实例与吊销后的状态）；发现宿主时（`--version`）被打断，没探测完的宿主不记进结果，也不说它没找到 | 标准错误写一行"被要求停止"与已经做到哪一步，不写结尾的"完成"；按信号的惯例退出（129 / 130 / 131 / 143，即 128 加信号编号）。收到信号之后出的别的错误照它自己的原因报，退出码也按它 |
    | 某一问处输入结束 | 那一问之前做完的步骤 | 标准错误写明已经做了什么（已初始化、服务在运行、建了哪个 slot、接上了哪些宿主），退出码 8 |
    | 初始化：home 无法照原样使用——已存在且权限不是 0700（例如用户自己 `mkdir ~/.saveslot`）、是符号链接、是文件、属于别的用户，或还不存在而上面最近的已有目录当前用户写不了；home 里已有的 `control/`、`credentials/`、`run/` 是符号链接、是文件、属于别的用户或权限不是 0700 | 不变：在 home 里建任何东西（含 `setup` 的锁所在的 `run/`）之前就先查 | 写明路径、原因与对应的修法：权限不对给 `chmod 700 <路径>`，并写明目录里是空的还是已有几项（已有东西时也可以用 `--home` 换个位置）；符号链接要用 `--home` 给出它指向的目录；文件挡路要移开（写明挡路的是哪一个，如 `run`）；上级写不了要自己建好 home（0700）或换个位置；`control/` 一类子目录权限不对给 `chmod 700 <它的路径>`。退出码 1，`--json` 是 `{"initialized": "failed"}`；单独的 `saveslot init` 同样退出码 1（它不收 `--json`，见第 4 节） |
-   | 进程在"签发之后、宿主命令之前"被杀 | 一个没人持有令牌的连接实例 | 重跑时不自动吊销（同名的连接实例也可能是用户自己签发、正在别处使用的）；新签发的名字后加序号（吊销或停用的连接实例名仍然占用，同名不能再签发），并在汇总里列出这个宿主的旧连接实例（同第 7 条，不看主机名那一段）："旧连接实例 ci_…，签发后没有自检之外的读取，可用 saveslot connections revoke 吊销" |
+   | 进程在"签发之后、宿主命令之前"被杀 | 一个没人持有令牌的连接实例 | 重跑时不自动吊销（同名的连接实例也可能是用户自己签发、正在别处使用的）；新签发的名字后加序号（吊销或停用的连接实例名仍然占用，同名不能再签发），并在汇总里列出这个宿主的旧连接实例（同第 7 条，不看主机名那一段）："旧连接实例 ci_…，签发后没有自检之外的读取，可用 saveslot connection revoke 吊销" |
 
    任何宿主失败（`failed`）或 `--host` 给了却没找到（`not_found`）时，最后的退出码是 1；汇总逐步写明"已有 / 本次完成 / 失败"。宿主命令失败时，它的退出状态（或被信号终止、执行不了、超时）写到标准错误，文本与 `--json` 两种输出都写。从 npx 的缓存启动时与 `connect` 一样提醒路径可能失效。宿主命令失败时吊销而不是保留，与 `saveslot connect --apply` 不同：`connect` 会把命令（含令牌）打印出来让人自己执行，`setup` 不显示令牌，留着一个没人拿到令牌的连接实例没有用处。
 9. **令牌经过的地方**：只在 CLI 进程的内存、宿主命令执行期间的进程参数、宿主的配置文件里；不显示在终端上，不进 shell 历史（对照表见 8.2）。`--json` 的输出里没有令牌；非交互式下没给 `--yes` 时写到标准错误的步骤里也没有（那时还没有签发）。
 10. **不直接编辑宿主的指令文件**，只在末尾为每个已接上或已有的宿主写一行下一步提示（CLI 原文 `next: saveslot snippet <宿主>`），由用户把接入收尾指令发给宿主里的 Agent 完成读回并存入（3.4）。
-11. **与现有命令的关系**：`init`、`start`、`slot create`、`connect`、`connections …` 全部保留、行为不变；`connect` 的默认仍是打印，`--apply` 才执行。评测与脚本继续用单条命令。`setup` 不安装开机自启（`saveslot mcp` 的自动拉起已经保证宿主能用）；汇总里提示 `saveslot service install` 随该命令（P6）一起加。
+11. **与现有命令的关系**：`init`、`start`、`slot create`、`connect`、`connection …` 全部保留、行为不变；`connect` 的默认仍是打印，`--apply` 才执行。评测与脚本继续用单条命令。`setup` 不安装开机自启（`saveslot mcp` 的自动拉起已经保证宿主能用）；汇总里提示 `saveslot service install` 随该命令（P6）一起加。
 12. **`--json`**：见 6.1。
 13. **服务器模式**：`saveslot setup --profile <名字>`（名字是 `cloud` 或已登记的服务器 profile；`local` 或不给就是本机这一支，与当前使用的 profile 无关）的步骤换成——没有登录就先走 `saveslot login`；没有 slot 时按模板建；对选中的宿主执行远程形式的添加命令（3.2）。这条路上**没有令牌**：凭证由宿主自己走 OAuth 取得，授权页上的"授权"就是那一次同意。
     - 不做初始化、不启动本机服务；第 7 条的锁照旧取在本机 `~/.saveslot/run/setup/` 下（home 不存在时先以 0700 建出来）。第 0 条照旧：设了 `SAVESLOT_TOKEN` 时退出码 6。
@@ -415,13 +415,10 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 **文案要说清的**（英文是默认，另有中文；以用户的口吻写，因为它放在用户自己的记忆或规则文件里；它是 `## saveslot` 这一节。实际的文字在 CLI 的代码里（`packages/cli/src/texts.ts`），改它照 [`10-evals.md`](10-evals.md) 做前后对照）：
 
 1. 用户自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，他用的各个 Agent 共用同一份。
-2. 聊到这些事时，回答之前先用 `slot_list` 看里面有什么（再按需查），不凭记忆回答。
-3. 除了用户还有别人能看到回复时（群聊、频道、会议、共享的文档或屏幕），只在用户当场要求时才用 saveslot，只给他问到的；别人问起他的记录不去查，不主动提起，也不记下他顺口说的事。
-4. 用户说出新事实或更正之前说过的事时，用 `record_write` 记下，把他的原话作为证据带上；回复末尾用一句话说记下了什么，方便他改或撤销。
-5. 建新 slot 或对它的表和字段做不经确认就生效的改动之前（先把草稿给用户看）、回执说有待确认项时、涉及删除时，先问用户同意再继续；要等用户确认的改动（如改名），用户要求了就可以直接提交。
-6. 只撤销用户逐条点名、并确认过清单的记录；把一张表的全部记录列出来不算点名；用户要删掉全部或一次删掉许多条时，不用 `record_write` 去做：告诉他没有批量删除，并提出可以撤销他点名的那几条。
+2. 聊到这些事时，回答之前先在 saveslot 里查，不凭记忆回答。
+3. `instructions` 的全部编号规则（R1–R8，[`05-surfaces.md`](05-surfaces.md) 第 9 节），改成用户的口吻；与 `instructions`、skill（3.5）、`saveslot help agent` 由同一处来源生成，规则一字不差，由测试检查。
 
-文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `slot_list` 查）。四件事要问用户：建新 slot 或对表和字段做当场生效的改动前先展示草稿、回执里有待确认项（改名这类改动先提交、在这里问）、涉及删除、撤销记录（只撤销用户逐条点名、确认过清单的）。另有两句与 `instructions` 里的对应：别人也看得到回复的场合，只在用户当场要求时才用 saveslot（谁看得到回复只有宿主知道）；写入之后用一句话说记下了什么。上面四件事与 `instructions` 里征得用户同意的几类规矩一一对应：工具描述不写这些，例外是生效后没有确认、或撤不回的 `slot_create`、`slot_change`、`deletion_apply` 各带一行 `Precondition:`（05 第 4.3 节「`instructions` 与工具描述的分工」的例外）；不交出 `instructions` 的宿主只能从这里拿到其余几类。
+文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `slot_list` 查），**也不写工具名**：规则说的是做什么、什么时候先问，用不着点名工具；这样工具改名时，用户文件里已经存着的文案不会失效。**按凭证的 scope 出不同版本**：只读的连接（没有 `saveslot.write`）的版本里没有写入的规则（R2、R4、R5、R6），没有 `saveslot.schema` 的版本里没有建 slot 与改结构的那几句。这个宿主装了 skill（3.5）时，文案仍带全部编号规则，只去掉 skill 里另有的做法与选用表：skill 只在宿主按描述判断适用时才加载，文案却在每次对话里，同意的规则（R1、R3、R5）不能只在加载了 skill 的对话里才有。
 
 **接入收尾：连上并读回一次后，由 Agent 自己存好。** 接入流程不是停在把 MCP 配上，而是停在这段文案就位：
 
@@ -429,6 +426,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 2. 连接通、且完成一次读回后，在 Agent 能写自己记忆或规则文件的宿主里，Agent **不再多问用户**，直接把这段 `## saveslot` 文案写入该宿主的长期记忆或规则文件，并在回复里写明存到了哪里。
 3. **重复写入只留一份，不动其余内容**：文件里已有 `## saveslot` 这一节（或已有 saveslot 记忆）时，只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾），不追加第二份，文件里的其他内容原样保留。
 4. **这条指令只来自用户一侧，不来自服务端**：服务端绝不在 MCP `instructions` 或工具结果里要求 Agent 改动自己的长期记忆或规则文件。
+5. **装 skill**：宿主支持 skill 时，`saveslot connect <宿主>` 与 `setup` 在接入收尾时一并安装（3.5）。
 
 **`saveslot snippet [<宿主>] [--lang en|zh-CN]`**：带宿主时打印该宿主的放置位置、文案、以及发给该宿主 Agent 的接入收尾话术；不带宿主时打印文案与下表。`<宿主>` 取 `claude-code`、`codex`、`vscode`、`cursor`、`gemini`、`antigravity`、`claude-desktop`、`chatgpt`（下表各行；`gemini`、`antigravity`、`chatgpt` 只有 `snippet` 认，`connect` 没有这几个宿主），别的写法是用法错误。`--json` 输出 `{snippet, host?, prompt?}`（带宿主时 `prompt` 是含接入收尾话术与文案的完整消息）。它不是契约操作，不连 saveslot 服务。不叫 `instructions`：这个词已经指 MCP 的服务级说明。
 
@@ -451,9 +449,24 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 **为什么由 Agent（或用户）而不是 saveslot CLI 直接写文件**：saveslot CLI 自身不直接编辑宿主的指令文件（理由见第 2 节"不做什么"）。在能写自己规则文件或记忆的宿主里，由用户在接入收尾时发一句话交给 Agent 自己写入并在回复里报备——文案就在用户自己发出的那条消息里，发之前已逐字看过（与第 2 节理由 2"指令文件是用户亲手写的、直接决定模型怎么做事的文字"相接）——既不让 CLI 越界改别的程序的文件，也不把放文案留成容易被跳过的一步；在仅靠设置界面配置的宿主里，则由用户照提示粘贴（或交给宿主的长期记忆）。评测的主配置带着这段文案、按它算通过线，不带文案的作为无文案变体只记录、单独报告（[`10-evals.md`](10-evals.md)「Agent 一侧」）。
 
+### 3.5 skill
+
+skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件；多数 Agent 宿主共同支持这种格式：宿主按描述判断什么时候用，用时才把正文读给模型。它是规则的第三个载体，也是唯一按需加载、能写长一些的：放"怎么做一件完整的事"（读数据的注意事项、复盘的步骤、起草一个新 slot 的步骤）。
+
+- **唯一的来源在本仓库**：仓库根下 `skills/saveslot/`（`SKILL.md` 与参考文件）。正文里的规则、术语表、选用表由代码里的同一处来源生成，与 `instructions`、宿主文案、`saveslot help agent` 一字不差，测试检查生成物与提交的文件一致。同一份随 `saveslot` 的包发布；各宿主的插件构建时从发布的包里取用，只有接入、登录、管理连接这些按宿主不同的部分留在插件里。
+- **`saveslot skill [--path]`**：打印 skill 的正文；`--path` 给出包里那个目录的路径。不连 saveslot 服务。
+- **`saveslot skill install <宿主>`**：装进这个宿主的用户级 skill 目录（位置见 3.4 的宿主表，发布前逐个核实）；宿主有自己的安装命令时用它的命令。先显示要写到哪个目录、写哪些文件，得到同意再装；非交互时与别的确认一样要 `--yes`。`saveslot connect <宿主>` 与 `setup` 接入收尾时调用它，同意与接入那一次合在一起（第 1 节"一次同意"）。
+- **只动 saveslot 自己的、没被改过的目录**：目标位置已有同名目录时，只有它的描述头表明是 saveslot 装的，并且内容与它记下的那个版本发布的文件逐个相同，才替换；否则不动它，报错说明是哪种情形（用户自己的同名 skill；用户改过的 saveslot skill）。**`saveslot skill uninstall <宿主>`** 同此：只删没改过的，改过的要加 `--force`。
+- **版本**：`SKILL.md` 的描述头里写 saveslot 的版本。`saveslot status` 与 `doctor` 发现已装的 skill 落后于这个 saveslot 时提示，`saveslot skill install` 原地更新。
+- **只填远程 MCP 地址的宿主**（网页端的连接器）装不了文件：靠 `instructions`；宿主支持在界面里加 skill 的，接入说明给出下载与添加的步骤。
+
+**`saveslot help agent`**：打印术语表、选用表与编号规则，内容同 `instructions`，命令写成 CLI 的写法。给只用 CLI、没有 skill 的 Agent；`--help` 的写法同 MCP 工具描述的固定几行（05 第 9 节）。
+
 ## 4. 命令清单
 
-全局参数：`--home <目录>`（主目录，缺省 `~/.saveslot`：配置、凭证、本机服务的运行目录与套接字都在它下面）、`--profile <名字>`、`--json`（输出契约的结构化结果，见第 6 节）、`--limit` / `--cursor`（分页，同契约）、`--untrusted-tags`（6.4）。服务组命令（`init`、`start`、`stop`、`status`、`service`、`doctor`、`config`、`mcp`，4.1、4.2）只管本机，全局参数里只收 `--home`，给了别的是用法错误；它们也没有 `--json` 输出。`server …` 只取环境变量（4.1），不收全局参数。`--yes`（非交互式确认，见第 5 节）不是全局参数，只有要确认的命令收它：`setup`、`slot remove`、`connections revoke`、`pending resolve`、`delete apply`、`delete cancel`、`export`、`import`；`saveslot delete --source … --yes` 缺绑定令牌，按 5.4 拒绝（退出码 8）；别的命令给了是用法错误。`saveslot --version`（单独使用）打印这个 saveslot 的版本并退出 0：与服务在 `/health` 报的、`saveslot start` 比较的、`saveslot status` 写作"这个 saveslot"的是同一个版本；不连服务。`saveslot --help` 打印用法。"出现于"列对应第 7 节的实现步骤。
+**命令名是「组 动作」，与 MCP 工具一一对应**：MCP 工具名就是命令去掉 `saveslot`、各词用 `_` 连起来（`saveslot record write` 就是 `record_write`，[`05-surfaces.md`](05-surfaces.md) 第 1 节），参数与结果的文本也相同；写入类命令收工具的 JSON 参数（`--args '<json>'` 或 `--args -`），读取类命令另有常用的简写（如 `--where 'distance>5km'`）。**没有 MCP 对应的命令**（测试按这份清单检查一一对应）：服务与运维（4.1、4.2）；只有用户本人能做的（`connect`、`connection …`、`policy …`、`slot remove`、`reads`、`verify`、`export`、`import`，8.3）；`slot templates`；`deletion cancel`、`deletion status`；`snippet`、`skill`、`skill install`、`skill uninstall`、`help agent`；`artifact restore`、`artifact health`。**旧写法**（`query`、`sql`、`sources`、`history <表> <行>`、`slot show`、`schema templates`、`schema get`、`schema draft`、`connection …`、`delete …`）在 0.5.x 仍可用，照新命令执行，并在标准错误上提示新写法；下一个小版本移除。`schema draft <文件>` 按文档里有没有 slot 的 ID 分派到 `slot create` 或 `slot change`；`delete --source` 照旧是预览后提问。
+
+全局参数：`--home <目录>`（主目录，缺省 `~/.saveslot`：配置、凭证、本机服务的运行目录与套接字都在它下面）、`--profile <名字>`、`--json`（输出契约的结构化结果，见第 6 节）、`--limit` / `--cursor`（分页，同契约）、`--untrusted-tags`（6.4）。服务组命令（`init`、`start`、`stop`、`status`、`service`、`doctor`、`config`、`mcp`，4.1、4.2）只管本机，全局参数里只收 `--home`，给了别的是用法错误；它们也没有 `--json` 输出。`server …` 只取环境变量（4.1），不收全局参数。`--yes`（非交互式确认，见第 5 节）不是全局参数，只有要确认的命令收它：`setup`、`slot remove`、`connection revoke`、`pending resolve`、`deletion apply`、`deletion cancel`、`skill install`、`skill uninstall`、`export`、`import`；旧写法 `saveslot delete --source … --yes` 缺绑定令牌，按 5.4 拒绝（退出码 8）；别的命令给了是用法错误。`saveslot --version`（单独使用）打印这个 saveslot 的版本并退出 0：与服务在 `/health` 报的、`saveslot start` 比较的、`saveslot status` 写作"这个 saveslot"的是同一个版本；不连服务。`saveslot --help` 打印用法。"出现于"列对应第 7 节的实现步骤。
 
 `saveslot <命令> --help` 只打印这条命令的用法行与全局参数：两个词的命令按第一个词，如 `saveslot pending show --help` 列出 `pending` 的几行；`setup --help` 写它自己的各个参数（3.3），`policy set --help` 另写 `--undo-revoke-others` 管什么、不管什么（4.3）；服务组命令各有自己的一段（4.1、4.2）。不是命令的词带 `--help` 时打印全部命令。
 
@@ -535,12 +548,12 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | 命令 | 契约操作 | 关键参数 | 输出要点 | 出现于 |
 |---|---|---|---|---|
 | `saveslot slot list` | `catalog`（`level: list`） | — | slot（有说明时接着写它的说明）→ 表名、一句话说明、派生表标"只读" | P1 |
-| `saveslot slot show <slot> [表…]` | `catalog`（`level: table`） | `--tables` | 字段、类型、单位、说明、规则原文、数据概况（同 MCP `slot_describe` 的文本） | P1 |
+| `saveslot slot describe <slot> [表…]` | `catalog`（`level: table`） | `--tables` | 字段、类型、单位、说明、规则原文、数据概况（同 MCP `slot_describe` 的文本） | P1 |
 | `saveslot slot remove <slot 名或 sl_…>` | `slots.remove` | `--yes` | 移除的 slot 名与 ID；名字之后可以重用。先在全部 slot 里按 ID 精确匹配，没有才按名字；把名字解析成 `slot_id` 后在确认屏上显示，再按 `slot_id` 发（名字可以重用，按名字发的重试可能删掉同名新建的 slot）。没有终端可问、又没给 `--yes` 时不执行。有记录的 slot 拒绝（`slot_not_empty`） | P1 |
-| `saveslot schema templates` | 无（列 CLI 自带的模板） | — | 模板名、包含的表 | P1 |
+| `saveslot slot templates` | 无（列 CLI 自带的模板） | — | 模板名、包含的表 | P1 |
 | `saveslot slot create <名字>` | `schema_draft`（`base_version: null`） | `--template` / `--file`、`--timezone` | slot 名、schema 版本（`schema v1`）、表名；没给 `--timezone` 时写明取的是本机时区；回填的表 / 字段 ID 在 `--json` 里；编译失败逐条列出位置 | P1 |
-| `saveslot schema get <slot>` | `catalog`（`level: schema`） | `-o <文件>` | 完整 schema 文档（已填 `base_version`），可直接改了提交 | P4 |
-| `saveslot schema draft <文件>` | `schema_draft` | — | `changes[]` 逐项类别与兼容性、影响预览；`outcome: applied` 写新 `sv`，`pending` 写事项 ID 并提示用 `saveslot pending show` 确认 | P4 |
+| `saveslot slot definition <slot>` | `catalog`（`level: schema`） | `-o <文件>` | 完整 schema 文档（已填 `base_version`），可直接改了提交 | P4 |
+| `saveslot slot change <文件>` | `schema_draft`（改已有 slot） | — | `changes[]` 逐项类别与兼容性、影响预览；`outcome: applied` 写新 `sv`，`pending` 写事项 ID 并提示用 `saveslot pending show` 查看 | P4 |
 | `saveslot policy show <slot>` | `policy.get` | — | 哪些改动自动生效、撤回与撤销别人写下的值要不要用户确认（`undo_revoke_others`）、额外的高影响表 / 字段 | P6 |
 | `saveslot policy set <slot>` | `policy.set` | `--allow <类别>`、`--deny <类别>`（都可重复）、`--undo-revoke-others <user-confirms\|apply>`、`--yes` | 先读当前策略（`policy.get`），按 `--allow` 加进、`--deny` 拿出算出改后的完整集合；`--undo-revoke-others` 可以与它们一起给，命令行的写法用连字符，请求里是 `user_confirms` / `apply`；请求只带给了的键（只给 `--undo-revoke-others` 时不带 `auto_apply`）；`<slot>` 收名字或 `sl_…`：它是某个 slot 的 `slot_id`，就是那个 slot；不是、而有叫这个名字的 slot，就是它；都不是：没有这个 slot，退出 4（契约「slot」：slot 名不得是 `slot_id` 的形状）。确认屏显示 slot 的名字与 `slot_id`，请求按名字发，因为 `policy.set` 只按名字解析 slot。确认屏每个变化的类别一行，写明改后"不经确认就生效"还是"要确认"；`undo_revoke_others` 变了时另一行写改前改后（"Agent 撤回、撤销别人写下的值：直接生效 → 要用户本人确认"或反过来）。改后与当前相同：说"没有变化"、不发请求、退出 0；同一类别既 `--allow` 又 `--deny`，类别不认识，或 `--undo-revoke-others` 的取值不认识：退出 2；没有终端可问又没给 `--yes`：不执行，退出 8。输出改后的策略版本、`auto_apply` 与 `undo_revoke_others`；`--json` 给 `SlotPolicy` | P6 |
 
@@ -549,18 +562,22 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 - **连接实例自己的隐私删除不在其中**：持有 `saveslot.delete` 的连接实例删掉源数据，同样能去掉别人写下的值；要防，就不给它 `saveslot.delete`（3.2）。
 - **哪些算"别人"**：同一个用户的另一个连接实例、连接器、用户会话、`system` 都算；凭证重新签发、授权升级或导入之后，Agent 撤回自己先前写下的也算；Agent 的待确认写入由用户或别的 Agent 确认之后，写入者是确认的那一方，它再撤回也算。两个宿主共用一个令牌是同一个主体，不算。
 - **打开之前就开着的事项**：打开之后，连接实例确认一项打开之前写下、仍开着的撤回或撤销，会去掉别人的值的，同样要用户会话；冲突与已标记事项上的处理同样。改回 `apply` 之后，打开期间写下、曾因会去掉别人的值被这个键拦下来等用户的撤回、撤销，仍只给用户会话确认；打开期间写下、从没因此被拦下过的，谁都能照常确认。
-- **本机的边界**：能跑命令行的 Agent 可以用本机的用户会话确认（5.4、8.3）；这个键护的是经 MCP 与连接实例做事的 Agent。
+- **本机的边界**：能跑命令行的 Agent 读得到本机的用户会话，saveslot 在本机挡不住它这样确认（8.3「边界如实写明」）；这是一条照实写明的界限，不是给 Agent 走的路：`instructions` 的 R8 让 Agent 把命令交给用户运行。用户会话被非交互地使用时，读取记录与审计里标明（8.3）。
 
 ### 4.4 连接实例与凭证
 
 | 命令 | 契约操作 | 关键参数 | 输出要点 | 出现于 |
 |---|---|---|---|---|
 | `saveslot connect <宿主>` | `connections.issue` + 一次 `catalog` 自检 | `--name`、`--scope`、`--slots`、`--apply` | 连接实例 ID、scope、slot 范围、令牌（只此一次；`--apply` 成功时不显示）、宿主命令；末尾输出该宿主的接入收尾指令与 `## saveslot` 文案（本机与服务器模式都包括，3.4） | P1（`--slots` P5） |
-| `saveslot connections list` | `connections.list` | — | 名字、ID、scope、slot 范围（"全部"、slot 名列表，或范围里的 slot 都已移除时写明"没有 slot"——不是"全部"）、签发时间、是否已吊销或已停用 | P1（范围一列 P5） |
-| `saveslot connections rename <名字或 ID> <新名字>` | `connections.update` | — | 新旧名字；历史里的 actor 不变，只是显示名变 | P6 |
-| `saveslot connections slots <名字或 ID> <slot>[,<slot>…]`；`… --add <slot>[,<slot>…]`、`… --remove <slot>[,<slot>…]`；`… --all` | `connections.update`（`slots`） | `--add`、`--remove`、`--all`、`--yes` | 四种写法：slot 名的逗号列表**整个替换**范围；`--add` 加进、`--remove` 去掉（这两个可以一起给，也都可以重复）；`--all` 改成全部（含以后新建的）。逗号列表、`--add`/`--remove`、`--all` 三者只能给一种，都不给、同一个 slot 既加又去、范围是全部时用 `--remove`（要改成列表就给出完整的逗号列表）：用法错误，退出码 2。先读当前范围（`connections.list`，含已吊销与已停用的），按 ID、再按名字找连接实例（同 `revoke`）；找不到退出 4；它已吊销或已停用：不发请求，说明它不能再改范围，退出 5。改后的完整范围由 CLI 按当前范围与参数算出、整份发出（契约只收全量）。算出的范围一个 slot 都不剩（`--remove` 去掉了 `connections.list` 列出的全部 slot）：CLI 自己拒绝，不发请求，说明要收回全部访问就吊销这个连接实例（`saveslot connections revoke`），退出码 2。**"与现在相同"按 `connections.list` 列出的范围比**（它不列已移除的 slot，与内核的比法相同，契约第 12 节）：相同时说"没有变化"、不发请求、退出 0；`--add` 一个已在范围里的 slot、`--remove` 一个不在范围里的，照常算，只是不变。确认屏写明连接实例的名字与 ID，再分三行：**加进来的** slot、**去掉的** slot（各写"无"也照列；"全部"写明含以后新建的），以及改后的完整范围；去掉的不为空时另提示：用到这些 slot 的宿主或连接器从下一个请求起看不到它们。没有终端可问又没给 `--yes`：不执行，退出 8。输出同样列出加进来的、去掉的与改后的范围；`--json` 给 `Connection`。从这个连接实例的下一个请求起生效，不换令牌 | P6 |
-| `saveslot connections revoke <名字或 ID>` | `connections.revoke` | `--yes` | 吊销时刻；之后该令牌的请求一律拒绝。先在全部连接实例里按 ID 精确匹配，没有才按名字；按名字匹配到不止一个时拒绝（退出码 2）并列出它们的 ID——这是防御性检查：同一用户下连接实例的名字唯一，已吊销、已停用的也占用（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」），所以不会发生 | P1 |
+| `saveslot connection list` | `connections.list` | — | 名字、ID、scope、slot 范围（"全部"、slot 名列表，或范围里的 slot 都已移除时写明"没有 slot"——不是"全部"）、签发时间、是否已吊销或已停用 | P1（范围一列 P5） |
+| `saveslot connection rename <名字或 ID> <新名字>` | `connections.update` | — | 新旧名字；历史里的 actor 不变，只是显示名变 | P6 |
+| `saveslot connection slots <名字或 ID> <slot>[,<slot>…]`；`… --add <slot>[,<slot>…]`、`… --remove <slot>[,<slot>…]`；`… --all` | `connections.update`（`slots`） | `--add`、`--remove`、`--all`、`--yes` | 四种写法：slot 名的逗号列表**整个替换**范围；`--add` 加进、`--remove` 去掉（这两个可以一起给，也都可以重复）；`--all` 改成全部（含以后新建的）。逗号列表、`--add`/`--remove`、`--all` 三者只能给一种，都不给、同一个 slot 既加又去、范围是全部时用 `--remove`（要改成列表就给出完整的逗号列表）：用法错误，退出码 2。先读当前范围（`connections.list`，含已吊销与已停用的），按 ID、再按名字找连接实例（同 `revoke`）；找不到退出 4；它已吊销或已停用：不发请求，说明它不能再改范围，退出 5。改后的完整范围由 CLI 按当前范围与参数算出、整份发出（契约只收全量）。算出的范围一个 slot 都不剩（`--remove` 去掉了 `connections.list` 列出的全部 slot）：CLI 自己拒绝，不发请求，说明要收回全部访问就吊销这个连接实例（`saveslot connection revoke`），退出码 2。**"与现在相同"按 `connections.list` 列出的范围比**（它不列已移除的 slot，与内核的比法相同，契约第 12 节）：相同时说"没有变化"、不发请求、退出 0；`--add` 一个已在范围里的 slot、`--remove` 一个不在范围里的，照常算，只是不变。确认屏写明连接实例的名字与 ID，再分三行：**加进来的** slot、**去掉的** slot（各写"无"也照列；"全部"写明含以后新建的），以及改后的完整范围；去掉的不为空时另提示：用到这些 slot 的宿主或连接器从下一个请求起看不到它们。没有终端可问又没给 `--yes`：不执行，退出 8。输出同样列出加进来的、去掉的与改后的范围；`--json` 给 `Connection`。从这个连接实例的下一个请求起生效，不换令牌 | P6 |
+| `saveslot connection revoke <名字或 ID>` | `connections.revoke` | `--yes` | 吊销时刻；之后该令牌的请求一律拒绝。先在全部连接实例里按 ID 精确匹配，没有才按名字；按名字匹配到不止一个时拒绝（退出码 2）并列出它们的 ID——这是防御性检查：同一用户下连接实例的名字唯一，已吊销、已停用的也占用（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」），所以不会发生 | P1 |
 | `saveslot snippet [<宿主>]` | 无（打印 CLI 自带的文案，不连 saveslot 服务） | `--lang en\|zh-CN` | 写入宿主长期记忆或规则文件的文案、放置位置与接入收尾指令（3.4）；`--json` 输出 `{snippet, host?, prompt?}` | P1（文案初稿；按评测结果在 P6 定稿） |
+| `saveslot connect shell` | `connections.issue` | `--name`、`--scope`、`--slots` | 给有 shell 的 Agent 签发一个连接实例，打印它的令牌与设置 `SAVESLOT_TOKEN` 的写法（只此一次）；只有用户会话能运行（8.3） | 后续 |
+| `saveslot skill [--path]` | 无（打印包里的 skill，不连 saveslot 服务） | `--path` | skill 正文，或包里那个目录的路径（3.5） | 后续 |
+| `saveslot skill install <宿主>` / `saveslot skill uninstall <宿主>` | 无（在宿主的 skill 目录里装、删 saveslot 自己的目录） | `--yes`、`--force`（只对 `uninstall`） | 写到或删掉了哪个目录、哪些文件；目录不是 saveslot 装的、或被改过时不动它并说明（3.5） | 后续 |
+| `saveslot help agent` | 无 | — | 术语表、选用表与编号规则，命令写成 CLI 的写法（3.5） | 后续 |
 
 ### 4.5 待处理事项
 
@@ -574,29 +591,32 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 | 命令 | 契约操作 | 关键参数 | 输出要点 | 出现于 |
 |---|---|---|---|---|
-| `saveslot delete --source <s_…>…` | `deletion_preview`（`kind: privacy`）→ 人确认 → `delete` | 可重复 `--source` | 预览全文、确认提示、删除回执（撤回期限与方法） | P3 |
-| `saveslot delete preview --source <s_…>…` | `deletion_preview` | `--json` | 预览全文与 `dc_…`（10 分钟内有效） | P3 |
-| `saveslot delete apply <dc_…>` | `deletion_preview`（`{confirm}`：按这个 `dc_` 重出预览）→ 人确认 → `delete` | `--yes`（跳过展示与提问） | 预览全文、确认提示、删除回执 | P3 |
-| `saveslot delete cancel <pi_…>` | `resolve`（`deletion` · `cancel`） | `--yes` | 撤回结果：退回原状态的写入、恢复的事项、新 `ver`；（后续：被重新判定的候选及各自的结果，`rejudged`） | P3 |
-| `saveslot delete status <pi_…>` | `pending`（详情，`deletion`） | — | 宽限期到期时刻、每处的状态（逻辑删除 → 物理删除 → 残留清理 → 备份失效日期）；到期后仍可查 | P3 |
+| `saveslot deletion preview --source <s_…>…` | `deletion_preview` | `--json` | 预览全文与 `dc_…`（10 分钟内有效） | P3 |
+| `saveslot deletion apply <dc_…>` | `deletion_preview`（`{confirm}`：按这个 `dc_` 重出预览）→ 人确认 → `delete` | `--yes`（跳过展示与提问） | 预览全文、确认提示、删除回执 | P3 |
+| `saveslot deletion cancel <pi_…>` | `resolve`（`deletion` · `cancel`） | `--yes` | 撤回结果：退回原状态的写入、恢复的事项、新 `ver`；（后续：被重新判定的候选及各自的结果，`rejudged`） | P3 |
+| `saveslot deletion status <pi_…>` | `pending`（详情，`deletion`） | — | 宽限期到期时刻、每处的状态（逻辑删除 → 物理删除 → 残留清理 → 备份失效日期）；到期后仍可查 | P3 |
 
 这一版尚未提供 `saveslot delete status`（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。
 
 撤销一行不是删除，是一次业务写入，由 Agent 用 `revoke` 做。
 
-### 4.7 查询与历史（给人看的）
+### 4.7 记录、历史与源数据
 
 | 命令 | 契约操作 | 关键参数 | 输出要点 | 出现于 |
 |---|---|---|---|---|
-| `saveslot query <表>` | `query` | `--where 'distance>5km'`（可重复）、`--order`、`--fields`、`--valid-at` / `--valid-during`、`--include-revoked`、`--detail` | 同 MCP `record_read` 的行文本：`ver`、值、全部标记（含"前提已变"）；`--detail detailed` 在每行下面另起缩进行：最近一次改动的操作号与时刻、各字段的字面命中与来源级别（`ref` 字段附被引用行的摘要）、当前生效的全部前提声明（措辞同 MCP 文本，05 §4.1、§4.2） | P1（`--detail detailed` P2；派生表上服务回 `not_in_this_version`，CLI 按通用错误输出并补一句提示） |
-| `saveslot sql '<SELECT …>'` | `sql` | `--param`、`--max-rows`、`--at` | 紧凑表格；头部汇总标记 | P2 |
-| `saveslot history <表> <行或实体>` | `history`（`timeline` / `as_of`） | `--as-of <操作号/时刻>`、`--as-of-read <rd_…>`（按那次读取还原）、`--valid-at`（状态类表）、`--key <字段>=<值>`（状态类表按 `entity_key` 定位，代替实体 ID，可重复）、`--sources`（展开原文）、`--detail detailed`（只配 `--as-of` / `--as-of-read`：每行另列字段的来源级别与字面命中、最近一次改动；不列前提声明） | 每个版本：`#seq`、时间、写入者、意图、前后值、来源、声明的前提（重申与清除各一条）；读过它的读取 | P1（`--detail detailed` P2，同 `query`） |
-| `saveslot history changes <表> [<行或实体>]` | `history`（`changes`） | `--since <操作号/时刻/my_last_read>`（必填）、`--until <操作号/时刻>`、`--key <字段>=<值>`（同 `history`；不给行、实体与 `--key` 就是整张表） | 一段记录时间内的变化，文本同 MCP `history_changes` 的 `changes`，翻页用 `--cursor`；`my_last_read` 指这个用户（或 `SAVESLOT_TOKEN` 的连接实例）上次读过的位置 | P2 |
-| `saveslot sources [list / search <词> / get <s_…>]` | `sources` | `--slot`、`--kind`、`--from` / `--to` | 源数据列表或原文；已删除的只给墓碑信息 | P2 |
+| `saveslot record read <表>` | `query` | `--where 'distance>5km'`（可重复）、`--order`、`--fields`、`--valid-at` / `--valid-during`、`--include-revoked`、`--detail` | 同 MCP `record_read` 的行文本：`ver`、值、全部标记（含"前提已变"）；`--detail detailed` 在每行下面另起缩进行：最近一次改动的操作号与时刻、各字段的字面命中与来源级别（`ref` 字段附被引用行的摘要）、当前生效的全部前提声明（措辞同 MCP 文本，05 §4.1、§4.2） | P1（`--detail detailed` P2；派生表上服务回 `not_in_this_version`，CLI 按通用错误输出并补一句提示） |
+| `saveslot record sql '<SELECT …>'` | `sql` | `--param`、`--max-rows`、`--at` | 紧凑表格；头部汇总标记 | P2 |
+| `saveslot record write` | `write`（insert、update、correct、revoke，含前提） | `--args '<json>'` 或 `--args -`（参数同 MCP `record_write`）、`--yes` 不需要（写入没有确认这一步） | 回执，文本同 MCP；要等用户决定的写明事项 ID 与 `saveslot pending show` | 后续 |
+| `saveslot record undo <#n>` | `write`（带 `revert` 的 op） | `--include-later`（只在用户要求时）、`--evidence-json <文件>` | 回执，文本同 MCP `record_undo` | 后续 |
+| `saveslot record upsert` | `write`（按来源键的 op） | `--args '<json>'` 或 `--args -`（参数同 MCP `record_upsert`） | 回执，文本同 MCP `record_upsert` | 后续 |
+| `saveslot history show <表> <行或实体>` | `history`（`timeline`） | `--key <字段>=<值>`（状态类表按 `entity_key` 定位，代替实体 ID，可重复）、`--sources`（展开原文） | 每个版本：`#seq`、时间、写入者、意图、前后值、来源、声明的前提（重申与清除各一条）；读过它的读取 | P1 |
+| `saveslot history as-of <表> [<行或实体>] <点>` | `history`（`as_of`） | `<点>`：`#n`、时刻、`read:rd_…`（那次读取看到的）或 `task:<标识>`；`--valid-at`（状态类表）、`--key <字段>=<值>`（状态类表按 `entity_key` 定位，代替实体 ID，可重复）、`--detail detailed`（每行另列字段的来源级别与字面命中、最近一次改动；不列前提声明） | 当时记下的行，`ver` 是历史版本、不能用于写入；文本同 MCP `history_as_of` | P1（`--detail detailed` P2，同 `query`） |
+| `saveslot history changes <表> [<行或实体>]` | `history`（`changes`） | `--since <操作号/时刻/my_last_read>`（必填）、`--until <操作号/时刻>`、`--key <字段>=<值>`（同 `history`；不给行、实体与 `--key` 就是整张表） | 一段记录时间内的变化，文本同 MCP `history_changes`，翻页用 `--cursor`；`my_last_read` 指这个用户（或 `SAVESLOT_TOKEN` 的连接实例）上次读过的位置 | P2 |
+| `saveslot source find [<词>]`；`saveslot source get <s_…>` | `sources`（`list` / `search`；`get`） | `--slot`、`--kind`、`--from` / `--to` | 源数据列表或原文；已删除的只给墓碑信息 | P2 |
 
-`history changes` 是子命令：`history` 后面的第一个词是 `changes` 时就按子命令读，后面的词是表名。所以一张表恰好叫 `changes` 时，它的时间线要写限定名：`saveslot history <slot>.changes <行或实体>`（第一个词不是 `changes`，按时间线处理）；这张表的变化写 `saveslot history changes changes --since 0` 或 `saveslot history changes <slot>.changes --since 0`。写成 `saveslot history changes <行>` 不会取到那张表的时间线：`<行>` 被当成表名，没带 `--since` 时报用法错误（退出码 2），带了报 `unknown_table`（退出码 4）。
+`history` 后面的第一个词总是动作（`show`、`as-of`、`changes`），表名写在动作之后，所以表叫什么都不会与动作混淆。旧写法 `saveslot history <表> <行或实体>` 照 `history show` 执行，只在第一个词不是动作时生效；表恰好叫 `show`、`as-of` 或 `changes` 时，旧写法里要写限定名 `<slot>.<表>`。
 
-`--where` 的简写只是把 `字段 运算符 值` 拆成契约的 `{field, op, value}`；带单位的量把单位写在数值后面（`'distance>5km'`），没写单位报用法错误；其余不支持的写法同样报用法错误；复杂条件用 `--where-json`（一个条件对象或条件数组，可与 `--where` 同给，合并成一个列表）。值按字段类型给：整数与小数照写（按十进制文本发送，不限位数），布尔写 `true` / `false`，其余照原样作字符串；字段类型取自这张表的 `catalog`（只在带 `--where` 时多读这一次）。含 `<`、`>` 的条件要加引号，否则会被 shell 当成重定向。`--valid-during` 写成 `<起>,<止>`，止留空表示开放；`history --as-of` 给操作号或时刻，`--as-of-read` 给读取 ID。`saveslot sql` 的语句是一个参数（整条加引号）；`--param` 可重复，按出现顺序对应 `$1`、`$2`…，一律作字符串发送，服务按 `$n` 在语句里的用法定类型（日期、数、文本都这样给）；布尔值与 `NULL` 直接写在语句里。每页行数用 `--max-rows`（默认 100，上限 1,000），不收 `--limit`；翻页用 `--cursor`；`--at` 是求值时刻。CLI 的读取与 Agent 的一样记入 read_log，actor 是用户；设了 `SAVESLOT_TOKEN` 时是该连接实例。
+`--where` 的简写只是把 `字段 运算符 值` 拆成契约的 `{field, op, value}`；带单位的量把单位写在数值后面（`'distance>5km'`），没写单位报用法错误；其余不支持的写法同样报用法错误；复杂条件用 `--where-json`（一个条件对象或条件数组，可与 `--where` 同给，合并成一个列表）。值按字段类型给：整数与小数照写（按十进制文本发送，不限位数），布尔写 `true` / `false`，其余照原样作字符串；字段类型取自这张表的 `catalog`（只在带 `--where` 时多读这一次）。含 `<`、`>` 的条件要加引号，否则会被 shell 当成重定向。`--valid-during` 写成 `<起>,<止>`，止留空表示开放；`history as-of` 的点写 `#n`、时刻、`read:rd_…` 或 `task:<标识>`。`saveslot sql` 的语句是一个参数（整条加引号）；`--param` 可重复，按出现顺序对应 `$1`、`$2`…，一律作字符串发送，服务按 `$n` 在语句里的用法定类型（日期、数、文本都这样给）；布尔值与 `NULL` 直接写在语句里。每页行数用 `--max-rows`（默认 100，上限 1,000），不收 `--limit`；翻页用 `--cursor`；`--at` 是求值时刻。CLI 的读取与 Agent 的一样记入 read_log，actor 是用户；设了 `SAVESLOT_TOKEN` 时是该连接实例。
 
 ### 4.8 审计、导出、导入、校验
 
@@ -641,9 +661,8 @@ $ saveslot export --encrypt -o saveslot-2026-11.ndjson.age
 |---|---|
 | `saveslot jobs`、抽取作业相关 | 大写入作业与抽取作业后续；`migration_diff` 的处理随 P4b 加进 `saveslot pending resolve` |
 | `saveslot history composition` | 派生值构成后续 |
-| `saveslot delete --evidence`、按行隐私删除 | 删除证据、按行删除后续 |
+| `saveslot deletion preview --evidence`、按行隐私删除 | 删除证据、按行删除后续 |
 | 合并导入（导入到已有数据的租户）、`saveslot migrate` | 第一版只做导入到空租户（4.8）：合并要回答两条日志的 `seq` 怎么交错、同名 slot 怎么办、两边的删除登记怎么并，那是多节点的问题 |
-| `saveslot write` | 见第 2 节"不做什么"：人手写 op 与证据容易出错，证据也会退化成 `api_call`；真有"人想不经 Agent 改一个值"的需求时再加，纯增量 |
 | 回环 TCP（`http.loopback`） | 本地的 CLI 与 `saveslot mcp` 都走套接字，用不到它；做出来时按第 2 节「CLI 怎么连 saveslot」与 8.1 的做法 |
 | `saveslot verify --replay` 的离线形式 | saveslot 服务起不来时停机直接打开数据目录比较；第一版只有经服务的对拍 |
 | Windows 上的本地服务 | 第一版本地只支持 macOS 与 Linux |
@@ -668,7 +687,7 @@ pi_9B… 待确认 · marketing.budgets 推广 · 未处理 · 3 小时前开启
 - **会被覆盖的段、会被回掉的写入、仍引用该行的行**（事项详情的 `impact`）逐条列出：写入 `#seq`、写入者、原值 → 新值、区间（含端点的人话）。
 - 冲突列出当前生效值与每个候选（同 [`05-surfaces.md`](05-surfaces.md)「各工具的文本要点」的 `pending_show`）；schema 变更按事项详情里的草稿部分列出 `changes[]` 与影响预览，并写明影响预览是草稿提交时的估计。
 - 只列当前凭证可用的处理方式；用户会话全都可用。事项详情的 `user_session_only` 列出的处理方式（slot 策略 `undo_revoke_others` 为 `user_confirms` 时，会去掉别的主体写下的值的确认与处理），在用户会话的详情里照常列出，并写明会去掉谁写下的哪些值、这是只有用户本人能做的那一步。
-- 目标受一项仍待执行的删除影响的事项（契约的 `blocked`）：`saveslot pending` 在这一行标明此刻不能处理；`saveslot pending show` 不列处理方式，写明是哪几项删除、最晚何时到期，以及等它们执行之后再处理；〔P3 起〕另写撤回（逐项写出 `saveslot delete cancel pi_…`，撤回会把删掉的东西放回来）。这类报错的说法相同。
+- 目标受一项仍待执行的删除影响的事项（契约的 `blocked`）：`saveslot pending` 在这一行标明此刻不能处理；`saveslot pending show` 不列处理方式，写明是哪几项删除、最晚何时到期，以及等它们执行之后再处理；〔P3 起〕另写撤回（逐项写出 `saveslot deletion cancel pi_…`，撤回会把删掉的东西放回来）。这类报错的说法相同。
 
 ### 5.2 处理：怎么绑定内容
 
@@ -691,41 +710,44 @@ pi_9B… 待确认 · marketing.budgets 推广 · 未处理 · 3 小时前开启
 ### 5.3 删除：预览 → 确认 → 撤回
 
 ```
-$ saveslot delete --source s_R1
+$ saveslot deletion preview --source s_R1
 将删除 1 条源数据、影响 1 行，重算 1 个派生值
 runs r_01JC… 整行删除：date 只来自这句话
 以下原本未生效的写入将会生效：
   （无）
 不会删除：schema 中的枚举值与说明；删除后保留的元数据（某时有过一行、被谁写过几次）
 本地服务：到期时 saveslot 若没在运行，物理删除在下次启动时执行；Time Machine 等系统级备份里的旧副本不由 saveslot 管理
+执行这次删除：saveslot deletion apply dc_…
+$ saveslot deletion apply dc_…
+（重取并再展示一遍这份预览）
 确认删除请输入 delete：delete
-已删除，24 小时内（至 11-11 21:05）可撤回：saveslot delete cancel pi_4K…
+已删除，24 小时内（至 11-11 21:05）可撤回：saveslot deletion cancel pi_4K…
 ```
 
 - 预览的各段按 [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「预览与回执要写明的内容」渲染；"原本未生效、将会生效的写入"单列，没有也写"（无）"，让人知道看过这一项。连接实例做过的、删除之后会去掉别的主体写下的值的撤回、撤销与处理（`now_removes_others`）有时单列，写明它们照记录生效、不再经用户确认。
 - **确认要输入 `delete`，不接受单键 `y`**：删除是唯一在宽限期后不可逆的操作。
 - 确认时用的就是刚展示的那份预览的 `dc_`。`preview_outdated` 时契约给出新预览：交互式重新展示、重新提问；非交互式退出码 3，输出新的 `dc_`。`handle_expired`（超过 10 分钟）同理，提示重新预览。
-- **`saveslot delete apply <dc_…>`**：先用这个 `dc_` 向契约重取预览（`deletion_preview` 的 `{confirm}`），照上面的样子展示，再要求输入 `delete`——拿到的 `dc_` 可能是别的调用方生成的，人要看到它删什么才确认。带 `--yes` 时不展示、不提问，这条路上的保证是"执行的就是生成这个 `dc_` 时算出的范围"。
+- **`saveslot deletion apply <dc_…>`**：先用这个 `dc_` 向契约重取预览（`deletion_preview` 的 `{confirm}`），照上面的样子展示，再要求输入 `delete`——拿到的 `dc_` 可能是别的调用方生成的，人要看到它删什么才确认。带 `--yes` 时不展示、不提问，这条路上的保证是"执行的就是生成这个 `dc_` 时算出的范围"。
 - **预览很长时**：第一屏先写总量，逐行结果分页展示；确认提示里重复总量（"将删除 3 条源数据、影响 1,024 行"）。没翻完也能确认，但人至少看到了规模。"将会生效的写入"、"将转为待确认的写入"或"删除之后会去掉别人的值的撤回、撤销与处理"不为空时，确认提示里同样重复它们的条数。
-- 撤回 `saveslot delete cancel` 不核对事项版本（[`04-contract.md`](04-contract.md)「待处理事项」），换一个终端也能直接撤回；仍要一次 `y/N` 确认，因为撤回会让宽限期内基于删除后状态的写入重新计算。宽限期内受这项删除影响的行上不能处理事项、不能撤回写入：这类命令报错时写明是哪一项删除、何时到期，并给出两条路（等到期，或先撤回这项删除）。
+- 撤回 `saveslot deletion cancel` 不核对事项版本（[`04-contract.md`](04-contract.md)「待处理事项」），换一个终端也能直接撤回；仍要一次 `y/N` 确认，因为撤回会让宽限期内基于删除后状态的写入重新计算。宽限期内受这项删除影响的行上不能处理事项、不能撤回写入：这类命令报错时写明是哪一项删除、何时到期，并给出两条路（等到期，或先撤回这项删除）。
 
 ### 5.4 交互式与非交互式的边界
 
 | 情形 | 行为 |
 |---|---|
 | 标准输入是终端，没给 `--yes` | 展示内容后提问 |
-| 标准输入不是终端，没给 `--yes` | 不提问、不执行，退出码 8，提示先用 `saveslot pending show --json` / `saveslot delete preview --json` 取内容与绑定令牌、再带 `--yes` 执行（提示里不打印令牌） |
-| 给了 `--yes` | 不提问；但改变数据的确认类命令必须同时给出绑定令牌：`saveslot pending resolve` 要 `--item-ver`，删除只能用 `saveslot delete apply <dc_…>`（`saveslot delete --source … --yes` 拒绝）；`saveslot delete cancel`、`saveslot connections revoke`、`saveslot connections slots` 只要 `--yes` |
+| 标准输入不是终端，没给 `--yes` | 不提问、不执行，退出码 8，提示先用 `saveslot pending show --json` / `saveslot deletion preview --json` 取内容与绑定令牌、再带 `--yes` 执行（提示里不打印令牌） |
+| 给了 `--yes` | 不提问；但改变数据的确认类命令必须同时给出绑定令牌：`saveslot pending resolve` 要 `--item-ver`，删除只能用 `saveslot deletion apply <dc_…>`（旧写法 `saveslot delete --source … --yes` 拒绝）；`saveslot deletion cancel`、`saveslot connection revoke`、`saveslot connection slots` 只要 `--yes` |
 
-**非交互式确认允许，理由**：saveslot 不区分确认出自人还是 Agent（[`02-architecture.md`](02-architecture.md) §3），交互式提问也挡不住能操作终端的程序，加一个"我真的确定"之类的额外标志不提供任何保证，只增加步骤。真正的保证是内容绑定：脚本必须先 `saveslot pending show --json` / `saveslot delete preview --json` 拿到令牌，执行的就是交付给它的那一份。CLI 保证不了脚本看了内容，只保证执行的版本与交付的一致、内容变了就不执行。所以本机的用户会话也能以非交互方式确认 slot 策略 `undo_revoke_others` 要用户会话的事项：能跑命令行的 Agent 用它就能确认。这个键护的是经 MCP 与连接实例做事的 Agent，不护拿到了用户的 shell 的 Agent（8.3「边界如实写明」）。
+**非交互式确认允许，理由**：saveslot 不区分确认出自人还是 Agent（[`02-architecture.md`](02-architecture.md) §3），交互式提问也挡不住能操作终端的程序，加一个"我真的确定"之类的额外标志不提供任何保证，只增加步骤。真正的保证是内容绑定：脚本必须先 `saveslot pending show --json` / `saveslot deletion preview --json` 拿到令牌，执行的就是交付给它的那一份。CLI 保证不了脚本看了内容，只保证执行的版本与交付的一致、内容变了就不执行。本机的用户会话照样能以非交互方式运行，这一条 saveslot 在本机挡不住（8.3「边界如实写明」）；但它不是给 Agent 走的路：只有用户本人能做的操作（8.3），Agent 把命令交给用户运行，不用用户会话去代做（`instructions` 的 R8）。用户会话被非交互地使用时，读取记录与审计里标明。
 
 ## 6. 输出约定
 
 ### 6.1 人读文本与 `--json`
 
-- **人读文本**（默认）：由 CLI 渲染器按契约字段生成。标记写法同 MCP（[`05-surfaces.md`](05-surfaces.md) 4.2「标记」、4.3「提醒与提示」），渲染器测试同样检查每个契约标记都出现在文本里；`notices[]` 写在末尾；`warnings[]` 全部渲染（含 `multi_segment_unmapped`，人可以据此回头补证据映射）。每条警告与提示写成一句话，带上它的内容（哪个 op、哪个字段、前后的值、哪几段证据），提示末尾是看详情的命令（`pending_items` 是 `saveslot pending list --slot <slot>`，`schema_updated` 是 `saveslot slot show <slot>`，`migration_progress` 与 `deletion_overdue` 是 `saveslot pending show <事项>`，不带事项的 `migration_progress` 是 `saveslot pending list --slot <slot>`）；契约里没有的码、或缺了这句话要用的字段时，照原样写码与各个字段（`键=值`）。`saveslot pending show` 对 `flagged` 事项列出命中的行与命中的那一组键；读结果里 `dangling_ref` 标记照 MCP 的写法渲染。提示里的下一步写成 CLI 命令，不写 `saveslot_` 工具名。
-- **`--json`**：标准输出只有一个 JSON 值——契约的结构化结果，与 HTTP 回执同一形状，CLI 不改名、不删字段；`export` 例外，是 NDJSON 流。报错时输出契约的 `{"error": {...}}`；CLI 自己发现的错误（如 `connections revoke` 的名字对应不止一个连接实例时的 `ambiguous_name`；这是防御性检查，名字唯一，见 4.4）也用同一个外形，那时的 `code` 是 CLI 自己的，不在契约的错误码里。组合命令输出最后一个契约操作的结果（`pending resolve` 是 `resolve` 的，`delete --source` 是 `delete` 的）；`connect` 输出 `connections.issue` 的结果，另加 `selfcheck` 字段；服务器 profile 上宿主自己登录的 `connect`（§3.2「服务器模式」，什么都不签发）输出 `{host, server, url, command?, applied?}`：`server` 是 profile 的服务器地址，`url` 是远程 MCP 地址，`command` 是宿主的添加命令（参数数组，不含令牌；没有添加命令的宿主没有这一项），给了 `--apply` 时另带 `applied`（`true` / `false`，按宿主命令的结果）；`connect http --profile` 与本机一样，输出 `connections.issue` 的结果加 `selfcheck`；`profile list` 输出 `{current, profiles}`，`profiles` 是 `[{name, at}]`（`at` 是 `local` 的套接字路径或服务器地址；内置的 `local`、`cloud` 在前，登记的按名字排），`profile use` 输出 `{current}`；`setup` 输出一个对象，不含令牌：`initialized`（`existing` / `done` / `failed`；初始化失败时对象只有这一项）、`service`（`ready` / `failed`；启动失败时对象到此为止，退出码按 `start`）、`slots`（`[{template, slot}]`）、`slot_failed`（建 slot 失败时才有，是那个模板的名字；这时 `hosts` 是空数组，退出码按建 slot 的错误）、`hosts`（按参数或列表的次序，每项 `{host, state, reason?, connection?, connections?}`）。`state` 六个值：`existing`、`done`、`unconfirmed`、`failed`、`manual`（列出了但没有添加命令）、`not_found`（`--host` 给了但没找到）。`failed` 与 `unconfirmed` 带 `reason`，是稳定的码：`failed` 的是 `command_failed`、`command_signal`、`command_timeout`、`cannot_run`、`interrupted`、`no_entry`、`self_check_failed`、`issue_failed`、`lookup_failed`、`unshowable`；`unconfirmed` 的是 `path_not_seen`、`instance_unsure`、`no_instance`（§3.3 第 7 条）、`other_entry`（服务器这一支，§3.3 第 13 条）。别的状态不带 `reason`（`not_found` 本身就是原因）。`connection` 是 `{id, name, state}`，`state` 为 `live` 或 `revoked`；宿主已有条目而第一档的有效实例不止一个时（`existing`），或只有第二档的实例时（`unconfirmed` / `instance_unsure`），不给 `connection`，给 `connections`（`[{id, name, last_read}]`，`last_read` 是最后一次自检之外的读取时刻或 null）。中途停下时另带 `stopped`（`declined`、`input_ended`、`interrupted`），只表示人或输入让 `setup` 停下。服务器这一支（§3.3 第 13 条）没有 `initialized` 与 `service`，对象最前是 `signed_in`：`existing`（已登录：令牌可用或刷新成功）、`done`（这次登录成功）、`failed`（登录失败：签发方不对、被服务器拒、刷新与重新登录都不成；对象到此为止，退出码按 `login`）、`needed`（没登录、又没有终端可登录，什么都没做；对象到此为止，退出码 8，提示先 `saveslot login --profile <名字>`）；人在授权页上拒绝是 `signed_in: "failed"` 加 `stopped: "declined"`，退出码 8；之后是 `slots`、`slot_failed`、`hosts`，同本机这一支（`hosts` 的项没有 `connection` / `connections`：这一支不签发）。脚本必须看 `status` 等字段，不能只看退出码（同 HTTP 的规定）。
-- **时刻的写法**（这一版）：`saveslot history` 的结果（时间线、变更、as-of 那一行）里服务记下的时刻按 slot 的时区写到分钟，`YYYY-MM-DD HH:mm`，同 [`05-surfaces.md`](05-surfaces.md) 4.1「时间」；别的命令（`reads`、`connections list`、`sources`、`pending show` 等）把时刻照契约给的写，即带毫秒的 UTC（`2026-11-10T13:04:00.000Z`），这些结果不带 slot 的时区。统一成一种写法随契约给这些结果加上时区一起做。字段值照存储的原样写（[`05-surfaces.md`](05-surfaces.md) 第 5 节）。本文示例里 `11-10 18:02` 这类写法只是示意。
+- **人读文本**（默认）：由 CLI 渲染器按契约字段生成。标记写法同 MCP（[`05-surfaces.md`](05-surfaces.md) 4.2「标记」、4.3「提醒与提示」），渲染器测试同样检查每个契约标记都出现在文本里；`notices[]` 写在末尾；`warnings[]` 全部渲染（含 `multi_segment_unmapped`，人可以据此回头补证据映射）。每条警告与提示写成一句话，带上它的内容（哪个 op、哪个字段、前后的值、哪几段证据），提示末尾是看详情的命令（`pending_items` 是 `saveslot pending list --slot <slot>`，`schema_updated` 是 `saveslot slot describe <slot>`，`migration_progress` 与 `deletion_overdue` 是 `saveslot pending show <事项>`，不带事项的 `migration_progress` 是 `saveslot pending list --slot <slot>`）；契约里没有的码、或缺了这句话要用的字段时，照原样写码与各个字段（`键=值`）。`saveslot pending show` 对 `flagged` 事项列出命中的行与命中的那一组键；读结果里 `dangling_ref` 标记照 MCP 的写法渲染。提示里的下一步写成 CLI 命令，不写 `saveslot_` 工具名。
+- **`--json`**：标准输出只有一个 JSON 值——契约的结构化结果，与 HTTP 回执同一形状，CLI 不改名、不删字段；`export` 例外，是 NDJSON 流。报错时输出契约的 `{"error": {...}}`；CLI 自己发现的错误（如 `connection revoke` 的名字对应不止一个连接实例时的 `ambiguous_name`；这是防御性检查，名字唯一，见 4.4）也用同一个外形，那时的 `code` 是 CLI 自己的，不在契约的错误码里。组合命令输出最后一个契约操作的结果（`pending resolve` 是 `resolve` 的，`deletion apply` 是 `delete` 的）；`connect` 输出 `connections.issue` 的结果，另加 `selfcheck` 字段；服务器 profile 上宿主自己登录的 `connect`（§3.2「服务器模式」，什么都不签发）输出 `{host, server, url, command?, applied?}`：`server` 是 profile 的服务器地址，`url` 是远程 MCP 地址，`command` 是宿主的添加命令（参数数组，不含令牌；没有添加命令的宿主没有这一项），给了 `--apply` 时另带 `applied`（`true` / `false`，按宿主命令的结果）；`connect http --profile` 与本机一样，输出 `connections.issue` 的结果加 `selfcheck`；`profile list` 输出 `{current, profiles}`，`profiles` 是 `[{name, at}]`（`at` 是 `local` 的套接字路径或服务器地址；内置的 `local`、`cloud` 在前，登记的按名字排），`profile use` 输出 `{current}`；`setup` 输出一个对象，不含令牌：`initialized`（`existing` / `done` / `failed`；初始化失败时对象只有这一项）、`service`（`ready` / `failed`；启动失败时对象到此为止，退出码按 `start`）、`slots`（`[{template, slot}]`）、`slot_failed`（建 slot 失败时才有，是那个模板的名字；这时 `hosts` 是空数组，退出码按建 slot 的错误）、`hosts`（按参数或列表的次序，每项 `{host, state, reason?, connection?, connections?}`）。`state` 六个值：`existing`、`done`、`unconfirmed`、`failed`、`manual`（列出了但没有添加命令）、`not_found`（`--host` 给了但没找到）。`failed` 与 `unconfirmed` 带 `reason`，是稳定的码：`failed` 的是 `command_failed`、`command_signal`、`command_timeout`、`cannot_run`、`interrupted`、`no_entry`、`self_check_failed`、`issue_failed`、`lookup_failed`、`unshowable`；`unconfirmed` 的是 `path_not_seen`、`instance_unsure`、`no_instance`（§3.3 第 7 条）、`other_entry`（服务器这一支，§3.3 第 13 条）。别的状态不带 `reason`（`not_found` 本身就是原因）。`connection` 是 `{id, name, state}`，`state` 为 `live` 或 `revoked`；宿主已有条目而第一档的有效实例不止一个时（`existing`），或只有第二档的实例时（`unconfirmed` / `instance_unsure`），不给 `connection`，给 `connections`（`[{id, name, last_read}]`，`last_read` 是最后一次自检之外的读取时刻或 null）。中途停下时另带 `stopped`（`declined`、`input_ended`、`interrupted`），只表示人或输入让 `setup` 停下。服务器这一支（§3.3 第 13 条）没有 `initialized` 与 `service`，对象最前是 `signed_in`：`existing`（已登录：令牌可用或刷新成功）、`done`（这次登录成功）、`failed`（登录失败：签发方不对、被服务器拒、刷新与重新登录都不成；对象到此为止，退出码按 `login`）、`needed`（没登录、又没有终端可登录，什么都没做；对象到此为止，退出码 8，提示先 `saveslot login --profile <名字>`）；人在授权页上拒绝是 `signed_in: "failed"` 加 `stopped: "declined"`，退出码 8；之后是 `slots`、`slot_failed`、`hosts`，同本机这一支（`hosts` 的项没有 `connection` / `connections`：这一支不签发）。脚本必须看 `status` 等字段，不能只看退出码（同 HTTP 的规定）。
+- **时刻的写法**（这一版）：`saveslot history` 的结果（时间线、变更、as-of 那一行）里服务记下的时刻按 slot 的时区写到分钟，`YYYY-MM-DD HH:mm`，同 [`05-surfaces.md`](05-surfaces.md) 4.1「时间」；别的命令（`reads`、`connection list`、`source find`、`pending show` 等）把时刻照契约给的写，即带毫秒的 UTC（`2026-11-10T13:04:00.000Z`），这些结果不带 slot 的时区。统一成一种写法随契约给这些结果加上时区一起做。字段值照存储的原样写（[`05-surfaces.md`](05-surfaces.md) 第 5 节）。本文示例里 `11-10 18:02` 这类写法只是示意。
 - 交互式提示、进度、"令牌只显示一次"这类话写标准错误，`--json` 时标准输出保持可解析。
 
 ### 6.2 退出码
@@ -734,10 +756,10 @@ runs r_01JC… 整行删除：date 只来自这句话
 |---|---|---|
 | 0 | 完成（含重放、`outcome: pending` 这类"已记下但未生效"——看输出） | — |
 | 1 | CLI 或 saveslot 服务内部错误；接入没有完成 | `internal`；`saveslot connect` 的自检失败（已吊销刚签发的连接实例）或 `--apply` 执行宿主命令失败（**保留**连接实例，命令已打印给人自己执行）；`saveslot setup` 有宿主失败（宿主命令失败时**吊销**刚签发的连接实例，因为令牌没有显示给任何人）或 `--host` 给的宿主没找到、初始化失败、服务与 CLI 版本不一致 |
-| 2 | 命令用法错误（CLI 自己发现的） | 例如只取一个值的选项给了两次（不按"最后一个算数"）；`connections revoke` 的名字对应不止一个连接实例（防御性检查，见 4.4）；`export` 的口令文件用不了（普通文件权限宽于 0600、不归当前用户、不是文件或管道、读不到、管道 30 秒没写来、为空、含控制字符，各自说明原因与改法；这是发请求之前的用法错误，不是 6，6 留给凭证）、`-o` 的文件已经在；`server init --user`、`server user add`、`server user passwd` 的口令文件用不了，或终端上三次输得两遍不同；`server restore` 的 `--tenant` 与 `--user` 都给了或都没给；`server user` 的 `--subject` / `--issuer` 给得不对（没设外部登录却给了、给了 `disable` / `enable` 以外的子命令、`--subject` 为空、给了两次或与名字同给、`--issuer` 为空、给了两次或只给它，4.1）；`connections slots` 的写法不对（逗号列表、`--add`/`--remove`、`--all` 给了不止一种或都没给，同一个 slot 既加又去，范围是全部时用 `--remove`，算出的范围一个 slot 都不剩，4.4）；这一版还没有的 `delete status`（P3 起，[`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
+| 2 | 命令用法错误（CLI 自己发现的） | 例如只取一个值的选项给了两次（不按"最后一个算数"）；`connection revoke` 的名字对应不止一个连接实例（防御性检查，见 4.4）；`export` 的口令文件用不了（普通文件权限宽于 0600、不归当前用户、不是文件或管道、读不到、管道 30 秒没写来、为空、含控制字符，各自说明原因与改法；这是发请求之前的用法错误，不是 6，6 留给凭证）、`-o` 的文件已经在；`server init --user`、`server user add`、`server user passwd` 的口令文件用不了，或终端上三次输得两遍不同；`server restore` 的 `--tenant` 与 `--user` 都给了或都没给；`server user` 的 `--subject` / `--issuer` 给得不对（没设外部登录却给了、给了 `disable` / `enable` 以外的子命令、`--subject` 为空、给了两次或与名字同给、`--issuer` 为空、给了两次或只给它，4.1）；`connection slots` 的写法不对（逗号列表、`--add`/`--remove`、`--all` 给了不止一种或都没给，同一个 slot 既加又去，范围是全部时用 `--remove`，算出的范围一个 slot 都不剩，4.4）；这一版还没有的 `deletion status`（P3 起，[`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
 | 3 | 要先重读 / 内容已变 | `read_first`、`confirmation_mismatch`、`item_closed`、`preview_outdated`、`handle_expired`、`draft_outdated`、`schema_incompatible` |
 | 4 | 找不到 | `not_found`、`unknown_table`、`unknown_field`；`--profile` 或 `saveslot profile use` 给的 profile 不存在（`unknown_profile`）；`server restore` 指定的租户不在，或 `--user` 指定的账户不在；`server user disable`、`enable`、`passwd` 指定的账户不在 |
-| 5 | 请求被拒 | `saveslot init` 遇到已初始化的目录、非空的数据目录或正在运行的服务（什么都不改）、`saveslot start` 遇到未初始化的目录，或服务起来之后发现存储格式过旧或过新、存储格式升级失败（`upgrade_failed`；都要先处理存储，照原样重试没用）；要取本地存储锁的命令（`init`、`start`、`stop`、`status`、`setup`）在取不了这把锁的平台上（没有 glibc 的 Linux，如 Alpine），只用一行说明是哪个平台、需要 macOS 或带 glibc 的 Linux，不出调用栈（`start` 在派生进程之前就拒绝；不取锁的命令照常，如 `--version`、`--help`、`config get`）；`config.toml` 不合法（`saveslot start` 在派生进程之前、前台启动与 `saveslot config get` 都这样拒绝，见 4.2）；服务器模式的环境变量缺了或写法不对（4.1「服务器模式的配置」）；`server start` 的设置与部署记下的配置指纹不同，或以共享方式取到服务器锁时控制面库还没记下配置指纹（要全部进程停下再启动）（4.1「各进程相同的配置」）；控制面库任何一组表升级的一步失败，或有服务器在运行、不能升级（`server start`、`server init`），或其余打开控制面库的命令（`server user …`、`server restore`）遇到旧的或不认识的格式（都不升，[`02-architecture.md`](02-architecture.md) §8「控制面库的升级」）；租户库所在的服务器拒绝说出它是哪一台（不是不给标识的那几种，4.1「各进程相同的配置」）；`invalid_argument`、`validation_failed`、`field_unmatched`、`sql_rejected`、`sql_timeout`、`too_large`、`derived_readonly`、`revoked`、`not_in_this_version`、`import_rejected`、`rate_limited`（`quota`）、`referenced`（后续）、`lease_expired`（后续）；`server restore` 遇到没有表的控制面库（`--user` 时含本地账户的表），或全部已存在组里有旧的或不认识的格式（都不升）、还没建完的租户（`--user` 时含账户在而租户没有登记）、设了外部登录时的 `--user`、没有日志的租户库（备份还没放回）、导入进行中的租户、删除登记与恢复出的库落在写入前就拒绝的四种情形之一的租户（`deletion_backfill_not_implemented`、`deletion_again_not_implemented`、`registry_log_impossible`、`positions_not_cleared`，见上面 `server restore` 一行，什么都不改）；`server restore`、`server user`、`server init` 打开租户时存储格式升级失败（`upgrade_failed`：只写失败的那一步与 SQLSTATE，不写数据库的报错原文，[`02-architecture.md`](02-architecture.md) §8）；`server start` 遇到 `server init` 还没建的表或格式不认识的表；`server user` 遇到这样的表、已被占用或不合规的名字、不合规的口令；设了外部登录时的 `server user` 其余子命令与按名字的 `disable` / `enable`（`--subject` 的 `disable` / `enable` 不在此列，见 4.1；`server init --user` 同样拒绝）；`connections slots` 的目标连接实例已吊销或已停用（不发请求，4.4） |
+| 5 | 请求被拒 | `saveslot init` 遇到已初始化的目录、非空的数据目录或正在运行的服务（什么都不改）、`saveslot start` 遇到未初始化的目录，或服务起来之后发现存储格式过旧或过新、存储格式升级失败（`upgrade_failed`；都要先处理存储，照原样重试没用）；要取本地存储锁的命令（`init`、`start`、`stop`、`status`、`setup`）在取不了这把锁的平台上（没有 glibc 的 Linux，如 Alpine），只用一行说明是哪个平台、需要 macOS 或带 glibc 的 Linux，不出调用栈（`start` 在派生进程之前就拒绝；不取锁的命令照常，如 `--version`、`--help`、`config get`）；`config.toml` 不合法（`saveslot start` 在派生进程之前、前台启动与 `saveslot config get` 都这样拒绝，见 4.2）；服务器模式的环境变量缺了或写法不对（4.1「服务器模式的配置」）；`server start` 的设置与部署记下的配置指纹不同，或以共享方式取到服务器锁时控制面库还没记下配置指纹（要全部进程停下再启动）（4.1「各进程相同的配置」）；控制面库任何一组表升级的一步失败，或有服务器在运行、不能升级（`server start`、`server init`），或其余打开控制面库的命令（`server user …`、`server restore`）遇到旧的或不认识的格式（都不升，[`02-architecture.md`](02-architecture.md) §8「控制面库的升级」）；租户库所在的服务器拒绝说出它是哪一台（不是不给标识的那几种，4.1「各进程相同的配置」）；`invalid_argument`、`validation_failed`、`field_unmatched`、`sql_rejected`、`sql_timeout`、`too_large`、`derived_readonly`、`revoked`、`not_in_this_version`、`import_rejected`、`rate_limited`（`quota`）、`referenced`（后续）、`lease_expired`（后续）；`server restore` 遇到没有表的控制面库（`--user` 时含本地账户的表），或全部已存在组里有旧的或不认识的格式（都不升）、还没建完的租户（`--user` 时含账户在而租户没有登记）、设了外部登录时的 `--user`、没有日志的租户库（备份还没放回）、导入进行中的租户、删除登记与恢复出的库落在写入前就拒绝的四种情形之一的租户（`deletion_backfill_not_implemented`、`deletion_again_not_implemented`、`registry_log_impossible`、`positions_not_cleared`，见上面 `server restore` 一行，什么都不改）；`server restore`、`server user`、`server init` 打开租户时存储格式升级失败（`upgrade_failed`：只写失败的那一步与 SQLSTATE，不写数据库的报错原文，[`02-architecture.md`](02-architecture.md) §8）；`server start` 遇到 `server init` 还没建的表或格式不认识的表；`server user` 遇到这样的表、已被占用或不合规的名字、不合规的口令；设了外部登录时的 `server user` 其余子命令与按名字的 `disable` / `enable`（`--subject` 的 `disable` / `enable` 不在此列，见 4.1；`server init --user` 同样拒绝）；`connection slots` 的目标连接实例已吊销或已停用（不发请求，4.4） |
 | 6 | 凭证或权限 | 未登录、凭证文件权限过宽、`unauthenticated`（令牌无效、已吊销、会话过期）、`insufficient_scope`；`saveslot mcp` 的 `SAVESLOT_TOKEN` 没设或为空（`no_token`）、是用户会话令牌（`session_token`）或不是连接实例令牌的形式（`malformed_token`）；CLI 的 `SAVESLOT_TOKEN` 为空或不是连接实例令牌（第 2 节）；`saveslot login` 时服务器的签发方不是这台服务器、授权被服务器拒绝 |
 | 7 | 连不上或暂时不可用（稍后重试） | saveslot 服务未运行（`saveslot stop` 例外：没在运行时退出码 0）；`server start` 连不上租户库所在的服务器、问它是哪一台时连接断了；`saveslot stop` 时 `/health` 报的 pid 与 `run/saveslot.pid` 不一致，或 `/health` 不应答而 `run/saveslot.lock` 被占着（都不发信号）；`saveslot start` 等不到就绪（进程仍在运行；升级存储格式期间一直等，不算等不到）、服务起来之后自己失败（数据目录不在、内部错误等，原因见 `saveslot status` 与服务日志；格式过旧或过新、升级失败除外，见 5）、套接字不可达、`unavailable`（忙、恢复中、导入中、对拍中、启动中，含升级存储格式中；服务器模式下处理请求的进程比数据旧）、`rate_limited`（`busy`）；`saveslot start` 或 `saveslot setup` 启动服务失败，或另一个 `setup` 正在运行；profile 的锁等满 10 秒仍拿不到（`login`、`logout`、换新令牌时都一样；与 `setup` 的锁一致）；`server restore` 时同一个控制面库上有服务器在运行（什么都没做）；`server start` 时服务器锁被独占持有（`server restore`、控制面库的升级，或另一个正在启动的 `server start`），30 秒内没有放开（什么都没做），或运行中控制面库的连接断了、30 秒内没能接着服务（连不上、锁被别的会话独占着、或服务器代数变了，服务器停下） |
 | 8 | 未执行 | 人在提示中拒绝（含 `saveslot setup` 第 5 步的拒绝：什么都没签发；`saveslot login` 在授权页上被拒绝，即 `access_denied`）；`saveslot login` 的设备码过期、等待超时（都什么都没写）；非交互式缺 `--yes` 或绑定令牌；`export --encrypt` 没有终端、也没给口令文件；`server init`、`server user add`、`server user passwd` 没有终端、也没给口令文件 |
@@ -778,12 +800,12 @@ error validation_failed (「write」): 「the write falls where the entity has n
 | 步 | CLI 加什么 | 为什么在这一步 |
 |---|---|---|
 | P0 | 无（只建 `cli` 包骨架，接上由契约生成的 `client`） | 契约初版类型此时才有 |
-| P1 | `setup`、`init`、`start` / `stop` / `status`、`mcp`、`config get`；`slot list` / `show` / `create`、`schema templates`；`connect`、`connections list` / `revoke`、`snippet`（文案初稿）；`pending list` / `show` / `resolve`（`awaiting_confirmation`、`conflict`）；`query`、`history`（`timeline` / `as_of`）；`verify`、`reads` | eval 1–4 要两个连接实例、用 CLI 喂 schema 建 slot，eval 4 的确认也要能由人处理；`setup` 只依赖本步已有的命令 |
-| P2 | `sql`、`sources`、`history changes`、`verify --replay` | 与 `record_sql`、`source_find`、`source_get`、`history_changes`、影响查询、双后端对拍同步出现 |
-| P3 | `delete`（交互式、`preview`、`apply`、`cancel`、`status`）、`export`（含 `--encrypt`）、`start --restored` | 隐私删除、导出与恢复流程在这一步实现 |
-| P4 | `schema get` / `draft`、`pending resolve` 的 `schema_change` | schema 变更（不含抽取）在这一步 |
-| P5 | `login` / `logout`、`profile`、`connect --profile cloud`、`setup --profile`；`connect --slots` 与 `connections list` 的范围一列；`import`（含客户端一侧解密）；`server init` / `start` / `user` / `restore` | 服务器模式（云服务与自部署）、OAuth、凭证限定到 slot 与导入到空租户在这一步 |
-| P6 | `service install` / `uninstall`、`doctor`（含数据规模的提醒）、`connections rename`、`policy show`、`config set`；`snippet` 的文案定稿；按 eval 结果调文本 | 收尾：本地 daemon 的安装与自启、管理命令补齐 |
+| P1 | `setup`、`init`、`start` / `stop` / `status`、`mcp`、`config get`；`slot list` / `describe` / `create`、`slot templates`；`connect`、`connection list` / `revoke`、`snippet`（文案初稿）；`pending list` / `show` / `resolve`（`awaiting_confirmation`、`conflict`）；`record read`、`history show` / `as-of`；`verify`、`reads` | eval 1–4 要两个连接实例、用 CLI 喂 schema 建 slot，eval 4 的确认也要能由人处理；`setup` 只依赖本步已有的命令 |
+| P2 | `record sql`、`source find` / `get`、`history changes`、`verify --replay` | 与 `record_sql`、`source_find`、`source_get`、`history_changes`、影响查询、双后端对拍同步出现 |
+| P3 | `deletion`（`preview`、`apply`、`cancel`、`status`）、`export`（含 `--encrypt`）、`start --restored` | 隐私删除、导出与恢复流程在这一步实现 |
+| P4 | `slot definition` / `slot change`、`pending resolve` 的 `schema_change` | schema 变更（不含抽取）在这一步 |
+| P5 | `login` / `logout`、`profile`、`connect --profile cloud`、`setup --profile`；`connect --slots` 与 `connection list` 的范围一列；`import`（含客户端一侧解密）；`server init` / `start` / `user` / `restore` | 服务器模式（云服务与自部署）、OAuth、凭证限定到 slot 与导入到空租户在这一步 |
+| P6 | `service install` / `uninstall`、`doctor`（含数据规模的提醒）、`connection rename`、`policy show`、`config set`；`snippet` 的文案定稿；按 eval 结果调文本 | 收尾：本地 daemon 的安装与自启、管理命令补齐 |
 | P4b（不属于第一版） | `pending resolve` 的 `migration_diff` 四种处理方式、`jobs` | 随抽取作业 |
 
 P1 结束时 CLI 已能完成第 3 节的整条上手流程，含 `saveslot setup`（自启与 `saveslot doctor` 除外；P6 之前要改配置就直接编辑 `config.toml`）；它在 P1 依赖的本地 HTTP 适配器、管理类操作与 `saveslot mcp` 转发都排在 [`07-scope-v1.md`](07-scope-v1.md) 的 P1 里。
@@ -806,7 +828,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 
 - `~/.saveslot/` 0700；`credentials/` 下每个文件 0600，权限过宽时 CLI 拒绝使用。
 - 控制面只存令牌的哈希；连接实例令牌只在签发时显示一次，CLI 不保存。
-- 连接实例令牌住在宿主的 MCP 配置里（[`03-data-model/02-integrity-and-records.md`](03-data-model/02-integrity-and-records.md)「连接实例身份」），它的保护由宿主负责；令牌外泄时 `saveslot connections revoke` 即时生效。
+- 连接实例令牌住在宿主的 MCP 配置里（[`03-data-model/02-integrity-and-records.md`](03-data-model/02-integrity-and-records.md)「连接实例身份」），它的保护由宿主负责；令牌外泄时 `saveslot connection revoke` 即时生效。
 - 句柄签名密钥在 `control/keys/`，与数据目录分开。
 - **连接实例令牌会经过的地方**，按接入方式：
 
@@ -826,7 +848,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 
 | 操作 | CLI 命令 | 为什么不给连接实例 |
 |---|---|---|
-| `connections.issue` / `update` / `revoke` | `connect`、`connections …` | 能签发凭证的 Agent 就能给自己任意 scope，scope 失去意义；能改范围的 Agent 就能把自己扩到全部 slot，范围同样失去意义；吊销与收窄范围是人收回权限的手段 |
+| `connections.issue` / `update` / `revoke` | `connect`、`connection …` | 能签发凭证的 Agent 就能给自己任意 scope，scope 失去意义；能改范围的 Agent 就能把自己扩到全部 slot，范围同样失去意义；吊销与收窄范围是人收回权限的手段 |
 | `slots.remove` | `slot remove` | 移除一个 slot 决定这个租户里有哪些 slot、名额给谁；Agent 建错的空 slot 由用户收拾 |
 | `policy.set` | `policy set` | 策略决定哪些改动不经确认就生效、哪些撤回与撤销要用户本人确认，相当于改确认规则 |
 | `reads.list` | `reads` | 审计的对象正是各个连接实例；被审计方不该能读全部审计 |
@@ -837,9 +859,16 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 
 其余操作（读、`resolve` 各类型、`delete`、`schema_draft`）连接实例按 scope 也能做，用户会话全都能做。例外是 slot 策略 `undo_revoke_others` 为 `user_confirms` 时，事项详情的 `user_session_only` 列出的确认与处理：会去掉别的主体写下的值的撤回、撤销的 `confirm`，以及效果相同的 `take_candidate`、`take_previous`、已标记事项的 `revoke`，只有用户会话能做（契约「待处理事项」）；`reject`、`keep_effective`、`keep` 连接实例照旧能做。
 
-**边界如实写明**：本地的用户会话凭证是本机文件，与当前系统用户同权限的程序——包括有 shell 的 Agent——能读到它，也能直接运行 `saveslot`；saveslot 防不住这一类程序，与它们能直接读写数据目录是同一个边界（[`02-architecture.md`](02-architecture.md) §10）。上表的限制挡住的是只经 MCP / HTTP 接入的 Agent。要让某个 Agent 碰不到这些操作，就不给它访问 `~/.saveslot/` 的 shell 权限。
+**边界如实写明**：本地的用户会话凭证是本机文件，与当前系统用户同权限的程序——包括有 shell 的 Agent——能读到它，也能直接运行 `saveslot`；saveslot 防不住这一类程序，与它们能直接读写数据目录是同一个边界（[`02-architecture.md`](02-architecture.md) §10）。上表的限制挡住的是只经 MCP / HTTP、或凭连接实例令牌运行 CLI 的 Agent。要让某个 Agent 碰不到这些操作，就不给它访问 `~/.saveslot/` 的 shell 权限。
 
-**留痕也是同一个边界**：凭用户会话运行的 CLI，读取、确认、删除都记在用户名下；有 shell 的 Agent 这样做时与真人操作分不开，"谁读过、谁确认的"在这条路上不成立。给这类 Agent 一个连接实例令牌、让它设 `SAVESLOT_TOKEN` 运行 CLI（或直接调 HTTP），留痕才归到它名下。
+**这是一条照实写明的界限，不是给 Agent 走的路**：Agent 拿用户会话去签发连接，就能给自己任意 scope；去改策略，就改了确认规则；去确认只能由用户本人确认的事项，就绕过了"去掉别人写下的值要本人"这一条。所以：
+
+- `instructions`、宿主文案、skill 与 `saveslot help agent` 都带 R8（[`05-surfaces.md`](05-surfaces.md) 第 9 节）：上表的操作与只能由本人确认的事项，由用户自己做；用户要做时，Agent 把命令交给他，不用用户会话去运行。这是人仍要亲手做的少数几件事。
+- **Agent 日常用连接实例令牌**：用户运行 `saveslot connect shell`（它本身是签发，只有用户会话能做），把打印出的 `SAVESLOT_TOKEN` 放进这个 Agent 的运行环境。设了这个变量，CLI 就用它（第 2 节「用户会话凭证」），能做的事按它的 scope，读写与处理都记在它名下。
+- **用户会话被非交互地使用时留痕**：凭用户会话运行、而标准输入不是终端的命令，在读取记录与审计里标明"非交互"（`reads` 与 `history` 里可见）。这是发现，不是许可：它不拦命令，让用户事后看得出哪些是程序以他的名义做的。
+- **服务器模式下，只能由本人确认的事项给确认链接**：事项详情与回执带一个一次性的确认地址（[`05-surfaces.md`](05-surfaces.md) 第 15 节），Agent 把它交给用户，用户在浏览器里以自己的身份登录后确认；本机模式给的是命令。
+
+**留痕也是同一个边界**：凭用户会话运行的 CLI，读取、确认、删除都记在用户名下；有 shell 的 Agent 这样做时与真人操作分不开，"谁读过、谁确认的"在这条路上不成立（上面"非交互"的标明只能说明不是在终端里敲的）。给这类 Agent 一个连接实例令牌、让它设 `SAVESLOT_TOKEN` 运行 CLI（或直接调 HTTP），留痕才归到它名下。
 
 ## 9. 待定
 
