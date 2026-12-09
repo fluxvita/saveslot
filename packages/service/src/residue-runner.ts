@@ -20,6 +20,7 @@ import {
   nextResidueDelay,
   type OpsContext,
   type PurgeResidueResult,
+  planOf,
   type ResidueNotDone,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
@@ -139,15 +140,17 @@ export class ResidueRunner {
 
   /**
    * After an opening of `tenant` by the host: the clean-up of the tombstones the opening's execution
-   * of due deletions put, or of one not done before (tried again on opening). None when a run of
-   * the tenant is under way here: that run opened it, and reads its plan once the opening ends.
+   * of due deletions put, or of one not done before (tried again on opening). A run of the tenant
+   * under way here: when the opening put tombstones, one more run once it ends (it may have read its
+   * plan already, the tenant closed and opened again meanwhile); when it put none, nothing more
+   * (that run covers what was there before).
    */
   async opened(
     tenant: string,
     due: { readonly executed: readonly { readonly id: string; readonly seq: number }[] },
   ): Promise<ResidueRun | undefined> {
     this.#note(tenant, due);
-    if (this.#running.has(tenant)) return undefined;
+    if (this.#running.has(tenant) && due.executed.length === 0) return undefined;
     return this.run(tenant);
   }
 
@@ -182,7 +185,7 @@ export class ResidueRunner {
       return await this.#runOnce(tenant);
     } catch (e) {
       this.#logFailed(tenant, e);
-      this.#failed(tenant);
+      this.#failed(tenant, await this.#fromOf(tenant));
       return { outcome: "failed" };
     } finally {
       this.#running.delete(tenant);
@@ -247,15 +250,30 @@ export class ResidueRunner {
   }
 
   /**
-   * A run of `tenant` failed: kept as failed from the first tombstone known not cleaned up (none
-   * known: nothing kept, as none can be named), and tried again after the back-off.
+   * The first tombstone not cleaned up, for a run of `tenant` that failed: as known here (a clean-up
+   * not done, an execution's tombstones), else as the store's plan reads it (a run on opening, with
+   * nothing executed then, whose clean-up failed). Undefined when none is known and the plan cannot
+   * be read either (the store does not open) or names none.
    */
-  #failed(tenant: string): void {
+  async #fromOf(tenant: string): Promise<number | undefined> {
+    const known = this.#notDone.get(tenant)?.fromSeq ?? this.#from.get(tenant);
+    if (known !== undefined || this.#stop.signal.aborted) return known;
+    try {
+      return (await this.#o.open(tenant, (store) => store.read((tx) => planOf(tx))))?.fromSeq;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * A run of `tenant` failed: kept as failed from `fromSeq`, the first tombstone not cleaned up
+   * (none known: nothing kept, as none can be named), and tried again after the back-off.
+   */
+  #failed(tenant: string, fromSeq: number | undefined): void {
     const delayMs = nextResidueDelay(this.#failDelay.get(tenant) ?? null);
     this.#failDelay.set(tenant, delayMs);
     const at = this.#o.now();
     const nextAt = later(at, delayMs);
-    const fromSeq = this.#notDone.get(tenant)?.fromSeq ?? this.#from.get(tenant);
     if (fromSeq === undefined) this.#notDone.delete(tenant);
     else this.#notDone.set(tenant, { why: "failed", fromSeq, at, nextAt, delayMs });
     this.#retries.get(tenant)?.cancel();

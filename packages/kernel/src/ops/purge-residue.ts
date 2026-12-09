@@ -374,7 +374,12 @@ export interface ResiduePlaceState {
   readonly missing?: readonly ResidueGrant[];
 }
 
-/** The residue's state of one deletion, from what is known of it and of the store; undefined: none. */
+/**
+ * The residue's state of one deletion, from what is known of it and of the store; undefined: none.
+ * Only for a deletion confirmed and not withdrawn: a withdrawn one never reaches its execution and
+ * has no residue, but where the store cannot clean up in place this would list one for it from its
+ * confirmation. Callers leave withdrawn deletions out.
+ */
 export function residueStateOf(o: {
   /** When the deletion was confirmed. */
   readonly confirmedAt: Instant;

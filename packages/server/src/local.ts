@@ -46,7 +46,8 @@ export interface HealthBody {
    * The last residue clean-up of the home's tenant not done, while it is so (02-architecture §7
    * «物理删除按时执行»): from which tombstone, why, when, when it is tried again (none for a missing
    * grant); what held a wait (each holder's kind, database, pid, name and since, as the server
-   * showed it), or what is missing. Given by the local service; no paths, no user data.
+   * showed it), the step whose lock wait ran out, or what is missing. Given by the local service; no
+   * paths, no user data.
    */
   readonly residue?: {
     readonly from: number;
@@ -60,6 +61,8 @@ export interface HealthBody {
       readonly name?: string;
       readonly since?: string;
     }[];
+    /** `lock_timeout`: the step whose statement did not get its locks. */
+    readonly step?: string;
     readonly missing?: readonly string[];
   };
 }

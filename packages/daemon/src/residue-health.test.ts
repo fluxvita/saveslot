@@ -22,6 +22,13 @@ const FAILED = {
   at: "2026-12-05T08:00:00.000Z",
   next_at: "2026-12-05T08:02:00.000Z",
 };
+const LOCK = {
+  from: 42,
+  why: "lock_timeout",
+  at: "2026-12-05T08:00:00.000Z",
+  next_at: "2026-12-05T08:01:00.000Z",
+  step: "rewrite",
+};
 const MISSING = {
   from: 42,
   why: "purge_permission",
@@ -36,6 +43,9 @@ describe("the residue clean-up not done", () => {
     );
     expect(residueLine(MISSING)).toBe(
       "clean-up not done since tombstone 42 (purge_permission, 2026-12-05T08:00:00.000Z); missing pg_maintain, wal_recycle: not done in place until supplied",
+    );
+    expect(residueLine(LOCK)).toBe(
+      "clean-up not done since tombstone 42 (lock_timeout, 2026-12-05T08:00:00.000Z); lock wait ran out at rewrite; tried again at 2026-12-05T08:01:00.000Z",
     );
     // A run that failed: no "not done", the service log named, and the next try.
     expect(residueLine(FAILED)).toBe(
@@ -92,6 +102,20 @@ describe("the runner's last clean-up not done, as /health gives it", () => {
         delayMs: 60_000,
       }),
     ).toEqual(HELD);
+  });
+
+  it("not done for a lock wait that ran out: the step whose statement it was", () => {
+    expect(
+      residueHealth({
+        fromSeq: 42,
+        upTo: 45,
+        why: "lock_timeout",
+        step: "rewrite",
+        at: "2026-12-05T08:00:00.000Z",
+        nextAt: "2026-12-05T08:01:00.000Z",
+        delayMs: 60_000,
+      }),
+    ).toEqual(LOCK);
   });
 
   it("not done for a missing grant: what is missing, no next try", () => {

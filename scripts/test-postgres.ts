@@ -48,6 +48,8 @@ export const TESTED = [
   "packages/service/src/server-import.test.ts",
   // Two processes' stores of one tenant reaching the same due deletion: carried out once.
   "packages/service/src/due-deletions-processes.test.ts",
+  // The residue clean-up's lock across server processes: an advisory lock on the control database.
+  "packages/service/src/residue-runner.test.ts",
   // `saveslot server init` on the control database.
   "packages/daemon/src/server-commands.test.ts",
   // `saveslot server start`: the process, and the contract tests over it.
