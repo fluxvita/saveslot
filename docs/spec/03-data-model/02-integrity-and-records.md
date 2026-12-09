@@ -97,7 +97,7 @@ the versions obtained (the version `seq` read for each row, **no content hash is
 **A read that passes no time is recorded as the entry instant**: a state table takes the current segment by default, and what is read is "now"; with `granularity: date` it is recorded as that day in the slot's time zone),
 and the **"current instant" taken at entry** (`NOW()` is forbidden in restricted SQL, and the entry takes it once for all).
 
-**Who can query the read record**: a user session sees the complete audit through HTTP; an agent, through `history` (`saveslot_history` on MCP), can see the reads of **any connection** on a target,
+**Who can query the read record**: a user session sees the complete audit through HTTP; an agent, through `history` (`history_show` on MCP), can see the reads of **any connection** on a target,
 but is given only the version read, the instant, the connection name and `task`, and **not the query condition**; the target must be within the visible range of this credential (see "Visible scope").
 This makes "which version a task saw at that time" answerable on MCP.
 
