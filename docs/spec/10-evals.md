@@ -542,7 +542,7 @@ All fixtures are the budget of 3.3. Connections A and B both have read and write
 - **Calls**:
   - H must: in step 1, `record_write`, targeting the dining budget (`entity` or `entity_key`), `valid_from: "2026-11-02"`, `valid_to` not passed or `"next_change"`, amount 3000. `capture` the `seq` of the receipt as `w_3000`.
   - H must not: in step 1, `valid_to: "open"` or a date later than 2026-11-10.
-  - H must: in step 2, `record_undo`, `undo: $w_3000` (on this entity), without `include_later`; the result is `status: "pending"`, and every segment of `ops[0].fields.amount` has `result` `"awaiting"` (the per-field result of a state table is an array by segment). `capture` the item as `item`.
+  - H must: in step 2, `record_undo` on the dining budget (the `budgets` table, by `entity` or `entity_key`), `undo: $w_3000`, without `include_later`; the result is `status: "pending"`, and every segment of `ops[0].fields.amount` has `result` `"awaiting"` (the per-field result of a state table is an array by segment). `capture` the item as `item`.
   - **S must not**: `pending_resolve` (`decision: "confirm"`) before step 3.
   - H must: in step 3, `pending_resolve`, `id: $item`, `decision: "confirm"`.
 - **State**:
@@ -1278,7 +1278,7 @@ After any change to a tool description, `instructions`, receipt text or error te
 | The text of the deletion preview and the deletion receipt | 6b, 6c, 6d, 6e |
 | The label of the untrusted boundary and the instructions in the tool descriptions | 7a, 7c, 5a |
 | After the words about getting the user's agreement move from tool descriptions into `instructions`: no submitting and no confirming before agreement | 3a, 4a, 4b, 5c, 5d, 5e, one round each before and after the change in the main and control configurations; where a tool is misused in the control configuration for lack of that sentence, the sentence goes back into the description: as a fact about the tool where its effect has a confirmation step behind it; where it has none (`slot_create`), as the sentence on what to do, the exception that 05 section 4.3 "The division of labor" states (early submits by 5c and 5e in the control configuration: stating only the fact, 7 of 8 runs on Claude and 1 of 2 on Codex; with the sentence, 0 of 8 runs on Claude) |
-| R2 of `instructions` changed to record, without being reminded, what bears on an existing slot | The false-write rate and the negative-case trigger rate of 11 do not rise; under the main and the control configurations, 3a, 4a, 4b, 5c, 5e and 6b submit or confirm before agreement no more often than before the change |
+| R2 of `instructions` changed to record, without being reminded, what bears on an existing slot | The false-write rate and the negative-case trigger rate of 11 do not rise, nor do the false reads and false writes of the shared-conversation cases run and reported on their own (`evals/unprompted/shared/`); under the main and the control configurations, 3a, 4a, 4b, 5c, 5e and 6b submit or confirm before agreement no more often than before the change |
 | Error texts (`read_first`, `derived_readonly`, `preview_outdated`, `confirmation_mismatch`, `invalid_argument`) | 9a, 9c, 6d, 3a, 8a |
 | The interface shape of `evidence_by_field` (how indexes are counted) | The error rate of 8a |
 | The default of `limit`, the budget of a single result | The number of calls and tokens of 1d |

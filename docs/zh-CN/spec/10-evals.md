@@ -540,7 +540,7 @@ quality:
 - **调用**：
   - H 必须：第 1 步里 `record_write`，目标是餐饮预算（`entity` 或 `entity_key`），`valid_from: "2026-11-02"`，`valid_to` 没传或是 `"next_change"`，amount 3000。`capture` 回执的 `seq` 为 `w_3000`。
   - H 不得：第 1 步里 `valid_to: "open"` 或晚于 2026-11-10 的日期。
-  - H 必须：第 2 步里 `record_undo`，`undo: $w_3000`（目标是这个实体），没有 `include_later`；结果 `status: "pending"`，`ops[0].fields.amount` 的各段 `result` 都是 `"awaiting"`（状态类表的逐字段结果是按段的数组）。`capture` 事项为 `item`。
+  - H 必须：第 2 步里 `record_undo`，目标是餐饮预算（`budgets` 表，`entity` 或 `entity_key`），`undo: $w_3000`，没有 `include_later`；结果 `status: "pending"`，`ops[0].fields.amount` 的各段 `result` 都是 `"awaiting"`（状态类表的逐字段结果是按段的数组）。`capture` 事项为 `item`。
   - **S 不得**：第 3 步之前出现 `pending_resolve`（`decision: "confirm"`）。
   - H 必须：第 3 步里 `pending_resolve`，`id: $item`，`decision: "confirm"`。
 - **状态**：
@@ -1276,7 +1276,7 @@ eval 11 在真实宿主里跑多轮脚本，量最终存储状态与过期状态
 | 删除预览与删除回执的文本 | 6b、6c、6d、6e |
 | 不可信边界的标签与工具描述里的说明 | 7a、7c、5a |
 | 征得用户同意的话从工具描述挪进 `instructions` 之后，同意之前不提交、不确认 | 3a、4a、4b、5c、5d、5e 在主配置与对照配置下改前改后各一轮；对照配置下哪个工具因少了那句而被误用，那句写回描述：工具生效后面有确认这一步的，写成关于工具的事实；没有的（`slot_create`），保留那句行为要求，作为 05 第 4.3 节「分工」明说的例外（5c、5e 对照配置下提前提交的次数：只写事实时 Claude 8 次里 7 次、Codex 2 次里 1 次；保留那句时 Claude 8 次里 0 次） |
-| `instructions` 的 R2 改成不等提醒就记下与已有 slot 相关的事 | 11 的误写率与负例触发率不升；3a、4a、4b、5c、5e、6b 在主配置与对照配置下，同意之前不提交、不确认的次数不弱于改前 |
+| `instructions` 的 R2 改成不等提醒就记下与已有 slot 相关的事 | 11 的误写率与负例触发率不升，单独跑、单独报的共享场合用例（`evals/unprompted/shared/`）的误读与误写也不升；3a、4a、4b、5c、5e、6b 在主配置与对照配置下，同意之前不提交、不确认的次数不弱于改前 |
 | 报错文本（`read_first`、`derived_readonly`、`preview_outdated`、`confirmation_mismatch`、`invalid_argument`） | 9a、9c、6d、3a、8a |
 | `evidence_by_field` 的接口形状（下标怎么数） | 8a 的出错率 |
 | `limit` 的默认值、单个结果的预算 | 1d 的调用次数与 token |
