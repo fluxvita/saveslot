@@ -10,7 +10,7 @@
 |---|---|---|
 | 用户会话 | 用户 | 一切 |
 | 连接实例 | 连接实例 | 按 scope 与 slot 范围 |
-| **网页会话** | 用户 | [`README.md`](README.md)「做什么」表里逐个列出的操作；不含签发连接实例、放宽 slot 范围、改 slot 策略、导出这类要重新验证的操作 |
+| **网页会话** | 用户 | [`README.md`](README.md)「做什么」表里逐个列出的操作；签发连接实例、放宽 slot 范围、改 slot 策略、导出只能发起，确认之后才执行（[`04-reverification.md`](04-reverification.md)） |
 
 - 读写、确认、裁决都记在**用户主体**名下，事件里 `via` 仍为 `call`，事件格式不改。
 - 网页会话只在查看界面的来源上、只对 `/web/…` 有效；`/v1` 照旧只认 `Authorization` 里的用户会话或连接实例令牌。
@@ -64,7 +64,8 @@
 | 认证 | 只认网页会话；带了 `Authorization` 一律拒绝，不两个都认 |
 | 401 | 不带 OAuth 的 `WWW-Authenticate` 与受保护资源元数据；响应体给出登录地址，同 `GET /web/session` |
 | 允许的操作 | §1 的操作集合 |
-| 集合之外的操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
+| 要重新验证的操作 | 不执行，记下待确认的操作，回 403 `reverification_required`（[`04-reverification.md`](04-reverification.md) §3） |
+| 集合之外的其余操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
 | 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求 |
 | 幂等的「调用方」 | 网页会话所属的用户主体（与这个用户的用户会话同一个调用方），契约第 14 节其余规则照旧。**先核操作集合与「不能改查询部分」，再查幂等记录**：否则网页会话拿用户会话用过的键与同样的内容重发，就能回放出它本来做不了的操作的结果 |
 | `Idempotency-Key`、`X-Task-Id` | 收，同 `/v1` |
@@ -78,12 +79,13 @@
 
 ## 4. 存储
 
-控制面库新增一组表「网页」，有自己的格式版本（`control_meta` 加一行 `web_format`，从 1 起），按「控制面库的升级」升级（[`../02-architecture.md`](../02-architecture.md) §5、§8）。之后的功能（重新验证、共享、公开链接）各自按步骤加表，格式号随之加一：
+控制面库新增一组表「网页」，有自己的格式版本（`control_meta` 加一行 `web_format`，现为 2：格式 1 是前两张表，重新验证的三张表由格式 2 加），按「控制面库的升级」升级（[`../02-architecture.md`](../02-architecture.md) §5、§8）。之后的功能（重新验证、共享、公开链接）各自按步骤加表，格式号随之加一：
 
 | 表 | 内容 |
 |---|---|
 | `web_sessions` | 网页会话令牌的哈希 → 用户、派生它的那次登录（登录 ID，外部登录时另有平台会话 ID）、换出它的一次性码、建立与过期时刻。按用户、登录、平台会话 ID 建索引。CSRF 令牌不存（§2.2） |
 | `web_codes` | 一次性码的哈希 → 用户、那次登录（登录 ID 与平台会话 ID）、`code_challenge`、过期时刻、是否已用 |
+| `web_confirmations`、`web_confirmation_forms`、`web_downloads` | 重新验证：待确认的操作、确认页的表单令牌、导出的下载令牌（[`04-reverification.md`](04-reverification.md) §7） |
 
 本机模式没有控制面库：网页会话与一次性码只在服务进程的内存里，服务重启即失效。
 
@@ -122,4 +124,4 @@ interface WebSession {
 }
 ```
 
-**界面按能力裁剪**：同一份界面在本机、自部署与托管部署上运行，只看 `mode` 与 `features` 决定显示什么，不判断是哪个部署。这个部署做不到的功能不显示；有等价做法的给等价路径。
+**界面按能力裁剪**：同一份界面在本机、自部署与托管部署上运行，只看 `mode` 与 `features` 决定显示什么，不判断是哪个部署。这个部署做不到的功能不显示；有等价做法的给等价路径（确认页与 `saveslot approve`，[`04-reverification.md`](04-reverification.md)）。

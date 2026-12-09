@@ -942,6 +942,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/log/reconcile` | `log.reconcile`：同步返回，耗时随日志大小增长 | — | 用户会话 |
 | `GET /v1/export` | `export` | `after_seq`、`include_pending_deletion` | 用户会话 |
 | `POST /v1/web/open` | 查看界面的地址（`saveslot open` 用）：请求体 `{path?}`。本机模式在需要时打开查看界面的回环监听并签一次性码，回 `{url, expires_at}`；服务器模式回 `{url}`（`SAVESLOT_WEB_ORIGIN` 加路径，不带码）。查看界面没打开时报 `not_found`（[`13-web-viewer/03-local-access.md`](13-web-viewer/03-local-access.md)） | 请求体 | 用户会话 |
+| `GET /v1/confirmations`、`POST /v1/confirmations/{id}/approve`、`POST /v1/confirmations/{id}/reject`、`POST /v1/confirmations/reject` | 列出、执行、拒绝（或拒绝全部）从网页查看界面发起的待确认操作；打开了查看界面时才有；执行的回应同直接调用那个操作（[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §6） | — | 用户会话 |
 | `POST /v1/import` | `import`：把一份导出装进一个空租户；同步返回 | 请求体是导出文件的 NDJSON，`Content-Type: application/x-ndjson`，流式上传；按 `after` 续传切出的几段按顺序接在同一个请求体里 | 用户会话 |
 
 **导出格式**：`Content-Type: application/x-ndjson`（社区通行的写法，没有在 IANA 登记），流式输出。第一行是清单（contract-types 的 `ExportHeader`），之后每行一条事件（事件头 + 内容块与校验和），形状以 [`09-event-format.md`](09-event-format.md) 第 8 节为准。宽限期内待删除的内容块默认换成占位，清单的 `pending_deletions` 写明是否包含。**端点不提供加密**：在请求里传口令，它会经过代理与日志，而且等于把口令交给本来就看得到明文的一方；传输途中已有 HTTPS 或只对当前系统用户开放的套接字。加密是 CLI 的可选项（06-cli 4.8），直接调 HTTP 的人把响应接到任何 age 实现上即可。
@@ -959,6 +960,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /oauth/device` | 设备码授权的发起（`saveslot login --device`） |
 | `GET`、`POST /oauth/device/verify` | 设备码的验证页：用户在已登录的浏览器里输入终端上显示的代码，批准或拒绝 |
 | `GET /oauth/web?code_challenge=…` | 网页查看界面的登录入口：已登录就签一次性码（绑定这次登录与 `code_challenge`）、跳回查看界面的来源；没登录、或登录剩下不到 60 秒时，先送去登录（打开了查看界面时才有，[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §2.1） |
+| `GET`、`POST /confirm/{id}`；`POST /confirm/{id}/download` | 重新验证的确认页与导出下载（打开了网页查看界面时才有，[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §4） |
 | `POST /oauth/revoke` | 吊销令牌（RFC 7009） |
 | `POST /oauth/register` | 动态客户端注册（RFC 7591），见下「动态客户端注册」；部署者关掉时没有这个端点 |
 | `POST /oauth/identity/logout` | 平台的退出通知（只有外部登录；OpenID Connect Back-Channel Logout 1.0），见下「退出登录」；没配外部登录时没有这个端点 |
@@ -1052,7 +1054,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
   - 验证页：没有登录时经身份提供者登录，回到这一页（连同 `user_code`）；登录剩下的时间不到一个授权码的有效期（60 秒）时也一样，GET 与提交答复都这样，批准记下的是这次登录。页面明说这是在登录 saveslot 命令行、能完全访问用户的 saveslot，只有自己运行了 `saveslot login --device`、而且代码与终端上的一致时才批准；用户码一栏（带 `user_code` 打开时预填）、"批准"与"拒绝"两个按钮。用户码不分大小写，横线与空格不计。表单令牌与授权页的一样一次有效，绑在身份提供者的这次登录与这个验证页上：授权页的令牌在这里用不了，反之亦然。令牌失效时与授权页一样重新给一张表单（400），用户码一栏留空；点击之后不再提交、不填回也与授权页一样。页面不缓存、不能被嵌入。
   - 错误的用户码（形状不对、不认得、已过期、已答复过）在进程内计数：15 分钟内同一次登录满 5 次，或同一来源满 20 次（与登录失败的计数同一口径：IPv6 地址按它所在的 /64 计），或同一个 IPv6 /48 满 100 次（不分 /64），拒绝到这个窗口结束，报 429，正确的代码也不收。一次尝试在等待任何结果之前就记入计数，同时发来的尝试不能越过上限；代码正确时这一次不计。各张计数表都有条目上限：满了先清到期的，仍满就把新来的当作已到上限拒绝，不为腾地方删掉还在窗口里的计数。
 
-**本地账户的登录页**（服务器自部署、用内置本地账户时；身份提供者见 architecture §12）。授权页、设备码页发现没有登录时，把浏览器送到这里，登录后回到原来的页面。
+**本地账户的登录页**（服务器自部署、用内置本地账户时；身份提供者见 architecture §12）。授权页、设备码页、重新验证的确认页发现没有登录时（确认页在登录不够新时也是），把浏览器送到这里，登录后回到原来的页面。
 
 | 端点 | 用途 |
 |---|---|
