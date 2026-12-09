@@ -8,9 +8,9 @@
 //   U+2029; besides, every space character but U+0020, and U+0020 from the third in a row on (a
 //   screenful of spaces would let the terminal's wrapping fake a line of its own). A code point up
 //   to U+00FF as `\xNN`, others as `<U+XXXX>`. So that an escaped text reads back to one text only,
-//   a backslash is written `\\`, and a `<` that would begin `<U+` or a boundary tag
-//   (`<untrusted-data-`, `</untrusted-data-`), or that ends the value (what follows is not the
-//   value's to decide), is written `<U+003C>`.
+//   a backslash is written `\\`, and a `<` that would begin `<U+`, or that the MCP renderer
+//   escapes (one a model would read as the start of a boundary tag, whatever its number, case or
+//   spacing, or the string ending before that can be told), is written `<U+003C>`.
 // - The corner brackets 「 and 」 are escaped too (`<U+300C>`, `<U+300D>`), and what compatibility
 //   normalization turns into them: in a terminal a value is put between them, and a value holding
 //   one would close its own bracket.
@@ -19,12 +19,12 @@
 // - Not a terminal (piped, or read by an agent), or `--untrusted-tags always`: the escaped value in
 //   `<untrusted-data-N>…</untrusted-data-N>`, N 32 lowercase hex digits drawn once per output, the
 //   same in every tag of it; the renderer draws again while the output holds N anywhere but in its
-//   tags. A value cannot hold a tag of its own: its `<` before `untrusted-data-` or
-//   `/untrusted-data-` is escaped.
+//   tags. A value cannot hold a tag of its own: a `<` that would begin one is escaped.
 // - `--untrusted-tags never` with no terminal: the escaped value as it is, for people piping
 //   output to their own tools (06 §6.4); `--json` is the way for those.
-// - `--json`: JSON with every code point of the set (its context rules as in the text) written as
-//   `\uXXXX`, as the MCP renderer writes JSON (05 §5). The value is the same.
+// - `--json`: JSON with every code point of the set (its context rules as in the text), and a `<`
+//   that would begin a boundary tag, written as `\uXXXX`, as the MCP renderer writes JSON (05 §5).
+//   The value is the same.
 // - Cutting counts code points, never splitting a surrogate pair, and is done to the value before it
 //   is escaped (an escaped text cut could read back to more than one text): see `cut` in
 //   ./render/text.ts.
@@ -105,16 +105,46 @@ function escapeChar(c: string): string {
     : `<U+${cp.toString(16).toUpperCase().padStart(4, "0")}>`;
 }
 
+const TAG = "untrusted-data";
+/** What is skipped when reading on from a `<`: ASCII white space and default ignorable code points. */
+const SKIPPED = /[\t\n\f\r \p{Default_Ignorable_Code_Point}]/gv;
+const MARK = /^\p{M}$/v;
+
 /**
- * Whether a `<` at `i` would read as the start of an escape or a tag, or ends the value. Past
- * `<U+`, the same `<` as the MCP renderer escapes (05 §5); a table of the contract's testing
- * fixtures holds the two to one another.
+ * What follows the `<` at `i`, as a model may read it: normalized (NFKC) as one text, lower case,
+ * without what is skipped. Read up to the first character past the name's length that is no mark
+ * (a mark composes with what is before it, so it is read with it); further on cannot change
+ * whether it begins the name.
+ */
+function readOn(cs: readonly string[], i: number): string {
+  let raw = "";
+  let seen = 0;
+  for (let j = i + 1; j < cs.length; j++) {
+    const c = cs[j] as string;
+    if (seen > TAG.length && !MARK.test(c)) break;
+    raw += c;
+    seen += c.normalize("NFKC").toLowerCase().replace(SKIPPED, "").length;
+  }
+  return raw.normalize("NFKC").toLowerCase().replace(SKIPPED, "");
+}
+
+/**
+ * Whether a `<` at `i` would read as the start of a boundary tag, or the string ends before that
+ * can be told: what follows it, read after NFKC with case folded and ASCII white space and default
+ * ignorable code points skipped, begins `untrusted-data` or `/untrusted-data` (with or without the
+ * dash and a number), or could still begin it. The MCP renderer escapes the same `<` (05 §5); a
+ * table of the contract's testing fixtures holds the two to one another.
  */
 export function lessThanEscaped(cs: readonly string[], i: number): boolean {
   if (cs[i] !== "<") return false;
-  if (i === cs.length - 1) return true;
-  return /^(?:U\+|\/?untrusted-data-)/.test(cs.slice(i + 1, i + 17).join(""));
+  const ahead = readOn(cs, i);
+  const name = ahead.startsWith("/") ? ahead.slice(1) : ahead;
+  return name.startsWith(TAG) || TAG.startsWith(name);
 }
+
+/** Whether a `<` at `i` is written `<U+003C>`: before `U+` (this writing's escape), or as above. */
+const lessThanWritten = (cs: readonly string[], i: number): boolean =>
+  lessThanEscaped(cs, i) || (cs[i] === "<" && cs[i + 1] === "U" && cs[i + 2] === "+");
 
 /** `s` with what may act on a terminal, or forge the output's own marks, written escaped. */
 export function escapeUntrusted(s: string): string {
@@ -125,7 +155,7 @@ export function escapeUntrusted(s: string): string {
   cs.forEach((c, i) => {
     spaces = c === " " ? spaces + 1 : 0;
     if (c === BACKSLASH) out += BACKSLASH + BACKSLASH;
-    else if (lessThanEscaped(cs, i)) out += "<U+003C>";
+    else if (lessThanWritten(cs, i)) out += "<U+003C>";
     else if (c === " " && spaces >= 3) out += escapeChar(c);
     else out += e[i] ? escapeChar(c) : c;
   });
@@ -191,13 +221,16 @@ export class NotJson extends Error {
   override readonly name = "NotJson";
 }
 
-/** A JSON string with the code points `escapes` decides on written as `\uXXXX`. */
+/**
+ * A JSON string with the code points `escapes` decides on, and a `<` that would begin a boundary
+ * tag, written as `\uXXXX` (as the MCP renderer writes JSON, 05 §5).
+ */
 function jsonString(s: string): string {
   const cs = Array.from(s);
   const e = escapes(cs, (c) => c === '"' || c === BACKSLASH);
   const body = cs
     .map((c, i) => {
-      if (e[i]) {
+      if (e[i] || lessThanEscaped(cs, i)) {
         return Array.from({ length: c.length }, (_, k) => c.charCodeAt(k))
           .map((u) => `${BACKSLASH}u${u.toString(16).padStart(4, "0")}`)
           .join("");

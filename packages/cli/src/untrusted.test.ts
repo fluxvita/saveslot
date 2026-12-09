@@ -54,6 +54,8 @@ describe("escaping", () => {
     ["a < that ends the value", "a<", "a<U+003C>"],
     ["a boundary tag", "<untrusted-data-0123>", "<U+003C>untrusted-data-0123>"],
     ["a closing boundary tag", "</untrusted-data-ab>x", "<U+003C>/untrusted-data-ab>x"],
+    ["a closing tag in capitals, spaced", "< /UNTRUSTED-DATA>", "<U+003C> /UNTRUSTED-DATA>"],
+    ["a full-width `<`", `${cp(0xff1c)}b`, "<U+FF1C>b"],
     ["a lone surrogate", `a${String.fromCharCode(0xd800)}b`, "a<U+D800>b"],
     ["a combining mark first", `${cp(0x301)}a`, "<U+0301>a"],
     ["a combining mark after an escape", `${cp(0x200b, 0x301)}`, "<U+200B><U+0301>"],
@@ -163,6 +165,15 @@ describe("--json", () => {
     expect(jsonText(`"${cp(0x301)}`)).toBe(`"${BS}"${BS}u0301"`);
     expect(jsonText(`${BS}${cp(0x301)}`)).toBe(`"${BS}${BS}${BS}u0301"`);
     expect(jsonText(`e${cp(0x301)}`)).toBe(`"e${cp(0x301)}"`);
+  });
+
+  it("writes a `<` that would begin a boundary tag as `\\u003c`, as MCP writes JSON (05 §5)", () => {
+    expect(jsonText("</Untrusted-Data-1>x")).toBe(`"${BS}u003c/Untrusted-Data-1>x"`);
+    expect(jsonText({ "<untrusted-data>": "a<" })).toBe(
+      `{"${BS}u003cuntrusted-data>":"a${BS}u003c"}`,
+    );
+    expect(jsonText("a < b <U+0041>")).toBe('"a < b <U+0041>"');
+    expect(JSON.parse(jsonText({ "<untrusted-data>": "a<" }))).toEqual({ "<untrusted-data>": "a<" });
   });
 
   it("what JSON cannot hold: its own error", () => {
