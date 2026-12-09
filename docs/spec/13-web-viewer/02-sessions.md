@@ -10,7 +10,7 @@ A **web session** is the third kind of credential ([`../04-contract.md`](../04-c
 |---|---|---|
 | User session | The user | Everything |
 | Connection | The connection | According to scope and slot range |
-| **Web session** | The user | The operations listed one by one in the "What it does" table of [`README.md`](README.md); not the operations that need re-verification, such as issuing a connection, widening a slot range, changing a slot policy and export |
+| **Web session** | The user | The operations listed one by one in the "What it does" table of [`README.md`](README.md); issuing a connection, widening a slot range, changing a slot policy and export it can only start, and they are executed after a confirmation ([`04-reverification.md`](04-reverification.md)) |
 
 - Reads, writes, confirmations and conflict decisions are all recorded under the **user principal**; `via` in events is still `call`, and the event format does not change.
 - A web session is valid only on the viewer origin and only for `/web/…`; `/v1` still accepts only a user session or connection token in `Authorization`.
@@ -64,7 +64,8 @@ The path of `/web/…` is `/web` followed by the same `/v1` path (for example `P
 | Authentication | Only a web session; a request carrying `Authorization` is always refused, the two are never both accepted |
 | 401 | No OAuth `WWW-Authenticate` and no protected resource metadata; the body gives the login address, as `GET /web/session` does |
 | Operations allowed | The set of operations of §1 |
-| Operations outside the set | 403, `insufficient_scope`, `required_scope: "user_session"`; no `WWW-Authenticate` challenge |
+| Operations that need re-verification | Not executed; a pending confirmation is recorded, and the answer is 403 `reverification_required` ([`04-reverification.md`](04-reverification.md) §3) |
+| The other operations outside the set | 403, `insufficient_scope`, `required_scope: "user_session"`; no `WWW-Authenticate` challenge |
 | Operations the contract gives "only to a user session" | For those inside the set, a web session meets this requirement |
 | The "caller" of idempotency | The user principal the web session belongs to (the same caller as this user's user session); the other rules of section 14 of the contract hold as before. **The set of operations and "cannot change the query part" are checked before the idempotency record is looked up**: otherwise a web session resending a key a user session used, with the same content, could replay the result of an operation it cannot do |
 | `Idempotency-Key`, `X-Task-Id` | Accepted, as on `/v1` |
@@ -78,12 +79,13 @@ Local mode differs further; see [`03-local-access.md`](03-local-access.md).
 
 ## 4. Storage
 
-The control database gets a new set of tables, "web", with a format version of its own (a `web_format` row in `control_meta`, from 1), upgraded by "The control database's upgrade" ([`../02-architecture.md`](../02-architecture.md) §5, §8). Later features (re-verification, sharing, public links) each add tables by a step, and the format number goes up by one with each:
+The control database gets a new set of tables, "web", with a format version of its own (a `web_format` row in `control_meta`, now 2: format 1 has only the first two tables, and the three tables of re-verification are added by format 2), upgraded by "The control database's upgrade" ([`../02-architecture.md`](../02-architecture.md) §5, §8). Later features (re-verification, sharing, public links) each add tables by a step, and the format number goes up by one with each:
 
 | Table | Content |
 |---|---|
 | `web_sessions` | The hash of the web session token → the user, the login it was derived from (the login ID; for external login, the platform session ID as well), the one-time code it was exchanged for, the instants it was established and expires. Indexed by user, by login and by platform session ID. The CSRF token is not stored (§2.2) |
 | `web_codes` | The hash of a one-time code → the user, that login (the login ID and the platform session ID), `code_challenge`, the expiry instant, whether it has been used |
+| `web_confirmations`, `web_confirmation_forms`, `web_downloads` | Re-verification: pending confirmations, the confirm page's form tokens, the export's download tokens ([`04-reverification.md`](04-reverification.md) §7) |
 
 Local mode has no control database: web sessions and one-time codes are only in the service process's memory, and are lost when the service restarts.
 
@@ -122,4 +124,4 @@ interface WebSession {
 }
 ```
 
-**The viewer is trimmed by capability**: the same viewer runs on local, self-hosted and hosted deployments, and decides what to show only from `mode` and `features`, never by which deployment it is. What this deployment cannot do is not shown; where there is an equivalent way, the viewer offers it.
+**The viewer is trimmed by capability**: the same viewer runs on local, self-hosted and hosted deployments, and decides what to show only from `mode` and `features`, never by which deployment it is. What this deployment cannot do is not shown; where there is an equivalent way, the viewer offers it (the confirm page and `saveslot approve`, [`04-reverification.md`](04-reverification.md)).

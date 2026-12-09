@@ -453,7 +453,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 ## 4. 命令清单
 
-全局参数：`--home <目录>`（主目录，缺省 `~/.saveslot`：配置、凭证、本机服务的运行目录与套接字都在它下面）、`--profile <名字>`、`--json`（输出契约的结构化结果，见第 6 节）、`--limit` / `--cursor`（分页，同契约）、`--untrusted-tags`（6.4）。服务组命令（`init`、`start`、`stop`、`status`、`service`、`doctor`、`config`、`mcp`，4.1、4.2）只管本机，全局参数里只收 `--home`，给了别的是用法错误；它们也没有 `--json` 输出。`server …` 只取环境变量（4.1），不收全局参数。`--yes`（非交互式确认，见第 5 节）不是全局参数，只有要确认的命令收它：`setup`、`slot remove`、`connections revoke`、`pending resolve`、`delete apply`、`delete cancel`、`export`、`import`；`saveslot delete --source … --yes` 缺绑定令牌，按 5.4 拒绝（退出码 8）；别的命令给了是用法错误。`saveslot --version`（单独使用）打印这个 saveslot 的版本并退出 0：与服务在 `/health` 报的、`saveslot start` 比较的、`saveslot status` 写作"这个 saveslot"的是同一个版本；不连服务。`saveslot --help` 打印用法。"出现于"列对应第 7 节的实现步骤。
+全局参数：`--home <目录>`（主目录，缺省 `~/.saveslot`：配置、凭证、本机服务的运行目录与套接字都在它下面）、`--profile <名字>`、`--json`（输出契约的结构化结果，见第 6 节）、`--limit` / `--cursor`（分页，同契约）、`--untrusted-tags`（6.4）。服务组命令（`init`、`start`、`stop`、`status`、`service`、`doctor`、`config`、`mcp`，4.1、4.2）只管本机，全局参数里只收 `--home`，给了别的是用法错误；它们也没有 `--json` 输出。`server …` 只取环境变量（4.1），不收全局参数。`--yes`（非交互式确认，见第 5 节）不是全局参数，只有要确认的命令收它：`setup`、`slot remove`、`connections revoke`、`pending resolve`、`delete apply`、`delete cancel`、`export`、`import`、`approve`；`saveslot delete --source … --yes` 缺绑定令牌，按 5.4 拒绝（退出码 8）；别的命令给了是用法错误。`saveslot --version`（单独使用）打印这个 saveslot 的版本并退出 0：与服务在 `/health` 报的、`saveslot start` 比较的、`saveslot status` 写作"这个 saveslot"的是同一个版本；不连服务。`saveslot --help` 打印用法。"出现于"列对应第 7 节的实现步骤。
 
 `saveslot <命令> --help` 只打印这条命令的用法行与全局参数：两个词的命令按第一个词，如 `saveslot pending show --help` 列出 `pending` 的几行；`setup --help` 写它自己的各个参数（3.3），`policy set --help` 另写 `--undo-revoke-others` 管什么、不管什么（4.3）；服务组命令各有自己的一段（4.1、4.2）。不是命令的词带 `--help` 时打印全部命令。
 
@@ -500,7 +500,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | `SAVESLOT_RATE_LIMIT` | 按租户限流：每个租户每分钟最多的请求数，正整数；设为 0 与不设都是关 | 不设：关（自部署默认关，[`02-architecture.md`](02-architecture.md) §9） |
 | `SAVESLOT_RATE_BURST` | 限流的突发容量：一个租户一次最多连着发多少个请求，正整数；限流关着时不起作用 | 等于 `SAVESLOT_RATE_LIMIT` |
 | `SAVESLOT_IDENTITY_ISSUER` | 外部登录：签发身份声明与退出令牌的平台，两者的 `iss` 须与它相同（`aud` 须是 `SAVESLOT_PUBLIC_URL`）；身份声明必须带 `sid`，两者的核法见 [`02-architecture.md`](02-architecture.md) §12；平台的退出通知发到 `/oauth/identity/logout`（[`05-surfaces.md`](05-surfaces.md) 第 15 节「退出登录」），查发起登录的客户端问 `/oauth/identity/client`（同节「发起登录的客户端」）。三个 `SAVESLOT_IDENTITY_*` 要么全设、要么全不设（只有空白的值算没设）：全设时身份提供者是外部登录，全不设时是内置本地账户（[`02-architecture.md`](02-architecture.md) §12「身份提供者」）；只设了一部分按写法不对处理，报错写明缺了哪几个。自部署不用设 | 不设：内置本地账户 |
-| `SAVESLOT_IDENTITY_LOGIN_URL` | 外部登录：平台的登录地址，浏览器登录时被送到这里，只带 `state`。必须是 `https://`；只有主机是回环地址时才收 `http://` | 不设 |
+| `SAVESLOT_IDENTITY_LOGIN_URL` | 外部登录：平台的登录地址，浏览器登录时被送到这里，只带 `state`；重新验证时另带 `prompt=login`，平台要让人真的再登录一次，并在身份声明里给出 `auth_time`（[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §4）。必须是 `https://`；只有主机是回环地址时才收 `http://` | 不设 |
 | `SAVESLOT_IDENTITY_KEYS_FILE` | 外部登录：平台的公钥文件，JWK Set（`{"keys": [...]}`），每把是带 `kid` 的 Ed25519 公钥。与 `SAVESLOT_HANDLE_KEY_FILE` 一样核对：跟随符号链接之后是普通文件，本进程读得到，"其他人"（other）没有任何权限位，不核对属主，组可读也可以；不是这样就拒绝启动；文件里有私钥（`d`）时也拒绝启动，报错写明原因：平台的签名私钥只该在平台上。要换公钥，就换掉这个文件再重启 | 不设 |
 | `SAVESLOT_SHUTDOWN_DRAIN` | 下线的摘除等待：收到终止信号之后照常处理请求的秒数（这期间 `/ready` 已回 503，见上面 `server start`），0 到 3600 的整数；0 表示不等 | `10` |
 | `SAVESLOT_SHUTDOWN_TIMEOUT` | 下线的在途上限：摘除等待之后，等进行中的请求做完至多多少秒，0 到 3600 的整数；到时仍未结束的连接被关闭；0 表示不等、直接关闭 | `30` |
@@ -623,6 +623,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | 命令 | 做什么 |
 |---|---|
 | `saveslot open [<路径>]` | 经 `POST /v1/web/open` 取得查看界面的地址并在浏览器里打开（`<路径>` 如 `/artifacts/ar_…`）。本机模式：服务在需要时打开查看界面的回环监听，地址带一次性码。服务器模式（`--profile`）：地址是 `SAVESLOT_WEB_ORIGIN` 加路径，不带码，登录在浏览器里做；部署没打开查看界面时退出码 4。只能用用户会话，设了 `SAVESLOT_TOKEN` 时拒绝。`--print` 只打印地址、不打开浏览器：多用户的机器上用它，地址不进任何进程参数。规则见 [`13-web-viewer/03-local-access.md`](13-web-viewer/03-local-access.md) |
+| `saveslot approve [<cf_…>]` | 不带 ID 时列出从查看界面发起、等待确认的操作；带 ID 时显示参数，问一次再执行（标准输入是终端时给了 `--yes` 也照样问）。`--reject` 拒绝，`--reject-all` 拒绝全部；非交互式下要 `--yes`；导出必须写到 `-o <文件>`，可加 `--encrypt`。只能用用户会话。规则见 [`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §5 |
 
 ### 4.8 审计、导出、导入、校验
 
@@ -742,7 +743,7 @@ runs r_01JC… 整行删除：date 只来自这句话
 |---|---|
 | 标准输入是终端，没给 `--yes` | 展示内容后提问 |
 | 标准输入不是终端，没给 `--yes` | 不提问、不执行，退出码 8，提示先用 `saveslot pending show --json` / `saveslot delete preview --json` 取内容与绑定令牌、再带 `--yes` 执行（提示里不打印令牌） |
-| 给了 `--yes` | 不提问；但改变数据的确认类命令必须同时给出绑定令牌：`saveslot pending resolve` 要 `--item-ver`，删除只能用 `saveslot delete apply <dc_…>`（`saveslot delete --source … --yes` 拒绝）；`saveslot delete cancel`、`saveslot connections revoke`、`saveslot connections slots` 只要 `--yes` |
+| 给了 `--yes` | 不提问；但改变数据的确认类命令必须同时给出绑定令牌：`saveslot pending resolve` 要 `--item-ver`，删除只能用 `saveslot delete apply <dc_…>`（`saveslot delete --source … --yes` 拒绝）；`saveslot delete cancel`、`saveslot connections revoke`、`saveslot connections slots` 只要 `--yes`。例外：`saveslot approve` 在标准输入是终端时照样展示并提问，`--yes` 只在非交互式下起作用（[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §5） |
 
 **非交互式确认允许，理由**：saveslot 不区分确认出自人还是 Agent（[`02-architecture.md`](02-architecture.md) §3），交互式提问也挡不住能操作终端的程序，加一个"我真的确定"之类的额外标志不提供任何保证，只增加步骤。真正的保证是内容绑定：脚本必须先 `saveslot pending show --json` / `saveslot delete preview --json` 拿到令牌，执行的就是交付给它的那一份。CLI 保证不了脚本看了内容，只保证执行的版本与交付的一致、内容变了就不执行。所以本机的用户会话也能以非交互方式确认 slot 策略 `undo_revoke_others` 要用户会话的事项：能跑命令行的 Agent 用它就能确认。这个键护的是经 MCP 与连接实例做事的 Agent，不护拿到了用户的 shell 的 Agent（8.3「边界如实写明」）。
 
@@ -865,7 +866,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 
 其余操作（读、`resolve` 各类型、`delete`、`schema_draft`）连接实例按 scope 也能做，用户会话全都能做。例外是 slot 策略 `undo_revoke_others` 为 `user_confirms` 时，事项详情的 `user_session_only` 列出的确认与处理：会去掉别的主体写下的值的撤回、撤销的 `confirm`，以及效果相同的 `take_candidate`、`take_previous`、已标记事项的 `revoke`，只有用户会话能做（契约「待处理事项」）；`reject`、`keep_effective`、`keep` 连接实例照旧能做。
 
-网页查看界面的网页会话（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)）主体是用户，先发布的范围里只能做 Artifact 的操作；完整的设计里，它能做上表里的 `connections.revoke`、`connections.update`（改名与收窄 slot 范围）、`slots.remove`、`reads.list`；`connections.issue`、放宽 slot 范围的 `connections.update`、`policy.set`、`export` 要先在查看界面之外重新验证，在那之前它做不了；其余几项它不提供。
+网页查看界面的网页会话（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)）主体是用户，先发布的范围里只能做 Artifact 的操作；完整的设计里，它能做上表里的 `connections.revoke`、`connections.update`（改名与收窄 slot 范围）、`slots.remove`、`reads.list`；`connections.issue`、放宽 slot 范围的 `connections.update`、`policy.set`、`export` 它只能发起，要在查看界面之外确认之后才执行（服务器模式在确认页，两种模式都可用 `saveslot approve`，[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md)）；其余几项它不提供。
 
 **边界如实写明**：本地的用户会话凭证是本机文件，与当前系统用户同权限的程序——包括有 shell 的 Agent——能读到它，也能直接运行 `saveslot`；saveslot 防不住这一类程序，与它们能直接读写数据目录是同一个边界（[`02-architecture.md`](02-architecture.md) §10）。上表的限制挡住的是只经 MCP / HTTP 接入的 Agent。要让某个 Agent 碰不到这些操作，就不给它访问 `~/.saveslot/` 的 shell 权限。
 
