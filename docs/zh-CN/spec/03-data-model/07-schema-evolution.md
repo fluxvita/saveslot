@@ -171,7 +171,7 @@
 
 | 层级 | 键 | 谁写 | 说明 |
 |---|---|---|---|
-| slot | `slot`、`base_version`、`timezone`、`description`（可选）、`rename_to`（可选） | Agent | `description` 是这个 slot 记什么、必要时写它不记什么，可以不写，不写就是没有；写了就不能为空（空串、全是空白报 `description_missing`），其余规则与表的说明相同；新建 slot 时写的说明随 `create_slot` 一起，不单列一项改动；草稿是全文，之前有说明、这一份没写，就是去掉说明。`timezone` 决定 `date` 的自然日语义，是一个 IANA 时区名：`UTC`，或"区域/地点"的写法（至少一个 `/`，如 `Asia/Shanghai`、`Etc/GMT+8`）；别名也可以用，照原样记；偏移量（`+08:00`）与没有 `/` 的短名（`CST`）不收；`rename_to` 给 slot 改名 |
+| slot | `slot`、`base_version`、`timezone`、`description`（可选）、`rename_to`（可选） | Agent | `description` 是这个 slot 记什么、必要时写它不记什么，可以不写，不写就是没有；写了就不能为空（空串、全是空白报 `description_missing`），其余规则与表的说明相同；新建 slot 时写的说明随 `create_slot` 一起，不单列一项改动；草稿是全文，之前有说明、这一份没写，就是去掉说明。`timezone` 决定 `date` 的自然日语义，是一个 IANA 时区名：`UTC`，或"区域/地点"的写法（至少一个 `/`，如 `Asia/Shanghai`、`Etc/GMT+8`）；别名也可以用，照原样记；偏移量（`+08:00`）与没有 `/` 的短名（`CST`）不收；`timezone` 可以不写，不写就是时区未知，报 `timezone_unknown`（04-contract），调用方可以补上它知道的时区再交；`tables` 可以为空：slot 可以先不建表、之后再加，有派生表时要有基础表给它读；`rename_to` 给 slot 改名 |
 | 表 | `name`、`id`、`kind`（`base` / `derived`）、`description`（必填）、`aliases`（可选）、`time` | Agent，`id` 由 saveslot 回填 | `time.type`：`none` / `event` / `state`；`aliases` 见下方「别名」 |
 | 事件类表 | `time: {type: "event", field: "<字段>"}` | Agent | 指定发生时间字段（`date` 或 `zoned_datetime`），这个字段须必填：每一行都有发生时间 |
 | 状态类表 | `time: {type: "state", granularity: "date" \| "instant"}`、`entity_key`（可选，字段名数组，如 `["category"]`） | Agent | 生效区间由 saveslot 管理，不作为字段出现；`entity_key` 是可选的自然键，列出的字段须必填；键字段不随业务时间变化，键唯一是全时间唯一（见「时间 · 按 `entity_key` 写入」） |

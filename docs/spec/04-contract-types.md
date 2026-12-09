@@ -2318,7 +2318,7 @@ type ValidationDetailCode =
   | "key_not_applicable"            // a key or its value is used on an inapplicable type or table (such as min on a text field, entity_key on a table that is not a state table, a ref.target that does not match the time type of the target table)
   | "out_of_bounds"                 // a value is out of bounds: min greater than max, beyond the range of the type, scale not within 0–12, too many items or too long
   | "duplicate_entry"               // a repeated item in the same list: a repeated enum value, the same field twice in a key list, one field in two together groups
-  | "timezone_unknown";             // the slot's timezone is not a recognized time zone name
+  | "timezone_unknown";             // the slot's time zone is unknown: timezone left out, or not a recognized name
 ```
 
 The accompanying fields of each error code:
