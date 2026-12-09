@@ -1043,7 +1043,8 @@ const giverStates = (
      * `span/existence/<k>`, or a deletion's or cancellation's restatement of it) is `applied`, and
      * its interval states the day on the side facing the cell (the cell ends where the gap starts,
      * or starts where it ends). Kept unless that block or the head's `ops/<i>/valid` is listed by a
-     * deletion still pending confirmed after the giving.
+     * deletion still pending confirmed after the giving. Only a cut of the revoke's: the cell's item
+     * was recorded before the revoke.
      */
     const revokeCut = async (at: number, c: EndCellRow): Promise<Giving> => {
       if (day === null || c.field_id === "existence") return "none";
@@ -1096,6 +1097,9 @@ const giverStates = (
         if (last === undefined || last.status !== "applied" || last.valid === null) continue;
         const v = JSON.parse(last.valid) as { from?: string; to?: string };
         if (v[side] !== day) continue;
+        // The revoke cut the cell only if the cell's item was recorded before it: a later write's
+        // cell meets the day because another write's end is there, not the revoke's cut.
+        if (!(c.src_event !== null && Number(c.src_event) < Number(last.event))) continue;
         const listed =
           (await listedAfter(Number(last.gseq), last.gpath, Number(last.op))) ||
           (await listedAfter(Number(last.head), `ops/${last.i ?? 0}/valid`, Number(last.op)));
