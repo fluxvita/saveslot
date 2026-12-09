@@ -114,7 +114,7 @@ async function said(text: string): Promise<string> {
     async (tx) =>
       (
         await tx.query<{ source_id: string }>(
-          `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+          `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
            WHERE c.path = 'text' AND c.body LIKE $1`,
           [`%${text}%`],
         )
@@ -154,13 +154,14 @@ const backup = async () => (await live.store.read((tx) => readTail(tx)))?.seq ??
 async function putBack(upto: number): Promise<TenantStore> {
   await put.reset();
   const { events, content } = await live.store.read(async (tx) => ({
-    events: (await tx.query("SELECT * FROM events WHERE seq <= $1 ORDER BY seq", [upto])).rows,
-    content: (await tx.query("SELECT * FROM content WHERE seq <= $1 ORDER BY seq, path", [upto]))
-      .rows,
+    events: (await tx.query("SELECT * FROM log_events WHERE seq <= $1 ORDER BY seq", [upto])).rows,
+    content: (
+      await tx.query("SELECT * FROM log_content WHERE seq <= $1 ORDER BY seq, path", [upto])
+    ).rows,
   }));
   await put.store.write(async (tx) => {
-    await insertRows(tx, "events", events);
-    await insertRows(tx, "content", content);
+    await insertRows(tx, "log_events", events);
+    await insertRows(tx, "log_content", content);
     await applyEvents(tx, await readEvents(tx, 1, upto));
   });
   await anchor.advanceHighWater(TENANT, await backup());
@@ -437,7 +438,7 @@ describe("a confirmation this version refuses on the restored log", () => {
         async (tx) =>
           (
             await tx.query<{ source_id: string }>(
-              `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+              `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
                WHERE c.path = 'text' AND c.body LIKE '%again at work%'`,
             )
           ).rows[0]?.source_id as string,
