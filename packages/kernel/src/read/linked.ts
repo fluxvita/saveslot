@@ -178,6 +178,15 @@ function point(
 export function linkedRange(params: Obj, named: NamedTable, now: Instant): LinkedRange {
   const t = named.table as CompiledLinkedTable;
   const zone = named.slot.timezone;
+  // The evaluation time, as for any table (read/params.ts): with no time condition the default
+  // window ends there, as `sql`'s does at its `at` (04-contract «读外部只读表»).
+  let evaluated = now;
+  if (has(params, "at")) {
+    const v = get(params, "at");
+    const p = typeof v === "string" ? parseDateTime(v, "UTC", false) : undefined;
+    if (p === undefined || !p.ok || p.assumed) throw invalid("malformed", "at");
+    evaluated = instantText(p.epochMs) as Instant;
+  }
   const during = has(params, "valid_during");
   const at = has(params, "valid_at");
   if (during && at) throw invalid("mutually_exclusive", "valid_during");
@@ -209,7 +218,7 @@ export function linkedRange(params: Obj, named: NamedTable, now: Instant): Linke
       ...told(),
     };
   }
-  return linkedWindow(t, now, zone);
+  return linkedWindow(t, evaluated, zone);
 }
 
 /** The linked table as a base table, for the parameter checks shared with base tables. */

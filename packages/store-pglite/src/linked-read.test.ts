@@ -412,6 +412,22 @@ describe("query of a linked table", () => {
   );
 
   it(
+    "at moves the default window's end, as in sql; malformed, refused",
+    async () => {
+      await read({ table: "sleep", at: "2026-12-01T03:00:00Z" });
+      expect(asked[0].range).toEqual({
+        from: "2026-11-17T03:00:00.000Z",
+        to: "2026-12-01T03:00:00.000Z",
+      });
+      expect(await refused(read({ table: "sleep", at: "2026-12-01T03:00:00" }))).toMatchObject({
+        code: "invalid_argument",
+        detail: { reason: "malformed", param: "at" },
+      });
+    },
+    T,
+  );
+
+  it(
     "valid_during's end is not in it: a row at its start is read, one at its end is not",
     async () => {
       const r = await read({

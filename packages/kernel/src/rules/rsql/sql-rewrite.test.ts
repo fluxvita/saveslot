@@ -558,3 +558,32 @@ describe("what `sql` reads as another form is executed as that form (11 «时间
     ]);
   });
 });
+
+describe("a linked table in sql: its rows one parameter, however many references", () => {
+  const sleep = {
+    id: "t90",
+    name: "sleep",
+    kind: "linked",
+    description: "nights, from the watch",
+    link: { provider: "channels", target: "watch/sleep", structure_version: "1" },
+    time: { type: "event", field: "f1" },
+    fields: [
+      { id: "f1", name: "start_at", type: "zoned_datetime", description: "when it began" },
+      { id: "f2", name: "minutes", type: "integer", description: "how long" },
+    ],
+  };
+  const slot = () => health({ tables: [...health().tables, sleep as never] });
+  const rows = [{ f_f1: "2026-12-05T15:30:00.000Z", f_f2: "380" }];
+
+  it("two references, one jsonb parameter of the rows", () => {
+    const a = analysed(
+      `SELECT (SELECT count(*) FROM health.sleep FOR VALID_TIME FROM '2026-12-01T00:00:00+08:00' TO '2026-12-08T00:00:00+08:00') AS a,
+              (SELECT sum(minutes) FROM health.sleep) AS b`,
+      [],
+      [slot()],
+    );
+    const r = rewriteSql({ ...a, call: call({}), linked: new Map([["t90", rows]]) });
+    const given = r.main.params.filter((p) => p === JSON.stringify(rows));
+    expect(given).toHaveLength(1);
+  });
+});

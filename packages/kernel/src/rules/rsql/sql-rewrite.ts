@@ -187,6 +187,15 @@ class Book {
     this.list.push(v);
     return `CAST($${this.list.length} AS ${type})`;
   }
+  readonly #once = new Map<string, string>();
+  /** One parameter however many times it is used, by `key`: a linked table's rows, passed once. */
+  once(key: string, v: () => SqlValue, type: "jsonb"): string {
+    const had = this.#once.get(key);
+    if (had !== undefined) return had;
+    const made = this.add(v(), type);
+    this.#once.set(key, made);
+    return made;
+  }
 }
 
 /** The type a parameter is cast to. */
@@ -403,7 +412,9 @@ export function rewriteSql(input: RewriteInput): Rewritten {
               : type === "zoned_datetime"
                 ? "timestamptz"
                 : "text";
-    const data = book.add(JSON.stringify(rows), "jsonb");
+    // One parameter for the table's rows, whatever the number of its references: up to the
+    // statement's 16 MiB, not that many times over.
+    const data = book.once(`linked ${t.id}`, () => JSON.stringify(rows), "jsonb");
     const text = `SELECT ${cols.map((x) => `"f_${x.id}" AS ${quoteIdent(x.name)}`).join(", ")} FROM jsonb_to_recordset(${data}) AS "x"(${cols.map((x) => `"f_${x.id}" ${held(x.type)}`).join(", ")})`;
     const clause = f.time;
     if (t.time.type !== "event") return text;
