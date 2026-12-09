@@ -196,6 +196,17 @@ const added = (s: PgliteTenantStore) =>
           WHERE table_schema = 'public' AND table_name = 'pending_items' ORDER BY ordinal_position`,
       )
     ).rows.map((r) => r.c),
+    /**
+     * `pending_items`' columns in their order, each with its type, nullability and default, to
+     * compare an upgraded store with one created in format 6 column by column.
+     */
+    items: (
+      await tx.query<{ c: string; ty: string; n: string; d: string | null }>(
+        `SELECT column_name AS c, data_type AS ty, is_nullable AS n, column_default AS d
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'pending_items' ORDER BY ordinal_position`,
+      )
+    ).rows,
   }));
 
 /** `pending_items`' columns as a store created in format 6 has them. */
@@ -305,6 +316,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
           requestKey: ["key"],
           entityKeys: [],
           itemColumns: ITEM_COLUMNS.filter((c) => c !== "other_writer"),
+          items: back.items,
         });
         // Nothing of part 7 either: no new column, no new table.
         expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
@@ -372,6 +384,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
           deletion: back.deletion,
           requestKey: ["key"],
           itemColumns: ITEM_COLUMNS,
+          items: back.items,
         });
         // Nothing of the whole-slot deletion either, the part after this one.
         expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
@@ -397,7 +410,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
   );
 
   it(
-    "an item open before the step: pending_items gets other_writer last, the item reads it false, replay gives the same",
+    "an item open before the step: pending_items gets other_writer last, column by column as a store made in format 6, the item reads it false, replay gives the same",
     async () => {
       const { dir, s } = await made([MEALS]);
       await w(s, [meal({ day: "2026-11-01", note: "noodles" })]);
@@ -405,6 +418,8 @@ describe("the step from format 5 to 6 on a store with data", () => {
       expect(again.pending).toEqual([
         expect.objectContaining({ type: "flagged", reason: "duplicate_keys" }),
       ]);
+      const fresh = await added(s);
+      expect(fresh.itemColumns).toEqual(ITEM_COLUMNS);
       await toFormat5(s);
 
       const t = await current().open(ref(dir));
@@ -413,6 +428,9 @@ describe("the step from format 5 to 6 on a store with data", () => {
         const now = await added(t);
         expect(now.format).toBe(F);
         expect(now.itemColumns).toEqual(ITEM_COLUMNS);
+        // Column by column, as a store created in format 6 has them: the order, and other_writer's
+        // type, NOT NULL and default.
+        expect(now.items).toEqual(fresh.items);
         const items = await t.read(
           async (tx) =>
             (
@@ -483,6 +501,7 @@ describe("a tombstone in a format 5 log", () => {
           requestKey: ["key"],
           entityKeys: [],
           itemColumns: ITEM_COLUMNS.filter((c) => c !== "other_writer"),
+          items: back.items,
         });
         expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
         const stretches = await after.read((tx) =>
