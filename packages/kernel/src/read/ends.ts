@@ -143,6 +143,10 @@ function rowEndWithheld(
     const v = vote(mine, revokes, p, start, bySide);
     if (v !== undefined) votes.push(v);
   }
+  // `bySide` (whether the stretch is listed): where any field's own item has an end at P, those
+  // fields alone decide, not a revoke's gap or the items with no cell; where none has, the point
+  // decides (03-deletion «版本表»).
+  if (bySide) return votes.length > 0 ? votes.every((x) => x) : rowEndWithheld(t, cells, p, start);
   // Existence: a revoke's own end, where the stretch meets its gap; where the gap's end there is not
   // the revoke's own, the existence a write-back restored up to it (`restoreVotes`).
   if (p !== null) {
