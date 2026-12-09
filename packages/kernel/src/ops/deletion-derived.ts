@@ -9,6 +9,7 @@
 // rows reach on the state they left and appends the derived writes to that operation.
 
 import type {
+  CompiledDerivedTable,
   CompiledSchema,
   PartitionId,
   PrincipalId,
@@ -22,6 +23,7 @@ import type { BlockAddress } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import { continueOperation, type NewEvent, type PreparedOperation } from "../log/index.ts";
 import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
+import { derivedLayout } from "../rules/rsql/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
 
@@ -126,26 +128,41 @@ export async function refreshDerivedAround(
   return { last: more, derived };
 }
 
+/** What a deletion lists of the derived writes, and the groups whose key it clears. */
+export interface DerivedListed {
+  readonly positions: readonly BlockAddress[];
+  /**
+   * The partitions whose holding `key` block it lists (the mapping cleared with the deletion), by
+   * their derived table: the preview's `group_keys_cleared`.
+   */
+  readonly cleared: readonly { readonly table: string; readonly partition: PartitionId }[];
+}
+
 /**
  * The derived blocks a deletion lists (09 §5.7 «key 块什么时候列入位置列表», `checksum`):
- * - the `key` block holding the mapping of each partition the deletion empties (`emptied`), when
- *   its own read set holds a contribution taken away;
  * - for each `write.derived` whose read set holds a contribution taken away (a deleted contribution
  *   on a table it reads, at or before its `read_pos`): its `checksum`, and its `key` unless that
- *   holds its partition's mapping (one a switch superseded, or a later registration).
- * A block removed already is not listed; one another pending deletion lists is (§1.1: each lists its
- * own in full). Read before the deletion is appended: none of its own derived writes are here.
+ *   holds its partition's mapping (one a switch superseded, or a later registration);
+ * - the `key` block holding a partition's mapping, by the first deletion that meets the three
+ *   conditions: (1) after it the group has no rows, emptied by it or empty before it; (2) it takes
+ *   away a contribution on a table the holder reads, at any position; (3) the holder's own read set
+ *   holds a contribution taken away, by it or by an earlier deletion not withdrawn. One a deletion
+ *   not withdrawn lists already is not listed again.
+ * A block removed already is not listed; a `checksum`, or a `key` not holding its mapping, another
+ * pending deletion lists is (§1.1: each lists its own in full). Read before the deletion is appended
+ * (its trial rolled back): none of its own derived writes are here. `refreshed`: the partitions its
+ * derived writes are for, and whether each is emptied by it.
  */
 export async function derivedPositions(
   tx: ReadTx,
   input: {
     readonly bases: readonly BaseCitations[];
     readonly deleted: ReadonlySet<string>;
-    readonly emptied: readonly PartitionId[];
+    readonly refreshed: readonly { readonly partition: PartitionId; readonly emptied: boolean }[];
     /** The derived tables the slot's current version stores (not computed at read time). */
-    readonly current: ReadonlySet<string>;
+    readonly current: readonly CompiledDerivedTable[];
   },
-): Promise<BlockAddress[]> {
+): Promise<DerivedListed> {
   // The earliest contribution taken away on each base table.
   const earliest = new Map<string, number>();
   for (const b of input.bases) {
@@ -161,14 +178,35 @@ export async function derivedPositions(
     );
     for (const x of r.rows) reached.set(Number(x.derived_seq), x.partition_id as PartitionId);
   }
-  const partitions = [...new Set([...reached.values(), ...input.emptied])];
+  // The groups with no rows after the deletion (condition 1): those it empties, and those of a
+  // current derived table reading a table it takes from that have a mapping and no row now, unless
+  // its derived writes give them one.
+  const refreshed = new Map(input.refreshed.map((w) => [w.partition, w.emptied]));
+  const empty = new Set(input.refreshed.flatMap((w) => (w.emptied ? [w.partition] : [])));
+  for (const t of input.current) {
+    if (!t.rule.depends_on.some((d) => earliest.has(d.table))) continue;
+    const l = derivedLayout(t);
+    const r = await tx.query<{ partition_id: string }>(
+      `SELECT pt.partition_id FROM partitions pt
+       WHERE pt.derived_table_id = $1 AND pt.group_key IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM "${l.table}" d WHERE d.${l.partition} = pt.partition_id)`,
+      [t.id],
+    );
+    for (const x of r.rows) {
+      const p = x.partition_id as PartitionId;
+      if (refreshed.get(p) !== false) empty.add(p);
+    }
+  }
+  const partitions = [...new Set([...reached.values(), ...empty])];
   // Each partition's holder: its latest `write.derived` with a `key` block, while the partition has
   // a mapping (a switch gives up those of a group its new rule has no rows for: §5.7 "新规则下没有
   // 行的分区不再有映射"; a mapping cleared at expiry has none).
   const holders = new Map<PartitionId, number>();
+  const tableOf = new Map<PartitionId, string>();
   // The partitions whose derived table the current version no longer stores (the draft dropped
   // it): their mappings stay in `partitions` until their blocks are removed, and no write of the
   // current version registers them again.
+  const stored = new Set(input.current.map((t) => t.id as string));
   const gone = new Set<PartitionId>();
   if (partitions.length > 0) {
     const h = await tx.query<{ partition_id: string; derived_seq: unknown; table_id: string }>(
@@ -181,7 +219,8 @@ export async function derivedPositions(
     );
     for (const x of h.rows) {
       holders.set(x.partition_id as PartitionId, Number(x.derived_seq));
-      if (!input.current.has(x.table_id)) gone.add(x.partition_id as PartitionId);
+      tableOf.set(x.partition_id as PartitionId, x.table_id);
+      if (!stored.has(x.table_id)) gone.add(x.partition_id as PartitionId);
     }
   }
   const candidates = new Map<string, BlockAddress>();
@@ -193,20 +232,31 @@ export async function derivedPositions(
     // partition: nothing registers it again, so it is not kept for a group with rows again.
     if (holders.get(partition) !== seq || gone.has(partition)) add(seq, "key");
   }
-  // The holding key of a group the deletion empties, when the holding write's read set holds a
-  // deleted contribution, this deletion's or an earlier one's not withdrawn (03-deletion
-  // «由源数据派生出的内容»: "持有它的那一次的来源被删除、且分组因删除变空时清除", not both in the
-  // same deletion): a holder registered from rows no deletion takes away is not listed. An earlier
-  // deletion's reach is read off the holder's read set itself (`readsTakenEarlier`), not off its
-  // `checksum`: a holder written after that deletion was never reached by it.
-  const emptiedHolders = input.emptied.flatMap((p) => holders.get(p) ?? []);
-  const readTakenEarlier = await readsTakenEarlier(tx, emptiedHolders);
-  for (const partition of input.emptied) {
+  // The holding key of a group with no rows after the deletion (03-deletion «由源数据派生出的内容»:
+  // "持有它的那一次的来源被删除、且分组已没有行时清除"), when the deletion takes away a contribution on
+  // a table the holder reads (condition 2, at any position: `readsTaken`) and the holder's read set
+  // holds one taken away, by it (`reached`) or by an earlier deletion not withdrawn (condition 3:
+  // `readsTakenEarlier`, read off the holder's read set itself, not off its `checksum`: a holder
+  // written after that deletion was never reached by it). A holder registered from rows no
+  // deletion takes away is not listed.
+  const emptyHolders = [...empty].flatMap((p) => {
+    const holder = holders.get(p);
+    return holder === undefined || gone.has(p) ? [] : [holder];
+  });
+  const readTaken = await readsTaken(tx, emptyHolders, [...earliest.keys()]);
+  const readTakenEarlier = await readsTakenEarlier(tx, emptyHolders);
+  const listedAlready = await keysListed(tx, emptyHolders);
+  const clears = new Map<number, PartitionId>();
+  for (const partition of empty) {
     const holder = holders.get(partition);
-    if (holder === undefined) continue;
-    if (reached.has(holder) || readTakenEarlier.has(holder)) add(holder, "key");
+    if (holder === undefined || gone.has(partition)) continue;
+    if (!readTaken.has(holder) || listedAlready.has(holder)) continue;
+    if (reached.has(holder) || readTakenEarlier.has(holder)) {
+      add(holder, "key");
+      clears.set(holder, partition);
+    }
   }
-  if (candidates.size === 0) return [];
+  if (candidates.size === 0) return { positions: [], cleared: [] };
   // Only the blocks there and not removed, one event at a time (few: the derived writes reached).
   const present = new Set<string>();
   for (const seq of new Set([...candidates.values()].map((c) => c.seq))) {
@@ -217,7 +267,36 @@ export async function derivedPositions(
     );
     for (const x of there.rows) present.add(`${seq} ${x.path}`);
   }
-  return [...candidates.entries()].filter(([k]) => present.has(k)).map(([, v]) => v);
+  return {
+    positions: [...candidates.entries()].filter(([k]) => present.has(k)).map(([, v]) => v),
+    cleared: [...clears]
+      .filter(([holder]) => present.has(`${holder} key`))
+      .map(([, partition]) => ({ table: tableOf.get(partition) as string, partition })),
+  };
+}
+
+/** Of the derived writes `seqs`, those that read one of `tables` (any `read_pos`). */
+async function readsTaken(
+  tx: ReadTx,
+  seqs: readonly number[],
+  tables: readonly string[],
+): Promise<Set<number>> {
+  if (seqs.length === 0 || tables.length === 0) return new Set();
+  const r = await tx.query<{ derived_seq: unknown }>(
+    "SELECT DISTINCT derived_seq FROM derived_reads WHERE derived_seq = ANY($1) AND base_table_id = ANY($2)",
+    [seqs, tables] as never,
+  );
+  return new Set(r.rows.map((x) => Number(x.derived_seq)));
+}
+
+/** Of the derived writes `seqs`, those whose `key` block a deletion not withdrawn lists. */
+async function keysListed(tx: ReadTx, seqs: readonly number[]): Promise<Set<number>> {
+  if (seqs.length === 0) return new Set();
+  const r = await tx.query<{ seq: unknown }>(
+    "SELECT DISTINCT seq FROM pending_blocks WHERE seq = ANY($1) AND path = 'key'",
+    [seqs] as never,
+  );
+  return new Set(r.rows.map((x) => Number(x.seq)));
 }
 
 /**

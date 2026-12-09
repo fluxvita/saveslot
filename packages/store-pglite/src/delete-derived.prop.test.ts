@@ -5,8 +5,10 @@
 // deletion:
 //
 // - the derived blocks it lists are those the reference works out from the log before it: the
-//   holding `key` of each partition it empties, and the `checksum` (and a `key` no longer holding
-//   its mapping) of each derived write whose read set holds a contribution it takes away;
+//   holding `key` of each partition with no rows after it (emptied by it, or empty before it
+//   through a revoke, a correction or an earlier deletion) under the three conditions of 09 §5.7,
+//   and the `checksum` (and a `key` no longer holding its mapping) of each derived write whose read
+//   set holds a contribution it takes away;
 // - the derived table is the rule over the base rows as they now are;
 // - the mappings (`partitions`) are those the log's derived writes leave.
 //
@@ -45,6 +47,7 @@ import {
   derivedBlocksListed,
   groupsOf,
   keysDue,
+  keysListedNow,
   keyText,
   mappingsOf,
   type SimpleRule,
@@ -81,6 +84,32 @@ const MEALS = {
   ],
 };
 const COURSES = ["starter", "main"];
+/** A second base table, and a derived table reading it alone: a deletion there reaches the derived
+ * tables without taking from a table the meals' holders read (09 §5.7 condition 2). */
+const DRINKS = {
+  name: "drinks",
+  kind: "base",
+  description: "one row per drink",
+  time: { type: "event", field: "date" },
+  fields: [
+    { name: "date", type: "date", required: true, description: "the day" },
+    { name: "kcal", type: "integer", required: true, description: "energy" },
+  ],
+};
+const DRINKS_DAILY = {
+  name: "drinks_daily",
+  kind: "derived",
+  description: "energy from drinks per day",
+  rule: {
+    sql: "SELECT date, sum(kcal) AS total FROM drinks GROUP BY date",
+    time_dependency: "bucketed",
+  },
+  fields: [
+    { name: "date", description: "the day" },
+    { name: "total", description: "energy from drinks that day" },
+  ],
+};
+const DRINKS_RULE: SimpleRule = { by: "date", agg: "sum", of: "kcal" };
 const dailyOf = (sql: string, by: string) => ({
   name: "daily",
   kind: "derived",
@@ -115,6 +144,7 @@ type RuleName = keyof typeof RULES;
 
 type Step =
   | { readonly kind: "meal"; readonly day: number; readonly course: number; readonly kcal: number }
+  | { readonly kind: "drink"; readonly day: number; readonly kcal: number }
   | { readonly kind: "correct"; readonly pick: number; readonly kcal: number }
   | { readonly kind: "revoke"; readonly pick: number }
   | { readonly kind: "switch"; readonly to: RuleName }
@@ -193,10 +223,16 @@ const baseRows = async () =>
     kcal: r.values.kcal,
     course: r.values.course,
   }));
-/** The derived table: group key text → total. */
-const derivedNow = async (by: string) =>
+/** The drinks as they now are. */
+const drinkRows = async () =>
+  ((await query(s.store, ctx(), { table: "drinks" } as never)) as Any).rows.map((r: Any) => ({
+    date: r.values.date,
+    kcal: r.values.kcal,
+  }));
+/** A derived table (`daily` by default): group key text → total. */
+const derivedNow = async (by: string, table = "daily") =>
   new Map<string, string>(
-    ((await query(s.store, ctx(), { table: "daily" } as never)) as Any).rows.map((r: Any) => [
+    ((await query(s.store, ctx(), { table } as never)) as Any).rows.map((r: Any) => [
       keyText([r.values[by]]),
       String(r.values.total),
     ]),
@@ -352,10 +388,16 @@ const seen = {
   /** The kinds refused, at the preview and at a cancellation. */
   refusedKinds: [] as string[],
 };
-/** The derived table's ID (the slot's second table: `t2`). */
+/** The derived tables' IDs (the slot's second and fourth tables). */
 const dailyId = "t2";
+const drinksDailyId = "t4";
 
-async function run(plan: readonly Step[]): Promise<void> {
+/**
+ * Runs `plan`; for each deletion confirmed, the `key` blocks of derived writes it lists (their
+ * seqs), checked against the reference.
+ */
+async function run(plan: readonly Step[]): Promise<number[][]> {
+  const keysListedBy: number[][] = [];
   await s.reset();
   minute = 0;
   const dir = mkdtempSync(join(tmpdir(), "saveslot-delete-derived-prop-"));
@@ -367,19 +409,21 @@ async function run(plan: readonly Step[]): Promise<void> {
         slot: "diet",
         base_version: null,
         timezone: "UTC",
-        tables: [MEALS, dailyOf(RULES.all.sql, "date")],
+        tables: [MEALS, dailyOf(RULES.all.sql, "date"), DRINKS, DRINKS_DAILY],
       },
     });
     const c = (await catalog(s.store, ctx(), { level: "schema", slot: "diet" })) as Any;
     expect(c.document.tables.find((t: Any) => t.name === "daily").id).toBe(dailyId);
+    expect(c.document.tables.find((t: Any) => t.name === "drinks_daily").id).toBe(drinksDailyId);
     let ruleName: RuleName = "all";
     let rule: SimpleRule = RULES.all.rule;
     let sv = 1;
     let n = 0;
-    /** Each write's operation, its row and whether its source is deleted. */
-    const writes: { op: number; row: string; ver: string; deleted: boolean }[] = [];
-    /** Each row's version now, and the rows revoked. */
+    /** Each write's operation, its table, its row and whether its source is deleted. */
+    const writes: { op: number; table: string; row: string; ver: string; deleted: boolean }[] = [];
+    /** Each row's version now and its table, and the rows revoked. */
     const verOf = new Map<string, string>();
+    const tableOfRow = new Map<string, string>();
     const revoked = new Set<string>();
     /** The deletions confirmed and still pending, each with the writes it took away. */
     const pendingDeletions: { id: string; writes: (typeof writes)[number][] }[] = [];
@@ -418,8 +462,30 @@ async function run(plan: readonly Step[]): Promise<void> {
             },
           ],
         })) as Any;
-        writes.push({ op: r.seq, row: r.ops[0].target.row, ver: r.ops[0].ver, deleted: false });
+        writes.push({
+          op: r.seq,
+          table: "meals",
+          row: r.ops[0].target.row,
+          ver: r.ops[0].ver,
+          deleted: false,
+        });
         verOf.set(r.ops[0].target.row, r.ops[0].ver);
+        tableOfRow.set(r.ops[0].target.row, "meals");
+      } else if (st.kind === "drink") {
+        const r = (await write(s.store, ctx(), {
+          sv,
+          evidence: [{ kind: "user_message", text: `drink ${++n}` }],
+          ops: [{ intent: "insert", table: "drinks", set: { date: DAYS[st.day], kcal: st.kcal } }],
+        })) as Any;
+        writes.push({
+          op: r.seq,
+          table: "drinks",
+          row: r.ops[0].target.row,
+          ver: r.ops[0].ver,
+          deleted: false,
+        });
+        verOf.set(r.ops[0].target.row, r.ops[0].ver);
+        tableOfRow.set(r.ops[0].target.row, "drinks");
       } else if (st.kind === "revoke") {
         const live = [...verOf.keys()].filter((row) => !revoked.has(row));
         const row = live[st.pick % Math.max(live.length, 1)];
@@ -428,7 +494,7 @@ async function run(plan: readonly Step[]): Promise<void> {
           await write(s.store, ctx(), {
             sv,
             evidence: [{ kind: "user_message", text: `revoke ${++n}` }],
-            ops: [{ intent: "revoke", table: "meals", row, ver: verOf.get(row) }],
+            ops: [{ intent: "revoke", table: tableOfRow.get(row), row, ver: verOf.get(row) }],
           });
           revoked.add(row);
           seen.revoked++;
@@ -445,7 +511,7 @@ async function run(plan: readonly Step[]): Promise<void> {
           r = await write(s.store, ctx(), {
             sv,
             evidence: [{ kind: "user_message", text: `correction ${++n}` }],
-            ops: [{ intent: "correct", table: "meals", row: w.row, set: { kcal: st.kcal } }],
+            ops: [{ intent: "correct", table: w.table, row: w.row, set: { kcal: st.kcal } }],
           });
         } catch (e) {
           // A row revoked, or one a deletion removed: skipped as the operation refuses it.
@@ -453,7 +519,7 @@ async function run(plan: readonly Step[]): Promise<void> {
           continue;
         }
         if (r.ops?.[0]?.ver !== undefined) {
-          writes.push({ op: r.seq, row: w.row, ver: r.ops[0].ver, deleted: false });
+          writes.push({ op: r.seq, table: w.table, row: w.row, ver: r.ops[0].ver, deleted: false });
           verOf.set(w.row, r.ops[0].ver);
         }
       } else if (st.kind === "switch") {
@@ -507,12 +573,11 @@ async function run(plan: readonly Step[]): Promise<void> {
         const log = await derivedLog(before);
         const maps = mappingsOf(log.entries);
         const holders = new Map<string, number>();
-        const partitionOfKey = new Map<string, string>();
         for (const t of maps.values())
-          for (const [partition, m] of t) {
-            holders.set(partition, m.holder);
-            partitionOfKey.set(m.key, partition);
-          }
+          for (const [partition, m] of t) holders.set(partition, m.holder);
+        /** Each derived table's mappings: group key text → partition. */
+        const partitionOfKey = (table: string) =>
+          new Map([...(maps.get(table) ?? new Map())].map(([partition, m]) => [m.key, partition]));
         const groupsBefore = groupsOf(rule, await baseRows());
         const receipt = (await confirmDeletion(s.store, anchor, ctx(), {
           binding: p.binding as DeletionBinding,
@@ -526,15 +591,22 @@ async function run(plan: readonly Step[]): Promise<void> {
         pendingDeletions.push({ id: receipt.deletion.id as string, writes: chosen });
         seen.deletions++;
         const groupsAfter = groupsOf(rule, await baseRows());
+        const drinkGroupsAfter = groupsOf(DRINKS_RULE, await drinkRows());
         const emptiedKeys = [...groupsBefore.keys()].filter((k) => !groupsAfter.has(k));
         seen.emptied += emptiedKeys.length;
+        // Every group with a mapping and no rows after the deletion: emptied by it, or before it.
+        const empty = [
+          ...[...partitionOfKey(dailyId)].filter(([k]) => !groupsAfter.has(k)),
+          ...[...partitionOfKey(drinksDailyId)].filter(([k]) => !drinkGroupsAfter.has(k)),
+        ].map(([, partition]) => partition);
         const expected = derivedBlocksListed({
           writes: log.written,
           takenAway: await takenAwayBy(chosen.map((w) => w.op)),
           takenEarlier: await takenAwayBy(earlier),
           holders,
-          emptied: emptiedKeys.flatMap((k) => partitionOfKey.get(k) ?? []),
-          current: new Set([dailyId]),
+          empty,
+          keysListed: keysListedNow(log.entries),
+          current: new Set([dailyId, drinksDailyId]),
         });
         const listed = (
           await rows(
@@ -544,8 +616,14 @@ async function run(plan: readonly Step[]): Promise<void> {
           )
         ).map((x) => `${Number(x["seq"])} ${x["path"]}`);
         expect(new Set(listed)).toEqual(expected);
-        // The derived table is the rule over the base rows now.
+        keysListedBy.push(
+          listed
+            .flatMap((x) => (x.endsWith(" key") ? [Number(x.split(" ")[0])] : []))
+            .sort((a, b) => a - b),
+        );
+        // The derived tables are their rules over the base rows now.
         expect(await derivedNow(rule.by)).toEqual(groupsAfter);
+        expect(await derivedNow("date", "drinks_daily")).toEqual(drinkGroupsAfter);
       }
       // The mappings are those the log's derived writes leave; each write has a `key` exactly
       // when the reference says one is due.
@@ -568,6 +646,7 @@ async function run(plan: readonly Step[]): Promise<void> {
     await scratch.reset();
     const r = await reconcileLog({ live: s.store, scratch: scratch.store });
     expect(r.mismatches).toEqual([]);
+    return keysListedBy;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -690,6 +769,59 @@ describe("deletions on a table a derived table reads, against the reference eval
       { kind: "revoke", pick: 0 },
       { kind: "delete", picks: [1] },
     ]);
+    // The shapes 09 §5.7's three conditions add, fixed, against the reference. A group already
+    // empty (its meal revoked) when the holder's own source is deleted: its key listed then.
+    const [alreadyEmpty] = (
+      await run([
+        { kind: "meal", day: 0, course: 0, kcal: 500 },
+        { kind: "revoke", pick: 0 },
+        { kind: "delete", picks: [0] },
+      ])
+    ).slice(-1);
+    expect(alreadyEmpty).toHaveLength(1);
+    // A group the deletion's own derived writes fill again: over 100 only, two meals on the second
+    // before the holder of the first; the holder corrected to 50 empties the first; deleting the
+    // correction's source with one of the second's meals brings the first back over the line. Its
+    // key is not listed (condition 1), though the holder's read set holds the second's meal; the
+    // second keeps a row.
+    expect(
+      await run([
+        { kind: "switch", to: "over100" },
+        { kind: "meal", day: 1, course: 0, kcal: 400 },
+        { kind: "meal", day: 1, course: 1, kcal: 300 },
+        { kind: "meal", day: 0, course: 0, kcal: 500 },
+        { kind: "correct", pick: 2, kcal: 50 },
+        { kind: "delete", picks: [3, 0] },
+      ]),
+    ).toEqual([[]]);
+    // Condition 2 on another table: the holder's source deleted first (the second meal keeps the
+    // group), the second meal revoked, then one of two drinks on the same day deleted. The deletion
+    // reaches the drinks' derived table (whose group keeps a row), the meals' group is empty and its
+    // holder's read set holds a deletion, but it takes nothing from meals: no key is listed.
+    expect(
+      await run([
+        { kind: "meal", day: 0, course: 0, kcal: 500 },
+        { kind: "meal", day: 0, course: 0, kcal: 300 },
+        { kind: "delete", picks: [0] },
+        { kind: "revoke", pick: 1 },
+        { kind: "drink", day: 0, kcal: 120 },
+        { kind: "drink", day: 0, kcal: 80 },
+        { kind: "delete", picks: [1] },
+      ]),
+    ).toEqual([[], []]);
+    // Listed again after a cancellation: the group emptied by a revoke, the holder's source
+    // deleted (its key listed), that deletion cancelled, the same source deleted again: the next
+    // deletion meeting the three conditions lists the same key.
+    const [listedFirst, listedAgain] = await run([
+      { kind: "meal", day: 0, course: 0, kcal: 500 },
+      { kind: "meal", day: 1, course: 0, kcal: 300 },
+      { kind: "revoke", pick: 0 },
+      { kind: "delete", picks: [0] },
+      { kind: "cancel", pick: 0 },
+      { kind: "delete", picks: [0] },
+    ]);
+    expect(listedFirst).toHaveLength(1);
+    expect(listedAgain).toEqual(listedFirst);
     // Seed 4's counterexample: a deletion cancelled, its row corrected twice, then deleted again.
     // The row was written after the earlier (cancelled) deletion: this version refuses the second
     // deletion at its preview (`ops_after_deletion`), and the property skips it, counted.
@@ -704,7 +836,9 @@ describe("deletions on a table a derived table reads, against the reference eval
     ]);
     expect(seen.refusedKinds.slice(refusedBefore)).toEqual(["preview:ops_after_deletion"]);
     await fc.assert(
-      fc.asyncProperty(steps, (plan) => run(plan)),
+      fc.asyncProperty(steps, async (plan) => {
+        await run(plan);
+      }),
       {
         numRuns: RUNS,
         ...(SEED !== undefined ? { seed: SEED } : {}),

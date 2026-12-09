@@ -405,12 +405,12 @@ function previewOf(
   });
   const byFirst = <T extends { seq?: Seq; item?: unknown }>(xs: T[]) => xs.slice(0, LIST_LIMIT);
   // The derived values the deletion changes (03-deletion «预览与回执要写明的内容»: "重算多少个派生
-  // 值"), counted as a write's receipt counts them; and the groups it empties whose key is text.
+  // 值"), counted as a write's receipt counts them; and the groups whose key it clears (their
+  // holding `key` block listed: emptied by it, or empty before it) where the key is text.
   const derivedChanges = derivedChangesOf(plan.derived ?? [], plan.schema, "").length;
   const cleared = new Map<string, number>();
-  for (const w of plan.derived ?? []) {
-    if (!w.target.emptied) continue;
-    const t = plan.schema.tables.find((x) => x.id === w.target.table);
+  for (const k of plan.keysCleared ?? []) {
+    const t = plan.schema.tables.find((x) => x.id === k.table);
     if (t === undefined || t.kind !== "derived" || t.rule.scope.kind === "tenant") continue;
     const keys = t.rule.scope.key;
     if (!t.fields.some((f) => keys.includes(f.id) && f.type === "text")) continue;
@@ -1173,15 +1173,13 @@ export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<Delet
   const extra = await derivedPositions(tx, {
     bases: plan.bases,
     deleted: plan.deleted,
-    emptied: derived.filter((w) => w.target.emptied).map((w) => w.target.partition),
-    current: new Set(
-      plan.schema.tables.flatMap((t) => (t.kind === "derived" ? [t.id as string] : [])),
-    ),
+    refreshed: derived.map((w) => ({ partition: w.target.partition, emptied: w.target.emptied })),
+    current: plan.schema.tables.flatMap((t) => (t.kind === "derived" ? [t] : [])),
   });
   const seen = new Set(plan.positions.map((p) => `${p.seq} ${p.path}`));
   const positions = [
     ...plan.positions,
-    ...extra.filter((p) => !seen.has(`${p.seq} ${p.path}`)),
+    ...extra.positions.filter((p) => !seen.has(`${p.seq} ${p.path}`)),
   ].sort((a, b) => a.seq - b.seq || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const affected = {
     ...plan.affected,
@@ -1192,7 +1190,14 @@ export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<Delet
       checksum: w.checksum?.checksum ?? null,
     })),
   };
-  return { ...plan, positions, derived, affected, hash: affectedHash(affected) };
+  return {
+    ...plan,
+    positions,
+    derived,
+    keysCleared: extra.cleared,
+    affected,
+    hash: affectedHash(affected),
+  };
 }
 
 /**

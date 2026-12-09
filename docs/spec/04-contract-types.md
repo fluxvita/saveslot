@@ -946,7 +946,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   /** Items that will be superseded because of the deletion. */
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
-  /** Derived tables whose group key comes from a free-text field: when a group becomes empty because of the deletion, the key value is cleared with it. */
+  /** Derived tables whose group key comes from a free-text field: when the holder's source is deleted and the group has no rows after the deletion (emptied by it, or already empty), the key value is cleared with it. */
   group_keys_cleared?: Array<{ table: TableName; count: number }>;
   /** Rows that still reference a row / entity that will be deleted as a whole row: they stay unchanged, and later reads carry a dangling_ref flag. At most 50, with a total given separately. */
   dangling_refs: Array<{ target: TargetRef; field: FieldName; to: TargetRef }>;
