@@ -2783,12 +2783,16 @@ class Replay {
   recordLatest(by: string, cancelled?: string): void {
     const groups = new Map<string, Item[]>();
     // The replay's items only: an undo still awaiting confirmation gives no item here, so a block
-    // a deletion restates for it (`awaitingWritten`, awaiting) is not added to the history. Under
-    // an index its write gave, that changes nothing this evaluator gives: the index lands by its
-    // write-time block (`assignIndices`). Under an index its write did not give, a later
-    // cancellation would not list that index as dropped nor count it as used; but such a deletion
-    // numbers the (event, target) anew, which this version refuses (07-scope
-    // «0.4.0 起提供的隐私删除»: `item_numbered_anew`), so no history compared with the kernel has one.
+    // a deletion restates for it (`awaitingWritten`, awaiting) is not added to the history, nor an
+    // index of it a deletion restates as dropped (one that merges two of its items into one).
+    // Under an index its write gave, that changes nothing this evaluator gives while no deletion
+    // carried out has removed the write-time block: the index lands by that block
+    // (`assignIndices`), and a dropped entry is skipped there anyway (`latestBlocks`). Once one has,
+    // `assignIndices` falls back to the block as last given, which the history lacks here. Under
+    // an index its write did not give, a later cancellation would not list that index as dropped
+    // nor count it as used; but such a deletion numbers the (event, target) anew, which this
+    // version refuses (07-scope «0.4.0 起提供的隐私删除»: `item_numbered_anew`), so no history
+    // compared with the kernel has one.
     for (const x of this.items) {
       const key = etKey(x.event, x.target);
       groups.set(key, [...(groups.get(key) ?? []), x]);
@@ -3765,9 +3769,13 @@ function cancelDeletion(
     // prevent this, it is not protected either), every item in effect before the cancellation,
     // and not so without this deletion. Kept when, besides, a baseline write saw a version not
     // earlier than the operation from which every item has been in effect (`effectiveSince`).
-    // Only a write or a revoke is kept: an undo's write-back is not, the undo goes back to what
-    // the replay without this deletion gives it (07-scope «0.4.0 起提供的撤回删除»: `kept_effective`
-    // is always empty in this version).
+    // Only a write or a revoke is kept here, as the kernel's `keptBy` has it: an undo's
+    // write-back goes back with the cancellation. The specification has not settled whether an
+    // undo's write-back is kept in effect (03-deletion «撤回与宽限期» counts an undo as a write);
+    // it is settled before the refusal below is lifted. In this version the rule does not show: a
+    // cancellation is refused whole when an affected row was written or decided on after the
+    // deletion (07-scope «0.4.0 起提供的撤回删除»: `ops_after_deletion`), so `kept_effective` is
+    // always empty, for an undo's write-back as for any write.
     const writer = ops.find((o) => o.event === event);
     const madeEffective =
       (writer?.kind === "write" || writer?.kind === "revoke") &&
