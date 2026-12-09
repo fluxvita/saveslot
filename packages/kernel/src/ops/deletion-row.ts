@@ -119,6 +119,13 @@ export interface RowInputs {
     readonly fromCancelled: ReadonlySet<string>;
     /** The blocks the other pending deletions list, by `"<seq> <path>"`. */
     readonly listed: ReadonlySet<string>;
+    /**
+     * The items (`${event}/${target}/${k}`) the cancellation restates whatever their judgement (09
+     * §5.9 «哪些项要重述» item 1): a pending deletion lists a restatement of the item without
+     * giving the item again, as the deletion being cancelled took it away when that one was
+     * confirmed. The cancellation brings it back; its last given block is not the one listed.
+     */
+    readonly returning: ReadonlySet<string>;
   };
 }
 
@@ -190,6 +197,30 @@ export function rowInputs(
   // An event's restatements that can be read: decoded from its blocks with their `k`, the block
   // named by each, so that the filter goes by the block itself.
   const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
+  // Left out, such an item is restated only when its judgement differs from the block before the
+  // one listed; it is restated whatever its judgement (09 §5.9 «哪些项要重述» item 1): an item
+  // the deletion being cancelled took away when a later pending deletion was confirmed, that one
+  // listing a restatement of it without giving it again.
+  const returning = new Set<string>();
+  const cancelled = cancelling === undefined ? undefined : byId.get(cancelling);
+  if (cancelled !== undefined) {
+    const itemKey = (x: Restatement) => `${x.item.event}/${x.item.target}/${x.item.k}`;
+    for (const r of decoded) {
+      if (r.kind !== "deletion") continue;
+      const d = byId.get(idOf(r));
+      if (d === undefined || stateOf(d) !== "pending" || d.seq < cancelled.seq) continue;
+      const own = new Set(r.restated.map(itemKey));
+      const listed = new Set(r.positions.map((x) => `${x.seq} ${x.path}`));
+      for (const e of prior.events) {
+        for (const { k, restatement: x } of restatementBlocks(ctx, e.blocks)) {
+          if (!listed.has(`${e.header.seq} restated/${k}`) || !rowSeqs.has(x.item.event)) continue;
+          if (own.has(itemKey(x))) continue;
+          if (!cancelled.deleted.has(`${x.item.event}/${x.item.target}`)) continue;
+          returning.add(itemKey(x));
+        }
+      }
+    }
+  }
   const readable = (r: DeletionRecord | CancellationRecord): readonly Restatement[] => {
     if (unreadable.size === 0) return r.restated;
     const e = eventAt.get(r.event);
@@ -234,7 +265,13 @@ export function rowInputs(
     keptEffective,
     touchedBy,
     ...(cancelling !== undefined
-      ? { cancelling: { ...cancellingOf(decoded, byId, cancelling, onRow), listed: unreadable } }
+      ? {
+          cancelling: {
+            ...cancellingOf(decoded, byId, cancelling, onRow),
+            listed: unreadable,
+            returning,
+          },
+        }
       : {}),
   };
 }
@@ -245,7 +282,7 @@ function cancellingOf(
   byId: ReadonlyMap<string, PriorDeletion>,
   id: string,
   onRow: (r: readonly Restatement[]) => Restatement[],
-): Omit<NonNullable<RowInputs["cancelling"]>, "listed"> {
+): Omit<NonNullable<RowInputs["cancelling"]>, "listed" | "returning"> {
   const item = (r: Restatement) => `${r.item.event}/${r.item.target}/${r.item.k}`;
   const cancelledBefore = (r: DeletionRecord) =>
     r.id === id || byId.get(r.id)?.state === "cancelled";

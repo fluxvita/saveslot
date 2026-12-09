@@ -1943,6 +1943,62 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  it.runIf(isState)(
+    "a cancellation restates an item it brings back that a pending deletion listed a restatement of (fixed sample)",
+    async () => {
+      // Seed 777777: f2 = 1 from 10-01 (#1, S10); f2 = 9 from 11-03 seen before #1, a candidate
+      // (#2, S20); f2 = 2 from 11-01 to the next change (#3, S30), open as written; an undo of #3
+      // (#4), whose write-back rests on #3. D1 deletes S10: #2 takes effect, #3 is restated over
+      // [11-01, 11-03). D2 deletes S30: #3 is gone, #4 dropped. D3 deletes S20 and lists D1's
+      // restatement of #3 without restating #3, absent then. Cancelling D2 brings #3 back over
+      // [11-01, ...) (no next change with S10 and S20 deleted), the same as its block as written;
+      // the cancellation restates it even so (09 §5.9 «哪些项要重述» item 1), or the store would
+      // read D1's [11-01, 11-03).
+      await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S1"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-11-03" }, to: { mode: "open" } },
+            fields: { f2: { value: "9", sources: ["S1"], explicit: false } },
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 20,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
+            fields: { f2: { value: "2", sources: ["S5"], explicit: false } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "undo",
+            op: 40,
+            event: 41,
+            target: 30,
+            includeLater: false,
+            seen: 30,
+            acknowledge: ["overwrite"],
+          },
+        ] as unknown as Op[],
+        [] as never,
+        [0, 592855937, 78835632],
+        0,
+      );
+    },
+  );
+
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     await fc.assert(
       fc.asyncProperty(
