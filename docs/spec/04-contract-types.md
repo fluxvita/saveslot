@@ -436,6 +436,7 @@ interface CatalogParams extends CommonParams {
   draft?: DraftId;
   tables?: TableName[];          // table: required, 1–10 tables
   limit?: number;                // list only: default 50, maximum 200 (counted in tables)
+  include_profiles?: boolean;    // list only: each table of the page with its profile, as the table level gives it; default false
   cursor?: Cursor;
 }
 
@@ -448,7 +449,8 @@ interface CatalogList extends CommonResult, PageResult {
     description?: UntrustedText;                 // the slot's description (the schema document's slot-level description); not given when there is none
     migration?: MigrationStatus;                 // while a migration is in progress
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
-    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[] }>;
+    /** profile: only with include_profiles, as CatalogTables' profile; never for a linked table or a derived table computed when read. */
+    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
 }
 

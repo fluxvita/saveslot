@@ -165,6 +165,8 @@ export interface CatalogParams extends CommonParams {
   tables?: TableName[];
   /** list only: default 50, at most 200 (tables). */
   limit?: number;
+  /** list only: each table with its `profile`, as `table` gives it. Default false. */
+  include_profiles?: boolean;
   cursor?: Cursor;
 }
 
@@ -185,6 +187,8 @@ export interface CatalogList extends CommonResult, PageResult {
       kind: TableKind;
       description: UntrustedText;
       aliases?: UntrustedText[];
+      /** With `include_profiles`: as `CatalogTable.profile`, and absent where that is. */
+      profile?: CatalogTable["profile"];
     }>;
   }>;
 }

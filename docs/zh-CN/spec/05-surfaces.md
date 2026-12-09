@@ -23,7 +23,7 @@
 
 | 工具 | 读 / 写 | 对应操作（contract） | 所需 scope | 第一版 |
 |---|---|---|---|---|
-| `saveslot_catalog` | 读 | `catalog` | `saveslot.read` | 开 |
+| `saveslot_catalog` | 读 | `catalog`（不暴露 `include_profiles`） | `saveslot.read` | 开 |
 | `saveslot_query` | 读 | `query` | `saveslot.read` | 开 |
 | `saveslot_sql` | 读 | `sql`（不暴露 `cursor`） | `saveslot.read` | 开 |
 | `saveslot_history` | 读 | `history` | `saveslot.read` | 开 |
@@ -53,6 +53,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 |---|---|---|
 | `write` 的 op 级 `acknowledge` | **不暴露** | 高影响按写入结果判断，模型在写入之前看不到会被覆盖的段；一律走"待确认 → `saveslot_resolve`"，回执把被覆盖的段写清楚，方便模型转述给用户后再确认 |
 | 证据段上的 `level` | **不暴露**，级别只由证据 `kind` 推出 | 级别只在字面命中时参与裁决，覆盖它在 MCP 侧几乎没有作用 |
+| `catalog`（`list`）的 `include_profiles` | **不暴露** | 它是给客户端首页一次取全各表行数用的；这一版 MCP 工具不加参数，免得每个宿主的工具清单都变长。要不要给 agent，随目录工具下一次的设计再定 |
 | `history`、`sources` 的模式 | 两者的 `inputSchema` 都是平的参数表：`mode` 是一个平的参数，各模式的参数都是可选参数（`history` 只有 `table` 必填），哪个模式必须带、只能带哪个参数写在各参数的说明里（9.1）；配错由服务器拒绝。任何工具的 `inputSchema` 顶层都不用 `oneOf`、`anyOf`、`allOf`、`if`、`not` | 模式与参数配错是最常见的参数错误；配错时报 `invalid_argument`（缺了该模式的参数是 `missing`，带了别的模式的参数是 `mode_mismatch`，后者给出该模式完整的示例）。顶层的多选一不能用：有的宿主在调用前按 schema 裁剪参数，把每个分支的 `properties` 当作封闭的，删掉分支里没列的参数，`table` 也会被删掉 |
 | 看不到 schema 时的写法 | 服务器把下面几种参数读成 schema 里的写法，其余照收到的处理：`saveslot_sql` 没给 `sql` 而语句放在 `query` 里时，当作 `sql`；`saveslot_query`、`saveslot_history` 的表分成 `slot` 与 `table` 两个参数给出、`table` 不带 slot 时，合成 `slot.table`；只给 `slot` 时把它当作表名（`slot.table` 或不带 slot 的表名都行）；`table` 已带 slot 而 `slot` 是同一个 slot 时去掉 `slot`，是别的 slot 时照旧拒绝。得出的表名与任何表名一样解析：不带 slot 的表名只有一个可见 slot 有时读它，几个 slot 都有时报 `ambiguous_table` 并列出全部候选，不替模型挑 | 宿主延迟加载工具时，模型只看到工具名就调用，参数照别处的习惯写，这是被拒调用里的一大类。只读意思不会两样的几种。只在 MCP：HTTP 的调用方是照文档写的程序 |
 | `sql` 的 `cursor` | 不暴露；按结果预算截断，提示缩小条件 | 聚合结果翻页的意义不大 |
@@ -819,8 +820,8 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 
 | 端点 | 操作 | 查询参数 / 请求体 | 所需 scope | 成功状态码 |
 |---|---|---|---|---|
-| `GET /v1/slots` | `catalog`（`list`） | `limit`、`cursor` | `saveslot.read` | 200 |
-| `GET /v1/slots/{slot}` | `catalog`（`list`，只看这个 slot） | `limit`、`cursor` | `saveslot.read` | 200 |
+| `GET /v1/slots` | `catalog`（`list`） | `limit`、`cursor`、`include_profiles`（`true` 时每张表带 `profile`） | `saveslot.read` | 200 |
+| `GET /v1/slots/{slot}` | `catalog`（`list`，只看这个 slot） | `limit`、`cursor`、`include_profiles`（同 `GET /v1/slots`） | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/schema` | `catalog`（`schema`） | `draft` | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables/{table}`、`GET /v1/tables/{table}` | `catalog`（`table`，一张表） | — | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables` | `catalog`（`table`，多张表） | `tables`（必填，最多 10 张） | `saveslot.read` | 200 |

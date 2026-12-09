@@ -437,6 +437,7 @@ interface CatalogParams extends CommonParams {
   draft?: DraftId;
   tables?: TableName[];          // table：必填，1–10 张
   limit?: number;                // 只对 list：默认 50，上限 200（按表计）
+  include_profiles?: boolean;    // 只对 list：本页每张表带 profile，与 table 档同一口径；默认 false
   cursor?: Cursor;
 }
 
@@ -449,7 +450,8 @@ interface CatalogList extends CommonResult, PageResult {
     description?: UntrustedText;                 // slot 的说明（schema 文档 slot 一级的 description）；没有时不给
     migration?: MigrationStatus;                 // 迁移进行中时
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
-    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[] }>;
+    /** profile：只在 include_profiles 时给，与 CatalogTables 的 profile 相同；外部只读表、读时计算的派生表没有。 */
+    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
 }
 

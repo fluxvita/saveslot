@@ -503,6 +503,24 @@ describe("a linked table listed with another entry for it", () => {
   );
 });
 
+describe("catalog's list with include_profiles", () => {
+  it(
+    "a linked table listed with no profile (its rows are its provider's); a base table with its own",
+    async () => {
+      await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [RUNS, SLEEP] });
+      const r = (await catalog(s.store, ctx(), { include_profiles: true })) as Any;
+      const tables = r.slots[0].tables;
+      expect(tables.find((t: Any) => t.table === "runs")).toMatchObject({ profile: { rows: 0 } });
+      const sleep = tables.find((t: Any) => t.table === "sleep");
+      expect(sleep.kind).toBe("linked");
+      expect(sleep).not.toHaveProperty("profile");
+      // The provider is not asked for a list.
+      expect(asked).toEqual(["sleep-v1"]);
+    },
+    T,
+  );
+});
+
 describe("a linked table in a slot that has one already, and what a slot is made of", () => {
   it(
     "added to a slot: add_table, applied, the definition compiler 3 from then",

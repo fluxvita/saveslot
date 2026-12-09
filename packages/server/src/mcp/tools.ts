@@ -330,7 +330,10 @@ export const TOOLS: readonly Tool[] = [
       cursor,
       task,
     },
-    withheld: {},
+    withheld: {
+      include_profiles:
+        "the list's row counts are for a client's home page in one call; this version's MCP tools take no new parameter (05 §2)",
+    },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [{}, { level: "list", limit: 10 }, { level: "table", tables: ["ledger.expenses"] }],
   },

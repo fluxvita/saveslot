@@ -351,6 +351,10 @@ describe("administration", () => {
     expect(
       req(await sent(() => client.connections.list({ include_revoked: true, limit: 50 }))),
     ).toMatchObject({ method: "GET", url: "/v1/connections?include_revoked=true&limit=50" });
+    expect(req(await sent(() => client.catalog({ include_profiles: true })))).toMatchObject({
+      method: "GET",
+      url: "/v1/slots?include_profiles=true",
+    });
     expect(req(await sent(() => client.connections.update({ id: CI, name: "renamed" })))).toEqual({
       method: "PATCH",
       url: `/v1/connections/${CI}`,
