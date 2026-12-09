@@ -15,15 +15,4 @@ slot_012: 0 tables
 slot_013: 1 table
 slot_014: 2 tables
 slot_015: 0 tables
-slot_016: 1 table
-slot_017: 2 tables
-slot_018: 0 tables
-slot_019: 1 table
-slot_020: 2 tables
-slot_021: 0 tables
-slot_022: 1 table
-slot_023: 2 tables
-slot_024: 0 tables
-slot_025: 1 table
-slot_026: 2 tables
-94 more slots are not listed; see them with saveslot_catalog.
+105 more slots are not listed; see them with saveslot_catalog.
