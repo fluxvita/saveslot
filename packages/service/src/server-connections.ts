@@ -87,8 +87,16 @@ export async function revokeServerConnection(o: {
   readonly store: TenantStore;
   readonly ctx: OpsContext;
   readonly id: ConnectionId;
+  /** Told when the high water mark was not advanced after the revocation committed. */
+  readonly onHighWaterError?: (error: unknown) => void;
 }): Promise<ConnectionRecord> {
-  const connection = await revokeConnection(o.store, o.control.anchors, o.ctx, { id: o.id });
+  const connection = await revokeConnection(
+    o.store,
+    o.control.anchors,
+    o.ctx,
+    { id: o.id },
+    o.onHighWaterError !== undefined ? { onHighWaterError: o.onHighWaterError } : {},
+  );
   await cleanUpRevoked(o);
   return connection;
 }

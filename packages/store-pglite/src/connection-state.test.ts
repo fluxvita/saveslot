@@ -212,11 +212,40 @@ describe("a revocation and a change of range", () => {
       const r = refusing(anchor, "advanceHighWater");
       await change(store, phone, [A], r.store);
       expect(r.tries()).toBe(0);
-      // Committed although the mark could not be advanced: the change stands.
-      await revoke(store, laptop, r.store);
+      // Committed although the mark could not be advanced: the change stands, and the failure is
+      // told to the caller, for the host to report.
+      const told: unknown[] = [];
+      const tell = { onHighWaterError: (e: unknown) => told.push(e) };
+      await revokeConnection(store, r.store, ctx(), { id: laptop as never }, tell);
       expect(r.tries()).toBe(1);
       expect((await connections(store)).get(laptop)?.state).toBe("revoked");
       expect((await anchor.read(TENANT)).highWater).toBeLessThan(await tail(store));
+      await changeConnectionSlots(
+        store,
+        r.store,
+        ctx(),
+        { id: tablet as never, slots: [A] as never },
+        tell,
+      );
+      expect(r.tries()).toBe(2);
+      expect((await connections(store)).get(tablet)?.slots).toEqual([A]);
+      expect(told.map((e) => (e as Error).message)).toEqual([
+        "the anchor store is down",
+        "the anchor store is down",
+      ]);
+      // A report that throws does not fail the committed change.
+      await revokeConnection(
+        store,
+        r.store,
+        ctx(),
+        { id: tablet as never },
+        {
+          onHighWaterError: () => {
+            throw new Error("the report failed");
+          },
+        },
+      );
+      expect((await connections(store)).get(tablet)?.state).toBe("revoked");
     },
     T,
   );
@@ -452,18 +481,20 @@ describe("the restore flow", () => {
   );
 
   it(
-    "stops, appending nothing, on a connection the anchor has disabled and the log has active",
+    "refuses before it begins, changing nothing, a connection the anchor has disabled and the log has active",
     async () => {
       const restored = store;
       await anchor.putPrincipal(TENANT, { principal: phone, state: "disabled", scopes: SCOPES });
-      const before = await principalEvents(restored);
+      const before = await anchor.read(TENANT);
+      const end = await tail(restored);
       const e = await restoreTenant({ store: restored, anchor, tenant: TENANT, now: NOW }).catch(
         (x: unknown) => x,
       );
       expect(e).toBeInstanceOf(ConnectionStateError);
       expect((e as ConnectionStateError).connections).toEqual([phone]);
-      expect(await principalEvents(restored)).toEqual(before);
-      expect((await anchor.read(TENANT)).restoreInProgress).toBeDefined();
+      // No `tenant.restored`, no marker, the restore count as it was.
+      expect(await tail(restored)).toBe(end);
+      expect(await anchor.read(TENANT)).toEqual(before);
     },
     T,
   );

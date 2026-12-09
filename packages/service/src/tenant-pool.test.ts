@@ -12,10 +12,12 @@ import {
   createOpsContext,
   createTenant,
   importIntoStaging,
+  issueConnection,
   previewDeletion,
   type ReadEntry,
   readBufferOf,
   readTail,
+  revokeConnection,
   runImport,
   type StorageBackend,
   schemaDraft,
@@ -28,6 +30,7 @@ import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import type { TenantEntry, TenantId } from "./control-plane.ts";
+import type { ImportHolders } from "./import-holders.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
 import { createServerTenant, databaseOf } from "./server-tenant.ts";
 import { TenantPool, type TenantPoolOptions } from "./tenant-pool.ts";
@@ -1736,6 +1739,78 @@ describe("TenantPool.runDue: the deletions that fell due", () => {
       const good = await tenantWithDeletion(p);
       await expect(p.runDue([unknown, good.id], DUE)).resolves.toBeUndefined();
       expect(await stateOf(p, good.id, good.deletion)).toBe("executed");
+      await p.closeAll();
+    },
+    T,
+  );
+
+  // Another process commits a revocation between the opening's read of the log's end and its read
+  // of the anchor, and advances the high water as it commits (03-deletion «连接状态»): an end read
+  // before that mark is not a log that went back. One process here: the revocation runs on the
+  // storage being opened, from the anchor's first read by the opening.
+  it.each([
+    ["with one process", undefined],
+    ["with holders across processes", { held: async () => false, take: async () => undefined }],
+  ] as const)(
+    "an opening %s is not refused for a revocation another process committed meanwhile",
+    async (_, holders) => {
+      const e = await tenantOf(owner());
+      const ctx = () =>
+        createOpsContext({
+          tenant: e.id,
+          actor: e.owner,
+          trigger: null,
+          task: null,
+          visibility: { kind: "all" },
+          idempotency_key_window: 0,
+          idempotency_window: 0,
+          now: NOW,
+          confirmation: null,
+        });
+      const first = pool();
+      const phone = await first.use(
+        e.id,
+        async (t) => (await issueConnection(t.store, ctx(), { name: "phone", via: "token" })).id,
+      );
+      await first.closeAll();
+
+      let opening: TenantStore | undefined;
+      let armed = true;
+      const anchors = new Proxy(cp.anchors, {
+        get(target, k) {
+          if (k === "read") {
+            return async (tenant: TenantId) => {
+              if (armed && opening !== undefined) {
+                armed = false;
+                await revokeConnection(opening, target, ctx(), { id: phone });
+              }
+              return target.read(tenant);
+            };
+          }
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const control = new Proxy(cp, {
+        get(target, k) {
+          if (k === "anchors") return anchors;
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const p = pool(60_000, {
+        control,
+        backend: {
+          open: async (ref, opts) => {
+            opening = await backend.open(ref, opts);
+            return opening;
+          },
+        },
+        ...(holders !== undefined ? { holders: holders as unknown as ImportHolders } : {}),
+      });
+      const end = await p.use(e.id, (t) => t.store.read((tx) => readTail(tx)));
+      expect(armed).toBe(false);
+      expect((await cp.anchors.read(e.id)).highWater).toBe(end?.seq);
       await p.closeAll();
     },
     T,

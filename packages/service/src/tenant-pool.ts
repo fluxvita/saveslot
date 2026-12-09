@@ -1088,14 +1088,12 @@ export class TenantPool {
       const discard = async () => {
         if (entry.staging !== undefined) await this.options.discardStaging(tenant, entry.staging);
       };
-      const tail = await store.read((tx) => readTail(tx));
       // The anchor's markers written through the hold, and every seal lifted after confirming it:
       // a finisher whose lock went meanwhile touches no later import's marker or seal.
       const { taken } = await takeUpImport({
         store,
         anchors: hold.anchors,
         tenant,
-        logEnd: tail?.seq ?? 0,
         discardStaging: discard,
         confirm: () => hold.confirm(),
       });
@@ -1224,7 +1222,10 @@ export class TenantPool {
             importInProgress: undefined,
             importEventInLog: undefined,
             restoreInProgress: a.restoreInProgress,
-            logEnd: tail?.seq ?? 0,
+            // Read after the anchor: another process's revocation or change of range advances the
+            // high water as it commits, so an end read before the anchor may be below a mark that
+            // is not ahead of the log.
+            logEnd: await logEndOf(store),
             highWater: a.highWater,
           });
           // A staging database recorded with no marker, dropped with no lock: safe because its name
@@ -1366,7 +1367,6 @@ export class TenantPool {
       store,
       anchors: hold?.anchors ?? this.options.control.anchors,
       tenant,
-      logEnd,
       discardStaging: discard,
       ...(hold !== undefined ? { confirm: () => hold.confirm() } : {}),
     });
@@ -1446,8 +1446,6 @@ export async function takeUpImport(o: {
   readonly store: TenantStore;
   readonly anchors: AnchorStore;
   readonly tenant: TenantId;
-  /** The log's end, read from `store`. */
-  readonly logEnd: number;
   readonly discardStaging: () => Promise<void>;
   /**
    * Asked before a seal is lifted (a holder's `confirm`): the lift happens only while the caller
@@ -1464,7 +1462,10 @@ export async function takeUpImport(o: {
           ? undefined
           : await o.store.read((tx) => importEventInLog(tx)),
       restoreInProgress: a.restoreInProgress,
-      logEnd: o.logEnd,
+      // Read after the anchor, never before it: another process's revocation or change of range
+      // advances the high water as it commits (03-deletion «连接状态»), and a mark read first is
+      // never above an end read after it.
+      logEnd: await logEndOf(o.store),
       highWater: a.highWater,
     });
   };
@@ -1507,4 +1508,9 @@ export async function takeUpImport(o: {
     return { decision: await decide(), taken: "aborted" };
   }
   return { decision };
+}
+
+/** The end of the tenant's log: the `seq` of its last event, 0 when it has none. */
+async function logEndOf(store: TenantStore): Promise<number> {
+  return (await store.read((tx) => readTail(tx)))?.seq ?? 0;
 }

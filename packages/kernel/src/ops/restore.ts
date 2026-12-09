@@ -24,7 +24,12 @@ import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, forgetRestores, readTail } from "../log/index.ts";
 import type { Anchor, AnchorStore, RestoreId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
-import { type ReappliedState, reapplyConnectionState } from "./connection-state.ts";
+import {
+  ConnectionStateError,
+  impossibleConnections,
+  type ReappliedState,
+  reapplyConnectionState,
+} from "./connection-state.ts";
 import { OpsError } from "./errors.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
 
@@ -119,6 +124,10 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   if ((await o.store.read((tx) => readTail(tx))) === undefined) {
     throw new RestoreError("log_empty", "the storage has no log to restore into");
   }
+  // A connection state normal running cannot leave: refused before anything changes, as the
+  // registry's refusals are.
+  const impossible = await o.store.read((tx) => impossibleConnections(tx, before.principals));
+  if (impossible.length > 0) throw new ConnectionStateError(impossible);
 
   const resumed = before.restoreInProgress !== undefined;
   const restore = before.restoreInProgress ?? o.ids?.restore ?? newRestoreId();

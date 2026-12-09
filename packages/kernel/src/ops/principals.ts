@@ -301,6 +301,7 @@ export async function changeConnectionSlots(
   anchor: AnchorStore,
   ctx: OpsContext,
   params: { readonly id: ConnectionId; readonly slots: readonly SlotId[] | "all" },
+  o: AfterCommit = {},
 ): Promise<ConnectionRecord> {
   let committed: Seq | undefined;
   const out = await store.write(async (tx) => {
@@ -342,26 +343,42 @@ export async function changeConnectionSlots(
     committed = seq;
     return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
   });
-  await advanceAfterCommit(anchor, ctx, committed);
+  await advanceAfterCommit(anchor, ctx, committed, o);
   return out;
+}
+
+/** What a revocation or a range change tells its caller after it has committed. */
+export interface AfterCommit {
+  /**
+   * Told when the high water mark could not be advanced after the commit (the change stands; the
+   * tenant's close advances it), for the host to report as it reports the close's failure to.
+   */
+  readonly onHighWaterError?: (error: unknown) => void;
 }
 
 /**
  * Once a revocation or a range change commits, the high water mark goes up to its seq (02 §8): a
  * backup older than the change then fails the high water check on opening, so the opening's
  * correction never reads a log that went back past it as a change that did not commit. Left to
- * the tenant's close when this fails: the change has committed either way.
+ * the tenant's close when this fails, and reported (`onHighWaterError`): the change has committed
+ * either way.
  */
 async function advanceAfterCommit(
   anchor: AnchorStore,
   ctx: OpsContext,
   seq: Seq | undefined,
+  o: AfterCommit,
 ): Promise<void> {
   if (seq === undefined) return;
   try {
     await anchor.advanceHighWater(ctx.tenant as TenantId, seq);
-  } catch {
+  } catch (e) {
     // The close advances it to the committed tail.
+    try {
+      o.onHighWaterError?.(e);
+    } catch {
+      // A report that fails is not the change's failure.
+    }
   }
 }
 
@@ -429,6 +446,7 @@ export async function revokeConnection(
   anchor: AnchorStore,
   ctx: OpsContext,
   params: { readonly id: ConnectionId },
+  o: AfterCommit = {},
 ): Promise<ConnectionRecord> {
   let committed: Seq | undefined;
   const out = await store.write(async (tx) => {
@@ -453,7 +471,7 @@ export async function revokeConnection(
     committed = seq;
     return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
   });
-  await advanceAfterCommit(anchor, ctx, committed);
+  await advanceAfterCommit(anchor, ctx, committed, o);
   return out;
 }
 

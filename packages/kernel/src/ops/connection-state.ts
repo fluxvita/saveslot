@@ -143,10 +143,28 @@ async function existingSlots(tx: ReadTx, ids: readonly string[]): Promise<string
 }
 
 /**
+ * The anchor's entries normal running cannot have left against the restored log (03-deletion
+ * «连接状态», the table there: disabled in the anchor, active in the log): the restore flow
+ * refuses on them before it begins, changing nothing (`ConnectionStateError`).
+ */
+export async function impossibleConnections(
+  tx: ReadTx,
+  entries: readonly PrincipalEntry[],
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of entries) {
+    if (entry.state !== "disabled") continue;
+    const logged = await loggedConnection(tx, entry.principal);
+    if (logged?.state === "active") out.push(logged.id);
+  }
+  return out;
+}
+
+/**
  * The restore flow's step after `tenant.restored`: each anchor entry against the restored log, by
  * 03-deletion «连接状态» (the table there), the events wanted appended in this transaction. A
- * re-entry after they committed finds nothing to append. Throws `ConnectionStateError`, appending
- * nothing, for an entry normal running cannot have left (disabled in the anchor, active in the log).
+ * re-entry after they committed finds nothing to append. An entry normal running cannot have left
+ * is refused before the flow begins (`impossibleConnections`); none is acted on here.
  */
 export async function reapplyConnectionState(
   tx: Tx,
@@ -156,7 +174,6 @@ export async function reapplyConnectionState(
 ): Promise<ReappliedState> {
   const entries = (await anchor.read(tenant)).principals;
   const events: { event: NewEvent; who: ReappliedConnection; kind: "revoked" | "ranges" }[] = [];
-  const impossible: string[] = [];
   const ctx = { now, ruleset_version: RULESET_VERSION };
   for (const entry of entries) {
     const logged = await loggedConnection(tx, entry.principal);
@@ -180,10 +197,7 @@ export async function reapplyConnectionState(
       });
       continue;
     }
-    if (entry.state === "disabled") {
-      if (logged.state === "active") impossible.push(logged.id);
-      continue;
-    }
+    if (entry.state === "disabled") continue;
     // Active in the anchor; disabled in the log is narrower: left as it is.
     if (logged.state !== "active") continue;
     const target = entry.slots === undefined ? undefined : await existingSlots(tx, entry.slots);
@@ -207,7 +221,6 @@ export async function reapplyConnectionState(
       },
     });
   }
-  if (impossible.length > 0) throw new ConnectionStateError(impossible);
   for (const e of events) {
     const op = await appendOperation(tx, { actor: "system", now, events: [e.event] });
     await applyEvents(tx, eventsOf(op));

@@ -478,7 +478,7 @@ export const TEXTS = {
           "error: the tenant's database has no log: put back the backup first. Nothing was done",
       })[code],
     restoreConnectionStateImpossible: (connections: readonly string[]) =>
-      `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. Nothing was put back; the restore is not finished and the tenant does not serve. An import disables the connections it finds, so the database put back is older than this tenant's import: stop, put back a backup of this tenant taken after its import, and run this command again`,
+      `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. Nothing was changed. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again`,
     restored: (
       tenant: string,
       r: {
