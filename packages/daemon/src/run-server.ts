@@ -85,6 +85,7 @@ import {
   type OAuthStore,
   openControlPlane,
   openOAuthStore,
+  REFRESH_KEY_PURPOSE,
   REQUEST_ID_HEADER,
   ResidueRunner,
   raiseServerGeneration,
@@ -906,6 +907,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       fetchClient: o.fetchClient ?? clientFetcher(),
       external: config.publicUrl,
       windows,
+      // A refresh token's successor, from the handle key file as well: a refresh one process
+      // answered, retried at another, gives the same refresh token.
+      refreshKeys: cursors.derive(REFRESH_KEY_PURPOSE),
       // Dynamic registration's keys, from the handle key file as the login form's are: an ID one
       // process signed is taken by another. None while the deployment turned it off (06-cli §4.1).
       ...(config.dynamicRegistrationOff

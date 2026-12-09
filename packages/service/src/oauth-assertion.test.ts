@@ -32,6 +32,7 @@ import {
   NEW_USERS_PER_SOURCE,
 } from "./external-identity.ts";
 import { type IdentityProvider, writeUserSession } from "./identity.ts";
+import { TEST_REFRESH_KEYS } from "./oauth.fixture.ts";
 import { ASSERTION_SESSION_SECONDS, redeemAssertion } from "./oauth-assertion.ts";
 import { CONSOLE_CLIENT_ID } from "./oauth-client.ts";
 import type { OAuthDeps } from "./oauth-server.ts";
@@ -103,6 +104,7 @@ const deps = (provider: Provider): OAuthDeps => ({
   fetchClient: () => Promise.reject(new Error("no client document is fetched")),
   external: TEST_AUDIENCE,
   windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+  refreshKeys: TEST_REFRESH_KEYS,
 });
 
 let accounts = 0;

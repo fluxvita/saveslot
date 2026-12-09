@@ -546,7 +546,7 @@
 |---|---|---|
 | `principal` | 元 | `{"principal": <主体 ID>}` |
 
-`actor` 有三种：发起吊销的用户主体（`connections.revoke`）；被吊销的连接实例自己（经 OAuth 吊销端点吊销自己的授权，[`05-surfaces.md`](05-surfaces.md) 第 15 节），这时 `actor` 必须等于 `principal` 块里的主体，连接实例不能吊销别的主体，日志里出现这样的事件时 `apply` 停止；`system`，`trigger: "oauth_refresh_replay"`（同一张刷新令牌被第二次使用，按令牌泄露处理）。用户主体与连接实例发起的不带 `trigger`。三种的 `apply` 相同。对已经吊销或停用的主体再吊销，不论谁发起，都不产生事件：已吊销、已停用的连接实例也写不出一条吊销自己的事件。
+`actor` 有三种：发起吊销的用户主体（`connections.revoke`）；被吊销的连接实例自己（经 OAuth 吊销端点吊销自己的授权，[`05-surfaces.md`](05-surfaces.md) 第 15 节），这时 `actor` 必须等于 `principal` 块里的主体，连接实例不能吊销别的主体，日志里出现这样的事件时 `apply` 停止；`system`，`trigger: "oauth_refresh_replay"`（用过的刷新令牌在换新后 60 秒的重试之外再被使用，按令牌泄露处理）。用户主体与连接实例发起的不带 `trigger`。三种的 `apply` 相同。对已经吊销或停用的主体再吊销，不论谁发起，都不产生事件：已吊销、已停用的连接实例也写不出一条吊销自己的事件。
 
 `apply`：维护 `principals`（种类、名称、scope、slot 范围、状态；scope 与 slot 范围由最近一条 `principal.registered` 或 `principal.scope_changed` 得出）。状态由事件得出：`principal.revoked` 之后是已吊销（`revoked`）；`tenant.imported` 把它之前登记、仍有效的主体置为已停用（`disabled`，§5.2），已吊销的保持已吊销；都没有的是有效的。令牌本身不在日志里，在控制面。
 
