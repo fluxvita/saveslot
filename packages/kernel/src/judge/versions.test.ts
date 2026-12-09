@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { emptyState, judgeOp } from "./judge.ts";
 import type { JudgeInput, TableShape } from "./model.ts";
 import { judged } from "./scenarios.fixture.ts";
-import type { RowState } from "./state.ts";
+import { EVERYTHING, type RowState } from "./state.ts";
 import { cellsOf, givesVersion } from "./versions.ts";
 
 const STATE: TableShape = {
@@ -58,6 +58,52 @@ function run(table: TableShape, inputs: readonly JudgeInput[]) {
 }
 
 describe("givesVersion and cellsOf", () => {
+  it("an event row revoked: a take_previous writing a field back opens a cell, so it gives a version (settle.prop seed -705763703)", () => {
+    // f2 written 1, then 2; the 2 undone alone (back to 1); a stale 3 (seen before the undo) waits
+    // as a candidate; the row revoked; an undo of the 2 and everything after it, confirmed, then
+    // itself undone (the revoke back in effect). Last, take_previous on the candidate 3: it writes f2
+    // back to the 2 it saw. The row is revoked, so the view lists no field, but the version table
+    // keeps a revoked row's cells: f2's cell moves to the take_previous, a new version.
+    const write = (op: number, seen: number, value: string, source: string) => ({
+      kind: "write" as const,
+      op,
+      event: op + 1,
+      seen,
+      fields: { f2: { value, sources: [source] } },
+      acknowledge: ["overwrite" as const],
+    });
+    const { steps } = judged(
+      EVENT,
+      [
+        write(10, 0, "1", "S10"),
+        write(20, 10, "2", "S20"),
+        write(30, 20, "3", "S30"),
+        { kind: "undo", op: 40, event: 41, target: 20, includeLater: true },
+        { kind: "confirm", op: 50, event: 51, target: 41 },
+        { kind: "undo", op: 60, event: 61, target: 40 },
+      ] as never,
+      [
+        { after: 689922422, pick: 0, kind: "revoke", flag: 0, focus: false },
+        { after: 299800217, pick: 0, kind: "previous", flag: 0, focus: false },
+        { after: 969176995, pick: 350841513, kind: "undo", flag: 0, focus: false },
+      ] as never,
+    );
+    expect(steps.map((x) => x.op.kind)).toEqual([
+      "write",
+      "write",
+      "undo",
+      "write",
+      "revoke",
+      "undo",
+      "confirm",
+      "undo",
+      "resolve",
+    ]);
+    const last = steps[8] as (typeof steps)[number];
+    expect(last.state.revoked(EVERYTHING)).toBe(true);
+    expect(givesVersion(steps[7]?.state, last)).toBe(true);
+  });
+
   it("state table: changing an optional field on a no-value stretch gives no version", () => {
     const steps = run(STATE, [
       {
