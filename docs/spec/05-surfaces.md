@@ -1003,8 +1003,8 @@ Iterate on the number of calls, parameter errors and token usage.
 
 | Endpoint | Operation | Query parameters / request body | Required scope | Success status code |
 |---|---|---|---|---|
-| `GET /v1/slots` | `catalog` (`list`) | `limit`, `cursor`, `include_profiles` (with `true`, each table carries its `profile`) | `saveslot.read` | 200 |
-| `GET /v1/slots/{slot}` | `catalog` (`list`, this slot only) | `limit`, `cursor`, `include_profiles` (as for `GET /v1/slots`) | `saveslot.read` | 200 |
+| `GET /v1/slots` | `catalog` (`list`) | `limit`, `cursor`, `include_profiles` (with `true`, each table carries its `profile`), `counts` | `saveslot.read` | 200 |
+| `GET /v1/slots/{slot}` | `catalog` (`list`, this slot only) | `limit`, `cursor`, `include_profiles`, `counts` (as for `GET /v1/slots`) | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/schema` | `catalog` (`schema`) | `draft` | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables/{table}`, `GET /v1/tables/{table}` | `catalog` (`table`, one table) | — | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables` | `catalog` (`table`, several tables) | `tables` (required, at most 10 tables) | `saveslot.read` | 200 |
@@ -1019,7 +1019,7 @@ Iterate on the number of calls, parameter errors and token usage.
 | `GET /v1/skills` | `skills` (the list) | — | `saveslot.read` | 200 |
 | `GET /v1/skills/{id}` | `skills` (one file) | `file` | `saveslot.read` | 200 |
 | `POST /v1/deletions/preview` | `deletion_preview` | Request body: `{kind, sources}`, `{kind: "slot", slot_id}` or `{confirm}`; `limit` and `cursor` are in the request body. A name given for `slot_id` reports `invalid_argument` (`param: "slot_id"`) with the way to go | `saveslot.read`; `saveslot.delete` for a whole slot | 200 |
-| `GET /v1/pending` | `pending` (list) | `slot`, `type`, `status`, `limit`, `cursor` | `saveslot.read` | 200 |
+| `GET /v1/pending` | `pending` (list) | `slot`, `type`, `status`, `summary`, `limit`, `cursor` | `saveslot.read` | 200 |
 | `GET /v1/pending/{id}` | `pending` (details) | — | `saveslot.read` | 200 |
 | `GET /v1/deletions/{id}` | The status of a deletion, dispatched by the kind of the `id` (the `pi_…` in the deletion receipt): a privacy deletion is the same as `GET /v1/pending/{id}` for a `deletion` item (shape unchanged); a whole-slot deletion is `slots.deletion_status`, the result carrying `kind: "slot"`, for user sessions only. The ID of an item of another type answers `not_found`, and that item is not recorded as read. A connection instance asking about the ID of a whole-slot deletion gets exactly the `not_found` (`item`) of a non-existent ID, not `insufficient_scope`: the ID is looked up for its kind first, then the credential is checked by kind | — | `saveslot.read`; a whole-slot deletion needs a user session | 200 |
 | `GET /v1/drafts/{id}` | `catalog` (`schema`, with `draft`: the document of the whole slot after switching to this draft, whatever state the draft is in). A draft that does not exist, does not belong to this slot or is not visible reports `not_found` (`draft`); when not all the slot's tables are in the visible range, it is the same as the slot not existing. When the draft is awaiting confirmation, the details of its `schema_change` item are viewed through `GET /v1/pending/{id}` | `slot` (required) | `saveslot.read` | 200 |
