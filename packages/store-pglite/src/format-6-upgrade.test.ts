@@ -482,6 +482,7 @@ describe("a tombstone in a format 5 log", () => {
           deletion: back.deletion,
           requestKey: ["key"],
           entityKeys: [],
+          itemColumns: ITEM_COLUMNS.filter((c) => c !== "other_writer"),
         });
         expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
         const stretches = await after.read((tx) =>
