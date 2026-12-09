@@ -864,8 +864,8 @@ Iterate on the number of calls, parameter errors and token usage.
 
 | Endpoint | Operation | Query parameters / request body | Required scope | Success status code |
 |---|---|---|---|---|
-| `GET /v1/slots` | `catalog` (`list`) | `limit`, `cursor`, `include_profiles` (with `true`, each table carries its `profile`) | `saveslot.read` | 200 |
-| `GET /v1/slots/{slot}` | `catalog` (`list`, this slot only) | `limit`, `cursor`, `include_profiles` (as for `GET /v1/slots`) | `saveslot.read` | 200 |
+| `GET /v1/slots` | `catalog` (`list`) | `limit`, `cursor`, `include_profiles` (with `true`, each table carries its `profile`), `counts` | `saveslot.read` | 200 |
+| `GET /v1/slots/{slot}` | `catalog` (`list`, this slot only) | `limit`, `cursor`, `include_profiles`, `counts` (as for `GET /v1/slots`) | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/schema` | `catalog` (`schema`) | `draft` | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables/{table}`, `GET /v1/tables/{table}` | `catalog` (`table`, one table) | — | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables` | `catalog` (`table`, several tables) | `tables` (required, at most 10 tables) | `saveslot.read` | 200 |
@@ -875,7 +875,7 @@ Iterate on the number of calls, parameter errors and token usage.
 | `GET /v1/sources` | `sources` (`list`; with `q` it is `search`) | `slot`, `kind`, `from`, `to`, `q`, `limit`, `cursor` | `saveslot.read` | 200 |
 | `GET /v1/sources/{id}` | `sources` (`get`) | — | `saveslot.read` | 200 |
 | `POST /v1/deletions/preview` | `deletion_preview` | Request body: `{kind, sources}` or `{confirm}`; `limit` and `cursor` are in the request body | `saveslot.read` | 200 |
-| `GET /v1/pending` | `pending` (list) | `slot`, `type`, `status`, `limit`, `cursor` | `saveslot.read` | 200 |
+| `GET /v1/pending` | `pending` (list) | `slot`, `type`, `status`, `summary`, `limit`, `cursor` | `saveslot.read` | 200 |
 | `GET /v1/pending/{id}` | `pending` (details) | — | `saveslot.read` | 200 |
 | `GET /v1/deletions/{id}` | Same as `GET /v1/pending/{id}`: the `id` is the `pi_…` in the deletion receipt | — | `saveslot.read` | 200 |
 | `GET /v1/drafts/{id}` | `catalog` (`schema`, with `draft`: the document of the whole slot after switching to this draft, whatever state the draft is in). A draft that does not exist, does not belong to this slot or is not visible reports `not_found` (`draft`); when not all the slot's tables are in the visible range, it is the same as the slot not existing. When the draft is awaiting confirmation, the details of its `schema_change` item are viewed through `GET /v1/pending/{id}` | `slot` (required) | `saveslot.read` | 200 |
