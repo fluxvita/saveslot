@@ -161,11 +161,18 @@ function rowEndWithheld(
  * ends at P, the point is withheld only where every one there is.
  */
 function cutVotes(cells: readonly EndCell[], p: string): boolean[] {
+  // Only where the revoke left a cut at P: a field's cell outside its gap meets P there, and that
+  // cell's own item has no end at P (03-deletion «版本表», "a cut only in a field that write did not
+  // set"). A revoke that cut nothing at P (over no existence, or with no cell in the state read)
+  // does not give the day.
+  const fields = cells.filter((c) => c.field_id !== "existence");
+  const cutBefore = fields.some((c) => c.vt === p && !endsAt(c, "to", p));
+  const cutAfter = fields.some((c) => c.vf === p && !endsAt(c, "from", p));
   const out: boolean[] = [];
   for (const w of cells) {
     if (w.field_id !== "existence" || w.ends?.cut !== true) continue;
-    if (endsAt(w, "to", p)) out.push(withheld(w, "to"));
-    else if (endsAt(w, "from", p)) out.push(withheld(w, "from"));
+    if (endsAt(w, "to", p) && cutAfter) out.push(withheld(w, "to"));
+    else if (endsAt(w, "from", p) && cutBefore) out.push(withheld(w, "from"));
   }
   return out;
 }
