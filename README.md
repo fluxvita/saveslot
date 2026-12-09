@@ -81,7 +81,7 @@ Locally, agents connect via `saveslot mcp` (stdio). In server mode, hosts connec
 
 ## Status
 
-Current version: **0.2** (local mode and hosted/self-hosted server mode). saveslot is pre-1.0, so interfaces may change between minor versions. See [what 0.2.0 provides](docs/spec/07-scope-v1.md#7-what-020-provides) for current scope and limitations.
+saveslot is pre-1.0, so interfaces may change between minor versions. It runs in local mode and in hosted/self-hosted server mode. See the [latest release](https://github.com/fluxvita/saveslot/releases/latest) for the current version and what it includes.
 
 ## Documentation
 
