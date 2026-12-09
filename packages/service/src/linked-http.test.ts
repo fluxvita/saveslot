@@ -266,6 +266,39 @@ describe("HttpLinkedProvider", () => {
     }
   });
 
+  it("a channel read as the interface's schemas have it: its tables held to a resolution's rules, its moments with an offset", async () => {
+    const caller = CALLER;
+    const tables = (t: Record<string, unknown>) => ({
+      outcome: "tables",
+      tables: [{ ...SLEEP, table: "sleep", target: "watch/sleep", ...t }],
+    });
+    for (const [reply, expected] of [
+      [tables({}), "tables"],
+      [tables({ fields: [] }), "answer_shape"],
+      [tables({ default_window_hours: 1.5 }), "answer_shape"],
+      [tables({ default_window_hours: 0 }), "answer_shape"],
+    ] as const) {
+      replies = { capabilities: [CAPS], channel_tables: [{ status: 200, body: reply }] };
+      expect(
+        await provider().channelTables({ tenant: TENANT, channel: "ch_watch", caller }),
+      ).toMatchObject({ outcome: expected });
+    }
+    const channel = (c: Record<string, unknown>) => ({
+      outcome: "channels",
+      channels: [{ channel: "ch_watch", name: "Watch", connected: true, tables: [], ...c }],
+    });
+    for (const [reply, expected] of [
+      [channel({ last_sync: "2026-12-06T22:45:00+08:00" }), "channels"],
+      [channel({ last_sync: "2026-12-06" }), "answer_shape"],
+      [channel({ last_sync: "yesterday" }), "answer_shape"],
+    ] as const) {
+      replies = { capabilities: [CAPS], channels: [{ status: 200, body: reply }] };
+      expect(await provider().channels({ tenant: TENANT, caller })).toMatchObject({
+        outcome: expected,
+      });
+    }
+  });
+
   it("catalog: one request for all the targets; each entry read by its shape", async () => {
     const caps = { status: 200, body: { interface_versions: [1], calls: ["catalog"] } };
     const ask = () =>
@@ -369,7 +402,7 @@ describe("HttpLinkedProvider", () => {
           body: {
             outcome: "rows",
             rows: [{ minutes: 420 }],
-            filtered: [{ from: "2026-12-01", reason: long }],
+            filtered: [{ from: "2026-12-01T00:00:00+08:00", reason: long }],
           },
         },
         { status: 200, body: { outcome: "structure_unavailable", current_version: "2" } },
@@ -391,7 +424,9 @@ describe("HttpLinkedProvider", () => {
     expect(await ask()).toEqual({
       outcome: "rows",
       rows: [{ minutes: 420 }],
-      filtered: [{ from: "2026-12-01", reason: "x".repeat(512), reason_truncated: true }],
+      filtered: [
+        { from: "2026-12-01T00:00:00+08:00", reason: "x".repeat(512), reason_truncated: true },
+      ],
     });
     expect(got.find((g) => g.path === "read")?.body).toMatchObject({ structure_version: "1" });
     expect(await ask()).toEqual({ outcome: "structure_unavailable", current_version: "2" });

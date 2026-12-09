@@ -32,6 +32,7 @@ import {
   LinkedResolutionMalformed,
   type LinkedResolveAnswer,
   type LinkedRow,
+  linkedResolutionProblem,
   PROVIDER_REASON_MAX,
 } from "@fluxvita/saveslot-kernel";
 
@@ -144,8 +145,8 @@ function filteredOf(v: unknown): LinkedFiltered[] {
   if (!Array.isArray(v)) return bad();
   return v.map((x) => {
     if (!isObj(x)) return bad();
-    const from = optStr(x["from"]);
-    const to = optStr(x["to"]);
+    const from = x["from"] === undefined ? undefined : moment(x["from"]);
+    const to = x["to"] === undefined ? undefined : moment(x["to"]);
     const reason = clip(str(x["reason"]));
     const fields = x["fields"];
     if (fields !== undefined && (!Array.isArray(fields) || fields.length === 0)) return bad();
@@ -161,7 +162,7 @@ function filteredOf(v: unknown): LinkedFiltered[] {
 
 function channelOf(v: unknown): LinkedChannel {
   if (!isObj(v) || typeof v["connected"] !== "boolean" || !Array.isArray(v["tables"])) return bad();
-  const lastSync = optStr(v["last_sync"]);
+  const lastSync = v["last_sync"] === undefined ? undefined : moment(v["last_sync"]);
   const connectAt = v["connect_at"] === undefined ? undefined : ident(v["connect_at"]);
   const failing = v["failing"];
   return {
@@ -178,7 +179,10 @@ function channelOf(v: unknown): LinkedChannel {
 /** An RFC 3339 moment, or the provider's defect. */
 const moment = (v: unknown): string => {
   const s = str(v);
-  return /^\d{4}-\d{2}-\d{2}T/.test(s) && Number.isFinite(Date.parse(s)) ? s : bad();
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(s) &&
+    Number.isFinite(Date.parse(s))
+    ? s
+    : bad();
 };
 
 /** One entry of a catalog answer: facts by their shapes, or unavailable. */
@@ -202,7 +206,11 @@ function catalogEntryOf(v: unknown): LinkedCatalogEntry {
 
 function channelTableOf(v: unknown): LinkedChannelTable {
   if (!isObj(v)) return bad();
-  return { ...resolutionOf(v), table: ident(v["table"]), target: ident(v["target"]) };
+  const resolution = resolutionOf(v);
+  // Held to what a resolution is held to (no fields, a window not a whole positive number of
+  // hours, …): a table that could not be added is the provider's defect, not one to offer.
+  if (linkedResolutionProblem(resolution) !== undefined) return bad();
+  return { ...resolution, table: ident(v["table"]), target: ident(v["target"]) };
 }
 
 /** The wait the provider asks for, in seconds, within 1 s and 1 h; 30 s when it gives none. */

@@ -217,10 +217,17 @@ async function fetchLinked(
   // Withheld fields by the table's own field names only: anything else the provider wrote is
   // dropped, not passed on.
   const names = new Set(t.fields.map((f) => f.name));
+  // Its moments as the contract writes an Instant: in UTC (the provider writes its own offset).
+  const utc = (m: string) => new Date(Date.parse(m)).toISOString();
   const filtered = a.filtered.map((f) => {
-    const { fields, ...rest } = f;
+    const { fields, from, to, ...rest } = f;
     const kept = fields?.filter((x) => names.has(x)) ?? [];
-    return kept.length > 0 ? { ...rest, fields: kept } : rest;
+    return {
+      ...(from !== undefined ? { from: utc(from) } : {}),
+      ...(to !== undefined ? { to: utc(to) } : {}),
+      ...rest,
+      ...(kept.length > 0 ? { fields: kept } : {}),
+    };
   });
   return { rows: a.rows, filtered };
 }

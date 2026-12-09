@@ -208,7 +208,7 @@ describe("query of a linked table", () => {
       answer = async () => ({
         outcome: "rows",
         rows: NIGHTS.slice(2),
-        filtered: [{ from: "2026-12-05T00:00:00.000Z", reason: "not shared with agents" }],
+        filtered: [{ from: "2026-12-05T08:00:00+08:00", reason: "not shared with agents" }],
       });
       const r = await read({ table: "sleep", valid_during: ["2026-12-05", "2026-12-08"] });
       expect(asked[0].range).toEqual({
