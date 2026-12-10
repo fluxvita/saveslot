@@ -960,7 +960,7 @@ class Replay {
     // result depends on the log and the deleted set only.
     return this.rec.external
       .filter((e) => e.op > seen && e.op <= cur)
-      .map((e) => (this.wholeOn(e, f) ? [ALL] : (e.changed.get(f) ?? [])))
+      .map((e) => (this.wholeOn(e, f) ? [ALL] : (e.changed.get(f) ?? e.unwritten)))
       .filter((c) => !isEmpty(c));
   }
 
@@ -2900,6 +2900,12 @@ function supersedes(x: Item, r: Item): boolean {
 interface External {
   readonly op: OpNumber;
   readonly changed: Map<FieldId, IvSet>;
+  /**
+   * Where a field no write had given by then changed: empty where the entity exists, no value
+   * where it does not, so wherever the event changed the entity's existence. The L of a field
+   * first written after the event (09-references-conflict-sync «冲突判据», step ②).
+   */
+  readonly unwritten: IvSet;
   readonly changedEntity: boolean;
   readonly deps: Map<Target, Set<string>>;
 }
@@ -3056,8 +3062,13 @@ function externalChange(
     [...changed.values()].some((c) => !isEmpty(c)) ||
     sig(before) !== sig(after) ||
     before.exists !== after.exists;
-  return { op, changed, changedEntity, deps: new Map() };
+  // A field none of the evaluations gives: its token is "no value" or "empty", by existence alone.
+  const unwritten = changedRegions(before, after, [UNWRITTEN]).get(UNWRITTEN) ?? [];
+  return { op, changed, unwritten, changedEntity, deps: new Map() };
 }
+
+/** A field ID no table has: what an evaluation shows of a field never written. */
+const UNWRITTEN = "\u0000unwritten" as FieldId;
 
 /** The value of `f` on segment `seg` as an evaluation shows it, as a comparable token. */
 function shownTok(ev: Evaluation, f: FieldId, seg: Iv): string {
