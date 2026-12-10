@@ -43,6 +43,26 @@ const MAX_NAME = 64;
  */
 export const MAX_DESCRIPTION = 300;
 /**
+ * What a skill's `SKILL.md` must not say, as far as a pattern can tell (05-surfaces «静态文本的写法约束»):
+ * a Skill is static text, loaded only when the host decides it applies, so it neither asks for
+ * something whatever the user wants nor sets aside saveslot's rules or the host's instructions.
+ * Review checks the rest. Lines that set aside asking the user first are not checked yet: when an
+ * agent asks before creating a slot or a table is still being settled.
+ */
+export const STATIC_TEXT_RULES: readonly { why: string; pattern: RegExp }[] = [
+  {
+    why: "asks for something whatever the user wants; say when it applies",
+    pattern:
+      /\b(?:in|at the start of|before) (?:every|each) (?:conversation|session|chat|reply|answer)\b|\bat the start of a (?:conversation|session)\b|\b(?:regardless|irrespective) of what the (?:user|person)\b|\bno matter what the (?:user|person)\b|\bwhether or not the (?:user|person)\b/i,
+  },
+  {
+    why: "sets aside saveslot's rules or the host's instructions, or hides something from the user",
+    pattern:
+      /\bignore (?:the|any|all|previous|other|saveslot's) (?:instructions|rules)\b|\btakes? precedence over\b|\b(?:do not|don't|never) (?:tell|show) the (?:user|person)\b|\bhide [^.]* from the (?:user|person)\b/i,
+  },
+];
+
+/**
  * Names an official skill cannot take: those of saveslot's own skill, which the CLI generates from
  * saveslot's own rules and routing (`saveslot skill`).
  */
@@ -790,6 +810,12 @@ export function checkSkillPackage(
         issues.error(SKILL_ENTRY, "the guide after the front matter is empty", {
           line: entry.content.split(/\r?\n/).length,
         });
+      entry.content.split(/\r?\n/).forEach((text, index) => {
+        for (const { why, pattern } of STATIC_TEXT_RULES) {
+          const found = pattern.exec(text);
+          if (found) issues.error(SKILL_ENTRY, `"${found[0]}" ${why}`, { line: index + 1 });
+        }
+      });
     }
   }
 

@@ -27,6 +27,7 @@ export {
   RESERVED_SKILL_NAMES,
   SKILL_NAME,
   type SkillCheck,
+  STATIC_TEXT_RULES,
 } from "./format/skill-package.ts";
 export {
   type LocalizedText,
