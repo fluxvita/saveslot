@@ -1375,6 +1375,32 @@ async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolea
  * with what they hold (conflicts and proposals; a flagged item on it is judged again at the
  * request's end, ./flagged.ts).
  */
+/**
+ * The item blocks of the events `seqs` that a pending deletion lists and also restates (its
+ * `restated/<k>` names the same event, target and index, 09 §5.9): what a write's read of the row
+ * leaves out although the item is still there, restated.
+ */
+async function restatedByPending(
+  tx: ReadTx,
+  seqs: readonly number[],
+): Promise<{ seq: number; path: string }[]> {
+  if (seqs.length === 0) return [];
+  const r = await tx.query<{ seq: unknown; path: string }>(
+    `SELECT p.seq, p.path FROM pending_blocks p
+     WHERE p.seq = ANY($1) AND (p.path LIKE 'fields/%' OR p.path LIKE 'existence/%')
+       AND EXISTS (
+         SELECT 1 FROM ${readableContentOf("ARRAY[p.deletion_seq]", "x.path LIKE 'restated/%'")} r
+         WHERE r.body IS NOT NULL
+           AND (r.body::jsonb ->> 'event')::bigint = p.seq
+           AND CASE WHEN p.path LIKE 'fields/%'
+             THEN r.body::jsonb ->> 'field' = split_part(p.path, '/', 2)
+               AND COALESCE((r.body::jsonb ->> 'k')::int, 0) = split_part(p.path, '/', 3)::int
+             ELSE (r.body::jsonb ->> 'existence')::int = split_part(p.path, '/', 2)::int END)`,
+    [[...seqs]] as never,
+  );
+  return r.rows.map((x) => ({ seq: Number(x.seq), path: x.path }));
+}
+
 export async function loadRow(tx: Tx, given: RowContext, param: string): Promise<RowWork> {
   // A ver of an earlier restore count in the log reads at the restore point of its write
   // (`decodeRecords`): every caller's row read with the log's restores.
@@ -1398,6 +1424,25 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     });
   }
   const events = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
+  // An item of the row a pending deletion restates: the deletion lists the item's original blocks,
+  // so the row read here lacks it, while the stored state has its restatement. Judging the row
+  // would go by the wrong state; not in this version, on every kind of table (07-scope-v1 §7, the
+  // grace period row; reading the restatements is #728).
+  const restated = await restatedByPending(
+    tx,
+    events.filter((e) => e.header.type === "write.base").map((e) => e.header.seq),
+  );
+  if (restated.length > 0) {
+    throw new WriteError(
+      "internal",
+      "judging a row whose items a pending deletion restates is not implemented",
+      {
+        reason: "not_implemented",
+        kind: "restated_by_pending_deletion",
+        param,
+      },
+    );
+  }
   // In the current version's shape, with the constants schema switches gave it.
   const state = stateFromRecord(
     ctx.shape,
