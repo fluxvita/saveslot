@@ -189,7 +189,7 @@ describe("saveslot server restore", () => {
     async () => {
       const cp = c.cp as ServerControlPlane;
       const { tenant } = await putBack(c);
-      await cp.anchors.beginRestore(tenant, "rs_0000000000000007");
+      await cp.anchors.beginRestore(tenant, "rs_0000000000000007", "2026-11-10T09:00:00.000Z");
       const r = await restore(["--tenant", tenant], { db: c.db });
       expect(r.code).toBe(0);
       expect(r.out).toContain(`Finished the restore of tenant ${tenant} that an earlier run began`);

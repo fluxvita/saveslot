@@ -174,7 +174,7 @@ describe("restoreTenant", () => {
     "re-enters at a marker with no event yet: appends once, raises the count once",
     async () => {
       await anchor.advanceHighWater(TENANT, 9);
-      await anchor.beginRestore(TENANT, RESTORE); // the crash: after step 1
+      await anchor.beginRestore(TENANT, RESTORE, "2026-11-10T09:00:00.000Z"); // the crash: after step 1
       const r = await restoreTenant(input({ ids: {} }));
       expect(r).toMatchObject({
         restore: RESTORE,

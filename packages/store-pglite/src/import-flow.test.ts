@@ -577,7 +577,11 @@ describe("runImport (④–⑥ in one call)", () => {
       });
       // An anchor with a restore count (a restore happened there).
       const byAnchor = await target();
-      await byAnchor.anchor.beginRestore(TARGET, `rs_${"4".repeat(16)}`);
+      await byAnchor.anchor.beginRestore(
+        TARGET,
+        `rs_${"4".repeat(16)}`,
+        "2026-11-10T09:00:00.000Z",
+      );
       await byAnchor.anchor.endRestore(TARGET, `rs_${"4".repeat(16)}`, 1);
       expect(await refusal(byAnchor)).toEqual({
         code: "invalid_argument",

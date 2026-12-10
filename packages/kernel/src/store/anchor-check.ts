@@ -18,6 +18,8 @@ const isObject = (v: unknown): v is Obj => v !== null && typeof v === "object" &
 
 /** UTC instant with millisecond precision (09-event-format §1.3). */
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+/** An instant as the kernel writes one (`toISOString()`). */
+export const isInstant = (v: unknown): v is string => typeof v === "string" && INSTANT.test(v);
 
 /** A non-negative safe integer. */
 export const isCount = (v: unknown): v is number =>
@@ -140,7 +142,7 @@ export function anchorProblem(v: unknown): string | undefined {
   const k = keysProblem(
     v,
     ["deletions", "principals", "highWater", "restoreCount"],
-    ["restoreInProgress", "importInProgress"],
+    ["restoreInProgress", "restoreStartedAt", "importInProgress"],
   );
   if (k !== undefined) return k;
   const d = entriesProblem(v["deletions"]);
@@ -151,6 +153,12 @@ export function anchorProblem(v: unknown): string | undefined {
   if (!isCount(v["restoreCount"])) return "restoreCount";
   for (const m of ["restoreInProgress", "importInProgress"]) {
     if (Object.hasOwn(v, m) && !isName(v[m])) return m;
+  }
+  // Only with a restore in progress, and an instant.
+  if (Object.hasOwn(v, "restoreStartedAt")) {
+    const at = v["restoreStartedAt"];
+    if (!Object.hasOwn(v, "restoreInProgress") || typeof at !== "string" || !INSTANT.test(at))
+      return "restoreStartedAt";
   }
   return undefined;
 }
@@ -187,6 +195,7 @@ export function copyAnchor(a: Anchor): Anchor {
     highWater: a.highWater,
     restoreCount: a.restoreCount,
     ...(a.restoreInProgress !== undefined ? { restoreInProgress: a.restoreInProgress } : {}),
+    ...(a.restoreStartedAt !== undefined ? { restoreStartedAt: a.restoreStartedAt } : {}),
     ...(a.importInProgress !== undefined ? { importInProgress: a.importInProgress } : {}),
   };
 }

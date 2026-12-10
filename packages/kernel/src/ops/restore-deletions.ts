@@ -212,7 +212,8 @@ function unmarked(e: DeletionEntry): DeletionEntry {
 
 /**
  * Step 4 of the restore flow: the registry's entries made up in the log (module comment), with
- * `restoreCount` the count of this restore's `tenant.restored` and `restoredAt` its recorded time.
+ * `restoreCount` the count of this restore's `tenant.restored` and `startedAt` the time the restore
+ * began (the anchor's `restoreStartedAt`).
  * Throws `RestoreDeletionsError` for a combination no timeline leaves, for an executed deletion the
  * restored log has not executed, and for an executed deletion's content still in the log; the
  * marker stays, the tenant does not serve.
@@ -223,7 +224,7 @@ export async function reapplyDeletions(o: {
   readonly tenant: TenantId;
   readonly now: Instant;
   readonly restoreCount: number;
-  readonly restoredAt: Instant;
+  readonly startedAt: Instant;
 }): Promise<DeletionsReapplied> {
   const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
   for (const kind of ["impossible", "not_implemented"] as const) {
@@ -322,9 +323,10 @@ async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | u
 
 /**
  * The due time a confirmation worked out again gets: for an `intent` entry a new grace period from
- * `from`, the recorded time of this restore's `tenant.restored`. A re-entry after the registry was
- * written and before the event committed finds the same `tenant.restored`, so it writes the due
- * time the registry already has (03-deletion «到期时刻以登记里记下的为准»), whenever it runs.
+ * `from`, the time this restore began, which the "restore in progress" marker keeps. Every re-entry
+ * of the restore has the same `from`, so it writes the due time the registry already has
+ * (03-deletion «到期时刻以登记里记下的为准»), whenever it runs and whatever the log holds: putting the
+ * tenant's store back from the backup again before the event committed does not move it.
  */
 const dueAtOf = (
   entry: DeletionEntry,
@@ -346,12 +348,12 @@ async function confirmAgain(
     readonly anchor: AnchorStore;
     readonly tenant: TenantId;
     readonly now: Instant;
-    readonly restoredAt: Instant;
+    readonly startedAt: Instant;
   },
   entry: DeletionEntry,
   origin: "restored_unconfirmed" | "restored_pending",
 ): Promise<void> {
-  const dueAt = dueAtOf(entry, origin, o.restoredAt);
+  const dueAt = dueAtOf(entry, origin, o.startedAt);
   const written = await o.store.write(async (tx) => {
     const plan = await planAgain(tx, entry);
     if (plan === undefined) return undefined;

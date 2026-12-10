@@ -98,6 +98,12 @@ export interface Anchor {
   readonly restoreCount: number;
   /** Set while a restore is in progress; the restore flow re-enters on it. */
   readonly restoreInProgress?: RestoreId;
+  /**
+   * When the restore in progress began (`beginRestore`'s `at`), set with `restoreInProgress` and
+   * kept until it ends: a restored unconfirmed deletion's new grace period counts from it, the same
+   * on every re-entry (03-deletion «恢复流程里以登记为准，补日志»).
+   */
+  readonly restoreStartedAt?: Instant;
   /** Set while an import is in progress; `openTenant` checks it first. */
   readonly importInProgress?: ImportId;
 }
@@ -150,7 +156,7 @@ export interface AnchorStore {
    * Sets "restore in progress" and increments the restore count. If a restore is already in
    * progress, returns the anchor unchanged.
    */
-  beginRestore(tenant: TenantId, restore: RestoreId): Promise<Anchor>;
+  beginRestore(tenant: TenantId, restore: RestoreId, at: Instant): Promise<Anchor>;
   /**
    * Clears "restore in progress" and advances the high water mark to `highWater` (never lowers
    * it). `not_in_progress` when no restore, or another restore, is in progress.

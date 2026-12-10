@@ -147,7 +147,11 @@ describe("restoreTenantFromBackup", () => {
     async () => {
       const id = await tenant();
       await putBack(id, 3);
-      const begun = await cp.anchors.beginRestore(id, "rs_0000000000000001");
+      const begun = await cp.anchors.beginRestore(
+        id,
+        "rs_0000000000000001",
+        "2026-11-10T09:00:00.000Z",
+      );
       expect(begun.restoreInProgress).toBe("rs_0000000000000001");
       const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
       expect(r).toMatchObject({ restore: "rs_0000000000000001", resumed: true });

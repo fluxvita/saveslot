@@ -107,6 +107,13 @@ const ANCHOR_PRINCIPALS_TABLE = `CREATE TABLE anchor_principals (
   UNIQUE (tenant, principal)
 )`;
 
+/**
+ * The column format 4 also adds: when the restore in progress began, kept with its ID. No default:
+ * added without rewriting the table; a restore in progress across the upgrade has none, and its
+ * grace periods count from its restore event (the kernel's `restoreTenant`).
+ */
+const ANCHOR_RESTORE_STARTED_COLUMN = "ALTER TABLE anchors ADD COLUMN restore_started_at text";
+
 /** The oldest control format this version upgrades: 1, the first, made by 0.1.0. */
 export const OLDEST_CONTROL_FORMAT = 1;
 
@@ -122,7 +129,7 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   // The connection state table is new and empty: each tenant's opening makes it from its log.
   {
     from: 3,
-    run: `${SERVER_GENERATION_ROW}; ${ANCHOR_DELETIONS_DUE_INDEX}; ${ANCHOR_PRINCIPALS_TABLE}`,
+    run: `${SERVER_GENERATION_ROW}; ${ANCHOR_DELETIONS_DUE_INDEX}; ${ANCHOR_PRINCIPALS_TABLE}; ${ANCHOR_RESTORE_STARTED_COLUMN}`,
   },
 ];
 
@@ -157,6 +164,7 @@ CREATE TABLE anchors (
   high_water bigint NOT NULL,
   restore_count bigint NOT NULL,
   restore_id text,
+  restore_started_at text,
   import_id text
 );
 CREATE TABLE anchor_deletions (
@@ -666,6 +674,7 @@ interface AnchorRow {
   high_water: number | string | bigint;
   restore_count: number | string | bigint;
   restore_id: string | null;
+  restore_started_at: string | null;
   import_id: string | null;
 }
 
@@ -696,7 +705,7 @@ class ControlAnchorStore implements AnchorStore {
 
   async #load(tx: ReadTx, tenant: TenantId, lock: boolean): Promise<Anchor> {
     const row = await tx.query<AnchorRow>(
-      `SELECT high_water, restore_count, restore_id, import_id FROM anchors WHERE tenant = $1${
+      `SELECT high_water, restore_count, restore_id, restore_started_at, import_id FROM anchors WHERE tenant = $1${
         lock ? " FOR UPDATE" : ""
       }`,
       [tenant],
@@ -729,6 +738,7 @@ class ControlAnchorStore implements AnchorStore {
       highWater: Number(a.high_water),
       restoreCount: Number(a.restore_count),
       ...(a.restore_id === null ? {} : { restoreInProgress: a.restore_id }),
+      ...(a.restore_started_at === null ? {} : { restoreStartedAt: a.restore_started_at }),
       ...(a.import_id === null ? {} : { importInProgress: a.import_id }),
     };
     const p = anchorProblem(anchor);
@@ -738,16 +748,17 @@ class ControlAnchorStore implements AnchorStore {
 
   async #save(tx: Tx, tenant: TenantId, a: Anchor): Promise<void> {
     await tx.query(
-      `INSERT INTO anchors (tenant, high_water, restore_count, restore_id, import_id)
-         VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO anchors (tenant, high_water, restore_count, restore_id, restore_started_at, import_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (tenant) DO UPDATE SET high_water = EXCLUDED.high_water,
            restore_count = EXCLUDED.restore_count, restore_id = EXCLUDED.restore_id,
-           import_id = EXCLUDED.import_id`,
+           restore_started_at = EXCLUDED.restore_started_at, import_id = EXCLUDED.import_id`,
       [
         tenant,
         a.highWater,
         a.restoreCount,
         a.restoreInProgress ?? null,
+        a.restoreStartedAt ?? null,
         a.importInProgress ?? null,
       ],
     );
@@ -831,11 +842,17 @@ class ControlAnchorStore implements AnchorStore {
     );
   }
 
-  beginRestore(tenant: TenantId, restore: string): Promise<Anchor> {
+  beginRestore(tenant: TenantId, restore: string, at: string): Promise<Anchor> {
     if (!isName(restore)) return reject("restore ID");
+    if (!isInstant(at)) return reject("restore start");
     return this.#update(tenant, (a) => {
       if (a.restoreInProgress !== undefined) return { result: copyAnchor(a) };
-      const next = { ...a, restoreInProgress: restore, restoreCount: a.restoreCount + 1 };
+      const next = {
+        ...a,
+        restoreInProgress: restore,
+        restoreStartedAt: at,
+        restoreCount: a.restoreCount + 1,
+      };
       return { anchor: next, result: copyAnchor(next) };
     });
   }
@@ -844,7 +861,7 @@ class ControlAnchorStore implements AnchorStore {
     if (!isCount(highWater)) return reject("high water mark");
     return this.#update(tenant, (a) => {
       if (a.restoreInProgress !== restore) throw notInProgress("restore", a.restoreInProgress);
-      const { restoreInProgress: _, ...rest } = a;
+      const { restoreInProgress: _, restoreStartedAt: __, ...rest } = a;
       return {
         anchor: { ...rest, highWater: Math.max(a.highWater, highWater) },
         result: undefined,

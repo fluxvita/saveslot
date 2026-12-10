@@ -45,6 +45,7 @@ import {
   type DeletionEntry,
   type DeletionId,
   type ImportId,
+  type Instant,
   type PrincipalEntry,
   type RestoreId,
   type Seq,
@@ -59,6 +60,7 @@ import {
   entriesProblem,
   entryProblem,
   isCount,
+  isInstant,
   isName,
   principalEntryProblem,
 } from "./anchor-check.ts";
@@ -292,11 +294,17 @@ class FileAnchorStore implements AnchorStore {
     );
   }
 
-  beginRestore(tenant: TenantId, restore: RestoreId): Promise<Anchor> {
+  beginRestore(tenant: TenantId, restore: RestoreId, at: Instant): Promise<Anchor> {
     if (!isName(restore)) return reject("invalid_entry", "restore ID");
+    if (!isInstant(at)) return reject("invalid_entry", "restore start");
     return this.#update(tenant, (a) => {
       if (a.restoreInProgress !== undefined) return { result: copyAnchor(a) };
-      const next = { ...a, restoreInProgress: restore, restoreCount: a.restoreCount + 1 };
+      const next = {
+        ...a,
+        restoreInProgress: restore,
+        restoreStartedAt: at,
+        restoreCount: a.restoreCount + 1,
+      };
       return { anchor: next, result: copyAnchor(next) };
     });
   }
@@ -305,7 +313,7 @@ class FileAnchorStore implements AnchorStore {
     if (!isCount(highWater)) return reject("invalid_entry", "high water mark");
     return this.#update(tenant, (a) => {
       if (a.restoreInProgress !== restore) throw notInProgress("restore", a.restoreInProgress);
-      const { restoreInProgress: _, ...rest } = a;
+      const { restoreInProgress: _, restoreStartedAt: __, ...rest } = a;
       return {
         anchor: { ...rest, highWater: Math.max(a.highWater, highWater) },
         result: undefined,
