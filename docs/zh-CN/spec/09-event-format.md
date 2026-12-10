@@ -86,12 +86,29 @@
 
 ### 1.6 版本与演进
 
-- 每个事件头带 `v`：**该事件类型的格式版本**，从 1 起。
-- **只增不改**：已有类型的已有字段、已有 path 的含义与形状不变。可以做的改动只有五种：新增事件类型；给已有类型新增可选的事件头字段；给已有类型新增 path；给已有的块新增可选键；给枚举新增取值。**规则只有一条：凡是带了旧内核不认识的形状的事件，必须带更高的 `v`。** 用到新事件头字段、新 path、新键或新枚举值的事件，该事件类型的 `v` 加一；没用到这些的事件照旧写原来的 `v`，旧事件的字节不变。新旧版本的事件并存于同一条日志。新增事件类型从 `v` = 1 起。
+- 每个事件头带 `v`：**该事件类型的格式版本**。0.3.x 已有的类型从 1 起；之后新增的类型从引入它的事件格式版本起（§1.7）。
+- **只增不改**：已有类型的已有字段、已有 path 的含义与形状不变。可以做的改动只有五种：新增事件类型；给已有类型新增可选的事件头字段；给已有类型新增 path；给已有的块新增可选键；给枚举新增取值。**规则只有一条：凡是带了旧内核不认识的形状的事件，必须带更高的 `v`。** 用到新事件头字段、新 path、新键或新枚举值的事件，该事件类型的 `v` 加一；没用到这些的事件照旧写原来的 `v`，旧事件的字节不变。新旧版本的事件并存于同一条日志。**新增事件类型的第一个 `v` 是引入它的事件格式版本**（§1.7），不从 1 起：比引入它之前的内核认识的最高版本都高，那些内核由此把它认作更新的版本写的（下面「停下时分清是哪一种」）；之后再给它加 `v`，照旧在它自己的序列上加一。
 - **新内核必须能重放所有旧版本的事件。**
 - **旧内核遇到不认识的事件类型或不认识的 `v`，停止 `apply` 并报错，不跳过。** 没有"忽略未知键"这条路径：在认识的 `v` 之下，事件头字段、path、块里的键、枚举值都是已知的全集，出现全集之外的东西说明事件不合法，同样停止（它可能改变事件的含义）。`apply` 按严格模式解析。
 - **版本串同样不认识就停**：`compiled.compiler`、`compiled.rsql`、`rule.rsql`、`ctx.ruleset_version`、`ctx.literal_checker`，以及之后同类的版本串（规则、白名单、核对器、编译器的版本），取到内核不认识的值时，`apply` 停止并报错。内核不能按那个版本求值或重算的情形，一律不降级成按别的版本算：事件的 `v` 认得，不代表里面记的判定版本认得。
-- **停下时分清是哪一种**：事件类型认识、`v` 是整数且比这个类型已有的版本都高，或者版本串不认识，都是更新的内核写的日志，报「版本不认识」，处理办法是升级；其余（类型不认识，`v` 不是整数或低于这个类型的第一版，形状不合）报「事件不合法」，说明日志坏了或被改过。导入同样分这两种（[`04-contract.md`](04-contract.md) 的 `import_rejected`）。
+- **停下时分清是哪一种**：下面三种都是更新的内核写的日志，报「版本不认识」，处理办法是升级：事件类型认识，`v` 是整数且比这个类型已有的版本都高；事件类型不认识，`type` 是字符串，`v` 是整数且高于这个内核认识的最高事件格式版本（§1.7）；版本串不认识。前两种只看 `type` 与 `v`，事件头的其余字段不核：更新的版本可能给事件头加了可选字段。其余（`type` 不是字符串；类型不认识，`v` 不是整数或不高于这个内核认识的最高事件格式版本；类型认识，`v` 不是整数或低于这个类型的第一版；形状不合）报「事件不合法」，说明日志坏了或被改过。导入同样分这两种（[`04-contract.md`](04-contract.md) 的 `import_rejected`）。
+- 随手编的类型配上很大的 `v`，会被报成「版本不认识」；升级之后的内核同样不认识它，报「事件不合法」，不会读错。不为这种情形另设机制。
+- 已发布的内核在这条区分上不一样：0.2.x 没有它，一律报「事件不合法」；0.3.x 只有认识的类型那一种，遇到不认识的类型报「事件不合法」；不认识的类型那一种从 0.4.0 起。这些版本收到更新的版本写的导出文件时，靠清单的 `event_format` 在清单这一步拒绝（§8），不靠这一条。
+
+### 1.7 事件格式版本
+
+事件格式版本给每一组（类型，`v`）定一个版本号。导出清单的 `event_format`（§8）与新增类型的第一个 `v`（§1.6）都用它。依据见决定记录 [`event-format-versions.md`](../process/decisions/event-format-versions.md)。
+
+| 版本 | 包含 |
+|---|---|
+| 1 | 截至 0.3.x 的全部类型与 `v`：§6.1 里除 `principal.scope_changed` 之外的各类型 `v` = 1，另加 `slot.policy_set` 的 `v` = 2 |
+| 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
+
+- **一种形状归第一个读懂它的发布版**：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
+- **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 在 0.4.0 发布时定下，0.4.0 之前落进来的新形状都归它。
+- **一条事件所属的版本**：包含它的（类型，`v`）的最低版本。一个内核认识的最高版本，就是它能重放的全部。
+- **版本 1 从 0.3.x 起算**：0.3.0 加过 `slot.policy_set` 的 `v` = 2，0.2.x 只认 `v` = 1，这一差别不再细分成单独的版本。0.2.x 在这条事件上报「事件不合法」，得不到升级的答复。
+- 本文标题的「事件格式 v1」不是这里的版本号：它指本文定义的整套格式，`tenant.genesis`、`tenant.imported` 的 `tenant` 块里的 `event_format` 记的就是它，一直是 1（§5.2）。
 
 ---
 
@@ -441,7 +458,7 @@
 | `user` | 元 | `{"principal": <主体 ID>, "kind": "user"}` |
 | `system` | 元 | `{"principal": "system", "kind": "system"}` |
 
-`storage_format` 记的是租户建立时存储的格式（导入事件的同名字段：导入时的格式）。存储之后原地升级，它不变；重放时 `apply` 不拿它与存储当前的格式比，所以写着格式 5 的日志照样重放进格式 6 的存储。
+`storage_format` 记的是租户建立时存储的格式（导入事件的同名字段：导入时的格式）。存储之后原地升级，它不变；重放时 `apply` 不拿它与存储当前的格式比，所以写着格式 5 的日志照样重放进格式 6 的存储。`event_format` 是本文定义的整套事件格式（标题里的 v1），一直写 1，导入事件的同名字段也是：它不是 §1.7 的事件格式版本，不随它变。一条日志里有哪些形状，看各事件的（类型，`v`）；一份导出要哪个版本，看清单（§8）。
 
 `apply`：建 `principals` 的两行。
 
@@ -489,7 +506,7 @@
 
 | path | 种类 | 内容 |
 |---|---|---|
-| `tenant` | 元 | `{"tenant_id": <目标租户的 ID>, "previous_tenant_id": <导出里的租户 ID>, "storage_format": <整数>, "event_format": <整数>}` |
+| `tenant` | 元 | `{"tenant_id": <目标租户的 ID>, "previous_tenant_id": <导出里的租户 ID>, "storage_format": <整数>, "event_format": 1}` |
 | `user` | 元 | `{"principal": <发起导入的用户主体 ID>, "kind": "user"}` |
 | `export` | 元 | `{"exported_at": <清单里的导出时刻>, "pending_deletions": "placeholder" \| "included"}`。几段续传文件拼接导入时，取第一段的清单 |
 
@@ -532,13 +549,13 @@
 - 发起的用户主体（契约 `connections.update` 的 `slots`），不带 `trigger`。`slots` 不为空：契约不收空数组（`empty_slots`），要收回全部访问就吊销。
 - `system`，`trigger: "restore"`：恢复备份时，恢复流程把备份之后改过的范围补回成这个连接实例最后的范围（#381）。补回的范围去掉恢复出的日志里没有出现过或已经移除的 slot ID，去完可能为空，**空数组只在这个写法里允许**：这个连接实例照常能认证，看不到任何 slot，也不能新建 slot（空数组是列表，契约第 12 节「限定了范围的凭证不能新建 slot」），直到用户改它的范围或吊销它。不吊销它，是因为用户留着它；不保留备份时的范围，是因为那正是要补回的放宽。
 
-两种写法的块形状相同、`apply` 相同，都是 `v` = 1。`v` = 1 只改范围：`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。将来开放修改 scope 时这个类型的 `v` 加一，让只认 `v` = 1 的内核停下，而不是照块里的 `scopes` 悄悄给出它不允许的权限。改成与当前相同的范围不产生事件；已吊销、已停用的连接实例不能改，也不产生事件。
+两种写法的块形状相同、`apply` 相同，都是 `v` = 2：这个类型在事件格式版本 2 引入，第一个 `v` 就是 2（§1.6、§1.7），没有 `v` = 1。`v` = 2 只改范围：`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。将来开放修改 scope 时这个类型的 `v` 加一（2 → 3），让只认 `v` = 2 的内核停下，而不是照块里的 `scopes` 悄悄给出它不允许的权限。改成与当前相同的范围不产生事件；已吊销、已停用的连接实例不能改，也不产生事件。
 
 `apply`：用块里的 `scopes` 与 `slots` 覆盖 `principals` 里这个主体的 scope 与 slot 范围（缺省 `slots` 覆盖成全部）。改之前是什么，看这个主体之前最近的一条 `principal.registered` 或 `principal.scope_changed`。下面几种日志里出现时 `apply` 停止（内核不会写出这样的事件）：`actor` 既不是用户主体，也不是带 `trigger: "restore"` 的 `system`（`system` 不带 `trigger` 或带别的值都算）；`principal` 在这条事件之前没有登记过、不是连接实例，或已吊销、已停用；`scopes` 与这个连接实例当前的 `scopes` 不同（当前的总是合法的写法，所以重复、次序不对、缺 `saveslot.read` 都在这一条里）；`actor` 是用户主体而 `slots` 是空数组；`slots` 不按 ID 升序、有重复，或含有这条事件之前日志里没有出现过、或已经移除（`slot.removed`）的 slot ID。被整体删除的 slot 的 ID 不在此列：连接实例的范围里可以留着它（它对读写与目录都不存在，留着不给任何权限），改范围时的全量状态里带着它不让 `apply` 停止。
 
 收窄范围不回溯：鉴权时已经定下范围、正在处理的请求按原来的范围做完（契约第 12 节），所以这条事件之后，日志里仍可能出现这个连接实例写进刚被去掉的 slot 的事件。`apply` 与 `verify` 不按范围核对 `actor`：写入时的范围核对在服务层与操作里做，不是日志的不变量。
 
-这个类型从 0.4.0 起才有。0.3.x 不认识它，按 §1.6 停在这条事件上，报的是「事件不合法」（`unknown event type`），导入报 `import_rejected`（`unrecognized`），不是「版本不认识」：§1.6 只把认识的类型的更高 `v` 认作更新的版本写的。
+这个类型从 0.4.0 起才有，属于事件格式版本 2。0.3.x 没有 §1.6 对不认识的类型的区分，重放时停在这条事件上，报的是「事件不合法」（`unknown event type`）。它只会经导出文件到 0.3.x 手里（0.3 打不开 0.4.0 升级过的存储，[`02-architecture.md`](02-architecture.md) §8）：带它的导出清单 `event_format` 是 2，0.3.x 在清单这一步就报 `import_rejected`（`unsupported_format`，`newer_version`）；续传的几段文件见 §8。0.4.0 起的内核遇到比自己新的类型，报「版本不认识」（§1.6）。
 
 #### `principal.revoked`
 
@@ -548,7 +565,7 @@
 
 `actor` 有三种：发起吊销的用户主体（`connections.revoke`）；被吊销的连接实例自己（经 OAuth 吊销端点吊销自己的授权，[`05-surfaces.md`](05-surfaces.md) 第 15 节），这时 `actor` 必须等于 `principal` 块里的主体，连接实例不能吊销别的主体，日志里出现这样的事件时 `apply` 停止；`system`，`trigger` 是 `oauth_refresh_replay`（同一张刷新令牌被第二次使用，按令牌泄露处理）或 `restore`（恢复流程按锚点存储里的连接状态补回备份之后的吊销，[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「连接状态：恢复备份不让吊销与范围变化失效」）。用户主体与连接实例发起的不带 `trigger`。三种的 `apply` 相同。
 
-两个 `v`（§1.6）：`trigger` 是 `restore` 的这一种是 `v` = 2，其余照旧是 `v` = 1，字节与以前相同。`restore` 是 0.4.0 才给这个类型加的取值，只认 `v` = 1 的内核不接受它；按 §1.6 带了旧内核不认识的形状就要更高的 `v`，这样 0.3.x 在这条事件上报「版本不认识」（`unknown_version`），导入报 `newer_version`，而不是「事件不合法」。`v` = 2 只有这一种写法：`actor` 是 `system`，`trigger` 是 `restore`。对已经吊销或停用的主体再吊销，不论谁发起，都不产生事件：已吊销、已停用的连接实例也写不出一条吊销自己的事件。
+两个 `v`（§1.6）：`trigger` 是 `restore` 的这一种是 `v` = 2，其余照旧是 `v` = 1，字节与以前相同。`restore` 是 0.4.0 才给这个类型加的取值，只认 `v` = 1 的内核不接受它；按 §1.6 带了旧内核不认识的形状就要更高的 `v`，这样 0.3.x 重放时在这条事件上报「版本不认识」（`unknown_version`），而不是「事件不合法」；带它的导出清单是版本 2（§1.7），0.3.x 导入时在清单这一步就报 `newer_version`（§8）。`v` = 2 只有这一种写法：`actor` 是 `system`，`trigger` 是 `restore`。对已经吊销或停用的主体再吊销，不论谁发起，都不产生事件：已吊销、已停用的连接实例也写不出一条吊销自己的事件。
 
 `apply`：维护 `principals`（种类、名称、scope、slot 范围、状态；scope 与 slot 范围由最近一条 `principal.registered` 或 `principal.scope_changed` 得出）。状态由事件得出：`principal.revoked` 之后是已吊销（`revoked`）；`tenant.imported` 把它之前登记、仍有效的主体置为已停用（`disabled`，§5.2），已吊销的保持已吊销；都没有的是有效的。令牌本身不在日志里，在控制面。
 
@@ -649,7 +666,7 @@
 - `compiled` 顶层的 `description`（slot 的说明，§7）；
 - `changes` 里 slot 一级的 `change_description`（加、改、去掉 slot 的说明）。
 
-所以 `v` = 2 的事件里两种 `compiler` 都可能出现：去掉 slot 的说明时有 slot 一级的 `change_description`，定义里却没有 `description`，`compiler` 仍是 1。只认 `v` = 1 的内核读到 `v` = 2 的这条事件时停下，不跳过（§1.6）：写过 slot 说明的日志，不认识它的旧版本重放、导入、恢复不了。0.3.x 已有 §1.6 最后一条的区分，在这条事件上报「版本不认识」（`unknown_version`），导入报 `newer_version`。没有这条区分的更早内核（0.2.x 及以前）报的是「事件不合法」（`header.v: unknown format version`），导入报的 `import_rejected` 也不是 `newer_version`：这里它的意思是要换更新的版本，不是日志坏了。`apply` 对两个 `v` 的处理相同：slot 的说明只供读取，不参与任何判定，也不参与重放的计算。
+所以 `v` = 2 的事件里两种 `compiler` 都可能出现：去掉 slot 的说明时有 slot 一级的 `change_description`，定义里却没有 `description`，`compiler` 仍是 1。只认 `v` = 1 的内核读到 `v` = 2 的这条事件时停下，不跳过（§1.6）：写过 slot 说明的日志，不认识它的旧版本重放、导入、恢复不了。0.3.x 已有 §1.6 对认识的类型的区分，重放时在这条事件上报「版本不认识」（`unknown_version`）；带它的导出清单是版本 2（§1.7），0.3.x 导入时在清单这一步就报 `newer_version`（§8）。没有这条区分的更早内核（0.2.x 及以前）报的是「事件不合法」（`header.v: unknown format version`），导入报的 `import_rejected` 也不是 `newer_version`：这里它的意思是要换更新的版本，不是日志坏了。`apply` 对两个 `v` 的处理相同：slot 的说明只供读取，不参与任何判定，也不参与重放的计算。
 
 **`v` = 3：外部只读表。** 用到下面任何一样的，这条事件是 `v` = 3（它也可以同时有上面 `v` = 2 的两样）：
 
@@ -1969,7 +1986,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 有被整体删除的 slot 时，清单带 `slot_deletions`，`saveslot_export` 为 2：
 
 ```json
-{"event_format": 1, "events": 950, "exported_at": "2026-12-01T08:00:00.000Z",
+{"event_format": 2, "events": 950, "exported_at": "2026-12-01T08:00:00.000Z",
  "pending_deletions": "placeholder", "restore_count": 0, "saveslot_export": 2,
  "slot_deletions": [{"confirmed": 903, "covers_upto": 905, "deletion": "pi_…",
                      "executed": 912, "slot_id": "sl_7RMV…", "state": "executed"}],
@@ -1978,10 +1995,11 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 | 键 | 含义 |
 |---|---|
-| `saveslot_export` | 导出文件格式的版本：带 `slot_deletions` 的写 2，其余写 1。只认得 1 的版本读到 2 报 `unsupported_format`（更新的版本），不会把它当成一份缺了这个键的文件。写 1 的文件里也可能有 `v` = 2 的整个 slot 的删除事件（已被撤回的，或以 `included` 导出的待执行的）：只认得 `v` = 1 的版本在这条事件上停下，同样报 `unsupported_format`（更新的版本，§1.6） |
-| `tenant_id`、`event_format` | 当前的租户 ID（最近一条 `tenant.genesis` 或 `tenant.imported` 里的）；事件格式的版本 |
+| `saveslot_export` | 导出文件格式的版本：带 `slot_deletions` 的写 2，其余写 1。只认得 1 的版本读到 2 报 `unsupported_format`（更新的版本），不会把它当成一份缺了这个键的文件。写 1 的文件里也可能有 `v` = 2 的整个 slot 的删除事件（已被撤回的，或以 `included` 导出的待执行的）：这样的文件 `event_format` 是 2（§1.7），只认得版本 1 的内核在清单这一步就报 `unsupported_format`（更新的版本） |
+| `tenant_id` | 当前的租户 ID（最近一条 `tenant.genesis` 或 `tenant.imported` 里的） |
+| `event_format` | **覆盖本文件每条事件的最低事件格式版本**（§1.7），即本文件各事件所属版本的最大值；没有事件的段写 1。不含新形状的导出照旧写 1，更旧的内核照常能导入。导入读完各段的清单、重放任何事件之前，有一段的 `event_format` 高于它认识的最高版本，就报 `unsupported_format`（`newer_version`）。导入核对它是否如实：内核认识的一条事件所属的版本高于本段的 `event_format`，文件自相矛盾，报 `import_rejected`（`unsupported_format`，`unrecognized`，带那条事件的 `seq`）；内核不认识的事件算不出所属版本，照 §1.6 报，不做这项核对；写高了（事件都在更低的版本里）不算错。已发布的 0.3.x 只收 1：各段都写 2 时，它在清单这一步报 `newer_version`；只有后面一段写 2 时（不经 CLI，直接交给服务），它先把前面各段重放进暂存库，到那一段才拒绝，目标租户照旧为空；它的 CLI 发送之前要求各段的 `event_format` 相同，不同时报用法错误，什么都不发。这项改动之前由开发构建写的导出（清单写 1，事件里有版本 2 的形状）不支持，按上面的核对报 `unrecognized` |
 | `restore_count` | 导出时的租户恢复次数。导入时 `tenant.imported` 的 `restore_count` 取它加 1；几段续传文件拼接导入时取最后一段的（续传的那一段更新） |
-| `after` | 续传时才有：本文件只含 `seq` 大于它的事件。带 `after` 的文件不能单独重放，要接在前一段之后。接在前一段之后的这一段：`saveslot_export`、`event_format` 是导入不认识的版本，报 `unsupported_format`（与第一段一样）；认识的版本、`tenant_id` 必须与第一段相同，`restore_count` 不得小于前一段的，否则报 `segment_order`；`pending_deletions` 各段可以不同（每个块自己带着状态）。第一段至少有创世事件，`events` 为 0 的第一段导入报 `incomplete` |
+| `after` | 续传时才有：本文件只含 `seq` 大于它的事件。带 `after` 的文件不能单独重放，要接在前一段之后。接在前一段之后的这一段：`saveslot_export`、`event_format` 是导入不认识的版本，报 `unsupported_format`（与第一段一样）；版本认识时，`tenant_id` 必须与第一段相同，`event_format` 各段各写本段的覆盖版本、可以与第一段不同，`restore_count` 不得小于前一段的，否则报 `segment_order`；`pending_deletions` 各段可以不同（每个块自己带着状态）。第一段至少有创世事件，`events` 为 0 的第一段导入报 `incomplete` |
 | `upto`、`events` | 本文件最后一条事件的 `seq`；本文件的事件条数（有恢复空档时小于 `upto` 与起点之差） |
 | `upto_hash` | 第 `upto` 条事件头的哈希，写法同 `prev_hash`（§2.1）。最后一条事件头后面没有下一条的 `prev_hash` 替它作证，由它来核：导入在每段末尾比较本段最后一条事件头的哈希（没有事件的段比较前一段最后一条的），不等报 `chain_broken`，位置是 `upto` |
 | `exported_at` | 导出时刻 |
@@ -2123,7 +2141,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 大写入作业 | 新事件类型 `job.accepted`（请求内容按 op 切块）、`job.completed`、`job.failed`；`trigger` 加 `job`；数据标记 `stale` |
 | 退役表清理 | 新事件类型 `schema.retired_purged`（`actor: "system"`，`trigger: "retired_purge"`），列出被清理的物理表 |
 | 策略指定的高影响 | `high_impact`、`user_session_only` 开始有内容（`slot.policy_set` 照 §5.4 叠键的办法另取更高的 `v`）；成因码 `policy_high_impact` |
-| scope 变更 | `principal.scope_changed` 的 `scopes` 开始可以与当前不同，这个类型的 `v` 加一（块的形状不变）；`v` = 1 只改 slot 范围，`scopes` 与当前不同时停止（§5.3） |
+| scope 变更 | `principal.scope_changed` 的 `scopes` 开始可以与当前不同，这个类型的 `v` 加一（2 → 3，块的形状不变）；`v` = 2 只改 slot 范围，`scopes` 与当前不同时停止（§5.3） |
 | 外部权威级别（`external_authority`） | `principal.registered` 的 `principal` 块加可选键，记这个连接实例是否被授予声明这一级别（授予只能由用户会话在签发时做）；源数据 `target.level` 启用保留值 `external_authority` |
 | 以派生行为前提 | `ops/<i>/premises/<j>` 的目标加可选键 `partition`；`premise.changed` 由派生写入触发 |
 | 官方 schema（`extends` / `compatibility`） | `compiled` 顶层加可选键 `extends`：`{"id", "version", "hash"}`（只记标识、版本与官方定义的内容哈希，定义全文已在 `tables` 里）；表与字段加可选键 `official`：`{"id"}`（官方给的稳定句柄，字段 ID 仍由 saveslot 分配）；`compatibility` 暂不留键，随升级流程一起加；改动码加 `declare_extends`（类别 `metadata`）。用到这些键的 `schema.compiled` 的 `v` 与 `compiler` 加一。草稿里出现 `extends` / `compatibility` 在实现之前整份报 `not_in_this_version` |

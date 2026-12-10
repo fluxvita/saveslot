@@ -2159,7 +2159,7 @@ interface ExportParams {
 interface ExportHeader {
   saveslot_export: 1 | 2;              // the version of the export file format: 2 for a file with slot_deletions
   tenant_id: string;
-  event_format: number;
+  event_format: number;                // the lowest event format version covering every event in this file (09-event-format §1.7, §8)
   restore_count: number;
   after?: number;                      // resuming: this file contains only events whose seq is greater than it
   upto: number;                        // the seq of the last event in this file
