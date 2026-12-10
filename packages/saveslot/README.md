@@ -1,8 +1,8 @@
 # @fluxvita/saveslot
 
-**The open-source database all your AI agents share**
+**The open-source database your AI agents share — with Git-like history and undo**
 
-Your agents turn emails, documents, conversations and business data into structured records they can query with SQL and change like code in Git, with version history and rollback.
+Use ChatGPT, Claude, and your favorite AI tools to manage customers, track orders, log expenses, and more. Just by chatting.
 
 This package is the `saveslot` command: the command line and the saveslot service. It needs macOS or a Linux with
 glibc, and Node 24.22.1 or later on the 24 line, or 26.12.1 or later. musl distributions such as Alpine, `node:alpine`
