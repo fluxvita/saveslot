@@ -121,6 +121,7 @@ import { READABLE_CONTENT, readableContentOf } from "../store/readable-content.t
 import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/restore-point.ts";
 import type { ValueOut } from "../time/index.ts";
 import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
+import { deletionExternalChanges } from "./deletion-external.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
 import { ownWriteInStretch, rowChangedAfter, stretchesOf, touchedIn } from "./erased-versions.ts";
@@ -164,7 +165,6 @@ import {
   tookEffect,
 } from "./premises.ts";
 import {
-  deletionChanges,
   type Fallback,
   proposalPolicies,
   readUnderAnotherTask,
@@ -2628,30 +2628,13 @@ async function writeIn(
         ...f.origin,
       });
     }
-    // A version seen before a deletion confirmation or a cancellation that changed the row or
-    // entity: judging does not read deletion events in this version (07-scope-v1 §3.4), so the op
-    // is not judged without them. Read again, its `ver` is the deletion's or later. An undo does
-    // no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
-    if (
-      !isNew &&
-      !work.createdHere &&
-      external === undefined &&
-      o.kind !== "undo" &&
-      !seenCurrent
-    ) {
-      const missed = await deletionChanges(tx, id, seen, op);
-      if (missed.length > 0) {
-        throw new WriteError(
-          "internal",
-          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
-          {
-            reason: "not_implemented",
-            param: `${param}/ver`,
-            deletions: [...new Set(missed.map((x) => x.deletion))],
-          },
-        );
-      }
-    }
+    // The deletion confirmations and cancellations after the version seen are L of the conflict
+    // criterion (09-references-conflict-sync «冲突判据» ②, L's interval), read from the log for this
+    // row or entity. An undo does no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
+    const missed =
+      !isNew && !work.createdHere && external === undefined && o.kind !== "undo" && !seenCurrent
+        ? await deletionExternalChanges(tx, table, id, seen, op)
+        : [];
     // What the op saw, as judging takes it (`seenOf`): with `ver` current, everything before it,
     // a corroboration that left the version as it was included. Its premises' covers are of this.
     const seenAt: Limit = {
@@ -2812,6 +2795,7 @@ async function writeIn(
       seen,
       seenExplicit,
       ...(seenCurrent ? { seenCurrent: true as const } : {}),
+      ...(missed.length > 0 ? { external: missed } : {}),
     };
     const nowPoint = (granularity === "date" ? today : now) as never;
     // High impact ② (05-time «高影响写入»): a revoke of a row, or of a whole entity, still referred
