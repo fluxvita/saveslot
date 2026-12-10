@@ -143,6 +143,8 @@ Accounts are managed by you with commands, and saveslot does not open registrati
 | Enable it again: login and connections are restored as they were | `saveslot server user enable <name>` |
 | Change the password: its existing logins and user sessions are invalidated immediately; the connections it issued to agents are not affected | `saveslot server user passwd <name>` |
 
+In a deployment on the external login, your account system manages the accounts, only three rows of the table above apply, and an account is named by the account ID your account system gives: `saveslot server user list` lists the accounts that have signed in here (account ID, status, tenant and its state, issuer); `saveslot server user disable --subject <account ID>` and `enable --subject <account ID>` disable and enable one of them, with the same effect as above.
+
 ## 4. Connecting agents and the command line
 
 A person logs in on their own computer with `saveslot login --profile <name> --server <public address>`, which registers this server as a profile; the commands after that are the same as in local mode, with `--profile <name>` added to point at this server (chapter 11, section 5, "Getting started in server mode"). An agent's host goes through remote MCP, at the address `<public address>/mcp`, and authorization goes through OAuth (chapter 11, section 2, "Connecting in server mode").

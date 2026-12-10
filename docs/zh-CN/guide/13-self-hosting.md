@@ -143,6 +143,8 @@ $ saveslot server init --user alice
 | 重新启用：登录和连接原样恢复 | `saveslot server user enable <名字>` |
 | 改口令：它现有的登录与用户会话立即作废；它给 Agent 签发的连接不受影响 | `saveslot server user passwd <名字>` |
 
+用外部登录的部署，账户由你的账户系统管，上表只有三条可用，账户按账户系统给的账户 ID 指定：`saveslot server user list` 列出在这里登录过的账户（账户 ID、状态、租户与租户的状态、签发方）；`saveslot server user disable --subject <账户 ID>` 与 `enable --subject <账户 ID>` 停用、启用其中一个，效果与上表相同。
+
 ## 4. 接 Agent 与命令行
 
 人在自己的电脑上用 `saveslot login --profile <名字> --server <对外地址>` 登录，它把这台服务器登记成一个 profile；之后的命令和本机模式一样，加 `--profile <名字>` 指向这台服务器（第 11 章第 5 节"服务器模式的上手"）。Agent 的宿主走远程 MCP，地址是 `<对外地址>/mcp`，授权走 OAuth（第 11 章第 2 节「服务器模式怎么接」）。
