@@ -13,6 +13,10 @@
 //                                               publishes, tags and lists none of them
 //   node scripts/release-line.ts info <line>     the package, its version and its git tag, as
 //                                               `name=…`, `version=…`, `tag=…` lines
+//   node scripts/release-line.ts notes <line> <dist-tag>
+//                                               the GitHub Release's text of the line's version:
+//                                               the npm package and its dist-tag, then the
+//                                               version's entries of its CHANGELOG
 //
 // `--keep` after `smoke <line>` leaves its temporary directory for a look afterwards.
 
@@ -73,6 +77,36 @@ export function packageOf(line: string): string | undefined {
 /** The git tag of a version of a line. */
 export function tagOf(line: string, version: string): string {
   return line === FIXED_LINE ? `v${version}` : `${line}-v${version}`;
+}
+
+/**
+ * The text of the GitHub Release of `version` of package `name`: the npm package and its dist-tag,
+ * then the entries of that version's section of `changelog` (a CHANGELOG.md as `changeset version`
+ * writes it), without its `###` headings and without the commit each entry begins with.
+ */
+export function releaseNotes(
+  changelog: string,
+  name: string,
+  version: string,
+  distTag: string,
+): string {
+  const lines = changelog.split("\n");
+  const at = lines.indexOf(`## ${version}`);
+  const section: string[] = [];
+  if (at >= 0) {
+    for (const l of lines.slice(at + 1)) {
+      if (l.startsWith("## ")) break;
+      if (l.startsWith("### ")) continue;
+      section.push(l.replace(/^- [0-9a-f]{7,40}: /, "- "));
+    }
+  }
+  // Blank lines left where headings were: one between paragraphs, none at either end.
+  const body = section
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  const head = `npm: \`${name}@${version}\` (dist-tag \`${distTag}\`)`;
+  return body === "" ? `${head}\n` : `${head}\n\n${body}\n`;
 }
 
 /** The published packages `changeset version` leaves alone to version `line` only. */
@@ -260,6 +294,19 @@ function hide(root: string): void {
   }
 }
 
+function notes(root: string, line: string, distTag: string): void {
+  const name = packageOf(line);
+  const p = workspacePackages(root).find((x) => x.manifest.name === name);
+  if (name === undefined || p === undefined)
+    throw new Error(`no package on a version line ${line}`);
+  const v = (
+    JSON.parse(readFileSync(join(root, p.dir, "package.json"), "utf8")) as { version: string }
+  ).version;
+  process.stdout.write(
+    releaseNotes(readFileSync(join(root, p.dir, "CHANGELOG.md"), "utf8"), name, v, distTag),
+  );
+}
+
 function info(root: string, line: string): void {
   const name = packageOf(line);
   const p = workspacePackages(root).find((x) => x.manifest.name === name);
@@ -273,15 +320,18 @@ function info(root: string, line: string): void {
 
 if (import.meta.main) {
   const root = resolve(import.meta.dirname, "..");
-  const [command, line] = process.argv.slice(2);
+  const [command, line, arg] = process.argv.slice(2);
   try {
     if (command === "version" && line !== undefined) version(root, line);
     else if (command === "smoke" && line !== undefined)
       process.exit(smoke(root, line, process.argv.includes("--keep")));
     else if (command === "hide") hide(root);
     else if (command === "info" && line !== undefined) info(root, line);
+    else if (command === "notes" && line !== undefined && arg !== undefined) notes(root, line, arg);
     else {
-      console.error("usage: node scripts/release-line.ts version|smoke|info <line> | hide");
+      console.error(
+        "usage: node scripts/release-line.ts version|smoke|info <line> | notes <line> <dist-tag> | hide",
+      );
       process.exit(2);
     }
   } catch (err) {
