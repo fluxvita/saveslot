@@ -381,8 +381,10 @@ describe("the step from format 5 to 6 on a store with data", () => {
           indexes: [],
           lastVer: [],
           functions: [],
+          readLogLast: "evaluated_at",
           deletion: back.deletion,
           requestKey: ["key"],
+          entityKeys: [],
           itemColumns: ITEM_COLUMNS,
           items: back.items,
         });
