@@ -19,7 +19,8 @@ const pairs = (version: Readonly<Partial<Record<string, readonly number[]>>>): s
 /**
  * What each settled version holds, copied when its release shipped and never changed (§1.7: a
  * version never changes once its release ships). Version 1: FORMAT_VERSIONS of v0.3.0. Version 2 is
- * copied here when 0.4.0 ships; until then it is still open.
+ * copied here when 0.4.0 ships; until then it is still open. The latest version's copy is a step of
+ * the release (RELEASING.md, "A release", step 2): the test below requires only the others'.
  */
 const SETTLED: Readonly<Record<number, Readonly<Partial<Record<string, readonly number[]>>>>> = {
   1: {

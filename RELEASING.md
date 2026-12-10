@@ -75,9 +75,16 @@ between them are `workspace:*` in the repository and the exact version when publ
    `git grep -l -e "The Chinese edition has changed since" -e "英文版此后有改动" -- docs` the ones
    marked as behind. Each is brought in line in a pull request to `main`, with that line removed,
    and cherry-picked onto the release branch, until both lists are empty on the release branch.
-2. The version is set on the release branch. First, `pnpm exec changeset status --verbose` there
+2. A release that brings a new event format version (09-event-format §1.7; 0.4.0 is the first, with
+   version 2) pins it before the version is set (step 3): its set of (type, `v`) is added as a fixed
+   copy to `SETTLED` in `packages/contract-core/src/event/event-format.test.ts`, in a pull request
+   to `main` cherry-picked onto the release branch, as in step 1. A version never changes once its
+   release ships, but the test requires a copy only of the versions below the latest; without this
+   step, a `v` filed into the released version afterwards is caught only by a parse test that
+   happens to list it. A 0.x.y that only fixes defects brings no new version and has no such step.
+3. The version is set on the release branch. First, `pnpm exec changeset status --verbose` there
    must compute every package's next version from the last version released: if it starts from an
-   older one, the previous release was not brought back to `main` (step 5), and that is done first.
+   older one, the previous release was not brought back to `main` (step 6), and that is done first.
    Then a maintainer adds the commit `chore(release): <version>` there, which runs
    `pnpm release:line version saveslot`: `changeset version` for the fixed group, the versions and
    the changelogs, leaving the changesets of the packages on their own line for their releases. A
@@ -85,30 +92,30 @@ between them are `workspace:*` in the repository and the exact version when publ
    `scripts/release-line.ts`: there it is still plain `pnpm changeset version`. Before the first
    release of a minor version it also leaves Changesets pre mode (`changeset pre exit`). This commit is the one made on
    the release branch itself: until the release there is nothing in it for `main`.
-3. On that push to the release branch, the release workflow builds, runs `pnpm smoke:install` (a
+4. On that push to the release branch, the release workflow builds, runs `pnpm smoke:install` (a
    throwaway local registry, an install from it, the installed `saveslot` run), and publishes the
    versions that are not on npm yet with `changeset publish`, as `latest`, with provenance, through
    npm trusted publishing (see "Credentials"). The packages on their own line are left out: the
    workflow marks them private in its working tree first (`pnpm release:line hide`). Then it
    tags the commit `v<version>` and pushes the tags, and has the container image of that commit
    built and pushed as `<version>` and `latest` (see "Container image").
-4. Only a commit whose `ci` passed on the release branch is released: the release workflow runs after
+5. Only a commit whose `ci` passed on the release branch is released: the release workflow runs after
    `ci` on the same push and stops if it failed. The property soak is not part of `ci`: it is a
    search, run nightly on `main` and by hand (`.github/workflows/soak.yml`), and what it finds is
-   opened as issues labelled `soak`. Before the version commit (step 2) the maintainer runs the soak
+   opened as issues labelled `soak`. Before the version commit (step 3) the maintainer runs the soak
    by hand on the release branch, reads its result and the open `soak` issues, and the release notes
    list the ones still open.
-5. After the release the maintainer brings the release commit to `main` in a pull request (the
+6. After the release the maintainer brings the release commit to `main` in a pull request (the
    versions, the changelogs, and the changesets it used up), so that the next version on `main` starts
    from the released one. The same pull request moves the default image version in
    `deploy/compose.yaml` (`SAVESLOT_VERSION`) to the released one. A release is not finished until
    this pull request is merged.
-6. Once the versions are published (the same condition as for the container image), the release
+7. Once the versions are published (the same condition as for the container image), the release
    workflow points `next` at the release for every published package (`changeset publish` moves
    only `latest`, so `next` would stay on the last prerelease and `@next` would be older than
    `@latest`), and creates the GitHub Release for `v<version>`, its notes gathered from the
    version's section of the packages' changelogs.
-7. The maintainer checks both: `npm dist-tag ls @fluxvita/saveslot` shows `next` and `latest` on
+8. The maintainer checks both: `npm dist-tag ls @fluxvita/saveslot` shows `next` and `latest` on
    the version, and the Release is there. What the workflow did not do, the maintainer does by hand:
 
    ```sh
@@ -240,4 +247,4 @@ The image holds no credential; the workflow pushes with its own token, scoped to
   later version goes through the workflow.
 - Once the workflow has published through OIDC, each package's publishing access is "Require
   two-factor authentication and disallow tokens". A maintainer publishing by hand (a prerelease, or
-  moving `next` in step 7 of "A release") signs in to npm with two-factor authentication.
+  moving `next` in step 8 of "A release") signs in to npm with two-factor authentication.
