@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { compileNewSlot } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import { type TemplateDef, text } from "./define.ts";
-import { BUILTIN_TEMPLATES, builtinTables, type Problem, problemsOf } from "./index.ts";
+import { BUILTIN_TEMPLATES, builtinTables, type Problem, problemsOf, tablesOf } from "./index.ts";
 
 const say = (p: Problem) => `${p.template} · ${p.table}${p.field ? ` · ${p.field}` : ""}: ${p.fix}`;
 
@@ -27,15 +26,26 @@ describe("the built-in templates' tables", () => {
   );
 
   it("compiles as a kernel draft, every template in both languages", () => {
-    // The kernel's own answer to "can a Slot be made from this"; see the fixture for why it runs apart.
-    const env = { ...process.env };
-    delete env["NODE_OPTIONS"];
-    const out = execFileSync(
-      process.execPath,
-      [fileURLToPath(new URL("./kernel-compile.fixture.ts", import.meta.url))],
-      { env, encoding: "utf8" },
-    );
-    expect(JSON.parse(out)).toEqual([]);
+    // The kernel's own answer to "can a Slot be made from this".
+    const refused: { template: string; locale: string; error: unknown }[] = [];
+    for (const template of BUILTIN_TEMPLATES) {
+      for (const locale of ["en", "zh"] as const) {
+        const result = compileNewSlot({
+          document: {
+            slot: "checked",
+            base_version: null,
+            timezone: "Asia/Shanghai",
+            tables: tablesOf(template, locale),
+          },
+          slotId: `sl_${"4".repeat(16)}`,
+          nextTableNumber: 1,
+          nextRuleNumber: 1,
+          existingSlotNames: [],
+        } as never);
+        if (!result.ok) refused.push({ template: template.id, locale, error: result.error });
+      }
+    }
+    expect(refused).toEqual([]);
   });
 
   it("declares a time type for every table: 25 event, 1 state, the rest timeless", () => {

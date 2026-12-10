@@ -1,9 +1,15 @@
 {
-  "name": "@saveslot-cloud/templates",
+  "name": "@fluxvita/saveslot-templates",
   "version": "0.0.0",
-  "description": "The official Slot templates: their Agent Skill packages, the package format and its checks, the built-in templates' table definitions, and the static files built from them.",
-  "private": true,
-  "license": "UNLICENSED",
+  "description": "The official saveslot Slot templates as Agent Skill packages, with the package format and its checks, the built-in templates' table definitions, and a builder of the static files a host serves.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fluxvita/saveslot.git",
+    "directory": "packages/templates"
+  },
+  "homepage": "https://github.com/fluxvita/saveslot#readme",
+  "bugs": "https://github.com/fluxvita/saveslot/issues",
   "type": "module",
   "exports": {
     ".": {
@@ -22,16 +28,34 @@
       "default": "./dist/catalog.js"
     }
   },
+  "files": [
+    "dist",
+    "!dist/**/*.fixture.*",
+    "!dist/.tsbuildinfo",
+    "NOTICE",
+    "skills"
+  ],
   "engines": {
-    "node": ">=24"
-  },
-  "scripts": {
-    "build:static": "node --conditions=source scripts/build-static.ts"
-  },
-  "dependencies": {
-    "@saveslot-cloud/api-contract": "workspace:*"
+    "node": ">=24.22.1 <25 || >=26.12.1"
   },
   "devDependencies": {
-    "@fluxvita/saveslot-kernel": "0.1.0"
+    "@fluxvita/saveslot-kernel": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./schemas": {
+        "types": "./dist/schemas/index.d.ts",
+        "default": "./dist/schemas/index.js"
+      },
+      "./catalog": {
+        "types": "./dist/catalog.d.ts",
+        "default": "./dist/catalog.js"
+      }
+    }
   }
 }

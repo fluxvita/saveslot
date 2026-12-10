@@ -1,21 +1,22 @@
 import { createHash } from "node:crypto";
-import type {
-  LocalizedText,
-  TemplateCategory,
-  TemplateTableView,
-} from "@saveslot-cloud/api-contract";
-import type {
-  SkillConsoleText,
-  SkillPackageIssue,
-  SkillRecommendedSource,
-  SkillSummary,
+import {
+  type LocalizedText,
+  type SkillConsoleText,
+  type SkillPackageIssue,
+  type SkillRecommendedSource,
+  type SkillSummary,
+  TEMPLATE_CATEGORIES,
+  TEMPLATE_REGIONS,
+  type TemplateCategory,
+  type TemplateRegion,
+  type TemplateTableView,
 } from "./types.ts";
 
 /**
- * Official templates as Agent Skill packages (`packages/templates/README.md`): a folder with
+ * Official templates as Agent Skill packages (README.md): a folder with
  * `SKILL.md` (front matter `name` and `description`, then the guide), `references/` the agent reads
  * as it needs them (`references/table-schemas/*.json`: one kernel table definition each), and two
- * optional files of SaveSlot's own: `recommended-sources.json` and `console.json`.
+ * optional files of saveslot's own: `recommended-sources.json` and `console.json`.
  *
  * Only text files, and no `scripts/` or `assets/`: an official template runs nothing.
  */
@@ -48,7 +49,7 @@ const FRONT_MATTER_KEYS = [
 const MAX_SOURCES = 30;
 const MAX_CONSOLE_ITEMS = 20;
 
-/** What the data source catalog says of an id: whether the console offers it now. */
+/** What the host's data source catalog says of an id: whether the host offers it now. */
 export type KnownSources = ReadonlyMap<string, { listed: boolean }>;
 
 export interface ParsedSkill {
@@ -496,13 +497,9 @@ function sourcesOf(
       issues.error(file, `\`${id}\` is not in the data source catalog`, { field: `${at}.id` });
       ok = false;
     } else if (!known.get(id)?.listed)
-      issues.warning(
-        file,
-        `\`${id}\` is not offered in the console now (unlisted or unpublished)`,
-        {
-          field: `${at}.id`,
-        },
-      );
+      issues.warning(file, `\`${id}\` is not offered by the host now (unlisted or unpublished)`, {
+        field: `${at}.id`,
+      });
     if (typeof id === "string" && sources.some((source) => source.id === id)) {
       issues.error(file, `\`${id}\` is listed twice`, { field: `${at}.id` });
       ok = false;
@@ -528,8 +525,17 @@ function localized(value: unknown, max: number): LocalizedText | null {
   return { en: en.trim(), "zh-CN": zh.trim() };
 }
 
-const CATEGORIES: readonly TemplateCategory[] = ["personal", "work", "family"];
-const CONSOLE_KEYS = ["name", "summary", "category", "tags", "opener", "scenarios", "examples"];
+const CATEGORIES = TEMPLATE_CATEGORIES;
+const CONSOLE_KEYS = [
+  "name",
+  "summary",
+  "category",
+  "tags",
+  "regions",
+  "opener",
+  "scenarios",
+  "examples",
+];
 
 function consoleTextOf(
   value: unknown,
@@ -592,6 +598,24 @@ function consoleTextOf(
       } else tags = rawTags as string[];
     }
   }
+  let regions: TemplateRegion[] | null = null;
+  const rawRegions = value["regions"];
+  if (rawRegions !== undefined) {
+    if (
+      !Array.isArray(rawRegions) ||
+      rawRegions.length === 0 ||
+      !rawRegions.every((region) => TEMPLATE_REGIONS.includes(region as TemplateRegion)) ||
+      new Set(rawRegions).size !== rawRegions.length
+    ) {
+      issues.error(
+        file,
+        `\`regions\` must be a list of distinct regions, at least one, of ${TEMPLATE_REGIONS.join(", ")}`,
+        { field: "regions" },
+      );
+      ok = false;
+    } else
+      regions = TEMPLATE_REGIONS.filter((region) => (rawRegions as unknown[]).includes(region));
+  }
   const list = (key: "scenarios" | "examples") => {
     const raw = value[key];
     if (raw === undefined) return [];
@@ -614,7 +638,7 @@ function consoleTextOf(
   };
   const scenarios = list("scenarios");
   const examples = list("examples");
-  return ok ? { name, summary, category, tags, opener, scenarios, examples } : null;
+  return ok ? { name, summary, category, tags, regions, opener, scenarios, examples } : null;
 }
 
 // --- the package ----------------------------------------------------------------------------------
@@ -779,6 +803,7 @@ export function checkSkillPackage(
     summary: null,
     category: null,
     tags: null,
+    regions: null,
     opener: null,
     scenarios: [],
     examples: [],

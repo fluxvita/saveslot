@@ -15,6 +15,7 @@
     { "path": "packages/cli" },
     { "path": "packages/saveslot" },
     { "path": "packages/connector-ts" },
-    { "path": "packages/connector-core" }
+    { "path": "packages/connector-core" },
+    { "path": "packages/templates" }
   ]
 }

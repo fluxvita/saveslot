@@ -21,15 +21,16 @@ const UNIT_WORD =
   /(^|_)(kg|g|mg|lb|cm|mm|km|ml|l|kcal|kj|min|mins|minutes|hours|ms|bpm|pct|percent|mmhg)($|_)/;
 const UNIT_IN_LABEL =
   /[(（]\s*(kg|g|mg|lb|cm|mm|km|ml|mL|L|kcal|kJ|min|ms|bpm|%|mmHg|mmol\/L|IU)\s*[)）]/;
-/** As long as the console shows a description as a column or table heading (`columnName`, `tableTitle`). */
+/** As long as a host's console shows a description as a column or table heading. */
 const HEADING = 40;
 const DESCRIPTION = 500;
 const LOCALES: readonly Locale[] = ["en", "zh"];
 
 /**
- * What docs/08-template-schema-rules.md asks of a template's definition, as far as a machine can
- * tell: every table says what kind of time it has, an event table names a required date or instant,
- * a number with a unit is not text, names are plain, and what the console shows fits its headings.
+ * What the rules (README.md, "How a template's tables are written") ask of a template's definition,
+ * as far as a machine can tell: every table says what kind of time it has, an event table names a
+ * required date or instant, a number with a unit is not text, names are plain, and what a console
+ * shows fits its headings.
  * Whether the kernel accepts the tables is checked separately, by compiling them.
  */
 export function problemsOf(template: TemplateDef): Problem[] {
@@ -45,7 +46,7 @@ export function problemsOf(template: TemplateDef): Problem[] {
     tableNames.add(table.name);
     for (const locale of LOCALES) {
       if (table.label[locale === "zh" ? 1 : 0].length > HEADING)
-        at("", `shorten the ${locale} label to ${HEADING} characters, the console's table title`);
+        at("", `shorten the ${locale} label to ${HEADING} characters, a console's table title`);
       if (tableDescription(table, locale).length > DESCRIPTION)
         at("", `shorten the ${locale} description to ${DESCRIPTION} characters`);
     }
@@ -63,7 +64,7 @@ export function problemsOf(template: TemplateDef): Problem[] {
         if (fieldDescription(f, locale).length > HEADING)
           at(
             f.name,
-            `shorten the ${locale} label and note to ${HEADING} characters, the console's column heading`,
+            `shorten the ${locale} label and note to ${HEADING} characters, a console's column heading`,
           );
       }
       const labelled = f.label.some((l) => UNIT_IN_LABEL.test(l));

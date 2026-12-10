@@ -24,3 +24,7 @@ export function skillFiles(id: string): SkillPackageFile[] {
     content: readFileSync(path, "utf8"),
   }));
 }
+
+/** Every official template's package: its id and its files, in id order. */
+export const officialPackages = (): { id: string; files: SkillPackageFile[] }[] =>
+  skillIds().map((id) => ({ id, files: skillFiles(id) }));

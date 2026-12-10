@@ -1,4 +1,12 @@
 export {
+  buildOfficialStatic,
+  buildStatic,
+  catalogOf,
+  officialCatalog,
+  TEMPLATE_TAGS,
+  type TemplatePackage,
+} from "./build-static.ts";
+export {
   listingOf,
   referencesOf,
   SKILLS_PATH,
@@ -18,11 +26,19 @@ export {
   SKILL_NAME,
   type SkillCheck,
 } from "./format/skill-package.ts";
-export type {
-  SkillConsoleText,
-  SkillPackageFile,
-  SkillPackageIssue,
-  SkillRecommendedSource,
-  SkillSummary,
+export {
+  type LocalizedText,
+  type SkillConsoleText,
+  type SkillPackageFile,
+  type SkillPackageIssue,
+  type SkillRecommendedSource,
+  type SkillSummary,
+  TEMPLATE_CATEGORIES,
+  TEMPLATE_REGIONS,
+  type TemplateCategory,
+  type TemplateRegion,
+  type TemplateTableView,
+  type TemplateTag,
 } from "./format/types.ts";
 export * from "./schemas/index.ts";
+export { officialPackages, SKILLS_DIR, skillFiles, skillIds } from "./skills-folder.ts";

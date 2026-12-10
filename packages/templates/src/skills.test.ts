@@ -1,17 +1,16 @@
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { compileNewSlot, loadRsql } from "@fluxvita/saveslot-kernel";
+import { beforeAll, describe, expect, it } from "vitest";
+import { TEMPLATE_TAGS } from "./build-static.ts";
 import { listingOf } from "./catalog.ts";
 import { checkSkillPackage } from "./format/skill-package.ts";
 import { BUILTIN_TEMPLATES } from "./schemas/index.ts";
 import { skillFiles, skillIds } from "./skills-folder.ts";
 
-/** The template library's tags as migration 0021 seeds them. */
-const TAGS = ["work", "health", "family", "finance", "other"];
+const TAGS = TEMPLATE_TAGS;
 
 /**
- * The data sources a package recommends, as the check takes them. Which sources the console offers
- * is decided where the catalog is (the admin console), so here every one is taken as offered.
+ * The data sources a package recommends, as the check takes them. Which sources a host offers is
+ * the host's to say, so here every one is taken as offered.
  */
 const sourcesOf = (id: string) => {
   const file = skillFiles(id).find((f) => f.path === "recommended-sources.json");
@@ -46,7 +45,7 @@ describe("the official templates' Skill packages", () => {
     expect(described).toContain(`"${skill.summary.console.name?.en}"`);
     expect(described).toContain(`「${skill.summary.console.name?.["zh-CN"]}」`);
     // Within the kernel's 500 characters once the agent writes the address in, with room to spare
-    // for a longer origin than the console's.
+    // for a longer origin than this one.
     const address = `https://app.saveslot.example.com/skills/${id}/SKILL.md`;
     expect([...described.replaceAll("<Skill URL>", address)].length).toBeLessThanOrEqual(500);
   });
@@ -63,17 +62,58 @@ describe("the official templates' Skill packages", () => {
     expect(regions["fitness-log"]).toEqual(["global", "cn"]);
   });
 
-  it("compiles every base table reference as a kernel draft", () => {
-    const env = { ...process.env };
-    delete env["NODE_OPTIONS"];
-    const out = execFileSync(
-      process.execPath,
-      [fileURLToPath(new URL("./kernel-compile.fixture.ts", import.meta.url))],
-      { env, encoding: "utf8" },
-    );
-    const { refused, skipped } = JSON.parse(out);
+  // A derived table's rule is compiled with the kernel's restricted SQL, which loads apart.
+  beforeAll(loadRsql);
+
+  it("compiles every table reference as a kernel draft, derived tables and alternatives too", () => {
+    // A template's references together (they refer to each other). Two files naming one table are
+    // alternative designs of it: every way of choosing one per table is compiled, base tables alone,
+    // and a derived table's rule, written for one of the designs, must compile with one of them.
+    const compile = (tables: Record<string, unknown>[]) =>
+      compileNewSlot({
+        document: { slot: "checked", base_version: null, timezone: "Asia/Shanghai", tables },
+        slotId: `sl_${"4".repeat(16)}`,
+        nextTableNumber: 1,
+        nextRuleNumber: 1,
+        existingSlotNames: [],
+      } as never);
+    const refused: { template: string; files: string; error: unknown }[] = [];
+    const unmatched: string[] = [];
+    let derived = 0;
+    for (const id of ids) {
+      const references = skillFiles(id)
+        .filter((file) => /^references\/table-schemas\/[^/]+\.json$/.test(file.path))
+        .map((file) => ({
+          file: file.path,
+          table: JSON.parse(file.content) as Record<string, unknown>,
+        }));
+      const byName = new Map<string, typeof references>();
+      for (const r of references.filter((x) => x.table["kind"] !== "derived")) {
+        const name = String(r.table["name"]);
+        byName.set(name, [...(byName.get(name) ?? []), r]);
+      }
+      const choices = [...byName.values()].reduce<(typeof references)[]>(
+        (all, designs) => all.flatMap((chosen) => designs.map((d) => [...chosen, d])),
+        [[]],
+      );
+      for (const chosen of choices) {
+        const result = compile(chosen.map((r) => r.table));
+        if (!result.ok)
+          refused.push({
+            template: id,
+            files: chosen.map((r) => r.file).join(", "),
+            error: result.error,
+          });
+      }
+      for (const rule of references.filter((x) => x.table["kind"] === "derived")) {
+        derived += 1;
+        const fits = choices.some((chosen) => compile([...chosen, rule].map((r) => r.table)).ok);
+        if (!fits) unmatched.push(`${id}/${rule.file}`);
+      }
+    }
     expect(refused).toEqual([]);
-    // Derived tables are checked for form only: see the fixture.
-    expect(skipped).toEqual(["fitness-log/references/table-schemas/rule-derived.json"]);
+    expect(unmatched).toEqual([]);
+    // The derived tables were compiled with the rest, not passed over.
+    expect(derived).toBeGreaterThan(0);
   });
 });

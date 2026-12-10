@@ -122,6 +122,7 @@ describe("checkSkillPackage", () => {
         summary: null,
         category: null,
         tags: null,
+        regions: null,
         opener: null,
         scenarios: [],
         examples: [],
@@ -309,6 +310,17 @@ describe("checkSkillPackage", () => {
     expect(text({ scenarios: "x", extra: 1 })).toEqual(["extra", "scenarios"]);
     expect(text({ examples: [{ en: "a", "zh-CN": "" }] })).toEqual(["examples[0]"]);
     expect(text([])).toEqual([undefined]);
+    for (const regions of [[], ["global", "global"], ["eu"], "global"])
+      expect(text({ regions }), JSON.stringify(regions)).toEqual(["regions"]);
+  });
+
+  it("reads the regions a template is offered in, in order, and all of them when none are named", () => {
+    const regions = (value: unknown) =>
+      checkSkillPackage(pkg({ "console.json": JSON.stringify(value) }), known, TAGS).skill?.summary
+        .console.regions;
+    expect(regions({ regions: ["global"] })).toEqual(["global"]);
+    expect(regions({ regions: ["cn", "global"] })).toEqual(["global", "cn"]);
+    expect(regions({})).toBeNull();
   });
 
   it("stays fast on long lines made to slow its patterns down", () => {

@@ -20,8 +20,8 @@ export type { FieldDef, Locale, SchemaTable, TableDef, TemplateDef, Text } from 
 export { fieldDescription, tableDescription, tablesOf } from "./define.ts";
 
 /**
- * The built-in templates' tables (docs/08-template-schema-rules.md), by catalog id. A Slot made from
- * one gets exactly these tables; the blank Slot's starter table is the console's own.
+ * The built-in templates' tables (README.md, "How a template's tables are written"), by template
+ * id. A Slot made from one gets exactly these tables.
  */
 export const BUILTIN_TEMPLATES: readonly TemplateDef[] = [
   FITNESS_LOG,

@@ -9,6 +9,7 @@
   },
   "category": "family",
   "tags": ["family", "health"],
+  "regions": ["global"],
   "opener": {
     "en": "I want to keep track of my baby's daily care in SaveSlot. Help me get started using this template: {skill_url}",
     "zh-CN": "我想用 SaveSlot 记录宝宝的日常照顾。请按这份模板帮我开始：{skill_url}"

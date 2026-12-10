@@ -1,20 +1,23 @@
 import {
-  CHILD_TEMPLATE_IDS,
   type LocalizedText,
+  type SkillConsoleText,
+  type SkillRecommendedSource,
+  type SkillSummary,
+  TEMPLATE_REGIONS,
   type TemplateCategory,
-} from "@saveslot-cloud/api-contract";
-import type { SkillConsoleText, SkillRecommendedSource, SkillSummary } from "./format/types.ts";
+  type TemplateRegion,
+} from "./format/types.ts";
 
 export type { SkillConsoleText };
 
-/** Where the static Skill files are served, under the console's origin: `/skills/<id>/SKILL.md`. */
+/** Where the static Skill files are served, under a host's origin: `/skills/<id>/SKILL.md`. */
 export const SKILLS_PATH = "/skills";
 
 /**
- * One template in the static list (`/skills/index.json`) the console and agents read: what the
- * console shows in lists, and where the agent reads the Skill. `regions` are the service regions the
- * template is offered in: templates for recording children are not offered in mainland China
- * (`CHILD_TEMPLATE_IDS`).
+ * One template in the static list (`/skills/index.json`) a host and agents read: what a host shows
+ * in lists, and where the agent reads the Skill. `regions` are the service regions the template is
+ * offered in, as its `console.json` names them (all of them when it names none): templates for
+ * recording children name `global` alone, since they are not offered in mainland China.
  */
 export interface SkillListing {
   id: string;
@@ -24,9 +27,9 @@ export interface SkillListing {
   tags: string[];
   /** For agents: when to use the Skill. */
   description: string;
-  /** `SKILL.md`, under the console's origin. */
+  /** `SKILL.md`, under the host's origin. */
   path: string;
-  regions: ("global" | "cn")[];
+  regions: TemplateRegion[];
   recommended_sources: SkillRecommendedSource[];
   /**
    * The table references (`references/table-schemas/`), in file order: what the template's page
@@ -71,9 +74,7 @@ export function listingOf(
     tags: tags ?? [],
     description: skill.description,
     path: skillPath(skill.name),
-    regions: (CHILD_TEMPLATE_IDS as readonly string[]).includes(skill.name)
-      ? ["global"]
-      : ["global", "cn"],
+    regions: [...(skill.console.regions ?? TEMPLATE_REGIONS)],
     recommended_sources: skill.recommended_sources,
     references: [...references],
   };

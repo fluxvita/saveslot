@@ -1,13 +1,13 @@
 /**
- * How a built-in template's tables are written down. The rules are in docs/08-template-schema-rules.md;
- * `check.ts` holds the ones a machine can check.
+ * How a built-in template's tables are written down. The rules are in the package's README.md
+ * ("How a template's tables are written"); `check.ts` holds the ones a machine can check.
  *
  * A definition is language-neutral except for what people read: every table and field carries its
  * label in English and Chinese, and `tablesOf` turns a definition into kernel schema tables in one
  * of them. Names (`body`, `measured_at`) and enum values (`breakfast`) are the same in both.
  */
 
-/** Text in the console's two languages: English, then Chinese. */
+/** Text in the two languages a template is written in: English, then Chinese. */
 export type Text = readonly [en: string, zh: string];
 
 export type Locale = "en" | "zh";
@@ -141,7 +141,7 @@ export const READ = {
   none: ["One row per item; correct a row in place.", "一项一行，记错或过时了就改这一行。"],
 } as const satisfies Record<TimeDef["type"], Text>;
 
-/** The kernel's `tables` of a schema document, as the console sends them in a draft. */
+/** The kernel's `tables` of a schema document, as a host sends them in a draft. */
 export type SchemaTable = Record<string, unknown> & { name: string; kind: "base" };
 
 const pick = (t: Text, locale: Locale) => t[locale === "zh" ? 1 : 0];

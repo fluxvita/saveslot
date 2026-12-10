@@ -9,6 +9,7 @@
   },
   "category": "family",
   "tags": ["family"],
+  "regions": ["global"],
   "opener": {
     "en": "I want to use SaveSlot for School Parent Organizer. Set it up from this template and walk me through it: {skill_url}",
     "zh-CN": "我想用 SaveSlot 做「上学事务助手」。照这份模板帮我建好，一步步带我弄：{skill_url}"

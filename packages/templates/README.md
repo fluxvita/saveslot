@@ -1,62 +1,142 @@
-# 官方模板（`@saveslot-cloud/templates`）
+# @fluxvita/saveslot-templates
 
-官方 Slot 模板的唯一来源：每个模板是一个标准 Agent Skill 包，放在 `skills/<模板 ID>/`。console、api、admin 都从这个包取模板内容，不再各存一份。方案见 cloud#11（note 21641、21645）。
+The official saveslot Slot templates. Each template is a standard [Agent Skill](https://agentskills.io)
+package that an agent reads to set up and keep a Slot. Every host (a hosted console, Agent plugins,
+later the CLI) installs this package and serves the same copy, instead of keeping its own.
 
-## 目录
+It holds:
 
+- `skills/<id>/`: one Skill package per template; the folder name is the template's id.
+- The Skill package format and its checks (`checkSkillPackage`).
+- The built-in templates' table definitions (`BUILTIN_TEMPLATES`, also from
+  `@fluxvita/saveslot-templates/schemas`, which needs no Node API).
+- The catalog entry types (`@fluxvita/saveslot-templates/catalog`, which needs no Node API).
+- A builder that checks every package and writes the catalog and the Skill files into a folder the
+  caller names.
+
+What a host decides on its own is not here: which templates it lists and in what order, which of
+the recommended data sources it offers, and any older addresses it keeps serving.
+
+## Install
+
+```sh
+npm install @fluxvita/saveslot-templates
 ```
-packages/templates/
-├── skills/<id>/              模板内容，目录名就是模板 ID
-├── src/format/               Skill 包格式和校验
-├── src/schemas/              内置模板的官方表结构（原 packages/template-schemas），规则见 docs/08；console 从 `@saveslot-cloud/templates/schemas` 引（不带 Node 依赖）
-├── src/catalog.ts            静态清单里每个模板的条目（名称、简介、分类、地区、地址）；console 从 `@saveslot-cloud/templates/catalog` 引它的类型（不带 Node 依赖）
-├── src/build-static.ts       生成 console 的静态文件
-├── src/*.test.ts             每个包跑校验；表结构参考用内核编译（测试放在 src 下，跟仓库的 vitest 配置一致）
-└── scripts/build-static.ts   命令行入口
-```
 
-## Skill 包格式
+Node 24.22.1 or later on the 24 line, or 26.12.1 or later. ESM only.
+
+## The Skill package format
 
 ```
 <id>/
-├── SKILL.md                    必需
-├── references/table-schemas/   表结构参考，每个文件一张表的内核定义
-├── recommended-sources.json    可选
-└── console.json                必需（官方模板）
+├── SKILL.md                    required
+├── references/table-schemas/   table references, one kernel table definition per file
+├── recommended-sources.json    optional
+└── console.json                required for an official template
 ```
 
-- **`SKILL.md`**：YAML front matter 必须有 `name` 和 `description`，可选 `license`、`compatibility`、`metadata`、`allowed-tools`，其他键不收。
-  - `name` 只用小写字母、数字和单个连字符，至多 64 字符，就是模板 ID，要和目录名一致。
-  - `description` 写给 Agent 看，至多 1024 字符。
-  - 正文写适用场景、对话步骤和记录规则。
-- **`references/`**：Agent 按需读的参考。`table-schemas/*.json` 只是参考，不会自动建表；`memory.json` 的说明里写 `<Skill URL>`，由 Agent 换成它读 Skill 的地址。
-- **`recommended-sources.json`**：`[{"id", "name"}]`，按推荐顺序。
-- **`console.json`**：工作台显示的内容。
-  - `name`、`summary`（中英文）和 `category` 必须有，`tags` 取模板库的分类 ID。
-  - `opener` 是开场白，中英文各一份，`{skill_url}` 代表 Skill 地址。
-  - `scenarios`（适用场景）、`examples`（记录示例）每项中英文各一份。
-- **其他限制**：
-  - 只收文本文件。至多 100 个文件，单个 256 KiB，合计 1 MiB。
-  - Markdown 里的相对链接和反引号路径都要指向包里的文件，不能用 `..` 越出包根。
-  - 链接文字至多 200、目标至多 400 字符，不含方括号和圆括号。
-  - 含链接的行至多 4000 字符。
+- **`SKILL.md`**: YAML front matter with `name` and `description`, and optionally `license`,
+  `compatibility`, `metadata` and `allowed-tools`; no other key.
+  - `name` uses lowercase letters, digits and single hyphens, at most 64 characters. It is the
+    template's id and must equal the folder name.
+  - `description` is for agents: when to use the Skill, at most 1024 characters.
+  - The body says when the template fits, the conversation steps and how to record things.
+- **`references/`**: what the agent reads as it needs it. `table-schemas/*.json` are references
+  only; nothing makes the tables automatically. The description in `memory.json` contains
+  `<Skill URL>`, which the agent replaces with the address it read the Skill from.
+- **`recommended-sources.json`**: `[{"id", "name"}]`, in the order recommended.
+- **`console.json`**: what a host shows for the template.
+  - `name`, `summary` (each in `en` and `zh-CN`) and `category` (`personal`, `work` or `family`)
+    are required; `tags` are ids from `TEMPLATE_TAGS`.
+  - `regions`: the service regions the template is offered in, of `global` and `cn` (mainland
+    China); all of them when absent. Templates for recording children name `global` alone.
+  - `opener`: the message a person copies to their agent to start, in both languages;
+    `{skill_url}` stands for the Skill's address.
+  - `scenarios` (when to use it) and `examples` (things it records), each item in both languages.
+- **Other limits**:
+  - Text files only: at most 100 files, 256 KiB each, 1 MiB in all.
+  - Relative links and code-span paths in Markdown point to files in the package and never climb
+    out of it with `..`.
+  - Link text at most 200 characters and targets at most 400, without brackets or parentheses; a
+    line with a link at most 4000 characters.
 
-## 加或改一个模板
+## How a template's tables are written
 
-只改 `skills/<id>/`，走 MR。合并前 `pnpm check` 里跑本包的测试：
-- 每个包都要通过格式校验，能列进清单（有名称、简介、分类）。
-- 每个内置模板都有包。
-- 表结构参考用内核（`@fluxvita/saveslot-kernel`）按新建 Slot 的草稿编译一遍。一个模板的基础表一起编译，同名的不同设计轮流替换；派生表的规则要内核的受限 SQL，已发布的内核 0.1.0 没有导出加载它的函数，所以派生表只校验格式。
+The built-in templates' table definitions (`src/schemas/`) follow these rules; `problemsOf` checks
+the ones a machine can check, and the tests compile every definition with the kernel.
 
-数据源 ID 是否在目录里、是否上架，由后台的数据源目录决定，这里不校验；工作台只显示它提供的数据源。
+**The table's time type**, by what one row is; the first question answered "yes" decides:
 
-## 静态文件
+1. Something that happened, or a value measured, at a moment, where a second one is a new row:
+   an **event** table (a weighing, a meal, a workout, a payment, an interview).
+2. What holds for an entity over a period, where people say "from next month on" and ask what it
+   was back then: a **state** table (a target weight, a daily calorie goal, a budget).
+3. Anything else, a thing recognized by itself and corrected in place: a **timeless** table
+   (contacts, products, positions, to-dos).
 
-`pnpm --dir packages/templates build:static <目录>` 把静态文件写进 console 在根路径提供的目录。包有错误就什么都不写。产物不提交。写出的内容：
-- `skills/<id>/…`：每个 Skill 的全部文件，Agent 从 `/skills/<id>/SKILL.md` 读。
-- `skills/index.json`：清单。每个模板一项：`id`、名称、简介、分类、标签、`description`、`path`、`regions`、推荐数据源。儿童类模板（`CHILD_TEMPLATE_IDS`）的 `regions` 只有 `global`，console 和插件按账号地区过滤。
-- `template-refs/health/`、`template-refs/baby-care/`：按旧地址建的 Slot 会读这里，内容和对应 Skill 相同（`SKILL.md` 写成 `template.md`）。
+- A measurement is always an event: it says what was measured at that moment, not that it held
+  until the next one.
+- How to read "the current value" follows from the type, and the table's description says it: an
+  event table's latest row by its time, a state table's current period, a timeless table's row.
+- A list with a status or stage column is still timeless; what happened when goes to an event
+  table of its own.
+- An event table has one required time field: `zoned_datetime` when the source usually has a time
+  of day (a day alone is written as 00:00 in the Slot's time zone, and the field's note says so),
+  `date` when it is kept by day.
 
-## 还没接上的
+**Field types**:
 
-console 只从本包读模板：构建时用 `pnpm skills` 生成静态文件，模板库、模板页、新手引导、新建 Slot 弹窗和建 Slot 都读它们，见 `docs/06-slot-templates.md`。
+| The column is | Type |
+|---|---|
+| A number with a unit in the kernel's unit vocabulary (kg, cm, km, min, kcal, g, mg, mL, %, `/min`, ms) | `quantity` with its `unit` |
+| A number with another unit (mmHg, mmol/L, IU) | `integer`, or `decimal` with a `scale`; the unit in the field's note, one unit per field |
+| A count, level or score | `integer`, with `min` / `max` where bounded |
+| An amount of money beside a currency column | the amount `decimal` (`scale: 4`), the currency `text` (ISO 4217), grouped with `together` |
+| One of a few values | `enum`, values in lowercase English that never change |
+| Yes or no | `boolean` |
+| A day / a moment | `date` / `zoned_datetime` |
+| A row of another table of the Slot | `ref` |
+| Anything else | `text` |
+
+- Field names are short lowercase English with underscores, without a unit or a list of values;
+  what people read goes in the label, in each language.
+- What can be worked out is not stored, and one fact lives in one table.
+
+## Adding or changing a template
+
+Change only `skills/<id>/` (and, for a built-in template, its definition in `src/schemas/`) in a
+pull request; the owners of `packages/templates/` review it. The package's tests, run by
+`pnpm check`, require that:
+
+- every package passes the format check and lists with a name, summary and category;
+- every built-in template has a package;
+- every table reference compiles with the kernel of this workspace as a new Slot's draft: a
+  template's references together, each alternative design of a table (two files naming one table)
+  in its turn, derived tables included.
+
+A change reaches hosts with the next release of this package (see `RELEASING.md`, "Packages on
+their own version line"); each host then moves to that version.
+
+## The builder
+
+```ts
+import { buildOfficialStatic, officialCatalog } from "@fluxvita/saveslot-templates";
+
+// Every official template's Skill files at <out>/skills/<id>/…, and the catalog at
+// <out>/skills/index.json. Only <out>/skills/ is replaced.
+buildOfficialStatic(out);
+// The catalog alone, for a host that needs only the templates' names.
+buildOfficialStatic(out, { listOnly: true });
+// The catalog without writing anything.
+const { skills } = officialCatalog();
+```
+
+`buildStatic(out, packages)` and `catalogOf(packages)` do the same for packages the caller gives
+(`{ id, files }[]`). They check every package first and write nothing when one fails, throwing an
+error that names it. Each catalog entry has the template's `id`, `name`, `summary`, `category`,
+`tags`, `description`, `path` (`/skills/<id>/SKILL.md`), `regions`, `recommended_sources` and its
+table `references`.
+
+## License
+
+Apache-2.0. See `LICENSE` and `NOTICE`.
