@@ -1048,9 +1048,65 @@ describe("prompt", () => {
       loginsBegun = [];
       expect((await getWith(q, `${other}; sid=s-user-2`)).status).toBe(302);
       const [name, value] = marker.split("=") as [string, string];
-      const altered = `${name}=${value.split(".")[0]}.-`;
+      const [m, , key] = value.split(".") as [string, string, string];
+      const altered = `${name}=${m}.-.${key}`;
       expect((await getWith(q, `${altered}; sid=s-user-2`)).status).toBe(302);
       expect(loginsBegun).toHaveLength(2);
+    },
+    T,
+  );
+
+  it(
+    "login: two requests waiting at once each keep their marker, and each comes back to the consent page",
+    async () => {
+      // A signed in, sent to sign in; B arrives while A is at its sign-in, with A's marker.
+      const a = query({ prompt: "login" });
+      const b = query({ prompt: "login", scope: "saveslot.read" });
+      const ma = markerOf(await get(a, "s-user"));
+      const mb = markerOf(await getWith(b, `${ma}; sid=s-user`));
+      // B's cookie keeps A's entry beside its own.
+      expect(mb.split("~")).toHaveLength(2);
+      expect(mb).toContain(ma.split("=")[1] as string);
+      loginsBegun = [];
+      // A back under a new login: the consent page; only A's entry taken out.
+      const backA = await getWith(a, `${mb}; sid=s-user-2`);
+      expect(backA.status).toBe(200);
+      const left = markerOf(backA);
+      expect(left.split("~")).toHaveLength(1);
+      expect(mb).toContain(left.split("=")[1] as string);
+      // B back under that login, with what is left: the consent page too; the cookie cleared.
+      const backB = await getWith(b, `${left}; sid=s-user-2`);
+      expect(backB.status).toBe(200);
+      expect(backB.headers.getSetCookie().find((c) => c.startsWith(`${REAUTH}=`))).toMatch(
+        /^__Host-saveslot_reauth=; Path=\/; Max-Age=0;/,
+      );
+      expect(loginsBegun).toEqual([]);
+      // In the other order the same: B first, then A.
+      const mb2 = markerOf(await get(b, "s-user"));
+      const ma2 = markerOf(await getWith(a, `${mb2}; sid=s-user`));
+      loginsBegun = [];
+      const backB2 = await getWith(b, `${ma2}; sid=s-user-2`);
+      expect(backB2.status).toBe(200);
+      expect((await getWith(a, `${markerOf(backB2)}; sid=s-user-2`)).status).toBe(200);
+      expect(loginsBegun).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "login: the cookie keeps the four newest requests' markers; an older one's return is a first arrival",
+    async () => {
+      const qs = ["a", "b", "c", "d", "e"].map((x) => query({ prompt: "login", state: `st-${x}` }));
+      let cookie = "";
+      for (const q of qs)
+        cookie = markerOf(await getWith(q, `${cookie}${cookie === "" ? "" : "; "}sid=s-user`));
+      expect(cookie.split("~")).toHaveLength(4);
+      loginsBegun = [];
+      // The first request's entry was dropped: sent to sign in again.
+      expect((await getWith(qs[0] as string, `${cookie}; sid=s-user-2`)).status).toBe(302);
+      expect(loginsBegun).toHaveLength(1);
+      // The newest comes back to the consent page.
+      expect((await getWith(qs[4] as string, `${cookie}; sid=s-user-2`)).status).toBe(200);
     },
     T,
   );

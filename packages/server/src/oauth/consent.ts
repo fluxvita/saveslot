@@ -442,7 +442,8 @@ interface Shown {
   /** 200 when not given. */
   readonly status?: number;
   /** The client's `login_hint`, when it is not the account signed in (`hintOf`). */
-  readonly hint?: string;
+  readonly hint?: string /** Cookies the page's answer sets too: a used `prompt=login` marker taken out. */;
+  readonly cookies?: readonly SetCookie[];
 }
 
 /** The longest `login_hint` the page says anything of. */
@@ -472,8 +473,16 @@ export function hintOf(query: URLSearchParams, name: string): string | undefined
 
 /** How long a `prompt=login` request waits for its new sign-in: as long as the sign-in's own state. */
 const REAUTH_SECONDS = 10 * 60;
-/** The cookie that carries a `prompt=login` request's one-time marker through the sign-in. */
+/** The cookie that carries the `prompt=login` requests' one-time markers through their sign-ins. */
 const REAUTH_COOKIE = "saveslot_reauth";
+/**
+ * The most markers the cookie keeps, the newest first: requests of one browser waiting for their
+ * sign-ins at the same time (two connectors added together), without letting a client that sends a
+ * browser through many requests grow the cookie without bound.
+ */
+const REAUTH_MAX = 4;
+/** Hex characters of the request's hash an entry is looked up by. */
+const REAUTH_KEY = 16;
 
 /**
  * What a `prompt=login` marker is bound to: the login the browser had when the request came (its
@@ -484,14 +493,45 @@ function reauthBinding(before: string, query: string): string {
   return `reauth ${before} ${tokenHash(query)}`;
 }
 
-function reauthCookie(ctx: ConsentContext, value: string, maxAgeSeconds: number): SetCookie {
-  const secure = ctx.deps.external.startsWith("https://");
+/** One request's entry in the cookie: its marker, the login it recorded, the key it is found by. */
+interface ReauthEntry {
+  readonly marker: string;
+  readonly before: string;
+  readonly key: string;
+}
+
+/** The key a request's entry is found by: the start of its hash, which is all the lookup needs. */
+function reauthKey(query: string): string {
+  return tokenHash(query).slice(0, REAUTH_KEY);
+}
+
+function reauthName(ctx: ConsentContext): string {
+  return ctx.deps.external.startsWith("https://") ? `__Host-${REAUTH_COOKIE}` : REAUTH_COOKIE;
+}
+
+/** The entries the browser brought, `marker.before.key` apart by `~`; one not of that shape is left out. */
+function reauthEntries(ctx: ConsentContext, ident: IdentityRequest): ReauthEntry[] {
+  const out: ReauthEntry[] = [];
+  for (const part of (ident.cookies.get(reauthName(ctx)) ?? "").split("~")) {
+    const [marker, before, key, ...rest] = part.split(".");
+    if (marker === undefined || before === undefined || key === undefined || rest.length > 0) {
+      continue;
+    }
+    if (marker !== "" && before !== "" && key.length === REAUTH_KEY) {
+      out.push({ marker, before, key });
+    }
+  }
+  return out.slice(0, REAUTH_MAX);
+}
+
+/** The cookie holding `entries`; cleared when there are none. */
+function reauthCookie(ctx: ConsentContext, entries: readonly ReauthEntry[]): SetCookie {
   return {
-    name: secure ? `__Host-${REAUTH_COOKIE}` : REAUTH_COOKIE,
-    value,
-    maxAgeSeconds,
+    name: reauthName(ctx),
+    value: entries.map((e) => `${e.marker}.${e.before}.${e.key}`).join("~"),
+    maxAgeSeconds: entries.length === 0 ? 0 : REAUTH_SECONDS,
     path: "/",
-    secure,
+    secure: ctx.deps.external.startsWith("https://"),
   };
 }
 
@@ -499,32 +539,40 @@ function reauthCookie(ctx: ConsentContext, value: string, maxAgeSeconds: number)
  * A `prompt=login` request back from its sign-in (05 §15): `new` when the browser brings the
  * request's marker and a login other than the one it had when the request came, `same` when it
  * brings the marker and still that login (the sign-in did not happen), `none` when it brings no
- * marker of this request, used or expired ones included. The marker is used either way. Every
+ * marker of this request, used or expired ones included. Only this request's entry is looked at,
+ * so other requests' markers waiting in the same cookie are neither used nor lost; that entry is
+ * used and taken out either way (`left`: the entries to keep, `cookie` when they changed). Every
  * sign-in makes a new login with a new random ID, so a login other than the one recorded is one
  * that began after the request; the browser holds one login cookie at a time.
  */
 async function reauthOf(
   ctx: ConsentContext,
-  ident: IdentityRequest,
+  entries: readonly ReauthEntry[],
   session: string,
   query: string,
   now: string,
-): Promise<"new" | "same" | "none"> {
-  const secure = ctx.deps.external.startsWith("https://");
-  const raw = ident.cookies.get(secure ? `__Host-${REAUTH_COOKIE}` : REAUTH_COOKIE);
-  const dot = raw?.indexOf(".") ?? -1;
-  if (raw === undefined || dot <= 0) return "none";
-  const marker = raw.slice(0, dot);
-  const before = raw.slice(dot + 1);
-  if (!(await ctx.deps.store.useForm(tokenHash(marker), reauthBinding(before, query), now))) {
-    return "none";
+): Promise<{ verdict: "new" | "same" | "none"; left: ReauthEntry[]; cookie?: SetCookie }> {
+  const key = reauthKey(query);
+  const mine = entries.find((e) => e.key === key);
+  if (mine === undefined) return { verdict: "none", left: [...entries] };
+  const left = entries.filter((e) => e.key !== key);
+  const cookie = reauthCookie(ctx, left);
+  if (
+    !(await ctx.deps.store.useForm(tokenHash(mine.marker), reauthBinding(mine.before, query), now))
+  ) {
+    return { verdict: "none", left, cookie };
   }
-  return before === tokenHash(session) ? "same" : "new";
+  return { verdict: mine.before === tokenHash(session) ? "same" : "new", left, cookie };
 }
 
-/** A new `prompt=login` marker for this request, kept until its sign-in comes back; its cookie. */
+/**
+ * A new `prompt=login` marker for this request, kept until its sign-in comes back; the cookie with
+ * it first, before the other requests' entries (`kept`, an older entry of this request left out),
+ * the oldest dropped past `REAUTH_MAX`.
+ */
 async function newReauth(
   ctx: ConsentContext,
+  kept: readonly ReauthEntry[],
   session: string | undefined,
   query: string,
   now: string,
@@ -536,7 +584,11 @@ async function newReauth(
     reauthBinding(before, query),
     new Date(Date.parse(now) + REAUTH_SECONDS * 1000).toISOString(),
   );
-  return reauthCookie(ctx, `${marker}.${before}`, REAUTH_SECONDS);
+  const key = reauthKey(query);
+  return reauthCookie(
+    ctx,
+    [{ marker, before, key }, ...kept.filter((e) => e.key !== key)].slice(0, REAUTH_MAX),
+  );
 }
 
 /** `r` with `cookie` set too; a status answer, which sets none, as it is. */
@@ -666,7 +718,7 @@ async function consentPage(
     res,
     s.status ?? 200,
     page(t, parts.join("\n"), t.title, "OK?"),
-    [],
+    s.cookies ?? [],
     [],
     redirectSource(r.redirectUri),
   );
@@ -719,8 +771,12 @@ export async function handleAuthorize(
   const prompt: Prompt =
     req.method === "GET" ? promptOf(url.searchParams) : { none: false, login: false };
   // The client's redirect URI checked: what is wrong with `prompt` goes back to it, as OIDC gives.
-  const refuse = (error: string) =>
-    redirect(res, redirectWith(r.redirectUri, { error, state: r.state, iss: ctx.deps.external }));
+  const refuse = (error: string, cookies: readonly SetCookie[] = []) =>
+    redirect(
+      res,
+      redirectWith(r.redirectUri, { error, state: r.state, iss: ctx.deps.external }),
+      cookies,
+    );
   if (prompt === "invalid") return refuse("invalid_request");
 
   const form = req.method === "POST" ? await readForm(req) : undefined;
@@ -743,15 +799,25 @@ export async function handleAuthorize(
   // `login`: a login the browser had when the request came is not used. The way back is the same
   // request, `prompt` and all; a one-time marker the request sets tells it, on its return, from a
   // first arrival, and the consent page is shown only under a login that began after the request.
+  // Each `prompt=login` request has its own entry in the cookie, so requests waiting at once do
+  // not use or overwrite each other's markers.
+  const entries = prompt.login ? reauthEntries(ctx, ident) : [];
   const reauth =
-    prompt.login && signedIn ? await reauthOf(ctx, ident, who.session, query, now) : "none";
+    prompt.login && signedIn
+      ? await reauthOf(ctx, entries, who.session, query, now)
+      : { verdict: "none" as const, left: entries };
+  const used = reauth.cookie === undefined ? [] : [reauth.cookie];
   // Back without a new login: the re-authentication OIDC asks for could not be done.
-  if (reauth === "same") return refuse("login_required");
-  if (who === undefined || !signedIn || (prompt.login && reauth !== "new")) {
+  if (reauth.verdict === "same") {
+    return refuse("login_required", used);
+  }
+  if (who === undefined || !signedIn || (prompt.login && reauth.verdict !== "new")) {
     const begun = await ctx.identity.beginLogin(ident, returnTo, { client: r.client.id });
     return identityResponse(
       res,
-      prompt.login ? withCookie(begun, await newReauth(ctx, who?.session, query, now)) : begun,
+      prompt.login
+        ? withCookie(begun, await newReauth(ctx, reauth.left, who?.session, query, now))
+        : begun,
     );
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
@@ -773,6 +839,7 @@ export async function handleAuthorize(
       userName: who.name,
       session: who.session,
       ...hint,
+      cookies: used,
       ...(r.client.builtIn
         ? {}
         : {
