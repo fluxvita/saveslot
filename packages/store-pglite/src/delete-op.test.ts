@@ -2738,6 +2738,58 @@ describe("not_found names the pending deletions only when taking them out brings
   );
 });
 
+describe("existence without the pending deletions, resting on what a carried-out deletion restated", () => {
+  it(
+    "a candidate a carried-out deletion put in effect holds the row up without the pending one: not_implemented, nothing written",
+    async () => {
+      // #1 45 ("lunch was 45"), #2 35 ("no, lunch was 35"), #3 30 at #1's version ("it was 30"):
+      // a candidate against #2. E deletes #1's and #2's words: #3 takes effect, restated as in
+      // effect. P, confirmed while E is pending, deletes #3's words: the row is gone. E is carried
+      // out (a deletion confirmed after it, on this row, is refused in this version). Taken out, P
+      // leaves the row held up by #3 in effect, which only E's restatement says (#3 was a candidate
+      // when written): by 03-deletion «撤回与宽限期» a write to it is `not_found` naming P. This
+      // version does not read a carried-out deletion's restatements there; it does not answer by
+      // the judgements as written either, but refuses, `not_implemented`.
+      const { row, first } = await lunch();
+      await w(
+        [
+          {
+            intent: "correct",
+            table: "lunches",
+            row,
+            ver: first.ops[0].ver,
+            set: { amount: "30" },
+          },
+        ],
+        "it was 30",
+      );
+      const e1 = await confirm(
+        (
+          await previewDeletion(s.store, {
+            sources: [await sourceId("lunch was 45"), await sourceId("no, lunch was 35")],
+          })
+        ).binding,
+      );
+      expect(
+        (await query(s.store, ctx(), { table: "lunches" })).rows.map((x: Any) => x.values.amount),
+      ).toEqual(["30"]);
+      await confirm(
+        (await previewDeletion(s.store, { sources: [await sourceId("it was 30")] })).binding,
+        "dc_second",
+      );
+      expect((await query(s.store, ctx(), { table: "lunches" })).rows).toHaveLength(0);
+      await executeStandIn(e1.deletion.id);
+      const at = await tail();
+      const e = await thrown(() =>
+        w([{ intent: "correct", table: "lunches", row, set: { amount: "25" } }], "25 then"),
+      );
+      expect([e?.code, e?.detail?.reason]).toEqual(["internal", "not_implemented"]);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+});
+
 describe("writes while a deletion is pending: entities, withheld revocations, undo", () => {
   it(
     "a write to an entity whose interval revocation's span block a pending deletion lists: refused as not implemented, nothing appended",

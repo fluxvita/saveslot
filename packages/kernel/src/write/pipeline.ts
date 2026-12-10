@@ -117,7 +117,7 @@ import {
 } from "../request/index.ts";
 import { changedSinceOf, switchedVersions } from "../schema/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
-import { READABLE_CONTENT, readableContentOf } from "../store/readable-content.ts";
+import { READABLE_CONTENT, rawContentOf, readableContentOf } from "../store/readable-content.ts";
 import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/restore-point.ts";
 import type { ValueOut } from "../time/index.ts";
 import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
@@ -191,7 +191,13 @@ import {
   type WriteReceipt,
   withDerived,
 } from "./receipt.ts";
-import { decodeRecords, encodeOp, type RowContext, type StoredEvent } from "./record.ts";
+import {
+  decodeRecords,
+  encodeOp,
+  type RowContext,
+  restatementBlocks,
+  type StoredEvent,
+} from "./record.ts";
 import { type Referrer, referrersOf } from "./referrers.ts";
 import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
@@ -1313,8 +1319,11 @@ const EXISTING_KEYS = 10;
  * Whether the row or entity exists with every pending deletion taken out (03-deletion «撤回与宽限期»):
  * its contributions read with the blocks pending deletions list, without the events of deletion
  * and cancellation operations; the blocks deletions carried out cleared stay out. Not the full
- * replay the spec defines: the judgements are the write-time ones, and a carried-out deletion's
- * restatements are not read. No deletion is carried out in this version, so the two agree here.
+ * replay the spec defines: the judgements are the write-time ones. Where a carried-out deletion
+ * restated an item of the row, the two may differ (the item in effect only by that restatement),
+ * and this version refuses, `not_implemented` (`executed_deletion_on_row`), as a deletion's replay
+ * refuses a row a carried-out deletion touched: that restatement was worked out with the deletions
+ * pending then, not without them.
  */
 async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolean> {
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
@@ -1327,7 +1336,38 @@ async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolea
     ).rows.map((r) => Number(r.seq)),
   );
   const own = events.filter((e) => !deletionOps.has(e.header.op ?? e.header.seq));
-  return view(stateFromRecord(ctx.shape, decodeRecords(ctx, own)), [], true).exists;
+  const records = decodeRecords(ctx, own);
+  const executed = (
+    await tx.query<{ seq: unknown }>(
+      "SELECT confirmed_seq AS seq FROM deletions WHERE state = 'executed'",
+    )
+  ).rows.map((r) => Number(r.seq));
+  if (executed.length > 0) {
+    const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+    const blocks = (
+      await tx.query<{ seq: unknown; path: string; body: string }>(
+        `SELECT seq, path, body FROM ${rawContentOf("$1", "x.path LIKE 'restated/%'")} c WHERE body IS NOT NULL`,
+        [executed] as never,
+      )
+    ).rows;
+    const bySeq = new Map<number, Record<string, unknown>>();
+    for (const b of blocks) {
+      const m = bySeq.get(Number(b.seq)) ?? {};
+      m[b.path] = JSON.parse(b.body) as unknown;
+      bySeq.set(Number(b.seq), m);
+    }
+    for (const m of bySeq.values()) {
+      for (const { restatement: x } of restatementBlocks(ctx, m as never)) {
+        if (!rowSeqs.has(x.item.event)) continue;
+        throw new WriteError(
+          "internal",
+          "a write on a row gone with pending deletions, a carried-out deletion having restated its items, is not implemented",
+          { reason: "not_implemented", kind: "executed_deletion_on_row" },
+        );
+      }
+    }
+  }
+  return view(stateFromRecord(ctx.shape, records), [], true).exists;
 }
 
 /**
