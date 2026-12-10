@@ -1774,8 +1774,8 @@ async function insert(tx: Tx, table: string, columns: readonly string[], row: re
 const MAX_PARAMS = 30_000;
 
 /**
- * The rows of one change, in their order, with one statement a batch (#405: they were a statement
- * a row, a row's version table and source table rows one a field). The rows are those one
+ * The rows of one change, in their order, with one statement a batch, not one a row (a row's
+ * version table and source table rows are one a field). The rows are those one
  * statement each would insert; a batch that fails fails the transaction, as one row would.
  */
 async function insertAll(
@@ -2676,7 +2676,7 @@ export interface ApplyOptions {
    */
   readonly deletedSlots?: ReadonlySet<string>;
   /**
-   * The rows and entities whose IDs a live write allocated (#405): only the write pipeline gives
+   * The rows and entities whose IDs a live write allocated: only the write pipeline gives
    * it, for the events it first appends. A replay, an import, a deletion's or a decision's apply
    * never does, and reads every row in full: what apply makes of the log never depends on it.
    */

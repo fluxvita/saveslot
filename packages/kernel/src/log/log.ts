@@ -116,8 +116,8 @@ async function insertRows(
 
 /**
  * A prepared operation's events and their blocks, the events first, each table's rows in one
- * statement a batch (#405: the log's inserts were a statement per event and per block, the largest
- * share of a write's statements). The rows and their order of `seq` are as before.
+ * statement a batch, not one an event or a block. The rows and their order of `seq` are those
+ * one statement each would insert.
  */
 async function insertEvents(tx: Tx, prepared: PreparedOperation): Promise<void> {
   await insertRows(

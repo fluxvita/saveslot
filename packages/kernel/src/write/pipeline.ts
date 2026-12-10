@@ -2032,7 +2032,7 @@ async function writeIn(
   };
 
   const rows = new Map<string, RowWork>();
-  // The rows and entities this request allocated IDs for: applied without reading them (#405).
+  // The rows and entities this request allocated IDs for: applied without reading them.
   const fresh = new Set<string>();
   // The rows pending deletions affect, read when an `undo` first asks.
   let pendingTargets: PendingTargets | undefined;

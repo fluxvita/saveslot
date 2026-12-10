@@ -1,5 +1,5 @@
 // The rows a write allocates IDs for are applied without reading them, at their first event only
-// (#405; apply's `FreshRows`). A replay never skips a read, so each case ends with the log replayed
+// (apply's `FreshRows`). A replay never skips a read, so each case ends with the log replayed
 // into an empty storage: the business, version and source tables, the origins and the external
 // keys row for row as the write left them. Fixed cases:
 //

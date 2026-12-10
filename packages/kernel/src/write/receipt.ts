@@ -776,7 +776,7 @@ async function versAsOf(
   restoreCount: number,
 ): Promise<Map<string, string | undefined>> {
   // Each row's version as of `op`, as one row's would be read (its cells that give a version up to
-  // `op`, and its deletions): one statement for all of them (#405).
+  // `op`, and its deletions): one statement for all of them.
   const physical = table.physical.table;
   const r = await tx.query<{ id: string; v: unknown }>(
     `SELECT u.id, ${rowVer("v", physical, "u.id", "$2")} AS v

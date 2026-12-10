@@ -48,7 +48,7 @@ interface StoredDecl {
  * on the same target (edges are written over) nor cleared after them.
  */
 async function inForce(tx: ReadTx, targets: readonly string[]): Promise<Map<string, StoredDecl[]>> {
-  // Every target's in one statement (#405), each target's in the order one target's were read.
+  // Every target's in one statement, each target's in the order one target's alone is read.
   const out = new Map<string, StoredDecl[]>();
   if (targets.length === 0) return out;
   const r = await tx.query<Record<string, unknown>>(
