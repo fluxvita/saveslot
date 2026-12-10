@@ -472,6 +472,63 @@ describe("a confirmation this version refuses on the restored log", () => {
   );
 });
 
+describe("the trial appends what it works out (02-architecture §8)", () => {
+  it(
+    "each confirmation to make again is appended in the trial, on the ones before it, and all of it rolled back",
+    async () => {
+      // Two deletions after the backup: their confirmations are made again, in the registry's
+      // order. The trial must append each one, so that the next is worked out on the log the
+      // earlier leaves, as the run will: a refusal that depends on an earlier row is then found
+      // before anything is written, not after the restore event.
+      const twelve = await said("lunch was 12");
+      const fifteen = await said("lunch was 15");
+      const b = await backup();
+      const first = await confirmed([twelve]);
+      const then = await confirmed([fifteen]);
+      const store = await putBack(b);
+      // The types the trial's transaction inserts into the log: the one that opens the savepoint.
+      const inTrial: string[] = [];
+      const watched = new Proxy(store, {
+        get(target, key, receiver) {
+          if (key !== "write") return Reflect.get(target, key, receiver);
+          return (
+            f: (
+              tx: TenantStore extends { write(f: (tx: infer T) => unknown): unknown } ? T : never,
+            ) => Promise<unknown>,
+          ) =>
+            target.write((tx) => {
+              let trial = false;
+              const seen = new Proxy(tx, {
+                get(t, k, r) {
+                  if (k !== "query") return Reflect.get(t, k, r);
+                  return (sql: string, params?: unknown[]) => {
+                    if (sql.startsWith("SAVEPOINT restore_deletions_trial")) trial = true;
+                    if (trial && sql.startsWith("INSERT INTO log_events"))
+                      for (const v of params ?? [])
+                        if (typeof v === "string" && v.startsWith("deletion.")) inTrial.push(v);
+                    return t.query(sql, params as never);
+                  };
+                },
+              });
+              return f(seen as never);
+            });
+        },
+      }) as TenantStore;
+      await restore(watched);
+      expect(inTrial).toEqual(["deletion.confirmed", "deletion.confirmed"]);
+      // Rolled back: the run's own two confirmations are the only ones after the backup.
+      expect((await deletionEvents(store, b)).map((e) => [e.type, e.target?.["deletion"]])).toEqual(
+        [
+          ["deletion.confirmed", first.deletion],
+          ["deletion.confirmed", then.deletion],
+        ],
+      );
+      await replaysTheSame(store);
+    },
+    T,
+  );
+});
+
 describe("a withdrawal the backup lacks, and the registry behind the log", () => {
   it(
     "cancelled in the registry, pending in the backup: withdrawn again, what was withdrawn stays",
