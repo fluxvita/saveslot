@@ -441,7 +441,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | 宿主 | 用户级 | 项目级 | Agent 能否自己写 | 宿主自带、无法去掉的确认 | CLI 能否写（3.4） | skill 目录（3.5） |
 |---|---|---|---|---|---|---|
 | Claude Code | `~/.claude/CLAUDE.md` | `./CLAUDE.md` 或 `./.claude/CLAUDE.md` | 能（规则文件） | 首次调用 MCP 工具会询问是否允许（2.1.323 / 2.1.327 实测）；写工作区外的 `~/.claude/CLAUDE.md` 会触发文件编辑确认（未实测） | 能 | `~/.claude/skills/saveslot/` |
-| Codex | `~/.codex/AGENTS.md`（设了 `CODEX_HOME` 时是其中的 `AGENTS.md`） | 项目根到当前目录各层的 `AGENTS.md` | 能（规则文件） | 默认沙箱与审批策略下，写工作区外的 `~/.codex/AGENTS.md` 会触发宿主审批确认（未实测） | 能 | 按检测到的 Codex 版本选一处，只装一处：`$CODEX_HOME/skills/saveslot/`（没设时 `~/.codex/skills/saveslot/`）；`~/.agents/skills/` 归几个 Agent 共用，不往那里装，免得 `uninstall codex` 把别的 Agent 的也删了（各版本读哪一处，未核实） |
+| Codex | `~/.codex/AGENTS.md`（设了 `CODEX_HOME` 时是其中的 `AGENTS.md`） | 项目根到当前目录各层的 `AGENTS.md` | 能（规则文件） | 默认沙箱与审批策略下，写工作区外的 `~/.codex/AGENTS.md` 会触发宿主审批确认（未实测） | 能 | 只装 `$CODEX_HOME/skills/saveslot/`（没设时 `~/.codex/skills/saveslot/`）；`~/.agents/skills/` 归几个 Agent 共用，不往那里装，免得 `uninstall codex` 把别的 Agent 的也删了（Codex 各版本读哪一处，未核实） |
 | VS Code（Copilot） | `~/.copilot/copilot-instructions.md` | `.github/copilot-instructions.md` 或 `AGENTS.md` | 能（规则文件） | Agent 模式下调用 MCP 工具及修改工作区外文件会弹出宿主确认（未实测） | 后续（未实测） | 未实测 |
 | Cursor | 只能在界面里设（User Rules） | `AGENTS.md`，或 `.cursor/rules/` 下带头部的 `.mdc` 文件 | 用户级不能（仅界面）；项目级能 | User Rules 只能由用户在设置界面粘贴；调用 MCP 工具的宿主确认（未实测） | 不能（用户级仅界面） | 未实测 |
 | Gemini CLI | `~/.gemini/GEMINI.md` | 工作区及上层目录的 `GEMINI.md` | 能（规则文件） | 默认审批模式下，调用 MCP 工具与写工作区外文件会触发宿主确认（未实测） | 后续（未实测） | 未实测 |
@@ -457,7 +457,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件；多数 Agent 宿主共同支持这种格式：宿主按描述判断什么时候用，用时才把正文读给模型。它是规则的第三个载体，也是唯一按需加载、能写长一些的：放"怎么做一件完整的事"（读数据的注意事项、复盘的步骤、起草一个新 slot 的步骤）。
 
-- **唯一的来源在本仓库**：仓库根下 `skills/saveslot/`（`SKILL.md` 与参考文件）。正文里的规则、术语表、选用表由代码里的同一处来源生成，与 `instructions`、宿主文案、`saveslot help agent` 一字不差，测试检查生成物与提交的文件一致。同一份随 `saveslot` 的包发布；各宿主的插件构建时从发布的包里取用，只有接入、登录、管理连接这些按宿主不同的部分留在插件里。
+- **唯一的来源在本仓库**：仓库根下 `skills/saveslot/`（`SKILL.md` 与参考文件）。正文里的规则、术语表、选用表由代码里的同一处来源生成：对模型说的那一份渲染与 `instructions`、`saveslot help agent` 一字不差，宿主文案是同一来源的用户口吻渲染（3.4 第 3 条）；测试检查每一份渲染都出自这份来源，生成物与提交的文件一致。同一份随 `saveslot` 的包发布；各宿主的插件构建时从发布的包里取用，只有接入、登录、管理连接这些按宿主不同的部分留在插件里。
 - **`saveslot skill [--path]`**：打印 skill 的正文；`--path` 给出包里那个目录的路径。不连 saveslot 服务。
 - **`saveslot skill install <宿主>`**：装进这个宿主的用户级 skill 目录（位置见 3.4 的宿主表，发布前逐个核实）；宿主有自己的安装命令时用它的命令。先显示要写到哪个目录、写哪些文件，得到同意再装；非交互时与别的确认一样要 `--yes`。`saveslot connect <宿主>` 与 `setup` 接入收尾时调用它，同意与接入那一次合在一起（第 1 节"一次同意"）。装的时候在目录里写一份清单（每个文件的路径与哈希，以及装它的 saveslot 版本）。替换是原子的：先在同级的临时目录里写好，再改名换上。目标目录是符号链接时不跟随、不替换，报错说明（用户把同一个 skill 目录链给几个宿主共用时，由他自己决定）。
 - **只动 saveslot 自己的、没被改过的目录**：目标位置已有同名目录时，只有它带着 saveslot 的清单、并且目录里的文件与清单逐个相同（路径的集合相同、每个文件的哈希相同，多出一个文件也算改过），才替换；否则不动它，报错说明是哪种情形（用户自己的同名 skill；用户改过的 saveslot skill）。**`saveslot skill uninstall <宿主>`** 同此：只删没改过的；`--force` 只用于带 saveslot 清单而被改过的目录，没有 saveslot 清单的目录任何时候都不删。
