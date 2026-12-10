@@ -47,33 +47,42 @@ interface StoredDecl {
  * The declarations in force on `target`: some item covered by them, not by a later declaration
  * on the same target (edges are written over) nor cleared after them.
  */
-async function inForce(tx: ReadTx, target: string): Promise<StoredDecl[]> {
+async function inForce(tx: ReadTx, targets: readonly string[]): Promise<Map<string, StoredDecl[]>> {
+  // Every target's in one statement (#405), each target's in the order one target's were read.
+  const out = new Map<string, StoredDecl[]>();
+  if (targets.length === 0) return out;
   const r = await tx.query<Record<string, unknown>>(
-    `SELECT d.op, d.op_index, d.decl_index, d.fields, d.range_kind, d.valid, d.seen_op,
+    `SELECT d.target_row, d.op, d.op_index, d.decl_index, d.fields, d.range_kind, d.valid, d.seen_op,
        d.seen_restore_count, d.state
      FROM premise_decls d
-     WHERE d.target_row = $1 AND EXISTS (
+     WHERE d.target_row = ANY($1) AND EXISTS (
        SELECT 1 FROM premise_edges e
-       WHERE e.target = $1 AND e.decl_op = d.op AND e.decl_op_index = d.op_index
+       WHERE e.target = d.target_row AND e.decl_op = d.op AND e.decl_op_index = d.op_index
          AND e.decl_index = d.decl_index
          AND NOT EXISTS (
            SELECT 1 FROM premise_edges c WHERE c.target = '*' AND c.item_event = e.item_event
              AND c.field_id = e.field_id AND c.k = e.k
              AND (c.decl_op, c.decl_op_index) > (e.decl_op, e.decl_op_index)))
-     ORDER BY d.op, d.op_index, d.decl_index`,
-    [target],
+     ORDER BY d.target_row, d.op, d.op_index, d.decl_index`,
+    [[...targets]] as never,
   );
-  return r.rows.map((x) => ({
-    op: Number(x["op"]),
-    op_index: Number(x["op_index"]),
-    decl_index: Number(x["decl_index"]),
-    fields: (x["fields"] as string | null) ?? null,
-    range_kind: x["range_kind"] as string,
-    valid: (x["valid"] as string | null) ?? null,
-    seen_op: Number(x["seen_op"]),
-    seen_restore_count: Number(x["seen_restore_count"]),
-    state: x["state"] as "current" | "changed",
-  }));
+  for (const x of r.rows) {
+    const row = x["target_row"] as string;
+    const list = out.get(row) ?? [];
+    out.set(row, list);
+    list.push({
+      op: Number(x["op"]),
+      op_index: Number(x["op_index"]),
+      decl_index: Number(x["decl_index"]),
+      fields: (x["fields"] as string | null) ?? null,
+      range_kind: x["range_kind"] as string,
+      valid: (x["valid"] as string | null) ?? null,
+      seen_op: Number(x["seen_op"]),
+      seen_restore_count: Number(x["seen_restore_count"]),
+      state: x["state"] as "current" | "changed",
+    });
+  }
+  return out;
 }
 
 /** The scope a stored declaration declared: its fields and, on a state table, its business time. */
@@ -135,6 +144,7 @@ export async function detectPremises(
   const seenAt = (d: StoredDecl) =>
     seenOfVer({ op: d.seen_op, restoreCount: d.seen_restore_count }, restoreAt(restores, d.op))
       ?.seen ?? d.seen_op;
+  const declared = await inForce(tx, [...firsts.keys()]);
   for (const [id, { table, seq }] of firsts) {
     const t = tableOf(table);
     if (t === undefined) continue;
@@ -142,7 +152,7 @@ export async function detectPremises(
     // this operation, 08 «as 与临时名») sees the request's end: what the request did to its target,
     // creating it included, is no change of it. One on a row read before (explicit, fallback) sees
     // that version, and a later op of the request changing it is a change, as before.
-    const decls = (await inForce(tx, id)).filter((d) => !(d.op === op && d.seen_op === op));
+    const decls = (declared.get(id) ?? []).filter((d) => !(d.op === op && d.seen_op === op));
     if (decls.length === 0) continue;
     const read = (v: number) => stateAt(tx, t, id, v, { decode: decodeColumns });
     const stretches = await stretchesOf(tx, t.id, id);
