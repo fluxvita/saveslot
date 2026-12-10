@@ -119,6 +119,12 @@ export interface RowInputs {
     readonly fromCancelled: ReadonlySet<string>;
     /** The blocks the other pending deletions list, by `"<seq> <path>"`. */
     readonly listed: ReadonlySet<string>;
+    /**
+     * The items (`${event}/${target}/${k}`) the cancellation restates whatever their judgement (09
+     * §5.9 «哪些项要重述» item 1): items it brings back whose block last given in the log, their
+     * block as written when no restatement counts, is one another pending deletion lists.
+     */
+    readonly returning: ReadonlySet<string>;
   };
 }
 
@@ -176,9 +182,8 @@ export function rowInputs(
   const idOf = (r: DeletionRecord) => r.id;
   // With a deletion being cancelled, the restatements the other pending deletions list do not
   // become readable again (09 §5.9 `deletion.cancelled`): they are cleared when those are carried
-  // out, so an item's last given block, which rule 1 compares with, is never one of them. Such a
-  // pending deletion lists a restatement without giving its item again when the item was absent at
-  // its confirmation (the deletion now cancelled took it away): left out, the item is restated.
+  // out, so an item's last given block, which rule 1 compares with, is never one of them (and an
+  // item coming back whose last given block is one of them is restated, `returning` below).
   const unreadable = new Set<string>();
   if (cancelling !== undefined) {
     const stillPending = new Set(pending.map((d) => d.id));
@@ -190,6 +195,56 @@ export function rowInputs(
   // An event's restatements that can be read: decoded from its blocks with their `k`, the block
   // named by each, so that the filter goes by the block itself.
   const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
+  // Left out, a listed block is no item's last given block, and rule 1 compares with the one
+  // before it. An item that comes back with this cancellation (the deletion cancelled takes it
+  // away, no other pending deletion does) whose block last given in the log, the cancelled
+  // deletions' not counted, is one another pending deletion lists is restated whatever its
+  // judgement (09 §5.9 «哪些项要重述» item 1): the listed block is cleared when that deletion is
+  // carried out. That block may be the item's as written: a deletion lists an interval block
+  // through its deps, and does not restate an item away at its confirmation. Of the blocks the
+  // seed below takes, only `span/<field>/<k>` and `span/existence/<k>` can be listed in such a
+  // case, on every kind of table. `existence/<k>` is a metadata block (§5.7), which no deletion
+  // lists. An item's `fields` and `sources` blocks are listed only as a carried item's (§3.5 rule
+  // 1), and items that carry are write-backs, which cite no source of their own: no deletion takes
+  // them away, so no cancellation brings them back. Those paths are kept, harmless, so that the
+  // seed is every block an item as written has.
+  const returning = new Set<string>();
+  const cancelled = cancelling === undefined ? undefined : byId.get(cancelling);
+  if (cancelled !== undefined) {
+    const lastBlock = new Map<string, Set<string>>();
+    const written = (item: string, block: string) =>
+      lastBlock.set(item, (lastBlock.get(item) ?? new Set()).add(block));
+    for (const e of own) {
+      if (e.header.type !== "write.base") continue;
+      for (const path of Object.keys(e.blocks)) {
+        const m =
+          /^(?:fields|sources|span)\/([^/]+)\/(\d+)$/.exec(path) ??
+          /^(existence)\/(\d+)$/.exec(path);
+        if (m !== null) written(`${e.header.seq}/${m[1]}/${m[2]}`, `${e.header.seq} ${path}`);
+      }
+    }
+    for (const r of [...decoded].sort((x, y) => x.event - y.event)) {
+      if (r.kind === "deletion") {
+        const d = byId.get(idOf(r));
+        if (d === undefined || stateOf(d) === "cancelled") continue;
+      }
+      const e = eventAt.get(r.event);
+      if (e === undefined) throw new Error(`no event ${r.event} for its own record`);
+      for (const { k, restatement: x } of restatementBlocks(ctx, e.blocks)) {
+        if (!rowSeqs.has(x.item.event)) continue;
+        lastBlock.set(
+          `${x.item.event}/${x.item.target}/${x.item.k}`,
+          new Set([`${r.event} restated/${k}`]),
+        );
+      }
+    }
+    for (const [item, blocks] of lastBlock) {
+      const et = item.slice(0, item.lastIndexOf("/"));
+      if (![...blocks].some((b) => unreadable.has(b))) continue;
+      if (!cancelled.deleted.has(et) || pendingBefore.has(et)) continue;
+      returning.add(item);
+    }
+  }
   const readable = (r: DeletionRecord | CancellationRecord): readonly Restatement[] => {
     if (unreadable.size === 0) return r.restated;
     const e = eventAt.get(r.event);
@@ -234,7 +289,13 @@ export function rowInputs(
     keptEffective,
     touchedBy,
     ...(cancelling !== undefined
-      ? { cancelling: { ...cancellingOf(decoded, byId, cancelling, onRow), listed: unreadable } }
+      ? {
+          cancelling: {
+            ...cancellingOf(decoded, byId, cancelling, onRow),
+            listed: unreadable,
+            returning,
+          },
+        }
       : {}),
   };
 }
@@ -245,7 +306,7 @@ function cancellingOf(
   byId: ReadonlyMap<string, PriorDeletion>,
   id: string,
   onRow: (r: readonly Restatement[]) => Restatement[],
-): Omit<NonNullable<RowInputs["cancelling"]>, "listed"> {
+): Omit<NonNullable<RowInputs["cancelling"]>, "listed" | "returning"> {
   const item = (r: Restatement) => `${r.item.event}/${r.item.target}/${r.item.k}`;
   const cancelledBefore = (r: DeletionRecord) =>
     r.id === id || byId.get(r.id)?.state === "cancelled";

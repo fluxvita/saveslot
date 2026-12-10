@@ -169,3 +169,135 @@ describe("rule 4's first exception at a cancellation (09 §5.9)", () => {
     expect(laid).toMatchObject([{ k: 1, status: "dropped", unsaid: true }]);
   });
 });
+
+// 09 §5.9 «哪些项要重述» item 1, at a cancellation: D_A (seq 20) restates the write's item over
+// [11-01, 11-03); D_B (seq 30) deletes the write's contribution on f2; D_C, pending, lists D_A's
+// block without giving the item again. Cancelling D_B brings the item back, and its block last
+// given in the log is D_A's, which D_C lists: the cancellation restates it whatever its judgement,
+// whenever D_C was confirmed. Not when its block last given is one no pending deletion lists, nor
+// when the item does not come back (D_B does not take it away, or D_C takes it away too).
+function returningLog(opts: {
+  dcSeq?: number;
+  dbDeletes?: boolean;
+  dcRestates?: boolean;
+  dcLists?: boolean;
+  dcDeletes?: boolean;
+}): PriorLog {
+  const {
+    dcSeq = 40,
+    dbDeletes = true,
+    dcRestates = false,
+    dcLists = true,
+    dcDeletes = false,
+  } = opts;
+  const restatedByDA = {
+    event: 11,
+    field: "f2",
+    k: 0,
+    status: "applied",
+    valid: { from: "2026-11-01", to: "2026-11-03" },
+    deps: [],
+  };
+  const dc = confirmed(
+    dcSeq,
+    DC,
+    dcRestates ? { "restated/0": { ...restatedByDA, valid: { from: "2026-11-01" } } } : {},
+    dcLists ? [{ seq: 20, path: "restated/0" }] : [],
+  );
+  const db = confirmed(
+    30,
+    DB,
+    {},
+    dbDeletes
+      ? [
+          { seq: 11, path: "fields/f2/0" },
+          { seq: 11, path: "span/f2/0" },
+          { seq: 20, path: "restated/0" },
+        ]
+      : [],
+  );
+  const events = [confirmed(20, DA, { "restated/0": restatedByDA }, []), db, dc].sort(
+    (x, y) => (x.header.seq as number) - (y.header.seq as number),
+  );
+  return {
+    deletions: [
+      { id: DA, seq: 20 as Seq, state: "pending" as const, deleted: new Set<string>() },
+      {
+        id: DB,
+        seq: 30 as Seq,
+        state: "pending" as const,
+        deleted: new Set(dbDeletes ? ["11/f2"] : []),
+      },
+      {
+        id: DC,
+        seq: dcSeq as Seq,
+        state: "pending" as const,
+        deleted: new Set(dcDeletes ? ["11/f2"] : []),
+      },
+    ].sort((x, y) => x.seq - y.seq),
+    events,
+  };
+}
+
+/** The items the cancellation of D_B restates whatever their judgement (`returning`). */
+function returningWhenCancellingDB(opts: Parameters<typeof returningLog>[0]): string[] {
+  const x = rowInputs(ctx, written(), returningLog(opts), DB);
+  if ("kind" in x || x.cancelling === undefined) throw new Error("not read");
+  return [...x.cancelling.returning];
+}
+
+describe("an item a cancellation brings back, its block last given listed by a pending deletion (09 §5.9)", () => {
+  it("restated whatever its judgement", () => {
+    const x = rowInputs(ctx, written(), returningLog({}), DB);
+    if ("kind" in x || x.cancelling === undefined) throw new Error("not read");
+    // The listed block does not count: the item's last given block is its own, as written.
+    expect((x.latest.get("11/f2") ?? []).map((b) => b.valid)).toEqual([
+      [{ from: "2026-11-01", to: null }],
+    ]);
+    expect([...x.cancelling.returning]).toEqual(["11/f2/0"]);
+  });
+
+  it("whenever the listing deletion was confirmed: before the deletion cancelled as well", () => {
+    expect(returningWhenCancellingDB({ dcSeq: 25 })).toEqual(["11/f2/0"]);
+  });
+
+  it("its block last given listed by no pending deletion: not forced", () => {
+    // D_B's own list does not count: it is the deletion cancelled.
+    expect(returningWhenCancellingDB({ dcLists: false })).toEqual([]);
+  });
+
+  it("its block last given a later one, not listed: not forced", () => {
+    // The pending deletion gave the item again after the block it lists.
+    expect(returningWhenCancellingDB({ dcRestates: true })).toEqual([]);
+  });
+
+  it("the deletion cancelled does not take the item away: it does not come back, not forced", () => {
+    expect(returningWhenCancellingDB({ dbDeletes: false })).toEqual([]);
+  });
+
+  it("another pending deletion takes the item away too: it does not come back, not forced", () => {
+    expect(returningWhenCancellingDB({ dcDeletes: true })).toEqual([]);
+  });
+
+  it("its block last given its own as written, listed through a dep: restated whatever its judgement", () => {
+    // D_B (seq 30, cancelled) deletes the write's f2; D_C (seq 40) lists the write's interval block
+    // through a dep, without giving the item again. No restatement counts: the block last given is
+    // the write's own, and D_C lists it.
+    const log: PriorLog = {
+      deletions: [
+        { id: DB, seq: 30 as Seq, state: "pending", deleted: new Set(["11/f2"]) },
+        { id: DC, seq: 40 as Seq, state: "pending", deleted: new Set<string>() },
+      ],
+      events: [
+        confirmed(30, DB, {}, [
+          { seq: 11, path: "fields/f2/0" },
+          { seq: 11, path: "span/f2/0" },
+        ]),
+        confirmed(40, DC, {}, [{ seq: 11, path: "span/f2/0" }]),
+      ],
+    };
+    const x = rowInputs(ctx, written(), log, DB);
+    if ("kind" in x || x.cancelling === undefined) throw new Error("not read");
+    expect([...x.cancelling.returning]).toEqual(["11/f2/0"]);
+  });
+});

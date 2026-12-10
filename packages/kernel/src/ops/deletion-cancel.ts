@@ -287,7 +287,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
         mine.deleted,
         logItems.given,
         onlyCancelledGave(without.latest, without.cancelling.cancelledGave),
-        without.cancelling.fromCancelled,
+        new Set([...without.cancelling.fromCancelled, ...without.cancelling.returning]),
         () => [],
         {
           cancelledOp: d.confirmed,
