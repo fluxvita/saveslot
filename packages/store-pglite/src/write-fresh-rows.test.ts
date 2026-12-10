@@ -242,6 +242,66 @@ describe("a write's new rows applied without reading them", () => {
   );
 
   it(
+    "an entity created by key and applied without reads has its key indexed: entity_keys as the write gave it; replayed the same",
+    async () => {
+      const r = await w([budget("travel", "80")], "travel 80 from October");
+      const entity = r.ops[0].target.entity as string;
+      const base = await rows(
+        "SELECT seq FROM log_events WHERE type = 'write.base' AND target_row = $1",
+        [entity],
+      );
+      expect(
+        await rows(
+          "SELECT entity_id, key_token, origin_seq::int AS origin, last_ver::int AS last FROM entity_keys WHERE entity_id = $1",
+          [entity],
+        ),
+      ).toEqual([
+        {
+          entity_id: entity,
+          key_token: '["travel"]',
+          origin: Number(base[0]?.["seq"]),
+          last: r.seq,
+        },
+      ]);
+      // Found by its key afterwards: the next write by the same key is on this entity.
+      const again = await w([budget("travel", "90", "2026-11-01")], "travel 90 from November");
+      expect(again.ops[0].target.entity).toBe(entity);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "one write changing one row and leaving another as it was: each row's receipt ver is its own",
+    async () => {
+      const first = await w(
+        [
+          { intent: "insert", table: "items", set: { sku: "fork", price: "1.00" } },
+          { intent: "insert", table: "items", set: { sku: "knife", price: "2.00" } },
+        ],
+        "a fork and a knife",
+      );
+      const [fork, knife] = first.ops.map((o: Any) => o.target.row as string);
+      const before = first.ops.map((o: Any) => o.ver as string);
+      expect(before[0]).toBe(before[1]);
+      // The fork's price changed, the knife written with the value it has: no change to it.
+      const r = await w(
+        [
+          { intent: "correct", table: "items", row: fork, ver: before[0], set: { price: "1.50" } },
+          { intent: "correct", table: "items", row: knife, ver: before[1], set: { price: "2.00" } },
+        ],
+        "the fork was 1.50, the knife 2.00",
+      );
+      expect(r.ops.map((o: Any) => [o.target.row, o.ver])).toEqual([
+        [fork, `v${r.seq}.0`],
+        [knife, before[1]],
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
     "an ID a row holds already, allocated again: the write fails, the row as it was",
     async () => {
       const first = await w(
