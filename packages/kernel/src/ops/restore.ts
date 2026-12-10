@@ -242,9 +242,8 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
     }
   }
   // Step 1. A marker already set is left as it is: `beginRestore` returns the anchor unchanged
-  // then, so the restore count is raised once for a restore however often it is taken up, and the
-  // time it began is the one first recorded.
-  const a = await o.anchor.beginRestore(o.tenant, restore, o.now);
+  // then, so the restore count is raised once for a restore however often it is taken up.
+  const a = await o.anchor.beginRestore(o.tenant, restore);
 
   // Step 2.
   let event = await restoredEventOf(o.store, restore);
@@ -294,8 +293,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
     tenant: o.tenant,
     now: o.now,
     restoreCount: event.restoreCount,
-    // A marker set before the start was recorded with it has none: the event's time then.
-    startedAt: (a.restoreStartedAt as typeof event.at | undefined) ?? event.at,
+    restoredAt: event.at,
   }).catch((e: unknown) => {
     // The marker stays: the tenant does not serve, and running the flow again re-enters here.
     if (e instanceof RestoreDeletionsError) {

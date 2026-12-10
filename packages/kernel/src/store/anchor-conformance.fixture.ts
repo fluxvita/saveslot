@@ -283,31 +283,29 @@ export function anchorStoreConformance(
     });
 
     describe("restore", () => {
-      it("begins: sets the marker with the time it began and adds one to the count", async () => {
+      it("begins: sets the marker and adds one to the count", async () => {
         const { store } = await make();
-        const a = await store.beginRestore(TENANT, "rs_1", "2026-11-10T09:00:00.000Z");
+        const a = await store.beginRestore(TENANT, "rs_1");
         expect(a).toEqual({
           deletions: [],
           principals: [],
           highWater: 0,
           restoreCount: 1,
           restoreInProgress: "rs_1",
-          restoreStartedAt: "2026-11-10T09:00:00.000Z",
         });
         expect(await store.read(TENANT)).toEqual(a);
       });
 
-      it("begins again while in progress: returns the anchor unchanged, whatever the ID and time", async () => {
+      it("begins again while in progress: returns the anchor unchanged, whatever the ID", async () => {
         const { store } = await make();
-        await store.beginRestore(TENANT, "rs_1", "2026-11-10T09:00:00.000Z");
-        const again = await store.beginRestore(TENANT, "rs_2", "2026-11-12T10:00:00.000Z");
+        await store.beginRestore(TENANT, "rs_1");
+        const again = await store.beginRestore(TENANT, "rs_2");
         expect(again).toEqual({
           deletions: [],
           principals: [],
           highWater: 0,
           restoreCount: 1,
           restoreInProgress: "rs_1",
-          restoreStartedAt: "2026-11-10T09:00:00.000Z",
         });
         expect(await store.read(TENANT)).toEqual(again);
       });
@@ -315,7 +313,7 @@ export function anchorStoreConformance(
       it("ends: clears the marker and never lowers the high water mark", async () => {
         const { store } = await make();
         await store.advanceHighWater(TENANT, 50);
-        await store.beginRestore(TENANT, "rs_1", "2026-11-10T09:00:00.000Z");
+        await store.beginRestore(TENANT, "rs_1");
         await store.endRestore(TENANT, "rs_1", 40);
         expect(await store.read(TENANT)).toEqual({
           deletions: [],
@@ -323,7 +321,7 @@ export function anchorStoreConformance(
           highWater: 50,
           restoreCount: 1,
         });
-        await store.beginRestore(TENANT, "rs_2", "2026-11-10T09:00:00.000Z");
+        await store.beginRestore(TENANT, "rs_2");
         await store.endRestore(TENANT, "rs_2", 60);
         expect(await store.read(TENANT)).toEqual({
           deletions: [],
@@ -333,16 +331,10 @@ export function anchorStoreConformance(
         });
       });
 
-      it("refuses a start that is no instant", async () => {
-        const { store } = await make();
-        await refuses(store.beginRestore(TENANT, "rs_1", "yesterday"), "invalid_entry");
-        expect((await store.read(TENANT)).restoreInProgress).toBeUndefined();
-      });
-
       it("refuses to end a restore not in progress", async () => {
         const { store } = await make();
         await refuses(store.endRestore(TENANT, "rs_1", 1), "not_in_progress");
-        await store.beginRestore(TENANT, "rs_1", "2026-11-10T09:00:00.000Z");
+        await store.beginRestore(TENANT, "rs_1");
         await refuses(store.endRestore(TENANT, "rs_2", 1), "not_in_progress");
         expect((await store.read(TENANT)).restoreInProgress).toBe("rs_1");
       });
@@ -374,14 +366,11 @@ export function anchorStoreConformance(
         [
           "a restore count",
           async (s) => {
-            await s.beginRestore(TENANT, "rs_1", "2026-11-10T09:00:00.000Z");
+            await s.beginRestore(TENANT, "rs_1");
             await s.endRestore(TENANT, "rs_1", 0);
           },
         ],
-        [
-          "a restore in progress",
-          (s) => s.beginRestore(TENANT, "rs_1", "2026-11-10T09:00:00.000Z"),
-        ],
+        ["a restore in progress", (s) => s.beginRestore(TENANT, "rs_1")],
         ["another import in progress", (s) => s.beginImport(TENANT, "im_0")],
         ["this import in progress", (s) => s.beginImport(TENANT, "im_1")],
       ])("refuses to begin on an anchor with %s, changing nothing", async (_, setUp) => {
@@ -493,7 +482,7 @@ export function anchorStoreConformance(
       await store.putDeletion(TENANT, deletionEntry(1));
       await store.putPrincipal(TENANT, principalEntry(1));
       await store.advanceHighWater(TENANT, 7);
-      await store.beginRestore(TENANT, "rs_1", "2026-11-10T09:00:00.000Z");
+      await store.beginRestore(TENANT, "rs_1");
       await store.beginImport(OTHER, "im_1");
       const again = await reopen();
       expect(await again.read(TENANT)).toEqual({
@@ -502,7 +491,6 @@ export function anchorStoreConformance(
         highWater: 7,
         restoreCount: 1,
         restoreInProgress: "rs_1",
-        restoreStartedAt: "2026-11-10T09:00:00.000Z",
       });
       expect(await again.read(OTHER)).toMatchObject({ importInProgress: "im_1" });
     });

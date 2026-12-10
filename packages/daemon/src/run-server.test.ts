@@ -631,7 +631,7 @@ describe("runServer: servers one after another on one control database", () => {
       const c = await controlDb();
       await c.store.write((tx) =>
         tx.exec(
-          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_principals; ALTER TABLE anchors DROP COLUMN restore_started_at; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_principals; UPDATE control_meta SET value = '1' WHERE key = 'format'",
         ),
       );
       const cfg = config();
@@ -3522,7 +3522,6 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
         await c.store.write((tx) => tx.query("DROP TABLE anchor_principals"));
-        await c.store.write((tx) => tx.query("ALTER TABLE anchors DROP COLUMN restore_started_at"));
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
         );
@@ -3680,7 +3679,6 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
         await c.store.write((tx) => tx.query("DROP TABLE anchor_principals"));
-        await c.store.write((tx) => tx.query("ALTER TABLE anchors DROP COLUMN restore_started_at"));
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
         );
@@ -4722,7 +4720,6 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
         await tx.query("DELETE FROM control_meta WHERE key = 'server_generation'");
         await tx.query("DROP INDEX anchor_deletions_due");
         await tx.query("DROP TABLE anchor_principals");
-        await tx.query("ALTER TABLE anchors DROP COLUMN restore_started_at");
         await tx.query("UPDATE control_meta SET value = '3' WHERE key = 'format'");
       });
       // No handle key file: the start fails after the upgrade.

@@ -197,7 +197,7 @@ describe("saveslot server init: a control database of an older format (06-cli §
   const asFormat1 = (store: TenantStore) =>
     store.write((tx) =>
       tx.exec(
-        "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_principals; ALTER TABLE anchors DROP COLUMN restore_started_at; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+        "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_principals; UPDATE control_meta SET value = '1' WHERE key = 'format'",
       ),
     );
 
