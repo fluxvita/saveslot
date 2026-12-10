@@ -8,7 +8,17 @@ import {
   type TemplateRegion,
 } from "./format/types.ts";
 
-export type { SkillConsoleText };
+// What a host's own types build on, without any Node API: a browser imports this module.
+export {
+  type LocalizedText,
+  type SkillConsoleText,
+  TEMPLATE_CATEGORIES,
+  TEMPLATE_REGIONS,
+  type TemplateCategory,
+  type TemplateRegion,
+  type TemplateTableView,
+  type TemplateTag,
+} from "./format/types.ts";
 
 /** Where the static Skill files are served, under a host's origin: `/skills/<id>/SKILL.md`. */
 export const SKILLS_PATH = "/skills";
