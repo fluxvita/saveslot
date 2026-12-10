@@ -1034,9 +1034,10 @@ export async function appendDeletion(
     readonly head?: Readonly<Record<string, JsonValue>>;
     /**
      * Why it is confirmed (09 §5.9 `target.origin`): `request` (the default), or the restore flow's
-     * `restored_unconfirmed` / `restored_pending`, appended as `system` with `trigger: "restore"`.
+     * `restored_unconfirmed` / `restored_pending` / `restored_executed`, appended as `system` with
+     * `trigger: "restore"`.
      */
-    readonly origin?: "request" | "restored_unconfirmed" | "restored_pending";
+    readonly origin?: "request" | "restored_unconfirmed" | "restored_pending" | "restored_executed";
     /** The new items' IDs (`pi_…`). */
     readonly newId: () => string;
     /** New derived partitions' IDs (`p_…`); random when not given. */

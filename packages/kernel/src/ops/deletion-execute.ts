@@ -17,7 +17,7 @@ import { applyEvents, eventsOf } from "../apply/index.ts";
 import type { NewEvent } from "../log/build.ts";
 import { appendOperation } from "../log/log.ts";
 import type { AnchorStore } from "../store/anchor.ts";
-import type { ReadTx, TenantStore } from "../store/ports.ts";
+import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
 
@@ -43,6 +43,72 @@ async function positionsToClear(tx: ReadTx, confirmed: Seq): Promise<{ seq: Seq;
 }
 
 /**
+ * Appends pending deletion `id`'s tombstone in `tx` and applies it; returns its seq. Refuses a
+ * deletion not pending (`inconsistent`) and a whole slot's (`not_implemented`). The registry is the
+ * caller's to write.
+ */
+export async function appendTombstone(
+  tx: Tx,
+  input: { readonly id: string; readonly now: string; readonly why: ExecutionReason },
+): Promise<Seq> {
+  const row = await pendingRow(tx, input.id);
+  if (row === undefined || row.state !== "pending") {
+    throw new WriteError("internal", `no pending deletion ${input.id} to carry out`, {
+      reason: "inconsistent",
+    });
+  }
+  const positions = await positionsToClear(tx, Number(row.confirmed_seq) as Seq);
+  const op = await appendOperation(tx, {
+    actor: "system" as never,
+    now: input.now as never,
+    events: [
+      {
+        type: "deletion.executed",
+        trigger: input.why.trigger,
+        slot: row.slot,
+        blocks: {
+          target: { deletion: input.id, reason: input.why.reason },
+          positions: positions as unknown as JsonValue,
+        },
+      } as NewEvent,
+    ],
+  });
+  await applyEvents(tx, eventsOf(op));
+  return op.events[0]?.seq as Seq;
+}
+
+/** The log's deletion `id`; a whole slot's is refused. */
+async function pendingRow(
+  tx: ReadTx,
+  id: string,
+): Promise<
+  { state: string; kind: string; confirmed_seq: unknown; slot: string; due_at: string } | undefined
+> {
+  const d = await tx.query<{
+    state: string;
+    kind: string;
+    confirmed_seq: unknown;
+    slot: string;
+    due_at: string;
+  }>(
+    `SELECT d.state, d.kind, d.confirmed_seq, e.slot, d.due_at FROM deletions d
+     JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
+    [id],
+  );
+  const row = d.rows[0];
+  // A whole slot's deletion: its tombstone has another form (09-event-format «整个 slot 的删除»:
+  // `upto`, `max_ids`, the deletions it closes), not written here in this version.
+  if (row?.kind === "slot") {
+    throw new WriteError(
+      "internal",
+      `deletion ${id} deletes a whole slot; carrying it out is not in this version`,
+      { reason: "not_implemented" },
+    );
+  }
+  return row;
+}
+
+/**
  * Carries out pending deletion `id`: appends its tombstone and applies it, then sets its registry
  * entry to `executed`. Returns the tombstone's seq.
  */
@@ -64,56 +130,13 @@ export async function executeDeletion(
 ): Promise<{ readonly seq: Seq } | undefined> {
   const why = input.why ?? { reason: "expiry", trigger: "deletion_expiry" };
   const seq = await store.write(async (tx) => {
-    const d = await tx.query<{
-      state: string;
-      kind: string;
-      confirmed_seq: unknown;
-      slot: string;
-      due_at: string;
-    }>(
-      `SELECT d.state, d.kind, d.confirmed_seq, e.slot, d.due_at FROM deletions d
-       JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
-      [input.id],
-    );
-    const row = d.rows[0];
-    // A whole slot's deletion: its tombstone has another form (09-event-format «整个 slot 的删除»:
-    // `upto`, `max_ids`, the deletions it closes), not written here in this version.
-    if (row?.kind === "slot") {
-      throw new WriteError(
-        "internal",
-        `deletion ${input.id} deletes a whole slot; carrying it out is not in this version`,
-        { reason: "not_implemented" },
-      );
+    if (input.ifDueBy !== undefined) {
+      const row = await pendingRow(tx, input.id);
+      if (row?.state !== "pending" || Date.parse(row.due_at) > Date.parse(input.ifDueBy)) {
+        return undefined;
+      }
     }
-    if (
-      input.ifDueBy !== undefined &&
-      (row?.state !== "pending" || Date.parse(row.due_at) > Date.parse(input.ifDueBy))
-    ) {
-      return undefined;
-    }
-    if (row === undefined || row.state !== "pending") {
-      throw new WriteError("internal", `no pending deletion ${input.id} to carry out`, {
-        reason: "inconsistent",
-      });
-    }
-    const positions = await positionsToClear(tx, Number(row.confirmed_seq) as Seq);
-    const op = await appendOperation(tx, {
-      actor: "system" as never,
-      now: input.now as never,
-      events: [
-        {
-          type: "deletion.executed",
-          trigger: why.trigger,
-          slot: row.slot,
-          blocks: {
-            target: { deletion: input.id, reason: why.reason },
-            positions: positions as unknown as JsonValue,
-          },
-        } as NewEvent,
-      ],
-    });
-    await applyEvents(tx, eventsOf(op));
-    return op.events[0]?.seq as Seq;
+    return appendTombstone(tx, { id: input.id, now: input.now, why });
   });
   if (seq === undefined) return undefined;
   // Committed: the registry entry is executed. A failure here is left to reconciliation.

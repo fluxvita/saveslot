@@ -15,6 +15,7 @@ import {
   createOpsContext,
   createTenant,
   type DeletionEntry,
+  executeDeletion,
   issueConnection,
   pending,
   previewDeletion,
@@ -146,27 +147,46 @@ async function withdrawn(entry: DeletionEntry): Promise<DeletionEntry> {
   ) as DeletionEntry;
 }
 
-/** Where a backup taken now ends. */
-const backup = async () => (await live.store.read((tx) => readTail(tx)))?.seq ?? 0;
+/** Where the live log ends now. */
+const liveEnd = async () => (await live.store.read((tx) => readTail(tx)))?.seq ?? 0;
+
+/** The live log as backups took it, by where each ends: a deletion carried out later clears blocks. */
+const backups = new Map<
+  number,
+  { events: readonly Record<string, unknown>[]; content: readonly Record<string, unknown>[] }
+>();
+beforeEach(() => backups.clear());
+
+/** A backup taken now: where it ends. */
+async function backup(): Promise<number> {
+  const upto = await liveEnd();
+  backups.set(
+    upto,
+    await live.store.read(async (tx) => ({
+      events: (await tx.query("SELECT * FROM log_events WHERE seq <= $1 ORDER BY seq", [upto]))
+        .rows,
+      content: (
+        await tx.query("SELECT * FROM log_content WHERE seq <= $1 ORDER BY seq, path", [upto])
+      ).rows,
+    })),
+  );
+  return upto;
+}
 
 /**
- * The tenant's database put back from the backup that ended at `upto`: the live log to there,
- * applied, in the second store. The live tenant had gone on: the high water mark is its end.
+ * The tenant's database put back from the backup that ended at `upto`: the log as that backup took
+ * it, applied, in the second store. The live tenant had gone on: the high water mark is its end.
  */
 async function putBack(upto: number): Promise<TenantStore> {
   await put.reset();
-  const { events, content } = await live.store.read(async (tx) => ({
-    events: (await tx.query("SELECT * FROM log_events WHERE seq <= $1 ORDER BY seq", [upto])).rows,
-    content: (
-      await tx.query("SELECT * FROM log_content WHERE seq <= $1 ORDER BY seq, path", [upto])
-    ).rows,
-  }));
+  const taken = backups.get(upto);
+  if (taken === undefined) throw new Error(`no backup ends at ${upto}`);
   await put.store.write(async (tx) => {
-    await insertRows(tx, "log_events", events);
-    await insertRows(tx, "log_content", content);
+    await insertRows(tx, "log_events", taken.events);
+    await insertRows(tx, "log_content", taken.content);
     await applyEvents(tx, await readEvents(tx, 1, upto));
   });
-  await anchor.advanceHighWater(TENANT, await backup());
+  await anchor.advanceHighWater(TENANT, await liveEnd());
   return put.store;
 }
 
@@ -250,6 +270,7 @@ describe("a confirmation the backup lacks", () => {
       await replaysTheSame(store);
       expect(r.deletions).toEqual({
         confirmed: [entry.deletion],
+        executed: [],
         cancelled: [],
         marked: [],
         corrected: [],
@@ -346,6 +367,7 @@ describe("nothing of the deletion in the backup (03-deletion «恢复时不在�
       const r = await restore(store);
       expect(r.deletions).toEqual({
         confirmed: [],
+        executed: [],
         cancelled: [],
         marked: [entry.deletion],
         corrected: [],
@@ -374,6 +396,7 @@ describe("nothing of the deletion in the backup (03-deletion «恢复时不在�
       const r = await restore(store);
       expect(r.deletions).toEqual({
         confirmed: [],
+        executed: [],
         cancelled: [],
         marked: [entry.deletion],
         corrected: [],
@@ -547,6 +570,7 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
       await replaysTheSame(store);
       expect(r.deletions).toEqual({
         confirmed: [],
+        executed: [],
         cancelled: [entry.deletion],
         marked: [],
         corrected: [],
@@ -611,29 +635,6 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
   );
 
   it(
-    "executed in the registry, pending in the backup: refused before anything changes",
-    async () => {
-      const lunch = await said("lunch was 45");
-      const entry = await confirmed([lunch]);
-      const b = await backup();
-      // No operation executes a deletion yet: the registry says it ran after the backup.
-      await anchor.putDeletion(TENANT, { ...entry, state: "executed" });
-      const store = await putBack(b);
-      const before = await anchor.read(TENANT);
-      const e = await restore(store).catch((x: unknown) => x);
-      expect(e).toBeInstanceOf(RestoreError);
-      expect(e).toMatchObject({
-        code: "deletion_backfill_not_implemented",
-        deletions: [entry.deletion],
-        beforeWriting: true,
-      });
-      expect(await anchor.read(TENANT)).toEqual(before);
-      expect((await store.read((tx) => readTail(tx)))?.seq).toBe(b);
-    },
-    T,
-  );
-
-  it(
     "an executed entry whose position still holds content: refused before anything changes",
     async () => {
       const lunch = await said("lunch was 45");
@@ -681,8 +682,217 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
       const b = await backup();
       await anchor.putDeletion(TENANT, { ...entry, absentAtRestore: 1 });
       const r = await restore(await putBack(b));
-      expect(r.deletions).toEqual({ confirmed: [], cancelled: [], marked: [], corrected: [] });
+      expect(r.deletions).toEqual({
+        confirmed: [],
+        executed: [],
+        cancelled: [],
+        marked: [],
+        corrected: [],
+      });
       expect((await anchor.read(TENANT)).deletions).toEqual([entry]);
+    },
+    T,
+  );
+});
+
+describe("an executed deletion the backup has not executed", () => {
+  /** Carries out the live tenant's pending deletion `entry`: its registry entry (executed). */
+  async function executed(entry: DeletionEntry): Promise<DeletionEntry> {
+    await executeDeletion(live.store, anchor, { tenant: TENANT, id: entry.deletion, now: LATER });
+    return (await anchor.read(TENANT)).deletions.find(
+      (e) => e.deletion === entry.deletion,
+    ) as DeletionEntry;
+  }
+
+  it(
+    "confirmed in the backup: the tombstone appended as system (restore_backfill), the confirmation as it is",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const pendingOne = await confirmed([lunch]);
+      const b = await backup();
+      const entry = await executed(pendingOne);
+      const store = await putBack(b);
+      expect(await lunches(store)).toEqual([]);
+      expect(await sourceState(store, lunch)).toBe("pending_deletion");
+
+      const r = await restore(store);
+      expect(r.deletions).toEqual({
+        confirmed: [],
+        executed: [entry.deletion],
+        cancelled: [],
+        marked: [],
+        corrected: [],
+      });
+      const events = await deletionEvents(store, r.restoredSeq);
+      expect(events).toEqual([
+        {
+          seq: r.restoredSeq + 1,
+          type: "deletion.executed",
+          actor: "system",
+          trigger: "restore_backfill",
+          target: { deletion: entry.deletion, reason: "restore_backfill" },
+        },
+      ]);
+      expect(await sourceState(store, lunch)).toBe("removed");
+      // The registry already had it so: the entry is as it was.
+      expect((await anchor.read(TENANT)).deletions).toEqual([entry]);
+      await replaysTheSame(store);
+      await quietOpen(store);
+    },
+    T,
+  );
+
+  it(
+    "not confirmed in the backup, its source there: worked out again (restored_executed, due at once) and erased",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const b = await backup();
+      const entry = await executed(await confirmed([lunch]));
+      const store = await putBack(b);
+      expect(await lunches(store)).toEqual(["lunch was 45"]);
+
+      const r = await restore(store);
+      expect(r.deletions).toEqual({
+        confirmed: [],
+        executed: [entry.deletion],
+        cancelled: [],
+        marked: [],
+        corrected: [],
+      });
+      const events = await deletionEvents(store, r.restoredSeq);
+      expect(events.map((e) => [e.type, e.actor, e.trigger])).toEqual([
+        ["deletion.confirmed", "system", "restore"],
+        ["deletion.executed", "system", "restore_backfill"],
+      ]);
+      expect(events[0]?.target).toMatchObject({
+        deletion: entry.deletion,
+        origin: "restored_executed",
+        due_at: LATER,
+      });
+      expect(events[1]?.target).toEqual({ deletion: entry.deletion, reason: "restore_backfill" });
+      expect(await lunches(store)).toEqual([]);
+      expect(await sourceState(store, lunch)).toBe("removed");
+      // Executed still, its due time kept, with the confirmation the restore appended and its
+      // positions.
+      expect((await anchor.read(TENANT)).deletions).toEqual([
+        {
+          ...entry,
+          confirmedSeq: events[0]?.seq,
+          positions: workedOut(entry, events[0]?.seq),
+        },
+      ]);
+      await replaysTheSame(store);
+      await quietOpen(store);
+    },
+    T,
+  );
+
+  it(
+    "a position outside the confirmation still holding content after the tombstone: refused before anything changes",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const other = await said("lunch was 12");
+      const pendingOne = await confirmed([lunch]);
+      const b = await backup();
+      const entry = await executed(pendingOne);
+      const store = await putBack(b);
+      // The entry lists one more position, outside the confirmation the backup has: the tombstone
+      // step 4 appends does not clear it (a registry no timeline of this version leaves; held as
+      // 02 §8 checks it, on the log the trial leaves).
+      const held = await store.read(
+        async (tx) =>
+          (
+            await tx.query<{ seq: unknown }>("SELECT seq FROM sources WHERE source_id = $1", [
+              other,
+            ])
+          ).rows[0]?.seq,
+      );
+      await anchor.putDeletion(TENANT, {
+        ...entry,
+        positions: [...entry.positions, { seq: Number(held), path: "text" }] as never,
+      });
+      const before = await anchor.read(TENANT);
+      const e = await restore(store).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RestoreError);
+      expect(e).toMatchObject({
+        code: "positions_not_cleared",
+        deletions: [entry.deletion],
+        beforeWriting: true,
+      });
+      expect(await anchor.read(TENANT)).toEqual(before);
+      expect((await store.read((tx) => readTail(tx)))?.seq).toBe(b);
+      expect(await lunches(store)).toEqual(["lunch was 12"]);
+    },
+    T,
+  );
+
+  it(
+    "a mark an earlier restore left on the entry: dropped when it is carried out again",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const b = await backup();
+      const entry = await executed(await confirmed([lunch]));
+      await anchor.putDeletion(TENANT, { ...entry, absentAtRestore: 1 });
+      const store = await putBack(b);
+      const r = await restore(store);
+      expect(r.deletions.executed).toEqual([entry.deletion]);
+      const [after] = (await anchor.read(TENANT)).deletions;
+      expect(after).toMatchObject({ state: "executed" });
+      expect(after).not.toHaveProperty("absentAtRestore");
+      await quietOpen(store);
+    },
+    T,
+  );
+
+  it(
+    "stopped after the entry was written, before the erasure committed: the re-entry erases once, as a run not stopped",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const b = await backup();
+      const entry = await executed(await confirmed([lunch]));
+      // The run not stopped, for comparison.
+      const straight = await putBack(b);
+      const once = await restore(straight);
+      const expected = await deletionEvents(straight, once.restoredSeq);
+      const registry = (await anchor.read(TENANT)).deletions;
+
+      // Again from the registry as it was, on the database put back again: the write of the entry
+      // goes through, then the run stops, its transaction rolled back.
+      await anchor.putDeletion(TENANT, entry);
+      const store = await putBack(b);
+      let calls = 0;
+      const writtenThenCrash = new Proxy(anchor, {
+        get(target, key) {
+          const v = Reflect.get(target, key) as unknown;
+          if (key === "putDeletion") {
+            return async (...args: Parameters<AnchorStore["putDeletion"]>) => {
+              await target.putDeletion(...args);
+              if (++calls === 1) throw new Error("crash after the registry write");
+            };
+          }
+          return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+      await expect(restore(store, writtenThenCrash)).rejects.toThrow(
+        "crash after the registry write",
+      );
+      expect(await lunches(store)).toEqual(["lunch was 45"]);
+      const r = await restore(store);
+      expect(r.resumed).toBe(true);
+      const events = await deletionEvents(store, r.restoredSeq);
+      expect(events.map((e) => [e.type, e.target])).toEqual(
+        expected.map((e) => [e.type, e.target]),
+      );
+      expect(await lunches(store)).toEqual([]);
+      expect((await anchor.read(TENANT)).deletions).toEqual(
+        registry.map((e) => ({
+          ...e,
+          confirmedSeq: events[0]?.seq,
+          positions: workedOut(entry, events[0]?.seq),
+        })),
+      );
+      await replaysTheSame(store);
+      await quietOpen(store);
     },
     T,
   );
