@@ -6,7 +6,7 @@
 // - A confirmation the restored log lacks is worked out again from the entry's sources that are in
 //   the log and appended as `system` (`trigger: "restore"`), the entry written first (02 §8): a
 //   `pending` entry keeps its due time (`restored_pending`); an `intent` one gets a new grace period
-//   from now (`restored_unconfirmed`), and becomes `pending` once the event is in.
+//   from the restore (`restored_unconfirmed`), and becomes `pending` once the event is in.
 // - A withdrawal the restored log lacks is appended (`restore_cancel`): what the person withdrew
 //   stays.
 // - None of the deleted source data in the restored log: nothing to delete, no event; the entry is
@@ -173,14 +173,19 @@ export async function restoreRowsOf(
 /** Why the restore flow stops at its deletions. */
 export class RestoreDeletionsError extends Error {
   override readonly name = "RestoreDeletionsError";
-  readonly code: "registry_log_impossible" | "positions_not_cleared";
+  readonly code:
+    | "registry_log_impossible"
+    | "deletion_backfill_not_implemented"
+    | "positions_not_cleared";
   /** The deletions concerned, in the registry's order. */
   readonly deletions: readonly DeletionId[];
   constructor(code: RestoreDeletionsError["code"], deletions: readonly DeletionId[]) {
     super(
       code === "registry_log_impossible"
         ? "the deletion registry and the restored log have a combination no timeline leaves"
-        : "an executed deletion's content is still in the log after the restore",
+        : code === "deletion_backfill_not_implemented"
+          ? "the deletion registry has executed deletions the restored log has not executed; making them up is not implemented yet"
+          : "an executed deletion's content is still in the log after the restore",
     );
     this.code = code;
     this.deletions = deletions;
@@ -207,8 +212,9 @@ function unmarked(e: DeletionEntry): DeletionEntry {
 
 /**
  * Step 4 of the restore flow: the registry's entries made up in the log (module comment), with
- * `restoreCount` the count of this restore's `tenant.restored`. Throws `RestoreDeletionsError` for
- * a combination no timeline leaves, and for an executed deletion's content still in the log; the
+ * `restoreCount` the count of this restore's `tenant.restored` and `restoredAt` its recorded time.
+ * Throws `RestoreDeletionsError` for a combination no timeline leaves, for an executed deletion the
+ * restored log has not executed, and for an executed deletion's content still in the log; the
  * marker stays, the tenant does not serve.
  */
 export async function reapplyDeletions(o: {
@@ -217,16 +223,17 @@ export async function reapplyDeletions(o: {
   readonly tenant: TenantId;
   readonly now: Instant;
   readonly restoreCount: number;
+  readonly restoredAt: Instant;
 }): Promise<DeletionsReapplied> {
   const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
-  const impossible = rows.filter(
-    (r) => r.step.kind === "impossible" || r.step.kind === "not_implemented",
-  );
-  if (impossible.length > 0) {
-    throw new RestoreDeletionsError(
-      "registry_log_impossible",
-      impossible.map((r) => r.deletion),
-    );
+  for (const kind of ["impossible", "not_implemented"] as const) {
+    const stop = rows.filter((r) => r.step.kind === kind);
+    if (stop.length > 0) {
+      throw new RestoreDeletionsError(
+        kind === "impossible" ? "registry_log_impossible" : "deletion_backfill_not_implemented",
+        stop.map((r) => r.deletion),
+      );
+    }
   }
   const out = {
     confirmed: [] as DeletionId[],
@@ -313,14 +320,19 @@ async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | u
   );
 }
 
-/** The due time a confirmation worked out again gets: a new grace period for an `intent` entry. */
+/**
+ * The due time a confirmation worked out again gets: for an `intent` entry a new grace period from
+ * `from`, the recorded time of this restore's `tenant.restored`. A re-entry after the registry was
+ * written and before the event committed finds the same `tenant.restored`, so it writes the due
+ * time the registry already has (03-deletion «到期时刻以登记里记下的为准»), whenever it runs.
+ */
 const dueAtOf = (
   entry: DeletionEntry,
   origin: "restored_unconfirmed" | "restored_pending",
-  now: Instant,
+  from: Instant,
 ): DeletionEntry["dueAt"] =>
   origin === "restored_unconfirmed"
-    ? (new Date(Date.parse(now) + GRACE_MS).toISOString() as DeletionEntry["dueAt"])
+    ? (new Date(Date.parse(from) + GRACE_MS).toISOString() as DeletionEntry["dueAt"])
     : entry.dueAt;
 
 /**
@@ -334,11 +346,12 @@ async function confirmAgain(
     readonly anchor: AnchorStore;
     readonly tenant: TenantId;
     readonly now: Instant;
+    readonly restoredAt: Instant;
   },
   entry: DeletionEntry,
   origin: "restored_unconfirmed" | "restored_pending",
 ): Promise<void> {
-  const dueAt = dueAtOf(entry, origin, o.now);
+  const dueAt = dueAtOf(entry, origin, o.restoredAt);
   const written = await o.store.write(async (tx) => {
     const plan = await planAgain(tx, entry);
     if (plan === undefined) return undefined;

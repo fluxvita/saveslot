@@ -15,6 +15,7 @@ import {
   createOpsContext,
   createTenant,
   type DeletionEntry,
+  issueConnection,
   pending,
   previewDeletion,
   query,
@@ -25,6 +26,7 @@ import {
   reconcileLog,
   resolve,
   restoreTenant,
+  revokeConnection,
   schemaDraft,
   type TenantStore,
   write,
@@ -168,8 +170,8 @@ async function putBack(upto: number): Promise<TenantStore> {
   return put.store;
 }
 
-const restore = (store: TenantStore, over: AnchorStore = anchor) =>
-  restoreTenant({ store, anchor: over, tenant: TENANT, now: LATER });
+const restore = (store: TenantStore, over: AnchorStore = anchor, now = LATER) =>
+  restoreTenant({ store, anchor: over, tenant: TENANT, now });
 
 /** The deletion events after `from` in `store`'s log, with what the test looks at. */
 async function deletionEvents(store: TenantStore, from: number) {
@@ -540,7 +542,11 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
       const before = await anchor.read(TENANT);
       const e = await restore(store).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(RestoreError);
-      expect(e).toMatchObject({ code: "registry_log_impossible", deletions: [entry.deletion] });
+      expect(e).toMatchObject({
+        code: "registry_log_impossible",
+        deletions: [entry.deletion],
+        beforeWriting: true,
+      });
       expect(await anchor.read(TENANT)).toEqual(before);
       expect((await store.read((tx) => readTail(tx)))?.seq).toBe(b);
     },
@@ -562,6 +568,7 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
       expect(e).toMatchObject({
         code: "deletion_backfill_not_implemented",
         deletions: [entry.deletion],
+        beforeWriting: true,
       });
       expect(await anchor.read(TENANT)).toEqual(before);
       expect((await store.read((tx) => readTail(tx)))?.seq).toBe(b);
@@ -598,7 +605,11 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
       const before = await anchor.read(TENANT);
       const e = await restore(store).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(RestoreError);
-      expect(e).toMatchObject({ code: "positions_not_cleared", deletions: [id] });
+      expect(e).toMatchObject({
+        code: "positions_not_cleared",
+        deletions: [id],
+        beforeWriting: true,
+      });
       expect(await anchor.read(TENANT)).toEqual(before);
       expect((await store.read((tx) => readTail(tx)))?.seq).toBe(b);
     },
@@ -615,6 +626,33 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
       const r = await restore(await putBack(b));
       expect(r.deletions).toEqual({ confirmed: [], cancelled: [], marked: [], corrected: [] });
       expect((await anchor.read(TENANT)).deletions).toEqual([entry]);
+    },
+    T,
+  );
+});
+
+describe("the order of the restore's steps (02-architecture §8)", () => {
+  it(
+    "a revocation and a confirmation the backup lacks: the revocation is put back before the deletion is confirmed again",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const watch = (await issueConnection(live.store, ctx(), { name: "watch", via: "token" }))
+        .id as string;
+      const b = await backup();
+      await revokeConnection(live.store, anchor, ctx(), { id: watch as never });
+      const entry = await confirmed([lunch]);
+      const store = await putBack(b);
+
+      const r = await restore(store);
+      expect(r.reapplied.revoked).toEqual([{ id: watch, name: "watch" }]);
+      expect(r.deletions.confirmed).toEqual([entry.deletion]);
+      const tail = (await store.read((tx) => readTail(tx)))?.seq ?? 0;
+      const types = (await store.read((tx) => readEvents(tx, r.restoredSeq, tail))).map(
+        (e) => e.header["type"],
+      );
+      expect(types).toEqual(["tenant.restored", "principal.revoked", "deletion.confirmed"]);
+      await replaysTheSame(store);
+      await quietOpen(store);
     },
     T,
   );
@@ -657,6 +695,57 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
       const events = await deletionEvents(store, r.restoredSeq);
       expect(events).toHaveLength(1);
       const due = new Date(Date.parse(LATER) + 24 * 3600_000).toISOString();
+      expect((await anchor.read(TENANT)).deletions).toEqual([
+        {
+          ...entry,
+          state: "pending",
+          dueAt: due,
+          confirmedSeq: events[0]?.seq,
+          positions: workedOut(entry, events[0]?.seq),
+        },
+      ]);
+      await quietOpen(store);
+    },
+    T,
+  );
+
+  it(
+    "an intent entry, stopped after the registry has the new due time and before the event commits: the resumed run keeps that due time",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const b = await backup();
+      const entry = await confirmed([lunch]);
+      await anchor.putDeletion(TENANT, { ...entry, state: "intent" });
+      const store = await putBack(b);
+      // The registry write goes through; the crash comes after it, inside the tenant's transaction,
+      // so the confirmation worked out again is not committed.
+      let calls = 0;
+      const writtenThenCrash = new Proxy(anchor, {
+        get(target, key) {
+          const v = Reflect.get(target, key) as unknown;
+          if (key === "putDeletion") {
+            return async (...args: Parameters<AnchorStore["putDeletion"]>) => {
+              await target.putDeletion(...args);
+              if (++calls === 1) throw new Error("crash after the registry write");
+            };
+          }
+          return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+      await expect(restore(store, writtenThenCrash)).rejects.toThrow(
+        "crash after the registry write",
+      );
+      const due = new Date(Date.parse(LATER) + 24 * 3600_000).toISOString();
+      const [written] = (await anchor.read(TENANT)).deletions;
+      expect(written).toMatchObject({ state: "intent", dueAt: due });
+      expect(await deletionEvents(store, b)).toEqual([]);
+
+      // Taken up two days later: the due time is the one the registry has, not two days later.
+      const r = await restore(store, anchor, "2026-11-14T09:00:00.000Z" as never);
+      expect(r.resumed).toBe(true);
+      const events = await deletionEvents(store, r.restoredSeq);
+      expect(events).toHaveLength(1);
+      expect(events[0]?.target).toMatchObject({ due_at: due, origin: "restored_unconfirmed" });
       expect((await anchor.read(TENANT)).deletions).toEqual([
         {
           ...entry,

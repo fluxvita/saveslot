@@ -78,17 +78,24 @@ export class RestoreError extends Error {
   readonly deletions: readonly string[];
   /** For `deletion_again_not_implemented`: the shape this version refuses. */
   readonly kind: string | undefined;
+  /**
+   * Refused by the checks before the restore writes anything: nothing was changed. False only when
+   * step 4 stopped the flow after `tenant.restored` was appended; the marker stays then.
+   */
+  readonly beforeWriting: boolean;
   constructor(
     code: RestoreErrorCode,
     message: string,
     deletions: readonly string[] = [],
     kind?: string,
+    beforeWriting = true,
   ) {
     super(message);
     this.name = "RestoreError";
     this.code = code;
     this.deletions = deletions;
     this.kind = kind;
+    this.beforeWriting = beforeWriting;
   }
 }
 
@@ -138,15 +145,19 @@ const NOTHING_REAPPLIED: DeletionsReapplied = {
 async function restoredEventOf(
   store: TenantStore,
   restore: RestoreId,
-): Promise<{ readonly seq: Seq; readonly restoreCount: number } | undefined> {
+): Promise<{ readonly seq: Seq; readonly restoreCount: number; readonly at: Instant } | undefined> {
   return store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown; header: string }>(
       "SELECT seq, header FROM log_events WHERE type = 'tenant.restored' ORDER BY seq DESC",
     );
     for (const row of r.rows) {
-      const h = JSON.parse(row.header) as { restore_id?: string; restore_count?: number };
+      const h = JSON.parse(row.header) as {
+        restore_id?: string;
+        restore_count?: number;
+        at: Instant;
+      };
       if (h.restore_id === restore) {
-        return { seq: Number(row.seq), restoreCount: h.restore_count ?? 0 };
+        return { seq: Number(row.seq), restoreCount: h.restore_count ?? 0, at: h.at };
       }
     }
     return undefined;
@@ -238,7 +249,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   let event = await restoredEventOf(o.store, restore);
   const eventWasThere = event !== undefined;
   if (event === undefined) {
-    event = await o.store.write(async (tx) => {
+    await o.store.write(async (tx) => {
       const tail = await readTail(tx);
       if (tail === undefined) throw new OpsError("internal", "the log lost its events");
       const op = await appendOperation(tx, {
@@ -258,10 +269,11 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
         ],
       });
       await applyEvents(tx, eventsOf(op));
-      return { seq: op.op, restoreCount: a.restoreCount };
     });
     // The restore count changed under this store: what effects noted of it is read again.
     forgetRestores(o.store);
+    event = await restoredEventOf(o.store, restore);
+    if (event === undefined) throw new OpsError("internal", "tenant.restored was not appended");
   }
 
   // Step 3.
@@ -281,9 +293,12 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
     tenant: o.tenant,
     now: o.now,
     restoreCount: event.restoreCount,
+    restoredAt: event.at,
   }).catch((e: unknown) => {
     // The marker stays: the tenant does not serve, and running the flow again re-enters here.
-    if (e instanceof RestoreDeletionsError) throw new RestoreError(e.code, e.message, e.deletions);
+    if (e instanceof RestoreDeletionsError) {
+      throw new RestoreError(e.code, e.message, e.deletions, undefined, false);
+    }
     throw e;
   });
 
