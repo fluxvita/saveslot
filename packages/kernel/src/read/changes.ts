@@ -27,18 +27,22 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize } from "@fluxvita/saveslot-contract-core";
 import type { ReadBuffer, ReadEntry } from "../audit/index.ts";
-import { stateFromCells, targetDelta } from "../delta/index.ts";
+import { sameValue, stateFromCells, targetDelta } from "../delta/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import {
   cellEnds,
+  cellGiver,
   cellWithheld,
   readableContentOf,
+  type UncelledItem,
+  uncelledItems,
   withholdingIn,
 } from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
+import { type CellEnds, type EndCell, targetEndWithheld } from "./ends.ts";
 import {
   type HistoryInput,
   type HistoryOutput,
@@ -55,6 +59,7 @@ import {
   type Actor,
   type ChangedField,
   type ChangeEntry,
+  type ChangeInterval,
   type ChangesResult,
   type Interval,
   invalid,
@@ -77,20 +82,28 @@ type Cell = RowCell & {
   rec_to: unknown;
   intent: string;
   src_event: unknown;
-  /** A revoke's on a state table: whether its interval a pending deletion took (`cellEnds`). */
+  /** A revoke's on a state table: whether its interval a pending deletion took (`ends.taken`). */
   removed?: boolean | null;
+  /** The operation of the event that gave it (`src_event`): a revoke's own, however often recorded. */
+  src_op: unknown;
+  /** Where its ends came from (`cellEnds`): null when nothing is withheld, or not a state table. */
+  ends: CellEnds | null;
+  /** The block that gave its value (`cellGiver`): null when nothing is withheld. */
+  giver: string | null;
 };
 
 /**
- * A withheld cell's value (./versions.ts `readableCell`), as `delta` compares it: a placeholder of
- * its own, unlike any value and any other withheld cell's, so that a change to or from it is still
- * one. Never given: the side it is on is left out.
+ * A withheld cell's value (./versions.ts `readableCell`), as `delta` compares it: a placeholder
+ * named by the block that gave it (`cellGiver`), unlike any value and any withheld value another
+ * block gave, so that a change to or from it is still one. Two cells one block gave hold the same
+ * value: a cut inside it, on either side of an operation, is no change. Never given: the side it
+ * is on is left out.
  */
 const PLACEHOLDER = "\u0000withheld/";
 function withheldAsPlaceholder(c: Cell): Cell {
   if (c.withheld !== true) return c;
   const out: Record<string, unknown> = { ...readableCell(c) };
-  out[`c_${c.field_id}_0`] = `${PLACEHOLDER}${String(c.rec_from)}/${c.vf ?? ""}`;
+  out[`c_${c.field_id}_0`] = `${PLACEHOLDER}${String(c.giver)}`;
   return out as Cell;
 }
 const isPlaceholder = (v: FieldValue | undefined): boolean =>
@@ -313,9 +326,15 @@ export async function changesInTx(
   const columns = t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`));
 
   // The rows an operation of the window opened or closed a cell of, and their cells in effect at
-  // any point of it.
+  // any point of it (on a state table where a deletion was ever confirmed, and before it: a revoke's
+  // end is read just before the revoke's own operation, which may lie before the window; with no
+  // deletion nothing is withheld and the cells before are not needed).
   const byRow = new Map<string, Cell[]>();
+  // Existence a write-back restored, which has no cell, by row: it votes on the ends it cuts (ends.ts
+  // `restoreVotes`). Only where a deletion was ever confirmed: otherwise nothing is withheld.
+  const restores = new Map<string, UncelledItem[]>();
   if (until > since) {
+    const withholding = await withholdingIn(tx);
     const only = target.id === undefined ? "" : " AND row_id = $3";
     const touched = await tx.query<{ row_id: string }>(
       `SELECT DISTINCT row_id FROM ${versions}
@@ -323,23 +342,33 @@ export async function changesInTx(
       target.id === undefined ? [since, until] : [since, until, target.id],
     );
     if (touched.rows.length > 0) {
-      const withholding = await withholdingIn(tx);
-      // A revoke with an interval is content: once a pending deletion took that interval, the
-      // revoke gives nothing (03-deletion «撤销分两种»), as `as_of` reads its ends (`cellEnds`).
-      const removed =
-        state && withholding
-          ? `CASE WHEN v.field_id = 'existence' AND v.revoked
-               THEN (${cellEnds("v", true)} ->> 'taken')::boolean END`
-          : "NULL";
       const r = await tx.query<Cell>(
-        `SELECT row_id, field_id, ${interval}, rec_from, rec_to, intent, src_event, revoked, no_value,
-           ${cellWithheld("v", withholding)} AS withheld, ${removed} AS removed, ${columns.join(", ")}
+        `SELECT row_id, field_id, ${interval}, rec_from, rec_to, intent, src_event,
+           (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op, revoked, no_value,
+           ${cellWithheld("v", withholding)} AS withheld, ${cellGiver("v", withholding)} AS giver,
+           ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${columns.join(", ")}
          FROM ${versions} v
-         WHERE row_id = ANY($3) AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $1)`,
+         WHERE row_id = ANY($3) AND rec_from <= $2 AND (${state && withholding ? "TRUE" : "rec_to IS NULL"} OR rec_to > $1)`,
         [since, until, touched.rows.map((x) => x.row_id)] as never,
       );
-      for (const c of r.rows.map(withheldAsPlaceholder))
+      for (const row of r.rows) {
+        // A revoke with an interval is content: once a pending deletion took that interval, the
+        // revoke gives nothing (03-deletion «撤销分两种»), as `as_of` reads its ends (`cellEnds`).
+        const removed =
+          row.field_id === "existence" && row.revoked === true && row.ends !== null
+            ? row.ends.taken
+            : null;
+        const c = withheldAsPlaceholder({ ...row, removed });
         byRow.set(c.row_id, [...(byRow.get(c.row_id) ?? []), c]);
+      }
+      if (state && withholding)
+        for (const x of await uncelledItems(
+          tx,
+          t.id,
+          touched.rows.map((x) => x.row_id),
+          until,
+        ))
+          restores.set(x.row_id, [...(restores.get(x.row_id) ?? []), x]);
     }
   }
 
@@ -347,13 +376,41 @@ export async function changesInTx(
     v === "-infinity" || v === "infinity" ? null : v;
   const valid = (from: string | null, to: string | null): Interval =>
     intervalOf(open(from), open(to), byDate);
+  /**
+   * A stretch's interval with an end left out where it came from content a deletion still
+   * pending removed, judged on the target's cells after the operation, else before it (the
+   * decision on interval ends, §3): the entry is marked then.
+   */
+  const validOf = (
+    sides: readonly (readonly EndCell[])[],
+    target: string,
+    from: string | null,
+    to: string | null,
+    prior: (revoke: EndCell) => readonly EndCell[],
+  ): ChangeInterval => {
+    const whole = valid(from, to);
+    const fromGone = from !== null && targetEndWithheld(sides, target, from, true, prior);
+    const toGone = targetEndWithheld(sides, target, open(to), false, prior);
+    if (!fromGone && !toGone) return whole;
+    partial = true;
+    const { valid_from, valid_to, valid_to_inclusive, ...rest } = whole as Interval & {
+      valid_to_inclusive?: string;
+    };
+    return {
+      ...rest,
+      ...(fromGone ? {} : { valid_from }),
+      ...(toGone
+        ? {}
+        : { valid_to, ...(valid_to_inclusive !== undefined ? { valid_to_inclusive } : {}) }),
+    } as ChangeInterval;
+  };
 
   interface Change {
     readonly op: number;
     readonly row: string;
     /** Undefined until read from the operation's event, when it opened no cell. */
     intent: string | undefined;
-    readonly fields: Record<string, ChangedField | (ChangedField & { valid: Interval })[]>;
+    readonly fields: Record<string, ChangedField | (ChangedField & { valid: ChangeInterval })[]>;
     readonly partial?: true;
   }
   const found: Change[] = [];
@@ -374,13 +431,16 @@ export async function changesInTx(
    * The entry at an end of an erased stretch, in its fixed shape (04-contract «`history`»): at o,
    * `"*"` with `before` only (the row existed before o; `false` when it was revoked then); at c,
    * `"*"` with `after` only and every field with a value then, `after` only (a state entity's by
-   * stretch, `"*"` still one object). None when the row had no cell on that side.
+   * stretch, `"*"` still one object; each stretch's ends judged as any entry's, `validOf`). None
+   * when the row had no cell on that side.
    */
   const erasedEnd = (
     atC: boolean,
     asOf: (s: number) => Cell[],
     op: number,
     options: { readonly decode: typeof decodeOrPlaceholder },
+    endsAsOf: (s: number) => EndCell[],
+    prior: (revoke: EndCell) => readonly EndCell[],
   ): Change["fields"] | undefined => {
     const cells = asOf(atC ? op : op - 1);
     if (cells.length === 0) return undefined;
@@ -400,10 +460,22 @@ export async function changesInTx(
       }
     } else {
       for (const f of t.fields) {
-        const list = st.segments.flatMap((g) => {
+        // The field's own stretches: neighbouring segments with the same value run together, as
+        // any entry's do (a segment of another field's change is not an end of this one's).
+        const runs: { v: FieldValue; from: string; to: string | null }[] = [];
+        for (const g of st.segments) {
           const v = g.values[f.id] ?? null;
-          const a = v === null ? undefined : side(v);
-          return a === undefined ? [] : [{ after: a, valid: valid(g.from, g.to) }];
+          if (v === null) continue;
+          const last = runs.at(-1);
+          if (last !== undefined && last.to === g.from && sameValue(last.v, v)) last.to = g.to;
+          else runs.push({ v, from: g.from, to: g.to });
+        }
+        const list = runs.flatMap((g) => {
+          const a = side(g.v);
+          // Each end judged as any entry's, on the side at c (03-deletion «版本表»).
+          return a === undefined
+            ? []
+            : [{ after: a, valid: validOf([endsAsOf(op)], f.id, g.from, g.to, prior) }];
         });
         if (list.length > 0) fields[f.name] = list;
       }
@@ -427,6 +499,18 @@ export async function changesInTx(
       const fields: Change["fields"] = Object.create(null);
       partial = false;
       const asOf = (s: number) => cells.filter((c) => effective(c, s));
+      // A revoke's end it does not state: the cells as they stood just before the revoke's own
+      // operation (read/ends.ts; 03-deletion «版本表»), not before a later operation that recorded its
+      // cell again. On a state table the rows' earlier cells are loaded above for this.
+      // The cells the ends are judged on: with the restored existence in effect then.
+      const endsAsOf = (s: number): EndCell[] => [
+        ...asOf(s),
+        ...(restores.get(row) ?? []).filter(
+          (c) => c.rec_from <= s && (c.rec_to === null || c.rec_to > s),
+        ),
+      ];
+      const prior = (c: EndCell) =>
+        endsAsOf(Number((c as Cell).src_op ?? (c as Cell).rec_from) - 1);
       const options = { decode: decodeOrPlaceholder } as const;
       if (stretches.some((x) => x.from < op && op < x.to)) continue;
       if (stretches.some((x) => x.from === op || x.to === op)) {
@@ -435,6 +519,8 @@ export async function changesInTx(
           asOf,
           op,
           options,
+          endsAsOf,
+          prior,
         );
         if (end !== undefined)
           found.push({ op, row, intent: "deletion", fields: end, partial: true });
@@ -443,9 +529,13 @@ export async function changesInTx(
       const [before, after] = [asOf(op - 1), asOf(op)];
       // `delta` counts existence (a revoke, or its taking back) and the fields apart.
       const delta = new Map(
-        targetDelta(stateFromCells(t, before, options), stateFromCells(t, after, options)).flatMap(
-          (d) => (d.comparable ? [[d.field, d] as const] : []),
-        ),
+        targetDelta(
+          stateFromCells(t, before, options),
+          stateFromCells(t, after, options),
+          // Two withheld values run together: a cut only inside removed content is not one
+          // (the decision on interval ends, §3); a change is still judged by each its own.
+          (x, y) => isPlaceholder(x) && isPlaceholder(y),
+        ).flatMap((d) => (d.comparable ? [[d.field, d] as const] : [])),
       );
       const existence = delta.get("existence");
       if (!state) {
@@ -499,7 +589,7 @@ export async function changesInTx(
             return {
               ...(p.hideBefore ? {} : { before: p.before }),
               ...(p.hideAfter ? {} : { after: p.after }),
-              valid: valid(p.from, p.to),
+              valid: validOf([endsAsOf(op), endsAsOf(op - 1)], "existence", p.from, p.to, prior),
             };
           });
         for (const f of t.fields) {
@@ -507,7 +597,7 @@ export async function changesInTx(
           if (stretches !== undefined && stretches.length > 0)
             fields[f.name] = stretches.map((p) => ({
               ...changed(p.before ?? null, p.after ?? null),
-              valid: valid(p.from, p.to),
+              valid: validOf([endsAsOf(op), endsAsOf(op - 1)], f.id, p.from, p.to, prior),
             }));
         }
       }

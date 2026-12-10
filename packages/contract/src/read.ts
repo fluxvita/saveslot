@@ -17,6 +17,7 @@ import type {
 import type {
   Actor,
   BizTime,
+  ChangeInterval,
   CommonParams,
   CommonResult,
   Cursor,
@@ -561,11 +562,12 @@ export interface ChangesResult extends CommonResult, PageResult {
     actor: Actor;
     intent: VersionIntent;
     target: TargetRef;
-    fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: Interval }>>;
+    fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: ChangeInterval }>>;
     /**
-     * A side of a field left out for content a deletion removed; also the entries at the two ends
-     * of a stretch of record time an executed deletion erased (o and c), told apart by `"*"`: at o
-     * a single object with `before` only, at c a single object with `after` only.
+     * A field's `before` or `after` came from a contribution a deletion removed: that side is not
+     * given; or an end of a stretch's `valid` is left out (`ChangeInterval`). Also the entries at
+     * the two ends of a stretch of record time an executed deletion erased (o and c), told apart by
+     * `"*"`: at o a single object with `before` only, at c a single object with `after` only.
      */
     partially_deleted?: true;
   }>;

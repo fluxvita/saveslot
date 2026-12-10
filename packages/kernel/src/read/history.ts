@@ -46,7 +46,7 @@ import {
 import { computedAtRead } from "../rules/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellEnds, cellWithheld, withholdingIn } from "../store/readable-content.ts";
+import { cellEnds, cellWithheld, uncelledItems, withholdingIn } from "../store/readable-content.ts";
 import { rowVer, versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { changersOf } from "./changed-by.ts";
@@ -477,7 +477,7 @@ async function cellsAsOf(tx: ReadTx, t: CompiledBaseTable, id: string, s: number
   const cols = t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`));
   const withholding = await withholdingIn(tx);
   const r = await tx.query<Cell>(
-    `SELECT field_id, ${interval}, rec_from, intent, revoked, no_value,
+    `SELECT field_id, ${interval}, rec_from, intent, revoked, no_value, src_event,
        (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op,
        ${cellWithheld("v", withholding)} AS withheld,
        ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${cols.join(", ")}
@@ -783,7 +783,14 @@ export async function asOfInTx(
       const segments = segmentsOf(src, cells);
       // Which ends came from content a deletion still pending removed: judged on the stretches
       // as merged (the decision on interval ends, §1, §2).
-      const ends = stretchEnds(src, cells, segments);
+      // With existence a write-back restored, which has no cell, in effect then (ends.ts
+      // `restoreVotes`); not part of the stretches themselves.
+      const restored = (await withholdingIn(tx))
+        ? (await uncelledItems(tx, src.id, [target.id], point.seq)).filter(
+            (c) => c.rec_from <= point.seq && (c.rec_to === null || c.rec_to > point.seq),
+          )
+        : [];
+      const ends = stretchEnds(src, [...cells, ...restored], segments);
       const revoked = await gone(segments.map((s) => s.values));
       // Ref targets inside an erased stretch then: not revoked, and the row is partially deleted.
       const erasedRefs = await erasedTargets(
@@ -808,10 +815,16 @@ export async function asOfInTx(
         toWithheld: boolean;
       }[] = [];
       for (const [i, s] of segments.entries()) {
-        const { fromWithheld, toWithheld } = ends[i] as (typeof ends)[number];
-        // Nothing left: no value given and no start, only an end that would draw the removed
-        // write's range again (§2).
-        if (fromWithheld && Object.values(s.values).every((x) => x === null)) {
+        const { fromWithheld, toWithheld, ownFromWithheld } = ends[i] as (typeof ends)[number];
+        // Nothing left: no value given and no start of its own, only an end that would draw the
+        // removed write's range again (§1, §2): judged by the stretch's own item, not by the point,
+        // since its start given by a neighbour would still show where the removed write began. A
+        // kept null is a value given: something must be withheld (03-deletion «版本表»).
+        if (
+          ownFromWithheld &&
+          s.withheld.length > 0 &&
+          Object.values(s.values).every((x) => x === null)
+        ) {
           partial = true;
           continue;
         }

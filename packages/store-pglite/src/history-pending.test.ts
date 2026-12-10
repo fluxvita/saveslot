@@ -513,9 +513,12 @@ describe("history changes: the side a removed contribution gave is not given, th
       await deleteSource("DELETED-WORDS");
       const r = await changesSince("budget", 0);
       const revoked = entryAt(r, b.seq);
+      // The second stretch's end, Nov 7, only the deleted words state: no cell or item kept gives
+      // it (the existence from Nov 7 is cut there by that revoke), so it is left out (03-deletion
+      // «版本表»); its start, Nov 4, the kept revoke states as its end, so it is given.
       expect(revoked.fields["*"]).toEqual([
         { before: true, after: false, valid: nov("01", "04", "03") },
-        { before: true, valid: nov("04", "07", "06") },
+        { before: true, valid: { valid_from: "2026-11-04" } },
       ]);
       expect(revoked.partially_deleted).toBe(true);
       const made = entryAt(r, c.seq);

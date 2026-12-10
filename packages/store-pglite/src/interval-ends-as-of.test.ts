@@ -23,8 +23,9 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { revokeItems } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cancelDeletion } from "./testing/deletion.fixture.ts";
+import { cancelDeletion, confirmDeletion as confirmByFixture } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -271,10 +272,13 @@ describe("an end from deleted content, read by record time", () => {
       });
       await deleteSource("DELETED 4000 from 11-20");
       const r = await asOf(entity, b.seq);
-      // 11-20 is #1's own stated end too.
+      // 11-20 is #1's own stated end too: given as #1's end (an end is judged by its point).
       expect(shape(r)[0]).toEqual(["2026-10-01", "2026-11-20", "5000", false]);
-      // The removed write's own stretch: its start is #1's end... and its own words: left out whole.
+      // The removed write's own stretch: whether it is listed goes with its own item (decision §1,
+      // §2): its value and its own start are withheld, so it is not listed, though #1 states the
+      // day; listing it would show that something began there.
       expect(r.rows).toHaveLength(1);
+      expect(text(r)).not.toContain("SECRET");
     },
     T,
   );
@@ -400,6 +404,68 @@ describe("an end from deleted content, read by record time", () => {
       expect(shape(after2)).toContainEqual(["2026-11-10", "—", "·", true]);
       expect(daysIn(after2)).not.toContain("2026-12-01");
       expect(d.seq).toBeGreaterThan(0);
+    },
+    T,
+  );
+
+  it(
+    "a cell a first deletion recorded, its interval's block listed by a second: the end it gives is left out",
+    async () => {
+      const { entity, ver } = await base();
+      const y = await w("TWO 2000 from 12-01", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-12-01",
+        set: { amount: "2000" },
+      });
+      // Its end resolved at #2's 12-01 (its interval block has #2 among its deps).
+      const x = await w("3000 from 11-10", {
+        intent: "update",
+        entity,
+        ver: y.ops[0].ver,
+        valid_from: "2026-11-10",
+        set: { amount: "3000" },
+      });
+      await w("ONE 9 for 11-15 to 12-01", {
+        intent: "update",
+        entity,
+        ver: x.ops[0].ver,
+        valid_from: "2026-11-15",
+        valid_to: "2026-12-01",
+        set: { amount: "9" },
+      });
+      // The first deletion records #3's cell over 11-15..12-01 again, given by #3's own interval
+      // block (#4 is not among its deps: no restatement).
+      const d1 = await deleteSource("ONE 9 for 11-15 to 12-01");
+      const cells = await s.store.read(async (tx) => {
+        const t = (
+          await tx.query<{ t: string }>(
+            "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE '%\\_\\_ver' AND table_name LIKE 't\\_%'",
+          )
+        ).rows[0]?.t;
+        return (
+          await tx.query<{ vf: string; vt: string }>(
+            `SELECT v.valid_from::text AS vf, v.valid_to::text AS vt FROM "${t}" v
+             WHERE v.row_id = $1 AND v.field_id <> 'existence' AND v.rec_from = $2
+               AND (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) = $3`,
+            [entity, d1.seq, x.seq],
+          )
+        ).rows;
+      });
+      expect(cells.map((c) => c.vt)).toContain("2026-12-01");
+      expect(shape(await asOf(entity, d1.seq))).toContainEqual([
+        "2026-11-10",
+        "2026-12-01",
+        "3000",
+        false,
+      ]);
+      // The second deletion lists #3's interval block (deletion_seq > the cell's rec_from, d1):
+      // read as of d1, the end that cell gives is withheld (03-deletion «版本表»), #3's value kept.
+      await deleteSource("TWO 2000 from 12-01");
+      const after2 = await asOf(entity, d1.seq);
+      expect(shape(after2)).toContainEqual(["2026-11-10", "—", "3000", true]);
+      expect(daysIn(after2)).not.toContain("2026-12-01");
     },
     T,
   );
@@ -680,6 +746,730 @@ describe("a business time condition, the order and the pages", () => {
         code: "handle_expired",
         reason: "format_changed",
       });
+    },
+    T,
+  );
+});
+
+describe("a revoke taken away, its gap since restored by a write of one field", () => {
+  // A revoke with an interval and its own words; a later write of `amount` over its gap (it awaits
+  // confirmation, being high impact, and is confirmed); the revoke's words then deleted, pending.
+  // `note` keeps no value over the revoke's stretch, in a cell no contribution gives, and the
+  // revoke's own cell is gone. The revoke's days are its content (03-deletion «撤销分两种»): only
+  // it states them, so they are not given (03-deletion «版本表»: an end of a stretch cut by a revoke
+  // goes with that revoke's interval).
+  const revokedThenFilled = async (
+    fillTo: string,
+    deleted = "DELETED none from 11-10 to 11-20",
+  ) => {
+    const a = await w("5000 from october, a note", {
+      intent: "insert",
+      valid_from: "2026-10-01",
+      set: { amount: "5000", note: "n" },
+    });
+    const entity = a.ops[0].target.entity as string;
+    const r = await w("DELETED none from 11-10 to 11-20", {
+      intent: "revoke",
+      entity,
+      ver: a.ops[0].ver,
+      valid_from: "2026-11-10",
+      valid_to: "2026-11-20",
+    });
+    await confirmFirst(
+      await w("FILL 6000 from 11-05", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: "2026-11-05",
+        valid_to: fillTo,
+        set: { amount: "6000" },
+      }),
+    );
+    const at = await s.store.read(async (tx) =>
+      Number((await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]?.op),
+    );
+    await deleteSource(deleted);
+    return { entity, at };
+  };
+
+  it(
+    "the gap filled whole: neither of the revoke's days is given",
+    async () => {
+      const { entity, at } = await revokedThenFilled("2026-11-25");
+      const r = await asOf(entity, at);
+      expect(daysIn(r)).not.toContain("2026-11-10");
+      expect(daysIn(r)).not.toContain("2026-11-20");
+      expect(r.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "the revoke kept, the write that filled its gap deleted: the revoke's days are given",
+    async () => {
+      // The revoke's own words state 11-10 and 11-20 and are kept; only the fill is removed. The
+      // revoke votes beside the other ends there (03-deletion «版本表»: a point is withheld only where
+      // every end there is), so its days are given.
+      const { entity, at } = await revokedThenFilled("2026-11-20", "FILL 6000 from 11-05");
+      const r = await asOf(entity, at);
+      expect(daysIn(r)).toContain("2026-11-10");
+      expect(daysIn(r)).toContain("2026-11-20");
+    },
+    T,
+  );
+
+  it(
+    "the gap filled in part: the revoke's start is not given",
+    async () => {
+      const { entity, at } = await revokedThenFilled("2026-11-15");
+      const r = await asOf(entity, at);
+      expect(daysIn(r)).not.toContain("2026-11-10");
+      expect(r.partially_deleted).toBe(true);
+    },
+    T,
+  );
+});
+
+describe("a kept revoke of an interval, a removed write's end at its day", () => {
+  // The revoke's day is given only where the revoke cut a field there (03-deletion «版本表», "a cut
+  // only in a field that write did not set"): a field's cell meeting the day whose item was
+  // recorded before the revoke. A cell a later write left meeting the day, because a removed write
+  // starts or ends there, is no cut of the revoke's.
+  const setUp = async (
+    revokeFrom: string,
+    revokeTo: string,
+    removedFrom: string,
+    removedTo: string,
+  ) => {
+    const a = await w("5000 from 11-10", {
+      intent: "insert",
+      valid_from: "2026-11-10",
+      set: { amount: "5000" },
+    });
+    const entity = a.ops[0].target.entity as string;
+    const r = await w(`kept none from ${revokeFrom} to ${revokeTo}`, {
+      intent: "revoke",
+      entity,
+      ver: a.ops[0].ver,
+      valid_from: revokeFrom,
+      valid_to: revokeTo,
+    });
+    const k = await w("6000 for 10-25 to 11-06", {
+      intent: "update",
+      entity,
+      ver: r.ops[0].ver,
+      valid_from: "2026-10-25",
+      valid_to: "2026-11-06",
+      set: { amount: "6000" },
+    });
+    const x = await w("DELETED 7000", {
+      intent: "update",
+      entity,
+      ver: k.ops[0].ver,
+      valid_from: removedFrom,
+      valid_to: removedTo,
+      set: { amount: "SECRET-7000" },
+    });
+    await deleteSource("DELETED 7000");
+    return { entity, seq: x.seq as number };
+  };
+
+  it(
+    "the removed write starts at the revoke's start: the day is not given, its stretch not listed",
+    async () => {
+      // A revoke over no existence (the row from 11-10), 11-01..11-03; 6000 for 10-25..11-06 kept,
+      // written after it; 7000 for 11-01..11-06 removed. 11-01 only the removed write states.
+      const { entity, seq } = await setUp("2026-11-01", "2026-11-03", "2026-11-01", "2026-11-06");
+      const r = await asOf(entity, seq);
+      expect(daysIn(r)).not.toContain("2026-11-01");
+      expect(text(r)).not.toContain("SECRET");
+      // The removed write's own stretch is not listed; the row exists again from 11-10.
+      expect(shape(r)).toEqual([
+        ["2026-10-25", "—", "6000", true],
+        ["2026-11-10", null, "5000", false],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "the removed write ends at the revoke's end: the day is not given",
+    async () => {
+      const { entity, seq } = await setUp("2026-10-28", "2026-11-01", "2026-10-25", "2026-11-01");
+      const r = await asOf(entity, seq);
+      expect(daysIn(r)).not.toContain("2026-11-01");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+
+  it(
+    "the revoke cut a field recorded before it, the gap filled by the removed write: the day is given",
+    async () => {
+      // 5000 from 10-01; the revoke 11-01..11-03 cuts it; 7000 for 11-01..11-03 removed. The
+      // revoke is kept and cut the 5000 at 11-01 and 11-03: both its days are given.
+      const a = await w("5000 from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r = await w("kept none from 11-01 to 11-03", {
+        intent: "revoke",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+      });
+      const x = await w("DELETED 7000 for 11-01 to 11-03", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+        set: { amount: "SECRET-7000" },
+      });
+      await deleteSource("DELETED 7000 for 11-01 to 11-03");
+      const got = await asOf(entity, x.seq);
+      expect(text(got)).not.toContain("SECRET");
+      expect(shape(got)[0]).toEqual(["2026-10-01", "2026-11-01", "5000", false]);
+      expect(daysIn(got)).toContain("2026-11-03");
+    },
+    T,
+  );
+});
+
+describe("whether a removed write's stretch is listed, on a row of two fields", () => {
+  // It goes with the stretch's own item in each field (decision §1, §2; 03-deletion «版本表»): a
+  // field with no cell of its own in the stretch does not vote, so another field's kept end at the
+  // day does not list it.
+  it(
+    "the note ends at the day by the insert's own interval: the stretch is not listed",
+    async () => {
+      const a = await w("5000 and a note for october to 11-20", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        valid_to: "2026-11-20",
+        set: { amount: "5000", note: "b" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const x = await w("DELETED 4000 from 11-20", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-20",
+        set: { amount: "SECRET-4000" },
+      });
+      await deleteSource("DELETED 4000 from 11-20");
+      const r = await asOf(entity, x.seq);
+      expect(shape(r)).toEqual([["2026-10-01", "2026-11-20", "5000", false]]);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+
+  it(
+    "the note ends at the day by another kept write: the stretch is not listed",
+    async () => {
+      const a = await w("5000 from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const n = await w("a note for october to 11-20", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-01",
+        valid_to: "2026-11-20",
+        set: { note: "b" },
+      });
+      const x = await w("DELETED 4000 from 11-20", {
+        intent: "update",
+        entity,
+        ver: n.ops[0].ver,
+        valid_from: "2026-11-20",
+        set: { amount: "SECRET-4000" },
+      });
+      await deleteSource("DELETED 4000 from 11-20");
+      const r = await asOf(entity, x.seq);
+      expect(shape(r)).toEqual([["2026-10-01", "2026-11-20", "5000", false]]);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+});
+
+describe("a revoke request's existence restated as dropped", () => {
+  // A deletion's restatement of an item as `dropped` gives it no interval: the item is no longer a
+  // contribution from that deletion on, and the giving before it closes there (09 §5.9
+  // `restated/<k>`; 03-deletion «版本表»). No operation restates a revoke request's existence so in
+  // this version (its interval is the caller's, never resolved away; deleting its words deletes
+  // it), so the restatement is laid onto a fixture deletion of another write on the entity: the
+  // reads of ends must take the revoke as out of effect from there, not run its earlier giving on.
+  it(
+    "the revoke's giving closes at the deletion that restates it as dropped",
+    async () => {
+      const a = await w("5000 from 11-10", {
+        intent: "insert",
+        valid_from: "2026-11-10",
+        set: { amount: "5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r = await w("kept none from 11-01 to 11-03", {
+        intent: "revoke",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+      });
+      const x = await w("DELETED 7000 for 11-20 to 11-25", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: "2026-11-20",
+        valid_to: "2026-11-25",
+        set: { amount: "SECRET-7000" },
+      });
+      const compiled = await compiledOf("budget");
+      const items = (upTo: number) =>
+        s.store.read((tx) => revokeItems(tx, compiled.table.id, [entity], upTo));
+      const before = await items(x.seq);
+      expect(before.map((i) => [i.vf, i.vt, i.rec_to])).toEqual([
+        ["2026-11-01", "2026-11-03", null],
+      ]);
+      // The revoke's own event (its `write.base`), which a restatement names.
+      const event = await s.store.read(async (tx) =>
+        Number(
+          (
+            await tx.query<{ seq: unknown }>(
+              "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
+              [r.seq],
+            )
+          ).rows[0]?.seq,
+        ),
+      );
+      const del = await confirmByFixture(s.store, {
+        slot: compiled.slot,
+        table: compiled.table,
+        row: entity,
+        sources: [(await sourceOf("DELETED 7000 for 11-20 to 11-25")).seq],
+        actor: USER,
+        now: ctx().now,
+        tamper: (b) => {
+          const k = Object.keys(b).filter((p) => p.startsWith("restated/")).length;
+          b[`restated/${k}`] = { event, existence: 0, status: "dropped" };
+        },
+      });
+      const delOp = await s.store.read(async (tx) =>
+        Number(
+          (await tx.query<{ op: unknown }>("SELECT op FROM log_events WHERE seq = $1", [del.self]))
+            .rows[0]?.op,
+        ),
+      );
+      // In effect from the revoke's operation up to the deletion's, and not after it.
+      const after = await items(delOp);
+      expect(after.map((i) => [i.vf, i.vt, i.rec_from, i.rec_to])).toEqual([
+        ["2026-11-01", "2026-11-03", before[0]?.rec_from, delOp],
+      ]);
+    },
+    T,
+  );
+});
+
+describe("a revoke request and a write of the same request", () => {
+  // The ops of one request share an operation; their `write.base` events follow the ops' order.
+  // A revoke cuts what was written before it, by event (03-deletion «版本表»): the update before it
+  // in the request is cut, and its day is given; an update after it is not cut.
+  const many = (words: string, ops: Record<string, unknown>[]): Promise<Any> =>
+    write(s.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: words }],
+      idempotency_key: `k-${++n}`,
+      ops: ops.map((op) => ({ table: "budget", ...op })),
+    });
+  const setUp = async (revokeFirst: boolean) => {
+    const a = await w("5000 from october", {
+      intent: "insert",
+      valid_from: "2026-10-01",
+      set: { amount: "5000" },
+    });
+    const entity = a.ops[0].target.entity as string;
+    const update = {
+      intent: "update",
+      entity,
+      ver: a.ops[0].ver,
+      valid_from: "2026-10-15",
+      // After the revoke, an end past its gap: the update restores existence over it.
+      ...(revokeFirst ? { valid_to: "2026-11-06" } : {}),
+      set: { amount: "6000" },
+    };
+    const revoke = {
+      intent: "revoke",
+      entity,
+      ver: a.ops[0].ver,
+      valid_from: "2026-11-01",
+      valid_to: "2026-11-03",
+    };
+    const r = await many(
+      "6000 from 10-15, none for 11-01 to 11-03",
+      revokeFirst ? [revoke, update] : [update, revoke],
+    );
+    // After the revoke, the update fills its gap and awaits confirmation: confirmed, it is written
+    // by the resolution, later than the revoke.
+    if (revokeFirst) await confirmFirst(r);
+    const cur: Any = await query(s.store, ctx(), { table: "budget" } as never);
+    const x = await w("DELETED 7000 for 11-01 to 11-03", {
+      intent: "update",
+      entity,
+      ver: (cur.rows as Any[]).find((y) => y.entity === entity)?.ver ?? cur.rows[0].ver,
+      valid_from: "2026-11-01",
+      valid_to: "2026-11-03",
+      set: { amount: "SECRET-7000" },
+    });
+    await deleteSource("DELETED 7000 for 11-01 to 11-03");
+    return { entity, seq: x.seq as number, r };
+  };
+
+  it(
+    "the update before the revoke: the revoke cut it, and its day is given",
+    async () => {
+      const { entity, seq } = await setUp(false);
+      const got = await asOf(entity, seq);
+      expect(text(got)).not.toContain("SECRET");
+      expect(shape(got).slice(0, 2)).toEqual([
+        ["2026-10-01", "2026-10-15", "5000", false],
+        ["2026-10-15", "2026-11-01", "6000", false],
+      ]);
+    },
+    T,
+  );
+  it(
+    "the update after the revoke: the revoke cut nothing it wrote, and the day is not given",
+    async () => {
+      // The 6000 for 10-15..11-06 is written after the revoke in the request and restores existence
+      // over its gap: the revoke cut nothing of it. 11-01 is then only the removed write's start.
+      const { entity, seq } = await setUp(true);
+      const got = await asOf(entity, seq);
+      expect(text(got)).not.toContain("SECRET");
+      expect(daysIn(got)).not.toContain("2026-11-01");
+    },
+    T,
+  );
+});
+
+describe("whether a stretch is listed: the fields whose own item has an end at its start decide", () => {
+  // 03-deletion «版本表»: a stretch whose values are all withheld and whose own item's start is
+  // withheld is not listed, even where the stretch next to it gives that day from kept content; the
+  // fields whose own item has an end at the start decide, not a revoke's gap or the items with no
+  // cell; where no field's own item has one, the start judged by the point decides.
+  async function deleteSources(...words: string[]): Promise<Any> {
+    const ids: string[] = [];
+    for (const x of words) ids.push((await sourceOf(x)).id);
+    const { binding } = await previewDeletion(s.store, { sources: ids });
+    return confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${++n}` });
+  }
+
+  it(
+    "both fields removed: nothing is left to list",
+    async () => {
+      const a = await w("DELETED-A 5000 from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "SECRET-5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const b = await w("DELETED-N a note for 10-20 to 11-06", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-20",
+        valid_to: "2026-11-06",
+        set: { note: "SECRET-note" },
+      });
+      await deleteSources("DELETED-A", "DELETED-N");
+      const r = await asOf(entity, b.seq);
+      expect(r.rows).toEqual([]);
+      expect(r.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "a kept amount, a removed amount and a removed note after it: only the kept stretch is listed",
+    async () => {
+      const { entity, ver } = await base();
+      const x = await w("DELETED-A 7000 from 10-10", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-10-10",
+        set: { amount: "SECRET-7000" },
+      });
+      const y = await w("DELETED-N a note for 10-20 to 11-06", {
+        intent: "update",
+        entity,
+        ver: x.ops[0].ver,
+        valid_from: "2026-10-20",
+        valid_to: "2026-11-06",
+        set: { note: "SECRET-note" },
+      });
+      await deleteSources("DELETED-A", "DELETED-N");
+      const r = await asOf(entity, y.seq);
+      expect(shape(r)).toEqual([["2026-10-01", "—", "5000", true]]);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+
+  // 5000 from 10-01; a kept revoke 11-01..11-03 cuts it; a removed 7000 over part of the gap or
+  // from its end. The kept revoke states 11-01 and 11-03, but the removed write's own start is
+  // withheld: its stretch is not listed.
+  const revokedThen = async (from: string, to: string | undefined) => {
+    const { entity, ver } = await base();
+    const r = await w("kept none from 11-01 to 11-03", {
+      intent: "revoke",
+      entity,
+      ver,
+      valid_from: "2026-11-01",
+      valid_to: "2026-11-03",
+    });
+    const x = await confirmFirst(
+      await w("DELETED 7000", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: from,
+        ...(to !== undefined ? { valid_to: to } : {}),
+        set: { amount: "SECRET-7000" },
+      }),
+    );
+    await deleteSource("DELETED 7000");
+    return asOf(entity, (x.write?.seq ?? x.seq) as number);
+  };
+
+  it(
+    "a removed write over the revoke's gap: its stretch is not listed",
+    async () => {
+      const r = await revokedThen("2026-11-01", "2026-11-03");
+      expect(shape(r)).toEqual([
+        ["2026-10-01", "2026-11-01", "5000", false],
+        ["2026-11-03", null, "5000", false],
+      ]);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+
+  it(
+    "a removed write over the gap's first day: its stretch is not listed",
+    async () => {
+      const r = await revokedThen("2026-11-01", "2026-11-02");
+      expect(shape(r)).toEqual([
+        ["2026-10-01", "2026-11-01", "5000", false],
+        ["2026-11-03", null, "5000", false],
+      ]);
+      expect(daysIn(r)).not.toContain("2026-11-02");
+    },
+    T,
+  );
+
+  it(
+    "a removed write from the gap's end: its stretch is not listed",
+    async () => {
+      const r = await revokedThen("2026-11-03", undefined);
+      expect(shape(r)).toEqual([["2026-10-01", "2026-11-01", "5000", false]]);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+});
+
+describe("a revoke and a write in one request: the order by event, not by operation", () => {
+  const many = (items: { words: string; op: Record<string, unknown> }[]): Promise<Any> =>
+    write(s.store, ctx(), {
+      sv: 1,
+      evidence: items.map((x) => ({ kind: "user_message", text: x.words })),
+      idempotency_key: `k-${++n}`,
+      ops: items.map((x, i) => ({ table: "budget", ...x.op, evidence_refs: [i] })),
+    } as never);
+  const verOf = async (entity: string): Promise<string> =>
+    (((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows as Any[]).find(
+      (y) => y.entity === entity,
+    ).ver;
+
+  it(
+    "a kept revoke over no existence, then a kept write over it in the same request: the removed write's start is not given",
+    async () => {
+      // The row from 11-10; one request: a revoke 11-01..11-03, then 6000 for 10-25..11-06; then
+      // 7000 for 11-01..11-06, removed. 6000 comes after the revoke: the revoke cut nothing of it,
+      // and 11-01 is only the removed write's start. (A comparison by operation with "at or
+      // before" would give it.)
+      const a = await w("5000 from 11-10", {
+        intent: "insert",
+        valid_from: "2026-11-10",
+        set: { amount: "5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const ver = a.ops[0].ver as string;
+      const r = await many([
+        {
+          words: "kept none from 11-01 to 11-03",
+          op: { intent: "revoke", entity, ver, valid_from: "2026-11-01", valid_to: "2026-11-03" },
+        },
+        {
+          words: "6000 for 10-25 to 11-06",
+          op: {
+            intent: "update",
+            entity,
+            ver,
+            valid_from: "2026-10-25",
+            valid_to: "2026-11-06",
+            set: { amount: "6000" },
+          },
+        },
+      ]);
+      await confirmFirst(r);
+      const x = await w("DELETED 7000 for 11-01 to 11-06", {
+        intent: "update",
+        entity,
+        ver: await verOf(entity),
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-06",
+        set: { amount: "SECRET-7000" },
+      });
+      await deleteSource("DELETED 7000 for 11-01 to 11-06");
+      const got = await asOf(entity, x.seq);
+      expect(daysIn(got)).not.toContain("2026-11-01");
+      expect(text(got)).not.toContain("SECRET");
+    },
+    T,
+  );
+
+  it(
+    "a kept note, then a removed revoke in the same request, the gap restored by a kept write: the revoke's days are not given",
+    async () => {
+      // 5000 from 10-01; one request: the note from 10-15, then a revoke 11-01..11-03 (its words
+      // removed later); 6000 for 10-25..11-05 restores the gap. The revoke cut the note, written
+      // before it in the request; its days are its own and it is removed, so they are not given.
+      // (A comparison by operation with "before" would find no cut and leave them to nobody.)
+      const { entity, ver } = await base();
+      await many([
+        {
+          words: "a note from 10-15",
+          op: { intent: "update", entity, ver, valid_from: "2026-10-15", set: { note: "k" } },
+        },
+        {
+          words: "DELETED none from 11-01 to 11-03",
+          op: { intent: "revoke", entity, ver, valid_from: "2026-11-01", valid_to: "2026-11-03" },
+        },
+      ]);
+      const f = await confirmFirst(
+        await w("6000 for 10-25 to 11-05", {
+          intent: "update",
+          entity,
+          ver: await verOf(entity),
+          valid_from: "2026-10-25",
+          valid_to: "2026-11-05",
+          set: { amount: "6000" },
+        }),
+      );
+      await deleteSource("DELETED none from 11-01 to 11-03");
+      const got = await asOf(entity, (f.write?.seq ?? f.seq) as number);
+      expect(daysIn(got)).not.toContain("2026-11-01");
+      expect(daysIn(got)).not.toContain("2026-11-03");
+    },
+    T,
+  );
+});
+
+describe("whether a stretch is listed beside a revoke's cut gap: the items with no cell do not vote", () => {
+  // 03-deletion «版本表»: where a field's own item has an end at a stretch's start, only those fields
+  // decide whether it is listed; a revoke's gap next to it, existence a write-back restored, and the
+  // field items lying under a revoke take no part. Here a kept revoke's cell ends at the removed
+  // write's start, a day the revoke does not state itself (the removed write restores existence
+  // from it), and an item with no cell, kept, has an end at that day.
+  const verOf = async (entity: string): Promise<string> =>
+    (((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows as Any[]).find(
+      (y) => y.entity === entity,
+    ).ver;
+  /** A kept revoke 11-01..11-20 over the row, then 7000 from 11-05 over its gap, removed. */
+  const revokedThenRemoved = async (entity: string) => {
+    const r = await w("kept none from 11-01 to 11-20", {
+      intent: "revoke",
+      entity,
+      ver: await verOf(entity),
+      valid_from: "2026-11-01",
+      valid_to: "2026-11-20",
+    });
+    const x = await confirmFirst(
+      await w("DELETED 7000 from 11-05", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: "2026-11-05",
+        set: { amount: "SECRET-7000" },
+      }),
+    );
+    await deleteSource("DELETED 7000 from 11-05");
+    return asOf(entity, (x.write?.seq ?? x.seq) as number);
+  };
+
+  it(
+    "a kept write-back's start at the removed write's start: its stretch is not listed",
+    async () => {
+      // 5000 from 10-01; a revoke 11-05..11-10, undone: the undo writes existence back over
+      // 11-05..11-10 (no cell of its own). Then the kept revoke and the removed 7000 from 11-05.
+      // The write-back's start is 11-05 and it is kept, but only the amount's own item, removed,
+      // has an end there among the fields: the stretch from 11-05 is not listed.
+      const { entity } = await base();
+      const r = await w("none from 11-05 to 11-10", {
+        intent: "revoke",
+        entity,
+        ver: await verOf(entity),
+        valid_from: "2026-11-05",
+        valid_to: "2026-11-10",
+      });
+      await confirmFirst(
+        await w("undo the none from 11-05", {
+          entity,
+          ver: await verOf(entity),
+          revert: { undo: r.seq },
+        }),
+      );
+      const got = await revokedThenRemoved(entity);
+      expect(text(got)).not.toContain("SECRET");
+      expect(shape(got)).toEqual([
+        ["2026-10-01", "2026-11-01", "5000", false],
+        ["2026-11-20", null, "5000", false],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a kept note under the revoke ends at the removed write's start: its stretch is not listed",
+    async () => {
+      // 5000 from 10-01; a note for 10-20..11-05, kept; then the kept revoke and the removed 7000
+      // from 11-05. The note's item ends at 11-05 under the revoke, with no cell there; it is no
+      // field's own item in the stretch from 11-05, which is not listed.
+      const { entity } = await base();
+      await w("a note for 10-20 to 11-05", {
+        intent: "update",
+        entity,
+        ver: await verOf(entity),
+        valid_from: "2026-10-20",
+        valid_to: "2026-11-05",
+        set: { note: "k" },
+      });
+      const got = await revokedThenRemoved(entity);
+      expect(text(got)).not.toContain("SECRET");
+      expect(shape(got)).toEqual([
+        ["2026-10-01", "2026-10-20", "5000", false],
+        ["2026-10-20", "2026-11-01", "5000", false],
+        ["2026-11-20", null, "5000", false],
+      ]);
     },
     T,
   );
