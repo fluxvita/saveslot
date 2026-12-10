@@ -1,0 +1,66 @@
+{
+  "name": "competitors",
+  "kind": "base",
+  "description": "Competitors. One row per competitor. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "competitor",
+      "type": "text",
+      "description": "Competitor",
+      "required": true
+    },
+    {
+      "name": "website",
+      "type": "text",
+      "description": "Website"
+    },
+    {
+      "name": "category",
+      "type": "text",
+      "description": "Category"
+    },
+    {
+      "name": "for_whom",
+      "type": "text",
+      "description": "For whom"
+    },
+    {
+      "name": "core_value",
+      "type": "text",
+      "description": "Core value"
+    },
+    {
+      "name": "main_features",
+      "type": "text",
+      "description": "Main features"
+    },
+    {
+      "name": "pricing",
+      "type": "text",
+      "description": "Pricing"
+    },
+    {
+      "name": "how_it_competes",
+      "type": "text",
+      "description": "How it competes"
+    },
+    {
+      "name": "strengths",
+      "type": "text",
+      "description": "Strengths"
+    },
+    {
+      "name": "weaknesses",
+      "type": "text",
+      "description": "Weaknesses"
+    },
+    {
+      "name": "last_verified",
+      "type": "date",
+      "description": "Last verified"
+    }
+  ]
+}

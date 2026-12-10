@@ -1,0 +1,61 @@
+{
+  "name": "contacts",
+  "kind": "base",
+  "description": "Contacts. The people in your network, one row per person. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "name",
+      "type": "text",
+      "description": "Name",
+      "required": true
+    },
+    {
+      "name": "company",
+      "type": "ref",
+      "description": "Company",
+      "ref": {
+        "table": "companies",
+        "target": "row"
+      }
+    },
+    {
+      "name": "role",
+      "type": "text",
+      "description": "Role"
+    },
+    {
+      "name": "email",
+      "type": "text",
+      "description": "Email or channel"
+    },
+    {
+      "name": "relationship_type",
+      "type": "text",
+      "description": "Relationship type"
+    },
+    {
+      "name": "closeness",
+      "type": "enum",
+      "description": "Closeness",
+      "values": ["close", "familiar", "acquainted", "new"]
+    },
+    {
+      "name": "how_met",
+      "type": "text",
+      "description": "How you met"
+    },
+    {
+      "name": "next_contact",
+      "type": "date",
+      "description": "Next contact"
+    },
+    {
+      "name": "background",
+      "type": "text",
+      "description": "Background"
+    }
+  ]
+}

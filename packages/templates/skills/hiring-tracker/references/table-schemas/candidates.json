@@ -1,0 +1,76 @@
+{
+  "name": "candidates",
+  "kind": "base",
+  "description": "Candidates. One row per candidate. A stage change corrects this row; interviews are in their own table. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "name",
+      "type": "text",
+      "description": "Name",
+      "required": true
+    },
+    {
+      "name": "role",
+      "type": "ref",
+      "description": "Role",
+      "ref": {
+        "table": "open_roles",
+        "target": "row"
+      }
+    },
+    {
+      "name": "stage",
+      "type": "enum",
+      "description": "Stage",
+      "values": ["applied", "screening", "interviewing", "offer", "hired", "rejected", "withdrawn"]
+    },
+    {
+      "name": "source_channel",
+      "type": "text",
+      "description": "Source channel"
+    },
+    {
+      "name": "date_added",
+      "type": "date",
+      "description": "Date added"
+    },
+    {
+      "name": "next_step",
+      "type": "text",
+      "description": "Next step"
+    },
+    {
+      "name": "next_action_date",
+      "type": "date",
+      "description": "Next action date"
+    },
+    {
+      "name": "owner",
+      "type": "text",
+      "description": "Owner"
+    },
+    {
+      "name": "resume",
+      "type": "text",
+      "description": "Resume or portfolio"
+    },
+    {
+      "name": "expected_pay",
+      "type": "text",
+      "description": "Expected pay"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes"
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source"
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "name": "action_items",
+  "kind": "base",
+  "description": "Action Items. One row per form, payment, reply or piece of homework, with a deadline and an owner. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "together": [["amount", "currency"]],
+  "fields": [
+    {
+      "name": "to_do",
+      "type": "text",
+      "description": "To-do",
+      "required": true
+    },
+    {
+      "name": "child",
+      "type": "ref",
+      "description": "Child",
+      "ref": {
+        "table": "children",
+        "target": "row"
+      }
+    },
+    {
+      "name": "type",
+      "type": "text",
+      "description": "Type"
+    },
+    {
+      "name": "due",
+      "type": "zoned_datetime",
+      "description": "Due"
+    },
+    {
+      "name": "owner",
+      "type": "text",
+      "description": "Owner"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["open", "done", "not_participating", "needs_review"]
+    },
+    {
+      "name": "linked_plan",
+      "type": "ref",
+      "description": "Linked plan",
+      "ref": {
+        "table": "school_events",
+        "target": "row"
+      }
+    },
+    {
+      "name": "source_notice",
+      "type": "ref",
+      "description": "Source notice",
+      "ref": {
+        "table": "school_messages",
+        "target": "row"
+      }
+    },
+    {
+      "name": "amount",
+      "type": "decimal",
+      "description": "Amount",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "completion_note",
+      "type": "text",
+      "description": "Completion note"
+    },
+    {
+      "name": "priority",
+      "type": "enum",
+      "description": "Priority",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "link",
+      "type": "text",
+      "description": "Form or payment link"
+    },
+    {
+      "name": "completed_at",
+      "type": "zoned_datetime",
+      "description": "Completed at"
+    }
+  ]
+}

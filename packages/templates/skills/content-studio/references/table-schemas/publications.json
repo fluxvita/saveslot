@@ -1,0 +1,62 @@
+{
+  "name": "publications",
+  "kind": "base",
+  "description": "Publications. One row per post on one platform, planned or published. A planned post has no published time yet. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "content",
+      "type": "ref",
+      "description": "Content",
+      "ref": {
+        "table": "content",
+        "target": "row"
+      }
+    },
+    {
+      "name": "platform",
+      "type": "text",
+      "description": "Platform",
+      "required": true
+    },
+    {
+      "name": "platform_copy",
+      "type": "text",
+      "description": "Platform copy"
+    },
+    {
+      "name": "planned",
+      "type": "zoned_datetime",
+      "description": "Planned"
+    },
+    {
+      "name": "published",
+      "type": "zoned_datetime",
+      "description": "Published"
+    },
+    {
+      "name": "post_link",
+      "type": "text",
+      "description": "Post link"
+    },
+    {
+      "name": "views",
+      "type": "integer",
+      "description": "Views",
+      "min": 0
+    },
+    {
+      "name": "engagement",
+      "type": "integer",
+      "description": "Engagement",
+      "min": 0
+    },
+    {
+      "name": "stats_as_of",
+      "type": "date",
+      "description": "Stats as of"
+    }
+  ]
+}

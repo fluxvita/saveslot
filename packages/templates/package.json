@@ -1,0 +1,37 @@
+{
+  "name": "@saveslot-cloud/templates",
+  "version": "0.0.0",
+  "description": "The official Slot templates: their Agent Skill packages, the package format and its checks, the built-in templates' table definitions, and the static files built from them.",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./schemas": {
+      "source": "./src/schemas/index.ts",
+      "types": "./dist/schemas/index.d.ts",
+      "default": "./dist/schemas/index.js"
+    },
+    "./catalog": {
+      "source": "./src/catalog.ts",
+      "types": "./dist/catalog.d.ts",
+      "default": "./dist/catalog.js"
+    }
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build:static": "node --conditions=source scripts/build-static.ts"
+  },
+  "dependencies": {
+    "@saveslot-cloud/api-contract": "workspace:*"
+  },
+  "devDependencies": {
+    "@fluxvita/saveslot-kernel": "0.1.0"
+  }
+}

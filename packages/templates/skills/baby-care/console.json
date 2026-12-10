@@ -1,0 +1,44 @@
+{
+  "name": {
+    "en": "Baby care",
+    "zh-CN": "宝宝照护"
+  },
+  "summary": {
+    "en": "Record feeding, naps, diapers and growth as the day happens, and hand over what the next caregiver needs.",
+    "zh-CN": "随手记下喂养、睡眠、尿布和成长，需要时整理给下一位照护者"
+  },
+  "category": "family",
+  "tags": ["family", "health"],
+  "opener": {
+    "en": "I want to keep track of my baby's daily care in SaveSlot. Help me get started using this template: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 记录宝宝的日常照顾。请按这份模板帮我开始：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Feeds, naps and diapers through the day",
+      "zh-CN": "一天里的喂奶、小睡和换尿布"
+    },
+    {
+      "en": "Handing over to the next caregiver",
+      "zh-CN": "交接给下一位照护者"
+    },
+    {
+      "en": "Growth between checkups",
+      "zh-CN": "两次体检之间的成长测量"
+    }
+  ],
+  "examples": [
+    {
+      "en": "The baby just had 120 mL of milk",
+      "zh-CN": "刚喝了 120 mL 奶"
+    },
+    {
+      "en": "Fell asleep at 1:30, woke at 3",
+      "zh-CN": "1 点半睡着，3 点醒"
+    },
+    {
+      "en": "Weighed 7.4 kg at today's checkup",
+      "zh-CN": "今天体检称了 7.4 公斤"
+    }
+  ]
+}

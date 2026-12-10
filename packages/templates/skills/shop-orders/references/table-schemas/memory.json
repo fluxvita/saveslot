@@ -1,0 +1,23 @@
+{
+  "name": "memory",
+  "kind": "base",
+  "description": "Slot memory: one row per lasting goal, preference or background fact; read it before answering. Short stable title, Markdown content; update the row when corrected. Dated records go in their own tables. Made from the template \"Shop Order Book\": read <Skill URL> before making or changing tables.\nSlot 记忆：每条长期目标、偏好或背景一行，回答前先读。标题简短，内容用 Markdown，更正时改这条；带日期的记录放各自的表。由模板「小店订单本」建立，建表或改表前先读上面的 Skill。",
+  "time": {
+    "type": "state",
+    "granularity": "date"
+  },
+  "entity_key": ["title"],
+  "fields": [
+    {
+      "name": "title",
+      "type": "text",
+      "required": true,
+      "description": "Title · 标题"
+    },
+    {
+      "name": "content",
+      "type": "text",
+      "description": "Content · 内容"
+    }
+  ]
+}

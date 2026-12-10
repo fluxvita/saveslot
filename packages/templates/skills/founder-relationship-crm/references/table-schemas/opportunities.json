@@ -1,0 +1,73 @@
+{
+  "name": "opportunities",
+  "kind": "base",
+  "description": "Opportunities. Fundraising, partnerships, hires and customers, one row each. A stage change corrects this row. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "together": [["amount", "currency"]],
+  "fields": [
+    {
+      "name": "name",
+      "type": "text",
+      "description": "Opportunity",
+      "required": true
+    },
+    {
+      "name": "type",
+      "type": "text",
+      "description": "Type"
+    },
+    {
+      "name": "contact",
+      "type": "ref",
+      "description": "Contact",
+      "ref": {
+        "table": "contacts",
+        "target": "row"
+      }
+    },
+    {
+      "name": "company",
+      "type": "ref",
+      "description": "Company",
+      "ref": {
+        "table": "companies",
+        "target": "row"
+      }
+    },
+    {
+      "name": "stage",
+      "type": "enum",
+      "description": "Stage",
+      "values": ["exploring", "in_talks", "committed", "closed", "dropped"]
+    },
+    {
+      "name": "amount",
+      "type": "decimal",
+      "description": "Amount",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "next_action",
+      "type": "text",
+      "description": "Next action"
+    },
+    {
+      "name": "next_action_date",
+      "type": "date",
+      "description": "Next action date"
+    },
+    {
+      "name": "basis",
+      "type": "text",
+      "description": "Basis"
+    }
+  ]
+}

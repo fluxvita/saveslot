@@ -1,0 +1,22 @@
+{
+  "name": "growth_measurements",
+  "kind": "base",
+  "description": "Growth measurements. One row per session with whichever measurements were taken.",
+  "time": { "type": "event", "field": "measured_at" },
+  "fields": [
+    {
+      "name": "measured_at",
+      "type": "zoned_datetime",
+      "required": true,
+      "description": "Measured at"
+    },
+    { "name": "weight", "type": "quantity", "unit": "kg", "min": 0, "description": "Weight" },
+    {
+      "name": "length",
+      "type": "quantity",
+      "unit": "cm",
+      "min": 0,
+      "description": "Length or height"
+    }
+  ]
+}

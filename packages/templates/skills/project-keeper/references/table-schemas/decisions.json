@@ -1,0 +1,32 @@
+{
+  "name": "decisions",
+  "kind": "base",
+  "description": "Decisions. One row per decision and why it was made. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "project",
+      "type": "text",
+      "description": "Project"
+    },
+    {
+      "name": "decision",
+      "type": "text",
+      "description": "Decision",
+      "required": true
+    },
+    {
+      "name": "why",
+      "type": "text",
+      "description": "Why"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["proposed", "decided", "superseded"]
+    }
+  ]
+}

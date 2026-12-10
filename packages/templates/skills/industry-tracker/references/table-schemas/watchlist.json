@@ -1,0 +1,62 @@
+{
+  "name": "watchlist",
+  "kind": "base",
+  "description": "Watchlist. One row per company, topic or source you are watching. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "watching",
+      "type": "text",
+      "description": "Watching",
+      "required": true
+    },
+    {
+      "name": "type",
+      "type": "text",
+      "description": "Type"
+    },
+    {
+      "name": "why_it_matters",
+      "type": "text",
+      "description": "Why it matters"
+    },
+    {
+      "name": "keywords",
+      "type": "text",
+      "description": "Keywords"
+    },
+    {
+      "name": "where_to_look",
+      "type": "text",
+      "description": "Where to look"
+    },
+    {
+      "name": "priority",
+      "type": "enum",
+      "description": "Priority",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "check_every",
+      "type": "text",
+      "description": "Check every"
+    },
+    {
+      "name": "last_check",
+      "type": "date",
+      "description": "Last check"
+    },
+    {
+      "name": "last_check_result",
+      "type": "text",
+      "description": "Last check result"
+    },
+    {
+      "name": "next_check",
+      "type": "date",
+      "description": "Next check"
+    }
+  ]
+}

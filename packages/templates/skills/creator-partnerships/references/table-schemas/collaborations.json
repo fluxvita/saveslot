@@ -1,0 +1,83 @@
+{
+  "name": "collaborations",
+  "kind": "base",
+  "description": "Collaborations. One row per collaboration. A status change corrects this row. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "together": [["fee", "currency"]],
+  "fields": [
+    {
+      "name": "influencer",
+      "type": "ref",
+      "description": "Influencer",
+      "ref": {
+        "table": "influencers",
+        "target": "row"
+      }
+    },
+    {
+      "name": "campaign",
+      "type": "text",
+      "description": "Campaign",
+      "required": true
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": [
+        "prospect",
+        "contacted",
+        "negotiating",
+        "agreed",
+        "posted",
+        "completed",
+        "declined"
+      ]
+    },
+    {
+      "name": "deliverables",
+      "type": "text",
+      "description": "Deliverables"
+    },
+    {
+      "name": "fee",
+      "type": "decimal",
+      "description": "Fee",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "post_date",
+      "type": "date",
+      "description": "Post date"
+    },
+    {
+      "name": "next_follow_up",
+      "type": "date",
+      "description": "Next follow-up"
+    },
+    {
+      "name": "payment",
+      "type": "enum",
+      "description": "Payment",
+      "values": ["unpaid", "deposit", "paid", "refunded"]
+    },
+    {
+      "name": "content_link",
+      "type": "text",
+      "description": "Content link"
+    },
+    {
+      "name": "basis",
+      "type": "text",
+      "description": "Basis"
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "name": "contacts",
+  "kind": "base",
+  "description": "Contacts. The people you sell to or work with, one row per person. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "name",
+      "type": "text",
+      "description": "Name",
+      "required": true
+    },
+    {
+      "name": "company",
+      "type": "ref",
+      "description": "Company",
+      "ref": {
+        "table": "companies",
+        "target": "row"
+      }
+    },
+    {
+      "name": "role",
+      "type": "text",
+      "description": "Role"
+    },
+    {
+      "name": "email",
+      "type": "text",
+      "description": "Email or channel"
+    },
+    {
+      "name": "relationship",
+      "type": "text",
+      "description": "Relationship"
+    },
+    {
+      "name": "lead_source",
+      "type": "text",
+      "description": "Lead source"
+    },
+    {
+      "name": "next_contact",
+      "type": "date",
+      "description": "Next contact"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes"
+    }
+  ]
+}

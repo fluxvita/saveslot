@@ -1,0 +1,58 @@
+{
+  "name": "research_topics",
+  "kind": "base",
+  "description": "Research topics. One row per question you are researching. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "topic",
+      "type": "text",
+      "description": "Topic",
+      "required": true
+    },
+    {
+      "name": "research_question",
+      "type": "text",
+      "description": "Research question"
+    },
+    {
+      "name": "scope",
+      "type": "text",
+      "description": "Scope"
+    },
+    {
+      "name": "tags",
+      "type": "text",
+      "description": "Tags"
+    },
+    {
+      "name": "priority",
+      "type": "enum",
+      "description": "Priority",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["active", "paused", "done"]
+    },
+    {
+      "name": "started",
+      "type": "date",
+      "description": "Started"
+    },
+    {
+      "name": "last_researched",
+      "type": "date",
+      "description": "Last researched"
+    },
+    {
+      "name": "review_on",
+      "type": "date",
+      "description": "Review on"
+    }
+  ]
+}

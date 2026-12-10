@@ -1,0 +1,33 @@
+{
+  "name": "handoffs",
+  "kind": "base",
+  "description": "Handoffs. One row per handoff between agents or people. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "at"
+  },
+  "fields": [
+    {
+      "name": "at",
+      "type": "zoned_datetime",
+      "description": "When (00:00 if day only)",
+      "required": true
+    },
+    {
+      "name": "project",
+      "type": "text",
+      "description": "Project"
+    },
+    {
+      "name": "handoff",
+      "type": "text",
+      "description": "Handoff",
+      "required": true
+    },
+    {
+      "name": "handed_by",
+      "type": "text",
+      "description": "From"
+    }
+  ]
+}

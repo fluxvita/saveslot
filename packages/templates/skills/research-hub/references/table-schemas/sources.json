@@ -1,0 +1,72 @@
+{
+  "name": "sources",
+  "kind": "base",
+  "description": "Sources. One row per article, report or file you collected. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "title",
+      "type": "text",
+      "description": "Title",
+      "required": true
+    },
+    {
+      "name": "link",
+      "type": "text",
+      "description": "Link or file"
+    },
+    {
+      "name": "publisher",
+      "type": "text",
+      "description": "Publisher"
+    },
+    {
+      "name": "source_type",
+      "type": "text",
+      "description": "Source type"
+    },
+    {
+      "name": "topic",
+      "type": "ref",
+      "description": "Topic",
+      "ref": {
+        "table": "research_topics",
+        "target": "row"
+      }
+    },
+    {
+      "name": "published",
+      "type": "date",
+      "description": "Published"
+    },
+    {
+      "name": "added",
+      "type": "date",
+      "description": "Added"
+    },
+    {
+      "name": "what_it_says",
+      "type": "text",
+      "description": "What it says"
+    },
+    {
+      "name": "key_data",
+      "type": "text",
+      "description": "Key data"
+    },
+    {
+      "name": "credibility",
+      "type": "enum",
+      "description": "Credibility",
+      "values": ["high", "medium", "low", "unknown"]
+    },
+    {
+      "name": "reading",
+      "type": "enum",
+      "description": "Reading",
+      "values": ["unread", "skimmed", "read"]
+    }
+  ]
+}

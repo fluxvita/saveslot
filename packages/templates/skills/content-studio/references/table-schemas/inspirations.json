@@ -1,0 +1,68 @@
+{
+  "name": "inspirations",
+  "kind": "base",
+  "description": "Inspirations. One row per idea worth keeping. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "inspiration",
+      "type": "text",
+      "description": "Inspiration",
+      "required": true
+    },
+    {
+      "name": "what_happened",
+      "type": "text",
+      "description": "What happened"
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source"
+    },
+    {
+      "name": "source_link",
+      "type": "text",
+      "description": "Source link"
+    },
+    {
+      "name": "suggested_angle",
+      "type": "text",
+      "description": "Suggested angle"
+    },
+    {
+      "name": "topics",
+      "type": "text",
+      "description": "Topics"
+    },
+    {
+      "name": "fit",
+      "type": "integer",
+      "description": "Fit (1–5)",
+      "min": 1,
+      "max": 5
+    },
+    {
+      "name": "found",
+      "type": "zoned_datetime",
+      "description": "Found"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["new", "shortlisted", "used", "dropped"]
+    },
+    {
+      "name": "became",
+      "type": "ref",
+      "description": "Became",
+      "ref": {
+        "table": "content",
+        "target": "row"
+      }
+    }
+  ]
+}

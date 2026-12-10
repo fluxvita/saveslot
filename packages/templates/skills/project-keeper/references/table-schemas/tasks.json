@@ -1,0 +1,32 @@
+{
+  "name": "tasks",
+  "kind": "base",
+  "description": "Tasks. One row per task. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "project",
+      "type": "text",
+      "description": "Project"
+    },
+    {
+      "name": "task",
+      "type": "text",
+      "description": "Task",
+      "required": true
+    },
+    {
+      "name": "owner",
+      "type": "text",
+      "description": "Owner"
+    },
+    {
+      "name": "state",
+      "type": "enum",
+      "description": "State",
+      "values": ["todo", "doing", "blocked", "done"]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Founder Relationship CRM",
+    "zh-CN": "创业者人脉 CRM"
+  },
+  "summary": {
+    "en": "Investors, partners and industry contacts in one place, with every opportunity, promise and introduction you have in play.",
+    "zh-CN": "投资人、合作伙伴和行业人脉放在一处，记住每个合作机会、答应过的事和引荐"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Founder Relationship CRM. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「创业者人脉 CRM」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Founders, indie developers and solo business developers keeping up with investors, partners and peers.",
+      "zh-CN": "要同时维护投资人、合作伙伴和行业人脉的创业者、独立开发者与个人 BD"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Met Amy from Northwind Ventures at the AI meetup. She invests in dev tools; I promised to send our deck by Friday.",
+      "zh-CN": "在 AI 聚会上认识了北风资本的 Amy，她投开发者工具，我答应周五前把 BP 发她"
+    },
+    {
+      "en": "Who in my network could introduce me to someone at a payments company? Only use people I have recorded.",
+      "zh-CN": "我认识的人里，谁能帮我接触支付公司的人？只用我记过的关系"
+    },
+    {
+      "en": "Prepare my meeting with Ken this afternoon: what we discussed, what I owe him and what is still open.",
+      "zh-CN": "下午要见 Ken，帮我回顾之前谈过的事、我答应他的和还没解决的"
+    }
+  ]
+}

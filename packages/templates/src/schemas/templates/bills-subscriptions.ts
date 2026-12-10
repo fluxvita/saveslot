@@ -1,0 +1,77 @@
+import {
+  amount,
+  boolean,
+  CURRENCY,
+  choice,
+  date,
+  happenedOn,
+  ref,
+  type TemplateDef,
+  text,
+} from "../define.ts";
+
+export const BILLS_SUBSCRIPTIONS: TemplateDef = {
+  id: "bills-subscriptions",
+  tables: [
+    {
+      name: "bills_renewals",
+      label: ["Bills & renewals", "账单与续费"],
+      about: [
+        "One row per subscription, trial, bill or card payment, with the next charge and the last day to act.",
+        "每项订阅、试用、账单或还款一行，带下次扣款和最晚处理日期。",
+      ],
+      time: { type: "none" },
+      together: [["amount", "currency"]],
+      fields: [
+        text("name", "Name", "名称", { required: true }),
+        choice("type", "Type", "类型", [
+          "subscription",
+          "trial",
+          "bill",
+          "card_payment",
+          "insurance",
+          "other",
+        ]),
+        text("category", "Category", "类别"),
+        amount("amount", "Amount", "金额"),
+        CURRENCY,
+        choice("frequency", "Frequency", "周期", [
+          "weekly",
+          "monthly",
+          "quarterly",
+          "yearly",
+          "one_time",
+          "other",
+        ]),
+        date("next_payment", "Next payment", "下次付款"),
+        date("act_by", "Act by", "操作截止"),
+        boolean("auto_pay", "Auto-pay", "自动扣费"),
+        choice("status", "Status", "状态", ["active", "trial", "paused", "cancelled", "ended"]),
+        text("to_do", "To do", "待办操作"),
+        text("payment_method", "Payment method", "支付方式"),
+        text("manage_link", "Manage or cancel", "管理/取消入口"),
+        text("source", "Source", "依据"),
+      ],
+    },
+    {
+      name: "payments_actions",
+      label: ["Payments & actions", "付款与操作记录"],
+      about: [
+        "What happened to a bill: one row per payment, cancellation or other action.",
+        "账单上发生过的事：每次付款、取消或其他操作一行。",
+      ],
+      time: { type: "event", field: "date" },
+      together: [["amount", "currency"]],
+      fields: [
+        happenedOn("date", "Date", "发生日期"),
+        ref("item", "Item", "关联事项", "bills_renewals"),
+        text("event", "Event", "事件"),
+        amount("amount", "Amount", "金额"),
+        CURRENCY,
+        text("result", "Result", "结果"),
+        text("evidence", "Evidence", "凭据"),
+        text("notes", "Notes", "备注"),
+      ],
+    },
+  ],
+};

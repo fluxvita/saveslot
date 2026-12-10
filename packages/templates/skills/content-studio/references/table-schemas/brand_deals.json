@@ -1,0 +1,71 @@
+{
+  "name": "brand_deals",
+  "kind": "base",
+  "description": "Brand deals. One row per brand deal. A status change corrects this row. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "together": [["fee", "currency"]],
+  "fields": [
+    {
+      "name": "brand",
+      "type": "text",
+      "description": "Brand",
+      "required": true
+    },
+    {
+      "name": "project",
+      "type": "text",
+      "description": "Project"
+    },
+    {
+      "name": "contact",
+      "type": "text",
+      "description": "Contact"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["prospect", "negotiating", "signed", "delivering", "delivered", "cancelled"]
+    },
+    {
+      "name": "fee",
+      "type": "decimal",
+      "description": "Fee",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "deliverables",
+      "type": "text",
+      "description": "Deliverables"
+    },
+    {
+      "name": "due",
+      "type": "date",
+      "description": "Due"
+    },
+    {
+      "name": "payment",
+      "type": "enum",
+      "description": "Payment",
+      "values": ["unpaid", "deposit", "paid", "refunded"]
+    },
+    {
+      "name": "usage_rights_until",
+      "type": "date",
+      "description": "Usage rights until"
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "run_events",
+  "kind": "base",
+  "description": "Run events. One row per thing that happened while working. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "at"
+  },
+  "fields": [
+    {
+      "name": "at",
+      "type": "zoned_datetime",
+      "description": "When (00:00 if day only)",
+      "required": true
+    },
+    {
+      "name": "event",
+      "type": "text",
+      "description": "Event",
+      "required": true
+    },
+    {
+      "name": "host",
+      "type": "text",
+      "description": "Host"
+    }
+  ]
+}

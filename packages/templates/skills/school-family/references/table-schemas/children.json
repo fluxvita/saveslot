@@ -1,0 +1,55 @@
+{
+  "name": "children",
+  "kind": "base",
+  "description": "Children. One row per child, with school, class and usual pickup. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "name",
+      "type": "text",
+      "description": "Child",
+      "required": true
+    },
+    {
+      "name": "school",
+      "type": "ref",
+      "description": "School",
+      "ref": {
+        "table": "schools",
+        "target": "row"
+      }
+    },
+    {
+      "name": "grade_and_class",
+      "type": "text",
+      "description": "Grade and class"
+    },
+    {
+      "name": "usual_dismissal",
+      "type": "text",
+      "description": "Usual dismissal (such as 15:30)"
+    },
+    {
+      "name": "usual_pickup",
+      "type": "text",
+      "description": "Usual pickup person"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes"
+    },
+    {
+      "name": "school_year",
+      "type": "text",
+      "description": "School year"
+    },
+    {
+      "name": "primary_caregiver",
+      "type": "text",
+      "description": "Primary caregiver"
+    }
+  ]
+}

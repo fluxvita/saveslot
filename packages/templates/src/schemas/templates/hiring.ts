@@ -1,0 +1,132 @@
+import { choice, date, happenedAt, integer, ref, type TemplateDef, text } from "../define.ts";
+
+const INTERVIEW_STATUS = ["scheduled", "done", "cancelled", "no_show"] as const;
+
+export const JOB_SEARCH: TemplateDef = {
+  id: "job-search",
+  tables: [
+    {
+      name: "job_applications",
+      label: ["Job applications", "求职机会"],
+      about: [
+        "One row per role you are pursuing. A stage change corrects this row; interviews are in their own table.",
+        "你在争取的每个岗位一行。阶段变了就改这一行；面试另有一张表。",
+      ],
+      time: { type: "none" },
+      fields: [
+        text("company", "Company", "公司", { required: true }),
+        text("role", "Role", "岗位"),
+        choice("status", "Status", "阶段", [
+          "saved",
+          "applied",
+          "screening",
+          "interviewing",
+          "offer",
+          "accepted",
+          "rejected",
+          "withdrawn",
+        ]),
+        choice("priority", "Priority", "优先级", ["high", "medium", "low"]),
+        date("date_applied", "Date applied", "投递日期"),
+        text("next_step", "Next step", "下一步"),
+        date("next_action_date", "Next action date", "下一步日期"),
+        text("job_link", "Job link", "岗位链接"),
+        text("location", "Location & work type", "地点与办公方式"),
+        text("salary_range", "Salary range", "薪资范围"),
+        text("found_via", "Found via", "渠道"),
+        text("resume_used", "Resume used", "使用的简历"),
+        text("contact", "Recruiter or contact", "招聘联系人"),
+        text("notes", "Notes & job description", "备注与职位描述"),
+        text("source", "Source", "依据"),
+      ],
+    },
+    {
+      name: "interviews",
+      label: ["Interviews", "面试记录"],
+      about: ["One row per interview round.", "每轮面试一行。"],
+      time: { type: "event", field: "at" },
+      fields: [
+        happenedAt("at", "Date & time", "时间"),
+        ref("role", "Role", "关联岗位", "job_applications"),
+        text("round", "Round", "轮次"),
+        text("format", "Format", "形式"),
+        text("interviewer", "Interviewer", "面试官"),
+        choice("status", "Status", "状态", INTERVIEW_STATUS),
+        text("questions", "Questions & notes", "问题与复盘"),
+        text("feedback", "Feedback", "反馈"),
+        text("source", "Source", "依据"),
+      ],
+    },
+  ],
+};
+
+export const HIRING_TRACKER: TemplateDef = {
+  id: "hiring-tracker",
+  tables: [
+    {
+      name: "open_roles",
+      label: ["Open roles", "职位"],
+      about: ["One row per role you are hiring for.", "在招的每个职位一行。"],
+      time: { type: "none" },
+      fields: [
+        text("role", "Role", "职位", { required: true }),
+        text("team", "Team", "团队"),
+        text("hiring_manager", "Hiring manager", "用人经理"),
+        choice("status", "Status", "状态", ["open", "on_hold", "filled", "closed"]),
+        integer("headcount", "Headcount", "招聘人数", { min: 0 }),
+        date("target_start", "Target start", "目标到岗"),
+        text("job_description", "Job description", "职位描述链接"),
+        text("requirements", "Requirements & notes", "要求与备注"),
+        text("source", "Source", "依据"),
+      ],
+    },
+    {
+      name: "candidates",
+      label: ["Candidates", "候选人"],
+      about: [
+        "One row per candidate. A stage change corrects this row; interviews are in their own table.",
+        "每位候选人一行。阶段变了就改这一行；面试另有一张表。",
+      ],
+      time: { type: "none" },
+      fields: [
+        text("name", "Name", "姓名", { required: true }),
+        ref("role", "Role", "应聘职位", "open_roles"),
+        choice("stage", "Stage", "阶段", [
+          "applied",
+          "screening",
+          "interviewing",
+          "offer",
+          "hired",
+          "rejected",
+          "withdrawn",
+        ]),
+        text("source_channel", "Source channel", "来源渠道"),
+        date("date_added", "Date added", "进入日期"),
+        text("next_step", "Next step", "下一步"),
+        date("next_action_date", "Next action date", "下一步日期"),
+        text("owner", "Owner", "负责人"),
+        text("resume", "Resume or portfolio", "简历与作品"),
+        text("expected_pay", "Expected pay", "期望薪资"),
+        text("notes", "Notes", "备注"),
+        text("source", "Source", "依据"),
+      ],
+    },
+    {
+      name: "interviews",
+      label: ["Interviews", "面试记录"],
+      about: ["One row per interview round.", "每轮面试一行。"],
+      time: { type: "event", field: "at" },
+      fields: [
+        happenedAt("at", "Date & time", "时间"),
+        ref("candidate", "Candidate", "候选人", "candidates"),
+        text("round", "Round", "轮次"),
+        text("format", "Format", "形式"),
+        text("interviewer", "Interviewer", "面试官"),
+        choice("status", "Status", "状态", INTERVIEW_STATUS),
+        text("feedback", "Feedback", "评价"),
+        choice("decision", "Decision", "结论", ["advance", "hold", "reject", "hire"]),
+        text("source", "Source", "依据"),
+      ],
+    },
+  ],
+};

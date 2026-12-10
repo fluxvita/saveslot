@@ -1,0 +1,58 @@
+{
+  "name": "open_roles",
+  "kind": "base",
+  "description": "Open roles. One row per role you are hiring for. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "role",
+      "type": "text",
+      "description": "Role",
+      "required": true
+    },
+    {
+      "name": "team",
+      "type": "text",
+      "description": "Team"
+    },
+    {
+      "name": "hiring_manager",
+      "type": "text",
+      "description": "Hiring manager"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["open", "on_hold", "filled", "closed"]
+    },
+    {
+      "name": "headcount",
+      "type": "integer",
+      "description": "Headcount",
+      "min": 0
+    },
+    {
+      "name": "target_start",
+      "type": "date",
+      "description": "Target start"
+    },
+    {
+      "name": "job_description",
+      "type": "text",
+      "description": "Job description"
+    },
+    {
+      "name": "requirements",
+      "type": "text",
+      "description": "Requirements & notes"
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source"
+    }
+  ]
+}

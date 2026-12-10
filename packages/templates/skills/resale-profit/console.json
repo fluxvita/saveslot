@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Resale Profit Book",
+    "zh-CN": "二手转卖利润本"
+  },
+  "summary": {
+    "en": "One row per item: what you paid, what it sold for and the fees. See what every flip actually earned.",
+    "zh-CN": "一物一行，记下进价、卖价和费用，看清每笔买卖赚了多少"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Resale Profit Book. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「二手转卖利润本」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Individual resellers on eBay, Xianyu, Facebook Marketplace and similar platforms.",
+      "zh-CN": "在 eBay、闲鱼、Facebook Marketplace 等平台转卖的个人卖家"
+    }
+  ],
+  "examples": [
+    {
+      "en": "I paid 900 for a Switch and 150 for three games. Log them separately.",
+      "zh-CN": "900 收了台 Switch，另外三张游戏卡一共 150，分开记"
+    },
+    {
+      "en": "How much did I make this month, and what has been unsold for over 30 days?",
+      "zh-CN": "这个月赚了多少？哪些压了 30 天还没卖？"
+    },
+    {
+      "en": "The camera sold for 680. Platform fee 6%, shipping 15. Update it.",
+      "zh-CN": "相机卖了 680，平台抽 6%，运费 15，帮我更新"
+    }
+  ]
+}

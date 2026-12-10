@@ -1,0 +1,73 @@
+{
+  "name": "deals",
+  "kind": "base",
+  "description": "Deals. Each piece of potential business, one row each. A stage change corrects this row; what happened on which day is in interactions. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "together": [["value", "currency"]],
+  "fields": [
+    {
+      "name": "name",
+      "type": "text",
+      "description": "Deal",
+      "required": true
+    },
+    {
+      "name": "contact",
+      "type": "ref",
+      "description": "Contact",
+      "ref": {
+        "table": "contacts",
+        "target": "row"
+      }
+    },
+    {
+      "name": "company",
+      "type": "ref",
+      "description": "Company",
+      "ref": {
+        "table": "companies",
+        "target": "row"
+      }
+    },
+    {
+      "name": "stage",
+      "type": "enum",
+      "description": "Stage",
+      "values": ["lead", "qualified", "proposal", "negotiation", "won", "lost"]
+    },
+    {
+      "name": "value",
+      "type": "decimal",
+      "description": "Value",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "expected_close",
+      "type": "date",
+      "description": "Expected close"
+    },
+    {
+      "name": "next_action",
+      "type": "text",
+      "description": "Next action"
+    },
+    {
+      "name": "next_action_date",
+      "type": "date",
+      "description": "Next action date"
+    },
+    {
+      "name": "basis",
+      "type": "text",
+      "description": "Basis"
+    }
+  ]
+}

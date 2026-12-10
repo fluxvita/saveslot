@@ -1,0 +1,25 @@
+{
+  "name": "daily_care",
+  "kind": "base",
+  "description": "Daily care. One row per feeding, sleep or diaper event in the Slot's local time.",
+  "time": { "type": "event", "field": "occurred_at" },
+  "fields": [
+    { "name": "occurred_at", "type": "zoned_datetime", "required": true, "description": "Time" },
+    {
+      "name": "kind",
+      "type": "enum",
+      "values": ["feeding", "sleep", "diaper"],
+      "required": true,
+      "description": "Care event"
+    },
+    { "name": "milk", "type": "quantity", "unit": "mL", "min": 0, "description": "Milk amount" },
+    {
+      "name": "duration",
+      "type": "quantity",
+      "unit": "min",
+      "min": 0,
+      "description": "Sleep duration"
+    },
+    { "name": "notes", "type": "text", "description": "Notes" }
+  ]
+}

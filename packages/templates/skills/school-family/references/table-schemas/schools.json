@@ -1,0 +1,71 @@
+{
+  "name": "schools",
+  "kind": "base",
+  "description": "Schools. One row per school, with its calendar and bell times. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "name",
+      "type": "text",
+      "description": "School",
+      "required": true
+    },
+    {
+      "name": "district",
+      "type": "text",
+      "description": "District"
+    },
+    {
+      "name": "usual_arrival",
+      "type": "text",
+      "description": "Usual arrival (such as 08:00)"
+    },
+    {
+      "name": "usual_dismissal",
+      "type": "text",
+      "description": "Usual dismissal (such as 15:30)"
+    },
+    {
+      "name": "time_zone",
+      "type": "text",
+      "description": "Time zone"
+    },
+    {
+      "name": "website",
+      "type": "text",
+      "description": "Website"
+    },
+    {
+      "name": "calendar_link",
+      "type": "text",
+      "description": "Calendar link"
+    },
+    {
+      "name": "school_year_starts",
+      "type": "date",
+      "description": "School year starts"
+    },
+    {
+      "name": "school_year_ends",
+      "type": "date",
+      "description": "School year ends"
+    },
+    {
+      "name": "email_domain",
+      "type": "text",
+      "description": "Email domain"
+    },
+    {
+      "name": "school_office",
+      "type": "text",
+      "description": "School office"
+    },
+    {
+      "name": "known_closures",
+      "type": "text",
+      "description": "Known closures"
+    }
+  ]
+}

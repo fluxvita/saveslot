@@ -1,0 +1,67 @@
+{
+  "name": "findings",
+  "kind": "base",
+  "description": "Findings. One row per conclusion, with the evidence for and against it. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "finding",
+      "type": "text",
+      "description": "Finding",
+      "required": true
+    },
+    {
+      "name": "topic",
+      "type": "ref",
+      "description": "Topic",
+      "ref": {
+        "table": "research_topics",
+        "target": "row"
+      }
+    },
+    {
+      "name": "type",
+      "type": "text",
+      "description": "Type"
+    },
+    {
+      "name": "supporting_evidence",
+      "type": "text",
+      "description": "Supporting evidence"
+    },
+    {
+      "name": "counter_evidence",
+      "type": "text",
+      "description": "Counter-evidence"
+    },
+    {
+      "name": "confidence",
+      "type": "enum",
+      "description": "Confidence",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "why_it_matters",
+      "type": "text",
+      "description": "Why it matters"
+    },
+    {
+      "name": "still_to_verify",
+      "type": "text",
+      "description": "Still to verify"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["draft", "supported", "disputed", "retired"]
+    },
+    {
+      "name": "last_updated",
+      "type": "date",
+      "description": "Last updated"
+    }
+  ]
+}

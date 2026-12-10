@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Handmade Shop",
+    "zh-CN": "手作商品管家"
+  },
+  "summary": {
+    "en": "Products with their making cost and stock; orders with custom requests and progress.",
+    "zh-CN": "商品记下制作成本和现货，订单跟进定制需求和制作进度"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Handmade Shop. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「手作商品管家」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Makers selling jewellery, candles, clothing and other handmade goods on Etsy or on their own.",
+      "zh-CN": "在 Etsy 等平台或自己接单，做饰品、香薰、服饰等手作商品的卖家"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Mia ordered a custom size 16 bracelet with her initials. Ship by Friday.",
+      "zh-CN": "Mia 定制一条 16 码手链，刻首字母，周五前发"
+    },
+    {
+      "en": "What do I need to make this week, and what is running low?",
+      "zh-CN": "这周要做哪些？哪些现货快没了？"
+    },
+    {
+      "en": "Which products have the thinnest margin?",
+      "zh-CN": "哪些商品利润最薄？"
+    }
+  ]
+}

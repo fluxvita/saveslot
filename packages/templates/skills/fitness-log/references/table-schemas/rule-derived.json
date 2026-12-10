@@ -1,0 +1,43 @@
+{
+  "name": "meals_daily",
+  "kind": "derived",
+  "description": "Energy and nutrients by day, worked out from meals by SaveSlot; nobody writes it. One row per day.",
+  "rule": {
+    "sql": "SELECT date, sum(energy) AS energy, sum(protein) AS protein, sum(fat) AS fat, sum(carbs) AS carbs, sum(fiber) AS fiber, sum(sodium) AS sodium, count(*) AS meals FROM meals GROUP BY date",
+    "time_dependency": "bucketed"
+  },
+  "fields": [
+    {
+      "name": "date",
+      "description": "Day"
+    },
+    {
+      "name": "energy",
+      "description": "Energy"
+    },
+    {
+      "name": "protein",
+      "description": "Protein"
+    },
+    {
+      "name": "fat",
+      "description": "Fat"
+    },
+    {
+      "name": "carbs",
+      "description": "Carbohydrate"
+    },
+    {
+      "name": "fiber",
+      "description": "Dietary fibre"
+    },
+    {
+      "name": "sodium",
+      "description": "Sodium"
+    },
+    {
+      "name": "meals",
+      "description": "Meals recorded"
+    }
+  ]
+}

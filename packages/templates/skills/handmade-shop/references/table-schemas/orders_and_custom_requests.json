@@ -1,0 +1,72 @@
+{
+  "name": "orders_and_custom_requests",
+  "kind": "base",
+  "description": "Orders and custom requests. One row per order or custom request. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "order_date"
+  },
+  "together": [["amount", "currency"]],
+  "fields": [
+    {
+      "name": "order_date",
+      "type": "date",
+      "description": "Order date",
+      "required": true
+    },
+    {
+      "name": "buyer",
+      "type": "text",
+      "description": "Buyer"
+    },
+    {
+      "name": "product",
+      "type": "ref",
+      "description": "Product",
+      "ref": {
+        "table": "products",
+        "target": "row"
+      }
+    },
+    {
+      "name": "qty",
+      "type": "integer",
+      "description": "Qty",
+      "min": 0
+    },
+    {
+      "name": "amount",
+      "type": "decimal",
+      "description": "Amount",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "custom_request",
+      "type": "text",
+      "description": "Custom request"
+    },
+    {
+      "name": "progress",
+      "type": "enum",
+      "description": "Progress",
+      "values": ["new", "making", "ready", "shipped", "delivered", "cancelled"]
+    },
+    {
+      "name": "payment",
+      "type": "enum",
+      "description": "Payment",
+      "values": ["unpaid", "deposit", "paid", "refunded"]
+    },
+    {
+      "name": "ship_by",
+      "type": "date",
+      "description": "Ship by"
+    }
+  ]
+}
