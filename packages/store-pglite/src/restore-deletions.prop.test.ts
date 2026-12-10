@@ -45,6 +45,7 @@ import {
   RestoreError,
   readEvents,
   readTail,
+  reconcileDeletionRegistry,
   reconcileLog,
   restoreTenant,
   runDueDeletions,
@@ -189,6 +190,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     marked: 0,
     dueRun: 0,
     executed: 0,
+    /** Entries left `intent`, and those a restore carried through confirmed again. */
+    intent: 0,
+    intentConfirmedAgain: 0,
   };
   const refused: Record<string, number> = {};
   const id = isState ? ENTITY : ROW;
@@ -285,6 +289,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const entries: LogEntry[] = [...kept];
     const sourcesOf = new Map<string, readonly string[]>();
     const pendingIds: string[] = [];
+    /** Each deletion's confirmation `seq`, and those whose entry was left `intent`. */
+    const confirmedSeqOf = new Map<string, number>();
+    const leftIntent = new Set<string>();
     /** A backup before each deletion action, then one after the last. */
     const backups: Backup[] = [];
     try {
@@ -320,10 +327,18 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           refused[`delete ${out.refused}`] = (refused[`delete ${out.refused}`] ?? 0) + 1;
           break;
         }
+        // In about a quarter of the samples the entry is left `intent`: the confirmation committed,
+        // the entry not yet made `pending` (a crash between the two, ops/deletion.ts).
+        const intent = ((pick >> 7) & 3) === 0;
+        if (intent) {
+          leftIntent.add(deletion);
+          seen.intent++;
+        }
+        confirmedSeqOf.set(deletion, out.seq);
         await anchor.putDeletion(TENANT as never, {
           deletion: deletion as never,
           kind: "privacy",
-          state: "pending",
+          state: intent ? "intent" : "pending",
           dueAt: DUE as never,
           confirmedSeq: out.seq as never,
           sources: [...out.plan.sources],
@@ -372,6 +387,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // After the cut, the deletions due carried out, in about half the samples.
       if (runDue) {
         seen.dueRun++;
+        // The live tenant opened to carry them out reconciles its registry first: an entry left
+        // `intent` whose confirmation is in the log is `pending` from then on.
+        await reconcileDeletionRegistry({ store, anchor, tenant: TENANT as never });
+        leftIntent.clear();
         const due = await runDueDeletions(store, anchor, {
           tenant: TENANT as never,
           now: AFTER_DUE,
@@ -436,6 +455,38 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       expect({ ...restored, open: undefined }).toEqual({ ...expected(onLog), open: undefined });
       // In the live order: the restore made up what was done after the backup.
       expect({ ...restored, open: undefined }).toEqual({ ...expected(entries), open: undefined });
+      // The registry after the restore: each deletion in the state the live tenant left it, an
+      // `intent` one `pending` now; the due time it had, but for an `intent` one the backup lacks,
+      // confirmed again with a new grace period from when the restore began.
+      const regrace = new Date(Date.parse(RESTORE_NOW) + 24 * 3600_000).toISOString();
+      const stateOf = (d: string) =>
+        entries.some((e) => e.kind === "execute" && e.id === d)
+          ? "executed"
+          : entries.some((e) => e.kind === "cancel" && e.id === d)
+            ? "cancelled"
+            : "pending";
+      const again = (d: string) =>
+        leftIntent.has(d) && stateOf(d) === "pending" && (confirmedSeqOf.get(d) ?? 0) > backup.end;
+      seen.intentConfirmedAgain += [...confirmedSeqOf.keys()].filter(again).length;
+      expect(
+        (await anchor.read(TENANT as never)).deletions.map((e) => ({
+          deletion: e.deletion,
+          state: e.state,
+          dueAt: e.dueAt,
+        })),
+      ).toEqual(
+        [...confirmedSeqOf.keys()].map((d) => ({
+          deletion: d,
+          state: stateOf(d),
+          dueAt: again(d) ? regrace : DUE,
+        })),
+      );
+      // And the next opening finds the registry and the restored log agreeing: nothing to correct.
+      const registryAfter = await anchor.read(TENANT as never);
+      expect(
+        await reconcileDeletionRegistry({ store: put.store, anchor, tenant: TENANT as never }),
+      ).toEqual({ kind: "agrees", corrected: [], connections: [] });
+      expect(await anchor.read(TENANT as never)).toEqual(registryAfter);
       // Replayed from empty: the same tables, the `sources` rows put in by hand left out.
       await scratch.reset();
       const rec = await reconcileLog({ live: put.store, scratch: scratch.store });
