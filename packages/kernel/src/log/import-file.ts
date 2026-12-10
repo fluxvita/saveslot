@@ -138,7 +138,9 @@ export interface ExportFileSummary {
    * segment's: where the file ends, and the count when the last segment was exported (§8). The
    * export time and the pending deletions are the first's (which deletions are placeholders is
    * {@link ExportFileSummary.placeholders}), and so is `events`, which nothing reads
-   * (the whole file's count is {@link ExportFileSummary.events}).
+   * (the whole file's count is {@link ExportFileSummary.events}). So is `event_format`, which
+   * nothing reads either: after a resumed export it can be below a later segment's, each segment
+   * having been checked against its own manifest as it was read.
    */
   readonly manifest: ExportManifest;
   /** The last event's `seq`. */
