@@ -1603,4 +1603,79 @@ describe("a field's no value a removed revoke caused (#651)", () => {
     },
     T,
   );
+  // A history where amount fills the revoke's gap and the revoke's words are deleted later.
+  const revokeThenFill = async (noteSet: Record<string, unknown>[]) => {
+    const a = await w("5000 from october", {
+      intent: "insert",
+      valid_from: "2026-10-01",
+      set: { amount: "5000" },
+    });
+    const entity = a.ops[0].target.entity as string;
+    let ver = a.ops[0].ver as string;
+    for (const [i, op] of noteSet.entries())
+      ver = (await w(`note ${i}`, { ...op, entity, ver })).ops[0].ver;
+    const r = await w("DELETED none from 11-10 to 11-20", {
+      intent: "revoke",
+      entity,
+      ver,
+      valid_from: "2026-11-10",
+      valid_to: "2026-11-20",
+    });
+    const f = await confirmFirst(
+      await w("6000 from 11-05 to 11-25", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: "2026-11-05",
+        valid_to: "2026-11-25",
+        set: { amount: "6000" },
+      }),
+    );
+    await deleteSource("DELETED none from 11-10 to 11-20");
+    return { entity, fSeq: (f.write?.seq ?? f.seq) as number };
+  };
+
+  it(
+    "the note's cell of no value runs past the revoke's interval: the part the revoke took is still not given",
+    async () => {
+      // The note "n" over 10-01..11-12: the revoke takes 11-10..11-12 of it. The note's cell of no
+      // value runs from 11-10 on, past the revoke's end: over 11-10..11-12 it is the revoke's.
+      const { entity, fSeq } = await revokeThenFill([
+        { intent: "update", valid_from: "2026-10-01", valid_to: "2026-11-12", set: { note: "n" } },
+      ]);
+      const r = await asOf(entity, fSeq);
+      const over = (r.rows as Any[]).filter(
+        (x) => x.values.amount === "6000" && x.values.note !== "n",
+      );
+      expect(over.length).toBeGreaterThan(0);
+      for (const x of over) {
+        expect("note" in x.values).toBe(false);
+        expect(x.marks?.partially_deleted).toBe(true);
+      }
+      // No stretch gives the no value: the cell runs past the interval and is withheld whole.
+      expect((r.rows as Any[]).some((x) => "note" in x.values && x.values.note === null)).toBe(
+        false,
+      );
+    },
+    T,
+  );
+
+  it(
+    "the note cleared before the revoke: the no value is not the revoke's, and is given",
+    async () => {
+      // The note "n", then cleared from 10-01, both before the revoke: no value was in effect where
+      // the revoke fell, so the no value there is given as it is.
+      const { entity, fSeq } = await revokeThenFill([
+        { intent: "update", valid_from: "2026-10-01", set: { note: "n" } },
+        { intent: "update", valid_from: "2026-10-01", set: { note: null } },
+      ]);
+      const six = (await asOf(entity, fSeq)).rows.filter((x: Any) => x.values.amount === "6000");
+      expect(six.length).toBeGreaterThan(0);
+      for (const x of six) {
+        expect("note" in x.values).toBe(true);
+        expect(x.values.note).toBeNull();
+      }
+    },
+    T,
+  );
 });
