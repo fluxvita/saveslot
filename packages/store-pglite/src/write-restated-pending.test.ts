@@ -132,3 +132,160 @@ it(
   },
   T,
 );
+
+it(
+  "a timeless row: a correction undone, its source deleted, then a correction: refused as not implemented",
+  async () => {
+    // The history of delete-replay-cleared's "a correction after the deletion, before the
+    // tombstone" as it was: the deletion of the insert's source restates the undo's write-back.
+    await s.reset();
+    const dir = mkdtempSync(join(tmpdir(), "saveslot-write-restated-pending-anchor-"));
+    const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+    await createTenant(s.store, ctx());
+    await schemaDraft(s.store, ctx(), {
+      document: {
+        slot: "home",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "lunches",
+            kind: "base",
+            description: "one row per lunch",
+            time: { type: "none" },
+            fields: [{ name: "amount", type: "text", required: true, description: "what it cost" }],
+          },
+        ],
+      },
+    });
+    const w = (ops: unknown[], text: string): Promise<Any> =>
+      write(s.store, ctx(), { sv: 1, evidence: [{ kind: "user_message", text }], ops });
+    const x = await w([{ intent: "insert", table: "lunches", set: { amount: "20" } }], "W0");
+    const row = x.ops[0].target.row as string;
+    const y = await w(
+      [{ intent: "correct", table: "lunches", row, ver: x.ops[0].ver, set: { amount: "35" } }],
+      "W1",
+    );
+    await w([{ table: "lunches", row, ver: y.ops[0].ver, revert: { undo: y.seq } }], "W2 undo");
+    const src = (
+      await s.store.read((tx) =>
+        tx.query<{ source_id: string }>(
+          "SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE $1",
+          ["%W0%"],
+        ),
+      )
+    ).rows[0]?.source_id as string;
+    const { binding } = await previewDeletion(s.store, { sources: [src] });
+    await confirmDeletion(s.store, anchor, ctx(), { binding, handle: "dc_w0" });
+    const e = await w(
+      [{ intent: "correct", table: "lunches", row, set: { amount: "50" } }],
+      "W9",
+    ).then(
+      () => undefined,
+      (z: unknown) => z,
+    );
+    expect(e).toMatchObject({
+      code: "internal",
+      detail: { reason: "not_implemented", kind: "restated_by_pending_deletion" },
+    });
+    rmSync(dir, { recursive: true, force: true });
+  },
+  T,
+);
+
+it(
+  "a state entity: a deletion lists only the span of an undo's item and restates it: a write is refused as not implemented, as restated",
+  async () => {
+    // The history of the deletion property's seed 777777 (four writes): 1 from 10-01, 9 from
+    // 11-03, 2 from 11-01 to the next change, that write undone (awaiting confirmation, high
+    // impact). Deleting the third write's source lists the undo item's interval block, which
+    // rests on it (09 §3.5 rule 1), and restates that item; its value block is not listed.
+    await s.reset();
+    const dir = mkdtempSync(join(tmpdir(), "saveslot-write-restated-pending-anchor-"));
+    const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+    await createTenant(s.store, ctx());
+    await schemaDraft(s.store, ctx(), {
+      document: {
+        slot: "home",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "plans",
+            kind: "base",
+            description: "a plan over time",
+            time: { type: "state", granularity: "date" },
+            fields: [{ name: "v", type: "text", required: true, description: "the plan" }],
+          },
+        ],
+      },
+    });
+    const w = (ops: unknown[], text: string): Promise<Any> =>
+      write(s.store, ctx(), { sv: 1, evidence: [{ kind: "user_message", text }], ops });
+    const a = await w(
+      [{ intent: "insert", table: "plans", valid_from: "2026-10-01", set: { v: "1" } }],
+      "S10",
+    );
+    const entity = a.ops[0].target.entity as string;
+    let ver = a.ops[0].ver as string;
+    const b = await w(
+      [
+        {
+          intent: "update",
+          table: "plans",
+          entity,
+          ver,
+          valid_from: "2026-11-03",
+          set: { v: "9" },
+        },
+      ],
+      "S20",
+    );
+    ver = b.ops[0].ver;
+    const c = await w(
+      [
+        {
+          intent: "update",
+          table: "plans",
+          entity,
+          ver,
+          valid_from: "2026-11-01",
+          set: { v: "2" },
+        },
+      ],
+      "S30",
+    );
+    ver = c.ops[0].ver;
+    const u = await w([{ table: "plans", entity, ver, revert: { undo: c.seq } }], "S40 undo");
+    const src = (
+      await s.store.read((tx) =>
+        tx.query<{ source_id: string }>(
+          "SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE $1",
+          ["%S30%"],
+        ),
+      )
+    ).rows[0]?.source_id as string;
+    const { binding } = await previewDeletion(s.store, { sources: [src] });
+    const d = (await confirmDeletion(s.store, anchor, ctx(), { binding, handle: "dc_s30" })) as Any;
+    const listed = await s.store.read((tx) =>
+      tx.query<{ path: string }>(
+        "SELECT p.path FROM pending_blocks p JOIN log_events e ON e.seq = p.seq WHERE e.op = $1 AND e.type = 'write.base' AND p.deletion_seq = $2 ORDER BY p.path",
+        [u.seq, d.seq],
+      ),
+    );
+    expect(listed.rows.map((r) => r.path)).toEqual(["span/f1/0"]);
+    const e = await w(
+      [{ intent: "update", table: "plans", entity, valid_from: "2026-12-01", set: { v: "7" } }],
+      "S50",
+    ).then(
+      () => undefined,
+      (z: unknown) => z,
+    );
+    expect(e).toMatchObject({
+      code: "internal",
+      detail: { reason: "not_implemented", kind: "restated_by_pending_deletion" },
+    });
+    rmSync(dir, { recursive: true, force: true });
+  },
+  T,
+);
