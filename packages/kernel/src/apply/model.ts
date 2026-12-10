@@ -486,7 +486,7 @@ export type Change =
       readonly seq: Seq;
       /**
        * The row's ID was allocated by this write, its reads skipped (`FreshRows`): inserted, never
-       * replacing an entry, so an ID some row already holds fails the transaction.
+       * replacing an entry, so an ID that has an origin fails the transaction.
        */
       readonly fresh?: true;
     }

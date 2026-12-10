@@ -23,7 +23,8 @@ import type {
   Seq,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { applyEvents, eventsOf, FreshRows } from "../apply/index.ts";
+import { FreshRows } from "../apply/fresh-rows.ts";
+import { applyEvents, eventsOf } from "../apply/index.ts";
 import { type BaseChange, type DerivedWrite, derivedWrites, memberKeys } from "../derive/index.ts";
 import {
   appendOperation,

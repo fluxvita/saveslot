@@ -79,6 +79,7 @@ import {
   setEntityLastVer,
 } from "./entity-keys.ts";
 import { eraseStretchIn } from "./erase.ts";
+import type { FreshRows } from "./fresh-rows.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
 import {
   ApplyError,
@@ -2681,37 +2682,6 @@ export interface ApplyOptions {
    * never does, and reads every row in full: what apply makes of the log never depends on it.
    */
   readonly fresh?: FreshRows;
-}
-
-/**
- * The rows and entities a write allocated new IDs for. No row has had such an ID, so no item, cell,
- * business row, origin, deletion record or tombstone is under it: the row's first event in the
- * write settles on nothing, and its reads are skipped. The mark holds until that first event only:
- * any later event of the write on the row reads it as usual, and a mark taken twice throws. The
- * first event must create the row (`target.created`), and its origin is inserted, not replaced,
- * so an ID a row already holds fails the write instead of joining that row.
- */
-export class FreshRows {
-  readonly #pending: Set<string>;
-  readonly #taken = new Set<string>();
-  /** The slot's versions in effect, read once a write: a write's events change no schema. */
-  readonly versions = new Map<
-    string,
-    readonly { sv: unknown; state: string; body: string | null }[]
-  >();
-  constructor(ids: Iterable<string>) {
-    this.#pending = new Set(ids);
-  }
-  /** Whether `row` is marked and has had no event yet. */
-  pending(row: string): boolean {
-    return this.#pending.has(row);
-  }
-  /** Takes the mark of `row` at its first event; a mark taken already throws. */
-  take(row: string): void {
-    if (this.#taken.has(row)) throw new Error(`the fresh mark of ${row} is taken twice`);
-    if (!this.#pending.delete(row)) throw new Error(`${row} is not marked fresh`);
-    this.#taken.add(row);
-  }
 }
 
 /** The row or entity an event's target block names, if any. */
