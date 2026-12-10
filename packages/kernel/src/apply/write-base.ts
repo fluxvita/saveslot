@@ -85,6 +85,11 @@ export interface WriteBaseInput {
    * the op gave a row its key by transfer.
    */
   readonly keyFrom?: string;
+  /**
+   * The row's ID was allocated by the write that appends this event, and this is the row's first
+   * event: its items, cells, count and origin were not read, none being there (`FreshRows`).
+   */
+  readonly fresh?: true;
 }
 
 /** What settle needs of a compiled base table. */
@@ -566,7 +571,13 @@ export function planWriteBase(
   }
   // The first creation (09 §5.7 `target.created`): the latest one given wins.
   if (target["created"] === true) {
-    changes.push({ kind: "row_origin", row_id: rowId, table_id: t.id, seq });
+    changes.push({
+      kind: "row_origin",
+      row_id: rowId,
+      table_id: t.id,
+      seq,
+      ...(input.fresh === true ? { fresh: true as const } : {}),
+    });
     // Its key from this write's key field blocks (02-architecture §8 «存储格式 v1»).
     if (keyedTable(t)) changes.push({ kind: "entity_key", table: t, entity: rowId });
   }

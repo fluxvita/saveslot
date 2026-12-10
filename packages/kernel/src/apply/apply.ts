@@ -493,6 +493,7 @@ async function readInputs(
   ev: ApplyEvent,
   p: Parsed,
   opts: ApplyOptions = {},
+  fresh = false,
 ): Promise<PlanInputs> {
   if (p.type === "schema.migration_started") {
     // The definitions of the two versions, and whether the ID is taken.
@@ -658,7 +659,7 @@ async function readInputs(
       [op, i as number],
     );
     return {
-      writeBase: await readRow(tx, ev, p),
+      writeBase: await readRow(tx, ev, p, opts.fresh, fresh),
       premises: decls.rows.map((r) => ({
         decl_index: Number(r.decl_index),
         target_row: r.target_row,
@@ -1546,17 +1547,31 @@ async function cellsOf(
 }
 
 /** What a `write.base` settles: its table, the row's items, open cells and row count. */
-async function readRow(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<WriteBaseInput> {
+async function readRow(
+  tx: ReadTx,
+  ev: ApplyEvent,
+  p: Parsed,
+  marks?: FreshRows,
+  fresh = false,
+): Promise<WriteBaseInput> {
   const target = p.present["target"] as Obj;
   const tableId = target["table"] as string;
   const rowId = (target["row"] ?? target["entity"]) as string;
-  // The slot's versions in effect so far, the current one with its definition: one statement.
-  const v = await tx.query<{ sv: unknown; state: string; body: string | null }>(
-    `SELECT s.sv, s.state, c.body FROM schema_versions s
-     LEFT JOIN log_content c ON s.state = 'current' AND c.seq = s.compiled_seq AND c.path = 'compiled'
-     WHERE s.slot_id = $1 AND s.state IN ('current', 'retired')`,
-    [ev.header["slot"] as string],
-  );
+  // The slot's versions in effect so far, the current one with its definition: one statement,
+  // once a write when the pipeline marks its fresh rows.
+  const slotId = ev.header["slot"] as string;
+  const versions =
+    marks?.versions.get(slotId) ??
+    (
+      await tx.query<{ sv: unknown; state: string; body: string | null }>(
+        `SELECT s.sv, s.state, c.body FROM schema_versions s
+         LEFT JOIN log_content c ON s.state = 'current' AND c.seq = s.compiled_seq AND c.path = 'compiled'
+         WHERE s.slot_id = $1 AND s.state IN ('current', 'retired')`,
+        [slotId],
+      )
+    ).rows;
+  marks?.versions.set(slotId, versions);
+  const v = { rows: versions };
   const current = v.rows.find((x) => x.state === "current");
   const knownSv = new Set(v.rows.map((x) => Number(x.sv)));
   const body = current?.body;
@@ -1573,6 +1588,28 @@ async function readRow(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<WriteBase
       ev.seq,
       `no table ${tableId} in the slot's current version`,
     );
+  }
+  if (fresh) {
+    // A row the write allocated, at its first event: nothing under its ID to read (`FreshRows`).
+    if (target["created"] !== true) {
+      throw new ApplyError(
+        "inconsistent",
+        ev.seq,
+        `${rowId} is marked fresh, but its first event does not create it`,
+      );
+    }
+    const written = await writtenInterval(tx, ev, p, table);
+    return {
+      table,
+      items: [],
+      openCells: [],
+      count: 0,
+      sv,
+      knownSv,
+      rowTable: null,
+      fresh: true,
+      ...(written !== undefined ? { written } : {}),
+    };
   }
   // Each item in the current version's shape: one written before a schema switch is converted
   // through each switch since (07 «确定性转换怎么重放»); one of a field dropped since stays, for
@@ -2331,6 +2368,13 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       }
       return;
     case "row_origin":
+      if (c.fresh === true) {
+        await tx.query(
+          "INSERT INTO row_origins (row_id, table_id, origin_seq) VALUES ($1, $2, $3)",
+          [c.row_id, c.table_id, c.seq],
+        );
+        return;
+      }
       await tx.query(
         `INSERT INTO row_origins (row_id, table_id, origin_seq) VALUES ($1, $2, $3)
          ON CONFLICT (row_id) DO UPDATE SET table_id = EXCLUDED.table_id, origin_seq = EXCLUDED.origin_seq`,
@@ -2631,6 +2675,51 @@ export interface ApplyOptions {
    * gives it; a live write never meets an event of such a slot after its tombstone.
    */
   readonly deletedSlots?: ReadonlySet<string>;
+  /**
+   * The rows and entities whose IDs a live write allocated (#405): only the write pipeline gives
+   * it, for the events it first appends. A replay, an import, a deletion's or a decision's apply
+   * never does, and reads every row in full: what apply makes of the log never depends on it.
+   */
+  readonly fresh?: FreshRows;
+}
+
+/**
+ * The rows and entities a write allocated new IDs for. No row has had such an ID, so no item, cell,
+ * business row, origin, deletion record or tombstone is under it: the row's first event in the
+ * write settles on nothing, and its reads are skipped. The mark holds until that first event only:
+ * any later event of the write on the row reads it as usual, and a mark taken twice throws. The
+ * first event must create the row (`target.created`), and its origin is inserted, not replaced,
+ * so an ID a row already holds fails the write instead of joining that row.
+ */
+export class FreshRows {
+  readonly #pending: Set<string>;
+  readonly #taken = new Set<string>();
+  /** The slot's versions in effect, read once a write: a write's events change no schema. */
+  readonly versions = new Map<
+    string,
+    readonly { sv: unknown; state: string; body: string | null }[]
+  >();
+  constructor(ids: Iterable<string>) {
+    this.#pending = new Set(ids);
+  }
+  /** Whether `row` is marked and has had no event yet. */
+  pending(row: string): boolean {
+    return this.#pending.has(row);
+  }
+  /** Takes the mark of `row` at its first event; a mark taken already throws. */
+  take(row: string): void {
+    if (this.#taken.has(row)) throw new Error(`the fresh mark of ${row} is taken twice`);
+    if (!this.#pending.delete(row)) throw new Error(`${row} is not marked fresh`);
+    this.#taken.add(row);
+  }
+}
+
+/** The row or entity an event's target block names, if any. */
+function targetRow(p: Parsed): string | undefined {
+  const t = p.present["target"];
+  if (t === null || typeof t !== "object" || Array.isArray(t)) return undefined;
+  const r = (t as Obj)["row"] ?? (t as Obj)["entity"];
+  return typeof r === "string" ? r : undefined;
 }
 
 /** Whether a replay leaves `ev` unapplied: an event of a wholly deleted slot but its tombstone. */
@@ -2664,7 +2753,15 @@ export async function applyEvents(
   try {
     for (const ev of events) {
       if (skipped(ev, opts.deletedSlots)) continue;
-      const inputs = await readInputs(tx, ev, parsed(ev), opts);
+      const p = parsed(ev);
+      // A fresh row's mark goes at its first event; only a write.base reads nothing then.
+      const row = opts.fresh === undefined ? undefined : targetRow(p);
+      let fresh = false;
+      if (row !== undefined && opts.fresh?.pending(row) === true) {
+        opts.fresh.take(row);
+        fresh = p.type === "write.base";
+      }
+      const inputs = await readInputs(tx, ev, p, opts, fresh);
       for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c, opts);
     }
   } finally {

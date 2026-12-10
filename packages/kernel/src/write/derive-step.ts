@@ -23,7 +23,7 @@ import type {
   Seq,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { applyEvents, eventsOf } from "../apply/index.ts";
+import { applyEvents, eventsOf, FreshRows } from "../apply/index.ts";
 import { type BaseChange, type DerivedWrite, derivedWrites, memberKeys } from "../derive/index.ts";
 import {
   appendOperation,
@@ -60,6 +60,11 @@ export interface DeriveStepInput {
   /** The compiled definition of the slot the operation writes. */
   readonly schema: CompiledSchema;
   readonly newPartitionId: () => PartitionId;
+  /**
+   * The rows and entities whose IDs this write allocated: their first events are applied without
+   * reading them (`FreshRows`). Only the write pipeline gives it.
+   */
+  readonly fresh?: ReadonlySet<string>;
 }
 
 export interface DeriveStepOutput {
@@ -109,7 +114,11 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
     changes.length === 0
       ? undefined
       : await asWriteError(() => memberKeys({ query, schema: input.schema, changes }));
-  await applyEvents(tx, eventsOf(prepared));
+  await applyEvents(
+    tx,
+    eventsOf(prepared),
+    input.fresh !== undefined ? { fresh: new FreshRows(input.fresh) } : {},
+  );
   // After every base and item event, before the derived writes (09 §4.2): at most one.
   const premises = await detectPremises(
     tx,
