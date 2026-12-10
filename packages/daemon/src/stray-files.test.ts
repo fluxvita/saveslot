@@ -191,7 +191,10 @@ describe("found at each open, in run/stray-files.json", () => {
   });
 });
 
-describe("the space before an upgrade", () => {
+// Each case here makes a backup of a home's data directory (about 1,100 files, each copied and
+// fsynced) and upgrades it: about 9 s here, but up to 55 s on a loaded CI runner, past the file's
+// 60 s.
+describe("the space before an upgrade", { timeout: 180_000 }, () => {
   it("the upgrade's own room leaves them out; too little names them, and doctor says export since no backup was made", async () => {
     const h = home();
     const size = 1024 * 1024;
