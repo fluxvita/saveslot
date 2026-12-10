@@ -200,9 +200,14 @@ export function rowInputs(
   // away, no other pending deletion does) whose block last given in the log, the cancelled
   // deletions' not counted, is one another pending deletion lists is restated whatever its
   // judgement (09 §5.9 «哪些项要重述» item 1): the listed block is cleared when that deletion is
-  // carried out. That block may be the item's as written: a deletion lists it through its deps or
-  // a carried item, and does not restate an item away at its confirmation. An item as written is
-  // given by its blocks of the `write.base` (its value, sources, interval), any of them listed.
+  // carried out. That block may be the item's as written: a deletion lists an interval block
+  // through its deps, and does not restate an item away at its confirmation. Of the blocks the
+  // seed below takes, only `span/<field>/<k>` and `span/existence/<k>` can be listed in such a
+  // case, on every kind of table. `existence/<k>` is a metadata block (§5.7), which no deletion
+  // lists. An item's `fields` and `sources` blocks are listed only as a carried item's (§3.5 rule
+  // 1), and items that carry are write-backs, which cite no source of their own: no deletion takes
+  // them away, so no cancellation brings them back. Those paths are kept, harmless, so that the
+  // seed is every block an item as written has.
   const returning = new Set<string>();
   const cancelled = cancelling === undefined ? undefined : byId.get(cancelling);
   if (cancelled !== undefined) {
