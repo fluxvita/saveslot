@@ -94,7 +94,11 @@ async function deletionsIn(
  * these is the row's, whatever became of the write; another operation in a stretch is not. A
  * deletion confirmation or cancellation in a stretch is one when its results list the row, whatever
  * the outcome (01-objects «版本标记 `ver`»): one that only swapped a giver opened a cell before the
- * execution and was a version then; whether it changed the row is `changesIn`'s.
+ * execution and was a version then; whether it changed the row is `changesIn`'s. And each stretch's
+ * end c, the deletion confirmation that touched the row: a touched row's `ver` is at least c after
+ * the execution, and c is a version of it even where no cell of the row is left to hold it (a row
+ * that no write creates any longer, revoked whole: the execution erases every cell of it before c
+ * and opens none at c).
  */
 export async function touchedIn(
   tx: ReadTx,
@@ -104,6 +108,7 @@ export async function touchedIn(
 ): Promise<Set<number>> {
   if (stretches.length === 0) return new Set();
   const out = new Set((await basesIn(tx, table, row, stretches)).map((b) => b.op));
+  for (const s of stretches) out.add(s.to);
   for (const op of await deletionsIn(tx, row, stretches, -1, true)) out.add(op);
   // A deletion confirmation in a stretch that touched the row by its positions (the rule the
   // stretches themselves are worked out by), its results listing it or not: on a row revoked
