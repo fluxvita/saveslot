@@ -1112,6 +1112,22 @@ describe("prompt", () => {
   );
 
   it(
+    "login: back under a new login whose user or tenant is not active, the error page takes the marker out too",
+    async () => {
+      const q = query({ prompt: "login" });
+      for (const sid of ["s-disabled", "s-no-tenant"]) {
+        const marker = markerOf(await get(q, "s-user"));
+        const r = await getWith(q, `${marker}; sid=${sid}`);
+        expect(r.status).toBe(403);
+        expect(r.headers.getSetCookie().find((c) => c.startsWith(`${REAUTH}=`))).toMatch(
+          /^__Host-saveslot_reauth=; Path=\/; Max-Age=0;/,
+        );
+      }
+    },
+    T,
+  );
+
+  it(
     "login: a request whose characters a re-encoding would lengthen comes back as it was, to the consent page",
     async () => {
       // 1,755 characters, its `state` 1,500 raw `~`: re-encoded, 4,000 more than the limit allows.

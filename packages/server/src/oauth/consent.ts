@@ -290,11 +290,13 @@ export function errorPage(
   t: OAuthTexts,
   status: number,
   message: string,
+  cookies: readonly SetCookie[] = [],
 ): number {
   return sendPage(
     res,
     status,
     page(t, `<h1>${escapeHtml(t.errorTitle)}</h1><p class="sub">${escapeHtml(message)}</p>`),
+    cookies,
   );
 }
 
@@ -442,7 +444,8 @@ interface Shown {
   /** 200 when not given. */
   readonly status?: number;
   /** The client's `login_hint`, when it is not the account signed in (`hintOf`). */
-  readonly hint?: string /** Cookies the page's answer sets too: a used `prompt=login` marker taken out. */;
+  readonly hint?: string;
+  /** Cookies the page's answer sets too: a used `prompt=login` marker taken out. */
   readonly cookies?: readonly SetCookie[];
 }
 
@@ -821,11 +824,11 @@ export async function handleAuthorize(
     );
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
-    return errorPage(res, t, 403, t.errors.user);
+    return errorPage(res, t, 403, t.errors.user, used);
   }
   const tenant = await ctx.deps.control.tenantOf(who.user);
   if (tenant === undefined || tenant.state !== "active") {
-    return errorPage(res, t, 403, t.errors.tenant);
+    return errorPage(res, t, 403, t.errors.tenant, used);
   }
 
   // The client's `login_hint`, said on the page when it is not this account; sent nowhere.
