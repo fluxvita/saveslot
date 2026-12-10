@@ -78,6 +78,30 @@ async function readSample(home: string, expected: SampleExpected): Promise<void>
       return Number(r.rows[0]?.value);
     });
     expect(format).toBe(CURRENT_FORMAT);
+    // The entity key index (format 6): rows for the keyed table's entities, each one's latest write
+    // an operation of the log (not 0), each entity with its origin (`row_origins`). That the rows are
+    // what a replay makes, `last_ver` included, is the comparison below (`entity_keys` is
+    // compared, 02-architecture §8).
+    const keys = await t.store.read(async (tx) =>
+      (
+        await tx.query<{ entity_id: string; table_id: string; last_ver: unknown }>(
+          "SELECT entity_id, table_id, last_ver FROM entity_keys ORDER BY entity_id",
+        )
+      ).rows.map((x) => ({ ...x, last_ver: Number(x.last_ver) })),
+    );
+    expect(keys.length).toBeGreaterThan(0);
+    for (const k of keys) {
+      expect(k.last_ver).toBeGreaterThan(0);
+      expect(k.last_ver).toBeLessThanOrEqual(expected.log_end);
+    }
+    const origins = new Set(
+      await t.store.read(async (tx) =>
+        (await tx.query<{ row_id: string }>("SELECT row_id FROM row_origins")).rows.map(
+          (x) => x.row_id,
+        ),
+      ),
+    );
+    expect(keys.filter((k) => !origins.has(k.entity_id))).toEqual([]);
     // K12: the log replayed into an empty storage gives the tables the sample holds, their indexes
     // included (a sample of an older format: those its upgrade built).
     const r = await new TenantReconciler({
