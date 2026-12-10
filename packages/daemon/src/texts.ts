@@ -504,12 +504,17 @@ export const TEXTS = {
       code === "unknown_tenant"
         ? "error: the tenant directory has no such tenant; nothing was done"
         : "error: the tenant's creation has not finished: there is nothing to restore; nothing was done",
-    restoreFlowRefused: (code: RestoreErrorCode, deletions: readonly string[], kind?: string) =>
+    restoreFlowRefused: (
+      code: RestoreErrorCode,
+      deletions: readonly string[],
+      kind: string | undefined,
+      beforeWriting: boolean,
+    ) =>
       ({
         deletion_again_not_implemented: `error: deleting again, or withdrawing again, what the deletion registry has for ${deletions.join(", ")} is a case this saveslot cannot carry out on the restored database yet (${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`,
         deletion_backfill_not_implemented: `error: the deletion registry has deletions this tenant had already carried out that the restored database has not: ${deletions.join(", ")}. This saveslot cannot yet carry them out again; nothing was done`,
-        registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. The restore stopped there and the tenant does not serve; report it`,
-        positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. The restore did not go on and the tenant does not serve; report it`,
+        registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore stopped there"} and the tenant does not serve; report it`,
+        positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore did not go on"} and the tenant does not serve; report it`,
         import_in_progress:
           "error: an import into this tenant is in progress; it must finish first. Nothing was done",
         log_empty:
