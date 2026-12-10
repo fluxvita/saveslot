@@ -31,6 +31,12 @@ const SPEC = {
     "## 改动分类与迁移手段\n\n#### 引用字段（`ref`）\n",
 };
 const FILES = Object.keys(SPEC);
+/** The English edition of two of the files, at the same paths under docs/spec. */
+const EN = {
+  "docs/spec/03-data-model/05-time.md":
+    "# Time\n\n### State machine: reads never stop\n\n#### Version marker `ver`\n\n- **Stop point**: one place.\n",
+  "docs/spec/02-architecture.md": "# Architecture\n\n## 5. Service layer\n\n| Handle | Signed |\n",
+};
 
 describe("spec references", () => {
   it("takes headings, bold items and table row names as titles, in their short forms too", () => {
@@ -109,6 +115,31 @@ describe("spec references", () => {
       "packages/a/src/x.ts:1 句柄: no heading or bold item «句柄» in docs/zh-CN/spec/03-data-model/05-time.md",
       "packages/a/src/x.ts:2 不存在: no heading or bold item «不存在» in docs/zh-CN/spec/03-data-model/05-time.md",
       "scripts/y.ts:1 改动分类: no heading or bold item «改动分类» in docs/zh-CN/spec/03-data-model/07-schema-evolution.md or docs/zh-CN/spec/07-scope-v1.md",
+    ]);
+  });
+
+  it("passes the English edition's titles in the file named, either edition's in `A · B`", () => {
+    const root = tree({
+      ...SPEC,
+      ...EN,
+      "packages/a/src/x.ts":
+        "// 05-time «Stop point», «State machine · Stop point»; 02-architecture §5 «Service layer».\n// 05-time «挡点», «Version marker · 挡点»\nexport const a = 1; // «Handle» of any file\n",
+    });
+    expect(checkSpecRefs(root)).toEqual({ problems: [], refs: 6, files: 1 });
+  });
+
+  it("reports an English title the named file's English edition does not have, and one only another file has", () => {
+    const root = tree({
+      ...SPEC,
+      ...EN,
+      "packages/a/src/x.ts": "// 05-time «Stop points»\n// 05-time «Service layer»\n// «Nowhere»\n",
+    });
+    expect(
+      checkSpecRefs(root).problems.map((p) => `${p.file}:${p.line} ${p.ref}: ${p.reason}`),
+    ).toEqual([
+      "packages/a/src/x.ts:1 Stop points: no heading or bold item «Stop points» in docs/zh-CN/spec/03-data-model/05-time.md",
+      "packages/a/src/x.ts:2 Service layer: no heading or bold item «Service layer» in docs/zh-CN/spec/03-data-model/05-time.md",
+      "packages/a/src/x.ts:3 Nowhere: no heading or bold item «Nowhere» in docs/zh-CN/spec/03-data-model/05-time.md",
     ]);
   });
 
