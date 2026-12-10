@@ -3,8 +3,10 @@
 // platform's login address, the platform's return comes back signed in to the same request, the
 // consent page shows it, and its answer gives a code the token endpoint takes. Then "use another
 // account" on that page: the sign-in ends, the same request goes to the platform again, and the
-// code is the other account's. The platform is the test's: it signs assertions with the test key.
-// On either backend (`pnpm test:postgres` runs this file on PostgreSQL). Fictional names.
+// code is the other account's; the old login's cookie and code are refused. And `prompt=login`:
+// the request comes back to the consent page only under a login made after it. The platform is the
+// test's: it signs assertions with the test key. On either backend (`pnpm test:postgres` runs this
+// file on PostgreSQL). Fictional names.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -210,9 +212,9 @@ async function allow(b: Browser, token: string): Promise<string> {
   return back.searchParams.get("code") as string;
 }
 
-/** The code turned into a token at the token endpoint; the user the token's credential is for. */
-async function redeem(code: string): Promise<string | undefined> {
-  const r = await fetch(`${base}/oauth/token`, {
+/** The token endpoint's answer to the code. */
+function tokenFor(code: string): Promise<Response> {
+  return fetch(`${base}/oauth/token`, {
     method: "POST",
     headers: FORM,
     body: new URLSearchParams({
@@ -224,6 +226,11 @@ async function redeem(code: string): Promise<string | undefined> {
       resource: `${PUBLIC}/mcp`,
     }).toString(),
   });
+}
+
+/** The code turned into a token at the token endpoint; the user the token's credential is for. */
+async function redeem(code: string): Promise<string | undefined> {
+  const r = await tokenFor(code);
   expect(r.status).toBe(200);
   const body = (await r.json()) as { access_token: string; scope: string };
   expect(body.scope).toBe("saveslot.read saveslot.write");
@@ -266,6 +273,9 @@ describe("the external login, from the authorization request to the code", () =>
       const asBo = await consentPage(b);
       expect(asBo.who).toBe("ext_bo@example.com");
       expect(await redeem(await allow(b, asBo.token))).toBe(await tenantOf("ext_bo"));
+      // A code consented to and not redeemed yet, and the login's cookie, kept from before.
+      const unredeemed = await allow(b, (await consentPage(b)).token);
+      const oldLogin = b.cookie;
       const again = await consentPage(b);
 
       const switched = await b.fetch(PAGE, {
@@ -281,6 +291,17 @@ describe("the external login, from the authorization request to the code", () =>
       expect(html).toContain(
         `<meta http-equiv="refresh" content="0;url=${PAGE.replaceAll("&", "&amp;")}">`,
       );
+      // The server ended the login, not only the browser's cookie: the old cookie sent again is
+      // signed in to nothing, and the code of the ended login is refused.
+      const replayed = await fetch(`${base}${PAGE}`, {
+        redirect: "manual",
+        headers: { cookie: oldLogin },
+      });
+      expect(replayed.status).toBe(302);
+      expect(replayed.headers.get("location")).toMatch(new RegExp(`^${LOGIN_URL}\\?`));
+      const refused = await tokenFor(unredeemed);
+      expect(refused.status).toBe(400);
+      expect(((await refused.json()) as { error: string }).error).toBe("invalid_grant");
       // The login cookie is gone: the same request now starts a sign-in at the platform.
       const resign = await b.fetch(PAGE);
       expect(resign.status).toBe(302);
@@ -300,6 +321,39 @@ describe("the external login, from the authorization request to the code", () =>
         ]).toString(),
       });
       expect(stale.status).toBe(400);
+    },
+    T,
+  );
+
+  it(
+    "prompt=login signed in: to the platform, back to the same request under the new login, the consent page; the old login is not taken",
+    async () => {
+      const b = new Browser();
+      const first = await b.fetch(PAGE);
+      await platformSignsIn(b, first.headers.get("location") as string, "ext_di");
+      const oldLogin = b.cookie;
+      const login = `/oauth/authorize?${QUERY}&prompt=login`;
+      const sent = await b.fetch(login);
+      expect(sent.status).toBe(302);
+      // The old login on the request's own address, with no sign-in between: a sign-in again.
+      const bare = await fetch(`${base}${login}`, {
+        redirect: "manual",
+        headers: { cookie: oldLogin },
+      });
+      expect(bare.status).toBe(302);
+      expect(bare.headers.get("location")).toMatch(new RegExp(`^${LOGIN_URL}\\?`));
+      // The browser goes back without signing in: the client is told the sign-in did not happen.
+      const skipped = await b.fetch(login);
+      const told = new URL(skipped.headers.get("location") as string);
+      expect(`${told.origin}${told.pathname}`).toBe(REDIRECT);
+      expect(told.searchParams.get("error")).toBe("login_required");
+      // Signing in at the platform: back to the same request, and its consent page.
+      const again = await b.fetch(login);
+      const back = await platformSignsIn(b, again.headers.get("location") as string, "ext_di");
+      expect(back.headers.get("location")).toBe(login);
+      const page = await b.fetch(login);
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("Signed in as ext_di@example.com.");
     },
     T,
   );
