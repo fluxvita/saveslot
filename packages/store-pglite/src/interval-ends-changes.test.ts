@@ -16,6 +16,7 @@ import {
   history,
   pending,
   previewDeletion,
+  type ReadTx,
   resolve,
   schemaDraft,
   write,
@@ -182,13 +183,27 @@ async function takeTheCandidate(): Promise<number> {
 }
 
 /** The revoke cells of `entity` given by the write of operation `op`: where and when recorded. */
+/**
+ * The budget's version table. The schema has two tables, each with a version table, and the order
+ * in which the server lists them is not given: after the earlier cases have dropped and made the
+ * schema again, PostgreSQL may list the notes' first. So the budget's is found by its name, and
+ * exactly one must be found.
+ */
+async function budgetVer(tx: ReadTx): Promise<string> {
+  const r = await tx.query<{ t: string }>(
+    `SELECT i.table_name AS t FROM information_schema.tables i
+      WHERE i.table_schema = current_schema() AND i.table_name LIKE '%\\_\\_ver'
+        AND i.table_name LIKE ANY (SELECT 't\\_' || c.table_id || '\\_v%' FROM catalog c
+          WHERE c.structure::jsonb ->> 'name' = 'budget')`,
+  );
+  if (r.rows.length !== 1)
+    throw new Error(`the budget's version tables: ${JSON.stringify(r.rows.map((x) => x.t))}`);
+  return (r.rows[0] as { t: string }).t;
+}
+
 const revokeCells = (entity: string, op: number) =>
   s.store.read(async (tx) => {
-    const t = (
-      await tx.query<{ t: string }>(
-        "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE '%\\_\\_ver' AND table_name LIKE 't\\_%'",
-      )
-    ).rows[0]?.t;
+    const t = await budgetVer(tx);
     const r = await tx.query<{ rec_from: number; vf: string; vt: string | null }>(
       `SELECT v.rec_from::int AS rec_from, v.valid_from::text AS vf, v.valid_to::text AS vt
        FROM "${t}" v JOIN log_events e ON e.seq = v.src_event
@@ -531,11 +546,7 @@ const giverStates = (
 ): Promise<boolean> =>
   s.store.read(async (tx) => {
     // The entity's version table: the state table this file writes.
-    const ver = (
-      await tx.query<{ t: string }>(
-        "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE '%\\_\\_ver' AND table_name LIKE 't\\_%'",
-      )
-    ).rows.map((x) => `"${x.t}"`)[0];
+    const ver = `"${await budgetVer(tx)}"`;
     /**
      * Whether `day` is an end the write stated itself for the item `field`/`k` of the write whose
      * `write.base` is `event`, its contribution not taken away by a deletion still pending confirmed
@@ -1263,11 +1274,7 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
             [n.seq],
           )
         ).rows[0]?.b;
-        const t = (
-          await tx.query<{ t: string }>(
-            "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE '%\\_\\_ver' AND table_name LIKE 't\\_%'",
-          )
-        ).rows[0]?.t;
+        const t = await budgetVer(tx);
         const q = async (where: string, params: unknown[]) =>
           (await tx.query(`SELECT 1 FROM "${t}" WHERE ${where}`, params as never)).rows.length;
         return {
