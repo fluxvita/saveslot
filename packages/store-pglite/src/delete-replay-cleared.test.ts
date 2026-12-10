@@ -381,9 +381,15 @@ const shapes: Record<string, Shape> = {
     cancels: [2],
     orders: [[0, 1]],
   },
-  // A timeless row is written again after its deletion is confirmed, before it is carried out.
+  // A timeless row is written again after its deletion is confirmed, before it is carried out. No
+  // item of it is restated by the deletion (a write on a row an item of which a pending deletion
+  // restates is not judged in this version, 07-scope-v1 §7): the insert, then a correction.
   "a correction after the deletion, before the tombstone": {
-    setup: undoCarried("W0", "W1", "W2 undo"),
+    setup: async () => {
+      const x = await w([{ intent: "insert", table: "lunches", set: { amount: "20" } }], "W0");
+      row = x.ops[0].target.row;
+      await w([{ intent: "correct", table: "lunches", row, set: { amount: "35" } }], "W1");
+    },
     deletes: [["W0"]],
     after: async () => {
       await w([{ intent: "correct", table: "lunches", row, set: { amount: "50" } }], "W9");
