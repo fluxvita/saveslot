@@ -3,13 +3,14 @@
 // an agent and a user would, left where the tests of every later version read it. Run on the commit
 // a release is made from, once for each mode, and commit what it leaves.
 //
-// Usage: node scripts/make-format-sample.ts <local|server> [--switch] [--name <name>] [output directory]
+// Usage: node scripts/make-format-sample.ts <local|server> [--switch] [--revoked] [--name <name>] [output directory]
 //
 // The output directory defaults to packages/test-backend/fixtures/storage-format/<format>/<name>,
 // the name `local`, or for a server sample `server-<version>`, the release it is made from
 // (packages/saveslot's version; --name gives another), `-switch` added with --switch
 // (02-architecture §8 «控制面库的升级»). It must not hold a sample yet: a sample is made once and
 // not replaced. --switch: the history goes on with a schema switch (format-sample.fixture.ts).
+// --revoked: it goes on with an entity of a state table with an entity key revoked whole.
 //
 // Beside the sample, `made-from.json`: the release tag before the commit it was made on, that tag's
 // commit, the files changed since the tag, and the formats it holds (`storage_format`, and for a
@@ -59,17 +60,18 @@ function madeFrom(repo: string) {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const switched = args.includes("--switch");
+  const revoked = args.includes("--revoked");
   const at = args.indexOf("--name");
   const named = at >= 0 ? args[at + 1] : undefined;
   const [mode, given] = args.filter(
-    (a, i) => a !== "--switch" && (at < 0 || (i !== at && i !== at + 1)),
+    (a, i) => a !== "--switch" && a !== "--revoked" && (at < 0 || (i !== at && i !== at + 1)),
   );
   if (
     (mode !== "local" && mode !== "server") ||
     (at >= 0 && (named === undefined || named === "" || named.startsWith("--")))
   ) {
     console.error(
-      "usage: node scripts/make-format-sample.ts <local|server> [--switch] [--name <name>] [output directory]",
+      "usage: node scripts/make-format-sample.ts <local|server> [--switch] [--revoked] [--name <name>] [output directory]",
     );
     process.exit(2);
   }
@@ -82,7 +84,7 @@ if (import.meta.main) {
     }
   ).version;
   const base = named ?? (mode === "server" ? serverSampleName(version) : mode);
-  const name = `${base}${switched ? "-switch" : ""}`;
+  const name = `${base}${switched ? "-switch" : ""}${revoked ? "-revoked" : ""}`;
   const out = resolve(given ?? resolve(repo, SAMPLES_DIR, String(CURRENT_FORMAT), name));
   if (existsSync(resolve(out, "expected.json"))) {
     console.error(`${out} already holds a sample: a format's sample is not replaced.`);
@@ -105,6 +107,7 @@ if (import.meta.main) {
         ...process.env,
         SAVESLOT_FORMAT_SAMPLE_OUT: out,
         ...(switched ? { SAVESLOT_FORMAT_SAMPLE_SWITCH: "1" } : {}),
+        ...(revoked ? { SAVESLOT_FORMAT_SAMPLE_REVOKED: "1" } : {}),
         ...(mode === "server"
           ? { SAVESLOT_TEST_BACKEND: "postgres", SAVESLOT_TEST_POSTGRES_REQUIRED: "1" }
           : {}),

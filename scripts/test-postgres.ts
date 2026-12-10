@@ -103,6 +103,10 @@ export const EXCLUDED: readonly { readonly file: string; readonly why: string }[
     why: "tests the files a local store's data directory holds that belong to no relation, found by PgliteBackend at open (its `onStrayFiles` option and the DB Worker's comparison with the database directory). On PostgreSQL saveslot does not see the server's data directory, and does not look for such files (02-architecture §8, a full disk while writing the WAL in server mode).",
   },
   {
+    file: "packages/store-pglite/src/entity-keys-sample.test.ts",
+    why: "unpacks the local sample of format 5 that holds an entity revoked whole (a PGlite data directory) and opens it. The server sample of the same history is opened, upgraded and compared with a replay on PostgreSQL in packages/daemon/src/format-sample-server.test.ts.",
+  },
+  {
     file: "packages/store-pglite/src/size-budget.slow.test.ts",
     why: "bounds the disk a local home takes per row (#59), measured on PGlite: on PostgreSQL the size depends on the server's own settings and on what else shares the database, and the server's operator sizes its disk.",
   },

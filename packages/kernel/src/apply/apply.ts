@@ -71,6 +71,13 @@ import {
   type StoredItem,
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
+import {
+  entityKeysAfterClear,
+  KeyConversionError,
+  keyVersionsOf,
+  setEntityKeys,
+  setEntityLastVer,
+} from "./entity-keys.ts";
 import { eraseStretchIn } from "./erase.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
 import {
@@ -1755,6 +1762,30 @@ async function insertAll(
   }
 }
 
+/**
+ * Sets `entity_keys` rows: a key from the log that does not convert to the current version's shape
+ * is the log at odds with this kernel.
+ */
+/** The sv a physical table was built in, from its name (`t_<table>_v<sv>`). */
+const builtIn = (physical: string): number => Number(/_v([1-9][0-9]*)$/.exec(physical)?.[1] ?? 0);
+
+async function keyed(seq: Seq, f: () => Promise<void>): Promise<void> {
+  try {
+    await f();
+  } catch (e) {
+    if (e instanceof KeyConversionError) throw new ApplyError("inconsistent", seq, e.message);
+    throw e;
+  }
+}
+
+/**
+ * Tests only: one change made as `apply` makes it, for a state no public operation reaches in this
+ * version (store-pglite entity-keys-erasure.test). The same code, not a copy of it.
+ */
+export function writeChangeForTests(tx: Tx, seq: Seq, c: Change): Promise<void> {
+  return write(tx, seq, c);
+}
+
 async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Promise<void> {
   switch (c.kind) {
     case "tenant_id":
@@ -1927,6 +1958,10 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         await tx.query("DELETE FROM counts WHERE table_id = $1", [t]);
         await tx.query("DELETE FROM erased_stretches WHERE table_id = $1", [t]);
         await tx.query("DELETE FROM deletion_versions WHERE table_id = $1", [t]);
+        // Kept for the rule's sake (02-architecture §8 «存储格式 v1»): only a slot no write ever
+        // reached is removed (ops/slots.ts `assertEmpty`), so no table of it, current or retired,
+        // has a row here.
+        await tx.query("DELETE FROM entity_keys WHERE table_id = $1", [t]);
       }
       await tx.query("DELETE FROM catalog WHERE slot_id = $1", [c.slot]);
       await one(tx, seq, "DELETE FROM slots WHERE id = $1", [c.slot], `no slot ${c.slot}`);
@@ -2132,6 +2167,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "row_origin_drop":
       await tx.query("DELETE FROM row_origins WHERE row_id = $1", [c.row_id]);
+      await tx.query("DELETE FROM entity_keys WHERE entity_id = $1", [c.row_id]);
       return;
     case "sources_state":
       await tx.query("UPDATE sources SET deletion_state = $2 WHERE seq = ANY($1)", [
@@ -2232,6 +2268,10 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "blocks_clear":
       await clearBlocks(tx as Tx, c.tombstone, c.positions);
+      // The entity key index keeps no text a tombstone cleared: each key whose creating event had
+      // a key block cleared is computed again from what is stored (recomputing one not cleared
+      // gives it again as it was).
+      await keyed(seq, () => entityKeysAfterClear(tx, c.positions));
       return;
     case "entries_at_drop":
       for (const p of c.positions) {
@@ -2252,6 +2292,13 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       for (const t of c.physical) {
         await eraseStretchIn(tx, `${t.name}__ver`, c.row_id, c.o, c.c);
         if (t.timeless) await tx.query(lastVerSql(t.name), [c.row_id]);
+      }
+      {
+        // A keyed entity's `last_ver`, from the latest physical table of its table (the current
+        // one, or the one it was retired with), as `entity_keys` takes it; nothing without a row.
+        const state = c.physical.filter((t) => !t.timeless).map((t) => t.name);
+        const latest = state.sort((a, b) => builtIn(b) - builtIn(a))[0];
+        if (latest !== undefined) await setEntityLastVer(tx, c.table_id, latest, c.row_id);
       }
       return;
     case "request_keys_drop":
@@ -2299,6 +2346,24 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "last_ver":
       await tx.query(lastVerSql(c.table), [c.row_id]);
+      return;
+    case "entity_key":
+      await keyed(seq, async () =>
+        setEntityKeys(tx, c.table, c.table.physical.table, await keyVersionsOf(tx, c.table.id), [
+          c.entity,
+        ]),
+      );
+      return;
+    case "entity_key_last":
+      await setEntityLastVer(tx, c.table_id, c.table, c.entity);
+      return;
+    case "entity_keys_switch":
+      for (const x of c.tables) {
+        if (x.rebuilt) {
+          const versions = await keyVersionsOf(tx, x.table.id);
+          await keyed(seq, () => setEntityKeys(tx, x.table, x.table.physical.table, versions));
+        } else await setEntityLastVer(tx, x.table.id, x.table.physical.table);
+      }
       return;
     case "rows_replace":
       await tx.query(`DELETE FROM "${c.table}" WHERE ${c.key} = $1`, [c.id]);
@@ -2722,6 +2787,8 @@ async function purgeSlot(tx: Tx, slot: string, tables: readonly string[]): Promi
     // keyed by table IDs the numbering floor never hands out again (as `slot_remove` drops them).
     "DELETE FROM erased_stretches WHERE table_id = ANY($1)",
     "DELETE FROM deletion_versions WHERE table_id = ANY($1)",
+    // The entity key index of its keyed tables, retired ones included (as `slot_remove` drops it).
+    "DELETE FROM entity_keys WHERE table_id = ANY($1)",
   ];
   for (const sql of byTable) await tx.query(sql, [[...tables]] as never);
 }

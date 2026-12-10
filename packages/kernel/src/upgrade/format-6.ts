@@ -15,6 +15,8 @@
 //   cancellations; before `last_ver`, whose definition reads it;
 // - every physical base table's definition, then `last_ver` on timeless tables, then the kernel's
 //   indexes on every base table and its version table;
+// - the entity key index `entity_keys`, its rows for every state table with `entity_key`: after
+//   `deletion_versions`, as its `last_ver` reads it;
 // - a whole slot's deletion (09-event-format «整个 slot 的删除»): `slots.frozen_by`,
 //   `deletions.slot_id` and `closed_by`, the table `deleted_slot_ids`, and `request_keys` keyed by
 //   key and operation; after the indexes;
@@ -31,10 +33,13 @@
 // well (an exception to K3, 02-architecture §2): `log.reconcile` compares it.
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
+import { keyVersionsOf, setEntityKeys } from "../apply/entity-keys.ts";
 import { indexSet } from "../apply/indexes.ts";
+import { keyedTable } from "../apply/key-fields.ts";
 import { BASE_SOURCE_COLUMNS } from "../apply/write-base.ts";
 import {
   DELETION_VERSIONS_DDL,
+  ENTITY_KEYS_DDL,
   ERASED_STRETCHES_DDL,
   ERASED_STRETCHES_INDEX,
   KERNEL_FUNCTIONS_DDL,
@@ -185,6 +190,20 @@ async function run(tx: UpgradeTx, fault: LogTablesFault | undefined): Promise<vo
   }
   // The indexes.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
+  // `entity_keys`: the table, then a row an entity of each keyed table, as `apply` sets it (one function,
+  // ../apply/entity-keys.ts): its key from the stored blocks of its creating event, its latest
+  // write from the version table of the table's latest physical table (the current one, or the one
+  // it was retired with).
+  for (const s of ENTITY_KEYS_DDL) await tx.query(s);
+  const keyed = new Map<string, CompiledBaseTable>();
+  for (const t of defs.values()) {
+    if (!keyedTable(t)) continue;
+    const had = keyed.get(t.id);
+    if (had === undefined || builtIn(t) > builtIn(had)) keyed.set(t.id, t);
+  }
+  for (const t of keyed.values())
+    await setEntityKeys(tx, t, t.physical.table, await keyVersionsOf(tx, t.id));
+
   // A whole slot's deletion: the columns added last and nullable, as a store made in format 6 has them; the new
   // table as it is made; `request_keys` keyed by key and operation (its columns as they were). The
   // step is taken with every process stopped (0.4.0 stops every process), so no reader of the old
@@ -204,5 +223,9 @@ async function run(tx: UpgradeTx, fault: LogTablesFault | undefined): Promise<vo
   await tx.query("ALTER TABLE read_log ADD COLUMN fetched_rows BIGINT");
   await dropOldLogTables(tx);
 }
+
+/** The version a physical base table was built in: its name's `_v<n>`. */
+const builtIn = (t: CompiledBaseTable): number =>
+  Number(/_v([1-9][0-9]*)$/.exec(t.physical.table)?.[1] ?? 0);
 
 export const STEP_5_TO_6: UpgradeStep = step5To6();

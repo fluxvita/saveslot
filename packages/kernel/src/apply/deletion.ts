@@ -48,6 +48,7 @@ import {
   type ValidParam,
   WHOLE,
 } from "../time/index.ts";
+import { keyedTable } from "./key-fields.ts";
 import { ApplyError, type Change } from "./model.ts";
 import { type Cell, registrations, type SettleContent, type SettleItem } from "./settle.ts";
 import {
@@ -861,6 +862,9 @@ function planRows(
         table_id: row.table.id,
         seq: b["event"] as Seq,
       });
+      // The key from the blocks of the write that creates it now (03-deletion «首次创建标记»).
+      if (keyedTable(row.table))
+        changes.push({ kind: "entity_key", table: row.table, entity: row.rowId });
     }
   }
   for (const [p, v] of Object.entries(present)) {

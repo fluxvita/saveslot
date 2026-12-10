@@ -142,7 +142,8 @@ const added = (s: PgliteTenantStore) =>
     lastVer: (
       await tx.query<{ t: string }>(
         `SELECT table_name AS t FROM information_schema.columns
-          WHERE table_schema = 'public' AND column_name = 'last_ver' ORDER BY 1`,
+          WHERE table_schema = 'public' AND column_name = 'last_ver'
+            AND table_name LIKE 't\\_%' ORDER BY 1`,
       )
     ).rows.map((r) => r.t),
     // Part 7: the columns, in order at the end of their tables, with their types and collations
@@ -179,6 +180,11 @@ const added = (s: PgliteTenantStore) =>
           ORDER BY ordinal_position DESC LIMIT 1`,
       )
     ).rows[0]?.c,
+    entityKeys: (
+      await tx.query<{ t: string }>(
+        "SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' AND tablename = 'entity_keys'",
+      )
+    ).rows.map((r) => r.t),
   }));
 
 /** The kernel's index set of every physical base table, as the step builds it, in its order. */
@@ -273,6 +279,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
           readLogLast: "evaluated_at",
           deletion: back.deletion,
           requestKey: ["key"],
+          entityKeys: [],
         });
         // Nothing of part 7 either: no new column, no new table.
         expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
@@ -291,6 +298,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
         expect(now.lastVer).toHaveLength(1);
         expect(now.functions).toEqual(["saveslot_text_sha256"]);
         expect(now.readLogLast).toBe("fetched_rows");
+        expect(now.entityKeys).toEqual(["entity_keys"]);
       } finally {
         await t.close();
       }
@@ -345,6 +353,7 @@ describe("a tombstone in a format 5 log", () => {
           readLogLast: "evaluated_at",
           deletion: back.deletion,
           requestKey: ["key"],
+          entityKeys: [],
         });
         expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
         const stretches = await after.read((tx) =>

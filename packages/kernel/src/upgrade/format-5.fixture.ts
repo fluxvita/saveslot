@@ -2,7 +2,7 @@
 // (store-pglite format-6-upgrade.test.ts and format-6-log-tables.test.ts, store-postgres
 // upgrade.test.ts). There is no code of format 5 left to make such a store. Format 5's DDL is
 // format 6's minus exactly: the kernel's indexes on the base tables and their version tables
-// (`<table>__i_…`), the column `last_ver` of timeless tables, the function `saveslot_text_sha256`,
+// (`<table>__i_…`), the column `last_ver` of timeless tables, the table `entity_keys` (its indexes with it), the function `saveslot_text_sha256`,
 // the tables `erased_stretches` and `deletion_versions`, and part 7's columns and table; and its log's tables are `events` and `content`, whose hash and checksum are text columns, in
 // place of `log_events` and `log_content`.
 
@@ -65,6 +65,7 @@ export async function toFormat5InTx(tx: Tx): Promise<void> {
       WHERE table_schema = 'public' AND table_name LIKE 't\\_%' AND column_name = 'last_ver'`,
   );
   for (const { t } of cols.rows) await tx.query(`ALTER TABLE "${t}" DROP COLUMN last_ver`);
+  await tx.query("DROP TABLE entity_keys");
   await tx.query("DROP FUNCTION saveslot_text_sha256(text)");
   // Part 7, back as format 5 had it.
   await tx.query("ALTER TABLE slots DROP COLUMN frozen_by");
