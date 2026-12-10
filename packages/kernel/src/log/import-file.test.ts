@@ -3,7 +3,7 @@
 // `import_rejected` but `replay_failed` (apply's, store-pglite/src/import.test.ts) from a file that
 // is right but for one thing. Fictional IDs and data.
 
-import { canonicalize, type JsonValue } from "@fluxvita/saveslot-contract-core";
+import { canonicalize, EVENT_FORMAT, type JsonValue } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import {
   buildOperation,
@@ -251,9 +251,9 @@ describe("refused", () => {
     // Format 2 is known: without its list of slots deleted whole it is no manifest of the format.
     expect(read(fileOf(LINES, { saveslot_export: 2 }))).toEqual(rejected("unsupported_format"));
     expect(read(fileOf(LINES, { slot_deletions: [] }))).toEqual(rejected("unsupported_format"));
-    expect(read(fileOf(LINES, { event_format: 2 }))).toEqual(newer);
-    expect(read(fileOf(LINES, { event_format: 3, extra: 1 }))).toEqual(newer);
-    for (const old of [0, 1.5, "2"]) {
+    expect(read(fileOf(LINES, { event_format: EVENT_FORMAT + 1 }))).toEqual(newer);
+    expect(read(fileOf(LINES, { event_format: EVENT_FORMAT + 2, extra: 1 }))).toEqual(newer);
+    for (const old of [0, -1, 1.5, "2"]) {
       expect(read(fileOf(LINES, { event_format: old }))).toEqual(rejected("unsupported_format"));
     }
     expect(read(fileOf(LINES, { pending_deletions: "maybe" }))).toEqual(
@@ -449,11 +449,49 @@ describe("a target block's event position (an index column before apply reads th
 describe("a later segment of an export format or event format the reader does not know", () => {
   it("is unsupported_format, as a first segment's would be, not segment_order", () => {
     const first = fileOf(LINES.slice(0, 2));
-    for (const other of [{ saveslot_export: 3 }, { event_format: 2 }]) {
+    for (const other of [{ saveslot_export: 3 }, { event_format: EVENT_FORMAT + 1 }]) {
       expect(read([...first, ...fileOf(LINES.slice(2), { after: 2, ...other })])).toEqual(
         rejected("unsupported_format", undefined, undefined, "newer_version"),
       );
     }
+  });
+});
+
+describe("the manifest's event format covers its segment's events (09 §8 `event_format`, §1.7)", () => {
+  // A connection's range changed: principal.scope_changed, added in event format version 2.
+  const scopeChanged: NewEvent = {
+    type: "principal.scope_changed",
+    blocks: {
+      ctx: CTX,
+      principal: { principal: `ci_${"6".repeat(26)}`, scopes: ["saveslot.read"], slots: [SLOT] },
+    },
+  };
+  const log = logOf([genesis, write("a"), scopeChanged, write("b")]).map(lineOf);
+
+  it("an event above its segment's manifest: unrecognized, at the event, the file contradicting itself", () => {
+    expect(log[2]?.h).toMatchObject({ type: "principal.scope_changed", v: 2 });
+    expect(read(fileOf(log))).toEqual(rejected("unsupported_format", 3));
+    expect(read(fileOf(log, { event_format: 2 })).ok).toBe(true);
+  });
+
+  it("a manifest higher than its events need: not an error", () => {
+    expect(read(fileOf(LINES, { event_format: 2 })).ok).toBe(true);
+  });
+
+  it("each segment its own, a later one above or below the one before", () => {
+    const one = fileOf(log.slice(0, 2));
+    const two = fileOf(log.slice(2), { after: 2, event_format: 2 });
+    expect(read([...one, ...two]).ok).toBe(true);
+    const first = fileOf(log.slice(0, 3), { event_format: 2 });
+    const next = fileOf(log.slice(3), { after: 3 });
+    const r = read([...first, ...next]);
+    expect(r.ok).toBe(true);
+    // The first segment's manifest, as before, with the last one's end.
+    expect(r.ok && r.summary.manifest.event_format).toBe(2);
+    // A later segment below its own events is refused like a first one.
+    expect(read([...one, ...fileOf(log.slice(2), { after: 2 })])).toEqual(
+      rejected("unsupported_format", 3),
+    );
   });
 });
 
@@ -542,6 +580,25 @@ describe("refused without echoing the file (04-contract-types §9: positions onl
       expect(read(withHeader(canonicalHeader({ ...header, v })))).toEqual(
         rejected("unsupported_format", 2),
       );
+    }
+  });
+
+  it("a header of an unknown type at a v above the highest event format version: newer_version, by type and v only", () => {
+    // 09 §1.6: a type a newer saveslot added. Its header may hold fields of that version.
+    for (const h of [
+      { ...header, type: "principal.suspended", v: EVENT_FORMAT + 1 },
+      { ...header, type: "principal.suspended", v: EVENT_FORMAT + 1, note: "SECRET" },
+    ]) {
+      expect(read(withHeader(canonicalHeader(h)))).toEqual(
+        rejected("unsupported_format", 2, undefined, "newer_version"),
+      );
+      expect(refusal(withHeader(canonicalHeader(h)), "SECRET")).toMatchObject({ echoes: false });
+    }
+    // A made-up type at a v no newer kernel would give it: a header not of the format.
+    for (const v of [1, EVENT_FORMAT, String(EVENT_FORMAT + 1)]) {
+      expect(
+        read(withHeader(canonicalHeader({ ...header, type: "principal.suspended", v }))),
+      ).toEqual(rejected("unsupported_format", 2));
     }
   });
 

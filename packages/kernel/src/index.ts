@@ -1,6 +1,8 @@
 // The codes and reasons the kernel's errors carry (contract-core, 04-contract-types §9).
 // A slot name refused for the shape of a slot ID (03-data-model/10 «名字»), for the outer layers.
+// The event format version an event belongs to (09-event-format §1.7), for export files outside.
 export {
+  eventFormatVersion,
   hasSlotIdShape,
   KERNEL_OUTER_ERROR_REASONS,
   type KernelErrorCode,

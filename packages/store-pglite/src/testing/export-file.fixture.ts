@@ -4,7 +4,13 @@
 // format, whoever wrote it. Also: a body cut into byte chunks the way a request body comes, and
 // what an import must reproduce of a storage.
 
-import { encode, KERNEL_TABLES, type ReadTx, type TenantStore } from "@fluxvita/saveslot-kernel";
+import {
+  encode,
+  eventFormatVersion,
+  KERNEL_TABLES,
+  type ReadTx,
+  type TenantStore,
+} from "@fluxvita/saveslot-kernel";
 import { snapshot } from "./reusable-store.fixture.ts";
 
 const n = (v: unknown): number => Number(v);
@@ -67,7 +73,11 @@ export function segmentOf(
   const manifest = {
     saveslot_export: 1,
     tenant_id: o.tenant,
-    event_format: 1,
+    // The lowest event format version covering the segment's events (§8 `event_format`).
+    event_format: Math.max(
+      1,
+      ...lines.map((l) => eventFormatVersion(String(l.h["type"]), l.h["v"]) ?? 1),
+    ),
     restore_count: 0,
     ...(o.after !== undefined ? { after: o.after } : {}),
     upto: (last?.h["seq"] as number | undefined) ?? o.after ?? 0,

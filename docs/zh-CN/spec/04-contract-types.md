@@ -2162,7 +2162,7 @@ interface ExportParams {
 interface ExportHeader {
   saveslot_export: 1 | 2;              // 导出文件格式的版本：带 slot_deletions 的文件为 2
   tenant_id: string;
-  event_format: number;
+  event_format: number;                // 覆盖本文件每条事件的最低事件格式版本（09-event-format §1.7、§8）
   restore_count: number;
   after?: number;                      // 续传：本文件只含 seq 大于它的事件
   upto: number;                        // 本文件最后一条事件的 seq

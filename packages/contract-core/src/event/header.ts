@@ -10,9 +10,11 @@
 //   event (`policy.set`), 3 when its policy holds `undo_revoke_others`; 2 for a `schema.compiled`
 //   that uses the slot's description (§5.5); 2 for an `item.created` or `item.refreshed` that uses a
 //   shape of `other_writer` (§5.8); 2 for a `principal.revoked` by `system` in the restore flow
-//   (§5.3). FORMAT_VERSIONS lists the versions of each type.
+//   (§5.3). FORMAT_VERSIONS lists the versions of each type. `principal.scope_changed`, added
+//   after 0.3.x, starts at 2: a new type's first `v` is the event format version that introduces
+//   it (§1.6, §1.7, EVENT_FORMAT_VERSIONS).
 
-import type { Trigger } from "./enums.ts";
+import type { EventType, Trigger } from "./enums.ts";
 import type {
   CallerId,
   Hash,
@@ -346,7 +348,9 @@ export const HEADER_RULES = {
 /**
  * The format versions of each event type (§1.6): the one place where a type gains a version. A
  * header whose `v` is not listed for its type is refused when parsed, so `apply` stops on it rather
- * than read it as another version. Every type is at 1; `slot.policy_set`, `schema.compiled` and
+ * than read it as another version. Every type is at 1 but `principal.scope_changed`, which starts
+ * at 2 (a type added after 0.3.x starts at its event format version, EVENT_FORMAT_VERSIONS);
+ * `slot.policy_set`, `schema.compiled` and
  * `principal.revoked` also at 2, `schema.compiled` at 3 too; `slot.policy_set` at 3
  * (`undo_revoke_others`); `item.created` and `item.refreshed` at 2 (the shapes of `other_writer`).
  */
@@ -356,7 +360,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "tenant.imported": [1],
   "principal.registered": [1],
   "principal.renamed": [1],
-  "principal.scope_changed": [1],
+  "principal.scope_changed": [2],
   "principal.revoked": [1, 2],
   "slot.policy_set": [1, 2, 3],
   "slot.removed": [1],
@@ -382,6 +386,77 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "deletion.executed": [1, 2],
   "premise.changed": [1],
 };
+
+/**
+ * The event format versions (§1.7): what each one adds, as the format versions of each type it
+ * adds; version n is the n-th entry together with every one before it. A shape (a new type, or a
+ * new `v` of a type) belongs to the version of the first release that reads it; a version is
+ * settled with the release that introduces it and never changes afterwards (event-format.test.ts
+ * guards each released one against a copy). The export manifest's `event_format` is the lowest
+ * version covering its events (§8); an unknown type at a `v` above the highest version is written
+ * by a newer kernel (§1.6). Together the entries are FORMAT_VERSIONS, each pair once.
+ */
+export const EVENT_FORMAT_VERSIONS: readonly Readonly<
+  Partial<Record<EventType, readonly number[]>>
+>[] = [
+  // 1: every type and `v` up to 0.3.x.
+  {
+    "tenant.genesis": [1],
+    "tenant.restored": [1],
+    "tenant.imported": [1],
+    "principal.registered": [1],
+    "principal.renamed": [1],
+    "principal.revoked": [1],
+    "slot.policy_set": [1, 2],
+    "slot.removed": [1],
+    "schema.draft_submitted": [1],
+    "schema.compiled": [1],
+    "schema.confirmed": [1],
+    "schema.rejected": [1],
+    "schema.superseded": [1],
+    "schema.migration_started": [1],
+    "schema.switched": [1],
+    "schema.migration_failed": [1],
+    "source.recorded": [1],
+    "write.head": [1],
+    "write.base": [1],
+    "write.derived": [1],
+    "item.created": [1],
+    "item.merged": [1],
+    "item.refreshed": [1],
+    "item.superseded": [1],
+    "item.resolved": [1],
+    "deletion.confirmed": [1],
+    "deletion.cancelled": [1],
+    "deletion.executed": [1],
+    "premise.changed": [1],
+  },
+  // 2: what 0.4.0 adds.
+  {
+    "principal.scope_changed": [2],
+    "principal.revoked": [2],
+    "slot.policy_set": [3],
+    "schema.compiled": [2, 3],
+    "item.created": [2],
+    "item.refreshed": [2],
+    "deletion.confirmed": [2],
+    "deletion.executed": [2],
+  },
+];
+
+/** The highest event format version this format knows (§1.7): all it can replay. */
+export const EVENT_FORMAT: number = EVENT_FORMAT_VERSIONS.length;
+
+/**
+ * The event format version a (type, `v`) belongs to (§1.7): the lowest that holds it; undefined
+ * for a pair no version this format knows holds.
+ */
+export function eventFormatVersion(type: string, v: unknown): number | undefined {
+  const i = EVENT_FORMAT_VERSIONS.findIndex(
+    (added) => Object.hasOwn(added, type) && added[type as EventType]?.includes(v as number),
+  );
+  return i < 0 ? undefined : i + 1;
+}
 
 /**
  * The header rules of a type at a version other than 1, where they differ from HEADER_RULES:

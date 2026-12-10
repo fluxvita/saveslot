@@ -190,6 +190,23 @@ describe("import: the files' manifests, then one body", () => {
     expect(whole.map((x) => x.toString("utf8"))).toEqual([a + b]);
   });
 
+  it("continuations of other event formats: sent, each file's checked by the service (09 §8)", async () => {
+    for (const [one, two] of [
+      [1, 2],
+      [2, 1],
+    ]) {
+      whole.length = 0;
+      const a = exportText({ events: 3 }).replace('"event_format":1', `"event_format":${one}`);
+      const b = exportText({ after: 3, events: 2 }).replace(
+        '"event_format":1',
+        `"event_format":${two}`,
+      );
+      const r = await cli([file(a), file(b), "--yes"]);
+      expect(r.code, r.err).toBe(0);
+      expect(whole.map((x) => x.toString("utf8"))).toEqual([a + b]);
+    }
+  });
+
   it("asked, and yes: sent; asked, and no; or no terminal and no --yes: 8, nothing sent", async () => {
     const yes = await cli([file(exportText({ events: 1 }))], { answers: ["y"] });
     expect(yes.code, yes.err).toBe(0);
@@ -222,12 +239,12 @@ describe("import: refused here, before anything is sent", () => {
       TEXTS.importOtherTenant(2),
     ],
     [
-      "another export",
+      "another restore count",
       () => [
         exportText({ events: 3 }),
         exportText({ after: 3, events: 2 }).replace('"restore_count":0', '"restore_count":1'),
       ],
-      TEXTS.importOtherExport(2),
+      TEXTS.importOtherRestoreCount(2),
     ],
     ["not from the start", () => [exportText({ after: 3, events: 2 })], TEXTS.importNotFromStart],
     ["not an export", () => ['{"x":1}\n'], TEXTS.importNotAnExport(1)],

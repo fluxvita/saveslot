@@ -11,9 +11,10 @@
 // - a tenant whose log holds an event shape this build added (`principal.scope_changed`, a
 //   `schema.compiled` of `v` = 2) is refused by the previous release when it opens the tenant's
 //   storage, before any replay could meet that event: this build's storage format is newer
-//   (02-architecture §8). An export's manifest carries no storage format: the previous release's
-//   kernel importing this build's export of such a tenant stops at that event (09-event-format
-//   §1.6).
+//   (02-architecture §8). An export's manifest carries no storage format but the lowest event
+//   format version covering its events (09-event-format §1.7, §8): 2 for such a tenant, and the
+//   previous release's kernel, which knows only 1, refuses this build's export of it at the
+//   manifest as a file of a newer saveslot, before it reads any event.
 //
 // The previous release is the published package, installed outside the repository; its directory
 // (the one holding its node_modules) is SAVESLOT_TEST_PREVIOUS, and its version
@@ -555,7 +556,7 @@ describe.skipIf(previous === undefined)(
     // of a newer format, when it opens it.
     it.each([
       ["robin", "schema.compiled", 2],
-      ["sam", "principal.scope_changed", 1],
+      ["sam", "principal.scope_changed", 2],
     ] as const)(
       "%s's tenant, whose log holds a %s of v %i: the previous release refuses its storage when it opens it (format_too_new), before any replay meets that event",
       async (name, type, v) => {
@@ -585,17 +586,17 @@ describe.skipIf(previous === undefined)(
       T,
     );
 
-    // An export carries no storage format in its manifest: the previous release's kernel reads
-    // the file and stops at the first event it cannot take (09-event-format §1.6), both as a file
-    // of a newer saveslot (`unsupported_format`): a version it does not know of a type it knows
-    // (`newer_version`, when it applies it), a type it does not know at all (`unrecognized`, when
-    // it reads it).
+    // An export carries no storage format in its manifest, but its event format: the lowest
+    // version covering its events (09-event-format §1.7, §8). Whether the new shape is a version
+    // of a type the previous release knows or a type it does not know at all, the file says 2, and
+    // the previous release, which knows only 1, refuses it at the manifest as a file of a newer
+    // saveslot (`unsupported_format`, `newer_version`), before it reads any event.
     it.each([
-      ["robin", "schema.compiled", "unsupported_format", "newer_version"],
-      ["sam", "principal.scope_changed", "unsupported_format", "unrecognized"],
+      ["robin", "schema.compiled"],
+      ["sam", "principal.scope_changed"],
     ] as const)(
-      "%s's tenant exported by this build, holding a %s it added: the previous release's import stops at that event (%s, %s)",
-      async (name, type, reason, kind) => {
+      "%s's tenant exported by this build, holding a %s it added: the previous release's import refuses it at the manifest (newer_version)",
+      async (name, type) => {
         const database = tenants.get(name) as string;
         const seq = Number(
           (
@@ -640,15 +641,15 @@ describe.skipIf(previous === undefined)(
           FILE: file,
           DIR: join(root(), `${name}-staging`),
         })) as { rejected?: Record<string, unknown>; applied: number };
+        expect(seq).toBeGreaterThan(0);
+        expect(readFileSync(file, "utf8").split("\n", 1)[0]).toContain('"event_format":2');
         expect(r.rejected).toEqual({
           name: "ImportRejected",
-          reason,
-          kind,
-          seq,
+          reason: "unsupported_format",
+          kind: "newer_version",
         });
-        // A batch of events is replayed in one transaction, so the batch holding it is not kept
-        // either: nothing at or after it is applied.
-        expect(r.applied).toBeLessThan(seq);
+        // Refused at the first line: no event of the file is taken.
+        expect(r.applied).toBe(0);
       },
       T,
     );

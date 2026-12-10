@@ -17,11 +17,17 @@
 // whole-slot deletion executed by `upto`, and each one pending whose slot this file writes blocks
 // of as placeholders, so that an import knows before it applies anything which slots it does not
 // apply; with such a list the export format is 2.
+//
+// The event format (§8 `event_format`, §1.7): the lowest event format version covering every event
+// of the file, so that a kernel that cannot replay one of them refuses the file at its manifest.
 
 import {
   canonicalize,
+  EVENT_FORMAT,
+  EVENT_FORMAT_VERSIONS,
   type ExportManifest,
   type ExportSlotDeletion,
+  eventFormatVersion,
   type Instant,
   type JsonValue,
   type Seq,
@@ -172,6 +178,39 @@ async function writesPlaceholder(
   }
 }
 
+/** The types a version after the first adds a `v` of: only their events may need more than 1. */
+const LATER_TYPES = [...new Set(EVENT_FORMAT_VERSIONS.slice(1).flatMap((a) => Object.keys(a)))]
+  .map((t) => `'${t}'`)
+  .join(", ");
+
+/**
+ * The lowest event format version covering every event after `after` up to `upto` (09 §8
+ * `event_format`, §1.7): the highest version any of them belongs to, 1 for none. Read in batches,
+ * the headers of the types a later version adds a `v` of only, until the highest version is found.
+ */
+async function coveringVersion(tx: ReadTx, after: Seq, upto: Seq): Promise<number> {
+  let covering = 1;
+  let at = after;
+  while (covering < EVENT_FORMAT) {
+    const r = await tx.query<{ seq: unknown; type: string; header: string }>(
+      `SELECT seq, type, header FROM log_events
+       WHERE seq > $1 AND seq <= $2 AND type IN (${LATER_TYPES}) ORDER BY seq LIMIT $3`,
+      [at, upto, BATCH],
+    );
+    for (const e of r.rows) {
+      const version = eventFormatVersion(e.type, (JSON.parse(e.header) as { v?: unknown }).v);
+      if (version === undefined) {
+        throw new ExportError("corrupt_log", "an event of no event format version this one knows");
+      }
+      covering = Math.max(covering, version);
+    }
+    const last = r.rows[r.rows.length - 1];
+    if (last === undefined || r.rows.length < BATCH) break;
+    at = n(last.seq);
+  }
+  return covering;
+}
+
 /** What the first step of an export settles: its manifest line and the bounds of the rest. */
 export interface ExportStart {
   /** The manifest, as its line (with `\n`). */
@@ -247,7 +286,7 @@ export async function exportStart(tx: ReadTx, params: ExportParams): Promise<Exp
     saveslot_export: slots.length > 0 ? 2 : 1,
     ...(slots.length > 0 ? { slot_deletions: slots } : {}),
     tenant_id: tenantId,
-    event_format: 1,
+    event_format: await coveringVersion(tx, after, upto),
     restore_count: restoreCount,
     ...(after > 0 ? { after } : {}),
     upto,

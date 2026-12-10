@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FORMAT_VERSIONS } from "./header.ts";
+import { EVENT_FORMAT, FORMAT_VERSIONS } from "./header.ts";
 import {
   CHECKED_SHAPES,
   headerCheck,
@@ -83,8 +83,9 @@ const renamed = {
   header: head("principal.renamed", 3),
   blocks: { ctx, principal: { principal: CONN }, name: { name: "desk" } },
 };
+// Added after 0.3.x: its first `v` is 2, the event format version that introduces it (§1.6).
 const scopeChanged = {
-  header: head("principal.scope_changed", 5),
+  header: { ...head("principal.scope_changed", 5), v: 2 },
   blocks: { ctx, principal: { principal: CONN, scopes: ["saveslot.read"], slots: [SLOT_A] } },
 };
 const revoked = {
@@ -401,6 +402,43 @@ describe("parseEvent: strict parsing (§1.6)", () => {
     const unknownType = withHeader(revoked, { type: "principal.suspended", v: 2 });
     expect(parse(unknownType)).toMatchObject({ ok: false, kind: "invalid" });
     expect(headerCheck(unknownType.header)).toBe("invalid");
+    // principal.scope_changed starts at 2: there is no v = 1 of it.
+    expect(issues(parse(withHeader(scopeChanged, { v: 1 })))).toEqual([
+      "header.v: unknown format version",
+    ]);
+  });
+
+  it("an unknown type at a v above the highest event format version: unknown_version, looking at type and v only (§1.6)", () => {
+    const newer = {
+      ok: false,
+      kind: "unknown_version",
+      issues: ["header.v: newer than this format"],
+    };
+    const above = EVENT_FORMAT + 1;
+    const later = withHeader(revoked, { type: "principal.suspended", v: above });
+    expect(parse(later)).toEqual(newer);
+    expect(headerCheck(later.header)).toBe("unknown_version");
+    // The rest of the header and the blocks are not looked at: a newer version may add optional
+    // header fields, and its blocks are not known here.
+    const odd = {
+      header: { type: "principal.suspended", v: above + 5, extra: 1 },
+      blocks: { x: 1 },
+    };
+    expect(parse(odd)).toEqual(newer);
+    expect(headerCheck(odd.header)).toBe("unknown_version");
+    // Not a newer kernel's: a v at or below the highest version, a v that is no integer, a type that
+    // is not a string.
+    for (const patch of [
+      { type: "principal.suspended", v: EVENT_FORMAT },
+      { type: "principal.suspended", v: 1 },
+      { type: "principal.suspended", v: String(above) },
+      { type: "principal.suspended", v: above + 0.5 },
+      { type: 7, v: above },
+      { type: null, v: above },
+    ]) {
+      expect(parse(withHeader(revoked, patch))).toMatchObject({ ok: false, kind: "invalid" });
+      expect(headerCheck(withHeader(revoked, patch).header)).toBe("invalid");
+    }
   });
 
   it("rejects an unknown event type", () => {
@@ -797,13 +835,16 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     );
     for (const s of [genesis, imported, registered, renamed, slotRemoved])
       expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
-    // The types with a version 2 (principal.revoked for a restore's revocation; for the two
-    // deletion events, a whole slot's deletion form, §5.9): the table says so.
+    expect(parse(withHeader(scopeChanged, { v: 3 }))).toMatchObject({ kind: "unknown_version" });
+    // The types with a version 2 (principal.scope_changed from its start; principal.revoked for a
+    // restore's revocation; for the two deletion events, a whole slot's deletion form, §5.9): the
+    // table says so.
     expect(
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(2))
         .map(([t]) => t),
     ).toEqual([
+      "principal.scope_changed",
       "principal.revoked",
       "slot.policy_set",
       "schema.compiled",

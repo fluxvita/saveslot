@@ -20,6 +20,7 @@ import {
   TRIGGERS,
 } from "./enums.ts";
 import {
+  EVENT_FORMAT,
   FORMAT_VERSIONS,
   HEADER_FIELDS,
   HEADER_RULES,
@@ -38,8 +39,9 @@ export type ParseResult =
   /** Not a valid event: the reasons, by position (`header.<field>` or a block path). */
   | { readonly ok: false; readonly kind: "invalid"; readonly issues: readonly string[] }
   /**
-   * An event of a known type at a format version newer than this one knows (§1.6): written by a
-   * newer kernel. Nothing else of it is checked, since that version's shapes are not known here.
+   * An event a newer kernel wrote (§1.6): a known type at a format version newer than this one
+   * knows, or an unknown type at a `v` above the highest event format version (§1.7). Nothing else
+   * of it is checked, since that version's shapes are not known here.
    */
   | { readonly ok: false; readonly kind: "unknown_version"; readonly issues: readonly string[] };
 /** Valid as far as checked, but a block's shape has no checker yet. */
@@ -203,8 +205,8 @@ export function isEventHeader(h: unknown): boolean {
 }
 
 /**
- * Like {@link isEventHeader}, telling apart a header of a known type at a format version newer than
- * this one knows (§1.6, `unknown_version`) from one not of the format in another way (`invalid`).
+ * Like {@link isEventHeader}, telling apart a header a newer kernel wrote (§1.6, `unknown_version`:
+ * see {@link parseEvent}) from one not of the format in another way (`invalid`).
  */
 export function headerCheck(h: unknown): "ok" | "unknown_version" | "invalid" {
   if (newerVersion(h as Json)) return "unknown_version";
@@ -213,16 +215,21 @@ export function headerCheck(h: unknown): "ok" | "unknown_version" | "invalid" {
 }
 
 /**
- * Whether `h` is the header of a known event type at a format version above every one this format
- * lists for the type (§1.6, FORMAT_VERSIONS): an event a newer kernel wrote. A `v` that is no
- * integer, or below the type's first version, is a malformed header, not a newer one.
+ * Whether `h` is the header of an event a newer kernel wrote (§1.6 "Which of the two it stopped on"):
+ * a known type at a `v` above every format version this format lists for it (FORMAT_VERSIONS), or
+ * a `type` that is a string this format does not know at a `v` above the highest event format
+ * version (§1.7, EVENT_FORMAT). Only `type` and `v` are looked at: a newer version may have added
+ * optional header fields. A `v` that is no integer, below the type's first version, or for an
+ * unknown type not above the highest event format version, is a malformed header, not a newer one.
  */
 function newerVersion(h: Json): boolean {
   if (!isObject(h)) return false;
   const t = h["type"];
-  if (!(EVENT_TYPES as readonly Json[]).includes(t)) return false;
   const v = h["v"];
-  return isEventInteger(v) && (v as number) > Math.max(...FORMAT_VERSIONS[t as EventType]);
+  if (!isEventInteger(v)) return false;
+  if ((EVENT_TYPES as readonly Json[]).includes(t))
+    return (v as number) > Math.max(...FORMAT_VERSIONS[t as EventType]);
+  return typeof t === "string" && (v as number) > EVENT_FORMAT;
 }
 
 function parseHeader(h: Json, issues: Issues): EventType | undefined {

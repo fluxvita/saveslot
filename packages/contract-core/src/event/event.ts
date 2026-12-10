@@ -56,7 +56,11 @@ export interface ExportManifest {
   readonly saveslot_export: 1 | 2;
   /** Current tenant ID: from the latest `tenant.genesis` or `tenant.imported`. */
   readonly tenant_id: TenantId;
-  readonly event_format: 1;
+  /**
+   * The lowest event format version covering every event in this file (§1.7, §8): the highest one
+   * any of them belongs to; 1 for a segment with no event.
+   */
+  readonly event_format: number;
   readonly restore_count: number;
   /** Continuation files only: the file holds events with `seq` greater than this. */
   readonly after?: Seq;
