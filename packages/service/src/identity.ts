@@ -138,6 +138,13 @@ export interface IdentityProvider {
     o?: { readonly client?: string },
   ): Promise<IdentityResponse>;
   /**
+   * Ends this browser's login, as its sign-out does (02-architecture «退出登录»): the login deleted
+   * and what it issued voided, in one transaction; nothing when the browser has none. Gives the
+   * cookies that clear it from the browser. The authorization page's "use another account" calls
+   * it before sending the browser to sign in again (05-surfaces §15).
+   */
+  endLogin(req: IdentityRequest): Promise<readonly SetCookie[]>;
+  /**
    * The paths the provider answers. The server reads a request's form body only for these (a body
    * can be read once: another route's, such as the token endpoint's, is left alone) and calls
    * `handle` only with them.

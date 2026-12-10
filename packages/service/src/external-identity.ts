@@ -452,6 +452,32 @@ export class ExternalIdentity implements IdentityProvider {
     };
   }
 
+  /**
+   * Ends this browser's login on this server, as a sign-out of its one login does: the account's row
+   * locked (the order a session's issuing keeps), the login deleted, the authorization server's
+   * voiding by (user, login). The platform's own session is the platform's: it is not ended here.
+   */
+  async endLogin(req: IdentityRequest): Promise<readonly SetCookie[]> {
+    const cookie = req.cookies.get(this.#loginCookie);
+    if (cookie !== undefined) {
+      const at = iso(this.#now());
+      await this.#db.write(async (tx) => {
+        const l = await tx.query<{ id: string; user_id: string }>(
+          "SELECT id, user_id FROM external_logins WHERE cookie_hash = $1",
+          [hashOf(cookie)],
+        );
+        const login = l.rows[0];
+        if (login === undefined) return;
+        await tx.query("SELECT 1 FROM external_users WHERE user_id = $1 FOR UPDATE", [
+          login.user_id,
+        ]);
+        await tx.query("DELETE FROM external_logins WHERE id = $1", [login.id]);
+        await voidLoginGrants(tx, login.user_id as UserId, { login: login.id }, at);
+      });
+    }
+    return [this.#cookie(this.#loginCookie, "", 0)];
+  }
+
   async beginLogin(
     _req: IdentityRequest,
     returnTo: string,

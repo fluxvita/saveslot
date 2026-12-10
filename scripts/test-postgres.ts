@@ -55,6 +55,8 @@ export const TESTED = [
   // `saveslot server start`: the process, and the contract tests over it.
   "packages/daemon/src/run-server.test.ts",
   "packages/daemon/src/server-contract.test.ts",
+  // The external login from the authorization request to the code, and "use another account".
+  "packages/daemon/src/server-external-sign-in.test.ts",
   // Two processes of one build on one tenant, the newer upgrading its storage format, over HTTP.
   "packages/daemon/src/tenant-format-two-processes.test.ts",
   // A tenant's failed storage format upgrade backing off in the server, over HTTP.

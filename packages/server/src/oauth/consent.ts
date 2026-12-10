@@ -215,6 +215,10 @@ button.primary:active,.handoff:not(.denied) .actions a:active{background:#cf972b
 .actions a .arrow{flex:none;transition:transform .16s cubic-bezier(.16,1,.3,1)}
 .actions a:hover .arrow{transform:translateX(2px)}
 form.sent button{opacity:.6;cursor:progress}
+.switch{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+button.link{padding:0;font-size:13px;font-weight:600;color:#8a5a08;background:none;box-shadow:none;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+button.link:hover{color:#161a2b;box-shadow:none}
+button.link:active{background:none}
 .handoff{display:flex;flex-direction:column}
 .handoff h1{margin:0 0 14px}
 .status{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;margin-bottom:12px;animation:pop .26s cubic-bezier(.16,1,.3,1)}
@@ -286,11 +290,13 @@ export function errorPage(
   t: OAuthTexts,
   status: number,
   message: string,
+  cookies: readonly SetCookie[] = [],
 ): number {
   return sendPage(
     res,
     status,
     page(t, `<h1>${escapeHtml(t.errorTitle)}</h1><p class="sub">${escapeHtml(message)}</p>`),
+    cookies,
   );
 }
 
@@ -346,6 +352,28 @@ export function handOff(
       approved ? "OK" : "",
       `<meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${to}">`,
     ),
+  );
+}
+
+/**
+ * The answer to "use another account": the sign-in ended (`cookies` clear it), a page that moves on
+ * to `location`, a path of this service, by a refresh. Not a redirect: every redirect after a form's
+ * answer is checked against the page's `form-action`, and the sign-in the next request starts may
+ * send the browser to the platform's login address, another origin.
+ */
+function moveOn(
+  res: ServerResponse,
+  t: OAuthTexts,
+  location: string,
+  cookies: readonly SetCookie[],
+): number {
+  const to = escapeHtml(location);
+  const body = `<div class="handoff" role="status"><h1>${escapeHtml(t.switching)}</h1><div class="fallback"><div><div class="actions"><a href="${to}">${escapeHtml(t.switchingLink)}${ARROW_ICON}</a></div></div></div></div>`;
+  return sendPage(
+    res,
+    200,
+    page(t, body, t.title, "", `<meta http-equiv="refresh" content="0;url=${to}">`),
+    cookies,
   );
 }
 
@@ -415,6 +443,178 @@ interface Shown {
   readonly nameProblem?: boolean;
   /** 200 when not given. */
   readonly status?: number;
+  /** The client's `login_hint`, when it is not the account signed in (`hintOf`). */
+  readonly hint?: string;
+  /** Cookies the page's answer sets too: a used `prompt=login` marker taken out. */
+  readonly cookies?: readonly SetCookie[];
+}
+
+/** The longest `login_hint` the page says anything of. */
+const HINT_MAX = 128;
+
+/**
+ * Characters a `login_hint` the page shows may not hold: controls, line and paragraph separators,
+ * and every format character (`Cf`: bidirectional controls, zero-width characters, the soft hyphen,
+ * tags), which would let the hint read as the signed-in account's name while not being it.
+ */
+const HINT_REFUSED = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+/** More combining marks in a row than any script's writing stacks on one letter. */
+const MARK_RUN = /\p{M}{4,}/u;
+
+/**
+ * The request's `login_hint` when the page should say it is not the account signed in (05 §15):
+ * read only to compare with `name`, never sent anywhere. Undefined when there is none, when it is
+ * that account (case and surrounding space aside), or when it is longer than `HINT_MAX`, holds a
+ * character of `HINT_REFUSED` or a run of four combining marks or more: the page does not show it.
+ */
+export function hintOf(query: URLSearchParams, name: string): string | undefined {
+  const hint = query.get("login_hint")?.trim();
+  if (hint === undefined || hint === "" || [...hint].length > HINT_MAX) return undefined;
+  if (HINT_REFUSED.test(hint) || MARK_RUN.test(hint)) return undefined;
+  return hint.toLowerCase() === name.trim().toLowerCase() ? undefined : hint;
+}
+
+/** How long a `prompt=login` request waits for its new sign-in: as long as the sign-in's own state. */
+const REAUTH_SECONDS = 10 * 60;
+/** The cookie that carries the `prompt=login` requests' one-time markers through their sign-ins. */
+const REAUTH_COOKIE = "saveslot_reauth";
+/**
+ * The most markers the cookie keeps, the newest first: requests of one browser waiting for their
+ * sign-ins at the same time (two connectors added together), without letting a client that sends a
+ * browser through many requests grow the cookie without bound.
+ */
+const REAUTH_MAX = 4;
+/** Hex characters of the request's hash an entry is looked up by. */
+const REAUTH_KEY = 16;
+
+/**
+ * What a `prompt=login` marker is bound to: the login the browser had when the request came (its
+ * `session` hashed, `-` for none), and the request. A marker of one request cannot be used for
+ * another, and a marker whose recorded login was altered is not found.
+ */
+function reauthBinding(before: string, query: string): string {
+  return `reauth ${before} ${tokenHash(query)}`;
+}
+
+/** One request's entry in the cookie: its marker, the login it recorded, the key it is found by. */
+interface ReauthEntry {
+  readonly marker: string;
+  readonly before: string;
+  readonly key: string;
+}
+
+/** The key a request's entry is found by: the start of its hash, which is all the lookup needs. */
+function reauthKey(query: string): string {
+  return tokenHash(query).slice(0, REAUTH_KEY);
+}
+
+function reauthName(ctx: ConsentContext): string {
+  return ctx.deps.external.startsWith("https://") ? `__Host-${REAUTH_COOKIE}` : REAUTH_COOKIE;
+}
+
+/** The entries the browser brought, `marker.before.key` apart by `~`; one not of that shape is left out. */
+function reauthEntries(ctx: ConsentContext, ident: IdentityRequest): ReauthEntry[] {
+  const out: ReauthEntry[] = [];
+  for (const part of (ident.cookies.get(reauthName(ctx)) ?? "").split("~")) {
+    const [marker, before, key, ...rest] = part.split(".");
+    if (marker === undefined || before === undefined || key === undefined || rest.length > 0) {
+      continue;
+    }
+    if (marker !== "" && before !== "" && key.length === REAUTH_KEY) {
+      out.push({ marker, before, key });
+    }
+  }
+  return out.slice(0, REAUTH_MAX);
+}
+
+/** The cookie holding `entries`; cleared when there are none. */
+function reauthCookie(ctx: ConsentContext, entries: readonly ReauthEntry[]): SetCookie {
+  return {
+    name: reauthName(ctx),
+    value: entries.map((e) => `${e.marker}.${e.before}.${e.key}`).join("~"),
+    maxAgeSeconds: entries.length === 0 ? 0 : REAUTH_SECONDS,
+    path: "/",
+    secure: ctx.deps.external.startsWith("https://"),
+  };
+}
+
+/**
+ * A `prompt=login` request back from its sign-in (05 §15): `new` when the browser brings the
+ * request's marker and a login other than the one it had when the request came, `same` when it
+ * brings the marker and still that login (the sign-in did not happen), `none` when it brings no
+ * marker of this request, used or expired ones included. Only this request's entry is looked at,
+ * so other requests' markers waiting in the same cookie are neither used nor lost; that entry is
+ * used and taken out either way (`left`: the entries to keep, `cookie` when they changed). Every
+ * sign-in makes a new login with a new random ID, so a login other than the one recorded is one
+ * that began after the request; the browser holds one login cookie at a time.
+ */
+async function reauthOf(
+  ctx: ConsentContext,
+  entries: readonly ReauthEntry[],
+  session: string,
+  query: string,
+  now: string,
+): Promise<{ verdict: "new" | "same" | "none"; left: ReauthEntry[]; cookie?: SetCookie }> {
+  const key = reauthKey(query);
+  const mine = entries.find((e) => e.key === key);
+  if (mine === undefined) return { verdict: "none", left: [...entries] };
+  const left = entries.filter((e) => e.key !== key);
+  const cookie = reauthCookie(ctx, left);
+  if (
+    !(await ctx.deps.store.useForm(tokenHash(mine.marker), reauthBinding(mine.before, query), now))
+  ) {
+    return { verdict: "none", left, cookie };
+  }
+  return { verdict: mine.before === tokenHash(session) ? "same" : "new", left, cookie };
+}
+
+/**
+ * A new `prompt=login` marker for this request, kept until its sign-in comes back; the cookie with
+ * it first, before the other requests' entries (`kept`, an older entry of this request left out),
+ * the oldest dropped past `REAUTH_MAX`.
+ */
+async function newReauth(
+  ctx: ConsentContext,
+  kept: readonly ReauthEntry[],
+  session: string | undefined,
+  query: string,
+  now: string,
+): Promise<SetCookie> {
+  const marker = randomBytes(32).toString("base64url");
+  const before = session === undefined ? "-" : tokenHash(session);
+  await ctx.deps.store.putForm(
+    tokenHash(marker),
+    reauthBinding(before, query),
+    new Date(Date.parse(now) + REAUTH_SECONDS * 1000).toISOString(),
+  );
+  const key = reauthKey(query);
+  return reauthCookie(
+    ctx,
+    [{ marker, before, key }, ...kept.filter((e) => e.key !== key)].slice(0, REAUTH_MAX),
+  );
+}
+
+/** `r` with `cookie` set too; a status answer, which sets none, as it is. */
+function withCookie(r: IdentityResponse, cookie: SetCookie): IdentityResponse {
+  if (r.kind === "status") return r;
+  return { ...r, cookies: [...(r.cookies ?? []), cookie] };
+}
+
+/** What `/oauth/authorize` does for the request's `prompt` (05 §15). */
+export type Prompt =
+  | { readonly none: true }
+  | { readonly none: false; readonly login: boolean }
+  | "invalid";
+
+/**
+ * The request's `prompt` (OpenID Connect Core §3.1.2.1), the first one given: values apart by
+ * spaces; `none` with any other is `invalid`; a value it does not know is left aside. `consent` and
+ * `select_account` change nothing: the consent page is always shown, with its "use another account".
+ */
+export function promptOf(query: URLSearchParams): Prompt {
+  const values = new Set((query.get("prompt") ?? "").split(" ").filter((v) => v !== ""));
+  if (values.has("none")) return values.size === 1 ? { none: true } : "invalid";
+  return { none: false, login: values.has("login") };
 }
 
 /** A known app's notice as HTML: every character escaped, its one link the only markup. */
@@ -512,13 +712,16 @@ async function consentPage(
     '<div class="actions">',
     `<button type="submit" class="primary" name="decision" value="allow" data-busy="${escapeHtml(r.client.builtIn ? t.allowingCli : t.allowing)}">${escapeHtml(r.client.builtIn ? t.allowCli : t.allow)}</button>`,
     `<button type="submit" name="decision" value="deny">${escapeHtml(t.deny)}</button>`,
-    "</div></form>",
+    "</div>",
+    // After the answers, so that Enter still gives "allow"; sent without the name's check.
+    `<p class="fine switch">${s.hint === undefined ? "" : `<span>${escapeHtml(t.hintDiffers(s.hint))}</span>`}<button type="submit" class="link" name="decision" value="switch" formnovalidate>${escapeHtml(t.switchAccount)}</button></p>`,
+    "</form>",
   );
   return sendPage(
     res,
     s.status ?? 200,
     page(t, parts.join("\n"), t.title, "OK?"),
-    [],
+    s.cookies ?? [],
     [],
     redirectSource(r.redirectUri),
   );
@@ -567,6 +770,17 @@ export async function handleAuthorize(
     );
   }
   const r = checked;
+  // Read on the request that shows a page; an answer comes from a page shown already.
+  const prompt: Prompt =
+    req.method === "GET" ? promptOf(url.searchParams) : { none: false, login: false };
+  // The client's redirect URI checked: what is wrong with `prompt` goes back to it, as OIDC gives.
+  const refuse = (error: string, cookies: readonly SetCookie[] = []) =>
+    redirect(
+      res,
+      redirectWith(r.redirectUri, { error, state: r.state, iss: ctx.deps.external }),
+      cookies,
+    );
+  if (prompt === "invalid") return refuse("invalid_request");
 
   const form = req.method === "POST" ? await readForm(req) : undefined;
   const ident: IdentityRequest = {
@@ -581,19 +795,45 @@ export async function handleAuthorize(
   const who = await ctx.identity.currentUser(ident);
   // A login that ends before a code could be redeemed would give a code that fails at the token
   // endpoint: sign in again first, on GET and on the answer alike.
-  if (who === undefined || Date.parse(who.expiresAt) - Date.parse(now) < CODE_SECONDS * 1000) {
+  const signedIn =
+    who !== undefined && Date.parse(who.expiresAt) - Date.parse(now) >= CODE_SECONDS * 1000;
+  // `none`: no page. A sign-in would be needed, or else the consent, which is always asked.
+  if (prompt.none) return refuse(signedIn ? "consent_required" : "login_required");
+  // `login`: a login the browser had when the request came is not used. The way back is the same
+  // request, `prompt` and all; a one-time marker the request sets tells it, on its return, from a
+  // first arrival, and the consent page is shown only under a login that began after the request.
+  // Each `prompt=login` request has its own entry in the cookie, so requests waiting at once do
+  // not use or overwrite each other's markers.
+  const entries = prompt.login ? reauthEntries(ctx, ident) : [];
+  const reauth =
+    prompt.login && signedIn
+      ? await reauthOf(ctx, entries, who.session, query, now)
+      : { verdict: "none" as const, left: entries };
+  const used = reauth.cookie === undefined ? [] : [reauth.cookie];
+  // Back without a new login: the re-authentication OIDC asks for could not be done.
+  if (reauth.verdict === "same") {
+    return refuse("login_required", used);
+  }
+  if (who === undefined || !signedIn || (prompt.login && reauth.verdict !== "new")) {
+    const begun = await ctx.identity.beginLogin(ident, returnTo, { client: r.client.id });
     return identityResponse(
       res,
-      await ctx.identity.beginLogin(ident, returnTo, { client: r.client.id }),
+      prompt.login
+        ? withCookie(begun, await newReauth(ctx, reauth.left, who?.session, query, now))
+        : begun,
     );
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
-    return errorPage(res, t, 403, t.errors.user);
+    return errorPage(res, t, 403, t.errors.user, used);
   }
   const tenant = await ctx.deps.control.tenantOf(who.user);
   if (tenant === undefined || tenant.state !== "active") {
-    return errorPage(res, t, 403, t.errors.tenant);
+    return errorPage(res, t, 403, t.errors.tenant, used);
   }
+
+  // The client's `login_hint`, said on the page when it is not this account; sent nowhere.
+  const shownHint = hintOf(url.searchParams, who.name);
+  const hint = shownHint === undefined ? {} : { hint: shownHint };
 
   if (req.method === "GET") {
     return consentPage(ctx, res, t, {
@@ -601,6 +841,8 @@ export async function handleAuthorize(
       query,
       userName: who.name,
       session: who.session,
+      ...hint,
+      cookies: used,
       ...(r.client.builtIn
         ? {}
         : {
@@ -633,6 +875,7 @@ export async function handleAuthorize(
       query,
       userName: who.name,
       session: who.session,
+      ...hint,
       ...(r.client.builtIn
         ? {}
         : {
@@ -647,8 +890,16 @@ export async function handleAuthorize(
     });
   }
   const decision = form.getAll("decision");
-  if (decision.length !== 1 || (decision[0] !== "allow" && decision[0] !== "deny")) {
+  if (
+    decision.length !== 1 ||
+    (decision[0] !== "allow" && decision[0] !== "deny" && decision[0] !== "switch")
+  ) {
     return errorPage(res, t, 400, t.errors.form);
+  }
+  if (decision[0] === "switch") {
+    // "Use another account": this sign-in ends, and the same request starts a new one; nothing
+    // goes back to the client.
+    return moveOn(res, t, returnTo, await ctx.identity.endLogin(ident));
   }
   if (decision[0] === "deny") {
     return handOff(
@@ -680,6 +931,7 @@ export async function handleAuthorize(
         query,
         userName: who.name,
         session: who.session,
+        ...hint,
         name: wanted,
         ticked: given,
         problem,
