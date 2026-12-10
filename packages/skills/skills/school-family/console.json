@@ -1,0 +1,41 @@
+{
+  "name": {
+    "en": "School Parent Organizer",
+    "zh-CN": "上学事务助手"
+  },
+  "summary": {
+    "en": "Turn school emails into a plan for dates, deadlines and who does what",
+    "zh-CN": "把学校邮件整理成活动、截止日期和家长分工"
+  },
+  "category": "family",
+  "tags": ["family"],
+  "regions": ["global"],
+  "opener": {
+    "en": "I want to use SaveSlot for School Parent Organizer. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「上学事务助手」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Parents juggling school messages, after-school activities and pickup for one or more children.",
+      "zh-CN": "要同时跟进学校通知、课外班和接送的家长，尤其是多孩家庭"
+    }
+  ],
+  "examples": [
+    {
+      "en": "In Gmail, find school and club messages about my children from the last 30 days. Save the relevant notices, events and action items in School Parent Organizer. Keep the original email links. Show what is due, who is responsible and what I still need to confirm.",
+      "zh-CN": "在 Gmail 找出过去 30 天与我家孩子有关的学校和课外班邮件。把通知、活动和家长待办整理到「上学事务助手」，保留原邮件链接。列出截止时间、负责人和还需要我确认的事项。"
+    },
+    {
+      "en": "What do the children need to bring tomorrow? Include any special pickups.",
+      "zh-CN": "明天两个孩子分别要带什么，有没有特别的接送安排"
+    },
+    {
+      "en": "What forms or payments are still due this week? Show the original notices.",
+      "zh-CN": "这周还有哪些没签字或缴费的事？带上原通知"
+    },
+    {
+      "en": "When is the field trip now, and what changed?",
+      "zh-CN": "郊游最后改到哪天了？后来改了什么"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "name": {
+    "en": "Fitness Log",
+    "zh-CN": "健康管理"
+  },
+  "summary": {
+    "en": "Body and diet health in one Slot. Devices sync what they measure; you tell your AI the rest.",
+    "zh-CN": "身体与饮食健康放在一个 Slot。设备同步测到的数据，其余的跟 Agent 说一句就记下"
+  },
+  "category": "personal",
+  "tags": ["health"],
+  "opener": {
+    "en": "I want to look after my body and diet with SaveSlot. Set one up from this template guide and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 管好自己的身体和饮食。照这份模板说明帮我建一个，一步步带我弄好：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Losing or gaining weight, with meals and workouts in one place",
+      "zh-CN": "减脂或增肌，饮食和运动记在一起"
+    },
+    {
+      "en": "Sleeping better, with what the watch or ring measures",
+      "zh-CN": "改善睡眠，结合手表或戒指测到的数据"
+    },
+    {
+      "en": "Keeping an eye on blood pressure or blood sugar",
+      "zh-CN": "关注血压或血糖"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Lunch was a bowl of beef noodles",
+      "zh-CN": "午饭吃了一碗牛肉面"
+    },
+    {
+      "en": "Ran 5 km this morning, 28 minutes",
+      "zh-CN": "早上跑了 5 公里，用时 28 分钟"
+    },
+    {
+      "en": "Weighed 70.2 kg today",
+      "zh-CN": "今天称了 70.2 公斤"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Solo Business CRM",
+    "zh-CN": "个人生意 CRM"
+  },
+  "summary": {
+    "en": "Contacts, deals and follow-ups for one-person businesses. Know who to contact today, which deal is stuck and where each conversation left off.",
+    "zh-CN": "一个人做生意的客户、商机与跟进。知道今天该联系谁、哪笔商机停住了、上次聊到哪里"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Solo Business CRM. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「个人生意 CRM」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Independent consultants, freelancers, solo sales people and small service providers.",
+      "zh-CN": "独立顾问、自由职业者、个人销售和小型服务商"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Just had a call with Li at ABC. They want a CNY 50,000 AI project; I owe them a proposal next Tuesday.",
+      "zh-CN": "刚跟 ABC 公司的李总通完电话，他们想做一个 5 万元的 AI 项目，我下周二要发正式方案"
+    },
+    {
+      "en": "Which five clients should I follow up with today, and why?",
+      "zh-CN": "今天我最应该跟进哪 5 个客户？为什么？"
+    },
+    {
+      "en": "Find deals with no progress for 14 days and draft a different follow-up for each.",
+      "zh-CN": "找出 14 天没有推进的商机，按各自情况帮我起草跟进邮件"
+    }
+  ]
+}

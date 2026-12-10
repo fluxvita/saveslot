@@ -11,6 +11,7 @@ import {
   ENTRY,
   ENTRY_HOMEPAGE,
   FILES,
+  filesOf,
   HOMEPAGE,
   homepageOf,
   INTERNAL_NOTE,
@@ -228,7 +229,14 @@ describe("release set", () => {
     expect(OWN_LINES).toEqual({
       [CORE]: "connector-core",
       "@fluxvita/saveslot-connector-ts": "connector-ts",
+      "@fluxvita/saveslot-skills": "skills",
     });
+  });
+
+  it("ships the official skills' packages beside their build, and no other package anything more", () => {
+    expect(filesOf("@fluxvita/saveslot-skills", true)).toEqual([...OWN_LINE_FILES, "skills"]);
+    expect(filesOf(CORE, true)).toEqual(OWN_LINE_FILES);
+    expect(filesOf(KERNEL, false)).toEqual(FILES);
   });
 
   it("reports a package on its own line that is private, in the fixed group, or depended on by it", () => {

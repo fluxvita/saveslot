@@ -1,0 +1,69 @@
+{
+  "name": "competitor_changes",
+  "kind": "base",
+  "description": "Competitor changes. One row per change, on the day you found it; the day it happened may be unknown. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "found"
+  },
+  "fields": [
+    {
+      "name": "found",
+      "type": "date",
+      "description": "Found",
+      "required": true
+    },
+    {
+      "name": "competitor",
+      "type": "ref",
+      "description": "Competitor",
+      "ref": {
+        "table": "competitors",
+        "target": "row"
+      }
+    },
+    {
+      "name": "type",
+      "type": "text",
+      "description": "Type"
+    },
+    {
+      "name": "what_changed",
+      "type": "text",
+      "description": "What changed",
+      "required": true
+    },
+    {
+      "name": "before",
+      "type": "text",
+      "description": "Before"
+    },
+    {
+      "name": "after",
+      "type": "text",
+      "description": "After"
+    },
+    {
+      "name": "happened",
+      "type": "date",
+      "description": "Happened"
+    },
+    {
+      "name": "evidence",
+      "type": "text",
+      "description": "Evidence"
+    },
+    {
+      "name": "importance",
+      "type": "enum",
+      "description": "Importance",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "verification",
+      "type": "enum",
+      "description": "Verification",
+      "values": ["unverified", "single_source", "confirmed", "disputed"]
+    }
+  ]
+}

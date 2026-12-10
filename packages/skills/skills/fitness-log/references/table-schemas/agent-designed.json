@@ -1,0 +1,43 @@
+{
+  "name": "meals",
+  "kind": "base",
+  "description": "Meals, as the person tells them. One row per meal, snack or drink. Made from the conversation: this person wanted protein per meal and how full they felt.",
+  "time": { "type": "event", "field": "eaten_at" },
+  "fields": [
+    {
+      "name": "eaten_at",
+      "type": "zoned_datetime",
+      "description": "Eaten at (00:00 if day only)",
+      "required": true
+    },
+    {
+      "name": "date",
+      "type": "date",
+      "description": "The local day it counts for",
+      "required": true
+    },
+    {
+      "name": "meal",
+      "type": "enum",
+      "values": ["breakfast", "lunch", "dinner", "snack", "drink"],
+      "description": "Meal"
+    },
+    { "name": "original", "type": "text", "description": "What the person said" },
+    { "name": "food", "type": "text", "description": "Food" },
+    { "name": "energy", "type": "quantity", "unit": "kcal", "min": 0, "description": "Energy" },
+    { "name": "protein", "type": "quantity", "unit": "g", "min": 0, "description": "Protein" },
+    {
+      "name": "basis",
+      "type": "enum",
+      "values": ["label", "stated", "estimated"],
+      "description": "Where the numbers come from"
+    },
+    {
+      "name": "fullness",
+      "type": "integer",
+      "min": 1,
+      "max": 5,
+      "description": "How full afterwards (1–5)"
+    }
+  ]
+}

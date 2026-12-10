@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Influencer Collabs",
+    "zh-CN": "达人合作投放"
+  },
+  "summary": {
+    "en": "Run paid influencer collaborations on your own: every influencer once, every collab with its quote, deliverables, post date and next follow-up. Know who to chase today and who is worth booking again.",
+    "zh-CN": "一个人管好付费达人投放：每位达人只存一次，每次合作单独记下报价、交付内容、发布日期和下次跟进；知道今天该催谁、下一轮值得再约谁"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Influencer Collabs. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「达人合作投放」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "In-house influencer marketers working solo and freelance influencer managers running paid collabs for brands.",
+      "zh-CN": "独自负责达人投放的品牌营销专员，以及替品牌做付费合作的独立达人投放顾问"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Alice replied: USD 300 for two Reels, posting next Friday. Update it and remind me to check the script on Tuesday.",
+      "zh-CN": "Alice 回复了，报价 300 美金，两条 Reel，下周五发；帮我更新一下，下周二提醒我确认脚本"
+    },
+    {
+      "en": "Who do I need to chase today, and what is posting this week?",
+      "zh-CN": "今天该催谁？这周有哪些内容要发布？"
+    },
+    {
+      "en": "I have USD 2,000 next month for about 10 beauty influencers. Shortlist people from past collabs and say why.",
+      "zh-CN": "下个月有 2000 美金预算，想做 10 位美妆达人，结合过去的合作帮我筛一份名单并说明理由"
+    }
+  ]
+}

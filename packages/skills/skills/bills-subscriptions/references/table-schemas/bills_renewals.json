@@ -1,0 +1,87 @@
+{
+  "name": "bills_renewals",
+  "kind": "base",
+  "description": "Bills & renewals. One row per subscription, trial, bill or card payment, with the next charge and the last day to act. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "together": [["amount", "currency"]],
+  "fields": [
+    {
+      "name": "name",
+      "type": "text",
+      "description": "Name",
+      "required": true
+    },
+    {
+      "name": "type",
+      "type": "enum",
+      "description": "Type",
+      "values": ["subscription", "trial", "bill", "card_payment", "insurance", "other"]
+    },
+    {
+      "name": "category",
+      "type": "text",
+      "description": "Category"
+    },
+    {
+      "name": "amount",
+      "type": "decimal",
+      "description": "Amount",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "frequency",
+      "type": "enum",
+      "description": "Frequency",
+      "values": ["weekly", "monthly", "quarterly", "yearly", "one_time", "other"]
+    },
+    {
+      "name": "next_payment",
+      "type": "date",
+      "description": "Next payment"
+    },
+    {
+      "name": "act_by",
+      "type": "date",
+      "description": "Act by"
+    },
+    {
+      "name": "auto_pay",
+      "type": "boolean",
+      "description": "Auto-pay"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["active", "trial", "paused", "cancelled", "ended"]
+    },
+    {
+      "name": "to_do",
+      "type": "text",
+      "description": "To do"
+    },
+    {
+      "name": "payment_method",
+      "type": "text",
+      "description": "Payment method"
+    },
+    {
+      "name": "manage_link",
+      "type": "text",
+      "description": "Manage or cancel"
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source"
+    }
+  ]
+}

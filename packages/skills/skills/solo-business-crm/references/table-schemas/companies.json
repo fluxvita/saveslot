@@ -1,0 +1,36 @@
+{
+  "name": "companies",
+  "kind": "base",
+  "description": "Companies. Organizations behind your contacts and deals, one row each. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "name",
+      "type": "text",
+      "description": "Company",
+      "required": true
+    },
+    {
+      "name": "website",
+      "type": "text",
+      "description": "Website"
+    },
+    {
+      "name": "industry",
+      "type": "text",
+      "description": "Industry"
+    },
+    {
+      "name": "size",
+      "type": "text",
+      "description": "Size"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes"
+    }
+  ]
+}

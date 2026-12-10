@@ -1,0 +1,59 @@
+{
+  "name": "payments_actions",
+  "kind": "base",
+  "description": "Payments & actions. What happened to a bill: one row per payment, cancellation or other action. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "date"
+  },
+  "together": [["amount", "currency"]],
+  "fields": [
+    {
+      "name": "date",
+      "type": "date",
+      "description": "Date",
+      "required": true
+    },
+    {
+      "name": "item",
+      "type": "ref",
+      "description": "Item",
+      "ref": {
+        "table": "bills_renewals",
+        "target": "row"
+      }
+    },
+    {
+      "name": "event",
+      "type": "text",
+      "description": "Event"
+    },
+    {
+      "name": "amount",
+      "type": "decimal",
+      "description": "Amount",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "result",
+      "type": "text",
+      "description": "Result"
+    },
+    {
+      "name": "evidence",
+      "type": "text",
+      "description": "Evidence"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes"
+    }
+  ]
+}

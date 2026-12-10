@@ -1,0 +1,56 @@
+{
+  "name": "tasks",
+  "kind": "base",
+  "description": "Tasks. What happens next: follow-ups you owe and replies you are waiting for. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "task",
+      "type": "text",
+      "description": "Task",
+      "required": true
+    },
+    {
+      "name": "contact",
+      "type": "ref",
+      "description": "Contact",
+      "ref": {
+        "table": "contacts",
+        "target": "row"
+      }
+    },
+    {
+      "name": "deal",
+      "type": "ref",
+      "description": "Deal",
+      "ref": {
+        "table": "deals",
+        "target": "row"
+      }
+    },
+    {
+      "name": "due",
+      "type": "date",
+      "description": "Due"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["open", "waiting", "done", "cancelled"]
+    },
+    {
+      "name": "priority",
+      "type": "enum",
+      "description": "Priority",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "basis",
+      "type": "text",
+      "description": "Basis"
+    }
+  ]
+}

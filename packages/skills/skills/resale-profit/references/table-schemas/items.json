@@ -1,0 +1,74 @@
+{
+  "name": "items",
+  "kind": "base",
+  "description": "Items. One row per item, from buying it to selling it. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "together": [["purchase_price", "sold_for", "fees", "currency"]],
+  "fields": [
+    {
+      "name": "photo",
+      "type": "text",
+      "description": "Photo"
+    },
+    {
+      "name": "item",
+      "type": "text",
+      "description": "Item",
+      "required": true
+    },
+    {
+      "name": "bought_on",
+      "type": "date",
+      "description": "Bought on"
+    },
+    {
+      "name": "purchase_price",
+      "type": "decimal",
+      "description": "Purchase price",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "sold_for",
+      "type": "decimal",
+      "description": "Sold for",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "fees",
+      "type": "decimal",
+      "description": "Fees and shipping",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["holding", "listed", "sold", "kept", "returned"]
+    },
+    {
+      "name": "sold_on",
+      "type": "date",
+      "description": "Sold on"
+    },
+    {
+      "name": "platform",
+      "type": "text",
+      "description": "Platform"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes"
+    }
+  ]
+}

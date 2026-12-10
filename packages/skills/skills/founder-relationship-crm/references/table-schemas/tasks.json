@@ -1,0 +1,55 @@
+{
+  "name": "tasks",
+  "kind": "base",
+  "description": "Tasks. Promises you made, follow-ups you owe and replies you are waiting for. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "task",
+      "type": "text",
+      "description": "Task",
+      "required": true
+    },
+    {
+      "name": "contact",
+      "type": "ref",
+      "description": "Contact",
+      "ref": {
+        "table": "contacts",
+        "target": "row"
+      }
+    },
+    {
+      "name": "opportunity",
+      "type": "ref",
+      "description": "Opportunity",
+      "ref": {
+        "table": "opportunities",
+        "target": "row"
+      }
+    },
+    {
+      "name": "kind",
+      "type": "text",
+      "description": "Kind"
+    },
+    {
+      "name": "due",
+      "type": "date",
+      "description": "Due"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["open", "waiting", "done", "cancelled"]
+    },
+    {
+      "name": "basis",
+      "type": "text",
+      "description": "Basis"
+    }
+  ]
+}

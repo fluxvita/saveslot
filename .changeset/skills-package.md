@@ -1,0 +1,7 @@
+---
+"@fluxvita/saveslot-skills": minor
+---
+
+The official skills are published as a package of their own, `@fluxvita/saveslot-skills`, so that every host (a hosted console, Agent plugins, later the CLI) reads one copy of them. Each is an Agent Skill package under `skills/<id>/` that tells an agent how to set up and keep one kind of record: `SKILL.md`, the table references under `references/table-schemas/`, the recommended data sources and the display text in English and Chinese (`console.json`). `console.json` may name the regions a skill is offered in (`regions`, of `global` and `cn`; all of them when absent); the two skills for recording children name `global` alone. These are not the `saveslot` skill, which the CLI generates from saveslot's own rules and routing, and none may be named `saveslot`; a skill's `description` is written for a model and is at most 300 characters.
+
+The package also holds the Skill package format and its checks (`checkSkillPackage`), the built-in table definitions (`BUILTIN_TEMPLATES`, also as `@fluxvita/saveslot-skills/schemas`), the catalog entry types and the types a host's own build on (`@fluxvita/saveslot-skills/catalog`, which needs no Node API), and a builder that checks every package and writes the catalog (`skills/index.json`) and the Skill files into a folder the caller names (`buildStatic`, `buildOfficialStatic`; `catalogOf` and `officialCatalog` give the catalog without writing).

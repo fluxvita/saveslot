@@ -1,0 +1,101 @@
+{
+  "name": "school_events",
+  "kind": "base",
+  "description": "School Events. One row per activity, early dismissal or pickup, on the time it starts. A reschedule corrects this row. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "starts"
+  },
+  "fields": [
+    {
+      "name": "starts",
+      "type": "zoned_datetime",
+      "description": "Starts (00:00 if day only)",
+      "required": true
+    },
+    {
+      "name": "plan",
+      "type": "text",
+      "description": "Plan",
+      "required": true
+    },
+    {
+      "name": "child",
+      "type": "ref",
+      "description": "Child",
+      "ref": {
+        "table": "children",
+        "target": "row"
+      }
+    },
+    {
+      "name": "type",
+      "type": "text",
+      "description": "Type"
+    },
+    {
+      "name": "ends",
+      "type": "zoned_datetime",
+      "description": "Ends"
+    },
+    {
+      "name": "place",
+      "type": "text",
+      "description": "Place"
+    },
+    {
+      "name": "pickup_person",
+      "type": "text",
+      "description": "Pickup person"
+    },
+    {
+      "name": "what_to_bring",
+      "type": "text",
+      "description": "What to bring"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["planned", "changed", "cancelled", "done"]
+    },
+    {
+      "name": "latest_change",
+      "type": "text",
+      "description": "Latest change"
+    },
+    {
+      "name": "source_notice",
+      "type": "ref",
+      "description": "Source notice",
+      "ref": {
+        "table": "school_messages",
+        "target": "row"
+      }
+    },
+    {
+      "name": "program",
+      "type": "ref",
+      "description": "Program",
+      "ref": {
+        "table": "activities_programs",
+        "target": "row"
+      }
+    },
+    {
+      "name": "special_instructions",
+      "type": "text",
+      "description": "Special instructions"
+    },
+    {
+      "name": "calendar_event_id",
+      "type": "text",
+      "description": "Calendar event ID"
+    },
+    {
+      "name": "arrival_override",
+      "type": "text",
+      "description": "Arrival time override (such as 08:30)"
+    }
+  ]
+}

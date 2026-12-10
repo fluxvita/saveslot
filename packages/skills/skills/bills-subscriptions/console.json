@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Bills & Subscriptions",
+    "zh-CN": "账单与订阅管家"
+  },
+  "summary": {
+    "en": "Subscriptions, free trials, bills and card payments in one list, each with the next charge, the last day to act and what you need to do. Your Agent reminds you before money leaves, not after.",
+    "zh-CN": "订阅、免费试用、账单和信用卡还款放在一张表里，每项都有下次扣款、最晚处理日期和要做的事；Agent 在扣钱之前提醒你，而不是之后"
+  },
+  "category": "personal",
+  "tags": ["finance", "family"],
+  "opener": {
+    "en": "I want to use SaveSlot for Bills & Subscriptions. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「账单与订阅管家」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Anyone who keeps paying for things they meant to cancel, or keeps one eye on card due dates, rent and yearly renewals. No budgeting or bank connection needed.",
+      "zh-CN": "总忘了取消订阅、担心漏还信用卡、房租和年费续期的人；不用记账，也不用连接银行"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Go through my email and list every subscription, trial and bill you can find. Let me confirm before saving.",
+      "zh-CN": "翻一下我的邮件，把能找到的订阅、试用和账单列出来，我确认后再保存"
+    },
+    {
+      "en": "What do I need to cancel, pay or decide in the next two weeks?",
+      "zh-CN": "接下来两周我有哪些要取消、要付款或要决定的？"
+    },
+    {
+      "en": "How much do my subscriptions cost per year, and which ones went up?",
+      "zh-CN": "我的订阅一年一共多少钱？哪些涨价了？"
+    }
+  ]
+}

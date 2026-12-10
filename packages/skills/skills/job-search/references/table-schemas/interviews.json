@@ -1,0 +1,62 @@
+{
+  "name": "interviews",
+  "kind": "base",
+  "description": "Interviews. One row per interview round. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "at"
+  },
+  "fields": [
+    {
+      "name": "at",
+      "type": "zoned_datetime",
+      "description": "Date & time (00:00 if day only)",
+      "required": true
+    },
+    {
+      "name": "role",
+      "type": "ref",
+      "description": "Role",
+      "ref": {
+        "table": "job_applications",
+        "target": "row"
+      }
+    },
+    {
+      "name": "round",
+      "type": "text",
+      "description": "Round"
+    },
+    {
+      "name": "format",
+      "type": "text",
+      "description": "Format"
+    },
+    {
+      "name": "interviewer",
+      "type": "text",
+      "description": "Interviewer"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["scheduled", "done", "cancelled", "no_show"]
+    },
+    {
+      "name": "questions",
+      "type": "text",
+      "description": "Questions & notes"
+    },
+    {
+      "name": "feedback",
+      "type": "text",
+      "description": "Feedback"
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source"
+    }
+  ]
+}

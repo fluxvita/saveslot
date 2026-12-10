@@ -374,6 +374,12 @@ importers:
         specifier: 4.10.2
         version: 4.10.2
 
+  packages/skills:
+    devDependencies:
+      '@fluxvita/saveslot-kernel':
+        specifier: workspace:*
+        version: link:../kernel
+
   packages/store-pglite:
     dependencies:
       '@electric-sql/pglite':

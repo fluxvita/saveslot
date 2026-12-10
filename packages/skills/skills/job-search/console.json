@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Job Search Tracker",
+    "zh-CN": "求职追踪"
+  },
+  "summary": {
+    "en": "Every role you are going after in one list, each with its stage and the next thing to do. Tell your Agent about a posting, an email or an interview; it keeps the record current and tells you what needs you this week.",
+    "zh-CN": "你在跟进的每个岗位放在一张表里，每个都有当前阶段和下一步。把岗位链接、招聘邮件或面试情况告诉 Agent，它负责更新记录，并告诉你这周该处理什么"
+  },
+  "category": "personal",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Job Search Tracker. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「求职追踪」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Anyone applying to several roles at once: graduates, people changing jobs, or anyone tired of keeping a spreadsheet up to date by hand.",
+      "zh-CN": "同时在投多个岗位的人：应届生、准备跳槽的人，以及不想再手动维护求职表格的人"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Add this job to my tracker: https://jobs.example.com/northwind/growth-pm",
+      "zh-CN": "把这个岗位加到我的求职追踪：https://jobs.example.com/northwind/growth-pm"
+    },
+    {
+      "en": "Just finished the first round at Northwind: metrics, a growth experiment and a churn case. I was weak on the case. Round two is probably next Wednesday.",
+      "zh-CN": "刚面完 Northwind 一面，问了指标体系、增长实验和一个流失分析 Case，Case 答得一般，二面大概下周三"
+    },
+    {
+      "en": "What do I need to do this week, and which applications have gone quiet for two weeks?",
+      "zh-CN": "这周我要处理哪些事？哪些投递已经两周没消息了？"
+    }
+  ]
+}

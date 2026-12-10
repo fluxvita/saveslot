@@ -1,0 +1,61 @@
+{
+  "name": "content",
+  "kind": "base",
+  "description": "Content. One row per piece of content, from idea to published. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "title",
+      "type": "text",
+      "description": "Title",
+      "required": true
+    },
+    {
+      "name": "format",
+      "type": "text",
+      "description": "Format"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["idea", "drafting", "ready", "published", "archived"]
+    },
+    {
+      "name": "hook",
+      "type": "text",
+      "description": "Hook / key point"
+    },
+    {
+      "name": "draft",
+      "type": "text",
+      "description": "Draft"
+    },
+    {
+      "name": "assets",
+      "type": "text",
+      "description": "Assets"
+    },
+    {
+      "name": "brand_deal",
+      "type": "ref",
+      "description": "Brand deal",
+      "ref": {
+        "table": "brand_deals",
+        "target": "row"
+      }
+    },
+    {
+      "name": "due",
+      "type": "date",
+      "description": "Due"
+    },
+    {
+      "name": "next_step",
+      "type": "text",
+      "description": "Next step"
+    }
+  ]
+}

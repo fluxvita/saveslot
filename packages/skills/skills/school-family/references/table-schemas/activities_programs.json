@@ -1,0 +1,99 @@
+{
+  "name": "activities_programs",
+  "kind": "base",
+  "description": "Activities & Programs. One row per ongoing team, class or camp, with enrollment and fees. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "together": [["fee", "currency"]],
+  "fields": [
+    {
+      "name": "program",
+      "type": "text",
+      "description": "Program",
+      "required": true
+    },
+    {
+      "name": "child",
+      "type": "ref",
+      "description": "Child",
+      "ref": {
+        "table": "children",
+        "target": "row"
+      }
+    },
+    {
+      "name": "type",
+      "type": "text",
+      "description": "Type"
+    },
+    {
+      "name": "organization",
+      "type": "text",
+      "description": "Organization"
+    },
+    {
+      "name": "coach",
+      "type": "text",
+      "description": "Coach or instructor"
+    },
+    {
+      "name": "usual_location",
+      "type": "text",
+      "description": "Usual location"
+    },
+    {
+      "name": "recurring_schedule",
+      "type": "text",
+      "description": "Recurring schedule"
+    },
+    {
+      "name": "enrollment",
+      "type": "enum",
+      "description": "Enrollment",
+      "values": ["interested", "waitlisted", "enrolled", "withdrawn", "ended"]
+    },
+    {
+      "name": "starts",
+      "type": "date",
+      "description": "Starts"
+    },
+    {
+      "name": "ends",
+      "type": "date",
+      "description": "Ends"
+    },
+    {
+      "name": "fee",
+      "type": "decimal",
+      "description": "Fee",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "payment_status",
+      "type": "enum",
+      "description": "Payment status",
+      "values": ["unpaid", "partial", "paid", "refunded"]
+    },
+    {
+      "name": "enrollment_deadline",
+      "type": "date",
+      "description": "Enrollment deadline"
+    },
+    {
+      "name": "source_notice",
+      "type": "ref",
+      "description": "Source notice",
+      "ref": {
+        "table": "school_messages",
+        "target": "row"
+      }
+    }
+  ]
+}

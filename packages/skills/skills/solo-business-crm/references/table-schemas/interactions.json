@@ -1,0 +1,55 @@
+{
+  "name": "interactions",
+  "kind": "base",
+  "description": "Interactions. What already happened: one row per call, email or meeting. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "time"
+  },
+  "fields": [
+    {
+      "name": "time",
+      "type": "zoned_datetime",
+      "description": "Time (00:00 if day only)",
+      "required": true
+    },
+    {
+      "name": "type",
+      "type": "text",
+      "description": "Type"
+    },
+    {
+      "name": "contact",
+      "type": "ref",
+      "description": "Contact",
+      "ref": {
+        "table": "contacts",
+        "target": "row"
+      }
+    },
+    {
+      "name": "deal",
+      "type": "ref",
+      "description": "Deal",
+      "ref": {
+        "table": "deals",
+        "target": "row"
+      }
+    },
+    {
+      "name": "summary",
+      "type": "text",
+      "description": "Summary"
+    },
+    {
+      "name": "commitments",
+      "type": "text",
+      "description": "Commitments"
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source"
+    }
+  ]
+}

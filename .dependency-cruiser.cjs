@@ -29,6 +29,9 @@ const PACKAGE_DEPS = {
   // Serving linked tables, it writes values as the kernel does (units, scales, date-time text) with
   // the workspace's shared source built in (scripts/shared-sources.ts), not by importing a package.
   "connector-core": [],
+  // The official skills, one Agent Skill package per kind of record, with their format and its checks:
+  // data a host serves, and code that reads it. It imports no package.
+  skills: [],
 };
 
 /**
@@ -48,6 +51,8 @@ const TEST_DEPS = {
     "store-pglite",
     "store-postgres",
   ],
+  // The skills' tests compile every table they define with the kernel, derived tables too.
+  skills: ["kernel"],
 };
 
 /** Test-only packages: any test file may import them, no other file may. */

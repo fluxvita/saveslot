@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Shop Order Book",
+    "zh-CN": "小店订单本"
+  },
+  "summary": {
+    "en": "Your product list with stock, and every order: who bought what, whether it is paid and shipped. Your Agent works out what to ship and what to restock.",
+    "zh-CN": "商品清单连同库存，加上每笔订单：谁买了什么、付没付款、发没发货；该发什么、该补什么货由 Agent 整理"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Shop Order Book. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「小店订单本」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Sellers taking orders through Instagram, WhatsApp, WeChat and other chats.",
+      "zh-CN": "在 Instagram、WhatsApp、微信等聊天里接单的社交电商卖家"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Amy bought two pairs of pearl earrings at 89 each. She will pay tonight. Note it down.",
+      "zh-CN": "Amy 买了两对珍珠耳环，一对 89，今晚付款，帮我记一下"
+    },
+    {
+      "en": "What is still unpaid or not shipped, and what do I need to restock?",
+      "zh-CN": "还有哪些没收款、没发货？哪些该补货了？"
+    },
+    {
+      "en": "20 phone straps arrived today. Update the stock.",
+      "zh-CN": "今天到了 20 条手机挂绳，更新一下库存"
+    }
+  ]
+}

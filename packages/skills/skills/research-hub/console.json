@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Research Hub",
+    "zh-CN": "研究资料库"
+  },
+  "summary": {
+    "en": "The questions you are researching, every source you read and the conclusions you drew from them, kept apart. Months later any Agent can tell you what you found, why you believe it and what is still unproven.",
+    "zh-CN": "正在研究的问题、看过的每份资料、由资料得出的结论分开保存；几个月后任何一个 Agent 都能说清你发现了什么、为什么这么认为、还有什么没验证"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Research Hub. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「研究资料库」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Independent researchers, consultants, product managers and writers who research several questions over weeks or months.",
+      "zh-CN": "需要在几周到几个月里反复研究多个问题的独立研究者、顾问、产品经理和内容研究者"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Research the AI memory market: the main companies, what they do and how they charge. Save sources and findings to SaveSlot.",
+      "zh-CN": "帮我研究 AI Memory 市场：主要公司、产品能力和商业模式，把资料和结论存进 SaveSlot"
+    },
+    {
+      "en": "Add this article to my AI memory research. Pull out the key facts and check whether I already have it.",
+      "zh-CN": "把这篇文章加入我对 AI Memory 的研究，提取关键信息，看看是不是已经收录过"
+    },
+    {
+      "en": "Which of my findings on this topic are still hypotheses, and what would prove or disprove them?",
+      "zh-CN": "这个主题里哪些结论还是假设？要什么证据才能证实或推翻？"
+    }
+  ]
+}

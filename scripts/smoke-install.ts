@@ -49,9 +49,20 @@ export const FILES = ["dist", "!dist/**/*.fixture.*", "!dist/.tsbuildinfo"];
 export const OWN_LINES: Readonly<Record<string, string>> = {
   "@fluxvita/saveslot-connector-core": "connector-core",
   "@fluxvita/saveslot-connector-ts": "connector-ts",
+  "@fluxvita/saveslot-skills": "skills",
 };
 /** What a package on its own line ships: as the others, and the notice (npm adds LICENSE itself). */
 export const OWN_LINE_FILES = [...FILES, "NOTICE"];
+/**
+ * The folders a package on its own line ships besides, by name: data it reads at run time from
+ * beside its build (the official skills' packages).
+ */
+export const OWN_LINE_DATA: Readonly<Record<string, readonly string[]>> = {
+  "@fluxvita/saveslot-skills": ["skills"],
+};
+/** What a package ships, as its `files` says it. */
+export const filesOf = (name: string, own: boolean): string[] =>
+  own ? [...OWN_LINE_FILES, ...(OWN_LINE_DATA[name] ?? [])] : FILES;
 
 interface Manifest {
   name: string;
@@ -135,7 +146,7 @@ export function releaseProblems(
       else if (range !== "workspace:*")
         problems.push(`${m.name}: ${dep} is ${range}, not workspace:*`);
     }
-    const files = own ? OWN_LINE_FILES : FILES;
+    const files = filesOf(m.name, own);
     if (JSON.stringify(m.files) !== JSON.stringify(files)) {
       problems.push(`${m.name}: files is ${JSON.stringify(m.files)}, not ${JSON.stringify(files)}`);
     }

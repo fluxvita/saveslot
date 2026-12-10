@@ -1,0 +1,97 @@
+{
+  "name": "job_applications",
+  "kind": "base",
+  "description": "Job applications. One row per role you are pursuing. A stage change corrects this row; interviews are in their own table. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "company",
+      "type": "text",
+      "description": "Company",
+      "required": true
+    },
+    {
+      "name": "role",
+      "type": "text",
+      "description": "Role"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": [
+        "saved",
+        "applied",
+        "screening",
+        "interviewing",
+        "offer",
+        "accepted",
+        "rejected",
+        "withdrawn"
+      ]
+    },
+    {
+      "name": "priority",
+      "type": "enum",
+      "description": "Priority",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "date_applied",
+      "type": "date",
+      "description": "Date applied"
+    },
+    {
+      "name": "next_step",
+      "type": "text",
+      "description": "Next step"
+    },
+    {
+      "name": "next_action_date",
+      "type": "date",
+      "description": "Next action date"
+    },
+    {
+      "name": "job_link",
+      "type": "text",
+      "description": "Job link"
+    },
+    {
+      "name": "location",
+      "type": "text",
+      "description": "Location & work type"
+    },
+    {
+      "name": "salary_range",
+      "type": "text",
+      "description": "Salary range"
+    },
+    {
+      "name": "found_via",
+      "type": "text",
+      "description": "Found via"
+    },
+    {
+      "name": "resume_used",
+      "type": "text",
+      "description": "Resume used"
+    },
+    {
+      "name": "contact",
+      "type": "text",
+      "description": "Recruiter or contact"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes & job description"
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source"
+    }
+  ]
+}

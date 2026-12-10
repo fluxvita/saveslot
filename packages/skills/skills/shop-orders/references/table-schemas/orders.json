@@ -1,0 +1,72 @@
+{
+  "name": "orders",
+  "kind": "base",
+  "description": "Orders. One row per order. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "order_date"
+  },
+  "together": [["amount", "currency"]],
+  "fields": [
+    {
+      "name": "order_date",
+      "type": "date",
+      "description": "Order date",
+      "required": true
+    },
+    {
+      "name": "buyer",
+      "type": "text",
+      "description": "Buyer"
+    },
+    {
+      "name": "product",
+      "type": "ref",
+      "description": "Product",
+      "ref": {
+        "table": "products_and_stock",
+        "target": "row"
+      }
+    },
+    {
+      "name": "qty",
+      "type": "integer",
+      "description": "Qty",
+      "min": 0
+    },
+    {
+      "name": "amount",
+      "type": "decimal",
+      "description": "Amount",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "payment",
+      "type": "enum",
+      "description": "Payment",
+      "values": ["unpaid", "deposit", "paid", "refunded"]
+    },
+    {
+      "name": "shipping",
+      "type": "enum",
+      "description": "Shipping",
+      "values": ["pending", "shipped", "delivered", "returned", "cancelled"]
+    },
+    {
+      "name": "channel",
+      "type": "text",
+      "description": "Channel"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes"
+    }
+  ]
+}

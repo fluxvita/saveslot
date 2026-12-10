@@ -1,0 +1,64 @@
+{
+  "name": "insights",
+  "kind": "base",
+  "description": "Insights. One row per judgment drawn from the signals. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "judgment",
+      "type": "text",
+      "description": "Judgment",
+      "required": true
+    },
+    {
+      "name": "area",
+      "type": "text",
+      "description": "Area"
+    },
+    {
+      "name": "supporting_signals",
+      "type": "text",
+      "description": "Supporting signals"
+    },
+    {
+      "name": "counter_evidence",
+      "type": "text",
+      "description": "Counter-evidence"
+    },
+    {
+      "name": "impact",
+      "type": "text",
+      "description": "Impact on you"
+    },
+    {
+      "name": "importance",
+      "type": "enum",
+      "description": "Importance",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "confidence",
+      "type": "enum",
+      "description": "Confidence",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "suggested_action",
+      "type": "text",
+      "description": "Suggested action"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["draft", "holding", "revised", "retired"]
+    },
+    {
+      "name": "last_assessed",
+      "type": "date",
+      "description": "Last assessed"
+    }
+  ]
+}

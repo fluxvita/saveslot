@@ -1,0 +1,80 @@
+{
+  "name": "signals",
+  "kind": "base",
+  "description": "Signals. One row per event or change, on the day you found it; the day it happened may be unknown. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "found"
+  },
+  "fields": [
+    {
+      "name": "found",
+      "type": "date",
+      "description": "Found",
+      "required": true
+    },
+    {
+      "name": "signal",
+      "type": "text",
+      "description": "Signal",
+      "required": true
+    },
+    {
+      "name": "watching",
+      "type": "ref",
+      "description": "Watching",
+      "ref": {
+        "table": "watchlist",
+        "target": "row"
+      }
+    },
+    {
+      "name": "type",
+      "type": "text",
+      "description": "Type"
+    },
+    {
+      "name": "happened",
+      "type": "date",
+      "description": "Happened"
+    },
+    {
+      "name": "what_happened",
+      "type": "text",
+      "description": "What happened"
+    },
+    {
+      "name": "before",
+      "type": "text",
+      "description": "Before"
+    },
+    {
+      "name": "after",
+      "type": "text",
+      "description": "After"
+    },
+    {
+      "name": "sources",
+      "type": "text",
+      "description": "Sources"
+    },
+    {
+      "name": "importance",
+      "type": "enum",
+      "description": "Importance",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "verification",
+      "type": "enum",
+      "description": "Verification",
+      "values": ["unverified", "single_source", "confirmed", "disputed"]
+    },
+    {
+      "name": "handling",
+      "type": "enum",
+      "description": "Handling",
+      "values": ["new", "reviewed", "acted", "ignored"]
+    }
+  ]
+}

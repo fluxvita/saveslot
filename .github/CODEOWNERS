@@ -1,0 +1,3 @@
+# Owners whose review a pull request changing these paths asks for.
+# The official skills: their content, format and checks.
+/packages/skills/ @mawillswater

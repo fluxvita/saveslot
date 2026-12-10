@@ -1,0 +1,71 @@
+{
+  "name": "introductions",
+  "kind": "base",
+  "description": "Introductions. Who introduced whom and what came of it, one row per introduction asked for or made. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "date"
+  },
+  "fields": [
+    {
+      "name": "date",
+      "type": "date",
+      "description": "Date",
+      "required": true
+    },
+    {
+      "name": "person",
+      "type": "ref",
+      "description": "Person",
+      "ref": {
+        "table": "contacts",
+        "target": "row"
+      }
+    },
+    {
+      "name": "introduced_to",
+      "type": "ref",
+      "description": "Introduced to",
+      "ref": {
+        "table": "contacts",
+        "target": "row"
+      }
+    },
+    {
+      "name": "introducer",
+      "type": "ref",
+      "description": "Introducer",
+      "ref": {
+        "table": "contacts",
+        "target": "row"
+      }
+    },
+    {
+      "name": "direction",
+      "type": "enum",
+      "description": "Direction",
+      "values": ["received", "given"]
+    },
+    {
+      "name": "purpose",
+      "type": "text",
+      "description": "Purpose"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["asked", "made", "declined", "done"]
+    },
+    {
+      "name": "outcome",
+      "type": "text",
+      "description": "Outcome"
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source"
+    }
+  ]
+}

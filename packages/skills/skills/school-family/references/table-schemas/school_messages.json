@@ -1,0 +1,86 @@
+{
+  "name": "school_messages",
+  "kind": "base",
+  "description": "School Messages. One row per notice received, with its original text. The latest is the row with the latest time.",
+  "time": {
+    "type": "event",
+    "field": "received"
+  },
+  "fields": [
+    {
+      "name": "received",
+      "type": "zoned_datetime",
+      "description": "Received (00:00 if day only)",
+      "required": true
+    },
+    {
+      "name": "notice",
+      "type": "text",
+      "description": "Notice",
+      "required": true
+    },
+    {
+      "name": "child",
+      "type": "ref",
+      "description": "Child",
+      "ref": {
+        "table": "children",
+        "target": "row"
+      }
+    },
+    {
+      "name": "sender",
+      "type": "text",
+      "description": "Sender or channel"
+    },
+    {
+      "name": "original",
+      "type": "text",
+      "description": "Original notice"
+    },
+    {
+      "name": "review_status",
+      "type": "enum",
+      "description": "Review status",
+      "values": ["new", "sorted", "needs_review"]
+    },
+    {
+      "name": "source_link",
+      "type": "text",
+      "description": "Source link or file"
+    },
+    {
+      "name": "linked_plan",
+      "type": "ref",
+      "description": "Linked plan",
+      "ref": {
+        "table": "school_events",
+        "target": "row"
+      }
+    },
+    {
+      "name": "school",
+      "type": "ref",
+      "description": "School",
+      "ref": {
+        "table": "schools",
+        "target": "row"
+      }
+    },
+    {
+      "name": "source_channel",
+      "type": "text",
+      "description": "Source channel"
+    },
+    {
+      "name": "summary",
+      "type": "text",
+      "description": "Summary"
+    },
+    {
+      "name": "attachment",
+      "type": "text",
+      "description": "Attachment reference"
+    }
+  ]
+}

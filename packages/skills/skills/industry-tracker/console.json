@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Industry Tracker",
+    "zh-CN": "行业动态追踪"
+  },
+  "summary": {
+    "en": "Watch an industry over time: what you follow and how often, every meaningful change with its source, and the judgments those changes support. Each week you see what changed, not another pile of news.",
+    "zh-CN": "长期关注一个行业：关注哪些对象、多久查一次，每个有意义的变化连同来源记下来，再看这些变化支持哪些判断；每周看到的是变化，而不是又一堆新闻"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Industry Tracker. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「行业动态追踪」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Founders, investors and industry analysts who follow a market, a technology or a set of companies every week.",
+      "zh-CN": "每周都要跟踪一个市场、一项技术或一批公司的创业者、投资研究者和行业分析师"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Watch AI memory, agent connectors and data privacy rules for me. Check weekly and save only real changes.",
+      "zh-CN": "帮我关注 AI Memory、Agent 连接器和数据隐私法规，每周检查一次，只记录真正的变化"
+    },
+    {
+      "en": "What changed in my watchlist this week, and which checks failed?",
+      "zh-CN": "这周我关注的领域有什么变化？哪些检查没成功？"
+    },
+    {
+      "en": "Review my insights against the last two months of signals. Which still hold?",
+      "zh-CN": "用过去两个月的事件复核我的行业判断，哪些还成立？"
+    }
+  ]
+}

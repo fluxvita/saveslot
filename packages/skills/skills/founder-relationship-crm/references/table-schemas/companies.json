@@ -1,0 +1,36 @@
+{
+  "name": "companies",
+  "kind": "base",
+  "description": "Companies. Funds, startups and companies your contacts belong to, one row each. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "name",
+      "type": "text",
+      "description": "Company",
+      "required": true
+    },
+    {
+      "name": "type",
+      "type": "text",
+      "description": "Type"
+    },
+    {
+      "name": "focus",
+      "type": "text",
+      "description": "Focus"
+    },
+    {
+      "name": "website",
+      "type": "text",
+      "description": "Website"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes"
+    }
+  ]
+}

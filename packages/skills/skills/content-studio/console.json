@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Creator Hub",
+    "zh-CN": "社媒创作者工作台"
+  },
+  "summary": {
+    "en": "Ideas worth making, every piece from draft to delivery, where each one was posted and how it did, and the brand deals behind them. Any Agent can pick up where the last one left off.",
+    "zh-CN": "值得做的灵感、每条内容从草稿到交付、发到了哪些平台和表现，以及背后的品牌合作；换一个 Agent 也能接着上次继续做"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Creator Hub. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「社媒创作者工作台」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Social creators, influencers and UGC creators who post on X, LinkedIn, Instagram, TikTok, YouTube or Xiaohongshu and take brand deals.",
+      "zh-CN": "在 X、LinkedIn、Instagram、TikTok、YouTube、小红书发内容并接品牌合作的个人创作者、博主和 UGC 创作者"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Save the AI agents point we just discussed as an idea. I want to turn it into a LinkedIn post next time.",
+      "zh-CN": "把刚才聊的 AI Agent 观点存成一个选题，下次我要写成 LinkedIn 长帖"
+    },
+    {
+      "en": "Pick up last week’s LinkedIn post. Where did the draft leave off?",
+      "zh-CN": "继续写上周那条 LinkedIn 内容，草稿写到哪了？"
+    },
+    {
+      "en": "Which brand deals are delivered but not paid yet?",
+      "zh-CN": "哪些品牌合作已经交付了，但还没收款？"
+    }
+  ]
+}

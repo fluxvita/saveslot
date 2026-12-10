@@ -1,0 +1,26 @@
+[
+  {
+    "id": "apple-health",
+    "name": "Apple Health"
+  },
+  {
+    "id": "health-connect",
+    "name": "Health Connect"
+  },
+  {
+    "id": "garmin-connect",
+    "name": "Garmin Connect"
+  },
+  {
+    "id": "oura",
+    "name": "Oura"
+  },
+  {
+    "id": "withings",
+    "name": "Withings"
+  },
+  {
+    "id": "myfitnesspal",
+    "name": "MyFitnessPal"
+  }
+]

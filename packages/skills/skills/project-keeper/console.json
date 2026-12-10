@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Project Keeper",
+    "zh-CN": "项目记事"
+  },
+  "summary": {
+    "en": "Decisions, tasks and handoffs that every coding agent on the project reads before it starts.",
+    "zh-CN": "决定、任务、交接，项目上每个 Coding Agent 开工前都会先读。"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Project Keeper. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「项目记事」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Solo developers who switch between Claude Code, Codex and other local agents on the same project.",
+      "zh-CN": "在同一个项目上来回用 Claude Code、Codex 等本地 Agent 的独立开发者。"
+    }
+  ],
+  "examples": [
+    {
+      "en": "We decided to keep SQLite for now instead of moving to Postgres, because the data fits on one machine.",
+      "zh-CN": "先继续用 SQLite，不换 Postgres，数据一台机器放得下"
+    },
+    {
+      "en": "Before you start: what is decided, what is open, and where did the last session stop?",
+      "zh-CN": "开工前看一下：哪些定了、还有哪些没做、上次做到哪"
+    },
+    {
+      "en": "Write a handoff: the login fix is done, the export test still fails on CI.",
+      "zh-CN": "写个交接：登录的问题修好了，导出的测试在 CI 上还挂着"
+    }
+  ]
+}

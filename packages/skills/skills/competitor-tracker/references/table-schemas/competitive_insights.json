@@ -1,0 +1,58 @@
+{
+  "name": "competitive_insights",
+  "kind": "base",
+  "description": "Competitive insights. One row per question you analysed. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "question",
+      "type": "text",
+      "description": "Question",
+      "required": true
+    },
+    {
+      "name": "competitors",
+      "type": "text",
+      "description": "Competitors"
+    },
+    {
+      "name": "what_we_found",
+      "type": "text",
+      "description": "What we found"
+    },
+    {
+      "name": "evidence",
+      "type": "text",
+      "description": "Evidence"
+    },
+    {
+      "name": "confidence",
+      "type": "enum",
+      "description": "Confidence",
+      "values": ["high", "medium", "low"]
+    },
+    {
+      "name": "impact",
+      "type": "text",
+      "description": "Impact on us"
+    },
+    {
+      "name": "suggested_response",
+      "type": "text",
+      "description": "Suggested response"
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["draft", "holding", "revised", "retired"]
+    },
+    {
+      "name": "last_updated",
+      "type": "date",
+      "description": "Last updated"
+    }
+  ]
+}

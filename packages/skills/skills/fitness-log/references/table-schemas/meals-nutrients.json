@@ -1,0 +1,245 @@
+{
+  "name": "meals",
+  "kind": "base",
+  "description": "Meals, as the person tells them, one row per meal, snack or drink, with what is known of energy and nutrients. A reference with every common nutrient: keep only the fields this person needs.",
+  "time": {
+    "type": "event",
+    "field": "eaten_at"
+  },
+  "fields": [
+    {
+      "name": "eaten_at",
+      "type": "zoned_datetime",
+      "description": "Eaten at (00:00 if day only)",
+      "required": true
+    },
+    {
+      "name": "date",
+      "type": "date",
+      "description": "The local day it counts for",
+      "required": true
+    },
+    {
+      "name": "meal",
+      "type": "text",
+      "description": "Which meal, in the person's words (早餐, 午餐, 加餐…)"
+    },
+    {
+      "name": "original",
+      "type": "text",
+      "description": "What the person said"
+    },
+    {
+      "name": "food",
+      "type": "text",
+      "description": "Food"
+    },
+    {
+      "name": "portion",
+      "type": "text",
+      "description": "How much, as said (一碗, 200 g)"
+    },
+    {
+      "name": "basis",
+      "type": "enum",
+      "values": ["label", "stated", "estimated"],
+      "description": "Where the numbers come from"
+    },
+    {
+      "name": "energy",
+      "type": "quantity",
+      "unit": "kcal",
+      "min": 0,
+      "description": "Energy"
+    },
+    {
+      "name": "protein",
+      "type": "quantity",
+      "unit": "g",
+      "min": 0,
+      "description": "Protein"
+    },
+    {
+      "name": "fat",
+      "type": "quantity",
+      "unit": "g",
+      "min": 0,
+      "description": "Fat"
+    },
+    {
+      "name": "saturated_fat",
+      "type": "quantity",
+      "unit": "g",
+      "min": 0,
+      "description": "Saturated fat"
+    },
+    {
+      "name": "carbs",
+      "type": "quantity",
+      "unit": "g",
+      "min": 0,
+      "description": "Carbohydrate"
+    },
+    {
+      "name": "sugar",
+      "type": "quantity",
+      "unit": "g",
+      "min": 0,
+      "description": "Sugars"
+    },
+    {
+      "name": "fiber",
+      "type": "quantity",
+      "unit": "g",
+      "min": 0,
+      "description": "Dietary fibre"
+    },
+    {
+      "name": "sodium",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Sodium"
+    },
+    {
+      "name": "cholesterol",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Cholesterol"
+    },
+    {
+      "name": "potassium",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Potassium"
+    },
+    {
+      "name": "calcium",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Calcium"
+    },
+    {
+      "name": "iron",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Iron"
+    },
+    {
+      "name": "magnesium",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Magnesium"
+    },
+    {
+      "name": "zinc",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Zinc"
+    },
+    {
+      "name": "phosphorus",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Phosphorus"
+    },
+    {
+      "name": "selenium",
+      "type": "quantity",
+      "unit": "ug",
+      "min": 0,
+      "description": "Selenium"
+    },
+    {
+      "name": "vitamin_a",
+      "type": "quantity",
+      "unit": "ug",
+      "min": 0,
+      "description": "Vitamin A (RAE)"
+    },
+    {
+      "name": "vitamin_c",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Vitamin C"
+    },
+    {
+      "name": "vitamin_d",
+      "type": "quantity",
+      "unit": "ug",
+      "min": 0,
+      "description": "Vitamin D"
+    },
+    {
+      "name": "vitamin_e",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Vitamin E"
+    },
+    {
+      "name": "vitamin_k",
+      "type": "quantity",
+      "unit": "ug",
+      "min": 0,
+      "description": "Vitamin K"
+    },
+    {
+      "name": "thiamin",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Vitamin B1"
+    },
+    {
+      "name": "riboflavin",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Vitamin B2"
+    },
+    {
+      "name": "niacin",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Vitamin B3"
+    },
+    {
+      "name": "vitamin_b6",
+      "type": "quantity",
+      "unit": "mg",
+      "min": 0,
+      "description": "Vitamin B6"
+    },
+    {
+      "name": "folate",
+      "type": "quantity",
+      "unit": "ug",
+      "min": 0,
+      "description": "Folate (DFE)"
+    },
+    {
+      "name": "vitamin_b12",
+      "type": "quantity",
+      "unit": "ug",
+      "min": 0,
+      "description": "Vitamin B12"
+    },
+    {
+      "name": "water",
+      "type": "quantity",
+      "unit": "mL",
+      "min": 0,
+      "description": "Water from food and drink"
+    }
+  ]
+}

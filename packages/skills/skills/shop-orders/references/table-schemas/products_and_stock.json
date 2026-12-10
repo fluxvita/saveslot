@@ -1,0 +1,64 @@
+{
+  "name": "products_and_stock",
+  "kind": "base",
+  "description": "Products and stock. One row per product, with the stock last counted. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "together": [["price", "cost", "currency"]],
+  "fields": [
+    {
+      "name": "photo",
+      "type": "text",
+      "description": "Photo"
+    },
+    {
+      "name": "product",
+      "type": "text",
+      "description": "Product",
+      "required": true
+    },
+    {
+      "name": "price",
+      "type": "decimal",
+      "description": "Price",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "cost",
+      "type": "decimal",
+      "description": "Cost",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "stock_counted",
+      "type": "integer",
+      "description": "Stock counted",
+      "min": 0
+    },
+    {
+      "name": "counted_on",
+      "type": "date",
+      "description": "Counted on"
+    },
+    {
+      "name": "restock_at",
+      "type": "integer",
+      "description": "Restock at",
+      "min": 0
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["active", "paused", "sold_out", "retired"]
+    }
+  ]
+}

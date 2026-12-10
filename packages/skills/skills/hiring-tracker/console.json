@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Hiring Tracker",
+    "zh-CN": "招聘追踪"
+  },
+  "summary": {
+    "en": "Every candidate in one list, each with the role, the stage and the next thing to do. Tell your Agent about a resume, an email or an interview; it keeps the record current and tells you who is waiting on you this week.",
+    "zh-CN": "每位候选人放在一张表里，各有应聘职位、当前阶段和下一步。把简历、邮件或面试情况告诉 Agent，它负责更新记录，并告诉你这周谁在等你"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Hiring Tracker. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「招聘追踪」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Founders, team leads and small teams hiring for a few roles without an applicant tracking system, or anyone tired of chasing candidates across email, calendar and a spreadsheet.",
+      "zh-CN": "没有招聘系统、同时在招几个职位的创始人、团队负责人和小团队；以及不想再在邮件、日历和表格之间来回追进度的人"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Add this candidate to my hiring tracker: Priya Nair, product designer, came in through the job board. Her portfolio is attached.",
+      "zh-CN": "把这位候选人加到招聘追踪：Priya Nair，应聘产品设计师，来自招聘网站，作品集在附件里"
+    },
+    {
+      "en": "Sam Rivera finished round one for the designer role. Iris liked the component work and wants to see more research depth. Round two is on the 20th at 4 pm.",
+      "zh-CN": "Sam Rivera 面完了设计师一面，Iris 觉得组件做得好，想再看看研究深度；二面定在 20 号下午 4 点"
+    },
+    {
+      "en": "Who is waiting on me this week, and which interviews still have no feedback?",
+      "zh-CN": "这周有哪些候选人在等我？哪些面试还没写评价？"
+    }
+  ]
+}

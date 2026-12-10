@@ -1,0 +1,47 @@
+{
+  "name": "influencers",
+  "kind": "base",
+  "description": "Influencers. Every influencer once, one row each. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "fields": [
+    {
+      "name": "handle",
+      "type": "text",
+      "description": "Handle",
+      "required": true
+    },
+    {
+      "name": "platform",
+      "type": "text",
+      "description": "Platform"
+    },
+    {
+      "name": "profile_link",
+      "type": "text",
+      "description": "Profile link"
+    },
+    {
+      "name": "niche",
+      "type": "text",
+      "description": "Niche"
+    },
+    {
+      "name": "followers",
+      "type": "integer",
+      "description": "Followers",
+      "min": 0
+    },
+    {
+      "name": "contact",
+      "type": "text",
+      "description": "Email or channel"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes"
+    }
+  ]
+}

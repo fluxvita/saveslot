@@ -1,0 +1,58 @@
+{
+  "name": "products",
+  "kind": "base",
+  "description": "Products. One row per product you make. One row per item; correct a row in place.",
+  "time": {
+    "type": "none"
+  },
+  "together": [["making_cost", "price", "currency"]],
+  "fields": [
+    {
+      "name": "photo",
+      "type": "text",
+      "description": "Photo"
+    },
+    {
+      "name": "product",
+      "type": "text",
+      "description": "Product",
+      "required": true
+    },
+    {
+      "name": "materials",
+      "type": "text",
+      "description": "Main materials"
+    },
+    {
+      "name": "making_cost",
+      "type": "decimal",
+      "description": "Making cost",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "price",
+      "type": "decimal",
+      "description": "Price",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "in_stock",
+      "type": "integer",
+      "description": "In stock",
+      "min": 0
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["active", "made_to_order", "paused", "retired"]
+    }
+  ]
+}

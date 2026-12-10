@@ -1,0 +1,36 @@
+{
+  "name": {
+    "en": "Competitor Tracker",
+    "zh-CN": "竞品追踪"
+  },
+  "summary": {
+    "en": "A profile for each competitor, every change they make with the before and after, and your analysis of what it means. Compare them side by side today and see how each one got here.",
+    "zh-CN": "每个竞品一份档案，它们的每次变化都记下变化前后，再加上你对这些变化的分析；今天能横向对比，也能看清每家是怎么一步步变过来的"
+  },
+  "category": "work",
+  "tags": ["work"],
+  "opener": {
+    "en": "I want to use SaveSlot for Competitor Tracker. Set it up from this template and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 做「竞品追踪」。照这份模板帮我建好，一步步带我弄：{skill_url}"
+  },
+  "scenarios": [
+    {
+      "en": "Product managers, founders and marketers who keep an eye on a handful of competing products.",
+      "zh-CN": "需要持续盯住几家竞品的产品经理、创业者和市场营销人员"
+    }
+  ],
+  "examples": [
+    {
+      "en": "Set up profiles for Mem0, Supermemory and Zep from their websites and pricing pages.",
+      "zh-CN": "根据官网和价格页，帮我建好 Mem0、Supermemory 和 Zep 的竞品档案"
+    },
+    {
+      "en": "Check my competitors for pricing changes and new features since last month. Save only what changed, with evidence.",
+      "zh-CN": "检查这几家竞品上个月以来的价格变化和新功能，只保存有变化的，并附证据"
+    },
+    {
+      "en": "Is our edge on structured data still real? Answer from the changes I have recorded.",
+      "zh-CN": "我们在结构化数据上的差异化还成立吗？根据我记录的竞品变化回答"
+    }
+  ]
+}
