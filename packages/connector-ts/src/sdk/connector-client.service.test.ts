@@ -2,7 +2,9 @@
 // the slot, `write` inserts, a task in any Unicode goes out as UTF-8, a write sent again under its
 // key is applied once and counted as replayed, other records under a used key are `key_reused`, a
 // key too long for one of its parts or a record JSON cannot carry sends nothing, a slot lacking
-// a declared table is left as it is, and a table with a source key is written by it: created,
+// a declared table or optional field gets it (at once, or once the user confirms it when the table
+// was written), one lacking a required field is left as it is, and a table with a source key is
+// written by it: created,
 // then unchanged when synced again as it was, updated when the source changed, awaiting when the
 // user changed the field in saveslot since, skipped when the user revoked the row; a refusal of a
 // later part names the caller's record.
@@ -162,6 +164,60 @@ class Ride extends SlotRecord {
   fields() {
     return { origin: "app", ride_id: this.id, fare: this.fare };
   }
+}
+
+const NOTES: TableDefinition = {
+  name: "notes",
+  description: "A note",
+  time: { type: "none" },
+  fields: [{ name: "text", type: "text", description: "The note" }],
+};
+
+class Note extends SlotRecord {
+  readonly text: string;
+  constructor(text: string) {
+    super();
+    this.text = text;
+  }
+  table() {
+    return "notes";
+  }
+  fields() {
+    return { text: this.text };
+  }
+}
+
+/** The messages table with a field more, optional. */
+const WITH_FOLDER: TableDefinition = {
+  ...MESSAGES,
+  fields: [...MESSAGES.fields, { name: "folder", type: "text", description: "The folder" }],
+};
+
+class FiledMessage extends MailMessage {
+  readonly folder: string;
+  constructor(n: number, folder: string) {
+    super(n);
+    this.folder = folder;
+  }
+  override fields() {
+    return { ...super.fields(), folder: this.folder };
+  }
+}
+
+/** A call to the service as the user, with their session. */
+async function user(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Record<string, unknown>> {
+  const r = await viaSocket()(`http://saveslot.local${path}`, {
+    method,
+    headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const parsed = (await r.json()) as Record<string, unknown>;
+  if (!r.ok) throw new Error(`${method} ${path}: ${JSON.stringify(parsed)}`);
+  return parsed;
 }
 
 /** The receipts of the writes the SDK sent, in order. */
@@ -327,21 +383,100 @@ describe("ConnectorClient against the local service", () => {
   );
 
   it(
-    "a slot lacking a declared table: schema_mismatch, and the slot is left as it is",
+    "a slot lacking a declared table: init adds it, and both tables are written",
     async () => {
       await build(new Provider("mail_grow")).init();
+      await ConnectorClient.with().write(messages(2));
       ConnectorClient.reset();
       calls.length = 0;
-      const NOTES: TableDefinition = {
-        name: "notes",
-        description: "A note",
-        time: { type: "none" },
-        fields: [{ name: "text", type: "text", description: "The note" }],
+      const sdk = build(new Provider("mail_grow", [MESSAGES, NOTES]));
+      expect(await sdk.init()).toEqual({ pending: null });
+      expect(calls.filter((c) => c.startsWith("POST"))).toEqual(["POST /v1/drafts"]);
+      const slot = await user("GET", "/v1/slots/mail_grow");
+      expect(slot["slots"]).toMatchObject([{ sv: 2 }]);
+      await sdk.write([new Note("hello"), new MailMessage(3)]);
+      // Another installation, declaring the same: nothing to add.
+      ConnectorClient.reset();
+      calls.length = 0;
+      await build(new Provider("mail_grow", [MESSAGES, NOTES])).init();
+      expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "an optional field on a table never written is added at once",
+    async () => {
+      await build(new Provider("mail_field_new")).init();
+      ConnectorClient.reset();
+      const sdk = build(new Provider("mail_field_new", [WITH_FOLDER]));
+      expect(await sdk.init()).toEqual({ pending: null });
+      expect(await sdk.write([new FiledMessage(1, "Inbox")])).toMatchObject({ created: 1 });
+    },
+    T,
+  );
+
+  it(
+    "an optional field on a table written waits for the user; once confirmed, old and new rows are there",
+    async () => {
+      await build(new Provider("mail_field_old")).init();
+      await ConnectorClient.with().write(messages(2));
+      ConnectorClient.reset();
+      calls.length = 0;
+      const sdk = build(new Provider("mail_field_old", [WITH_FOLDER, NOTES]));
+      const { pending } = await sdk.init();
+      expect(pending).toMatchObject({ tables: ["messages", "notes"] });
+      expect(sdk.initialized).toBe(true);
+      const e = await rejection(sdk.write([new FiledMessage(3, "Inbox")]));
+      expect(e).toMatchObject({ code: "schema_pending", details: { table: "messages" } });
+      // Asked again before the user decides: the draft is not sent again.
+      calls.length = 0;
+      expect((await sdk.init()).pending).toEqual(pending);
+      expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+      // The user confirms it: the table is rebuilt with the field.
+      const items = (await user("GET", "/v1/pending"))["items"] as { id: string; type: string }[];
+      const item = items.find((i) => i.type === "schema_change");
+      if (item === undefined) throw new Error(`no schema_change in ${JSON.stringify(items)}`);
+      // Read first, as a resolution needs.
+      const read = await user("GET", `/v1/pending/${item.id}`);
+      await user("POST", `/v1/pending/${item.id}/resolution`, {
+        decision: "confirm",
+        item_ver: read["item_ver"],
+      });
+      expect(await sdk.init()).toEqual({ pending: null });
+      await sdk.write([new FiledMessage(3, "Inbox"), new Note("hello")]);
+      const rows = (
+        (await user("POST", "/v1/query", { table: "mail_field_old.messages", limit: 10 }))[
+          "rows"
+        ] as { values: Record<string, unknown> }[]
+      ).map((r) => [r.values["message_id"], r.values["folder"] ?? null]);
+      expect(rows.sort()).toEqual([
+        ["<0@example.com>", null],
+        ["<1@example.com>", null],
+        ["<3@example.com>", "Inbox"],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a required field a slot lacks: schema_mismatch, and the slot is left as it is",
+    async () => {
+      await build(new Provider("mail_required")).init();
+      ConnectorClient.reset();
+      calls.length = 0;
+      const required: TableDefinition = {
+        ...MESSAGES,
+        fields: [
+          ...MESSAGES.fields,
+          { name: "folder", type: "text", required: true, description: "The folder" },
+        ],
       };
-      const e = await rejection(build(new Provider("mail_grow", [MESSAGES, NOTES])).init());
+      const e = await rejection(build(new Provider("mail_required", [required])).init());
       expect(e.code).toBe("schema_mismatch");
-      expect(e.details).toEqual({ tables: [{ table: "notes", missing: true }] });
-      expect(e.message).not.toContain("updateTable");
+      expect(e.details).toEqual({
+        tables: [{ table: "messages", missingFields: ["folder"], required: true }],
+      });
       expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
     },
     T,

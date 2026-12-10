@@ -1109,6 +1109,159 @@ describe("channels and their tables", () => {
   });
 });
 
+describe("a table that grows", () => {
+  beforeEach(() => start());
+
+  /** Adds `fields` to the body layout's `table`, and `tables` to it, by a draft on its version. */
+  async function grow(
+    token: string,
+    table: string,
+    fields: unknown[],
+    tables: unknown[] = [],
+  ): Promise<void> {
+    const got = await call(core, "GET", "/v1/slots/body/schema", { token });
+    const { document } = got.body as {
+      document: { tables: { name: string; fields: unknown[] }[] } & Record<string, unknown>;
+    };
+    const r = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: {
+        document: {
+          ...document,
+          tables: [
+            ...document.tables.map((t) =>
+              t.name === table ? { ...t, fields: [...t.fields, ...fields] } : t,
+            ),
+            ...tables,
+          ],
+        },
+      },
+    });
+    if (r.status !== 200) throw new Error(`draft: ${JSON.stringify(r.body)}`);
+  }
+
+  const spo2 = { name: "spo2", type: "integer", description: "Blood oxygen" };
+
+  async function linkedHeartRate() {
+    const { sourceAccount, token } = await wearable();
+    await write(core, token, [hrOp("a", "2026-11-30T23:00:00+08:00", 61)]);
+    const target = `cc1:${sourceAccount}/body/heart_rate`;
+    const before = await resolved(target);
+    const read = (structureVersion: string) =>
+      core.linked.read({ account: "acc_ada", target, caller: USER, structureVersion, limit: 100 });
+    const registered = () =>
+      core.linked.tables("acc_ada", sourceAccount, USER, [
+        { target, structureVersion: before.structureVersion },
+      ]);
+    return { sourceAccount, token, target, before, read, registered };
+  }
+
+  it("goes on reading a whole table linked before it gained an optional field, without the field, until refreshed", async () => {
+    const { token, target, before, read, registered } = await linkedHeartRate();
+    await grow(token, "heart_rate", [spo2]);
+    await write(core, token, [
+      {
+        ...hrOp("b", "2026-11-30T23:01:00+08:00", 62),
+        set: { ...hrOp("b", "2026-11-30T23:01:00+08:00", 62).set, spo2: 97 },
+      },
+    ]);
+    const old = await read(before.structureVersion);
+    expect(old).toMatchObject({ ok: true, total: 2 });
+    expect(old.ok && old.rows.map((r) => Object.keys(r))).toEqual([
+      ["record_id", "measured_at", "bpm", "app"],
+      ["record_id", "measured_at", "bpm", "app"],
+    ]);
+    const after = await resolved(target);
+    expect(after.structureVersion).not.toBe(before.structureVersion);
+    expect((await registered()).registered).toEqual([
+      {
+        target,
+        structureVersion: before.structureVersion,
+        current: after.structureVersion,
+        newer: true,
+      },
+    ]);
+    const refreshed = await read(after.structureVersion);
+    expect(refreshed.ok && refreshed.rows.map((r) => r["spo2"])).toEqual([null, "97"]);
+    expect(await read("s1-0000000000000000")).toEqual({
+      ok: false,
+      code: "structure_changed",
+      current: after.structureVersion,
+    });
+  });
+
+  it("reads each earlier version a link was made on, after several drafts", async () => {
+    const { token, target, before, read } = await linkedHeartRate();
+    await grow(token, "heart_rate", [spo2]);
+    const middle = await resolved(target);
+    await grow(token, "heart_rate", [{ name: "source", type: "text" }]);
+    await grow(token, "devices", [{ name: "firmware", type: "text" }]);
+    expect(await read(before.structureVersion)).toMatchObject({ ok: true, total: 1 });
+    const r = await read(middle.structureVersion);
+    expect(r.ok && Object.keys(r.rows[0] ?? {})).toEqual([
+      "record_id",
+      "measured_at",
+      "bpm",
+      "app",
+      "spo2",
+    ]);
+  });
+
+  it("goes on reading a whole table that gained a field a linked table cannot have, and refuses resolving it whole", async () => {
+    const { sourceAccount, token, target, before, read, registered } = await linkedHeartRate();
+    const odd = { name: "distance", type: "quantity", unit: "furlong" };
+    await grow(token, "heart_rate", [odd]);
+    expect(await read(before.structureVersion)).toMatchObject({ ok: true, total: 1 });
+    expect(
+      await core.linked.resolve({ account: "acc_ada", target, submitter: USER }),
+    ).toMatchObject({
+      ok: false,
+      code: "link_refused",
+    });
+    // A target choosing its fields still resolves.
+    await resolved(`${target}?fields=bpm`);
+    expect((await registered()).registered).toEqual([
+      { target, structureVersion: before.structureVersion, current: null, newer: true },
+    ]);
+    expect(await core.linked.catalog("acc_ada", [target], USER)).toMatchObject([
+      { target, ok: true, rows: 1 },
+    ]);
+    const channel = await core.linked.tables("acc_ada", sourceAccount, USER);
+    expect(channel.tables.find((x) => x.name === "heart_rate")).toMatchObject({ linkable: false });
+  });
+
+  it("lists a table a draft added among the channel's tables, and resolves it", async () => {
+    const { sourceAccount, token } = await wearable();
+    await grow(
+      token,
+      "devices",
+      [],
+      [
+        {
+          name: "steps",
+          kind: "base",
+          description: "Steps a day",
+          time: { type: "event", field: "day" },
+          fields: [
+            { name: "record_id", type: "text", required: true },
+            { name: "day", type: "date", required: true },
+            { name: "count", type: "integer" },
+          ],
+          external_key: ["record_id"],
+        },
+      ],
+    );
+    const channels = await core.linked.channels("acc_ada", USER);
+    expect(channels.connected[0]?.tables).toContain("steps");
+    const channel = await core.linked.tables("acc_ada", sourceAccount, USER);
+    expect(channel.tables.find((x) => x.name === "steps")).toMatchObject({
+      linkable: true,
+      target: `cc1:${sourceAccount}/body/steps`,
+    });
+    await resolved(`cc1:${sourceAccount}/body/steps`);
+  });
+});
+
 describe("catalog", () => {
   it("gives several tables' row counts and earliest and latest event times in one statement", async () => {
     await start();

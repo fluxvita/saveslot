@@ -14,6 +14,7 @@ import { SaveslotError } from "../errors.ts";
 import type {
   DraftReceipt,
   SaveslotApi,
+  SlotSchema,
   SlotSummary,
   TableInfo,
   WriteOptions,
@@ -146,6 +147,19 @@ export class SaveslotClient implements SaveslotApi {
       cursor = typeof reply["next_cursor"] === "string" ? reply["next_cursor"] : undefined;
     } while (cursor !== undefined);
     return found === undefined ? undefined : { ...found, tables };
+  }
+
+  async getSchema(slot: string): Promise<SlotSchema> {
+    const reply = await this.#call("GET", `v1/slots/${encodeURIComponent(slot)}/schema`);
+    if (
+      !isObject(reply) ||
+      typeof reply["sv"] !== "number" ||
+      !isObject(reply["document"]) ||
+      !Array.isArray(reply["document"]["tables"])
+    ) {
+      throw new SaveslotError("bad_reply", "the schema answer has no document");
+    }
+    return { sv: reply["sv"], document: reply["document"] };
   }
 
   async getTables(slot: string, tables: readonly string[]): Promise<TableInfo[]> {

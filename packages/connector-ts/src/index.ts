@@ -17,6 +17,8 @@ export { type ConnectorProvider, SchemaBuilder } from "./schema/schema-builder.t
 export {
   ConnectorClient,
   type ConnectorClientBuilder,
+  type InitResult,
+  type PendingDraft,
   RECORDS_PER_WRITE,
   type RevokeResult,
   type WriteCallOptions,

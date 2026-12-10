@@ -547,6 +547,62 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
     return r && { ...r, sourceAccount: parts.sourceAccount };
   };
 
+  /**
+   * A table as each version of its layout had it, newest first: the table as it is, then without
+   * the optional fields each later draft added (`layout_changes`), back to the version that added
+   * the table or the layout's first. A layout only ever gains tables and optional fields, so each
+   * earlier structure of a table is there to give, and a link made on it goes on reading it.
+   */
+  const versionsOf = async (
+    found: Pick<Found, "sourceAccount" | "slot" | "definition">,
+  ): Promise<TableDocument[]> => {
+    const { rows } = await ctx.db.query<{
+      changes: { target: { table: string; field?: string }; change: string }[];
+    }>(
+      `select changes from ${s}.layout_changes
+       where source_account_id = $1 and slot = $2 and sv > 1 order by sv desc`,
+      [found.sourceAccount, found.slot],
+    );
+    const name = found.definition.name.toLowerCase();
+    const out = [found.definition];
+    let fields = found.definition.fields;
+    for (const r of rows) {
+      const mine = r.changes.filter((c) => c.target.table.toLowerCase() === name);
+      if (mine.some((c) => c.change === "add_table")) break;
+      const added = new Set(
+        mine.filter((c) => c.change === "add_optional_field").map((c) => c.target.field),
+      );
+      if (added.size === 0) continue;
+      fields = fields.filter((f) => !added.has(f.name));
+      out.push({ ...found.definition, fields });
+    }
+    return out;
+  };
+
+  /**
+   * The view of a target's table at the structure version given: the current one, or an earlier
+   * version of its layout whose view has that structure version (`versionsOf`). Without one, why it
+   * is refused: the current view's refusal, or `structure_changed`.
+   */
+  const viewAt = async (
+    found: Found,
+    parts: TargetParts,
+    wanted: string,
+  ): Promise<
+    { ok: true; view: View & { ok: true } } | Refusal | { ok: false; current: string }
+  > => {
+    const current = viewOf(found.definition, parts.fields);
+    if (current.ok && structureVersion(current.time, current.fields) === wanted) {
+      return { ok: true, view: current };
+    }
+    for (const definition of (await versionsOf(found)).slice(1)) {
+      const view = viewOf(definition, parts.fields);
+      if (view.ok && structureVersion(view.time, view.fields) === wanted) return { ok: true, view };
+    }
+    if (!current.ok) return current;
+    return { ok: false, current: structureVersion(current.time, current.fields) };
+  };
+
   /** A target's table, or why it is refused. */
   const lookUp = async (
     account: string,
@@ -702,13 +758,18 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
       ) {
         throw invalid("fields", "fields must be a list of field names");
       }
-      const looked = await lookUp(request.account, request.target);
-      if (!looked.ok) return looked;
-      const { found, view } = looked;
-      const current = structureVersion(view.time, view.fields);
-      if (current !== request.structureVersion) {
-        return { ok: false, code: "structure_changed", current };
+      const parts = parseTarget(request.target);
+      if (!parts) {
+        return notFound(`${String(request.target)} is not a target of format ${TARGET_FORMAT}`);
       }
+      const found = await find(request.account, parts);
+      if (!found) return notFound("no such table among the account's channels");
+      // A table that gained optional fields since the link was made is read as it was then.
+      const at = await viewAt(found, parts, request.structureVersion);
+      if (!at.ok) {
+        return "code" in at ? at : { ok: false, code: "structure_changed", current: at.current };
+      }
+      const { view } = at;
       const byTime = view.time.type === "event";
       const range =
         request.time === undefined || !byTime
@@ -964,15 +1025,17 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           source: string | null;
           slot: string | null;
           definition: TableDocument | null;
+          sv: number | null;
           n: string | null;
           earliest: string | null;
           latest: string | null;
         }>(
-          `select q.i, a.source, t.slot, t.definition, c.n, c.earliest, c.latest
+          `select q.i, a.source, t.slot, t.definition, l.sv, c.n, c.earliest, c.latest
            from unnest($2::text[], $3::text[], $4::text[]) with ordinality as q(sa, slot, tbl, i)
            left join ${s}.source_accounts a on a.id = q.sa and a.account = $1
            left join ${s}.layout_tables t on t.source_account_id = a.id
              and lower(t.slot) = lower(q.slot) and lower(t.name) = lower(q.tbl)
+           left join ${s}.layouts l on l.source_account_id = t.source_account_id and l.slot = t.slot
            left join lateral (
              select count(*)::text as n, ${epochMs("min(r.event_at)")} as earliest,
                     ${epochMs("max(r.event_at)")} as latest
@@ -994,7 +1057,25 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
         for (const r of rows) {
           const a = asked[Number(r.i) - 1];
           if (!a) continue;
-          const view = r.definition ? viewOf(r.definition, a.parts.fields) : undefined;
+          let view = r.definition ? viewOf(r.definition, a.parts.fields) : undefined;
+          if (view && !view.ok && r.definition && r.slot !== null && (r.sv ?? 1) > 1) {
+            // A whole table that gained a field a linked table cannot have: the links made before
+            // read it as it was (`read`), so its figures are those of the latest version that can
+            // be read.
+            for (const definition of (
+              await versionsOf({
+                sourceAccount: a.parts.sourceAccount,
+                slot: r.slot,
+                definition: r.definition,
+              })
+            ).slice(1)) {
+              const earlier = viewOf(definition, a.parts.fields);
+              if (earlier.ok) {
+                view = earlier;
+                break;
+              }
+            }
+          }
           const entry: CatalogEntry = view?.ok
             ? {
                 target: a.target,

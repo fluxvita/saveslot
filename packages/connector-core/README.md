@@ -28,6 +28,7 @@ connector-core is a **library, not a service**. A host server creates it, mounts
 - [Connect a connector](#connect-a-connector)
 - [Disconnect, or forget a source](#disconnect-or-forget-a-source)
 - [What a connector reports](#what-a-connector-reports)
+- [Adding to a layout](#adding-to-a-layout)
 - [Show a source's records](#show-a-sources-records)
 - [Names in people's languages](#names-in-peoples-languages)
 - [Subscribe a slot](#subscribe-a-slot)
@@ -94,7 +95,7 @@ setInterval(() => void core.catchUp(), 60_000);
 | `onSyncError` | No | After a sync failed. It is tried again on the next change or catch-up. |
 | `linked` | No | What serving linked tables takes from the host: the `key` shared with saveslot, `readPolicy`, `connectable`, `holdAfterRevoke`, `catalogCacheMs` ([Serving linked tables](#serving-linked-tables)). |
 
-`migrate()` creates the tables when they are not there and can run at every start, also from several processes at once: they take their turn. A database made by a newer version is refused. It also brings tables an earlier version made up to this one, in one transaction with the version it moves to: done whole or not at all, and run again from where the tables were when it failed. Moving from sealed records to records in the clear (layout version 4) opens every record with `key`, so pass the key the records were sealed with; a record it does not open stops the migration, with an error that says so, and leaves everything as it was. Where there is no record to open (a new database, or one never written to), any key does. That step reads and rewrites every record in one transaction: on a large database, give it the time and the room that takes. **Before it runs on a database that has records, encryption at rest must already be in place** for everything the records reach (see [Security](#security)): from that step on they are written in the clear, to the table and to the write-ahead log. Stop the processes of an earlier build before it: while it runs they wait for it, and after it they fail (their writes and reads of records are refused by the new column type, and their `migrate()` refuses the newer version), so nothing sealed is written, but a connector reporting to them meanwhile gets errors. Layout version 5 adds a table of the linked tables the person removed (see [After the person removed a linked table](#after-the-person-removed-a-linked-table)).
+`migrate()` creates the tables when they are not there and can run at every start, also from several processes at once: they take their turn. A database made by a newer version is refused. It also brings tables an earlier version made up to this one, in one transaction with the version it moves to: done whole or not at all, and run again from where the tables were when it failed. Moving from sealed records to records in the clear (layout version 4) opens every record with `key`, so pass the key the records were sealed with; a record it does not open stops the migration, with an error that says so, and leaves everything as it was. Where there is no record to open (a new database, or one never written to), any key does. That step reads and rewrites every record in one transaction: on a large database, give it the time and the room that takes. **Before it runs on a database that has records, encryption at rest must already be in place** for everything the records reach (see [Security](#security)): from that step on they are written in the clear, to the table and to the write-ahead log. Stop the processes of an earlier build before it: while it runs they wait for it, and after it they fail (their writes and reads of records are refused by the new column type, and their `migrate()` refuses the newer version), so nothing sealed is written, but a connector reporting to them meanwhile gets errors. Layout version 5 adds a table of the linked tables the person removed (see [After the person removed a linked table](#after-the-person-removed-a-linked-table)). Layout version 6 gives each layout a version of its own, 1 for a layout made before, for [adding to a layout](#adding-to-a-layout); it rewrites no record. After it, the `migrate()` of an earlier build refuses the newer version.
 
 ## Connect a connector
 
@@ -159,13 +160,14 @@ for (const id of new Set([...kept, ...connections])) await revokeServiceConnecti
 
 ## What a connector reports
 
-connector-core answers the four operations the connector SDK calls, in the service's shapes:
+connector-core answers the operations the connector SDK calls, in the service's shapes:
 
 | Operation | What connector-core does |
 |---|---|
 | `GET /v1/slots/{slot}` | The layout the connector declared, or `404 not_found` before it declared one. |
 | `GET /v1/slots/{slot}/tables?tables=…` | The declared tables, their fields and source keys. |
-| `POST /v1/drafts` | Creates the layout: every table needs a source key (`externalKey`); records are kept by the ID the source gives them. Its `timezone` must be `UTC` or a zone name such as `Asia/Shanghai` that the runtime knows, as the service requires (`422 validation_failed`, `timezone_unknown`). A layout once made is not changed. |
+| `GET /v1/slots/{slot}/schema` | The layout as a schema document, its version as `base_version`, to add to (see [Adding to a layout](#adding-to-a-layout)). |
+| `POST /v1/drafts` | Creates the layout: every table needs a source key (`externalKey`); records are kept by the ID the source gives them. Its `timezone` must be `UTC` or a zone name such as `Asia/Shanghai` that the runtime knows, as the service requires (`422 validation_failed`, `timezone_unknown`). On a layout made (`base_version` its version), adds tables and optional fields, and nothing else: see [Adding to a layout](#adding-to-a-layout). |
 | `POST /v1/writes` | Writes by source key: `update` keeps the record (fields not sent keep their value), `revoke` marks it deleted at the source and drops its data. |
 
 - A record sent again as it is kept writes nothing (`unchanged`); a changed one is `updated`; a revoked one written again comes back, as a new record.
@@ -174,6 +176,29 @@ connector-core answers the four operations the connector SDK calls, in the servi
 - A record deleted at the source keeps only its source key, for the subscriptions to revoke its row by; its data is dropped.
 - An idempotency key makes a write sent again within 24 hours replay its first receipt; the same key with another request is `400 invalid_argument` (`idempotency_key_reuse`), which the SDK reports as `key_reused`.
 - At most 500 ops in a write; the host decides the body limit (2 MiB is enough for a hundred records with readings).
+
+## Adding to a layout
+
+A connector that starts reading one more kind of record, or one more value of a kind, declares a new table, or a new optional field of a table: the accounts it connected before keep syncing once their layout has it. The connector SDK does this in `init` ([`connector-ts`](../connector-ts/README.md#init)); in the service's terms:
+
+1. It reads the layout as a schema document, `GET /v1/slots/{slot}/schema`: `{ level: "schema", slot, sv, document }`, the document with `base_version` its version.
+2. It sends back a draft on that version, `POST /v1/drafts` with the document's `base_version`, listing the tables it adds or changes, each whole. A table it does not list stays as it is.
+
+What such a draft takes, and what it does not:
+
+| Change | |
+|---|---|
+| A new table | Taken (`add_table`). Checked as when a layout is made: a source key of its own fields. |
+| A new optional field of a table the layout has | Taken (`add_optional_field`): the table listed as the layout has it, every field of it unchanged, with the new field. Records kept before read it as absent; nothing kept is rewritten. |
+| A new required field | `501 not_in_this_version` |
+| A field or table left out, dropped (`drop_fields`, `drop_tables` other than empty) or renamed | `501 not_in_this_version` |
+| A field's type, unit, bounds, required or not, description or labels; a table's source key, time, description or labels; the slot's name or time zone | `501 not_in_this_version` |
+
+- The whole draft is taken or none of it: one refused change leaves the layout as it was.
+- Each draft taken moves the layout's version (`sv`) on by one, and answers `outcome: "applied"` with the new `sv` and its `changes`; connector-core never waits for anyone's confirmation. A draft that adds nothing is `400 invalid_argument` (`no_change`).
+- A draft on another version than the layout's is `409 draft_outdated` (`current_sv`): read the layout again and draft on that. Two connections adding at once (two devices updated together) take their turn: one is taken, the other is outdated, and finds on reading again that there is nothing left to add. Drafts take the source account's lock writes take, so a write sees the layout before a draft or after it, never in between.
+- Subscriptions do not change: they name the fields they take, so a new field reaches a slot only through a subscription that takes it (a new one: a subscription's fields are not changed).
+- Each version's changes and a digest of the layout's tables as they are at it are kept in the table `layout_changes`, for the host to look at; a linked table made on an earlier version is read by them as it was (see [Serving linked tables](#serving-linked-tables)).
 
 ## Show a source's records
 
@@ -389,7 +414,8 @@ const rows = await core.linked.read({
 - Rows of an event table come by event time, from the index of event time; rows of a table with no time, by source key, and a range is ignored for one. Records the source deleted are never given.
 - More rows than `limit`, or more bytes than `maxBytes` (the rows as JSON): the rows that fit come, `exceeded: true`, `limitedBy` says which bound, and `total` how many matched.
 - A field the table does not have comes back null, as saveslot asks for the fields its definition has.
-- A structure version other than the table's is answered `structure_changed` with the current one: layouts do not change yet, so only the current one is served.
+- **A table that grew is read as the link was made.** A layout only gains tables and optional fields ([Adding to a layout](#adding-to-a-layout)), so each earlier structure of a table is still there to give: the table at an earlier layout version is the table now without the fields added after it. A read with the structure version of an earlier version of the table (the whole table as it was, or the fields a target chose) gives that version's fields, and the link goes on reading after a draft added a field; `tables()` marks it `newer`, and resolving the target again (a refresh) takes the new fields. A structure version that is none of the table's versions is answered `structure_changed` with the current one.
+- **A field a linked table cannot have, added to a table.** A link made before goes on reading its version, and `catalog` gives that version's figures. Resolving the whole table again is refused (`link_refused`), as for a table that had such a field from the start, and `tables()` lists it as not linkable, with `current: null` for the links made before; a target choosing fields without it still resolves.
 - **Filtered for the caller.** For a connection the host's `readPolicy` is asked, with the caller, the source, the source account, the table and the fields; it answers `{ withhold: [{ fields?, from?, to?, reason }] }`: fields (whole rows when left out) in a range of event time (all of it when left out). Whole rows held back are not given; fields held back come as null. Each part that meets the read's range is listed in `withheld` (its fields, its range within the read's, its reason), never its values; a part outside the range is not mentioned, so that it does not tell whether there was anything there. On a table with no time, a part held back for a range is held back whole. A user's own session reads everything, and the policy is not asked. Without a policy, everyone reads everything.
 
 ### Channels and their tables
@@ -466,10 +492,11 @@ Gateway calls answer the service's error body, `{ "error": { "code", "message", 
 | 401 | `unauthenticated` | The credential is missing, unknown, replaced or disconnected |
 | 404 | `not_found` | No such operation (`reason: route`), or the layout is not made yet (`reason: slot`) |
 | 404 | `unknown_table` | A write names a table the connector did not declare |
-| 400 | `invalid_argument` | A malformed request or path (`param` names the part), a write not by source key, `idempotency_key_reuse` |
+| 400 | `invalid_argument` | A malformed request or path (`param` names the part), a write not by source key, `idempotency_key_reuse`, a draft that changes nothing (`no_change`) |
 | 422 | `validation_failed` | A table without a source key (`external_key_required`), a field not declared (`unknown_field`), values that do not fit their fields (`details[]`), text the database cannot keep as JSON (a NUL character or a lone surrogate) in a field of a type connector-core does not check (`malformed`) |
 | 413 | `too_large` | More than 500 ops |
-| 501 | `not_in_this_version` | Changing a layout once made |
+| 409 | `draft_outdated` | A draft on a layout not at its version (`reason: base_version`, `current_sv`) |
+| 501 | `not_in_this_version` | A change of a layout made other than a new table or a new optional field (`reason: layout_change`, `param` naming it) |
 
 The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source account, source table or subscription; `400` for fields that are not the table's or only its source key, a subscription's connection without its `id`, and a `limit`, `cursor` or `time` of `records` that is not valid; `409` for a target table with another source key or one waiting for the user's confirmation.
 
@@ -486,7 +513,7 @@ The account functions throw `CoreError` (`status`, `code`, `message`) for what t
 
 ## Current limits
 
-- A connector's layout cannot be changed once made (adding a table or a field).
+- A connector's layout only grows once made: tables and optional fields are added to it, nothing in it is changed, renamed or dropped. A connector that needs that declares a new slot.
 - Revoking by source key, and transferring a source key to a hand-written row, are not offered by the service yet: a source deletion is revoked by row and version.
 - A record deleted at the source and later made again does not come back in a subscribed slot: its row was revoked, and the service does not write a revoked row back. It shows again only if the person undoes that revoke in the slot.
 - A subscription's target table is not changed when the person chooses other fields later: unsubscribe and subscribe again into another table.

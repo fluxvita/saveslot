@@ -1,9 +1,9 @@
 // Slot and table definitions, as a connector declares them, and their schema-document form
 // (docs/zh-CN/spec/03-data-model/07-schema-evolution.md «schema 文档格式»).
 //
-// Only what the service accepts today is here. Aliases and changing an existing slot come later
-// (07-scope-v1); the service answers `not_in_this_version` to each, so this version of the SDK
-// does not offer them.
+// Only what the service accepts today is here. Aliases come later (07-scope-v1). Of the changes to
+// an existing slot, the SDK makes only those a slot that grows needs: new tables and new optional
+// fields (`init`).
 
 /** Field types (10-types-and-units). */
 export type FieldType =
@@ -112,7 +112,8 @@ export function withoutLabels(
   };
 }
 
-function tableDocument(t: TableDefinition): Record<string, unknown> {
+/** A table as a schema document has it. */
+export function tableDocument(t: TableDefinition): Record<string, unknown> {
   return {
     name: t.name,
     kind: "base",

@@ -18,7 +18,7 @@ npm install @fluxvita/saveslot-connector-ts
 
 它有自己的版本线，从 0.1.0 开始，和 saveslot 的包（服务和命令行）分开发布。1.0 之前，小版本可能改接口，补丁版本不会。需要 Node.js 24 系列的 24.22.1 或以上，或 26.12.1 或以上；只用运行时的 `fetch`。
 
-**搭配哪个 connector-core。** 0.1.x 配合 [`@fluxvita/saveslot-connector-core`](../connector-core/README.zh-CN.md) 0.1.x 使用，它接受 `revoke`、保存 `labels`。直接连服务时，`revoke` 会被拒绝，`labels` 会被去掉（见 [`init()`](#init)）。0.0.1 是加 `revoke` 之前的版本，两者都没有。
+**搭配哪个 connector-core。** 0.2.x 配合 [`@fluxvita/saveslot-connector-core`](../connector-core/README.zh-CN.md) 0.3.x 使用，它接受 `revoke`、保存 `labels`，也能给已建好的布局加表和可选字段。直接连服务时，`revoke` 会被拒绝，`labels` 会被去掉（见 [`init()`](#init)）。连 connector-core 0.1.x 或 0.2.x 时，除了给已建好的布局加东西会被拒绝（`not_in_this_version`），其他都能用。0.0.1 是加 `revoke` 之前的版本，这些都没有。
 
 ## 需要从服务拿到什么
 
@@ -324,9 +324,21 @@ schema.addSlot("rides", "Asia/Shanghai").addTable({
 1. 调用 `defineSchema`。
 2. 读这个 slot；同时也检查了服务是否接受这个凭证。
 3. slot 不存在时，用一份 schema 草稿把它连同所有表一起建好。服务拒绝 `labels` 时（服务本身不存 labels，只有 connector-core 存），去掉它们再发一次草稿。
-4. 核对每张声明的表都在、声明的字段都有、来源键与声明的相同（没声明就是没有）；否则以 `schema_mismatch` 拒绝，列出哪里不同，什么都不改。只比较名字，不比较字段类型或是否必填：已有 slot 里类型不同的字段，到 `write` 时由服务拒绝。
+4. slot 已存在、但缺少声明的表，或缺少它的表上声明的可选字段时，用一份 schema 草稿把它们加上（见下文）。
+5. 核对每张声明的表都在、声明的字段都有、来源键与声明的相同（没声明就是没有）；否则以 `schema_mismatch` 拒绝，列出哪里不同，什么都不改。只比较名字，不比较字段类型或是否必填：已有 slot 里类型不同的字段，到 `write` 时由服务拒绝。
 
-这个版本不能改已有的 slot（加表、加字段或加来源键）：服务在后续版本之前会拒绝。按 slot 现有的样子声明，或者写到一个新的 slot。
+它的结果是 `{ pending }`：`null`，或者第 4 步的草稿在等用户确认时就是这份草稿（见下文）。
+
+**连接器长大了。** 连接器的新版本可以比旧版本建的 slot 多声明一些东西：新的表，和它的表上新的可选字段。`init` 读出 slot 的 schema 文档（`GET /v1/slots/{slot}/schema`），在这个版本上（`base_version`）把它作为草稿交回去，只列出要新加的表和要加字段的表：slot 已有的表照 slot 现有的样子列出，新字段排在它原有的字段后面；新表照声明列出。凭证为此需要 `saveslot.schema`。之前写入的记录读到新字段时就是没有值。别的安装先改了这个 slot 时（`draft_outdated`），`init` 重新读一遍，在新的版本上再起草一次；所以几台设备上的连接器同时更新，每样东西也只加一次。
+
+已有的 slot 里，其他东西都不改。slot 缺少的必填字段、和 slot 不同的来源键、类型不同的字段：都是 `schema_mismatch`（前两种在 `init` 时、发出任何东西之前就报），或者由服务拒绝。按 slot 现有的样子声明，或者写到一个新的 slot。
+
+| 连到 | 新表 | 给没写过的表加可选字段 | 给写过的表加可选字段 |
+|---|---|---|---|
+| connector-core | 直接生效 | 直接生效 | 直接生效 |
+| 服务本身 | 直接生效 | 直接生效 | 等用户确认：确认后这张表带着新字段重建 |
+
+草稿要等用户确认时，`init` 照样成功：`pending`（也可以读 `pending` 属性）给出这份草稿和它要加东西的表。草稿生效之前这些表不写，`write` 和 `revoke` 写它们时以 `schema_pending` 拒绝，其他表照常写。再调一次 `init()` 就能知道结果：它重新读 slot，不重发草稿，草稿生效后给出 `pending: null`。进程重启后会重发草稿，新草稿取代正在等确认的那份。这一版不区分用户拒绝了的草稿和还在等的草稿：同一个进程里 `init()` 既不重发，也不说它被拒绝了，它的表一直回 `schema_pending`，直到进程重启；重启后会重发草稿，也就是再问用户一次。
 
 `init` 成功之前，其他方法都以 `not_initialized` 拒绝。
 
@@ -375,8 +387,8 @@ schema.addSlot("rides", "Asia/Shanghai").addTable({
 |---|---|
 | `invalid_config` | builder 设置有误 |
 | `invalid_schema` | `defineSchema` 声明了用不了的东西 |
-| `schema_mismatch` | slot 缺少声明的表或字段，或表的来源键与声明的不同 |
-| `schema_pending` | 建 slot 要等用户确认 |
+| `schema_mismatch` | slot 缺少声明的必填字段（`init` 不会加），或表的来源键与声明的不同 |
+| `schema_pending` | 建 slot 要等用户确认；或者写的表正等着一份给它加东西的草稿 |
 | `not_built` | `build()` 之前调用了 `ConnectorClient.with()` |
 | `already_built` | 第二次 `build()`；要换设置先调用 `ConnectorClient.reset()` |
 | `not_initialized` | `init` 还没成功 |
@@ -390,6 +402,6 @@ schema.addSlot("rides", "Asia/Shanghai").addTable({
 当前服务的限制（07-scope-v1），也就是这个版本 SDK 的限制：
 
 - **没有别名**（P2），表和字段都没有。
-- **不能改已有的 slot**（P4）：不能给它加表、加字段，也不能改。
+- **已有的 slot 只会变大**：能给它加表和可选字段（见 [`init()`](#init)），里面已有的东西不改也不删。
 - **只在本机**：服务只监听 unix socket；服务器模式、OAuth 和设备上的连接器（iOS、Android、Flutter、React Native）随 P5 到来。
 - 建 slot 需要带 `saveslot.schema` 的凭证。凭证能看到所有 slot：`--slots` 随 P5 到来。
