@@ -538,6 +538,8 @@ export type Change =
       readonly id: string;
       readonly columns: readonly string[];
       readonly rows: readonly (readonly SqlValue[])[];
+      /** The row's ID was allocated by this write (`FreshRows`): no row of it to delete first. */
+      readonly fresh?: true;
     }
   /**
    * A row's version cells: open cells no longer current end at `op` (or are dropped, when `op`

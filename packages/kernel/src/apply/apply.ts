@@ -654,11 +654,20 @@ async function readInputs(
   if (p.type === "write.base") {
     const op = ev.header["op"] as Seq;
     const i = (p.present["target"] as Obj)["op_index"];
-    const decls = await tx.query<{ decl_index: unknown; target_row: string }>(
-      `SELECT decl_index, target_row FROM premise_decls WHERE op = $1 AND op_index = $2
-       ORDER BY decl_index`,
-      [op, i as number],
-    );
+    // `premise_decls` rows of (op, i) come from the head's `ops/<i>/premises/<j>` blocks alone
+    // (./premises.ts). In a live write the head was appended in this call, every block of it
+    // readable: with none of them, the op declares nothing and there is nothing to read.
+    const head = opts.fresh === undefined ? undefined : await headOf(tx, op);
+    const declares =
+      head === undefined ||
+      Object.keys(head.present).some((path) => path.startsWith(`ops/${String(i)}/premises/`));
+    const decls = declares
+      ? await tx.query<{ decl_index: unknown; target_row: string }>(
+          `SELECT decl_index, target_row FROM premise_decls WHERE op = $1 AND op_index = $2
+           ORDER BY decl_index`,
+          [op, i as number],
+        )
+      : { rows: [] };
     return {
       writeBase: await readRow(tx, ev, p, opts.fresh, fresh),
       premises: decls.rows.map((r) => ({
@@ -2411,7 +2420,8 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       }
       return;
     case "rows_replace":
-      await tx.query(`DELETE FROM "${c.table}" WHERE ${c.key} = $1`, [c.id]);
+      // A row the write allocated has no business row yet: its first event inserts only.
+      if (c.fresh !== true) await tx.query(`DELETE FROM "${c.table}" WHERE ${c.key} = $1`, [c.id]);
       await insertAll(tx, `"${c.table}"`, c.columns, c.rows);
       return;
     case "cells":
@@ -2692,6 +2702,22 @@ function targetRow(p: Parsed): string | undefined {
   return typeof r === "string" ? r : undefined;
 }
 
+/**
+ * The changes of a row's write that do not touch `counts`: `applyEvents` keeps summing count
+ * changes across them. Any other change writes the sum first (`applyEvents`).
+ */
+const COUNT_FREE: ReadonlySet<Change["kind"]> = new Set<Change["kind"]>([
+  "rows_insert",
+  "rows_replace",
+  "cells",
+  "base_sources_row",
+  "base_sources_reverted",
+  "row_origin",
+  "last_ver",
+  "entity_key",
+  "entity_key_last",
+]);
+
 /** Whether a replay leaves `ev` unapplied: an event of a wholly deleted slot but its tombstone. */
 function skipped(ev: ApplyEvent, deleted: ReadonlySet<string> | undefined): boolean {
   const slot = ev.header["slot"];
@@ -2720,6 +2746,20 @@ export async function applyEvents(
 ): Promise<void> {
   // A head read for this call's write.base events is kept for this call only (`headEventOf`).
   heads.delete(tx);
+  // Each table's count changes of this call, summed and written once, as the first
+  // event that changed it. No statement of the kernel reads `counts.row_count` but `apply`'s own
+  // changes: `counts_add` adds to it, `counts_recount` and `counts_init` set it, a slot's removal
+  // and purge delete it; nothing else (the reads, the receipt, the derived refresh, the write
+  // pipeline) selects from `counts`. So the sum written after the last event gives the row every
+  // single addition would have, provided nothing of `apply` that sets or deletes a count runs in
+  // between: every change but the few kinds known to leave `counts` alone (`COUNT_FREE`) writes
+  // what is summed first.
+  const counted = new Map<string, { delta: number; seq: Seq }>();
+  const flushCounts = async () => {
+    for (const [table_id, { delta, seq }] of counted)
+      await write(tx, seq, { kind: "counts_add", table_id, delta }, opts);
+    counted.clear();
+  };
   try {
     for (const ev of events) {
       if (skipped(ev, opts.deletedSlots)) continue;
@@ -2732,8 +2772,17 @@ export async function applyEvents(
         fresh = p.type === "write.base";
       }
       const inputs = await readInputs(tx, ev, p, opts, fresh);
-      for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c, opts);
+      for (const c of planEvent(ev, inputs)) {
+        if (c.kind === "counts_add") {
+          const d = counted.get(c.table_id);
+          counted.set(c.table_id, { delta: (d?.delta ?? 0) + c.delta, seq: d?.seq ?? ev.seq });
+          continue;
+        }
+        if (!COUNT_FREE.has(c.kind)) await flushCounts();
+        await write(tx, ev.seq, c, opts);
+      }
     }
+    await flushCounts();
   } finally {
     heads.delete(tx);
   }

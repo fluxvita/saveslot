@@ -593,7 +593,12 @@ export function planWriteBase(
     op,
     intent,
   );
-  changes.push(...settledChanges);
+  // A row this write allocated, at its first event: no business row of it to delete first.
+  changes.push(
+    ...(input.fresh === true
+      ? settledChanges.map((c) => (c.kind === "rows_replace" ? { ...c, fresh: true as const } : c))
+      : settledChanges),
+  );
 
   // The key index (§5.7 the `apply` table: a key field's item in effect gives the row its entry,
   // by the new values; a revoke leaves it). A key is given whole and once, never `null`: a key

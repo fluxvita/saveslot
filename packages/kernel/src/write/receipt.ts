@@ -775,20 +775,30 @@ async function versAsOf(
   op: OpNumber,
   restoreCount: number,
 ): Promise<Map<string, string | undefined>> {
-  // Each row's version as of `op`, as one row's would be read (its cells that give a version up to
-  // `op`, and its deletions): one statement for all of them.
   const physical = table.physical.table;
+  const verOf = (v: number) => `v${v}.${restoreCount}`;
+  // A row with a cell `op` opened, of any intent but `schema_switch`, has `op` as its version as
+  // of `op`: that cell gives `op` (`versionOpsApart`, `opened`), and nothing up to `op` gives a
+  // later one. Found by the version table's (row_id, rec_from) index, without the deletions'
+  // conditions the general statement below evaluates for every cell of every row.
+  const opened = await tx.query<{ id: string }>(
+    `SELECT DISTINCT row_id AS id FROM "${physical}__ver"
+     WHERE row_id = ANY($1) AND rec_from = $2 AND intent <> 'schema_switch'`,
+    [rows, op] as never,
+  );
+  const out = new Map<string, string | undefined>(opened.rows.map((x) => [x.id, verOf(op)]));
+  const rest = rows.filter((row) => !out.has(row));
+  if (rest.length === 0) return out;
+  // Each other row's version as of `op`, as one row's would be read (its cells that give a version
+  // up to `op`, and its deletions): one statement for all of them.
   const r = await tx.query<{ id: string; v: unknown }>(
     `SELECT u.id, ${rowVer("v", physical, "u.id", "$2")} AS v
      FROM ${eachRowsCells("$1", `"${physical}__ver"`, physical, "$2")} GROUP BY u.id`,
-    [rows, op] as never,
+    [rest, op] as never,
   );
-  return new Map(
-    r.rows.map((x) => [
-      x.id,
-      x.v === null || x.v === undefined ? undefined : `v${Number(x.v)}.${restoreCount}`,
-    ]),
-  );
+  for (const x of r.rows)
+    out.set(x.id, x.v === null || x.v === undefined ? undefined : verOf(Number(x.v)));
+  return out;
 }
 
 /** The operation numbers of events, and the actors of operations. */

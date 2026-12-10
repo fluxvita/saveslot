@@ -61,8 +61,12 @@ afterAll(async () => {
   await s?.close();
 }, T);
 
-/** The store, its write transactions failing at the `nth` `INSERT INTO base_sources`. */
-function failingAt(store: TenantStore, nth: number): TenantStore {
+/** The store, its write transactions failing at the `nth` statement starting with `prefix`. */
+function failingAt(
+  store: TenantStore,
+  nth: number,
+  prefix = "INSERT INTO base_sources",
+): TenantStore {
   return new Proxy(store, {
     get(target, key, receiver) {
       if (key !== "write") return Reflect.get(target, key, receiver);
@@ -73,8 +77,8 @@ function failingAt(store: TenantStore, nth: number): TenantStore {
             get(t, k, r) {
               if (k !== "query") return Reflect.get(t, k, r);
               return (sql: string, params?: unknown[]) => {
-                if (sql.startsWith("INSERT INTO base_sources") && ++seen === nth)
-                  throw new Error("injected: the second batch fails");
+                if (sql.startsWith(prefix) && ++seen === nth)
+                  throw new Error(`injected: statement ${nth} of ${prefix} fails`);
                 return t.query(sql, params);
               };
             },
@@ -100,6 +104,14 @@ const counts = () =>
     sources: Number(
       (await tx.query<{ n: unknown }>("SELECT count(*) AS n FROM base_sources")).rows[0]?.n,
     ),
+    counted: Number(
+      (await tx.query<{ n: unknown }>("SELECT row_count AS n FROM counts WHERE table_id = 't1'"))
+        .rows[0]?.n,
+    ),
+    present: Number(
+      (await tx.query<{ n: unknown }>("SELECT count(*) AS n FROM t_t1_v1 WHERE NOT revoked"))
+        .rows[0]?.n,
+    ),
   }));
 
 describe("apply's rows of a change inserted a batch to a statement", () => {
@@ -116,7 +128,7 @@ describe("apply's rows of a change inserted a batch to a statement", () => {
         () => undefined,
         (x: unknown) => x,
       );
-      expect(String(e)).toContain("injected: the second batch fails");
+      expect(String(e)).toContain("injected: statement 2 of INSERT INTO base_sources fails");
       expect(await counts()).toEqual(before);
       // The same write, not failing: every row and block in.
       await write(s.store, ctx(), { sv: 1, ops });
@@ -124,6 +136,73 @@ describe("apply's rows of a change inserted a batch to a statement", () => {
       expect(after.rows).toBe(before.rows + 20);
       expect(after.versions).toBeGreaterThan(before.versions);
       expect(after.sources).toBeGreaterThan(before.sources);
+    },
+    T,
+  );
+
+  it(
+    "a write's count changes, written once after its rows: a failure there leaves no row, no event and the count as it was",
+    async () => {
+      const ops = Array.from({ length: 12 }, (_, i) => ({
+        table: "shop.items",
+        intent: "insert",
+        set: { sku: `cnt-${i}`, price: "2.00" },
+      }));
+      const before = await counts();
+      expect(before.counted).toBe(before.present);
+      const e = await write(
+        failingAt(s.store, 1, "UPDATE counts SET row_count = row_count +"),
+        ctx(),
+        {
+          sv: 1,
+          ops,
+        },
+      ).then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+      expect(String(e)).toContain("injected: statement 1 of UPDATE counts");
+      expect(await counts()).toEqual(before);
+      await write(s.store, ctx(), { sv: 1, ops });
+      const after = await counts();
+      expect(after.rows).toBe(before.rows + 12);
+      expect(after.counted).toBe(after.present);
+    },
+    T,
+  );
+
+  it(
+    "inserts and revokes in one write: the count summed over them is the rows not revoked",
+    async () => {
+      const made = await write(s.store, ctx(), {
+        sv: 1,
+        ops: Array.from({ length: 3 }, (_, i) => ({
+          table: "shop.items",
+          intent: "insert",
+          set: { sku: `rev-${i}`, price: "3.00" },
+        })),
+      });
+      const before = await counts();
+      const r = (made as Any).ops as Any[];
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [
+          ...r.slice(0, 2).map((o) => ({
+            table: "shop.items",
+            intent: "revoke",
+            row: o.target.row,
+            ver: o.ver,
+          })),
+          ...Array.from({ length: 5 }, (_, i) => ({
+            table: "shop.items",
+            intent: "insert",
+            set: { sku: `new-${i}`, price: "4.00" },
+          })),
+        ],
+      });
+      const after = await counts();
+      expect(after.present).toBe(before.present + 3);
+      expect(after.counted).toBe(after.present);
     },
     T,
   );
