@@ -48,27 +48,44 @@ export interface LogItem {
 const unitIn = (u: readonly string[] | undefined): Unit =>
   u === undefined || u[0] === "existence" ? "existence" : { fields: u as FieldId[] };
 
+/** The item events that give an item's `current`, `previous` and `impact` groups, each whole. */
+const GIVES_GROUPS: ReadonlySet<string> = new Set([
+  "item.created",
+  "item.merged",
+  "item.refreshed",
+]);
+
 /**
- * The entry blocks item `id` uses now, by `"<seq> <path>"`, each as last given by its events:
- * its candidates (not those a refresh dropped), its previous and current values and its impact.
+ * The entry blocks item `id` uses now, by `"<seq> <path>"`: its candidates, each by its index as
+ * last given (not those a refresh dropped); and its previous values, current values and impact,
+ * each group as the latest event giving it gave it. Those groups are given whole every time, zero
+ * blocks an empty group (09-event-format «item.refreshed»), so a block an earlier event gave and a
+ * later one did not is no longer in use.
  */
 export function entryBlocksInUse(
   id: string,
   events: readonly StoredEvent[],
   dropped: ReadonlySet<number>,
 ): string[] {
-  const last = new Map<string, Seq>();
+  const candidates = new Map<string, Seq>();
+  const groups = new Map<string, string[]>();
   for (const e of events) {
     if (!e.header.type.startsWith("item.")) continue;
     if ((e.blocks["target"] as { item?: string } | undefined)?.item !== id) continue;
+    const given = new Map<string, string[]>();
     for (const p of Object.keys(e.blocks)) {
       const m = /^(candidates|previous|current|impact)\/(\d+)$/.exec(p);
       if (m === null) continue;
-      if (m[1] === "candidates" && dropped.has(Number(m[2]))) continue;
-      last.set(p, e.header.seq);
+      if (m[1] === "candidates") {
+        if (!dropped.has(Number(m[2]))) candidates.set(p, e.header.seq);
+        continue;
+      }
+      given.set(m[1] as string, [...(given.get(m[1] as string) ?? []), `${e.header.seq} ${p}`]);
     }
+    if (GIVES_GROUPS.has(e.header.type))
+      for (const g of ["previous", "current", "impact"]) groups.set(g, given.get(g) ?? []);
   }
-  return [...last].map(([p, seq]) => `${seq} ${p}`);
+  return [...[...candidates].map(([p, seq]) => `${seq} ${p}`), ...[...groups.values()].flat()];
 }
 
 /** The targets a candidate block names: a field, or existence. */

@@ -15,8 +15,8 @@ const ev = (seq: number, type: string, item: string, paths: readonly string[]): 
 });
 
 // The conflict item of a history with a later merge and a refresh dropping candidate 0: the
-// candidate blocks of its creation and its merge, its previous value as given by the merge, its
-// current values and impact as given by the refresh.
+// candidate blocks of its creation and its merge, by index; its previous values, current values and
+// impact, each group as the last event giving it gave it (the refresh gives no previous value).
 const events = [
   ev(16, "item.created", ITEM, [
     "candidates/0",
@@ -32,17 +32,22 @@ const events = [
 ];
 
 describe("the entry blocks an item uses now", () => {
-  it("each entry as last given: candidates, previous and current values, impact", () => {
+  it("candidates by index as last given; previous, current and impact as the last event giving them", () => {
     expect(entryBlocksInUse(ITEM, events, new Set()).sort()).toEqual(
-      [
-        "16 candidates/0",
-        "20 candidates/1",
-        "20 previous/0",
-        "22 current/0",
-        "22 current/1",
-        "22 impact/0",
-      ].sort(),
+      ["16 candidates/0", "20 candidates/1", "22 current/0", "22 current/1", "22 impact/0"].sort(),
     );
+  });
+
+  it("a group given smaller by a later event: the blocks it no longer gives are not in use", () => {
+    const smaller = [
+      ev(16, "item.created", ITEM, ["candidates/0", "current/0", "current/1", "previous/0"]),
+      ev(22, "item.refreshed", ITEM, ["current/0"]),
+    ];
+    const inUse = entryBlocksInUse(ITEM, smaller, new Set());
+    expect(inUse).toContain("22 current/0");
+    expect(inUse).not.toContain("16 current/1");
+    // The refresh gave no previous value: that group is empty now.
+    expect(inUse).not.toContain("16 previous/0");
   });
 
   it("not a candidate a refresh dropped", () => {

@@ -7,8 +7,9 @@
 // conflict item uses (its previous value as the merge gave it, its current values and impact as the
 // refresh gave them), the item closed then. Cancelling D1 would put the item back open; carried out,
 // D0 and D3 would clear those entries and leave the open item without them. This version does not
-// give a restored item's entries again: the cancellation is refused whole, with D0 cancelled first
-// as well (D3 still lists the item's previous value). Fictional names.
+// give a restored item's entries again: the cancellation is refused whole. With D0 cancelled first,
+// D3 lists no entry the item uses now (the refresh no longer gives the previous value it lists),
+// and the cancellation goes through. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -274,13 +275,19 @@ describe("a cancellation bringing back an item whose entries other pending delet
   );
 
   it(
-    "D0 cancelled first, D3 still listing the item's previous value: D1's cancellation refused all the same",
+    "D0 cancelled first: D3 lists none of the entries the item uses now, so D1's cancellation goes through",
     async () => {
-      const { d0, d1, d3, cancel, carryOut, tail, refusal } = await history();
+      // D3 lists the merge's previous value, which the refresh after it no longer gives (a group
+      // is given whole every time), and earlier blocks of the item: none the item uses now. With
+      // D0 cancelled, its list no longer counts: D3's restatement of the candidate is readable
+      // again and already gives it as the replay does, so the cancellation restates nothing for
+      // it. Carried out, D3 leaves the item its entries.
+      const { d0, d1, d3, base, restatedOf, lastCancellation, cancel, carryOut } = await history();
+      expect((await restatedOf(d3.seq)).filter((x) => x.event === base).length).toBeGreaterThan(0);
       await cancel(d0.id);
-      const at = await tail();
-      expect(await refusal(d1.id)).toEqual(["internal", "not_implemented", "items_restored"]);
-      expect(await tail()).toBe(at);
+      await cancel(d1.id);
+      const cancellation = await lastCancellation();
+      expect((await restatedOf(cancellation)).filter((x) => x.event === base)).toEqual([]);
       expect(await replays()).toEqual({ whole: [], batch1: [] });
       await carryOut(d3);
       expect(await replays()).toEqual({ whole: [], batch1: [] });
