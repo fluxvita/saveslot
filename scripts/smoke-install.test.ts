@@ -229,12 +229,12 @@ describe("release set", () => {
     expect(OWN_LINES).toEqual({
       [CORE]: "connector-core",
       "@fluxvita/saveslot-connector-ts": "connector-ts",
-      "@fluxvita/saveslot-templates": "templates",
+      "@fluxvita/saveslot-skills": "skills",
     });
   });
 
-  it("ships the templates' Skill packages beside their build, and no other package anything more", () => {
-    expect(filesOf("@fluxvita/saveslot-templates", true)).toEqual([...OWN_LINE_FILES, "skills"]);
+  it("ships the official skills' packages beside their build, and no other package anything more", () => {
+    expect(filesOf("@fluxvita/saveslot-skills", true)).toEqual([...OWN_LINE_FILES, "skills"]);
     expect(filesOf(CORE, true)).toEqual(OWN_LINE_FILES);
     expect(filesOf(KERNEL, false)).toEqual(FILES);
   });

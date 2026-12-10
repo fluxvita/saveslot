@@ -1,26 +1,36 @@
-# @fluxvita/saveslot-templates
+# @fluxvita/saveslot-skills
 
-The official saveslot Slot templates. Each template is a standard [Agent Skill](https://agentskills.io)
-package that an agent reads to set up and keep a Slot. Every host (a hosted console, Agent plugins,
-later the CLI) installs this package and serves the same copy, instead of keeping its own.
+The official saveslot skills. Each is a standard [Agent Skill](https://agentskills.io) package that
+tells an agent how to set up and keep one kind of record in a Slot: what to record, the tables to
+make, and how to talk the person through it. Every host (a hosted console, Agent plugins, later the
+CLI) installs this package and serves the same copy, instead of keeping its own.
 
 It holds:
 
-- `skills/<id>/`: one Skill package per template; the folder name is the template's id.
+- `skills/<id>/`: one Skill package per kind of record; the folder name is the skill's id.
 - The Skill package format and its checks (`checkSkillPackage`).
-- The built-in templates' table definitions (`BUILTIN_TEMPLATES`, also from
-  `@fluxvita/saveslot-templates/schemas`, which needs no Node API).
-- The catalog entry types (`@fluxvita/saveslot-templates/catalog`, which needs no Node API).
+- The built-in table definitions (`BUILTIN_TEMPLATES`, also from
+  `@fluxvita/saveslot-skills/schemas`, which needs no Node API).
+- The catalog entry types and the types a host's own build on (`@fluxvita/saveslot-skills/catalog`,
+  which needs no Node API).
 - A builder that checks every package and writes the catalog and the Skill files into a folder the
   caller names.
 
-What a host decides on its own is not here: which templates it lists and in what order, which of
-the recommended data sources it offers, and any older addresses it keeps serving.
+What a host decides on its own is not here: which skills it lists and in what order, which of the
+recommended data sources it offers, and any older addresses it keeps serving.
+
+### Not the `saveslot` skill
+
+saveslot has a skill of its own, named `saveslot`, which `saveslot skill` in the CLI generates from
+saveslot's own rules and routing: how an agent uses saveslot at all, whatever is recorded. The
+skills here are about one kind of record each, are static text written once, and are loaded only
+when a host decides one applies. None of them is named `saveslot`, and none sets aside the rules the
+`saveslot` skill and the server's `instructions` carry.
 
 ## Install
 
 ```sh
-npm install @fluxvita/saveslot-templates
+npm install @fluxvita/saveslot-skills
 ```
 
 Node 24.22.1 or later on the 24 line, or 26.12.1 or later. ESM only.
@@ -32,26 +42,26 @@ Node 24.22.1 or later on the 24 line, or 26.12.1 or later. ESM only.
 ├── SKILL.md                    required
 ├── references/table-schemas/   table references, one kernel table definition per file
 ├── recommended-sources.json    optional
-└── console.json                required for an official template
+└── console.json                required for an official skill
 ```
 
 - **`SKILL.md`**: YAML front matter with `name` and `description`, and optionally `license`,
   `compatibility`, `metadata` and `allowed-tools`; no other key.
   - `name` uses lowercase letters, digits and single hyphens, at most 64 characters. It is the
-    template's id and must equal the folder name.
+    skill's id and must equal the folder name.
   - `description` is for agents: when to use the Skill, at most 400 characters (Agent Skills
     allows 1024; a host keeps every installed Skill's description in the model's context).
-  - `name` cannot be `saveslot`, the name of saveslot's own Skill.
-  - The body says when the template fits, the conversation steps and how to record things.
+  - `name` cannot be `saveslot`, the name of saveslot's own skill (above).
+  - The body says when the skill fits, the conversation steps and how to record things.
 - **`references/`**: what the agent reads as it needs it. `table-schemas/*.json` are references
   only; nothing makes the tables automatically. The description in `memory.json` contains
   `<Skill URL>`, which the agent replaces with the address it read the Skill from.
 - **`recommended-sources.json`**: `[{"id", "name"}]`, in the order recommended.
-- **`console.json`**: what a host shows for the template.
+- **`console.json`**: what a host shows for the skill.
   - `name`, `summary` (each in `en` and `zh-CN`) and `category` (`personal`, `work` or `family`)
     are required; `tags` are ids from `TEMPLATE_TAGS`.
-  - `regions`: the service regions the template is offered in, of `global` and `cn` (mainland
-    China); all of them when absent. Templates for recording children name `global` alone.
+  - `regions`: the service regions the skill is offered in, of `global` and `cn` (mainland
+    China); all of them when absent. Skills for recording children name `global` alone.
   - `opener`: the message a person copies to their agent to start, in both languages;
     `{skill_url}` stands for the Skill's address.
   - `scenarios` (when to use it) and `examples` (things it records), each item in both languages.
@@ -62,9 +72,9 @@ Node 24.22.1 or later on the 24 line, or 26.12.1 or later. ESM only.
   - Link text at most 200 characters and targets at most 400, without brackets or parentheses; a
     line with a link at most 4000 characters.
 
-## How a template's tables are written
+## How a skill's tables are written
 
-The built-in templates' table definitions (`src/schemas/`) follow these rules; `problemsOf` checks
+The built-in table definitions (`src/schemas/`) follow these rules; `problemsOf` checks
 the ones a machine can check, and the tests compile every definition with the kernel.
 
 **The table's time type**, by what one row is; the first question answered "yes" decides:
@@ -104,16 +114,16 @@ the ones a machine can check, and the tests compile every definition with the ke
   what people read goes in the label, in each language.
 - What can be worked out is not stored, and one fact lives in one table.
 
-## Adding or changing a template
+## Adding or changing a skill
 
-Change only `skills/<id>/` (and, for a built-in template, its definition in `src/schemas/`) in a
-pull request; the owners of `packages/templates/` review it. The package's tests, run by
+Change only `skills/<id>/` (and, for a built-in one, its table definition in `src/schemas/`) in a
+pull request; the owners of `packages/skills/` review it. The package's tests, run by
 `pnpm check`, require that:
 
 - every package passes the format check and lists with a name, summary and category;
-- every built-in template has a package;
+- every built-in table definition has a package;
 - every table reference compiles with the kernel of this workspace as a new Slot's draft: a
-  template's references together, each alternative design of a table (two files naming one table)
+  skill's references together, each alternative design of a table (two files naming one table)
   in its turn, derived tables included.
 
 A change reaches hosts with the next release of this package (see `RELEASING.md`, "Packages on
@@ -122,12 +132,12 @@ their own version line"); each host then moves to that version.
 ## The builder
 
 ```ts
-import { buildOfficialStatic, officialCatalog } from "@fluxvita/saveslot-templates";
+import { buildOfficialStatic, officialCatalog } from "@fluxvita/saveslot-skills";
 
-// Every official template's Skill files at <out>/skills/<id>/…, and the catalog at
+// Every official skill's files at <out>/skills/<id>/…, and the catalog at
 // <out>/skills/index.json. Only <out>/skills/ is replaced.
 buildOfficialStatic(out);
-// The catalog alone, for a host that needs only the templates' names.
+// The catalog alone, for a host that needs only the skills' names.
 buildOfficialStatic(out, { listOnly: true });
 // The catalog without writing anything.
 const { skills } = officialCatalog();
@@ -135,7 +145,7 @@ const { skills } = officialCatalog();
 
 `buildStatic(out, packages)` and `catalogOf(packages)` do the same for packages the caller gives
 (`{ id, files }[]`). They check every package first and write nothing when one fails, throwing an
-error that names it. Each catalog entry has the template's `id`, `name`, `summary`, `category`,
+error that names it. Each catalog entry has the skill's `id`, `name`, `summary`, `category`,
 `tags`, `description`, `path` (`/skills/<id>/SKILL.md`), `regions`, `recommended_sources` and its
 table `references`.
 

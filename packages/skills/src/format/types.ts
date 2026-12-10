@@ -1,31 +1,31 @@
-/** Text in the two languages a template is written in: English and Simplified Chinese. */
+/** Text in the two languages a skill is written in: English and Simplified Chinese. */
 export interface LocalizedText {
   en: string;
   "zh-CN": string;
 }
 
-/** Where a template sits in a host's picker. */
+/** Where a skill sits in a host's picker. */
 export type TemplateCategory = "personal" | "work" | "family";
 
 /** The categories, in order. */
 export const TEMPLATE_CATEGORIES: readonly TemplateCategory[] = ["personal", "work", "family"];
 
 /**
- * A template library tag's id, one of those a host lists (`TEMPLATE_TAGS` for the official
- * templates); a template may carry several.
+ * A skill library tag's id, one of those a host lists (`TEMPLATE_TAGS` for the official
+ * skills); a skill may carry several.
  */
 export type TemplateTag = string;
 
 /**
- * A service region a template can be offered in: `global`, or `cn` for mainland China. A host
+ * A service region a skill can be offered in: `global`, or `cn` for mainland China. A host
  * filters its list by the region of the account it shows it to.
  */
 export type TemplateRegion = "global" | "cn";
 
-/** Every region, in order: where a template that names none is offered. */
+/** Every region, in order: where a skill that names none is offered. */
 export const TEMPLATE_REGIONS: readonly TemplateRegion[] = ["global", "cn"];
 
-/** One table a template makes: its name and, when known, its column names, for showing. */
+/** One table a skill makes: its name and, when known, its column names, for showing. */
 export interface TemplateTableView {
   name: LocalizedText;
   columns?: string[];
@@ -45,29 +45,29 @@ export interface SkillRecommendedSource {
 
 /**
  * What a host's console shows from a Skill's optional `console.json`. `name`, `summary`, `category`
- * and `tags` are the template's details; null where the package does not give them.
+ * and `tags` are the skill's details; null where the package does not give them.
  */
 export interface SkillConsoleText {
   name: LocalizedText | null;
   summary: LocalizedText | null;
   category: TemplateCategory | null;
   tags: TemplateTag[] | null;
-  /** The regions the template is offered in; null for all of them. */
+  /** The regions the skill is offered in; null for all of them. */
   regions: TemplateRegion[] | null;
   /**
    * What a person copies to their agent to start; `{skill_url}` stands for the address the Skill is
    * read from.
    */
   opener: LocalizedText | null;
-  /** When to use the template. */
+  /** When to use the skill. */
   scenarios: LocalizedText[];
-  /** Things a person might say that the template records. */
+  /** Things a person might say that the skill records. */
   examples: LocalizedText[];
 }
 
 /** A Skill package, summed up; its files are read separately. */
 export interface SkillSummary {
-  /** `name` in `SKILL.md`'s front matter: the template's id. */
+  /** `name` in `SKILL.md`'s front matter: the skill's id. */
   name: string;
   /** `description` in `SKILL.md`'s front matter: for agents, when to use the Skill. */
   description: string;

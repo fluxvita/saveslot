@@ -27,7 +27,7 @@ const DESCRIPTION = 500;
 const LOCALES: readonly Locale[] = ["en", "zh"];
 
 /**
- * What the rules (README.md, "How a template's tables are written") ask of a template's definition,
+ * What the rules (README.md, "How a skill's tables are written") ask of a template's definition,
  * as far as a machine can tell: every table says what kind of time it has, an event table names a
  * required date or instant, a number with a unit is not text, names are plain, and what a console
  * shows fits its headings.

@@ -47,7 +47,7 @@ export const EXPECTED_EXPORTS: Readonly<Record<string, readonly string[]>> = {
     "commonFields",
     "SDK_VERSION",
   ],
-  templates: [
+  skills: [
     "BUILTIN_TEMPLATES",
     "buildStatic",
     "catalogOf",
@@ -59,10 +59,10 @@ export const EXPECTED_EXPORTS: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * What a clean project runs with a line's package once it is imported (as `m`), beyond finding its
- * exports: the templates read their Skill packages from beside their build.
+ * exports: the skills package reads its Skill packages from beside its build.
  */
 export const SMOKE_RUNS: Readonly<Record<string, string>> = {
-  templates:
+  skills:
     'if (m.officialCatalog().skills.length !== m.BUILTIN_TEMPLATES.length) throw new Error("the Skill packages were not found");',
 };
 

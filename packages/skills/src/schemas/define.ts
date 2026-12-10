@@ -1,6 +1,6 @@
 /**
  * How a built-in template's tables are written down. The rules are in the package's README.md
- * ("How a template's tables are written"); `check.ts` holds the ones a machine can check.
+ * ("How a skill's tables are written"); `check.ts` holds the ones a machine can check.
  *
  * A definition is language-neutral except for what people read: every table and field carries its
  * label in English and Chinese, and `tablesOf` turns a definition into kernel schema tables in one

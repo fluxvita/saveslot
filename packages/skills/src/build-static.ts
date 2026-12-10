@@ -5,10 +5,10 @@ import { checkSkillPackage } from "./format/skill-package.ts";
 import type { SkillPackageFile } from "./format/types.ts";
 import { officialPackages } from "./skills-folder.ts";
 
-/** The template library's tags the official templates may carry in `console.json`. */
+/** The library's tags the official skills may carry in `console.json`. */
 export const TEMPLATE_TAGS: readonly string[] = ["work", "health", "family", "finance", "other"];
 
-/** A template's package: its id and its files. */
+/** A skill's package: its id and its files. */
 export interface TemplatePackage {
   id: string;
   files: SkillPackageFile[];
@@ -23,7 +23,7 @@ export function catalogOf(packages: readonly TemplatePackage[]): SkillList {
   return { skills: checkedOf(packages).map(({ listing }) => listing) };
 }
 
-/** The official templates' list, from the packages this package ships. */
+/** The official skills' list, from the packages this package ships. */
 export const officialCatalog = (): SkillList => catalogOf(officialPackages());
 
 function checkedOf(packages: readonly TemplatePackage[]) {
@@ -48,7 +48,7 @@ function checkedOf(packages: readonly TemplatePackage[]) {
  * them at `/skills/index.json`. `out` is the folder the host serves at its root; what was under
  * `skills/` there is replaced, and nothing else is touched. Refuses to write anything when a
  * package does not pass its check. With `listOnly`, only the list (for a host that needs the
- * templates' names alone), with no Skill files beside it.
+ * skills' names alone), with no Skill files beside it.
  */
 export function buildStatic(
   out: string,
@@ -71,7 +71,7 @@ export function buildStatic(
 }
 
 /**
- * The official templates' static files, as `buildStatic` writes them, from the packages this
+ * The official skills' static files, as `buildStatic` writes them, from the packages this
  * package ships.
  */
 export function buildOfficialStatic(out: string, options: { listOnly?: boolean } = {}): SkillList {

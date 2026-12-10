@@ -20,7 +20,7 @@ export type { FieldDef, Locale, SchemaTable, TableDef, TemplateDef, Text } from 
 export { fieldDescription, tableDescription, tablesOf } from "./define.ts";
 
 /**
- * The built-in templates' tables (README.md, "How a template's tables are written"), by template
+ * The built-in templates' tables (README.md, "How a skill's tables are written"), by template
  * id. A Slot made from one gets exactly these tables.
  */
 export const BUILTIN_TEMPLATES: readonly TemplateDef[] = [

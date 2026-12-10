@@ -1,3 +1,3 @@
 # Owners whose review a pull request changing these paths asks for.
-# The official Slot templates: their content, format and checks.
-/packages/templates/ @mawillswater
+# The official skills: their content, format and checks.
+/packages/skills/ @mawillswater

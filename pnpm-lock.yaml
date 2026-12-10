@@ -374,6 +374,12 @@ importers:
         specifier: 4.10.2
         version: 4.10.2
 
+  packages/skills:
+    devDependencies:
+      '@fluxvita/saveslot-kernel':
+        specifier: workspace:*
+        version: link:../kernel
+
   packages/store-pglite:
     dependencies:
       '@electric-sql/pglite':
@@ -408,12 +414,6 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
-
-  packages/templates:
-    devDependencies:
-      '@fluxvita/saveslot-kernel':
-        specifier: workspace:*
-        version: link:../kernel
 
   packages/test-backend:
     dependencies:

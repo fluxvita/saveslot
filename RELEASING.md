@@ -18,7 +18,7 @@ version line").
 | `client`, `contract`, `contract-core`, `server`, `service`, `kernel`, `schema-core`, `store-pglite`, `store-postgres` | Yes | The command line and the service depend on them. |
 | `connector-core` | Yes, on its own line | What a host server embeds to take connectors' reports and sync them into subscribed slots; nothing the entry needs. |
 | `connector-ts` | Yes, on its own line | The connector SDK, which connector authors install; nothing the entry needs. |
-| `templates` | Yes, on its own line | The official Slot templates as Agent Skill packages, which hosts install and serve; nothing the entry needs. |
+| `skills` | Yes, on its own line | The official skills, Agent Skill packages for kinds of records, which hosts install and serve; nothing the entry needs. |
 | `reference`, `test-backend` | No | Test-only: the reference evaluator and the tests' storage backend. |
 
 The server mode is also published as a container image, `ghcr.io/fluxvita/saveslot:<version>` (see
@@ -129,10 +129,10 @@ repository and a GitHub-hosted runner, so it starts with the first release from 
 
 A package that people use apart from saveslot, and that depends on none of the workspace's
 packages, can be released on a version line of its own: `connector-core`, `connector-ts` and
-`templates`, each from 0.1.0. Such a package is listed in `OWN_LINES` (`scripts/smoke-install.ts`),
+`skills`, each from 0.1.0. Such a package is listed in `OWN_LINES` (`scripts/smoke-install.ts`),
 is not in the fixed group, ships the root's `LICENSE` and `NOTICE`, and its README does not call it
 internal; `pnpm check` checks this (`releaseProblems`). Besides its build it ships only the folders
-of data it reads at run time that `OWN_LINE_DATA` names (the templates' `skills/`). Its versions
+of data it reads at run time that `OWN_LINE_DATA` names (the `skills/` of `skills`). Its versions
 follow its own changes, not saveslot's: before 1.0 a minor version may change its interface, a patch
 version does not.
 
@@ -229,7 +229,7 @@ The image holds no credential; the workflow pushes with its own token, scoped to
      group or `release-line.yml` for a package on its own line. A fixed-group package's trusted
      publisher gets the environment once `release.yml` on `main` names it, before the next release.
      A package on its own line's is set up shortly before the line's first release (`connector-ts`
-     is on npm already, 0.0.1, so its trusted publisher can be set up first; `templates` is not on
+     is on npm already, 0.0.1, so its trusted publisher can be set up first; `skills` is not on
      npm before its first release).
 
   Where npm sets up a trusted publisher only for a package that is on npm already, that first

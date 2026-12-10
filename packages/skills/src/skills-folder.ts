@@ -2,10 +2,10 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { SkillPackageFile } from "./format/types.ts";
 
-/** The folder of the official templates' Skill packages, one folder per template id. */
+/** The folder of the official skills' packages, one folder per skill id. */
 export const SKILLS_DIR = join(import.meta.dirname, "../skills");
 
-/** The template ids there are packages for, in order. */
+/** The skill ids there are packages for, in order. */
 export const skillIds = (): string[] =>
   readdirSync(SKILLS_DIR)
     .filter((name) => statSync(join(SKILLS_DIR, name)).isDirectory())
@@ -25,6 +25,6 @@ export function skillFiles(id: string): SkillPackageFile[] {
   }));
 }
 
-/** Every official template's package: its id and its files, in id order. */
+/** Every official skill's package: its id and its files, in id order. */
 export const officialPackages = (): { id: string; files: SkillPackageFile[] }[] =>
   skillIds().map((id) => ({ id, files: skillFiles(id) }));

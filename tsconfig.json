@@ -16,6 +16,6 @@
     { "path": "packages/saveslot" },
     { "path": "packages/connector-ts" },
     { "path": "packages/connector-core" },
-    { "path": "packages/templates" }
+    { "path": "packages/skills" }
   ]
 }

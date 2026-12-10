@@ -169,7 +169,7 @@ describe("checkSkillPackage", () => {
       expect.objectContaining({
         line: 2,
         field: "name",
-        message: expect.stringMatching(/own Skill/),
+        message: expect.stringMatching(/saveslot's own skill/),
       }),
     ]);
     const long = (n: number) => `---\nname: x\ndescription: ${"d".repeat(n)}\n---\nBody\n`;

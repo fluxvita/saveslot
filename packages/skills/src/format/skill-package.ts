@@ -13,12 +13,12 @@ import {
 } from "./types.ts";
 
 /**
- * Official templates as Agent Skill packages (README.md): a folder with
+ * Official skills as Agent Skill packages (README.md): a folder with
  * `SKILL.md` (front matter `name` and `description`, then the guide), `references/` the agent reads
  * as it needs them (`references/table-schemas/*.json`: one kernel table definition each), and two
  * optional files of saveslot's own: `recommended-sources.json` and `console.json`.
  *
- * Only text files, and no `scripts/` or `assets/`: an official template runs nothing.
+ * Only text files, and no `scripts/` or `assets/`: an official skill runs nothing.
  */
 
 export const SKILL_ENTRY = "SKILL.md";
@@ -33,16 +33,19 @@ export const MAX_SKILL_BYTES = 1024 * 1024;
 const MAX_PATH = 200;
 const TEXT_EXTENSIONS = [".md", ".json", ".txt", ".yaml", ".yml", ".csv"];
 const SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
-/** The Agent Skills rule for `name`, which is also the template's id. */
+/** The Agent Skills rule for `name`, which is also the skill's id. */
 export const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_NAME = 64;
 /**
- * The most a template's `description` may have, though Agent Skills allows 1024: a host puts the
+ * The most a skill's `description` may have, though Agent Skills allows 1024: a host puts the
  * description of every installed Skill in the model's context to decide which to load, so each
- * template's is kept to what decides that.
+ * skill's is kept to what decides that.
  */
 export const MAX_DESCRIPTION = 400;
-/** Names a template cannot take: they are saveslot's own Skills'. */
+/**
+ * Names an official skill cannot take: those of saveslot's own skill, which the CLI generates from
+ * saveslot's own rules and routing (`saveslot skill`).
+ */
 export const RESERVED_SKILL_NAMES: readonly string[] = ["saveslot"];
 const MAX_COMPATIBILITY = 500;
 const FRONT_MATTER_KEYS = [
@@ -598,7 +601,7 @@ function consoleTextOf(
       if (unknown.length) {
         issues.error(
           file,
-          `not among the template library's tags: ${unknown.join(", ")} (they are ${knownTags.join(", ")})`,
+          `not among the library's tags: ${unknown.join(", ")} (they are ${knownTags.join(", ")})`,
           { field: "tags" },
         );
         ok = false;
@@ -656,7 +659,7 @@ function sha256(content: string): string {
 
 /**
  * Checks a Skill package and, when nothing is wrong with it, reads it. `known` is the data source
- * catalog, for the ids `recommended-sources.json` names, and `knownTags` the template library's tags,
+ * catalog, for the ids `recommended-sources.json` names, and `knownTags` the library's tags,
  * for `console.json`. Every issue is reported, not only the first.
  */
 export function checkSkillPackage(
@@ -753,13 +756,13 @@ export function checkSkillPackage(
       else if (!SKILL_NAME.test(name) || name.length > MAX_NAME)
         issues.error(
           SKILL_ENTRY,
-          `\`name\` must be lowercase letters, digits and single hyphens, at most ${MAX_NAME} characters; it is the template's id`,
+          `\`name\` must be lowercase letters, digits and single hyphens, at most ${MAX_NAME} characters; it is the skill's id`,
           at("name"),
         );
       else if (RESERVED_SKILL_NAMES.includes(name))
         issues.error(
           SKILL_ENTRY,
-          `\`name\` cannot be ${name}: it is saveslot's own Skill`,
+          `\`name\` cannot be ${name}: it is the name of saveslot's own skill`,
           at("name"),
         );
       description = string("description") ?? "";
