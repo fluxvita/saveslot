@@ -1415,7 +1415,8 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   const ctx =
     given.restores !== undefined ? given : { ...given, restores: await restoreHistory(tx) };
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
-  if ((await rowTable(tx, id)) !== ctx.table) {
+  const origin = await rowTable(tx, id);
+  if (origin !== ctx.table) {
     // Removed whole by deletions still pending: absent now, present with every pending deletion
     // taken out; then every one touching its contributions, by operation (03-deletion «撤回与宽限期»,
     // 04-contract-types `not_found` `deletions`). Absent now is read off `row_origins` (`rowTable`):
@@ -1425,11 +1426,39 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     const touched = (await readPendingTargets(tx)).on(ctx.table, id);
     const blocked =
       touched !== undefined && (await existsWithoutPending(tx, ctx)) ? touched : undefined;
-    throw new WriteError("not_found", "no such row or entity", {
-      reason: "row" in ctx.target ? "row" : "entity",
-      param,
-      ...(blocked !== undefined ? { deletions: [...blocked.deletions] } : {}),
-    });
+    // No write creates it any longer, but items of it remain (a revoke, a candidate): it is not
+    // gone, and a write to it is judged as usual, whether the deletions that took its creation are
+    // pending or carried out (03-deletion «撤回与宽限期»: `not_found` only where it exists without
+    // the pending deletions but not with them, or where no item of it remains; the criterion
+    // depends only on the deleted set and which of it is pending).
+    // A row a carried-out deletion cleared blocks of cannot be decoded in this version: refused,
+    // as a deletion's replay refuses such a row, not answered as gone (07-scope «The grace period
+    // of 24 hours, cancelling (without checking the item version), writes and resends within the
+    // grace period»: `executed_deletion_on_row`).
+    const decoded = async () => {
+      try {
+        return decodeRecords(ctx, await rowEvents(tx, ctx.table, id, { ownOpsOnly: true }));
+      } catch (e) {
+        if (e instanceof WriteError && e.detail.reason === "not_implemented")
+          throw new WriteError("internal", `${e.message} (a row a carried-out deletion touched)`, {
+            reason: "not_implemented",
+            kind: "executed_deletion_on_row",
+          });
+        throw e;
+      }
+    };
+    const remains =
+      blocked === undefined &&
+      origin === undefined &&
+      stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, await decoded())).items
+        .length > 0;
+    if (!remains) {
+      throw new WriteError("not_found", "no such row or entity", {
+        reason: "row" in ctx.target ? "row" : "entity",
+        param,
+        ...(blocked !== undefined ? { deletions: [...blocked.deletions] } : {}),
+      });
+    }
   }
   const events = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
   // An item of the row a pending deletion restates: the deletion lists the item's original blocks,

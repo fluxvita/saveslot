@@ -2790,6 +2790,83 @@ describe("existence without the pending deletions, resting on what a carried-out
   );
 });
 
+describe("a write to a row revoked whole, its creating write pending deletion, items of it left", () => {
+  it(
+    "state table: two whole revokes, the insert's words deleted, a write at the insert's version fills a hole as usual",
+    async () => {
+      // An insert from 10-01 (#10), two revokes of the whole entity at its version (#20, #30); a
+      // deletion of #10's words, pending. The entity is revoked with and without the deletion, and
+      // the revokes remain: not gone (03-deletion «撤回与宽限期»), so a write at #10's version over
+      // 09-01..10-01 is judged as usual and fills that stretch.
+      const a = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "5000 from october",
+      );
+      const entity = a.ops[0].target.entity as string;
+      const ver = a.ops[0].ver;
+      await w([{ intent: "revoke", table: "budget", entity, ver }], "no budget at all");
+      await w([{ intent: "revoke", table: "budget", entity, ver }], "really no budget");
+      await confirm(
+        (await previewDeletion(s.store, { sources: [await sourceId("5000 from october")] }))
+          .binding,
+      );
+      const at = await tail();
+      await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver,
+            valid_from: "2026-09-01",
+            valid_to: "2026-10-01",
+            set: { amount: "1" },
+          },
+        ],
+        "1 in september",
+      );
+      expect(await tail()).toBeGreaterThan(at);
+      const [row] = (await query(s.store, ctx(), { table: "budget", valid_at: "2026-09-15" }))
+        .rows as Any[];
+      expect(row?.values?.amount).toBe("1");
+    },
+    T,
+  );
+
+  it(
+    "event table: a whole revoke and a candidate, the first write's words deleted, a write at its version judged as usual",
+    async () => {
+      // #10 45 ("lunch was 45"), a revoke of the whole row at its version (#20), #30 35 at #10's
+      // version ("it was 35"): a candidate. A deletion of #10's words, pending. The row is revoked
+      // with and without it; the revoke and the candidate remain: not gone, and a write at #10's
+      // version is judged as usual, a candidate against the revoke.
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        "lunch was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      const ver = r1.ops[0].ver;
+      await w([{ intent: "revoke", table: "lunches", row, ver }], "forget that lunch");
+      await w(
+        [{ intent: "correct", table: "lunches", row, ver, set: { amount: "35" } }],
+        "it was 35",
+      );
+      await confirm(
+        (await previewDeletion(s.store, { sources: [await sourceId("lunch was 45")] })).binding,
+      );
+      const at = await tail();
+      const r = await w(
+        [{ intent: "correct", table: "lunches", row, ver, set: { amount: "1" } }],
+        "it was 1",
+      );
+      expect(await tail()).toBeGreaterThan(at);
+      // A candidate: the receipt names the conflict item holding it.
+      expect((r.pending as Any[]).map((x) => x.type)).toContain("conflict");
+    },
+    T,
+  );
+});
+
 describe("writes while a deletion is pending: entities, withheld revocations, undo", () => {
   it(
     "a write to an entity whose interval revocation's span block a pending deletion lists: refused as not implemented, nothing appended",

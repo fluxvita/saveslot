@@ -203,9 +203,21 @@ async function answer(p: () => Promise<Any>): Promise<Any> {
     };
   } catch (e) {
     const x = e as Any;
-    return x.code === undefined
-      ? { thrown: String(e) }
-      : { error: x.code, reason: x.detail?.reason };
+    if (x.code === undefined) return { thrown: String(e) };
+    const out = { error: x.code, reason: x.detail?.reason };
+    // The two refusals the exceptions below name, told apart without changing the answer compared
+    // (not enumerable: left out of its JSON).
+    if (x.detail?.kind === "executed_deletion_on_row")
+      Object.defineProperty(out, "kind", { value: x.detail.kind });
+    if (
+      x.detail?.reason === "not_implemented" &&
+      String(x.detail?.param ?? "").endsWith("/ver") &&
+      Array.isArray(x.detail?.deletions)
+    )
+      Object.defineProperty(out, "seenBefore", { value: x.detail.deletions as string[] });
+    if (x.code === "not_found" && Array.isArray(x.detail?.deletions))
+      Object.defineProperty(out, "goneWith", { value: x.detail.deletions as string[] });
+    return out;
   }
 }
 
@@ -548,6 +560,25 @@ const seen = {
   /** Samples whose row has two stretches that overlap. */
   overlapping: 0,
   probed: 0,
+  /** Writes compared, a field and a version each. */
+  writesCompared: 0,
+  /**
+   * Writes refused `not_implemented` (`executed_deletion_on_row`) after the execution only, on a row
+   * a carried-out deletion cleared blocks of: left out of the comparison (see the exception).
+   */
+  refusedAfterExecution: 0,
+  /**
+   * Writes refused `not_implemented` after the execution only, a deletion confirmation, now carried
+   * out, having changed the row after the version seen: left out of the comparison (see there).
+   */
+  seenBeforeDeletionAfterExecution: 0,
+  /**
+   * Writes `not_found` naming the pending deletions before the execution (the row gone with them,
+   * there without them), judged after it: outside the property (see there).
+   */
+  goneWhilePending: 0,
+  /** As `goneWhilePending`, for the fallbacks and the write after c rather than a `ver` probed. */
+  goneWhilePendingElsewhere: 0,
   inStretch: 0,
   exceptionOne: 0,
   exceptionTwo: 0,
@@ -590,6 +621,19 @@ const allFields = (a: Any, result: string) =>
       .every((y) => y === result),
   );
 const opOf = (v: string) => Number(/^v(\d+)\./.exec(v)?.[1]);
+
+/**
+ * Outside the property: a write before the execution `not_found` naming the pending deletions, any
+ * other answer after it. That `not_found` stands only while they are pending (03-deletion
+ * «Cancelling a deletion and the grace period»: the row gone with them and there without them);
+ * once they are carried out, a row items of which remain is judged by the ordinary rules, and the
+ * two answers differ by design. The run before the execution is a separate history, its deletion
+ * IDs not the same: every deletion of the sample is carried out in the other (`executed`).
+ */
+const goneThenJudged = (x: Any, y: Any, executed: number) =>
+  Array.isArray(x?.goneWith) &&
+  (x.goneWith as string[]).length <= executed &&
+  y?.error !== "not_found";
 
 /** Fails with the whole sample and both answers in the message (an assertion's diff is cut). */
 const differs = (what: unknown): never => {
@@ -711,6 +755,18 @@ async function check({ kind, steps, deleted, post }: Sample) {
   for (const c of cs) vers.add(`v${c}.0`);
   const list = [...vers].sort((x, y) => opOf(x) - opOf(y));
   const after = await probeAll(a, list);
+  // What the exceptions below read of the store with the deletions carried out: whether they
+  // cleared blocks of the row, and which deletions are carried out.
+  const clearedRow =
+    (
+      await rows(
+        "SELECT 1 FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE c.removed_by IS NOT NULL AND e.target_row = $1 LIMIT 1",
+        [a.id],
+      )
+    ).length > 0;
+  const executedIds = new Set(
+    (await rows("SELECT id FROM deletions WHERE state = 'executed'")).map((r) => String(r["id"])),
+  );
   // The executed log replayed into an empty store: no mismatch, and the same answers there.
   await scratch.reset();
   const r = await reconcileLog({ live: s.store, scratch: scratch.store });
@@ -783,7 +839,9 @@ async function check({ kind, steps, deleted, post }: Sample) {
     // execution when the deletion was no change of it.
     const bothRead = fbBefore.read.startsWith("v") && fbAfter.read.startsWith("v");
     if (bothRead) seen.afterCCompared++;
-    if (bothRead && JSON.stringify(postBefore) !== JSON.stringify(postAfter))
+    if (bothRead && goneThenJudged(postBefore, postAfter, executedIds.size))
+      seen.goneWhilePendingElsewhere++;
+    else if (bothRead && JSON.stringify(postBefore) !== JSON.stringify(postAfter))
       differs({
         kind,
         steps,
@@ -818,7 +876,42 @@ async function check({ kind, steps, deleted, post }: Sample) {
         gathered.push({ why: `thrown ${f}`, sample: { ...ctxt, field: f, before: x, after: y } });
         continue;
       }
+      seen.writesCompared++;
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
+      // A version limit 07-scope names, not the spec's answer: a write to a row whose creation was
+      // taken while items of it remain is judged as usual, but where a carried-out deletion cleared
+      // blocks of the row this version cannot decode it, and refuses (`not_implemented`,
+      // `executed_deletion_on_row`). Left out of the comparison only in exactly that shape, until
+      // such a row is judged.
+      if (
+        y?.kind === "executed_deletion_on_row" &&
+        x?.kind !== "executed_deletion_on_row" &&
+        clearedRow
+      ) {
+        seen.refusedAfterExecution++;
+        continue;
+      }
+      // The property holds where the write before the execution was not `not_found` naming the
+      // pending deletions (`goneThenJudged`).
+      if (goneThenJudged(x, y, executedIds.size)) {
+        seen.goneWhilePending++;
+        continue;
+      }
+      // Another version limit 07-scope names: a write whose version seen is followed by a deletion
+      // confirmation that changed the row is refused (`not_implemented`, the deletions named). Before
+      // the execution the row was gone with that deletion pending (`not_found`); after it, the row is
+      // judged and meets this limit. Left out of the comparison only in exactly that shape: after the
+      // execution only, every deletion named carried out, on a row the execution cleared blocks of.
+      // Remove it once such a write is judged by the conflict criterion instead.
+      if (
+        Array.isArray(y?.seenBefore) &&
+        x?.seenBefore === undefined &&
+        (y.seenBefore as string[]).every((id) => executedIds.has(id)) &&
+        clearedRow
+      ) {
+        seen.seenBeforeDeletionAfterExecution++;
+        continue;
+      }
       // Exception one: an operation in the stretch that opened no cell; a deletion confirmation
       // there listing the row (01-objects «版本标记 `ver`»: a version whatever the outcome) that
       // opened none (listed as sources_changed, no cell) among them.
@@ -911,6 +1004,10 @@ async function check({ kind, steps, deleted, post }: Sample) {
     const x = fbBefore.own[actor];
     const y = fbAfter.own[actor];
     if (JSON.stringify(x) === JSON.stringify(y)) continue;
+    if (goneThenJudged(x, y, executedIds.size)) {
+      seen.goneWhilePendingElsewhere++;
+      continue;
+    }
     const wroteInside = a.done.some((d) => inStretch(d.seq) && d.by === actor);
     if (wroteInside && isErr(y, "no_read") && y.error === "read_first") {
       seen.fallbackOwnReadFirst++;
@@ -942,7 +1039,9 @@ async function check({ kind, steps, deleted, post }: Sample) {
     differs({ ...ctxt0, why: "fallback (own write)", actor, before: x, after: y });
   }
   seen.fallbackRead++;
-  if (JSON.stringify(fbBefore.fromRead) !== JSON.stringify(fbAfter.fromRead))
+  if (goneThenJudged(fbBefore.fromRead, fbAfter.fromRead, executedIds.size))
+    seen.goneWhilePendingElsewhere++;
+  else if (JSON.stringify(fbBefore.fromRead) !== JSON.stringify(fbAfter.fromRead))
     differs({
       ...ctxt0,
       why: "fallback (read)",
@@ -1012,6 +1111,21 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
         fallbackRead: seen.fallbackRead >= MIN.fallbackRead,
         afterC: seen.afterC >= MIN.afterC,
         afterCCompared: seen.afterCCompared >= MIN.afterCCompared,
+        // Most writes probed are compared: those outside the property (`not_found` naming the
+        // pending deletions before the execution, which the spec wants to differ) and those the two
+        // version limits leave out are no more than half of them.
+        mostCompared:
+          (seen.writesCompared -
+            seen.goneWhilePending -
+            seen.refusedAfterExecution -
+            seen.seenBeforeDeletionAfterExecution) *
+            2 >=
+          seen.writesCompared,
+        // The two version limits stay rare: no more than one write in twenty. More would mean they
+        // swallow writes that should be compared.
+        fewVersionLimits:
+          (seen.refusedAfterExecution + seen.seenBeforeDeletionAfterExecution) * 20 <=
+          seen.writesCompared,
       };
       expect({ minima, counts }).toEqual({
         minima: Object.fromEntries(Object.keys(minima).map((k) => [k, true])),
@@ -1023,6 +1137,34 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
 });
 
 describe("a counterexample, as a fixed case", () => {
+  it(
+    "the creating insert deleted, items of the row left: a write at its version judged as usual, the deletion pending or carried out",
+    async () => {
+      // #10 a lunch, 12 at home (step 0); a whole revoke; the amount v2 from the revoke's version; the
+      // amount corroborated. Step 0's words deleted: no write creates the row any longer, and the
+      // revoke, the update and the corroboration remain. A write at #10's version to the amount is
+      // judged as usual, the deletion pending as carried out (03-deletion «撤回与宽限期»: `not_found`
+      // only where no item remains, or where the row exists without the pending deletions).
+      const steps: Step[] = [
+        { k: "revoke", by: 0 },
+        { k: "update", field: 0, stale: null, by: 0 },
+        { k: "corroborate", field: 0, by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        const d = await deleteSaid((a.done[0] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return writeWith(a, (a.done[0] as Done).ver as string, "amount");
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before.error).toBeUndefined();
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+
   it(
     "a premise on the ver before the stretch: an answer after the execution, not a thrown RangeError",
     async () => {
