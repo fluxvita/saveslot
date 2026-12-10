@@ -626,22 +626,16 @@ describe("a deletion confirmed: the rows as its results say, the blocks it lists
 // A write with the version read before a deletion confirmation or a cancellation that changed its
 // row or entity (07-scope-v1 §3.4: judging a write does not read deletion events in
 // this version): refused as not implemented, naming the deletion; read again, the write goes on.
-describe("a write with a ver read before a deletion that changed the row: refused, read again it goes on", () => {
-  const refused = async (p: Promise<unknown>) => {
-    let thrown: unknown;
-    try {
-      await p;
-    } catch (e) {
-      thrown = e;
-    }
-    expect(thrown).toBeInstanceOf(Error);
-    const e = thrown as { code: string; detail: Record<string, unknown>; message: string };
-    expect([e.code, e.detail["reason"], e.detail["deletions"]]).toEqual([
-      "internal",
-      "not_implemented",
-      [`pi_${"7".repeat(16)}`],
-    ]);
-    expect(e.message).toMatch(/read it again/);
+// A write that saw a version before a deletion confirmation or a cancellation that changed its row
+// meets that deletion event as L of the conflict criterion (03-data-model/09-references-conflict-sync
+// «冲突判据» ②, L's interval: where the event changed the value): it does not overwrite a change it
+// did not see.
+describe("a write with a ver read before a deletion that changed the row: the deletion is its L", () => {
+  /** The op's result on `field`: a candidate (a list on a state table, one on the others). */
+  const candidate = async (p: Promise<Any>, field: string) => {
+    const r = await p;
+    const f = r.ops[0].fields[field];
+    expect((Array.isArray(f) ? f : [f]).map((x: Any) => x.result)).toEqual(["candidate"]);
   };
   const deleteSource = async (table: string, row: string, text: string) =>
     confirmDeletion(s.store, {
@@ -699,25 +693,12 @@ describe("a write with a ver read before a deletion that changed the row: refuse
           ],
           "4000",
         );
-      await refused(stale("2026-12-05", "2026-12-10"));
-      // Read again: the deletion's version, and the write goes on.
+      // The deletion took 3000 away over 12-01..12-20: 4000 there, over what the write did not see
+      // was gone, is a candidate.
+      await candidate(stale("2026-12-05", "2026-12-10"), "amount");
+      // Read again: the deletion's version.
       const read = await query(s.store, ctx(), { table: "budget", valid_at: "2026-10-05" });
       expect(read.rows.map((x: Any) => x.ver)).toEqual([`v${made.self}.0`]);
-      const again = await w(
-        [
-          {
-            intent: "update",
-            table: "budget",
-            entity: e,
-            ver: (read.rows[0] as Any).ver,
-            set: { amount: "4000" },
-            valid_from: "2026-12-05",
-            valid_to: "2026-12-10",
-          },
-        ],
-        "4000",
-      );
-      expect(again.ops[0].fields.amount[0].result).toBe("applied");
     },
     T,
   );
@@ -744,7 +725,8 @@ describe("a write with a ver read before a deletion that changed the row: refuse
         "no, 35 from October",
       );
       const made = await deleteSource("budget", e, "no, 35 from October");
-      await refused(
+      // The deletion put 45 back from 10-01 on; 40 from 11-01 meets that change: a candidate.
+      await candidate(
         w(
           [
             {
@@ -758,6 +740,7 @@ describe("a write with a ver read before a deletion that changed the row: refuse
           ],
           "40 from November",
         ),
+        "amount",
       );
       const read = await query(s.store, ctx(), { table: "budget", valid_at: "2026-10-05" });
       expect(read.rows.map((x: Any) => [x.values.amount, x.ver])).toEqual([
@@ -777,29 +760,18 @@ describe("a write with a ver read before a deletion that changed the row: refuse
         "it was noodles",
       );
       const made = await deleteSource("meals", row, "it was noodles");
-      await refused(
+      // On a timeless row the unit changed after the version seen: a candidate.
+      await candidate(
         w(
           [{ intent: "update", table: "meals", row, ver: r2.ops[0].ver, set: { note: "rice" } }],
           "it was rice",
         ),
+        "note",
       );
       const read = await query(s.store, ctx(), { table: "meals" });
       expect(read.rows.map((x: Any) => [x.values.note ?? null, x.ver])).toEqual([
         [null, `v${made.self}.0`],
       ]);
-      const again = await w(
-        [
-          {
-            intent: "update",
-            table: "meals",
-            row,
-            ver: (read.rows[0] as Any).ver,
-            set: { note: "rice" },
-          },
-        ],
-        "it was rice",
-      );
-      expect(again.ops[0].fields.note.result).toBe("applied");
     },
     T,
   );
@@ -817,11 +789,12 @@ describe("a write with a ver read before a deletion that changed the row: refuse
         "no, lunch was 35",
       );
       await deleteSource("lunches", row, "no, lunch was 35");
-      await refused(
+      await candidate(
         w(
           [{ intent: "update", table: "lunches", row, ver: r2.ops[0].ver, set: { amount: "40" } }],
           "lunch was 40",
         ),
+        "amount",
       );
     },
     T,
@@ -850,7 +823,8 @@ describe("a write with a ver read before a deletion that changed the row: refuse
       await confirmDeletion(s.store, input);
       const between = await query(s.store, ctx(), { table: "lunches" });
       await cancelDeletion(s.store, { ...input, now: now() });
-      await refused(
+      // The cancellation put 35 back after the version read: a candidate.
+      await candidate(
         w(
           [
             {
@@ -863,13 +837,14 @@ describe("a write with a ver read before a deletion that changed the row: refuse
           ],
           "lunch was 40",
         ),
+        "amount",
       );
     },
     T,
   );
 
   it(
-    "a write with the ver read after the deletion: judged as ever, not refused",
+    "a write with the ver read after the deletion: judged as ever",
     async () => {
       const r1 = await w(
         [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
@@ -972,7 +947,7 @@ describe("a write with a ver read before a deletion that changed the row: refuse
   );
 
   it(
-    "a deletion that only restated a value as it was (sources_changed): the ver before it is current, not refused",
+    "a deletion that only restated a value as it was (sources_changed): the ver before it is current",
     async () => {
       // Made by hand, as above: a deletion listing the meal with its amount restated as it was.
       const r1 = await w(
@@ -1046,7 +1021,7 @@ describe("a write with a ver read before a deletion that changed the row: refuse
   );
 
   it(
-    "a deletion that only swapped a value's giver (sources_changed): the ver before it is current, not refused",
+    "a deletion that only swapped a value's giver (sources_changed): the ver before it is current",
     async () => {
       const first = await w(
         [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
@@ -1239,20 +1214,12 @@ describe("a premise declared with a version from before a deletion: changed, by 
   );
 });
 
-// The refusal's edges: a `ver` taken by fallback; one op of several; a write with the `ver` read
-// after the deletion judged against later writes as ever; a cancellation as a version; several
-// deletions named once each, in order; a version seen at the deletion itself not refused.
+// The edges of judging a write against the deletions it missed: a `ver` taken by fallback; one op of
+// several; a write with the `ver` read at the deletion judged against later writes as ever; a
+// cancellation as L; a deletion, its cancellation and another deletion after the version seen.
 describe("a write with a version seen before a deletion: the edges", () => {
   const D1 = `pi_${"7".repeat(16)}`;
   const D2 = `pi_${"8".repeat(16)}`;
-  const thrownBy = async (p: Promise<unknown>) => {
-    try {
-      await p;
-    } catch (e) {
-      return e as { code: string; detail: Record<string, unknown> };
-    }
-    return undefined;
-  };
   /** A lunch of 45, corrected to 35; its row and the correction's receipt. */
   const lunch = async () => {
     const r1 = await w(
@@ -1278,51 +1245,46 @@ describe("a write with a version seen before a deletion: the edges", () => {
     });
 
   it(
-    "a ver taken by fallback, from a read before the deletion: refused",
+    "a ver taken by fallback, from a read before the deletion: the deletion is its L",
     async () => {
       const { row } = await lunch();
       await query(s.store, ctx(), { table: "lunches" });
       await del(row, "no, lunch was 35");
-      const e = await thrownBy(
-        w([{ intent: "update", table: "lunches", row, set: { amount: "40" } }], "lunch was 40"),
+      const r = await w(
+        [{ intent: "update", table: "lunches", row, set: { amount: "40" } }],
+        "lunch was 40",
       );
-      expect([e?.detail["reason"], e?.detail["param"], e?.detail["deletions"]]).toEqual([
-        "not_implemented",
-        "ops/0/ver",
-        [D1],
-      ]);
+      expect(r.ops[0].fields.amount.result).toBe("candidate");
     },
     T,
   );
 
   it(
-    "several ops: the refusal names the op whose version is before the deletion",
+    "several ops: only the op whose version is before the deletion meets it",
     async () => {
       const { row, r2 } = await lunch();
       const other = await w([{ intent: "insert", table: "lunches", set: { amount: "9" } }], "9");
       await del(row, "no, lunch was 35");
-      const e = await thrownBy(
-        w(
-          [
-            {
-              intent: "update",
-              table: "lunches",
-              row: other.ops[0].target.row,
-              ver: other.ops[0].ver,
-              set: { amount: "10" },
-            },
-            { intent: "update", table: "lunches", row, ver: r2.ops[0].ver, set: { amount: "40" } },
-          ],
-          "10 and 40",
-        ),
+      const r = await w(
+        [
+          {
+            intent: "update",
+            table: "lunches",
+            row: other.ops[0].target.row,
+            ver: other.ops[0].ver,
+            set: { amount: "10" },
+          },
+          { intent: "update", table: "lunches", row, ver: r2.ops[0].ver, set: { amount: "40" } },
+        ],
+        "10 and 40",
       );
-      expect([e?.detail["param"], e?.detail["deletions"]]).toEqual(["ops/1/ver", [D1]]);
+      expect(r.ops.map((o: Any) => o.fields.amount.result)).toEqual(["applied", "candidate"]);
     },
     T,
   );
 
   it(
-    "a ver read at the deletion itself is not refused, and a later write still makes it a candidate",
+    "a ver read at the deletion itself: not before it, and a later write still makes it a candidate",
     async () => {
       const { row } = await lunch();
       const made = await del(row, "no, lunch was 35");
@@ -1359,7 +1321,7 @@ describe("a write with a version seen before a deletion: the edges", () => {
   );
 
   it(
-    "a cancellation is a version of the row; the deletion and its cancellation named once",
+    "a cancellation is a version of the row; the deletion and its cancellation are L",
     async () => {
       const { row, r2 } = await lunch();
       const input = {
@@ -1374,19 +1336,17 @@ describe("a write with a version seen before a deletion: the edges", () => {
       const back = await cancelDeletion(s.store, { ...input, now: now() });
       const read = await query(s.store, ctx(), { table: "lunches" });
       expect((read.rows[0] as Any).ver).toBe(`v${back.self}.0`);
-      const e = await thrownBy(
-        w(
-          [{ intent: "update", table: "lunches", row, ver: r2.ops[0].ver, set: { amount: "40" } }],
-          "lunch was 40",
-        ),
+      const r = await w(
+        [{ intent: "update", table: "lunches", row, ver: r2.ops[0].ver, set: { amount: "40" } }],
+        "lunch was 40",
       );
-      expect(e?.detail["deletions"]).toEqual([D1]);
+      expect(r.ops[0].fields.amount.result).toBe("candidate");
     },
     T,
   );
 
   it(
-    "a deletion, its cancellation and another deletion after the version seen: each named once, in order",
+    "a deletion, its cancellation and another deletion after the version seen: each is L",
     async () => {
       const { row, r2 } = await lunch();
       const r3 = await w(
@@ -1406,13 +1366,11 @@ describe("a write with a version seen before a deletion: the edges", () => {
       await cancelDeletion(s.store, { ...first, now: now() });
       // The same words deleted again, another deletion: it changes the row (30 back to 35).
       await del(row, "no, it was 30", D1);
-      const e = await thrownBy(
-        w(
-          [{ intent: "update", table: "lunches", row, ver: r3.ops[0].ver, set: { amount: "40" } }],
-          "lunch was 40",
-        ),
+      const r = await w(
+        [{ intent: "update", table: "lunches", row, ver: r3.ops[0].ver, set: { amount: "40" } }],
+        "lunch was 40",
       );
-      expect(e?.detail["deletions"]).toEqual([D2, D1]);
+      expect(r.ops[0].fields.amount.result).toBe("candidate");
     },
     T,
   );

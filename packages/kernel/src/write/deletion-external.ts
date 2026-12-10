@@ -1,0 +1,132 @@
+// The deletion confirmations and cancellations a write missed, as L of the conflict criterion
+// (03-data-model/09-references-conflict-sync «冲突判据» ②, L's interval): for each such event on the
+// row or entity after the version the write saw, where it changed each field's value, read from the
+// version table just before the event and at it, as the event recorded it, not recomputed. Where
+// that record is not to be trusted (a block of the event's results for the row and field is listed
+// by a deletion in the current deleted set, or cleared by one carried out), the field counts as
+// changed whole. Only identities and intervals leave this module: the values compared stay inside.
+
+import type { CompiledBaseTable, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import { sameValue } from "../delta/same-value.ts";
+import { stateAt } from "../delta/state.ts";
+import type { TargetState } from "../delta/types.ts";
+import type { ExternalChange } from "../judge/model.ts";
+import { decodeColumns } from "../request/index.ts";
+import { erasedStretches } from "../store/erased.ts";
+import type { ReadTx } from "../store/ports.ts";
+import type { Interval, IntervalSet } from "../time/interval.ts";
+
+/** A field's value as the state shows it on a piece of business time; no value there is its own. */
+const GAP = "\u0000gap";
+function shownAt(s: TargetState, field: FieldId, from: string): FieldValue | typeof GAP {
+  if (s.kind === "entity") {
+    const g = s.segments.find((x) => x.from <= from && (x.to === null || from < x.to));
+    return g === undefined ? GAP : ((g.values[field] ?? null) as FieldValue);
+  }
+  if (s.presence !== "live") return GAP;
+  return (s.fields[field]?.value ?? null) as FieldValue;
+}
+const same = (a: FieldValue | typeof GAP, b: FieldValue | typeof GAP): boolean =>
+  a === GAP || b === GAP ? a === b : sameValue(a, b);
+
+/** Where each field's shown value differs between two states of one row (a deletion event's L). */
+function changedRegions(
+  t: CompiledBaseTable,
+  before: TargetState,
+  after: TargetState,
+): Map<FieldId, IntervalSet | "whole"> {
+  const out = new Map<FieldId, IntervalSet | "whole">();
+  if (before.kind !== "entity" || after.kind !== "entity") {
+    for (const f of t.fields)
+      if (!same(shownAt(before, f.id, ""), shownAt(after, f.id, ""))) out.set(f.id, "whole");
+    return out;
+  }
+  const points = new Set<string>();
+  for (const s of [before, after])
+    for (const g of s.segments) {
+      points.add(g.from);
+      if (g.to !== null) points.add(g.to);
+    }
+  // The earliest point stands for the time before the first one, when no segment covers it.
+  const sorted = ["", ...[...points].sort()];
+  for (const f of t.fields) {
+    const pieces: Interval[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const from = sorted[i] as string;
+      const to = sorted[i + 1] ?? null;
+      if (same(shownAt(before, f.id, from), shownAt(after, f.id, from))) continue;
+      const piece = { from: from === "" ? null : from, to } as unknown as Interval;
+      const last = pieces.at(-1);
+      if (last !== undefined && last.to === piece.from)
+        pieces[pieces.length - 1] = { ...last, to: piece.to } as Interval;
+      else pieces.push(piece);
+    }
+    if (pieces.length > 0) out.set(f.id, pieces);
+  }
+  return out;
+}
+
+/**
+ * The fields whose blocks of an event's results for row `row` are listed by a deletion in the
+ * current deleted set (a pending one, `pending_blocks`; or carried out, the block cleared): its
+ * record of the change on that field is not to be trusted (09-references «冲突判据», L's interval:
+ * by 09 §3.5 rule 1). The existence block alone makes no field whole.
+ */
+async function untrusted(tx: ReadTx, seq: number, row: string): Promise<Set<FieldId>> {
+  const r = await tx.query<{ field: string }>(
+    `SELECT DISTINCT split_part(f.path, '/', 4) AS field
+     FROM log_content t
+     JOIN log_content f ON f.seq = t.seq
+       AND f.path LIKE 'results/' || split_part(t.path, '/', 2) || '/fields/%'
+     WHERE t.seq = $1 AND t.path LIKE 'results/%/target' AND t.body IS NOT NULL
+       AND (t.body::jsonb ->> 'row' = $2 OR t.body::jsonb ->> 'entity' = $2)
+       AND (f.removed_by IS NOT NULL
+            OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = f.seq AND p.path = f.path))`,
+    [seq, row],
+  );
+  return new Set(r.rows.map((x) => x.field as FieldId));
+}
+
+/**
+ * The deletion events on row `row` of table `t` after operation `seen` and before `op`, as the
+ * judgement's external changes: every confirmation or cancellation whose results name the row
+ * (one that only restated it changes nothing, unless its record is not to be trusted). `changed`
+ * is where each field's value changed, `"whole"` where its record is listed or cleared, or where
+ * the event lies in a stretch of record time an executed deletion erased (no cell is left to read).
+ */
+export async function deletionExternalChanges(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  row: string,
+  seen: number,
+  op: number,
+): Promise<ExternalChange[]> {
+  const events = await tx.query<{ seq: unknown; op: unknown }>(
+    `SELECT DISTINCT e.seq, e.op FROM log_events e
+     JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'results/%/target' AND c.body IS NOT NULL
+       AND (c.body::jsonb ->> 'row' = $3 OR c.body::jsonb ->> 'entity' = $3)
+     WHERE e.seq > $1 AND e.seq < $2 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
+     ORDER BY e.seq`,
+    [seen, op, row],
+  );
+  if (events.rows.length === 0) return [];
+  const erased = (await erasedStretches(tx, t.id, [row])).get(row) ?? [];
+  const out: ExternalChange[] = [];
+  for (const x of events.rows) {
+    const seq = Number(x.seq);
+    const at = Number(x.op ?? x.seq);
+    let changed: Map<FieldId, IntervalSet | "whole">;
+    if (erased.some((s) => s.from <= at && at <= s.to)) {
+      changed = new Map(t.fields.map((f) => [f.id, "whole" as const]));
+    } else {
+      const [before, after] = [
+        await stateAt(tx, t, row, at - 1, { decode: decodeColumns }),
+        await stateAt(tx, t, row, at, { decode: decodeColumns }),
+      ];
+      changed = changedRegions(t, before, after);
+      for (const f of await untrusted(tx, seq, row)) changed.set(f, "whole");
+    }
+    out.push({ op: at as never, changed: changed as never, changedEntity: true });
+  }
+  return out;
+}
