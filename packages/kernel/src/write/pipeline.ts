@@ -116,6 +116,7 @@ import {
   type WriteValidationDetail,
 } from "../request/index.ts";
 import { changedSinceOf, switchedVersions } from "../schema/index.ts";
+import { executedTouching } from "../store/erased.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT, rawContentOf, readableContentOf } from "../store/readable-content.ts";
 import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/restore-point.ts";
@@ -1435,16 +1436,25 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     // as a deletion's replay refuses such a row, not answered as gone (07-scope «The grace period
     // of 24 hours, cancelling (without checking the item version), writes and resends within the
     // grace period»: `executed_deletion_on_row`).
+    // Told as the replay tells it: a `deletion.executed` whose positions list a block of one of the
+    // row's events. Any other refusal of decoding goes through as it is.
     const decoded = async () => {
+      const events = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
       try {
-        return decodeRecords(ctx, await rowEvents(tx, ctx.table, id, { ownOpsOnly: true }));
+        return decodeRecords(ctx, events);
       } catch (e) {
-        if (e instanceof WriteError && e.detail.reason === "not_implemented")
-          throw new WriteError("internal", `${e.message} (a row a carried-out deletion touched)`, {
-            reason: "not_implemented",
-            kind: "executed_deletion_on_row",
-          });
-        throw e;
+        if (!(e instanceof WriteError && e.detail.reason === "not_implemented")) throw e;
+        if (
+          !(await executedTouching(
+            tx,
+            events.map((x) => x.header.seq as number),
+          ))
+        )
+          throw e;
+        throw new WriteError("internal", `${e.message} (a row a carried-out deletion touched)`, {
+          reason: "not_implemented",
+          kind: "executed_deletion_on_row",
+        });
       }
     };
     const remains =

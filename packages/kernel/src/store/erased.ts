@@ -20,6 +20,24 @@ export interface TouchedRow {
 export const CONTRIBUTION = /^(?:(?:fields|sources|literal|span)\/f\d+\/\d+|span\/existence\/\d+)$/;
 
 /**
+ * Whether a deletion carried out lists, in its `deletion.executed`'s `positions`, a block of one of
+ * the events `seqs` (a row's). The criterion a deletion's replay refuses a row by
+ * (`executed_deletion_on_row`): a block its tombstone cleared can no longer be read.
+ */
+export async function executedTouching(tx: ReadTx, seqs: readonly number[]): Promise<boolean> {
+  if (seqs.length === 0) return false;
+  const on = new Set(seqs);
+  const r = await tx.query<{ positions: string }>(
+    `SELECT p.body AS positions FROM log_events e
+       JOIN log_content p ON p.seq = e.seq AND p.path = 'positions' AND p.body IS NOT NULL
+     WHERE e.type = 'deletion.executed'`,
+  );
+  return r.rows.some((x) =>
+    (JSON.parse(x.positions) as { seq: number }[]).some((q) => on.has(q.seq)),
+  );
+}
+
+/**
  * The rows and entities deletion `confirmed` (its `deletion.confirmed`'s seq, c) touches, each with
  * o ("the rows or entities touched", "the start o"): a row is touched when the confirmation's `positions` list a contribution block of a
  * `write.base` on it; o is the earliest such write's operation, or earlier, the operation of a

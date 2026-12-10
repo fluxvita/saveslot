@@ -3263,3 +3263,91 @@ describe("a deletion as a change of a row: the row its result names, and the fal
     T,
   );
 });
+
+describe("a write to an entity no write creates any longer, blocks of it unreadable", () => {
+  // A (an insert from 10-01), B (a revoke of 11-01..11-15 at A's version), C (a whole revoke at
+  // B's version); A's and B's words deleted in one deletion. No write creates the entity any
+  // longer, and C remains. Decoding it needs B's interval block, which the deletion lists.
+  const build = async () => {
+    const a = await w(
+      [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+      "5000 from october",
+    );
+    const entity = a.ops[0].target.entity as string;
+    const ver = a.ops[0].ver;
+    const b = await w(
+      [
+        {
+          intent: "revoke",
+          table: "budget",
+          entity,
+          ver,
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-15",
+        },
+      ],
+      "none in early november",
+    );
+    await w([{ intent: "revoke", table: "budget", entity, ver: b.ops[0].ver }], "no budget at all");
+    const d: Any = await confirm(
+      (
+        await previewDeletion(s.store, {
+          sources: [await sourceId("5000 from october"), await sourceId("none in early november")],
+        })
+      ).binding,
+    );
+    const write = () =>
+      w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver,
+            valid_from: "2026-09-01",
+            valid_to: "2026-10-01",
+            set: { amount: "1" },
+          },
+        ],
+        "1 in september",
+      );
+    return { id: d.deletion.id as string, write };
+  };
+
+  it(
+    "the deletion pending: refused as decoding refuses it, not as a carried-out deletion's",
+    async () => {
+      // 07-scope «宽限期 24 小时、撤回（不核对事项版本）、宽限期内写入与重发»: the kind names a deletion
+      // already carried out that cleared blocks of the row; here none is carried out.
+      const b = await build();
+      const at = await tail();
+      const e = await thrown(b.write);
+      expect({ code: e?.code, reason: e?.detail?.reason, kind: e?.detail?.kind }).toEqual({
+        code: "internal",
+        reason: "not_implemented",
+        kind: undefined,
+      });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "the deletion carried out: refused, executed_deletion_on_row, nothing appended",
+    async () => {
+      // As a deletion's replay refuses a row a carried-out deletion touched (its `deletion.executed`
+      // lists blocks of the row's events): this version cannot decode the row.
+      const b = await build();
+      await executeStandIn(b.id);
+      const at = await tail();
+      const e = await thrown(b.write);
+      expect({ code: e?.code, reason: e?.detail?.reason, kind: e?.detail?.kind }).toEqual({
+        code: "internal",
+        reason: "not_implemented",
+        kind: "executed_deletion_on_row",
+      });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+});

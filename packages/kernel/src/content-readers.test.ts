@@ -225,8 +225,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { positionsToClear: 2 },
     },
     "store/erased.ts": {
-      why: "the rows a tombstone touches and their stretches (version-table-after-erasure.md §1, §2): deletion events' `positions`, `results/*/target` and `target`, metadata no deletion lists, read as stored",
-      readers: { touchedByDeletion: 3 },
+      why: "the rows a tombstone touches and their stretches (version-table-after-erasure.md §1, §2), and whether a deletion carried out touched a row's events (a write's refusal as the replay's, `executed_deletion_on_row`): deletion events' `positions`, `results/*/target` and `target`, metadata no deletion lists, read as stored",
+      readers: { touchedByDeletion: 3, executedTouching: 1 },
     },
     "store/version-ops.ts": {
       why: "whether a deletion confirmation or cancellation at an erased stretch's start changed the row: its `results/*/target` (the row and its outcome), metadata no deletion lists",
