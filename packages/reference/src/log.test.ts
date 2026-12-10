@@ -5066,3 +5066,37 @@ describe("in the grace period, decisions and undo on the affected row are refuse
     );
   });
 });
+
+describe("a deletion and its cancellation count as changes of a field first written after them", () => {
+  // A deletion that took the entity away, cancelled, met by a write with the version before both
+  // (09-references-conflict-sync «冲突判据», step ②: deletion confirmations and cancellations are
+  // operations L; their interval is where they changed the unit's value, existence included). f3
+  // was never written before: empty where the entity exists, no value where it does not, so it
+  // changed wherever the entity's existence did. The write is also high-impact (it fills the
+  // stretch before the entity's start): a conflict comes first (05-time «高影响写入»), so f3 is a
+  // candidate, and f2, the same as now where they meet, is merged and awaits confirmation.
+  it("f3 a candidate, f2 awaiting confirmation", () => {
+    const log: LogEntry[] = [
+      put(10, 11, "1", ["s1"], "10-01", "open"),
+      del(12, "pi_a", ["s1"]),
+      cancel(14, "pi_a"),
+      {
+        kind: "write",
+        op: 16,
+        event: 17,
+        seen: 10,
+        valid: {
+          from: { mode: "given", value: d("09-01") },
+          to: { mode: "given", value: d("11-01") },
+        },
+        fields: { f2: { value: "1", sources: ["s16"] }, f3: { value: "1", sources: ["s16"] } },
+        acknowledge: ["overwrite"],
+      },
+    ];
+    const ev = evaluateLog(STATE, log).final;
+    expect(ev.items.filter((x) => x.event === 17).map((x) => [x.target, x.status])).toEqual([
+      ["f2", "awaiting"],
+      ["f3", "candidate"],
+    ]);
+  });
+});
