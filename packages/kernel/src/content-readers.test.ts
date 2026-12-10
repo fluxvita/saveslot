@@ -299,7 +299,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "read/timeline.ts": { why: META, readers: { timelineInTx: 1 } },
     "schema/changed-since.ts": { why: META, readers: { switchedVersions: 1 } },
     "write/detect-premises.ts": { why: META, readers: { scopeOf: 1 } },
-    "write/pipeline.ts": { why: META, readers: { definitionsAt: 1, replayBeforeResolving: 1 } },
+    "write/pipeline.ts": {
+      why: `${META}; and a carried-out deletion's restatements of a row's items (existsWithoutPending): their identity and status (never a value), which a pending deletion may list and which decide whether the write is refused`,
+      readers: { definitionsAt: 1, replayBeforeResolving: 1, existsWithoutPending: 1 },
+    },
     "write/premise-affected.ts": { why: META, readers: { inForceAt: 3 } },
     "write/premises.ts": { why: META, readers: { reasonOf: 1 } },
     "write/reads.ts": {
