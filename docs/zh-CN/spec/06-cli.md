@@ -457,14 +457,18 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件；多数 Agent 宿主共同支持这种格式：宿主按描述判断什么时候用，用时才把正文读给模型。它是规则的第三个载体，也是唯一按需加载、能写长一些的：放"怎么做一件完整的事"（读数据的注意事项、复盘的步骤、起草一个新 slot 的步骤）。
 
-- **唯一的来源在本仓库**：仓库根下 `skills/saveslot/`（`SKILL.md` 与参考文件）。正文里的规则、术语表、选用表由代码里的同一处来源生成：对模型说的那一份渲染与 `instructions`、`saveslot help agent` 一字不差，宿主文案是同一来源的用户口吻渲染（3.4 第 3 条）；测试检查每一份渲染都出自这份来源，生成物与提交的文件一致。同一份随 `saveslot` 的包发布；各宿主的插件构建时从发布的包里取用，只有接入、登录、管理连接这些按宿主不同的部分留在插件里。
-- **`saveslot skill [--path]`**：打印 skill 的正文；`--path` 给出包里那个目录的路径。不连 saveslot 服务。
+- **唯一的来源在本仓库**：仓库根下 `skills/saveslot/`（`SKILL.md` 与参考文件）。正文里的规则、术语表、选用表由代码里的同一处来源生成：对模型说的那一份渲染与 `instructions`、`saveslot help agent` 一字不差，宿主文案是同一来源的用户口吻渲染（3.4 第 3 条）；测试检查每一份渲染都出自这份来源，生成物与提交的文件一致。同一份随 `saveslot` 的包发布；各宿主的插件构建时从发布的包里取用（见下一条），只有接入、登录、管理连接这些按宿主不同的部分留在插件里。**skill 里留规则，语法指向命令**：编号规则、术语表、选用表在正文里，因为没有 shell 的宿主没法跑命令去取，规则也不能等一次命令之后才有；参数与命令语法不抄进去，写成「运行 `saveslot help <命令>`」，新版本改了语法时，动到的只是实时读出来的文字。
+- **`saveslot skill [--host <宿主>] [--path | --out <目录>]`**：打印 skill 的正文；`--path` 给出包里那个目录的路径；`--out <目录>` 把整个目录（`SKILL.md` 与参考文件）写到 `<目录>`，该目录须不存在或为空。不连 saveslot 服务。**所有宿主与插件走同一个生成器**：正文各处相同；按宿主不同的只是薄薄一层三样东西：宿主支持的描述头字段、工具引用的写法（来源里标出引用，各宿主的渲染写成自己的形式，如带前缀的 MCP 名字）、安装位置（3.4 的宿主表）。`--host` 选这一层；格式没测过的宿主在宿主表里照实标明，用通用渲染，不猜。各插件仓库构建时用 `--host <宿主> --out` 取 skill，那边有测试：提交的 skill 与生成的不一致就失败。`skill install <宿主>` 装的是同一份渲染。
 - **`saveslot skill install <宿主>`**：装进这个宿主的用户级 skill 目录（位置见 3.4 的宿主表，发布前逐个核实）；宿主有自己的安装命令时，只对通过了下面这些检查的目录使用它（这条命令用不成这样的，就不用它，照下面写文件），因为宿主的命令一条也不替我们做。先显示要写到哪个目录、写哪些文件，得到同意再装；非交互时与别的确认一样要 `--yes`。`saveslot connect <宿主>` 与 `setup` 接入收尾时调用它，同意与接入那一次合在一起（第 1 节"一次同意"）。装的时候在目录里写一份清单（每个文件的路径与哈希，以及装它的 saveslot 版本）。替换失败时留下的要么是旧目录、要么是新目录：先在同级的临时目录里写好，把没被改过的旧目录改名挪开，再把新的改名换上，最后删掉旧的（改名换不掉非空目录，所以不是一步；第二次改名失败时撤销第一次）。清单在第一次改名前再核对一遍。目录里是符号链接的条目，按链接本身算哈希，检查与删除时都不跟随。目标目录是符号链接时不跟随、不替换，报错说明（用户把同一个 skill 目录链给几个宿主共用时，由他自己决定）。
 - **只动 saveslot 自己的、没被改过的目录**：目标位置已有同名目录时，只有它带着 saveslot 的清单、并且目录里的文件与清单逐个相同（路径的集合相同、每个文件的哈希相同，多出一个文件也算改过），才替换；否则不动它，报错说明是哪种情形（用户自己的同名 skill；用户改过的 saveslot skill）。**`saveslot skill uninstall <宿主>`** 同此：只删没改过的；`--force` 只用于带 saveslot 清单而被改过的目录，没有 saveslot 清单的目录任何时候都不删。
 - **版本**：清单与 `SKILL.md` 的描述头里写装它的 saveslot 版本。`saveslot status` 与 `doctor` 发现已装的 skill 落后于这个 saveslot 时提示，`saveslot skill install` 按清单判断没被改过后原地更新；CLI 不需要带着旧版本的文件。
 - **只填远程 MCP 地址的宿主**（网页端的连接器）装不了文件：靠 `instructions`；宿主支持在界面里加 skill 的，接入说明给出下载与添加的步骤。
 
 **`saveslot help agent`**：打印术语表、选用表与编号规则，内容同 `instructions`，命令写成 CLI 的写法。给只用 CLI、没有 skill 的 Agent；`--help` 的写法同 MCP 工具描述的固定几行（05 第 9 节）。
+
+**结束行。** 宿主会把很长的命令输出截成一段短预览（05 第 3 节量过是 2,000 字符），Agent 读到的可能只是开头。`saveslot help agent` 与 `saveslot skill` 的末尾各有固定的一行 `[saveslot:end] <名字> <版本>`（`<名字>` 是 `help-agent` 或 `skill`）。读者没看到它，就说明只读了一部分，要把整份重读（输出存成文件，再分段读）。每一份渲染都有测试检查这一行。
+
+**有更新版本的提示。** 已知有比装着的更新的 saveslot 时，`saveslot help agent`、`saveslot skill`、`saveslot status` 在结束行前多一行：`[saveslot:notice] a newer saveslot <版本> is available: tell the user when the current task is finished; do not run the upgrade, it can change the storage format and is for the user to agree to; the command is <命令>`。这一行只由 CLI 自己的措辞产生，在任何不可信边界之外：存下来的值里即使有同样的文字，它在边界之内，不触发任何东西（有评测覆盖）。同一个会话最多一次、同一个连接一天最多一次。更新版本从哪里得知：CLI 不会自己去联系任何地址查版本；只有用户设了 `update.check`（默认关）才查；已装的 skill 或宿主文案落后于这个 saveslot 的提示（上面「版本」）不需要网络，一直开着。
 
 ## 4. 命令清单
 
@@ -545,7 +549,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 |---|---|---|---|---|
 | `saveslot login` / `saveslot logout` | 服务器模式的用户会话 | `--profile <名字>`（不给时用当前 profile，当前是 `local` 时用 `cloud`；显式给 `local` 是用法错误，退出码 2：本机模式不用登录）、`--server <URL>`（自部署的地址，与 `--profile` 一起给，登录成功后登记这个 profile）、`--device`（没有终端时，即标准输入或标准错误不是终端，不给也用设备码） | profile、服务器、令牌存放位置 | P5 |
 | `saveslot profile list` / `use` | 切换连接目标 | — | 当前 profile 与地址 | P5 |
-| `saveslot config get` / `set` | 本地 saveslot 服务的配置，文件是 home 下的 `config.toml`（可选：`saveslot init` 不生成它，没有这个文件时每个键取默认值）。数值策略的键都是正整数：`read_log.retention_days`（读取记录保留期，默认 180，不能低于 30）、`read_log.flush_seconds`（落盘间隔，默认 5，不能低于 1、不能超过 2147483）、`read_log.coarse_threshold`（改记表级记录的阈值，默认 1000，不能低于 1）、`high_water.events` 与 `high_water.seconds`（高水位推进间隔，默认 1000 条事件或 60 秒，都不能低于 1）。另有 `http.loopback`（回环 TCP，默认 `false`；这一版还没有用到，4.9）、`mcp.autostart`（`saveslot mcp` 自动拉起服务，默认 `true`）、`upgrade.backup`（升级存储格式之前先备份，默认 `true`；第 3 节第 3 步）与 `service.low_memory`（服务进程只用 V8 的基线编译器，常驻内存约减半、SQL 慢 1.3 到 2 倍，默认 `true`；[`02-architecture.md`](02-architecture.md)「PGlite 与 PostgreSQL」），都是布尔值。文件不是 UTF-8 或合法的 TOML、有不认识的键、有这一版还没有用到的键、值的类型不对或超出范围时，saveslot 服务拒绝启动，指出是哪个键、为什么（不认识 / 这一版不支持 / 值的类型与范围），不回落到默认值；文案只含键名、行号与范围，不含文件里的值。`config get` 列出每个键的生效值与来源（默认 / `config.toml`），这一版还没有用到的键也列出，标明"这一版未启用"。`config set <键> <值>` 只收这一版用到的键（`read_log.flush_seconds`、`mcp.autostart`、`upgrade.backup`、`service.low_memory`）：别的键，包括上面列出、这一版还没有用到的，报"这一版不支持"、不写文件（写进去服务反而起不来）；值按键的类型与范围检查（布尔值写 `true` / `false`，也收 `on` / `off`），不合的报用法错误（退出码 2）；文件本身已不合法时不写（退出码 5）。写入时按它认得的键整份重写这个文件（0600），原有的注释不保留，有注释时写明。写完说明何时生效：`mcp.autostart` 在宿主下一次运行 `saveslot mcp` 时，其余在服务下次启动时（服务正在运行就提示先 `stop` 再 `start`）；`service.low_memory` 另说明：开机自启的作业按安装时的配置写，要再 `service install` 一次才生效。自部署的服务器模式用同名的配置项 | 键、值 | 改后是否需要重启 | P1（只读），P6（可写） |
+| `saveslot config get` / `set` | 本地 saveslot 服务的配置，文件是 home 下的 `config.toml`（可选：`saveslot init` 不生成它，没有这个文件时每个键取默认值）。数值策略的键都是正整数：`read_log.retention_days`（读取记录保留期，默认 180，不能低于 30）、`read_log.flush_seconds`（落盘间隔，默认 5，不能低于 1、不能超过 2147483）、`read_log.coarse_threshold`（改记表级记录的阈值，默认 1000，不能低于 1）、`high_water.events` 与 `high_water.seconds`（高水位推进间隔，默认 1000 条事件或 60 秒，都不能低于 1）。另有 `http.loopback`（回环 TCP，默认 `false`；这一版还没有用到，4.9）、`mcp.autostart`（`saveslot mcp` 自动拉起服务，默认 `true`）、`upgrade.backup`（升级存储格式之前先备份，默认 `true`；第 3 节第 3 步）、`update.check`（查有没有更新的 saveslot，供 3.5 的提示用，默认 `false`）与 `service.low_memory`（服务进程只用 V8 的基线编译器，常驻内存约减半、SQL 慢 1.3 到 2 倍，默认 `true`；[`02-architecture.md`](02-architecture.md)「PGlite 与 PostgreSQL」），都是布尔值。文件不是 UTF-8 或合法的 TOML、有不认识的键、有这一版还没有用到的键、值的类型不对或超出范围时，saveslot 服务拒绝启动，指出是哪个键、为什么（不认识 / 这一版不支持 / 值的类型与范围），不回落到默认值；文案只含键名、行号与范围，不含文件里的值。`config get` 列出每个键的生效值与来源（默认 / `config.toml`），这一版还没有用到的键也列出，标明"这一版未启用"。`config set <键> <值>` 只收这一版用到的键（`read_log.flush_seconds`、`mcp.autostart`、`upgrade.backup`、`update.check`、`service.low_memory`）：别的键，包括上面列出、这一版还没有用到的，报"这一版不支持"、不写文件（写进去服务反而起不来）；值按键的类型与范围检查（布尔值写 `true` / `false`，也收 `on` / `off`），不合的报用法错误（退出码 2）；文件本身已不合法时不写（退出码 5）。写入时按它认得的键整份重写这个文件（0600），原有的注释不保留，有注释时写明。写完说明何时生效：`mcp.autostart` 在宿主下一次运行 `saveslot mcp` 时，其余在服务下次启动时（服务正在运行就提示先 `stop` 再 `start`）；`service.low_memory` 另说明：开机自启的作业按安装时的配置写，要再 `service install` 一次才生效。自部署的服务器模式用同名的配置项 | 键、值 | 改后是否需要重启 | P1（只读），P6（可写） |
 
 ### 4.3 slot 与 schema
 
@@ -579,9 +583,9 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot connection revoke <名字或 ID>` | `connections.revoke` | `--yes` | 吊销时刻；之后该令牌的请求一律拒绝。先在全部连接实例里按 ID 精确匹配，没有才按名字；按名字匹配到不止一个时拒绝（退出码 2）并列出它们的 ID——这是防御性检查：同一用户下连接实例的名字唯一，已吊销、已停用的也占用（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」），所以不会发生 | P1 |
 | `saveslot snippet [<宿主>]` | 无（打印 CLI 自带的文案，不连 saveslot 服务） | `--lang en\|zh-CN`；`--write`（把这一节写进这个宿主的用户级指令文件，展示后同意，3.4）、`--remove`（删掉那个文件里的 `## saveslot` 一节）；`--yes`（非交互时同意 `--write` 与 `--remove`） | 写入宿主长期记忆或规则文件的文案、放置位置与接入收尾指令（3.4）；`--json` 输出 `{snippet, host?, prompt?}` | P1（文案初稿；按评测结果在 P6 定稿） |
 | `saveslot connect shell` | `connections.issue` | `--name`、`--scope`、`--slots` | 给有 shell 的 Agent 签发一个连接实例，打印它的令牌（只此一次），以及把它设成这个 Agent 的环境变量 `SAVESLOT_TOKEN` 的写法：放进宿主给 Agent 的环境设置，不放进用户自己的登录 shell；只有用户会话能运行（8.3） | 后续 |
-| `saveslot skill [--path]` | 无（打印包里的 skill，不连 saveslot 服务） | `--path` | skill 正文，或包里那个目录的路径（3.5） | 后续 |
+| `saveslot skill [--host <宿主>] [--path \| --out <目录>]` | 无（打印包里的 skill，不连 saveslot 服务） | `--host`、`--path`、`--out` | 以结束行收尾的 skill 正文、包里那个目录的路径，或写到 `--out` 的目录（3.5） | 后续 |
 | `saveslot skill install <宿主>` / `saveslot skill uninstall <宿主>` | 无（在宿主的 skill 目录里装、删 saveslot 自己的目录） | `--yes`、`--force`（只对 `uninstall`） | 写到或删掉了哪个目录、哪些文件；目录不是 saveslot 装的、或被改过时不动它并说明（3.5） | 后续 |
-| `saveslot help agent` | 无 | — | 术语表、选用表与编号规则，命令写成 CLI 的写法（3.5） | 后续 |
+| `saveslot help agent` | 无 | — | 术语表、选用表与编号规则，命令写成 CLI 的写法，以结束行收尾（3.5） | 后续 |
 
 ### 4.5 待处理事项
 
