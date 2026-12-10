@@ -1376,9 +1376,10 @@ async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolea
  * request's end, ./flagged.ts).
  */
 /**
- * The item blocks of the events `seqs` that a pending deletion lists and also restates (its
- * `restated/<k>` names the same event, target and index, 09 §5.9): what a write's read of the row
- * leaves out although the item is still there, restated.
+ * The blocks of the events `seqs` that a pending deletion lists and that belong to an item it
+ * also restates (its `restated/<k>` names the same event, target and index, 09 §5.9): any block of
+ * the item, its value, sources, literal or span, as rule 1 of §3.5 lists it. A write's read of the
+ * row leaves them out although the item is still there, restated.
  */
 async function restatedByPending(
   tx: ReadTx,
@@ -1386,16 +1387,23 @@ async function restatedByPending(
 ): Promise<{ seq: number; path: string }[]> {
   if (seqs.length === 0) return [];
   const r = await tx.query<{ seq: unknown; path: string }>(
+    // A listed block of an item: its value, sources, literal or span (`<kind>/<field>/<k>`), or the
+    // span of an existence item (`span/existence/<k>`); the restatement names the same item.
     `SELECT p.seq, p.path FROM pending_blocks p
-     WHERE p.seq = ANY($1) AND (p.path LIKE 'fields/%' OR p.path LIKE 'existence/%')
+       CROSS JOIN LATERAL (SELECT
+         CASE WHEN p.path ~ '^span/existence/[0-9]+$' THEN 'existence'
+              WHEN p.path ~ '^(fields|sources|literal|span)/f[0-9]+/[0-9]+$' THEN split_part(p.path, '/', 2)
+         END AS target,
+         (regexp_match(p.path, '/([0-9]+)$'))[1]::int AS k) i
+     WHERE p.seq = ANY($1) AND i.target IS NOT NULL
        AND EXISTS (
          SELECT 1 FROM ${readableContentOf("ARRAY[p.deletion_seq]", "x.path LIKE 'restated/%'")} r
          WHERE r.body IS NOT NULL
            AND (r.body::jsonb ->> 'event')::bigint = p.seq
-           AND CASE WHEN p.path LIKE 'fields/%'
-             THEN r.body::jsonb ->> 'field' = split_part(p.path, '/', 2)
-               AND COALESCE((r.body::jsonb ->> 'k')::int, 0) = split_part(p.path, '/', 3)::int
-             ELSE (r.body::jsonb ->> 'existence')::int = split_part(p.path, '/', 2)::int END)`,
+           AND CASE WHEN i.target = 'existence'
+             THEN (r.body::jsonb ->> 'existence')::int = i.k
+             ELSE r.body::jsonb ->> 'field' = i.target
+               AND COALESCE((r.body::jsonb ->> 'k')::int, 0) = i.k END)`,
     [[...seqs]] as never,
   );
   return r.rows.map((x) => ({ seq: Number(x.seq), path: x.path }));
