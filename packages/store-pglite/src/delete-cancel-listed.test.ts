@@ -295,3 +295,185 @@ describe("a cancellation bringing back an item whose entries other pending delet
     T,
   );
 });
+
+// 09-event-format §5.9 «Which items are restated», item 1, its block as written: an item a
+// cancellation brings back whose block last given is its block as written, which another pending
+// deletion lists through a dep. A state entity:
+// - #0 inserts it;
+// - #1 sets 1 from 10-01;
+// - #2, at #0's version, 9 from 11-03: a candidate against #1;
+// - #3 2 from 11-01 to the next change, open as written (#2 is no change);
+// - #4 from 10-15 to the next change, [10-15, 11-01) as written, resting on #3: a write of 4, or a
+//   revoke of the entity.
+// D_a deletes #4's words. D_b deletes #1's: #2 takes effect, #3 is restated over [11-01, 11-03),
+// and D_b lists #4's block as written through its dep on #3, without restating #4, away then.
+// Cancelling D_a brings #4 back, its judgement that of its block as written; it is restated all the
+// same, or once D_b is carried out a replay from an empty storage stops at the cancellation.
+async function asWritten(fourth: "write" | "revoke") {
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "budget",
+          kind: "base",
+          description: "the budget over time",
+          time: { type: "state", granularity: "date" },
+          fields: [
+            { name: "amount", type: "text", required: true, description: "how much" },
+            { name: "note", type: "text", description: "a note" },
+          ],
+        },
+      ],
+    },
+  });
+  let k = 0;
+  const say = (op: Any, text: string): Promise<Any> =>
+    write(s.store, ctx(), {
+      sv: 1,
+      idempotency_key: `w${++k}`,
+      evidence: [{ kind: "user_message", text }],
+      ops: [op],
+    });
+  const zero = await say(
+    { intent: "insert", table: "budget", valid_from: "2026-09-01", set: { amount: "0" } },
+    "0 from september",
+  );
+  const entity = zero.ops[0].target.entity as string;
+  const one = await say(
+    {
+      intent: "update",
+      table: "budget",
+      entity,
+      ver: zero.ops[0].ver,
+      valid_from: "2026-10-01",
+      valid_to: "open",
+      set: { amount: "1" },
+    },
+    "1 from october",
+  );
+  const two = await say(
+    {
+      intent: "update",
+      table: "budget",
+      entity,
+      ver: zero.ops[0].ver,
+      valid_from: "2026-11-03",
+      valid_to: "open",
+      set: { amount: "9" },
+    },
+    "9 from the third",
+  );
+  expect(two.pending?.map((x: Any) => x.type)).toEqual(["conflict"]);
+  const three = await say(
+    {
+      intent: "update",
+      table: "budget",
+      entity,
+      ver: one.ops[0].ver,
+      valid_from: "2026-11-01",
+      valid_to: "next_change",
+      set: { amount: "2" },
+    },
+    "2 from november",
+  );
+  const four = await say(
+    fourth === "write"
+      ? {
+          intent: "update",
+          table: "budget",
+          entity,
+          ver: three.ops[0].ver,
+          valid_from: "2026-10-15",
+          valid_to: "next_change",
+          set: { amount: "4" },
+        }
+      : {
+          intent: "revoke",
+          table: "budget",
+          entity,
+          ver: three.ops[0].ver,
+          valid_from: "2026-10-15",
+          valid_to: "next_change",
+        },
+    "the fourth, from the fifteenth",
+  );
+  const base = (
+    await s.store.read((tx: ReadTx) =>
+      tx.query<{ seq: unknown }>(
+        "SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1",
+        [four.seq],
+      ),
+    )
+  ).rows.map((x) => Number(x.seq))[0] as number;
+  let h = 0;
+  const deleteSaid = async (text: string) => {
+    const id = (
+      await s.store.read((tx: ReadTx) =>
+        tx.query<{ source_id: string }>(
+          `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+              WHERE c.path = 'text' AND c.body LIKE $1`,
+          [`%${JSON.stringify(text)}%`],
+        ),
+      )
+    ).rows[0]?.source_id as string;
+    const { binding } = await previewDeletion(s.store, { sources: [id] });
+    const r: Any = await confirmDeletion(s.store, anchor, ctx(), {
+      binding,
+      handle: `dc_w${++h}`,
+    });
+    return { id: r.deletion.id as string, seq: r.seq as number };
+  };
+  const da = await deleteSaid("the fourth, from the fifteenth");
+  const db = await deleteSaid("1 from october");
+  await resolve(s.store, ctx(), { id: da.id, decision: "cancel" } as never, { anchor } as never);
+  const cancellation = (
+    await s.store.read((tx: ReadTx) =>
+      tx.query<{ seq: unknown }>(
+        "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.cancelled'",
+      ),
+    )
+  ).rows.map((x) => Number(x.seq))[0] as number;
+  const restatedFour = (
+    await s.store.read((tx: ReadTx) =>
+      tx.query<{ body: string }>(
+        "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'restated/%' AND body IS NOT NULL",
+        [cancellation],
+      ),
+    )
+  ).rows
+    .map((x) => JSON.parse(x.body) as { event: number; valid?: unknown })
+    .filter((x) => x.event === base);
+  return { db, restatedFour };
+}
+
+describe("an item a cancellation brings back, its block as written listed by another pending deletion", () => {
+  beforeEach(async () => {
+    await s.reset();
+    rmSync(dir, { recursive: true, force: true });
+    dir = mkdtempSync(join(tmpdir(), "saveslot-cancel-listed-anchor-"));
+    anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  }, T);
+
+  for (const fourth of ["write", "revoke"] as const)
+    it(
+      `${fourth === "write" ? "a field" : "existence, a revoke with an interval"}: restated by the cancellation; replays the same before and after the other is carried out`,
+      async () => {
+        const { db, restatedFour } = await asWritten(fourth);
+        expect(restatedFour).toEqual([
+          expect.objectContaining({ valid: { from: "2026-10-15", to: "2026-11-01" } }),
+        ]);
+        expect(await replays()).toEqual({ whole: [], batch1: [] });
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT as never,
+          id: db.id,
+          now: ctx().now as never,
+        });
+        expect(await replays()).toEqual({ whole: [], batch1: [] });
+      },
+      T,
+    );
+});
