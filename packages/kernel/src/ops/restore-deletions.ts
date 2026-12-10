@@ -269,7 +269,7 @@ export async function reapplyDeletions(o: {
       }
       case "mark":
         await o.anchor.putDeletion(o.tenant, {
-          ...(entry as DeletionEntry),
+          ...unmarked(entry as DeletionEntry),
           state: step.state,
           absentAtRestore: o.restoreCount,
         });
