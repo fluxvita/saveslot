@@ -1,0 +1,134 @@
+// A write on a row whose item a pending deletion restates (09-event-format §5.9 `restated/<k>`):
+// the deletion lists the item's original blocks (§3.5 rule 1), so the row as a write reads it lacks
+// the item, while the stored state has its restatement. Judging such a row is not in this version
+// (07-scope-v1 §7, the grace period row): the write is refused as not implemented, on every kind of
+// table, instead of being judged on the row without the item. Fictional names and values.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  previewDeletion,
+  query,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"7".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+let s: ReusableStore;
+let minute = 0;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-10T08:${String(++minute).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+beforeAll(async () => {
+  s = await openReusable("saveslot-write-restated-pending-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+
+it(
+  "an event row: an undo's write-back restated by a pending deletion, then a write with the version after the undo: refused as not implemented",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "saveslot-write-restated-pending-anchor-"));
+    const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+    await createTenant(s.store, ctx());
+    await schemaDraft(s.store, ctx(), {
+      document: {
+        slot: "ledger",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "rows",
+            kind: "base",
+            description: "rows",
+            time: { type: "event", field: "day" },
+            fields: [
+              { name: "day", type: "date", required: true, description: "the day" },
+              { name: "b", type: "text", description: "b" },
+            ],
+          },
+        ],
+      },
+    });
+    const w = (ops: unknown[], text: string): Promise<Any> =>
+      write(s.store, ctx(), { sv: 1, evidence: [{ kind: "user_message", text }], ops });
+    const r1 = await w(
+      [{ table: "rows", intent: "insert", set: { day: "2026-11-01" } }],
+      "S00 day",
+    );
+    const row = r1.ops[0].target.row as string;
+    let ver = r1.ops[0].ver as string;
+    const set = async (b: string, text: string, more: object = {}) => {
+      const r = await w(
+        [{ table: "rows", intent: "correct", row, ver, set: { b }, ...more }],
+        text,
+      );
+      ver = r.ops[0].ver;
+      return r;
+    };
+    await set("2", "S10 two");
+    await set("1", "S20 one");
+    await set("2", "S30 two");
+    const r4 = await set("1", "S40 one", { acknowledge: ["overwrite"] });
+    const undo = await w(
+      [{ table: "rows", intent: "correct", row, ver, revert: { undo: r4.seq } }],
+      "undo S40",
+    );
+    ver = undo.ops[0].ver;
+    const afterUndo = ver;
+    const del = async (text: string) => {
+      const src = (
+        await s.store.read((tx) =>
+          tx.query<{ source_id: string }>(
+            "SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE $1",
+            [`%${text}%`],
+          ),
+        )
+      ).rows[0]?.source_id as string;
+      const { binding } = await previewDeletion(s.store, { sources: [src] });
+      return confirmDeletion(s.store, anchor, ctx(), {
+        binding,
+        handle: `dc_${text.replaceAll(" ", "_")}`,
+      });
+    };
+    await del("S10 two");
+    await del("S20 one");
+    // The deletions change nothing the row shows: still 2, and the version after the undo current.
+    const shown = ((await query(s.store, ctx(), { table: "rows" })) as Any).rows;
+    expect(shown.map((x: Any) => [x.values.b, x.ver])).toEqual([["2", afterUndo]]);
+    // The second deletion restates the undo's write-back (its giver changed): refused, not judged
+    // on the row without it (which read 1 there, and answered a change as a no-op).
+    const e = await w(
+      [{ table: "rows", intent: "correct", row, ver: afterUndo, set: { b: "1" } }],
+      "S48 one",
+    ).then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e).toMatchObject({ code: "internal", detail: { reason: "not_implemented" } });
+    expect((e as Any).detail.kind).toBe("restated_by_pending_deletion");
+    rmSync(dir, { recursive: true, force: true });
+  },
+  T,
+);
