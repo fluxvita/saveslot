@@ -34,7 +34,7 @@ const REDIRECT_URI_MAX = 255;
 const NAME_MAX = 64;
 const GRANT_TYPES = ["authorization_code", "refresh_token"] as const;
 /** Characters that change the direction text is shown in (Unicode bidirectional controls). */
-export const BIDI_CONTROL = /[؜‎‏‪-‮⁦-⁩]/;
+const BIDI = /[؜‎‏‪-‮⁦-⁩]/;
 /**
  * Characters a name may not hold beyond those: quotation marks, so it cannot close the quotes the
  * authorization page sets it in and read as part of the fixed text; and line and paragraph
@@ -89,8 +89,7 @@ export function redirectRefusal(uri: unknown): string | undefined {
   if (uri.length === 0 || uri.length > REDIRECT_URI_MAX) {
     return `it is ${uri.length} characters; 1 to ${REDIRECT_URI_MAX} are taken`;
   }
-  if (CONTROL.test(uri) || BIDI_CONTROL.test(uri))
-    return "it has control or bidirectional characters";
+  if (CONTROL.test(uri) || BIDI.test(uri)) return "it has control or bidirectional characters";
   if (uri.includes("#")) return "it has a fragment";
   let u: URL;
   try {
@@ -123,12 +122,7 @@ function registrableName(raw: unknown): string {
   if (raw === undefined) return "";
   if (typeof raw !== "string") throw metadata("client_name is not a string");
   const name = raw.trim();
-  if (
-    name.length > NAME_MAX ||
-    CONTROL.test(name) ||
-    BIDI_CONTROL.test(name) ||
-    NAME_REFUSED.test(name)
-  ) {
+  if (name.length > NAME_MAX || CONTROL.test(name) || BIDI.test(name) || NAME_REFUSED.test(name)) {
     throw metadata("client_name is too long or has characters not taken");
   }
   return name;

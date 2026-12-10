@@ -976,20 +976,98 @@ describe("prompt", () => {
   const back = (o: Record<string, string>) =>
     `${REDIRECT}?${new URLSearchParams({ ...o, state: "st-1", iss: EXT }).toString()}`;
 
+  const REAUTH = "__Host-saveslot_reauth";
+  /** The `prompt=login` marker a response sets, as the cookie the browser sends back. */
+  const markerOf = (r: Response) => {
+    const set = r.headers.getSetCookie().find((c) => c.startsWith(`${REAUTH}=`));
+    return set?.split(";")[0] as string;
+  };
+  const getWith = (q: string, cookie: string) =>
+    fetch(`${base}/oauth/authorize?${q}`, { redirect: "manual", headers: { cookie } });
+
   it(
-    "login: a sign-in, signed in or not, coming back without prompt, so to the consent page",
+    "login: a sign-in, signed in or not, coming back to the same request with a one-time marker",
     async () => {
       for (const sid of ["s-user", undefined]) {
         loginsBegun = [];
-        const r = await get(query({ prompt: "login", scope: "saveslot.read" }), sid);
+        const q = query({ prompt: "login", scope: "saveslot.read" });
+        const r = await get(q, sid);
         expect(r.status).toBe(302);
-        expect(loginsBegun).toEqual([`/oauth/authorize?${query({ scope: "saveslot.read" })}`]);
+        expect(loginsBegun).toEqual([`/oauth/authorize?${q}`]);
         expect(loginsEnded).toEqual([]);
+        const set = r.headers.getSetCookie().find((c) => c.startsWith(`${REAUTH}=`));
+        expect(set).toMatch(/; Path=\/; Max-Age=600; HttpOnly; SameSite=Lax; Secure$/);
       }
       // With another value beside it, the same.
       loginsBegun = [];
       await get(query({ prompt: "consent login" }), "s-user");
-      expect(loginsBegun).toEqual([`/oauth/authorize?${query()}`]);
+      expect(loginsBegun).toEqual([`/oauth/authorize?${query({ prompt: "consent login" })}`]);
+    },
+    T,
+  );
+
+  it(
+    "login: back under a login that began after the request, the consent page, once",
+    async () => {
+      const q = query({ prompt: "login" });
+      // Signed in before, and signed out.
+      for (const before of ["s-user", undefined]) {
+        const marker = markerOf(await get(q, before));
+        loginsBegun = [];
+        const back = await getWith(q, `${marker}; sid=s-user-2`);
+        expect(back.status).toBe(200);
+        expect(await back.text()).toContain('value="allow"');
+        expect(loginsBegun).toEqual([]);
+        // The marker is used: the same return again is a first arrival, so a sign-in.
+        const again = await getWith(q, `${marker}; sid=s-user-2`);
+        expect(again.status).toBe(302);
+        expect(loginsBegun).toEqual([`/oauth/authorize?${q}`]);
+      }
+    },
+    T,
+  );
+
+  it(
+    "login: the old login on the way back is not used: a sign-in without the marker, login_required with it",
+    async () => {
+      const q = query({ prompt: "login" });
+      const marker = markerOf(await get(q, "s-user"));
+      // The return address with the old login and no marker: sent to sign in again.
+      loginsBegun = [];
+      const bare = await get(q, "s-user");
+      expect(bare.status).toBe(302);
+      expect(loginsBegun).toEqual([`/oauth/authorize?${q}`]);
+      // With the marker and the old login: the sign-in did not happen, and the client is told.
+      const old = await getWith(q, `${markerOf(bare)}; sid=s-user`);
+      expect([old.status, old.headers.get("location")]).toEqual([
+        302,
+        back({ error: "login_required" }),
+      ]);
+      // A marker made for another request, or with another login recorded: not this one's.
+      const other = markerOf(await get(query({ prompt: "login", scope: "saveslot.read" })));
+      loginsBegun = [];
+      expect((await getWith(q, `${other}; sid=s-user-2`)).status).toBe(302);
+      const [name, value] = marker.split("=") as [string, string];
+      const altered = `${name}=${value.split(".")[0]}.-`;
+      expect((await getWith(q, `${altered}; sid=s-user-2`)).status).toBe(302);
+      expect(loginsBegun).toHaveLength(2);
+    },
+    T,
+  );
+
+  it(
+    "login: a request whose characters a re-encoding would lengthen comes back as it was, to the consent page",
+    async () => {
+      // 1,755 characters, its `state` 1,500 raw `~`: re-encoded, 4,000 more than the limit allows.
+      const q = `${query({ state: undefined, prompt: "login" })}&state=${"~".repeat(1500)}`;
+      expect(`/oauth/authorize?${q}`).toHaveLength(1755);
+      const r = await get(q, "s-user");
+      expect(r.status).toBe(302);
+      expect(loginsBegun).toEqual([`/oauth/authorize?${q}`]);
+      loginsBegun = [];
+      const back = await getWith(q, `${markerOf(r)}; sid=s-user-2`);
+      expect(back.status).toBe(200);
+      expect(loginsBegun).toEqual([]);
     },
     T,
   );
@@ -1053,15 +1131,26 @@ describe("login_hint", () => {
   );
 
   it(
-    "one too long or with a control, separator or bidirectional character: not shown",
+    "one too long, with a control, separator or format character, or a run of combining marks: not shown",
     async () => {
       const refused = ["x".repeat(129), "sam\nother", "sam\u0085other", "sam\u2028other"];
-      for (const hint of [...refused, "sam\u2029other", "sam\u202eother", "sam\u2066other"]) {
+      // Format characters: bidirectional controls, zero-width ones, the soft hyphen, a tag.
+      const format = ["\u202e", "\u2066", "\u200b", "\u200d", "\u2060", "\u00ad", "\u{e0041}"];
+      const marks = "e\u0301\u0302\u0303\u0304";
+      for (const hint of [
+        ...refused,
+        "sam\u2029other",
+        ...format.map((c) => `alex${c} <example>`),
+        marks,
+      ]) {
         const { html } = await shown(await get(query({ login_hint: hint }), "s-user"));
         expect(html).not.toMatch(note);
       }
       const { html } = await shown(await get(query({ login_hint: "x".repeat(128) }), "s-user"));
       expect(html).toMatch(note);
+      // Combining marks as a script stacks them, decomposed: shown.
+      const stacked = "nguye\u0323\u0302n@example.com";
+      expect((await shown(await get(query({ login_hint: stacked }), "s-user"))).html).toMatch(note);
     },
     T,
   );

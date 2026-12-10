@@ -22,7 +22,6 @@ import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type AuthorizationRequest,
-  BIDI_CONTROL,
   CODE_SECONDS,
   checkAuthorizationRequest,
   connectionNameOk,
@@ -450,27 +449,100 @@ interface Shown {
 const HINT_MAX = 128;
 
 /**
+ * Characters a `login_hint` the page shows may not hold: controls, line and paragraph separators,
+ * and every format character (`Cf`: bidirectional controls, zero-width characters, the soft hyphen,
+ * tags), which would let the hint read as the signed-in account's name while not being it.
+ */
+const HINT_REFUSED = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+/** More combining marks in a row than any script's writing stacks on one letter. */
+const MARK_RUN = /\p{M}{4,}/u;
+
+/**
  * The request's `login_hint` when the page should say it is not the account signed in (05 §15):
  * read only to compare with `name`, never sent anywhere. Undefined when there is none, when it is
- * that account (case and surrounding space aside), or when it is longer than `HINT_MAX` or holds a
- * control character, a line or paragraph separator or a bidirectional control, which the page does
- * not show.
+ * that account (case and surrounding space aside), or when it is longer than `HINT_MAX`, holds a
+ * character of `HINT_REFUSED` or a run of four combining marks or more: the page does not show it.
  */
 export function hintOf(query: URLSearchParams, name: string): string | undefined {
   const hint = query.get("login_hint")?.trim();
   if (hint === undefined || hint === "" || [...hint].length > HINT_MAX) return undefined;
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses.
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(hint) || BIDI_CONTROL.test(hint)) {
-    return undefined;
-  }
+  if (HINT_REFUSED.test(hint) || MARK_RUN.test(hint)) return undefined;
   return hint.toLowerCase() === name.trim().toLowerCase() ? undefined : hint;
 }
 
-/** `query` with no `prompt`, every other field as it was. */
-function withoutPrompt(query: string): string {
-  const q = new URLSearchParams(query);
-  q.delete("prompt");
-  return q.toString();
+/** How long a `prompt=login` request waits for its new sign-in: as long as the sign-in's own state. */
+const REAUTH_SECONDS = 10 * 60;
+/** The cookie that carries a `prompt=login` request's one-time marker through the sign-in. */
+const REAUTH_COOKIE = "saveslot_reauth";
+
+/**
+ * What a `prompt=login` marker is bound to: the login the browser had when the request came (its
+ * `session` hashed, `-` for none), and the request. A marker of one request cannot be used for
+ * another, and a marker whose recorded login was altered is not found.
+ */
+function reauthBinding(before: string, query: string): string {
+  return `reauth ${before} ${tokenHash(query)}`;
+}
+
+function reauthCookie(ctx: ConsentContext, value: string, maxAgeSeconds: number): SetCookie {
+  const secure = ctx.deps.external.startsWith("https://");
+  return {
+    name: secure ? `__Host-${REAUTH_COOKIE}` : REAUTH_COOKIE,
+    value,
+    maxAgeSeconds,
+    path: "/",
+    secure,
+  };
+}
+
+/**
+ * A `prompt=login` request back from its sign-in (05 §15): `new` when the browser brings the
+ * request's marker and a login other than the one it had when the request came, `same` when it
+ * brings the marker and still that login (the sign-in did not happen), `none` when it brings no
+ * marker of this request, used or expired ones included. The marker is used either way. Every
+ * sign-in makes a new login with a new random ID, so a login other than the one recorded is one
+ * that began after the request; the browser holds one login cookie at a time.
+ */
+async function reauthOf(
+  ctx: ConsentContext,
+  ident: IdentityRequest,
+  session: string,
+  query: string,
+  now: string,
+): Promise<"new" | "same" | "none"> {
+  const secure = ctx.deps.external.startsWith("https://");
+  const raw = ident.cookies.get(secure ? `__Host-${REAUTH_COOKIE}` : REAUTH_COOKIE);
+  const dot = raw?.indexOf(".") ?? -1;
+  if (raw === undefined || dot <= 0) return "none";
+  const marker = raw.slice(0, dot);
+  const before = raw.slice(dot + 1);
+  if (!(await ctx.deps.store.useForm(tokenHash(marker), reauthBinding(before, query), now))) {
+    return "none";
+  }
+  return before === tokenHash(session) ? "same" : "new";
+}
+
+/** A new `prompt=login` marker for this request, kept until its sign-in comes back; its cookie. */
+async function newReauth(
+  ctx: ConsentContext,
+  session: string | undefined,
+  query: string,
+  now: string,
+): Promise<SetCookie> {
+  const marker = randomBytes(32).toString("base64url");
+  const before = session === undefined ? "-" : tokenHash(session);
+  await ctx.deps.store.putForm(
+    tokenHash(marker),
+    reauthBinding(before, query),
+    new Date(Date.parse(now) + REAUTH_SECONDS * 1000).toISOString(),
+  );
+  return reauthCookie(ctx, `${marker}.${before}`, REAUTH_SECONDS);
+}
+
+/** `r` with `cookie` set too; a status answer, which sets none, as it is. */
+function withCookie(r: IdentityResponse, cookie: SetCookie): IdentityResponse {
+  if (r.kind === "status") return r;
+  return { ...r, cookies: [...(r.cookies ?? []), cookie] };
 }
 
 /** What `/oauth/authorize` does for the request's `prompt` (05 §15). */
@@ -668,15 +740,18 @@ export async function handleAuthorize(
     who !== undefined && Date.parse(who.expiresAt) - Date.parse(now) >= CODE_SECONDS * 1000;
   // `none`: no page. A sign-in would be needed, or else the consent, which is always asked.
   if (prompt.none) return refuse(signedIn ? "consent_required" : "login_required");
-  if (who === undefined || !signedIn || prompt.login) {
-    // `login`: the sign-in there is is not used. The way back leaves `prompt` out, so the request
-    // comes back from the new sign-in to the consent page, not to another sign-in.
-    const back = prompt.login
-      ? safeReturnTo(`${OAUTH_AUTHORIZE}?${withoutPrompt(query)}`)
-      : returnTo;
+  // `login`: a login the browser had when the request came is not used. The way back is the same
+  // request, `prompt` and all; a one-time marker the request sets tells it, on its return, from a
+  // first arrival, and the consent page is shown only under a login that began after the request.
+  const reauth =
+    prompt.login && signedIn ? await reauthOf(ctx, ident, who.session, query, now) : "none";
+  // Back without a new login: the re-authentication OIDC asks for could not be done.
+  if (reauth === "same") return refuse("login_required");
+  if (who === undefined || !signedIn || (prompt.login && reauth !== "new")) {
+    const begun = await ctx.identity.beginLogin(ident, returnTo, { client: r.client.id });
     return identityResponse(
       res,
-      await ctx.identity.beginLogin(ident, back ?? returnTo, { client: r.client.id }),
+      prompt.login ? withCookie(begun, await newReauth(ctx, who?.session, query, now)) : begun,
     );
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
