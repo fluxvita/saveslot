@@ -766,9 +766,20 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
     T,
   );
 
-  it(
-    "an intent entry, stopped after the registry has the new due time and before the event commits: the resumed run keeps that due time",
-    async () => {
+  it.each([
+    [
+      "taken up before that due time: the resumed run keeps it",
+      "2026-11-12T15:00:00.000Z",
+      "2026-11-13T09:00:00.000Z",
+    ],
+    [
+      "taken up after it passed: a new grace period from the resumed run, never one already due",
+      "2026-11-14T09:00:00.000Z",
+      "2026-11-15T09:00:00.000Z",
+    ],
+  ] as const)(
+    "an intent entry, stopped after the registry has its new due time and before the event commits, %s",
+    async (_, resumedAt, dueAfter) => {
       const lunch = await said("lunch was 45");
       const b = await backup();
       const entry = await confirmed([lunch]);
@@ -794,20 +805,20 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
       );
       const due = new Date(Date.parse(LATER) + 24 * 3600_000).toISOString();
       const [written] = (await anchor.read(TENANT)).deletions;
-      expect(written).toMatchObject({ state: "intent", dueAt: due });
+      // The entry says which restore wrote it, with the due time it gave.
+      expect(written).toMatchObject({ state: "intent", dueAt: due, confirmedAtRestore: 1 });
       expect(await deletionEvents(store, b)).toEqual([]);
 
-      // Taken up two days later: the due time is the one the registry has, not two days later.
-      const r = await restore(store, anchor, "2026-11-14T09:00:00.000Z" as never);
+      const r = await restore(store, anchor, resumedAt as never);
       expect(r.resumed).toBe(true);
       const events = await deletionEvents(store, r.restoredSeq);
       expect(events).toHaveLength(1);
-      expect(events[0]?.target).toMatchObject({ due_at: due, origin: "restored_unconfirmed" });
+      expect(events[0]?.target).toMatchObject({ due_at: dueAfter, origin: "restored_unconfirmed" });
       expect((await anchor.read(TENANT)).deletions).toEqual([
         {
           ...entry,
           state: "pending",
-          dueAt: due,
+          dueAt: dueAfter,
           confirmedSeq: events[0]?.seq,
           positions: workedOut(entry, events[0]?.seq),
         },
@@ -818,7 +829,7 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
   );
 
   it(
-    "an intent entry, stopped after the registry write, the store put back from the backup again before each re-entry: the due time does not move",
+    "an intent entry, stopped after the registry write, the store put back from the backup again before each re-entry: the due time does not move while it has not passed",
     async () => {
       const lunch = await said("lunch was 45");
       const b = await backup();
@@ -840,15 +851,16 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
           },
         });
       };
-      // The new grace period counts from when the restore began, which the marker keeps.
+      // A new grace period from the moment this restore writes the entry, kept by every re-entry
+      // of it before that due time, whatever the restored log holds.
       const due = new Date(Date.parse(LATER) + 24 * 3600_000).toISOString();
       await expect(restore(store, writtenThenCrash())).rejects.toThrow(
         "crash after the registry write",
       );
       expect((await anchor.read(TENANT)).deletions[0]).toMatchObject({ dueAt: due });
       // Twice: the tenant's store put back from the backup once more, so the log no longer has this
-      // restore's event, and the restore taken up two days later, stopping at the same point.
-      for (const later of ["2026-11-14T09:00:00.000Z", "2026-11-16T09:00:00.000Z"]) {
+      // restore's event, and the restore taken up hours later, stopping at the same point.
+      for (const later of ["2026-11-12T12:00:00.000Z", "2026-11-12T18:00:00.000Z"]) {
         store = await putBack(b);
         expect(await deletionEvents(store, b)).toEqual([]);
         await expect(restore(store, writtenThenCrash(), later as never)).rejects.toThrow(
@@ -861,7 +873,7 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
       }
       // Then once more, and carried through: the due time the registry had all along.
       store = await putBack(b);
-      const r = await restore(store, anchor, "2026-11-18T09:00:00.000Z" as never);
+      const r = await restore(store, anchor, "2026-11-13T06:00:00.000Z" as never);
       const events = await deletionEvents(store, r.restoredSeq);
       expect(events).toHaveLength(1);
       expect(events[0]?.target).toMatchObject({ due_at: due, origin: "restored_unconfirmed" });
@@ -877,6 +889,37 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
       expect((await anchor.read(TENANT)).restoreCount).toBe(1);
       await quietOpen(store);
       await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "stopped once the restore began, before its event: taken up two days later, an intent entry is due 24 hours after the resumed run",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const b = await backup();
+      const entry = await confirmed([lunch]);
+      await anchor.putDeletion(TENANT, { ...entry, state: "intent" });
+      const store = await putBack(b);
+      // The crash: after step 1 (the marker set, the count raised), before `tenant.restored`.
+      await anchor.beginRestore(TENANT, `rs_${"3".repeat(16)}` as never);
+      const resumedAt = "2026-11-14T09:00:00.000Z";
+      const r = await restore(store, anchor, resumedAt as never);
+      expect(r.resumed).toBe(true);
+      const events = await deletionEvents(store, r.restoredSeq);
+      expect(events).toHaveLength(1);
+      const due = new Date(Date.parse(resumedAt) + 24 * 3600_000).toISOString();
+      expect(events[0]?.target).toMatchObject({ due_at: due, origin: "restored_unconfirmed" });
+      expect((await anchor.read(TENANT)).deletions).toEqual([
+        {
+          ...entry,
+          state: "pending",
+          dueAt: due,
+          confirmedSeq: events[0]?.seq,
+          positions: workedOut(entry, events[0]?.seq),
+        },
+      ]);
+      await quietOpen(store);
     },
     T,
   );
