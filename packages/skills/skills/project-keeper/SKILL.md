@@ -48,8 +48,8 @@ decision it replaces as no longer in force.
 
 ### Read the current state before starting
 
-At the start of a session it reads the decisions in force, the open tasks and the latest handoff for
-the project.
+When the user starts or resumes work on the project, read the decisions in force, the open tasks and
+the latest handoff first.
 
 ### Write a handoff at the end of a session
 
