@@ -1,9 +1,9 @@
 ---
 name: resale-profit
 description: >-
-  One row per item: what you paid, what it sold for and the fees. See what every flip actually
-  earned. Use when someone wants to keep this in SaveSlot (Resale Profit Book), or tells you
-  something to record in a Resale Profit Book Slot.
+  Records items bought to resell, with purchase price, sale price, fees and dates, so each item's
+  profit can be worked out. Use when the user mentions buying something to flip, listing or selling
+  an item, fees paid, or asks what they have earned.
 license: Apache-2.0
 ---
 

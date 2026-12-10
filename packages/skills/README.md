@@ -49,8 +49,10 @@ Node 24.22.1 or later on the 24 line, or 26.12.1 or later. ESM only.
   `compatibility`, `metadata` and `allowed-tools`; no other key.
   - `name` uses lowercase letters, digits and single hyphens, at most 64 characters. It is the
     skill's id and must equal the folder name.
-  - `description` is for agents: when to use the Skill, at most 400 characters (Agent Skills
-    allows 1024; a host keeps every installed Skill's description in the model's context).
+  - `description` is for agents: when to use the Skill, at most 300 characters (Agent Skills
+    allows 1024; a host keeps every installed Skill's description in the model's context). Write it
+    for a model, not as display text: one sentence on what the skill records, then what the user
+    says or does when it applies, without selling lines or the display name.
   - `name` cannot be `saveslot`, the name of saveslot's own skill (above).
   - The body says when the skill fits, the conversation steps and how to record things.
 - **`references/`**: what the agent reads as it needs it. `table-schemas/*.json` are references

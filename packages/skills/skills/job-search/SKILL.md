@@ -1,10 +1,9 @@
 ---
 name: job-search
 description: >-
-  Every role you are going after in one list, each with its stage and the next thing to do. Tell
-  your Agent about a posting, an email or an interview; it keeps the record current and tells you
-  what needs you this week. Use when someone wants to keep this in SaveSlot (Job Search Tracker), or
-  tells you something to record in a Job Search Tracker Slot.
+  Records job applications with their stage and next step, and each interview. Use when the user
+  shares a job posting, applies, gets a recruiter or company email, has or prepares for an
+  interview, receives an offer or rejection, or asks what needs doing next.
 license: Apache-2.0
 ---
 

@@ -1,10 +1,9 @@
 ---
 name: bills-subscriptions
 description: >-
-  Subscriptions, free trials, bills and card payments in one list, each with the next charge, the
-  last day to act and what you need to do. Your Agent reminds you before money leaves, not after.
-  Use when someone wants to keep this in SaveSlot (Bills & Subscriptions), or tells you something to
-  record in a Bills & Subscriptions Slot.
+  Records subscriptions, free trials, bills and credit-card payments, each with its amount, next
+  charge date and the last day to cancel or pay. Use when the user mentions a subscription, trial,
+  renewal or bill, forwards a billing email, or asks what will be charged or must be cancelled soon.
 license: Apache-2.0
 ---
 

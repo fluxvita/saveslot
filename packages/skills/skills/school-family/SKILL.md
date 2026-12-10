@@ -1,9 +1,9 @@
 ---
 name: school-family
 description: >-
-  Turn school emails into a plan for dates, deadlines and who does what. Use when someone wants to
-  keep this in SaveSlot (School Parent Organizer), or tells you something to record in a School
-  Parent Organizer Slot.
+  Records children's school details, school messages, events and activities, and the parents' to-dos
+  with deadlines. Use when the user forwards a school email or notice, mentions a school event,
+  deadline, fee or activity sign-up, or asks what is coming up and who does what.
 license: Apache-2.0
 ---
 

@@ -1,10 +1,9 @@
 ---
 name: industry-tracker
 description: >-
-  Watch an industry over time: what you follow and how often, every meaningful change with its
-  source, and the judgments those changes support. Each week you see what changed, not another pile
-  of news. Use when someone wants to keep this in SaveSlot (Industry Tracker), or tells you
-  something to record in a Industry Tracker Slot.
+  Records what the user watches in an industry, each change found with its source and date, and the
+  judgments those changes support. Use when the user shares industry news, a report or announcement,
+  asks to check a market for changes, or asks what changed and what it means.
 license: Apache-2.0
 ---
 

@@ -1,10 +1,9 @@
 ---
 name: research-hub
 description: >-
-  The questions you are researching, every source you read and the conclusions you drew from them,
-  kept apart. Months later any Agent can tell you what you found, why you believe it and what is
-  still unproven. Use when someone wants to keep this in SaveSlot (Research Hub), or tells you
-  something to record in a Research Hub Slot.
+  Records research questions, the sources read for each, and the findings drawn from them with how
+  well supported they are. Use when the user starts researching a question, shares a paper, article
+  or link to keep, notes a conclusion, or asks what they found and why.
 license: Apache-2.0
 ---
 

@@ -1,9 +1,9 @@
 ---
 name: project-keeper
 description: >-
-  Decisions, tasks and handoffs that every coding agent on the project reads before it starts. Use
-  when someone wants to keep this in SaveSlot (Project Keeper), or tells you something to record in
-  a Project Keeper Slot.
+  Records a software project's decisions, tasks, handoffs between coding agents and notable run
+  events. Use when the user or an agent makes a decision, adds or finishes a task, ends a session
+  and hands off, or asks what was decided or what is still open.
 license: Apache-2.0
 ---
 

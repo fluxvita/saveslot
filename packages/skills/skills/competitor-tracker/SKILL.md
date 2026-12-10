@@ -1,10 +1,9 @@
 ---
 name: competitor-tracker
 description: >-
-  A profile for each competitor, every change they make with the before and after, and your analysis
-  of what it means. Compare them side by side today and see how each one got here. Use when someone
-  wants to keep this in SaveSlot (Competitor Tracker), or tells you something to record in a
-  Competitor Tracker Slot.
+  Records competitors, each change they make with the before and after and its source, and the
+  conclusions drawn from those changes. Use when the user mentions a competitor's launch, price or
+  positioning change, shares a competitor's page or announcement, or asks how competitors compare.
 license: Apache-2.0
 ---
 

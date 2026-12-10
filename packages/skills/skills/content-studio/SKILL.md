@@ -1,10 +1,9 @@
 ---
 name: content-studio
 description: >-
-  Ideas worth making, every piece from draft to delivery, where each one was posted and how it did,
-  and the brand deals behind them. Any Agent can pick up where the last one left off. Use when
-  someone wants to keep this in SaveSlot (Creator Hub), or tells you something to record in a
-  Creator Hub Slot.
+  Records content ideas, each piece from draft to publishing, where it was posted with its numbers,
+  and brand deals. Use when the user has a content idea, drafts or schedules a post, shares how a
+  post performed, or mentions a brand deal, its deliverables or payment.
 license: Apache-2.0
 ---
 

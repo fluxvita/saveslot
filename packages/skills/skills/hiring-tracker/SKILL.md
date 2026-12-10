@@ -1,10 +1,9 @@
 ---
 name: hiring-tracker
 description: >-
-  Every candidate in one list, each with the role, the stage and the next thing to do. Tell your
-  Agent about a resume, an email or an interview; it keeps the record current and tells you who is
-  waiting on you this week. Use when someone wants to keep this in SaveSlot (Hiring Tracker), or
-  tells you something to record in a Hiring Tracker Slot.
+  Records open roles, candidates with their stage and next step, and each interview with its
+  feedback. Use when the user shares a resume or candidate email, schedules or debriefs an
+  interview, moves a candidate on, or asks who is waiting on them.
 license: Apache-2.0
 ---
 

@@ -1,9 +1,9 @@
 ---
 name: handmade-shop
 description: >-
-  Products with their making cost and stock; orders with custom requests and progress. Use when
-  someone wants to keep this in SaveSlot (Handmade Shop), or tells you something to record in a
-  Handmade Shop Slot.
+  Records handmade products with their making cost and stock, and orders with custom requests,
+  progress and payment. Use when the user mentions a new order or custom request, making or
+  finishing a piece, materials or stock, or asks what to make or ship next.
 license: Apache-2.0
 ---
 

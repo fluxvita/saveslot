@@ -1,10 +1,9 @@
 ---
 name: baby-care
 description: >-
-  Set up and keep a baby's care Slot in SaveSlot: feedings, sleep, diapers, first foods and growth,
-  recorded as caregivers describe them, with handoffs for the next caregiver. Use when someone
-  wants to track their baby's daily care with SaveSlot, or says something like "the baby just had
-  120 mL of milk".
+  Records a baby's feedings, sleep, diapers, first foods and growth as caregivers describe them,
+  with handoffs for the next caregiver. Use when the user wants to track their baby's daily care, or
+  says something like "the baby just had 120 mL of milk".
 license: Apache-2.0
 ---
 

@@ -1,10 +1,9 @@
 ---
 name: fitness-log
 description: >-
-  Set up and keep a person's health Slot in SaveSlot: sleep, activity, workouts, weight, vitals,
-  meals and how they feel, around one or several goals they name. Use when someone wants to track
-  or improve their health, diet, weight, sleep or exercise with SaveSlot, or to log a meal,
-  workout or measurement there.
+  Records a person's sleep, activity, workouts, weight, vitals, meals and how they feel, around
+  goals they name. Use when the user wants to track or improve their health, diet, weight, sleep or
+  exercise, logs a meal, workout or measurement, or asks how they are doing.
 license: Apache-2.0
 ---
 

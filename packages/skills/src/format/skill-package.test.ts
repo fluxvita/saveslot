@@ -177,7 +177,7 @@ describe("checkSkillPackage", () => {
     expect(errors(pkg({ "SKILL.md": long(MAX_DESCRIPTION + 1) }))).toEqual([
       expect.objectContaining({
         field: "description",
-        message: expect.stringMatching(/at most 400/),
+        message: expect.stringMatching(/at most 300/),
       }),
     ]);
     const missing = "---\nlicense: MIT\n---\nBody\n";

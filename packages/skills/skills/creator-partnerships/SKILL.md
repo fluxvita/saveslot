@@ -1,10 +1,9 @@
 ---
 name: creator-partnerships
 description: >-
-  Run paid influencer collaborations on your own: every influencer once, every collab with its
-  quote, deliverables, post date and next follow-up. Know who to chase today and who is worth
-  booking again. Use when someone wants to keep this in SaveSlot (Influencer Collabs), or tells you
-  something to record in a Influencer Collabs Slot.
+  Records influencers and each paid collaboration with its fee, deliverables, post date, status and
+  next follow-up. Use when the user mentions an influencer, a quote or brief, a collab post going
+  live or a payment, or asks who to follow up with or book again.
 license: Apache-2.0
 ---
 

@@ -41,7 +41,7 @@ const MAX_NAME = 64;
  * description of every installed Skill in the model's context to decide which to load, so each
  * skill's is kept to what decides that.
  */
-export const MAX_DESCRIPTION = 400;
+export const MAX_DESCRIPTION = 300;
 /**
  * Names an official skill cannot take: those of saveslot's own skill, which the CLI generates from
  * saveslot's own rules and routing (`saveslot skill`).

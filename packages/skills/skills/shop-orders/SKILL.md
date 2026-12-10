@@ -1,9 +1,9 @@
 ---
 name: shop-orders
 description: >-
-  Your product list with stock, and every order: who bought what, whether it is paid and shipped.
-  Your Agent works out what to ship and what to restock. Use when someone wants to keep this in
-  SaveSlot (Shop Order Book), or tells you something to record in a Shop Order Book Slot.
+  Records products with price, cost and stock, and orders with buyer, items, payment and shipping
+  status. Use when the user mentions a new order, a payment or shipment, restocking or a stock
+  count, or asks what to ship, what is unpaid or what to reorder.
 license: Apache-2.0
 ---
 

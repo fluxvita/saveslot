@@ -1,9 +1,9 @@
 ---
 name: solo-business-crm
 description: >-
-  Contacts, deals and follow-ups for one-person businesses. Know who to contact today, which deal is
-  stuck and where each conversation left off. Use when someone wants to keep this in SaveSlot (Solo
-  Business CRM), or tells you something to record in a Solo Business CRM Slot.
+  Records contacts and their companies, deals with stage and value, each interaction and follow-up
+  tasks. Use when the user mentions talking to a client or lead, a proposal or deal update, a
+  follow-up to do, or asks who to contact or which deal is stuck.
 license: Apache-2.0
 ---
 

@@ -1,9 +1,9 @@
 ---
 name: founder-relationship-crm
 description: >-
-  Investors, partners and industry contacts in one place, with every opportunity, promise and
-  introduction you have in play. Use when someone wants to keep this in SaveSlot (Founder
-  Relationship CRM), or tells you something to record in a Founder Relationship CRM Slot.
+  Records investors, partners and other contacts, their companies, each conversation, introductions,
+  opportunities and promised follow-ups. Use when the user mentions meeting or hearing from an
+  investor or partner, an intro made or asked for, a fundraising lead, or what they owe someone.
 license: Apache-2.0
 ---
 
