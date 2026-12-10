@@ -24,7 +24,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { OWN_LINES, workspacePackages } from "./smoke-install.ts";
+import { OWN_LINE_DATA, OWN_LINES, workspacePackages } from "./smoke-install.ts";
 
 /** The fixed group's line: every published package not on a line of its own. */
 export const FIXED_LINE = "saveslot";
@@ -47,6 +47,23 @@ export const EXPECTED_EXPORTS: Readonly<Record<string, readonly string[]>> = {
     "commonFields",
     "SDK_VERSION",
   ],
+  templates: [
+    "BUILTIN_TEMPLATES",
+    "buildStatic",
+    "catalogOf",
+    "checkSkillPackage",
+    "listingOf",
+    "officialCatalog",
+  ],
+};
+
+/**
+ * What a clean project runs with a line's package once it is imported (as `m`), beyond finding its
+ * exports: the templates read their Skill packages from beside their build.
+ */
+export const SMOKE_RUNS: Readonly<Record<string, string>> = {
+  templates:
+    'if (m.officialCatalog().skills.length !== m.BUILTIN_TEMPLATES.length) throw new Error("the Skill packages were not found");',
 };
 
 /**
@@ -124,11 +141,13 @@ export function ignoredFor(root: string, line: string): string[] {
  * What is wrong with a packed package, one line each: `entries` are the tarball's paths
  * (`package/…`), `manifest` its packed package.json. It holds the build with its types, the README,
  * LICENSE and NOTICE, nothing of the sources or the tests, and a manifest a registry takes: not
- * private, no workspace ranges, exports that point into the tarball, none to the sources.
+ * private, no workspace ranges, exports that point into the tarball, none to the sources. `data` are
+ * the folders it ships besides (`OWN_LINE_DATA`).
  */
 export function tarballProblems(
   entries: readonly string[],
   manifest: Record<string, unknown>,
+  data: readonly string[] = [],
 ): string[] {
   const problems: string[] = [];
   const files = new Set(entries.map((e) => e.replace(/^package\//, "")));
@@ -138,7 +157,8 @@ export function tarballProblems(
   for (const f of files) {
     const allowed =
       /^(package\.json|README(\.[A-Za-z-]+)?\.md|LICENSE|NOTICE|CHANGELOG\.md)$/.test(f) ||
-      (f.startsWith("dist/") && !/\.(test|fixture)\.|\.tsbuildinfo$/.test(f));
+      (f.startsWith("dist/") && !/\.(test|fixture)\.|\.tsbuildinfo$/.test(f)) ||
+      data.some((d) => f.startsWith(`${d}/`));
     if (!allowed) problems.push(`the tarball holds ${f}, which is not to be shipped`);
   }
   if (manifest["private"] === true) problems.push("the packed package.json is private");
@@ -206,7 +226,7 @@ function smoke(root: string, line: string, keep: boolean): number {
     const manifest = JSON.parse(
       run("tar", ["-xzOf", join(tmp, tarball), "package/package.json"], tmp),
     ) as Record<string, unknown>;
-    const problems = tarballProblems(entries, manifest);
+    const problems = tarballProblems(entries, manifest, OWN_LINE_DATA[name] ?? []);
     if (problems.length > 0) {
       for (const p of problems) console.error(p);
       return 1;
@@ -240,6 +260,7 @@ function smoke(root: string, line: string, keep: boolean): number {
         `const m = await import(${JSON.stringify(name)});`,
         `const missing = ${JSON.stringify(expected)}.filter((k) => m[k] === undefined);`,
         `if (missing.length > 0) throw new Error("not exported: " + missing.join(", "));`,
+        SMOKE_RUNS[line] ?? "",
         `console.log("imported: " + Object.keys(m).sort().join(", "));`,
         "",
       ].join("\n"),

@@ -101,6 +101,18 @@ describe("a packed package of a line", () => {
     expect(tarballProblems(ENTRIES, MANIFEST)).toEqual([]);
   });
 
+  it("holds the data folders its line ships besides, and nothing else outside the build", () => {
+    const skills = ["package/skills/a/SKILL.md", "package/skills/a/references/t.json"];
+    expect(tarballProblems([...ENTRIES, ...skills], MANIFEST, ["skills"])).toEqual([]);
+    expect(tarballProblems([...ENTRIES, ...skills], MANIFEST)).toEqual([
+      "the tarball holds skills/a/SKILL.md, which is not to be shipped",
+      "the tarball holds skills/a/references/t.json, which is not to be shipped",
+    ]);
+    expect(tarballProblems([...ENTRIES, "package/skillsx/a.md"], MANIFEST, ["skills"])).toEqual([
+      "the tarball holds skillsx/a.md, which is not to be shipped",
+    ]);
+  });
+
   it("reports what it lacks, and what is not to be shipped", () => {
     expect(
       tarballProblems(
