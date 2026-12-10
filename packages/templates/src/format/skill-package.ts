@@ -36,7 +36,14 @@ const SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 /** The Agent Skills rule for `name`, which is also the template's id. */
 export const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_NAME = 64;
-const MAX_DESCRIPTION = 1024;
+/**
+ * The most a template's `description` may have, though Agent Skills allows 1024: a host puts the
+ * description of every installed Skill in the model's context to decide which to load, so each
+ * template's is kept to what decides that.
+ */
+export const MAX_DESCRIPTION = 400;
+/** Names a template cannot take: they are saveslot's own Skills'. */
+export const RESERVED_SKILL_NAMES: readonly string[] = ["saveslot"];
 const MAX_COMPATIBILITY = 500;
 const FRONT_MATTER_KEYS = [
   "name",
@@ -747,6 +754,12 @@ export function checkSkillPackage(
         issues.error(
           SKILL_ENTRY,
           `\`name\` must be lowercase letters, digits and single hyphens, at most ${MAX_NAME} characters; it is the template's id`,
+          at("name"),
+        );
+      else if (RESERVED_SKILL_NAMES.includes(name))
+        issues.error(
+          SKILL_ENTRY,
+          `\`name\` cannot be ${name}: it is saveslot's own Skill`,
           at("name"),
         );
       description = string("description") ?? "";

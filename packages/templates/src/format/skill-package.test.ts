@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkSkillPackage,
   type KnownSources,
+  MAX_DESCRIPTION,
   MAX_ISSUES,
   MAX_REFERENCE_LINE,
   MAX_SKILL_FILE_BYTES,
@@ -161,6 +162,22 @@ describe("checkSkillPackage", () => {
       expect.objectContaining({
         field: undefined,
         message: expect.stringMatching(/guide .* is empty/),
+      }),
+    ]);
+    const reserved = "---\nname: saveslot\ndescription: ok\n---\nBody\n";
+    expect(errors(pkg({ "SKILL.md": reserved }))).toEqual([
+      expect.objectContaining({
+        line: 2,
+        field: "name",
+        message: expect.stringMatching(/own Skill/),
+      }),
+    ]);
+    const long = (n: number) => `---\nname: x\ndescription: ${"d".repeat(n)}\n---\nBody\n`;
+    expect(errors(pkg({ "SKILL.md": long(MAX_DESCRIPTION) }))).toEqual([]);
+    expect(errors(pkg({ "SKILL.md": long(MAX_DESCRIPTION + 1) }))).toEqual([
+      expect.objectContaining({
+        field: "description",
+        message: expect.stringMatching(/at most 400/),
       }),
     ]);
     const missing = "---\nlicense: MIT\n---\nBody\n";

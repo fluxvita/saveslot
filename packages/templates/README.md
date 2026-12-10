@@ -39,7 +39,9 @@ Node 24.22.1 or later on the 24 line, or 26.12.1 or later. ESM only.
   `compatibility`, `metadata` and `allowed-tools`; no other key.
   - `name` uses lowercase letters, digits and single hyphens, at most 64 characters. It is the
     template's id and must equal the folder name.
-  - `description` is for agents: when to use the Skill, at most 1024 characters.
+  - `description` is for agents: when to use the Skill, at most 400 characters (Agent Skills
+    allows 1024; a host keeps every installed Skill's description in the model's context).
+  - `name` cannot be `saveslot`, the name of saveslot's own Skill.
   - The body says when the template fits, the conversation steps and how to record things.
 - **`references/`**: what the agent reads as it needs it. `table-schemas/*.json` are references
   only; nothing makes the tables automatically. The description in `memory.json` contains

@@ -18,11 +18,13 @@ export {
 export {
   checkSkillPackage,
   type KnownSources,
+  MAX_DESCRIPTION,
   MAX_ISSUES,
   MAX_REFERENCE_LINE,
   MAX_SKILL_BYTES,
   MAX_SKILL_FILE_BYTES,
   type ParsedSkill,
+  RESERVED_SKILL_NAMES,
   SKILL_NAME,
   type SkillCheck,
 } from "./format/skill-package.ts";
