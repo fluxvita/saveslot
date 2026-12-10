@@ -635,7 +635,7 @@ On PostgreSQL, a tenant's database is created with encoding `UTF8` and the colla
 
 Anchor storage keeps **what must still be remembered after tenant storage has been replaced as a whole**: deletion register entries, connection state, the `seq` high-water mark, the restore count, the "restore in progress" mark, and the "import in progress" mark.
 
-The deletion register is in use with privacy deletion from 0.4.0 on; for how far re-applying deletions from the register after a restore goes in this version, see §8, "After restoring a backup, a snapshot or an archived cold tenant, the restore process must be run"; the parts below about running deletions at their due time are design ([`07-scope-v1.md`](07-scope-v1.md) section 7).
+The deletion register is in use with privacy deletion from 0.4.0 on; for how far re-applying deletions from the register after a restore goes in this version, see §8, "After restoring a backup, a snapshot or an archived cold tenant, the restore process must be run".
 
 ```ts
 interface AnchorStore {
