@@ -10,6 +10,7 @@ import {
   ignoredFor,
   lineOf,
   packageOf,
+  releaseNotes,
   tagOf,
   tarballProblems,
   VERSION_CONSTANTS,
@@ -139,5 +140,65 @@ describe("a packed package of a line", () => {
       "the packed package.json exports nothing",
       "no export gives types",
     ]);
+  });
+});
+
+describe("the GitHub Release of a version of a line", () => {
+  const changelog = [
+    "# @fluxvita/saveslot-connector-core",
+    "",
+    "## 0.3.0",
+    "",
+    "### Minor Changes",
+    "",
+    "- 0123abc: A new call.",
+    "",
+    "  Its second paragraph.",
+    "",
+    "### Patch Changes",
+    "",
+    "- 4567def0123456789abcdef0123456789abcdef0: A fix.",
+    "- Updated dependencies",
+    "",
+    "## 0.2.0",
+    "",
+    "### Minor Changes",
+    "",
+    "- 89abcde: The version before.",
+    "",
+  ].join("\n");
+
+  it("gives the npm package and its dist-tag, then the version's entries without headings or commits", () => {
+    expect(releaseNotes(changelog, CORE, "0.3.0", "latest")).toBe(
+      [
+        `npm: \`${CORE}@0.3.0\` (dist-tag \`latest\`)`,
+        "",
+        "- A new call.",
+        "",
+        "  Its second paragraph.",
+        "",
+        "- A fix.",
+        "- Updated dependencies",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("stops at the version before, and takes the last section", () => {
+    expect(releaseNotes(changelog, CORE, "0.2.0", "next")).toBe(
+      `npm: \`${CORE}@0.2.0\` (dist-tag \`next\`)\n\n- The version before.\n`,
+    );
+  });
+
+  it("gives the npm line alone for a version the CHANGELOG does not have", () => {
+    expect(releaseNotes(changelog, CORE, "0.4.0", "latest")).toBe(
+      `npm: \`${CORE}@0.4.0\` (dist-tag \`latest\`)\n`,
+    );
+  });
+
+  it("is what the release workflow publishes, titled by the line", () => {
+    const workflow = readFileSync(join(REPO, ".github/workflows/release-line.yml"), "utf8");
+    expect(workflow).toContain('node scripts/release-line.ts notes "$LINE" "$DIST_TAG"');
+    expect(workflow).toContain('--title "${LINE} ${VERSION}"');
   });
 });

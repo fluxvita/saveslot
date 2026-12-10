@@ -99,16 +99,17 @@ jobs:
         run: |
           git tag "$TAG"
           git push origin "$TAG"
+      # The Release is titled by the line, as its tag is (`connector-core 0.2.0` for
+      # `connector-core-v0.2.0`); its text gives the npm package and its dist-tag, then the
+      # version's CHANGELOG entries (`release-line.ts notes`).
       - if: steps.publish.outcome == 'success'
         env:
-          NAME: ${{ steps.info.outputs.name }}
           VERSION: ${{ steps.info.outputs.version }}
           TAG: ${{ steps.info.outputs.tag }}
-          DIR: ${{ steps.info.outputs.dir }}
+          DIST_TAG: ${{ steps.due.outputs.dist_tag }}
         run: |
-          awk -v v="## ${VERSION}" '$0 == v { on = 1; next } on && /^## / { exit } on' \
-            "$DIR/CHANGELOG.md" > "$RUNNER_TEMP/notes.md"
+          node scripts/release-line.ts notes "$LINE" "$DIST_TAG" > "$RUNNER_TEMP/notes.md"
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$TAG" --verify-tag --title "${NAME} ${VERSION}" \
+          gh release create "$TAG" --verify-tag --title "${LINE} ${VERSION}" \
             --notes-file "$RUNNER_TEMP/notes.md" --latest=false $prerelease
