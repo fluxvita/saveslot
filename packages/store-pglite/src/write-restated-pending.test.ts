@@ -289,3 +289,103 @@ it(
   },
   T,
 );
+
+it(
+  "a row whose item a pending deletion deletes outright, while it restates an item of another row: a write on the first is judged as usual",
+  async () => {
+    // One source gives a correction of row A and the insert of row B. B's later correction is
+    // undone, so its write-back is carried from that insert. Deleting the source takes A's
+    // correction away outright (listed, not restated: A is back to its insert) and restates B's
+    // write-back. A write on A reads A without the deleted item, which is the state after the
+    // deletion: judged as usual, though the deletion restates an item with the same field and index.
+    await s.reset();
+    const dir = mkdtempSync(join(tmpdir(), "saveslot-write-restated-pending-anchor-"));
+    const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+    await createTenant(s.store, ctx());
+    await schemaDraft(s.store, ctx(), {
+      document: {
+        slot: "home",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "lunches",
+            kind: "base",
+            description: "one row per lunch",
+            time: { type: "none" },
+            fields: [{ name: "amount", type: "text", required: true, description: "what it cost" }],
+          },
+        ],
+      },
+    });
+    const w = (ops: unknown[], text: string): Promise<Any> =>
+      write(s.store, ctx(), { sv: 1, evidence: [{ kind: "user_message", text }], ops });
+    const a0 = await w([{ intent: "insert", table: "lunches", set: { amount: "10" } }], "A0");
+    const rowA = a0.ops[0].target.row as string;
+    const both = await w(
+      [
+        {
+          intent: "correct",
+          table: "lunches",
+          row: rowA,
+          ver: a0.ops[0].ver,
+          set: { amount: "15" },
+        },
+        { intent: "insert", table: "lunches", set: { amount: "20" } },
+      ],
+      "S shared",
+    );
+    const rowB = both.ops[1].target.row as string;
+    const b1 = await w(
+      [
+        {
+          intent: "correct",
+          table: "lunches",
+          row: rowB,
+          ver: both.ops[1].ver,
+          set: { amount: "35" },
+        },
+      ],
+      "B1",
+    );
+    await w(
+      [{ table: "lunches", row: rowB, ver: b1.ops[0].ver, revert: { undo: b1.seq } }],
+      "B2 undo",
+    );
+    const src = (
+      await s.store.read((tx) =>
+        tx.query<{ source_id: string }>(
+          "SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE $1",
+          ["%S shared%"],
+        ),
+      )
+    ).rows[0]?.source_id as string;
+    const { binding } = await previewDeletion(s.store, { sources: [src] });
+    const d = (await confirmDeletion(s.store, anchor, ctx(), {
+      binding,
+      handle: "dc_shared",
+    })) as Any;
+    // The deletion lists A's correction and restates B's write-back, both on f1 index 0.
+    const restated = await s.store.read((tx) =>
+      tx.query<{ body: string }>(
+        "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'restated/%'",
+        [d.seq],
+      ),
+    );
+    const listedA = await s.store.read((tx) =>
+      tx.query<{ path: string }>(
+        "SELECT p.path FROM pending_blocks p JOIN log_events e ON e.seq = p.seq WHERE e.target_row = $1 AND e.type = 'write.base' AND p.deletion_seq = $2 AND p.path LIKE 'fields/%'",
+        [rowA, d.seq],
+      ),
+    );
+    expect(listedA.rows.map((r) => r.path)).toEqual(["fields/f1/0"]);
+    expect(restated.rows.map((r) => JSON.parse(r.body))).toMatchObject([{ field: "f1", k: 0 }]);
+    const r = await w(
+      [{ intent: "correct", table: "lunches", row: rowA, set: { amount: "12" } }],
+      "A9",
+    );
+    expect(r.ops[0].fields.amount).toMatchObject({ result: "applied" });
+    rmSync(dir, { recursive: true, force: true });
+  },
+  T,
+);
