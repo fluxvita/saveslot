@@ -174,6 +174,62 @@ describe("fixed cases", () => {
       expect(s.fromEmpty()).toEqual(s.liveItems());
     });
 
+  it("an item back by a cancellation, its block as written listed by another pending deletion", () => {
+    // #3 writes "2" from 11-01 to the next change, open as written (#2 is a candidate); #4 writes
+    // "4" from 10-15 to the next change, [10-15, 11-01) as written, resting on #3. D0 deletes S4
+    // (#4). D1 deletes S1 (#1): #2 takes effect and #3 is restated; D1 lists #4's block as written
+    // through its dep on #3, without restating #4, away then. Cancelling D0 brings #4 back with the
+    // judgement of that block, and restates it all the same (09 §5.9 «哪些项要重述» item 1): carried
+    // out, D1 clears the block, and a replay from an empty store reads #4 from the cancellation.
+    const g = (from: string, to: "open" | "next") => ({
+      valid: {
+        from: { mode: "given", value: from },
+        to: to === "open" ? { mode: "open" } : { mode: "next_change" },
+      },
+    });
+    const ops = [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        ...g("2026-10-01", "open"),
+        fields: { f2: { value: "1", sources: ["S1"] } },
+      },
+      {
+        kind: "write",
+        op: 20,
+        event: 21,
+        seen: 0,
+        ...g("2026-11-03", "open"),
+        fields: { f2: { value: "9", sources: ["S2"], explicit: false } },
+      },
+      {
+        kind: "write",
+        op: 30,
+        event: 31,
+        seen: 20,
+        ...g("2026-11-01", "next"),
+        fields: { f2: { value: "2", sources: ["S3"], explicit: false } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 40,
+        event: 41,
+        seen: 30,
+        ...g("2026-10-15", "next"),
+        fields: { f2: { value: "4", sources: ["S4"] } },
+        acknowledge: ["overwrite"],
+      },
+    ] as unknown as Op[];
+    const s = runScript(STATE_SCHEMA, ops, [], [["S4"], ["S1"]], [{ c: 0 }, { c: 1 }, { x: 0 }]);
+    const last = s.log.at(-1);
+    expect([last?.kind, last?.id]).toEqual(["cancel", "D0"]);
+    expect((last?.restated ?? []).some((r) => r.item.event === 41)).toBe(true);
+    expect(s.fromEmpty()).toEqual(s.liveItems());
+  });
+
   it("a deletion cancelled after another cleared the block of an item it had dropped", () => {
     // #50 writes "1" from 11-01 to the next change, resting on #40. A deletes S2 and restates #50 as
     // dropped; B deletes SZ, restating #40 on its own, so B's list clears #50's blocks (by its dep)

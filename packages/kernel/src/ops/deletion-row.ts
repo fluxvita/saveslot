@@ -121,8 +121,8 @@ export interface RowInputs {
     readonly listed: ReadonlySet<string>;
     /**
      * The items (`${event}/${target}/${k}`) the cancellation restates whatever their judgement (09
-     * §5.9 «哪些项要重述» item 1): items it brings back whose block last given in the log is one a
-     * pending deletion lists.
+     * §5.9 «哪些项要重述» item 1): items it brings back whose block last given in the log, their
+     * block as written when no restatement counts, is one another pending deletion lists.
      */
     readonly returning: ReadonlySet<string>;
   };
@@ -198,14 +198,26 @@ export function rowInputs(
   // Left out, a listed block is no item's last given block, and rule 1 compares with the one
   // before it. An item that comes back with this cancellation (the deletion cancelled takes it
   // away, no other pending deletion does) whose block last given in the log, the cancelled
-  // deletions' not counted, is one a pending deletion lists is restated whatever its judgement
-  // (09 §5.9 «哪些项要重述» item 1): the listed block is cleared when that deletion is carried
-  // out. Only a restatement can be that block: a pending deletion lists an item's block as
-  // written only where it deletes the item or restates it.
+  // deletions' not counted, is one another pending deletion lists is restated whatever its
+  // judgement (09 §5.9 «哪些项要重述» item 1): the listed block is cleared when that deletion is
+  // carried out. That block may be the item's as written: a deletion lists it through its deps or
+  // a carried item, and does not restate an item away at its confirmation. An item as written is
+  // given by its blocks of the `write.base` (its value, sources, interval), any of them listed.
   const returning = new Set<string>();
   const cancelled = cancelling === undefined ? undefined : byId.get(cancelling);
   if (cancelled !== undefined) {
-    const lastBlock = new Map<string, string>();
+    const lastBlock = new Map<string, Set<string>>();
+    const written = (item: string, block: string) =>
+      lastBlock.set(item, (lastBlock.get(item) ?? new Set()).add(block));
+    for (const e of own) {
+      if (e.header.type !== "write.base") continue;
+      for (const path of Object.keys(e.blocks)) {
+        const m =
+          /^(?:fields|sources|span)\/([^/]+)\/(\d+)$/.exec(path) ??
+          /^(existence)\/(\d+)$/.exec(path);
+        if (m !== null) written(`${e.header.seq}/${m[1]}/${m[2]}`, `${e.header.seq} ${path}`);
+      }
+    }
     for (const r of [...decoded].sort((x, y) => x.event - y.event)) {
       if (r.kind === "deletion") {
         const d = byId.get(idOf(r));
@@ -215,12 +227,15 @@ export function rowInputs(
       if (e === undefined) throw new Error(`no event ${r.event} for its own record`);
       for (const { k, restatement: x } of restatementBlocks(ctx, e.blocks)) {
         if (!rowSeqs.has(x.item.event)) continue;
-        lastBlock.set(`${x.item.event}/${x.item.target}/${x.item.k}`, `${r.event} restated/${k}`);
+        lastBlock.set(
+          `${x.item.event}/${x.item.target}/${x.item.k}`,
+          new Set([`${r.event} restated/${k}`]),
+        );
       }
     }
-    for (const [item, block] of lastBlock) {
+    for (const [item, blocks] of lastBlock) {
       const et = item.slice(0, item.lastIndexOf("/"));
-      if (!unreadable.has(block)) continue;
+      if (![...blocks].some((b) => unreadable.has(b))) continue;
       if (!cancelled.deleted.has(et) || pendingBefore.has(et)) continue;
       returning.add(item);
     }

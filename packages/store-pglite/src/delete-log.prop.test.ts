@@ -110,8 +110,8 @@ const SEED =
       ? 20261127
       : undefined;
 /** The deletions' IDs, in turn. */
-// The property takes at most three; the fixed samples, up to five.
-const DELETIONS = [7, 8, 9, 6, 5].map((d) => `pi_${String(d).repeat(16)}`);
+// The property takes at most three; the fixed samples, up to six.
+const DELETIONS = [7, 8, 9, 6, 5, 4].map((d) => `pi_${String(d).repeat(16)}`);
 let newItems = 0;
 
 /**
@@ -1813,6 +1813,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       );
     },
   );
+
   /**
    * Seed 777777's ops: f2 = 1 from 10-01 (#1, S10); f2 = 9 from 11-03 seen before #1, a candidate
    * (#2, S20); f2 = 2 from 11-01 to the next change (#3, S30), open as written; an undo of #3 (#4),
@@ -2026,6 +2027,34 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         [] as never,
         [0, 2, 0, 48, 80],
         8,
+      );
+    },
+  );
+
+  it.runIf(isState)(
+    "a cancelled deletion's restatement is not the block that last gave an item (fixed sample)",
+    async () => {
+      // #2's and #3's intervals cite sources of their own (S19, S29), and #5 writes f3 (S50). D1
+      // deletes S10; D2 deletes S20 (#2's value), restating #3 as open; D3 deletes S30 (#3's value);
+      // D4 deletes S19 and lists D1's restatement of #3, then D2 is cancelled; D5 deletes S50, then
+      // D3 is cancelled: #3 comes back. D2's restatement of #3, later than D1's and not listed,
+      // does not count, D2 being cancelled: the block that last gave #3 is D1's, which D4 lists,
+      // so D3's cancellation restates #3 (09 §5.9 «哪些项要重述» item 1). D6 deletes S29 and lists
+      // that restatement, as the block model expects.
+      await checkSample(
+        returningOps([
+          {
+            kind: "write",
+            op: 50,
+            event: 51,
+            seen: 40,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: { f3: { value: "a", sources: ["S50"] } },
+          },
+        ]),
+        [] as never,
+        [0, 1, 2, 48, 49, 0],
+        12,
       );
     },
   );

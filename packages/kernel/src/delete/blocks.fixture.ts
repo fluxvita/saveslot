@@ -219,10 +219,13 @@ export class BlockModel {
     );
     // The restatements the other pending deletions list do not become readable again (09 §5.9):
     // an item's last given block is never one of them. An item this cancellation brings back
-    // whose block last given (the cancelled deletions' not counted) is one of them is restated
-    // whatever its judgement (09 §5.9 «哪些项要重述» item 1).
+    // whose block last given (the cancelled deletions' not counted, its block as written when no
+    // restatement counts) is one another pending deletion lists is restated whatever its
+    // judgement (09 §5.9 «哪些项要重述» item 1).
     const listed = this.listedByPending(id);
     const last = new Map<string, string>();
+    for (const b of this.blocks)
+      if (b.kind === "written") last.set(b.item, `${b.kind} ${b.from} ${b.item}`);
     for (const e of this.log) {
       if (e.kind === "confirm" && (e.id === id || this.deletions.get(e.id)?.cancelled)) continue;
       for (const r of e.restated) last.set(ref(r.item), `${e.kind} ${e.id} ${ref(r.item)}`);
