@@ -229,7 +229,7 @@ export async function timelineInTx(
           ? "valid_from::text AS vf, valid_to::text AS vt"
           : `to_char(valid_from, ${INSTANT_TEXT}) AS vf, to_char(valid_to, ${INSTANT_TEXT}) AS vt`
         : "NULL AS vf, NULL AS vt"
-    }, ${cellWithheld("v", await withholdingIn(tx))} AS withheld,
+    }, ${cellWithheld("v", await withholdingIn(tx), t)} AS withheld,
        ${t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`)).join(", ")}
      FROM ${versions} v WHERE row_id = $1 AND rec_to IS NOT NULL`,
     [target.id],

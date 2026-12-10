@@ -59,7 +59,7 @@ export async function rowCellsAt(
   const r = await tx.query<RowCell>(
     `SELECT v.field_id, ${interval}, v.revoked, v.no_value, v.src_event, v.src_field, v.src_k,
        (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op,
-       ${o.withheld === true ? `${cellWithheld("v", await withholdingIn(tx))} AS withheld, ` : ""}${cols.join(", ")} FROM ${versions} v
+       ${o.withheld === true ? `${cellWithheld("v", await withholdingIn(tx), t)} AS withheld, ` : ""}${cols.join(", ")} FROM ${versions} v
      WHERE v.row_id = $1 AND v.rec_from <= $2 AND (v.rec_to IS NULL OR v.rec_to > $2)`,
     [id, op],
   );

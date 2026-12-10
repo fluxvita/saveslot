@@ -82,7 +82,7 @@ export async function cellsOfRows(
   const cols = t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`));
   const r = await tx.query<StateCell & { row_id: string }>(
     `SELECT row_id, field_id, ${interval}, revoked, no_value, src_event, src_field, src_k,
-       ${o.withheld === true ? `${cellWithheld("v", await withholdingIn(tx))} AS withheld, ` : ""}${cols.join(", ")}
+       ${o.withheld === true ? `${cellWithheld("v", await withholdingIn(tx), t)} AS withheld, ` : ""}${cols.join(", ")}
      FROM ${versions} v
      WHERE row_id = ANY($1) AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)`,
     [[...rowIds], ver] as never,

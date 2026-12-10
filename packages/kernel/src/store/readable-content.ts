@@ -170,10 +170,14 @@ export const cellGiver = (v: string, withholding: boolean): string =>
  * `withholding`: whether this tenant has any confirmed deletion (`withholdingIn`). Without one no
  * block is pending or cleared, and the test is not made at all: `FALSE`.
  */
-export const cellWithheld = (v: string, withholding: boolean): string =>
+export const cellWithheld = (
+  v: string,
+  withholding: boolean,
+  t?: { readonly time: { readonly type: string } },
+): string =>
   !withholding
     ? "FALSE"
-    : `(${v}.src_event IS NOT NULL AND ${v}.src_field IS NOT NULL AND EXISTS (
+    : `((${v}.src_event IS NOT NULL AND ${v}.src_field IS NOT NULL AND EXISTS (
      SELECT 1 FROM ${giverOf(v)} AS g
      -- The latest deletion listing the giver, by the primary key's prefix, compared outside: a
      -- condition on the cell inside would have the planner hash the whole table again for each
@@ -186,7 +190,43 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
                    WHERE c.seq = g.gseq AND c.path = g.gpath AND c.removed_by IS NOT NULL
                      AND ${v}.rec_from < COALESCE(
                        (SELECT (t.body::jsonb ->> 'confirmed_event')::bigint FROM ${READABLE_CONTENT} t
-                        WHERE t.seq = c.removed_by AND t.path = 'target'), c.removed_by))))`;
+                        WHERE t.seq = c.removed_by AND t.path = 'target'), c.removed_by))))${t?.time.type === "state" ? ` OR ${revokedNoValue(v)}` : ""})`;
+
+/**
+ * SQL, a state table's only: whether field cell `v` (an alias) is a stretch of no value a revoke
+ * request caused that a deletion still pending took away (03-data-model/03-deletion «撤销分两种»,
+ * «版本表»): a cell no contribution gave, inside the interval of a revoke request on its row recorded
+ * at or before it, whose interval parameter (`ops/<i>/valid`) or `span/existence/<k>` is listed by
+ * a deletion confirmed after the cell, where an item of the field recorded before the revoke covered
+ * part of the cell (the revoke cut a value there). A field left with no value only by the later
+ * write that restored existence, not by the revoke, is not one. Only identities and intervals are
+ * read, never a value.
+ */
+const revokedNoValue = (v: string): string =>
+  `(${v}.src_event IS NULL AND ${v}.field_id <> 'existence' AND ${v}.revoked IS NOT TRUE AND EXISTS (
+     SELECT 1 FROM log_events rv
+     JOIN log_content rt ON rt.seq = rv.seq AND rt.path = 'target' AND rt.body IS NOT NULL
+       AND rt.body::jsonb ->> 'intent' = 'revoke' AND rt.body::jsonb ->> 'cause' = 'request'
+     JOIN log_content rs ON rs.seq = rv.seq AND rs.path ~ '^span/existence/[0-9]+$'
+       AND rs.body IS NOT NULL AND rs.body::jsonb ? 'valid'
+     WHERE rv.type = 'write.base' AND rv.target_row = ${v}.row_id AND rv.op <= ${v}.rec_from
+       AND ${v}.valid_from::timestamptz >= (rs.body::jsonb -> 'valid' ->> 'from')::timestamptz
+       AND COALESCE(${v}.valid_to::timestamptz, 'infinity')
+           <= COALESCE((rs.body::jsonb -> 'valid' ->> 'to')::timestamptz, 'infinity')
+       AND ((SELECT max(p.deletion_seq) FROM pending_blocks p
+             WHERE p.seq = rv.op AND p.path = 'ops/' || (rt.body::jsonb ->> 'op_index') || '/valid')
+              > ${v}.rec_from
+            OR (SELECT max(p.deletion_seq) FROM pending_blocks p
+                WHERE p.seq = rs.seq AND p.path = rs.path) > ${v}.rec_from)
+       AND EXISTS (
+         SELECT 1 FROM log_events fe
+         JOIN log_content fs ON fs.seq = fe.seq AND fs.path LIKE 'span/' || ${v}.field_id || '/%'
+           AND fs.body IS NOT NULL AND fs.body::jsonb ? 'valid'
+         WHERE fe.type = 'write.base' AND fe.target_row = ${v}.row_id AND fe.seq < rv.seq
+           AND (fs.body::jsonb -> 'valid' ->> 'from')::timestamptz
+               < COALESCE(${v}.valid_to::timestamptz, 'infinity')
+           AND COALESCE((fs.body::jsonb -> 'valid' ->> 'to')::timestamptz, 'infinity')
+               > ${v}.valid_from::timestamptz)))`;
 
 /**
  * SQL: where the ends of version-table cell `v` (an alias) came from, as a JSON object, for telling

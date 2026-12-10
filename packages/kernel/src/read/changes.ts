@@ -345,7 +345,7 @@ export async function changesInTx(
       const r = await tx.query<Cell>(
         `SELECT row_id, field_id, ${interval}, rec_from, rec_to, intent, src_event,
            (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op, revoked, no_value,
-           ${cellWithheld("v", withholding)} AS withheld, ${cellGiver("v", withholding)} AS giver,
+           ${cellWithheld("v", withholding, t)} AS withheld, ${cellGiver("v", withholding)} AS giver,
            ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${columns.join(", ")}
          FROM ${versions} v
          WHERE row_id = ANY($3) AND rec_from <= $2 AND (${state && withholding ? "TRUE" : "rec_to IS NULL"} OR rec_to > $1)`,
