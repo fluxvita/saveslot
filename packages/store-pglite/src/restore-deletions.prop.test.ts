@@ -1,0 +1,480 @@
+// The restore flow's deletion step against the reference evaluator (03-deletion «恢复流程里以登记为准，
+// 补日志»; 02-architecture §8): the row histories of delete-log.prop.test.ts are written into
+// storage, then one to three of the sources their writes cite are deleted in turn, each confirmed
+// with its registry entry written as the confirmation writes it, and in about half the samples one
+// still pending is withdrawn by the cancellation's own entry (`cancelDeletion`). A backup is cut
+// before one of these deletion actions, chosen at random, or after the last; in about half the
+// samples the deletions due are then carried out (`runDueDeletions`). The backup is put back into a
+// second store, and the restore flow runs on it with the live tenant's anchor (`restoreTenant`).
+//
+// A restore that went through, its step 4 having appended the confirmations and withdrawals the
+// backup lacks:
+//
+// - the restored store and the reference evaluator given the restored log (the scenario's ops and
+//   the deletion events in the restored log's order) agree, as delete-log.prop.test.ts compares
+//   them: the row as the version table's open cells give it, the source table's items in effect,
+//   and the open items by what they hold;
+// - so do the restored store and the reference evaluator given the live order of the deletion
+//   actions: the restore makes up what the person did after the backup;
+// - the restored log replayed into an empty store (`reconcileLog`) gives the same tables and the
+//   same reads.
+//
+// The harness writes no `source.recorded` for the sources the writes cite (a write cites its own
+// operation's number): their rows in `sources` are put in both stores here, as recording them would
+// (`present`, the deletion events applied after them setting their state), since the restore finds
+// a deletion's sources in the restored log through that table. The replay from empty has no such
+// rows: the comparison leaves that table out.
+//
+// A restore this version refuses (`deletion_backfill_not_implemented`, an executed deletion the
+// backup has not executed; `deletion_again_not_implemented`, a deletion or withdrawal to make again
+// in a shape refused as a whole) changes nothing, neither the restored store nor the anchor; such
+// samples are counted by code. The restores carried through have a floor.
+
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  appendDeletion,
+  applyEvents,
+  cancelDeletion,
+  createOpsContext,
+  JudgeError,
+  planDeletionOf,
+  type ReadTx,
+  RestoreError,
+  readEvents,
+  readTail,
+  reconcileLog,
+  restoreTenant,
+  runDueDeletions,
+  WriteError,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { type Decision, SLOT, scenario } from "@fluxvita/saveslot-kernel/testing";
+import {
+  evaluateLog,
+  type LogEntry,
+  type Op,
+  type TableSchema,
+} from "@fluxvita/saveslot-reference";
+import { EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
+import fc from "fast-check";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { PgliteTenantStore } from "./backend.ts";
+import { insertRows } from "./testing/copy-log.fixture.ts";
+import {
+  citedOf,
+  DUE,
+  ENTITY,
+  fromCells,
+  itemsHeld,
+  NOW_DELETE,
+  openItemsOf,
+  ROW,
+  readable,
+  storedItems,
+  TENANT,
+  USER,
+  WHOLE,
+  writeHistory,
+} from "./testing/delete-log.fixture.ts";
+import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
+
+vi.setConfig({ testTimeout: 600_000 });
+fc.configureGlobal({ interruptAfterTimeLimit: 550_000, markInterruptAsFailure: true });
+
+const RUNS = propRuns(60);
+// A fixed seed by default, as in delete-log.prop.test.ts; `PROP_SEED` replays one, the soak runs
+// (`PROP_COVERAGE` set) take a fresh one.
+const SEED =
+  process.env["PROP_SEED"] !== undefined
+    ? Number(process.env["PROP_SEED"])
+    : process.env["PROP_COVERAGE"] === undefined
+      ? 20261210
+      : undefined;
+/** When the deletions due are carried out: past `DUE`. */
+const AFTER_DUE = "2026-11-11T07:00:00.000Z";
+/** When the restore runs: past the due time, as a restore some days later would. */
+const RESTORE_NOW = "2026-11-12T08:00:00.000Z";
+const DELETIONS = [7, 8, 9].map((d) => `pi_${String(d).repeat(16)}`);
+let newItems = 0;
+
+let live: ReusableStore;
+let put: ReusableStore;
+let scratch: ReusableStore;
+beforeAll(async () => {
+  live = await openReusable("saveslot-restore-deletions-prop-live-");
+  put = await openReusable("saveslot-restore-deletions-prop-put-");
+  scratch = await openReusable("saveslot-restore-deletions-prop-scratch-");
+}, 120_000);
+afterAll(async () => {
+  await live?.close();
+  await put?.close();
+  await scratch?.close();
+}, 120_000);
+
+const both = [
+  ["state", STATE, true],
+  ["event", EVENT, false],
+] as const;
+
+/** The log up to its end now: what a backup taken now holds of it. */
+async function backupOf(store: PgliteTenantStore) {
+  return store.read(async (tx) => {
+    const end = (await readTail(tx))?.seq ?? 0;
+    return {
+      end,
+      events: (await tx.query("SELECT * FROM log_events WHERE seq <= $1 ORDER BY seq", [end])).rows,
+      content: (
+        await tx.query("SELECT * FROM log_content WHERE seq <= $1 ORDER BY seq, path", [end])
+      ).rows,
+    };
+  });
+}
+type Backup = Awaited<ReturnType<typeof backupOf>>;
+
+/** The `sources` rows of the cited sources the log has no `source.recorded` for, as recorded. */
+const sourceRows = (seqs: readonly number[]) =>
+  seqs.map((seq) => ({
+    seq,
+    source_id: `s_${String(seq).padStart(16, "0")}`,
+    kind: "agent_note",
+    level: null,
+    slot_id: SLOT,
+    deletion_state: "present",
+  }));
+
+/** The deletion events of `tx`'s log as the reference evaluator takes them, in the log's order. */
+async function deletionEntriesOf(
+  tx: ReadTx,
+  sourcesOf: ReadonlyMap<string, readonly string[]>,
+): Promise<LogEntry[]> {
+  const end = (await readTail(tx))?.seq ?? 0;
+  const out: LogEntry[] = [];
+  for (const e of await readEvents(tx, 1, end)) {
+    const type = String(e.header["type"]);
+    if (!type.startsWith("deletion.")) continue;
+    const b = e.blocks.get("target");
+    const id = String((b?.state === "present" ? (b.value as { deletion?: string }) : {}).deletion);
+    if (type === "deletion.confirmed") {
+      out.push({
+        kind: "deletion",
+        op: e.seq as never,
+        id,
+        sources: [...(sourcesOf.get(id) ?? [])],
+      });
+    } else if (type === "deletion.cancelled") {
+      out.push({ kind: "cancel", op: e.seq as never, id });
+    } else if (type === "deletion.executed") {
+      out.push({ kind: "execute", op: e.seq as never, id });
+    }
+  }
+  return out;
+}
+
+describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
+  const seen = {
+    samples: 0,
+    referenced: 0,
+    skipped: 0,
+    /** Samples with at least one deletion action. */
+    withDeletions: 0,
+    /** Restores carried through and compared. */
+    restored: 0,
+    /** Of those, restores that appended a confirmation or a withdrawal again. */
+    madeUp: 0,
+    confirmedAgain: 0,
+    cancelledAgain: 0,
+    marked: 0,
+    dueRun: 0,
+    executed: 0,
+  };
+  const refused: Record<string, number> = {};
+  const id = isState ? ENTITY : ROW;
+  const ids = ["f2", "f3"];
+
+  /** The row as `store` holds it, with its items: what is compared. */
+  const read = (s: PgliteTenantStore) =>
+    s.read(async (tx) => ({
+      view: readable(await fromCells(tx, isState, ids)),
+      items: await storedItems(tx, id),
+      open: await openItemsOf(tx),
+      held: await itemsHeld(tx, id),
+    }));
+
+  /** What the reference evaluator gives for `entries`, in the terms of `read`. */
+  const expected = (entries: readonly LogEntry[]) => {
+    const ref = evaluateLog(schema, entries as LogEntry[]).final;
+    const open = ref.items.filter((x) => (x as { closed?: true }).closed !== true);
+    return {
+      view: readable({
+        exists: ref.exists,
+        gaps: ref.gaps,
+        fields:
+          ref.exists || isState
+            ? Object.fromEntries(
+                ids.map((f) => [f, (ref.fields as Record<string, unknown>)[f] ?? []]),
+              )
+            : {},
+      }),
+      items: ref.items
+        .filter((x) => x.status === "applied" || x.status === "corroborated")
+        .flatMap((x) => {
+          const v = (isState ? x.valid : [WHOLE]) as { from: string | null; to: string | null }[];
+          return v.map((s) => `${x.event}/${x.target}/${x.k} ${x.status} ${s.from}..${s.to}`);
+        })
+        .sort(),
+      held: {
+        candidates: [
+          ...new Set(
+            open.filter((x) => x.status === "candidate").map((x) => `${x.event}/${x.target}`),
+          ),
+        ].sort(),
+        awaiting: [
+          ...new Set(open.filter((x) => x.status === "awaiting").map((x) => x.event as number)),
+        ].sort((a, b) => a - b),
+      },
+    };
+  };
+
+  const checkSample = async (
+    raw: readonly Op[],
+    decisions: readonly Decision[],
+    picks: readonly number[],
+    mask: number,
+    cutPick: number,
+    runDue: boolean,
+  ) => {
+    seen.samples++;
+    const written = await writeHistory(schema, raw, decisions, mask, async () => {
+      await live.reset();
+      return live.store;
+    });
+    if (written.kind === "referenced") {
+      seen.referenced++;
+      return;
+    }
+    if (written.kind === "collides") {
+      seen.skipped++;
+      return;
+    }
+    const { store, steps } = written;
+    const kept = steps.map((x) => x.op);
+    // The cited sources' rows, as recording them would have put them.
+    const recorded = await store.read(async (tx) =>
+      (await tx.query<{ seq: unknown }>("SELECT seq FROM sources")).rows.map((x) => Number(x.seq)),
+    );
+    const missing = (await citedOf(store, isState)).filter((s) => !recorded.includes(s));
+    await store.write((tx) => insertRows(tx, "sources", sourceRows(missing)));
+
+    const anchorDir = mkdtempSync(join(tmpdir(), "saveslot-restore-deletions-prop-anchor-"));
+    const anchor: AnchorStore = openFileAnchorStore(join(anchorDir, "anchor.json"));
+    const cancelCtx = createOpsContext({
+      tenant: TENANT,
+      actor: USER,
+      trigger: null,
+      task: null,
+      visibility: { kind: "all" },
+      idempotency_key_window: 86_400_000,
+      idempotency_window: 86_400_000,
+      now: NOW_DELETE,
+      confirmation: null,
+    });
+    /** The reference's entries in the live order. */
+    const entries: LogEntry[] = [...kept];
+    const sourcesOf = new Map<string, readonly string[]>();
+    const pendingIds: string[] = [];
+    /** A backup before each deletion action, then one after the last. */
+    const backups: Backup[] = [];
+    try {
+      for (const [n, pick] of picks.entries()) {
+        const cited = (await citedOf(store, isState)).filter(
+          (s) => !entries.some((e) => e.kind === "deletion" && e.sources.includes(`S${s}`)),
+        );
+        if (cited.length === 0) break;
+        const src = cited[pick % cited.length] as number;
+        const deletion = DELETIONS[n] as string;
+        const before = await backupOf(store);
+        // Confirmed as the delete operation confirms it: the registry entry written with the seq
+        // the event gets, `pending` once the event is in (ops/deletion.ts).
+        const out = await store.write(async (tx) => {
+          try {
+            const plan = await planDeletionOf(tx, { slot: SLOT, sources: [src as never] });
+            const { seq } = await appendDeletion(tx, plan, {
+              id: deletion,
+              dueAt: DUE,
+              newId: () => `pi_YY${String(++newItems).padStart(14, "0")}`,
+              actor: USER as never,
+              now: NOW_DELETE as never,
+            });
+            return { plan, seq: seq as number };
+          } catch (e) {
+            if (e instanceof JudgeError) return { refused: `judge ${e.reason}` };
+            if (e instanceof WriteError && e.detail.reason === "not_implemented")
+              return { refused: String((e.detail as { kind?: unknown }).kind) };
+            throw e;
+          }
+        });
+        if ("refused" in out) {
+          refused[`delete ${out.refused}`] = (refused[`delete ${out.refused}`] ?? 0) + 1;
+          break;
+        }
+        await anchor.putDeletion(TENANT as never, {
+          deletion: deletion as never,
+          kind: "privacy",
+          state: "pending",
+          dueAt: DUE as never,
+          confirmedSeq: out.seq as never,
+          sources: [...out.plan.sources],
+          positions: out.plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
+        });
+        backups.push(before);
+        entries.push({
+          kind: "deletion",
+          op: out.seq as never,
+          id: deletion,
+          sources: [`S${src}`],
+        });
+        sourcesOf.set(deletion, [`S${src}`]);
+        pendingIds.push(deletion);
+        // A deletion still pending withdrawn, in about half the samples.
+        if (((pick >> 4) & 1) === 1) {
+          const victim = pendingIds[(pick >> 5) % pendingIds.length] as string;
+          const cancelBefore = await backupOf(store);
+          let receipt: Awaited<ReturnType<typeof cancelDeletion>>;
+          try {
+            receipt = await cancelDeletion(store, anchor, cancelCtx as never, {
+              id: victim,
+              request: { content: JSON.stringify({ id: victim, decision: "cancel" }) },
+            });
+          } catch (e) {
+            const kind =
+              e instanceof JudgeError
+                ? `judge ${e.reason}`
+                : e instanceof WriteError && e.detail.reason === "not_implemented"
+                  ? String((e.detail as { kind?: unknown }).kind)
+                  : undefined;
+            if (kind === undefined) throw e;
+            refused[`cancel ${kind}`] = (refused[`cancel ${kind}`] ?? 0) + 1;
+            break;
+          }
+          backups.push(cancelBefore);
+          const cseq = Number(String(receipt.item_ver).split(".")[1]);
+          entries.push({ kind: "cancel", op: cseq as never, id: victim } as LogEntry);
+          pendingIds.splice(pendingIds.indexOf(victim), 1);
+        }
+      }
+      backups.push(await backupOf(store));
+      if (backups.length > 1) seen.withDeletions++;
+      const backup = backups[cutPick % backups.length] as Backup;
+
+      // After the cut, the deletions due carried out, in about half the samples.
+      if (runDue) {
+        seen.dueRun++;
+        const due = await runDueDeletions(store, anchor, {
+          tenant: TENANT as never,
+          now: AFTER_DUE,
+        });
+        expect(due.failed).toEqual([]);
+        for (const x of due.executed) {
+          entries.push({ kind: "execute", op: x.seq as never, id: x.id });
+          seen.executed++;
+        }
+      }
+      const liveEnd = (await store.read((tx) => readTail(tx)))?.seq ?? 0;
+      // The reference given the live order agrees with the live store before anything else.
+      expect({ ...(await read(store)), open: undefined }).toEqual({
+        ...expected(entries),
+        open: undefined,
+      });
+
+      // The backup put back: the cited sources' rows as recorded, the log to the cut, applied.
+      await put.reset();
+      await put.store.write(async (tx) => {
+        await insertRows(tx, "sources", sourceRows(missing.filter((s) => s <= backup.end)));
+        await insertRows(tx, "log_events", backup.events);
+        await insertRows(tx, "log_content", backup.content);
+        await applyEvents(tx, await readEvents(tx, 1, backup.end as never));
+      });
+      // The live tenant had gone on: the high water mark is its end.
+      await anchor.advanceHighWater(TENANT as never, liveEnd as never);
+      const stateBefore = await put.store.read(snapshot);
+      const anchorBefore = await anchor.read(TENANT as never);
+      let r: Awaited<ReturnType<typeof restoreTenant>>;
+      try {
+        r = await restoreTenant({
+          store: put.store,
+          anchor,
+          tenant: TENANT as never,
+          now: RESTORE_NOW as never,
+        });
+      } catch (e) {
+        if (
+          e instanceof RestoreError &&
+          (e.code === "deletion_backfill_not_implemented" ||
+            e.code === "deletion_again_not_implemented")
+        ) {
+          // Refused before anything changed.
+          expect(await put.store.read(snapshot)).toEqual(stateBefore);
+          expect(await anchor.read(TENANT as never)).toEqual(anchorBefore);
+          const k = `restore ${e.code}${e.kind === undefined ? "" : ` ${e.kind}`}`;
+          refused[k] = (refused[k] ?? 0) + 1;
+          return;
+        }
+        throw e;
+      }
+      seen.restored++;
+      seen.confirmedAgain += r.deletions.confirmed.length;
+      seen.cancelledAgain += r.deletions.cancelled.length;
+      seen.marked += r.deletions.marked.length;
+      if (r.deletions.confirmed.length + r.deletions.cancelled.length > 0) seen.madeUp++;
+
+      const restored = await read(put.store);
+      // On the restored log: the scenario's ops, then its deletion events in its order.
+      const onLog = [...kept, ...(await put.store.read((tx) => deletionEntriesOf(tx, sourcesOf)))];
+      expect({ ...restored, open: undefined }).toEqual({ ...expected(onLog), open: undefined });
+      // In the live order: the restore made up what was done after the backup.
+      expect({ ...restored, open: undefined }).toEqual({ ...expected(entries), open: undefined });
+      // Replayed from empty: the same tables, the `sources` rows put in by hand left out.
+      await scratch.reset();
+      const rec = await reconcileLog({ live: put.store, scratch: scratch.store });
+      expect(rec.mismatches.filter((m) => m.table !== "sources")).toEqual([]);
+      expect(await read(scratch.store)).toEqual(restored);
+    } finally {
+      rmSync(anchorDir, { recursive: true, force: true });
+    }
+  };
+
+  it("a restore that makes up the deletions agrees with the reference evaluator, on the restored log and in the live order, and replays the same", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        scenario(isState),
+        fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
+        fc.nat(),
+        // Where the backup is cut: before which deletion action, or after the last.
+        fc.nat(),
+        // Whether the deletions due are carried out after the cut.
+        fc.boolean(),
+        async ({ ops, decisions }, picks, mask, cut, due) =>
+          checkSample(ops, decisions, picks, mask, cut, due),
+      ),
+      {
+        numRuns: RUNS,
+        ...(SEED !== undefined ? { seed: SEED } : {}),
+        ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
+      },
+    );
+    const counts = JSON.stringify({ ...seen, refused });
+    if (process.env["RESTORE_DELETIONS_STATS"])
+      appendFileSync(process.env["RESTORE_DELETIONS_STATS"], `${schema.kind} ${counts}\n`);
+    expect({ restored: seen.restored >= Math.ceil(RUNS / 3), counts }).toEqual({
+      restored: true,
+      counts,
+    });
+    expect({ madeUp: seen.madeUp >= Math.ceil(RUNS / 10), counts }).toEqual({
+      madeUp: true,
+      counts,
+    });
+  });
+});
