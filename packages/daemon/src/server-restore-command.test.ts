@@ -25,6 +25,7 @@ import { secondConnection } from "../../test-backend/src/second-connection.fixtu
 import { serverCommand } from "./server-commands.ts";
 import { SERVER_LOCK } from "./server-lock.ts";
 import type { ServerRestoreIO } from "./server-restore-command.ts";
+import { TEXTS } from "./texts.ts";
 
 /** A store the test backend opens. */
 type Store = Awaited<ReturnType<ReturnType<typeof testBackend>["open"]>>;
@@ -260,6 +261,26 @@ describe("saveslot server restore", () => {
     },
     T,
   );
+
+  it("the deletions carried out again are listed under their own heading", () => {
+    const tenant = "tn_00000000000000000000000001";
+    const none = { confirmed: [], executed: [], cancelled: [], marked: [], corrected: [] };
+    const told = (executed: string[]) =>
+      TEXTS.server.restored(tenant, {
+        restoreCount: 1,
+        logEnd: 12,
+        resumed: false,
+        reapplied: { revoked: [], ranges: [] },
+        deletions: { ...none, executed },
+      });
+    const lines = told(["pi_0000000000000001", "pi_0000000000000002"]).split("\n");
+    const at = lines.indexOf(
+      "Deletions carried out again (carried out after the backup was taken):",
+    );
+    expect(at).toBeGreaterThan(-1);
+    expect(lines.slice(at + 1, at + 3)).toEqual(["  pi_0000000000000001", "  pi_0000000000000002"]);
+    expect(told([])).not.toContain("carried out again");
+  });
 
   it(
     "a tenant the directory does not have: 4",

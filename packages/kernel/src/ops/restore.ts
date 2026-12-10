@@ -222,7 +222,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
           )
         : new RestoreError(
             "deletion_again_not_implemented",
-            `confirming or withdrawing a deletion again on the restored log is not implemented for this shape (${refused.kind})`,
+            `confirming, withdrawing or carrying out a deletion again on the restored log is not implemented for this shape (${refused.kind})`,
             [refused.deletion],
             refused.kind,
           );

@@ -511,7 +511,7 @@ export const TEXTS = {
       beforeWriting: boolean,
     ) =>
       ({
-        deletion_again_not_implemented: `error: deleting again, or withdrawing again, what the deletion registry has for ${deletions.join(", ")} is a case this saveslot cannot carry out on the restored database yet (${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`,
+        deletion_again_not_implemented: `error: deleting again, withdrawing again, or carrying out again what the deletion registry has for ${deletions.join(", ")} is a case this saveslot cannot carry out on the restored database yet (${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`,
         deletion_backfill_not_implemented: `error: the deletion registry has deletions of a whole slot this tenant had already carried out that the restored database has not: ${deletions.join(", ")}. This saveslot cannot yet carry those out again; nothing was done`,
         registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore stopped there"} and the tenant does not serve; report it`,
         positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore did not go on"} and the tenant does not serve; report it`,

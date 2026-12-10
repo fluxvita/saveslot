@@ -7,9 +7,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  confirmDeletion,
   createOpsContext,
   issueConnection,
+  previewDeletion,
   RestoreError,
+  readEvents,
   readTail,
   type StorageBackend,
   schemaDraft,
@@ -118,6 +121,104 @@ async function putBack(id: TenantId, ahead: number): Promise<number> {
   const high = (await logEnd(id)) + ahead;
   await cp.anchors.advanceHighWater(id, high);
   return high;
+}
+
+/** The owner's context in tenant `id`. */
+const ownerCtx = (id: TenantId) =>
+  createOpsContext({
+    tenant: id,
+    actor: owners.get(id),
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_key_window: 86_400_000,
+    idempotency_window: 86_400_000,
+    now: NOW,
+    confirmation: null,
+  } as never);
+
+/**
+ * A tenant with one lunch said, and with `confirm` a deletion of it confirmed (its registry entry
+ * pending): the lunch's source ID and seq.
+ */
+async function lunchSaid(
+  id: TenantId,
+  o: { confirm?: boolean } = {},
+): Promise<{ source: string; seq: number }> {
+  const e = await cp.tenant(id);
+  const s = await backend.open((e as NonNullable<typeof e>).ref, { create: false });
+  try {
+    await schemaDraft(s, ownerCtx(id), {
+      document: {
+        slot: "home",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "lunches",
+            kind: "base",
+            description: "one row per lunch",
+            time: { type: "none" },
+            fields: [{ name: "amount", type: "text", required: true, description: "cost" }],
+          },
+        ],
+      },
+    });
+    await write(s, ownerCtx(id), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "lunch was 45" }],
+      ops: [{ table: "lunches", intent: "insert", set: { amount: "45" } }],
+    });
+    const row = await s.read(
+      async (tx) =>
+        (
+          await tx.query<{ source_id: string; seq: unknown }>(
+            "SELECT source_id, seq FROM sources ORDER BY seq DESC LIMIT 1",
+          )
+        ).rows[0],
+    );
+    const source = row?.source_id as string;
+    if (o.confirm === true) {
+      const { binding } = await previewDeletion(s, { sources: [source] });
+      await confirmDeletion(s, cp.anchors, ownerCtx(id), { binding, handle: `dc_${source}` });
+    }
+    return { source, seq: Number(row?.seq) };
+  } finally {
+    await s.close();
+  }
+}
+
+/** The tenant's deletion events after `from`: type, actor, trigger. */
+async function deletionEvents(id: TenantId, from: number) {
+  const e = await cp.tenant(id);
+  const s = await backend.open((e as NonNullable<typeof e>).ref, { create: false });
+  try {
+    const tail = (await s.read((tx) => readTail(tx)))?.seq ?? 0;
+    return (await s.read((tx) => readEvents(tx, from + 1, tail)))
+      .filter((x) => String(x.header["type"]).startsWith("deletion."))
+      .map((x) => [x.header["type"], x.header["actor"], x.header["trigger"]]);
+  } finally {
+    await s.close();
+  }
+}
+
+/** The state of the source `seq` in the tenant's database. */
+async function sourceState(id: TenantId, seq: number): Promise<string | undefined> {
+  const e = await cp.tenant(id);
+  const s = await backend.open((e as NonNullable<typeof e>).ref, { create: false });
+  try {
+    return await s.read(
+      async (tx) =>
+        (
+          await tx.query<{ deletion_state: string }>(
+            "SELECT deletion_state FROM sources WHERE seq = $1",
+            [seq],
+          )
+        ).rows[0]?.deletion_state,
+    );
+  } finally {
+    await s.close();
+  }
 }
 
 describe("restoreTenantFromBackup", () => {
@@ -295,6 +396,62 @@ describe("restoreTenantFromBackup", () => {
       expect((await cp.anchors.read(id)).deletions).toEqual([
         deletionEntry(1, { state: "executed", absentAtRestore: r.restoreCount }),
       ]);
+    },
+    T,
+  );
+
+  it(
+    "an executed deletion the restored database has confirmed only: its tombstone appended as system (restore_backfill)",
+    async () => {
+      const id = await tenant();
+      const lunch = await lunchSaid(id, { confirm: true });
+      await putBack(id, 2);
+      // The live tenant carried it out after the backup: the registry has it executed.
+      const [pending] = (await cp.anchors.read(id)).deletions;
+      const entry = { ...(pending as NonNullable<typeof pending>), state: "executed" as const };
+      await cp.anchors.putDeletion(id, entry);
+      const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
+      expect(r.deletions).toEqual({
+        confirmed: [],
+        executed: [entry.deletion],
+        cancelled: [],
+        marked: [],
+        corrected: [],
+      });
+      expect(await deletionEvents(id, r.restoredSeq)).toEqual([
+        ["deletion.executed", "system", "restore_backfill"],
+      ]);
+      expect(await sourceState(id, lunch.seq)).toBe("removed");
+      expect((await cp.anchors.read(id)).deletions).toEqual([entry]);
+    },
+    T,
+  );
+
+  it(
+    "an executed deletion the restored database has not even confirmed, its source there: worked out again and carried out",
+    async () => {
+      const id = await tenant();
+      const lunch = await lunchSaid(id);
+      await putBack(id, 3);
+      const entry = deletionEntry(1, { state: "executed", sources: [lunch.seq] });
+      await cp.anchors.putDeletion(id, entry);
+      const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
+      expect(r.deletions).toEqual({
+        confirmed: [],
+        executed: [entry.deletion],
+        cancelled: [],
+        marked: [],
+        corrected: [],
+      });
+      expect(await deletionEvents(id, r.restoredSeq)).toEqual([
+        ["deletion.confirmed", "system", "restore"],
+        ["deletion.executed", "system", "restore_backfill"],
+      ]);
+      expect(await sourceState(id, lunch.seq)).toBe("removed");
+      const [after] = (await cp.anchors.read(id)).deletions;
+      // Executed still, its due time kept, with the confirmation the restore appended.
+      expect(after).toMatchObject({ state: "executed", dueAt: entry.dueAt, sources: [lunch.seq] });
+      expect(after?.confirmedSeq).toBeGreaterThan(r.restoredSeq);
     },
     T,
   );
