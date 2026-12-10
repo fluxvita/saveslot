@@ -442,7 +442,7 @@ So in local mode they are lost only when the process really crashes, and only th
 
 ### No dependence on the process staying up
 
-> The parts of this subsection that concern deletion (physical erasure at expiry, what happens when it fails, re-applying deletions after a backup restore) describe the design: privacy deletion is not provided yet in 0.2.0 ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).
+> Physical erasure at expiry is provided from 0.4.0 on; parts of it are still the design in this version, as [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7 lists. Re-applying deletions after a backup restore is provided from 0.4.0 on (server mode's `saveslot server restore`), but a deletion that had been carried out before the restore and that the restored data has not carried out cannot be made up in this version: on such a deletion, the restore stops before changing anything. When a confirmation or a withdrawal to make again falls in a case this version refuses (for instance an item handled after the backup is still open in it, and the deletion would touch it), the restore likewise stops before changing anything ([chapter 13, section 5](13-self-hosting.md#5-backup-and-restore)).
 
 Some things must be done when their time comes, the most typical being the physical erasure 24 hours after a deletion is confirmed. saveslot does not assume the process is always running: **each time storage is opened, the tasks that have already come due are done first**, and only then does it serve requests.
 
@@ -492,7 +492,7 @@ The second interface holds **what must still be remembered after the tenant stor
 
 Why it is needed: suppose a user deleted a sentence, and later the database broke and was restored from an earlier backup. That backup contains the sentence, and has no record at all that it was ever deleted. If "what was deleted" were recorded only in the tenant storage, it would be turned back along with everything else. So this kind of information must be kept outside the tenant storage:
 
-- **The deletion register**: which deletions are confirmed, when they come due, and the addresses of the deleted content. Only addresses are recorded, not content. (Privacy deletion is not provided yet in 0.2.0, so the deletion register comes into use only once it is; see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.)
+- **The deletion register**: which deletions are confirmed, when they come due, and the addresses of the deleted content. Only addresses are recorded, not content. (The deletion register is in use with privacy deletion from 0.4.0 on; see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.)
 - **Connection state**: the latest state of each connection instance that has been revoked or had its slot range changed. When a backup is restored, the revocations and range changes made after the backup are put back from it, so that a revoked token cannot work again.
 - **The highest sequence number**: up to which number the log of this tenant has been numbered.
 - **The restore count**: how many times this tenant has been restored from a backup.

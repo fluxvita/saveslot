@@ -1032,6 +1032,11 @@ export async function appendDeletion(
     readonly actor: OpsContext["actor"];
     readonly now: OpsContext["now"];
     readonly head?: Readonly<Record<string, JsonValue>>;
+    /**
+     * Why it is confirmed (09 §5.9 `target.origin`): `request` (the default), or the restore flow's
+     * `restored_unconfirmed` / `restored_pending`, appended as `system` with `trigger: "restore"`.
+     */
+    readonly origin?: "request" | "restored_unconfirmed" | "restored_pending";
     /** The new items' IDs (`pi_…`). */
     readonly newId: () => string;
     /** New derived partitions' IDs (`p_…`); random when not given. */
@@ -1057,7 +1062,7 @@ export async function appendDeletion(
       id: d.id,
       sources: plan.sources,
       dueAt: d.dueAt,
-      origin: "request",
+      origin: d.origin ?? "request",
       positions: plan.positions,
       summaryHash: plan.hash,
       results: listed.map((r) => ({
@@ -1088,7 +1093,12 @@ export async function appendDeletion(
         actor: d.actor,
         now: d.now,
         events: [
-          { type: "deletion.confirmed", slot: plan.slot, blocks } as NewEvent,
+          {
+            type: "deletion.confirmed",
+            slot: plan.slot,
+            ...(d.actor === "system" ? { trigger: "restore" } : {}),
+            blocks,
+          } as NewEvent,
           ...items.flatMap((x) => x.events),
         ],
       });

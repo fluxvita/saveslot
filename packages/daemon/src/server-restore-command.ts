@@ -186,7 +186,7 @@ async function restoreHeld(
       return e.code === "unknown_tenant" ? 4 : 5;
     }
     if (e instanceof RestoreError) {
-      io.err(TEXTS.server.restoreFlowRefused(e.code));
+      io.err(TEXTS.server.restoreFlowRefused(e.code, e.deletions, e.kind, e.beforeWriting));
       return 5;
     }
     if (e instanceof ConnectionStateError) {

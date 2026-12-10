@@ -368,6 +368,11 @@ export async function appendCancellation(
     readonly actor: OpsContext["actor"];
     readonly now: OpsContext["now"];
     readonly head?: Readonly<Record<string, JsonValue>>;
+    /**
+     * Why it is cancelled (09 §5.9 `target.origin`): `request` (the default), or the restore flow's
+     * `restore_cancel`, appended as `system` with `trigger: "restore"`.
+     */
+    readonly origin?: "request" | "restore_cancel";
     readonly newPartitionId?: () => PartitionId;
   },
 ): Promise<{ readonly seq: Seq; readonly derived: readonly DerivedWrite[] }> {
@@ -383,7 +388,7 @@ export async function appendCancellation(
     ...(d.head ?? {}),
     ...encodeCancellation({
       id: plan.deletion.id,
-      origin: "request",
+      origin: d.origin ?? "request",
       results: listed.map((r) => ({
         table: r.table.id,
         id: r.id,
@@ -412,7 +417,12 @@ export async function appendCancellation(
         actor: d.actor,
         now: d.now,
         events: [
-          { type: "deletion.cancelled", slot: plan.slot, blocks } as NewEvent,
+          {
+            type: "deletion.cancelled",
+            slot: plan.slot,
+            ...(d.actor === "system" ? { trigger: "restore" } : {}),
+            blocks,
+          } as NewEvent,
           // 09 §4.4: every item.superseded, then every item.refreshed.
           ...plan.rows.flatMap((r) => r.items.events.filter((e) => e.type === "item.superseded")),
           ...plan.rows.flatMap((r) => r.items.events.filter((e) => e.type === "item.refreshed")),

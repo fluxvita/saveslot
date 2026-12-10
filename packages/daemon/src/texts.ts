@@ -5,7 +5,7 @@
 // sentence, "the saveslot service", and "saveslot service:" only as the label of a status line.
 
 import type { HealthBody } from "@fluxvita/saveslot-server";
-import type { HandleKeyFileError } from "@fluxvita/saveslot-service";
+import type { HandleKeyFileError, RestoreErrorCode } from "@fluxvita/saveslot-service";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
 import type { ServerConfigProblem } from "./server-config.ts";
 
@@ -505,11 +505,16 @@ export const TEXTS = {
         ? "error: the tenant directory has no such tenant; nothing was done"
         : "error: the tenant's creation has not finished: there is nothing to restore; nothing was done",
     restoreFlowRefused: (
-      code: "deletion_backfill_not_implemented" | "import_in_progress" | "log_empty",
+      code: RestoreErrorCode,
+      deletions: readonly string[],
+      kind: string | undefined,
+      beforeWriting: boolean,
     ) =>
       ({
-        deletion_backfill_not_implemented:
-          "error: the deletion registry has entries for this tenant, and this saveslot cannot yet make up deletions a restored database lacks; nothing was done",
+        deletion_again_not_implemented: `error: deleting again, or withdrawing again, what the deletion registry has for ${deletions.join(", ")} is a case this saveslot cannot carry out on the restored database yet (${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`,
+        deletion_backfill_not_implemented: `error: the deletion registry has deletions this tenant had already carried out that the restored database has not: ${deletions.join(", ")}. This saveslot cannot yet carry them out again; nothing was done`,
+        registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore stopped there"} and the tenant does not serve; report it`,
+        positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore did not go on"} and the tenant does not serve; report it`,
         import_in_progress:
           "error: an import into this tenant is in progress; it must finish first. Nothing was done",
         log_empty:
@@ -526,6 +531,13 @@ export const TEXTS = {
         readonly reapplied: {
           readonly revoked: readonly { readonly id: string; readonly name: string }[];
           readonly ranges: readonly { readonly id: string; readonly name: string }[];
+        };
+
+        readonly deletions: {
+          readonly confirmed: readonly string[];
+          readonly cancelled: readonly string[];
+          readonly marked: readonly string[];
+          readonly corrected: readonly string[];
         };
       },
     ) =>
@@ -544,6 +556,30 @@ export const TEXTS = {
           : [
               "Slot range put back (the control database has another range than the restored database):",
               ...r.reapplied.ranges.map((c) => `  ${c.name} (${c.id})`),
+            ]),
+        ...(r.deletions.confirmed.length === 0
+          ? []
+          : [
+              "Deletions confirmed again (confirmed after the backup was taken):",
+              ...r.deletions.confirmed.map((d) => `  ${d}`),
+            ]),
+        ...(r.deletions.cancelled.length === 0
+          ? []
+          : [
+              "Deletions withdrawn again (withdrawn after the backup was taken):",
+              ...r.deletions.cancelled.map((d) => `  ${d}`),
+            ]),
+        ...(r.deletions.marked.length === 0
+          ? []
+          : [
+              "Deletions with nothing of theirs in the restored database (recorded as absent at this restore):",
+              ...r.deletions.marked.map((d) => `  ${d}`),
+            ]),
+        ...(r.deletions.corrected.length === 0
+          ? []
+          : [
+              "Deletions the registry was behind on, set as the restored database has them:",
+              ...r.deletions.corrected.map((d) => `  ${d}`),
             ]),
         `Its restore count is ${r.restoreCount}; its log ends at seq ${r.logEnd}. The server can be started`,
       ].join("\n"),
