@@ -314,6 +314,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: `${META}; and eventsAt's read when a deletion's or a cancellation's replay asks for pending blocks (includePendingDeletionBlocks, its callers listed below); deletionChanges: deletion events' \`results/*/target\` and \`target\`, metadata, as they are in a frozen slot`,
       readers: { readSlots: 1, eventsAt: 1, rowEvents: 1, svFromWrite: 1, deletionChanges: 2 },
     },
+    "write/deletion-external.ts": {
+      why: "the deletion events a write missed, as L of the conflict criterion: deletion events' `results/*/target` naming the row (metadata), and the addresses of their `results/<k>/fields/*` blocks for it with whether a deletion lists or cleared them, never a value: a block a pending deletion lists is the one to find",
+      readers: { deletionExternalChanges: 1, untrusted: 2 },
+    },
     "write/receipt.ts": { why: META, readers: { readReceipt: 1 } },
     "write/resolve.ts": {
       why: META,
