@@ -244,6 +244,7 @@ describe("restoreTenantFromBackup", () => {
       const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
       expect(r.deletions).toEqual({
         confirmed: [deletionEntry(1).deletion],
+        executed: [],
         cancelled: [],
         marked: [],
         corrected: [],
@@ -285,6 +286,7 @@ describe("restoreTenantFromBackup", () => {
       const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
       expect(r.deletions).toEqual({
         confirmed: [],
+        executed: [],
         cancelled: [],
         marked: [deletionEntry(1).deletion],
         corrected: [],
@@ -298,23 +300,26 @@ describe("restoreTenantFromBackup", () => {
   );
 
   it(
-    "an executed deletion the restored database has not executed, its source there: refused before anything changes",
+    "an executed deletion of a whole slot the restored database has not executed: refused before anything changes",
     async () => {
       const id = await tenant();
       const high = await putBack(id, 2);
       const e0 = await cp.tenant(id);
       const s = await backend.open((e0 as NonNullable<typeof e0>).ref, { create: false });
       try {
+        // A whole slot's deletion the restored database has pending: its tombstone has another
+        // form, which this version does not write.
         await s.write(async (tx) => {
           await tx.query(
-            "INSERT INTO sources (seq, source_id, kind, slot_id, deletion_state) VALUES (1, $1, 'api_call', $2, 'present')",
-            [`src_${"9".repeat(16)}`, `sl_${"3".repeat(16)}`],
+            `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq, slot_id)
+             VALUES ($1, 'slot', 'pending', $2, 1, $3)`,
+            [deletionEntry(1).deletion, deletionEntry(1).dueAt, `sl_${"3".repeat(16)}`],
           );
         });
       } finally {
         await s.close();
       }
-      await cp.anchors.putDeletion(id, deletionEntry(1, { state: "executed", sources: [1] }));
+      await cp.anchors.putDeletion(id, deletionEntry(1, { state: "executed" }));
       const end = await logEnd(id);
       const e = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW }).catch(
         (x: unknown) => x,

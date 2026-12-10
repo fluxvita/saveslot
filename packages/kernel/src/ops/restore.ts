@@ -9,8 +9,8 @@
 //   3. the revocations and changes of range the anchor's connection state has and the restored log
 //      lacks are appended, in one transaction (`reapplyConnectionState`; 03-deletion «连接状态»),
 //      then the host's clean-up of revoked connections runs (`revokedCleanup`);
-//   4. the deletion registry is made up in the log: confirmations and withdrawals the restored log
-//      lacks are appended, entries with nothing of theirs in it marked (`reapplyDeletions`,
+//   4. the deletion registry is made up in the log: confirmations, withdrawals and tombstones the
+//      restored log lacks are appended, entries with nothing of theirs in it marked (`reapplyDeletions`,
 //      ./restore-deletions.ts; 03-deletion «恢复流程里以登记为准，补日志»);
 //   5. the marker is cleared and the high water mark advanced to the log's end (`endRestore`).
 //
@@ -18,9 +18,9 @@
 // marker: any step done is found done (step 2 by the marker's restore ID in a `tenant.restored`
 // header, steps 3 and 4 by comparing again and finding nothing to append) and not done again.
 //
-// The restore does not yet make up the two rows of step 4 that carry a deletion out again (an
-// `executed` entry the restored log has not executed). A registry holding one, or a combination no
-// timeline leaves, is refused before anything is changed (`deletion_backfill_not_implemented`,
+// The restore does not yet carry a whole slot's deletion out again (an `executed` entry of one the
+// restored log has not executed). A registry holding one, or a combination no timeline leaves, is
+// refused before anything is changed (`deletion_backfill_not_implemented`,
 // `registry_log_impossible`), never restored over: a restore that skipped it would let a deleted
 // thing come back.
 
@@ -48,8 +48,8 @@ import {
 
 export type RestoreErrorCode =
   /**
-   * The registry has an `executed` entry the restored log has not executed: making it up (a
-   * `restore_backfill` tombstone, then the erasure) is not provided yet.
+   * The registry has an `executed` entry of a whole slot's deletion the restored log has not
+   * executed: carrying it out again is not provided yet.
    */
   | "deletion_backfill_not_implemented"
   /**
@@ -136,6 +136,7 @@ export interface RestoreResult {
 
 const NOTHING_REAPPLIED: DeletionsReapplied = {
   confirmed: [],
+  executed: [],
   cancelled: [],
   marked: [],
   corrected: [],
@@ -191,7 +192,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   if (stop("not_implemented").length > 0) {
     throw new RestoreError(
       "deletion_backfill_not_implemented",
-      "the deletion registry has executed deletions the restored log has not executed; making them up is not implemented yet",
+      "the deletion registry has executed deletions of a whole slot the restored log has not executed; carrying them out again is not implemented yet",
       stop("not_implemented"),
     );
   }
@@ -213,12 +214,18 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
           "the deletion registry and the restored log have a combination no timeline leaves",
           [refused.deletion],
         )
-      : new RestoreError(
-          "deletion_again_not_implemented",
-          `confirming or withdrawing a deletion again on the restored log is not implemented for this shape (${refused.kind})`,
-          [refused.deletion],
-          refused.kind,
-        );
+      : refused.kind === "positions_not_cleared"
+        ? new RestoreError(
+            "positions_not_cleared",
+            "an executed deletion's content is in the restored log",
+            [refused.deletion],
+          )
+        : new RestoreError(
+            "deletion_again_not_implemented",
+            `confirming or withdrawing a deletion again on the restored log is not implemented for this shape (${refused.kind})`,
+            [refused.deletion],
+            refused.kind,
+          );
   }
 
   const resumed = before.restoreInProgress !== undefined;

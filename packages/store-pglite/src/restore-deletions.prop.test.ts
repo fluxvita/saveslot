@@ -7,8 +7,9 @@
 // samples the deletions due are then carried out (`runDueDeletions`). The backup is put back into a
 // second store, and the restore flow runs on it with the live tenant's anchor (`restoreTenant`).
 //
-// A restore that went through, its step 4 having appended the confirmations and withdrawals the
-// backup lacks:
+// A restore that went through, its step 4 having appended the confirmations, withdrawals and
+// tombstones the backup lacks (an executed deletion the backup has confirmed gets its tombstone; one
+// it has not, its confirmation worked out again, due at once, and its tombstone):
 //
 // - the restored store and the reference evaluator given the restored log (the scenario's ops and
 //   the deletion events in the restored log's order) agree, as delete-log.prop.test.ts compares
@@ -25,10 +26,9 @@
 // a deletion's sources in the restored log through that table. The replay from empty has no such
 // rows: the comparison leaves that table out.
 //
-// A restore this version refuses (`deletion_backfill_not_implemented`, an executed deletion the
-// backup has not executed; `deletion_again_not_implemented`, a deletion or withdrawal to make again
-// in a shape refused as a whole) changes nothing, neither the restored store nor the anchor; such
-// samples are counted by code. The restores carried through have a floor.
+// A restore this version refuses (`deletion_again_not_implemented`, a deletion or withdrawal to make
+// again in a shape refused as a whole) changes nothing, neither the restored store nor the anchor;
+// such samples are counted by code. The restores carried through have a floor.
 
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -183,11 +183,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     withDeletions: 0,
     /** Restores carried through and compared. */
     restored: 0,
-    /** Of those, restores that appended a confirmation or a withdrawal again. */
+    /** Of those, restores that appended a confirmation, a withdrawal or a tombstone again. */
     madeUp: 0,
     confirmedAgain: 0,
     cancelledAgain: 0,
     marked: 0,
+    executedAgain: 0,
     dueRun: 0,
     executed: 0,
     /** Entries left `intent`, and those a restore carried through confirmed again. */
@@ -429,11 +430,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           now: RESTORE_NOW as never,
         });
       } catch (e) {
-        if (
-          e instanceof RestoreError &&
-          (e.code === "deletion_backfill_not_implemented" ||
-            e.code === "deletion_again_not_implemented")
-        ) {
+        if (e instanceof RestoreError && e.code === "deletion_again_not_implemented") {
           // Refused before anything changed.
           expect(await put.store.read(snapshot)).toEqual(stateBefore);
           expect(await anchor.read(TENANT as never)).toEqual(anchorBefore);
@@ -447,7 +444,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       seen.confirmedAgain += r.deletions.confirmed.length;
       seen.cancelledAgain += r.deletions.cancelled.length;
       seen.marked += r.deletions.marked.length;
-      if (r.deletions.confirmed.length + r.deletions.cancelled.length > 0) seen.madeUp++;
+      seen.executedAgain += r.deletions.executed.length;
+      if (
+        r.deletions.confirmed.length + r.deletions.cancelled.length + r.deletions.executed.length >
+        0
+      )
+        seen.madeUp++;
 
       const restored = await read(put.store);
       // On the restored log: the scenario's ops, then its deletion events in its order.

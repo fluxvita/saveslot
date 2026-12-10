@@ -8,11 +8,10 @@
 // ago, as the control database was not restored; done whatever the flow appended, so a re-entry
 // after a crash does it too.
 //
-// The deletion registry is then made up in the log by the kernel (confirmations and withdrawals the
-// restored log lacks appended; 03-deletion «恢复流程里以登记为准，补日志»). An executed deletion the
-// restored log has not executed is refused before anything changes
-// (`deletion_backfill_not_implemented`): making it up (a `restore_backfill` tombstone, then the
-// erasure) is not provided yet. A restore stopped half way is taken up where it stopped by running
+// The deletion registry is then made up in the log by the kernel (confirmations, withdrawals and
+// tombstones the restored log lacks appended; 03-deletion «恢复流程里以登记为准，补日志»). An
+// executed deletion of a whole slot the restored log has not executed is refused before anything
+// changes (`deletion_backfill_not_implemented`): carrying it out again is not provided yet. A restore stopped half way is taken up where it stopped by running
 // it again (the anchor's marker); run on a tenant whose restore has finished, it is another restore
 // (a new `tenant.restored`, the restore count raised once more).
 

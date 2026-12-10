@@ -239,25 +239,26 @@ describe("restoreTenant", () => {
   );
 
   it(
-    "an executed entry the restored log has not executed, its sources there: refused, nothing changed",
+    "an executed entry of a whole slot's deletion the restored log has not executed: refused, nothing changed",
     async () => {
-      // Seq 3 is a `source.recorded` the restored log has, applied: the deletion would have to be
-      // worked out again and erased, which this version does not do.
-      await store.write(async (tx) => {
-        await tx.query(
-          "INSERT INTO sources (seq, source_id, kind, slot_id, deletion_state) VALUES (3, $1, 'api_call', $2, 'present')",
-          [`src_${"9".repeat(16)}`, SLOT],
-        );
-      });
+      // Seq 9 confirmed a whole slot's deletion the restored log has pending: its tombstone has
+      // another form, which this version does not write.
       const entry: DeletionEntry = {
         deletion: `pi_${"7".repeat(16)}`,
         kind: "privacy",
         state: "executed",
         dueAt: "2026-11-13T00:00:00.000Z",
         confirmedSeq: 9,
-        sources: [3],
-        positions: [{ seq: 3, path: "request" }],
+        sources: [],
+        positions: [],
       };
+      await store.write(async (tx) => {
+        await tx.query(
+          `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq, slot_id)
+           VALUES ($1, 'slot', 'pending', $2, 9, $3)`,
+          [entry.deletion, entry.dueAt, SLOT],
+        );
+      });
       await anchor.putDeletion(TENANT, entry);
       const before = await anchor.read(TENANT);
       const e = await restoreTenant(input()).catch((x: unknown) => x);
@@ -288,6 +289,7 @@ describe("restoreTenant", () => {
       const r = await restoreTenant(input());
       expect(r.deletions).toEqual({
         confirmed: [],
+        executed: [],
         cancelled: [],
         marked: [entry.deletion],
         corrected: [],
