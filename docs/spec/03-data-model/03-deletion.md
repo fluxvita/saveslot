@@ -620,7 +620,7 @@ The table above is all the combinations of the five cases of the register (four 
 | Register | In the restored log | Action |
 |---|---|---|
 | `executed` | Has "deletion confirmed", no tombstone | Add the tombstone directly as `system` (reason code `restore_backfill`), without recomputing |
-| `executed` | Not even "deletion confirmed" | Recompute by the definition and physically erase directly, with no grace period |
+| `executed` | Not even "deletion confirmed" | Recompute by the definition and physically erase directly, with no grace period: regenerate "deletion confirmed" as `system` (item reason code `restored_executed`, due at the event's own time), followed in the same transaction by the tombstone (`restore_backfill`); the entry stays `executed`, and before the events are committed the confirmation and position list it records are changed to the newly worked out ones (a re-entry works out the same), which the check after re-applying deletions goes by |
 | `executed` | Has a tombstone | Nothing to do |
 | `pending` | Has "deletion confirmed", pending execution | Execute at the original expiry instant; if it has passed, execute at once |
 | `pending` | None | Regenerate "deletion confirmed" as `system` (recomputed by the definition), keep the expiry instant in the register, and execute at once if it has passed |
