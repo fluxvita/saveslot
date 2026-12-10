@@ -39,6 +39,7 @@ import {
   verifyLog,
   WriteError,
   write,
+  writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
@@ -213,7 +214,7 @@ describe("the range changes, and principal.scope_changed records the whole new s
     expect(r.slots).toEqual([health, ledger].sort());
     expect(r.scopes).toEqual(x.scopes);
     const [ev] = await store.read((tx) => readEvents(tx, before + 1, before + 1));
-    expect(ev?.header).toMatchObject({ type: "principal.scope_changed", v: 1, actor: USER });
+    expect(ev?.header).toMatchObject({ type: "principal.scope_changed", v: 2, actor: USER });
     expect(ev?.blocks.get("principal")).toEqual({
       state: "present",
       value: { principal: x.id, scopes: x.scopes, slots: [health, ledger].sort() },
@@ -629,6 +630,52 @@ describe("replayed, verified and imported with the event", () => {
       expect(file.some((l) => l.includes('"principal.scope_changed"'))).toBe(true);
       const staging = await open("staging");
       await importIntoStaging({ staging, body: bodyOf(file, 999) });
+      const rows = (s: TenantStore) =>
+        s.read(async (tx) => (await tx.query("SELECT * FROM principals ORDER BY id")).rows);
+      expect(await rows(staging)).toEqual(await rows(store));
+    },
+    T,
+  );
+
+  it(
+    "the kernel's export says event format 2 for it (09 §8, §1.7), 1 for a later segment without new shapes, and imports",
+    async () => {
+      const exported = async (afterSeq?: number) => {
+        const lines: string[] = [];
+        await store.read((tx) =>
+          writeExport(
+            tx,
+            {
+              exportedAt: "2026-11-10T08:00:00.000Z",
+              ...(afterSeq === undefined ? {} : { afterSeq }),
+            },
+            async (l) => {
+              lines.push(l.replace(/\n$/, ""));
+            },
+          ),
+        );
+        return lines;
+      };
+      const file = await exportFileOf(store, TENANT);
+      const whole = await exported();
+      expect(JSON.parse(whole[0] as string)).toMatchObject({ event_format: 2 });
+      expect(whole.length).toBe(file.length);
+      // After the last principal.scope_changed: none of its events is of version 2 (or none at all).
+      const last = Number(
+        (
+          await store.read((tx) =>
+            tx.query<{ s: unknown }>(
+              "SELECT max(seq) AS s FROM log_events WHERE type = 'principal.scope_changed'",
+            ),
+          )
+        ).rows[0]?.s,
+      );
+      const later = await exported(last);
+      const kinds = later.slice(1).map((l) => JSON.parse(l).h as { type: string; v: number });
+      expect(kinds.every((h) => h.v === 1)).toBe(true);
+      expect(JSON.parse(later[0] as string)).toMatchObject({ event_format: 1, after: last });
+      const staging = await open("staging-own-export");
+      await importIntoStaging({ staging, body: bodyOf(whole, 999) });
       const rows = (s: TenantStore) =>
         s.read(async (tx) => (await tx.query("SELECT * FROM principals ORDER BY id")).rows);
       expect(await rows(staging)).toEqual(await rows(store));

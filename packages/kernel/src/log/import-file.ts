@@ -7,15 +7,18 @@
 // follow one another in the same body, each continuing where the one before ended. What is checked:
 // - each line is its own JCS text (§8: every line is JCS): no other spacing, line end or key order,
 //   no key twice;
-// - the manifest: export format 1 or 2 and event format 1 in every segment (another is
-//   `unsupported_format`, of kind `newer_version` when above), the keys of their types; format 2
-//   and only it with `slot_deletions`; the first segment starts at the beginning (no
+// - the manifest: export format 1 or 2 and an event format version this kernel knows in every
+//   segment, each segment its own (another is `unsupported_format`, of kind `newer_version` when
+//   above), the keys of their types; format 2 and only it with `slot_deletions`; the first segment
+//   starts at the beginning (no
 //   `after`) and holds at least the genesis event; each later one continues at the previous
 //   segment's `upto`, of the first's tenant ID and a restore count not below the previous one's;
 // - a `target` block's event positions, where numbers, are counts: they go into an index column;
 // - each event header is one of the format (§2.1: its fields, their types, its type's rules)
-//   before anything is computed from it; a known type at a `v` above its versions is
-//   `unsupported_format` of kind `newer_version`;
+//   before anything is computed from it; one a newer kernel wrote (§1.6: a known type at a `v`
+//   above its versions, an unknown type at a `v` above the highest event format version) is
+//   `unsupported_format` of kind `newer_version`; an event's event format version is not above
+//   its segment's manifest's (§8 `event_format`: a file contradicting itself is `unrecognized`);
 // - the header chain across all segments (`HeaderChain`, shared with verify): the first event is
 //   the genesis event, every `prev_hash` is the hash of the previous header's JCS bytes, a `seq`
 //   gap is explained by the `tenant.restored` after it;
@@ -37,7 +40,9 @@
 
 import {
   canonicalize,
+  EVENT_FORMAT,
   type ExportManifest,
+  eventFormatVersion,
   headerCheck,
   type JcsValue,
   type JsonValue,
@@ -205,14 +210,19 @@ function slotDeletionsOk(v: unknown): boolean {
   return true;
 }
 
-/** The manifest of a line, or undefined when the line is not a manifest of format 1 or 2. */
+/**
+ * The manifest of a line, or undefined when the line is not a manifest of export format 1 or 2 and
+ * an event format version this kernel knows (§1.7).
+ */
 function manifestOf(v: Obj): ExportManifest | undefined {
   if (Object.keys(v).some((k) => !MANIFEST_KEYS.has(k))) return undefined;
   const ok =
     (v["saveslot_export"] === 1
       ? v["slot_deletions"] === undefined
       : v["saveslot_export"] === 2 && slotDeletionsOk(v["slot_deletions"])) &&
-    v["event_format"] === 1 &&
+    Number.isSafeInteger(v["event_format"]) &&
+    (v["event_format"] as number) >= 1 &&
+    (v["event_format"] as number) <= EVENT_FORMAT &&
     typeof v["tenant_id"] === "string" &&
     isCount(v["restore_count"]) &&
     (v["after"] === undefined || isSeq(v["after"])) &&
@@ -465,10 +475,10 @@ export class ExportFileReader {
       const ev = v["event_format"];
       const newer =
         (typeof ex === "number" && Number.isSafeInteger(ex) && ex > 2) ||
-        (typeof ev === "number" && Number.isSafeInteger(ev) && ev > 1);
+        (typeof ev === "number" && Number.isSafeInteger(ev) && ev > EVENT_FORMAT);
       throw this.reject(
         "unsupported_format",
-        "not a manifest of export format 1 or 2, event format 1",
+        `not a manifest of export format 1 or 2, event format 1 to ${EVENT_FORMAT}`,
         {
           kind: newer ? "newer_version" : "unrecognized",
         },
@@ -485,8 +495,8 @@ export class ExportFileReader {
       if (m.events === 0) throw this.reject("incomplete", "the first segment holds no event");
       this.first = m;
     } else if (
-      // Each manifest is of export format 1 and event format 1 (above), so a later segment's
-      // formats are the first's; its tenant ID is compared.
+      // Each manifest's formats are ones this kernel knows (above); each segment gives its own
+      // event format (§8 `after`), so only its tenant ID and restore count are compared.
       m.after !== this.segment?.upto ||
       m.tenant_id !== this.first.tenant_id ||
       m.restore_count < (this.segment?.restore_count ?? 0)
@@ -528,6 +538,14 @@ export class ExportFileReader {
       throw this.reject("unsupported_format", "an event header not of the event format", {
         seq,
         kind: shape === "unknown_version" ? "newer_version" : "unrecognized",
+      });
+    }
+    // §8 `event_format`: the manifest covers each event of its segment; an event of a version
+    // above it makes the file contradict itself.
+    const version = eventFormatVersion(h["type"] as string, h["v"]);
+    if (version === undefined || version > (this.segment?.event_format ?? 0)) {
+      throw this.reject("unsupported_format", "an event above its manifest's event format", {
+        seq,
       });
     }
     const text = canonicalize(h as JcsValue);

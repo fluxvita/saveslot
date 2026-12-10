@@ -397,8 +397,8 @@ describe("the restore flow", () => {
       // `laptop`'s range less the slot the restored log lacks is what it had: nothing to put back.
       expect((await principalEvents(restored)).slice(-3)).toEqual([
         { type: "principal.revoked", v: 2, actor: "system", trigger: "restore" },
-        { type: "principal.scope_changed", v: 1, actor: "system", trigger: "restore" },
-        { type: "principal.scope_changed", v: 1, actor: "system", trigger: "restore" },
+        { type: "principal.scope_changed", v: 2, actor: "system", trigger: "restore" },
+        { type: "principal.scope_changed", v: 2, actor: "system", trigger: "restore" },
       ]);
       const c = await connections(restored);
       expect(c.get(watch)?.state).toBe("revoked");

@@ -1,4 +1,4 @@
-import type { JsonValue } from "@fluxvita/saveslot-contract-core";
+import { EVENT_FORMAT, type JsonValue } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import { type BlockState, buildOperation, type NewOperation } from "../log/index.ts";
 import { ApplyError, type ApplyEvent, eventsOf, internalDetailOf, planEvent } from "./apply.ts";
@@ -179,6 +179,22 @@ describe("apply stops, never skips", () => {
     for (const v of [0, "2"]) {
       expect(reason({ ...ev, header: { ...ev.header, v } })).toMatch(
         /^invalid @2: apply stopped at seq 2: invalid event: header\.v: unknown format version/,
+      );
+    }
+  });
+
+  it("on an unknown type at a v above the highest event format version: unknown_version, by type and v only (09 §1.6)", () => {
+    const ev = event("principal.revoked", { ctx, principal: { principal: CONN } });
+    const later = { ...ev.header, type: "principal.suspended", v: EVENT_FORMAT + 1 };
+    expect(reason({ ...ev, header: later })).toBe(
+      `unknown_version @2: apply stopped at seq 2: unknown format version ${EVENT_FORMAT + 1}`,
+    );
+    // A header field this kernel does not have: a newer version may have added it.
+    expect(reason({ ...ev, header: { ...later, note: "x" } })).toMatch(/^unknown_version @2: /);
+    // A made-up type at a v no newer kernel would give it: an invalid event, as a damaged log.
+    for (const v of [1, EVENT_FORMAT, String(EVENT_FORMAT + 1)]) {
+      expect(reason({ ...ev, header: { ...later, v } })).toMatch(
+        /^invalid @2: apply stopped at seq 2: invalid event: header\.type: unknown event type/,
       );
     }
   });

@@ -213,7 +213,7 @@ export async function reapplyConnectionState(
           ctx,
           principal: {
             principal: logged.id,
-            // At `v` = 1 scopes stay as issued: the restored log's (09 §5.3).
+            // At `v` = 2 scopes stay as issued: the restored log's (09 §5.3).
             scopes: [...logged.scopes],
             ...(target === undefined ? {} : { slots: target }),
           },

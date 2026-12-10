@@ -94,7 +94,7 @@
 - 版本定下后不能再改，靠固定副本守：每个已发布的版本，在测试里留一份它的 (类型, `v`) 集合的固定副本，守护测试要求表里这个版本的集合与副本完全相同。只比表与 `FORMAT_VERSIONS` 分不出 0.4.0 之后加的 `v` 是否被错归进版本 2。0.4.0 发布时加上版本 2 的副本（版本 1 的副本现在就加，取自 `v0.3.0`）。
 - 写 `principal.scope_changed` 的 `v` = 2，`FORMAT_VERSIONS` 里它只有 2。
 - 导出算覆盖版本写进清单；导入按版本 ≤ 内核认识的最高版本收清单，去掉各段 `event_format` 相同的要求（服务一处，CLI 发送前核对各段的 `checkSegments` 一处），核对事件不超出清单。
-- `parseEvent` / `headerCheck`：不认识的类型、头合法、`v` 高于最高事件格式版本，返回 `unknown_version`；`apply` 的停止原因、`verify --replay` 与导入的 `kind` 随之。
+- `parseEvent` / `headerCheck`：不认识的类型只看 `type` 与 `v`：`type` 是字符串、`v` 是整数且高于最高事件格式版本，返回 `unknown_version`；`apply` 的停止原因、`verify --replay` 与导入的 `kind` 随之。
 - 测试：三条验收各一个固定用例（新类型的导出被只认识版本 1 的内核拒绝，报 `newer_version`；对拍报版本不认识；编的类型 `v` = 1 仍不合法），外加清单低于事件、续传各段版本不同两个用例。
 
 ## 什么时候重新考虑

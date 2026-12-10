@@ -323,7 +323,7 @@ export async function changeConnectionSlots(
         ? kept === slots
         : kept.length === slots.length && kept.every((s, i) => s === slots[i]);
     if (same) return noteEffect(record(row), { effect: "none" });
-    // At `v` = 1 the scopes stay: the current ones, written in full (09 §5.3).
+    // At `v` = 2 the scopes stay: the current ones, written in full (09 §5.3).
     const scopes = JSON.parse(row.scopes ?? "[]") as Scope[];
     await anchor.putPrincipal(
       ctx.tenant as TenantId,

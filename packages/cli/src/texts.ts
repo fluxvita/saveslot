@@ -784,8 +784,8 @@ export const TEXTS = {
   ),
   importOtherTenant: (n: number) =>
     s(`file ${n} is an export of another tenant than the first file`),
-  importOtherExport: (n: number) =>
-    s(`file ${n} is of another event format or restore count than the first file`),
+  importOtherRestoreCount: (n: number) =>
+    s(`file ${n} is of another restore count than the first file`),
   importSegmentOrder: (n: number) =>
     s(
       `file ${n} does not go on where the file before it ends: give the files in order, none missing`,

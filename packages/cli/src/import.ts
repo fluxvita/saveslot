@@ -146,9 +146,10 @@ async function manifestOf(
 
 /**
  * The files' manifests checked against each other, by the manifests' own fields only, as the service
- * checks them again (`import_rejected`: `not_from_start`, `segment_order`): one tenant, one event
- * format and restore count; the first from the start, each next one going on where the one before
- * ended. What does not fit: a usage error naming the file, nothing sent.
+ * checks them again (`import_rejected`: `not_from_start`, `segment_order`): one tenant and restore
+ * count; the first from the start, each next one going on where the one before ended. Each file
+ * gives its own event format (09-event-format §8 `after`): the service checks each. What does not
+ * fit: a usage error naming the file, nothing sent.
  */
 function checkSegments(ms: readonly ExportHeader[]): void {
   const [first] = ms as [ExportHeader];
@@ -160,8 +161,8 @@ function checkSegments(ms: readonly ExportHeader[]): void {
     const before = ms[k - 1] as ExportHeader;
     const file = k + 1;
     if (m.tenant_id !== first.tenant_id) throw new UsageError(TEXTS.importOtherTenant(file));
-    if (m.event_format !== first.event_format || m.restore_count !== first.restore_count) {
-      throw new UsageError(TEXTS.importOtherExport(file));
+    if (m.restore_count !== first.restore_count) {
+      throw new UsageError(TEXTS.importOtherRestoreCount(file));
     }
     if ((m.after ?? 0) !== before.upto) throw new UsageError(TEXTS.importSegmentOrder(file));
   }
