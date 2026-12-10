@@ -965,7 +965,6 @@ function invalid(field: string, message: string): SaveslotError {
   return new SaveslotError("invalid_config", message, { details: { field } });
 }
 
-/** A refusal of a draft for its `labels`: a service that does not take the key. */
 /** `schema_mismatch`: what the slot lacks or has otherwise, that `init` does not add. */
 function mismatch(slot: string, problems: readonly Record<string, unknown>[]): SaveslotError {
   return new SaveslotError(
@@ -984,6 +983,7 @@ function changedMeanwhile(err: unknown): boolean {
   return err.code === "invalid_argument" && err.details?.["reason"] === "no_change";
 }
 
+/** A refusal of a draft for its `labels`: a service that does not take the key. */
 function refusesLabels(err: unknown): boolean {
   if (!(err instanceof SaveslotError) || err.code !== "invalid_argument") return false;
   // An unknown key, not a label refused for its value: a service that keeps labels and refuses one

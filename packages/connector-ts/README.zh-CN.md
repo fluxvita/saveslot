@@ -338,7 +338,7 @@ schema.addSlot("rides", "Asia/Shanghai").addTable({
 | connector-core | 直接生效 | 直接生效 | 直接生效 |
 | 服务本身 | 直接生效 | 直接生效 | 等用户确认：确认后这张表带着新字段重建 |
 
-草稿要等用户确认时，`init` 照样成功：`pending`（也可以读 `pending` 属性）给出这份草稿和它要加东西的表。草稿生效之前这些表不写，`write` 和 `revoke` 写它们时以 `schema_pending` 拒绝，其他表照常写。再调一次 `init()` 就能知道结果：它重新读 slot，不重发草稿，草稿生效后给出 `pending: null`。进程重启后会重发草稿，新草稿取代正在等确认的那份。
+草稿要等用户确认时，`init` 照样成功：`pending`（也可以读 `pending` 属性）给出这份草稿和它要加东西的表。草稿生效之前这些表不写，`write` 和 `revoke` 写它们时以 `schema_pending` 拒绝，其他表照常写。再调一次 `init()` 就能知道结果：它重新读 slot，不重发草稿，草稿生效后给出 `pending: null`。进程重启后会重发草稿，新草稿取代正在等确认的那份。这一版不区分用户拒绝了的草稿和还在等的草稿：同一个进程里 `init()` 既不重发，也不说它被拒绝了，它的表一直回 `schema_pending`，直到进程重启；重启后会重发草稿，也就是再问用户一次。
 
 `init` 成功之前，其他方法都以 `not_initialized` 拒绝。
 

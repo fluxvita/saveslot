@@ -338,7 +338,7 @@ Nothing else is changed in a slot that exists. A required field the slot lacks, 
 | connector-core | Applied | Applied | Applied |
 | The service | Applied | Applied | Waits for the user's confirmation: the table is rebuilt with the field once they confirm |
 
-When the draft waits for the user, `init` still succeeds: `pending` (also the `pending` property) names the draft and the tables it adds to. Those tables are not written to until it applies, `write` and `revoke` reject with `schema_pending` for them, and the other tables are written as usual. Call `init()` again to find out: it reads the slot again without sending the draft again, and gives `pending: null` once it applied. A process started again sends the draft again, which takes the place of the one waiting.
+When the draft waits for the user, `init` still succeeds: `pending` (also the `pending` property) names the draft and the tables it adds to. Those tables are not written to until it applies, `write` and `revoke` reject with `schema_pending` for them, and the other tables are written as usual. Call `init()` again to find out: it reads the slot again without sending the draft again, and gives `pending: null` once it applied. A process started again sends the draft again, which takes the place of the one waiting. A draft the user rejects is not told apart from one still waiting in this version: in the same process `init()` neither sends it again nor says it was rejected, and its tables answer `schema_pending` until the process is started again, which sends the draft again and so asks the user again.
 
 Every other method rejects with `not_initialized` until `init` has succeeded.
 
