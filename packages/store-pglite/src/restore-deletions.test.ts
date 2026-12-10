@@ -788,6 +788,45 @@ describe("an executed deletion the backup has not executed", () => {
   );
 
   it(
+    "a position outside the confirmation still holding content after the tombstone: refused before anything changes",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const other = await said("lunch was 12");
+      const pendingOne = await confirmed([lunch]);
+      const b = await backup();
+      const entry = await executed(pendingOne);
+      const store = await putBack(b);
+      // The entry lists one more position, outside the confirmation the backup has: the tombstone
+      // step 4 appends does not clear it (a registry no timeline of this version leaves; held as
+      // 02 §8 checks it, on the log the trial leaves).
+      const held = await store.read(
+        async (tx) =>
+          (
+            await tx.query<{ seq: unknown }>("SELECT seq FROM sources WHERE source_id = $1", [
+              other,
+            ])
+          ).rows[0]?.seq,
+      );
+      await anchor.putDeletion(TENANT, {
+        ...entry,
+        positions: [...entry.positions, { seq: Number(held), path: "text" }] as never,
+      });
+      const before = await anchor.read(TENANT);
+      const e = await restore(store).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RestoreError);
+      expect(e).toMatchObject({
+        code: "positions_not_cleared",
+        deletions: [entry.deletion],
+        beforeWriting: true,
+      });
+      expect(await anchor.read(TENANT)).toEqual(before);
+      expect((await store.read((tx) => readTail(tx)))?.seq).toBe(b);
+      expect(await lunches(store)).toEqual(["lunch was 12"]);
+    },
+    T,
+  );
+
+  it(
     "a mark an earlier restore left on the entry: dropped when it is carried out again",
     async () => {
       const lunch = await said("lunch was 45");
