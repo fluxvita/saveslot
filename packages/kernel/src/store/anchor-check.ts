@@ -59,7 +59,7 @@ export function entryProblem(v: unknown): string | undefined {
   const k = keysProblem(
     v,
     ["deletion", "kind", "state", "dueAt", "confirmedSeq", "sources", "positions"],
-    ["absentAtRestore"],
+    ["absentAtRestore", "confirmedAtRestore"],
   );
   if (k !== undefined) return k;
   if (!isName(v["deletion"])) return "deletion";
@@ -77,6 +77,9 @@ export function entryProblem(v: unknown): string | undefined {
     if (pp !== undefined) return `positions[${i}]: ${pp}`;
   }
   // A restore count: every restore raises it from 0, so the one a mark names is at least 1.
+  if (Object.hasOwn(v, "confirmedAtRestore") && !isSeq(v["confirmedAtRestore"])) {
+    return "confirmedAtRestore";
+  }
   if (Object.hasOwn(v, "absentAtRestore") && !isSeq(v["absentAtRestore"])) {
     return "absentAtRestore";
   }
@@ -166,6 +169,7 @@ export function copyEntry(e: DeletionEntry): DeletionEntry {
     sources: [...e.sources],
     positions: e.positions.map((p): BlockPosition => ({ seq: p.seq, path: p.path })),
     ...(e.absentAtRestore !== undefined ? { absentAtRestore: e.absentAtRestore } : {}),
+    ...(e.confirmedAtRestore !== undefined ? { confirmedAtRestore: e.confirmedAtRestore } : {}),
   };
 }
 

@@ -148,6 +148,22 @@ export function anchorStoreConformance(
         expect(first).not.toHaveProperty("absentAtRestore");
       });
 
+      it("keeps the restore that confirmed an intent entry again, across a reopen, and drops it when replaced without", async () => {
+        const subject = await make();
+        let { store } = subject;
+        const marked = deletionEntry(1, { state: "intent", confirmedAtRestore: 2 });
+        await store.putDeletion(TENANT, marked);
+        expect((await store.read(TENANT)).deletions).toEqual([marked]);
+        if (subject.reopen !== undefined) {
+          store = await subject.reopen();
+          expect((await store.read(TENANT)).deletions).toEqual([marked]);
+        }
+        await store.putDeletion(TENANT, deletionEntry(1, { state: "pending" }));
+        const [first] = (await store.read(TENANT)).deletions;
+        expect(first).toEqual(deletionEntry(1, { state: "pending" }));
+        expect(first).not.toHaveProperty("confirmedAtRestore");
+      });
+
       it("removes an entry, and does nothing for an ID not there", async () => {
         const { store } = await make();
         await store.putDeletion(TENANT, deletionEntry(1));
@@ -171,6 +187,8 @@ export function anchorStoreConformance(
         ["a mark with a restore count of 0", { absentAtRestore: 0 }],
         ["a mark with a fractional restore count", { absentAtRestore: 1.5 }],
         ["a mark that is not a number", { absentAtRestore: "2" }],
+        ["a confirming restore of count 0", { confirmedAtRestore: 0 }],
+        ["a confirming restore that is not a number", { confirmedAtRestore: "1" }],
         ["an extra key", "extra"],
       ])("refuses an entry with %s and stores nothing", async (_, patch) => {
         const { store } = await make();

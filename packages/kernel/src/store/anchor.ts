@@ -68,6 +68,13 @@ export interface DeletionEntry {
    * other entry.
    */
   readonly absentAtRestore?: number;
+  /**
+   * The restore that wrote this entry while confirming an `intent` entry again (03-deletion
+   * «恢复流程里以登记为准，补日志»): its restore count, with the due time it gave. A re-entry of the same
+   * restore keeps that due time while it has not passed. Written only by the restore flow, and gone
+   * once the entry is `pending`.
+   */
+  readonly confirmedAtRestore?: number;
 }
 
 /** A connection instance's state, as `principals` has it. */

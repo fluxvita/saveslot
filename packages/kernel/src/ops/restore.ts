@@ -293,7 +293,6 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
     tenant: o.tenant,
     now: o.now,
     restoreCount: event.restoreCount,
-    restoredAt: event.at,
   }).catch((e: unknown) => {
     // The marker stays: the tenant does not serve, and running the flow again re-enters here.
     if (e instanceof RestoreDeletionsError) {

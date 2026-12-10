@@ -206,13 +206,13 @@ export interface DeletionsReapplied {
 
 /** The entry as written with no mark: a mark holds only for the rows that write it. */
 function unmarked(e: DeletionEntry): DeletionEntry {
-  const { absentAtRestore: _, ...rest } = e;
+  const { absentAtRestore: _, confirmedAtRestore: __, ...rest } = e;
   return rest;
 }
 
 /**
  * Step 4 of the restore flow: the registry's entries made up in the log (module comment), with
- * `restoreCount` the count of this restore's `tenant.restored` and `restoredAt` its recorded time.
+ * `restoreCount` the count of this restore's `tenant.restored`.
  * Throws `RestoreDeletionsError` for a combination no timeline leaves, for an executed deletion the
  * restored log has not executed, and for an executed deletion's content still in the log; the
  * marker stays, the tenant does not serve.
@@ -223,7 +223,6 @@ export async function reapplyDeletions(o: {
   readonly tenant: TenantId;
   readonly now: Instant;
   readonly restoreCount: number;
-  readonly restoredAt: Instant;
 }): Promise<DeletionsReapplied> {
   const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
   for (const kind of ["impossible", "not_implemented"] as const) {
@@ -321,19 +320,23 @@ async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | u
 }
 
 /**
- * The due time a confirmation worked out again gets: for an `intent` entry a new grace period from
- * `from`, the recorded time of this restore's `tenant.restored`. A re-entry after the registry was
- * written and before the event committed finds the same `tenant.restored`, so it writes the due
- * time the registry already has (03-deletion «到期时刻以登记里记下的为准»), whenever it runs.
+ * The due time a confirmation worked out again gets. A `pending` entry keeps its own. An `intent`
+ * entry gets a new grace period from `now`, the moment this restore writes it, unless this restore
+ * (`restoreCount`) wrote it already: a re-entry then keeps the due time the registry holds
+ * (03-deletion «到期时刻以登记里记下的为准»), whatever the log holds by then, and only one already past
+ * is given a new grace period from `now`, so that the confirmation is never appended overdue.
  */
 const dueAtOf = (
   entry: DeletionEntry,
   origin: "restored_unconfirmed" | "restored_pending",
-  from: Instant,
-): DeletionEntry["dueAt"] =>
-  origin === "restored_unconfirmed"
-    ? (new Date(Date.parse(from) + GRACE_MS).toISOString() as DeletionEntry["dueAt"])
-    : entry.dueAt;
+  now: Instant,
+  restoreCount: number | undefined,
+): DeletionEntry["dueAt"] => {
+  if (origin === "restored_pending") return entry.dueAt;
+  const ours = restoreCount !== undefined && entry.confirmedAtRestore === restoreCount;
+  if (ours && Date.parse(entry.dueAt) > Date.parse(now)) return entry.dueAt;
+  return new Date(Date.parse(now) + GRACE_MS).toISOString() as DeletionEntry["dueAt"];
+};
 
 /**
  * The confirmation the restored log lacks, worked out again (`planAgain`) and appended as
@@ -346,12 +349,12 @@ async function confirmAgain(
     readonly anchor: AnchorStore;
     readonly tenant: TenantId;
     readonly now: Instant;
-    readonly restoredAt: Instant;
+    readonly restoreCount: number;
   },
   entry: DeletionEntry,
   origin: "restored_unconfirmed" | "restored_pending",
 ): Promise<void> {
-  const dueAt = dueAtOf(entry, origin, o.restoredAt);
+  const dueAt = dueAtOf(entry, origin, o.now, o.restoreCount);
   const written = await o.store.write(async (tx) => {
     const plan = await planAgain(tx, entry);
     if (plan === undefined) return undefined;
@@ -360,6 +363,7 @@ async function confirmAgain(
       dueAt,
       confirmedSeq: plan.self,
       positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
+      ...(origin === "restored_unconfirmed" ? { confirmedAtRestore: o.restoreCount } : {}),
     };
     await o.anchor.putDeletion(o.tenant, next);
     await appendDeletion(tx, plan, {
@@ -375,7 +379,7 @@ async function confirmAgain(
   // Committed: an `intent` entry is pending now. A failure here is left to the re-entry, which
   // finds `intent` × pending and does the same.
   if (written !== undefined && written.state === "intent") {
-    await o.anchor.putDeletion(o.tenant, { ...written, state: "pending" });
+    await o.anchor.putDeletion(o.tenant, unmarked({ ...written, state: "pending" }));
   }
 }
 
@@ -417,7 +421,7 @@ export async function trialDeletions(o: {
             if (plan === undefined) continue;
             await appendDeletion(tx, plan, {
               id: entry.deletion,
-              dueAt: dueAtOf(entry, row.step.origin, o.now),
+              dueAt: dueAtOf(entry, row.step.origin, o.now, undefined),
               actor: "system",
               now: o.now,
               origin: row.step.origin,
