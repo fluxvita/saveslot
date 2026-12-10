@@ -1,4 +1,4 @@
-// The log's rows are inserted a batch to a statement (#405): a write whose second batch fails leaves
+// The log's rows are inserted a batch to a statement: a write whose second batch fails leaves
 // none of the first, the transaction rolled back whole (02-architecture §7: a write is one
 // transaction). The failure is injected at the second `INSERT INTO log_content` of the write.
 // Fictional names and values.

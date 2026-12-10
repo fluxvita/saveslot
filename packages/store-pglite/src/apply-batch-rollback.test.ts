@@ -1,4 +1,4 @@
-// apply's rows of a change are inserted a batch to a statement (#405): a write whose second such
+// apply's rows of a change are inserted a batch to a statement: a write whose second such
 // statement fails leaves none of the first, the transaction rolled back whole (02-architecture §7:
 // a write is one transaction). The failure is injected at the second `INSERT INTO base_sources` of
 // the write, after the first row's business, version and source rows are in.

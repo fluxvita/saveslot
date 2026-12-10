@@ -484,6 +484,11 @@ export type Change =
       readonly row_id: string;
       readonly table_id: string;
       readonly seq: Seq;
+      /**
+       * The row's ID was allocated by this write, its reads skipped (`FreshRows`): inserted, never
+       * replacing an entry, so an ID that has an origin fails the transaction.
+       */
+      readonly fresh?: true;
     }
   /**
    * A timeless table's row: its `last_ver` set again from its version table, after its cells

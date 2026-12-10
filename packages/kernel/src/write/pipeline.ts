@@ -2032,6 +2032,8 @@ async function writeIn(
   };
 
   const rows = new Map<string, RowWork>();
+  // The rows and entities this request allocated IDs for: applied without reading them.
+  const fresh = new Set<string>();
   // The rows pending deletions affect, read when an `undo` first asks.
   let pendingTargets: PendingTargets | undefined;
   /** The flagged items this request opens, their entries settled at its end (./flagged.ts). */
@@ -2435,6 +2437,7 @@ async function writeIn(
       work = isNew
         ? { ctx, events: [], state: emptyState(shape), createdHere: false, items: [] }
         : await loadRow(tx, ctx, param);
+      if (isNew) fresh.add(id);
       rows.set(id, work);
     }
     // A key added to a row (04-write-and-read «给没有来源键的行补键»): the row holds it already
@@ -3408,6 +3411,7 @@ async function writeIn(
       events: [head, ...sources, ...opEvents],
       schema: slot.compiled,
       newPartitionId: () => input.newId("partition") as PartitionId,
+      fresh,
     });
   } catch (e) {
     // The events do not fit the state they are applied to: an internal error, without their content.

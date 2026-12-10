@@ -70,7 +70,7 @@ function valueIn(v: FieldValue): ValueOut {
 
 import { slotVersions } from "../apply/shapes.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
-import { rowVer, versionOps } from "../store/version-ops.ts";
+import { eachRowsCells, rowVer } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
 import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
 import { namedAsWritten } from "./named-as-written.ts";
@@ -78,9 +78,6 @@ import { tableShape } from "./plan.ts";
 import { eventsAt, rowEvents } from "./reads.ts";
 import { decodeRecords, type StoredEvent } from "./record.ts";
 import { recordsInShape } from "./switched.ts";
-
-/** The versions of a version-table row `v` (../store/version-ops.ts). */
-const VER_AT = (physical: string) => versionOps("v", physical, "$2");
 
 export type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "noop";
 
@@ -771,20 +768,27 @@ async function valuedBeforeSeq(
 }
 
 /** The row's version (01-objects «版本标记») as of operation `op`. */
-async function verAsOf(
+async function versAsOf(
   tx: ReadTx,
   table: CompiledBaseTable,
-  row: string,
+  rows: readonly string[],
   op: OpNumber,
   restoreCount: number,
-): Promise<string | undefined> {
-  const r = await tx.query<{ v: unknown }>(
-    `SELECT ${rowVer("v", table.physical.table, "$1", "$2")} AS v FROM "${table.physical.table}__ver" v
-     WHERE v.row_id = $1 AND ${VER_AT(table.physical.table).where}`,
-    [row, op],
+): Promise<Map<string, string | undefined>> {
+  // Each row's version as of `op`, as one row's would be read (its cells that give a version up to
+  // `op`, and its deletions): one statement for all of them.
+  const physical = table.physical.table;
+  const r = await tx.query<{ id: string; v: unknown }>(
+    `SELECT u.id, ${rowVer("v", physical, "u.id", "$2")} AS v
+     FROM ${eachRowsCells("$1", `"${physical}__ver"`, physical, "$2")} GROUP BY u.id`,
+    [rows, op] as never,
   );
-  const v = r.rows[0]?.v;
-  return v === null || v === undefined ? undefined : `v${Number(v)}.${restoreCount}`;
+  return new Map(
+    r.rows.map((x) => [
+      x.id,
+      x.v === null || x.v === undefined ? undefined : `v${Number(x.v)}.${restoreCount}`,
+    ]),
+  );
 }
 
 /** The operation numbers of events, and the actors of operations. */
@@ -894,6 +898,22 @@ export async function readReceipt(
   let unrecordedLeftOut = false;
   let byExternalKey = false;
   const ops: OpReceipt[] = [];
+  // The targets' versions as of this operation, read a table at a time.
+  const verOf = new Map<string, string | undefined>();
+  const targetsOf = new Map<string, { table: CompiledBaseTable; rows: Set<string> }>();
+  for (let i = 0; i < request.op_count; i++) {
+    const t = (resolved ? bases[i]?.blocks["target"] : head[`ops/${i}/target`]) as
+      | { table: string; row?: string; entity?: string }
+      | undefined;
+    if (t === undefined) continue;
+    const table = tableOf(t.table);
+    const g = targetsOf.get(t.table) ?? { table, rows: new Set<string>() };
+    g.rows.add((t.row ?? t.entity) as string);
+    targetsOf.set(t.table, g);
+  }
+  for (const [id, g] of targetsOf)
+    for (const [row, v] of await versAsOf(tx, g.table, [...g.rows], op, o.restoreCount))
+      verOf.set(`${id}/${row}`, v);
   for (let i = 0; i < request.op_count; i++) {
     // No target: a write by key that entered no event (09 §4.2): the pipeline's, or its index.
     if (!resolved && head[`ops/${i}/target`] === undefined) {
@@ -929,7 +949,7 @@ export async function readReceipt(
       : bases.find((b) => (b.blocks["target"] as { op_index: number }).op_index === i);
     // By field name, built as entries: a name like `__proto__` stays a key of its own.
     const fields = new Map<string, FieldResult | StatePart[]>();
-    const rowVer = await verAsOf(tx, table, rowId, op, o.restoreCount);
+    const rowVer = verOf.get(`${t.table}/${rowId}`);
     // The op carried (or was given) a version that was not the row's current one when it was
     // written: what of it applied met no conflict, and is merged (04-contract §5.4 «判定与回执»,
     // 「applied」). "Current" is what the write recorded (09 §5.2 `ver.current`), judged once
