@@ -131,8 +131,22 @@ const runServer = async (o: RunServerOptions) => {
   return tmp.track(`the server on port ${s.address.port}`, s);
 };
 
-/** A server tenant's database is a directory of the test backend; `gate` holds an open back. */
-function tenants(gate?: { opened?: () => void; release?: Promise<void> }) {
+/**
+ * Holds a tenant storage's opening or closing back: `opened` told and `release` awaited before an
+ * open; `closing` awaited before a close, `closed` told after it.
+ */
+interface Gate {
+  opened?: () => void;
+  release?: Promise<void>;
+  closing?: Promise<void>;
+  closed?: () => void;
+}
+
+/**
+ * A server tenant's database is a directory of the test backend; `gate` holds an open or a close
+ * back.
+ */
+function tenants(gate?: Gate) {
   const dir = join(root, `tenants${n++}`);
   let closed = 0;
   /** Every tenant storage opened, latest last. */
@@ -152,8 +166,10 @@ function tenants(gate?: { opened?: () => void; release?: Promise<void> }) {
         `the tenant database ${ref.database}`,
         Object.assign(s, {
           close: async () => {
+            await gate?.closing;
             closed++;
             await close();
+            gate?.closed?.();
           },
         }),
       );
@@ -3068,10 +3084,7 @@ describe("runServer: closing in three steps", () => {
 
 describe("runServer: at most SAVESLOT_TENANT_CONNECTIONS tenants open", () => {
   /** A server allowing one open tenant, with two users; `gate` holds a tenant's opening back. */
-  async function oneTenantServer(
-    gate: { opened?: () => void; release?: Promise<void> },
-    openWaitMs = 300,
-  ) {
+  async function oneTenantServer(gate: Gate, openWaitMs = 300) {
     const c = await controlDb();
     const t = tenants(gate);
     const cfg = config({ tenants: { maxOpen: 1, idleSeconds: 300 } });
@@ -3131,7 +3144,7 @@ describe("runServer: at most SAVESLOT_TENANT_CONNECTIONS tenants open", () => {
       const held = new Promise<void>((r) => {
         release = r;
       });
-      const gate: { opened?: () => void; release?: Promise<void> } = {};
+      const gate: Gate = {};
       const { s, first, second, warned } = await oneTenantServer(gate);
       gate.opened = opened;
       gate.release = held;
@@ -3163,7 +3176,26 @@ describe("runServer: at most SAVESLOT_TENANT_CONNECTIONS tenants open", () => {
       expect(warned).toContain("tenant_pool_full");
       release();
       expect((await pending).status).toBe(200);
-      // The first user's tenant idle now: it is closed for the second's.
+      // The first user's tenant idle now: it is closed for the second's. Its closing is held until
+      // the second user's wait for a place is over, so that the wait never depends on how long a
+      // close takes (on a loaded runner it took longer than the 300 ms wait): busy again, then,
+      // once the first tenant is closed, answered.
+      let letClose!: () => void;
+      gate.closing = new Promise<void>((r) => {
+        letClose = r;
+      });
+      const closedNow = new Promise<void>((r) => {
+        gate.closed = r;
+      });
+      const waited = await send(s, {
+        path: "/v1/slots",
+        headers: { authorization: `Bearer ${second}` },
+      });
+      expect([waited.status, JSON.parse(waited.body).error?.reason]).toEqual([503, "busy"]);
+      letClose();
+      await closedNow;
+      delete gate.closing;
+      delete gate.closed;
       expect(
         (await send(s, { path: "/v1/slots", headers: { authorization: `Bearer ${second}` } }))
           .status,
