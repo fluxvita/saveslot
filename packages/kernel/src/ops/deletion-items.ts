@@ -48,6 +48,46 @@ export interface LogItem {
 const unitIn = (u: readonly string[] | undefined): Unit =>
   u === undefined || u[0] === "existence" ? "existence" : { fields: u as FieldId[] };
 
+/** The item events that give an item's `current`, `previous` and `impact` groups, each whole. */
+const GIVES_GROUPS: ReadonlySet<string> = new Set([
+  "item.created",
+  "item.merged",
+  "item.refreshed",
+]);
+
+/**
+ * The entry blocks item `id` uses now, by `"<seq> <path>"`: its candidates, each by its index as
+ * last given (not those a refresh dropped); and its previous values, current values and impact,
+ * each group as the latest event giving it gave it. Those groups are given whole every time, zero
+ * blocks an empty group (09-event-format «item.refreshed»), so a block an earlier event gave and a
+ * later one did not is no longer in use.
+ */
+export function entryBlocksInUse(
+  id: string,
+  events: readonly StoredEvent[],
+  dropped: ReadonlySet<number>,
+): string[] {
+  const candidates = new Map<string, Seq>();
+  const groups = new Map<string, string[]>();
+  for (const e of events) {
+    if (!e.header.type.startsWith("item.")) continue;
+    if ((e.blocks["target"] as { item?: string } | undefined)?.item !== id) continue;
+    const given = new Map<string, string[]>();
+    for (const p of Object.keys(e.blocks)) {
+      const m = /^(candidates|previous|current|impact)\/(\d+)$/.exec(p);
+      if (m === null) continue;
+      if (m[1] === "candidates") {
+        if (!dropped.has(Number(m[2]))) candidates.set(p, e.header.seq);
+        continue;
+      }
+      given.set(m[1] as string, [...(given.get(m[1] as string) ?? []), `${e.header.seq} ${p}`]);
+    }
+    if (GIVES_GROUPS.has(e.header.type))
+      for (const g of ["previous", "current", "impact"]) groups.set(g, given.get(g) ?? []);
+  }
+  return [...[...candidates].map(([p, seq]) => `${seq} ${p}`), ...[...groups.values()].flat()];
+}
+
 /** The targets a candidate block names: a field, or existence. */
 export function candidateTargets(block: Readonly<Record<string, unknown>>): Target[] {
   const items = (block["items"] as { field?: FieldId; existence?: number }[] | undefined) ?? [];
@@ -502,6 +542,8 @@ export function cancellationItemEventsOf(input: {
   readonly opOf: (seq: Seq) => number | undefined;
   /** As `itemEventsOf`'s: the undos and revokes whose items list what they would remove. */
   readonly removes?: ReadonlySet<number>;
+  /** The blocks the other pending deletions list, by `"<seq> <path>"`. */
+  readonly listed?: ReadonlySet<string>;
 }): CancellationItemsOut {
   const { layer, after, self } = input;
   if (layer.opened.length > 0) {
@@ -518,6 +560,16 @@ export function cancellationItemEventsOf(input: {
     if (x === undefined) {
       throw new WriteError("internal", "a cancellation restoring an item the row does not hold", {
         reason: "inconsistent",
+      });
+    }
+    // An item restored one of whose entries in use another pending deletion lists: carried out,
+    // that deletion clears it and leaves the item open without it. Its entries would need giving
+    // again on the item restored, which this version does not do (07-scope «Cancelling a deletion
+    // provided from 0.4.0 on»).
+    if (entryBlocksInUse(id, input.events, x.dropped).some((b) => input.listed?.has(b) === true)) {
+      throw notCancelled("restoring an item whose entries another pending deletion lists", {
+        kind: "items_restored",
+        item: id,
       });
     }
     for (const [k, block] of x.candidates) {

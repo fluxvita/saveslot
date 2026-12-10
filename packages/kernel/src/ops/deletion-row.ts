@@ -117,6 +117,8 @@ export interface RowInputs {
   readonly cancelling?: {
     readonly cancelledGave: readonly Restatement[];
     readonly fromCancelled: ReadonlySet<string>;
+    /** The blocks the other pending deletions list, by `"<seq> <path>"`. */
+    readonly listed: ReadonlySet<string>;
   };
 }
 
@@ -232,7 +234,7 @@ export function rowInputs(
     keptEffective,
     touchedBy,
     ...(cancelling !== undefined
-      ? { cancelling: cancellingOf(decoded, byId, cancelling, onRow) }
+      ? { cancelling: { ...cancellingOf(decoded, byId, cancelling, onRow), listed: unreadable } }
       : {}),
   };
 }
@@ -243,7 +245,7 @@ function cancellingOf(
   byId: ReadonlyMap<string, PriorDeletion>,
   id: string,
   onRow: (r: readonly Restatement[]) => Restatement[],
-): NonNullable<RowInputs["cancelling"]> {
+): Omit<NonNullable<RowInputs["cancelling"]>, "listed"> {
   const item = (r: Restatement) => `${r.item.event}/${r.item.target}/${r.item.k}`;
   const cancelledBefore = (r: DeletionRecord) =>
     r.id === id || byId.get(r.id)?.state === "cancelled";

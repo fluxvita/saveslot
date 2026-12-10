@@ -1,15 +1,15 @@
-// A cancellation bringing back an item whose last restatement another pending deletion lists
-// (09 §5.9, "Which items are restated", 1; 03-deletion «撤回与宽限期»). A state entity: an insert
-// (#A), an interval revoke at the insert's version, a write over part of it at the same version (a
-// candidate: the revoke came after the version it saw), and another write. D3 deletes the insert's
-// words and restates the candidate as in effect; D1 deletes the candidate's words; D0 deletes the
-// revoke's and lists D3's restatement of the candidate, which it does not give again (the
-// candidate is D1's to delete). D1 cancelled brings the candidate back, in effect. Once D0 is
-// carried out, D3's restatement is read no more: the cancellation gives the item again, and a
-// replay from an empty storage gives the live tables, before and after D3 and D0 are carried out.
-// With D0 cancelled first, its list no longer counts (09 §5.9 `deletion.cancelled`): D3's
-// restatement is readable again and already gives the candidate as the replay does, so D1's
-// cancellation restates nothing for it. Fictional names.
+// A cancellation bringing back an item, its conflict item with it, while another pending deletion
+// lists entries that item uses (07-scope «Cancelling a deletion provided from 0.4.0 on»:
+// `items_restored`). A state entity: an insert (#A), an interval revoke at the insert's version, a
+// write over part of it at the same version (a candidate: the revoke came after the version it
+// saw), and another write. D3 deletes the insert's words and restates the candidate as in effect;
+// D1 deletes the candidate's words; D0 deletes the revoke's. D0 and D3, pending, list entries the
+// conflict item uses (its previous value as the merge gave it, its current values and impact as the
+// refresh gave them), the item closed then. Cancelling D1 would put the item back open; carried out,
+// D0 and D3 would clear those entries and leave the open item without them. This version does not
+// give a restored item's entries again: the cancellation is refused whole. With D0 cancelled first,
+// D3 lists no entry the item uses now (the refresh no longer gives the previous value it lists),
+// and the cancellation goes through. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -222,10 +222,37 @@ async function history() {
         now: ctx().now as never,
       });
   };
-  return { d0, d1, d3, base, blocks, restatedOf, lastCancellation, cancel, carryOut };
+  const tail = async () =>
+    (
+      await s.store.read((tx: ReadTx) =>
+        tx.query<{ seq: unknown }>("SELECT max(seq) AS seq FROM log_events"),
+      )
+    ).rows.map((x) => Number(x.seq))[0] as number;
+  const refusal = async (id: string) => {
+    try {
+      await cancel(id);
+    } catch (e) {
+      const x = e as Any;
+      return [x?.code, x?.detail?.reason, x?.detail?.kind];
+    }
+    return undefined;
+  };
+  return {
+    d0,
+    d1,
+    d3,
+    base,
+    blocks,
+    restatedOf,
+    lastCancellation,
+    cancel,
+    carryOut,
+    tail,
+    refusal,
+  };
 }
 
-describe("a cancellation bringing back an item whose last restatement another pending deletion lists", () => {
+describe("a cancellation bringing back an item whose entries other pending deletions list", () => {
   beforeEach(async () => {
     await s.reset();
     rmSync(dir, { recursive: true, force: true });
@@ -234,26 +261,12 @@ describe("a cancellation bringing back an item whose last restatement another pe
   }, T);
 
   it(
-    "the cancellation gives it again: a replay gives the live tables before and after the others are carried out",
+    "D1 cancelled with D0 and D3 pending: refused, nothing written; replays agree before and after D3 and D0 are carried out",
     async () => {
-      const { d0, d1, d3, base, blocks, restatedOf, lastCancellation, cancel, carryOut } =
-        await history();
-      await cancel(d1.id);
-      // The shape: D0 lists D3's restatement of the candidate and gives it no restatement of its
-      // own; the cancellation restates it.
-      const fromD3 = (await restatedOf(d3.seq)).filter((x) => x.event === base);
-      expect(fromD3.length).toBeGreaterThan(0);
-      const d0Lists = JSON.parse(
-        (await blocks(d0.seq)).find((x) => x.path === "positions")?.body ?? "[]",
-      ) as { seq: number; path: string }[];
-      for (const x of fromD3) {
-        expect(d0Lists.some((p) => p.seq === d3.seq && p.path === x.path)).toBe(true);
-      }
-      expect((await restatedOf(d0.seq)).filter((x) => x.event === base)).toEqual([]);
-      const cancellation = await lastCancellation();
-      expect((await restatedOf(cancellation)).filter((x) => x.event === base).length).toBe(
-        fromD3.length,
-      );
+      const { d0, d1, d3, carryOut, tail, refusal } = await history();
+      const at = await tail();
+      expect(await refusal(d1.id)).toEqual(["internal", "not_implemented", "items_restored"]);
+      expect(await tail()).toBe(at);
       expect(await replays()).toEqual({ whole: [], batch1: [] });
       await carryOut(d3, d0);
       expect(await replays()).toEqual({ whole: [], batch1: [] });
@@ -262,8 +275,13 @@ describe("a cancellation bringing back an item whose last restatement another pe
   );
 
   it(
-    "with the lister cancelled first, its list no longer counts: the cancellation restates nothing for the candidate",
+    "D0 cancelled first: D3 lists none of the entries the item uses now, so D1's cancellation goes through",
     async () => {
+      // D3 lists the merge's previous value, which the refresh after it no longer gives (a group
+      // is given whole every time), and earlier blocks of the item: none the item uses now. With
+      // D0 cancelled, its list no longer counts: D3's restatement of the candidate is readable
+      // again and already gives it as the replay does, so the cancellation restates nothing for
+      // it. Carried out, D3 leaves the item its entries.
       const { d0, d1, d3, base, restatedOf, lastCancellation, cancel, carryOut } = await history();
       expect((await restatedOf(d3.seq)).filter((x) => x.event === base).length).toBeGreaterThan(0);
       await cancel(d0.id);
