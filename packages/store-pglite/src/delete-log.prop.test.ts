@@ -2345,6 +2345,74 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  it.runIf(isState)(
+    "a cancellation restoring an item whose entries another pending deletion lists is refused (fixed sample)",
+    async () => {
+      // #1 writes f2 and f3; #2 f2 from 11-01; #3, seen before #2, f2 as a candidate of a conflict
+      // item (its candidates' block in the item's creation); #4 f2 again. D1 deletes #2's interval
+      // source and supersedes the item; D2 is confirmed and cancelled; D3 deletes #4's source and
+      // lists the item's candidates' block, the item closed then. Cancelling D1 would put the item
+      // back open with that block listed: carried out, D3 clears it, and the open item has no
+      // candidate left. This version does not give an item's entries again at a cancellation:
+      // refused whole (07-scope «Cancelling a deletion provided from 0.4.0 on»: `items_restored`),
+      // nothing written.
+      const before = refused["cancel items_restored"] ?? 0;
+      await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "5", sources: ["S20"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 10,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: {
+              f2: { value: "2", sources: ["S30"] },
+              f3: { value: "b", sources: ["S30f3"] },
+            },
+          },
+          {
+            kind: "write",
+            op: 40,
+            event: 41,
+            seen: 30,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+          },
+        ] as unknown as Op[],
+        [] as never,
+        [470946085, 1022252215, 829362384],
+        897882460,
+      );
+      expect(refused["cancel items_restored"]).toBe(before + 1);
+      const cancellations = await main.store.read(async (tx) =>
+        (
+          await tx.query<{ n: unknown }>(
+            "SELECT count(*) AS n FROM log_events WHERE type = 'deletion.cancelled'",
+          )
+        ).rows.map((x) => Number(x.n)),
+      );
+      expect(cancellations).toEqual([1]);
+    },
+  );
+
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     await fc.assert(
       fc.asyncProperty(

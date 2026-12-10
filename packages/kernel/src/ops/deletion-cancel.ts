@@ -342,6 +342,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
         return e === undefined ? undefined : (e.header.op ?? e.header.seq);
       },
       removes: replayOthers.confirms,
+      listed: without.cancelling.listed,
     });
     rows.push({ table: { id: table.id, name: table.name }, id, isState, result, items });
   }

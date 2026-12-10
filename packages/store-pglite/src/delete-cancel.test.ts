@@ -616,19 +616,32 @@ describe("an item a cancellation put back, for the deletions and cancellations a
   }
 
   it(
-    "a second cancellation on the row: the item the first put back is open, and nothing is put back twice",
+    "a cancellation putting back an item whose previous value another pending deletion lists: refused, nothing written",
     async () => {
       const { item } = await conflict();
-      // A: #2's words: #3 takes effect, C superseded. B, with A pending: #1's words.
+      // A: #2's words: #3 takes effect, C superseded. B, with A pending: #1's words, and B lists
+      // C's previous value (#1's), C being closed then: no refresh gives it again.
       const a = await deleteWords("no, lunch was 35");
       const b = await deleteWords("lunch was 45");
       expect(await openItems()).toEqual([]);
+      // Cancelling A would put C back open, and B, carried out, would clear its previous value,
+      // leaving C open without it: refused in this version (07-scope «Cancelling a deletion
+      // provided from 0.4.0 on»: `items_restored`), the item named.
+      const at = await tail();
+      const e = await thrown(() => cancel(a.deletion.id));
+      expect([e?.code, e?.detail?.reason, e?.detail?.kind, e?.detail?.item]).toEqual([
+        "internal",
+        "not_implemented",
+        "items_restored",
+        item,
+      ]);
+      expect(await tail()).toBe(at);
+      expect(await registryState(a.deletion.id)).toBe("pending");
+      expect(await openItems()).toEqual([]);
+      // B cancelled first, its list no longer counts: A's cancellation puts C back.
+      await cancel(b.deletion.id);
       const first = await cancel(a.deletion.id);
       expect(first.cancelled.restored).toEqual([item]);
-      expect(await openItems()).toEqual([item]);
-      // B cancelled: C is open already, not put back again (apply would refuse it).
-      const second = await cancel(b.deletion.id);
-      expect(second.cancelled.restored).toEqual([]);
       expect(await openItems()).toEqual([item]);
       expect(await amounts()).toEqual(["35"]);
       await replaysTheSame();
@@ -686,17 +699,28 @@ describe("an item a cancellation put back, for the deletions and cancellations a
     );
 
   it(
-    "a state table: a second cancellation on the entity, and the competing write deleted again",
+    "a state table: a cancellation putting back an item whose previous value another pending deletion lists is refused; with that one cancelled first, the competing write deleted again",
     async () => {
       const { item } = await budgetConflict();
       expect(item).toBeDefined();
       const before = await budgetNow();
       const a = await deleteWords("4000 from november");
       const b = await deleteWords("budget is 5000 from october");
-      await cancel(a.deletion.id);
-      expect(await openItems()).toEqual([item]);
-      const second = await cancel(b.deletion.id);
-      expect(second.cancelled.restored).toEqual([]);
+      // As on the row above: B lists the item's previous value (#1's), the item closed then.
+      // Cancelling A would put it back open, and B, carried out, would clear that value:
+      // refused, nothing written.
+      const at = await tail();
+      const e = await thrown(() => cancel(a.deletion.id));
+      expect([e?.code, e?.detail?.reason, e?.detail?.kind, e?.detail?.item]).toEqual([
+        "internal",
+        "not_implemented",
+        "items_restored",
+        item,
+      ]);
+      expect(await tail()).toBe(at);
+      await cancel(b.deletion.id);
+      const first = await cancel(a.deletion.id);
+      expect(first.cancelled.restored).toEqual([item]);
       expect(await openItems()).toEqual([item]);
       expect(await budgetNow()).toEqual(before);
       await replaysTheSame();

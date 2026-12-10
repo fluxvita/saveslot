@@ -1,0 +1,58 @@
+// The entry blocks an item uses now (`entryBlocksInUse`): what a cancellation restoring the item
+// checks against the other pending deletions' lists (07-scope «Cancelling a deletion provided from
+// 0.4.0 on»: `items_restored`). Hand-written item events; fictional IDs.
+
+import type { Seq } from "@fluxvita/saveslot-contract-core";
+import { describe, expect, it } from "vitest";
+import type { StoredEvent } from "../write/record.ts";
+import { entryBlocksInUse } from "./deletion-items.ts";
+
+const ITEM = `pi_${"1".repeat(16)}`;
+const OTHER = `pi_${"2".repeat(16)}`;
+const ev = (seq: number, type: string, item: string, paths: readonly string[]): StoredEvent => ({
+  header: { type, seq: seq as Seq, op: seq as never },
+  blocks: Object.fromEntries([["target", { item }], ...paths.map((p) => [p, {}])]),
+});
+
+// The conflict item of a history with a later merge and a refresh dropping candidate 0: the
+// candidate blocks of its creation and its merge, its previous value as given by the merge, its
+// current values and impact as given by the refresh.
+const events = [
+  ev(16, "item.created", ITEM, [
+    "candidates/0",
+    "current/0",
+    "impact/0",
+    "previous/0",
+    "scope_valid",
+  ]),
+  ev(17, "item.created", OTHER, ["candidates/0", "previous/0"]),
+  ev(20, "item.merged", ITEM, ["candidates/1", "current/0", "impact/0", "previous/0"]),
+  ev(22, "item.refreshed", ITEM, ["current/0", "current/1", "impact/0"]),
+  ev(24, "item.superseded", ITEM, []),
+];
+
+describe("the entry blocks an item uses now", () => {
+  it("each entry as last given: candidates, previous and current values, impact", () => {
+    expect(entryBlocksInUse(ITEM, events, new Set()).sort()).toEqual(
+      [
+        "16 candidates/0",
+        "20 candidates/1",
+        "20 previous/0",
+        "22 current/0",
+        "22 current/1",
+        "22 impact/0",
+      ].sort(),
+    );
+  });
+
+  it("not a candidate a refresh dropped", () => {
+    expect(entryBlocksInUse(ITEM, events, new Set([0]))).not.toContain("16 candidates/0");
+    expect(entryBlocksInUse(ITEM, events, new Set([0]))).toContain("20 candidates/1");
+  });
+
+  it("not another item's, nor blocks that are no entry", () => {
+    const all = entryBlocksInUse(ITEM, events, new Set());
+    expect(all.some((b) => b.startsWith("17 "))).toBe(false);
+    expect(all.some((b) => b.endsWith("scope_valid"))).toBe(false);
+  });
+});
