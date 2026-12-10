@@ -2145,8 +2145,8 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
     case "item_update":
       await tx.query(
         `UPDATE pending_items SET state = COALESCE($2, state), decision = COALESCE($3, decision),
-           version_op = COALESCE($4, version_op) WHERE id = $1`,
-        [c.id, c.state ?? null, c.decision ?? null, c.version_op ?? null],
+           version_op = COALESCE($4, version_op), other_writer = other_writer OR $5 WHERE id = $1`,
+        [c.id, c.state ?? null, c.decision ?? null, c.version_op ?? null, c.other_writer === true],
       );
       return;
     case "entries_insert":

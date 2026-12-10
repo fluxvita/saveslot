@@ -141,8 +141,15 @@ export function planItem(
               (k) => `candidates/${k}`,
             )
           : [];
+      // 09 §5.8 item.refreshed `target.other_writer`: recorded on the item, kept from then on.
+      const held = type === "item.refreshed" && (t as Obj)["other_writer"] === true;
       return [
-        { kind: "item_update", id, version_op: op },
+        {
+          kind: "item_update",
+          id,
+          version_op: op,
+          ...(held ? { other_writer: true as const } : {}),
+        },
         {
           kind: "entries_drop",
           item: id,

@@ -364,8 +364,9 @@ export interface TrackedItem {
   readonly fills: { readonly index: number; readonly merged: boolean }[];
   /**
    * The item held `other_writer` once (09 §5.8, §6.6): its `item.created` has the cause
-   * `other_writer`, or an `item.refreshed` recorded `target.other_writer`. Read from the item
-   * events of its row (`trackedItems`), set when this request records it.
+   * `other_writer`, or an `item.refreshed` recorded `target.other_writer`: the cause from the item
+   * events of its row, the record from `pending_items.other_writer` where the caller gives it
+   * (`trackedItems`); set when this request records it.
    */
   heldOnce?: true;
 }
@@ -409,6 +410,12 @@ const refIn = (d: { event: number; field?: string; existence?: number; k?: numbe
 export function trackedItems(
   events: readonly StoredEvent[],
   open: ReadonlyMap<string, OpNumber>,
+  /**
+   * The open items whose `pending_items.other_writer` is set. Absent, a refresh's
+   * `target.other_writer` is read from `events`: a deletion's replay, which judges the items as
+   * of each operation it replays, not as they are now.
+   */
+  held?: ReadonlySet<string>,
 ): TrackedItem[] {
   const by = new Map<
     string,
@@ -484,7 +491,9 @@ export function trackedItems(
     if (x === undefined) continue;
     if (
       (e.header.type === "item.created" && t.reason === "other_writer") ||
-      (e.header.type === "item.refreshed" &&
+      held?.has(t.item) === true ||
+      (held === undefined &&
+        e.header.type === "item.refreshed" &&
         (t as { other_writer?: boolean }).other_writer === true)
     )
       x.heldOnce = true;
@@ -1459,7 +1468,11 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   const open = await openItemsOn(tx, ctx.table, id);
   const items = withProposals(
     state,
-    trackedItems(events, new Map(open.map((x) => [x.id, x.versionOp as OpNumber]))),
+    trackedItems(
+      events,
+      new Map(open.map((x) => [x.id, x.versionOp as OpNumber])),
+      new Set(open.filter((x) => x.otherWriter).map((x) => x.id)),
+    ),
   );
   if (state.isState) for (const t of items) t.scopeAtStart = scopeFor(state, t);
   await markRemoves(tx, state, items);
