@@ -893,6 +893,86 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
     T,
   );
 
+  it.each([
+    ["with no restore's count on it", undefined, false],
+    ["with an earlier restore's count on it", 1, true],
+  ] as const)(
+    "an older intent entry %s, restored before its due time: due 24 hours after this restore writes it, not at its old due time",
+    async (_, count, earlierRestore) => {
+      // The user confirmed a deletion at NOW: the registry has it `intent`, due 24 hours later, and
+      // the confirmation's transaction did not commit (the live log never had it).
+      const lunch = await said("lunch was 45");
+      const b = await backup();
+      const entry = await confirmed([lunch]);
+      if (earlierRestore) {
+        // A restore before this one: the count is 1 now, this restore's will be 2.
+        await anchor.beginRestore(TENANT, `rs_${"2".repeat(16)}` as never);
+        await anchor.endRestore(TENANT, `rs_${"2".repeat(16)}` as never, await backup());
+      }
+      await anchor.putDeletion(TENANT, {
+        ...entry,
+        state: "intent",
+        ...(count !== undefined ? { confirmedAtRestore: count } : {}),
+      });
+      const store = await putBack(b);
+      // Restored two hours later, while the old due time (NOW + 24 hours) is still ahead.
+      const at = "2026-11-10T10:00:00.000Z";
+      const r = await restore(store, anchor, at as never);
+      const events = await deletionEvents(store, r.restoredSeq);
+      expect(events).toHaveLength(1);
+      const due = "2026-11-11T10:00:00.000Z";
+      expect(entry.dueAt).toBe("2026-11-11T08:00:00.000Z");
+      expect(events[0]?.target).toMatchObject({ due_at: due, origin: "restored_unconfirmed" });
+      expect((await anchor.read(TENANT)).deletions).toEqual([
+        {
+          ...entry,
+          state: "pending",
+          dueAt: due,
+          confirmedSeq: events[0]?.seq,
+          positions: workedOut(entry, events[0]?.seq),
+        },
+      ]);
+      await quietOpen(store);
+    },
+    T,
+  );
+
+  it(
+    "an entry this restore wrote, its sources gone from the store put back before re-entry: marked executed, without the restore's count",
+    async () => {
+      const b0 = await backup();
+      const lunch = await said("lunch was 45");
+      const b1 = await backup();
+      const entry = await confirmed([lunch]);
+      await anchor.putDeletion(TENANT, { ...entry, state: "intent" });
+      let calls = 0;
+      const writtenThenCrash = new Proxy(anchor, {
+        get(target, key) {
+          const v = Reflect.get(target, key) as unknown;
+          if (key === "putDeletion") {
+            return async (...args: Parameters<AnchorStore["putDeletion"]>) => {
+              await target.putDeletion(...args);
+              if (++calls === 1) throw new Error("crash after the registry write");
+            };
+          }
+          return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+      await expect(restore(await putBack(b1), writtenThenCrash)).rejects.toThrow(
+        "crash after the registry write",
+      );
+      expect((await anchor.read(TENANT)).deletions[0]).toMatchObject({ confirmedAtRestore: 1 });
+      // Put back from an earlier backup, before the sentence was recorded: nothing to delete.
+      const store = await putBack(b0);
+      await restore(store);
+      const [after] = (await anchor.read(TENANT)).deletions;
+      expect(after).toMatchObject({ state: "executed", absentAtRestore: 1 });
+      expect(after).not.toHaveProperty("confirmedAtRestore");
+      await quietOpen(store);
+    },
+    T,
+  );
+
   it(
     "stopped once the restore began, before its event: taken up two days later, an intent entry is due 24 hours after the resumed run",
     async () => {
