@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
+  cancelDeletion as cancelPending,
   confirmDeletion,
   createOpsContext,
   createTenant,
@@ -954,6 +955,91 @@ describe("the block that gave a cell its value, and the deletions confirmed afte
       // The cell D1 recorded, given by D1's restatement, is withheld now.
       const atD1 = await asOf("people", { row }, d1.seq);
       expect(text(atD1)).not.toContain("X-4000");
+    },
+    T,
+  );
+});
+
+// A deletion event's record of its change is not to be trusted where a deletion in the current
+// deleted set lists a block of it: the unit counts as changed whole (03-data-model/09-references-
+// conflict-sync «冲突判据», L's interval). 5000 from 10-01 (A); 3000 for 12-01..12-20 (B); 7000 from
+// 12-25 (C). D1 deletes B: its change is over 12-01..12-20 only, and its results carry the 7000
+// stretch resting on C's item. D2 deletes C, which lists that block of D1's results; D2 itself
+// changes 12-25 on only. A write that saw the version before D1 writes 4000 over 11-01..11-10, far
+// from both changes.
+describe("a missed deletion whose record a later deletion lists: changed whole", () => {
+  const history = async () => {
+    const a = await w("A 5000 from October", [
+      { intent: "insert", table: "budget", set: { amount: "5000" }, valid_from: "2026-10-01" },
+    ]);
+    const e = a.ops[0].target.entity as string;
+    const b = await w("B 3000 for December", [
+      {
+        intent: "update",
+        table: "budget",
+        entity: e,
+        ver: a.ops[0].ver,
+        set: { amount: "3000" },
+        valid_from: "2026-12-01",
+        valid_to: "2026-12-20",
+      },
+    ]);
+    const c = await w("C 7000 from Christmas", [
+      {
+        intent: "update",
+        table: "budget",
+        entity: e,
+        ver: b.ops[0].ver,
+        set: { amount: "7000" },
+        valid_from: "2026-12-25",
+      },
+    ]);
+    await deleteSource("B 3000 for December");
+    const d2 = await deleteSource("C 7000 from Christmas");
+    const write = () =>
+      w("4000 for early November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: c.ops[0].ver,
+          set: { amount: "4000" },
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-10",
+        },
+      ]);
+    return { d2, write };
+  };
+
+  it(
+    "D2 pending: D1's change on the amount counts whole, and the write is a candidate",
+    async () => {
+      const { write } = await history();
+      const r = await write();
+      expect(r.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["candidate"]);
+      // What D2 took away (7000, from 12-25) is not in the answer.
+      expect(text(r)).not.toContain("7000");
+      expect(text(r)).not.toContain("2026-12-25");
+    },
+    T,
+  );
+
+  it(
+    "D2 cancelled: D1's record is trusted again, and the write far from its change is applied",
+    async () => {
+      const { d2, write } = await history();
+      const id = d2.deletion.id as string;
+      await cancelPending(
+        s.store,
+        anchor,
+        ctx() as never,
+        {
+          id,
+          request: { content: JSON.stringify({ id, decision: "cancel" }) },
+        } as never,
+      );
+      const r = await write();
+      expect(r.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["applied"]);
     },
     T,
   );
