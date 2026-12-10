@@ -3,6 +3,8 @@
 // by `readEvents`, by every direct reader of `log_content` and by the export's placeholders, so they
 // never differ.
 
+import type { CompiledBaseTable } from "@fluxvita/saveslot-contract-core";
+import { column, physical } from "./layout.ts";
 import type { ReadTx } from "./ports.ts";
 
 /**
@@ -170,10 +172,10 @@ export const cellGiver = (v: string, withholding: boolean): string =>
  * `withholding`: whether this tenant has any confirmed deletion (`withholdingIn`). Without one no
  * block is pending or cleared, and the test is not made at all: `FALSE`.
  */
-export const cellWithheld = (v: string, withholding: boolean): string =>
+export const cellWithheld = (v: string, withholding: boolean, t: CompiledBaseTable): string =>
   !withholding
     ? "FALSE"
-    : `(${v}.src_event IS NOT NULL AND ${v}.src_field IS NOT NULL AND EXISTS (
+    : `((${v}.src_event IS NOT NULL AND ${v}.src_field IS NOT NULL AND EXISTS (
      SELECT 1 FROM ${giverOf(v)} AS g
      -- The latest deletion listing the giver, by the primary key's prefix, compared outside: a
      -- condition on the cell inside would have the planner hash the whole table again for each
@@ -186,7 +188,58 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
                    WHERE c.seq = g.gseq AND c.path = g.gpath AND c.removed_by IS NOT NULL
                      AND ${v}.rec_from < COALESCE(
                        (SELECT (t.body::jsonb ->> 'confirmed_event')::bigint FROM ${READABLE_CONTENT} t
-                        WHERE t.seq = c.removed_by AND t.path = 'target'), c.removed_by))))`;
+                        WHERE t.seq = c.removed_by AND t.path = 'target'), c.removed_by))))${t.time.type === "state" ? ` OR ${revokedNoValue(v, t)}` : ""})`;
+
+/**
+ * SQL, a state table's only: whether field cell `v` (an alias of `t`'s version table) is a stretch
+ * of no value a revoke request caused that a deletion still pending took away (03-data-model/
+ * 03-deletion «撤销分两种», «版本表»): a cell no contribution gave, over part of the interval of a
+ * revoke request on its row recorded at or before it, in effect then (its `existence/<k>` applied,
+ * and so the latest restatement of it that counts up to the cell), whose interval parameter
+ * (`ops/<i>/valid`) or `span/existence/<k>` is listed by a deletion confirmed after the cell, and
+ * where, just before the revoke, a cell of the field with a value was in effect over that part (the
+ * revoke took a value away there). The whole cell is withheld when its part inside the interval is
+ * one: a cell running past the interval withholds more than the revoke took (08-open-questions ①).
+ * Only identities, intervals and whether a value is there are read, never a value.
+ */
+const revokedNoValue = (v: string, t: CompiledBaseTable): string => {
+  const valued = t.fields.map((f) => `WHEN '${f.id}' THEN pv.${column(f)} IS NOT NULL`).join(" ");
+  return `(${v}.src_event IS NULL AND ${v}.field_id <> 'existence' AND ${v}.revoked IS NOT TRUE AND EXISTS (
+     SELECT 1 FROM log_events rv
+     JOIN log_content rt ON rt.seq = rv.seq AND rt.path = 'target' AND rt.body IS NOT NULL
+       AND rt.body::jsonb ->> 'intent' = 'revoke' AND rt.body::jsonb ->> 'cause' = 'request'
+     JOIN log_content rx ON rx.seq = rv.seq AND rx.path ~ '^existence/[0-9]+$'
+       AND rx.body IS NOT NULL AND rx.body::jsonb ->> 'status' = 'applied'
+     JOIN log_content rs ON rs.seq = rv.seq AND rs.path = 'span/' || rx.path
+       AND rs.body IS NOT NULL AND rs.body::jsonb ? 'valid'
+     CROSS JOIN LATERAL (SELECT
+       GREATEST(${v}.valid_from::timestamptz, (rs.body::jsonb -> 'valid' ->> 'from')::timestamptz) AS lo,
+       LEAST(COALESCE(${v}.valid_to::timestamptz, 'infinity'),
+             COALESCE((rs.body::jsonb -> 'valid' ->> 'to')::timestamptz, 'infinity')) AS hi) iv
+     WHERE rv.type = 'write.base' AND rv.target_row = ${v}.row_id AND rv.op <= ${v}.rec_from
+       AND iv.lo < iv.hi
+       AND COALESCE((
+         SELECT rc.body::jsonb ->> 'status' FROM log_events re
+         JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+           AND rc.body::jsonb ? 'existence'
+           AND (rc.body::jsonb ->> 'event')::bigint = rv.seq
+           AND rc.body::jsonb ->> 'existence' = split_part(rx.path, '/', 2)
+         WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= ${v}.rec_from
+           AND NOT ${cancelledBy("re", `${v}.rec_from`)}
+         ORDER BY re.seq DESC LIMIT 1), 'applied') = 'applied'
+       AND ((SELECT max(p.deletion_seq) FROM pending_blocks p
+             WHERE p.seq = rv.op AND p.path = 'ops/' || (rt.body::jsonb ->> 'op_index') || '/valid')
+              > ${v}.rec_from
+            OR (SELECT max(p.deletion_seq) FROM pending_blocks p
+                WHERE p.seq = rs.seq AND p.path = rs.path) > ${v}.rec_from)
+       AND EXISTS (
+         SELECT 1 FROM ${physical(t).versions} pv
+         WHERE pv.row_id = ${v}.row_id AND pv.field_id = ${v}.field_id
+           AND pv.rec_from < rv.op AND (pv.rec_to IS NULL OR pv.rec_to >= rv.op)
+           AND pv.valid_from::timestamptz < iv.hi
+           AND COALESCE(pv.valid_to::timestamptz, 'infinity') > iv.lo
+           AND CASE pv.field_id ${valued} ELSE FALSE END)))`;
+};
 
 /**
  * SQL: where the ends of version-table cell `v` (an alias) came from, as a JSON object, for telling

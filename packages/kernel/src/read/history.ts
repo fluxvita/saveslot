@@ -265,7 +265,7 @@ export async function historyTarget(
     const cells = await tx.query<Record<string, string | null>>(
       `SELECT DISTINCT v.row_id, ${columns.map((c, i) => `${c} AS v${i}`).join(", ")}
          FROM ${versions} v WHERE v.field_id = $1
-           AND NOT ${cellWithheld("v", await withholdingIn(tx))}`,
+           AND NOT ${cellWithheld("v", await withholdingIn(tx), t)}`,
       [f.id],
     );
     const want = canonicalize(r.value as JsonValue);
@@ -479,7 +479,7 @@ async function cellsAsOf(tx: ReadTx, t: CompiledBaseTable, id: string, s: number
   const r = await tx.query<Cell>(
     `SELECT field_id, ${interval}, rec_from, intent, revoked, no_value, src_event,
        (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op,
-       ${cellWithheld("v", withholding)} AS withheld,
+       ${cellWithheld("v", withholding, t)} AS withheld,
        ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${cols.join(", ")}
      FROM ${versions} v
      WHERE row_id = $1 AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)`,
