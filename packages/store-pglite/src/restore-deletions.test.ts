@@ -818,6 +818,70 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
   );
 
   it(
+    "an intent entry, stopped after the registry write, the store put back from the backup again before each re-entry: the due time does not move",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const b = await backup();
+      const entry = await confirmed([lunch]);
+      await anchor.putDeletion(TENANT, { ...entry, state: "intent" });
+      let store = await putBack(b);
+      const writtenThenCrash = () => {
+        let calls = 0;
+        return new Proxy(anchor, {
+          get(target, key) {
+            const v = Reflect.get(target, key) as unknown;
+            if (key === "putDeletion") {
+              return async (...args: Parameters<AnchorStore["putDeletion"]>) => {
+                await target.putDeletion(...args);
+                if (++calls === 1) throw new Error("crash after the registry write");
+              };
+            }
+            return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+          },
+        });
+      };
+      // The new grace period counts from when the restore began, which the marker keeps.
+      const due = new Date(Date.parse(LATER) + 24 * 3600_000).toISOString();
+      await expect(restore(store, writtenThenCrash())).rejects.toThrow(
+        "crash after the registry write",
+      );
+      expect((await anchor.read(TENANT)).deletions[0]).toMatchObject({ dueAt: due });
+      // Twice: the tenant's store put back from the backup once more, so the log no longer has this
+      // restore's event, and the restore taken up two days later, stopping at the same point.
+      for (const later of ["2026-11-14T09:00:00.000Z", "2026-11-16T09:00:00.000Z"]) {
+        store = await putBack(b);
+        expect(await deletionEvents(store, b)).toEqual([]);
+        await expect(restore(store, writtenThenCrash(), later as never)).rejects.toThrow(
+          "crash after the registry write",
+        );
+        expect((await anchor.read(TENANT)).deletions[0]).toMatchObject({
+          state: "intent",
+          dueAt: due,
+        });
+      }
+      // Then once more, and carried through: the due time the registry had all along.
+      store = await putBack(b);
+      const r = await restore(store, anchor, "2026-11-18T09:00:00.000Z" as never);
+      const events = await deletionEvents(store, r.restoredSeq);
+      expect(events).toHaveLength(1);
+      expect(events[0]?.target).toMatchObject({ due_at: due, origin: "restored_unconfirmed" });
+      expect((await anchor.read(TENANT)).deletions).toEqual([
+        {
+          ...entry,
+          state: "pending",
+          dueAt: due,
+          confirmedSeq: events[0]?.seq,
+          positions: workedOut(entry, events[0]?.seq),
+        },
+      ]);
+      expect((await anchor.read(TENANT)).restoreCount).toBe(1);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
     "a mark, stopped before it is written",
     async () => {
       const b = await backup();
