@@ -627,7 +627,7 @@ The table above is all the combinations of the five cases of the register (four 
 | `pending` | Cancelled | Change the register to `cancelled` (the register is one step behind, the log is authoritative) |
 | `pending` | Has a tombstone | Change the register to `executed` (same as above) |
 | `intent` | Has "deletion confirmed", pending execution | Change the register to `pending`, with the expiry instant as in the register |
-| `intent` | None | **First write the new expiry instant (24 hours from now) into the register**, then regenerate "deletion confirmed" as `system`, with the item reason code `restored_unconfirmed` |
+| `intent` | None | **First write the new expiry instant (24 hours from the time recorded in this restore's "restore" event) into the register**, then regenerate "deletion confirmed" as `system`, with the item reason code `restored_unconfirmed` |
 | `intent` | Cancelled, has a tombstone | The register is behind; the log is authoritative: change to `cancelled` / `executed` |
 | `cancelled` | Has "deletion confirmed", pending execution | Append a "cancelled" event as `system` (recomputed by the definition), with reason code `restore_cancel`: what the user cancelled is kept |
 | `cancelled` | Cancelled | Nothing to do |
@@ -635,7 +635,7 @@ The table above is all the combinations of the five cases of the register (four 
 | `cancelled` | Has a tombstone | Does not occur: a tombstone is appended only when the register is `pending`. If it occurs, report an error and stop, and do not serve the outside |
 | No register entry | Any | Handle by the table for a normal open |
 
-- **The expiry instant is the one recorded in the register.** When "deletion confirmed" is regenerated, the register is changed first and then the event is committed, so after a crash after this step and coming in again, what is seen is "`intent` × pending execution", and the expiry instant is still the newly written one, and does not go back to the old value.
+- **The expiry instant is the one recorded in the register.** When "deletion confirmed" is regenerated, the register is changed first and then the event is committed, so after a crash after this step and coming in again, what is seen is "`intent` × pending execution", and the expiry instant is still the newly written one, and does not go back to the old value; after a crash with the register written and the event not yet committed, the run taken up still counts from the time recorded in the same "restore" event, so it works out the value already in the register, not one pushed later by the time it runs.
 - **An event regenerated on re-entry is the same as the first time.** The result and the restatements in "deletion confirmed" are a function of "the log + the set of deleted source data" and depend on no state outside the log; when the restore procedure is re-entered and the same register entry is computed again, the result, the restatements and the position list are the same as the first time. What has been appended is not appended again (by the comparison table, what is seen on re-entry is "confirmed, pending execution").
 - **None of the deleted source data is in the restored log** (the backup is earlier than the moments those sentences were recorded), the register is `intent`, `pending` or `executed`, and the log has no such deletion: there is nothing to delete, no event is generated and the expiry instant is not changed; the register entry is written as `executed`, with the "absent at restore" mark (see below), in one write.
 
