@@ -1510,6 +1510,10 @@ describe("a field's no value a removed revoke caused (#651)", () => {
     const d = deleteRevoke ? await deleteSource("DELETED none from 11-10 to 11-20") : undefined;
     return { entity, fSeq, d };
   };
+  const verNow = async (entity: string): Promise<string> =>
+    (((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows as Any[]).find(
+      (y) => y.entity === entity,
+    ).ver;
   const gapRows = (r: Any) =>
     (r.rows as Any[]).filter(
       (x) => x.values.amount === "6000" && x.values.note !== "n" && x.valid_from !== "2026-11-05",
@@ -1532,9 +1536,17 @@ describe("a field's no value a removed revoke caused (#651)", () => {
     T,
   );
   it(
-    "the revoke kept: its no value is given",
+    "the revoke kept, another entity's words deleted: its no value is given",
     async () => {
       const { entity, fSeq } = await setUp(false);
+      // A deletion confirmed in the tenant, of another entity's words only: cells are tested for
+      // being withheld at all, and nothing of the revoke is listed.
+      await w("DELETED 100 for another budget", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "100" },
+      });
+      await deleteSource("DELETED 100 for another budget");
       const inGap = gapRows(await asOf(entity, fSeq));
       expect(inGap.length).toBeGreaterThan(0);
       for (const x of inGap) {
@@ -1674,6 +1686,152 @@ describe("a field's no value a removed revoke caused (#651)", () => {
       for (const x of six) {
         expect("note" in x.values).toBe(true);
         expect(x.values.note).toBeNull();
+      }
+    },
+    T,
+  );
+  it(
+    "a kept revoke's no value outside the removed revoke's interval is given",
+    async () => {
+      // 5000 and a note from 10-01; a revoke over 11-10..11-20 (its words deleted later) and one
+      // over 11-25..11-30, kept; 6000 over 11-05..12-05 fills both gaps. The note's no value over
+      // 11-25..11-30 is the kept revoke's, apart from the removed one's interval: it is given.
+      const a = await w("5000 and a note from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "5000", note: "n" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r1 = await w("DELETED none from 11-10 to 11-20", {
+        intent: "revoke",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+      });
+      const r2 = await w("none from 11-25 to 11-30", {
+        intent: "revoke",
+        entity,
+        ver: r1.ops[0].ver,
+        valid_from: "2026-11-25",
+        valid_to: "2026-11-30",
+      });
+      const f = await confirmFirst(
+        await w("6000 from 11-05 to 12-05", {
+          intent: "update",
+          entity,
+          ver: r2.ops[0].ver,
+          valid_from: "2026-11-05",
+          valid_to: "2026-12-05",
+          set: { amount: "6000" },
+        }),
+      );
+      await deleteSource("DELETED none from 11-10 to 11-20");
+      const rows = (await asOf(entity, (f.write?.seq ?? f.seq) as number)).rows as Any[];
+      const kept = rows.filter((x) => x.values.amount === "6000" && x.valid_from === "2026-11-25");
+      expect(kept.length).toBe(1);
+      expect("note" in kept[0].values).toBe(true);
+      expect(kept[0].values.note).toBeNull();
+      expect(kept[0].marks?.partially_deleted).toBeUndefined();
+      // The removed revoke's no value is still not given.
+      expect(rows.some((x) => x.values.amount === "6000" && !("note" in x.values))).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "a no value recorded before the removed revoke, read as of then, is given",
+    async () => {
+      // 5000 and a note from 10-01; a revoke over 11-12..11-15, kept; 6000 over 11-05..11-25 fills
+      // it, leaving the note with no value over 11-12..11-15; a note "m" there; then a revoke over
+      // 11-10..11-20, its words deleted later. Read as of the fill, the note's no value was
+      // recorded before that revoke, which took nothing from it: it is given.
+      const a = await w("5000 and a note from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "5000", note: "n" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r0 = await w("none from 11-12 to 11-15", {
+        intent: "revoke",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-12",
+        valid_to: "2026-11-15",
+      });
+      const f = await confirmFirst(
+        await w("6000 from 11-05 to 11-25", {
+          intent: "update",
+          entity,
+          ver: r0.ops[0].ver,
+          valid_from: "2026-11-05",
+          valid_to: "2026-11-25",
+          set: { amount: "6000" },
+        }),
+      );
+      const fSeq = (f.write?.seq ?? f.seq) as number;
+      await confirmFirst(
+        await w("a note m from 11-12 to 11-15", {
+          intent: "update",
+          entity,
+          ver: await verNow(entity),
+          valid_from: "2026-11-12",
+          valid_to: "2026-11-15",
+          set: { note: "m" },
+        }),
+      );
+      await w("DELETED none from 11-10 to 11-20", {
+        intent: "revoke",
+        entity,
+        ver: await verNow(entity),
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+      });
+      await deleteSource("DELETED none from 11-10 to 11-20");
+      const rows = (await asOf(entity, fSeq)).rows as Any[];
+      const gap = rows.filter((x) => x.values.amount === "6000" && x.valid_from === "2026-11-12");
+      expect(gap.length).toBe(1);
+      expect("note" in gap[0].values).toBe(true);
+      expect(gap[0].values.note).toBeNull();
+      expect(gap[0].marks?.partially_deleted).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "the note cleared over the gap after the fill: that no value is the clearing write's, and is given",
+    async () => {
+      // The history of `setUp`, then a note "z" over 11-10..11-20 and the note cleared there by a
+      // write of its own, before the revoke's words are deleted: that no value has a contribution
+      // (the clearing write's), and is given.
+      const { entity } = await setUp(false);
+      await confirmFirst(
+        await w("a note z from 11-10 to 11-20", {
+          intent: "update",
+          entity,
+          ver: await verNow(entity),
+          valid_from: "2026-11-10",
+          valid_to: "2026-11-20",
+          set: { note: "z" },
+        }),
+      );
+      const c = await confirmFirst(
+        await w("no note from 11-10 to 11-20", {
+          intent: "update",
+          entity,
+          ver: await verNow(entity),
+          valid_from: "2026-11-10",
+          valid_to: "2026-11-20",
+          set: { note: null },
+        }),
+      );
+      await deleteSource("DELETED none from 11-10 to 11-20");
+      const inGap = gapRows(await asOf(entity, (c.write?.seq ?? c.seq) as number));
+      expect(inGap.length).toBeGreaterThan(0);
+      for (const x of inGap) {
+        expect("note" in x.values).toBe(true);
+        expect(x.values.note).toBeNull();
+        expect(x.marks?.partially_deleted).toBeUndefined();
       }
     },
     T,
