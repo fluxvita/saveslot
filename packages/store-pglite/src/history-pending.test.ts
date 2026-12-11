@@ -1106,13 +1106,13 @@ describe("a deletion that left the entity with no value, and a later deletion of
   );
 });
 
-// A write a deletion's replay judged again is L with its current resolved result (03-data-model/
-// 09-references-conflict-sync «冲突判据», L's interval). 1 from 10-01 (A, S1); 1 from 11-01 with
-// its evidence pointed at (B, S2), a corroboration. Deleting S1 leaves B giving 1 from 11-01. A
-// write with A's version sets x over 11-01..11-03: it missed B's change, a candidate.
-describe("a corroboration a deletion made give the value is L for a write that missed it", () => {
+// 1 from 10-01 (A, S1); 1 from 11-01 with its evidence pointed at (B, S2), a corroboration.
+// Deleting S1 (pending) leaves B giving 1 from 11-01: the replay judged B again, and the deletion
+// changed the entity. A write with A's version sets x over 11-01..11-03: it missed the deletion on a
+// row an operation of which the replay judged again, and is refused as before (07-scope-v1 §3.4).
+describe("a corroboration a deletion made give the value, a write that missed the deletion", () => {
   it(
-    "the write over its new stretch is a candidate",
+    "refused, the deletion named",
     async () => {
       const a = await w("S1 one from October", [
         { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
@@ -1131,7 +1131,7 @@ describe("a corroboration a deletion made give the value is L for a write that m
         },
       ]);
       expect(b.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["corroborated"]);
-      await deleteSource("S1 one from October");
+      const d = await deleteSource("S1 one from October");
       const r = await w("x early November", [
         {
           intent: "update",
@@ -1142,9 +1142,14 @@ describe("a corroboration a deletion made give the value is L for a write that m
           valid_from: "2026-11-01",
           valid_to: "2026-11-03",
         },
-      ]);
-      expect(r.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["candidate"]);
-      expect(text(r)).not.toContain("S1 one from October");
+      ]).then(
+        () => undefined,
+        (x: Any) => ({ code: x.code, detail: x.detail }),
+      );
+      expect(r).toEqual({
+        code: "internal",
+        detail: { reason: "not_implemented", param: "ops/0/ver", deletions: [d.deletion.id] },
+      });
     },
     T,
   );

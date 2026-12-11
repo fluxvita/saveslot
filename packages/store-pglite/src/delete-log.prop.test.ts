@@ -2588,12 +2588,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   );
 
   it.runIf(isState)(
-    "a corroboration a deletion made give the value is L for a write that missed it (fixed sample)",
+    "a corroboration a deletion made give the value, a write that missed the deletion: refused (fixed sample)",
     async () => {
       // #10 1 from 10-01 (S1); #20 1 from 11-01 with its evidence pointed at, a corroboration.
-      // Deleting S1 leaves #20 giving 1 from 11-01. A write seen at #10 sets x over 11-01..11-03:
-      // #20, judged again by the replay, is L with its current interval (09-references-conflict-
-      // sync «冲突判据», L's interval), and the write is a candidate.
+      // Deleting S1 leaves #20 giving 1 from 11-01: the replay judged #20 again. A write seen at #10
+      // sets x over 11-01..11-03: it missed the deletion on a row with a re-judged operation, and
+      // is refused as before (07-scope-v1 §3.4): nothing sent to compare.
       const sent = await checkSample(
         [
           {
@@ -2620,20 +2620,18 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 0, fields: ["f2"], value: "x", from: "2026-11-01", to: "2026-11-03" }],
       );
-      expect(sent.map((x) => x.results["f2"])).toEqual([["candidate"]]);
+      expect(sent).toEqual([]);
     },
   );
 
   it.runIf(isState)(
-    "a write a deletion made give the value, then a later write giving the start the stale write's value: both start together (fixed sample)",
+    "a write a deletion made give the value, then a later write giving the start the stale write's value: refused (fixed sample)",
     async () => {
       // #10 1 from 10-01 (S1); #20 1 from 11-01 to the next change, its evidence pointed at: a
       // corroboration; #30 w from 11-01 to the next change. Deleting S1 leaves #20 giving 1 from
-      // 11-01 (judged again). A write seen at #10 sets w from 11-01 to the next change: #20 and
-      // the write both have the default end and start together, and #20 changed the value there
-      // to 1, not w: a conflict (09-references-conflict-sync «冲突判据», the row for both with a
-      // default end), though the value now is w (#30), which judged as an explicit interval would
-      // not have found.
+      // 11-01 (judged again). A write seen at #10 sets w from 11-01 to the next change: it missed
+      // the deletion on a row with a re-judged operation, and is refused as before (07-scope-v1
+      // §3.4): nothing sent to compare.
       const write = (op: number, value: string, sources: string[], explicit: boolean) => ({
         kind: "write",
         op,
@@ -2662,7 +2660,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 0, fields: ["f2"], value: "w", from: "2026-11-01", to: "next_change" }],
       );
-      expect(sent.map((x) => x.results["f2"])).toEqual([["candidate"]]);
+      expect(sent).toEqual([]);
     },
   );
 
