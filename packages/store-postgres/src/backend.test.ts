@@ -1271,7 +1271,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
             );
             await pg.sql(db, `ALTER TABLE notes OWNER TO ${as}`);
             await pg.admin(`GRANT pg_maintain, pg_checkpoint TO ${as}`);
-            await pg.sql(db, `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${as}`);
+            // In the maintenance database, where the clean-up runs it.
+            await pg.admin(`GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${as}`);
             const t = await new PostgresBackend({
               cells: { [CELL]: { ...pg.cell, user: as } },
               purgeSnapshotWaitMs: 300,
@@ -1289,6 +1290,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
           } finally {
             await pg.sql(db, `REASSIGN OWNED BY ${as} TO CURRENT_USER`).catch(() => {});
             await pg.sql(db, `DROP OWNED BY ${as}`).catch(() => {});
+            await pg.admin(`REVOKE EXECUTE ON FUNCTION pg_switch_wal() FROM ${as}`).catch(() => {});
             await pg.admin(`DROP ROLE IF EXISTS ${as}`).catch(() => {});
           }
         });
@@ -1571,7 +1573,12 @@ describe.skipIf(cell === undefined)("against a server", () => {
     interface Grants {
       readonly maintain: boolean;
       readonly checkpoint: boolean;
+      /** Granted `pg_switch_wal()` in the cell's maintenance database, where the clean-up runs it. */
       readonly switchWal: boolean;
+      /** Granted `pg_switch_wal()` in the store's own database too. */
+      readonly switchWalInStore?: boolean;
+      /** The maintenance database the role's cell names, in place of the test cell's. */
+      readonly maintenanceDatabase?: string;
       /** The role does not inherit its roles' privileges (they are not in effect without SET ROLE). */
       readonly noinherit?: boolean;
       /** The role owns the store's database (not its tables). */
@@ -1621,9 +1628,18 @@ describe.skipIf(cell === undefined)("against a server", () => {
           await pg.admin(`ALTER ROLE ${role} SET client_min_messages = ${g.minMessages}`);
         if (g.maintain) await pg.admin(`GRANT pg_maintain TO ${role}`);
         if (g.checkpoint) await pg.admin(`GRANT pg_checkpoint TO ${role}`);
-        // A function's grant is kept in the database it is made in: the store's.
-        if (g.switchWal) await pg.sql(db, `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${role}`);
-        const as = { ...pg.cell, user: role };
+        // A function's grant is kept in the database it is made in: the cell's maintenance
+        // database, where the clean-up runs it; `switchWalInStore`, the store's, where it does not.
+        if (g.switchWal) await pg.admin(`GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${role}`);
+        if (g.switchWalInStore === true)
+          await pg.sql(db, `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${role}`);
+        const as = {
+          ...pg.cell,
+          user: role,
+          ...(g.maintenanceDatabase !== undefined
+            ? { maintenanceDatabase: g.maintenanceDatabase }
+            : {}),
+        };
         const s = await new PostgresBackend({ cells: { [CELL]: as }, ...more(role) }).open(
           pg.ref(db),
           {},
@@ -1635,6 +1651,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
         }
       } finally {
         await pg.admin(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`).catch(() => {});
+        await pg.admin(`REVOKE EXECUTE ON FUNCTION pg_switch_wal() FROM ${role}`).catch(() => {});
         await pg.admin(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
       }
     }
@@ -1718,6 +1735,108 @@ describe.skipIf(cell === undefined)("against a server", () => {
         TP,
       );
     }
+
+    it(
+      "pg_switch_wal granted in the store's database only, not the maintenance database: missing, refused before any step",
+      async (ctx) => {
+        await asRole(
+          () => ctx.skip(),
+          { maintain: true, checkpoint: true, switchWal: false, switchWalInStore: true },
+          async (s, db) => {
+            const wal = await walMissing(db);
+            expect(s.residueMode).toEqual(modeOf(["pg_switch_wal", ...wal]));
+            await refusedAtStart(s, db, ["pg_switch_wal", ...wal]);
+          },
+        );
+      },
+      TP,
+    );
+
+    it(
+      "the switch in its place, on the maintenance database: checkpoint, switch_wal, checkpoint, checkpoint, then wal_recycle read again",
+      async (ctx) => {
+        const ran: string[] = [];
+        await asRole(
+          () => ctx.skip(),
+          { maintain: true, checkpoint: true, switchWal: true },
+          async (s, db) => {
+            if ((await walMissing(db)).length > 0) return;
+            let r = await s.purgeResidue(["notes"]);
+            for (let i = 0; i < 10 && !r.ok; i++) {
+              expect(OUTCOMES).toContain(outcomeOf(r));
+              await new Promise((f) => setTimeout(f, 1000));
+              ran.length = 0;
+              r = await s.purgeResidue(["notes"]);
+            }
+            expect(r).toEqual({ ok: true });
+            expect(ran.slice(ran.lastIndexOf("rewrite_statistics") + 1)).toEqual([
+              "checkpoint",
+              "switch_wal",
+              "checkpoint",
+              "checkpoint",
+              "wal_recycle",
+            ]);
+          },
+          () => ({
+            purgeBeforeStep: async (step) => {
+              ran.push(step);
+            },
+          }),
+        );
+      },
+      TP,
+    );
+
+    it(
+      "the maintenance database not reached: pg_switch_wal not counted missing, and the clean-up fails at the switch, never done",
+      async (ctx) => {
+        await asRole(
+          () => ctx.skip(),
+          {
+            maintain: true,
+            checkpoint: true,
+            switchWal: true,
+            // A maintenance database that is not there: neither asked nor switched on.
+            maintenanceDatabase: "sst_no_such_database",
+          },
+          async (s, db) => {
+            const wal = await walMissing(db);
+            expect(s.residueMode).toEqual(modeOf(wal));
+            if (wal.length > 0) return;
+            let e: unknown = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+            for (let i = 0; i < 10 && !(e instanceof Error); i++) {
+              expect(e).not.toEqual({ ok: true });
+              await new Promise((f) => setTimeout(f, 1000));
+              e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+            }
+            expect(e).not.toBeInstanceOf(PurgePermissionError);
+            expect((e as { code?: unknown }).code).toBe("connection_failed");
+          },
+        );
+      },
+      TP,
+    );
+
+    it(
+      "residueGrants: the cell's instance checked on its maintenance database, the items missing",
+      async (ctx) => {
+        await asRole(
+          () => ctx.skip(),
+          { maintain: false, checkpoint: true, switchWal: false, switchWalInStore: true },
+          async (_s, db, as) => {
+            const wal = await walMissing(db);
+            const b = new PostgresBackend({ cells: { [CELL]: as } });
+            expect(await b.residueGrants(CELL)).toEqual(["pg_maintain", "pg_switch_wal", ...wal]);
+            await pg.admin(`GRANT pg_maintain TO ${as.user}`);
+            await pg.admin(`GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${as.user}`);
+            expect(
+              await new PostgresBackend({ cells: { [CELL]: as } }).residueGrants(CELL),
+            ).toEqual(wal);
+          },
+        );
+      },
+      TP,
+    );
 
     it(
       "a NOINHERIT role granted pg_maintain and pg_checkpoint: not in effect, residueMode names both, refused before any step",
@@ -1859,8 +1978,6 @@ describe.skipIf(cell === undefined)("against a server", () => {
         `${grant} revoked during the clean-up, before ${step}: ${how}, purge_permission naming ${grant}`,
         async (ctx) => {
           let revoked = false;
-          // A function's grant is kept in the store's database: revoked there.
-          let store = "";
           await asRole(
             () => ctx.skip(),
             // Owning `notes`, the role rewrites and analyzes it without pg_maintain: only
@@ -1868,7 +1985,6 @@ describe.skipIf(cell === undefined)("against a server", () => {
             { maintain: true, checkpoint: true, switchWal: true, ownsNotes: owns },
             async (s, db) => {
               if ((await walMissing(db)).length > 0) ctx.skip();
-              store = db;
               const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
               expect({ revoked, outcome: missingOf(e) }).toEqual({
                 revoked: true,
@@ -1880,7 +1996,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
                 if (at === step && !revoked) {
                   revoked = true;
                   if (grant === "pg_switch_wal")
-                    await pg.sql(store, `REVOKE EXECUTE ON FUNCTION pg_switch_wal() FROM ${role}`);
+                    await pg.admin(`REVOKE EXECUTE ON FUNCTION pg_switch_wal() FROM ${role}`);
                   else await pg.admin(`REVOKE ${grant} FROM ${role}`);
                 }
               },
