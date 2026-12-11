@@ -1044,3 +1044,64 @@ describe("a missed deletion whose record a later deletion lists: changed whole",
     T,
   );
 });
+
+// Where a deletion leaves the entity with no value, its record of a field rests on no field item
+// in effect there (09-event-format §5.9 "Which to list": the gaps of "existence" give it), so a
+// later deletion of such an item does not list it, and a write that missed both is judged by the
+// intervals they recorded (03-data-model/09-references-conflict-sync «冲突判据», L's interval).
+// 1 from 10-01 creates the entity (A); note 1 for 11-01..11-03 (B); 9 from 11-07 (D). Delete A:
+// no value before 11-07. Delete B. Cancel the first deletion. A write with A's version sets the
+// note from 11-11, which no deletion changed.
+describe("a deletion that left the entity with no value, and a later deletion of a note there", () => {
+  it(
+    "the write far from both changes is applied",
+    async () => {
+      const a = await w("A 1 from October", [
+        { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
+      ]);
+      const e = a.ops[0].target.entity as string;
+      const b = await w("B note for early November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { note: "1" },
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-03",
+        },
+      ]);
+      await w("D 9 from 11-07", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: b.ops[0].ver,
+          set: { amount: "9" },
+          valid_from: "2026-11-07",
+        },
+      ]);
+      const first = await deleteSource("A 1 from October");
+      await deleteSource("B note for early November");
+      const id = first.deletion.id as string;
+      await cancelPending(
+        s.store,
+        anchor,
+        ctx() as never,
+        { id, request: { content: JSON.stringify({ id, decision: "cancel" }) } } as never,
+      );
+      const r = await w("the note from 11-11", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { note: "1" },
+          valid_from: "2026-11-11",
+        },
+      ]);
+      expect(r.ops[0].fields.note.map((x: Any) => x.result)).toEqual(["applied"]);
+    },
+    T,
+  );
+});
