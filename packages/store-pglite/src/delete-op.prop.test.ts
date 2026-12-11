@@ -57,6 +57,7 @@ import {
   deletionReplayForTests,
   eventsOfSteps,
   judged,
+  ListedUnknownForTests,
   SLOT,
   scenario,
   shape,
@@ -618,6 +619,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     restated: 0,
     cancelled: 0,
     cancelRefused: 0,
+    listedUnknown: 0,
   };
   const notYet: Record<string, number> = {};
 
@@ -1110,10 +1112,54 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     // One of the deletions pending cancelled: the earlier one or this one, by the pick.
     if (earlier.length === 0) session.confirm(records, DELETION, made.deleted);
     const which = earlier.length > 0 && ((pick >> 9) & 1) === 1 ? EARLIER : DELETION;
+    // 09 §5.9 rule 1, second half: the positions the other deletion still pending lists, against
+    // the block that last gave an item the cancellation brings back. Its block as written is read
+    // by the write's paths; a restatement in force is a deletion's block this check does not
+    // locate, so a listed one is not known while the other deletion lists any restatement (the
+    // sample is skipped and counted below).
+    const otherPositions =
+      earlier.length === 0
+        ? new Set<string>()
+        : which === EARLIER
+          ? new Set(made.positions.map((p) => `${p.seq} ${p.path}`))
+          : new Set(
+              await store.read(async (tx) => {
+                const row = (
+                  await tx.query<{ confirmed_seq: unknown }>(
+                    "SELECT confirmed_seq FROM deletions WHERE id = $1",
+                    [EARLIER],
+                  )
+                ).rows[0];
+                const body = (
+                  await tx.query<{ body: string }>(
+                    "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
+                    [Number(row?.confirmed_seq)],
+                  )
+                ).rows[0]?.body;
+                return (JSON.parse(body ?? "[]") as { seq: number; path: string }[]).map(
+                  (p) => `${p.seq} ${p.path}`,
+                );
+              }),
+            );
+    const listsRestatement = [...otherPositions].some((p) => / restated\//.test(p));
+    const listed = (key: string, restated: boolean): boolean | undefined => {
+      if (restated) return listsRestatement ? undefined : false;
+      const [event, target, k] = key.split("/");
+      return (
+        ["fields", "sources", "span"].some((b) =>
+          otherPositions.has(`${event} ${b}/${target}/${k}`),
+        ) ||
+        (target === "existence" && otherPositions.has(`${event} existence/${k}`))
+      );
+    };
     let back: ReturnType<DeletionSessionForTests["cancel"]>;
     try {
-      back = session.cancel(records, which);
+      back = session.cancel(records, which, undefined, listed);
     } catch (e) {
+      if (e instanceof ListedUnknownForTests) {
+        seen.listedUnknown++;
+        return;
+      }
       if (!(e instanceof JudgeError)) throw e;
       seen.cancelRefused++;
       return;
@@ -1225,6 +1271,14 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         process.env["DELETION_COUNTS"],
         `${isState ? "state" : "event"} ${JSON.stringify({ seen, notYet })}\n`,
       );
+    // A sample whose cancellation would bring an item back while the other pending deletion lists
+    // a restatement, which the check of 09 §5.9 rule 1 above cannot place, is skipped: never more
+    // than this many. Measured with seeds 1 to 20 at 40 runs: 0 on both kinds of table in every
+    // run, so the bound (1.5 times the largest) is 0, and a skip shows as a failure to look at.
+    process.stderr.write(
+      `delete-op ${isState ? "state" : "event"}: listed restatement not placed ${seen.listedUnknown}\n`,
+    );
+    expect(seen.listedUnknown, "samples skipped as not placed").toBeLessThanOrEqual(0);
     // The generator is not degenerate as a whole: most samples are checked, and cancelled.
     expect(seen.samples).toBeGreaterThan(RUNS / 4);
     expect(seen.cancelled).toBeGreaterThan(RUNS / 8);
@@ -1532,13 +1586,15 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     }
   });
 
-  // Two deletions pending on one state row; the earlier is cancelled. Replayed without it, the
-  // other still pending, #71 stays where it is (2026-11-01 .. 2026-11-03), so the cancellation
-  // restates nothing of it (03-deletion «撤回与宽限期»; 09 §5.9): a block giving it another
-  // interval would differ from the version table and mislead a later deletion reading its last
-  // interval block. Found by the property (seed -1288913286, path "6:0:0:0:0:0:0:0:1:4:4:4:33").
+  // Two deletions pending on one state row; the earlier, which deletes #71's source, is cancelled.
+  // #71 comes back as written (2026-11-01 .. 2026-11-07), its judgement unchanged; but its block
+  // as written is one the other pending deletion lists (through its deps, as it restates #51), and
+  // that deletion clears it when carried out. So the cancellation restates #71 whatever its
+  // judgement (09 §5.9 «哪些项要重述» item 1), with the interval its replay gives and the version
+  // table holds. Found by the property (seed -1288913286, path "6:0:0:0:0:0:0:0:1:4:4:4:33"),
+  // where the model of several deletions did not restate it.
   it.runIf(isState)(
-    "a cancellation with another deletion pending restates only what its replay changes",
+    "a cancellation restates an item it brings back whose last block another pending deletion lists",
     async () => {
       const g = (from: string, to?: string) => ({
         valid: {
@@ -1593,6 +1649,30 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         earlier: at.earlier + 1,
         cancelled: at.cancelled + 1,
       });
+      // The block itself, read back from the cancellation event.
+      const restated = await main.store.read(async (tx) => {
+        const seq = (
+          await tx.query<{ seq: unknown }>(
+            "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.cancelled'",
+          )
+        ).rows[0]?.seq;
+        return (
+          await tx.query<{ path: string; body: string }>(
+            "SELECT path, body FROM log_content WHERE seq = $1 AND path LIKE 'restated/%' ORDER BY path",
+            [Number(seq)],
+          )
+        ).rows.map((x) => ({ path: x.path, ...(JSON.parse(x.body) as object) }));
+      });
+      expect(restated).toEqual([
+        expect.objectContaining({
+          path: "restated/0",
+          event: 71,
+          field: "f2",
+          k: 0,
+          status: "applied",
+          valid: { from: "2026-11-01", to: "2026-11-07" },
+        }),
+      ]);
     },
   );
 });

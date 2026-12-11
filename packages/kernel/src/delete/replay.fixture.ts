@@ -78,6 +78,18 @@ export const cancellationReplayForTests = (
   );
 
 /**
+ * `DeletionSessionForTests.cancel`'s caller could not tell whether another pending deletion lists
+ * the block that last gave an item the cancellation would bring back.
+ */
+export class ListedUnknownForTests extends Error {
+  readonly item: string;
+  constructor(item: string) {
+    super(`whether the block last giving ${item} is listed is not known`);
+    this.item = item;
+  }
+}
+
+/**
  * Several deletions of one row, confirmed and cancelled in turn, as judge replays each (no write
  * after the first, so nothing written in a grace period): the blocks last given are the records'
  * with the restatements of the deletion and cancellation events laid over in log order, those of a
@@ -174,8 +186,22 @@ export class DeletionSessionForTests {
       .flatMap((e) => e.restated);
   }
 
-  /** The replay of deletion `id` cancelled, recorded. */
-  cancel(records: readonly OpRecord[], id: string, external: ExternalFor = NO_EXTERNAL) {
+  /**
+   * The replay of deletion `id` cancelled, recorded. `listed`: whether another pending deletion
+   * lists the block that last gave an item (`${event}/${target}/${k}`) in the log, the cancelled
+   * deletions' not counted: `restated` when that block is a restatement in force, else the item's
+   * block as written; `undefined` when the caller cannot tell. This model keeps no lists of
+   * positions, so the caller's say decides 09 §5.9 rule 1's second half: an item the cancellation
+   * brings back (the deletion cancelled takes its contribution away, no other pending deletion
+   * does) whose last block is listed is restated whatever its judgement. Without `listed`, none is.
+   * An `undefined` for an item it would bring back throws `ListedUnknownForTests`, nothing recorded.
+   */
+  cancel(
+    records: readonly OpRecord[],
+    id: string,
+    external: ExternalFor = NO_EXTERNAL,
+    listed?: (item: string, restated: boolean) => boolean | undefined,
+  ) {
     const d = this.#deletions.get(id);
     if (d === undefined || d.cancelled) throw new Error(`no pending deletion ${id}`);
     const others = this.#pending(id);
@@ -195,6 +221,27 @@ export class DeletionSessionForTests {
         .map(item)
         .filter((k) => !later.has(k)),
     );
+    // Rule 1, second half: the items coming back, by the blocks last given without the cancelled
+    // deletions' (this one counts as cancelled).
+    if (listed !== undefined) {
+      const inForce = new Set(
+        this.#log
+          .filter(
+            (e) => !(e.kind === "confirm" && (e.id === id || this.#deletions.get(e.id)?.cancelled)),
+          )
+          .flatMap((e) => e.restated.map(item)),
+      );
+      const written = records.flatMap((r) =>
+        "items" in r ? r.items.map((x) => `${r.event}/${x.target}/${x.k}`) : [],
+      );
+      for (const k of new Set([...written, ...inForce])) {
+        const et = k.slice(0, k.lastIndexOf("/"));
+        if (!d.deleted.has(et) || others.has(et)) continue;
+        const says = listed(k, inForce.has(k));
+        if (says === undefined) throw new ListedUnknownForTests(k);
+        if (says) from.add(k);
+      }
+    }
     const back = cancellationResult(
       this.table,
       records,
@@ -203,7 +250,8 @@ export class DeletionSessionForTests {
       itemsByRecords(new RowState(this.table, records)),
       // It keeps no lists of positions, so it reads a restatement another pending deletion lists
       // as the block last given, where a cancellation does not (09 §5.9, rule 1; the block model,
-      // ./blocks.fixture.ts, does): not for histories with such a restatement.
+      // ./blocks.fixture.ts, does): not for histories with such a restatement. Rule 1's items
+      // brought back are the caller's to name (`listed`).
       onlyCancelledGave(this.#latest(records, others, [id]), this.#cancelledGave(id)),
       from,
       external,
