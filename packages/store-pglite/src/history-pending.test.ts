@@ -1105,3 +1105,47 @@ describe("a deletion that left the entity with no value, and a later deletion of
     T,
   );
 });
+
+// A write a deletion's replay judged again is L with its current resolved result (03-data-model/
+// 09-references-conflict-sync «冲突判据», L's interval). 1 from 10-01 (A, S1); 1 from 11-01 with
+// its evidence pointed at (B, S2), a corroboration. Deleting S1 leaves B giving 1 from 11-01. A
+// write with A's version sets x over 11-01..11-03: it missed B's change, a candidate.
+describe("a corroboration a deletion made give the value is L for a write that missed it", () => {
+  it(
+    "the write over its new stretch is a candidate",
+    async () => {
+      const a = await w("S1 one from October", [
+        { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
+      ]);
+      const e = a.ops[0].target.entity as string;
+      const b = await w("S2 one from November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { amount: "1" },
+          valid_from: "2026-11-01",
+          acknowledge: ["overwrite"],
+          evidence_by_field: { amount: [0] },
+        },
+      ]);
+      expect(b.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["corroborated"]);
+      await deleteSource("S1 one from October");
+      const r = await w("x early November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { amount: "x" },
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-03",
+        },
+      ]);
+      expect(r.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["candidate"]);
+      expect(text(r)).not.toContain("S1 one from October");
+    },
+    T,
+  );
+});
