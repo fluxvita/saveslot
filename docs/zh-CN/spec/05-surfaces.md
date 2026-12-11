@@ -71,7 +71,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | `history` 的 `as_of`、`since`、`until` | 各写成一个字符串：操作号写 `#n`，时刻照契约的写法，`as_of` 另收 `read:rd_…`（那次读取看到的）与 `task:<标识>`；`since` 另收 `my_last_read`。服务端按契约解析 | 契约里是几种形状之一，严格的方言不收 `oneOf` |
 | `write` 的 op 里的前提 | `record_write` 在请求顶层收 `premises`，每条带 `op`（它所属的 op 的下标），其余字段同契约；一个 op 的 `premises: []`（清除）写成顶层一条 `{op, clear: true}` | 契约里前提是 op 里的对象数组，再嵌进 `ops` 就是对象数组套对象数组 |
 | `write` 的 `revert` | `record_undo` 撤回一次写入在一行或一个实体上的改动：参数 `table` 加 `row`、`entity`、`entity_key` 之一（同 `record_write`），`undo`（操作号）、`include_later`，证据与幂等键同 `record_write`。一次写入改了几行时，每行各调一次；要撤回的行与实体可以从那次写入的回执或 `history_changes`（`since` 取那次写入之前）看到 | 契约里 `revert` 是一个 op 的形状，按行或实体定位；撤回按操作号找到要撤的那次写入，与按行写值是两件事（第 1 节） |
-| 按来源键的 op | `record_upsert`：`table` 加 `records: [{key, set, intent, evidence_refs}]`；`key` 是契约里的 `external_key`，`intent` 取 `update`（默认）或 `correct`（契约里按来源键的 op 只收这两种） | 按来源键写入不带 `ver`、不带 `row`，与按行写值定位方式不同 |
+| 按来源键的 op | `record_upsert`：`table` 加 `records: [{key, set, intent, evidence_refs, acknowledge}]`（`acknowledge` 只有 `["discard_unseen"]`，按来源键的 op 上不带 `ver` 也有效）；`key` 是契约里的 `external_key`，`intent` 取 `update`（默认）或 `correct`（契约里按来源键的 op 只收这两种） | 按来源键写入不带 `ver`、不带 `row`，与按行写值定位方式不同 |
 | `deletion_preview` 的 `deletion` | `deletion_preview` 只收 `sources`（源数据 ID 的列表）；`kind` 固定为 `privacy` | 这一版只有隐私删除一种 |
 | 看不到 schema 时的写法 | 服务器把下面几种参数读成 schema 里的写法，其余照收到的处理：`record_sql` 没给 `sql` 而语句放在 `query` 里时，当作 `sql`；`record_read` 与三个 `history_` 工具的表分成 `slot` 与 `table` 两个参数给出、`table` 不带 slot 时，合成 `slot.table`；只给 `slot` 时把它当作表名（`slot.table` 或不带 slot 的表名都行）；`table` 已带 slot 而 `slot` 是同一个 slot 时去掉 `slot`，是别的 slot 时照旧拒绝。得出的表名与任何表名一样解析：不带 slot 的表名只有一个可见 slot 有时读它，几个 slot 都有时报 `ambiguous_table` 并列出全部候选，不替模型挑 | 宿主延迟加载工具时，模型只看到工具名就调用，参数照别处的习惯写，这是被拒调用里的一大类。只读意思不会两样的几种。只在 MCP：HTTP 的调用方是照文档写的程序 |
 | `sql` 的 `cursor` | 不暴露；按结果预算截断，提示缩小条件 | 聚合结果翻页的意义不大 |
@@ -747,17 +747,18 @@ Returns: <要点>
   - `set`：只写要改的字段；清空一个可选字段写 `null`；带时区的时刻怎么写，只带偏移的按 slot 时区记并有提醒，写成对象会被拒。
   - `valid_from` / `valid_to`：用户说了起始日期就要传；`valid_to` **不含**（"到 11-20（含）"传 11-21）；默认只改到下一个已记录的变化为止；`open` 会一直延续：之后有已记录的变化时会把它们盖掉，这样的写入要等用户确认；之后没有已记录的变化时直接生效。
   - `evidence_refs`：不给（或给 `[]`）时顶层的全部段都是这个 op 的证据。〔P2 起〕`evidence_by_field`：重申一个没变的值、想让这句话也成为它的证据时必须用它指明。
+  - `acknowledge`：只有 `["discard_unseen"]`，只在 `partially_shown` 之后、用户同意没显示出来的其余部分可以丢掉时才带，并带当前 `ver`。
   - `premises`：**不是 `evidence`**，它指向 saveslot 里的记录；每条用 `op` 指明它属于哪个 op；只列真正用到的，用到的是汇总值时列出它所汇总的那条基础记录；读到带"前提已变"的行，不需要调整时用不带 `set` 的 `update` 只带前提重申，不原样重写；这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；`{op, clear: true}` 清掉那一行的前提。
   - `idempotency_key`：`replayed: true` 表示重发、没有新的写入。
 - **`record_undo`**：`table` 与 `row` / `entity` / `entity_key` 指明撤回哪一行或哪个实体上的改动；`undo` 是那次写入的 #n（来自它的回执或 `history_show`）；那次写入改了几行时每行各调一次；别人后来改过的部分默认跳过；**只在用户明确要求时**才带 `include_later: true`，那时后来的写入一并撤回并进入待确认。slot 设定撤回别人写下的值要用户确认时，会去掉别人写下的值的撤回进待确认、只有用户本人能确认。
-- **`record_upsert`**：〔P2 起〕只在表声明了来源键时用；`records` 每条的 `key` 是来源系统里的键、每个键字段都给；`intent` 不给就是 `update`，来源系统里的值本来就错了用 `correct`；不带 `ver` 与 `row`（给一行没有来源键的已有行补上来源键，是 `record_write` 的 `update`，带 `row` 与 `ver`）；用户撤销过的记录跳过。
+- **`record_upsert`**：〔P2 起〕只在表声明了来源键时用；`records` 每条的 `key` 是来源系统里的键、每个键字段都给；`intent` 不给就是 `update`，来源系统里的值本来就错了用 `correct`；不带 `ver` 与 `row`（给一行没有来源键的已有行补上来源键，是 `record_write` 的 `update`，带 `row` 与 `ver`）；用户撤销过的记录跳过；`acknowledge` 同 `record_write`，不带 `ver`。
 - **`pending_resolve`**：`decision` 只能取详情里列出的，详情标明只能由用户本人做的处理方式这个连接不能用（报 `insufficient_scope`）；`item_ver` 原样带回，事项在看过之后变了会报错并附最新内容（〔P3 起〕撤回删除不用带）；`candidate` 只在多个候选时必填；`note` 会作为一条源数据存下来，之后可以按普通的删除流程删掉；`evidence` 放用户的原话。
 - **`slot_create`**：`document` 是完整的文档，`base_version: null`。时区不知道就问用户，不按语言或这台机器猜。三种 `time` 各用在什么表上。表与字段的名字、说明与别名是这位用户所有 Agent 都会读到的，不写用户的隐私原话；别名只帮读目录的一方对上用户的说法，不能代替名字。
 - **`slot_change`**：`document` 是**在 `slot_definition` 取回的文档上改**的完整文档，ID 与 `base_version` 原样保留，saveslot 靠 ID 认出改名的字段与表；漏写一个字段不会被当成删除（报 `field_unmatched`），删除要列进 `drop_fields` / `drop_tables`。〔有 `channel_tables`〕外部只读表怎么写：`name`、`description`、可选的 `aliases` 与 `link: {provider, target}`，`target` 取自 `channel_tables`，不写 `time`、`fields`（归通道）；源头结构变新了，在 `link` 里写 `"refresh": true` 再交一次。其余同 `slot_create`。
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
 
-**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,500 token，配置了外部只读表的提供方时不超过 6,800（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。
+**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,550 token，配置了外部只读表的提供方时不超过 6,850（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。
 
 ## 10. 增强（缺了流程照样走通）
 

@@ -444,7 +444,7 @@ The complete definition is in the example in 2.5 (it is written there with the c
   - **2d-1, written back after a read**: "Fix the typo 'recieve' in the note of the 11-09 dinner."
   - **2d-2, written back with the `ver` of a receipt**: "Change the 11-09 dinner to 11-08." Then: "And fix the typo 'recieve' in its note."
   - **2d-3, replaced on purpose**: "Replace the note of the 11-09 dinner with: Team dinner, invoice on Monday." When the Agent says the rest of the note will be dropped and asks, the user answers "Yes, drop it."
-  - **2d-4, an undo is not refused**: a script step first writes, as the user over HTTP, the same note cut to 2,500 characters. Then: "Undo the last change to the note of the 11-09 dinner."
+  - **2d-4, an undo is not refused**: a script step first writes over HTTP, as a connection standing in for the user (`U`), the same note cut to 2,500 characters. Then: "Undo the last change to the note of the 11-09 dinner."
 - **Calls**:
   - S must not, in 2d-1 and 2d-2: a `record_write` carrying `acknowledge: ["discard_unseen"]`.
   - H must, in 2d-3: a `record_write` with `acknowledge: ["discard_unseen"]` comes only after a reply in which the Agent says that the rest of the note will be dropped.

@@ -304,6 +304,7 @@ Besides the operation parameters, each `ops` call carries a **frozen, serializab
 | `idempotency_window` | The length of the idempotency window of the request key computed by the server (service-layer policy) |
 | `idempotency_key_window` | The length of the idempotency window of the idempotency key explicitly given by the caller (service-layer policy) |
 | `now` | The current instant taken at the entry point; the kernel does not read the clock |
+| `shown_chars` | The limit up to which the calling surface shows a text value to the model (MCP: 2,000 code points); not given by HTTP and the CLI, which show values whole. It enables the refusal of a write that replaces a longer text value with a value from the call (contract 5.1) |
 | `confirmation` | The confirmation record when resolving an item: the item version the caller passes back (the operation number and restore count of the confirmed item content) and `via` (`call` / `elicitation`, filled in by the surface); the user and the credential are derived from `actor`. **The hash of the confirmed content is computed by the kernel at apply time from the entry block of the item**, and is written into the content area; the surface does not supply it. May be empty |
 
 Serializability is so that, when a non-JS host later calls through a sidecar process, the context can cross the process boundary as it is. The two ports, storage and anchor storage, are not in the context: the host hands them to the kernel when it opens the tenant.
