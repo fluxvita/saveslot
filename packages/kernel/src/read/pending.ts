@@ -186,6 +186,29 @@ export async function pendingItemTypeInTx(
   return placeOf(x, await visibleSlots(tx, visibility)) === undefined ? undefined : x.type;
 }
 
+/**
+ * A pending item as `visibility` sees it now, without reading it: its type, state and `item_ver`;
+ * undefined when it is not seen (no such item, out of range) or is a deletion. Nothing is recorded:
+ * for the service's own texts (the refusal of a decision only the user may take), never a read of
+ * the caller's (05-surfaces «Confirmation page for the user in person»).
+ */
+export async function pendingItemNowInTx(
+  tx: ReadTx,
+  visibility: Visibility,
+  id: string,
+): Promise<{ type: EventItemType; status: string; item_ver: string } | undefined> {
+  if (!ITEM_ID.test(id)) return undefined;
+  const x = (await tx.query<ItemRow>(`${ITEMS} WHERE p.id = $1`, [id])).rows[0];
+  if (x === undefined || placeOf(x, await visibleSlots(tx, visibility)) === undefined) {
+    return undefined;
+  }
+  return {
+    type: x.type,
+    status: x.state,
+    item_ver: itemVer(x.id, Number(x.version_op), await restoreCount(tx)),
+  };
+}
+
 const dayBefore = (d: string): DateStr =>
   new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) as DateStr;
 

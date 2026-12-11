@@ -24,6 +24,7 @@ import {
   ContractError,
   callRecord,
   contractError,
+  itemNow,
   kernelCall,
   newCallId,
   type Principal,
@@ -203,7 +204,8 @@ const whereOf = (tenant: ServedTenant) => ({
 /**
  * What the text of a decision refused for needing the user in person says besides the error
  * (05-surfaces §7 `insufficient_scope`): the item and the decision, the item's type, and in server
- * mode the address of its confirmation page, read from the item as it is now; locally, nothing more
+ * mode the address of its confirmation page, for the item as it is now (looked up, not read: nothing
+ * is recorded as the connection's read); locally, nothing more
  * (the text gives the command). For the text only: the error itself is the contract's. Nothing
  * when the refusal is another, or the item cannot be read now.
  */
@@ -222,33 +224,31 @@ export async function inPersonOf(
   ) {
     return {};
   }
-  const said = { in_person: { item: id, decision, local: ctx.confirmUrl === undefined } };
+  const said = { item: id, decision, local: ctx.confirmUrl === undefined };
   try {
-    const d = (await runOperation({
-      tenant,
-      cursors: ctx.cursors,
-      operation: "pending",
-      call: kernelCall({
-        principal,
-        tenant,
-        operation: "pending",
-        body: { id },
-        now: ctx.now(),
-        windows: ctx.windows,
-        cursors: ctx.cursors,
-      }),
-      warn: ctx.warn,
-      ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
-    })) as Record<string, unknown>;
+    // Looked up, not read: the caller is not taken to have seen the item by a refusal's text.
+    const now = ctx.now();
+    const item = await itemNow({ tenant, principal, id, now });
+    if (item === undefined) return { in_person: said };
+    let url: string | undefined;
+    if (ctx.confirmUrl !== undefined && item.status === "open") {
+      try {
+        url = await ctx.confirmUrl({
+          tenant: tenant.tenant,
+          item: id,
+          itemVer: item.item_ver,
+          issuer: principal.actor,
+          now,
+        });
+      } catch (e) {
+        ctx.warn("confirm_url_failed", { error: e instanceof Error ? e.name : "unknown" });
+      }
+    }
     return {
-      in_person: {
-        ...said.in_person,
-        ...(typeof d["type"] === "string" ? { type: d["type"] } : {}),
-        ...(typeof d["confirm_url"] === "string" ? { confirm_url: d["confirm_url"] } : {}),
-      },
+      in_person: { ...said, type: item.type, ...(url !== undefined ? { confirm_url: url } : {}) },
     };
   } catch {
-    return said;
+    return { in_person: said };
   }
 }
 
