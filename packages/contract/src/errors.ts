@@ -98,8 +98,8 @@ export interface ErrorDetails {
   /**
    * `external_key_in_use` (key frozen); `not_found` (row removed by pending deletions);
    * `not_in_this_version` (a write with a version seen before deletions that changed its target,
-   * one of them carried out, or an item at or before the version seen judged again by a pending
-   * deletion's replay: those deletions; or writes after it judged again by a replay, a deletion
+   * one of them carried out, or an operation on the target judged again by a pending deletion's
+   * replay: those deletions; or writes after it judged again by a replay, a deletion
    * listing the target carried out: the deletions listing it; or a missed deletion event whose change can no longer
    * be told, its record time erased or a block of it cleared by a carried-out deletion: that event's
    * deletion; one that missed only pending or cancelled deletions otherwise is judged instead).
