@@ -1556,11 +1556,11 @@ describe("runServer: remote MCP, end to end", () => {
         name: string;
       }[];
       const names = tools.map((x) => x.name);
-      expect(names).toContain("saveslot_schema_draft");
-      expect(names).not.toContain("saveslot_delete");
+      expect(names).toContain("slot_create");
+      expect(names).not.toContain("deletion_apply");
       const written = await result(
         await rpc(token, "tools/call", {
-          name: "saveslot_schema_draft",
+          name: "slot_create",
           arguments: {
             document: {
               slot: "diet",
@@ -1585,7 +1585,7 @@ describe("runServer: remote MCP, end to end", () => {
       );
       expect(written["isError"]).not.toBe(true);
       const catalog = await result(
-        await rpc(token, "tools/call", { name: "saveslot_catalog", arguments: {} }),
+        await rpc(token, "tools/call", { name: "slot_list", arguments: {} }),
       );
       expect(JSON.stringify(catalog)).toContain("diet");
     },
@@ -1707,7 +1707,7 @@ describe("runServer: remote MCP, end to end", () => {
       const tools = (await result(await rpc(body.access_token, "tools/list", {})))["tools"] as {
         name: string;
       }[];
-      expect(tools.map((x) => x.name)).toContain("saveslot_schema_draft");
+      expect(tools.map((x) => x.name)).toContain("slot_create");
     },
     T,
   );
@@ -4600,7 +4600,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a use meets its connect
         x.k.passFirst = 1;
         x.k.failNext = "connection_lost";
         const before = x.callLines.length;
-        const r = await mcp("tools/call", { name: "saveslot_catalog", arguments: {} }, 2);
+        const r = await mcp("tools/call", { name: "slot_list", arguments: {} }, 2);
         expect(r.status).toBe(200);
         expect(r.body).not.toContain('"isError":true');
         expect(x.k.opened).toBe(opened + 1);
@@ -4608,7 +4608,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a use meets its connect
         // Made twice, answered once: one record, the answered try's.
         await new Promise((done) => setTimeout(done, 50));
         const made = x.callLines.slice(before).map((l) => JSON.parse(l) as Record<string, unknown>);
-        expect(made.map((m) => [m["route"], m["outcome"]])).toEqual([["saveslot_catalog", "ok"]]);
+        expect(made.map((m) => [m["route"], m["outcome"]])).toEqual([["slot_list", "ok"]]);
       } finally {
         await x.s.close();
       }
@@ -4629,13 +4629,13 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a use meets its connect
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
-            params: { name: "saveslot_write", arguments: INSERT },
+            params: { name: "record_write", arguments: INSERT },
           },
           {
             jsonrpc: "2.0",
             id: 2,
             method: "tools/call",
-            params: { name: "saveslot_catalog", arguments: {} },
+            params: { name: "slot_list", arguments: {} },
           },
         ]);
         const said = `${r.status} ${r.body}`;
@@ -4702,7 +4702,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a use meets its connect
         expect((await send(x.s, { path: "/v1/slots", headers: x.auth })).status).toBe(200);
         const opened = x.k.opened;
         await x.terminate();
-        const r = await mcp("tools/call", { name: "saveslot_catalog", arguments: {} }, 2);
+        const r = await mcp("tools/call", { name: "slot_list", arguments: {} }, 2);
         expect(r.status).toBe(200);
         expect(r.body).not.toContain('"isError":true');
         expect(x.k.opened).toBe(opened + 1);
@@ -5394,7 +5394,7 @@ describe("runServer: a storage newer than this version", () => {
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
-            params: { name: "saveslot_catalog", arguments: {} },
+            params: { name: "slot_list", arguments: {} },
           }),
         });
       try {
@@ -5654,10 +5654,10 @@ describe("runServer: call records", () => {
           },
         });
         await x.mcp({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
-        await x.mcp(tool(3, "saveslot_nonexistent", {}));
+        await x.mcp(tool(3, "slot_nonexistent", {}));
         const both = await x.mcp([
-          tool(4, "saveslot_catalog", {}),
-          tool(5, "saveslot_query", { table: `${MARK}_table` }),
+          tool(4, "slot_list", {}),
+          tool(5, "record_read", { table: `${MARK}_table` }),
         ]);
         expect(both.status).toBe(200);
         expect(both.headers["saveslot-call"]).toBeUndefined();
@@ -5668,11 +5668,11 @@ describe("runServer: call records", () => {
         all.push(...r);
         expect(r).toHaveLength(2);
         expect(r.map((a) => [a["surface"], a["route"], a["operation"]])).toEqual([
-          ["mcp", "saveslot_catalog", "catalog"],
-          ["mcp", "saveslot_query", "query"],
+          ["mcp", "record_read", "query"],
+          ["mcp", "slot_list", "catalog"],
         ]);
-        expect(r[0]?.["outcome"]).toBe("ok");
-        expect(r[1]?.["outcome"]).not.toBe("ok");
+        expect(r[0]?.["outcome"]).not.toBe("ok");
+        expect(r[1]?.["outcome"]).toBe("ok");
         expect(new Set(r.map((a) => a["call"])).size).toBe(2);
         expect(JSON.stringify(r)).not.toContain(MARK);
       } finally {
@@ -5693,7 +5693,7 @@ describe("runServer: call records", () => {
         });
         expect(issued.status).toBe(200);
         const agent = { authorization: `Bearer ${JSON.parse(issued.body).token}` };
-        const refused = await x.mcp(tool(1, "saveslot_write", INSERT("x")), agent);
+        const refused = await x.mcp(tool(1, "record_write", INSERT("x")), agent);
         expect(refused.status).toBe(403);
         const r = await x.records(2);
         all.push(...r);
@@ -5705,7 +5705,7 @@ describe("runServer: call records", () => {
         expect(r[1]).toMatchObject({
           via: "token",
           surface: "mcp",
-          route: "saveslot_write",
+          route: "record_write",
           operation: "write",
           outcome: "insufficient_scope",
         });
@@ -5727,7 +5727,7 @@ describe("runServer: call records", () => {
         const limited = await send(x.s, { path: "/v1/slots", headers: x.auth });
         expect(limited.status).toBe(429);
         expect(limited.headers["saveslot-call"]).toBeDefined();
-        await x.mcp(tool(1, "saveslot_catalog", {}));
+        await x.mcp(tool(1, "slot_list", {}));
         const r = await x.records(3);
         all.push(...r);
         expect(r.slice(1).map((a) => [a["surface"], a["outcome"], a["reason"]])).toEqual([
@@ -5836,7 +5836,7 @@ describe("runServer: call records", () => {
         await step(x.json("PUT", "/v1/slots/household/policy", { auto_apply: ["add_table"] }));
         await step(x.json("PUT", "/v1/slots/household/policy", { auto_apply: ["add_table"] }));
         // And on MCP: a write tool's record has its effect too.
-        await x.mcp(tool(9, "saveslot_write", INSERT("tea")));
+        await x.mcp(tool(9, "record_write", INSERT("tea")));
         expect(steps.map((r) => r.status)).toEqual(steps.map(() => 200));
         const r = await x.records(steps.length + 2);
         all.push(...r);
@@ -5964,14 +5964,14 @@ describe("runServer: call records", () => {
             accept: "application/json, text/event-stream",
             "mcp-protocol-version": "2025-11-25",
           },
-          body: JSON.stringify(tool(1, "saveslot_catalog", {})),
+          body: JSON.stringify(tool(1, "slot_list", {})),
         });
         expect(r.status).toBe(200);
         expect(r.body).not.toContain('"isError":true');
         expect(k.opened).toBe(opened + 1);
         await new Promise((done) => setTimeout(done, 50));
         const made = lines.slice(before).map((l) => JSON.parse(l) as Record<string, unknown>);
-        expect(made.map((m) => [m["route"], m["outcome"]])).toEqual([["saveslot_catalog", "ok"]]);
+        expect(made.map((m) => [m["route"], m["outcome"]])).toEqual([["slot_list", "ok"]]);
       } finally {
         await s.close();
       }
