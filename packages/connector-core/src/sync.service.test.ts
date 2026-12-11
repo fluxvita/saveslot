@@ -141,12 +141,28 @@ let down = false;
 /** Set: each write waits for it before it reaches the service. */
 let writesWait: Promise<void> | undefined;
 const sent: { key: string | null; ops: number }[] = [];
+/** Every revoke the service is sent: its row and the version it is at. */
+const revokes: { row: string; ver: string }[] = [];
+/** Set: the service answers a read of this row's history with this status and error. */
+let historyFails: { row: string; status: number; code: string } | undefined;
 const toService: typeof fetch = async (input, init) => {
   if (down) throw new Error("the service is unreachable");
   if (init?.method === "POST" && pathOf(input) === "/v1/writes") {
     await writesWait;
-    const body = JSON.parse(String(init.body)) as { ops: unknown[] };
+    const body = JSON.parse(String(init.body)) as {
+      ops: { intent?: string; row?: string; ver?: string }[];
+    };
     sent.push({ key: new Headers(init.headers).get("idempotency-key"), ops: body.ops.length });
+    for (const op of body.ops)
+      if (op.intent === "revoke") revokes.push({ row: String(op.row), ver: String(op.ver) });
+  }
+  if (init?.method === "POST" && pathOf(input) === "/v1/history" && historyFails) {
+    const body = JSON.parse(String(init.body)) as { row?: string };
+    if (body.row === historyFails.row)
+      return Response.json(
+        { error: { code: historyFails.code, message: "refused" } },
+        { status: historyFails.status },
+      );
   }
   return viaSocket()(input, init);
 };
@@ -174,6 +190,8 @@ beforeEach(async () => {
   down = false;
   writesWait = undefined;
   sent.length = 0;
+  revokes.length = 0;
+  historyFails = undefined;
   synced = [];
   errors = [];
   pg = await testDb();
@@ -634,6 +652,45 @@ describe("a source's changes", () => {
       );
     });
   }
+
+  it("revoke a row the user changed twice, with a sync between, at the version before the first change", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    await core.idle();
+    const [synced1] = await rowsOf(`${slot}.sleep`);
+    const correct = async (minutes: number) => {
+      const [r] = await rowsOf(`${slot}.sleep`);
+      await asUser("POST", "/v1/writes", {
+        ops: [
+          { intent: "update", table: `${slot}.sleep`, row: r?.row, ver: r?.ver, set: { minutes } },
+        ],
+      });
+    };
+    await correct(450);
+    await write(core, token, [nightOp("n1", { minutes: 410 })]);
+    await core.idle();
+    await correct(460);
+    await write(core, token, [revokeOp("n1")]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "460" });
+    // Before the user's first change. The sync's write between the two changes was held as a
+    // candidate, not a version of the row: a revoke at it would be refused and set aside.
+    expect(revokes).toEqual([{ row: synced1?.row, ver: synced1?.ver }]);
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+      behind: 0,
+      skipped: 0,
+      lastError: null,
+    });
+    expect((await asUser("GET", "/v1/pending"))["items"]).toContainEqual(
+      expect.objectContaining({
+        type: "conflict",
+        status: "open",
+        target: expect.objectContaining({ row: synced1?.row, unit: ["*"] }),
+      }),
+    );
+  });
 
   it("take away a row only the source changed, after more than one sync wrote it", async () => {
     const { sourceAccount, token } = await source();
@@ -1225,6 +1282,53 @@ describe("a record the slot refuses", () => {
     expect((await picky.skipped("acc_ada", sub.id)).map((k) => [k.recordKey, k.code])).toEqual([
       ['["n2"]', "invalid_argument"],
     ]);
+  });
+});
+
+describe("a deletion whose row's history cannot be read", () => {
+  /** n1 and n2 synced, then both deleted at the source, with n1's history answered as given. */
+  async function deleteBoth(status: number, code: string) {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    await write(core, token, [nightOp("n1", { minutes: 400 }), nightOp("n2", { minutes: 300 })]);
+    await core.idle();
+    const n1 = (await rowsOf(`${slot}.sleep`)).find((r) => r.values["record_id"] === "n1");
+    historyFails = { row: String(n1?.row), status, code };
+    await write(core, token, [revokeOp("n1"), revokeOp("n2")]);
+    await core.idle();
+    return { slot, sub, n1 };
+  }
+
+  it("sets that record aside, and the other records of the batch go on", async () => {
+    const { slot, sub, n1 } = await deleteBoth(404, "not_found");
+    // Not revoked at the version the sync holds: the row stays.
+    expect(revokes.map((r) => r.row)).not.toContain(n1?.row);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+      behind: 0,
+      skipped: 1,
+      lastError: null,
+    });
+    expect((await core.skipped("acc_ada", sub.id)).map((k) => [k.recordKey, k.code])).toEqual([
+      ['["n1"]', "not_found"],
+    ]);
+  });
+
+  it("stops the sync when the service fails, and the next sync takes both", async () => {
+    const { slot, sub } = await deleteBoth(503, "unavailable");
+    const at = await position(sub.id);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400", n2: "300" });
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+      behind: 2,
+      skipped: 0,
+      lastError: expect.stringContaining("v1/history"),
+    });
+    historyFails = undefined;
+    await core.catchUp();
+    expect(await position(sub.id)).toBeGreaterThan(at);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
   });
 });
 
