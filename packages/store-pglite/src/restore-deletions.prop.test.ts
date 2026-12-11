@@ -530,4 +530,62 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       counts,
     });
   });
+
+  // One deletion, confirmed and carried out live after a backup cut before it, the entry left
+  // `intent`; the restore works its confirmation out again on the backup (`restored_executed`) and
+  // appends its tombstone. The restored log replayed from empty must apply that confirmation: here
+  // it stopped, the row changing where the event lists nothing for it. Found by the property soak
+  // (seed -84209588).
+  it.runIf(isState)("a confirmation a restore works out again replays from empty", async () => {
+    const g = (from: string, to?: string) => ({
+      valid: {
+        from: { mode: "given", value: from },
+        to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+      },
+    });
+    const ops = [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        ...g("2026-10-01"),
+        fields: { f2: { value: "9", sources: ["S5"] } },
+      },
+      {
+        kind: "write",
+        op: 20,
+        event: 21,
+        seen: 10,
+        ...g("2026-11-01", "2026-11-03"),
+        fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+      },
+      {
+        kind: "write",
+        op: 30,
+        event: 31,
+        seen: 0,
+        ...g("2026-11-01", "2026-11-03"),
+        fields: { f2: { value: "9", sources: ["S4"], explicit: false } },
+      },
+      {
+        kind: "write",
+        op: 40,
+        event: 41,
+        seen: 30,
+        ...g("2026-11-01", "2026-11-03"),
+        fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+        acknowledge: ["overwrite"],
+      },
+    ] as unknown as Op[];
+    const decisions = [
+      { after: 13572986, pick: 0, kind: "previous", flag: 0, focus: false },
+    ] as unknown as Decision[];
+    const at = { samples: seen.samples, restored: seen.restored };
+    await checkSample(ops, decisions, [127171147], 0, 0, true);
+    expect({ samples: seen.samples - at.samples, restored: seen.restored - at.restored }).toEqual({
+      samples: 1,
+      restored: 1,
+    });
+  });
 });
