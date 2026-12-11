@@ -122,7 +122,7 @@ import { READABLE_CONTENT, rawContentOf, readableContentOf } from "../store/read
 import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/restore-point.ts";
 import type { ValueOut } from "../time/index.ts";
 import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
-import { deletionExternalChanges, rejudgedOf, rejudgedOnRow } from "./deletion-external.ts";
+import { deletionExternalChanges, rejudgedOnRow } from "./deletion-external.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
 import { ownWriteInStretch, rowChangedAfter, stretchesOf, touchedIn } from "./erased-versions.ts";
@@ -2791,18 +2791,14 @@ async function writeIn(
     if (judgesMissed) {
       const changedBy = await deletionChanges(tx, id, seen, op);
       const ids = [...new Set(changedBy.map((x) => x.deletion))];
-      // So is one on a row an operation of which a pending deletion's replay judged again: the
-      // state it saw, and the current one where it takes no-ops, are read from the records as
-      // written, not as re-judged.
       if (
         ids.length > 0 &&
-        ((
+        (
           await tx.query(
             "SELECT 1 FROM deletions WHERE id = ANY($1) AND state = 'executed' LIMIT 1",
             [ids] as never,
           )
-        ).rows.length > 0 ||
-          (await rejudgedOnRow(tx, id, work.state.records)))
+        ).rows.length > 0
       ) {
         throw new WriteError(
           "internal",
@@ -2812,6 +2808,20 @@ async function writeIn(
             param: `${param}/ver`,
             deletions: ids,
           },
+        );
+      }
+      // So is one, a write or a revoke, on a row an operation of which a deletion's replay judged
+      // again, whatever the outcome of the deletions it missed: judging reads the state it saw, the
+      // current one where it finds no-ops, and the operations after its version from the records as
+      // written, not as re-judged. The deletions named are every one whose events list the row.
+      const listed = [
+        ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
+      ];
+      if (listed.length > 0 && (await rejudgedOnRow(tx, id, work.state.records))) {
+        throw new WriteError(
+          "internal",
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+          { reason: "not_implemented", param: `${param}/ver`, deletions: listed },
         );
       }
     }
@@ -2832,34 +2842,6 @@ async function writeIn(
           "internal",
           "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
           { reason: "not_implemented", param: `${param}/ver`, deletions: ids },
-        );
-      }
-    }
-    // So are the writes after it a deletion's replay judged again into standing in effect
-    // otherwise than their record (L's interval: the current resolved result).
-    const rejudged = judgesMissed
-      ? await rejudgedOf(tx, id, work.state.records, seen, op)
-      : undefined;
-    // Judging those as L once a deletion the write missed is carried out is not in this version
-    // (07-scope-v1 §3.4): refused as a write that missed a carried-out deletion is, whatever that
-    // deletion's outcome for the row.
-    if (rejudged !== undefined) {
-      const listed = [
-        ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
-      ];
-      if (
-        listed.length > 0 &&
-        (
-          await tx.query(
-            "SELECT 1 FROM deletions WHERE id = ANY($1) AND state = 'executed' LIMIT 1",
-            [listed] as never,
-          )
-        ).rows.length > 0
-      ) {
-        throw new WriteError(
-          "internal",
-          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
-          { reason: "not_implemented", param: `${param}/ver`, deletions: listed },
         );
       }
     }
@@ -3044,7 +3026,6 @@ async function writeIn(
       seenExplicit,
       ...(seenCurrent ? { seenCurrent: true as const } : {}),
       ...(missed.length > 0 ? { external: missed } : {}),
-      ...(rejudged !== undefined ? { rejudged } : {}),
     };
     const nowPoint = (granularity === "date" ? today : now) as never;
     // High impact ② (05-time «高影响写入»): a revoke of a row, or of a whole entity, still referred

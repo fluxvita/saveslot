@@ -8,12 +8,7 @@
 // the write is refused, as one that missed a carried-out deletion is (07-scope-v1 §3.4). Only
 // identities and intervals leave this module: the values compared stay inside.
 
-import type {
-  CompiledBaseTable,
-  FieldId,
-  FieldValue,
-  OpNumber,
-} from "@fluxvita/saveslot-contract-core";
+import type { CompiledBaseTable, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
 import { storedValid } from "../apply/write-base.ts";
 import { sameValue } from "../delta/same-value.ts";
 import { stateAt } from "../delta/state.ts";
@@ -97,21 +92,22 @@ async function untrusted(
             OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = f.seq AND p.path = f.path))`,
     [seq, row],
   );
-  // The existence block alone makes no field whole; whether it is listed is told apart.
-  const e = await tx.query(
-    `SELECT 1 FROM log_content t
+  // The existence block alone makes no field whole; whether a pending deletion lists it, or a
+  // carried-out one cleared it, is told apart.
+  const e = await tx.query<{ cleared: boolean }>(
+    `SELECT x.removed_by IS NOT NULL AS cleared FROM log_content t
      JOIN log_content x ON x.seq = t.seq
        AND x.path = 'results/' || split_part(t.path, '/', 2) || '/existence'
      WHERE t.seq = $1 AND t.path LIKE 'results/%/target' AND t.body IS NOT NULL
        AND (t.body::jsonb ->> 'row' = $2 OR t.body::jsonb ->> 'entity' = $2)
-       AND EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = x.seq AND p.path = x.path)
-     LIMIT 1`,
+       AND (x.removed_by IS NOT NULL
+            OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = x.seq AND p.path = x.path))`,
     [seq, row],
   );
   return {
     fields: new Set(r.rows.map((x) => x.field as FieldId)),
-    cleared: r.rows.some((x) => x.cleared === true),
-    existence: e.rows.length > 0,
+    cleared: r.rows.some((x) => x.cleared === true) || e.rows.some((x) => x.cleared === true),
+    existence: e.rows.some((x) => x.cleared !== true),
   };
 }
 
@@ -194,42 +190,6 @@ export async function deletionExternalChanges(
     });
   }
   return out;
-}
-
-/**
- * The writes after operation `seen` and before `op` whose item a deletion's replay judged again
- * into standing in effect otherwise than its record says (a corroboration now giving the value, an
- * interval given again), for judging them as L (09-references-conflict-sync «冲突判据», L's
- * interval: the current resolved result). The records judge works on hold each item as written;
- * the source table (`base_sources`) holds its current status and interval. An item now in effect
- * (applied) that differs is laid over its record; one the replay took out of effect is not, and is
- * judged as its record says (more candidates, never fewer). Absent when there is none.
- */
-export async function rejudgedOf(
-  tx: ReadTx,
-  row: string,
-  records: readonly OpRecord[],
-  seen: number,
-  op: number,
-): Promise<{ records: OpRecord[]; ops: OpNumber[] } | undefined> {
-  if (!records.some((r) => r.op > seen && r.op < op && "items" in r)) return undefined;
-  const now = await currentItems(tx, row);
-  const ops: OpNumber[] = [];
-  const laid = records.map((r) => {
-    if (!(r.op > seen && r.op < op && "items" in r)) return r;
-    let differs = false;
-    const items = (r.items as readonly RecordedItem[]).map((x) => {
-      const c = now.get(`${r.event}/${x.target}/${x.k}`);
-      if (c === undefined || c.status !== "applied") return x;
-      if (c.status === x.status && JSON.stringify(c.valid) === JSON.stringify(x.valid)) return x;
-      differs = true;
-      return { ...x, status: c.status, valid: c.valid };
-    });
-    if (!differs) return r;
-    ops.push(r.op);
-    return { ...r, items } as OpRecord;
-  });
-  return ops.length === 0 ? undefined : { records: laid, ops };
 }
 
 /**
