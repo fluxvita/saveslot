@@ -14,8 +14,9 @@ saveslot is before 1.0. Security fixes go into a new release of the latest minor
 
 | Version | Security fixes |
 | --- | --- |
-| 0.1.x (latest) | Yes |
-| Prereleases (`0.1.0-rc.*`) | No: upgrade to the release |
+| The latest minor version | Yes |
+| Earlier minor versions | No: upgrade to the latest |
+| Prereleases (any `*-rc.*`) | No: upgrade to the release |
 
 All `@fluxvita/saveslot-*` packages are released together at the same version as `@fluxvita/saveslot`; the version that counts is that of `@fluxvita/saveslot` (`saveslot --version`).
 
