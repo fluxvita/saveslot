@@ -381,6 +381,36 @@ const shapes: Record<string, Shape> = {
     cancels: [2],
     orders: [[0, 1]],
   },
+  // Over the API: a state entity from November 5 (version C); 9000 from October on; 4000 on
+  // November 1 to 3; a write over those days having seen C opens a conflict, and taking the previous
+  // writes back C's: no value there, a gap of the entity. Deleting the 4000's words restates the
+  // write-back, its interval block cleared: in a replay from empty storage, until the deletion's
+  // event, 9000 shows through on those days.
+  "a write-back of no value making a gap, restated (state)": {
+    setup: async () => {
+      const a = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-11-05", set: { amount: "5000" } }],
+        "G0",
+      );
+      entity = a.ops[0].target.entity;
+      const created = await verOf("budget", entity);
+      await w([{ ...B("2026-10-01", null, "9000"), ver: created }], "G1");
+      await w(
+        [{ ...B("2026-11-01", "2026-11-03", "4000"), ver: await verOf("budget", entity) }],
+        "G2",
+      );
+      const c = await w([{ ...B("2026-11-01", "2026-11-03", "7000"), ver: created }], "G3");
+      const item = c.pending[0]?.id as string;
+      expect(item).toBeDefined();
+      await resolve(s.store, ctx(), {
+        id: item,
+        decision: "take_previous",
+        item_ver: c.pending[0]?.item_ver,
+      } as never);
+    },
+    deletes: [["G2"]],
+    orders: [[0]],
+  },
   // A timeless row is written again after its deletion is confirmed, before it is carried out. No
   // item of it is restated by the deletion (a write on a row an item of which a pending deletion
   // restates is not judged in this version, 07-scope-v1 §7): the insert, then a correction.
