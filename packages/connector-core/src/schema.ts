@@ -10,7 +10,7 @@ import type { Sealer } from "./seal.ts";
 export const SCHEMA_NAME = /^[a-z][a-z0-9_]{0,62}$/;
 
 /** The layout version this build creates and reads. */
-const VERSION = 6;
+const VERSION = 7;
 
 /** SQLSTATEs of creating what is already there: a schema, a table, an index or sequence, a type. */
 const ALREADY_THERE = new Set(["23505", "42P06", "42P07", "42710"]);
@@ -62,6 +62,7 @@ async function migrateOnce(db: CoreDatabase, schema: string, sealer: Sealer): Pr
     if (current < 4) await version4(tx, s, sealer);
     if (current < 5) await version5(tx, s);
     if (current < 6) await version6(tx, s);
+    if (current < 7) await version7(tx, s);
     await tx.query(`delete from ${s}.meta`);
     await tx.query(`insert into ${s}.meta (version) values ($1)`, [VERSION]);
   });
@@ -372,4 +373,42 @@ async function version6(tx: Tx, s: string): Promise<void> {
       ],
     );
   }
+}
+
+/**
+ * What a sync needs to revoke the right row at the right version.
+ *
+ * - `records.made_seq`: the write that made the record as it is now, new or made again after the
+ *   source deleted it. `records` keeps one row per key, so a deletion and the same key made again
+ *   before a sync reach it as one record; a mapped row of an earlier `made_seq` is the deleted
+ *   record's row, which is revoked rather than written over.
+ * - `row_map.made_seq`: the record's `made_seq` the row stands for; null once the row was revoked
+ *   for a deletion, so a record made again does not revoke it a second time.
+ * - `sync_connections`: every service connection an account's subscriptions wrote with, kept after
+ *   the subscription is gone. A deletion revokes its row before the first change in the row's
+ *   history by anyone else, so the revoke waits for the user; a subscription made again into the
+ *   same table takes over rows an earlier one wrote, whose writes are syncs too.
+ *
+ * Records and rows kept before have no `made_seq` (0); a row already revoked for its record's
+ * deletion is marked so. The connections of the subscriptions there are kept.
+ */
+async function version7(tx: Tx, s: string): Promise<void> {
+  await tx.query(`alter table ${s}.records add column made_seq bigint not null default 0`);
+  await tx.query(`alter table ${s}.row_map add column made_seq bigint default 0`);
+  await tx.query(
+    `update ${s}.row_map m set made_seq = null
+     from ${s}.subscriptions sub, ${s}.records r
+     where m.subscription_id = sub.id and r.source_account_id = sub.source_account_id
+       and r.slot = sub.source_slot and r.table_name = sub.source_table and r.record_key = m.record_key
+       and r.deleted and r.seq <= sub.position`,
+  );
+  await tx.query(`create table ${s}.sync_connections (
+    account text not null,
+    connection text not null,
+    primary key (account, connection)
+  )`);
+  await tx.query(
+    `insert into ${s}.sync_connections (account, connection)
+     select distinct account, kernel_connection from ${s}.subscriptions where kernel_connection is not null`,
+  );
 }

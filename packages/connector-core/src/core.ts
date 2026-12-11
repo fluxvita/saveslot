@@ -329,7 +329,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
   const loadSubscription = async (id: string): Promise<SubscriptionRow | undefined> => {
     const { rows } = await ctx.db.query<SubscriptionRow>(
       `select id, account, source_account_id, source_slot, source_table, fields, target_slot, target_table,
-              kernel_token, position::text as position
+              kernel_token, kernel_connection, position::text as position
        from ${s}.subscriptions where id = $1`,
       [id],
     );
@@ -675,24 +675,33 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
         targetTable(source, req.fields, name, req.labels),
       );
       const id = newId("sb");
-      await ctx.db.query(
-        `insert into ${s}.subscriptions (id, account, source_account_id, source_slot, source_table, fields, target_slot,
+      await ctx.db.transaction(async (tx) => {
+        await tx.query(
+          `insert into ${s}.subscriptions (id, account, source_account_id, source_slot, source_table, fields, target_slot,
            target_table, kernel_connection, kernel_token, created_at)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [
-          id,
-          req.account,
-          req.sourceAccount,
-          req.sourceSlot,
-          source.name,
-          JSON.stringify([...new Set(req.fields)]),
-          req.targetSlot,
-          name,
-          req.connection.id,
-          ctx.sealer.seal(req.connection.token, `subscription:${id}`),
-          ctx.now(),
-        ],
-      );
+          [
+            id,
+            req.account,
+            req.sourceAccount,
+            req.sourceSlot,
+            source.name,
+            JSON.stringify([...new Set(req.fields)]),
+            req.targetSlot,
+            name,
+            req.connection.id,
+            ctx.sealer.seal(req.connection.token, `subscription:${id}`),
+            ctx.now(),
+          ],
+        );
+        // Kept after the subscription, and forgotten with the account: a subscription made again
+        // into the table tells the earlier one's writes from the user's by it (sync.ts
+        // `revokeVersion`). One transaction with the subscription, so `forgetAccount` waits for both.
+        await tx.query(
+          `insert into ${s}.sync_connections (account, connection) values ($1, $2) on conflict do nothing`,
+          [req.account, req.connection.id],
+        );
+      });
       // The backfill: everything the source has, from the start.
       await runSync({ id } as SubscriptionRow);
       const made = (await view(req.account, "and s.id = $2", [id]))[0];
@@ -764,6 +773,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           [account],
         );
         await tx.query(`delete from ${s}.source_accounts where account = $1`, [account]);
+        await tx.query(`delete from ${s}.sync_connections where account = $1`, [account]);
         return rows;
       });
       await settle(forgotten.map((r) => r.id));

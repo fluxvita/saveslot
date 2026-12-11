@@ -303,7 +303,12 @@ describe("forgetting an account", () => {
       [ada.sourceAccount, bo.sourceAccount],
     );
     await pg.query(
-      `insert into connector_core.row_map values ('sb_ada', '["n1"]', 'r_1', 'v1'), ('sb_bo', '["n1"]', 'r_2', 'v1')`,
+      `insert into connector_core.row_map (subscription_id, record_key, row_id, ver)
+       values ('sb_ada', '["n1"]', 'r_1', 'v1'), ('sb_bo', '["n1"]', 'r_2', 'v1')`,
+    );
+    // Kept after a subscription is gone: an earlier one of each account's.
+    await pg.query(
+      `insert into connector_core.sync_connections values ('acc_ada', 'kc_ada'), ('acc_bo', 'kc_bo')`,
     );
     const counts = async () => {
       const out: Record<string, number> = {};
@@ -316,6 +321,7 @@ describe("forgetting an account", () => {
         "idempotency",
         "subscriptions",
         "row_map",
+        "sync_connections",
       ]) {
         const { rows } = await pg.query<{ n: number }>(
           `select count(*)::int as n from connector_core.${t}`,
@@ -333,6 +339,7 @@ describe("forgetting an account", () => {
       idempotency: 2,
       subscriptions: 2,
       row_map: 2,
+      sync_connections: 2,
     });
 
     await core.forgetAccount("acc_ada");
@@ -345,6 +352,7 @@ describe("forgetting an account", () => {
       idempotency: 1,
       subscriptions: 1,
       row_map: 1,
+      sync_connections: 1,
     });
     expect(await core.sources("acc_ada")).toEqual([]);
     expect(await core.connections("acc_ada")).toEqual([]);
@@ -417,7 +425,10 @@ describe("forgetting a source account", () => {
        values ($1, $2, $3, 'health', 'sleep', '["minutes"]', 'sleep', 'sleep', $4, 'sealed', now())`,
       [id, account, sourceAccount, kernelConnection],
     );
-    await pg.query(`insert into connector_core.row_map values ($1, '["n1"]', 'r_1', 'v1')`, [id]);
+    await pg.query(
+      `insert into connector_core.row_map (subscription_id, record_key, row_id, ver) values ($1, '["n1"]', 'r_1', 'v1')`,
+      [id],
+    );
     await pg.query(
       `insert into connector_core.skipped values ($1, '["n2"]', 1, 'invalid_argument', 'refused', now())`,
       [id],
