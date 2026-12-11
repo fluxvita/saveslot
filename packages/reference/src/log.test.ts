@@ -345,7 +345,10 @@ describe("a deletion's record of a field, where the entity is left with no value
     op,
     event,
     ...(seen !== undefined ? { seen } : {}),
-    valid: { from: given(d(from)), to: end === "open" ? { mode: "open" } : given(d(end)) },
+    valid: {
+      from: { mode: "given", value: d(from) },
+      to: end === "open" ? { mode: "open" } : { mode: "given", value: d(end) },
+    },
     fields: { f3: { value: "1", sources } },
   });
   it("a write far from what the deletions changed takes effect", () => {

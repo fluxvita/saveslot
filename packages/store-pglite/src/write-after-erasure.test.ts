@@ -474,7 +474,7 @@ describe("exception two, and a deletion in the stretch as a change (§7, second 
   );
 
   it(
-    "another deletion E in the stretch, a change of the row: missed before it, current at it, both runs",
+    "another deletion E in the stretch, a change of the row: missed before it (judged pending, refused carried out), current at it, both runs",
     async () => {
       // #7 adds; #10 the cafe (S1); #11 another writer, the park; #13 the amount 15 (S2); E deletes
       // S2 (the amount back to 12: a change); D deletes S1 (the place still the park: no change). D's
@@ -528,8 +528,10 @@ describe("exception two, and a deletion in the stretch as a change (§7, second 
         );
       const [b1, a1, { erased }] = await twice(build, beforeE);
       expect(erased.length).toBeGreaterThan(0);
-      expect(a1).toEqual(b1);
-      expect(b1).toEqual({ error: "internal", reason: "not_implemented" });
+      // Pending, E and the deletion are L of the write and it is judged; carried out, the write
+      // that missed them is refused (07-scope-v1 §3.4): one way, more conservative.
+      expect(b1).toEqual({ ops: [{ fields: { place: "applied+merged" } }] });
+      expect(a1).toEqual({ error: "internal", reason: "not_implemented" });
       const atE = (x: X) =>
         answer(() =>
           w(
@@ -1071,7 +1073,7 @@ describe("a write in the stretch whose blocks on the row were all removed is no 
 
 describe("a candidate made effective by one deletion, its source deleted by another", () => {
   it(
-    "a ver before both: the same answer before and after (the second stretch starts at the candidate's own write)",
+    "a ver before both: judged with the deletions pending, refused once they are carried out (the second stretch starts at the candidate's own write)",
     async () => {
       const build = async () => {
         const a = await w(
@@ -1109,7 +1111,10 @@ describe("a candidate made effective by one deletion, its source deleted by anot
         );
       const [before, after, { erased, after: x }] = await twice(build, probe);
       expect(erased.map((e) => Number(e["c"]))).toContain((x as Any).d1);
-      expect(after).toEqual(before);
+      // Pending, D1 and D2 are L of the write and it is judged; carried out, the write that missed
+      // them is refused (07-scope-v1 §3.4).
+      expect(before).toEqual({ ops: [{ fields: { amount: "applied+merged" } }] });
+      expect(after).toEqual({ error: "internal", reason: "not_implemented" });
     },
     T,
   );
@@ -1326,18 +1331,23 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
   );
 
   it(
-    "a write: with the ver read, applied; with the older ver, the deletion missed; the same after the execution",
+    "a write: with the ver read, applied; with the older ver, the deletion missed: judged while pending, refused after the execution",
     async () => {
       const probe = async (x: X) => ({
         read: await amount(x, await readVer(x)),
         older: await amount(x, x.r.ops[0].ver),
       });
       const [before, after] = await twice(resegmented, probe);
+      // With the older ver the deletion is L: judged while it is pending, refused once it is
+      // carried out (07-scope-v1 §3.4).
       expect(before).toEqual({
         read: { ops: [{ fields: { amount: "applied" } }] },
+        older: { ops: [{ fields: { amount: "applied+merged" } }] },
+      });
+      expect(after).toEqual({
+        read: (before as { read: unknown }).read,
         older: { error: "internal", reason: "not_implemented" },
       });
-      expect(after).toEqual(before);
     },
     T,
   );
