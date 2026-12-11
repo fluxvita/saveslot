@@ -1149,3 +1149,74 @@ describe("a corroboration a deletion made give the value is L for a write that m
     T,
   );
 });
+
+// A write that missed a pending deletion whose replay judged again an item at or before the version
+// the write saw: judging does not lay that re-judged item over the state the write saw, so the
+// write is refused as one that missed a deletion was before (07-scope-v1 §3.4), not taken as a
+// no-op. #7 1 from 10-01 (S1); #10 2 from 10-01 (S3); #13 5 from 10-01 with #7's version, meeting
+// #10: a candidate; #16 a note. Deleting S3 makes #13 give 5. A write with #16's version sets 1
+// over 11-01..11-03.
+describe("a write that missed a deletion whose replay judged again an item it saw", () => {
+  it(
+    "refused, naming the deletion, not taken as a no-op",
+    async () => {
+      const a = await w("S1 one from October", [
+        { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
+      ]);
+      const e = a.ops[0].target.entity as string;
+      const two = await w("S3 two from October", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { amount: "2" },
+          valid_from: "2026-10-01",
+        },
+      ]);
+      const five = await w("S4 five from October", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { amount: "5" },
+          valid_from: "2026-10-01",
+        },
+      ]);
+      expect(five.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["candidate"]);
+      const note = await w("N a note", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: two.ops[0].ver,
+          set: { note: "n" },
+          valid_from: "2026-10-01",
+        },
+      ]);
+      const d = await deleteSource("S3 two from October");
+      const r = await w("one in early November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: note.ops[0].ver,
+          set: { amount: "1" },
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-03",
+        },
+      ]).then(
+        () => undefined,
+        (x: Any) => x,
+      );
+      expect({ code: r?.code, detail: r?.detail, message: r?.message }).toEqual({
+        code: "internal",
+        detail: { reason: "not_implemented", param: "ops/0/ver", deletions: [d.deletion.id] },
+        message:
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+      });
+    },
+    T,
+  );
+});
