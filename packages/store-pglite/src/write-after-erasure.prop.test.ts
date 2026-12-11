@@ -573,6 +573,11 @@ const seen = {
    */
   refusedSeenBefore: 0,
   /**
+   * Writes a candidate after the execution where they took effect before, their version no longer
+   * current and writes the replay judged again after it: L they missed.
+   */
+  rejudgedAfterExecution: 0,
+  /**
    * Writes `not_found` naming the pending deletions before the execution (the row gone with them,
    * there without them), judged after it: outside the property (see there).
    */
@@ -916,6 +921,24 @@ async function check({ kind, steps, deleted, post }: Sample) {
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
       if (refusedSeenBefore(y, n)) {
         seen.refusedSeenBefore++;
+        continue;
+      }
+      // After the execution, a candidate where the write took effect before, in one shape: its
+      // version lies in an erased stretch and a confirmation after it is now carried out, so that
+      // version is no longer current (01-objects «版本标记 `ver`»), and writes on the row follow it,
+      // which the deletion's replay judged again: the write missed them, its L (09-references
+      // «冲突判据», L's interval). Before the execution the version was current and nothing was
+      // missed. More conservative; counted and bounded below.
+      if (
+        inStretch(n) &&
+        cs.some((c) => c > n) &&
+        a.done.some((d) => d.seq > n) &&
+        allFields(y, "candidate") &&
+        x?.ops?.length === 1 &&
+        !isErr(x) &&
+        !allFields(x, "candidate")
+      ) {
+        seen.rejudgedAfterExecution++;
         continue;
       }
       // A version limit 07-scope names, not the spec's answer: a write to a row whose creation was
@@ -1287,14 +1310,13 @@ describe("a counterexample, as a fixed case", () => {
   );
 
   it(
-    "the creating insert deleted, items of the row left: a write at its version judged as usual with the deletion pending, refused once it is carried out",
+    "the creating insert deleted, items of the row left: a write at its version judged as usual, the deletion pending or carried out",
     async () => {
       // #10 a lunch, 12 at home (step 0); a whole revoke; the amount v2 from the revoke's version; the
       // amount corroborated. Step 0's words deleted: no write creates the row any longer, and the
       // revoke, the update and the corroboration remain. A write at #10's version to the amount is
-      // judged as usual with the deletion pending (03-deletion «撤回与宽限期»: `not_found` only where
-      // no item remains, or where the row exists without the pending deletions), the deletion a
-      // candidate's L; once it is carried out, the write that missed it is refused (07-scope-v1 §3.4).
+      // judged as usual, the deletion pending as carried out (03-deletion «撤回与宽限期»: `not_found`
+      // only where no item remains, or where the row exists without the pending deletions).
       const steps: Step[] = [
         { k: "revoke", by: 0 },
         { k: "update", field: 0, stale: null, by: 0 },
@@ -1310,7 +1332,7 @@ describe("a counterexample, as a fixed case", () => {
       const before = await run(false);
       const after = await run(true);
       expect(before).toEqual({ ops: [{ fields: { amount: "candidate" } }] });
-      expect(after).toEqual({ error: "internal", reason: "not_implemented" });
+      expect(after).toEqual(before);
     },
     T,
   );
@@ -1502,13 +1524,13 @@ describe("a counterexample, as a fixed case", () => {
     T,
   );
   it(
-    "a write that missed a deletion now carried out: judged before the execution, refused after it",
+    "a write that missed a deletion whose replay judged again an item it saw: refused, pending or carried out",
     async () => {
       // Seed 20261206 of the property: a lunch added (#10); the amount corroborated (#13); the
-      // amount updated with #10's version (#16). #10's words deleted (c 19). A write with #16's
-      // version missed the confirmation: pending, it is L of the conflict criterion and the write
-      // is judged (applied, merged); carried out, the write is refused (07-scope-v1 §3.4), the more
-      // conservative answer.
+      // amount updated with #10's version (#16). #10's words deleted (c 19): the replay judges #13
+      // again (it now gives the amount). A write with #16's version missed the confirmation, and
+      // #13, before its version, stands otherwise than written: refused, the deletion pending or
+      // carried out (07-scope-v1 §3.4).
       const steps: Step[] = [
         { k: "corroborate", field: 0, by: 0 },
         { k: "update", field: 0, stale: 0, by: 0 },
@@ -1521,21 +1543,21 @@ describe("a counterexample, as a fixed case", () => {
         if (carry) await execute(d.deletion.id);
         return writeWith(a, "v16.0", "amount");
       };
-      expect(await run(false)).toEqual({ ops: [{ fields: { amount: "applied+merged" } }] });
+      expect(await run(false)).toEqual({ error: "internal", reason: "not_implemented" });
       expect(await run(true)).toEqual({ error: "internal", reason: "not_implemented" });
     },
     T,
   );
 
   it(
-    "a revoked row's write with the revoke's version: revoked with the deletion pending, refused once it is carried out",
+    "a revoked row's write with the revoke's version: revoked, the deletion pending or carried out",
     async () => {
       // The default seed of the property: a lunch added (#10); revoked (#13); the amount updated
       // (#16); the amount updated with #10's version, refused. #10's words deleted (c 20). A write
-      // with the revoke's version: refused `revoked` with the deletion pending; carried out, the
-      // write that missed it is refused `not_implemented` (07-scope-v1 §3.4). Whether the row is
-      // taken as revoked differs across the execution, an issue of its own; judging the write as L
-      // after the execution waits for it.
+      // with the revoke's version: refused `revoked`, the deletion pending or carried out. The
+      // deletion's own confirmation ends the erased stretch [o, c) and lies outside it, so the
+      // change it recorded is still read after the execution: no whole-unit L there to make the
+      // write a candidate.
       const steps: Step[] = [
         { k: "revoke", by: 0 },
         { k: "update", field: 0, stale: null, by: 0 },
@@ -1551,6 +1573,34 @@ describe("a counterexample, as a fixed case", () => {
         return writeWith(a, "v13.0", "amount");
       };
       expect(await run(false)).toEqual({ error: "revoked" });
+      expect(await run(true)).toEqual({ error: "revoked" });
+    },
+    T,
+  );
+
+  it(
+    "a write leaving a required field without a value: refused so before the execution, refused after it, never a candidate",
+    async () => {
+      // Seed 10 of the property (state table): a budget entry added (#10); its amount corroborated
+      // (#13); its note corroborated (#16). #10's words deleted (c 19): the replay judges #13 and
+      // #16 again. A write of the place with #10's version: before the execution the version is
+      // current and the write is refused for leaving the amount without a value
+      // (`validation_failed`); after it, the version is not current and the write missed the
+      // deletion and the re-judged writes, which this version does not judge as L once a deletion
+      // is carried out: refused (07-scope-v1 §3.4), not taken as a candidate.
+      const steps: Step[] = [
+        { k: "corroborate", field: 0, by: 0 },
+        { k: "corroborate", field: 1, by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("state", steps);
+        expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16]);
+        const d = await deleteSaid((a.done[0] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return writeWith(a, "v10.0", "place");
+      };
+      expect(await run(false)).toEqual({ error: "validation_failed", reason: "write" });
       expect(await run(true)).toEqual({ error: "internal", reason: "not_implemented" });
     },
     T,

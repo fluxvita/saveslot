@@ -1401,14 +1401,14 @@ describe("same value and conflicts read the log, not the cells", () => {
 
 describe("a write that missed a deletion carried out: what the refusal names, and what it is not", () => {
   it(
-    "a deletion that only swapped a value's giver: no refusal after it is carried out, the same answer as before",
+    "a deletion that only swapped a value's giver: judged while pending, refused once carried out, a write it judged again missed",
     async () => {
       // #7 a lunch, 12 (S0); #10 the amount 15 (S1); #13 the amount 15 again, its evidence pointed
       // at (S2): a corroboration; #16 the place, the park. Deleting S1 leaves the amount 15, given by
       // #13: the row's outcome is `sources_changed`, no value changed (09-event-format §5.9). A
       // write with #10's version (not current: #16 follows) sets the amount to 20: with S1 deleted
-      // it saw 12, and #13, judged again into giving 15, is its L, a candidate. The deletion
-      // changed no value: carried out, nothing about it is left to refuse, the same answer.
+      // it saw 12, and #13, judged again into giving 15, is its L, a candidate. Carried out, judging
+      // #13 as L is not in this version, and the write is refused (07-scope-v1 §3.4).
       const build = async () => {
         const r7 = await w(
           [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
@@ -1464,7 +1464,7 @@ describe("a write that missed a deletion carried out: what the refusal names, an
         );
       const [before, after] = await twice(build, probe);
       expect(before).toEqual({ ops: [{ fields: { amount: "candidate" } }] });
-      expect(after).toEqual(before);
+      expect(after).toEqual({ error: "internal", reason: "not_implemented" });
     },
     T,
   );
