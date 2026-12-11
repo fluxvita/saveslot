@@ -51,7 +51,8 @@ export function convertParam(v: Scalar, t: ParamType, index: number): SqlValue {
     }
     case "text":
       if (typeof v !== "string" || !v.isWellFormed() || v.includes("\0")) return bad("text");
-      return v;
+      // Stored text is NFC, and compared by bytes (11 «Determinism» 3).
+      return v.normalize("NFC");
     case "boolean":
       if (typeof v !== "boolean") return bad("a boolean");
       return v;

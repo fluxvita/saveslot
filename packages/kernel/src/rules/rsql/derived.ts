@@ -179,7 +179,9 @@ function check(sql: string, input: DerivedRuleInput, naming: "names" | "ids"): C
       message: "the rule is not well-formed Unicode text",
     });
   }
-  if (utf8(sql).length > LIMITS.textBytes) {
+  // Both as written and, of a rule compiled, with its text in NFC, which can be longer.
+  const nfc = naming === "names" ? sql.normalize("NFC") : sql;
+  if (Math.max(utf8(sql).length, utf8(nfc).length) > LIMITS.textBytes) {
     throw new RsqlError({
       kind: "rejected",
       code: "rule_sql_rejected",
@@ -211,7 +213,8 @@ function check(sql: string, input: DerivedRuleInput, naming: "names" | "ids"): C
       typeof pos === "number" && pos >= 0 ? lineOfChar(sql, pos) : undefined,
     );
   }
-  const stmt = convertRule(tree);
+  // A rule as written has its text put into NFC when it is compiled; a bound text is read as recorded.
+  const stmt = convertRule(tree, { nfcText: naming === "names" });
   const analysis = analyze(stmt, {
     slot: input.slot.name,
     tables: input.tables,
