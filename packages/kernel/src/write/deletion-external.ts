@@ -194,9 +194,10 @@ export async function deletionExternalChanges(
 
 /**
  * Whether an item of any operation on the row stands in the source table otherwise than its record
- * says (a deletion's replay judged it again: its status or its interval). Judging a write reads the
- * state it saw, and the current one where it takes no-ops, from the records as written, not as
- * re-judged; a write that missed a pending deletion on such a row is refused (07-scope-v1 §3.4).
+ * says (a deletion's replay judged it again: its status or its interval). Judging a write or a
+ * revoke reads the state it saw, the current one where it finds no-ops, and the operations after
+ * its version from the records as written, not as re-judged; one that missed a deletion event
+ * listing such a row is refused (07-scope-v1 §3.4, case (2)).
  */
 export async function rejudgedOnRow(
   tx: ReadTx,
