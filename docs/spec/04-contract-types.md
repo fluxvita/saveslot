@@ -1488,6 +1488,8 @@ interface PendingRef {
   /** Given only in a replayed receipt: the state of the item now; for a resolved one, with how it was handled. */
   state?: "open" | "resolved" | "superseded";
   decision?: Decision;
+  /** Server mode: for an item this write opened that only the user may confirm (cause other_writer, carrying item_ver), the address of the confirmation page (surfaces section 15); for other items the detail gives it. */
+  confirm_url?: string;
 }
 
 interface AffectedReads {

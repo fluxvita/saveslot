@@ -1491,6 +1491,8 @@ interface PendingRef {
   /** 只在 replayed 的回执里给：事项现在的状态；已解决的附处理方式。 */
   state?: "open" | "resolved" | "superseded";
   decision?: Decision;
+  /** 服务器模式：这次写入开出的、只能由用户本人确认的事项（成因 other_writer、带 item_ver），给出本人确认页的地址（surfaces 第 15 节）；别的事项看详情。 */
+  confirm_url?: string;
 }
 
 interface AffectedReads {

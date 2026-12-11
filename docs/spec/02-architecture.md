@@ -1055,6 +1055,7 @@ The service process's operational log for the deployer: request lines and call r
   | `upgrade_failed` | A step of a tenant's storage format upgrade failed (the tenant's database, the step and the SQLSTATE; when the proof of a step that replaces the log's tables does not pass, the kind of mismatch `mismatch` and its `seq`, with no SQLSTATE). During a back-off in server mode, the first request refused gets a line of its own: the tenant and its database, the same step and SQLSTATE or `mismatch` and `seq`, with `backoff: true` and when it is tried again, `next_at`; requests refused later in the same back-off are not logged ("Failure" under §8 "The upgrade mechanism") |
   | `migration_deferred` | A migration taken up on opening a tenant was deferred (with its SQLSTATE) |
   | `migration_failed` | The build of a migration taken up on opening a tenant failed (the migration's ID and what failed) |
+  | `confirm_url_failed` | The address of a confirmation page for the user in person could not be issued; the detail or receipt went out without it (surfaces §15) |
   | `control_upgrading` | Upgrading a group of the control database's tables began (§8 "The control database's upgrade") |
   | `control_upgrade_step` | A step of a control database group's upgrade done (with the step's counts) |
   | `control_upgraded` | A control database group's upgrade done |

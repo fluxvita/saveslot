@@ -1056,6 +1056,7 @@ interface AnchorStore {
   | `upgrade_failed` | 租户存储格式升级的一步失败（租户的 database、步骤与 SQLSTATE；换日志的表的一步证明不过时是不符的类别 `mismatch` 与那个 `seq`，没有 SQLSTATE）。服务器模式的退避期里，第一次被拒的请求另记一条：租户与它的 database、同样的步骤与 SQLSTATE 或 `mismatch` 与 `seq`，加 `backoff: true` 与下次再试的时刻 `next_at`；同一个退避期里之后被拒的不再记（§8「升级机制」的「失败」） |
   | `migration_deferred` | 打开租户时接手的一次迁移被推迟（带 SQLSTATE） |
   | `migration_failed` | 打开租户时接手的一次迁移构建失败（迁移 ID 与失败的种类） |
+  | `confirm_url_failed` | 本人确认页的地址签不出来；详情或回执照常给出、不带它（surfaces §15） |
   | `control_upgrading` | 开始升级控制面库的一组表（§8「控制面库的升级」） |
   | `control_upgrade_step` | 控制面库一组表升级的一步做完（带这一步的计数） |
   | `control_upgraded` | 控制面库一组表升级做完 |
