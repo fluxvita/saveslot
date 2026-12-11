@@ -1699,14 +1699,14 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
       result: "sources_changed",
       basis: { date: [21] },
     };
-    const text = renderStrict("saveslot_sources", { ...preview, rows: [revoked] });
+    const text = renderStrict("deletion_preview", { ...preview, rows: [revoked] });
     expect(text).toContain(
       `expenses ${ROW("9")} stays revoked: what the deleted sources gave it is removed from its history`,
     );
     expect(text).not.toContain("values unchanged");
     expect(text).not.toContain("after:");
     expect(text).not.toContain("it stays because of");
-    const receiptText = renderStrict("saveslot_delete", {
+    const receiptText = renderStrict("deletion_apply", {
       ...DEL.receipt,
       rows: [{ ...revoked, ver: "v42.0" }],
       rows_total: 1,
@@ -1715,12 +1715,12 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
       `expenses ${ROW("9")} stays revoked: what the deleted sources gave it is removed from its history (ver=v42.0)`,
     );
     // One that exists after, its fields empty or not, keeps its words.
-    const empty = renderStrict("saveslot_sources", {
+    const empty = renderStrict("deletion_preview", {
       ...preview,
       rows: [{ ...revoked, after: { values: {} } }],
     });
     expect(empty).toContain(`expenses ${ROW("9")} kept, values unchanged: only its sources change`);
-    const kept = renderStrict("saveslot_sources", {
+    const kept = renderStrict("deletion_preview", {
       ...preview,
       rows: [{ ...revoked, after: { values: { amount: "45" } } }],
     });
