@@ -1533,6 +1533,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
         const db = pg.name();
         try {
           const as = new PostgresBackend({ cells: { [CELL]: { ...pg.cell, user: role } } });
+          // The server's check at start, which what an open says of pg_switch_wal() comes from.
+          await as.residueGrants(CELL);
           let opened: PostgresTenantStore | undefined;
           try {
             opened = await as.open(pg.ref(db), { create: true });
@@ -1579,6 +1581,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
       readonly switchWalInStore?: boolean;
       /** The maintenance database the role's cell names, in place of the test cell's. */
       readonly maintenanceDatabase?: string;
+      /** No check at start before the store is opened (the server's, `residueGrants`). */
+      readonly notChecked?: boolean;
       /** The role does not inherit its roles' privileges (they are not in effect without SET ROLE). */
       readonly noinherit?: boolean;
       /** The role owns the store's database (not its tables). */
@@ -1640,10 +1644,11 @@ describe.skipIf(cell === undefined)("against a server", () => {
             ? { maintenanceDatabase: g.maintenanceDatabase }
             : {}),
         };
-        const s = await new PostgresBackend({ cells: { [CELL]: as }, ...more(role) }).open(
-          pg.ref(db),
-          {},
-        );
+        const roles = new PostgresBackend({ cells: { [CELL]: as }, ...more(role) });
+        // The server's check at start, which what an open says of pg_switch_wal() comes from; a
+        // maintenance database not reached leaves it not known.
+        if (g.notChecked !== true) await roles.residueGrants(CELL).catch(() => undefined);
+        const s = await roles.open(pg.ref(db), {});
         try {
           await f(s, db, as);
         } finally {
@@ -1782,6 +1787,36 @@ describe.skipIf(cell === undefined)("against a server", () => {
               ran.push(step);
             },
           }),
+        );
+      },
+      TP,
+    );
+
+    it(
+      "pg_switch_wal not granted and not known at the open (no check at start): in place, the tables rewritten, refused at switch_wal",
+      async (ctx) => {
+        await asRole(
+          () => ctx.skip(),
+          { maintain: true, checkpoint: true, switchWal: false, notChecked: true },
+          async (s, db) => {
+            const wal = await walMissing(db);
+            expect(s.residueMode).toEqual(modeOf(wal));
+            if (wal.length > 0) return;
+            const node = async () =>
+              (await pg.sql(db, "SELECT pg_relation_filenode('public.notes')::text AS f"))
+                .rows[0]?.["f"];
+            const was = await node();
+            let e: unknown = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+            for (let i = 0; i < 10 && !(e instanceof PurgePermissionError); i++) {
+              expect(e).not.toEqual({ ok: true });
+              expect(OUTCOMES).toContain(outcomeOf(e as never));
+              await new Promise((f) => setTimeout(f, 1000));
+              e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+            }
+            expect(missingOf(e)).toEqual(["purge_permission", "switch_wal", ["pg_switch_wal"]]);
+            // Refused after the rewrites: the table's file is a new one, and the switch not made.
+            expect(await node()).not.toBe(was);
+          },
         );
       },
       TP,

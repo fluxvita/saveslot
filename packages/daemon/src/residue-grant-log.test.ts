@@ -37,7 +37,7 @@ describe("where to grant pg_switch_wal", () => {
           why: "purge_permission",
           step: "grants",
           missing: "pg_checkpoint,pg_switch_wal",
-          grant: "GRANT EXECUTE ON FUNCTION pg_switch_wal() TO saveslot",
+          grant: 'GRANT EXECUTE ON FUNCTION pg_switch_wal() TO "saveslot"',
           in: "postgres",
         },
       ],
@@ -47,7 +47,7 @@ describe("where to grant pg_switch_wal", () => {
   it("the check at start's fields the same way; another grant missing, or another event: as it is", () => {
     expect(withGrant({ missing: "pg_switch_wal,wal_recycle" }, config)).toEqual({
       missing: "pg_switch_wal,wal_recycle",
-      grant: "GRANT EXECUTE ON FUNCTION pg_switch_wal() TO saveslot",
+      grant: 'GRANT EXECUTE ON FUNCTION pg_switch_wal() TO "saveslot"',
       in: "postgres",
     });
     const fields = { tenant: "tn_1", why: "purge_permission", missing: "pg_maintain" };
