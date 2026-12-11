@@ -2822,6 +2822,29 @@ async function writeIn(
     const rejudged = judgesMissed
       ? await rejudgedOf(tx, id, work.state.records, seen, op)
       : undefined;
+    // Judging those as L once a deletion the write missed is carried out is not in this version
+    // (07-scope-v1 §3.4): refused as a write that missed a carried-out deletion is, whatever that
+    // deletion's outcome for the row.
+    if (rejudged !== undefined) {
+      const listed = [
+        ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
+      ];
+      if (
+        listed.length > 0 &&
+        (
+          await tx.query(
+            "SELECT 1 FROM deletions WHERE id = ANY($1) AND state = 'executed' LIMIT 1",
+            [listed] as never,
+          )
+        ).rows.length > 0
+      ) {
+        throw new WriteError(
+          "internal",
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+          { reason: "not_implemented", param: `${param}/ver`, deletions: listed },
+        );
+      }
+    }
     // What the op saw, as judging takes it (`seenOf`): with `ver` current, everything before it,
     // a corroboration that left the version as it was included. Its premises' covers are of this.
     const seenAt: Limit = {
