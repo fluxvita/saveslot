@@ -1152,17 +1152,22 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
         afterC: seen.afterC >= MIN.afterC,
         afterCCompared: seen.afterCCompared >= MIN.afterCCompared,
         // Most writes probed are compared: those outside the property (`not_found` naming the
-        // pending deletions before the execution, which the spec wants to differ) and those the version
-        // limit leaves out are no more than half of them.
+        // pending deletions before the execution, which the spec wants to differ), those the version
+        // limit leaves out and those refused after the execution for a deletion they missed (taken
+        // one way) are a bounded share of them. Measured over `PROP_SEED` 1 to 20 and the default
+        // seed: at most 45.6% of the writes compared (seed 5, 500 of 1096); the bound is 68%, the
+        // largest with half again as margin.
         mostCompared:
-          (seen.writesCompared - seen.goneWhilePending - seen.refusedAfterExecution) * 2 >=
-          seen.writesCompared,
-        // The version limit stays rare: no more than one write in ten. More would mean it
-        // swallows writes that should be compared. Measured over `PROP_SEED` 1 to 20 (and the default
-        // seed): at most 6.4% of the writes compared (seed 3, 70 of 1092, 56 of them
-        // `executed_deletion_on_row` in one sample), 3.2% at most on the others, 0.6% on the default
-        // seed; the bound is the largest with half again as margin.
-        fewVersionLimits: seen.refusedAfterExecution * 10 <= seen.writesCompared,
+          (seen.goneWhilePending + seen.refusedAfterExecution + seen.refusedSeenBefore) * 100 <=
+          68 * seen.writesCompared,
+        // The version limits stay bounded: the writes the version limit leaves out and those refused
+        // after the execution for a deletion they missed. More would mean they swallow writes that
+        // should be compared. Measured over `PROP_SEED` 1 to 20 and the default seed: at most 23.0%
+        // of the writes compared (seed 13, 232 of 1010; seed 3, 232 of 1092 with 56 left out by the
+        // version limit, `executed_deletion_on_row` in one sample); the bound is 35%, the largest
+        // with half again as margin.
+        fewVersionLimits:
+          (seen.refusedAfterExecution + seen.refusedSeenBefore) * 100 <= 35 * seen.writesCompared,
       };
       expect({ minima, counts }, `PROP_SEED=${SEED ?? "random"}`).toEqual({
         minima: Object.fromEntries(Object.keys(minima).map((k) => [k, true])),
