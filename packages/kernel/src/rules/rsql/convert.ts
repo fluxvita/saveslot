@@ -115,6 +115,11 @@ const INT64_MAX = 2n ** 63n - 1n;
 export interface ConvertOptions {
   /** `FOR VALID_TIME` clauses by the byte offset of the table name they follow (11 «处理步骤» 2). */
   readonly timeClauses?: ReadonlyMap<number, TimeClause>;
+  /**
+   * String literals are put into NFC, as stored text is (11 «Determinism» 3). Not for the bound text
+   * of a rule: a rule is evaluated as it was recorded.
+   */
+  readonly nfcText?: boolean;
 }
 
 /** What a converted `sql` query was found to use, for the checks that need the whole text. */
@@ -417,7 +422,7 @@ class Walker {
         this.only(inner, ["sval"], loc, "String");
         const s = inner["sval"] ?? "";
         if (typeof s !== "string") return this.no(loc, "a constant");
-        return { k: "str", value: s, loc: at };
+        return { k: "str", value: this.#opts.nfcText === true ? s.normalize("NFC") : s, loc: at };
       }
       case "boolval": {
         this.gate("Boolean", loc);
@@ -1663,8 +1668,11 @@ function branches(q: Query): number {
 }
 
 /** The structured form of a derived rule's parse tree, or a thrown RsqlError. */
-export function convertRule(tree: unknown): RuleStatement {
-  return new Walker("D").statement(tree);
+export function convertRule(
+  tree: unknown,
+  opts: Pick<ConvertOptions, "nfcText"> = {},
+): RuleStatement {
+  return new Walker("D", opts).statement(tree);
 }
 
 /** A `sql` query's parse tree as a query (S), with what the checks on the whole text need. */
@@ -1672,7 +1680,7 @@ export function convertQuery(
   tree: unknown,
   opts: ConvertOptions = {},
 ): { readonly query: Query; readonly facts: QueryFacts } {
-  const w = new Walker("S", opts);
+  const w = new Walker("S", { ...opts, nfcText: true });
   const query = w.sqlStatement(tree);
   return { query, facts: w.facts };
 }

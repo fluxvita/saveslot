@@ -133,6 +133,24 @@ describe("the spec's rules compile", () => {
     const again = ok(checkBoundRule(rule(first.rule.sql, fields, "bucketed")));
     expect(again).toEqual(first);
   });
+
+  it("string literals are put into NFC when a rule is compiled, not when its bound text is read", () => {
+    const sql = "SELECT count(*) AS x FROM runs WHERE feeling = 'cafe\u0301'";
+    const first = ok(compileDerivedRule(rule(sql, ["x"])));
+    expect(first.rule.sql).toContain("'caf\u00e9'");
+    expect(ok(checkBoundRule(rule(first.rule.sql, ["x"])))).toEqual(first);
+    // A rule recorded before is evaluated with the text it was recorded with.
+    const recorded = first.rule.sql.replace("caf\u00e9", "cafe\u0301");
+    expect(ok(checkBoundRule(rule(recorded, ["x"]))).rule.sql).toBe(recorded);
+  });
+
+  it("a rule that NFC makes longer than the limit is refused", () => {
+    const text = "\u{1d15e}".repeat(3_950);
+    const r = compileDerivedRule(
+      rule(`SELECT count(*) AS x FROM runs WHERE feeling = '${text}'`, ["x"]),
+    );
+    expect(refused(r)).toBe("rule_sql_rejected/limit");
+  });
 });
 
 describe("scope and time dependency (06 «刷新范围与写入准入», «时间依赖»)", () => {
