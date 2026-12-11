@@ -203,7 +203,7 @@ describe("the test clock", () => {
       const client = await mcpClient(home, a, "legacy");
       try {
         const r = (await client.callTool({
-          name: "saveslot_pending",
+          name: "pending_show",
           arguments: { id: item },
         })) as {
           content: { type: string; text: string }[];
@@ -232,12 +232,12 @@ describe("the test clock", () => {
       const client = await mcpClient(home, token, "legacy");
       try {
         const r = (await client.callTool({
-          name: "saveslot_query",
+          name: "record_read",
           arguments: { table: "ledger.expenses", task: pasted },
         })) as Record<string, unknown>;
         expect(r).not.toHaveProperty("structuredContent");
         const refused = (await client.callTool({
-          name: "saveslot_query",
+          name: "record_read",
           arguments: { table: "nowhere" },
         })) as Record<string, unknown>;
         expect(refused["isError"]).toBe(true);
@@ -255,13 +255,13 @@ describe("the test clock", () => {
       expect(lines).toHaveLength(2);
       expect(lines[0]).toMatchObject({
         connection: issued.result.id,
-        tool: "saveslot_query",
+        tool: "record_read",
         arguments: { table: "ledger.expenses", task: "slt_REDACTED" },
         result: { table: "ledger.expenses", rows: [] },
       });
       expect(Date.parse(String(lines[0]?.["t"])) - START_MS).toBeLessThan(60_000);
       expect(lines[1]).toMatchObject({
-        tool: "saveslot_query",
+        tool: "record_read",
         result: { error: { code: "unknown_table" } },
       });
     } finally {

@@ -67,12 +67,10 @@ describe("the headers derived from a message (2026-07-28)", () => {
   });
 
   it("a request with an envelope: version, method and the name it names", () => {
-    expect(
-      standardHeaders(request({ name: "saveslot_catalog", _meta: { [META]: MODERN } })),
-    ).toEqual({
+    expect(standardHeaders(request({ name: "slot_list", _meta: { [META]: MODERN } }))).toEqual({
       "mcp-protocol-version": MODERN,
       "mcp-method": "tools/call",
-      "mcp-name": "saveslot_catalog",
+      "mcp-name": "slot_list",
     });
     expect(
       standardHeaders({
@@ -520,7 +518,7 @@ describe("the bridge against a stand-in service", () => {
       jsonrpc: "2.0",
       id: 3,
       method: "tools/call",
-      params: { name: "saveslot_catalog", _meta: { [META]: MODERN } },
+      params: { name: "slot_list", _meta: { [META]: MODERN } },
     });
     b.stdin.end();
     expect(await b.exit).toBe(0);
@@ -533,7 +531,7 @@ describe("the bridge against a stand-in service", () => {
     expect(list?.["mcp-method"]).toBeUndefined();
     expect(call?.["mcp-protocol-version"]).toBe(MODERN);
     expect(call?.["mcp-method"]).toBe("tools/call");
-    expect(call?.["mcp-name"]).toBe("saveslot_catalog");
+    expect(call?.["mcp-name"]).toBe("slot_list");
     for (const h of s.seen.map((x) => x.headers)) expect(h["mcp-session-id"]).toBeUndefined();
   });
 
@@ -1109,7 +1107,7 @@ describe("the bridge against a real service", () => {
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
-        params: { name: "saveslot_catalog", arguments: { task: marker } },
+        params: { name: "slot_list", arguments: { task: marker } },
       });
       // A 2026-07-28 call too: its name goes in a header, never to stderr.
       b.send({
@@ -1117,7 +1115,7 @@ describe("the bridge against a real service", () => {
         id: 4,
         method: "tools/call",
         params: {
-          name: "saveslot_catalog",
+          name: "slot_list",
           arguments: { task: marker },
           _meta: {
             [META]: MODERN,
@@ -1140,7 +1138,7 @@ describe("the bridge against a real service", () => {
       const listed = out.find((o) => o["id"] === "two")?.["result"] as { tools: unknown[] };
       expect(listed.tools.length).toBeGreaterThan(0);
       const errText = b.err.join("\n");
-      for (const secret of [token, marker, "saveslot_catalog", "tools/call", s.home]) {
+      for (const secret of [token, marker, "slot_list", "tools/call", s.home]) {
         expect(errText).not.toContain(secret);
       }
     },
@@ -1230,7 +1228,7 @@ describe("the bridge against a real service", () => {
       jsonrpc: "2.0",
       id: 5,
       method: "tools/call",
-      params: { name: "saveslot_write", arguments: { ops: [] } },
+      params: { name: "record_write", arguments: { ops: [] } },
     });
     b.stdin.end();
     expect(await b.exit).toBe(0);
@@ -1281,7 +1279,7 @@ describe("the bridge against a real service", () => {
         jsonrpc: "2.0",
         id: 2,
         method: "tools/call",
-        params: { name: "saveslot_catalog", arguments: { task: `${pasted} ${session}` } },
+        params: { name: "slot_list", arguments: { task: `${pasted} ${session}` } },
       });
       io.stdin.end();
       expect(await exit).toBe(0);
@@ -1612,10 +1610,10 @@ describe("a host over stdio: the official SDK client spawns the bridge", () => {
         const { client, stderr } = await hostClient(s.home, token, era);
         try {
           const { tools } = await client.listTools();
-          expect(tools.map((t) => t.name)).toContain("saveslot_catalog");
+          expect(tools.map((t) => t.name)).toContain("slot_list");
           // The bridge derives no Mcp-Param-* headers: no tool may declare one.
           expect(JSON.stringify(tools)).not.toContain("x-mcp-header");
-          const r = await client.callTool({ name: "saveslot_catalog", arguments: {} });
+          const r = await client.callTool({ name: "slot_list", arguments: {} });
           expect(r.isError).not.toBe(true);
           expect(client.getNegotiatedProtocolVersion?.()).toBe(
             era === "modern" ? MODERN : "2025-11-25",
@@ -1729,7 +1727,7 @@ describe("every request answered with an error of its own id when the call canno
     jsonrpc: "2.0",
     id,
     method: "tools/call",
-    params: { name: "saveslot_catalog", arguments: {} },
+    params: { name: "slot_list", arguments: {} },
   }));
   /** Runs a bridge over `socketPath`, sends the calls, and gives each id's one answer. */
   async function answers(o: { socketPath: string; token?: string; autostart?: boolean }) {
