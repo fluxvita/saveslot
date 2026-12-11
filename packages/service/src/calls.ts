@@ -121,6 +121,12 @@ export function kernelCall(o: {
   /** Idempotency windows, in milliseconds (service configuration). */
   readonly windows: { readonly requestKey: number; readonly idempotencyKey: number };
   readonly cursors: CursorKeys;
+  /**
+   * How many characters of a long text value the surface shows, when it shows such values cut
+   * (MCP); absent where values are shown whole (HTTP). 04-contract «Replacing a text value the
+   * caller was shown only in part».
+   */
+  readonly shownChars?: number;
 }): KernelCall {
   const rule: OperationRule = OPERATIONS[o.operation];
   if (!operationAllowed(o.principal, o.operation)) {
@@ -158,6 +164,7 @@ export function kernelCall(o: {
     idempotency_key_window: o.windows.idempotencyKey,
     now: o.now,
     confirmation: null,
+    ...(o.shownChars !== undefined ? { shown_chars: o.shownChars } : {}),
   });
   return { ctx, params, scopes: o.principal.scopes };
 }

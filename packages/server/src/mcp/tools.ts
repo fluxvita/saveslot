@@ -161,9 +161,9 @@ const writeTool = (n: WriteToolName) => ({
 const objects: JsonSchema = { type: "array", items: obj };
 
 /**
- * An op of record_write (04-contract-types §5.1 `WriteOp`), without `acknowledge` (05 §2), without
- * `revert` (record_undo) and `premises` (record_write's own, at the top), and without what this
- * version does not take.
+ * An op of record_write (04-contract-types §5.1 `WriteOp`), its `acknowledge` with
+ * `discard_unseen` only (05 §2), without `revert` (record_undo) and `premises` (record_write's own,
+ * at the top), and without what this version does not take.
  */
 const WRITE_OP: JsonSchema = objectOf(
   {
@@ -178,6 +178,7 @@ const WRITE_OP: JsonSchema = objectOf(
     valid_from: str,
     valid_to: str,
     evidence_refs: { type: "array", items: int(0) },
+    acknowledge: { type: "array", items: { type: "string", enum: ["discard_unseen"] } },
   },
   ["table"],
 );

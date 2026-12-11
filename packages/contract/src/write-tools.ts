@@ -70,9 +70,16 @@ export const refuseLevel = (args: Args): string | undefined => {
 };
 
 /**
- * What record_write does not take in an op: `acknowledge` (05 §2), `revert` (record_undo's),
- * `premises` (at the top: 05 §2), an evidence segment's `level`. The rest goes to the operation,
- * which checks it.
+ * An op's `acknowledge` as the tools take it (05 §2): exactly `["discard_unseen"]`; `overwrite` is
+ * not exposed, alone or with it.
+ */
+const exposedAcknowledge = (v: unknown): boolean =>
+  Array.isArray(v) && v.length === 1 && v[0] === "discard_unseen";
+
+/**
+ * What record_write does not take in an op: `acknowledge` other than `["discard_unseen"]` (05 §2),
+ * `revert` (record_undo's), `premises` (at the top: 05 §2), an evidence segment's `level`. The
+ * rest goes to the operation, which checks it.
  */
 export function refuseInOps(list: "ops", withheld: readonly string[]) {
   return (args: Args): string | undefined => {
@@ -81,6 +88,8 @@ export function refuseInOps(list: "ops", withheld: readonly string[]) {
       if (x === null || typeof x !== "object") continue;
       const k = withheld.find((w) => w in x);
       if (k !== undefined) return `${list}/${i}/${k}`;
+      if ("acknowledge" in x && !exposedAcknowledge((x as { acknowledge: unknown }).acknowledge))
+        return `${list}/${i}/acknowledge`;
       const at = levelIn((x as { evidence?: unknown }).evidence);
       if (at !== undefined) return `${list}/${i}/evidence/${at}/level`;
     }
@@ -275,7 +284,7 @@ export function upsertOf(args: Args): WriteToolCall {
 export const WRITE_TOOL_REFUSE: Readonly<
   Record<WriteToolName, (args: Args) => string | undefined>
 > = {
-  record_write: refuseInOps("ops", ["acknowledge", "revert", "premises"]),
+  record_write: refuseInOps("ops", ["revert", "premises"]),
   record_undo: refuseLevel,
   record_upsert: refuseInRecords,
 };
