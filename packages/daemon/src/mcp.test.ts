@@ -1241,4 +1241,74 @@ describe("a text value shown in part over MCP, written back (04-contract 5.1; 10
     expect((await noteOf(other))?.values["note"]).toBe(NOTE);
     await c.close();
   });
+
+  it("an upsert by source key: refused without the flag, taken with it and no ver; overwrite refused", async () => {
+    const http = httpDriver(() => s.home);
+    const IMPORTS = {
+      ...LEDGER,
+      slot: "imports",
+      tables: [
+        {
+          name: "bills",
+          kind: "base",
+          description: "one row per bill in another system",
+          time: { type: "none" },
+          fields: [
+            { name: "source_id", type: "text", description: "its ID there" },
+            { name: "note", type: "text", description: "what for" },
+          ],
+          external_key: ["source_id"],
+        },
+      ],
+    };
+    expect(await http(s.session, "schema_draft", { document: IMPORTS })).toMatchObject({
+      result: { outcome: "applied" },
+    });
+    // Written whole over HTTP.
+    const first = (await http(s.session, "write", {
+      sv: 1,
+      ops: [
+        {
+          intent: "update",
+          table: "imports.bills",
+          external_key: { source_id: "b-1" },
+          set: { note: NOTE },
+        },
+      ],
+    })) as { result: { ops: { target: { row: string } }[] } };
+    const row = first.result.ops[0]?.target.row as string;
+    const c = await mcpClient(s.home, s.session, "legacy");
+    const upsert = async (record: Record<string, unknown>) => {
+      const r = await c.callTool({
+        name: "record_upsert",
+        arguments: {
+          table: "imports.bills",
+          records: [{ key: { source_id: "b-1" }, set: { note: "short" }, ...record }],
+        },
+      });
+      return { error: r.isError === true, text: textOnly(r), result: s.obs.last() };
+    };
+    expect(await upsert({})).toMatchObject({
+      error: true,
+      result: {
+        error: {
+          code: "partially_shown",
+          param: "records/0/set/note",
+          field: "note",
+          target: { table: "imports.bills", row },
+          length: 2992,
+          shown: 2000,
+        },
+      },
+    });
+    expect((await upsert({ acknowledge: ["overwrite"] })).result).toMatchObject({
+      error: { code: "invalid_argument", param: "records/0/acknowledge" },
+    });
+    expect((await upsert({ acknowledge: ["discard_unseen"] })).error).toBe(false);
+    const rows = (await http(s.session, "query", { table: "imports.bills" })) as {
+      result: { rows: { row: string; values: Record<string, unknown> }[] };
+    };
+    expect(rows.result.rows.find((r) => r.row === row)?.values["note"]).toBe("short");
+    await c.close();
+  });
 });

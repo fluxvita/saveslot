@@ -299,6 +299,19 @@ group("each tool's parameters are its operation's", () => {
         records: [{ key: {}, set: {}, intent: "correct", evidence_refs: ["e1"] }],
       }),
     ).toBeUndefined();
+    // A record's acknowledge: only ["discard_unseen"] (05 §2 "An op by source key").
+    expect(
+      of("record_upsert", {
+        table: "t",
+        records: [{ key: {}, set: {}, acknowledge: ["discard_unseen"] }],
+      }),
+    ).toBeUndefined();
+    for (const a of [["overwrite"], ["discard_unseen", "overwrite"], []]) {
+      expect(
+        of("record_upsert", { table: "t", records: [{ key: {}, set: {}, acknowledge: a }] }),
+        String(a),
+      ).toBe("records/0/acknowledge");
+    }
     // What the operation checks by the contract goes to it: a field it may take or refuse itself.
     expect(
       of("record_write", { ops: [{ table: "t", as: "p1", set: { anything: 1 } }] }),
@@ -406,7 +419,13 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
       sv: 2,
       records: [
         { key: { source_id: "w-1" }, set: { minutes: 30 } },
-        { key: { source_id: "w-2" }, set: { minutes: 20 }, intent: "correct", evidence_refs: [0] },
+        {
+          key: { source_id: "w-2" },
+          set: { minutes: 20 },
+          intent: "correct",
+          evidence_refs: [0],
+          acknowledge: ["discard_unseen"],
+        },
       ],
     });
     expect(out?.params).toEqual({
@@ -424,6 +443,7 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
           external_key: { source_id: "w-2" },
           set: { minutes: 20 },
           evidence_refs: [0],
+          acknowledge: ["discard_unseen"],
         },
       ],
     });

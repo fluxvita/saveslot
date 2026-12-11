@@ -624,7 +624,7 @@ export const TOOL_TEXTS = {
     params: {
       table: ["The table."],
       records: [
-        "Each `{key, set, intent, evidence_refs}`: `key` with every source-key field; `set` field → value; `intent` `update` (default) or `correct` (the source was wrong); `evidence_refs` indexes into `evidence` (none: all).",
+        "Each `{key, set, intent, evidence_refs, acknowledge}`: `key` with every source-key field; `set` field → value; `intent` `update` (default) or `correct` (the source was wrong); `evidence_refs` indexes into `evidence` (none: all); `acknowledge` as in record_write, without `ver`.",
       ],
       sv: ["The `sv` read; if left out, your last read's under this task."],
       evidence: EVIDENCE_SAME,

@@ -169,8 +169,11 @@ function refuseInOps(list: "ops", withheld: readonly string[]) {
   };
 }
 
-/** What a record of record_upsert takes (05 §2 "An op by source key"); anything else is refused. */
-const RECORD_FIELDS: readonly string[] = ["key", "set", "intent", "evidence_refs"];
+/**
+ * What a record of record_upsert takes (05 §2 "An op by source key"); anything else is refused.
+ * Its `acknowledge` only as `["discard_unseen"]`, valid there without `ver`.
+ */
+const RECORD_FIELDS: readonly string[] = ["key", "set", "intent", "evidence_refs", "acknowledge"];
 
 /**
  * record_upsert's records take only their own fields: a record's `table`, `row`, `ver`, `entity`,
@@ -183,6 +186,8 @@ function refuseInRecords(args: Args): string | undefined {
     if (x === null || typeof x !== "object" || Array.isArray(x)) continue;
     const k = Object.keys(x).find((f) => !RECORD_FIELDS.includes(f));
     if (k !== undefined) return `records/${i}/${k}`;
+    if ("acknowledge" in x && !exposedAcknowledge((x as { acknowledge: unknown }).acknowledge))
+      return `records/${i}/acknowledge`;
   }
   return refuseLevel(args);
 }
