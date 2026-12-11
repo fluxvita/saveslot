@@ -384,14 +384,14 @@ export const AGENT_RULES = {
     {
       id: "R8",
       model: [
-        "R8. Issuing or revoking connections, changing slot policy, confirming what only the user can, removing a slot, export, import: the user does these, never you with a user session; hand them the command (on a server, to run where they are logged in).",
+        "R8. Issuing or revoking connections, changing slot policy, confirming what only the user can, removing a slot, export, import: the user does these, never you with a user session; hand them the command, or on a server an item's confirm_url.",
         {
           text: "For such an item, first tell them whose values confirming removes; if unwanted, `reject` it.",
           needs: "pending_resolve",
         },
       ],
       user: [
-        "R8. Issuing or revoking a connection, changing a slot's policy, confirming what only I may confirm, removing a slot, export and import are mine to do: never do them for me with my user session; hand me the command (with a server, to run where I have logged in to it).",
+        "R8. Issuing or revoking a connection, changing a slot's policy, confirming what only I may confirm, removing a slot, export and import are mine to do: never do them for me with my user session; hand me the command, or with a server, for an item only I may confirm, its confirm_url (the page where I confirm it).",
         {
           text: "For such an item, first tell me whose values confirming would remove; when I do not want that, reject it.",
           needs: "pending_resolve",

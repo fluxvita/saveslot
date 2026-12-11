@@ -174,11 +174,16 @@ describe("the rules' one source", () => {
     }
   });
 
-  it("R8 hands the user the command, in server mode too (05 §9)", () => {
+  it("R8 hands the user the command locally, and on a server an item's confirmation page (05 §9)", () => {
     const model = renderAgentRules(ALL_TOOLS).join("\n");
-    expect(model).toContain("hand them the command");
-    expect(model).toContain("on a server, to run where they are logged in");
+    expect(model).toContain("hand them the command, or on a server an item's confirm_url.");
+    expect(model).not.toContain("to run where they are logged in");
     expect(model).not.toContain("signed in as them");
+    const user = renderAgentRules(ALL_TOOLS, { voice: "user" }).join("\n");
+    expect(user).toContain(
+      "hand me the command, or with a server, for an item only I may confirm, its confirm_url (the page where I confirm it).",
+    );
+    expect(user).not.toContain("to run where I have logged in");
   });
 });
 
