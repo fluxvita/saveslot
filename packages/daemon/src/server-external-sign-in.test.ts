@@ -162,12 +162,18 @@ const PAGE = `/oauth/authorize?${QUERY}`;
  * given, and its return to the server's callback with an assertion for that state. Gives the
  * callback's answer.
  */
-async function platformSignsIn(b: Browser, sentTo: string, sub: string): Promise<Response> {
+async function platformSignsIn(
+  b: Browser,
+  sentTo: string,
+  sub: string,
+  expected: { readonly prompt?: string | null; readonly loginHint?: string | null } = {},
+): Promise<Response> {
   const at = new URL(sentTo);
   expect(`${at.origin}${at.pathname}`).toBe(LOGIN_URL);
   const state = at.searchParams.get("state") as string;
-  // Nothing of the request but the state goes to the platform.
   expect(at.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]+$/);
+  expect(at.searchParams.get("prompt")).toBe(expected.prompt ?? null);
+  expect(at.searchParams.get("login_hint")).toBe(expected.loginHint ?? null);
   expect(sentTo).not.toContain("host.example");
   const assertion = signAssertion(GOOD_HEADER, {
     ...goodClaims(Date.parse(NOW), { purpose: "authorize", nonce: state, sub }),
@@ -288,8 +294,9 @@ describe("the external login, from the authorization request to the code", () =>
       });
       expect(switched.status).toBe(200);
       const html = await switched.text();
+      const pageWithPrompt = `${PAGE}&prompt=login`;
       expect(html).toContain(
-        `<meta http-equiv="refresh" content="0;url=${PAGE.replaceAll("&", "&amp;")}">`,
+        `<meta http-equiv="refresh" content="0;url=${pageWithPrompt.replaceAll("&", "&amp;")}">`,
       );
       // The server ended the login, not only the browser's cookie: the old cookie sent again is
       // signed in to nothing, and the code of the ended login is refused.
@@ -302,11 +309,18 @@ describe("the external login, from the authorization request to the code", () =>
       const refused = await tokenFor(unredeemed);
       expect(refused.status).toBe(400);
       expect(((await refused.json()) as { error: string }).error).toBe("invalid_grant");
-      // The login cookie is gone: the same request now starts a sign-in at the platform.
-      const resign = await b.fetch(PAGE);
+      // The login cookie is gone: the same request, with prompt=login, starts a sign-in at the
+      // platform that asks it for a fresh one.
+      const resign = await b.fetch(pageWithPrompt);
       expect(resign.status).toBe(302);
-      const back = await platformSignsIn(b, resign.headers.get("location") as string, "ext_cy");
-      expect(back.headers.get("location")).toBe(PAGE);
+      const back = await platformSignsIn(b, resign.headers.get("location") as string, "ext_cy", {
+        prompt: "login",
+      });
+      expect(back.headers.get("location")).toBe(pageWithPrompt);
+      // Back under the new login: the consent page of the request, as ext_cy.
+      const shown = await b.fetch(pageWithPrompt);
+      expect(shown.status).toBe(200);
+      expect(await shown.text()).toContain("Signed in as ext_cy@example.com.");
       const asCy = await consentPage(b);
       expect(asCy.who).toBe("ext_cy@example.com");
       expect(await redeem(await allow(b, asCy.token))).toBe(await tenantOf("ext_cy"));
@@ -349,11 +363,114 @@ describe("the external login, from the authorization request to the code", () =>
       expect(told.searchParams.get("error")).toBe("login_required");
       // Signing in at the platform: back to the same request, and its consent page.
       const again = await b.fetch(login);
-      const back = await platformSignsIn(b, again.headers.get("location") as string, "ext_di");
+      const back = await platformSignsIn(b, again.headers.get("location") as string, "ext_di", {
+        prompt: "login",
+      });
       expect(back.headers.get("location")).toBe(login);
       const page = await b.fetch(login);
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("Signed in as ext_di@example.com.");
+    },
+    T,
+  );
+
+  it(
+    "login_hint is forwarded to the platform on sign-in, and device verification supports use another account",
+    async () => {
+      // Authorization request carrying login_hint forwards it to the platform login address.
+      const b1 = new Browser();
+      const hintedPage = `${PAGE}&login_hint=${encodeURIComponent("ext_ada@example.com")}`;
+      const hintedOut = await b1.fetch(hintedPage);
+      expect(hintedOut.status).toBe(302);
+      const hintedBack = await platformSignsIn(
+        b1,
+        hintedOut.headers.get("location") as string,
+        "ext_ada",
+        { loginHint: "ext_ada@example.com" },
+      );
+      expect([hintedBack.status, hintedBack.headers.get("location")]).toEqual([303, hintedPage]);
+
+      // Device code verification: sign in as ext_bo, switch to ext_cy keeping user_code, approve.
+      const devStart = await fetch(`${base}/oauth/device`, {
+        method: "POST",
+        headers: FORM,
+        body: new URLSearchParams({ client_id: "saveslot-cli" }).toString(),
+      });
+      expect(devStart.status).toBe(200);
+      const dev = (await devStart.json()) as { device_code: string; user_code: string };
+
+      const b2 = new Browser();
+      const verifyUrl = `/oauth/device/verify?user_code=${encodeURIComponent(dev.user_code)}`;
+      const devOut = await b2.fetch(verifyUrl);
+      expect(devOut.status).toBe(302);
+      const devBack = await platformSignsIn(b2, devOut.headers.get("location") as string, "ext_bo");
+      expect([devBack.status, devBack.headers.get("location")]).toEqual([303, verifyUrl]);
+
+      const verifyAs1 = await b2.fetch(verifyUrl);
+      expect(verifyAs1.status).toBe(200);
+      const verifyHtml1 = await verifyAs1.text();
+      expect(verifyHtml1).toContain("Signed in as ext_bo@example.com.");
+      const devToken1 = /name="form_token" value="([^"]+)"/.exec(verifyHtml1)?.[1] as string;
+
+      // Switch account on the device verification page: moves on with user_code and prompt=login.
+      const devSwitch = await b2.fetch("/oauth/device/verify", {
+        method: "POST",
+        headers: { ...FORM, origin: PUBLIC },
+        body: new URLSearchParams([
+          ["form_token", devToken1],
+          ["user_code", dev.user_code],
+          ["decision", "switch"],
+        ]).toString(),
+      });
+      expect(devSwitch.status).toBe(200);
+      const devSwitchNext = `/oauth/device/verify?user_code=${encodeURIComponent(dev.user_code)}&prompt=login`;
+      expect(await devSwitch.text()).toContain(
+        `<meta http-equiv="refresh" content="0;url=${devSwitchNext.replaceAll("&", "&amp;")}">`,
+      );
+
+      // Following the refresh sends prompt=login to the platform, and returns without prompt.
+      const devResign = await b2.fetch(devSwitchNext);
+      expect(devResign.status).toBe(302);
+      const devBack2 = await platformSignsIn(
+        b2,
+        devResign.headers.get("location") as string,
+        "ext_cy",
+        { prompt: "login" },
+      );
+      expect([devBack2.status, devBack2.headers.get("location")]).toEqual([303, verifyUrl]);
+
+      const verifyAs2 = await b2.fetch(verifyUrl);
+      expect(verifyAs2.status).toBe(200);
+      const verifyHtml2 = await verifyAs2.text();
+      expect(verifyHtml2).toContain("Signed in as ext_cy@example.com.");
+      const devToken2 = /name="form_token" value="([^"]+)"/.exec(verifyHtml2)?.[1] as string;
+
+      const approved = await b2.fetch("/oauth/device/verify", {
+        method: "POST",
+        headers: { ...FORM, origin: PUBLIC },
+        body: new URLSearchParams([
+          ["form_token", devToken2],
+          ["user_code", dev.user_code],
+          ["decision", "approve"],
+        ]).toString(),
+      });
+      expect(approved.status).toBe(200);
+      expect(await approved.text()).toContain("Signed in. You can close this page");
+
+      const poll = await fetch(`${base}/oauth/token`, {
+        method: "POST",
+        headers: FORM,
+        body: new URLSearchParams({
+          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+          device_code: dev.device_code,
+          client_id: "saveslot-cli",
+        }).toString(),
+      });
+      expect(poll.status).toBe(200);
+      const tok = (await poll.json()) as { access_token: string };
+      const cred = await cp.credential(tokenHash(tok.access_token));
+      expect(cred?.tenant).toBe(await tenantOf("ext_cy"));
+      expect(cred?.tenant).not.toBe(await tenantOf("ext_bo"));
     },
     T,
   );

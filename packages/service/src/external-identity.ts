@@ -5,9 +5,10 @@
 // - `beginLogin` keeps a random state (its hash, the path to return to, ten minutes), binds it to
 //   the browser with a `__Host-` cookie holding another random secret (its hash kept with the
 //   state: the state itself is in the platform's addresses, the secret only in this browser), and
-//   sends the browser to the configured login address with the state and nothing else: the
-//   platform returns to the address it is configured with. When an authorization request started
-//   it, the state keeps that request's OAuth client (02-architecture §12 «发起登录的客户端»).
+//   sends the browser to the configured login address with `state`, plus `prompt=login` when asked
+//   to sign in again and a validated `login_hint` when given: the platform returns to the address
+//   it is configured with. When an authorization request started it, the state keeps that
+//   request's OAuth client (02-architecture §12 «发起登录的客户端»).
 // - `POST /oauth/identity/client` answers the platform's server which OAuth client started a login
 //   (05-surfaces §15 «发起登录的客户端»): a form with exactly one `client_token`, of purpose
 //   `client`, whose `nonce` is the state, verified before the database is touched; its `jti` used
@@ -73,6 +74,7 @@ import {
   verifyLogoutToken,
 } from "./external-assertion.ts";
 import {
+  type BeginLoginOptions,
   type CurrentUser,
   type IdentityProvider,
   type IdentityRequest,
@@ -82,6 +84,7 @@ import {
   safeReturnTo,
   sourceKey,
   UserSessionError,
+  validLoginHint,
   wideSourceKey,
   writeUserSession,
 } from "./identity.ts";
@@ -481,7 +484,7 @@ export class ExternalIdentity implements IdentityProvider {
   async beginLogin(
     _req: IdentityRequest,
     returnTo: string,
-    o: { readonly client?: string } = {},
+    o: BeginLoginOptions = {},
   ): Promise<IdentityResponse> {
     const to = safeReturnTo(returnTo);
     if (to === undefined) return this.#failed(400);
@@ -498,6 +501,9 @@ export class ExternalIdentity implements IdentityProvider {
     });
     const url = new URL(this.#config.loginUrl);
     url.searchParams.set("state", state);
+    if (o.promptLogin === true) url.searchParams.set("prompt", "login");
+    const hint = validLoginHint(o.loginHint);
+    if (hint !== undefined) url.searchParams.set("login_hint", hint);
     return {
       kind: "redirect",
       location: url.toString(),

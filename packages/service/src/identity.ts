@@ -123,6 +123,40 @@ export interface CurrentUser {
   readonly sid?: string;
 }
 
+/** Options for starting a browser login through an identity provider. */
+export interface BeginLoginOptions {
+  /** OAuth client of the authorization request that started this login, when one did. */
+  readonly client?: string;
+  /** Ask an external login provider to show sign-in again rather than reuse an existing session. */
+  readonly promptLogin?: boolean;
+  /** Validated `login_hint` from the authorization request (external login only). */
+  readonly loginHint?: string;
+}
+
+/** The longest `login_hint` shown on a page or forwarded to an external login address. */
+export const LOGIN_HINT_MAX = 128;
+
+/**
+ * Characters a `login_hint` may not hold: controls, line and paragraph separators, and every format
+ * character (`Cf`: bidirectional controls, zero-width characters, the soft hyphen, tags), which
+ * would let the hint read as another account's name while not being it.
+ */
+const LOGIN_HINT_REFUSED = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+/** More combining marks in a row than any script's writing stacks on one letter. */
+const LOGIN_HINT_MARK_RUN = /\p{M}{4,}/u;
+
+/**
+ * `raw` trimmed when it is safe to show on a page or forward to an external login address, else
+ * undefined: non-empty, at most `LOGIN_HINT_MAX` code points, holding no character of
+ * `LOGIN_HINT_REFUSED` and no run of four combining marks or more.
+ */
+export function validLoginHint(raw: string | undefined): string | undefined {
+  const hint = raw?.trim();
+  if (hint === undefined || hint === "" || [...hint].length > LOGIN_HINT_MAX) return undefined;
+  if (LOGIN_HINT_REFUSED.test(hint) || LOGIN_HINT_MARK_RUN.test(hint)) return undefined;
+  return hint;
+}
+
 export interface IdentityProvider {
   /** The person this browser's request is from, by the provider's own login state. */
   currentUser(req: IdentityRequest): Promise<CurrentUser | undefined>;
@@ -130,12 +164,13 @@ export interface IdentityProvider {
    * Sends a browser with no person to sign in, coming back to `returnTo` (a path of this service,
    * checked by `safeReturnTo`). `client` is the OAuth client of the authorization request that
    * started it, when one did; the external login keeps it for the platform (02-architecture §12
-   * «发起登录的客户端»), the local accounts do not read it.
+   * «发起登录的客户端»), the local accounts do not read it. `promptLogin` and `loginHint` ask an
+   * external login provider to re-authenticate or preselect an account; local accounts ignore them.
    */
   beginLogin(
     req: IdentityRequest,
     returnTo: string,
-    o?: { readonly client?: string },
+    o?: BeginLoginOptions,
   ): Promise<IdentityResponse>;
   /**
    * Ends this browser's login, as its sign-out does (02-architecture «退出登录»): the login deleted

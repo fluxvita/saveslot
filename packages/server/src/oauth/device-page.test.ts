@@ -41,8 +41,14 @@ const signIn = (i: number) => ({
   expiresAt: new Date(Date.parse(clock) + (ending.has(i) ? 59 : 3600) * 1000).toISOString(),
 });
 let loginsBegun: string[] = [];
+/** The `sid` cookie of each sign-in ended, in order. */
+let loginsEnded: string[] = [];
 /** The client each sign-in begun was given, in order: undefined where none was. */
 let clientsBegun: (string | undefined)[] = [];
+let optionsBegun: (
+  | { readonly client?: string; readonly promptLogin?: boolean; readonly loginHint?: string }
+  | undefined
+)[] = [];
 const identity: IdentityProvider = {
   currentUser: async (req: IdentityRequest) => {
     const m = /^s-(\d)$/.exec(req.cookies.get("sid") ?? "");
@@ -51,13 +57,17 @@ const identity: IdentityProvider = {
   beginLogin: async (_req, returnTo, o) => {
     loginsBegun.push(returnTo);
     clientsBegun.push(o?.client);
+    optionsBegun.push(o);
     return {
       kind: "redirect",
       location: `/account/login?return_to=${encodeURIComponent(returnTo)}`,
     };
   },
   userState: async () => "active",
-  endLogin: async () => [],
+  endLogin: async (req) => {
+    loginsEnded.push(req.cookies.get("sid") ?? "");
+    return [{ name: "sid", value: "", path: "/", maxAgeSeconds: 0, secure: true }];
+  },
   paths: new Set<string>(),
   handle: async () => undefined,
   // Sessions are the token endpoint's (`bed.deps.identity`), never the page's.
@@ -115,6 +125,8 @@ afterAll(async () => {
 beforeEach(async () => {
   loginsBegun = [];
   clientsBegun = [];
+  optionsBegun = [];
+  loginsEnded = [];
   ending = new Set();
   // A poll's session is issued from the login that approved the code.
   bed.logins.clear();
@@ -580,4 +592,134 @@ describe("the counts", () => {
     expect(c.take("s", "ip1", 2)).toBe(true);
     expect(c.take("s", "ip3", W)).toBe(true);
   });
+});
+
+describe("use another account", () => {
+  it(
+    "the page offers it after approve and deny, without requiring user_code",
+    async () => {
+      const html = await (await getPage(0, "?user_code=BCDF-GHJK")).text();
+      const approveAt = html.indexOf('name="decision" value="approve"');
+      const switchAt = html.indexOf('name="decision" value="switch"');
+      expect(approveAt).toBeGreaterThan(0);
+      expect(switchAt).toBeGreaterThan(approveAt);
+      expect(html).toMatch(
+        /<button type="submit" class="link" name="decision" value="switch" formnovalidate>Use another account<\/button><\/p>\s*<\/form>/,
+      );
+    },
+    T,
+  );
+
+  it(
+    "answered: ends the login, keeps user_code with prompt=login, consumes the token, and does not count as a wrong code",
+    async () => {
+      loginsEnded = [];
+      const token = await formToken(await getPage(0, "?user_code=BCDF-GHJK"));
+      const r = await post(0, {
+        form_token: token,
+        user_code: "BCDF-GHJK",
+        decision: "switch",
+      });
+      expect(r.status).toBe(200);
+      expect(loginsEnded).toEqual(["s-0"]);
+      expect(r.headers.get("set-cookie")).toMatch(/^sid=; Path=\/; Max-Age=0;/);
+      const html = await r.text();
+      expect(html).toContain(
+        '<meta http-equiv="refresh" content="0;url=/oauth/device/verify?user_code=BCDF-GHJK&amp;prompt=login">',
+      );
+      // Empty user_code still works and moves on without user_code.
+      loginsEnded = [];
+      const token2 = await formToken(await getPage(1));
+      const r2 = await post(1, { form_token: token2, user_code: "", decision: "switch" });
+      expect(r2.status).toBe(200);
+      expect(loginsEnded).toEqual(["s-1"]);
+      expect(await r2.text()).toContain(
+        '<meta http-equiv="refresh" content="0;url=/oauth/device/verify?prompt=login">',
+      );
+      // Bad form_token: nothing ended.
+      loginsEnded = [];
+      const bad = await post(0, { form_token: "not-one", user_code: "", decision: "switch" });
+      expect(bad.status).toBe(400);
+      expect(loginsEnded).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "refused without the form's own good token: none (403), used, or the authorization page's (400); no login ended",
+    async () => {
+      loginsEnded = [];
+      expect((await post(0, { user_code: "", decision: "switch" })).status).toBe(403);
+      const token = await formToken(await getPage(0));
+      expect((await post(0, { form_token: token, user_code: "", decision: "switch" })).status).toBe(
+        200,
+      );
+      loginsEnded = [];
+      const used = await post(0, { form_token: token, user_code: "", decision: "switch" });
+      expect(used.status).toBe(400);
+      // The authorization page's token, of the same login: bound to that page, not this one.
+      const authorize = new URLSearchParams({
+        client_id: "saveslot-cli",
+        redirect_uri: "http://127.0.0.1:49152/callback",
+        response_type: "code",
+        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        code_challenge_method: "S256",
+        state: "st-1",
+      });
+      const consent = await fetch(`${base}/oauth/authorize?${authorize}`, {
+        headers: { cookie: "sid=s-1" },
+        redirect: "manual",
+      });
+      expect(consent.status).toBe(200);
+      const theirs = await formToken(consent);
+      const crossed = await post(1, { form_token: theirs, user_code: "", decision: "switch" });
+      expect(crossed.status).toBe(400);
+      expect(loginsEnded).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "an answer does not read prompt=login from the address: an approval with it approves",
+    async () => {
+      const d = await startDevice();
+      const token = await formToken(await getPage(0));
+      loginsBegun = [];
+      const r = await fetch(`${base}${VERIFY}?prompt=login`, {
+        method: "POST",
+        headers: { ...FORM, cookie: "sid=s-0" },
+        body: new URLSearchParams({
+          form_token: token,
+          user_code: d.user_code,
+          decision: "approve",
+        }).toString(),
+        redirect: "manual",
+      });
+      expect(r.status).toBe(200);
+      expect(loginsBegun).toEqual([]);
+      expect(loginsEnded).toEqual([]);
+      expect((await poll(d.device_code)).status).toBe(200);
+    },
+    T,
+  );
+
+  it(
+    "GET with prompt=login: starts sign-in with promptLogin=true and strips prompt from returnTo",
+    async () => {
+      loginsBegun = [];
+      optionsBegun = [];
+      const r = await getPage(0, "?user_code=BCDF-GHJK&prompt=login");
+      expect(r.status).toBe(302);
+      expect(loginsBegun).toEqual([`${VERIFY}?user_code=BCDF-GHJK`]);
+      expect(optionsBegun).toEqual([{ client: "saveslot-cli", promptLogin: true }]);
+
+      loginsBegun = [];
+      optionsBegun = [];
+      const r2 = await getPage(0, "?prompt=login");
+      expect(r2.status).toBe(302);
+      expect(loginsBegun).toEqual([VERIFY]);
+      expect(optionsBegun).toEqual([{ client: "saveslot-cli", promptLogin: true }]);
+    },
+    T,
+  );
 });

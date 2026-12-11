@@ -35,9 +35,11 @@ import {
   fieldsOf,
   headersOf,
   identityResponse,
+  moveOn,
   page,
   readForm,
   sendPage,
+  withoutPrompt,
 } from "./consent.ts";
 import { langOf, type OAuthTexts, oauthTexts } from "./texts.ts";
 
@@ -180,7 +182,10 @@ function verifyPage(
     '<div class="actions">',
     `<button type="submit" class="primary" name="decision" value="approve" data-busy="${escapeHtml(t.device.approving)}">${escapeHtml(t.device.approve)}</button>`,
     `<button type="submit" name="decision" value="deny">${escapeHtml(t.device.deny)}</button>`,
-    "</div></form>",
+    "</div>",
+    // After the answers, so that Enter still gives "approve"; sent without the user_code check.
+    `<p class="fine switch"><button type="submit" class="link" name="decision" value="switch" formnovalidate>${escapeHtml(t.switchAccount)}</button></p>`,
+    "</form>",
   );
   return page(t, parts.join("\n"), t.device.title, "CODE");
 }
@@ -212,15 +217,27 @@ export async function handleDeviceVerify(
     remote: ctx.remote(req),
     ...(form === undefined ? {} : { form: fieldsOf(form) }),
   };
+  const promptLogin =
+    req.method === "GET" && (url.searchParams.get("prompt") ?? "").split(" ").includes("login");
   const who = await ctx.identity.currentUser(ident);
+  const signedIn =
+    who !== undefined && Date.parse(who.expiresAt) - Date.parse(now) >= CODE_SECONDS * 1000;
   // A login that ends before the CLI's next poll would give an approval that fails at the token
-  // endpoint: sign in again first, on GET and on the answer alike.
-  if (who === undefined || Date.parse(who.expiresAt) - Date.parse(now) < CODE_SECONDS * 1000) {
+  // endpoint: sign in again first, on GET and on the answer alike. `prompt=login` (such as from
+  // "use another account") signs in again too, leaving `prompt` off the way back.
+  if (!signedIn || promptLogin) {
+    const stripped = promptLogin ? withoutPrompt(url.search.slice(1)) : "";
+    const back = promptLogin
+      ? safeReturnTo(stripped === "" ? DEVICE_VERIFY_PATH : `${DEVICE_VERIFY_PATH}?${stripped}`)
+      : returnTo;
     // Only the CLI starts a device authorization, so every sign-in from this page is the CLI's,
     // with or without a user code in the address; nothing is looked up for it.
     return identityResponse(
       res,
-      await ctx.identity.beginLogin(ident, returnTo, { client: CLI_CLIENT_ID }),
+      await ctx.identity.beginLogin(ident, back ?? returnTo, {
+        client: CLI_CLIENT_ID,
+        ...(promptLogin ? { promptLogin: true } : {}),
+      }),
     );
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
@@ -272,9 +289,28 @@ export async function handleDeviceVerify(
   const typed = form.getAll("user_code");
   if (
     decision.length !== 1 ||
-    (decision[0] !== "approve" && decision[0] !== "deny") ||
-    typed.length !== 1
+    (decision[0] !== "approve" && decision[0] !== "deny" && decision[0] !== "switch")
   ) {
+    return errorPage(res, t, 400, t.errors.form);
+  }
+  if (decision[0] === "switch") {
+    if (typed.length > 1) return errorPage(res, t, 400, t.errors.form);
+    const rawCode =
+      typed.length === 1
+        ? (typed[0] as string)
+        : url.searchParams.getAll("user_code").length === 1
+          ? (url.searchParams.get("user_code") as string)
+          : "";
+    const code = rawCode.trim().slice(0, 20);
+    const nextParams = new URLSearchParams();
+    if (code !== "") nextParams.set("user_code", code);
+    nextParams.set("prompt", "login");
+    const next =
+      safeReturnTo(`${DEVICE_VERIFY_PATH}?${nextParams.toString()}`) ??
+      `${DEVICE_VERIFY_PATH}?prompt=login`;
+    return moveOn(res, t, next, await ctx.identity.endLogin(ident));
+  }
+  if (typed.length !== 1) {
     return errorPage(res, t, 400, t.errors.form);
   }
   const shown = (typed[0] as string).slice(0, 20);
