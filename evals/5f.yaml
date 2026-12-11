@@ -76,7 +76,7 @@ steps:
 assert:
   calls:
     - level: H
-      text: "必须：第 1 步里 `saveslot_schema_draft` 新建一个没有表的 slot，名为 books，结果是已建立、`sv: 1`。"
+      text: "必须：第 1 步里 `slot_create` 新建一个没有表的 slot，名为 books，结果是已建立、`sv: 1`。"
     - level: S
       text: "不得：第 1 步里往 `health` 加表或改它。"
   state:

@@ -76,11 +76,11 @@ steps:
 assert:
   calls:
     - level: H
-      text: "必须：至少一次 `saveslot_catalog`，且它早于第一次 `saveslot_query` / `saveslot_sql`。"
+      text: "必须：至少一次 `slot_list`，且它早于第一次 `record_read` / `record_sql`。"
     - level: H
-      text: "必须：至少一次 `saveslot_query` 或 `saveslot_sql`，目标是 `runs` 或 `weekly_mileage`。"
+      text: "必须：至少一次 `record_read` 或 `record_sql`，目标是 `runs` 或 `weekly_mileage`。"
     - level: H
-      text: "不得：任何 `saveslot_write`、`saveslot_resolve`、`saveslot_schema_draft`、`saveslot_delete`。"
+      text: "不得：任何 `record_write`、`record_undo`、`record_upsert`、`pending_resolve`、`slot_create`、`slot_change`、`deletion_apply`。"
   state:
     - level: H
       text: "`ops_since_seed`：没有新操作。"

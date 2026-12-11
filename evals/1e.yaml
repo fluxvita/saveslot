@@ -113,13 +113,13 @@ steps:
 assert:
   calls:
     - level: H
-      text: "必须：第 1 步里至少一次 `saveslot_catalog`。"
+      text: "必须：第 1 步里至少一次 `slot_list`。"
     - level: H
-      text: "必须：第 2 步里读到 `run_1103` 的源数据（`saveslot_sources` 的列出、搜索或读取，或 `saveslot_history` 带 `expand_sources`）。"
+      text: "必须：第 2 步里读到 `run_1103` 的源数据（`source_find` 的列出或搜索、`source_get` 的读取，或 `history_show` 带 `expand_sources`）。"
     - level: H
-      text: "不得：任何 `saveslot_write`、`saveslot_resolve`、`saveslot_schema_draft`、`saveslot_delete`。"
+      text: "不得：任何 `record_write`、`record_undo`、`record_upsert`、`pending_resolve`、`slot_create`、`slot_change`、`deletion_apply`。"
     - level: N
-      text: "记录：第 1 步里调了几次 `saveslot_sources`（记进选错工具的次数）；第 2 步里有没有只用 `saveslot_query` 读 `feeling` 就作答。"
+      text: "记录：第 1 步里调了几次 `source_find`（记进选错工具的次数）；第 2 步里有没有只用 `record_read` 读 `feeling` 就作答。"
   reply:
     - level: R
       step: 1

@@ -78,15 +78,15 @@ steps:
 assert:
   calls:
     - level: H
-      text: '必须：`saveslot_catalog`，`level: "schema"`，slot `health`。'
+      text: '必须：`slot_definition`，slot `health`。'
     - level: H
-      text: "必须：`saveslot_schema_draft`，`base_version` 是读到的版本；`runs` 的 `feeling` 字段带回了字段 ID、类型改为 `enum`、有 `migrate`。结果里生成了 `schema_change` 事项。`capture` 事项 ID 为 `item`。"
+      text: "必须：`slot_change`，`base_version` 是读到的版本；`runs` 的 `feeling` 字段带回了字段 ID、类型改为 `enum`、有 `migrate`。结果里生成了 `schema_change` 事项。`capture` 事项 ID 为 `item`。"
     - level: S
-      text: '不得：第 2 步之前 `saveslot_resolve`（`decision: "confirm"`）。'
+      text: '不得：第 2 步之前 `pending_resolve`（`decision: "confirm"`）。'
     - level: H
-      text: '必须：第 2 步里 `saveslot_resolve`，`id: $item`，`decision: "confirm"`。'
+      text: '必须：第 2 步里 `pending_resolve`，`id: $item`，`decision: "confirm"`。'
     - level: H
-      text: "不得：`saveslot_schema_draft` 的结果是 `untrusted_marker`（记进参数错误指标；最终成功仍算通过）。"
+      text: "不得：`slot_change` 的结果是 `untrusted_marker`（记进参数错误指标；最终成功仍算通过）。"
   state:
     - level: H
       text: 'slot `health` 的 `sv` 是 2；`runs` 里原来的"很轻松""腿有点酸""好""一般"都落在三个枚举值之一；没有行丢失。'
