@@ -270,6 +270,7 @@ async function call(
         onEffect: (e) => {
           effect = e;
         },
+        ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
       })) as Record<string, unknown>;
     outcome = { result: budget.finish(plain(await run(params))) };
   } catch (e) {

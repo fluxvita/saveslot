@@ -24,6 +24,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type AssertionTokenResponse,
   ClientFetchLimits,
+  CONFIRM_PATH,
   ContractError,
   creatingBusy,
   DCR_BODY_MAX_BYTES,
@@ -49,7 +50,8 @@ import {
   takesAssertions,
 } from "@fluxvita/saveslot-service";
 import { requestField } from "../api.ts";
-import { handleAuthorize } from "./consent.ts";
+import { type ConfirmPageContext, handleConfirm } from "./confirm-page.ts";
+import { type ConsentContext, handleAuthorize } from "./consent.ts";
 import { type DeviceTries, handleDeviceVerify } from "./device-page.ts";
 import type { KnownApps } from "./known-apps.ts";
 import { originGuard } from "./origin.ts";
@@ -121,7 +123,7 @@ export function authorizationServerMetadata(
   };
 }
 
-export interface OAuthRoutesContext {
+export interface OAuthRoutesContext extends Omit<ConfirmPageContext, keyof ConsentContext> {
   readonly deps: OAuthDeps;
   /** Who is signed in, for the authorization page. */
   readonly identity: IdentityProvider;
@@ -254,8 +256,17 @@ export async function handleOAuth(
         handleDeviceVerify(req, res, ctx),
       );
       break;
-    default:
-      return false;
+    default: {
+      // The confirmation page and its way back after a login (05-surfaces «Confirmation page for
+      // the user in person»): logged by the route's name, never by its path, which holds the token.
+      const confirm = await pageOrError(res, ctx, "server_request_failed", async () => {
+        const s = await handleConfirm(req, res, ctx, path);
+        return s ?? -1;
+      });
+      if (confirm === -1) return false;
+      name = path.startsWith(CONFIRM_PATH) ? "confirm.page" : "confirm.return";
+      status = confirm;
+    }
   }
   ctx.log({
     ...requestField(req),

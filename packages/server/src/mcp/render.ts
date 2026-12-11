@@ -47,6 +47,7 @@ import { BUDGET, SHORTENED } from "./result-budget.ts";
 import {
   code,
   confirmHandle,
+  confirmUrl,
   cursorHandle,
   id,
   join,
@@ -1728,12 +1729,31 @@ function choicesOf(r: R): Line[] {
           t`  This connection cannot decide on it: deciding a ${codeIn(r["type"], ITEM_TYPES)} item needs ${codeIn(need, SCOPES)}. Tell the user; they decide with a connection or session that has it.`,
         ];
   }
-  if (r["type"] === "conflict") return [t`  Choices:`, ...conflictChoices(r)];
+  const choices =
+    r["type"] === "conflict"
+      ? [t`  Choices:`, ...conflictChoices(r)]
+      : [
+          t`  Choices: ${join(
+            decisions.map((d) => [codeIn(d, DECISIONS)]),
+            t` / `,
+          )}`,
+        ];
+  return [...choices, ...inPersonLines(r)];
+}
+
+/**
+ * The decisions only the user in person may take, and the address of the page where they take
+ * them (05-surfaces «Confirmation page for the user in person»; R8): given in server mode only.
+ */
+function inPersonLines(r: R): Line[] {
+  const url = r["confirm_url"];
+  const only = arr(r["user_session_only"]);
+  if (typeof url !== "string" || only.length === 0) return [];
   return [
-    t`  Choices: ${join(
-      decisions.map((d) => [codeIn(d, DECISIONS)]),
+    t`  Only the user in person can take ${join(
+      only.map((d) => [codeIn(d, DECISIONS)]),
       t` / `,
-    )}`,
+    )}: tell them what it would remove, and hand them this address to do it in their browser, signed in as themselves (valid 10 minutes, once): ${confirmUrl(url)}. Do not do it on their behalf.`,
   ];
 }
 
@@ -1988,10 +2008,13 @@ function awaitingLines(parts: readonly { f: string; c: R }[], r: R, isUndo: bool
           t`  ${what}: awaits confirmation in ${idOf(item)}${version}.`,
           ...(isUndo ? [t`  Confirming it records this undo; no value read now changes.`] : []),
         ];
+  const url = ref?.["confirm_url"];
   return [
     ...head,
     ...revertedTell(first.c["impact"]),
-    t`  Not in effect; the value in effect is unchanged. Tell the user the above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: pending_resolve ${idOf(item)} confirm (or reject).`,
+    typeof url === "string"
+      ? t`  Not in effect; the value in effect is unchanged. This time the user has to confirm it themselves: tell them the above in this reply, and hand them this address to confirm it in their browser, signed in as themselves (valid 10 minutes, once): ${confirmUrl(url)}. Do not confirm it on their behalf; you can reject it yourself, and the other writer's values then stay.`
+      : t`  Not in effect; the value in effect is unchanged. Tell the user the above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: pending_resolve ${idOf(item)} confirm (or reject).`,
   ];
 }
 
