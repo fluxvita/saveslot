@@ -325,6 +325,44 @@ describe("deletions interleaved with writes: what the spec settles", () => {
   });
 });
 
+describe("a deletion's record of a field, where the entity is left with no value", () => {
+  // 09-event-format §5.9 "Which to list": where a deletion leaves the entity with no value, no
+  // segment of a field is listed, the gaps of "existence" give it; so the record of f3 does not
+  // rest on the f3 items in effect there, and a later deletion of one of them does not list it
+  // (09-references-conflict-sync «冲突判据», L's interval).
+  // #11 creates the entity, f2 from 10-01 (s20); #13 f3 for 11-01..11-03 (s40); #15 f2 9 from
+  // 11-07 (s70). pi_a deletes s20: the entity has no value before 11-07, f3 changed there only.
+  // pi_b deletes s40. pi_a is cancelled. #19, with #11's version, writes f3 from 11-11.
+  const f3 = (
+    op: number,
+    event: number,
+    from: string,
+    end: string,
+    sources: string[],
+    seen?: number,
+  ): WriteOp => ({
+    kind: "write",
+    op,
+    event,
+    ...(seen !== undefined ? { seen } : {}),
+    valid: { from: given(d(from)), to: end === "open" ? { mode: "open" } : given(d(end)) },
+    fields: { f3: { value: "1", sources } },
+  });
+  it("a write far from what the deletions changed takes effect", () => {
+    const log: LogEntry[] = [
+      put(10, 11, "1", ["s20"], "10-01", "open"),
+      f3(12, 13, "11-01", "11-03", ["s40"]),
+      put(14, 15, "9", ["s70"], "11-07", "open", { seen: 12 }),
+      del(16, "pi_a", ["s20"]),
+      del(17, "pi_b", ["s40"]),
+      cancel(18, "pi_a"),
+      f3(19, 19, "11-11", "open", ["s77"], 10),
+    ];
+    const ev = evaluateLog(STATE, log).final;
+    expect(items(ev, 19)).toEqual(['f3/0 applied [11-11, inf) "1"']);
+  });
+});
+
 describe("kept in effect at a cancellation", () => {
   // #15 took effect through deleting s16; #19 is written in the grace period.
   const grace = (w: WriteOp): LogEntry[] => [
