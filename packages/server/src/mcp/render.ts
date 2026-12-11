@@ -3606,6 +3606,19 @@ const NOT_TAKEN_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 function ownNext(error: R): Part[] | undefined {
   const c = error["code"];
   const reason = error["reason"];
+  // A write whose version seen is before deletions that changed its row (04-contract-types
+  // `not_in_this_version` `deletions`): which, as HTTP names them, and how to go on.
+  if (c === "not_in_this_version" && reason === "not_implemented") {
+    const ids = arr(error["deletions"]);
+    if (ids.length > 0) {
+      const one = ids.length === 1;
+      const which = join(ids.map(idOf), t`, `);
+      return t`${one ? t`A deletion` : t`Deletions`} (${which}) changed this row after the version this write saw: read the row again with saveslot_query and write with the ver you read. While a deletion is in its grace period, cancelling ${one ? t`it` : t`one`} (${join(
+        ids.map((x) => t`saveslot_resolve ${idOf(x)} cancel`),
+        t`, `,
+      )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what it removed: do it only if the user asks.`;
+    }
+  }
   if (c === "sql_rejected" && error["use"] === "history") {
     return t`saveslot_sql reads the record as it is now (at a business time with at); for what was recorded before, use saveslot_history.`;
   }
