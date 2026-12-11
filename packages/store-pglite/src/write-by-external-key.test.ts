@@ -841,6 +841,112 @@ describe("the key dropped from a table written by key (04-write-and-read «写�
   );
 });
 
+describe("creating a row by key without a required field (04-write-and-read «按来源键写入»)", () => {
+  // A key no row holds makes an ordinary insert: `set` carries every required field, the key's
+  // fields counting as given. One missing is refused before anything is recorded, with the error an
+  // insert without it gets; hitting a row that holds the key, it is an update and need not be given.
+  // `visits`: timeless, keyed by `ref` (itself required), `place` required, `note` optional.
+  const VISITS = {
+    name: "visits",
+    kind: "base",
+    description: "a visit",
+    time: { type: "none" },
+    fields: [
+      { name: "ref", type: "text", required: true, description: "its ID in the source" },
+      { name: "place", type: "text", required: true, description: "where" },
+      { name: "note", type: "text", description: "a note" },
+    ],
+    external_key: ["ref"],
+  };
+  const NOTES = {
+    name: "notes",
+    kind: "base",
+    description: "a note",
+    time: { type: "none" },
+    fields: [
+      { name: "place", type: "text", required: true, description: "where" },
+      { name: "note", type: "text", description: "a note" },
+    ],
+  };
+  const visit = (ref: string, set: Record<string, unknown>) => ({
+    intent: "update",
+    table: "visits",
+    external_key: { ref },
+    set,
+  });
+  beforeEach(async () => {
+    const d = (await schemaDraft(s.store, ctx(), {
+      document: { ...structuredClone(DOCUMENT), base_version: 1, tables: [MEALS, VISITS, NOTES] },
+    })) as Any;
+    if (d.outcome === "pending") {
+      await resolve(s.store, ctx(), {
+        id: d.item.id,
+        decision: "confirm",
+        item_ver: d.item.item_ver,
+      });
+    }
+  }, T);
+  const held = () =>
+    s.store.read(
+      async (tx) =>
+        (await tx.query<{ n: number }>("SELECT count(*)::int AS n FROM external_keys")).rows[0]?.n,
+    );
+
+  it(
+    "refused as an insert without it is: validation_failed, required_missing, nothing recorded",
+    async () => {
+      const before = await tail();
+      const byKeyRefusal = await refused({ sv: 2, ops: [visit("v-1", { note: "n" })] });
+      expect(byKeyRefusal).toMatchObject({
+        code: "validation_failed",
+        reason: "write",
+        details: [{ op: 0, table: "food.visits", field: "place", code: "required_missing" }],
+      });
+      // The same refusal, detail for detail, as an insert leaving the field out.
+      const insertRefusal = await refused({
+        sv: 2,
+        ops: [{ intent: "insert", table: "notes", set: { note: "n" } }],
+      });
+      expect(insertRefusal).toMatchObject({
+        code: "validation_failed",
+        reason: "write",
+        details: [{ op: 0, table: "food.notes", field: "place", code: "required_missing" }],
+      });
+      const shape = (x: Any) => ({
+        code: x.code,
+        reason: x.reason,
+        details: x.details.map((d: Any) => ({ ...d, table: undefined })),
+      });
+      expect(shape(byKeyRefusal)).toEqual(shape(insertRefusal));
+      // An earlier op of the request giving it, for another key, does not count.
+      expect(
+        await refused({
+          sv: 2,
+          ops: [visit("v-2", { place: "home" }), visit("v-1", { note: "n" })],
+        }),
+      ).toMatchObject({
+        code: "validation_failed",
+        details: [{ op: 1, table: "food.visits", field: "place", code: "required_missing" }],
+      });
+      expect([await tail(), await held()]).toEqual([before, 0]);
+    },
+    T,
+  );
+
+  it(
+    "with the field given: created; then by the same key without it: updated",
+    async () => {
+      const made = await w({ sv: 2, ops: [visit("v-1", { place: "home", note: "n" })] });
+      expect(made.ops[0]).toMatchObject({ outcome: "created" });
+      const again = await w({ sv: 2, ops: [visit("v-1", { note: "m" })] });
+      expect(again.ops[0]).toMatchObject({ outcome: "updated" });
+      expect(again.ops[0].target.row).toBe(made.ops[0].target.row);
+      expect(await held()).toBe(1);
+    },
+    T,
+  );
+});
+
 describe("replayed from an empty storage", () => {
   it(
     "the log of writes by key gives the same state (log.reconcile)",
