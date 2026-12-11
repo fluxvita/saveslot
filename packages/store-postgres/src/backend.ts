@@ -68,7 +68,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
-import { withCreationTurn } from "./maintenance.ts";
+import { withCreationTurn, withDropTurn } from "./maintenance.ts";
 import { affectedRows } from "./values.ts";
 
 export interface PostgresBackendOptions {
@@ -199,6 +199,8 @@ export class PostgresBackend implements StorageBackend {
   readonly #purgeSnapshotWaitMs: number;
   readonly #purgeLockWaitMs: number;
   readonly #purgeBeforeStep: PostgresBackendOptions["purgeBeforeStep"];
+  /** By cell: whether the role may run `pg_switch_wal()` in its maintenance database, once known. */
+  readonly #switchGranted = new Map<string, boolean>();
 
   /** `make` is for tests: the driver's client is made by it instead. */
   constructor(opts: PostgresBackendOptions, make?: MakeClient) {
@@ -210,6 +212,75 @@ export class PostgresBackend implements StorageBackend {
     this.#purgeSnapshotWaitMs = opts.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
     this.#purgeLockWaitMs = opts.purgeLockWaitMs ?? PURGE_LOCK_WAIT_MS;
     this.#purgeBeforeStep = opts.purgeBeforeStep;
+  }
+
+  /**
+   * The residue clean-up's grants on the cell's instance, asked on a connection to its maintenance
+   * database (02-architecture §7 «Privileges residue cleanup needs on PostgreSQL»): the items
+   * missing, `pg_switch_wal()` as it is granted there. For the server's check at start; what it
+   * finds of `pg_switch_wal()` is kept for the tenants opened after.
+   */
+  async residueGrants(cellName: string): Promise<readonly ResidueGrant[]> {
+    const cell = Object.hasOwn(this.#cells, cellName) ? this.#cells[cellName] : undefined;
+    if (cell === undefined) {
+      throw new PostgresStoreError("unknown_cell", "no cell of that name in this backend");
+    }
+    const r = await this.#onMaintenance(cell, residueGrantsOf);
+    this.#switchGranted.set(cellName, r.pg_switch_wal === true);
+    const mode = modeOf(r);
+    return mode === "in_place" ? [] : mode.missing;
+  }
+
+  /**
+   * Whether the role may run `pg_switch_wal()` in `cell`'s maintenance database, where the clean-up
+   * runs it, as the check at start found it (`residueGrants`), dropped at a refusal of the switch.
+   * Not known (no check at start, or one that failed, or dropped since): not counted as missing, and
+   * not asked here, so that opening a tenant never waits on the maintenance database; the step
+   * itself is the guard, refused there for want of it (`PurgePermissionError`), failing otherwise
+   * and tried again (02-architecture §7 «Physical erasure on time»).
+   */
+  #switchGrantedIn(cellName: string): boolean {
+    return this.#switchGranted.get(cellName) ?? true;
+  }
+
+  /**
+   * `SELECT pg_switch_wal()` on `cell`'s maintenance database: the function acts on the whole
+   * instance, and the maintenance database is on the tenants' instance by definition; its grant is a
+   * database's own, made there once. Refused for want of it, what was kept of the grant is dropped,
+   * asked again at the next open.
+   */
+  async #switchWalIn(cellName: string, cell: PostgresCell): Promise<void> {
+    try {
+      await this.#onMaintenance(cell, async (c) => {
+        await c.run("SELECT pg_switch_wal()", []);
+      });
+    } catch (e) {
+      if (e instanceof Refused && e.sqlState === "42501") this.#switchGranted.delete(cellName);
+      throw e;
+    }
+  }
+
+  /**
+   * `fn` on a connection to `cell`'s maintenance database, made for it and ended after, in the
+   * process's turn at dropping databases (./maintenance.ts): within the connection budget (06-cli
+   * §4.1), and never holding back a creation, which a request waits for. Held for one statement;
+   * it may wait behind a drop's checkpoint.
+   */
+  #onMaintenance<T>(cell: PostgresCell, fn: (c: Connection) => Promise<T>): Promise<T> {
+    return withDropTurn(async () => {
+      const maintenance = cell.maintenanceDatabase ?? "postgres";
+      let c: Connection;
+      try {
+        c = await Connection.connect(cell, maintenance, this.#make);
+      } catch (e) {
+        throw storeError(e, "connection_failed");
+      }
+      try {
+        return await fn(c);
+      } finally {
+        await c.end().catch(() => {});
+      }
+    });
   }
 
   /**
@@ -356,10 +427,14 @@ export class PostgresBackend implements StorageBackend {
       return new PostgresTenantStore({
         conn,
         formatVersion,
-        residueMode: await residueModeOf(conn),
+        residueMode: modeOf({
+          ...(await residueGrantsOf(conn)),
+          pg_switch_wal: this.#switchGrantedIn(tenant.cell),
+        }),
         purgeSnapshotWaitMs: this.#purgeSnapshotWaitMs,
         purgeLockWaitMs: this.#purgeLockWaitMs,
         ...(this.#purgeBeforeStep !== undefined ? { purgeBeforeStep: this.#purgeBeforeStep } : {}),
+        switchWal: () => this.#switchWalIn(tenant.cell, cell),
         ...tenant,
       });
     } catch (e) {
@@ -729,7 +804,7 @@ const LOCK_NOT_AVAILABLE = "55P03";
  * A role's grant counts only where its privileges are in effect without `SET ROLE` (`usage`): not
  * for a NOINHERIT role, nor one granted `WITH INHERIT FALSE`.
  */
-async function residueModeOf(conn: Connection): Promise<ResidueMode> {
+async function residueGrantsOf(conn: Connection): Promise<Record<ResidueGrant, boolean>> {
   const member = (role: string) =>
     `(SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
        OR (EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}')
@@ -742,6 +817,11 @@ async function residueModeOf(conn: Connection): Promise<ResidueMode> {
       [],
     )
   ).rows[0] as Record<ResidueGrant, boolean>;
+  return r;
+}
+
+/** The grants as `ResidueMode`: in place with every one, else the items missing. */
+function modeOf(r: Record<ResidueGrant, boolean>): ResidueMode {
   const missing = (
     ["pg_maintain", "pg_checkpoint", "pg_switch_wal", "wal_recycle"] as const
   ).filter((g) => r[g] !== true);
@@ -865,6 +945,7 @@ export class PostgresTenantStore implements TenantStore {
   readonly #purgeSnapshotWaitMs: number;
   readonly #purgeLockWaitMs: number;
   readonly #purgeBeforeStep: ((step: string) => Promise<void>) | undefined;
+  readonly #switchWal: (() => Promise<void>) | undefined;
   /** The running clean-up's signal (`purgeResidue`'s `signal`), between its steps. */
   #purgeSignal: AbortSignal | undefined;
   /** Whether a clean-up is running on this store: a second is refused while it does. */
@@ -881,6 +962,8 @@ export class PostgresTenantStore implements TenantStore {
     purgeSnapshotWaitMs?: number;
     purgeLockWaitMs?: number;
     purgeBeforeStep?: (step: string) => Promise<void>;
+    /** Step 6's `pg_switch_wal()` on the cell's maintenance database (the backend's). */
+    switchWal?: () => Promise<void>;
     database: string;
     cell: string;
   }) {
@@ -889,6 +972,7 @@ export class PostgresTenantStore implements TenantStore {
     this.#purgeSnapshotWaitMs = init.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
     this.#purgeLockWaitMs = init.purgeLockWaitMs ?? PURGE_LOCK_WAIT_MS;
     this.#purgeBeforeStep = init.purgeBeforeStep;
+    this.#switchWal = init.switchWal;
     this.formatVersion = init.formatVersion;
     this.database = init.database;
     this.cell = init.cell;
@@ -1023,7 +1107,7 @@ export class PostgresTenantStore implements TenantStore {
       if (statistics !== undefined) return statistics;
       await this.#rewrite("rewrite_statistics", "pg_catalog.pg_statistic");
       await this.#purgeStep("checkpoint", "CHECKPOINT");
-      await this.#purgeStep("switch_wal", "SELECT pg_switch_wal()");
+      await this.#switchWalStep();
       await this.#purgeStep("checkpoint", "CHECKPOINT");
       await this.#purgeStep("checkpoint", "CHECKPOINT");
       await this.#walRecycleOff();
@@ -1142,6 +1226,33 @@ export class PostgresTenantStore implements TenantStore {
         "wal_recycle",
         { missing: missingAt("wal_recycle") },
       );
+    }
+  }
+
+  /**
+   * Step 6's `pg_switch_wal()`, in its place between the checkpoints: on the cell's maintenance
+   * database (the backend's `switchWal`), else on this store's connection as any step. Refused for
+   * want of the grant: `PurgePermissionError`, as any step's; any other failure as a step's.
+   */
+  async #switchWalStep(): Promise<void> {
+    const run = this.#switchWal;
+    if (run === undefined) {
+      await this.#purgeStep("switch_wal", "SELECT pg_switch_wal()");
+      return;
+    }
+    if (this.#purgeSignal?.aborted === true) throw STOPPED;
+    await this.#purgeBeforeStep?.("switch_wal");
+    try {
+      await run();
+    } catch (e) {
+      if (e instanceof Refused && e.sqlState === "42501") {
+        throw new PurgePermissionError(
+          "the role may not run the residue clean-up's switch_wal in the maintenance database",
+          "switch_wal",
+          { cause: e, missing: missingAt("switch_wal") },
+        );
+      }
+      throw storeError(e, "connection_lost");
     }
   }
 

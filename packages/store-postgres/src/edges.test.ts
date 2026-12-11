@@ -104,10 +104,20 @@ class StandIn extends EventEmitter implements DriverClient {
 const REF = { kind: "postgres", database: "tenant_a", cell: "here" } as const;
 const CELLS = { cells: { here: { host: "stand-in", user: "u" } } };
 
+/**
+ * `client` for the tenant's database, a stand-in of its own for any other: the maintenance
+ * database's connection, which the backend makes and ends at a tenant's first open (the residue
+ * clean-up's grant for `pg_switch_wal()`), is another connection than the store's.
+ */
+const onTenant =
+  (client: StandIn) =>
+  (config: pg.ClientConfig): DriverClient =>
+    config.database === REF.database ? client : new StandIn();
+
 /** A store opened on a stand-in client. */
 async function opened(): Promise<{ store: PostgresTenantStore; client: StandIn }> {
   const client = new StandIn();
-  const store = await new PostgresBackend(CELLS, () => client).open(REF, {});
+  const store = await new PostgresBackend(CELLS, onTenant(client)).open(REF, {});
   client.sent.length = 0;
   return { store, client };
 }
@@ -361,7 +371,7 @@ describe("opening, where a server cannot be made to show it", () => {
 
   it("this backend's settings come before the kernel's, and both before the database is looked at", async () => {
     const client = new StandIn();
-    await new PostgresBackend(CELLS, () => client).open(REF, {});
+    await new PostgresBackend(CELLS, onTenant(client)).open(REF, {});
     const sets = client.sent.filter((s) => s.startsWith("SET"));
     expect(sets.slice(0, 2)).toEqual(["SET search_path =", "SET bytea_output ="]);
     expect(sets).toHaveLength(6 + SESSION_SETTINGS.length);
