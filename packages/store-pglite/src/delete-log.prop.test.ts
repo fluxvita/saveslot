@@ -127,9 +127,9 @@ interface StaleWrite {
   readonly ver: number;
   readonly fields: readonly ("f2" | "f3")[];
   readonly value: string;
-  /** State tables: the interval, `to` null for open. */
+  /** State tables: the interval, `to` null for open, `next_change` for the default end. */
   readonly from: string;
-  readonly to: string | null;
+  readonly to: string | null | "next_change";
   readonly acknowledge?: true;
 }
 /** What a stale write sent came to: its version, operation and each field's results. */
@@ -1266,7 +1266,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           ...(isState ? { entity: ENTITY } : { row: ROW }),
           ver: `v${ver}.0`,
           ...(s.acknowledge ? { acknowledge: ["overwrite"] } : {}),
-          ...(isState ? { valid_from: s.from, valid_to: s.to ?? "open" } : {}),
+          ...(isState
+            ? {
+                valid_from: s.from,
+                ...(s.to === "next_change" ? {} : { valid_to: s.to ?? "open" }),
+              }
+            : {}),
           set: Object.fromEntries(s.fields.map((f) => [NAME[f] as string, s.value])),
         },
       ],
@@ -1283,7 +1288,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           ? {
               valid: {
                 from: { mode: "given", value: s.from },
-                to: s.to === null ? { mode: "open" } : { mode: "given", value: s.to },
+                to:
+                  s.to === null
+                    ? { mode: "open" }
+                    : s.to === "next_change"
+                      ? { mode: "next_change" }
+                      : { mode: "given", value: s.to },
               },
               validSources: [`S${source}`],
             }
@@ -2609,6 +2619,48 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         [0],
         0,
         [{ ver: 0, fields: ["f2"], value: "x", from: "2026-11-01", to: "2026-11-03" }],
+      );
+      expect(sent.map((x) => x.results["f2"])).toEqual([["candidate"]]);
+    },
+  );
+
+  it.runIf(isState)(
+    "a write a deletion made give the value, then a later write giving the start the stale write's value: both start together (fixed sample)",
+    async () => {
+      // #10 1 from 10-01 (S1); #20 1 from 11-01 to the next change, its evidence pointed at: a
+      // corroboration; #30 w from 11-01 to the next change. Deleting S1 leaves #20 giving 1 from
+      // 11-01 (judged again). A write seen at #10 sets w from 11-01 to the next change: #20 and
+      // the write both have the default end and start together, and #20 changed the value there
+      // to 1, not w: a conflict (09-references-conflict-sync «冲突判据», the row for both with a
+      // default end), though the value now is w (#30), which judged as an explicit interval would
+      // not have found.
+      const write = (op: number, value: string, sources: string[], explicit: boolean) => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen: op - 10,
+        valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
+        fields: { f2: { value, sources, ...(explicit ? { explicit: true } : {}) } },
+        acknowledge: ["overwrite"],
+      });
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S1"] } },
+            acknowledge: ["overwrite"],
+          },
+          write(20, "1", ["S2"], true),
+          write(30, "w", ["S3"], false),
+        ] as unknown as Op[],
+        [] as never,
+        [0],
+        0,
+        [{ ver: 0, fields: ["f2"], value: "w", from: "2026-11-01", to: "next_change" }],
       );
       expect(sent.map((x) => x.results["f2"])).toEqual([["candidate"]]);
     },
