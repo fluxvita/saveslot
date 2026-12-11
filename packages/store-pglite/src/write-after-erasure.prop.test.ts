@@ -573,11 +573,6 @@ const seen = {
    */
   refusedSeenBefore: 0,
   /**
-   * Writes a candidate after the execution where they took effect before, their version no longer
-   * current and writes the replay judged again after it: L they missed.
-   */
-  rejudgedAfterExecution: 0,
-  /**
    * Writes `not_found` naming the pending deletions before the execution (the row gone with them,
    * there without them), judged after it: outside the property (see there).
    */
@@ -921,24 +916,6 @@ async function check({ kind, steps, deleted, post }: Sample) {
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
       if (refusedSeenBefore(y, n)) {
         seen.refusedSeenBefore++;
-        continue;
-      }
-      // After the execution, a candidate where the write took effect before, in one shape: its
-      // version lies in an erased stretch and a confirmation after it is now carried out, so that
-      // version is no longer current (01-objects «版本标记 `ver`»), and writes on the row follow it,
-      // which the deletion's replay judged again: the write missed them, its L (09-references
-      // «冲突判据», L's interval). Before the execution the version was current and nothing was
-      // missed. More conservative; counted and bounded below.
-      if (
-        inStretch(n) &&
-        cs.some((c) => c > n) &&
-        a.done.some((d) => d.seq > n) &&
-        allFields(y, "candidate") &&
-        x?.ops?.length === 1 &&
-        !isErr(x) &&
-        !allFields(x, "candidate")
-      ) {
-        seen.rejudgedAfterExecution++;
         continue;
       }
       // A version limit 07-scope names, not the spec's answer: a write to a row whose creation was
