@@ -1445,3 +1445,104 @@ describe("a write that missed a deletion only whose existence record a pending d
     T,
   );
 });
+
+// As above, every deletion `sources_changed`: each deleted write is corroborated by another with the
+// same value, so the deletions only swap givers. 1 from 10-01 (A); revoked from 12-01 (R); 3 from
+// 12-10 (C, S4) and the same again (C', its evidence pointed at); 2 over 11-01..11-20 (B, S3) and the
+// same again (B'); a note, so that B's version is not current. D1 deletes S3, D2 deletes S4: D2
+// lists D1's existence block. A revoke over 10-10..10-20 with B's version is refused all the same
+// (07-scope-v1 §3.4), naming the deletions that list the entity.
+describe("a revoke that missed sources_changed deletions, one listing the other's existence record", () => {
+  it(
+    "refused, the deletions named",
+    async () => {
+      const a = await w("S1 one from October", [
+        { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
+      ]);
+      const e = a.ops[0].target.entity as string;
+      const r = await w("gone from December", [
+        {
+          intent: "revoke",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          valid_from: "2026-12-01",
+        },
+      ]);
+      const set = (
+        words: string,
+        ver: string,
+        amount: string,
+        from: string,
+        to?: string,
+        again = false,
+      ) =>
+        w(words, [
+          {
+            intent: "update",
+            table: "budget",
+            entity: e,
+            ver,
+            set: { amount },
+            valid_from: from,
+            ...(to !== undefined ? { valid_to: to } : {}),
+            ...(again ? { evidence_by_field: { amount: [0] } } : {}),
+          },
+        ]);
+      const c = await set("S4 three from mid December", r.ops[0].ver, "3", "2026-12-10");
+      await set("S5 three indeed", c.ops[0].ver, "3", "2026-12-10", undefined, true);
+      const b = await set("S3 two in November", c.ops[0].ver, "2", "2026-11-01", "2026-11-20");
+      await set("S6 two indeed", b.ops[0].ver, "2", "2026-11-01", "2026-11-20", true);
+      await w("a note", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: b.ops[0].ver,
+          set: { note: "n" },
+          valid_from: "2026-10-01",
+        },
+      ]);
+      const d1 = await deleteSource("S3 two in November");
+      const d2 = await deleteSource("S4 three from mid December");
+      const facts = await s.store.read(async (tx) => ({
+        outcomes: (
+          await tx.query<{ body: string }>(
+            "SELECT body FROM log_content WHERE seq = ANY($1) AND path LIKE 'results/%/target' ORDER BY seq",
+            [[d1.seq, d2.seq]],
+          )
+        ).rows.map((x) => JSON.parse(x.body).outcome),
+        listed: (
+          await tx.query<{ path: string }>(
+            "SELECT path FROM pending_blocks WHERE seq = $1 AND deletion_seq = $2 ORDER BY path",
+            [d1.seq, d2.seq],
+          )
+        ).rows.map((x) => x.path),
+      }));
+      expect(facts.outcomes).toEqual(["sources_changed", "sources_changed"]);
+      expect(facts.listed).toContain("results/0/existence");
+      const out = await w("not for mid October", [
+        {
+          intent: "revoke",
+          table: "budget",
+          entity: e,
+          ver: b.ops[0].ver,
+          valid_from: "2026-10-10",
+          valid_to: "2026-10-20",
+        },
+      ]).then(
+        (x: Any) => x.ops[0].fields,
+        (x: Any) => ({ code: x.code, detail: x.detail }),
+      );
+      expect(out).toEqual({
+        code: "internal",
+        detail: {
+          reason: "not_implemented",
+          param: "ops/0/ver",
+          deletions: [d1.deletion.id, d2.deletion.id],
+        },
+      });
+    },
+    T,
+  );
+});
