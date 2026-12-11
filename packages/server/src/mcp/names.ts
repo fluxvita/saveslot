@@ -2,29 +2,9 @@
 // one of saveslot's own nouns, then the action, joined with `_`; no `saveslot_` prefix, which the
 // host already shows with the service's name.
 
-export type ToolName =
-  | "slot_list"
-  | "slot_describe"
-  | "slot_definition"
-  | "record_read"
-  | "record_sql"
-  | "history_show"
-  | "history_as_of"
-  | "history_changes"
-  | "source_find"
-  | "source_get"
-  | "pending_list"
-  | "pending_show"
-  | "deletion_preview"
-  | "record_write"
-  | "record_undo"
-  | "record_upsert"
-  | "pending_resolve"
-  | "slot_create"
-  | "slot_change"
-  | "deletion_apply"
-  | "channel_list"
-  | "channel_tables";
+import type { ToolName } from "@fluxvita/saveslot-contract";
+
+export type { ToolName };
 
 /**
  * Which renderer a tool's result is rendered by, and which budget it is held to: the contract

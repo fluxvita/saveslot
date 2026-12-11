@@ -9,6 +9,7 @@
 // to it. The lines before the list say what the tags hold. No table name, description, alias or
 // row goes in.
 
+import { routingParagraph } from "@fluxvita/saveslot-contract";
 import type { ListedSlot } from "@fluxvita/saveslot-service";
 import type { ToolName } from "./names.ts";
 import { type Line, name, num, renderWithin, t, untrusted } from "./text.ts";
@@ -95,11 +96,14 @@ export function instructionsHead(
     ls.map((l) => compose(l, tools, { range })).filter((l) => l !== "" && l !== ".");
   const before = of([I.opening, I.glossary]);
   const after = of([...I.rules, ...I.more]);
-  const entries = I.routing.entries.filter((e) => shown(e, tools)).map((e) => e.text);
-  const routing = (k: number) =>
-    k === 0 ? [] : [`${I.routing.lead} ${entries.slice(0, k).join("; ")}.`];
+  const entries = I.routing.entries.filter((e) => shown(e, tools)).length;
+  // The routing table as the contract package writes it (06-cli §3.4 item 3), its first k entries.
+  const routing = (k: number) => {
+    const p = routingParagraph(tools, { k });
+    return p === undefined ? [] : [p];
+  };
   const size = (ls: readonly string[]) => length(ls.join("\n")) + 1;
-  let k = entries.length;
+  let k = entries;
   while (k > 0 && size([...before, ...routing(k), ...after]) > INSTRUCTIONS_MAX - listAtLeast) k--;
   return [...before, ...routing(k), ...after];
 }
