@@ -940,7 +940,11 @@ async function streamExport(
             "cache-control": "no-store",
           });
         }
-        if (!res.write(line)) {
+        // Written as bytes, never as a string: the response counts what it holds in bytes, but
+        // the socket counts a string in characters. With text outside ASCII the response can
+        // report itself full while the socket, below its own mark, never asks for a drain, so
+        // none would come, and a reader still reading would be cut at the stall time.
+        if (!res.write(Buffer.from(line, "utf8"))) {
           // The reader has not taken what was written: wait for it, outside any transaction (the
           // kernel opens one per step), but not for ever.
           await new Promise<void>((resolve, reject) => {

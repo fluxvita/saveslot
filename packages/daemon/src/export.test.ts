@@ -57,7 +57,13 @@ beforeAll(async () => {
           {
             intent: "insert",
             table: "ledger.expenses",
-            set: { date: "2026-11-16", note: `n${i} ${"x".repeat(900)}` },
+            // Text outside ASCII too: its characters and its bytes differ in number (#770).
+            // About 6 KB a note, so that the export (about 3.5 MB) outlasts the stall time at the
+            // slow reader's pace.
+            set: {
+              date: "2026-11-16",
+              note: `n${i} ${"x".repeat(2400)} ${"跑步记录".repeat(300)}`,
+            },
           },
         ],
       }),
@@ -182,6 +188,50 @@ describe("export over HTTP", () => {
       );
       expect(Date.now() - t0).toBeLessThan(10_000);
       expect(ok(await driver(session, "log.verify", {}))["chain"]).toEqual({ intact: true });
+    },
+    T,
+  );
+
+  it(
+    "a reader slower than the service, for longer than the stall time, still gets the whole export",
+    async () => {
+      // Reads at about 640 KB a second, so the service keeps finding the socket full and waits
+      // for it to drain; the whole answer takes more than twice the stall time (1.5 s here). Not
+      // slower: on Linux a unix socket reports itself writable again only once its reader has
+      // taken about three quarters of its buffer (some 160 KB by default), so each wait for a
+      // drain lasts that much reading; at 128 KB a second it came close to the stall time, and a
+      // loaded machine went past it. Here a wait lasts about a quarter of a second.
+      const t0 = Date.now();
+      const body = await new Promise<string>((resolve, reject) => {
+        const req = httpRequest(
+          {
+            socketPath: socketFile(home),
+            method: "GET",
+            path: "/v1/export",
+            headers: { authorization: `Bearer ${session}` },
+          },
+          (r) => {
+            const parts: Buffer[] = [];
+            r.on("data", (c: Buffer) => {
+              parts.push(c);
+              r.pause();
+              setTimeout(() => r.resume(), Math.ceil(c.length / 640));
+            });
+            r.on("end", () => resolve(Buffer.concat(parts).toString("utf8")));
+            r.on("aborted", () => reject(new Error("cut off")));
+            r.on("error", reject);
+          },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      expect(Date.now() - t0).toBeGreaterThan(3_000);
+      const [manifest, ...events] = body
+        .slice(0, -1)
+        .split("\n")
+        .map((l) => JSON.parse(l) as Row);
+      expect(events).toHaveLength(Number(manifest?.["events"]));
+      expect(events.at(-1)?.["h"].seq).toBe(manifest?.["upto"]);
     },
     T,
   );
