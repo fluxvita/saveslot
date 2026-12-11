@@ -27,6 +27,7 @@
 import type { Instant, NodeId, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, forgetRestores, readTail } from "../log/index.ts";
+import { loadRsql } from "../rules/index.ts";
 import type { AnchorStore, RestoreId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
 import {
@@ -167,6 +168,9 @@ async function restoredEventOf(
 
 /** Runs the flow, or takes up the one the marker says was begun. */
 export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
+  // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
+  // evaluated, and a host calls this without having opened the tenant to serve.
+  await loadRsql();
   const before = await o.anchor.read(o.tenant);
   if (before.importInProgress !== undefined) {
     throw new RestoreError("import_in_progress", "an import is in progress; it re-enters first");

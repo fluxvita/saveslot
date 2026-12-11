@@ -25,6 +25,7 @@
 
 import type { Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { ImportRejected, readTail } from "../log/index.ts";
+import { loadRsql } from "../rules/index.ts";
 import type { AnchorStore, DeletionEntry, ImportId } from "../store/anchor.ts";
 import { AnchorStoreError } from "../store/anchor.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
@@ -83,6 +84,9 @@ export async function finishImport(o: {
   readonly tenant: TenantId;
   readonly importId: ImportId;
 }): Promise<FinishImportResult> {
+  // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
+  // evaluated, and a host calls this without having opened the tenant to serve.
+  await loadRsql();
   const a = await o.anchor.read(o.tenant);
   if (a.importInProgress === undefined) {
     return { finished: false, highWater: a.highWater, restoreCount: a.restoreCount };
@@ -171,6 +175,9 @@ export async function runImport(o: {
   readonly importedUpto: Seq;
   readonly swap: () => Promise<TenantStore>;
 }): Promise<FinishImportResult> {
+  // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
+  // evaluated, and a host calls this without having opened the tenant to serve.
+  await loadRsql();
   const notEmpty = () =>
     new OpsError("invalid_argument", "the tenant is not empty", { reason: "tenant_not_empty" });
   const staged = await o.staging.read(async (tx) => {
