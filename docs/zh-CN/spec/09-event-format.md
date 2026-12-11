@@ -1362,7 +1362,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 `by_event` 是取代它的事件的 `seq`：`overwritten` 时是那条 `write.base`，`schema_switched` 时是 `schema.switched`，`deleted` / `deletion_cancelled` 时是删除确认或撤回的头事件，`draft_replaced` 时是 `schema.superseded`。`matched_changed` 时是改到比中的两行之一的那条 `write.base`：逐个 op 判，取这次操作里最后一个确实让事项要说的内容（哪些行仍命中、各由哪些贡献给出、被标记的行在不在）变了的 op 在这些行上的 `write.base`；只改了别的字段的 op 不算。`item.refreshed` 的 `matched_changed`、`entries_changed`（`flagged` 事项的）同样这样取。`nothing_to_revert` 时是让它没事可做的那条 `write.base`（改到它的那条，或这次请求在这一行上最后一条）。`writer_had_read` 只在 `reason` 为 `overwritten` 时有；`flagged` 事项不带它。
 
-`apply`：事项状态置为已被取代；撤掉对应标记；事项版本换成本操作号。这个事项的"成立过"不受影响：它是这个事项的 `item.*` 里的事实，从日志读，取代不改日志；事项被删除取代、之后又被删除或撤回删除恢复时，恢复的事项照旧只给用户会话确认。
+`apply`：事项状态置为已被取代；撤掉对应标记；事项版本换成本操作号。这个事项的"成立过"不受影响：成因 `other_writer` 在它的 `item.created` 里，`pending_items` 的 `other_writer` 列不随取代改变（§5.8 `item.refreshed`）；事项被删除取代、之后又被删除或撤回删除恢复时，恢复的事项照旧只给用户会话确认。
 
 #### `item.resolved`
 
@@ -1682,7 +1682,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 来源表（含每项贡献的当前区间、首次创建的登记、佐证端点） | `write.base` 的 `fields/*/*` 与 `existence/*` 的 `status`、`span/*/*`、`span/existence/*`、`sources/*/*`、`valid_sources`、`op_sources`、`target.created`、`revert`（"已被回掉"的登记）；`write.head` 的 `ops/<i>/valid`（判别显式终点）、`ops/<i>/target.by_external_key`（哪些贡献是同步贡献，供同步基线）；`deletion.*` 的 `restated/*`、`recreated/*`；`schema.switched`（按 `compiled` 转换旧版各项，登记常量 `backfill` 补出的贡献） |
 | 块依赖索引 | 各数据块的 `deps` 与 `sources/*/*`、`results/*`、`restated/*` 里的 `carried` |
 | 派生表、分组映射、派生读集 | `write.derived`（含切换里填表的那些）；`schema.switched`（规则版本变了的派生表换空的新物理表，原有的映射不再被持有） |
-| 待处理事项及其条目（"成立过"不物化，从日志读，见 §5.8 `item.refreshed`；读的范围只是这个事项所在行的 item 事件，用到它的确认、事项详情与刷新都已载入这一行，不扫整个租户的日志，代价随这一行的事项事件数，不随租户的大小；之后加成 `pending_items` 的一列时，升级那一步按日志填已有的行，不记为没有——否则已经成立过的事项在升级后会让连接实例确认） | `item.*`；`deletion.confirmed` / `deletion.cancelled`（逐条删除的 `deletion` 事项本身、`superseded_items`、`restored_items`） |
+| 待处理事项及其条目（"成立过"：`item.refreshed` 的 `target.other_writer` 物化成 `pending_items` 的 `other_writer` 列，写入与解决请求读这一列；成因 `other_writer` 从这个事项的 `item.created` 读；删除的重放按它重放到的每一刻，从日志读这个事项所在行的 item 事件，那一行已经载入，不扫整个租户的日志；见 §5.8 `item.refreshed`。存储格式 5 → 6 加这一列时怎样填已有的行，见 02-architecture §8 的 `pending_items` 一行） | `item.*`；`deletion.confirmed` / `deletion.cancelled`（逐条删除的 `deletion` 事项本身、`superseded_items`、`restored_items`） |
 | 数据标记 `disputed`、`awaiting`、`flagged` | 未决事项的 `target` 与 `scope_valid` |
 | 键索引 `external_keys`（来源键 → 行，状态"在"、"冻结"及冻结它的删除 ID 集合，"已让出"的行） | `schema.compiled` 的 `compiled`（表的 `external_key`）；`write.base` 的键字段项；`write.head` 的 `ops/<i>/target.key_from`（同一操作里键字段项在时）；`deletion.confirmed` 的 `positions`（冻结）与 `results/*`；`deletion.cancelled`（解冻）；`deletion.executed`（重算持有者）；`schema.switched`（按新版表重建） |
 | 前提声明 `premise_decls` | `write.head` 的 `ops/<i>/premises/<j>`、`ops/<i>/premise_valid/<j>`；`premise.changed`；`deletion.confirmed` 的 `positions`（列到 `premise_valid` 的声明，范围改按整条时间线）；`deletion.cancelled`（范围恢复）；`deletion.executed`（清空业务时间） |
