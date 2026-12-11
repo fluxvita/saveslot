@@ -32,6 +32,7 @@ import {
   readAppended,
   readTail,
 } from "../log/index.ts";
+import { loadRsql } from "../rules/index.ts";
 import type { ImportId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
 import { OpsError } from "./errors.ts";
@@ -90,6 +91,9 @@ export async function importIntoStaging(o: {
   /** Events per write transaction. */
   readonly batch?: number;
 }): Promise<StagedImport> {
+  // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
+  // evaluated, and a host calls this without having opened the tenant to serve.
+  await loadRsql();
   if ((await o.staging.read((tx) => readTail(tx))) !== undefined) {
     throw new OpsError("internal", "importIntoStaging: the staging storage is not empty");
   }

@@ -40,6 +40,7 @@
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { applyEvents } from "../apply/apply.ts";
 import { readEvents, readTail, wholeSlotTombstones } from "../log/index.ts";
+import { loadRsql } from "../rules/index.ts";
 import { KERNEL_TABLES } from "../store/format-v1.ts";
 import type { ReadTx, SqlValue, TenantStore } from "../store/ports.ts";
 import { OpsError } from "./errors.ts";
@@ -84,6 +85,9 @@ export interface ReconcileOptions {
 }
 
 export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult> {
+  // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
+  // evaluated, and a host calls this without having opened the tenant to serve.
+  await loadRsql();
   const batch = o.batch ?? 1000;
   if (!(await o.scratch.read(isEmpty))) {
     throw new OpsError("internal", "log.reconcile: the scratch storage is not empty");

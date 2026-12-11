@@ -8,7 +8,11 @@
 // CommonJS package as ESM gave, in a process started after one that did not exit cleanly, a module
 // never evaluated (every export undefined); requiring it does not. Call loadRsql() once before
 // compiling or checking restricted SQL; nothing loads it implicitly. A tenant that serves has it
-// loaded by `openTenant` (ops/open-tenant.ts), which the host calls when it opens the storage.
+// loaded by `openTenant` (ops/open-tenant.ts), which the host calls when it opens the storage. The
+// entry points a host calls on a tenant it has not opened to serve load it themselves, as each may
+// refresh or replay derived tables: the restore (`restoreTenant`, and `reapplyDeletions` and
+// `trialDeletions` it runs), the import (`importIntoStaging`, `runImport`, `finishImport`) and the
+// log's reconciliation (`reconcileLog`).
 
 export interface RsqlParser {
   /** The raw parse tree, or a thrown error with `sqlDetails.cursorPosition` (a character offset) for syntax errors. */
