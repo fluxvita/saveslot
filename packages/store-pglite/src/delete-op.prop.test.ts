@@ -1531,4 +1531,68 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       expect(seen.opened).toBe(at + 1);
     }
   });
+
+  // Two deletions pending on one state row; the earlier is cancelled. Replayed without it, the
+  // other still pending, #71 stays where it is (2026-11-01 .. 2026-11-03), so the cancellation
+  // restates nothing of it (03-deletion «撤回与宽限期»; 09 §5.9): a block giving it another
+  // interval would differ from the version table and mislead a later deletion reading its last
+  // interval block. Found by the property (seed -1288913286, path "6:0:0:0:0:0:0:0:1:4:4:4:33").
+  it.runIf(isState)(
+    "a cancellation with another deletion pending restates only what its replay changes",
+    async () => {
+      const g = (from: string, to?: string) => ({
+        valid: {
+          from: { mode: "given", value: from },
+          to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+        },
+      });
+      const ops = [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          ...g("2026-10-01"),
+          fields: { f2: { value: "1", sources: ["S10"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 20,
+          event: 21,
+          seen: 10,
+          ...g("2026-11-03", "2026-11-07"),
+          fields: { f2: { value: "2", sources: ["S20"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 30,
+          event: 31,
+          seen: 20,
+          ...g("2026-11-05", "2026-11-11"),
+          fields: { f2: { value: "3", sources: ["S30"] } },
+          acknowledge: ["overwrite"],
+        },
+        { kind: "undo", op: 40, event: 41, target: 20, includeLater: true },
+        { kind: "confirm", op: 50, event: 51, target: 41 },
+        { kind: "undo", op: 60, event: 61, target: 40 },
+        {
+          kind: "write",
+          op: 70,
+          event: 71,
+          seen: 30,
+          valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
+          fields: { f2: { value: "9", sources: ["S2"], explicit: false } },
+        },
+      ] as unknown as Op[];
+      const at = { earlier: seen.earlier, cancelled: seen.cancelled };
+      await checkSample(ops, [], 2147483616);
+      // Not skipped: two deletions were pending, and the cancellation was appended and checked.
+      expect({ earlier: seen.earlier, cancelled: seen.cancelled }).toEqual({
+        earlier: at.earlier + 1,
+        cancelled: at.cancelled + 1,
+      });
+    },
+  );
 });
