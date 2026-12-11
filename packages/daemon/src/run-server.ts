@@ -61,8 +61,10 @@ import {
   CallRecorder,
   type CellIdentity,
   CLIENT_PATH,
+  CONFIRM_KEY_PURPOSE,
   ConfigFingerprintMismatch,
   ConfigFingerprintNotRecorded,
+  Confirmations,
   ContractError,
   type ControlUpgradeEvent,
   CursorKeys,
@@ -94,6 +96,7 @@ import {
   residueContext,
   serverCallers,
   serverGeneration,
+  serverUserCaller,
   stagingDiscarder,
   TableFormatError,
   type TableFormatOverrides,
@@ -104,6 +107,7 @@ import {
   TenantRateLimiter,
   tableFormats,
   trustedProxies,
+  type UserId,
   upgradeTables,
 } from "@fluxvita/saveslot-service";
 import {
@@ -877,6 +881,14 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // The imports in progress, each with what abandons its body: a stop does not wait on a client
     // that stalled (`import_rejected`, `incomplete`, before ④; an import past its body ends).
     const imports = new Set<AbortController>();
+    // The confirmation page's tokens (05-surfaces «Confirmation page for the user in person»), their
+    // key derived from the handle key file as the login form's is: a token one process issued is
+    // worked out again by another.
+    const confirmations = new Confirmations({
+      store: oauth,
+      keys: cursors.derive(CONFIRM_KEY_PURPOSE),
+      external: config.publicUrl,
+    });
     const ctx: ApiContext = {
       callers: serverCallers({
         control,
@@ -904,6 +916,23 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       now,
       ...(o.onToolResult !== undefined ? { onToolResult: o.onToolResult } : {}),
       warn,
+      // An item only the user in person may confirm: the address of its page, bound to the
+      // tenant's owner.
+      confirmUrl: async (c) => {
+        const owner = (await control.tenant(c.tenant))?.owner;
+        if (owner === undefined) throw new Error("the tenant has no owner");
+        return confirmations.issue(
+          {
+            tenant: c.tenant,
+            account: owner,
+            kind: "pending_item",
+            object: c.item,
+            version: c.itemVer,
+            issuer: c.issuer,
+          },
+          c.now,
+        );
+      },
       import: async (r) => {
         // The route lets only the user's session import; its actor is the user.
         if (r.principal.kind !== "user") {
@@ -1075,6 +1104,18 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           warn,
           ...(config.setupUrl !== undefined ? { setupUrl: config.setupUrl } : {}),
           ...(knownApps !== undefined ? { knownApps } : {}),
+          confirmations,
+          userCaller: (tenant: TenantId, user: UserId) =>
+            serverUserCaller({
+              control,
+              pool: tenantPool,
+              oauth,
+              tenant,
+              user,
+              ...(linked !== undefined ? { linked } : {}),
+            }),
+          cursors,
+          windows,
         };
         if (await handleOAuth(req, res, oauthCtx)) return;
         if (path.startsWith("/v1/") || path === "/mcp") {
