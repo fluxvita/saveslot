@@ -57,7 +57,8 @@ beforeAll(async () => {
           {
             intent: "insert",
             table: "ledger.expenses",
-            set: { date: "2026-11-16", note: `n${i} ${"x".repeat(900)}` },
+            // Text outside ASCII too: its characters and its bytes differ in number (#770).
+            set: { date: "2026-11-16", note: `n${i} ${"x".repeat(600)} ${"跑步记录".repeat(75)}` },
           },
         ],
       }),
@@ -182,6 +183,46 @@ describe("export over HTTP", () => {
       );
       expect(Date.now() - t0).toBeLessThan(10_000);
       expect(ok(await driver(session, "log.verify", {}))["chain"]).toEqual({ intact: true });
+    },
+    T,
+  );
+
+  it(
+    "a reader slower than the service, for longer than the stall time, still gets the whole export",
+    async () => {
+      // Reads at about 128 KiB a second, so the service keeps finding the socket full and waits
+      // for it to drain; the whole answer takes several times the stall time (1.5 s here).
+      const t0 = Date.now();
+      const body = await new Promise<string>((resolve, reject) => {
+        const req = httpRequest(
+          {
+            socketPath: socketFile(home),
+            method: "GET",
+            path: "/v1/export",
+            headers: { authorization: `Bearer ${session}` },
+          },
+          (r) => {
+            const parts: Buffer[] = [];
+            r.on("data", (c: Buffer) => {
+              parts.push(c);
+              r.pause();
+              setTimeout(() => r.resume(), Math.ceil(c.length / 128));
+            });
+            r.on("end", () => resolve(Buffer.concat(parts).toString("utf8")));
+            r.on("aborted", () => reject(new Error("cut off")));
+            r.on("error", reject);
+          },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      expect(Date.now() - t0).toBeGreaterThan(3_000);
+      const [manifest, ...events] = body
+        .slice(0, -1)
+        .split("\n")
+        .map((l) => JSON.parse(l) as Row);
+      expect(events).toHaveLength(Number(manifest?.["events"]));
+      expect(events.at(-1)?.["h"].seq).toBe(manifest?.["upto"]);
     },
     T,
   );
