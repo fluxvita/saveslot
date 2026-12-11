@@ -266,6 +266,16 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     }
     const { store, steps } = written;
     const kept = steps.map((x) => x.op);
+    // After each step, the store and the reference evaluator given the actions that went through
+    // agree, the items held included: a write left a candidate or awaiting in no open item (which
+    // 03-deletion «Cancelling a deletion and the grace period» does not allow) shows at the step
+    // that left it, by whichever path, a deletion's confirmation or a cancellation.
+    const agreesNow = async (step: string) =>
+      expect({ step, ...(await read(store)), open: undefined }).toEqual({
+        step,
+        ...expected(entries),
+        open: undefined,
+      });
     // The cited sources' rows, as recording them would have put them.
     const recorded = await store.read(async (tx) =>
       (await tx.query<{ seq: unknown }>("SELECT seq FROM sources")).rows.map((x) => Number(x.seq)),
@@ -354,6 +364,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         });
         sourcesOf.set(deletion, [`S${src}`]);
         pendingIds.push(deletion);
+        await agreesNow(`confirmed ${deletion}`);
         // A deletion still pending withdrawn, in about half the samples.
         if (((pick >> 4) & 1) === 1) {
           const victim = pendingIds[(pick >> 5) % pendingIds.length] as string;
@@ -379,6 +390,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           const cseq = Number(String(receipt.item_ver).split(".")[1]);
           entries.push({ kind: "cancel", op: cseq as never, id: victim } as LogEntry);
           pendingIds.splice(pendingIds.indexOf(victim), 1);
+          await agreesNow(`cancelled ${victim}`);
         }
       }
       backups.push(await backupOf(store));
@@ -401,6 +413,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           entries.push({ kind: "execute", op: x.seq as never, id: x.id });
           seen.executed++;
         }
+        await agreesNow("due run");
       }
       const liveEnd = (await store.read((tx) => readTail(tx)))?.seq ?? 0;
       // The reference given the live order agrees with the live store before anything else.
@@ -614,11 +627,19 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
-  // The same with no third deletion: D1, D2, D1 cancelled, D2 cancelled. D3 is not what leaves #51's
-  // f3 in no open item: D1's cancellation superseded its item, and D2's would make it a candidate
-  // again. Refused the same way, nothing recorded; the live store and the reference evaluator
-  // given the actions that went through agree.
-  it.runIf(isState)("refused as well with no other deletion pending", async () => {
+  /**
+   * `orphanHistory` written into the live store, with each deletion confirmed (its registry entry
+   * `pending`) and cancelled as the operations do, the reference's entries kept in step; `run`
+   * gets the actions and what is read from the store, and the anchor's directory is removed after.
+   */
+  const withOrphanHistory = async (
+    run: (x: {
+      store: PgliteTenantStore;
+      entries: LogEntry[];
+      del: (deletion: string, src: number) => Promise<void>;
+      cancel: (deletion: string) => Promise<void>;
+    }) => Promise<void>,
+  ) => {
     const written = await writeHistory(schema, orphanHistory, [], 4, async () => {
       await live.reset();
       return live.store;
@@ -681,24 +702,61 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         const cseq = Number(String(receipt.item_ver).split(".")[1]);
         entries.push({ kind: "cancel", op: cseq as never, id: deletion } as LogEntry);
       };
+      await run({ store, entries, del, cancel });
+    } finally {
+      rmSync(anchorDir, { recursive: true, force: true });
+    }
+  };
+  /** The kind `act` is refused with (`not_implemented`), or "accepted". */
+  const refusalOf = (act: Promise<void>) =>
+    act.then(
+      () => "accepted",
+      (e: unknown) => (e instanceof WriteError ? (e.detail as { kind?: unknown }).kind : String(e)),
+    );
+
+  // The same with no third deletion: D1, D2, D1 cancelled, D2 cancelled. D3 is not what leaves #51's
+  // f3 in no open item: D1's cancellation superseded its item, and D2's would make it a candidate
+  // again. Refused the same way, nothing recorded; the live store and the reference evaluator
+  // given the actions that went through agree.
+  it.runIf(isState)("refused as well with no other deletion pending", async () => {
+    await withOrphanHistory(async ({ store, entries, del, cancel }) => {
       const [d1, d2] = DELETIONS as [string, string];
       await del(d1, 10);
       await del(d2, 40);
       await cancel(d1);
       const tail = (await store.read((tx) => readTail(tx)))?.seq;
-      const refusal = await cancel(d2).then(
-        () => "cancelled",
-        (e: unknown) =>
-          e instanceof WriteError ? (e.detail as { kind?: unknown }).kind : String(e),
-      );
-      expect(refusal).toBe("cancellation_opens_item");
+      expect(await refusalOf(cancel(d2))).toBe("cancellation_opens_item");
       expect((await store.read((tx) => readTail(tx)))?.seq).toBe(tail);
       expect({ ...(await read(store)), open: undefined }).toEqual({
         ...expected(entries),
         open: undefined,
       });
-    } finally {
-      rmSync(anchorDir, { recursive: true, force: true });
-    }
+    });
   });
+
+  // The same candidate reached through a deletion: D1, D2, D1 cancelled (its item superseded),
+  // then D3 deletes S10 again while D2 is pending. D3's replay leaves #51's f3 a candidate in that
+  // item, which this version does not put back: D3 is refused as a whole (07-scope «Deletions
+  // refused whole in this version»: `items_restored`), nothing recorded, and cancelling D2 after
+  // it is refused as before.
+  it.runIf(isState)(
+    "a deletion leaving a candidate in an item a cancellation superseded is refused",
+    async () => {
+      await withOrphanHistory(async ({ store, entries, del, cancel }) => {
+        const [d1, d2, d3] = DELETIONS as [string, string, string];
+        await del(d1, 10);
+        await del(d2, 40);
+        await cancel(d1);
+        const tail = (await store.read((tx) => readTail(tx)))?.seq;
+        expect(await refusalOf(del(d3, 10))).toBe("items_restored");
+        expect((await store.read((tx) => readTail(tx)))?.seq).toBe(tail);
+        expect(await refusalOf(cancel(d2))).toBe("cancellation_opens_item");
+        expect((await store.read((tx) => readTail(tx)))?.seq).toBe(tail);
+        expect({ ...(await read(store)), open: undefined }).toEqual({
+          ...expected(entries),
+          open: undefined,
+        });
+      });
+    },
+  );
 });
