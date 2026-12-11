@@ -37,13 +37,15 @@ So some managed PostgreSQL services (database services from cloud vendors) canno
 ```sql
 GRANT pg_maintain TO saveslot;
 GRANT pg_checkpoint TO saveslot;
+-- In the maintenance database (the one SAVESLOT_CELL_DATABASE_URL names, postgres by default):
+-- saveslot switches the log segment there for every user's database.
 GRANT EXECUTE ON FUNCTION pg_switch_wal() TO saveslot;
 -- Run as a superuser (or write it into postgresql.conf directly), then reload the configuration:
 ALTER SYSTEM SET wal_recycle = off;
 SELECT pg_reload_conf();
 ```
 
-If any one of them is missing, saveslot does no in-place cleanup: the erased text stays in the database's files and the instance's write-ahead log until the next cleanup once you have supplied the grants. The service log records `residue_cleanup_not_done` with which item is missing, and never reports the cleanup as done. saveslot checks these items at startup. Managed PostgreSQL (database services from cloud vendors) mostly cannot give these grants, in which case the residue cannot be cleaned; rebuilding this user's database in the same instance ([decision record](../zh-CN/process/decisions/residue-cleanup-managed-postgres.md)) is another approach, which saveslot does not offer yet. These steps act on the whole instance: switching log segments and checkpoints affect other databases on the same instance.
+If any one of them is missing, saveslot does no in-place cleanup: the erased text stays in the database's files and the instance's write-ahead log until the next cleanup once you have supplied the grants. The service log records `residue_cleanup_not_done` with which item is missing, and never reports the cleanup as done. Each is given once for the instance the users' databases are on. `saveslot server start` checks them once on the maintenance database, and logs `residue_cleanup_unavailable` with which are missing; it starts all the same. Managed PostgreSQL (database services from cloud vendors) mostly cannot give these grants, in which case the residue cannot be cleaned; rebuilding this user's database in the same instance ([decision record](../zh-CN/process/decisions/residue-cleanup-managed-postgres.md)) is another approach, which saveslot does not offer yet. These steps act on the whole instance: switching log segments and checkpoints affect other databases on the same instance.
 
 **In-place cleanup waits until nothing can still see the erased rows.** Before each rewrite it waits until whatever can still see the erased rows is gone: another session's snapshot or transaction, a prepared transaction, a replication slot. It reads three system views, `pg_stat_activity`, `pg_prepared_xacts` and `pg_replication_slots`, which are open to every role by default and need no further grant (`pg_read_all_stats` is not needed); do not revoke `SELECT` on them, or the cleanup never completes. Each wait lasts at most a minute; when it runs out, this run does not count and is tried again later, and `saveslot doctor` and `saveslot status` have a line reminding of it. These keep it waiting for good:
 
@@ -51,7 +53,7 @@ If any one of them is missing, saveslot does no in-place cleanup: the erased tex
 - A logical replication slot on the instance (for change data capture, say): while its consumer lags behind, the cleanup of every database waits for it, whichever database the slot is of. Drop slots that are not used.
 - **A high-availability standby**: when a standby is connected to the primary through a physical replication slot and runs with `hot_standby_feedback`, the slot's `xmin` follows the oldest query on the standby, and a long query there keeps the primary's cleanup waiting. The cleanup does not leave that slot out: a query on the standby can still see those rows, and a rewrite then would copy them into the new file as they are. The remedy is to keep queries on the standby from running long: set `statement_timeout` and `idle_in_transaction_session_timeout` on it, and run long queries elsewhere; or turn the standby's `hot_standby_feedback` off, at the cost of its queries possibly being cancelled when they conflict with the primary's cleanup. With a managed service, whether these settings can be changed is up to the provider.
 
-> saveslot does not check these grants in advance: without them the in-place clean-up is refused (`purge_permission`), said in the service log, and not tried again in place ([`../spec/02-architecture.md`](../spec/02-architecture.md) §7 "Physical erasure on time"); `saveslot doctor` checks local mode only and does not report this item.
+> Besides the check at start, the grants are checked each time a user's database is opened: missing then, its in-place cleanup is refused (`purge_permission`), said in the service log, and not tried again until that database is opened the next time ([`../spec/02-architecture.md`](../spec/02-architecture.md) §7 "Physical erasure on time"). Once you have supplied them, restart the server. `saveslot doctor` checks local mode only and does not report this item.
 
 ## 2. Configuration
 

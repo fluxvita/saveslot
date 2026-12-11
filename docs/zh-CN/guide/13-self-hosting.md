@@ -37,13 +37,14 @@ CREATE DATABASE saveslot_control OWNER saveslot;
 ```sql
 GRANT pg_maintain TO saveslot;
 GRANT pg_checkpoint TO saveslot;
+-- 在维护库里执行（SAVESLOT_CELL_DATABASE_URL 指的那个库，默认 postgres）：saveslot 在那里为每个用户的库切换日志段。
 GRANT EXECUTE ON FUNCTION pg_switch_wal() TO saveslot;
 -- 由超级用户执行（或直接写进 postgresql.conf），再重载配置：
 ALTER SYSTEM SET wal_recycle = off;
 SELECT pg_reload_conf();
 ```
 
-缺任何一项，saveslot 就不做原地清理：被删的原文会留在库的文件和实例的预写日志里，直到你补齐授权之后的下一次清理。服务日志会记一条 `residue_cleanup_not_done`，写明缺的是哪一项，不会报成清理成功。saveslot 启动时核对这几项。托管的 PostgreSQL（云厂商的数据库服务）多半给不了这些授权，那就清不了残留；在同一个实例里重建这个用户的库（[决定稿](../process/decisions/residue-cleanup-managed-postgres.md)）是另一种做法，saveslot 尚未提供。这几步作用于整个实例：切换日志段、检查点会影响同一实例上的别的数据库。
+缺任何一项，saveslot 就不做原地清理：被删的原文会留在库的文件和实例的预写日志里，直到你补齐授权之后的下一次清理。服务日志会记一条 `residue_cleanup_not_done`，写明缺的是哪一项，不会报成清理成功。每一项对用户的库所在的实例给一次即可。`saveslot server start` 在维护库上把它们核一次，缺了就记一条 `residue_cleanup_unavailable`，写明缺哪几项，照常启动。托管的 PostgreSQL（云厂商的数据库服务）多半给不了这些授权，那就清不了残留；在同一个实例里重建这个用户的库（[决定稿](../process/decisions/residue-cleanup-managed-postgres.md)）是另一种做法，saveslot 尚未提供。这几步作用于整个实例：切换日志段、检查点会影响同一实例上的别的数据库。
 
 **原地清理要等还看得到被删行的都放手。** 每次重写之前，它要等到还看得到被删行的东西都不在了：别的会话的快照或事务、两阶段事务、复制槽。它读 `pg_stat_activity`、`pg_prepared_xacts`、`pg_replication_slots` 三个系统视图，它们默认对所有角色开放，不用另外授权（不需要 `pg_read_all_stats`）；不要收回它们的 `SELECT`，否则清理一直做不完。每次最多等一分钟，等不到就算这次没成、稍后再试，`saveslot doctor` 与 `saveslot status` 有一行提醒。下面几种情况会让它一直等不到：
 
@@ -51,7 +52,7 @@ SELECT pg_reload_conf();
 - 实例上的逻辑复制槽（比如给变更数据捕获用的）：它的消费者没跟上时，每个库的清理都要等它，不论槽属于哪个库。不用的槽要删掉。
 - **高可用备库**：备库通过物理复制槽连着主库、又开着 `hot_standby_feedback` 时，槽的 `xmin` 跟着备库上最旧的查询走，备库上的长查询会让主库的清理一直等不到。清理不排除这条槽：备库上的查询确实还看得到那些行，这时重写会把它们原样抄进新文件。办法是不让备库上的查询拖太久：给备库设 `statement_timeout` 与 `idle_in_transaction_session_timeout`，把长查询放到别处；或者关掉备库的 `hot_standby_feedback`，代价是备库上的查询可能因为和主库的清理冲突而被取消。用托管服务时，这些设置能不能改要看托管方。
 
-> saveslot 不预先核对这几项授权：缺了它们，原地清理被拒（`purge_permission`），写进服务日志，不再原地重试（[`../spec/02-architecture.md`](../spec/02-architecture.md) §7「物理删除按时执行」）；`saveslot doctor` 只检查本机模式，不报这一项。
+> 除了启动时那一次，每次打开一个用户的库时也核对这几项：那时缺授权，它的原地清理就被拒（`purge_permission`），写进服务日志，直到这个库下一次被打开才再试（[`../spec/02-architecture.md`](../spec/02-architecture.md) §7「物理删除按时执行」）。补齐授权后重启服务器。`saveslot doctor` 只检查本机模式，不报这一项。
 
 ## 2. 配置
 

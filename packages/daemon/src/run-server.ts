@@ -375,6 +375,33 @@ export function cellBackend(
 }
 
 /**
+ * The service log's `residue_cleanup_not_done` (and, at start, `residue_cleanup_unavailable`) with
+ * `pg_switch_wal` missing names where to grant it (02-architecture §9 «Service log (server mode)»):
+ * `grant`, the statement, and `in`, the cell's maintenance database, where the clean-up runs it.
+ * Every other event goes on as it is.
+ */
+export function grantWhere(
+  log: (event: string, fields: Readonly<Record<string, string>>) => void,
+  config: Pick<ServerConfig, "cell">,
+): (event: string, fields: Readonly<Record<string, string>>) => void {
+  return (event, fields) =>
+    log(event, event === "residue_cleanup_not_done" ? withGrant(fields, config) : fields);
+}
+
+/** `fields` with `grant` and `in` added when their `missing` has `pg_switch_wal` (`grantWhere`). */
+export function withGrant(
+  fields: Readonly<Record<string, string>>,
+  config: Pick<ServerConfig, "cell">,
+): Readonly<Record<string, string>> {
+  if (!(fields["missing"]?.split(",") ?? []).includes("pg_switch_wal")) return fields;
+  return {
+    ...fields,
+    grant: `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${config.cell.user}`,
+    in: config.cell.maintenanceDatabase ?? "postgres",
+  };
+}
+
+/**
  * The cell's cluster as the fingerprint tells it apart: asked of the PostgreSQL backend; a backend
  * that cannot be asked (a test's own) gives the cell's address without its credentials. A server
  * not reached, or whose connection broke, is `CellUnreachable` (to retry); any other failure is
@@ -662,6 +689,15 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     );
     // A tenant's storage format upgraded when it is first opened (02-architecture §8): logged.
     const cellStorage = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
+    // The residue clean-up's grants on the cell's instance, checked once at start on its
+    // maintenance database (02-architecture §7 «Privileges residue cleanup needs on PostgreSQL»):
+    // any missing, a warning; the server starts all the same. Not asked: not warned of.
+    if (cellStorage instanceof PostgresBackend) {
+      const missing = await cellStorage.residueGrants(config.cellName).catch(() => undefined);
+      if (missing !== undefined && missing.length > 0) {
+        warn("residue_cleanup_unavailable", withGrant({ missing: missing.join(",") }, config));
+      }
+    }
     // Every part of the server opens tenants through it, so that a break cuts them all.
     stores = new SeverableBackend(cellStorage);
     const backend = stores.backend;
@@ -827,7 +863,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       open: (tenant, fn) => residuePool.use(tenant as TenantId, (t) => fn(t.store)),
       ctxFor: residueContext,
       now,
-      warn,
+      warn: grantWhere(warn, config),
       tryLock: controlResidueLock(db),
     });
     // Checked when the configuration was read: an entry not taken refuses it.
