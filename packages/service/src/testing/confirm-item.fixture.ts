@@ -9,6 +9,7 @@ import {
   applyEvents,
   createOpsContext,
   eventsOf,
+  flushReads,
   policyGet,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
@@ -96,4 +97,31 @@ export async function userConfirms(
     });
     await applyEvents(tx, eventsOf(op));
   });
+}
+
+/** How many reads `actor` has recorded in the tenant, its buffered ones written first. */
+export async function readsRecorded(
+  store: TenantStore,
+  tenant: string,
+  actor: string,
+  now: string,
+): Promise<number> {
+  await flushReads(
+    store,
+    createOpsContext({
+      tenant: tenant as never,
+      actor: "system" as never,
+      trigger: "flushReads",
+      task: null,
+      visibility: { kind: "all" },
+      idempotency_window: 0,
+      idempotency_key_window: 0,
+      now: now as never,
+      confirmation: null,
+    }),
+  );
+  const r = await store.read((tx) =>
+    tx.query<{ n: number }>("SELECT count(*)::int AS n FROM read_log WHERE actor = $1", [actor]),
+  );
+  return Number(r.rows[0]?.n);
 }

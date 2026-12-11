@@ -24,6 +24,7 @@ import {
   type NoticeRefs,
   type OpsContext,
   pending,
+  pendingItemNow,
   pendingItemsNotices,
   pendingItemType,
   policyGet,
@@ -409,6 +410,31 @@ async function confirmUrls(
     return { ...r, pending: refs };
   }
   return result;
+}
+
+/**
+ * A pending item as `principal` sees it now, without reading it (nothing is recorded as the
+ * caller's read): its type, state and `item_ver`; undefined when it does not see it. For the
+ * surfaces' own texts, such as a decision refused because only the user may take it.
+ */
+export async function itemNow(o: {
+  readonly tenant: Pick<ServedTenant, "tenant" | "store">;
+  readonly principal: Principal;
+  readonly id: string;
+  readonly now: string;
+}): Promise<{ type: string; status: string; item_ver: string } | undefined> {
+  const ctx = createOpsContext({
+    tenant: o.tenant.tenant,
+    actor: o.principal.actor,
+    trigger: null,
+    task: null,
+    visibility: o.principal.visibility,
+    idempotency_window: 0,
+    idempotency_key_window: 0,
+    now: o.now,
+    confirmation: null,
+  });
+  return pendingItemNow(o.tenant.store, ctx, o.id);
 }
 
 /** Runs `call` as `operation`; resolves with the contract result, rejects with a ContractError. */

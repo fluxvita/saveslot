@@ -33,7 +33,11 @@ import {
 } from "@fluxvita/saveslot-service";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type OAuthTestBed, oauthTestBed } from "../../../service/src/oauth.fixture.ts";
-import { rowsSlot, userConfirms } from "../../../service/src/testing/confirm-item.fixture.ts";
+import {
+  readsRecorded,
+  rowsSlot,
+  userConfirms,
+} from "../../../service/src/testing/confirm-item.fixture.ts";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
 import { inPersonOf } from "../mcp/handler.ts";
 import { renderError, renderStrict } from "../mcp/render.ts";
@@ -387,11 +391,18 @@ describe("the address, in the item's detail and the write receipt", () => {
       });
       const tenant = served();
       const ctx = { cursors, windows, now: () => clock, warn: () => {}, confirmUrl: issuer };
+      // The connection's recorded reads, buffered ones written first.
+      const reads = () => readsRecorded(bed.tenant, TENANT, A, clock);
+      const before = await reads();
       const said = await inPersonOf(
         { principal: conn(A), ctx: ctx as never, tenant },
         error as never,
         { id, decision: "confirm" },
       );
+      // Looked up, not read: the connection's reads are as they were.
+      expect(await reads()).toBe(before);
+      await run(conn(A), "pending", { id });
+      expect(await reads()).toBe(before + 1);
       expect(said).toEqual({
         in_person: {
           item: id,
