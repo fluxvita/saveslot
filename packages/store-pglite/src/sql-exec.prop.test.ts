@@ -113,7 +113,7 @@ function functionsIn(tree: unknown, out: Set<string> = new Set()): Set<string> {
  */
 const LOOKUP = new Set(["to_char", "max", "bool_or", "unnest"]);
 const SESSION = "SELECT name, setting FROM pg_settings ORDER BY name";
-const counts = { samples: 0, executed: 0, refused: 0, rows: 0 };
+const counts = { samples: 0, executed: 0, refused: 0, overLimit: 0, rows: 0 };
 const KERNEL_SET = /^(SET LOCAL|SHOW|SELECT set_config)/;
 
 const RUNS = propRuns(150);
@@ -152,10 +152,14 @@ async function holds(g: { sql: string; params: readonly unknown[] }): Promise<vo
       counts.rows += out.result.rows.length;
     } catch (e) {
       // A statement the checker accepts can still fail as it runs (a division, a range): refused
-      // as the caller's, never as anything else.
+      // as the caller's, never as anything else. The generator does not bound a statement's
+      // table references or size, so one may be over a limit (11 «代价»): refused for it, not
+      // accepted, so outside the property, as in the kernel's (rules/rsql/sql.prop.test.ts
+      // `overLimit`); counted, and the share executed is bounded below.
       const x = e as { code?: string; detail?: { reason?: string } };
-      if (x.code !== "sql_rejected" || x.detail?.reason !== "runtime") throw e;
-      counts.refused++;
+      if (x.code === "sql_rejected" && x.detail?.reason === "limit") counts.overLimit++;
+      else if (x.code !== "sql_rejected" || x.detail?.reason !== "runtime") throw e;
+      else counts.refused++;
     }
     settingsAfter = (await tx.query(SESSION)).rows;
   });
@@ -245,6 +249,25 @@ const joined = fc
     "WITH c AS (SELECT * FROM budgets FOR VALID_TIME AS OF '2026-11-15') SELECT * FROM c, shoes",
   )
   .map((sql) => ({ sql, params: [] as unknown[] }));
+
+/**
+ * A clean statement with nine table references (seven of them in subqueries), over the read SQL's
+ * limit of eight (11 «代价»): the generator does not bound them. Seed 1537066672, path
+ * "40:1:1:1:1:1:1:2:2:2:2:2:2:2:2:2:2:2:3:2".
+ */
+const OVER_LIMIT = {
+  sql: "WITH c AS (SELECT CASE WHEN (COALESCE(r.feeling, '') = $1) THEN substr(substr(r.feeling, 1, 0), 1, 0) ELSE CASE WHEN (mod(LEAST((SELECT max(laps) FROM runs), r.laps), 1) IN (SELECT laps FROM runs WHERE race)) THEN r.feeling ELSE btrim(COALESCE(r.feeling, '')) END END AS c0, COALESCE(((r.distance * abs(length(split_part('a', ',', 1)))) * (CAST((SELECT count(*) FROM shoes sh WHERE sh.model = 'a') AS numeric(10, 2)))::bigint), 0) AS c1, ((r.distance * (floor(CAST(round(CAST(r.laps AS numeric(10, 2)), 1) AS numeric(10, 2))) + 0)) * CASE WHEN ((CAST(r.laps AS numeric(10, 2)))::bigint IN (0)) THEN CASE WHEN (EXISTS (SELECT 1 FROM runs rr WHERE rr.laps > 3) AND EXISTS (SELECT 1 FROM shoes sh WHERE sh.model = 'a')) THEN r.laps ELSE r.laps END END) AS c2 FROM runs r JOIN shoes s ON s.row_id = r.shoe WHERE (r.laps IN (SELECT laps FROM runs WHERE race))) SELECT * FROM c",
+  params: ["a"],
+};
+
+describe("a statement over a limit", () => {
+  it("is refused for the limit, executes nothing and changes nothing: outside the property, counted", async () => {
+    const before = { ...counts };
+    await holds(OVER_LIMIT);
+    expect(counts.overLimit).toBe(before.overLimit + 1);
+    expect(counts.executed).toBe(before.executed);
+  });
+});
 
 describe("what an accepted statement reaches", () => {
   it("event and none tables: reads nothing it must not, changes nothing, calls only what is allowed, records only what is visible", async () => {
