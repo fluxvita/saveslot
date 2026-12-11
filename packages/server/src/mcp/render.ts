@@ -3614,8 +3614,8 @@ function ownNext(error: R): Part[] | undefined {
     if (ids.length > 0) {
       const one = ids.length === 1;
       const which = join(ids.map(idOf), t`, `);
-      return t`${one ? t`A deletion` : t`Deletions`} (${which}) changed this row after the version this write saw: read the row again with saveslot_query and write with the ver you read. While a deletion is in its grace period, cancelling ${one ? t`it` : t`one`} (${join(
-        ids.map((x) => t`saveslot_resolve ${idOf(x)} cancel`),
+      return t`${one ? t`A deletion` : t`Deletions`} (${which}) changed this row after the version this write saw: read the row again with record_read and write with the ver you read. While a deletion is in its grace period, cancelling ${one ? t`it` : t`one`} (${join(
+        ids.map((x) => t`pending_resolve ${idOf(x)} cancel`),
         t`, `,
       )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what it removed: do it only if the user asks.`;
     }
