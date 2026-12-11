@@ -543,7 +543,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `handle_expired` | 给出重新获取的方法；已执行过的删除确认附删除 ID |
 | `insufficient_scope` | 需要哪个 scope；需要用户会话的写"这项操作只能由用户本人在命令行里做"；`resolve` 的处理方式因 slot 策略 `undo_revoke_others` 要用户会话的（会去掉别的写入方写下的值），写明这一项要用户本人确认或处理：在命令行里，或在以用户身份登录的客户端里；要说出是哪个事项，并写明 `reject`（冲突、已标记事项上不去掉东西的处理方式）这个连接照样能做；不建议重试；`all_slots`："这项操作需要能访问全部 slot 的连接；这个连接只能访问指定的几个 slot" |
 | `rate_limited` | 多久后重试 |
-| `not_in_this_version` | "这个版本不支持 mode: job"，有替代做法时写出（"请拆成多批提交"）；`table_written`："budgets 已有写入，改时间类型只在从未写入的表上支持" |
+| `not_in_this_version` | "这个版本不支持 mode: job"，有替代做法时写出（"请拆成多批提交"）；`table_written`："budgets 已有写入，改时间类型只在从未写入的表上支持"；写入因带 `deletions` 被拒（它所见的版本早于改了这一行的删除）：列出这些删除，说重新读这一行、用读到的 `ver` 再写，并说撤回一项仍在宽限期内的删除会带回它去掉的内容、只在用户要求时做 |
 | `unavailable` | 按 `reason`：`busy` → "saveslot 正忙，N 秒后重试"；`restoring` → "数据正在恢复，暂时不能访问"；`reconciling` → "正在做一致性检查，写入暂时排队，稍后重试"；`starting` → "saveslot 正在启动"；`importing` → "数据正在导入，暂时不能访问"；`stopping` → "saveslot 正在停止，N 秒后重试"；`outdated` → "这台 saveslot 服务器比数据的存储格式旧，正在被换下，N 秒后重试"。带 `retry_after` 时给出秒数，不带时写"稍后重试" |
 | `internal` | "saveslot 内部出错（编号 …），这次调用是否生效不确定；先读一下相关的状态，再决定要不要重发" |
 | `referenced`、`lease_expired`（后续） | 列出引用方与可改用的做法；按 `reason` 说明租约为什么失效 |
