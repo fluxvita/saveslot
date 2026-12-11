@@ -1290,3 +1290,87 @@ describe("a write that missed a deletion whose replay judged again a later write
         T,
       );
 });
+
+// A revoke that missed a pending deletion whose record of the entity's existence another pending
+// deletion lists: the existence unit counts as changed whole (03-data-model/09-references-conflict-
+// sync «冲突判据», L's interval), which judging a revoke does not take in yet, so the revoke is
+// refused as before (07-scope-v1 §3.4). 1 from 10-01 (A, S1); revoked from 12-01 (R); 3 from 12-10
+// (C, S4), cutting R's gap short; 2 from 11-01 (B, S3). D1 deletes S3: its results give the
+// entity's gaps, the one C cuts short among them. D2 deletes S4: it lists D1's existence block. A
+// revoke over 10-10..10-20 with B's version missed both.
+describe("a revoke that missed a deletion whose existence record a pending deletion lists", () => {
+  it(
+    "refused, the deletions named",
+    async () => {
+      const a = await w("S1 one from October", [
+        { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
+      ]);
+      const e = a.ops[0].target.entity as string;
+      const r = await w("gone from December", [
+        {
+          intent: "revoke",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          valid_from: "2026-12-01",
+        },
+      ]);
+      const c = await w("S4 three from mid December", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: r.ops[0].ver,
+          set: { amount: "3" },
+          valid_from: "2026-12-10",
+        },
+      ]);
+      const b = await w("S3 two from November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: c.ops[0].ver,
+          set: { amount: "2" },
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-20",
+        },
+      ]);
+      const d1 = await deleteSource("S3 two from November");
+      const d2 = await deleteSource("S4 three from mid December");
+      const listed = await s.store.read(async (tx) =>
+        (
+          await tx.query<{ path: string }>(
+            "SELECT path FROM pending_blocks WHERE seq = $1 AND deletion_seq = $2 ORDER BY path",
+            [d1.seq, d2.seq],
+          )
+        ).rows.map((x) => x.path),
+      );
+      expect(listed).toContain("results/0/existence");
+      const out = await w("not for mid October", [
+        {
+          intent: "revoke",
+          table: "budget",
+          entity: e,
+          ver: b.ops[0].ver,
+          valid_from: "2026-10-10",
+          valid_to: "2026-10-20",
+        },
+      ]).then(
+        (x: Any) => x.ops[0],
+        (x: Any) => ({ code: x.code, detail: x.detail, message: x.message }),
+      );
+      expect(out).toEqual({
+        code: "internal",
+        detail: {
+          reason: "not_implemented",
+          param: "ops/0/ver",
+          deletions: [d1.deletion.id, d2.deletion.id],
+        },
+        message:
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+      });
+    },
+    T,
+  );
+});
