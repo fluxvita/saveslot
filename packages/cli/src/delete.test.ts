@@ -200,6 +200,65 @@ describe("the preview's text (06 §5.3)", () => {
   });
 });
 
+describe("a row revoked before and after the deletion (04-contract-types `DeletionRowResult.after`)", () => {
+  // Not deleted and no `after`: the row does not exist after the deletion, nor before (else it
+  // would be `deleted`): it stays revoked, and what the deleted sources gave it is removed from its
+  // history. Not "kept, its values unchanged". A row that exists with every field empty gives
+  // `after.values` empty, and is kept.
+  const revoked = {
+    target: { table: "health.runs", row: ROW },
+    result: "sources_changed",
+    basis: { date: [21] },
+  };
+  const kept = {
+    target: { table: "health.runs", row: ROW },
+    result: "sources_changed",
+    after: { values: { date: "2026-11-01" } },
+    basis: { date: [21] },
+  };
+  it("the preview says it stays revoked and what is removed; no after, no grounds", () => {
+    const lines = render(
+      deletionPreview(preview(1, { rows: [revoked] }) as never, { handle: false }),
+      terminal,
+    ).split("\n");
+    expect(lines[1]).toBe(
+      `health.runs ${ROW} stays revoked: what the deleted sources gave it is removed from its history`,
+    );
+    expect(lines.join("\n")).not.toContain("after:");
+    expect(lines.join("\n")).not.toContain("still given by");
+  });
+  it("the receipt says the same, with the row's ver", () => {
+    const lines = render(
+      deleteReceipt(receipt({ rows: [{ ...revoked, ver: "v42.0" }] }) as never),
+      terminal,
+    ).split("\n");
+    expect(lines).toContain(
+      `health.runs ${ROW} stays revoked: what the deleted sources gave it is removed from its history · ver v42.0`,
+    );
+  });
+  it("a row that exists after, its fields empty: kept, its values unchanged", () => {
+    const lines = render(
+      deletionPreview(preview(1, { rows: [{ ...revoked, after: { values: {} } }] }) as never, {
+        handle: false,
+      }),
+      terminal,
+    ).split("\n");
+    expect(lines[1]).toBe(
+      `health.runs ${ROW} kept, its values unchanged: only what they rest on changes`,
+    );
+  });
+  it("a row that exists after keeps its words: kept, its values unchanged, what it is after", () => {
+    const lines = render(
+      deletionPreview(preview(1, { rows: [kept] }) as never, { handle: false }),
+      terminal,
+    ).split("\n");
+    expect(lines[1]).toBe(
+      `health.runs ${ROW} kept, its values unchanged: only what they rest on changes`,
+    );
+    expect(lines[2]).toContain("after: date");
+  });
+});
+
 describe("the receipt's text (06 §5.3)", () => {
   it("the deletion, when its grace period ends, how to cancel it, the totals, each row with its ver", () => {
     const r = receipt({

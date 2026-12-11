@@ -54,6 +54,8 @@ export { unsupportedProvider } from "./linked/provider.fixture.ts";
 // cannot tell it went missing (store-pglite format-6-log-tables.test).
 export { requiredPaths } from "./log/verify.ts";
 export { versionsAt } from "./ops/deletion.ts";
+// A deletion plan's rows as a preview gives them (04-contract-types `DeletionRowResult`).
+export { previewRows } from "./ops/deletion-plan.ts";
 // An item's entries as its events give them (tests check a detail against them).
 export { actorsNow, itemEntries } from "./pending/index.ts";
 export { CREATIONS_SQL } from "./read/changes.ts";

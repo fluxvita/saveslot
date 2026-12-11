@@ -1691,6 +1691,44 @@ describe("a provider's reason for refusing a linked table's target (02 §4)", ()
 describe("a deletion as text (05 §6 deletion_preview, saveslot_delete)", () => {
   const { S, PI, ROW, ENT, DC, preview } = DEL;
 
+  // Not deleted and no `after`: revoked before and after (04-contract-types
+  // `DeletionRowResult.after`). It stays revoked, and what the deleted sources gave it is removed
+  // from its history: not "kept, values unchanged". One that exists with every field empty gives
+  // `after.values` empty, and is kept.
+  it("a row revoked before and after: it stays revoked, what is removed; no after, no grounds", () => {
+    const revoked = {
+      target: { table: "expenses", row: ROW("9") },
+      result: "sources_changed",
+      basis: { date: [21] },
+    };
+    const text = renderStrict("saveslot_sources", { ...preview, rows: [revoked] });
+    expect(text).toContain(
+      `expenses ${ROW("9")} stays revoked: what the deleted sources gave it is removed from its history`,
+    );
+    expect(text).not.toContain("values unchanged");
+    expect(text).not.toContain("after:");
+    expect(text).not.toContain("it stays because of");
+    const receiptText = renderStrict("saveslot_delete", {
+      ...DEL.receipt,
+      rows: [{ ...revoked, ver: "v42.0" }],
+      rows_total: 1,
+    });
+    expect(receiptText).toContain(
+      `expenses ${ROW("9")} stays revoked: what the deleted sources gave it is removed from its history (ver=v42.0)`,
+    );
+    // One that exists after, its fields empty or not, keeps its words.
+    const empty = renderStrict("saveslot_sources", {
+      ...preview,
+      rows: [{ ...revoked, after: { values: {} } }],
+    });
+    expect(empty).toContain(`expenses ${ROW("9")} kept, values unchanged: only its sources change`);
+    const kept = renderStrict("saveslot_sources", {
+      ...preview,
+      rows: [{ ...revoked, after: { values: { amount: "45" } } }],
+    });
+    expect(kept).toContain(`expenses ${ROW("9")} kept, values unchanged: only its sources change`);
+  });
+
   it("the preview: the totals first, each row and why, the sections apart, the handle last", () => {
     const text = renderStrict("saveslot_sources", preview);
     const lines = text.split("\n");

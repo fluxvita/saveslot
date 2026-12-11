@@ -58,6 +58,7 @@ import {
   eventsOfSteps,
   judged,
   ListedUnknownForTests,
+  previewRows,
   SLOT,
   scenario,
   shape,
@@ -620,6 +621,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     cancelled: 0,
     cancelRefused: 0,
     listedUnknown: 0,
+    revokedRows: 0,
+    emptyKept: 0,
   };
   const notYet: Record<string, number> = {};
 
@@ -857,6 +860,24 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       plain(view(made.replay.replay.state)),
     );
     expect(made.plan.rows.every((x) => x.id === (isState ? ENTITY : ROW))).toBe(true);
+    // What the words of a preview's row rest on (04-contract-types `DeletionRowResult.after`): a row
+    // not deleted gives `after` exactly when it exists after; one with none does not exist before
+    // either (else it is `deleted`): revoked throughout, which the CLI and MCP say so. One that
+    // exists with every field empty gives `after.values` empty.
+    if (!isState) {
+      for (const p of previewRows(made.plan)) {
+        if (p.result === "deleted") continue;
+        const given = p.after !== undefined;
+        expect({ given, exists: view(made.replay.replay.state).exists }).toEqual({
+          given,
+          exists: given,
+        });
+        if (!given) {
+          expect(view(made.replay.before).exists).toBe(false);
+          seen.revokedRows++;
+        } else if (Object.keys(p.after?.values ?? {}).length === 0) seen.emptyKept++;
+      }
+    }
     // A row not listed reads the same after (09 §5.9 «列哪些»): its values, givers and gaps. A field
     // empty all along with no giver reads as one the view does not name (the view names a field
     // only when an item gives it or it defines existence): left out on both sides.
@@ -1584,6 +1605,51 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       await checkSample(x.ops, x.decisions, x.pick);
       expect(seen.opened).toBe(at + 1);
     }
+  });
+
+  // An event row revoked throughout: #11 writes f2, #21 revokes the row, and the deletion takes
+  // #11's source away. The row exists neither before nor after: its preview row is
+  // `sources_changed` with no `after` (04-contract-types `DeletionRowResult.after`), which the CLI
+  // and MCP say as staying revoked.
+  it.runIf(!isState)("a row revoked throughout gives no after", async () => {
+    const ops = [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        fields: { f2: { value: "1", sources: ["S10"] } },
+      },
+      { kind: "revoke", op: 20, event: 21, seen: 10 },
+    ] as unknown as Op[];
+    const at = seen.revokedRows;
+    await checkSample(ops, [], 0);
+    expect(seen.revokedRows).toBe(at + 1);
+  });
+
+  // An event row kept with its field empty: #11, #21 and #31 write f2 in turn, and an undo of #21
+  // with those after it (op 40) writes back no value; deleting a source leaves the row existing on
+  // #11's value, its f2 empty. Its preview row gives `after.values` empty, not no `after` (that
+  // says the row does not exist after). Found by the property (seed -1258222752).
+  it.runIf(!isState)("a row kept with every field empty gives after.values empty", async () => {
+    const w = (op: number, seen: number, value: string) =>
+      ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen,
+        fields: { f2: { value, sources: [`S${op}`] } },
+        acknowledge: ["overwrite"],
+      }) as unknown as Op;
+    const ops = [
+      w(10, 0, "1"),
+      w(20, 10, "2"),
+      w(30, 20, "3"),
+      { kind: "undo", op: 40, event: 41, target: 20, includeLater: true } as unknown as Op,
+    ];
+    const at = seen.emptyKept;
+    await checkSample(ops, [], 1289690013);
+    expect(seen.emptyKept).toBe(at + 1);
   });
 
   // Two deletions pending on one state row; the earlier, which deletes #71's source, is cancelled.

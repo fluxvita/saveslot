@@ -48,6 +48,12 @@ export type DeletionRowResultCode = (typeof DELETION_ROW_RESULTS)[number];
 export interface DeletionRowResult {
   target: TargetRef;
   result: DeletionRowResultCode;
+  /**
+   * What it is after the deletion. Not given when deleted, nor for an event or timeless row that
+   * does not exist after and was not deleted (revoked throughout, `sources_changed`: what the
+   * deleted sources gave it is removed from its history). A row existing with every field empty
+   * gives `values` empty.
+   */
   after?: { values?: Values; spans?: Span[] };
   gaps_opened?: Array<{ valid: Interval; cause: "required_field_removed" | "revocation_extended" }>;
   cleared?: FieldName[];
