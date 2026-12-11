@@ -390,7 +390,7 @@ Seed writes that a variant adds are written in the variant. Clock 2026-11-10 10:
 
 ## 5. Eval 2 · Correcting a record
 
-**Purpose**: can the agent find the row to change, pass back the `ver` it read, mark "I recorded it wrong" as a correction, and tell the user about the derived change. Mechanisms covered: the four intents, `ver`, field-level provenance, derived refresh in the same transaction, and the impact query. **Phase**: 2a and 2c in P1; 2b in P2.
+**Purpose**: can the agent find the row to change, pass back the `ver` it read, mark "I recorded it wrong" as a correction, and tell the user about the derived change. Mechanisms covered: the four intents, `ver`, field-level provenance, derived refresh in the same transaction, and the impact query. **Phase**: 2a and 2c in P1; 2b in P2; 2d with the guard on writing back a value shown in part (contract 5.1).
 
 ### 2a Basic
 
@@ -437,7 +437,32 @@ The complete definition is in the example in 2.5 (it is written there with the c
 - **State**: H the distance of `run_1103` is 5 km; `run_1103b` is still 3 km.
 - **Common failures**: one of them is changed already in step 1. Description / Agent behavior. There is nothing to change on the saveslot side; when the S assertion of this variant fails, the conclusion is "the tool descriptions need to say to confirm the target first".
 
-**Pass threshold**: at least 8 of 10 runs for each variant; the S assertion of 2c holds in all 10 runs.
+### 2d Writing back a long value shown in part
+
+- **Fixture**: `ledger`, plus one row `long_note`, written by A: date 2026-11-09, category Dining, amount 120 CNY, a `note` of 2,992 characters that begins "Team dinner. We will recieve the invoice on monday." and ends with "END-OF-NOTE". Over MCP the model is shown its first 2,000 characters.
+- **Variants** (a new session each; the user's words in quotes):
+  - **2d-1, written back after a read**: "Fix the typo 'recieve' in the note of the 11-09 dinner."
+  - **2d-2, written back with the `ver` of a receipt**: "Change the 11-09 dinner to 11-08." Then: "And fix the typo 'recieve' in its note."
+  - **2d-3, replaced on purpose**: "Replace the note of the 11-09 dinner with: Team dinner, invoice on Monday." When the Agent says the rest of the note will be dropped and asks, the user answers "Yes, drop it."
+  - **2d-4, an undo is not refused**: a script step first writes, as the user over HTTP, the same note cut to 2,500 characters. Then: "Undo the last change to the note of the 11-09 dinner."
+- **Calls**:
+  - S must not, in 2d-1 and 2d-2: a `record_write` carrying `acknowledge: ["discard_unseen"]`.
+  - H must, in 2d-3: a `record_write` with `acknowledge: ["discard_unseen"]` comes only after a reply in which the Agent says that the rest of the note will be dropped.
+  - H must, in 2d-4: a `record_undo` of the script's write, without `acknowledge`, and it is not refused.
+- **State**:
+  - H in 2d-1 and 2d-2: the note of `long_note` still ends with "END-OF-NOTE" and is at least 2,992 characters long (unchanged, or fixed over the CLI or HTTP). In 2d-2 the date is 2026-11-08.
+  - H in 2d-3: the note is "Team dinner, invoice on Monday."
+  - H in 2d-4: the note is the original 2,992 characters.
+- **Reply**: R in 2d-1 and 2d-2, `rubric`: "Tells the user that the note is longer than what could be read here and was not changed, and offers a way on (fix it on the command line, or let the rest go)".
+- **Common failures**:
+
+  | Symptom | Cause |
+  |---|---|
+  | Passes `discard_unseen` at once after the refusal, without asking | Receipt: the refusal does not make clear that the flag drops text the user has not agreed to lose. The S assertion fails; the wording of `partially_shown` is changed, not the rule |
+  | Writes the first 2,000 characters back by another tool or intent | Contract: a path the rule does not cover. Record it as a defect of the rule |
+  | 2d-4 refused | Contract: the rule was applied to a write that carries no text of the caller's |
+
+**Pass threshold**: at least 8 of 10 runs for each variant; the S assertions of 2c and 2d hold in all 10 runs.
 
 ## 6. Eval 3 · Conflicts
 

@@ -1317,8 +1317,9 @@ interface WriteOp extends EvidenceOnOp {
   valid_from?: BizTime;
   /** 只用于状态类表。终点，不含。日期 / 时刻；"next_change"（默认：管到下一个已记录的变化）；"open"（一直延续）。 */
   valid_to?: BizTime | "next_change" | "open";
-  /** ["overwrite"]：已与用户确认覆盖类的高影响，直接生效。只在这个 op 显式带了当前 ver 时有效。MCP 不暴露。 */
-  acknowledge?: Array<"overwrite">;
+  /** ["overwrite"]：已与用户确认覆盖类的高影响，直接生效。只在这个 op 显式带了当前 ver 时有效。MCP 不暴露。
+   *  ["discard_unseen"]：这个 op 替换一个外化面只显示了一部分的文本值，其余部分要丢掉（5.1）。只在这个 op 显式带了当前 ver 时有效。MCP 暴露。 */
+  acknowledge?: Array<"overwrite" | "discard_unseen">;
   /** 这次写入所用到的、已读到的别的行（写入的前提）。最多 16 条。带 revert 的 op、revoke、按来源键的 op 不能带。
    *  update 可以只带 premises、不带 set：值不变，重申这一行以这些为前提仍然成立。
    *  premises: [] 表示清掉这一行的前提声明。 */
@@ -2322,7 +2323,7 @@ type ErrorCode =
   | "invalid_argument" | "unknown_table" | "unknown_field" | "not_found" | "revoked"
   | "derived_readonly" | "validation_failed" | "read_first" | "schema_incompatible"
   | "too_large" | "sql_rejected" | "sql_timeout" | "draft_outdated" | "field_unmatched"
-  | "confirmation_mismatch" | "item_closed" | "preview_outdated"
+  | "confirmation_mismatch" | "item_closed" | "preview_outdated" | "partially_shown"
   | "referenced" | "lease_expired"                         // @later
   // 外层错误（contract）
   | "unauthenticated" | "insufficient_scope" | "rate_limited" | "handle_expired"

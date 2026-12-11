@@ -62,7 +62,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 
 | 契约字段 | MCP | 理由 |
 |---|---|---|
-| `write` 的 op 级 `acknowledge` | **不暴露** | 高影响按写入结果判断，模型在写入之前看不到会被覆盖的段；一律走"待确认 → `pending_resolve`"，回执把被覆盖的段写清楚，方便模型转述给用户后再确认 |
+| `write` 的 op 级 `acknowledge` | **只暴露 `discard_unseen`** | `overwrite` 不暴露：高影响按写入结果判断，模型在写入之前看不到会被覆盖的段；一律走"待确认 → `pending_resolve`"，回执把被覆盖的段写清楚，方便模型转述给用户后再确认。`discard_unseen` 暴露：拒绝 `partially_shown` 已经告诉模型它没看到什么（存着的长度、显示了多少），这正是 `overwrite` 缺的；只在用户决定其余部分可以丢掉之后才带（第 3 节） |
 | 证据段上的 `level` | **不暴露**，级别只由证据 `kind` 推出 | 级别只在字面命中时参与裁决，覆盖它在 MCP 侧几乎没有作用 |
 | `catalog` 的档，`history`、`sources` 的模式，`pending` 的列表与详情 | **拆成各自的工具**（第 1 节），没有 `level` 与 `mode` 参数：每个工具只收它那个档或模式用得上的参数 | 模式与参数配错是最常见的参数错误。拆开之后，一个参数在它所在的工具里总有意义，`mode_mismatch` 这类错误不再出现 |
 | `catalog`（`list`）的 `include_profiles` | **不暴露**：`slot_list` 不收它；这是上一行"每个工具只收它那一档用得上的参数"的例外 | 它是给客户端首页一次取全各表行数用的；这一版 MCP 工具不加参数，免得每个宿主的工具清单都变长。要不要给 agent，随目录工具下一次的设计再定 |
@@ -98,6 +98,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
   - **可分页的结果**（`rows`、事项列表、源数据列表、`timeline`、`changes`、预览的 `rows`）：适配器按预算确定本页实际显示的行数，**截断点就是页边界**——`next_cursor` 从没显示的第一行开始，不漏行。结果带 `truncated: {shown, total}`。
   - **按预算截断时多给的**（只在适配器的文本里，读记录与 cursor 不变）：总数；`next_cursor`；能缩小这次读取的参数（`valid_from` / `valid_to`、`where`、`since` / `until`；`record_sql` 里是条件或聚合）；`query` 与 `sql` 再加一句怎么改读最新的：按时间字段倒序（`query` 用 `order`，`sql` 用带条件的 `ORDER BY … DESC`），`history` 与 `sources` 本来就是最新在前，不加。显示的行覆盖哪段时间不另写：带时间的行各自带着时间，首末行就在文本里。显示的始终是放得下的前若干行，不另取末尾几行。
   - **长的值**：文本里每个不可信片段（字段值、名字、单位、别名、回显的参数等）与 JSON 原文里的每个字符串，超过 2,000 个字符时只显示前 2,000 个，并由服务的措辞注明总长，以及这一版经 MCP 只读得到前 2,000 个字符、完整的值要经 CLI 或 HTTP 读。存下的数据不截：截短的只是给模型读的文本。
+  - **把这样的值写回去**：用来自调用的值替换一个超过 2,000 个字符的 `text` 值的写入被拒绝（`partially_shown`，契约 5.1），所以模型只看到一部分的值不会因写回而被截短，不论它的 `ver` 来自读还是来自回执。拒绝写明这个值多长、显示了多少，以及往下走的办法：经 CLI 或 HTTP 读全再据此写；或者用户决定其余部分不要了，再带 `acknowledge: ["discard_unseen"]` 写一次。不带调用方自己文字的写入（撤销、处理事项）不拒绝。
   - **已知限制**：经 MCP 读不全一个超过 2,000 个字符的值。要不要给 MCP 加分段读，由评测（1d 一类）的结果决定（08-open-questions）。
   - **不可分页的读结果**超出预算时不截断，报 `too_large`（`result_budget`），附缩小的办法：`slot_definition` 的文档、单个事项的详情、删除预览里 `rows` 之外的列表（这些列表本身各有 50 条的上限）。读操作什么都没落账，报错后缩小范围重读即可。
   - **`preview_outdated` 带的新预览**也不截断：带着它的整条报错按实际发出的文本算（报错自己的几行、预览每行的缩进、末尾的下一步都算在内），超出预算时，报错文本只写新预览的总量（它的第一行），**不给新的 `dc_`**，并请调用方告诉用户删除范围已变、每次少选几条源数据重新预览。报错里的预览没有下一页可翻；没有句柄，就不会凭一份用户没看全的预览执行删除。这次确认什么都没删。
@@ -555,6 +556,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `draft_outdated` | `base_version`：给出当前版本，"请用 slot_definition 取回最新文档后重新修改"；`migrating`："ledger 正在迁移到 v2，完成后再提交"（第一版不给进度）；`table_written`："budgets 在草稿提交之后有了写入，这份草稿里按"从未被写入"编译的改动不能再确认；请 reject 它，或提交新的草稿" |
 | `field_unmatched` | "f3 duration 未出现；要改名请带回 id，要删除请列入 drop_fields" |
 | `confirmation_mismatch` | "pi_… 的内容已变（…），请把新内容告诉用户后再处理"，附新版本与新内容 |
+| `partially_shown` | "r_… 的 note 有 2,992 个字符，你看到的是前 2,000 个；照你看到的写回会丢掉其余部分。请在命令行读全（saveslot record read），或问用户；只有其余部分确实不要了，才带 acknowledge: ["discard_unseen"] 和当前 ver 再写一次" |
 | `item_closed` | 说明当前状态："pi_… 已于 … 按 keep_effective 解决" / "pi_… 已被 #63 取代（该字段已被改过）" / "这项删除的撤回期已过"（已执行的写"这项删除已于 … 执行，不能撤回"） |
 | `preview_outdated` | "预览之后又有写入改到了删除范围，影响已变"，给出新预览与新的 `dc_`，请把新范围告诉用户后再删；带着新预览的报错放不进结果预算时只写它的总量、不给新的 `dc_`，请告诉用户范围已变，每次少选几条源数据重新预览（第 3 节「结果预算」） |
 | `handle_expired` | 给出重新获取的方法；已执行过的删除确认附删除 ID |
@@ -927,7 +929,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `unauthenticated` | 401，带 `WWW-Authenticate`（见下） |
 | `insufficient_scope` | 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`；`required_scope` 不是 scope（`user_session`、`all_slots`）时不带 `scope` |
 | `unknown_table` / `unknown_field`、`not_found` | 404 |
-| `derived_readonly`、`revoked`、`read_first`、`schema_incompatible`、`draft_outdated`、`confirmation_mismatch`、`item_closed`、`preview_outdated`、`referenced` | 409 |
+| `derived_readonly`、`revoked`、`read_first`、`schema_incompatible`、`draft_outdated`、`confirmation_mismatch`、`partially_shown`、`item_closed`、`preview_outdated`、`referenced` | 409 |
 | `handle_expired`、`lease_expired` | 410 |
 | `too_large` | 413 |
 | `validation_failed`、`sql_rejected`、`field_unmatched`、`sql_timeout`、`import_rejected` | 422 |
