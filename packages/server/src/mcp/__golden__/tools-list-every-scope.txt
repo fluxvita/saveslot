@@ -792,7 +792,7 @@
           "items": {
             "type": "object"
           },
-          "description": "Each `{key, set, intent, evidence_refs}`: `key` with every source-key field; `set` field → value; `intent` `update` (default) or `correct` (the source was wrong); `evidence_refs` indexes into `evidence` (none: all)."
+          "description": "Each `{key, set, intent, evidence_refs, acknowledge}`: `key` with every source-key field; `set` field → value; `intent` `update` (default) or `correct` (the source was wrong); `evidence_refs` indexes into `evidence` (none: all); `acknowledge` as in record_write, without `ver`."
         },
         "sv": {
           "type": "integer",
