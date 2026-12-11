@@ -15,12 +15,13 @@ import { type EffectSlot, noteEffect } from "../log/index.ts";
 import { pendingInTx } from "../read/index.ts";
 import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore } from "../store/anchor.ts";
-import type { ReadTx, TenantStore } from "../store/ports.ts";
+import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import {
   itemRow,
   normalizeResolve,
   type ResolveReceipt,
   resolveInTx,
+  usersOnlyDecisions,
   WriteError,
 } from "../write/index.ts";
 import type { OpsContext } from "./context.ts";
@@ -105,6 +106,10 @@ export async function resolve(
             visibility: ctx.visibility,
             params: { id: p.id },
             read: newReadId(),
+            // As the pending detail lists them: what only the user may take is not the caller's
+            // when it is a connection, and is listed in `user_session_only`.
+            usersOnly: (rtx, item) =>
+              usersOnlyDecisions(rtx as Tx, item, { caller: ctx.actor, now: ctx.now }),
           });
         } catch (cause) {
           throw new WriteError(
