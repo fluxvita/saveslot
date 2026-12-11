@@ -1606,6 +1606,39 @@ describe("a counterexample, as a fixed case", () => {
     },
     T,
   );
+  it(
+    "a write that missed deletions, one in record time the other erased: refused after the execution, not a candidate",
+    async () => {
+      // Seed 20261206 of the property (path 38:5:6:6:8:9:9:9:9:21:9:8:12:10): the place updated
+      // with the add's version, the amount corroborated, updated, the update undone, corroborated
+      // again. The add's words deleted (c 25), then the third write's (c 26), both carried out:
+      // the first confirmation lies in the second's stretch [16, 26). A write of the amount with
+      // v19 missed both. Before the execution it is judged (applied); after it, where the first
+      // changed the value can no longer be told (its record time erased, or a block of its record
+      // cleared), and the write is refused (07-scope-v1 §3.4), not taken as a candidate.
+      const steps: Step[] = [
+        { k: "update", field: 1, stale: 0, by: 0 },
+        { k: "corroborate", field: 0, by: 0 },
+        { k: "update", field: 0, stale: null, by: 0 },
+        { k: "undo", by: 0 },
+        { k: "corroborate", field: 0, by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("state", steps);
+        const ds = [
+          await deleteSaid((a.done[0] as Done).text),
+          await deleteSaid((a.done[2] as Done).text),
+        ];
+        expect(ds.map((d) => Number(d.seq))).toEqual([25, 26]);
+        if (carry) for (const d of ds) await execute(d.deletion.id);
+        return writeWith(a, "v19.0", "amount");
+      };
+      expect(await run(false)).toEqual({ ops: [{ fields: { amount: "applied" } }] });
+      expect(await run(true)).toEqual({ error: "internal", reason: "not_implemented" });
+    },
+    T,
+  );
 });
 
 describe("two deletions on a row, the first only swapping a giver, inside the second's stretch", () => {
