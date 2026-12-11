@@ -3,8 +3,10 @@
 // row or entity after the version the write saw, where it changed each field's value, read from the
 // version table just before the event and at it, as the event recorded it, not recomputed. Where
 // that record is not to be trusted (a block of the event's results for the row and field is listed
-// by a deletion in the current deleted set, or cleared by one carried out), the field counts as
-// changed whole. Only identities and intervals leave this module: the values compared stay inside.
+// by a pending deletion), the field counts as changed whole. Where the change can no longer be told
+// (the event in record time a carried-out deletion erased, or a block of its record cleared by one),
+// the write is refused, as one that missed a carried-out deletion is (07-scope-v1 §3.4). Only
+// identities and intervals leave this module: the values compared stay inside.
 
 import type {
   CompiledBaseTable,
@@ -21,6 +23,7 @@ import { decodeColumns } from "../request/index.ts";
 import { erasedStretches } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import type { Interval, IntervalSet } from "../time/interval.ts";
+import { WriteError } from "./errors.ts";
 
 /** A field's value as the state shows it on a piece of business time; no value there is its own. */
 const GAP = "\u0000gap";
@@ -78,9 +81,13 @@ function changedRegions(
  * record of the change on that field is not to be trusted (09-references «冲突判据», L's interval:
  * by 09 §3.5 rule 1). The existence block alone makes no field whole.
  */
-async function untrusted(tx: ReadTx, seq: number, row: string): Promise<Set<FieldId>> {
-  const r = await tx.query<{ field: string }>(
-    `SELECT DISTINCT split_part(f.path, '/', 4) AS field
+async function untrusted(
+  tx: ReadTx,
+  seq: number,
+  row: string,
+): Promise<{ fields: Set<FieldId>; cleared: boolean }> {
+  const r = await tx.query<{ field: string; cleared: boolean }>(
+    `SELECT DISTINCT split_part(f.path, '/', 4) AS field, f.removed_by IS NOT NULL AS cleared
      FROM log_content t
      JOIN log_content f ON f.seq = t.seq
        AND f.path LIKE 'results/' || split_part(t.path, '/', 2) || '/fields/%'
@@ -90,7 +97,32 @@ async function untrusted(tx: ReadTx, seq: number, row: string): Promise<Set<Fiel
             OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = f.seq AND p.path = f.path))`,
     [seq, row],
   );
-  return new Set(r.rows.map((x) => x.field as FieldId));
+  return {
+    fields: new Set(r.rows.map((x) => x.field as FieldId)),
+    cleared: r.rows.some((x) => x.cleared === true),
+  };
+}
+
+/**
+ * A write that missed deletion event `seq` whose change can no longer be told: refused as a write
+ * that missed a carried-out deletion is (07-scope-v1 §3.4), the deletion named.
+ */
+async function refuseMissed(tx: ReadTx, seq: number, param: string): Promise<never> {
+  const target = await tx.query<{ body: string | null }>(
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'target'",
+    [seq],
+  );
+  const b = target.rows[0]?.body;
+  const deletion = b === null || b === undefined ? undefined : JSON.parse(b)["deletion"];
+  throw new WriteError(
+    "internal",
+    "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+    {
+      reason: "not_implemented",
+      param: `${param}/ver`,
+      ...(typeof deletion === "string" ? { deletions: [deletion] } : {}),
+    },
+  );
 }
 
 /**
@@ -106,9 +138,10 @@ export async function deletionExternalChanges(
   row: string,
   seen: number,
   op: number,
+  param: string,
 ): Promise<ExternalChange[]> {
-  const events = await tx.query<{ seq: unknown; op: unknown }>(
-    `SELECT DISTINCT e.seq, e.op FROM log_events e
+  const events = await tx.query<{ seq: unknown; op: unknown; outcome: string | null }>(
+    `SELECT DISTINCT e.seq, e.op, c.body::jsonb ->> 'outcome' AS outcome FROM log_events e
      JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'results/%/target' AND c.body IS NOT NULL
        AND (c.body::jsonb ->> 'row' = $3 OR c.body::jsonb ->> 'entity' = $3)
      WHERE e.seq > $1 AND e.seq < $2 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
@@ -121,17 +154,23 @@ export async function deletionExternalChanges(
   for (const x of events.rows) {
     const seq = Number(x.seq);
     const at = Number(x.op ?? x.seq);
-    let changed: Map<FieldId, IntervalSet | "whole">;
-    if (erased.some((s) => s.from <= at && at <= s.to)) {
-      changed = new Map(t.fields.map((f) => [f.id, "whole" as const]));
-    } else {
-      const [before, after] = [
-        await stateAt(tx, t, row, at - 1, { decode: decodeColumns }),
-        await stateAt(tx, t, row, at, { decode: decodeColumns }),
-      ];
-      changed = changedRegions(t, before, after);
-      for (const f of await untrusted(tx, seq, row)) changed.set(f, "whole");
-    }
+    // Where the event's record lies in record time a carried-out deletion erased, or a block of
+    // it was cleared by one, where it changed the value can no longer be told: judging it as L
+    // then is not in this version (07-scope-v1 §3.4), and the write is refused.
+    if (erased.some((s) => s.from <= at && at <= s.to)) await refuseMissed(tx, seq, param);
+    const listed = await untrusted(tx, seq, row);
+    if (listed.cleared) await refuseMissed(tx, seq, param);
+    // The values did not change (09-event-format §5.9 `outcome` `sources_changed`): no interval,
+    // told from the event's metadata alone.
+    const changed: Map<FieldId, IntervalSet | "whole"> =
+      x.outcome === "sources_changed"
+        ? new Map()
+        : changedRegions(
+            t,
+            await stateAt(tx, t, row, at - 1, { decode: decodeColumns }),
+            await stateAt(tx, t, row, at, { decode: decodeColumns }),
+          );
+    for (const f of listed.fields) changed.set(f, "whole");
     out.push({ op: at as never, changed: changed as never, changedEntity: true });
   }
   return out;

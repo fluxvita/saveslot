@@ -166,6 +166,7 @@ import {
   tookEffect,
 } from "./premises.ts";
 import {
+  deletionChanges,
   type Fallback,
   proposalPolicies,
   readUnderAnotherTask,
@@ -2781,7 +2782,38 @@ async function writeIn(
     // row or entity. An undo does no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
     const judgesMissed =
       !isNew && !work.createdHere && external === undefined && o.kind !== "undo" && !seenCurrent;
-    const missed = judgesMissed ? await deletionExternalChanges(tx, table, id, seen, op) : [];
+    // A version seen before a deletion confirmation or cancellation that changed the row or entity,
+    // one of whose deletions has been carried out: the state before such an event can no longer be
+    // read where its record time was erased, and judging it as L after the execution is not in this
+    // version (07-scope-v1 §3.4), so the op is refused as before. Read again, its `ver` is the
+    // deletion's or later. An undo does no `ver` conflict judgement (04-write-and-read «撤回某次写入
+    // （undo）»).
+    if (judgesMissed) {
+      const changedBy = await deletionChanges(tx, id, seen, op);
+      const ids = [...new Set(changedBy.map((x) => x.deletion))];
+      if (
+        ids.length > 0 &&
+        (
+          await tx.query(
+            "SELECT 1 FROM deletions WHERE id = ANY($1) AND state = 'executed' LIMIT 1",
+            [ids] as never,
+          )
+        ).rows.length > 0
+      ) {
+        throw new WriteError(
+          "internal",
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+          {
+            reason: "not_implemented",
+            param: `${param}/ver`,
+            deletions: ids,
+          },
+        );
+      }
+    }
+    const missed = judgesMissed
+      ? await deletionExternalChanges(tx, table, id, seen, op, param)
+      : [];
     // So are the writes after it a deletion's replay judged again into standing in effect
     // otherwise than their record (L's interval: the current resolved result).
     const rejudged = judgesMissed
