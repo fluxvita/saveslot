@@ -8,7 +8,7 @@ export const SAMPLES: Readonly<
   Record<string, { tool: ToolName; result: Record<string, unknown> }>
 > = {
   catalog_list: {
-    tool: "saveslot_catalog",
+    tool: "slot_list",
     result: {
       level: "list",
       total: 2,
@@ -37,7 +37,7 @@ export const SAMPLES: Readonly<
     },
   },
   catalog_table: {
-    tool: "saveslot_catalog",
+    tool: "slot_list",
     result: {
       level: "table",
       tables: [
@@ -117,7 +117,7 @@ export const SAMPLES: Readonly<
     },
   },
   catalog_schema: {
-    tool: "saveslot_catalog",
+    tool: "slot_list",
     result: {
       level: "schema",
       slot: "ledger",
@@ -211,7 +211,7 @@ export const SAMPLES: Readonly<
     },
   },
   query: {
-    tool: "saveslot_query",
+    tool: "record_read",
     result: {
       table: "ledger.expenses",
       slot: "ledger",
@@ -244,7 +244,7 @@ export const SAMPLES: Readonly<
     },
   },
   query_state: {
-    tool: "saveslot_query",
+    tool: "record_read",
     result: {
       table: "ledger.budgets",
       slot: "ledger",
@@ -265,7 +265,7 @@ export const SAMPLES: Readonly<
     },
   },
   history: {
-    tool: "saveslot_history",
+    tool: "history_show",
     result: {
       mode: "timeline",
       timezone: "Asia/Shanghai",
@@ -428,7 +428,7 @@ export const SAMPLES: Readonly<
     },
   },
   history_asof: {
-    tool: "saveslot_history",
+    tool: "history_show",
     result: {
       mode: "as_of",
       timezone: "Asia/Shanghai",
@@ -457,7 +457,7 @@ export const SAMPLES: Readonly<
     },
   },
   pending_list: {
-    tool: "saveslot_pending",
+    tool: "pending_list",
     result: {
       total: 1,
       items: [
@@ -483,7 +483,7 @@ export const SAMPLES: Readonly<
     },
   },
   pending_detail: {
-    tool: "saveslot_pending",
+    tool: "pending_list",
     result: {
       id: "pi_8VEZWJ3J7BMKMXTV",
       type: "conflict",
@@ -561,7 +561,7 @@ export const SAMPLES: Readonly<
     },
   },
   channels_list: {
-    tool: "saveslot_channels",
+    tool: "channel_list",
     result: {
       channels: [
         {
@@ -583,7 +583,7 @@ export const SAMPLES: Readonly<
     },
   },
   channels_tables: {
-    tool: "saveslot_channels",
+    tool: "channel_list",
     result: {
       channel: "ch_watch",
       tables: [
@@ -606,7 +606,7 @@ export const SAMPLES: Readonly<
     },
   },
   query_linked: {
-    tool: "saveslot_query",
+    tool: "record_read",
     result: {
       table: "health.sleep",
       slot: "health",
@@ -628,7 +628,7 @@ export const SAMPLES: Readonly<
     },
   },
   write_insert: {
-    tool: "saveslot_write",
+    tool: "record_write",
     result: {
       status: "saved",
       sv: 1,
@@ -667,7 +667,7 @@ export const SAMPLES: Readonly<
     },
   },
   write_conflict: {
-    tool: "saveslot_write",
+    tool: "record_write",
     result: {
       status: "pending",
       sv: 1,
@@ -725,7 +725,7 @@ export const SAMPLES: Readonly<
     },
   },
   write_state: {
-    tool: "saveslot_write",
+    tool: "record_write",
     result: {
       status: "saved",
       sv: 1,
@@ -760,7 +760,7 @@ export const SAMPLES: Readonly<
     },
   },
   write_replay: {
-    tool: "saveslot_write",
+    tool: "record_write",
     result: {
       status: "saved",
       sv: 1,
@@ -800,7 +800,7 @@ export const SAMPLES: Readonly<
     },
   },
   resolve: {
-    tool: "saveslot_resolve",
+    tool: "pending_resolve",
     result: {
       id: "pi_8VEZWJ3J7BMKMXTV",
       type: "conflict",

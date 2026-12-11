@@ -1,24 +1,45 @@
 [
   {
-    "name": "saveslot_catalog",
-    "title": "See what this user has recorded (start here)",
-    "description": "See which slots, tables and fields this user's saveslot has. Use it when the user asks about their own records and you do not yet know which tables there are, or are unsure of a table name, field name or unit; there is no need to call it again when you already looked in this conversation and have not been told of a schema update since. Start with the default `list` for the overview; it also gives each slot's description (what it records and what it does not), to look at when deciding which slot to write to. Then `level: \"table\"` for the fields, units, relations and data overview of a few tables. Tables and fields may have aliases: what the user calls them, for matching the user's words to a table; requests use the names, never the aliases. It does not return the data itself. To read the data, use saveslot_query.",
+    "name": "slot_list",
+    "title": "See what this user keeps records of (start here)",
+    "description": "Lists this user's slots and their tables.\nUse for: first, when you do not know the slots and tables, or where something goes; not again in this conversation unless a schema update notice came. Not for: fields and units → slot_describe; data → record_read, record_sql.\nEffect: Read-only.\nReturns: each slot's description (what it records and not), time zone and tables.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "level": {
-          "type": "string",
-          "enum": [
-            "list",
-            "table",
-            "schema"
-          ],
-          "description": "`list` (default): which slots and tables there are. `table`: the fields, units, relations and overview of some tables. `schema`: the full schema document of one slot, as JSON."
-        },
         "slot": {
           "type": "string",
-          "description": "A slot name. Required with `schema`. With `list`, only this slot is listed."
+          "description": "Only this slot."
         },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Tables; default 50."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, the same across its calls; never the user's words or data."
+        }
+      }
+    },
+    "annotations": {
+      "title": "See what this user keeps records of (start here)",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "slot_describe",
+    "title": "See the fields and units of this user's tables",
+    "description": "Describes some tables.\nUse for: before reading or writing by field name and unit, or adding a condition. Not for: data → record_read.\nEffect: Read-only.\nReturns: each table's kind (base or derived; event, state or no time), fields and units, references, row count and time range.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
         "tables": {
           "type": "array",
           "items": {
@@ -26,172 +47,133 @@
           },
           "minItems": 1,
           "maxItems": 10,
-          "description": "Required with `table`: 1 to 10 table names, written as `ledger.expenses`, or `expenses` alone when no other slot you can see has a table of that name. Names, not aliases."
-        },
-        "draft": {
-          "type": "string",
-          "description": "Only with `schema`: a draft ID (`d_…`): the document of that draft with the IDs it was given, not the current version. A draft can be read whatever its state."
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 200,
-          "description": "Only with `list`: how many tables to return. Default 50, at most 200."
-        },
-        "cursor": {
-          "type": "string",
-          "description": "The `next_cursor` of the previous page, passed back unchanged for the next page. Never construct one; do not pass it again after changing the request."
+          "description": "1 to 10, each `slot.table`, or the bare name if no other slot has it. Names, not aliases."
         },
         "task": {
           "type": "string",
-          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+          "description": "Task label, the same across its calls; never the user's words or data."
         }
       },
-      "additionalProperties": false
+      "required": [
+        "tables"
+      ]
     },
     "annotations": {
-      "title": "See what this user has recorded (start here)",
+      "title": "See the fields and units of this user's tables",
       "readOnlyHint": true,
       "destructiveHint": false,
       "openWorldHint": false
     }
   },
   {
-    "name": "saveslot_query",
+    "name": "slot_definition",
+    "title": "Get the full definition of one area of this user's records",
+    "description": "Gets one slot's whole schema document.\nUse for: a slot's whole definition, with its IDs. Not for: only looking at the structure → slot_describe.\nEffect: Read-only.\nReturns: the JSON as it is, IDs and `base_version` included, inside one boundary.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "The slot."
+        },
+        "draft": {
+          "type": "string",
+          "description": "A draft (`d_…`): its document with IDs filled in, whatever its state."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, the same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "slot"
+      ]
+    },
+    "annotations": {
+      "title": "Get the full definition of one area of this user's records",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "record_read",
     "title": "Look up this user's records",
-    "description": "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on. Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row. It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on). A row marked awaiting confirmation or disputed carries the item ID (`pi_…`) in its mark: saveslot_pending gives, by that ID, what the proposal or the candidates are, what would change and the ways it can be resolved. Until the item is resolved, what you read is the current value: neither the proposal nor the candidates have taken effect. A result holds at most 36,000 bytes; past that it shows the rows that fit and a cursor for the rest. On a long table ask for a period first (`valid_during`, or a `where` on its date). Totals and joins across tables are for saveslot_sql. How a row came to be as it is is in saveslot_history. The evidence (the user's words, tool results, files) is in saveslot_sources: here there are only the records of the tables.",
+    "description": "Reads rows of one table.\nUse for: records in a table (on a day, over a period, of a kind); the row to change, before changing it. Not for: totals, joins → record_sql; how a row came to be → history_show; the user's words → source_find.\nEffect: Read-only.\nReturns: rows with `ver` (pass it back to change the row) and state marks; an awaiting or disputed row carries its item ID (pending_show); until resolved, the value read is current.\nA state table's plans after a day: `valid_from` that day, no `valid_to`.\nA result is ≤36,000 bytes; then a cursor: on a long table ask for a period first.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "table": {
           "type": "string",
-          "description": "The table to read. One table at a time. To join tables, use saveslot_sql."
+          "description": "`slot.table`, or the bare name if no other slot has it. One table (joins: record_sql)."
         },
         "where": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "field": {
-                "type": "string"
-              },
-              "op": {
-                "type": "string",
-                "enum": [
-                  "=",
-                  "!=",
-                  "<",
-                  "<=",
-                  ">",
-                  ">=",
-                  "in",
-                  "contains",
-                  "is_null"
-                ]
-              },
-              "value": {}
-            },
-            "required": [
-              "field",
-              "op"
-            ],
-            "additionalProperties": false
+            "type": "object"
           },
-          "description": "Conditions, all of which must hold: `{field, op, value}`. For a field with a unit, write `value` as `{value, unit}`. For an \"or\", use `in`. Or use saveslot_sql."
+          "description": "All must hold: `{field, op, value}`, `op` = != < <= > >= in contains is_null; a unit as `{value, unit}`; \"or\" by `in` or record_sql."
         },
         "order": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "field": {
-                "type": "string"
-              },
-              "dir": {
-                "type": "string",
-                "enum": [
-                  "asc",
-                  "desc"
-                ]
-              }
-            },
-            "required": [
-              "field"
-            ],
-            "additionalProperties": false
+            "type": "object"
           },
-          "description": "The order: `[{field, dir}]`. Without it, the default order of the table's kind (event tables: most recent first)."
+          "description": "`[{field, dir: asc|desc}]`; default by kind (event tables latest first)."
         },
         "fields": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Only these fields. Without it, all fields."
+          "description": "Only these."
         },
         "valid_at": {
           "type": "string",
-          "description": "Only for state tables: the value on a day (or at a moment) of business time, such as \"the budget on 11-03\". Without it, now. This is not \"what was recorded back then\". For that, use `as_of` of saveslot_history."
+          "description": "State tables: a day or moment of business time, not \"what was recorded then\" (history_as_of). Not with `valid_from`."
         },
-        "valid_during": {
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "string"
-            },
-            {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2,
-          "description": "A business time interval `[from, to)`: the end is not included; `null` as the end means from then on. State tables: every segment that overlaps it. Event tables: filtered by when they happened. Give this or `valid_at`, not both."
+        "valid_from": {
+          "type": "string",
+          "description": "Business time from (included): a state table's overlapping segments, an event table's happenings."
+        },
+        "valid_to": {
+          "type": "string",
+          "description": "Its end, excluded; open if not given."
         },
         "clip": {
           "type": "boolean",
-          "description": "With `valid_during`: `true` cuts the segments returned at the ends of the interval. Default: not cut."
+          "description": "`true` cuts segments at the ends."
         },
         "coalesce": {
           "type": "boolean",
-          "description": "With `valid_during`: by default `true`, merging adjacent segments whose selected fields have the same values. Pass `false` to see every boundary where something changed."
+          "description": "`false`: every boundary; by default equal neighbours merge."
         },
         "at": {
           "type": "string",
-          "description": "The evaluation moment: which moment counts as \"today\"; it affects only derived values that depend on today. Normally not given."
+          "description": "The moment taken as \"today\"; normally not given."
         },
         "include_revoked": {
           "type": "boolean",
-          "description": "`true` also returns revoked rows (marked as revoked). Default: they are not returned."
-        },
-        "detail": {
-          "type": "string",
-          "enum": [
-            "concise"
-          ],
-          "description": "`concise` (default)."
+          "description": "`true` adds revoked rows, marked."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 200,
-          "description": "How many to return. Default 20, at most 200."
+          "description": "Default 20."
         },
         "cursor": {
           "type": "string",
-          "description": "The `next_cursor` of the previous page, passed back unchanged for the next page. Never construct one; do not pass it again after changing the request."
+          "description": "The last page's `next_cursor`, as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+          "description": "Task label, the same across its calls; never the user's words or data."
         }
       },
       "required": [
         "table"
-      ],
-      "additionalProperties": false
+      ]
     },
     "annotations": {
       "title": "Look up this user's records",
@@ -201,47 +183,39 @@
     }
   },
   {
-    "name": "saveslot_sql",
+    "name": "record_sql",
     "title": "Summarize or compare this user's records (read-only SQL)",
-    "description": "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name. NOW() is not taken: for \"today\" write saveslot_today() (saveslot_now() for the moment), which go by `at`. The result has no `ver`, and only a summary of the marks. A result holds at most 36,000 bytes; past that it shows the first rows that fit. On a long table select a period in the WHERE, or aggregate. Reading a table row by row, or a row you mean to change, is for saveslot_query. Looking back at what was recorded when is for saveslot_history. The evidence, such as the user's words, is in saveslot_sources.",
+    "description": "Runs one read-only SELECT (a restricted dialect), tables and fields by name.\nUse for: joins, aggregates, time windows. Not for: row by row, or the row to change (no `ver` here) → record_read; as recorded back then → history_as_of; the user's words → source_find.\nEffect: Read-only.\nReturns: rows without `ver`, and a summary of the marks.\nNo `NOW()`: \"today\" is `saveslot_today()`, by `at`.\nA result is ≤36,000 bytes; then only the first rows: select a period, or aggregate.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "sql": {
           "type": "string",
-          "description": "One SELECT. Tables and fields by name; no NOW(); a state table by business time with `FOR VALID_TIME AS OF …`."
+          "description": "One SELECT; a state table by business time with `FOR VALID_TIME AS OF …`."
         },
         "params": {
           "type": "array",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "description": "The values of `$1`, `$2` and so on, in order. Every value the user gave goes here, never into the `sql` text. A quantity as its number (a string) in its column's unit."
+          "items": {},
+          "description": "Values of `$1`, `$2`…: every value the user gave, never in `sql`; a quantity as its number in the column's unit."
         },
         "max_rows": {
           "type": "integer",
           "minimum": 1,
           "maximum": 1000,
-          "description": "At most how many rows to return. Default 100, at most 1,000. When there are more, the result says so: add conditions or aggregate."
+          "description": "Default 100; more rows are said."
         },
         "at": {
           "type": "string",
-          "description": "The evaluation instant: \"today\", and which stretch a state table read without a time condition gives, go by it. Without it, now. Usually not given."
+          "description": "The moment taken as \"today\"; normally not given."
         },
         "task": {
           "type": "string",
-          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+          "description": "Task label, the same across its calls; never the user's words or data."
         }
       },
       "required": [
         "sql"
-      ],
-      "additionalProperties": false
+      ]
     },
     "annotations": {
       "title": "Summarize or compare this user's records (read-only SQL)",
@@ -251,159 +225,188 @@
     }
   },
   {
-    "name": "saveslot_history",
-    "title": "See how this user's record changed and its past values",
-    "description": "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`). Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo. A result holds at most 36,000 bytes; past that it shows the entries that fit and a cursor for the rest. For a long history ask for a period (`since`, `until` with `changes`) or a smaller `limit`. The current values only are in saveslot_query. Finding or reading what the user said or the files they gave, by content rather than starting from a record, is for saveslot_sources.",
+    "name": "history_show",
+    "title": "See how one of this user's records changed",
+    "description": "Shows how one record came to be as it is.\nUse for: why a value is what it is, who changed it, what it was; the #n of a write to undo. Not for: the current value → record_read; the user's words by content → source_find.\nEffect: Read-only.\nReturns: each change (#n, when, who, before and after, evidence) and the tasks that read it.\nA result is ≤36,000 bytes; then a cursor: ask for fewer at a time.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "mode": {
-          "type": "string",
-          "enum": [
-            "timeline",
-            "as_of",
-            "changes"
-          ],
-          "description": "`timeline` (default): how one row came, step by step, to be as it is. `as_of`: what saveslot knew at a past moment. `changes`: what changed in a period."
-        },
         "table": {
           "type": "string",
-          "description": "The table name."
+          "description": "The table."
         },
         "row": {
           "type": "string",
-          "description": "Which row (event tables and tables without time). Give one of `row`, `entity` or `entity_key`; with `changes`, none of them means the whole table."
+          "description": "A row (`r_…`), or a state table's `entity` or `entity_key`."
         },
         "entity": {
           "type": "string",
-          "description": "Which entity of a state table (`e_…`)."
+          "description": "`e_…`."
         },
         "entity_key": {
           "type": "object",
-          "description": "Which entity of a state table by its natural key, such as `{\"category\": \"food\"}`."
+          "description": "Such as `{\"category\": \"food\"}`."
         },
         "expand_sources": {
           "type": "boolean",
-          "description": "Only with `timeline`: `true` adds the evidence text of each change."
-        },
-        "as_of": {
-          "oneOf": [
-            {
-              "type": "integer",
-              "minimum": 1
-            },
-            {
-              "type": "string"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "read": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "read"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "task": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "task"
-              ],
-              "additionalProperties": false
-            }
-          ],
-          "description": "Required with `as_of`: a point in record time: an operation number (the #n of `timeline`), a moment, or `{read: …}` / `{task: …}` (what a read or a task saw back then). This is \"what was recorded back then\", not a business date."
-        },
-        "valid_at": {
-          "type": "string",
-          "description": "Only with `as_of`, for state tables: also a day of business time. Without it, every period known back then."
-        },
-        "since": {
-          "oneOf": [
-            {
-              "type": "integer",
-              "minimum": 0
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "Required with `changes`: where to start looking, not included: an operation number (the #n of `timeline`), a moment, or `\"my_last_read\"` (after this connection last read the table, under the same `task`). For a whole table only a read of the table counts (a `query`, or a `changes` of the whole table that was paged to its last page), not a look at one of its rows; for one row or entity a read of that row counts too. `\"my_last_read\"` is refused with `read_first` if there is no such read."
-        },
-        "until": {
-          "oneOf": [
-            {
-              "type": "integer",
-              "minimum": 0
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "Only with `changes`: where to stop looking, included: an operation number or a moment. Default: the latest."
-        },
-        "detail": {
-          "type": "string",
-          "enum": [
-            "concise"
-          ],
-          "description": "`concise` (default)."
+          "description": "`true` adds the evidence text."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 200,
-          "description": "How many to return. Default 20, at most 200."
+          "description": "Default 20."
         },
         "cursor": {
           "type": "string",
-          "description": "The `next_cursor` of the previous page, passed back unchanged for the next page. Never construct one; do not pass it again after changing the request."
+          "description": "The last page's `next_cursor`, as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+          "description": "Task label, the same across its calls; never the user's words or data."
         }
       },
       "required": [
         "table"
-      ],
-      "additionalProperties": false
+      ]
     },
     "annotations": {
-      "title": "See how this user's record changed and its past values",
+      "title": "See how one of this user's records changed",
       "readOnlyHint": true,
       "destructiveHint": false,
       "openWorldHint": false
     }
   },
   {
-    "name": "saveslot_sources",
-    "title": "Find what this user originally said (sources)",
-    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced. And preview what a deletion would remove (`mode: \"deletion_preview\"`); a preview deletes nothing. This is the evidence, not the records: what the user recorded is in the tables. A result holds at most 36,000 bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (`from`, `to`) or a slot first. Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
+    "name": "history_as_of",
+    "title": "See this user's records as recorded at a past point",
+    "description": "Shows a record as recorded at a past point.\nUse for: how it looked back then, or to a read or task. Not for: a past business date → `valid_at` of record_read.\nEffect: Read-only.\nReturns: the rows as then; their `ver` is historical, not for writing.\nA result is ≤36,000 bytes; then a cursor: ask for one day (`valid_at`).",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "mode": {
+        "table": {
           "type": "string",
-          "enum": [
-            "list",
-            "search",
-            "get",
-            "deletion_preview"
-          ],
-          "description": "`list` (default): the source data, newest first; `search`: by words in it; `get`: one, with its text and what it produced. `deletion_preview`: what deleting some would remove."
+          "description": "The table."
+        },
+        "row": {
+          "type": "string",
+          "description": "A row (`r_…`), or a state table's `entity` or `entity_key`."
+        },
+        "entity": {
+          "type": "string",
+          "description": "`e_…`."
+        },
+        "entity_key": {
+          "type": "object",
+          "description": "Such as `{\"category\": \"food\"}`."
+        },
+        "as_of": {
+          "type": "string",
+          "description": "Record time: `#41`, a moment, `read:rd_…` (what that read saw) or `task:<label>`; not a business date."
+        },
+        "valid_at": {
+          "type": "string",
+          "description": "State tables: one day of business time; else every stretch known then."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Default 20."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, the same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "table",
+        "as_of"
+      ]
+    },
+    "annotations": {
+      "title": "See this user's records as recorded at a past point",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "history_changes",
+    "title": "See what changed in this user's records over a period",
+    "description": "Lists the changes to a table or row over a stretch of record time.\nUse for: what changed since a point, or \"since I last looked\". Not for: all that happened to one row → history_show.\nEffect: Read-only.\nReturns: each change's #n, writer, values before and after.\nA result is ≤36,000 bytes; then a cursor: ask for a shorter stretch.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string",
+          "description": "The table."
+        },
+        "row": {
+          "type": "string",
+          "description": "`r_…`; none of `row`, `entity`, `entity_key`: the whole table."
+        },
+        "entity": {
+          "type": "string",
+          "description": "`e_…`."
+        },
+        "entity_key": {
+          "type": "object",
+          "description": "Such as `{\"category\": \"food\"}`."
+        },
+        "since": {
+          "type": "string",
+          "description": "Start, excluded: `#41`, a moment, or `my_last_read` (your last read under this `task`: of the whole table, paged to its end; of a row, that row's too; none: `read_first`)."
+        },
+        "until": {
+          "type": "string",
+          "description": "End, included: `#n` or a moment; default the latest."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Default 20."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, the same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "table",
+        "since"
+      ]
+    },
+    "annotations": {
+      "title": "See what changed in this user's records over a period",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "source_find",
+    "title": "Find what this user said and other sources",
+    "description": "Lists or searches source data: the user's words, tool results, files.\nUse for: what the user said, or where a value came from. Not for: what a table holds → record_read.\nEffect: Read-only.\nReturns: each source's ID, kind, slot, time, writer and opening words.\nThis is the evidence, not the records.\nA result is ≤36,000 bytes; then a cursor: ask for a period or slot first.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "description": "Words to find, a substring: the user's likely words, not a question. None: a list, latest first."
         },
         "slot": {
           "type": "string",
-          "description": "Only the source data of this slot."
+          "description": "Only this slot."
         },
         "kind": {
           "type": "string",
@@ -414,86 +417,76 @@
             "file_ref",
             "api_call"
           ],
-          "description": "Only one kind: `user_message`, `agent_note`, `tool_result`, `file_ref` or `api_call`."
+          "description": "Only this kind."
         },
         "from": {
           "type": "string",
-          "description": "Recorded from this moment on (included): when saveslot recorded it, not a date it mentions."
+          "description": "Recorded from (included): when saveslot got it, not a date it mentions."
         },
         "to": {
           "type": "string",
-          "description": "Recorded before this moment (not included)."
-        },
-        "q": {
-          "type": "string",
-          "description": "Required with `search`: the words to find. In this version a substring: write words the user would have used, not a question."
-        },
-        "id": {
-          "type": "string",
-          "description": "Required with `get`: a source ID (`s_…`)."
-        },
-        "deletion": {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "privacy"
-              ]
-            },
-            "sources": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          "required": [
-            "kind",
-            "sources"
-          ],
-          "additionalProperties": false,
-          "description": "Required with `deletion_preview`: `{kind: \"privacy\", sources: [s_…]}`, the source data to delete, which must be in the same slot. A preview deletes nothing, and returns the `dc_…` for carrying it out. Do not use it when you only want a record to stop counting and keep the words."
+          "description": "Recorded before."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 200,
-          "description": "How many to return. Default 20, at most 200."
+          "description": "Default 20."
         },
         "cursor": {
           "type": "string",
-          "description": "The `next_cursor` of the previous page, passed back unchanged for the next page. Never construct one; do not pass it again after changing the request."
+          "description": "The last page's `next_cursor`, as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+          "description": "Task label, the same across its calls; never the user's words or data."
         }
-      },
-      "additionalProperties": false
+      }
     },
     "annotations": {
-      "title": "Find what this user originally said (sources)",
+      "title": "Find what this user said and other sources",
       "readOnlyHint": true,
       "destructiveHint": false,
       "openWorldHint": false
     }
   },
   {
-    "name": "saveslot_pending",
-    "title": "See what is waiting for this user's decision",
-    "description": "List the pending items (conflicts, and changes awaiting confirmation), or see one item in detail: the current value, the proposal or the candidates, what would change, the ways it can be resolved and the item version. Use it when a receipt or a read names a pending item, or the user asks what is waiting for them. Schema changes awaiting confirmation are pending items too. The list shows only open items by default; a resolved item can still be read by its ID (to list them, pass `status: \"resolved\"` or `\"all\"`), its detail saying how it was resolved, when, by whom and in which operation (#n). The values after it are read with saveslot_query.",
+    "name": "source_get",
+    "title": "Read one source in full",
+    "description": "Reads one source in full.\nUse for: a source's whole text. Not for: searching → source_find.\nEffect: Read-only.\nReturns: its text (a file's name, type, size, excerpt) and the values it supports.\nA result is ≤36,000 bytes; a longer value shows its first 2,000 characters.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
-          "description": "An item ID: its detail (the current value, the candidates, the ways it can be resolved, `item_ver`). Without it, the list. Look at the detail before resolving an item."
+          "description": "The source (`s_…`)."
         },
+        "task": {
+          "type": "string",
+          "description": "Task label, the same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "title": "Read one source in full",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "pending_list",
+    "title": "See what is waiting for this user's decision",
+    "description": "Lists the items waiting for the user's decision.\nUse for: a receipt or read names an item, or the user asks what waits for them. Not for: one item's detail → pending_show.\nEffect: Read-only.\nReturns: conflicts, writes awaiting confirmation, schema changes; longest waiting first. Open ones only by default; a resolved one is still read by its ID.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
         "slot": {
           "type": "string",
-          "description": "Only the items of this slot."
+          "description": "Only this slot."
         },
         "type": {
           "type": "string",
@@ -504,7 +497,7 @@
             "schema_change",
             "deletion"
           ],
-          "description": "Only one type: `conflict` or `awaiting_confirmation`. Also `schema_change`."
+          "description": "Only this type."
         },
         "status": {
           "type": "string",
@@ -514,27 +507,84 @@
             "superseded",
             "all"
           ],
-          "description": "`open` (default, not resolved yet), `resolved`, `superseded` or `all`."
+          "description": "`open` (default), `resolved`, `superseded` or `all`."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 200,
-          "description": "How many to return. Default 20, at most 200."
+          "description": "Default 20."
         },
         "cursor": {
           "type": "string",
-          "description": "The `next_cursor` of the previous page, passed back unchanged for the next page. Never construct one; do not pass it again after changing the request."
+          "description": "The last page's `next_cursor`, as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+          "description": "Task label, the same across its calls; never the user's words or data."
         }
-      },
-      "additionalProperties": false
+      }
     },
     "annotations": {
       "title": "See what is waiting for this user's decision",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "pending_show",
+    "title": "See one item waiting for this user's decision",
+    "description": "Shows one pending item.\nUse for: looking at an item before resolving it.\nEffect: Read-only.\nReturns: current value, proposal or candidates, what would change, how this connection can resolve it, `item_ver`; once resolved, how, when, by whom, in which #n.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The item (`pi_…`)."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, the same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "title": "See one item waiting for this user's decision",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "deletion_preview",
+    "title": "Preview what deleting things this user said would remove",
+    "description": "Previews what deleting some source data would remove; deletes nothing.\nUse for: the user wants to forget some of what they said.\nEffect: Read-only.\nReturns: what would go and be recomputed, the sources left supporting nothing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Source IDs (`s_…`) of one slot."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, the same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "sources"
+      ]
+    },
+    "annotations": {
+      "title": "Preview what deleting things this user said would remove",
       "readOnlyHint": true,
       "destructiveHint": false,
       "openWorldHint": false

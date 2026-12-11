@@ -3,77 +3,47 @@
 // review (update them with `pnpm exec vitest run packages/server/src/mcp/prompts.test.ts -u`);
 // the slot list's limits; and what `prompts/get` refuses.
 
-import type { ListedSlot, Principal, Scope } from "@fluxvita/saveslot-service";
+import type { ListedSlot, Scope } from "@fluxvita/saveslot-service";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
-import { instructionsFor, SLOT_LIST_MAX, slotList } from "./instructions.ts";
+import {
+  INSTRUCTIONS_MAX,
+  instructionsFor,
+  instructionsHead,
+  SLOT_LIST_MAX,
+  slotList,
+} from "./instructions.ts";
 import type { ToolName } from "./names.ts";
 import { type PromptCaller, promptGet, promptList, WHAT_MAX } from "./prompts.ts";
-import { SCHEMA_DRAFT } from "./texts.ts";
-import { toolsFor } from "./tools.ts";
+import { INSTRUCTIONS } from "./texts.ts";
+import { describe as describeTool, toolsFor } from "./tools.ts";
+
+/** The routing table's first entry: present when the table is, whole or cut. */
+const ROUTING_FIRST = INSTRUCTIONS.routing.entries[0]?.text ?? "";
+
+/** The tools listed to a connection with these scopes, where a provider is configured or not. */
+const listedFor = (scopes: readonly Scope[], linked = false): ReadonlySet<ToolName> =>
+  new Set<ToolName>(
+    toolsFor(
+      { kind: "connection", actor: `ci_${"0".repeat(26)}`, scopes, visibility: { kind: "all" } },
+      { linked },
+    ).map((t) => t.name),
+  );
 
 /**
  * The tools of this version for the default scopes (read, write, schema), read and write only,
- * read only, and every tool.
+ * read only, read and schema, and every scope; with a provider of linked tables configured too.
  */
 const TOOLSETS = {
-  default: [
-    "saveslot_catalog",
-    "saveslot_query",
-    "saveslot_history",
-    "saveslot_pending",
-    "saveslot_write",
-    "saveslot_resolve",
-    "saveslot_schema_draft",
-  ],
-  readWrite: [
-    "saveslot_catalog",
-    "saveslot_query",
-    "saveslot_history",
-    "saveslot_pending",
-    "saveslot_write",
-    "saveslot_resolve",
-  ],
-  readOnly: ["saveslot_catalog", "saveslot_query", "saveslot_history", "saveslot_pending"],
-  readSchema: [
-    "saveslot_catalog",
-    "saveslot_query",
-    "saveslot_history",
-    "saveslot_pending",
-    "saveslot_schema_draft",
-  ],
-  every: [
-    "saveslot_catalog",
-    "saveslot_query",
-    "saveslot_sql",
-    "saveslot_history",
-    "saveslot_sources",
-    "saveslot_pending",
-    "saveslot_write",
-    "saveslot_resolve",
-    "saveslot_schema_draft",
-    "saveslot_delete",
-  ],
-  // The default scopes where a provider of linked tables is configured.
-  defaultLinked: [
-    "saveslot_catalog",
-    "saveslot_query",
-    "saveslot_history",
-    "saveslot_pending",
-    "saveslot_write",
-    "saveslot_resolve",
-    "saveslot_schema_draft",
-    "saveslot_channels",
-  ],
-  readOnlyLinked: [
-    "saveslot_catalog",
-    "saveslot_query",
-    "saveslot_history",
-    "saveslot_pending",
-    "saveslot_channels",
-  ],
-} as const satisfies Record<string, readonly ToolName[]>;
-const tools = (k: keyof typeof TOOLSETS) => new Set<ToolName>(TOOLSETS[k]);
+  default: listedFor(["saveslot.read", "saveslot.write", "saveslot.schema"]),
+  readWrite: listedFor(["saveslot.read", "saveslot.write"]),
+  readOnly: listedFor(["saveslot.read"]),
+  readSchema: listedFor(["saveslot.read", "saveslot.schema"]),
+  every: listedFor(["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"]),
+  defaultLinked: listedFor(["saveslot.read", "saveslot.write", "saveslot.schema"], true),
+  readOnlyLinked: listedFor(["saveslot.read"], true),
+} as const satisfies Record<string, ReadonlySet<ToolName>>;
+const tools = (k: keyof typeof TOOLSETS) => TOOLSETS[k];
 
 const TWO: readonly ListedSlot[] = [
   { name: "ledger", tables: 2, byUser: true },
@@ -87,11 +57,7 @@ const MIXED: readonly ListedSlot[] = [
 
 const golden = (file: string) => `./__golden__/${file}`;
 
-/**
- * The tools a connection is offered for each of the 16 combinations of scopes. `saveslot_delete`
- * is not offered in this version, but `instructions` already has its paragraph, so it is counted
- * whenever `saveslot.delete` is in the combination: the limits hold for the longest text.
- */
+/** The tools a connection is offered for each of the 16 combinations of scopes. */
 const SCOPES: readonly Scope[] = [
   "saveslot.read",
   "saveslot.write",
@@ -99,19 +65,14 @@ const SCOPES: readonly Scope[] = [
   "saveslot.delete",
 ];
 const scopeCombinations = (): { label: string; listed: ReadonlySet<ToolName> }[] =>
-  // With and without a provider of linked tables configured (saveslot_channels listed or not).
+  // With and without a provider of linked tables configured (channel_list listed or not).
   [false, true].flatMap((linked) =>
     Array.from({ length: 1 << SCOPES.length }, (_, mask) => {
       const scopes = SCOPES.filter((_, i) => (mask & (1 << i)) !== 0);
-      const principal: Principal = {
-        kind: "connection",
-        actor: `ci_${"0".repeat(26)}`,
-        scopes,
-        visibility: { kind: "all" },
+      return {
+        label: `${scopes.join("+") || "none"}${linked ? " (linked)" : ""}`,
+        listed: listedFor(scopes, linked),
       };
-      const listed = new Set<ToolName>(toolsFor(principal, { linked }).map((t) => t.name));
-      if (scopes.includes("saveslot.delete")) listed.add("saveslot_delete");
-      return { label: `${scopes.join("+") || "none"}${linked ? " (linked)" : ""}`, listed };
     }),
   );
 
@@ -147,16 +108,16 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     await expect(text).toMatchFileSnapshot(golden(file));
   });
 
-  it("the connected-sources guidance only with saveslot_channels, the slot part only with saveslot_schema_draft and every slot (05 §9)", () => {
-    const guidance = "Connected sources (saveslot_channels):";
-    const unconnected = "When an unconnected source would help";
+  it("the connected-sources guidance only with channel_list, the slot part only with slot_change and every slot (05 §9)", () => {
+    const guidance = "Connected sources:";
+    const unconnected = "Name a few unconnected sources that would help";
     const linked = instructionsFor(tools("defaultLinked"), TWO, { scoped: false });
     expect(linked).toContain(guidance);
     expect(linked).toContain(unconnected);
     const plain = instructionsFor(tools("default"), TWO, { scoped: false });
     expect(plain).not.toContain(guidance);
     expect(plain).not.toContain(unconnected);
-    // Without saveslot_schema_draft, or with a range of some slots: no taking a source into a slot.
+    // Without slot_change, or with a range of some slots: no taking a source into a slot.
     const readOnly = instructionsFor(tools("readOnlyLinked"), TWO, { scoped: false });
     expect(readOnly).not.toContain(guidance);
     expect(readOnly).toContain(unconnected);
@@ -176,7 +137,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     const lines = list.split("\n");
     const shown = lines.length - 2;
     expect(lines.at(-1)).toBe(
-      `${many.length - shown} more slots are not listed; see them with saveslot_catalog.`,
+      `${many.length - shown} more slots are not listed; see them with slot_list.`,
     );
     expect(list).not.toContain("abbb");
     await expect(list).toMatchFileSnapshot(golden("instructions-slot-list-cut.txt"));
@@ -222,42 +183,102 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     expect(over).toEqual([]);
   });
 
-  it("first 512 characters hold the full overview and when-to-read paragraphs under every combination of scopes (05 §4.3, §9)", () => {
+  it("the slot list's cap is what the longest text without it leaves of 4,096, at least 400 (05 §9 «The slot list» 3)", () => {
+    let longest = 0;
+    let routingCut = 0;
+    for (const { listed } of scopeCombinations()) {
+      for (const scoped of [false, true]) {
+        // Whole, the routing table not cut: what it would leave the list.
+        const whole = instructionsHead(listed, { scoped, listAtLeast: 0 });
+        // The list's own line break counts with the head.
+        longest = Math.max(longest, Array.from(whole.join("\n")).length + 1);
+        const head = instructionsHead(listed, { scoped });
+        expect(Array.from(head.join("\n")).length + 1).toBeLessThanOrEqual(
+          INSTRUCTIONS_MAX - SLOT_LIST_MAX,
+        );
+        if (!head.some((l) => l.startsWith(`Tools: ${ROUTING_FIRST}`))) routingCut++;
+      }
+    }
+    expect(SLOT_LIST_MAX).toBeGreaterThanOrEqual(400);
+    // The cap written in the code is the one worked out; where it is the least, 400, the routing
+    // table is cut instead for the texts that would leave less (05 §9).
+    expect(Math.max(400, INSTRUCTIONS_MAX - longest)).toBe(SLOT_LIST_MAX);
+    // The routing table is cut only where it must be, never for the default scopes.
+    expect(routingCut).toBeLessThan(scopeCombinations().length * 2);
+    const head = instructionsHead(tools("default"), { scoped: false });
+    expect(head.find((l) => l.startsWith("Tools:"))).toContain("pending_list, pending_show");
+  });
+
+  it("no rule is dropped: each credential has R1, R3, R7 and R8, and one that can write R2, R4, R5 and R6 (05 §9)", () => {
+    for (const { label, listed } of scopeCombinations()) {
+      if (!listed.has("slot_list")) continue;
+      for (const scoped of [false, true]) {
+        const lines = instructionsHead(listed, { scoped });
+        const rules = lines.map((l) => /^(R\d)\. /.exec(l)?.[1]).filter((r) => r !== undefined);
+        const at = `${label} scoped=${String(scoped)}`;
+        expect(rules, at).toEqual(
+          listed.has("record_write")
+            ? ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"]
+            : ["R1", "R3", "R7", "R8"],
+        );
+        // In place of R2, R4, R5 and R6, what this connection cannot do.
+        if (!listed.has("record_write")) {
+          expect(lines.join("\n"), at).toMatch(
+            /This connection (can only read|cannot write to the tables)/,
+          );
+        }
+        // The gate before what has no confirmation after it, for each tool that has one.
+        const r3 = lines.find((l) => l.startsWith("R3. ")) ?? "";
+        expect(r3.includes("Creating a slot"), at).toBe(listed.has("slot_create") && !scoped);
+        expect(r3.includes("Submit a slot change"), at).toBe(listed.has("slot_change"));
+        expect(r3.includes("Delete only once they agree"), at).toBe(listed.has("deletion_apply"));
+        expect(r3.includes("Cancel a deletion only when they ask".toLowerCase()), at).toBe(
+          listed.has("pending_resolve"),
+        );
+      }
+    }
+  });
+
+  it("first 512 characters hold the opening, which stands on its own, under every combination of scopes (05 §4.3, §9)", () => {
     for (const { label, listed } of scopeCombinations()) {
       for (const scoped of [false, true]) {
         const lines = instructionsFor(listed, TWO, { scoped }).split("\n");
         const at = `${label} scoped=${String(scoped)}`;
-        // What the two lines are, not only where they sit, so an inserted or reordered line fails.
-        expect(lines[0], at).toMatch(/^saveslot is this user's long-term record:/);
-        expect(lines[1], at).toMatch(/^When to read:/);
-        const opening = lines.slice(0, 2).join("\n");
-        expect(Array.from(opening).length, at).toBeLessThanOrEqual(512);
-        expect(opening.length, at).toBeLessThanOrEqual(512);
+        // What the line is, not only where it sits, so an inserted or reordered line fails.
+        expect(lines[0], at).toMatch(/^saveslot is this user's long-term record, shared by all/);
+        expect(lines[0], at).toContain("check saveslot first");
+        expect(lines[1], at).toMatch(/^Terms: /);
+        expect(Array.from(lines[0] ?? "").length, at).toBeLessThanOrEqual(512);
+        expect((lines[0] ?? "").length, at).toBeLessThanOrEqual(512);
       }
     }
   });
 
   it("every credential is told to use saveslot in a shared conversation only when asked, and one that can write to say what it recorded (05 §9)", () => {
-    // Only the host knows who can read the replies, so the line goes to every credential.
+    // Only the host knows who can read the replies, so the rule goes to every credential.
     const shared =
-      "When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when the user asks for it there";
-    const said = "After a write, end your reply with one line saying what you recorded";
+      "R1. Where others can read your replies (group chat, channel, meeting, shared document or screen), use saveslot only when the user asks there";
+    const said = "End the reply with what you recorded, so they can change or undo it.";
     for (const { label, listed } of scopeCombinations()) {
+      if (!listed.has("slot_list")) continue;
       for (const scoped of [false, true]) {
         const text = instructionsFor(listed, TWO, { scoped });
         const at = `${label} scoped=${String(scoped)}`;
-        expect(text.split("\n")[2]?.startsWith(shared), at).toBe(true);
-        expect(text.includes(said), at).toBe(listed.has("saveslot_write"));
+        expect(
+          text.split("\n").some((l) => l.startsWith(shared)),
+          at,
+        ).toBe(true);
+        expect(text.includes(said), at).toBe(listed.has("record_write"));
       }
     }
   });
 
   it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {
-    const rule = "Revoke only records the user names one by one, after they confirm the list";
-    const bulk = "asked to remove everything or many records, do not use saveslot_write";
+    const rule = "R5. Revoke only records the user names one by one and confirms";
+    const bulk = "say there is no bulk delete";
     // Listing a whole table and taking one "revoke these" per table empties everything in a few
     // replies, so a whole-table list is said not to be naming.
-    const wholeTable = "a whole table listed is not naming them";
+    const wholeTable = "listing a whole table is not naming";
     for (const set of ["default", "readWrite", "every"] as const) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(tools(set), TWO, { scoped });
@@ -271,7 +292,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).not.toContain("Revoke only");
         expect(text).not.toContain("bulk delete");
-        expect(text).not.toContain("not naming them");
+        expect(text).not.toContain("not naming");
       }
     }
   });
@@ -288,7 +309,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     expect(list.split("\n").slice(1)).toEqual([
       "alpha: 1 table",
       "zeta: 0 tables",
-      "1 more slot is not listed; see it with saveslot_catalog.",
+      "1 more slot is not listed; see it with slot_list.",
     ]);
   });
 
@@ -389,7 +410,7 @@ describe("prompts: the list and each message (golden)", () => {
 });
 
 describe("prompts/get: what it refuses", () => {
-  it("a prompt not listed (track without saveslot_schema_draft), or no prompt at all", async () => {
+  it("a prompt not listed (track without slot_create), or no prompt at all", async () => {
     expect(await refusal(promptGet("track", {}, caller("readWrite")))).toBe(
       "-32602: Unknown prompt",
     );
@@ -472,43 +493,50 @@ describe("the slot list: the user's own slots before those a connection created"
   });
 });
 
-describe("what counts as the user's agreement to a new slot (05 §4.3 «Exception one», 10-evals 5f, 5g, 5h)", () => {
-  const readAndSchema = new Set<ToolName>([...TOOLSETS.readOnly, "saveslot_schema_draft"]);
+describe("what counts as the user's agreement to a new slot (05 §4.3 «The division of labor between `instructions` and tool descriptions», 10-evals 5f, 5g, 5h)", () => {
+  // R3 names the two cases only; what is not one of them (a draft the agent wrote, a template it
+  // chose or inferred, one the user only named) the description's Precondition: says, below.
   const EMPTY =
-    "When they ask outright for an empty slot, or picked a template and saw its tables, that is their agreement: create it and say what you made.";
-  const DRAFT = "A template you chose or they only named is a draft.";
+    "(an empty slot asked for outright, or a template they picked and saw the tables of, is agreement; then say what was made)";
 
   it("an empty slot the user asked for, and a template they picked and saw the tables of, are created without asking again; any other draft is shown first", () => {
     for (const slots of [TWO, []]) {
-      const text = instructionsFor(readAndSchema, slots, { scoped: false });
-      // The two cases and the gate that stays, in one paragraph and in this order.
-      const gate = text.indexOf("submit it with saveslot_schema_draft only after they agree");
+      const text = instructionsFor(tools("readSchema"), slots, { scoped: false });
+      // The gate that stays, then the two cases, in one rule and in this order.
+      const gate = text.indexOf(
+        "Creating a slot: show the draft (tables, fields, units), submit once they agree",
+      );
       expect(gate).toBeGreaterThan(-1);
       expect(text.indexOf(EMPTY)).toBeGreaterThan(gate);
-      expect(text.indexOf(DRAFT)).toBeGreaterThan(text.indexOf(EMPTY));
+      expect(text.indexOf("it takes effect at once")).toBeGreaterThan(text.indexOf(EMPTY));
     }
   });
 
   it("the narrowing is only for creating a slot: the sentence on changing a slot still asks first", () => {
-    const text = instructionsFor(readAndSchema, TWO, { scoped: false });
-    expect(text).toContain(
-      "Submit a slot change that takes effect at once (such as a new table) only after the user agrees.",
-    );
+    const text = instructionsFor(tools("readSchema"), TWO, { scoped: false });
+    expect(text).toContain("Submit a slot change that takes effect at once only after they agree.");
   });
 
   it("the description keeps the requirement to show the draft first, and names the two cases and what is not one of them", () => {
-    const description = SCHEMA_DRAFT.description.join("\n");
-    expect(description).toContain("and call it only after they agree");
+    const listed = tools("readSchema");
+    const create = toolsFor(
+      {
+        kind: "connection",
+        actor: `ci_${"0".repeat(26)}`,
+        scopes: ["saveslot.read", "saveslot.schema"],
+        visibility: { kind: "all" },
+      },
+      { linked: false },
+    ).find((t) => t.name === "slot_create");
+    expect(create).toBeDefined();
+    const description = create === undefined ? "" : describeTool(create, listed).description;
     expect(description).toContain(
-      "an empty slot the user asked for outright, and a template the user picked and was shown the tables of where they picked it",
-    );
-    expect(description).toContain(
-      "A draft you wrote, a template you chose or inferred, a template the user only named, and a change to an existing slot are not those cases.",
+      "Precondition: the user has seen the tables, fields and units and agreed, or picked a template and saw its tables there, or asks outright for an empty slot; not one you chose or they only named.",
     );
   });
 
   it("a user with no slots is told the same in the line that stands in for the list", () => {
-    const text = instructionsFor(readAndSchema, [], { scoped: false });
+    const text = instructionsFor(tools("readSchema"), [], { scoped: false });
     expect(text).toContain(
       "An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.",
     );
@@ -517,11 +545,13 @@ describe("what counts as the user's agreement to a new slot (05 §4.3 «Exceptio
 
 describe("the gate before a slot is created", () => {
   it("is given to a credential that can create a slot without writing, slots or none", () => {
-    const readAndSchema = new Set<ToolName>([...TOOLSETS.readOnly, "saveslot_schema_draft"]);
     for (const slots of [TWO, []]) {
-      expect(instructionsFor(readAndSchema, slots, { scoped: false })).toContain(
-        "submit it with saveslot_schema_draft only after they agree",
+      const text = instructionsFor(tools("readSchema"), slots, { scoped: false });
+      expect(text).toContain(
+        "Creating a slot: show the draft (tables, fields, units), submit once they agree",
       );
+      if (slots.length === 0)
+        expect(text).toContain("submit it with slot_create only after they agree");
     }
   });
 });

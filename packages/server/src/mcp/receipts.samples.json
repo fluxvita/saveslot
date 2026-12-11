@@ -1,6 +1,6 @@
 {
   "write-saved-rounded-zone": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -59,7 +59,7 @@
     }
   },
   "write-unit-converted": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -109,7 +109,7 @@
     }
   },
   "write-new-entity-time-truncated": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -242,7 +242,7 @@
     }
   },
   "write-new-entity-existing-keys": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -294,7 +294,7 @@
     }
   },
   "write-partly-candidate": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "pending",
       "sv": 1,
@@ -354,7 +354,7 @@
     }
   },
   "write-candidate-merged": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "pending",
       "sv": 1,
@@ -407,7 +407,7 @@
     }
   },
   "write-undo-skipped": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -444,7 +444,7 @@
     }
   },
   "write-undo-include-later": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "pending",
       "sv": 1,
@@ -511,7 +511,7 @@
     }
   },
   "write-fallback-refreshed": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -562,7 +562,7 @@
     }
   },
   "resolve-item-ver-fallback": {
-    "tool": "saveslot_resolve",
+    "tool": "pending_resolve",
     "result": {
       "id": "pi_N2934AW8J0N7FG5X",
       "type": "conflict",
@@ -579,7 +579,7 @@
     }
   },
   "write-warnings-46-same": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -1515,7 +1515,7 @@
     }
   },
   "write-warnings-rounded-differ": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -1618,7 +1618,7 @@
     }
   },
   "resolve-take-previous": {
-    "tool": "saveslot_resolve",
+    "tool": "pending_resolve",
     "result": {
       "id": "pi_0000000000000014",
       "type": "conflict",
@@ -1679,7 +1679,7 @@
     }
   },
   "write-resolved-next-change": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -1733,7 +1733,7 @@
     }
   },
   "write-resolved-given-end-next": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -1787,7 +1787,7 @@
     }
   },
   "write-resolved-from-now": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -1848,7 +1848,7 @@
     }
   },
   "write-resolved-corrected": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -1895,7 +1895,7 @@
     }
   },
   "write-resolved-exact-fill": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -1982,7 +1982,7 @@
     }
   },
   "write-resolved-open-filled": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2063,7 +2063,7 @@
     }
   },
   "write-merged": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "pending",
       "sv": 1,
@@ -2164,7 +2164,7 @@
     }
   },
   "write-evidence-unreferenced": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2220,7 +2220,7 @@
     }
   },
   "write-clock-behind": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2262,7 +2262,7 @@
     }
   },
   "write-superseded-multi-segment": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2315,7 +2315,7 @@
     }
   },
   "resolve-schema-confirm": {
-    "tool": "saveslot_resolve",
+    "tool": "pending_resolve",
     "result": {
       "id": "pi_E9R8CQJEMGWJEQ9Y",
       "type": "schema_change",
@@ -2329,7 +2329,7 @@
     }
   },
   "resolve-schema-confirm-renamed": {
-    "tool": "saveslot_resolve",
+    "tool": "pending_resolve",
     "result": {
       "id": "pi_E9R8CQJEMGWJEQ9Y",
       "type": "schema_change",
@@ -2344,7 +2344,7 @@
     }
   },
   "resolve-schema-reject": {
-    "tool": "saveslot_resolve",
+    "tool": "pending_resolve",
     "result": {
       "id": "pi_W5VPWBFNKM2T6KFF",
       "type": "schema_change",
@@ -2357,7 +2357,7 @@
     }
   },
   "write-premises-declared": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2415,7 +2415,7 @@
     }
   },
   "write-premises-restated-cleared": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2460,7 +2460,7 @@
     }
   },
   "write-premise-affected": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2527,7 +2527,7 @@
     }
   },
   "write-premise-affected-matched": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2561,7 +2561,7 @@
     }
   },
   "write-by-key-created-unchanged": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2622,7 +2622,7 @@
     }
   },
   "write-by-key-nothing": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2661,7 +2661,7 @@
     }
   },
   "write-by-key-op-evidence": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2706,7 +2706,7 @@
     }
   },
   "write-by-key-replay": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2757,7 +2757,7 @@
     }
   },
   "write-by-key-pending": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "pending",
       "sv": 1,
@@ -2832,7 +2832,7 @@
     }
   },
   "write-by-key-skipped": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2900,7 +2900,7 @@
     }
   },
   "write-schema-updated": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -2941,7 +2941,7 @@
     }
   },
   "delete-receipt": {
-    "tool": "saveslot_delete",
+    "tool": "deletion_apply",
     "result": {
       "deletion": {
         "id": "pi_F38YE5M7R9GNBPNQ",
@@ -2985,7 +2985,7 @@
     }
   },
   "delete-receipt-replayed": {
-    "tool": "saveslot_delete",
+    "tool": "deletion_apply",
     "result": {
       "deletion": {
         "id": "pi_F38YE5M7R9GNBPNQ",
@@ -3028,7 +3028,7 @@
     }
   },
   "resolve-deletion-cancel": {
-    "tool": "saveslot_resolve",
+    "tool": "pending_resolve",
     "result": {
       "id": "pi_HEFEJKBR0GCSJHGK",
       "type": "deletion",
@@ -3062,7 +3062,7 @@
     }
   },
   "resolve-deletion-cancel-replayed": {
-    "tool": "saveslot_resolve",
+    "tool": "pending_resolve",
     "result": {
       "id": "pi_HEFEJKBR0GCSJHGK",
       "type": "deletion",
