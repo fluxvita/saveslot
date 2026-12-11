@@ -13,6 +13,7 @@ import { ALL_TOOLS, commandOf, renderAgentRules, TOOL_NAMES } from "@fluxvita/sa
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CURRENT_OPTIONS, NO_TOOL, OLD_SPELLINGS, run, TAKES_YES } from "./run.ts";
 import { TEXTS } from "./texts.ts";
+import { TOOL_HELP } from "./tool-help.ts";
 
 const TOKEN = `slt_${"A".repeat(43)}`;
 const SESSION = `sls_${"S".repeat(43)}`;
@@ -517,5 +518,35 @@ describe("slot definition and slot change (06 §4.3)", () => {
     expect(r.out).toContain(TEXTS.changeAwaits);
     expect(r.out).toContain("pi_8VEZWJ3J7BMKMXTV");
     expect((await cli(["slot", "change"])).code).toBe(2);
+  });
+});
+
+describe("a tool's command, --help (06 §3.5)", () => {
+  const withTool = TOOL_NAMES.map((t) => commandOf(t).slice("saveslot ".length));
+
+  it("every command that is a tool's has the tool description's fixed lines", () => {
+    expect(Object.keys(TOOL_HELP).sort()).toEqual([...withTool].sort());
+    const effects =
+      /^Effect: (Read-only\.|Takes effect at once|Handles a pending item|Some changes take effect|Deletes permanently)/;
+    for (const [c, lines] of Object.entries(TOOL_HELP)) {
+      expect(lines[1], c).toMatch(/^Use for: /);
+      expect(lines[2], c).toMatch(effects);
+      const pre = lines[3]?.startsWith("Precondition: ") === true;
+      expect(pre, c).toBe(["slot create", "slot change", "deletion apply"].includes(c));
+      expect(lines[pre ? 4 : 3], c).toMatch(/^Returns: /);
+      expect(lines.length - (pre ? 5 : 4), c).toBeLessThanOrEqual(3);
+      // The tools named as commands.
+      expect(lines.join("\n"), c).not.toMatch(new RegExp(`\\b(${TOOL_NAMES.join("|")})\\b`));
+    }
+  });
+
+  it("saveslot record read --help: the group's lines, then each command's fixed lines", async () => {
+    const r = await cli(["record", "read", "--help"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("  record read <table>");
+    expect(r.out).toContain("saveslot record read:\n    Reads rows of one table.\n    Use for: ");
+    expect(r.out).toContain("saveslot record write:\n");
+    expect(r.out).toContain("Not for: totals, joins → saveslot record sql");
+    expect(r.out).not.toContain("saveslot slot list:");
   });
 });
