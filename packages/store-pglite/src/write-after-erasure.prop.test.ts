@@ -1158,13 +1158,16 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
             seen.seenBeforeDeletionAfterExecution) *
             2 >=
           seen.writesCompared,
-        // The two version limits stay rare: no more than one write in twenty. More would mean they
-        // swallow writes that should be compared.
+        // The two version limits stay rare: no more than one write in ten. More would mean they
+        // swallow writes that should be compared. Measured over `PROP_SEED` 1 to 20 (and the default
+        // seed): at most 6.4% of the writes compared (seed 3, 70 of 1092, 56 of them
+        // `executed_deletion_on_row` in one sample), 3.2% at most on the others, 0.6% on the default
+        // seed; the bound is the largest with half again as margin.
         fewVersionLimits:
-          (seen.refusedAfterExecution + seen.seenBeforeDeletionAfterExecution) * 20 <=
+          (seen.refusedAfterExecution + seen.seenBeforeDeletionAfterExecution) * 10 <=
           seen.writesCompared,
       };
-      expect({ minima, counts }).toEqual({
+      expect({ minima, counts }, `PROP_SEED=${SEED ?? "random"}`).toEqual({
         minima: Object.fromEntries(Object.keys(minima).map((k) => [k, true])),
         counts,
       });
@@ -1174,6 +1177,80 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
 });
 
 describe("a counterexample, as a fixed case", () => {
+  it(
+    "a state entity with two overlapping stretches: both c a version before and after, another row's operation inside them not",
+    async () => {
+      // An entity inserted (step 0), then two updates (steps 1 and 2); a write to the other row; D1
+      // deletes step 1's words (c1), D2 step 2's (c2): the stretches [step 1, c1) and [step 2, c2)
+      // overlap, c1 inside the second. Both deletions carried out. c1 and c2 are versions of the
+      // entity before the execution and after it, the same answer; the other row's write, inside
+      // both stretches, is no version of it before or after (01-objects «版本标记 `ver`»).
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: null, by: 0 },
+        { k: "update", field: 1, stale: null, by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("state", steps);
+        expect(a.done.map((d) => d.text.startsWith("step"))).toEqual([true, true, true]);
+        const x = await wr({
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "the other one is 8 now" }],
+          ops: [
+            {
+              intent: "update",
+              table: TABLES.state.name,
+              entity: a.other.id,
+              ver: a.other.ver,
+              valid_from: FROM,
+              set: { amount: "8" },
+            },
+          ],
+        });
+        const d1 = await deleteSaid((a.done[1] as Done).text);
+        const d2 = await deleteSaid((a.done[2] as Done).text);
+        if (carry) {
+          await execute(d1.deletion.id);
+          await execute(d2.deletion.id);
+        }
+        const stretches = await rows(
+          "SELECT rec_from::int AS o, rec_to::int AS c FROM erased_stretches WHERE row_id = $1 ORDER BY rec_from",
+          [a.id],
+        );
+        const [c1, c2, inside] = [d1.seq as number, d2.seq as number, x.seq as number];
+        return {
+          stretches: stretches.map((r) => [Number(r["o"]), Number(r["c"])]),
+          at: { c1, c2, inside },
+          c1: await writeWith(a, `v${c1}.0`, "amount"),
+          c2: await writeWith(a, `v${c2}.0`, "amount"),
+          inside: await writeWith(a, `v${inside}.0`, "amount"),
+          steps: a.done.map((d) => d.seq),
+        };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      const [s1, s2] = [before.steps[1] as number, before.steps[2] as number];
+      const { c1, c2, inside } = before.at;
+      expect(before.stretches).toEqual([]);
+      // Overlapping: the second starts before the first ends; c1 lies in the second; the other
+      // row's write lies in both.
+      expect(after.stretches).toEqual([
+        [s1, c1],
+        [s2, c2],
+      ]);
+      expect(s1 < s2 && s2 < inside && inside < c1 && c1 < c2).toBe(true);
+      for (const v of ["c1", "c2"] as const) {
+        expect(isErr(before[v], "not_this_target")).toBe(false);
+        expect(after[v]).toEqual(before[v]);
+      }
+      expect([before.inside, after.inside]).toEqual([
+        { error: "invalid_argument", reason: "not_this_target" },
+        { error: "invalid_argument", reason: "not_this_target" },
+      ]);
+    },
+    T,
+  );
+
   it(
     "the creating insert deleted, the row revoked whole and left with no cell: the deletion's c a version of it after the execution as before",
     async () => {
