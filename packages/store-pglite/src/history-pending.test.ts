@@ -1546,3 +1546,153 @@ describe("a revoke that missed sources_changed deletions, one listing the other'
     T,
   );
 });
+
+// A revoke on a row an operation of which a pending deletion's replay judged again: judging a
+// revoke does not take the re-judged operation in, so it is refused as a write is (07-scope-v1
+// §3.4). #10 0 from 09-01; #20 1 from 10-01 to the next change (S20); #30 the same, its evidence
+// pointed at (a corroboration); #40 5 from 12-01 to the next change. Deleting S20 (pending) only
+// swaps the giver (`sources_changed`): #30 now gives the value. A revoke over 10-10..10-20 with
+// #20's version.
+describe("a revoke on a row an operation of which a pending deletion's replay judged again", () => {
+  it(
+    "refused, the deletion named",
+    async () => {
+      const a = await w("S10 zero from September", [
+        { intent: "insert", table: "budget", set: { amount: "0" }, valid_from: "2026-09-01" },
+      ]);
+      const e = a.ops[0].target.entity as string;
+      const set = (words: string, ver: string, amount: string, from: string, again = false) =>
+        w(words, [
+          {
+            intent: "update",
+            table: "budget",
+            entity: e,
+            ver,
+            set: { amount },
+            valid_from: from,
+            ...(again ? { evidence_by_field: { amount: [0] } } : {}),
+          },
+        ]);
+      const b = await set("S20 one from October", a.ops[0].ver, "1", "2026-10-01");
+      const c = await set("S30 one indeed", b.ops[0].ver, "1", "2026-10-01", true);
+      expect(c.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["corroborated"]);
+      await set("S40 five from December", b.ops[0].ver, "5", "2026-12-01");
+      const d = await deleteSource("S20 one from October");
+      const outcome = await s.store.read(async (tx) =>
+        (
+          await tx.query<{ body: string }>(
+            "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'",
+            [d.seq],
+          )
+        ).rows.map((x) => JSON.parse(x.body).outcome),
+      );
+      expect(outcome).toEqual(["sources_changed"]);
+      const out = await w("not for mid October", [
+        {
+          intent: "revoke",
+          table: "budget",
+          entity: e,
+          ver: b.ops[0].ver,
+          valid_from: "2026-10-10",
+          valid_to: "2026-10-20",
+        },
+      ]).then(
+        (x: Any) => x.ops[0].fields,
+        (x: Any) => ({ code: x.code, detail: x.detail }),
+      );
+      expect(out).toEqual({
+        code: "internal",
+        detail: { reason: "not_implemented", param: "ops/0/ver", deletions: [d.deletion.id] },
+      });
+    },
+    T,
+  );
+});
+
+// The all-`sources_changed` history above, with two notes after the corroborations (the second
+// over 2027-01-05..2027-01-10), the revoke sent with the first note's version. Once D2 is carried
+// out, D1's existence block it listed is cleared: where D1 changed existence can no longer be told,
+// and the revoke is refused all the same (07-scope-v1 §3.4): the answer does not get wider across
+// the execution.
+describe("a revoke that missed a deletion whose existence record a carried-out deletion cleared", () => {
+  for (const carried of [[], ["D2"], ["D2", "D1"]] as const)
+    it(
+      `refused, ${carried.length === 0 ? "both pending" : `${carried.join(" then ")} carried out`}`,
+      async () => {
+        const a = await w("S1 one from October", [
+          { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
+        ]);
+        const e = a.ops[0].target.entity as string;
+        const r = await w("gone from December", [
+          {
+            intent: "revoke",
+            table: "budget",
+            entity: e,
+            ver: a.ops[0].ver,
+            valid_from: "2026-12-01",
+          },
+        ]);
+        const set = (
+          words: string,
+          ver: string,
+          s: Record<string, string>,
+          from: string,
+          to?: string,
+          again = false,
+        ) =>
+          w(words, [
+            {
+              intent: "update",
+              table: "budget",
+              entity: e,
+              ver,
+              set: s,
+              valid_from: from,
+              ...(to !== undefined ? { valid_to: to } : {}),
+              ...(again ? { evidence_by_field: { amount: [0] } } : {}),
+            },
+          ]);
+        const c = await set(
+          "S4 three from mid December",
+          r.ops[0].ver,
+          { amount: "3" },
+          "2026-12-10",
+        );
+        await set("S5 three indeed", c.ops[0].ver, { amount: "3" }, "2026-12-10", undefined, true);
+        const b = await set(
+          "S3 two in November",
+          c.ops[0].ver,
+          { amount: "2" },
+          "2026-11-01",
+          "2026-11-20",
+        );
+        await set("S6 two indeed", b.ops[0].ver, { amount: "2" }, "2026-11-01", "2026-11-20", true);
+        const n1 = await set("a note", b.ops[0].ver, { note: "n" }, "2026-10-01");
+        await set("another note", n1.ops[0].ver, { note: "m" }, "2027-01-05", "2027-01-10");
+        const d1 = await deleteSource("S3 two in November");
+        const d2 = await deleteSource("S4 three from mid December");
+        const ids = { D1: d1.deletion.id as string, D2: d2.deletion.id as string };
+        for (const x of carried)
+          await executeDeletion(s.store, anchor, {
+            tenant: TENANT as never,
+            id: ids[x],
+            now: ctx().now,
+          });
+        const out = await w("not for mid October", [
+          {
+            intent: "revoke",
+            table: "budget",
+            entity: e,
+            ver: n1.ops[0].ver,
+            valid_from: "2026-10-10",
+            valid_to: "2026-10-20",
+          },
+        ]).then(
+          (x: Any) => x.ops[0].fields,
+          (x: Any) => ({ code: x.code, reason: x.detail?.reason, param: x.detail?.param }),
+        );
+        expect(out).toEqual({ code: "internal", reason: "not_implemented", param: "ops/0/ver" });
+      },
+      T,
+    );
+});
