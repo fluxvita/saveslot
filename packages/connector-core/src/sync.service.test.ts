@@ -1332,3 +1332,40 @@ describe("a layout that grows", () => {
     ).toEqual({ n1: "80", n2: null }); // integers come back as text
   });
 });
+
+describe("a table unsubscribed, then subscribed again into the same target", () => {
+  /** A night of 400 minutes synced by a first subscription, then taken over by a second one. */
+  async function again(correction?: number) {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const first = await subscribe(sourceAccount, slot);
+    if (correction !== undefined) {
+      const [r] = await rowsOf(`${slot}.sleep`);
+      const op = { intent: "update", row: r?.row, ver: r?.ver, set: { minutes: correction } };
+      await asUser("POST", "/v1/writes", { ops: [{ ...op, table: `${slot}.sleep` }] });
+    }
+    await core.unsubscribe("acc_ada", first.id);
+    await subscribe(sourceAccount, slot);
+    await core.idle();
+    return { token, slot };
+  }
+
+  it("a row the user corrected before is not taken away: the deletion waits", async () => {
+    const { token, slot } = await again(450);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "450" });
+    await write(core, token, [revokeOp("n1")]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "450" });
+  });
+
+  it("a row only the source changed is taken away", async () => {
+    const { token, slot } = await again();
+    await write(core, token, [nightOp("n1", { minutes: 410 })]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "410" });
+    await write(core, token, [revokeOp("n1")]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+  });
+});

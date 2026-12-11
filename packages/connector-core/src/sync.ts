@@ -1,10 +1,11 @@
 // Syncing a subscription: the records of its source table that changed after its position go into
 // its target table in the service, by source key, through the subscription's own connection.
 // A record deleted at the source revokes its row at the version the last sync wrote, or, when
-// someone other than the subscription changed the row, at the version the sync first wrote: a row
-// the user changed becomes an item for the user rather than disappearing (03-data-model
-// «按来源键写入»). A record deleted and made again before a sync revokes the deleted one's row. The position moves on only after the service took a batch; a batch sent again
-// carries the same idempotency key and is applied once.
+// someone other than a sync changed the row, at the version before that change: a row the user
+// changed becomes an item for the user rather than disappearing (03-data-model «按来源键写入»).
+// A record deleted and made again before a sync revokes the deleted one's row. The position moves
+// on only after the service took a batch; a batch sent again carries the same idempotency key and
+// is applied once.
 //
 // A record the service refuses (a value it does not take, a key it will not give) is set aside
 // with the service's reason, where the host sees it (`skipped`), and the others go on: a write
@@ -329,30 +330,35 @@ async function askForRows(
   return { taken, refused };
 }
 
-/** A row a subscription wrote: its row, the version the last sync wrote and the one the first did. */
+/** A row a subscription wrote: its row, and the version the last sync wrote. */
 interface Mapped {
   record_key: string;
   row_id: string;
   ver: string;
-  first_ver: string;
   made_seq: string | null;
 }
 
 /**
  * The version a row is revoked at. A sync's write by key answers with the row's version after it,
- * which has in it whatever the user changed before, even when the write itself changed nothing:
- * revoking at that version would take a corrected row away. So when the sync wrote the row again
- * after its first write, the row's history says whether anyone but the subscription changed it;
- * if so, the revoke is at the version the first write gave, and waits for the user.
+ * which has in it whatever the user changed before, even when the write itself changed nothing; a
+ * subscription made again into the same table answers so from its first write. Revoking at that
+ * version would take a corrected row away. So the row's history says where the first change by
+ * anyone but a sync (the account's subscriptions, now or before; the service's schema backfills
+ * aside) is, and the revoke is at the version just before it, and waits for the user. With no such
+ * change, it is at the version the last sync wrote. A subscription made by a build that recorded
+ * no connection cannot tell its writes from others', and revokes at that version too.
  */
 async function revokeVersion(
   endpoint: SaveslotEndpoint,
   token: string,
-  sub: Subscription,
+  syncs: ReadonlySet<string>,
   target: string,
   m: Mapped,
 ): Promise<string> {
-  if (m.ver === m.first_ver || sub.kernel_connection === null) return m.ver;
+  if (syncs.size === 0) return m.ver;
+  /** Its versions, newest first, and whether each was a change by someone else. */
+  const versions: { seq: string; other: boolean }[] = [];
+  let current: unknown;
   let cursor: unknown;
   do {
     const page = await callService(endpoint, token, "POST", "v1/history", {
@@ -361,18 +367,37 @@ async function revokeVersion(
       limit: 200,
       ...(cursor === undefined ? {} : { cursor }),
     });
-    const entries = Array.isArray(page["entries"]) ? page["entries"] : [];
-    for (const e of entries) {
-      const actor = isObject(e) && isObject(e["actor"]) ? e["actor"] : undefined;
-      // A schema change's backfill is the service's, not a person's.
-      if (actor?.["kind"] === "system") continue;
-      if (!(actor?.["kind"] === "connection" && actor["id"] === sub.kernel_connection)) {
-        return m.first_ver;
-      }
+    current ??= page["ver"];
+    for (const e of Array.isArray(page["entries"]) ? page["entries"] : []) {
+      if (!isObject(e)) continue;
+      const actor = isObject(e["actor"]) ? e["actor"] : undefined;
+      const sync =
+        actor?.["kind"] === "system" ||
+        (actor?.["kind"] === "connection" && syncs.has(String(actor["id"])));
+      versions.push({ seq: String(e["seq"]), other: !sync });
     }
     cursor = page["next_cursor"];
   } while (cursor !== undefined && cursor !== null);
-  return m.ver;
+  const first = versions.findLastIndex((v) => v.other);
+  if (first === -1) return m.ver;
+  // The version before it; the row's first one when someone else made the row.
+  const before = versions[first + 1] ?? versions[first];
+  // `ver` is `v<operation>.<restores>` (04-contract-types «1.2 序号与版本令牌»); an older one is the same row's.
+  const restores = /^v\d+\.(\d+)$/.exec(String(current ?? m.ver))?.[1] ?? "0";
+  return `v${before?.seq}.${restores}`;
+}
+
+/**
+ * The service connections the account's subscriptions wrote with, this one's among them; none for
+ * a subscription that recorded no connection.
+ */
+async function syncConnections(ctx: Context, sub: Subscription): Promise<ReadonlySet<string>> {
+  if (sub.kernel_connection === null) return new Set();
+  const { rows } = await ctx.db.query<{ connection: string }>(
+    `select connection from ${ctx.s}.sync_connections where account = $1`,
+    [sub.account],
+  );
+  return new Set([sub.kernel_connection, ...rows.map((r) => r.connection)]);
 }
 
 /** Syncs one subscription until it has caught up; returns the records it sent. */
@@ -410,6 +435,8 @@ export async function syncSubscription(
   }
   const sv = read["sv"];
   let position = Number(sub.position);
+  /** The connections whose writes are syncs, read at the first deletion. */
+  let syncs: ReadonlySet<string> | undefined;
   let sent = 0;
   let skipped = 0;
   for (;;) {
@@ -429,7 +456,7 @@ export async function syncSubscription(
     if (rows.length === 0) return { sent, skipped };
     const last = Number(rows.at(-1)?.seq);
     const { rows: mapped } = await ctx.db.query<Mapped>(
-      `select record_key, row_id, ver, first_ver, made_seq::text as made_seq from ${ctx.s}.row_map
+      `select record_key, row_id, ver, made_seq::text as made_seq from ${ctx.s}.row_map
        where subscription_id = $1 and record_key = any($2)`,
       [sub.id, rows.map((r) => r.record_key)],
     );
@@ -448,7 +475,8 @@ export async function syncSubscription(
       if (gone) {
         // Never synced, or already taken back: nothing to take back.
         if (!m || m.made_seq === null) continue;
-        const ver = await revokeVersion(endpoint, token, sub, target, m);
+        syncs ??= await syncConnections(ctx, sub);
+        const ver = await revokeVersion(endpoint, token, syncs, target, m);
         ops.push({ intent: "revoke", table: target, row: m.row_id, ver });
         keys.push(r.record_key);
         revoked.add(r.record_key);
@@ -500,13 +528,11 @@ export async function syncSubscription(
         const named = rowOf(result);
         if (!named) continue;
         const { row, ver } = named;
-        // The first version stays the first write's while the row is the same one.
         await tx.query(
-          `insert into ${ctx.s}.row_map (subscription_id, record_key, row_id, ver, first_ver, made_seq)
-           values ($1, $2, $3, $4, $4, $5)
+          `insert into ${ctx.s}.row_map (subscription_id, record_key, row_id, ver, made_seq)
+           values ($1, $2, $3, $4, $5)
            on conflict (subscription_id, record_key) do update set row_id = excluded.row_id, ver = excluded.ver,
-             made_seq = excluded.made_seq,
-             first_ver = case when row_map.row_id = excluded.row_id then row_map.first_ver else excluded.first_ver end`,
+             made_seq = excluded.made_seq`,
           [sub.id, key, row, ver, made],
         );
       }

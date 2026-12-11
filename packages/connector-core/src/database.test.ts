@@ -288,7 +288,7 @@ describe("migrating", () => {
 });
 
 describe("migrating to rows that know their record (version 7)", () => {
-  it("keeps each row's version as its first one, and marks a row revoked for its record's deletion", async () => {
+  it("marks a row revoked for its record's deletion, and keeps the subscriptions' connections", async () => {
     const db = pgliteDatabase(new PGlite());
     await migrate(db, "connector_core", keyed);
     await db.query(
@@ -309,8 +309,9 @@ describe("migrating to rows that know their record (version 7)", () => {
     }
     await db.query(
       `insert into connector_core.subscriptions (id, account, source_account_id, source_slot, source_table, fields,
-         target_slot, target_table, kernel_token, position, created_at)
-       values ('sub_1', 'acc_ada', 'sa_1', 'health', 'sleep', '["minutes"]', 'me', 'sleep', 't', 3, now())`,
+         target_slot, target_table, kernel_connection, kernel_token, position, created_at)
+       values ('sub_1', 'acc_ada', 'sa_1', 'health', 'sleep', '["minutes"]', 'me', 'sleep', 'kc_1', 't', 3, now()),
+              ('sub_0', 'acc_ada', 'sa_1', 'health', 'sleep', '["minutes"]', 'me', 'naps', null, 't', 0, now())`,
     );
     await asVersion6(db);
     for (const key of ["n1", "n2", "n3"]) {
@@ -323,13 +324,17 @@ describe("migrating to rows that know their record (version 7)", () => {
     expect(
       (
         await db.query(
-          "select record_key, ver, first_ver, made_seq::text as made_seq from connector_core.row_map order by record_key",
+          "select record_key, ver, made_seq::text as made_seq from connector_core.row_map order by record_key",
         )
       ).rows,
     ).toEqual([
-      { record_key: '["n1"]', ver: "v_n1", first_ver: "v_n1", made_seq: "0" },
-      { record_key: '["n2"]', ver: "v_n2", first_ver: "v_n2", made_seq: null },
-      { record_key: '["n3"]', ver: "v_n3", first_ver: "v_n3", made_seq: "0" },
+      { record_key: '["n1"]', ver: "v_n1", made_seq: "0" },
+      { record_key: '["n2"]', ver: "v_n2", made_seq: null },
+      { record_key: '["n3"]', ver: "v_n3", made_seq: "0" },
+    ]);
+    // One made by an earlier build recorded no connection.
+    expect((await db.query("select * from connector_core.sync_connections")).rows).toEqual([
+      { account: "acc_ada", connection: "kc_1" },
     ]);
     expect(
       (await db.query("select distinct made_seq::text as made_seq from connector_core.records"))
@@ -871,7 +876,8 @@ async function asVersion5(db: CoreDatabase): Promise<void> {
 /** A schema as version 6 left it: records and rows without the record they stand for. */
 async function asVersion6(db: CoreDatabase): Promise<void> {
   await db.query("alter table connector_core.records drop column made_seq");
-  await db.query("alter table connector_core.row_map drop column made_seq, drop column first_ver");
+  await db.query("alter table connector_core.row_map drop column made_seq");
+  await db.query("drop table connector_core.sync_connections");
   await db.query("update connector_core.meta set version = 6");
 }
 
