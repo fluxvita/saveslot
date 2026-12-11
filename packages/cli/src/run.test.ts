@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { COMMAND_NAMES, run } from "./run.ts";
+import { CURRENT_OPTIONS, run } from "./run.ts";
 import { TEXTS } from "./texts.ts";
 
 const TOKEN = `slt_${"A".repeat(43)}`;
@@ -218,7 +218,7 @@ describe("slot show", () => {
     const names = Array.from({ length: 12 }, (_, i) => `t${i}`);
     answer = catalogOf(names);
     seen.length = 0;
-    const r = await cli(["slot", "show", "health", "--json"]);
+    const r = await cli(["slot", "describe", "health", "--json"]);
     expect(r.code).toBe(0);
     const urls = seen.map((x) => x.url ?? "");
     expect(urls[0]).toBe("/v1/slots/health?limit=200");
@@ -240,7 +240,7 @@ describe("slot show", () => {
     const names = Array.from({ length: 450 }, (_, i) => `t${i}`);
     answer = catalogOf(names);
     seen.length = 0;
-    const r = await cli(["slot", "show", "health", "--json"]);
+    const r = await cli(["slot", "describe", "health", "--json"]);
     expect(r.code).toBe(0);
     const lists = seen
       .map((x) => new URL(x.url ?? "", "http://x"))
@@ -252,7 +252,7 @@ describe("slot show", () => {
   it("tables named: those only, qualified by the slot; --tables adds to them", async () => {
     answer = catalogOf(["runs", "y"]);
     seen.length = 0;
-    const r = await cli(["slot", "show", "health", "runs", "--tables", " y ", "--json"]);
+    const r = await cli(["slot", "describe", "health", "runs", "--tables", " y ", "--json"]);
     expect(r.code).toBe(0);
     expect(seen).toHaveLength(1);
     expect(new URL(seen[0]?.url ?? "", "http://x").searchParams.get("tables")).toBe("runs,y");
@@ -260,7 +260,7 @@ describe("slot show", () => {
 
   it("a table of another slot: a usage error, nothing asked", async () => {
     seen.length = 0;
-    const r = await cli(["slot", "show", "health", "runs", "other.x"]);
+    const r = await cli(["slot", "describe", "health", "runs", "other.x"]);
     expect(r.code).toBe(2);
     expect(seen).toHaveLength(0);
   });
@@ -389,7 +389,7 @@ describe("slot create", () => {
     [["slot", "create", "mine", "--file", "/nonexistent/x.json"], TEXTS.fileUnreadable],
     [["slot", "create", "--template", "running"], TEXTS.slotNameMissing],
     [["slot", "list", "--template", "running"], TEXTS.optionNotHere],
-    [["slot", "show"], TEXTS.slotShowMissing],
+    [["slot", "describe"], TEXTS.slotShowMissing],
   ])("%j: 2", async (argv, text) => {
     seen.length = 0;
     const r = await cli(argv);
@@ -474,7 +474,15 @@ describe("query", () => {
   it("a field in another ASCII case: its type found all the same (a quantity, a boolean)", async () => {
     answering();
     bodies.length = 0;
-    const r = await cli(["query", "expenses", "--where", "AMOUNT>50CNY", "--where", "paid=true"]);
+    const r = await cli([
+      "record",
+      "read",
+      "expenses",
+      "--where",
+      "AMOUNT>50CNY",
+      "--where",
+      "paid=true",
+    ]);
     expect(r.code).toBe(0);
     // The catalog has `amount` and `Paid`: each found from the other case.
     expect((bodies[1] as { where: unknown }).where).toEqual([
@@ -486,18 +494,18 @@ describe("query", () => {
   it("no --where: no catalog read", async () => {
     answering();
     seen.length = 0;
-    expect((await cli(["query", "expenses"])).code).toBe(0);
+    expect((await cli(["record", "read", "expenses"])).code).toBe(0);
     expect(seen.map((x) => x.method)).toEqual(["POST"]);
   });
 
   it.each([
-    [["query"], TEXTS.queryTableMissing],
-    [["query", "a", "b"], TEXTS.queryTableMissing],
-    [["query", "t", "--order", "n:sideways"], TEXTS.orderBad],
-    [["query", "t", "--valid-during", ",2026-11-01"], TEXTS.validDuringBad],
-    [["query", "t", "--detail", "full"], TEXTS.detailBad],
-    [["query", "t", "--where-json", "nope"], TEXTS.whereJsonBad(1)],
-    [["query", "t", "--sources"], TEXTS.optionNotHere],
+    [["record", "read"], TEXTS.queryTableMissing],
+    [["record", "read", "a", "b"], TEXTS.queryTableMissing],
+    [["record", "read", "t", "--order", "n:sideways"], TEXTS.orderBad],
+    [["record", "read", "t", "--valid-during", ",2026-11-01"], TEXTS.validDuringBad],
+    [["record", "read", "t", "--detail", "full"], TEXTS.detailBad],
+    [["record", "read", "t", "--where-json", "nope"], TEXTS.whereJsonBad(1)],
+    [["record", "read", "t", "--sources"], TEXTS.optionNotHere],
   ])("%j: 2", async (argv, text) => {
     answering();
     const r = await cli(argv);
@@ -508,7 +516,7 @@ describe("query", () => {
   it("a --where the catalog's types refuse: 2, after reading the catalog only", async () => {
     answering();
     seen.length = 0;
-    const r = await cli(["query", "expenses", "--where", "amount>50"]);
+    const r = await cli(["record", "read", "expenses", "--where", "amount>50"]);
     expect(r.code).toBe(2);
     expect(r.err).toBe(`${TEXTS.usageError(TEXTS.whereUnitMissing(1))}\n`);
     expect(seen.map((x) => x.method)).toEqual(["GET"]);
@@ -554,18 +562,18 @@ describe("sql", () => {
 
   it("--json: the result as the service gave it", async () => {
     answering();
-    const r = await cli(["sql", "SELECT count(*) AS n FROM expenses", "--json"]);
+    const r = await cli(["record", "sql", "SELECT count(*) AS n FROM expenses", "--json"]);
     expect(r.code).toBe(0);
     expect(JSON.parse(r.out)).toEqual(RESULT);
   });
 
   it.each([
-    [["sql"], TEXTS.sqlMissing],
-    [["sql", "SELECT 1", "SELECT 2"], TEXTS.sqlMissing],
-    [["sql", "SELECT 1", "--max-rows", "0"], TEXTS.maxRowsInvalid],
-    [["sql", "SELECT 1", "--max-rows", "ten"], TEXTS.maxRowsInvalid],
-    [["sql", "SELECT 1", "--limit", "5"], TEXTS.sqlNoLimit],
-    [["sql", "SELECT 1", "--where", "a=1"], TEXTS.optionNotHere],
+    [["record", "sql"], TEXTS.sqlMissing],
+    [["record", "sql", "SELECT 1", "SELECT 2"], TEXTS.sqlMissing],
+    [["record", "sql", "SELECT 1", "--max-rows", "0"], TEXTS.maxRowsInvalid],
+    [["record", "sql", "SELECT 1", "--max-rows", "ten"], TEXTS.maxRowsInvalid],
+    [["record", "sql", "SELECT 1", "--limit", "5"], TEXTS.sqlNoLimit],
+    [["record", "sql", "SELECT 1", "--where", "a=1"], TEXTS.optionNotHere],
   ])("%j: 2, nothing sent", async (argv, text) => {
     answering();
     seen.length = 0;
@@ -632,6 +640,28 @@ describe("history", () => {
       ["history", "expenses", row, "--as-of-read", "rd_VE4MY5TRXJHK2HQ7"],
       { table: "expenses", row, mode: "as_of", as_of: { read: "rd_VE4MY5TRXJHK2HQ7" } },
     ],
+    // The new spellings (06 §4.7): show and as-of, the point after the table and the row.
+    [["history", "show", "expenses", row], { table: "expenses", row, mode: "timeline" }],
+    [
+      ["history", "show", "expenses", row, "--sources"],
+      { table: "expenses", row, mode: "timeline", expand_sources: true },
+    ],
+    [
+      ["history", "as-of", "expenses", row, "#12"],
+      { table: "expenses", row, mode: "as_of", as_of: 12 },
+    ],
+    [
+      ["history", "as-of", "expenses", row, "2026-11-10T00:00:00Z", "--detail", "detailed"],
+      { table: "expenses", row, mode: "as_of", as_of: "2026-11-10T00:00:00Z", detail: "detailed" },
+    ],
+    [
+      ["history", "as-of", "expenses", row, "read:rd_VE4MY5TRXJHK2HQ7"],
+      { table: "expenses", row, mode: "as_of", as_of: { read: "rd_VE4MY5TRXJHK2HQ7" } },
+    ],
+    [
+      ["history", "as-of", "expenses", "task:weekly-review"],
+      { table: "expenses", mode: "as_of", as_of: { task: "weekly-review" } },
+    ],
   ])("%j", async (argv, body) => {
     answering();
     bodies.length = 0;
@@ -665,18 +695,54 @@ describe("history", () => {
     });
   });
 
+  it("history as-of --key: the entity by its key, the point last", async () => {
+    answering();
+    bodies.length = 0;
+    const r = await cli([
+      "history",
+      "as-of",
+      "budgets",
+      "--key",
+      "category=food",
+      "5",
+      "--valid-at",
+      "2026-11-02",
+    ]);
+    expect(r.code).toBe(0);
+    expect(bodies[1]).toEqual({
+      table: "budgets",
+      entity_key: { category: "food" },
+      mode: "as_of",
+      as_of: 5,
+      valid_at: "2026-11-02",
+    });
+  });
+
   it.each([
-    [["history", "t"], TEXTS.historyTarget],
-    [["history", "t", "nope"], TEXTS.historyTarget],
-    [["history", "t", row, "--key", "a=b"], TEXTS.historyTarget],
-    [["history", "t", "--key", "nokey"], TEXTS.keyBad],
-    [["history", "t", row, "--as-of", "3", "--as-of-read", "rd_x"], TEXTS.asOfBoth],
-    [["history", "t", row, "--valid-at", "2026-11-01"], TEXTS.asOfOnly],
+    [["history", "show", "t"], TEXTS.historyTarget],
+    [["history", "show", "t", "nope"], TEXTS.historyTarget],
+    [["history", "show", "t", row, "--key", "a=b"], TEXTS.historyTarget],
+    [["history", "show", "t", "--key", "nokey"], TEXTS.keyBad],
+    [["history", "as-of", "t"], TEXTS.asOfArgs],
+    [["history", "as-of", "t", row, "3", "x"], TEXTS.asOfArgs],
+    [["history", "as-of", "t", "nope", "3"], TEXTS.asOfArgs],
   ])("%j: 2", async (argv, text) => {
     answering();
     const r = await cli(argv);
     expect(r.code).toBe(2);
     expect(r.err).toBe(`${TEXTS.usageError(text)}\n`);
+  });
+
+  it.each([
+    [["history", "t", row, "--as-of", "3", "--as-of-read", "rd_x"], TEXTS.asOfBoth],
+    [["history", "t", row, "--valid-at", "2026-11-01"], TEXTS.asOfOnly],
+  ])("the old spelling %j: its note, then 2", async (argv, text) => {
+    answering();
+    const r = await cli(argv);
+    expect(r.code).toBe(2);
+    expect(r.err).toBe(
+      `${TEXTS.oldSpelling("history", "history show")}\n${TEXTS.usageError(text)}\n`,
+    );
   });
 });
 
@@ -821,6 +887,13 @@ describe("history changes", () => {
 });
 
 describe("pending, reads, verify", () => {
+  // The user session, for reads and verify, which only it runs (06-cli §8.3): `{ env: {} }`.
+  const session = join(home, "credentials", "session");
+  beforeAll(() => {
+    mkdirSync(join(home, "credentials"), { recursive: true, mode: 0o700 });
+    writeFileSync(session, `sls_${"S".repeat(43)}`, { mode: 0o600 });
+  });
+  afterAll(() => rmSync(session));
   const VERIFY = {
     events: 3,
     chain: { intact: true },
@@ -870,16 +943,16 @@ describe("pending, reads, verify", () => {
     answering();
     seen.length = 0;
     const before = Date.now();
-    expect((await cli(["reads", "--since", "10m", "--connection", "MacBook · Codex"])).code).toBe(
-      0,
-    );
+    expect(
+      (await cli(["reads", "--since", "10m", "--connection", "MacBook · Codex"], { env: {} })).code,
+    ).toBe(0);
     const u = new URL(seen[0]?.url ?? "", "http://x");
     expect(u.searchParams.get("connection")).toBe("MacBook · Codex");
     const since = Date.parse(u.searchParams.get("since") ?? "");
     expect(before - 600_000 - since).toBeLessThanOrEqual(0);
     expect(Date.now() - 600_000 - since).toBeGreaterThanOrEqual(0);
     seen.length = 0;
-    expect((await cli(["reads", "--since", "2026-11-10T00:00:00Z"])).code).toBe(0);
+    expect((await cli(["reads", "--since", "2026-11-10T00:00:00Z"], { env: {} })).code).toBe(0);
     expect(new URL(seen[0]?.url ?? "", "http://x").searchParams.get("since")).toBe(
       "2026-11-10T00:00:00Z",
     );
@@ -887,9 +960,9 @@ describe("pending, reads, verify", () => {
 
   it("verify: 0 when all is well, 9 when it finds a problem (the result written all the same)", async () => {
     answering();
-    expect((await cli(["verify"])).code).toBe(0);
+    expect((await cli(["verify"], { env: {} })).code).toBe(0);
     answering({ ...VERIFY, chain: { intact: false, broken_at: 2 } });
-    const bad = await cli(["verify"]);
+    const bad = await cli(["verify"], { env: {} });
     expect(bad.code).toBe(9);
     expect(bad.out).toContain("problems found");
   });
@@ -906,7 +979,8 @@ describe("pending, reads, verify", () => {
   ])("%j: 2", async (argv, text) => {
     answering();
     seen.length = 0;
-    const r = await cli(argv);
+    // reads and verify run as the user session only (06-cli §8.3).
+    const r = await cli(argv, ["reads", "verify"].includes(argv[0] ?? "") ? { env: {} } : {});
     expect(r.code).toBe(2);
     expect(r.err).toBe(`${TEXTS.usageError(text)}\n`);
     expect(seen).toHaveLength(0);
@@ -1344,7 +1418,8 @@ describe("usage", () => {
   });
 
   it("<command> --help: that command's own lines and the options, not the whole list", async () => {
-    const words = [...new Set(COMMAND_NAMES.map((n) => n.split(" ")[0] as string))];
+    // The commands by their new spellings (06 §4); an old one's word has no lines of its own.
+    const words = [...new Set([...CURRENT_OPTIONS.keys()].map((n) => n.split(" ")[0] as string))];
     expect(words.length).toBeGreaterThan(15);
     for (const word of words.filter((w) => w !== "setup")) {
       const r = await cli([word, "--help"]);
@@ -1364,7 +1439,9 @@ describe("usage", () => {
     expect(pending.out).toContain("  pending show <pi_…>");
     expect(pending.out).not.toContain("  slot list");
     // The lines that go on from a command's line come with it, and with no other command.
-    expect((await cli(["query", "--help"])).out).toContain("quote a condition with < or >");
+    expect((await cli(["record", "read", "--help"])).out).toContain(
+      "quote a condition with < or >",
+    );
     const exp = await cli(["export", "--help"]);
     expect(exp.out).toContain("--encrypt: an age file under a passphrase");
     expect(exp.out).not.toContain("  import ");
@@ -1403,7 +1480,7 @@ describe("usage", () => {
 
   it("schema templates needs no service and no credential", async () => {
     seen.length = 0;
-    const r = await cli(["schema", "templates"], { env: {} });
+    const r = await cli(["slot", "templates"], { env: {} });
     expect(r.code).toBe(0);
     expect(r.out.split("\n")[0]).toMatch(/^running +/);
     expect(seen).toHaveLength(0);

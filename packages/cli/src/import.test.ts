@@ -13,7 +13,8 @@ import { encryptStream } from "./export-crypto.ts";
 import { run } from "./run.ts";
 import { TEXTS } from "./texts.ts";
 
-const TOKEN = `slt_${"A".repeat(43)}`;
+// Export and import run as the user session only (06-cli §8.3).
+const TOKEN = `sls_${"A".repeat(43)}`;
 const root = mkdtempSync(join(tmpdir(), "saveslot-cli-import-"));
 const home = join(root, "home");
 const files = join(root, "files");
@@ -92,6 +93,8 @@ const passFile = (text: string) => {
 
 beforeAll(async () => {
   mkdirSync(join(home, "run"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(home, "credentials"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, "credentials", "session"), TOKEN, { mode: 0o600 });
   mkdirSync(files);
   server = createServer((req: IncomingMessage, res) => {
     const chunks: Buffer[] = [];
@@ -136,7 +139,7 @@ async function cli(
   const terminal = o.answers !== undefined;
   const code = await run(
     ["--home", home, "import", ...argv, ...(o.json === true ? ["--json"] : [])],
-    { SAVESLOT_TOKEN: TOKEN },
+    {},
     {
       out: (s) => {
         out += s;

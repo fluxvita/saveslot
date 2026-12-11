@@ -1096,7 +1096,7 @@ describe("connections revoke: which one, and paging that would not end", () => {
 
   it("an ID that is also another instance's name: the instance with that ID", async () => {
     listing([[conn(B, A), conn(A, "one")]], () => undefined);
-    const r = await cli(["connections", "revoke", A, "--yes"]);
+    const r = await cli(["connection", "revoke", A, "--yes"]);
     expect(r.code).toBe(0);
     expect(deleted()).toEqual([A]);
   });
@@ -1106,7 +1106,7 @@ describe("connections revoke: which one, and paging that would not end", () => {
       [[conn(A, "X", { state: "revoked", revoked_at: "2026-11-18T09:00:00Z" }), conn(B, "X")]],
       () => undefined,
     );
-    const r = await cli(["connections", "revoke", "X", "--yes"]);
+    const r = await cli(["connection", "revoke", "X", "--yes"]);
     expect(r.code).toBe(2);
     expect(r.err).toContain(TEXTS.nameAmbiguous);
     expect(r.err).toContain(A);
@@ -1119,7 +1119,7 @@ describe("connections revoke: which one, and paging that would not end", () => {
 
   it("rename: by ID before name; the new name sent; the old and new names said", async () => {
     listing([[conn(B, A), conn(A, "one")]], () => undefined);
-    const r = await cli(["connections", "rename", A, "uno"]);
+    const r = await cli(["connection", "rename", A, "uno"]);
     expect(r.code).toBe(0);
     expect(renamed()).toEqual([[A, { name: "uno" }]]);
     // Not a terminal: the names inside the boundary's tags.
@@ -1135,32 +1135,32 @@ describe("connections revoke: which one, and paging that would not end", () => {
       [[conn(A, "X"), conn(B, "X"), conn("ci_01JF00000000000000000000CC", "Y")]],
       () => undefined,
     );
-    const two = await cli(["connections", "rename", "X", "Z"]);
+    const two = await cli(["connection", "rename", "X", "Z"]);
     expect(two.code).toBe(2);
     expect(two.err).toContain(TEXTS.nameAmbiguousRename);
     expect(two.err).toContain(A);
     expect(two.err).toContain(B);
-    const same = await cli(["connections", "rename", "Y", "Y"]);
+    const same = await cli(["connection", "rename", "Y", "Y"]);
     expect(same.code).toBe(0);
     expect(same.out).toContain(TEXTS.renamedAlready);
     expect(renamed()).toEqual([]);
     for (const args of [["X"], ["X", "Y", "Z"], []]) {
-      expect((await cli(["connections", "rename", ...args])).code).toBe(2);
+      expect((await cli(["connection", "rename", ...args])).code).toBe(2);
     }
-    expect((await cli(["connections", "rename", "nobody", "W"])).code).toBe(4);
+    expect((await cli(["connection", "rename", "nobody", "W"])).code).toBe(4);
     expect(renamed()).toEqual([]);
   });
 
   it("the one named on a later page: found, by its ID", async () => {
     listing([[conn(A, "one")], [conn(B, "two")]], (i) => (i === 0 ? cursorOf(1) : undefined));
-    const r = await cli(["connections", "revoke", "two", "--yes"]);
+    const r = await cli(["connection", "revoke", "two", "--yes"]);
     expect(r.code).toBe(0);
     expect(deleted()).toEqual([B]);
   });
 
   it("the same cursor given again: stopped (1), nothing revoked", async () => {
     listing([[conn(A, "one")]], () => cursorOf(1));
-    const r = await cli(["connections", "revoke", "nobody", "--yes"]);
+    const r = await cli(["connection", "revoke", "nobody", "--yes"]);
     expect(r.code).toBe(1);
     expect(r.err).toBe(`${TEXTS.pagesRepeat}\n`);
     expect(seen.filter((x) => x.method === "GET")).toHaveLength(2);
@@ -1168,7 +1168,7 @@ describe("connections revoke: which one, and paging that would not end", () => {
 
   it("pages that never end: stopped at the limit (1), nothing revoked", async () => {
     listing([[conn(A, "one")]], (i) => cursorOf(i + 1));
-    const r = await cli(["connections", "revoke", "nobody", "--yes"]);
+    const r = await cli(["connection", "revoke", "nobody", "--yes"]);
     expect(r.code).toBe(1);
     expect(r.err).toBe(`${TEXTS.pagesTooMany}\n`);
     expect(MAX_PAGES).toBe(1000);
@@ -1179,7 +1179,7 @@ describe("connections revoke: which one, and paging that would not end", () => {
   it("slot show's tables, the same cursor again: stopped (1)", async () => {
     answer = (_, res) =>
       json(res, 200, { level: "list", total: 1, slots: [], next_cursor: cursorOf(1) });
-    const r = await cli(["slot", "show", "health"]);
+    const r = await cli(["slot", "describe", "health"]);
     expect(r.code).toBe(1);
     expect(r.err).toBe(`${TEXTS.pagesRepeat}\n`);
   });
@@ -1272,7 +1272,7 @@ describe("connections list: a range of removed slots is no slots, never all slot
       }
       json(res, 404, { error: { code: "not_found", message: "no route" } });
     };
-    const r = await cli(["connections", "list"]);
+    const r = await cli(["connection", "list"]);
     expect(r.code).toBe(0);
     const line = (name: string) => r.out.split("\n").find((l) => l.includes(name)) ?? "";
     const all = TEXTS.allSlots.toString();
@@ -1662,7 +1662,7 @@ describe("connections slots: the range after the change worked out here, sent wh
 
   it("a comma list replaces the range: by name, sent as slot IDs ascending, once", async () => {
     serve([HEALTH]);
-    const r = await cli(["connections", "slots", A, "ledger,Health,ledger", "--yes"]);
+    const r = await cli(["connection", "slots", A, "ledger,Health,ledger", "--yes"]);
     expect(r.code).toBe(0);
     expect(sent()).toEqual([[A, { slots: [HEALTH, LEDGER].sort() }]]);
     expect(r.out).toContain(TEXTS.slotsAdded.toString());
@@ -1685,7 +1685,7 @@ describe("connections slots: the range after the change worked out here, sent wh
         ])
       ).code,
     ).toBe(0);
-    expect((await cli(["connections", "slots", A, "--all", "--yes"])).code).toBe(0);
+    expect((await cli(["connection", "slots", A, "--all", "--yes"])).code).toBe(0);
     expect(sent()).toEqual([
       [A, { slots: [HEALTH, GYM].sort() }],
       [A, { slots: "all" }],
@@ -1695,12 +1695,12 @@ describe("connections slots: the range after the change worked out here, sent wh
   it("the same range as now: said, nothing sent, exit 0", async () => {
     serve([HEALTH]);
     for (const args of [["health"], ["--add", "health"], ["--remove", "gym"]]) {
-      const r = await cli(["connections", "slots", A, ...args, "--yes"]);
+      const r = await cli(["connection", "slots", A, ...args, "--yes"]);
       expect(r.code).toBe(0);
       expect(r.out).toContain(TEXTS.slotsNoChange.toString());
     }
     serve(undefined);
-    expect((await cli(["connections", "slots", A, "--all", "--yes"])).out).toContain(
+    expect((await cli(["connection", "slots", A, "--all", "--yes"])).out).toContain(
       TEXTS.slotsNoChange.toString(),
     );
     expect(sent()).toEqual([]);
@@ -1708,7 +1708,7 @@ describe("connections slots: the range after the change worked out here, sent wh
 
   it("nothing left in the range: refused (2), told to revoke, nothing sent", async () => {
     serve([HEALTH]);
-    const r = await cli(["connections", "slots", A, "--remove", "health", "--yes"]);
+    const r = await cli(["connection", "slots", A, "--remove", "health", "--yes"]);
     expect(r.code).toBe(2);
     expect(r.err).toContain(TEXTS.slotsNoneLeft.toString());
     expect(sent()).toEqual([]);
@@ -1724,10 +1724,10 @@ describe("connections slots: the range after the change worked out here, sent wh
       [A, "health,,gym"],
       [A, "health", "extra"],
     ]) {
-      expect((await cli(["connections", "slots", ...args, "--yes"])).code).toBe(2);
+      expect((await cli(["connection", "slots", ...args, "--yes"])).code).toBe(2);
     }
     serve(undefined);
-    const fromAll = await cli(["connections", "slots", A, "--remove", "gym", "--yes"]);
+    const fromAll = await cli(["connection", "slots", A, "--remove", "gym", "--yes"]);
     expect(fromAll.code).toBe(2);
     expect(fromAll.err).toContain(TEXTS.slotsRemoveFromAll.toString());
     expect(sent()).toEqual([]);
@@ -1735,18 +1735,18 @@ describe("connections slots: the range after the change worked out here, sent wh
 
   it("a revoked instance: nothing sent, exit 5; no such instance 4; no such slot 4", async () => {
     serve([HEALTH]);
-    const revoked = await cli(["connections", "slots", R, "--all", "--yes"]);
+    const revoked = await cli(["connection", "slots", R, "--all", "--yes"]);
     expect(revoked.code).toBe(5);
     expect(revoked.err).toContain(TEXTS.slotsInactive.toString());
-    expect((await cli(["connections", "slots", "nobody", "--all", "--yes"])).code).toBe(4);
-    expect((await cli(["connections", "slots", A, "--add", "garden", "--yes"])).code).toBe(4);
+    expect((await cli(["connection", "slots", "nobody", "--all", "--yes"])).code).toBe(4);
+    expect((await cli(["connection", "slots", A, "--add", "garden", "--yes"])).code).toBe(4);
     expect(sent()).toEqual([]);
   });
 
   it("on a terminal: what is added, what is taken away and the range after, asked; n sends nothing", async () => {
     serve(undefined);
     const asked: string[] = [];
-    const r = await cli(["connections", "slots", A, "health"], { answers: ["n"], asked });
+    const r = await cli(["connection", "slots", A, "health"], { answers: ["n"], asked });
     expect(r.code).not.toBe(0);
     expect(asked).toHaveLength(1);
     const q = asked[0] ?? "";
@@ -1757,7 +1757,7 @@ describe("connections slots: the range after the change worked out here, sent wh
     expect(q).toContain(TEXTS.slotsTakenNote.toString());
     expect(sent()).toEqual([]);
     // No terminal and no --yes: not done (8).
-    expect((await cli(["connections", "slots", A, "health"])).code).toBe(8);
+    expect((await cli(["connection", "slots", A, "health"])).code).toBe(8);
     expect(sent()).toEqual([]);
   });
 });
