@@ -917,6 +917,7 @@ export async function planDeletionOf(
 export interface PreviewRow {
   readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
   readonly result: string;
+  /** Not given when deleted, nor for a row that does not exist after (revoked throughout). */
   readonly after?: {
     readonly values?: Readonly<Record<string, FieldValue>>;
     readonly spans?: readonly {
@@ -955,6 +956,13 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
       ].sort((a, b) => a - b);
     }
     if (outcome === "deleted") {
+      out.push({ target, result: outcome, basis });
+      continue;
+    }
+    // A row that does not exist after the deletion and was not deleted by it (so did not exist
+    // before either: revoked throughout) gives no `after`; one that exists with every field empty
+    // gives `values` empty (04-contract-types `DeletionRowResult.after`).
+    if (!r.isState && !v.exists) {
       out.push({ target, result: outcome, basis });
       continue;
     }

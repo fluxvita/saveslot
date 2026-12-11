@@ -91,6 +91,14 @@ function rowLines(row: R): Line[] {
     return [t`${head} whole row deleted${why}${ver}`];
   }
   if (result === undefined) return [t`${head}${ver}`];
+  // `sources_changed` and no `after`: the row does not exist after the deletion, nor before (else
+  // it would be deleted): it stays revoked (04-contract-types `DeletionRowResult.after`). What the
+  // deleted sources gave it goes with them; nothing after, nothing it rests on.
+  if (result === "sources_changed" && row["after"] === undefined) {
+    return [
+      t`${head} stays revoked: what the deleted sources gave it is removed from its history${ver}`,
+    ];
+  }
   out.push(
     t`${head} ${RESULT_WORDS.get(String(result)) ?? code(String(result), ROW_RESULTS)}${ver}`,
   );

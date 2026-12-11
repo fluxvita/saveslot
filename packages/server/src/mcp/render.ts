@@ -2814,6 +2814,13 @@ function deletionRowLines(row: R, withVer: boolean): Line[] {
     // A row with no result said: its target and new ver, nothing guessed about what became of it.
     out.push(t`${head}${ver}`);
     return out;
+  } else if (result === "sources_changed" && row["after"] === undefined) {
+    // No `after`: the row does not exist after the deletion, nor before (else it would be
+    // deleted): it stays revoked (04-contract-types `DeletionRowResult.after`). What the deleted
+    // sources gave it goes with them; nothing after, nothing it rests on.
+    out.push(
+      t`${head} stays revoked: what the deleted sources gave it is removed from its history${ver}`,
+    );
   } else {
     const what = said(ROW_RESULTS, result) ?? t`kept (${untrusted(String(result ?? ""))})`;
     out.push(t`${head} ${what}${ver}`);

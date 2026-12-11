@@ -977,7 +977,7 @@ interface DeletionRowResult {
   /** sources_changed: the values did not change; the row is listed because its givers, judgement results or the blocks that gave them are given again (for example: the value given by a deleted write is also given by a corroboration or a later write;
    *  the undo of a write that gave a gap is resolved again because of the deletion and the gap is still in its original place; an item is merely restated unchanged). */
   result: "deleted" | "kept_fields_cleared" | "fields_reverted" | "resegmented" | "sources_changed";
-  /** What it looks like after the deletion. Not given when deleted. Event tables give values; state tables give spans. */
+  /** What it looks like after the deletion. Event tables and timeless tables give values; state tables give spans. Not given when deleted; nor for a row of an event or timeless table that does not exist after the deletion and was not deleted by it: it did not exist before either (revoked throughout), its result is sources_changed, and what the deleted sources gave it is removed from its history. A row that exists after with every field empty gives values empty, so whether after is given tells the two apart. */
   after?: { values?: Values; spans?: Span[] };
   /** State tables only: the intervals that go from having a value to having no value after the deletion, with the cause. Not given when there are none. An interval is listed once: one inside a revocation takes revocation_extended, otherwise required_field_removed.
    *  required_field_removed: a required field has no remaining contribution there.
