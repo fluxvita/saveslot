@@ -85,7 +85,7 @@ async function untrusted(
   tx: ReadTx,
   seq: number,
   row: string,
-): Promise<{ fields: Set<FieldId>; cleared: boolean }> {
+): Promise<{ fields: Set<FieldId>; cleared: boolean; existence: boolean }> {
   const r = await tx.query<{ field: string; cleared: boolean }>(
     `SELECT DISTINCT split_part(f.path, '/', 4) AS field, f.removed_by IS NOT NULL AS cleared
      FROM log_content t
@@ -97,9 +97,21 @@ async function untrusted(
             OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = f.seq AND p.path = f.path))`,
     [seq, row],
   );
+  // The existence block alone makes no field whole; whether it is listed is told apart.
+  const e = await tx.query(
+    `SELECT 1 FROM log_content t
+     JOIN log_content x ON x.seq = t.seq
+       AND x.path = 'results/' || split_part(t.path, '/', 2) || '/existence'
+     WHERE t.seq = $1 AND t.path LIKE 'results/%/target' AND t.body IS NOT NULL
+       AND (t.body::jsonb ->> 'row' = $2 OR t.body::jsonb ->> 'entity' = $2)
+       AND EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = x.seq AND p.path = x.path)
+     LIMIT 1`,
+    [seq, row],
+  );
   return {
     fields: new Set(r.rows.map((x) => x.field as FieldId)),
     cleared: r.rows.some((x) => x.cleared === true),
+    existence: e.rows.length > 0,
   };
 }
 
@@ -174,7 +186,12 @@ export async function deletionExternalChanges(
             await stateAt(tx, t, row, at, { decode: decodeColumns }),
           );
     for (const f of listed.fields) changed.set(f, "whole");
-    out.push({ op: at as never, changed: changed as never, changedEntity: true });
+    out.push({
+      op: at as never,
+      changed: changed as never,
+      changedEntity: true,
+      ...(listed.existence ? { existenceListed: true as const } : {}),
+    });
   }
   return out;
 }

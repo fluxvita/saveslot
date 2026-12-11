@@ -2818,6 +2818,19 @@ async function writeIn(
     const missed = judgesMissed
       ? await deletionExternalChanges(tx, table, id, seen, op, param)
       : [];
+    // A revoke meeting a missed event whose existence record a pending deletion lists: the existence
+    // unit counts as changed whole there, which judging a revoke does not take in in this version
+    // (07-scope-v1 §3.4): refused as before, the deletions that changed the row named.
+    if (o.kind === "revoke" && missed.some((m) => m.existenceListed === true)) {
+      const ids = [...new Set((await deletionChanges(tx, id, seen, op)).map((x) => x.deletion))];
+      if (ids.length > 0) {
+        throw new WriteError(
+          "internal",
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+          { reason: "not_implemented", param: `${param}/ver`, deletions: ids },
+        );
+      }
+    }
     // So are the writes after it a deletion's replay judged again into standing in effect
     // otherwise than their record (L's interval: the current resolved result).
     const rejudged = judgesMissed
