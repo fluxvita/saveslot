@@ -967,6 +967,22 @@ describe("use another account", () => {
   );
 
   it(
+    "the request's own encoding kept byte for byte: only its `prompt` swapped for `prompt=login`",
+    async () => {
+      // An unencoded redirect_uri and scope, and a `prompt` field of its own: re-encoding them
+      // would make the address longer than the one the client sent.
+      const q = `${query({ redirect_uri: undefined, scope: undefined })}&prompt=consent&redirect_uri=${REDIRECT}&scope=saveslot.read+saveslot.write`;
+      const { token } = await shown(await get(q, "s-user"));
+      const r = await post(q, "s-user", `form_token=${encodeURIComponent(token)}&decision=switch`);
+      expect(r.status).toBe(200);
+      const html = await r.text();
+      const to = `/oauth/authorize?${query({ redirect_uri: undefined, scope: undefined })}&redirect_uri=${REDIRECT}&scope=saveslot.read+saveslot.write&prompt=login`;
+      expect(entities(/<a href="([^"]+)">Continue/.exec(html)?.[1] ?? "")).toBe(to);
+    },
+    T,
+  );
+
+  it(
     "with a form that is not good: nothing ended, the page shown again",
     async () => {
       const q = query();

@@ -587,18 +587,32 @@ function withCookie(r: IdentityResponse, cookie: SetCookie): IdentityResponse {
   return { ...r, cookies: [...(r.cookies ?? []), cookie] };
 }
 
-/** `query` with no `prompt`, every other field as it was. */
-export function withoutPrompt(query: string): string {
-  const q = new URLSearchParams(query);
-  q.delete("prompt");
-  return q.toString();
+/** Whether a raw `name=value` pair of a query is a `prompt` field. */
+function isPromptPair(pair: string): boolean {
+  const eq = pair.indexOf("=");
+  const name = eq === -1 ? pair : pair.slice(0, eq);
+  try {
+    return decodeURIComponent(name.replaceAll("+", " ")) === "prompt";
+  } catch {
+    return false;
+  }
 }
 
-/** `query` with `prompt=login`, every other field as it was. */
+/**
+ * `query` with no `prompt`, every other field byte for byte as it was: re-encoding the rest could
+ * push the address past `RETURN_TO_MAX` (05 §15).
+ */
+export function withoutPrompt(query: string): string {
+  return query
+    .split("&")
+    .filter((pair) => pair !== "" && !isPromptPair(pair))
+    .join("&");
+}
+
+/** `query` with `prompt=login` in place of any `prompt`, every other field byte for byte as it was. */
 function withPromptLogin(query: string): string {
-  const q = new URLSearchParams(query);
-  q.set("prompt", "login");
-  return q.toString();
+  const rest = withoutPrompt(query);
+  return rest === "" ? "prompt=login" : `${rest}&prompt=login`;
 }
 
 /** What `/oauth/authorize` does for the request's `prompt` (05 §15). */
