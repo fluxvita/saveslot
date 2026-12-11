@@ -81,7 +81,7 @@ describe("refusals as text: what the samples do not show", () => {
       target: { table: "health.runs", row: "r_G7SPHZW6VTBFW8XPWK0TSGXGSY" },
     });
     expect(x).toContain("Revoked: health.runs r_G7SPHZW6VTBFW8XPWK0TSGXGSY");
-    expect(x).toContain("To restore it, use revert: {undo: n} with the operation that revoked it.");
+    expect(x).toContain("To restore it, use record_undo with undo: the operation that revoked it.");
   });
 
   it("an entity revoked on a state table is named as the entity", () => {
@@ -155,7 +155,7 @@ describe("refusals as text: what the samples do not show", () => {
     });
     expect(x).toContain("  op 0 health.runs shoe: ref_not_found");
     expect(x).toContain(
-      "    the row or entity it names is not there, is revoked, or is out of this connection's range: locate it with saveslot_query",
+      "    the row or entity it names is not there, is revoked, or is out of this connection's range: locate it with record_read",
     );
     expect(x).toContain("  op 1 health.runs shoe: ref_wrong_table");
     expect(x).toContain("    it names a row of another table than the one the field refers to");
