@@ -1,8 +1,9 @@
 // Syncing a subscription: the records of its source table that changed after its position go into
 // its target table in the service, by source key, through the subscription's own connection.
-// A record deleted at the source revokes its row at the version the last sync wrote, so a row the
-// user changed since becomes an item for the user rather than disappearing (03-data-model
-// «按来源键写入»). The position moves on only after the service took a batch; a batch sent again
+// A record deleted at the source revokes its row at the version the last sync wrote, or, when
+// someone other than the subscription changed the row, at the version the sync first wrote: a row
+// the user changed becomes an item for the user rather than disappearing (03-data-model
+// «按来源键写入»). A record deleted and made again before a sync revokes the deleted one's row. The position moves on only after the service took a batch; a batch sent again
 // carries the same idempotency key and is applied once.
 //
 // A record the service refuses (a value it does not take, a key it will not give) is set aside
@@ -34,6 +35,8 @@ export interface Subscription {
   target_slot: string;
   target_table: string;
   kernel_token: string;
+  /** The subscription's connection to the service: what its own writes are by. */
+  kernel_connection: string | null;
   position: string;
 }
 
@@ -326,6 +329,52 @@ async function askForRows(
   return { taken, refused };
 }
 
+/** A row a subscription wrote: its row, the version the last sync wrote and the one the first did. */
+interface Mapped {
+  record_key: string;
+  row_id: string;
+  ver: string;
+  first_ver: string;
+  made_seq: string | null;
+}
+
+/**
+ * The version a row is revoked at. A sync's write by key answers with the row's version after it,
+ * which has in it whatever the user changed before, even when the write itself changed nothing:
+ * revoking at that version would take a corrected row away. So when the sync wrote the row again
+ * after its first write, the row's history says whether anyone but the subscription changed it;
+ * if so, the revoke is at the version the first write gave, and waits for the user.
+ */
+async function revokeVersion(
+  endpoint: SaveslotEndpoint,
+  token: string,
+  sub: Subscription,
+  target: string,
+  m: Mapped,
+): Promise<string> {
+  if (m.ver === m.first_ver || sub.kernel_connection === null) return m.ver;
+  let cursor: unknown;
+  do {
+    const page = await callService(endpoint, token, "POST", "v1/history", {
+      table: target,
+      row: m.row_id,
+      limit: 200,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    const entries = Array.isArray(page["entries"]) ? page["entries"] : [];
+    for (const e of entries) {
+      const actor = isObject(e) && isObject(e["actor"]) ? e["actor"] : undefined;
+      // A schema change's backfill is the service's, not a person's.
+      if (actor?.["kind"] === "system") continue;
+      if (!(actor?.["kind"] === "connection" && actor["id"] === sub.kernel_connection)) {
+        return m.first_ver;
+      }
+    }
+    cursor = page["next_cursor"];
+  } while (cursor !== undefined && cursor !== null);
+  return m.ver;
+}
+
 /** Syncs one subscription until it has caught up; returns the records it sent. */
 export async function syncSubscription(
   ctx: Context,
@@ -369,33 +418,40 @@ export async function syncSubscription(
       data: Record<string, unknown> | null;
       deleted: boolean;
       seq: string;
+      made_seq: string;
     }>(
       // By the number, `r.seq`: the output column `seq` is text, and would order 10 before 9.
-      `select record_key, data, deleted, seq::text as seq from ${ctx.s}.records r
+      `select record_key, data, deleted, seq::text as seq, made_seq::text as made_seq from ${ctx.s}.records r
        where source_account_id = $1 and slot = $2 and table_name = $3 and r.seq > $4
        order by r.seq limit ${BATCH}`,
       [sub.source_account_id, sub.source_slot, sub.source_table, position],
     );
     if (rows.length === 0) return { sent, skipped };
     const last = Number(rows.at(-1)?.seq);
-    const { rows: mapped } = await ctx.db.query<{
-      record_key: string;
-      row_id: string;
-      ver: string;
-    }>(
-      `select record_key, row_id, ver from ${ctx.s}.row_map where subscription_id = $1 and record_key = any($2)`,
+    const { rows: mapped } = await ctx.db.query<Mapped>(
+      `select record_key, row_id, ver, first_ver, made_seq::text as made_seq from ${ctx.s}.row_map
+       where subscription_id = $1 and record_key = any($2)`,
       [sub.id, rows.map((r) => r.record_key)],
     );
     const map = new Map(mapped.map((m) => [m.record_key, m]));
     const ops: Record<string, unknown>[] = [];
     const keys: string[] = [];
+    /** Records whose row this batch revokes for a deletion: the row stands for no record after. */
+    const revoked = new Set<string>();
     for (const r of rows) {
-      if (r.deleted) {
-        const m = map.get(r.record_key);
-        // Never synced: nothing to take back.
-        if (!m) continue;
-        ops.push({ intent: "revoke", table: target, row: m.row_id, ver: m.ver });
+      const m = map.get(r.record_key);
+      // A row of a record deleted since: by a deletion seen as one, or by the record made again
+      // after it, which is a new record and not a change of the deleted one. A row already revoked
+      // for a deletion (`made_seq` null) is not revoked again.
+      const gone =
+        r.deleted || (m !== undefined && m.made_seq !== null && m.made_seq !== r.made_seq);
+      if (gone) {
+        // Never synced, or already taken back: nothing to take back.
+        if (!m || m.made_seq === null) continue;
+        const ver = await revokeVersion(endpoint, token, sub, target, m);
+        ops.push({ intent: "revoke", table: target, row: m.row_id, ver });
         keys.push(r.record_key);
+        revoked.add(r.record_key);
         continue;
       }
       const data = r.data ?? {};
@@ -436,15 +492,22 @@ export async function syncSubscription(
     const refusedKeys = new Set(refused.map((r) => r.key));
     const now = ctx.now();
     await ctx.db.transaction(async (tx) => {
+      const madeOf = new Map(rows.map((r) => [r.record_key, r.made_seq]));
       for (const { key, result } of taken) {
+        // The record the row stands for now: none after a revoke for a deletion.
+        const made = revoked.has(key) ? null : (madeOf.get(key) ?? null);
         // A write by key skipped on a row the user revoked names no version: nothing to take back.
         const named = rowOf(result);
         if (!named) continue;
         const { row, ver } = named;
+        // The first version stays the first write's while the row is the same one.
         await tx.query(
-          `insert into ${ctx.s}.row_map (subscription_id, record_key, row_id, ver) values ($1, $2, $3, $4)
-           on conflict (subscription_id, record_key) do update set row_id = excluded.row_id, ver = excluded.ver`,
-          [sub.id, key, row, ver],
+          `insert into ${ctx.s}.row_map (subscription_id, record_key, row_id, ver, first_ver, made_seq)
+           values ($1, $2, $3, $4, $4, $5)
+           on conflict (subscription_id, record_key) do update set row_id = excluded.row_id, ver = excluded.ver,
+             made_seq = excluded.made_seq,
+             first_ver = case when row_map.row_id = excluded.row_id then row_map.first_ver else excluded.first_ver end`,
+          [sub.id, key, row, ver, made],
         );
       }
       // A record of this batch not refused this time is no longer set aside.

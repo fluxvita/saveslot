@@ -533,6 +533,12 @@ describe("a source's changes", () => {
     expect(sent).toHaveLength(1);
     expect(await minutesOf(`${slot}.sleep`)).toEqual({});
     expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
+    // Deleted again: its row was taken back already, and is not revoked a second time.
+    sent.length = 0;
+    await write(core, token, [revokeOp("n1")]);
+    await core.idle();
+    expect(sent).toHaveLength(0);
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
   });
 
   it("do not take away a row the user changed: the deletion waits for the user", async () => {
@@ -570,6 +576,118 @@ describe("a source's changes", () => {
       }),
     );
   });
+
+  // A sync after the user's correction answers with the row's current version, which already
+  // has the correction in it: the deletion must still be revoked at a version before it.
+  for (const [what, fields, change] of [
+    ["the corrected field", ["started_at", "minutes"], { minutes: 420 }],
+    [
+      "another field taken",
+      ["started_at", "minutes"],
+      { started_at: "2026-11-30T22:30:00+08:00[Asia/Shanghai]" },
+    ],
+    ["a field not taken", ["started_at", "minutes"], { app: "b" }],
+  ] as const) {
+    it(`do not take away a row the user changed when the source changed ${what} before deleting it`, async () => {
+      const { sourceAccount, token } = await source();
+      const slot = await userSlot();
+      await subscribe(sourceAccount, slot, { fields: [...fields] });
+      await write(core, token, [nightOp("n1", { minutes: 400, app: "a" })]);
+      await core.idle();
+      const [n1] = await rowsOf(`${slot}.sleep`);
+      await asUser("POST", "/v1/writes", {
+        ops: [
+          {
+            intent: "update",
+            table: `${slot}.sleep`,
+            row: n1?.row,
+            ver: n1?.ver,
+            set: { minutes: 450 },
+          },
+        ],
+      });
+      await write(core, token, [nightOp("n1", { minutes: 400, app: "a", ...change })]);
+      await core.idle();
+      expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "450" });
+      const pendingBefore = await asUser("GET", "/v1/pending");
+      const openBefore = (pendingBefore["items"] as { status: string }[]).filter(
+        (i) => i.status === "open",
+      );
+      await write(core, token, [revokeOp("n1")]);
+      await core.idle();
+      expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "450" });
+      expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+        behind: 0,
+        lastError: null,
+      });
+      const pendingAfter = await asUser("GET", "/v1/pending");
+      const openAfter = (pendingAfter["items"] as { status: string }[]).filter(
+        (i) => i.status === "open",
+      );
+      expect(openAfter.length).toBeGreaterThanOrEqual(Math.max(openBefore.length, 1));
+      expect(pendingAfter["items"]).toContainEqual(
+        expect.objectContaining({
+          type: "conflict",
+          status: "open",
+          target: expect.objectContaining({ table: `${slot}.sleep`, row: n1?.row }),
+        }),
+      );
+    });
+  }
+
+  it("take away a row only the source changed, after more than one sync wrote it", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    await subscribe(sourceAccount, slot);
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    await core.idle();
+    await write(core, token, [nightOp("n1", { minutes: 410 })]);
+    await core.idle();
+    const pendingBefore = await asUser("GET", "/v1/pending");
+    await write(core, token, [revokeOp("n1")]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+    expect((await asUser("GET", "/v1/pending"))["total"]).toBe(pendingBefore["total"]);
+  });
+
+  // `records` keeps one row per key: a deletion followed by the same key made again, both before
+  // the sync, reaches it as one record. It is the new record, not a change of the old one.
+  for (const [what, between] of [
+    ["in one write", "one"],
+    ["while the service is unreachable", "down"],
+  ] as const) {
+    it(`do not mix a record deleted and made again ${what} with the deleted one`, async () => {
+      const { sourceAccount, token } = await source();
+      const slot = await userSlot();
+      await subscribe(sourceAccount, slot);
+      await write(core, token, [nightOp("n1", { minutes: 400 })]);
+      await core.idle();
+      const again = {
+        intent: "update",
+        table: "health.sleep",
+        external_key: { record_id: "n1" },
+        set: { started_at: "2026-12-01T23:00:00+08:00[Asia/Shanghai]" },
+      };
+      if (between === "one") {
+        await write(core, token, [revokeOp("n1"), again]);
+      } else {
+        down = true;
+        await write(core, token, [revokeOp("n1")]);
+        await write(core, token, [again]);
+        await core.idle();
+        down = false;
+        await core.catchUp();
+      }
+      await core.idle();
+      // As when a sync runs in between: the deleted record's row is revoked, and the service does
+      // not write a revoked row back.
+      expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+      expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+        behind: 0,
+        lastError: null,
+      });
+    });
+  }
 
   it("reach two subscriptions of different slots, each on its own", async () => {
     const { sourceAccount, token } = await source();

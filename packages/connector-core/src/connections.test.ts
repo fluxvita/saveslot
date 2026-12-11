@@ -303,7 +303,8 @@ describe("forgetting an account", () => {
       [ada.sourceAccount, bo.sourceAccount],
     );
     await pg.query(
-      `insert into connector_core.row_map values ('sb_ada', '["n1"]', 'r_1', 'v1'), ('sb_bo', '["n1"]', 'r_2', 'v1')`,
+      `insert into connector_core.row_map (subscription_id, record_key, row_id, ver, first_ver)
+       values ('sb_ada', '["n1"]', 'r_1', 'v1', 'v1'), ('sb_bo', '["n1"]', 'r_2', 'v1', 'v1')`,
     );
     const counts = async () => {
       const out: Record<string, number> = {};
@@ -417,7 +418,10 @@ describe("forgetting a source account", () => {
        values ($1, $2, $3, 'health', 'sleep', '["minutes"]', 'sleep', 'sleep', $4, 'sealed', now())`,
       [id, account, sourceAccount, kernelConnection],
     );
-    await pg.query(`insert into connector_core.row_map values ($1, '["n1"]', 'r_1', 'v1')`, [id]);
+    await pg.query(
+      `insert into connector_core.row_map (subscription_id, record_key, row_id, ver, first_ver) values ($1, '["n1"]', 'r_1', 'v1', 'v1')`,
+      [id],
+    );
     await pg.query(
       `insert into connector_core.skipped values ($1, '["n2"]', 1, 'invalid_argument', 'refused', now())`,
       [id],

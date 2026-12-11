@@ -329,7 +329,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
   const loadSubscription = async (id: string): Promise<SubscriptionRow | undefined> => {
     const { rows } = await ctx.db.query<SubscriptionRow>(
       `select id, account, source_account_id, source_slot, source_table, fields, target_slot, target_table,
-              kernel_token, position::text as position
+              kernel_token, kernel_connection, position::text as position
        from ${s}.subscriptions where id = $1`,
       [id],
     );

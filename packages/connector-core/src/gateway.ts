@@ -791,11 +791,13 @@ async function write(
       }
       seq = await nextSeq(tx, ctx.s);
       await tx.query(
-        `insert into ${ctx.s}.records (source_account_id, slot, table_name, record_key, data, event_at, digest, deleted, seq, updated_at)
-         values ($1, $2, $3, $4, $5, ${toTimestamp("$6")}, $7, false, $8, $9)
+        // `made_seq` moves only when the record is made: new, or made again after a deletion.
+        `insert into ${ctx.s}.records (source_account_id, slot, table_name, record_key, data, event_at, digest, deleted, seq, made_seq, updated_at)
+         values ($1, $2, $3, $4, $5, ${toTimestamp("$6")}, $7, false, $8, $8, $9)
          on conflict (source_account_id, slot, table_name, record_key)
          do update set data = excluded.data, event_at = excluded.event_at, digest = excluded.digest,
-           deleted = false, seq = excluded.seq, updated_at = excluded.updated_at`,
+           deleted = false, seq = excluded.seq, updated_at = excluded.updated_at,
+           made_seq = case when records.deleted then excluded.made_seq else records.made_seq end`,
         [
           c.sourceAccountId,
           slot,
