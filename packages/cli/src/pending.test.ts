@@ -448,7 +448,7 @@ describe("pending (06 §5.1)", () => {
     };
     const lines = render(pendingDetail(one as never, NOW), terminal).split("\n");
     expect(lines.at(-1)).toBe(
-      "  no decision for now: its target is affected by a deletion still pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): decide after it has run; cancelling it (saveslot delete cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
+      "  no decision for now: its target is affected by a deletion still pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): decide after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
     );
     expect(lines.some((l) => l.startsWith("  choices"))).toBe(false);
     const two = {
@@ -460,7 +460,7 @@ describe("pending (06 §5.1)", () => {
         .split("\n")
         .at(-1),
     ).toBe(
-      "  no decision for now: its target is affected by deletions still pending (pi_4KWKRM296X61WJ8V, pi_5KWKRM296X61WJ8V; due at the latest 2026-11-11T21:05:00.000Z): decide after they have all run; cancelling them (saveslot delete cancel pi_4KWKRM296X61WJ8V, saveslot delete cancel pi_5KWKRM296X61WJ8V) brings back what they removed",
+      "  no decision for now: its target is affected by deletions still pending (pi_4KWKRM296X61WJ8V, pi_5KWKRM296X61WJ8V; due at the latest 2026-11-11T21:05:00.000Z): decide after they have all run; cancelling them (saveslot deletion cancel pi_4KWKRM296X61WJ8V, saveslot deletion cancel pi_5KWKRM296X61WJ8V) brings back what they removed",
     );
   });
 

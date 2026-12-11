@@ -67,28 +67,36 @@ export const TEXTS = {
       "usage: saveslot <command> [options]",
       "",
       "  slot list                 the slots and their tables",
-      "  slot show <slot> [table…]  a slot's tables: fields, rule, rows",
+      "  slot describe <slot> [table…]  a slot's tables: fields, rule, rows",
+      "  slot definition <slot> [-o <file>]   the slot's whole schema document, to change and submit",
       "  slot create <name> --template <template> | --file <schema.json> [--timezone <zone>]",
+      "  slot change <file>        submit a changed schema document of an existing slot",
       "  slot remove <slot or sl_…> [--yes]   an empty slot: one nothing was ever written to",
+      "  slot templates            the schema templates this saveslot ships",
       "  policy show <slot>        which schema changes take effect without confirmation, and whether undoing what others wrote needs the user",
       "  policy set <slot>         change them: --allow <class>, --deny <class>, --undo-revoke-others <user-confirms|apply> (a user session)",
       "        user-confirms: an Agent's undo or revoke, or a resolution with the same effect, that would remove values others wrote waits for the user's own confirmation",
       "        not covered: changing someone else's value to another; a connection's own privacy deletion (do not give it saveslot.delete)",
-      "  query <table> [--where 'field<op>value']… [--where-json <json>] [--order f[:desc]] [--fields a,b]",
+      "  record read <table> [--where 'field<op>value']… [--where-json <json>] [--order f[:desc]] [--fields a,b]",
       "        quote a condition with < or > in it, or the shell takes it as a redirection",
-      "  sql '<SELECT …>' [--param <value>]… [--max-rows <n>] [--at <moment>]",
+      "  record sql '<SELECT …>' [--param <value>]… [--max-rows <n>] [--at <moment>]",
       "        tables and fields by name; each --param is $1, $2… in order, as text",
-      "  history <table> <row or entity> | --key field=value … [--as-of <#seq or moment>] [--sources]",
+      "  record write | undo | upsert --args '<json>' | --args -",
+      "        the MCP tool's arguments as JSON (- reads them from stdin); with SAVESLOT_TOKEN only",
+      "  history show <table> <row or entity> | --key field=value … [--sources]",
+      "  history as-of <table> [<row or entity> | --key field=value …] <#seq, moment, read:rd_… or task:…> [--valid-at t]",
       "  history changes <table> [<row or entity> | --key field=value …] --since <#seq, moment or my_last_read> [--until <#seq or moment>]",
+      "  source find [<words>] [--slot s] [--kind k] [--from t] [--to t]",
+      "  source get <s_…>",
       "  pending [list] [--slot s] [--type t] [--status open|resolved|superseded|all]",
       "  pending show <pi_…>",
       "  pending resolve <pi_…> <decision> [--candidate n] [--note text] [--yes --item-ver iv_…]",
-      "  delete --source <s_…>…    preview deleting these sources, then confirm by typing delete",
-      "  delete preview --source <s_…>…   the preview and its handle dc_… (valid 10 minutes)",
-      "  delete apply <dc_…> [--yes]   a preview's deletion: shown and confirmed; --yes: neither",
-      "  delete cancel <pi_…> [--yes]  cancel a deletion within its grace period",
+      "  deletion preview --source <s_…>…   the preview and its handle dc_… (valid 10 minutes)",
+      "  deletion apply <dc_…> [--yes]   a preview's deletion: shown and confirmed; --yes: neither",
+      "  deletion cancel <pi_…> [--yes]  cancel a deletion within its grace period",
+      "  channel list              the data sources that can be connected, and which are",
+      "  channel tables <channel>  a source's tables, each with the target a linked table takes",
       "  reads [--connection <name or ID>] [--since 10m]",
-      "  sources [list | search <words> | get <s_…>] [--slot s] [--kind k] [--from t] [--to t]",
       "  verify                    check the log: chain, checksums, index, gaps",
       "  export [-o file [--force]] [--after-seq n] [--include-pending-deletion [--yes]] [--encrypt [--passphrase-file p]]",
       "                            the whole log as NDJSON; --encrypt: an age file under a passphrase",
@@ -98,13 +106,15 @@ export const TEXTS = {
       "                            first use: init, start, a slot, and the hosts found",
       "  connect <host> --name <name> [--scope +schema | -write | read,write…] [--slots <slot>,…] [--apply]",
       "        hosts: claude-code, codex, cursor, claude-desktop, vscode, generic, http",
-      "  connections list          the connection instances, revoked ones too",
-      "  connections revoke <name or ci_…> [--yes]",
-      "  connections rename <name or ci_…> <new name>",
-      "  connections slots <name or ci_…> <slot>,… | --add <slot>,… --remove <slot>,… | --all [--yes]",
+      "  connect shell --name <name> [--scope …] [--slots <slot>,…]",
+      "        a connection instance for an Agent with a shell: its token, for SAVESLOT_TOKEN",
+      "  connection list           the connection instances, revoked ones too",
+      "  connection revoke <name or ci_…> [--yes]",
+      "  connection rename <name or ci_…> <new name>",
+      "  connection slots <name or ci_…> <slot>,… | --add <slot>,… --remove <slot>,… | --all [--yes]",
       "                            change the slots a connection instance reaches",
       "  snippet [<host>] [--lang en|zh-CN]   reminder text and connecting message for a host",
-      "  schema templates          the schema templates this saveslot ships",
+      "  help agent                the terms, which command for which question, and the rules, for an Agent",
       "",
       "  login [--profile <name> [--server <URL>]] [--device]   sign in to a server profile",
       "        --server: a self-hosted server's address, registered as profile <name>",
@@ -132,6 +142,39 @@ export const TEXTS = {
   usageError: (what: Static) => s(`error: ${what}. See saveslot --help.`),
   badArguments: s("error: the arguments are not the command's (see saveslot --help):"),
   unknownCommand: s("error: not a command of saveslot. See saveslot --help."),
+  /** An old spelling run as its new command (06 §4); both are command names, fixed text. */
+  oldSpelling: (old: string, now: string) =>
+    s(
+      `note: saveslot ${old} is now saveslot ${now}; the old spelling goes in the next minor version`,
+    ),
+  needsSession: s(
+    "error: this command needs your user session: unset SAVESLOT_TOKEN and run it again",
+  ),
+  writeNeedsToken: s(
+    "error: saveslot record write, undo and upsert run only with a connection instance's token in SAVESLOT_TOKEN, so that the history names the Agent that wrote. Run saveslot connect shell to issue one, and set it as that Agent's SAVESLOT_TOKEN",
+  ),
+  argsMissing: s(
+    "give the tool's arguments as one JSON object: --args '<json>', or --args - to read them from stdin",
+  ),
+  argsBad: s("--args takes one JSON object: the arguments of the MCP tool of the same name"),
+  asOfArgs: s(
+    "give the table, if wanted a row (r_…) or an entity (e_…) or a state table's --key field=value, and the point: saveslot history as-of <table> [<row or entity>] <#n, moment, read:rd_… or task:…>",
+  ),
+  definitionArgs: s("give the slot: saveslot slot definition <slot> [-o <file>]"),
+  definitionWritten: s("the schema document was written to"),
+  outputExists: s("-o: the file is already there; give another name"),
+  changeArgs: s("give the schema document's file: saveslot slot change <file>"),
+  documentBad: s("the file does not hold one JSON object: a schema document"),
+  channelListArgs: s("saveslot channel list takes no arguments"),
+  channelTablesArgs: s("give the channel: saveslot channel tables <channel>"),
+  connectShellArgs: s(
+    "saveslot connect shell takes options only: --name <name> [--scope …] [--slots <slot>,…]",
+  ),
+  shellTokenLead: s("Set this as the Agent's SAVESLOT_TOKEN:"),
+  shellTokenWhere: s(
+    "Put it in the environment settings the host gives this Agent, not in your own login shell: there your own saveslot would run as this connection instance, and the commands only you can run would be refused.",
+  ),
+  helpAgentArgs: s("saveslot help agent takes no arguments"),
   profileBad: s("--profile takes a profile's name: see saveslot profile list"),
   limitInvalid: s("--limit takes a whole number from 1"),
   optionTwice: s("an option that takes one value was given twice"),
@@ -289,6 +332,11 @@ export const TEXTS = {
   noSlots: s("No slots yet. Create one with saveslot slot create <name> --template <template>."),
   slotHead: s("slot"),
   schemaVersion: s("schema v"),
+  changedSlot: s("Changed slot"),
+  changeSubmitted: s("Submitted a change of slot"),
+  changeAuto: s("takes effect without confirmation"),
+  changeAwaits: s("awaits confirmation"),
+  rowsAffected: s("rows affected:"),
   derived: s("derived, read-only"),
   migrating: s("migrating"),
   more: s("more:"),
@@ -327,11 +375,11 @@ export const TEXTS = {
   timezoneChosen: s("time zone: this computer's, as no --timezone was given:"),
   awaitingConfirmation: s("awaiting confirmation; see saveslot pending show"),
   createNeedsOne: s("give one of --template <template> and --file <schema.json>"),
-  templateUnknown: s("not a template of this saveslot; see saveslot schema templates"),
+  templateUnknown: s("not a template of this saveslot; see saveslot slot templates"),
   fileUnreadable: s("the --file cannot be read, or is not a JSON object"),
   slotNameMissing: s("give the slot's name: saveslot slot create <name>"),
   optionNotHere: s("that option is not one of this command's"),
-  slotShowMissing: s("give the slot: saveslot slot show <slot> [table…]"),
+  slotShowMissing: s("give the slot: saveslot slot describe <slot> [table…]"),
   policyShowArgs: s("give one slot: saveslot policy show <slot>"),
   // policy set (06 §4)
   policySetArgs: s(
@@ -428,26 +476,26 @@ export const TEXTS = {
 
   // delete (06 §4.6, §5.3, §5.4)
   deleteArgs: s(
-    "give the sources: saveslot delete --source <s_…>… (repeatable), or saveslot delete preview --source <s_…>…, or saveslot delete apply <dc_…>",
+    "give the sources: saveslot deletion preview --source <s_…>… (repeatable), then saveslot deletion apply <dc_…>",
   ),
-  deleteApplyArgs: s("give one confirmation handle: saveslot delete apply <dc_…>"),
+  deleteApplyArgs: s("give one confirmation handle: saveslot deletion apply <dc_…>"),
   deleteNotYet: s(
-    "saveslot delete status is not in this version: a deletion's grace period shows on its receipt",
+    "saveslot deletion status is not in this version: a deletion's grace period shows on its receipt",
   ),
-  deleteCancelArgs: s("give one deletion's ID: saveslot delete cancel <pi_…>"),
+  deleteCancelArgs: s("give one deletion's ID: saveslot deletion cancel <pi_…>"),
   deleteCancelAsk: s("Cancel the deletion, putting back what it deleted:"),
   deleteCancelNoTerminal: s(
-    "not run: stdin is no terminal to ask on. To cancel without a question: saveslot delete cancel <pi_…> --yes",
+    "not run: stdin is no terminal to ask on. To cancel without a question: saveslot deletion cancel <pi_…> --yes",
   ),
   graceEnded: s("its grace period ended"),
   cancelUnknown: s(
-    "the connection broke before the answer: it is not known whether the deletion was cancelled. Run saveslot delete cancel <pi_…> again: one cancelled already gives its receipt again",
+    "the connection broke before the answer: it is not known whether the deletion was cancelled. Run saveslot deletion cancel <pi_…> again: one cancelled already gives its receipt again",
   ),
   deleteYesNeedsApply: s(
-    "not run: --yes deletes only by a preview's handle. Get the preview and its handle with saveslot delete preview --source <s_…>… --json, then run saveslot delete apply <dc_…> --yes",
+    "not run: --yes deletes only by a preview's handle. Get the preview and its handle with saveslot deletion preview --source <s_…>… --json, then run saveslot deletion apply <dc_…> --yes",
   ),
   deleteNoTerminal: s(
-    "not run: stdin is no terminal to ask on. Get the preview and its handle with saveslot delete preview --source <s_…>… --json, then run saveslot delete apply <dc_…> --yes",
+    "not run: stdin is no terminal to ask on. Get the preview and its handle with saveslot deletion preview --source <s_…>… --json, then run saveslot deletion apply <dc_…> --yes",
   ),
   deletePrompt: s("To confirm the deletion, type delete: "),
   deleteChanged: s(
@@ -457,17 +505,17 @@ export const TEXTS = {
   deleteKeptChanging: s(
     "not done: what the deletion would do changed each time it was asked about. Try again shortly",
   ),
-  previewAgain: s("preview again: saveslot delete preview --source <s_…>…"),
+  previewAgain: s("preview again: saveslot deletion preview --source <s_…>…"),
   confirmedAlready: s("this deletion was confirmed already; see it with saveslot pending show"),
   // By source the handle is not shown, so there is none to give again.
   deleteUnknown: s(
     "the connection broke before the answer: it is not known whether the deletion was confirmed. See saveslot pending --type deletion",
   ),
   deleteApplyUnknown: s(
-    "the connection broke before the answer: it is not known whether the deletion was confirmed. See saveslot pending --type deletion; saveslot delete apply <dc_…> --yes with the same handle gives the receipt of one confirmed already",
+    "the connection broke before the answer: it is not known whether the deletion was confirmed. See saveslot pending --type deletion; saveslot deletion apply <dc_…> --yes with the same handle gives the receipt of one confirmed already",
   ),
   deleteApplyYesPage: s(
-    "--limit and --cursor page a preview's rows: saveslot delete apply <dc_…> --yes shows no preview",
+    "--limit and --cursor page a preview's rows: saveslot deletion apply <dc_…> --yes shows no preview",
   ),
   sourceKey: s("source"),
   sourceState: {
@@ -488,15 +536,15 @@ export const TEXTS = {
   ),
   pendingStatusBad: s("--status takes open, resolved, superseded or all"),
   readsArgs: s("saveslot reads takes options only: --connection, --since"),
-  sourcesListArgs: s("saveslot sources [list] takes options only: --slot, --kind, --from, --to"),
-  sourcesSearchArgs: s("give the words to find: saveslot sources search <words>"),
-  sourcesGetArgs: s("give one source: saveslot sources get <s_…>"),
+  sourcesListArgs: s("saveslot source find takes options only: --slot, --kind, --from, --to"),
+  sourcesSearchArgs: s("give the words to find: saveslot source find <words>"),
+  sourcesGetArgs: s("give one source: saveslot source get <s_…>"),
   sinceBad: s("--since takes a moment (RFC 3339) or how long ago: 30s, 10m, 2h, 1d"),
   verifyArgs: s("saveslot verify takes no arguments"),
 
   // query and history (06 §4.7)
-  queryTableMissing: s("give the table: saveslot query <table> [--where 'field>value']…"),
-  sqlMissing: s("give one SELECT, quoted: saveslot sql '<SELECT …>' [--param <value>]…"),
+  queryTableMissing: s("give the table: saveslot record read <table> [--where 'field>value']…"),
+  sqlMissing: s("give one SELECT, quoted: saveslot record sql '<SELECT …>' [--param <value>]…"),
   maxRowsInvalid: s("--max-rows takes a whole number from 1"),
   sqlNoLimit: s("sql takes --max-rows, not --limit"),
   orderBad: s("--order takes a field, with :asc or :desc after it if wanted"),
@@ -519,7 +567,7 @@ export const TEXTS = {
     "--since is needed: an operation number, a moment, or my_last_read (since this connection instance last read the table)",
   ),
   changesReadFirst: s(
-    "my_last_read needs a read of the table by this connection instance (under the same task): read it first, with saveslot query <table>",
+    "my_last_read needs a read of the table by this connection instance (under the same task): read it first, with saveslot record read <table>",
   ),
 
   whereNoField: (n: number) => s(`--where number ${n} does not begin with a field name`),
@@ -569,7 +617,7 @@ export const TEXTS = {
   selfcheckSlots: s("slot(s)"),
   selfcheckMore: s("or more"),
   tokenOnce: s(
-    "The token is shown this once and kept nowhere. If it is lost, revoke this connection instance (saveslot connections revoke) and connect again under another name",
+    "The token is shown this once and kept nowhere. If it is lost, revoke this connection instance (saveslot connection revoke) and connect again under another name",
   ),
   pasteCommand: s("Paste this command into a terminal:"),
   // Where each host without an add command keeps its MCP servers (06 §3.2): Cursor's MCP page
@@ -662,7 +710,7 @@ export const TEXTS = {
   applyInterrupted: s("error: the host's command was stopped: saveslot was asked to stop"),
   applyTimeout: s("error: the host's command did not finish in 60 seconds and was stopped"),
   applyKept: s(
-    "the connection instance is kept: the command above holds its token. If it is not used, revoke it with saveslot connections revoke",
+    "the connection instance is kept: the command above holds its token. If it is not used, revoke it with saveslot connection revoke",
   ),
   // When the instance has no saveslot.schema (06 §3.2): the agent cannot create a slot over MCP.
   // By what the instance can do: read and write, or read only.
@@ -742,21 +790,21 @@ export const TEXTS = {
     "the connection instance was revoked, its token not shown; its name stays taken. Check saveslot status, then connect again under another name",
   ),
   selfcheckNotRevoked: s(
-    "and the connection instance could not be revoked: revoke it with saveslot connections revoke",
+    "and the connection instance could not be revoked: revoke it with saveslot connection revoke",
   ),
   connectUnknown: s(
-    "the connection broke before the answer: the connection instance may have been issued without its token shown. If saveslot connections list shows this name, its token cannot be had again: revoke it and connect again",
+    "the connection broke before the answer: the connection instance may have been issued without its token shown. If saveslot connection list shows this name, its token cannot be had again: revoke it and connect again",
   ),
-  connectionsListArgs: s("saveslot connections list takes no arguments"),
+  connectionsListArgs: s("saveslot connection list takes no arguments"),
   connectionsCount: s("connection instance(s)"),
   allSlots: s("all slots"),
   noSlotsLeft: s("no slots (every slot in its range was removed)"),
   issuedAt: s("issued"),
   revokedAt: s("revoked"),
   disabled: s("disabled by an import"),
-  revokeArgs: s("give the connection instance: saveslot connections revoke <name or ci_…>"),
+  revokeArgs: s("give the connection instance: saveslot connection revoke <name or ci_…>"),
   connectionNotFound: s(
-    "error: no connection instance of that name or ID. See saveslot connections list",
+    "error: no connection instance of that name or ID. See saveslot connection list",
   ),
   revokeAsk: s("revoke"),
   // slot remove (06 §4)
@@ -892,7 +940,7 @@ export const TEXTS = {
   alreadyDisabled: s("is disabled already (by an import); nothing was done"),
   revokedNow: s("its token is refused from now on"),
   renameArgs: s(
-    "give the connection instance and its new name: saveslot connections rename <name or ci_…> <new name>",
+    "give the connection instance and its new name: saveslot connection rename <name or ci_…> <new name>",
   ),
   nameAmbiguousRename: s(
     "error: more than one connection instance has that name; give the ID of the one to rename:",
@@ -903,10 +951,10 @@ export const TEXTS = {
   renamedAlready: s("has that name already; nothing was done"),
   renamedFrom: s("was"),
   renameUnknown: s(
-    "the connection broke before the answer: it is not known whether it was renamed. See saveslot connections list",
+    "the connection broke before the answer: it is not known whether it was renamed. See saveslot connection list",
   ),
   slotsArgs: s(
-    "give the connection instance and one of: <slot>,… (the whole range), --add/--remove <slot>,…, or --all: saveslot connections slots <name or ci_…> …",
+    "give the connection instance and one of: <slot>,… (the whole range), --add/--remove <slot>,…, or --all: saveslot connection slots <name or ci_…> …",
   ),
   slotsBoth: s("a slot is given to both --add and --remove"),
   slotsRemoveFromAll: s(
@@ -916,10 +964,10 @@ export const TEXTS = {
     "error: more than one connection instance has that name; give the ID of the one to change:",
   ),
   slotsInactive: s(
-    "error: the connection instance is revoked or disabled; its slot range cannot change. See saveslot connections list",
+    "error: the connection instance is revoked or disabled; its slot range cannot change. See saveslot connection list",
   ),
   slotsNoneLeft: s(
-    "error: no slot would be left in its range. To take all its access away, revoke it: saveslot connections revoke",
+    "error: no slot would be left in its range. To take all its access away, revoke it: saveslot connection revoke",
   ),
   slotsNoChange: s("its slot range is that already; nothing was done"),
   slotsAdded: s("added:"),
@@ -937,10 +985,10 @@ export const TEXTS = {
   ),
   slotsFromNext: s("from its next request; its token stays the same"),
   slotsUnknown: s(
-    "the connection broke before the answer: it is not known whether its slot range changed. See saveslot connections list",
+    "the connection broke before the answer: it is not known whether its slot range changed. See saveslot connection list",
   ),
   revokeUnknown: s(
-    "the connection broke before the answer: it is not known whether it was revoked. See saveslot connections list",
+    "the connection broke before the answer: it is not known whether it was revoked. See saveslot connection list",
   ),
   snippetArgs: s(
     "saveslot snippet takes at most one host: claude-code, codex, vscode, cursor, gemini, antigravity, claude-desktop or chatgpt",
@@ -1235,7 +1283,7 @@ export const TEXTS = {
   issueFailed: s("the connection instance could not be issued"),
   setupRevoked: s("the connection instance was revoked: no one has its token"),
   staleInstance: s(
-    "an older instance of this name, with no reads besides its self-check (revoke it with saveslot connections revoke):",
+    "an older instance of this name, with no reads besides its self-check (revoke it with saveslot connection revoke):",
   ),
   entryNotChecked: s(
     "the host's command succeeded, but saveslot was asked to stop before its entry was checked; the connection instance is kept (the host may be using it). If saveslot does not work in the host, undo it:",

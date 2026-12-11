@@ -139,7 +139,7 @@ describe("warnings and notices (06 §6.1)", () => {
       `${TEXTS.notice}: health has 2 pending items, the oldest opened 2026-11-10T13:04:00.000Z: saveslot pending list --slot health`,
     );
     expect(text(NOTICES.schema_updated)).toBe(
-      `${TEXTS.notice}: the schema of health was updated from v1 to v2; changed: health.runs.pace: saveslot slot show health`,
+      `${TEXTS.notice}: the schema of health was updated from v1 to v2; changed: health.runs.pace: saveslot slot describe health`,
     );
     expect(text(NOTICES.migration_progress)).toContain(
       `40 of 100 done: saveslot pending show ${ID("pi")}`,
