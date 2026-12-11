@@ -153,9 +153,10 @@ async function holds(g: { sql: string; params: readonly unknown[] }): Promise<vo
     } catch (e) {
       // A statement the checker accepts can still fail as it runs (a division, a range): refused
       // as the caller's, never as anything else. The generator does not bound a statement's
-      // table references or size, so one may be over a limit (11 «代价»): refused for it, not
-      // accepted, so outside the property, as in the kernel's (rules/rsql/sql.prop.test.ts
-      // `overLimit`); counted, and the share executed is bounded below.
+      // table references or size, so one may be over a limit (11-restricted-sql «Cost»):
+      // refused for it, not accepted, so outside the property, as in the kernel's
+      // (rules/rsql/sql.prop.test.ts `overLimit`); counted, and the share executed is bounded
+      // below.
       const x = e as { code?: string; detail?: { reason?: string } };
       if (x.code === "sql_rejected" && x.detail?.reason === "limit") counts.overLimit++;
       else if (x.code !== "sql_rejected" || x.detail?.reason !== "runtime") throw e;
@@ -252,8 +253,8 @@ const joined = fc
 
 /**
  * A clean statement with nine table references (seven of them in subqueries), over the read SQL's
- * limit of eight (11 «代价»): the generator does not bound them. Seed 1537066672, path
- * "40:1:1:1:1:1:1:2:2:2:2:2:2:2:2:2:2:2:3:2".
+ * limit of eight (11-restricted-sql «Cost»): the generator does not bound them. Seed 1537066672,
+ * path "40:1:1:1:1:1:1:2:2:2:2:2:2:2:2:2:2:2:3:2".
  */
 const OVER_LIMIT = {
   sql: "WITH c AS (SELECT CASE WHEN (COALESCE(r.feeling, '') = $1) THEN substr(substr(r.feeling, 1, 0), 1, 0) ELSE CASE WHEN (mod(LEAST((SELECT max(laps) FROM runs), r.laps), 1) IN (SELECT laps FROM runs WHERE race)) THEN r.feeling ELSE btrim(COALESCE(r.feeling, '')) END END AS c0, COALESCE(((r.distance * abs(length(split_part('a', ',', 1)))) * (CAST((SELECT count(*) FROM shoes sh WHERE sh.model = 'a') AS numeric(10, 2)))::bigint), 0) AS c1, ((r.distance * (floor(CAST(round(CAST(r.laps AS numeric(10, 2)), 1) AS numeric(10, 2))) + 0)) * CASE WHEN ((CAST(r.laps AS numeric(10, 2)))::bigint IN (0)) THEN CASE WHEN (EXISTS (SELECT 1 FROM runs rr WHERE rr.laps > 3) AND EXISTS (SELECT 1 FROM shoes sh WHERE sh.model = 'a')) THEN r.laps ELSE r.laps END END) AS c2 FROM runs r JOIN shoes s ON s.row_id = r.shoe WHERE (r.laps IN (SELECT laps FROM runs WHERE race))) SELECT * FROM c",
