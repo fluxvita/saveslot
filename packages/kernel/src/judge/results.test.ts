@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { itemsByRecords } from "./fates.ts";
 import type { Restatement } from "./model.ts";
 import { deletionResult } from "./replay-deletion.ts";
+import { givenByRecords } from "./restate.ts";
 import { rowResult } from "./results.ts";
 import { deletedContributions, judged } from "./scenarios.fixture.ts";
 import { RowState } from "./state.ts";
@@ -435,6 +436,130 @@ describe("a no_value write-back's stretch (09 §5.9 «列哪些»: class 2, deps
     expect(r.result.gaps?.gaps.length).toBeGreaterThan(0);
   });
 
+  // #11 f2=9 from 10-01; #21 f2=1 on [11-01, 11-03); #31 f2=9 on the same days, having seen
+  // version 0, opens a conflict; taking the previous writes back "no value" there (#34, as of op 0):
+  // a gap of the entity. S1 deleted: #34 is restated (its deps change), still no value on
+  // [11-01, 11-03), the same gap. In a replay from empty storage the write-back's interval block is
+  // cleared and the gap is given only by this event's results (09 §5.9 «列哪些», rule 2).
+  const gapByWriteBack = () => {
+    const g = (from: string, to?: string) => ({
+      valid: {
+        from: { mode: "given", value: d(from) },
+        to: to === undefined ? { mode: "open" } : { mode: "given", value: d(to) },
+      },
+    });
+    const ops = [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        ...g("10-01"),
+        fields: { f2: { value: "9", sources: ["S5"] } },
+      },
+      {
+        kind: "write",
+        op: 20,
+        event: 21,
+        seen: 10,
+        ...g("11-01", "11-03"),
+        fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+      },
+      {
+        kind: "write",
+        op: 30,
+        event: 31,
+        seen: 0,
+        ...g("11-01", "11-03"),
+        fields: { f2: { value: "9", sources: ["S4"], explicit: false } },
+      },
+    ] as unknown as Op[];
+    const { table, steps } = judged(STATE, ops, [
+      { after: 13572986, pick: 0, kind: "previous", flag: 0, focus: false },
+    ]);
+    const records = steps.map((x) => x.judgement.record);
+    const kept = steps.map((x) => x.op);
+    const r = deletionResult(
+      table,
+      records,
+      deletedContributions(kept, new Set(["S1"]), true),
+      new Set(),
+      itemsByRecords(new RowState(table, records)),
+      () => [],
+    );
+    const wb = r.replay.restated.find((x) => x.content?.kind === "no_value");
+    if (wb === undefined) throw new Error("the write-back is not restated as no_value");
+    return { r, wb };
+  };
+
+  it("a no_value write-back restated, its piece a gap before and after: listed, with the gaps", () => {
+    const { r, wb } = gapByWriteBack();
+    expect(wb.item).toMatchObject({ target: "f2", k: 0 });
+    expect(r.result.listed).toBe(true);
+    expect(r.result.stretches).toEqual([]);
+    expect(r.result.gaps?.gaps).toEqual([
+      { from: null, to: d("10-01") },
+      { from: d("11-01"), to: d("11-03") },
+    ]);
+  });
+
+  it("the same gap, its giver not restated: not listed (nor for another item restated that gives nothing there)", () => {
+    const { r, wb } = gapByWriteBack();
+    const same = r.replay.state;
+    // Nothing restated: the gap is as it was, given by an item whose block is not cleared.
+    expect(rowResult(same, same, [], undefined).listed).toBe(false);
+    // Restated, an item that gives no piece of the gap (the stale write, still a candidate).
+    const other = {
+      ...wb,
+      item: { event: 31, target: "f2", k: 0 },
+      status: "candidate",
+    } as Restatement;
+    expect(rowResult(same, same, [other], undefined).listed).toBe(false);
+    // Restated, the gap's giver: listed.
+    expect(rowResult(same, same, [wb], undefined).listed).toBe(true);
+  });
+
+  it('a no_value write-back restated on a field that does not decide "has a value", in a gap: not listed', () => {
+    // f2 (required) to 11-03, then 2 on [11-03, 11-11) by #15; #20 gives f3 (optional) on
+    // [11-05, 11-09) and #30 undoes it: a no_value write-back on f3 there; #40 undoes #15: a
+    // no_value write-back on f2, a gap from 11-03. The f3 write-back restated, the f2 one not: not
+    // listed, since in a gap apply keeps no_value cells only for the fields that decide "has a
+    // value" (09 §5.9 «列哪些»), and f2's giver there is not restated.
+    const undo = (op: number, seen: number, target: number) =>
+      ({
+        kind: "undo",
+        op,
+        event: op + 1,
+        seen,
+        target,
+        includeLater: false,
+        acknowledge: ["overwrite"],
+      }) as Op;
+    const ops: Op[] = [
+      w(10, 0, { f2: "1" }, { to: "11-03" }),
+      w(15, 11, { f2: "2" }, { from: "11-03", to: "11-11", ack: true }),
+      w(20, 16, { f3: "x" }, { from: "11-05", to: "11-09" }),
+      undo(30, 21, 20),
+      undo(40, 31, 15),
+    ];
+    const { table, steps } = judged(STATE, ops, []);
+    expect(steps).toHaveLength(ops.length);
+    const state = new RowState(
+      table,
+      steps.map((x) => x.judgement.record),
+    );
+    const wb = state.items.find((x) => x.event === 31 && x.target === "f3");
+    expect([wb?.status, wb?.content.kind]).toEqual(["applied", "no_value"]);
+    const restated = {
+      item: { event: 31, target: "f3", k: wb?.k ?? 0 },
+      status: "applied",
+      valid: wb?.valid ?? [],
+      deps: [],
+      content: { kind: "no_value" },
+    } as Restatement;
+    expect(rowResult(state, state, [restated], undefined).listed).toBe(false);
+  });
+
   it("an entity there neither before nor after, the no_value write-back giving it changed: listed", () => {
     // #10 gives f2 (required) and a pending deletion takes it: no value anywhere, the entity does
     // not exist. #30 undoes #20 and #50 undoes #40, each writing back "no value" from 11-01.
@@ -463,7 +588,43 @@ describe("a no_value write-back's stretch (09 §5.9 «列哪些»: class 2, deps
       { kind: "undo", op: 50, event: 51, target: 40, includeLater: false } as Op,
       w(60, 10, { f2: "6" }, { from: "11-01" }),
     ];
-    const r = run(STATE, ops, ["S60f2"], ["S10f2"]);
+    // The blocks last given as the log has them once S10f2's deletion is confirmed: its event
+    // restates the write-backs #31 and #51 (their deps change). This deletion, after it, finds them
+    // as that event gave them, and restates nothing.
+    const { table, steps } = judged(STATE, ops, []);
+    const records = steps.map((x) => x.judgement.record);
+    const kept = steps.map((x) => x.op);
+    const latest = givenByRecords(records);
+    const first = run(STATE, ops, ["S10f2"]);
+    expect(first.replay.restated.map((x) => x.item.event)).toEqual([31, 51]);
+    for (const x of first.replay.restated) {
+      const k = `${x.item.event}/${x.item.target}`;
+      latest.set(
+        k,
+        (latest.get(k) ?? []).map((b) =>
+          b.k === x.item.k
+            ? {
+                k: x.item.k,
+                status: x.status,
+                valid: x.valid ?? [],
+                deps: x.deps,
+                ...(x.content !== undefined ? { content: x.content } : {}),
+                restatement: true as const,
+              }
+            : b,
+        ),
+      );
+    }
+    const r = deletionResult(
+      table,
+      records,
+      deletedContributions(kept, new Set(["S10f2", "S60f2"]), true),
+      deletedContributions(kept, new Set(["S10f2"]), true),
+      itemsByRecords(new RowState(table, records)),
+      () => [],
+      latest,
+    );
+    expect(r.replay.restated).toEqual([]);
     expect([r.result.existedBefore, r.result.existsAfter]).toEqual([false, false]);
     expect(r.result.listed).toBe(false);
   });

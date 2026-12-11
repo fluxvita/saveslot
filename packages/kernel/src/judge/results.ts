@@ -255,10 +255,28 @@ export function rowResult(
     before
       .pieces([...before.items.map((i) => i.valid), ...after.items.map((i) => i.valid)])
       .some((s) => gapCells(before, s) !== gapCells(after, s));
+  // A piece of the entity's gaps after the deletion where a no_value write-back the deletion
+  // restates, still a contribution, gives a field that decides "has a value": apply keeps a no_value
+  // cell there (09 §5.9 «列哪些», the cells apply keeps where there is no value), and the segment is
+  // given by a restated item (rule 2). Listed whether or not it changed: when the deletion clears
+  // the write-back's interval block, a replay from empty storage has the cell only from this event,
+  // which gives it through the result's gaps (§3.5), with no stretch of a field. Also on an entity
+  // with no value anywhere: apply keeps its cells all the same. A revoke's hole is an existence item
+  // restated, `existenceTouched`.
+  const deciding = after.table.required.length > 0 ? after.table.required : after.table.fields;
+  const gapFromRestated =
+    after.isState &&
+    after.piecesIn(va.gaps).some((s) =>
+      deciding.some((f) => {
+        const nv = after.noValueBy(f, s, EVERYTHING);
+        return nv !== undefined && restatedRefs.has(refKey(refOf(nv)));
+      }),
+    );
   const listed =
     stretches.length > 0 ||
     givenBeforeChanged ||
     gapCellsChanged ||
+    gapFromRestated ||
     vb.exists !== va.exists ||
     existenceTouched !== undefined ||
     recreated.length > 0 ||
