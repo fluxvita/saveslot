@@ -317,8 +317,8 @@ describe("snippet: no service asked", () => {
       out.startsWith(`${TEXTS.snippetPlace.get("claude-code")?.before}\n\n## saveslot\n`),
     ).toBe(true);
     expect(out).toContain("numbers, plans, habits, progress, what happened before");
-    expect(out).toContain("saveslot_catalog");
-    expect(out).toContain("saveslot_write");
+    expect(out).toContain("slot_list");
+    expect(out).toContain("record_write");
     expect(out).toContain("show me the draft first");
     expect(out).toContain("without asking");
     expect(out).toContain("up to the next heading of the same or higher level");
@@ -328,7 +328,7 @@ describe("snippet: no service asked", () => {
     expect(out).not.toContain("budgets");
     const zh = await saveslot(["snippet", "codex", "--lang", "zh-CN"]);
     expect(zh.out).toContain("我自己的事情（数字、计划、习惯、进展、以前发生过的事）");
-    expect(zh.out).toContain("saveslot_catalog");
+    expect(zh.out).toContain("slot_list");
     expect(zh.out).toContain("不要再问我");
     expect(zh.out).toContain("到下一个同级或更高级标题之前");
     expect(zh.out).toContain("保持只留一份");

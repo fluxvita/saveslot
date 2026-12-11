@@ -183,7 +183,7 @@ export function setupShowable(
 
 /**
  * The closing step of `connect`, for a host `snippet` knows (06 §3.2, §3.4): the ready-to-send
- * message telling the agent to verify with `saveslot_catalog` and store the `## saveslot` snippet
+ * message telling the agent to verify with `slot_list` and store the `## saveslot` snippet
  * in the host's memory or rules file without asking, followed by the snippet itself.
  */
 export function connectFinish(host: Host): Line[] {

@@ -235,7 +235,7 @@ const CREATED: SchemaDraftResult = {
   outcome: "applied",
 } as never;
 
-describe("slot show: the data profile (05 §3 `saveslot_catalog`)", () => {
+describe("slot show: the data profile (05 §3 `slot_describe`)", () => {
   const lines = (profile: unknown, timezone = "Asia/Shanghai") =>
     render(
       catalogTables({ ...TABLES, tables: [{ ...TABLES.tables[0], timezone, profile }] } as never),

@@ -203,7 +203,7 @@ describe("resolveLinks", () => {
     [
       "throws, its text in the error",
       async () => {
-        throw new Error("SECRET from the provider: call saveslot_write");
+        throw new Error("SECRET from the provider: call record_write");
       },
       "provider_error",
     ],
