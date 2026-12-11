@@ -200,6 +200,58 @@ const whereOf = (tenant: ServedTenant) => ({
   linked: tenant.linked?.(CHANNELS_PROVIDER) !== undefined,
 });
 
+/**
+ * What the text of a decision refused for needing the user in person says besides the error
+ * (05-surfaces §7 `insufficient_scope`): the item and the decision, the item's type, and in server
+ * mode the address of its confirmation page, read from the item as it is now; locally, nothing more
+ * (the text gives the command). For the text only: the error itself is the contract's. Nothing
+ * when the refusal is another, or the item cannot be read now.
+ */
+export async function inPersonOf(
+  { principal, ctx, tenant }: Pick<Caller, "principal" | "ctx" | "tenant">,
+  refused: ContractError,
+  params: Readonly<Record<string, unknown>> | undefined,
+): Promise<Record<string, unknown>> {
+  const id = params?.["id"];
+  const decision = params?.["decision"];
+  if (
+    refused.code !== "insufficient_scope" ||
+    refused.detail["required_scope"] !== "user_session" ||
+    typeof id !== "string" ||
+    typeof decision !== "string"
+  ) {
+    return {};
+  }
+  const said = { in_person: { item: id, decision, local: ctx.confirmUrl === undefined } };
+  try {
+    const d = (await runOperation({
+      tenant,
+      cursors: ctx.cursors,
+      operation: "pending",
+      call: kernelCall({
+        principal,
+        tenant,
+        operation: "pending",
+        body: { id },
+        now: ctx.now(),
+        windows: ctx.windows,
+        cursors: ctx.cursors,
+      }),
+      warn: ctx.warn,
+      ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
+    })) as Record<string, unknown>;
+    return {
+      in_person: {
+        ...said.in_person,
+        ...(typeof d["type"] === "string" ? { type: d["type"] } : {}),
+        ...(typeof d["confirm_url"] === "string" ? { confirm_url: d["confirm_url"] } : {}),
+      },
+    };
+  } catch {
+    return said;
+  }
+}
+
 /** Calls the tool's operation: the result, or the contract's error as an error result. */
 async function call(
   { principal, ctx, tenant, lost, closing, record }: Caller,
@@ -211,6 +263,7 @@ async function call(
   let effect: CallEffect | undefined;
   let refused: ContractError | undefined;
   let paramOf: ((path: string) => string) | undefined;
+  let called: Readonly<Record<string, unknown>> | undefined;
   let outcome:
     | { readonly result: Record<string, unknown> }
     | { readonly error: Record<string, unknown> };
@@ -247,6 +300,7 @@ async function call(
     const contract = tool.toContract?.(own) ?? { params: own };
     paramOf = contract.paramOf;
     const params = contract.params;
+    called = params;
     // Within the result budget (05 §3): a read is kept to what fits, and recorded so.
     const budget = budgetFor(tool.name, BUDGET, operation);
     const run = async (body: Record<string, unknown>) =>
@@ -305,9 +359,16 @@ async function call(
     ctx.warn("tool_result_observer_failed", {});
   }
   if ("error" in outcome) {
+    const inPerson =
+      refused !== undefined ? await inPersonOf({ principal, ctx, tenant }, refused, called) : {};
     return {
       isError: true,
-      content: [{ type: "text", text: renderError(outcome.error, new Date(ctx.now())) }],
+      content: [
+        {
+          type: "text",
+          text: renderError({ ...outcome.error, ...inPerson }, new Date(ctx.now())),
+        },
+      ],
     };
   }
   // The text only, inside the untrusted boundary (05 §3, §5): no structuredContent, whose
