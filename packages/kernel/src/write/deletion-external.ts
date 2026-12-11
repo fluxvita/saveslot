@@ -129,8 +129,9 @@ async function refuseMissed(tx: ReadTx, seq: number, param: string): Promise<nev
  * The deletion events on row `row` of table `t` after operation `seen` and before `op`, as the
  * judgement's external changes: every confirmation or cancellation whose results name the row
  * (one that only restated it changes nothing, unless its record is not to be trusted). `changed`
- * is where each field's value changed, `"whole"` where its record is listed or cleared, or where
- * the event lies in a stretch of record time an executed deletion erased (no cell is left to read).
+ * is where each field's value changed, `"whole"` where a pending deletion lists its record. Where
+ * the event lies in record time a carried-out deletion erased, or a block of its record was cleared
+ * by one, the write is refused instead.
  */
 export async function deletionExternalChanges(
   tx: ReadTx,
