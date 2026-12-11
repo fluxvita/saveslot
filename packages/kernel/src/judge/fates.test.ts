@@ -5,13 +5,7 @@ import type { Op, TableSchema } from "@fluxvita/saveslot-reference";
 import { STATE } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
 import { advance, openItems } from "./fates.fixture.ts";
-import {
-  type ItemsGiven,
-  itemsByRecords,
-  itemsResult,
-  pendingIn,
-  pendingIntoCancelledItem,
-} from "./fates.ts";
+import { type ItemsGiven, itemsByRecords, itemsResult, pendingIn } from "./fates.ts";
 import { contributionKey } from "./model.ts";
 import { deletionResult, replayDeletion } from "./replay-deletion.ts";
 import { type Decision, deletedContributions, judged } from "./scenarios.fixture.ts";
@@ -226,7 +220,7 @@ describe("the two cases of the candidate level left to the item level (checklist
     expect(r.items.opened).toEqual([]);
     // A cancellation of this deletion would not be refused: the candidate is pending before as
     // after, in no open item, and the cancellation changes nothing of it (it stays closed with its
-    // item, 03-deletion «撤回与宽限期»).
+    // item, 03-deletion «Cancelling a deletion and the grace period»).
     const g = overwritten(r.written);
     expect([pendingIn(r.replay.state, 21, "f2"), pendingIn(r.before, 21, "f2")]).toEqual([
       "conflict",
@@ -238,7 +232,7 @@ describe("the two cases of the candidate level left to the item level (checklist
     });
     // The cancellation: before it, the deletion in force (`r.replay.state`); after, not (`r.before`).
     const layer = itemsResult(r.replay.state, r.before, r.records, g);
-    expect(pendingIntoCancelledItem(r.replay.state, r.before, r.records, g, layer)).toEqual([]);
+    expect(layer.unheld).toEqual([]);
   });
 });
 
@@ -275,17 +269,9 @@ describe("pending again after an earlier deletion put it in effect", () => {
   // A cancellation making #30 a candidate again (before: in effect; after: a candidate), by how its
   // item stands: refused only when an earlier cancellation superseded it (this version puts no
   // such item back, 07-scope «Cancellations in this version»); closed otherwise, it closes with it.
-  it("pending again into an item a cancellation superseded — refused; closed otherwise, it closes with it", () => {
-    const into = (standing: { kind: "superseded"; reason: string } | { kind: "resolved" }) => {
-      const g = given(standing);
-      return pendingIntoCancelledItem(
-        earlier,
-        asWritten,
-        records,
-        g,
-        itemsResult(earlier, asWritten, records, g),
-      );
-    };
+  it("pending again into an item a cancellation superseded — unheld; closed otherwise, it closes with it", () => {
+    const into = (standing: { kind: "superseded"; reason: string } | { kind: "resolved" }) =>
+      itemsResult(earlier, asWritten, records, given(standing)).unheld;
     expect(into({ kind: "superseded", reason: "deletion_cancelled" })).toEqual(["31/f2"]);
     // An ordinary write or a schema switch closed it: not refused; the candidate is pending at the
     // record level and its item closed, so it is in no open item: closed with it.
@@ -296,12 +282,11 @@ describe("pending again after an earlier deletion put it in effect", () => {
         "superseded",
       );
     }
-    // Pending before as after (an earlier cancellation left it so): this cancellation does not
-    // make it pending, and is not refused for it.
+    // Pending before as after in such an item (a log an earlier version accepted): still a
+    // candidate in no open item after this operation, so listed too.
     {
       const g = given({ kind: "superseded", reason: "deletion_cancelled" });
-      const layer = itemsResult(asWritten, asWritten, records, g);
-      expect(pendingIntoCancelledItem(asWritten, asWritten, records, g, layer)).toEqual([]);
+      expect(itemsResult(asWritten, asWritten, records, g).unheld).toEqual(["31/f2"]);
     }
     // In an open successor now, its original item superseded by a cancellation, and of the
     // original's kind again: it goes to the original item (`destination`), not to the successor,
@@ -319,8 +304,7 @@ describe("pending again after an earlier deletion put it in effect", () => {
           ["pi_s", { ...orig, kind: "awaiting", standing: { kind: "open" } }],
         ]),
       };
-      const layer = itemsResult(earlier, asWritten, records, g);
-      expect(pendingIntoCancelledItem(earlier, asWritten, records, g, layer)).toEqual(["31/f2"]);
+      expect(itemsResult(earlier, asWritten, records, g).unheld).toEqual(["31/f2"]);
     }
     // A deletion superseded it: restored, not refused.
     expect(into({ kind: "superseded", reason: "deleted" })).toEqual([]);
