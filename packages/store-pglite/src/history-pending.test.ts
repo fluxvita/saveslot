@@ -1509,7 +1509,7 @@ describe("a revoke that missed sources_changed deletions, one listing the other'
         outcomes: (
           await tx.query<{ body: string }>(
             "SELECT body FROM log_content WHERE seq = ANY($1) AND path LIKE 'results/%/target' ORDER BY seq",
-            [[d1.seq, d2.seq]],
+            [[d1.seq, d2.seq]] as never,
           )
         ).rows.map((x) => JSON.parse(x.body).outcome),
         listed: (

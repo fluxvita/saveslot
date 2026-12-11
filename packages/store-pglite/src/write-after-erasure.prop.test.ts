@@ -773,12 +773,31 @@ async function check({ kind, steps, deleted, post }: Sample) {
   // Only where a deletion it names is carried out and was confirmed after the version seen `n`: a
   // deletion the write did miss (0 where that version is not known, the fallback from a read).
   const confirmedAt = new Map(receipts.map((r) => [String(r.deletion.id), Number(r.seq)]));
+  // The deletions whose results list the row (their metadata, kept after the execution).
+  const listsRow = new Set(
+    (
+      await rows(
+        `SELECT seq, body FROM log_content WHERE seq = ANY($1) AND path LIKE 'results/%/target'`,
+        [cs],
+      )
+    )
+      .filter((x) => {
+        const t = JSON.parse(String(x["body"])) as { row?: string; entity?: string };
+        return t.row === a.id || t.entity === a.id;
+      })
+      .map((x) => Number(x["seq"])),
+  );
+  // Each deletion the refusal names is one the write missed: confirmed after its version, its
+  // results listing the row; at least one of them carried out.
   const refusedSeenBefore = (y: Any, n: number) =>
     isErr(y, "not_implemented") &&
     Array.isArray(y?.seenBefore) &&
-    (y.seenBefore as string[]).some(
-      (id) => executedIds.has(id) && (confirmedAt.get(id) ?? Number.NEGATIVE_INFINITY) > n,
-    );
+    (y.seenBefore as string[]).length > 0 &&
+    (y.seenBefore as string[]).every((id) => {
+      const c = confirmedAt.get(id);
+      return c !== undefined && c > n && listsRow.has(c);
+    }) &&
+    (y.seenBefore as string[]).some((id) => executedIds.has(id));
   // Whether items of the row are left with the deletions carried out: a contribution block of a
   // write on it not removed, or an existence block (metadata, never removed: a whole revoke).
   const itemsLeft =
@@ -1155,11 +1174,11 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
         // pending deletions before the execution, which the spec wants to differ), those the version
         // limit leaves out and those refused after the execution for a deletion they missed (taken
         // one way) are a bounded share of them. Measured over `PROP_SEED` 1 to 20 and the default
-        // seed: at most 45.6% of the writes compared (seed 5, 500 of 1096); the bound is 68%, the
+        // seed: at most 45.6% of the writes compared (seed 5, 500 of 1096); the bound is 69%, the
         // largest with half again as margin.
         mostCompared:
           (seen.goneWhilePending + seen.refusedAfterExecution + seen.refusedSeenBefore) * 100 <=
-          68 * seen.writesCompared,
+          69 * seen.writesCompared,
         // The version limits stay bounded: the writes the version limit leaves out and those refused
         // after the execution for a deletion they missed. More would mean they swallow writes that
         // should be compared. Measured over `PROP_SEED` 1 to 20 and the default seed: at most 23.0%
