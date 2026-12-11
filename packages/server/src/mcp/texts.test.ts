@@ -4,6 +4,7 @@
 // any credential; and with every later sentence let in, each text still reads as sentences, so
 // that letting one in when its phase comes does not break the text around it.
 
+import { wordsText } from "@fluxvita/saveslot-contract";
 import { expect, describe as group, it } from "vitest";
 import {
   compose,
@@ -37,7 +38,7 @@ const TEXTS: [string, Text][] = [
 
 const later = (p: Piece): p is Extract<Piece, { later: string }> =>
   typeof p !== "string" && "later" in p;
-const LATER = TEXTS.flatMap(([, t]) => t.filter(later).map((p) => p.text));
+const LATER = TEXTS.flatMap(([, t]) => t.filter(later).map((p) => wordsText(p.text)));
 
 group("sentences of a later phase", () => {
   it("there are some, each a sentence of its own", () => {
@@ -61,7 +62,7 @@ group("sentences of a later phase", () => {
       const then = compose(t, ALL, { later: true });
       expect(then, where).not.toMatch(/ {2}|^ | $/);
       expect(then.length, where).toBeGreaterThanOrEqual(now.length);
-      for (const p of t.filter(later)) expect(then, where).toContain(p.text);
+      for (const p of t.filter(later)) expect(then, where).toContain(wordsText(p.text));
     }
   });
 });
