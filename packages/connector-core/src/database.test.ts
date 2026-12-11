@@ -3,8 +3,9 @@
 import { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it } from "vitest";
 import { type CoreDatabase, type PgPoolLike, pgliteDatabase, pgPoolDatabase } from "./database.ts";
+import { eventTime, toTimestamp } from "./event-time.ts";
 import { createConnectorCore } from "./index.ts";
-import { layoutDigest, recordContext } from "./model.ts";
+import { layoutDigest, recordContext, type TableDocument } from "./model.ts";
 import { migrate } from "./schema.ts";
 import { sealer } from "./seal.ts";
 import { KEY, sleepTable } from "./testing/core.fixture.ts";
@@ -592,6 +593,192 @@ describe("migrating to records in the clear (version 4)", () => {
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
       { version: 3 },
     ]);
+  });
+
+  /**
+   * `n` records kept and one deleted after every seventh, over the three tables: sleep with an
+   * event time or without one, weight by date, devices with no event time.
+   */
+  function records(n: number) {
+    const out: [string, string, Record<string, unknown> | null][] = [];
+    for (let i = 0; i < n; i++) {
+      const id = `r${String(i).padStart(5, "0")}`;
+      const k = i % 4;
+      if (k === 0)
+        out.push([
+          "sleep",
+          id,
+          {
+            record_id: id,
+            started_at: `2026-11-30T23:${String(i % 60).padStart(2, "0")}:00[Asia/Shanghai]`,
+          },
+        ]);
+      else if (k === 1) out.push(["sleep", id, { record_id: id, minutes: i }]);
+      else if (k === 2) out.push(["weight", id, { record_id: id, on: "2026-12-01" }]);
+      else out.push(["devices", id, { record_id: id, label: `Phone ${i}` }]);
+      if (i % 7 === 6) out.push(["sleep", `x${id}`, null]);
+    }
+    return out;
+  }
+
+  /** A database at version 3 with `n` records kept and some deleted, each row the same every time. */
+  async function version3With(n: number): Promise<CoreDatabase> {
+    const db = await version3();
+    await put(db, records(n));
+    await db.query("update connector_core.records set updated_at = '2026-12-01T00:00:00Z'");
+    return db;
+  }
+
+  /** Every column of every record, in the key's order. */
+  const everything = async (db: CoreDatabase) =>
+    (
+      await db.query<{ row: unknown }>(
+        `select to_jsonb(r) as row from connector_core.records r
+         order by source_account_id, slot, table_name, record_key`,
+      )
+    ).rows.map((r) => r.row);
+
+  /**
+   * Version 4 as it was before it wrote a batch in one statement: one statement a record. Kept here
+   * to show that writing a batch at once leaves every record as writing them one by one did.
+   */
+  async function version4OneByOne(db: CoreDatabase): Promise<void> {
+    await db.transaction(async (tx) => {
+      await tx.query(
+        "alter table connector_core.records add column plain jsonb, add column event_at timestamptz",
+      );
+      const { rows: declared } = await tx.query<{
+        source_account_id: string;
+        slot: string;
+        timezone: string;
+        definition: TableDocument;
+      }>(
+        `select t.source_account_id, t.slot, l.timezone, t.definition
+         from connector_core.layout_tables t join connector_core.layouts l using (source_account_id, slot)`,
+      );
+      const tables = new Map(
+        declared.map((t) => [`${t.source_account_id}\n${t.slot}\n${t.definition.name}`, t]),
+      );
+      const { rows } = await tx.query<{
+        source_account_id: string;
+        slot: string;
+        table_name: string;
+        record_key: string;
+        data: string;
+      }>(
+        `select source_account_id, slot, table_name, record_key, data from connector_core.records
+         where not deleted order by source_account_id, slot, table_name, record_key`,
+      );
+      for (const r of rows) {
+        const data = JSON.parse(
+          keyed.open(
+            r.data,
+            recordContext(r.source_account_id, r.slot, r.table_name, r.record_key),
+          ),
+        ) as Record<string, unknown>;
+        const table = tables.get(`${r.source_account_id}\n${r.slot}\n${r.table_name}`);
+        const at = table ? eventTime(table.definition, table.timezone, data) : null;
+        await tx.query(
+          `update connector_core.records set plain = $5, event_at = ${toTimestamp("$6")}
+           where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4`,
+          [r.source_account_id, r.slot, r.table_name, r.record_key, JSON.stringify(data), at],
+        );
+      }
+      await tx.query("alter table connector_core.records drop column data");
+      await tx.query("alter table connector_core.records rename column plain to data");
+    });
+  }
+
+  it.each([0, 1, 499, 500, 501, 999, 1000, 1001])(
+    "leaves %i records kept, and those deleted, as writing them one by one did",
+    async (n) => {
+      const batched = await version3With(n);
+      await migrate(batched, "connector_core", keyed);
+      const oneByOne = await version3With(n);
+      await version4OneByOne(oneByOne);
+      const rows = await everything(batched);
+      expect(rows).toEqual(await everything(oneByOne));
+      expect(rows).toHaveLength(records(n).length);
+      const { rows: counted } = await batched.query<{
+        kept: number;
+        timed: number;
+        deleted: number;
+      }>(
+        `select count(*) filter (where jsonb_typeof(data) = 'object')::int as kept,
+                count(event_at)::int as timed,
+                count(*) filter (where deleted and data is null)::int as deleted
+         from connector_core.records`,
+      );
+      expect(counted).toEqual([
+        {
+          kept: n,
+          timed: records(n).filter(
+            ([t, , d]) => d !== null && (t === "weight" || "started_at" in d),
+          ).length,
+          deleted: records(n).filter(([, , d]) => d === null).length,
+        },
+      ]);
+    },
+  );
+
+  it("leaves nothing of a batch when a record in its middle does not open", async () => {
+    const db = await version3With(1200);
+    // Halfway into the second batch: the records before it in that batch are opened, not written.
+    const { rows: middle } = await db.query<{ record_key: string; table_name: string }>(
+      `select record_key, table_name from connector_core.records where not deleted
+       order by source_account_id, slot, table_name, record_key offset 750 limit 1`,
+    );
+    const [r] = middle;
+    if (!r) throw new Error("no record");
+    await db.query("update connector_core.records set data = $1 where record_key = $2", [
+      sealed(
+        "sa_1",
+        "health",
+        r.table_name,
+        r.record_key,
+        { record_id: "other" },
+        sealer(new Uint8Array(32).fill(8)),
+      ),
+      r.record_key,
+    ]);
+    const before = await everything(db);
+    await expect(migrate(db, "connector_core", keyed)).rejects.toThrow(/does not open the record/);
+    expect(await everything(db)).toEqual(before);
+    expect(await columns(db)).toEqual([{ column_name: "data", data_type: "text" }]);
+    expect((await db.query("select version from connector_core.meta")).rows).toEqual([
+      { version: 3 },
+    ]);
+  });
+
+  it("leaves nothing of the batches written when writing a later one fails", async () => {
+    const db = await version3With(1200);
+    const before = await everything(db);
+    // The second batch's statement fails in the database, after the first was written.
+    let writes = 0;
+    const failing: CoreDatabase = {
+      query: (sql, params) => db.query(sql, params),
+      transaction: (fn) =>
+        db.transaction((tx) =>
+          fn({
+            async query(sql, params) {
+              if (sql.includes("from unnest(") && ++writes === 2) {
+                await tx.query("select 1 / 0");
+              }
+              return tx.query(sql, params);
+            },
+          }),
+        ),
+    };
+    await expect(migrate(failing, "connector_core", keyed)).rejects.toThrow(/division by zero/);
+    expect(writes).toBe(2);
+    expect(await everything(db)).toEqual(before);
+    expect(await columns(db)).toEqual([{ column_name: "data", data_type: "text" }]);
+    expect((await db.query("select version from connector_core.meta")).rows).toEqual([
+      { version: 3 },
+    ]);
+    // Run again as it is, it moves every record.
+    await migrate(db, "connector_core", keyed);
+    expect(await everything(db)).toHaveLength(before.length);
   });
 });
 
