@@ -573,6 +573,28 @@ export async function runOperation(o: {
   const { ctx, params } = o.call;
   const store = o.tenant.store;
   const caller = o.fit;
+  // The confirmation page's address of an item (server mode). The operation is done when it is
+  // asked for (a write recorded): one that cannot be issued leaves the detail or receipt without
+  // it, and is told (05-surfaces «Confirmation page for the user in person»: "When the address
+  // cannot be issued").
+  const confirmUrl = o.confirmUrl;
+  const issueUrl =
+    confirmUrl === undefined
+      ? undefined
+      : async (item: string, itemVer: string): Promise<string | undefined> => {
+          try {
+            return await confirmUrl({
+              tenant: o.tenant.tenant,
+              item,
+              itemVer,
+              issuer: ctx.actor,
+              now: ctx.now,
+            });
+          } catch (e) {
+            o.warn("confirm_url_failed", { error: e instanceof Error ? e.name : "unknown" });
+            return undefined;
+          }
+        };
   // The kernel's result as the contract gives it (its next page as a signed handle), for the
   // caller to measure.
   const fit: Fit | undefined =
@@ -813,14 +835,8 @@ export async function runOperation(o: {
       }
     })();
     done = true;
-    const confirmUrl = o.confirmUrl;
     const shown =
-      confirmUrl === undefined
-        ? result
-        : await confirmUrls(o.operation, result, (item, itemVer) =>
-            // A failure here, the operation done, is answered as any after it: `internal`.
-            confirmUrl({ tenant: o.tenant.tenant, item, itemVer, issuer: ctx.actor, now: ctx.now }),
-          );
+      issueUrl === undefined ? result : await confirmUrls(o.operation, result, issueUrl);
     const answer = contractResult(
       await withNotices(o.tenant, ctx, o.operation, params, shown),
       o.cursors,
@@ -866,12 +882,15 @@ export async function runOperation(o: {
       throw new RetryOnLostConnection();
     }
     const c = contractError(e, o.warn, { tenant: o.tenant.tenant });
-    // The item as it is now, with the decisions this credential may take.
-    if (c.code === "confirmation_mismatch" && c.detail["current"] !== undefined)
+    // The item as it is now, with the decisions this credential may take, and its confirmation
+    // page's address where the detail gives one.
+    if (c.code === "confirmation_mismatch" && c.detail["current"] !== undefined) {
+      const current = decisionsFor(o.call.scopes, c.detail["current"]);
       throw new ContractError(c.code, c.message, {
         ...c.detail,
-        current: decisionsFor(o.call.scopes, c.detail["current"]),
+        current: issueUrl === undefined ? current : await confirmUrls("pending", current, issueUrl),
       } as never);
+    }
     throw c;
   }
 }
