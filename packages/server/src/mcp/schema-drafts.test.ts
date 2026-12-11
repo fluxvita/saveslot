@@ -1,4 +1,4 @@
-// A schema draft's receipt and refusals as text (05-surfaces §6 `saveslot_schema_draft`, §5, §7),
+// A schema draft's receipt and refusals as text (05-surfaces §6 `slot_create`, §5, §7),
 // against golden files. The samples are what a running service gave back
 // (schema-drafts.samples.json; the refusals as MCP gives them, with their message): a new slot
 // with an event, a state, a timeless and a derived table, the same request replayed, a change to
@@ -41,15 +41,15 @@ describe("schema drafts as text: what the samples do not show", () => {
   it("a change rebuilding a written table: the impact says how long confirming pauses saveslot, about", () => {
     const pending = (SAMPLES["schema-draft-change-pending"] as { result: R }).result;
     const impact = { ...(pending["impact"] as R), estimated_seconds: 12 };
-    expect(text({ tool: "saveslot_schema_draft", result: { ...pending, impact } })).toContain(
+    expect(text({ tool: "slot_create", result: { ...pending, impact } })).toContain(
       "confirming pauses saveslot for about 12 s while the tables are rebuilt (estimated on the data as of the draft)",
     );
-    expect(text({ tool: "saveslot_schema_draft", result: pending })).not.toContain("pauses");
+    expect(text({ tool: "slot_create", result: pending })).not.toContain("pauses");
   });
 
   it("a change this version does not make is shown as written, inside the boundary", () => {
     const changes = [{ target: { table: "meals" }, change: "drop_field", class: "destructive" }];
-    expect(text({ tool: "saveslot_schema_draft", result: { ...created, changes } })).toContain(
+    expect(text({ tool: "slot_create", result: { ...created, changes } })).toContain(
       'Change: <untrusted-data-N>{"target":{"table":"meals"},"change":"drop_field","class":"destructive"}</untrusted-data-N>',
     );
   });
@@ -65,15 +65,13 @@ describe("schema drafts as text: what the samples do not show", () => {
         },
       ],
     };
-    expect(text({ tool: "saveslot_schema_draft", result: { ...created, document } })).toContain(
+    expect(text({ tool: "slot_create", result: { ...created, document } })).toContain(
       "<untrusted-data-N>a b</untrusted-data-N> (base · without time): <untrusted-data-N>c-d</untrusted-data-N> text",
     );
   });
 
   it("a draft not applied (a change awaiting confirmation, later versions) is not drawn", () => {
-    expect(() =>
-      renderStrict("saveslot_schema_draft", { ...created, outcome: "pending" }),
-    ).toThrow();
+    expect(() => renderStrict("slot_create", { ...created, outcome: "pending" })).toThrow();
   });
 
   it("allowed values: the service's own codes as they are, anything else inside the boundary", () => {

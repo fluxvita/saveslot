@@ -59,7 +59,7 @@ describe("a page over the budget", () => {
     const full = page(50, 500);
     const budget = 3000;
     const asked: number[] = [];
-    const out = await fit("saveslot_query", full, budget, async (limit) => {
+    const out = await fit("record_read", full, budget, async (limit) => {
       asked.push(limit);
       return { ...page(limit, 500), next_cursor: CURSOR };
     });
@@ -69,7 +69,7 @@ describe("a page over the budget", () => {
     expect(shown).toBeLessThan(50);
     expect((out["rows"] as unknown[]).length).toBe(shown);
     expect(out["truncated"]).toEqual({ shown, total: 500 });
-    const text = renderResult("saveslot_query", out);
+    const text = renderResult("record_read", out);
     expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
     expect(text).toContain(`Showing ${shown} of 500 rows${CUT}; next page: cursor=${CURSOR}`);
     expect(text).toContain(
@@ -78,7 +78,7 @@ describe("a page over the budget", () => {
     // One more row would not have fitted.
     const more = { ...page(shown + 1, 500), truncated: { shown: shown + 1, total: 500 } };
     // (less the room kept for the line of the next page's handle)
-    expect(sizeOfText(renderResult("saveslot_query", more))).toBeGreaterThan(budget - 1_200);
+    expect(sizeOfText(renderResult("record_read", more))).toBeGreaterThan(budget - 1_200);
   });
 
   it("the catalog's list is cut by tables", async () => {
@@ -90,7 +90,7 @@ describe("a page over the budget", () => {
       description: "d".repeat(150),
     }));
     const full = { ...cat, total: 40, slots: [{ ...slot, tables }] };
-    const out = await fit("saveslot_catalog", full, 2000, async (limit) => ({
+    const out = await fit("slot_list", full, 2000, async (limit) => ({
       ...cat,
       total: 40,
       slots: [{ ...slot, tables: tables.slice(0, limit) }],
@@ -98,12 +98,12 @@ describe("a page over the budget", () => {
     }));
     const shown = (((out["slots"] as R[])[0] ?? {})["tables"] as unknown[]).length;
     expect(out["truncated"]).toEqual({ shown, total: 40 });
-    expect(sizeOfText(renderResult("saveslot_catalog", out))).toBeLessThanOrEqual(2000);
+    expect(sizeOfText(renderResult("slot_list", out))).toBeLessThanOrEqual(2000);
   });
 
   it("one entry larger than the budget: too large", async () => {
     await expect(
-      fit("saveslot_query", page(3, 3), 100, async () => {
+      fit("record_read", page(3, 3), 100, async () => {
         throw new Error("not asked for none");
       }),
     ).rejects.toMatchObject({
@@ -115,7 +115,7 @@ describe("a page over the budget", () => {
   it("the page computed again that still does not fit: the adapter's fault, not the caller's", async () => {
     // By construction it cannot happen (one read, room kept); should it, it is an internal error.
     await expect(
-      fit("saveslot_query", page(50, 500), 3000, async () => page(50, 500)),
+      fit("record_read", page(50, 500), 3000, async () => page(50, 500)),
     ).rejects.toThrow(/did not fit/);
   });
 });
@@ -145,7 +145,7 @@ describe("a sql result over the budget", () => {
   it("is cut where the budget ends, asked for again with that many as max_rows; no cursor, the rest said", async () => {
     const budget = 3000;
     const asked: number[] = [];
-    const out = await fit("saveslot_sql", rows(50), budget, async (n) => {
+    const out = await fit("record_sql", rows(50), budget, async (n) => {
       asked.push(n);
       return { ...rows(n), next_cursor: CURSOR };
     });
@@ -154,7 +154,7 @@ describe("a sql result over the budget", () => {
     expect(shown).toBeGreaterThan(0);
     expect(shown).toBeLessThan(50);
     expect(out["truncated"]).toEqual({ shown });
-    const text = renderResult("saveslot_sql", out);
+    const text = renderResult("record_sql", out);
     expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
     expect(text).not.toContain(CURSOR);
     expect(text).toContain(`Showing the first ${shown} rows${CUT}; there are more.`);
@@ -164,7 +164,7 @@ describe("a sql result over the budget", () => {
   });
 
   it("one row larger than the budget: too large, to select less in the statement", async () => {
-    const error = await fit("saveslot_sql", rows(3), 100, async () => {
+    const error = await fit("record_sql", rows(3), 100, async () => {
       throw new Error("not asked for none");
     }).catch((e: { code: string; detail: Record<string, unknown> }) => e);
     expect(error).toMatchObject({
@@ -199,7 +199,7 @@ describe("a page of changes over the budget", () => {
   it("is cut where the budget ends, and asked for again for that many", async () => {
     const budget = 3000;
     const asked: number[] = [];
-    const out = await fit("saveslot_history", changes(50, 500), budget, async (limit) => {
+    const out = await fit("history_show", changes(50, 500), budget, async (limit) => {
       asked.push(limit);
       return changes(limit, 500);
     });
@@ -209,13 +209,13 @@ describe("a page of changes over the budget", () => {
     expect(shown).toBeLessThan(50);
     expect((out["changes"] as unknown[]).length).toBe(shown);
     expect(out["truncated"]).toEqual({ shown, total: 500 });
-    const text = renderResult("saveslot_history", out);
+    const text = renderResult("history_show", out);
     expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
     expect(text).toContain(`Showing ${shown} of 500 changes${CUT}; next page: cursor=${CURSOR}`);
   });
 
   it("one change larger than the budget: too large, to ask with a smaller limit", async () => {
-    const error = await fit("saveslot_history", changes(3, 3), 100, async () => {
+    const error = await fit("history_show", changes(3, 3), 100, async () => {
       throw new Error("not asked for none");
     }).catch((e: { detail: Record<string, unknown> }) => e);
     expect(error).toMatchObject({ code: "too_large", detail: { narrow_by: ["limit"] } });
@@ -224,12 +224,9 @@ describe("a page of changes over the budget", () => {
 
 describe("too large: how to ask for less (05 §7)", () => {
   it("the error names the parameters, and its text says how, with no data", async () => {
-    const error = await fit(
-      "saveslot_catalog",
-      sample("catalog_table"),
-      100,
-      async () => ({}),
-    ).catch((e: { code: string; detail: Record<string, unknown> }) => e);
+    const error = await fit("slot_list", sample("catalog_table"), 100, async () => ({})).catch(
+      (e: { code: string; detail: Record<string, unknown> }) => e,
+    );
     expect(error).toMatchObject({ detail: { reason: "result_budget", narrow_by: ["tables"] } });
     const text = renderError({
       code: "too_large",
@@ -237,7 +234,7 @@ describe("too large: how to ask for less (05 §7)", () => {
     });
     expect(text).toContain("To read less: fewer tables (tables).");
     expect(text).not.toContain("untrusted-data");
-    const q = await fit("saveslot_query", page(3, 3), 100, async () => {
+    const q = await fit("record_read", page(3, 3), 100, async () => {
       throw new Error("not asked for none");
     }).catch((e: { detail: Record<string, unknown> }) => e);
     expect(
@@ -249,7 +246,7 @@ describe("too large: how to ask for less (05 §7)", () => {
 describe("a result that is no page, over the budget", () => {
   it("is refused as too large", async () => {
     await expect(
-      fit("saveslot_catalog", sample("catalog_table"), 100, async () => ({})),
+      fit("slot_list", sample("catalog_table"), 100, async () => ({})),
     ).rejects.toMatchObject({ code: "too_large", detail: { reason: "result_budget" } });
   });
 });
@@ -259,8 +256,8 @@ describe("a receipt over the budget", () => {
     const w = sample("write_conflict");
     const ops = Array.from({ length: 30 }, () => (w["ops"] as R[])[0]);
     const big = { ...w, ops };
-    const budget = sizeOfText(renderResult("saveslot_write", big)) - 100;
-    const out = await fit("saveslot_write", big, budget, async () => {
+    const budget = sizeOfText(renderResult("record_write", big)) - 100;
+    const out = await fit("record_write", big, budget, async () => {
       throw new Error("a receipt is not asked for again");
     });
     expect(out["omitted"]).toContain("field_results");
@@ -271,7 +268,7 @@ describe("a receipt over the budget", () => {
       expect(op).toHaveProperty("ver");
       expect(op).not.toHaveProperty("fields");
     }
-    const text = renderResult("saveslot_write", out);
+    const text = renderResult("record_write", out);
     expect(text).toContain(
       "The receipt was shortened to fit; the write is recorded, not all of it in effect.",
     );
@@ -282,7 +279,7 @@ describe("a receipt over the budget", () => {
 describe("a result within the budget", () => {
   it("is as it was, not asked for again", async () => {
     const q = sample("query");
-    const out = await fit("saveslot_query", q, 100_000, async () => {
+    const out = await fit("record_read", q, 100_000, async () => {
       throw new Error("not asked again");
     });
     expect(out).toEqual(q);
@@ -293,9 +290,9 @@ describe("a receipt shortened says what it left out, and nothing it did not see"
   it("an op whose field results were left out says so, never 'no change'", async () => {
     const w = sample("write_conflict");
     const big = { ...w, ops: Array.from({ length: 40 }, () => (w["ops"] as R[])[0]) };
-    const budget = sizeOfText(renderResult("saveslot_write", big)) - 200;
-    const out = await fit("saveslot_write", big, budget, async () => ({}));
-    const text = renderResult("saveslot_write", out);
+    const budget = sizeOfText(renderResult("record_write", big)) - 200;
+    const out = await fit("record_write", big, budget, async () => ({}));
+    const text = renderResult("record_write", out);
     expect(text).toContain("field results left out of this receipt");
     expect(text).not.toContain("no change");
     expect(out["omitted"]).toEqual(["field_results"]);
@@ -307,12 +304,12 @@ describe("a receipt shortened says what it left out, and nothing it did not see"
       ...sample("resolve"),
       write: { ...w, ops: Array.from({ length: 40 }, () => (w["ops"] as R[])[0]) },
     };
-    const budget = sizeOfText(renderResult("saveslot_resolve", r)) - 200;
-    const out = await fit("saveslot_resolve", r, budget, async () => ({}));
+    const budget = sizeOfText(renderResult("pending_resolve", r)) - 200;
+    const out = await fit("pending_resolve", r, budget, async () => ({}));
     expect((out["write"] as R)["omitted"]).toContain("field_results");
-    expect(renderResult("saveslot_resolve", out)).toContain("The receipt was shortened to fit");
-    expect(renderResult("saveslot_resolve", out)).not.toContain("took effect");
-    expect(sizeOfText(renderResult("saveslot_resolve", out))).toBeLessThanOrEqual(budget);
+    expect(renderResult("pending_resolve", out)).toContain("The receipt was shortened to fit");
+    expect(renderResult("pending_resolve", out)).not.toContain("took effect");
+    expect(sizeOfText(renderResult("pending_resolve", out))).toBeLessThanOrEqual(budget);
   });
 
   // Thousands of items rendered: real work, which on a busy machine has outrun the default limit.
@@ -322,8 +319,8 @@ describe("a receipt shortened says what it left out, and nothing it did not see"
     const w = sample("write_conflict");
     const op = (w["ops"] as R[])[0];
     const many = { ...w, ops: Array.from({ length: 4000 }, () => op) };
-    const a = await fit("saveslot_write", many, 100_000, async () => ({}));
-    const at = renderResult("saveslot_write", a);
+    const a = await fit("record_write", many, 100_000, async () => ({}));
+    const at = renderResult("record_write", a);
     expect(at.length).toBeLessThanOrEqual(100_000);
     expect(at).toContain("more ops are left out of this receipt");
     expect(at).toContain("#13");
@@ -333,11 +330,11 @@ describe("a receipt shortened says what it left out, and nothing it did not see"
       pending: Array.from({ length: 3000 }, () => pending),
       warnings: Array.from({ length: 3000 }, () => ({ code: "ver_fallback", op: 0 })),
     };
-    const b = await fit("saveslot_write", noisy, 100_000, async () => ({}));
-    expect(sizeOfText(renderResult("saveslot_write", b))).toBeLessThanOrEqual(100_000);
+    const b = await fit("record_write", noisy, 100_000, async () => ({}));
+    expect(sizeOfText(renderResult("record_write", b))).toBeLessThanOrEqual(100_000);
     // At the very least: the operation number, the counts, and that it was shortened.
-    const tiny = await fit("saveslot_write", noisy, 400, async () => ({}));
-    const tt = renderResult("saveslot_write", tiny);
+    const tiny = await fit("record_write", noisy, 400, async () => ({}));
+    const tt = renderResult("record_write", tiny);
     expect(tt.length).toBeLessThanOrEqual(400);
     expect(tt).toContain("#13");
   });
@@ -346,9 +343,9 @@ describe("a receipt shortened says what it left out, and nothing it did not see"
     const w = sample("write_conflict");
     const big = { ...w, ops: Array.from({ length: 40 }, () => (w["ops"] as R[])[0]) };
     const out = await fit(
-      "saveslot_write",
+      "record_write",
       big,
-      sizeOfText(renderResult("saveslot_write", big)) - 200,
+      sizeOfText(renderResult("record_write", big)) - 200,
       async () => ({}),
     );
     expect(out["omitted"]).not.toContain("lists");
@@ -360,10 +357,10 @@ describe("a value too long for the text", () => {
     const q = page(3, 3);
     const rows = q["rows"] as R[];
     (rows[1] as R)["values"] = { ...((rows[1] as R)["values"] as R), note: "y".repeat(13_000) };
-    const out = await fit("saveslot_query", q, 100_000, async () => {
+    const out = await fit("record_read", q, 100_000, async () => {
       throw new Error("not cut");
     });
-    const text = renderResult("saveslot_query", out);
+    const text = renderResult("record_read", out);
     expect(text.length).toBeLessThanOrEqual(100_000);
     expect(text).toContain(
       "[the first 2000 of 13000 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP] (fields can leave this column out)",
@@ -375,21 +372,21 @@ describe("a value too long for the text", () => {
 
 describe("the numbers of a cut page agree", () => {
   it("the first line and Showing give the page's own total; the catalog counts tables", async () => {
-    const out = await fit("saveslot_query", page(50, 500), 3000, async (limit) => ({
+    const out = await fit("record_read", page(50, 500), 3000, async (limit) => ({
       ...page(limit, 500),
       next_cursor: CURSOR,
     }));
     const shown = (out["rows"] as unknown[]).length;
-    const text = renderResult("saveslot_query", out);
+    const text = renderResult("record_read", out);
     expect(text).toContain(`· ${shown} of 500 rows`);
     expect(text).toContain(`Showing ${shown} of 500 rows`);
     const noTotal = await fit(
-      "saveslot_query",
+      "record_read",
       { ...page(50, 500), total: undefined },
       3000,
       async (limit) => ({ ...page(limit, 500), total: undefined, next_cursor: CURSOR }),
     );
-    expect(renderResult("saveslot_query", noTotal)).toMatch(/Showing \d+ rows/);
+    expect(renderResult("record_read", noTotal)).toMatch(/Showing \d+ rows/);
   });
 });
 
@@ -406,14 +403,14 @@ describe("the least receipt says only what it saw (05 §3)", () => {
       ops: Array.from({ length: 4000 }, () => (w["ops"] as R[])[0]),
       pending: Array.from({ length: 3000 }, () => pending),
     };
-    const out = await fit("saveslot_write", r, 6000, async () => ({}));
-    const text = renderResult("saveslot_write", out);
+    const out = await fit("record_write", r, 6000, async () => ({}));
+    const text = renderResult("record_write", out);
     expect(text.length).toBeLessThanOrEqual(6000);
     expect(text).toContain(
       "This is the receipt of an earlier identical request; nothing new was recorded.",
     );
     expect(text).toContain("The original write was deleted (pi_8VEZWJ3J7BMKMXTV)");
-    expect(text).toContain("The receipt was shortened to fit. saveslot_history shows all of it.");
+    expect(text).toContain("The receipt was shortened to fit. history_changes shows all of it.");
     expect(text).not.toContain("took effect");
     expect(text).toContain("Pending: pi_8VEZWJ3J7BMKMXTV");
     expect(text).toMatch(/\d+ pending items are left out of this receipt/);
@@ -427,7 +424,7 @@ describe("every untrusted part shown in part past its limit", () => {
       ...e,
       actor: { kind: "connection", id: "x", name: "n".repeat(60_000) },
     }));
-    const text = renderResult("saveslot_history", { ...h, entries });
+    const text = renderResult("history_show", { ...h, entries });
     expect(text.length).toBeLessThan(10_000);
     expect(text).toContain(
       "[the first 2000 of 60000 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP]",
@@ -438,7 +435,7 @@ describe("every untrusted part shown in part past its limit", () => {
     const c = sample("catalog_schema");
     const doc = c["document"] as R;
     const long = { ...c, document: { ...doc, timezone: "t".repeat(5000) } };
-    const text = renderResult("saveslot_catalog", long);
+    const text = renderResult("slot_list", long);
     expect(text).toContain("1 strings below show their first 2000 characters only");
     expect(text.length).toBeLessThan(6000);
   });
@@ -470,29 +467,29 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
   };
 
   it("100 tables of 100 fields: within the budget, its changes and document left out, said so", () => {
-    const b = budgetFor("saveslot_schema_draft", 100_000);
+    const b = budgetFor("slot_create", 100_000);
     const r = big(100, 100);
     expect(b.fit(r)).toBeUndefined();
     const out = b.finish(r);
-    const text = renderResult("saveslot_schema_draft", out);
+    const text = renderResult("slot_create", out);
     expect(text.length).toBeLessThanOrEqual(100_000);
     expect(out).toMatchObject({ slot: created["slot"], sv: 1, draft: created["draft"] });
     expect(out["omitted"]).toEqual(["changes", "document"]);
     expect(text).toContain("The receipt was shortened to fit; the slot was created.");
-    expect(text).toContain('saveslot_catalog with level "table" shows them');
+    expect(text).toContain("slot_describe shows them");
     expect(text).not.toContain('"json"');
   });
 
   it("60 tables of 300 fields: the document left out, the text within the budget", () => {
-    const out = budgetFor("saveslot_schema_draft", 100_000).finish(big(60, 300));
-    expect(sizeOfText(renderResult("saveslot_schema_draft", out))).toBeLessThanOrEqual(100_000);
+    const out = budgetFor("slot_create", 100_000).finish(big(60, 300));
+    expect(sizeOfText(renderResult("slot_create", out))).toBeLessThanOrEqual(100_000);
     expect(out["omitted"]).toContain("document");
   });
 
   it("a little over: only its changes go", () => {
     const r = big(3, 3);
-    const budget = sizeOfText(renderResult("saveslot_schema_draft", { ...r, changes: [] })) + 200;
-    const out = budgetFor("saveslot_schema_draft", budget).finish({
+    const budget = sizeOfText(renderResult("slot_create", { ...r, changes: [] })) + 200;
+    const out = budgetFor("slot_create", budget).finish({
       ...r,
       changes: Array.from({ length: 200 }, () => ({ change: "drop_field", class: "x" })),
     });
@@ -501,7 +498,7 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
   });
 
   it("one that fits is left as it is", () => {
-    expect(budgetFor("saveslot_schema_draft", 100_000).finish(created)).toBe(created);
+    expect(budgetFor("slot_create", 100_000).finish(created)).toBe(created);
   });
 });
 
@@ -535,10 +532,8 @@ describe("the budget's number", () => {
       })),
       next_cursor: CURSOR,
     });
-    const out = await fit("saveslot_query", zh(200, 1000), BUDGET, async (limit) =>
-      zh(limit, 1000),
-    );
-    const text = renderResult("saveslot_query", out);
+    const out = await fit("record_read", zh(200, 1000), BUDGET, async (limit) => zh(limit, 1000));
+    const text = renderResult("record_read", out);
     expect(out["truncated"]).toMatchObject({ total: 1000 });
     expect(sizeOfText(text)).toBeLessThanOrEqual(BUDGET);
     // Three bytes a character: far fewer characters than the budget's number.
@@ -557,12 +552,12 @@ describe("a deletion over the budget", () => {
     Array.from({ length: n }, (_, i) => xs[i % xs.length] as T);
 
   it("a preview has no page in this version: too large, to preview fewer sources", () => {
-    const b = budgetFor("saveslot_sources", 2_000, "deletion_preview");
+    const b = budgetFor("deletion_preview", 2_000, "deletion_preview");
     const big = { ...SAMPLE, rows: many(SAMPLE["rows"] as R[], 40) };
     expect(() => b.finish(big)).toThrow(
       expect.objectContaining({
         code: "too_large",
-        detail: expect.objectContaining({ reason: "result_budget", narrow_by: ["deletion"] }),
+        detail: expect.objectContaining({ reason: "result_budget", narrow_by: ["sources"] }),
       }),
     );
     expect(b.finish(SAMPLE)).toEqual(SAMPLE);
@@ -575,8 +570,8 @@ describe("a deletion over the budget", () => {
     );
     expect(rows.some((r) => r["result"] === "deleted" && r["ver"] === undefined)).toBe(true);
     const big = { ...RECEIPT, rows, rows_total: rows.length };
-    const out = budgetFor("saveslot_delete", 6_000).finish(big);
-    expect(sizeOfText(renderResult("saveslot_delete", out))).toBeLessThanOrEqual(6_000);
+    const out = budgetFor("deletion_apply", 6_000).finish(big);
+    expect(sizeOfText(renderResult("deletion_apply", out))).toBeLessThanOrEqual(6_000);
     expect(out["deletion"]).toEqual(RECEIPT["deletion"]);
     expect(out["seq"]).toBe(RECEIPT["seq"]);
     expect(out["omitted"]).toEqual(expect.arrayContaining(["rows"]));
@@ -591,7 +586,7 @@ describe("a deletion over the budget", () => {
         ...(was["ver"] !== undefined ? { ver: was["ver"] } : {}),
       });
     }
-    const text = renderResult("saveslot_delete", out);
+    const text = renderResult("deletion_apply", out);
     const deleted = rows.find((r) => r["result"] === "deleted") as R;
     const gone = (deleted["target"] as R)["row"] as string;
     expect(text).toContain(`lunches ${gone} whole row deleted`);
@@ -628,9 +623,9 @@ describe("a deletion over the budget", () => {
       now_effective_total: effective.length,
     };
     const budget = 36_000;
-    expect(sizeOfText(renderResult("saveslot_delete", big))).toBeGreaterThan(budget);
-    const out = budgetFor("saveslot_delete", budget).finish(big);
-    const text = renderResult("saveslot_delete", out);
+    expect(sizeOfText(renderResult("deletion_apply", big))).toBeGreaterThan(budget);
+    const out = budgetFor("deletion_apply", budget).finish(big);
+    const text = renderResult("deletion_apply", out);
     expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
     expect(out["now_awaiting"]).toEqual(awaiting);
     for (const a of awaiting) expect(text).toContain(a.item.id);
@@ -668,9 +663,9 @@ describe("a deletion over the budget", () => {
     };
     const size = (x: unknown) => JSON.stringify(x).length;
     expect(size(awaiting)).toBeGreaterThan(size(effective));
-    const budget = sizeOfText(renderResult("saveslot_delete", big)) - 1_000;
-    const out = budgetFor("saveslot_delete", budget).finish(big);
-    const text = renderResult("saveslot_delete", out);
+    const budget = sizeOfText(renderResult("deletion_apply", big)) - 1_000;
+    const out = budgetFor("deletion_apply", budget).finish(big);
+    const text = renderResult("deletion_apply", out);
     expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
     expect(out["now_awaiting"]).toEqual(awaiting);
     for (const a of awaiting) expect(text).toContain(a.item.id);
@@ -688,19 +683,19 @@ describe("a deletion over the budget", () => {
     }));
     for (const omitted of [["rows"], ["rows", "lists"]]) {
       const repeated = { ...RECEIPT, rows, rows_total: 300, replayed: true, omitted };
-      const out = budgetFor("saveslot_delete", 36_000).finish(repeated);
-      const text = renderResult("saveslot_delete", out);
+      const out = budgetFor("deletion_apply", 36_000).finish(repeated);
+      const text = renderResult("deletion_apply", out);
       expect(text).toContain(REPEATED);
       expect(text).not.toContain(ALSO);
     }
-    const small = budgetFor("saveslot_delete", 6_000).finish({
+    const small = budgetFor("deletion_apply", 6_000).finish({
       ...RECEIPT,
       rows,
       rows_total: 300,
       replayed: true,
       omitted: ["rows"],
     });
-    const text = renderResult("saveslot_delete", small);
+    const text = renderResult("deletion_apply", small);
     expect(sizeOfText(text)).toBeLessThanOrEqual(6_000);
     expect(text).toContain(`${REPEATED}; ${ALSO}.`);
   });

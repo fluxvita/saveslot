@@ -1,11 +1,11 @@
-// Reads as text (05-surfaces §6 `saveslot_pending`, `saveslot_history`, `saveslot_catalog`,
-// `saveslot_query`; §4.1, §4.2), against golden files. The results are what a running service
+// Reads as text (05-surfaces §6 `pending_list`, `history_show`, `slot_list`,
+// `record_read`; §4.1, §4.2), against golden files. The results are what a running service
 // gave back (reads.samples.json): the pending list with items open, resolved and superseded; an
 // awaiting item with its current values by stretch; conflicts open, resolved, superseded, and on a
 // row revoked since; a schema_change item open, and one superseded; a timeline with a resolution and an undo, and one of a state table; a query
 // of a state table and of an event table; the catalog's list, and its tables of each kind; a sql
 // result with a disputed row among those it read; the catalog's list with no slot, for each kind of
-// credential; a deletion preview (`deletion_preview` of saveslot_sources), a row deleted whole and
+// credential; a deletion preview (`deletion_preview` of source_find), a row deleted whole and
 // one kept with a field gone back. Update
 // the golden files with `pnpm exec vitest run packages/server/src/mcp/reads.test.ts -u`.
 
@@ -45,7 +45,7 @@ describe("the catalog's list with no slot: the credential's next step (golden)",
   };
   it.each(Object.keys(CREDENTIALS))("%s", async (kind) => {
     const who = CREDENTIALS[kind] as RenderFor;
-    const out = fixed(renderStrict("saveslot_catalog", empty, NOW, who));
+    const out = fixed(renderStrict("slot_list", empty, NOW, who));
     await expect(`${out}\n`).toMatchFileSnapshot(`./__golden__/catalog-list-empty-${kind}.txt`);
     // The sentence `instructions` has in place of the slot list (05 §9 «slot 清单» 4), word for word.
     expect(out).toContain(slotList([], who));
@@ -53,15 +53,15 @@ describe("the catalog's list with no slot: the credential's next step (golden)",
 
   it("scoped without saveslot.schema: the scoped sentence too", () => {
     const who = { scoped: true, schema: false };
-    expect(fixed(renderStrict("saveslot_catalog", empty, NOW, who))).toContain(slotList([], who));
+    expect(fixed(renderStrict("slot_list", empty, NOW, who))).toContain(slotList([], who));
   });
 
   it("with slots, the credential changes nothing; with no credential given, the bare fact", () => {
     const list = sample("catalog-list");
-    expect(fixed(renderStrict("saveslot_catalog", list, NOW, CREDENTIALS["schema"]))).toBe(
-      fixed(renderStrict("saveslot_catalog", list, NOW)),
+    expect(fixed(renderStrict("slot_list", list, NOW, CREDENTIALS["schema"]))).toBe(
+      fixed(renderStrict("slot_list", list, NOW)),
     );
-    expect(fixed(renderStrict("saveslot_catalog", empty, NOW))).toContain("No slots yet.");
+    expect(fixed(renderStrict("slot_list", empty, NOW))).toContain("No slots yet.");
   });
 });
 
@@ -69,21 +69,20 @@ const ACTOR = { kind: "user", id: "u_YGEAVZA4KGXYZJZ2M8F93HZGJ4", name: "Me" };
 const B = "<untrusted-data-N>";
 const E = "</untrusted-data-N>";
 
-describe("an item a deletion still pending blocks (05 §6 `saveslot_pending`)", () => {
+describe("an item a deletion still pending blocks (05 §6 `pending_list`)", () => {
   const B = "<untrusted-data-N>";
   const blocked = (deletions: string[]) => ({
     ...sample("pending-conflict-blocked"),
     blocked: { reason: "pending_deletion", deletions, expires_at: "2026-11-19T12:40:00.000Z" },
   });
-  const last = (r: Record<string, unknown>) =>
-    text("saveslot_pending", r).split("\n").at(-1) as string;
+  const last = (r: Record<string, unknown>) => text("pending_list", r).split("\n").at(-1) as string;
 
   it("which deletions, when due, decide after; cancelling each by name, what it brings back, only if the user asks, and the scope it needs", () => {
     expect(last(blocked(["pi_D3X7T10N0000AAAA"]))).toBe(
-      "  No decision for now: its target is affected by a deletion still pending (pi_D3X7T10N0000AAAA; due 2026-11-19T12:40:00.000Z): decide after it has run. Cancelling it (saveslot_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.",
+      "  No decision for now: its target is affected by a deletion still pending (pi_D3X7T10N0000AAAA; due 2026-11-19T12:40:00.000Z): decide after it has run. Cancelling it (pending_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.",
     );
     expect(last(blocked(["pi_D3X7T10N0000AAAA", "pi_D3X7T10N0000BBBB"]))).toBe(
-      "  No decision for now: its target is affected by deletions still pending (pi_D3X7T10N0000AAAA, pi_D3X7T10N0000BBBB; due at the latest 2026-11-19T12:40:00.000Z): decide after they have all run. Cancelling them (saveslot_resolve pi_D3X7T10N0000AAAA cancel, saveslot_resolve pi_D3X7T10N0000BBBB cancel, which need saveslot.delete) brings back what they removed: do it only if the user asks.",
+      "  No decision for now: its target is affected by deletions still pending (pi_D3X7T10N0000AAAA, pi_D3X7T10N0000BBBB; due at the latest 2026-11-19T12:40:00.000Z): decide after they have all run. Cancelling them (pending_resolve pi_D3X7T10N0000AAAA cancel, pending_resolve pi_D3X7T10N0000BBBB cancel, which need saveslot.delete) brings back what they removed: do it only if the user asks.",
     );
     const refusal = fixed(
       renderError(
@@ -120,7 +119,7 @@ describe("reads as text: what the samples do not show", () => {
         [null, null, "0", "null"],
       ],
     };
-    const out = text("saveslot_sql", odd);
+    const out = text("record_sql", odd);
     expect(out.split(B).length - 1).toBe(1);
     expect(out.split("\n").slice(1)).toEqual([
       "ledger schema v1 · 2 rows",
@@ -133,7 +132,7 @@ describe("reads as text: what the samples do not show", () => {
   it("sql: more rows than shown, by max_rows or by the budget: said, with no cursor to page by", () => {
     const base = { ...sample("sql"), notices: undefined };
     const more = { ...base, next_cursor: `cur_abc.${"A".repeat(43)}` };
-    const out = text("saveslot_sql", more);
+    const out = text("record_sql", more);
     expect(out).not.toContain("cur_");
     // Without a total, the count is not written as if it were all of them.
     expect(out.split("\n")[1]).toBe("ledger schema v1 · the first 2 rows");
@@ -142,11 +141,11 @@ describe("reads as text: what the samples do not show", () => {
     );
     const cut = { ...base, truncated: { shown: 2 } };
     // Cut at the budget: said why.
-    expect(text("saveslot_sql", cut)).toContain(
+    expect(text("record_sql", cut)).toContain(
       "Showing the first 2 rows (cut at the result limit of 36000 bytes); there are more. Add conditions or aggregate (max_rows is at most 1,000); for the latest first, ORDER BY the date DESC with a condition on it.",
     );
     // With one, the total.
-    const counted = text("saveslot_sql", { ...more, total: 5 });
+    const counted = text("record_sql", { ...more, total: 5 });
     expect(counted.split("\n")[1]).toBe("ledger schema v1 · 2 of 5 rows");
     expect(counted.split("\n").at(-1)).toBe(
       "Showing the first 2 of 5 rows. Add conditions or aggregate (max_rows is at most 1,000).",
@@ -154,14 +153,14 @@ describe("reads as text: what the samples do not show", () => {
   });
 
   it("sql: a row of another length than the columns is no shape the renderer knows", () => {
-    expect(() => renderStrict("saveslot_sql", { ...sample("sql"), rows: [["food"]] })).toThrow();
+    expect(() => renderStrict("record_sql", { ...sample("sql"), rows: [["food"]] })).toThrow();
   });
 
   it("how long an item has been open: minutes, hours, days from 48 hours", () => {
     const list = sample("pending-list");
     const item = (opened_at: string) => ({ ...(list["items"] as R[])[0], opened_at });
     const at = (opened_at: string) =>
-      text("saveslot_pending", { ...list, items: [item(opened_at)] })
+      text("pending_list", { ...list, items: [item(opened_at)] })
         .split("\n")
         .find((l) => l.startsWith("pi_"));
     expect(at("2026-11-18T14:15:00Z")).toContain("opened 45 min ago");
@@ -173,7 +172,7 @@ describe("reads as text: what the samples do not show", () => {
     const list = sample("pending-list");
     const items = list["items"] as R[];
     const other = { ...items[0], slot: "health", target: { table: "health.runs" } };
-    expect(text("saveslot_pending", { ...list, items: [items[0], other] })).toMatch(
+    expect(text("pending_list", { ...list, items: [items[0], other] })).toMatch(
       /^\d+ of \d+ pending items$/m,
     );
   });
@@ -182,7 +181,7 @@ describe("reads as text: what the samples do not show", () => {
     const detail = sample("pending-conflict-open");
     const first = (detail["candidates"] as R[])[0];
     const two = { ...detail, candidates: [first, { ...first, index: 1, seq: 99 }] };
-    const lines = text("saveslot_pending", two).split("\n");
+    const lines = text("pending_list", two).split("\n");
     expect(lines).toContain("    take_candidate candidate=0: put candidate 0 in effect");
     expect(lines).toContain("    take_candidate candidate=1: put candidate 1 in effect");
   });
@@ -190,20 +189,20 @@ describe("reads as text: what the samples do not show", () => {
   it("a stretch without a value; a decision this text does not explain, by its code", () => {
     const detail = sample("pending-awaiting-current");
     const current = { spans: [{ valid_from: "2026-11-03", valid_to: null, values: null }] };
-    const lines = text("saveslot_pending", { ...detail, current }).split("\n");
+    const lines = text("pending_list", { ...detail, current }).split("\n");
     expect(lines).toContain("  In effect now: from 2026-11-03 no value");
     const conflict = {
       ...sample("pending-conflict-open"),
       decisions: ["keep_effective", "cancel"],
     };
-    expect(text("saveslot_pending", conflict).split("\n")).toContain("    cancel");
+    expect(text("pending_list", conflict).split("\n")).toContain("    cancel");
   });
 
   it("a via of a shape not known: as written, inside the boundary", () => {
     const tl = sample("history-timeline-via");
     const entries = tl["entries"] as R[];
     const via = { deletion: "pi_0000000000000000", action: "confirm" };
-    const t2 = text("saveslot_history", { ...tl, entries: [{ ...entries[0], via }] });
+    const t2 = text("history_show", { ...tl, entries: [{ ...entries[0], via }] });
     expect(t2).toContain(`, by ${B}{"deletion":"pi_0000000000000000","action":"confirm"}${E}`);
   });
 
@@ -219,7 +218,7 @@ describe("reads as text: what the samples do not show", () => {
       },
       { name: "level", type: "integer", description: "how", min: "1", max: "x9" },
     ];
-    const lines = text("saveslot_catalog", { ...r, tables: [{ ...budgets, fields }] }).split("\n");
+    const lines = text("slot_list", { ...r, tables: [{ ...budgets, fields }] }).split("\n");
     expect(lines).toContain(`  payee  ref  ${B}who${E} · refers to plan.payees (entity)`);
     expect(lines).toContain(`  level  integer  ${B}how${E} · ≥ 1 · ≤ ${B}x9${E}`);
   });
@@ -231,14 +230,14 @@ describe("reads as text: what the samples do not show", () => {
       ...sampled,
       tables: (sampled["tables"] as R[]).map((tb) => ({ ...tb, profile: undefined })),
     };
-    const lines = text("saveslot_catalog", r).split("\n");
+    const lines = text("slot_list", r).split("\n");
     expect(lines).toContain(
       `expenses (base · event, by date) ${B}one row per expense${E} · aliases: ${B}spending${E}, ${B}花销${E}`,
     );
     expect(lines).toContain(`  note  text  ${B}what for${E} · aliases: ${B}memo${E}, ${B}备注${E}`);
     // A table without aliases has no such part, and the list shows a table's aliases the same way.
     expect(lines.filter((l) => l.includes("aliases:"))).toHaveLength(4);
-    expect(text("saveslot_catalog", sample("catalog-list"))).toContain(
+    expect(text("slot_list", sample("catalog-list"))).toContain(
       `expenses (base) ${B}one row per expense${E} · aliases: ${B}spending${E}, ${B}花销${E}`,
     );
   });
@@ -247,7 +246,7 @@ describe("reads as text: what the samples do not show", () => {
     const r = sample("catalog-table-state-event");
     const [budgets] = r["tables"] as R[];
     const head = (profile: R | undefined, extra: R = {}) =>
-      text("saveslot_catalog", {
+      text("slot_list", {
         ...r,
         tables: [{ ...budgets, aliases: undefined, ...extra, profile }],
       })
@@ -278,7 +277,7 @@ describe("reads as text: what the samples do not show", () => {
     const r = sample("catalog-table-state-event");
     const [budgets, expenses] = r["tables"] as R[];
     const line = (tb: R, from: string, to?: string) =>
-      text("saveslot_catalog", {
+      text("slot_list", {
         ...r,
         tables: [
           {
@@ -314,7 +313,7 @@ describe("reads as text: what the samples do not show", () => {
   it("a query of one entity: its key heads the result", () => {
     const r = sample("query-state");
     const [row] = r["rows"] as R[];
-    expect(text("saveslot_query", { ...r, rows: [row], total: 1 }).split("\n")[1]).toMatch(
+    expect(text("record_read", { ...r, rows: [row], total: 1 }).split("\n")[1]).toMatch(
       new RegExp(`^plan\\.budgets · plan schema v1 · entity category ${B}food${E} · 1 of 1 rows$`),
     );
   });
@@ -335,7 +334,7 @@ describe("reads as text: what the samples do not show", () => {
         },
       ],
     };
-    const line = text("saveslot_pending", list)
+    const line = text("pending_list", list)
       .split("\n")
       .find((x) => x.startsWith(String(item["id"])));
     expect(line).toMatch(/^pi_\w+ schema_change · slot diet · opened /);
@@ -345,7 +344,7 @@ describe("reads as text: what the samples do not show", () => {
   it("a schema_change item whose migration failed: the first value that does not convert, by name, never the value", () => {
     const item = sample("pending-schema-change-open");
     const row = `r_${"7".repeat(26)}`;
-    const failed = text("saveslot_pending", {
+    const failed = text("pending_list", {
       ...item,
       migration: {
         target_sv: 2,
@@ -358,9 +357,9 @@ describe("reads as text: what the samples do not show", () => {
       `  The migration to schema v2 failed; the slot stays as it is. runs.distance in row ${row} does not convert: out of the new field's range (the first such value as of now).`,
     );
     expect(
-      text("saveslot_pending", { ...item, migration: { target_sv: 2, state: "failed" } }),
+      text("pending_list", { ...item, migration: { target_sv: 2, state: "failed" } }),
     ).toContain("  The migration to schema v2 failed; the slot stays as it is.");
-    expect(text("saveslot_pending", item)).not.toContain("migration to schema");
+    expect(text("pending_list", item)).not.toContain("migration to schema");
   });
 
   void ACTOR;
@@ -376,13 +375,13 @@ describe("catalog, level schema: how to change the schema, for a credential that
   const SENTENCE = "To change the schema, edit this document and submit it without the tags.";
   it("with saveslot.schema: the lead says it", () => {
     expect(
-      fixed(renderStrict("saveslot_catalog", result, NOW, { scoped: false, schema: true })),
+      fixed(renderStrict("slot_list", result, NOW, { scoped: false, schema: true })),
     ).toContain(SENTENCE);
   });
   it("without it, or with no credential given: not said", () => {
     expect(
-      fixed(renderStrict("saveslot_catalog", result, NOW, { scoped: false, schema: false })),
+      fixed(renderStrict("slot_list", result, NOW, { scoped: false, schema: false })),
     ).not.toContain(SENTENCE);
-    expect(fixed(renderStrict("saveslot_catalog", result, NOW))).not.toContain(SENTENCE);
+    expect(fixed(renderStrict("slot_list", result, NOW))).not.toContain(SENTENCE);
   });
 });

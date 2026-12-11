@@ -1,4 +1,4 @@
-// Write and resolve receipts as text (05-surfaces §6 `saveslot_write`, `saveslot_resolve`, §4.3),
+// Write and resolve receipts as text (05-surfaces §6 `record_write`, `pending_resolve`, §4.3),
 // against golden files. The receipts are what a running service gave back (receipts.samples.json,
 // taken from a real service): a rounded amount and a moment without a zone, a unit converted, a
 // new entity (a moment cut to the day; the keys the table had), a write partly a candidate, one
@@ -13,7 +13,7 @@
 // in one request, every op unchanged (the request's evidence and an op's own not stored), a replay
 // with an op that entered no event, a candidate, a skip on a revoked row; a write on the version
 // before a schema change that took effect at once, with its schema_updated notice; a deletion's
-// receipt (saveslot_delete), and the same handle again; its cancellation (saveslot_resolve
+// receipt (deletion_apply), and the same handle again; its cancellation (pending_resolve
 // `cancel`), and the same cancellation again. Update the golden files with
 // `pnpm exec vitest run packages/server/src/mcp/receipts.test.ts -u`.
 
@@ -51,7 +51,7 @@ describe("premise_affected in a receipt (05 §6)", () => {
       declared: { seq, actor },
     });
     const text = renderStrict(
-      "saveslot_write",
+      "record_write",
       {
         status: "saved",
         sv: 1,

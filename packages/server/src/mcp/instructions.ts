@@ -1,6 +1,6 @@
-// The server's `instructions` (docs/zh-CN/spec/05-surfaces.md §9 «服务器的 instructions», §11):
-// static lines chosen by the credential's tools, then the slots it can see, by name and table
-// count. Given in the result of `initialize` (2025-11-25) and of `server/discover` (2026-07-28).
+// The server's `instructions` (05-surfaces «The server's `instructions`», «Protocol and
+// transport»): the opening, the glossary, the routing table and the numbered rules, chosen by the
+// credential's tools and range, then the slots it can see, by name and table count. Given in the result of `initialize` (2025-11-25) and of `server/discover` (2026-07-28).
 //
 // The slot names are the only user content in it (05 §5 «slot、表、字段的名字是受限的值»): a slot
 // the user's session created goes in as a name part, checked against the name shape like any name
@@ -12,10 +12,14 @@
 import type { ListedSlot } from "@fluxvita/saveslot-service";
 import type { ToolName } from "./names.ts";
 import { type Line, name, num, renderWithin, t, untrusted } from "./text.ts";
-import { compose, INSTRUCTIONS } from "./texts.ts";
+import { compose, INSTRUCTIONS, shown, type Text } from "./texts.ts";
 
-/** The slot list at most, its lead included, in code points (05 §9 «slot 清单» 3). */
-export const SLOT_LIST_MAX = 660;
+/**
+ * The slot list at most, its lead included, in code points (05 §9 «The slot list» 3): what the
+ * longest `instructions` without it, under every combination of scopes and either range, leaves
+ * of 4,096; at least 400. prompts.test.ts works it out and checks it is this.
+ */
+export const SLOT_LIST_MAX = 400;
 
 /** A slot name longer than this is not listed, and counts as not listed (05 §9 «slot 清单» 3). */
 const NAME_MAX = 32;
@@ -31,8 +35,8 @@ const slotLine = (s: ListedSlot): Line => {
 /** The line that ends a list that could not hold every slot. */
 const notListedLine = (n: number): Line =>
   n === 1
-    ? t`${num(1)} more slot is not listed; see it with saveslot_catalog.`
-    : t`${num(n)} more slots are not listed; see them with saveslot_catalog.`;
+    ? t`${num(1)} more slot is not listed; see it with slot_list.`
+    : t`${num(n)} more slots are not listed; see them with slot_list.`;
 
 /**
  * The slot list (05 §9 «slot 清单»): the lead, then a line per slot (the user's own first, then
@@ -72,14 +76,43 @@ export function slotList(
   return `${INSTRUCTIONS.slotsLead}\n${renderWithin(lines)}`;
 }
 
+/** The most `instructions` may be, slot list included (05 §9). */
+export const INSTRUCTIONS_MAX = 4096;
+
+/**
+ * The paragraphs before the slot list, for a credential with these tools and range (05 §9): the
+ * routing table's last entries left out while the rest would leave the list less than its cap
+ * (`listAtLeast`, the cap by default; 0 to see them whole).
+ */
+export function instructionsHead(
+  tools: ReadonlySet<ToolName>,
+  o: { readonly scoped: boolean; readonly listAtLeast?: number },
+): string[] {
+  const listAtLeast = o.listAtLeast ?? SLOT_LIST_MAX;
+  const range = o.scoped ? "scoped" : "all";
+  const I = INSTRUCTIONS;
+  const of = (ls: readonly Text[]) =>
+    ls.map((l) => compose(l, tools, { range })).filter((l) => l !== "" && l !== ".");
+  const before = of([I.opening, I.glossary]);
+  const after = of([...I.rules, ...I.more]);
+  const entries = I.routing.entries.filter((e) => shown(e, tools)).map((e) => e.text);
+  const routing = (k: number) =>
+    k === 0 ? [] : [`${I.routing.lead} ${entries.slice(0, k).join("; ")}.`];
+  const size = (ls: readonly string[]) => length(ls.join("\n")) + 1;
+  let k = entries.length;
+  while (k > 0 && size([...before, ...routing(k), ...after]) > INSTRUCTIONS_MAX - listAtLeast) k--;
+  return [...before, ...routing(k), ...after];
+}
+
 /** The whole of `instructions` for a credential with these tools and slots. */
 export function instructionsFor(
   tools: ReadonlySet<ToolName>,
   slots: readonly ListedSlot[],
   o: { readonly scoped: boolean },
 ): string {
-  const range = o.scoped ? "scoped" : "all";
-  const lines = INSTRUCTIONS.lines.map((l) => compose(l, tools, { range })).filter((l) => l !== "");
-  const list = slotList(slots, { scoped: o.scoped, schema: tools.has("saveslot_schema_draft") });
-  return [...lines, list].join("\n");
+  const list = slotList(slots, {
+    scoped: o.scoped,
+    schema: tools.has("slot_create") || tools.has("slot_change"),
+  });
+  return [...instructionsHead(tools, o), list].join("\n");
 }
