@@ -5,6 +5,7 @@
 // "the saveslot service" in a sentence.
 
 import type { CredentialError, ErrorCode, TransportError } from "@fluxvita/saveslot-client";
+import { TOOL_HELP } from "./tool-help.ts";
 
 declare const brand: unique symbol;
 /**
@@ -1337,5 +1338,9 @@ function ownUsage(command: string): Static | undefined {
     if (mine) own.push(line);
   }
   if (own.length === 0) return undefined;
-  return s(["usage:", ...own, "", ...lines.slice(options)].join("\n"));
+  // The commands of this word that are a tool's: what each does, in the tool's fixed lines.
+  const described = Object.entries(TOOL_HELP)
+    .filter(([c]) => c.split(" ")[0] === command)
+    .flatMap(([c, ls]) => [`saveslot ${c}:`, ...ls.map((l) => `    ${l}`), ""]);
+  return s(["usage:", ...own, "", ...described, ...lines.slice(options)].join("\n"));
 }
