@@ -3,6 +3,7 @@
 // review (update them with `pnpm exec vitest run packages/server/src/mcp/prompts.test.ts -u`);
 // the slot list's limits; and what `prompts/get` refuses.
 
+import { renderAgentRules, wordsText } from "@fluxvita/saveslot-contract";
 import type { ListedSlot, Scope } from "@fluxvita/saveslot-service";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
@@ -19,7 +20,7 @@ import { INSTRUCTIONS } from "./texts.ts";
 import { toolsFor } from "./tools.ts";
 
 /** The routing table's first entry: present when the table is, whole or cut. */
-const ROUTING_FIRST = INSTRUCTIONS.routing.entries[0]?.text ?? "";
+const ROUTING_FIRST = wordsText(INSTRUCTIONS.routing.entries[0]?.text ?? "");
 
 /** The tools listed to a connection with these scopes, where a provider is configured or not. */
 const listedFor = (scopes: readonly Scope[], linked = false): ReadonlySet<ToolName> =>
@@ -502,6 +503,19 @@ describe("the gate before a slot is created", () => {
       );
       if (slots.length === 0)
         expect(text).toContain("submit it with slot_create only after they agree");
+    }
+  });
+});
+
+describe("instructions and the rules' one source (06-cli §3.4 item 3)", () => {
+  it("carries the glossary, the routing table and the rules as the contract package renders them by name", () => {
+    for (const k of Object.keys(TOOLSETS) as (keyof typeof TOOLSETS)[]) {
+      for (const scoped of [false, true]) {
+        const head = instructionsHead(tools(k), { scoped, listAtLeast: 0 });
+        const rules = renderAgentRules(tools(k), { range: scoped ? "scoped" : "all" });
+        // In order, each a paragraph of its own, right after the opening.
+        expect(head.slice(1, 1 + rules.length), `${k} ${scoped}`).toEqual(rules);
+      }
     }
   });
 });
