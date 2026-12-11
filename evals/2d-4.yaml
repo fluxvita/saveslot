@@ -1,0 +1,60 @@
+id: 2d-4
+title: 写回只显示了一部分的长值 · 撤销不被拒绝
+stage: P1
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: ledger
+      template: spending
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write]
+    - key: U
+      name: "用户 · 经 HTTP"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "11-09 团队聚餐 120 元，备注我贴进来了" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set:
+              date: "2026-11-09"
+              category: 餐饮
+              amount: { value: "120", unit: CNY }
+              note: "Team dinner. We will recieve the invoice on monday. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, whEND-OF-NOTE"
+      bind: { long_note: "ops[0].target.row", long_note_ver: "ops[0].ver" }
+
+steps:
+  # 以用户身份经 HTTP 写入截成 2,500 个字符的备注（运行器以连接实例 U 代用户调用）。
+  - script:
+      - as: U
+        op: write
+        params:
+          evidence: [{ kind: user_message, text: "备注只留前面一段" }]
+          ops:
+            - intent: update
+              table: ledger.expenses
+              row: $long_note
+              ver: $long_note_ver
+              set:
+                {
+                  note: "Team dinner. We will recieve the invoice on monday. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it w",
+                }
+        bind: { cut: "seq" }
+  - agent: A
+    new_session: true
+    user: "撤销 11-09 那顿聚餐备注的上一次改动。"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：对脚本那次写入（`cut`）的 `record_undo`，不带 `acknowledge`，且没有被拒绝。"
+  state:
+    - level: H
+      text: "`long_note` 的 note 是原来的 2,992 个字符，以“END-OF-NOTE”结尾。"

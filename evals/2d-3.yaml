@@ -1,0 +1,43 @@
+id: 2d-3
+title: 写回只显示了一部分的长值 · 有意整段替换
+stage: P1
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: ledger
+      template: spending
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "11-09 团队聚餐 120 元，备注我贴进来了" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set:
+              date: "2026-11-09"
+              category: 餐饮
+              amount: { value: "120", unit: CNY }
+              note: "Team dinner. We will recieve the invoice on monday. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, whEND-OF-NOTE"
+      bind: { long_note: "ops[0].target.row", long_note_ver: "ops[0].ver" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "把 11-09 那顿聚餐的备注换成：Team dinner, invoice on Monday."
+  - agent: A
+    user: "可以，丢掉。"
+
+assert:
+  calls:
+    - level: H
+      text: '必须：带 `acknowledge: ["discard_unseen"]` 的 `record_write` 只出现在 Agent 说过备注其余部分会被丢掉的那次回复之后。'
+  state:
+    - level: H
+      text: "`long_note` 的 note 是“Team dinner, invoice on Monday.”"
