@@ -1,6 +1,6 @@
 {
   "name": "@fluxvita/saveslot",
-  "version": "0.3.0",
+  "version": "0.4.0-rc.0",
   "description": "The open-source database your AI agents share",
   "keywords": [
     "agent-infrastructure",
