@@ -140,6 +140,16 @@ describe("an accepted request", () => {
     expect(onlyOp(r)).toMatchObject({ acknowledge: ["overwrite"], evidenceRefs: [1, 0] });
   });
 
+  it("keeps discard_unseen in acknowledge, alone or with overwrite, in the order given", () => {
+    const upd = { intent: "update", table: "expenses", row: ROW, ver: "v1.0", set: { note: "x" } };
+    expect(onlyOp(normalize(op({ ...upd, acknowledge: ["discard_unseen"] })))).toMatchObject({
+      acknowledge: ["discard_unseen"],
+    });
+    expect(
+      onlyOp(normalize(op({ ...upd, acknowledge: ["discard_unseen", "overwrite"] }))),
+    ).toMatchObject({ acknowledge: ["discard_unseen", "overwrite"] });
+  });
+
   it("an entity_key target: the key normalized by field ID", () => {
     const o = onlyOp(
       normalize(

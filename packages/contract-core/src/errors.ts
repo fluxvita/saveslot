@@ -124,6 +124,7 @@ export const DOMAIN_ERROR_REASONS = {
   confirmation_mismatch: ["changed", "restored"],
   item_closed: ["resolved", "superseded", "expired"],
   preview_outdated: [],
+  partially_shown: [],
 } as const satisfies Record<string, readonly string[]>;
 
 export type DomainErrorCode = keyof typeof DOMAIN_ERROR_REASONS;

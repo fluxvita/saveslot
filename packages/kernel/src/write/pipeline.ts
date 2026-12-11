@@ -149,6 +149,7 @@ import {
   literalKey,
 } from "./literal.ts";
 import { namedAsWritten } from "./named-as-written.ts";
+import { partlyShown } from "./partially-shown.ts";
 import { tableShape, todayIn, verOfRow } from "./plan.ts";
 import {
   alignedTo,
@@ -226,6 +227,11 @@ export interface WriteInput {
   readonly reads: ReadBuffer;
   /** Where a resolution hands its effect back to the operation's entry (log/effect.ts). */
   readonly effect?: EffectSlot;
+  /**
+   * How many characters of a long text value the calling surface shows (the context's
+   * `shown_chars`); absent: values are shown whole, and nothing is refused for it.
+   */
+  readonly shownChars?: number;
 }
 
 export const RULESET = 1;
@@ -3011,6 +3017,53 @@ async function writeIn(
         depValid: depTime(table, work.state, at, { spans }),
       });
       continue;
+    }
+
+    // A text value the caller was shown only in part, replaced by one from the call (04-contract
+    // «Replacing a text value the caller was shown only in part»): refused whole, after `ver` and
+    // the op's other checks of the state, before judging (and so before high impact), unless the
+    // op acknowledges dropping the rest with the explicit current `ver`. Not an undo (it carries
+    // no text of the caller's), not a row or entity created here (it replaces nothing).
+    if (
+      input.shownChars !== undefined &&
+      o.kind === "write" &&
+      !isNew &&
+      !work.createdHere &&
+      !(o.acknowledge.includes("discard_unseen") && seenExplicit && seenCurrent)
+    ) {
+      let cut: ReturnType<typeof partlyShown>;
+      try {
+        cut = partlyShown(
+          work.state,
+          { fields: o.fields, valid: o.valid },
+          new Set(table.fields.filter((f) => f.type === "text").map((f) => f.id)),
+          { op, seenAt, now: (granularity === "date" ? today : now) as never },
+          input.shownChars,
+        );
+      } catch (e) {
+        if (e instanceof JudgeError)
+          throw judgeFailure(e, { index: o.index, slot: slot.name, table, id });
+        throw e;
+      }
+      if (cut !== undefined) {
+        const at = o.named.find(
+          (n) => n.field === cut.field && n.param.startsWith(`${param}/set/`),
+        );
+        throw new WriteError(
+          "partially_shown",
+          "the value replaced is longer than the surface showed of it",
+          {
+            param: at?.param ?? `${param}/set`,
+            field: at?.name ?? table.fields.find((f) => f.id === cut.field)?.name ?? cut.field,
+            target: {
+              table: qualifiedTable(slot.name, table),
+              [isState ? "entity" : "row"]: id,
+            },
+            length: cut.length,
+            shown: input.shownChars,
+          },
+        );
+      }
     }
 
     const intent =

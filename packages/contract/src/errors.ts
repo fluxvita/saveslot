@@ -117,8 +117,11 @@ export interface ErrorDetails {
     deletion?: ItemId;
   }>;
 
-  // revoked; read_first; too_large (premise_fan_in)
-  /** `revoked` and `premise_fan_in`: a `TargetRef`; `read_first`: what must be read first. */
+  // revoked; read_first; too_large (premise_fan_in); partially_shown
+  /**
+   * `revoked`, `premise_fan_in` and `partially_shown`: a `TargetRef`; `read_first`: what must be
+   * read first.
+   */
   target?: TargetRef | "row" | "item" | "slot" | "table";
   /** `revoked`: the operation that revoked it. */
   revoked_by?: Seq;
@@ -184,6 +187,15 @@ export interface ErrorDetails {
   // preview_outdated
   /** The new `deletion_preview` result (with a new `dc_`); not typed by this package yet. */
   preview?: Record<string, unknown>;
+
+  // partially_shown (04-contract «Replacing a text value the caller was shown only in part»), with
+  // `target`
+  /** The `text` field whose stored value is longer than the surface shows. */
+  field?: FieldName;
+  /** The stored value's length, in code points. */
+  length?: number;
+  /** How many code points of it the surface shows. */
+  shown?: number;
 
   // insufficient_scope
   /** `user_session`: only the user's own session; `all_slots`: a credential whose range is every

@@ -34,6 +34,9 @@ export const EXIT_BY_CODE: ReadonlyMap<ErrorCode, number> = new Map<ErrorCode, n
   ["internal", 1],
   ["read_first", 3],
   ["confirmation_mismatch", 3],
+  // Not in 06 §6.2: the CLI shows values whole and passes no limit (04-contract «Replacing a text
+  // value the caller was shown only in part»), so it does not get this; "read it whole first".
+  ["partially_shown", 3],
   ["item_closed", 3],
   ["preview_outdated", 3],
   ["handle_expired", 3],

@@ -38,6 +38,7 @@ import { echoName, echoPath, fold, nearest, qualifiedTable, splitTableName } fro
 import { isJsonNumber } from "./number.ts";
 import { get, has, isDenseArray, isObj, keysOf, type Obj } from "./own.ts";
 import type {
+  Acknowledgement,
   ChangedFields,
   EvidenceSegment,
   FromParam,
@@ -534,7 +535,7 @@ interface PendingOp {
   readonly set: [CompiledBaseField, string, unknown][] | undefined;
   readonly valid: ValidParam | undefined;
   readonly undo: { target: number; includeLater: boolean } | undefined;
-  readonly acknowledge: "overwrite"[];
+  readonly acknowledge: Acknowledgement[];
   readonly evidenceRefs: number[] | undefined;
   readonly evidence?: EvidenceSegment[];
   readonly evidenceByField?: {
@@ -1046,16 +1047,17 @@ function readOp(
     }
   }
 
-  // acknowledge, evidence_refs.
-  const acknowledge: "overwrite"[] = [];
+  // acknowledge (04-contract-types §5.1 `WriteOp`), evidence_refs.
+  const acknowledge: Acknowledgement[] = [];
   if (has(o, "acknowledge")) {
     const a = get(o, "acknowledge");
     if (!isDenseArray(a)) return invalid("malformed", `${at}/acknowledge`);
     a.forEach((x, k) => {
+      const known = (["overwrite", "discard_unseen"] as const).find((v) => v === x);
       // A value given twice is malformed at the second.
-      if (x !== "overwrite" || acknowledge.includes(x))
+      if (known === undefined || acknowledge.includes(known))
         invalid("malformed", `${at}/acknowledge/${k}`);
-      acknowledge.push("overwrite");
+      acknowledge.push(known as Acknowledgement);
     });
   }
   let evidenceRefs: number[] | undefined;

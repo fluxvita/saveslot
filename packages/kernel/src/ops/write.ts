@@ -34,6 +34,7 @@ export async function write(
       params,
       newId: (kind) => `${PREFIX[kind]}${randomCrockford(LENGTH[kind])}`,
       reads: readBufferOf(store),
+      ...(ctx.shown_chars !== undefined ? { shownChars: ctx.shown_chars } : {}),
     });
     // No operation number: every op keyed by its source and unchanged or skipped, nothing appended.
     return noteEffect(
