@@ -14,9 +14,9 @@ English · [简体中文](README.zh-CN.md)
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
-**The open-source database all your AI agents share**
+**The open-source database your AI agents share — with Git-like history and undo**
 
-Stop letting your agents guess on their own—query exact records with SQL over MCP, backed by original evidence and full change history.
+Use ChatGPT, Claude, and your favorite AI tools to manage customers, track orders, log expenses, and more. Just by chatting.
 
 ![One agent flags a duplicate order already in saveslot before writing; another agent queries that order and computes remaining stock across tables](docs/assets/readme-dual-agent-demo.png)
 

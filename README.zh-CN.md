@@ -14,9 +14,9 @@
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
-**各个 AI 共用的开源数据库**
+**各个 AI 共用的开源数据库，像 Git 一样留历史、能撤销**
 
-别让 Agent 各自脑补——通过 MCP 用 SQL 查出精确记录，每一笔都附带原始依据与完整变更历史。
+用 ChatGPT、Claude 和你常用的 AI 工具管客户、跟订单、记开支，聊着天就办好了。
 
 ![一个 Agent 在写入前识别出 saveslot 中已存在的重复订单；另一个 Agent 跨表查询该订单并计算剩余库存](docs/assets/readme-dual-agent-demo.png)
 
