@@ -193,6 +193,17 @@ async function sameFromEmpty(): Promise<{ result: string; same: boolean }> {
   }
 }
 const row = (r: Any) => r.ops[0]?.target?.row as string;
+/** Whether `pending_items` records that item `id` held `other_writer` (09 §5.8 item.refreshed). */
+const heldColumn = async (id: string): Promise<boolean | undefined> =>
+  s.store.read(
+    async (tx) =>
+      (
+        await tx.query<{ other_writer: boolean }>(
+          "SELECT other_writer FROM pending_items WHERE id = $1",
+          [id],
+        )
+      ).rows[0]?.other_writer,
+  );
 /** The item the request opened, if any. */
 const itemOf = (r: Any) => r.pending?.[0]?.id as string | undefined;
 /** The header and target of the latest item event of `type`. */
@@ -725,12 +736,15 @@ describe("user_confirms: held first on a refresh", () => {
         A,
       );
       expect(u.pending).toEqual([expect.objectContaining({ reason: "undo_includes_later" })]);
+      // Not held before B writes there.
+      expect(await heldColumn(itemOf(u) as string)).toBe(false);
       const q = await w(
         [{ intent: "update", table: "rows", row: id, ver: ver(u), set: { c: "q" } }],
         B,
       );
       const refreshed = await lastOf("item.refreshed");
       expect(refreshed).toMatchObject({ v: 2, target: { item: itemOf(u), other_writer: true } });
+      expect(await heldColumn(itemOf(u) as string)).toBe(true);
       const e = await failure(
         resolve(s.store, ctx(A), {
           id: itemOf(u),
@@ -747,6 +761,8 @@ describe("user_confirms: held first on a refresh", () => {
       expect(again?.target.by_event).not.toBe(first);
       expect(again?.target).not.toHaveProperty("other_writer");
       expect(again?.v).toBe(1);
+      // A refresh without the key leaves the record as it was.
+      expect(await heldColumn(itemOf(u) as string)).toBe(true);
       expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
     },
     T,
@@ -1098,6 +1114,8 @@ describe("user_confirms: held once, kept", () => {
         resolve(s.store, ctx(USER), { id: item, decision: "confirm", item_ver: d.item_ver }),
       );
       expect(ok).toBeUndefined();
+      // Resolved, the item keeps the record.
+      expect(await heldColumn(item)).toBe(true);
       expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
     },
     T,
@@ -1110,6 +1128,8 @@ describe("user_confirms: held once, kept", () => {
       await confirming();
       const u = await w([{ table: "rows", row: id, revert: { undo: b.seq } }], A);
       expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      // Created with the cause other_writer: the cause records it, the column stays false.
+      expect(await heldColumn(itemOf(u) as string)).toBe(false);
       await applying();
       const d = await detail(itemOf(u) as string);
       expect(d.user_session_only).toEqual(["confirm"]);

@@ -318,6 +318,11 @@ export type Change =
       readonly state?: "resolved" | "superseded" | "open";
       readonly decision?: string;
       readonly version_op?: Seq;
+      /**
+       * An `item.refreshed` with `target.other_writer`: the item held `other_writer` (09 §5.8);
+       * set, never cleared.
+       */
+      readonly other_writer?: true;
     }
   | { readonly kind: "entries_insert"; readonly entries: readonly EntryRef[] }
   /** The item's entries in `groups` (and at exactly `paths`) stop counting. */

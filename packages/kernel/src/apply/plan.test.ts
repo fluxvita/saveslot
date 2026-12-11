@@ -827,7 +827,7 @@ describe("planEvent: pending items", () => {
     expect(changes[3]).toEqual({ kind: "flag_valid", item: ITEM, spans: null });
   });
 
-  it("item.refreshed with target.other_writer: applied, the mark stays in the log", () => {
+  it("item.refreshed with target.other_writer: the item records it (pending_items.other_writer)", () => {
     const refreshed = op(50, [
       writeHead(),
       {
@@ -846,12 +846,34 @@ describe("planEvent: pending items", () => {
       },
     ])[1] as ApplyEvent;
     const changes = planEvent(refreshed, { item: { state: "open", nextEntry: 6 } });
-    expect(changes[0]).toEqual({ kind: "item_update", id: ITEM, version_op: 51 });
+    expect(changes[0]).toEqual({
+      kind: "item_update",
+      id: ITEM,
+      version_op: 51,
+      other_writer: true,
+    });
     expect(changes[1]).toEqual({
       kind: "entries_drop",
       item: ITEM,
       groups: ["scope_valid", "current", "previous", "impact", "proposed"],
       paths: [],
+    });
+    // Without the key, the record is left as it is: the update does not name it.
+    const plain = op(50, [
+      writeHead(),
+      {
+        type: "item.refreshed",
+        v: 1,
+        slot: SLOT,
+        blocks: {
+          target: { item: ITEM, by_event: 52, writer_had_read: false, cause: "target_overwritten" },
+        },
+      },
+    ])[1] as ApplyEvent;
+    expect(planEvent(plain, { item: { state: "open", nextEntry: 6 } })[0]).toEqual({
+      kind: "item_update",
+      id: ITEM,
+      version_op: 51,
     });
   });
 

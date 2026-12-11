@@ -164,16 +164,28 @@ export interface OpenItemRow {
   readonly id: string;
   readonly type: string;
   readonly versionOp: number;
+  /** A write or a resolution recorded that the item held `other_writer` (`item.refreshed`). */
+  readonly otherWriter: boolean;
 }
 
 /** The open items on a row or entity. */
 export async function openItemsOn(tx: ReadTx, table: string, row: string): Promise<OpenItemRow[]> {
-  const r = await tx.query<{ id: string; type: string; version_op: unknown }>(
-    `SELECT id, type, version_op FROM pending_items
+  const r = await tx.query<{
+    id: string;
+    type: string;
+    version_op: unknown;
+    other_writer: boolean;
+  }>(
+    `SELECT id, type, version_op, other_writer FROM pending_items
      WHERE target_table = $1 AND target_row = $2 AND state = 'open' ORDER BY id`,
     [table, row],
   );
-  return r.rows.map((x) => ({ id: x.id, type: x.type, versionOp: Number(x.version_op) }));
+  return r.rows.map((x) => ({
+    id: x.id,
+    type: x.type,
+    versionOp: Number(x.version_op),
+    otherWriter: x.other_writer === true,
+  }));
 }
 
 /**
@@ -185,7 +197,7 @@ export async function openItemsOn(tx: ReadTx, table: string, row: string): Promi
  */
 export async function writerHadRead(
   tx: ReadTx,
-  item: OpenItemRow,
+  item: Omit<OpenItemRow, "otherWriter">,
   actor: string,
   task: string | null,
 ): Promise<boolean> {
