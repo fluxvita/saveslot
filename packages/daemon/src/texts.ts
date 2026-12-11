@@ -520,6 +520,9 @@ export const TEXTS = {
         log_empty:
           "error: the tenant's database has no log: put back the backup first. Nothing was done",
       })[code],
+    /** The put-back database has another encoding or locale than saveslot gives one (02 §8). */
+    restoreDatabaseLocale: (database: string, why: string) =>
+      `error: ${why}. saveslot opens a tenant's database only with the encoding UTF8 and the builtin locale C.UTF-8, which a plain createdb does not give. Nothing was done. Drop the database, create it again with \`createdb -T template0 -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --lc-collate=C --lc-ctype=C -O <role> ${database}\` (the role saveslot connects as), put the backup back into it, and run this command again; or let pg_restore create it from the dump, with \`pg_restore --create\``,
     restoreConnectionStateImpossible: (connections: readonly string[]) =>
       `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. Nothing was changed. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again`,
     restored: (

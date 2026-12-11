@@ -6,8 +6,10 @@
 # Then what the in-place clean-up of plaintext residue needs (02-architecture §7 «残留清理在
 # PostgreSQL 上需要的权限»): the three grants, and the instance run with wal_recycle = off. This
 # script runs as the image's superuser, so it sets that itself (kept in postgresql.auto.conf, read at
-# every start). Without any of them saveslot still removes the residue, by rebuilding the tenant's
-# database instead (§7 «残留清理的做法»).
+# every start). The grant on pg_switch_wal() holds in this database only: the tenants' databases,
+# made later from template0, each need it too (docs/guide/13-self-hosting.md, section 1, has the
+# loop to run once accounts are added). Without any of them the in-place clean-up is not done, and
+# the service log says which is missing.
 set -eu
 password=$(cat /run/secrets/saveslot-db-password)
 psql -v ON_ERROR_STOP=1 -v pw="$password" --username "$POSTGRES_USER" --dbname postgres <<'SQL'

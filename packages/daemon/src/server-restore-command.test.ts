@@ -367,6 +367,50 @@ describe("saveslot server restore: a tenant's storage format upgrade that fails"
   );
 });
 
+describe("saveslot server restore: a database put back with another locale", () => {
+  it.each([
+    [
+      "bad_collation",
+      "the database tn_x of cell main does not have the builtin locale C.UTF-8 with the C library's C (provider c, locale none, collate en_US.UTF-8, ctype en_US.UTF-8)",
+    ],
+    ["bad_encoding", "database encoding is SQL_ASCII, not UTF8"],
+  ] as const)(
+    "%s: 5, what the database has and the command that makes one, no stack trace",
+    async (code, message) => {
+      const c = await controlDb();
+      const { tenant, high } = await putBack(c);
+      const database = (await (c.cp as ServerControlPlane).tenant(tenant))?.ref;
+      let err = "";
+      const exit = await serverCommand(["restore", "--tenant", tenant], {
+        out: () => {},
+        err: (l) => {
+          err += `${l}\n`;
+        },
+        env,
+        openControl: async () => c.db,
+        // As the PostgreSQL backend refuses a database created with the instance's defaults.
+        backend: {
+          open: async () => {
+            throw new PostgresStoreError(code, message);
+          },
+        },
+        now: () => NOW,
+      });
+      expect(exit).toBe(5);
+      expect(err).toContain(message);
+      expect(err).toContain("Nothing was done");
+      expect(err).toContain(
+        `createdb -T template0 -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --lc-collate=C --lc-ctype=C -O <role> ${database?.kind === "postgres" ? database.database : "?"}`,
+      );
+      expect(err).toContain("pg_restore --create");
+      expect(err).not.toContain("    at ");
+      // Nothing written: the log still ends where the backup did.
+      expect(await logEnd(c.cp as ServerControlPlane, tenant)).toBe(high - 5);
+    },
+    T,
+  );
+});
+
 describe("saveslot server restore --user", () => {
   let c: Awaited<ReturnType<typeof controlDb>>;
   let accounts: LocalAccounts;

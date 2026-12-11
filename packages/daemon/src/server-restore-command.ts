@@ -13,7 +13,8 @@
 // Exit codes (06 §6.2): 2 for a usage error; 4 for a tenant the control database does not have, or
 // an account that is not there; 5 for a configuration or a control database refused, `--user` with
 // the external login configured, an account whose tenant is not made yet, or a tenant the flow
-// cannot run on; 7 when the control database cannot be reached or a server is running on it.
+// cannot run on (a database put back with another encoding or locale among them); 7 when the
+// control database cannot be reached or a server is running on it.
 //
 // The output lists the connections the flow revoked again and those whose range it put back
 // (03-deletion «连接状态：恢复备份不让吊销与范围变化失效»), by name and ID; nothing when none.
@@ -34,7 +35,11 @@ import {
   type TenantId,
   tableFormats,
 } from "@fluxvita/saveslot-service";
-import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
+import {
+  type ControlDatabase,
+  openControlDatabase,
+  PostgresStoreError,
+} from "@fluxvita/saveslot-store-postgres";
 import { cellBackend } from "./run-server.ts";
 import { logLine, type ServerCommandIO, type ServerRestoreIO } from "./server-command-io.ts";
 import type { ServerConfig } from "./server-config.ts";
@@ -191,6 +196,21 @@ async function restoreHeld(
     }
     if (e instanceof ConnectionStateError) {
       io.err(TEXTS.server.restoreConnectionStateImpossible(e.connections));
+      return 5;
+    }
+    // A database put back into one made by hand, with the instance's own encoding or locale
+    // (02-architecture §8): what it has and how to make one saveslot opens, not a stack trace.
+    if (
+      e instanceof PostgresStoreError &&
+      (e.code === "bad_collation" || e.code === "bad_encoding")
+    ) {
+      const ref = (await control.tenant(tenant))?.ref;
+      io.err(
+        TEXTS.server.restoreDatabaseLocale(
+          ref?.kind === "postgres" ? ref.database : "<database>",
+          e.message,
+        ),
+      );
       return 5;
     }
     throw e;

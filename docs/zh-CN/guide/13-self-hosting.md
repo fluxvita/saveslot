@@ -37,13 +37,23 @@ CREATE DATABASE saveslot_control OWNER saveslot;
 ```sql
 GRANT pg_maintain TO saveslot;
 GRANT pg_checkpoint TO saveslot;
-GRANT EXECUTE ON FUNCTION pg_switch_wal() TO saveslot;
 -- 由超级用户执行（或直接写进 postgresql.conf），再重载配置：
 ALTER SYSTEM SET wal_recycle = off;
 SELECT pg_reload_conf();
 ```
 
-缺任何一项，saveslot 就不做原地清理：被删的原文会留在库的文件和实例的预写日志里，直到你补齐授权之后的下一次清理。服务日志会记一条 `residue_cleanup_not_done`，写明缺的是哪一项，不会报成清理成功。saveslot 启动时核对这几项。托管的 PostgreSQL（云厂商的数据库服务）多半给不了这些授权，那就清不了残留；在同一个实例里重建这个用户的库（[决定稿](../process/decisions/residue-cleanup-managed-postgres.md)）是另一种做法，saveslot 尚未提供。这几步作用于整个实例：切换日志段、检查点会影响同一实例上的别的数据库。
+前两项和 `wal_recycle` 对整个实例有效，在哪个库里执行都行。第四项不是：函数的执行权限是每个库各记各的，saveslot 在用户自己的库里核对它。saveslot 从 `template0` 建每个用户的库（只有它能给出需要的 locale），所以在 `postgres` 或 `template1` 里授权到不了这些库。要由超级用户在每个用户的库里执行：已有的库，以及每建一个账户（`saveslot server user add`，或外部登录的第一次登录）之后新建的库：
+
+```sh
+# 由超级用户执行；每个用户的库以它的租户 ID 的小写命名（tn_…）：
+for db in $(psql -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'tn\_%'"); do
+  psql -d "$db" -c "GRANT EXECUTE ON FUNCTION pg_switch_wal() TO saveslot;"
+done
+```
+
+加了账户之后再跑一次，重复授权没有影响。缺这项的库里，`SELECT has_function_privilege('saveslot', 'pg_catalog.pg_switch_wal()', 'EXECUTE');` 答 `f`。
+
+缺任何一项，saveslot 就不做原地清理：被删的原文会留在库的文件和实例的预写日志里。服务日志会记一条 `residue_cleanup_not_done`，写明缺的是哪一项（`missing`），不会报成清理成功。saveslot 每次打开一个用户的库时读这几项，在删除用到它们之前不提：第一个迹象就是这条日志。补齐之后，清理不会自己重试，重启也不会：留下的残留随这个用户的数据里下一次执行的删除一起清掉，那一次清理把之前的也覆盖了。托管的 PostgreSQL（云厂商的数据库服务）多半给不了这些授权，那就清不了残留；在同一个实例里重建这个用户的库（[决定稿](../process/decisions/residue-cleanup-managed-postgres.md)）是另一种做法，saveslot 尚未提供。这几步作用于整个实例：切换日志段、检查点会影响同一实例上的别的数据库。
 
 **原地清理要等还看得到被删行的都放手。** 每次重写之前，它要等到还看得到被删行的东西都不在了：别的会话的快照或事务、两阶段事务、复制槽。它读 `pg_stat_activity`、`pg_prepared_xacts`、`pg_replication_slots` 三个系统视图，它们默认对所有角色开放，不用另外授权（不需要 `pg_read_all_stats`）；不要收回它们的 `SELECT`，否则清理一直做不完。每次最多等一分钟，等不到就算这次没成、稍后再试，`saveslot doctor` 与 `saveslot status` 有一行提醒。下面几种情况会让它一直等不到：
 
@@ -51,7 +61,7 @@ SELECT pg_reload_conf();
 - 实例上的逻辑复制槽（比如给变更数据捕获用的）：它的消费者没跟上时，每个库的清理都要等它，不论槽属于哪个库。不用的槽要删掉。
 - **高可用备库**：备库通过物理复制槽连着主库、又开着 `hot_standby_feedback` 时，槽的 `xmin` 跟着备库上最旧的查询走，备库上的长查询会让主库的清理一直等不到。清理不排除这条槽：备库上的查询确实还看得到那些行，这时重写会把它们原样抄进新文件。办法是不让备库上的查询拖太久：给备库设 `statement_timeout` 与 `idle_in_transaction_session_timeout`，把长查询放到别处；或者关掉备库的 `hot_standby_feedback`，代价是备库上的查询可能因为和主库的清理冲突而被取消。用托管服务时，这些设置能不能改要看托管方。
 
-> saveslot 不预先核对这几项授权：缺了它们，原地清理被拒（`purge_permission`），写进服务日志，不再原地重试（[`../spec/02-architecture.md`](../spec/02-architecture.md) §7「物理删除按时执行」）；`saveslot doctor` 只检查本机模式，不报这一项。
+> saveslot 启动时不核对这几项授权：缺了它们，原地清理被拒（`purge_permission`），写进服务日志，到下一次删除之前不再原地重试（[`../spec/02-architecture.md`](../spec/02-architecture.md) §7「物理删除按时执行」）；`saveslot doctor` 只检查本机模式，不报这一项。
 
 ## 2. 配置
 
@@ -150,7 +160,7 @@ $ saveslot server init --user alice
 ## 5. 备份与恢复
 
 - **要一起备份的**：控制面库，以及全部租户库。控制面库里有删除登记、连接状态与高水位：恢复一份旧的租户库时，恢复流程要按它们把备份之后的吊销与范围变化补回来、把备份之后删掉的内容再删一遍（第 11 章第 6 节「恢复之后为什么要走恢复流程」）。这一版还有一种做不到：在恢复出的库上补确认、补撤回或补执行一项删除，落在这一版会拒绝的情形里（例如备份之后处理掉的一项事项在备份里还开着，删除会碰到它）。这时 `server restore` 拒绝恢复这个租户，什么都不改（退出码 5），可以换一份更新的备份。其余情形照登记补确认删除（和任何已确认的删除一样，读不到了）、补撤回，或把登记里已经执行、恢复出的库里还没执行的删除当场执行掉（备份早于到期执行时）；`server restore` 的输出列出这次补了哪些删除。
-- **恢复一个租户**：先停服务器；只把这个租户的库从备份放回，**控制面库不放回**；运行 `saveslot server restore --tenant <租户>`（用本地账户的，也可以写 `--user <账户名>`，不用先查租户 ID）；再启动服务器。服务器在运行时这条命令什么都不做。没走这条命令就换了库的，按设计 saveslot 打开它时会发现，拒绝对外服务并提示运行这条命令。这一版能发现的是日志末尾低于高水位，以及删除登记里有日志不可能到达的删除；高水位在关闭租户时推进，吊销连接或改连接的范围一提交也随即推进；发现时对这个租户的请求答 `internal`，回复里不提这条命令。
+- **恢复一个租户**：先停服务器；只把这个租户的库从备份放回，**控制面库不放回**。这个库要有 saveslot 建库时给的编码和 locale，直接 `createdb` 建的没有：让 `pg_restore --create` 从转储建库，或者在 `pg_restore` 之前自己用 `createdb -T template0 -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --lc-collate=C --lc-ctype=C -O saveslot <库名>` 建（不对时 `server restore` 拒绝，退出码 5，什么都不改）。再核对库里 `pg_switch_wal()` 的授权（第 1 节）：不是超级用户的角色做恢复，补不回这项授权。运行 `saveslot server restore --tenant <租户>`（用本地账户的，也可以写 `--user <账户名>`，不用先查租户 ID）；再启动服务器。服务器在运行时这条命令什么都不做。没走这条命令就换了库的，按设计 saveslot 打开它时会发现，拒绝对外服务并提示运行这条命令。这一版能发现的是日志末尾低于高水位，以及删除登记里有日志不可能到达的删除；高水位在关闭租户时推进，吊销连接或改连接的范围一提交也随即推进；发现时对这个租户的请求答 `internal`，回复里不提这条命令。
 - **控制面库也丢了**：只能连它一起从备份放回，这是灾难恢复：备份之后的删除登记、连接状态（吊销与范围变化）、账户与凭证的变化都随之丢失，恢复流程补不回来。所以控制面库要比租户库备份得更勤、存得更稳。
 
 ## 6. 看用量：调用记录
