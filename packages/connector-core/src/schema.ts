@@ -195,7 +195,7 @@ async function version3(tx: Tx, s: string): Promise<void> {
   await tx.query(`alter table ${s}.records alter column record_key type text collate "C"`);
 }
 
-/** Records read in one statement while version 4 opens them. */
+/** Records read in one statement while version 4 opens them, and written back in one. */
 const OPEN_BATCH = 500;
 
 /**
@@ -209,6 +209,10 @@ const OPEN_BATCH = 500;
  * the key it was sealed with, and its event time worked out from its table's time field
  * (event-time.ts); a record the key does not open stops the migration, and its transaction leaves
  * every record as it was.
+ *
+ * A batch is opened whole before any of it is written, and written in one statement: a statement
+ * a record made the migration's time the number of records times the database's round trip, which
+ * on a database across the network outgrew a deploy's limits. What it writes is the same.
  */
 async function version4(tx: Tx, s: string, sealer: Sealer): Promise<void> {
   await tx.query(
@@ -242,6 +246,14 @@ async function version4(tx: Tx, s: string, sealer: Sealer): Promise<void> {
        order by source_account_id, slot, table_name, record_key limit $1`,
       [OPEN_BATCH, ...(after ?? [])],
     );
+    const batch = {
+      accounts: [] as string[],
+      slots: [] as string[],
+      tables: [] as string[],
+      keys: [] as string[],
+      data: [] as string[],
+      at: [] as (number | null)[],
+    };
     for (const r of rows) {
       // Named by its table and sequence number, which the host can look up: not by its source key
       // or its source account, which can say who it is about, and errors reach logs.
@@ -268,10 +280,21 @@ async function version4(tx: Tx, s: string, sealer: Sealer): Promise<void> {
       }
       const table = tables.get(`${r.source_account_id}\n${r.slot}\n${r.table_name}`);
       const at = table ? eventTime(table.definition, table.timezone, data) : null;
+      batch.accounts.push(r.source_account_id);
+      batch.slots.push(r.slot);
+      batch.tables.push(r.table_name);
+      batch.keys.push(r.record_key);
+      batch.data.push(JSON.stringify(data));
+      batch.at.push(at);
+    }
+    if (rows.length > 0) {
       await tx.query(
-        `update ${s}.records set plain = $5, event_at = ${toTimestamp("$6")}
-         where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4`,
-        [r.source_account_id, r.slot, r.table_name, r.record_key, JSON.stringify(data), at],
+        `update ${s}.records r set plain = u.data::jsonb, event_at = ${toTimestamp("u.at")}
+         from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::double precision[])
+           as u(source_account_id, slot, table_name, record_key, data, at)
+         where r.source_account_id = u.source_account_id and r.slot = u.slot
+           and r.table_name = u.table_name and r.record_key = u.record_key`,
+        [batch.accounts, batch.slots, batch.tables, batch.keys, batch.data, batch.at],
       );
     }
     const last = rows.at(-1);
