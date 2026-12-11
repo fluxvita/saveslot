@@ -367,6 +367,52 @@ describe("saveslot server restore: a tenant's storage format upgrade that fails"
   );
 });
 
+describe("saveslot server restore: a tenant's database put back without the locale a tenant's is made with", () => {
+  for (const code of ["bad_collation", "bad_encoding"] as const) {
+    it(
+      `${code}: 5, the database named and how to make it, nothing done, no stack`,
+      async () => {
+        const c = await controlDb();
+        const cp = c.cp as ServerControlPlane;
+        const { tenant } = await putBack(c);
+        const entry = await cp.tenant(tenant);
+        if (entry === undefined) throw new Error("the tenant is not in the directory");
+        const database = (entry.ref as { database: string }).database;
+        let out = "";
+        let err = "";
+        const run = serverCommand(["restore", "--tenant", tenant], {
+          out: (l) => {
+            out += `${l}\n`;
+          },
+          err: (l) => {
+            err += `${l}\n`;
+          },
+          env,
+          openControl: async () => c.db,
+          // As the PostgreSQL backend opens a database made by hand: refused at its open.
+          backend: {
+            open: async () => {
+              throw new PostgresStoreError(code, "the tenant's database is not as made");
+            },
+          },
+          now: () => NOW,
+        });
+        await expect(run).resolves.toBe(5);
+        expect(out).toBe("");
+        expect(err).toContain(`the tenant's database ${database} is not UTF8`);
+        expect(err).toContain(
+          `CREATE DATABASE "${database}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' LOCALE 'C' OWNER "saveslot"`,
+        );
+        expect(err).toContain("pg_restore --create");
+        expect(err).toContain("nothing was done");
+        expect(err).not.toMatch(/\n\s+at /);
+        expect(await cp.anchors.read(tenant)).toMatchObject({ restoreCount: 0 });
+      },
+      T,
+    );
+  }
+});
+
 describe("saveslot server restore --user", () => {
   let c: Awaited<ReturnType<typeof controlDb>>;
   let accounts: LocalAccounts;

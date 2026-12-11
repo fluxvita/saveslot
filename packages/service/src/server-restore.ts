@@ -30,10 +30,13 @@ export {
 /** Why a tenant cannot be restored here, before the kernel is asked. */
 export class ServerRestoreError extends Error {
   override readonly name = "ServerRestoreError";
-  readonly code: "unknown_tenant" | "tenant_not_active";
-  constructor(code: ServerRestoreError["code"], message: string) {
+  readonly code: "unknown_tenant" | "tenant_not_active" | "database_locale";
+  /** With `database_locale`: the tenant's database, put back without the encoding and locale. */
+  readonly database?: string;
+  constructor(code: ServerRestoreError["code"], message: string, database?: string) {
     super(message);
     this.code = code;
+    if (database !== undefined) this.database = database;
   }
 }
 
@@ -57,7 +60,19 @@ export async function restoreTenantFromBackup(o: {
   if (entry.state !== "active") {
     throw new ServerRestoreError("tenant_not_active", "the tenant's creation has not finished");
   }
-  const store = await o.backend.open(entry.ref, { create: false });
+  // A database put back without UTF8 and the builtin locale a tenant's is made with (a backup
+  // restored into a database made by hand): refused, naming it, nothing done (02-architecture §8).
+  const store = await o.backend.open(entry.ref, { create: false }).catch((e: unknown) => {
+    const code = (e as { code?: unknown }).code;
+    if ((code === "bad_collation" || code === "bad_encoding") && "database" in entry.ref) {
+      throw new ServerRestoreError(
+        "database_locale",
+        "the tenant's database does not have the encoding and locale a tenant's is made with",
+        entry.ref.database,
+      );
+    }
+    throw e;
+  });
   try {
     return await restoreTenant({
       store,

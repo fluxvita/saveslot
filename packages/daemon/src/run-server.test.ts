@@ -655,6 +655,57 @@ describe("runServer: servers one after another on one control database", () => {
   );
 
   it(
+    "the residue clean-up's grants checked once at start: those missing warned of (residue_cleanup_unavailable), with where to grant pg_switch_wal(); none missing, or the check failing, no warning",
+    async () => {
+      const start = async (answer: () => Promise<readonly string[]>) => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        const warned: [string, Readonly<Record<string, string>>][] = [];
+        const asked: string[] = [];
+        const s = await runServer({
+          config: cfg,
+          version: "0.0.0-test",
+          openControl: async () => c.db,
+          // As the PostgreSQL backend answers, asked on the cell's maintenance database.
+          backend: Object.assign(tenants().backend, {
+            residueGrants: (cell: string) => {
+              asked.push(cell);
+              return answer();
+            },
+          }),
+          warn: (event, fields) => warned.push([event, fields]),
+        });
+        await s.close();
+        return {
+          cfg,
+          asked,
+          warned: warned.filter(([e]) => e === "residue_cleanup_unavailable"),
+        };
+      };
+      const missing = await start(async () => ["pg_maintain", "pg_switch_wal"]);
+      expect(missing.asked).toEqual([missing.cfg.cellName]);
+      expect(missing.warned).toEqual([
+        [
+          "residue_cleanup_unavailable",
+          {
+            missing: "pg_maintain,pg_switch_wal",
+            grant: `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO "${missing.cfg.cell.user}"`,
+            in: missing.cfg.cell.maintenanceDatabase ?? "postgres",
+          },
+        ],
+      ]);
+      expect((await start(async () => [])).warned).toEqual([]);
+      const failed = await start(async () => {
+        throw new Error("the maintenance database could not be reached");
+      });
+      expect(failed.asked).toHaveLength(1);
+      expect(failed.warned).toEqual([]);
+    },
+    T,
+  );
+
+  it(
     "another group of an older format is upgraded at start too, its steps logged with the group and what they counted (02-architecture §8)",
     async () => {
       const c = await controlDb();
