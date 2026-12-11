@@ -13,6 +13,8 @@ import { describe, type ToolName, toolsFor } from "./tools.ts";
 
 /** The most for the default scopes of the command line, and for every scope (05 §9). */
 const DEFAULT_MAX = 6_500;
+/** The default scopes where a provider of linked tables adds its two channel tools. */
+const DEFAULT_LINKED_MAX = 6_800;
 const EVERY_MAX = 7_700;
 
 /** Each tool's size when its text was settled, in tokens; its cap is 10% more. */
@@ -78,10 +80,12 @@ group("the tool list's length in tokens (05 §9 Budget)", () => {
   });
 
   // The command line issues connections to the local service, which has no provider of linked
-  // tables: the default scopes are measured without the channel tools.
-  it(`the command line's default scopes: at most ${DEFAULT_MAX} tokens`, () => {
+  // tables: the default scopes are measured without the channel tools, and with them apart.
+  it(`the command line's default scopes: at most ${DEFAULT_MAX} tokens, ${DEFAULT_LINKED_MAX} with a provider of linked tables`, () => {
     const n = total(measured(DEFAULT, { linked: false }));
     expect({ tokens: n, over: n > DEFAULT_MAX }).toEqual({ tokens: n, over: false });
+    const m = total(measured(DEFAULT, { linked: true }));
+    expect({ tokens: m, over: m > DEFAULT_LINKED_MAX }).toEqual({ tokens: m, over: false });
   });
 
   it(`every scope: at most ${EVERY_MAX} tokens, with a provider of linked tables or not`, () => {
