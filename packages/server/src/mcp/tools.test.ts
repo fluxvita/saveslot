@@ -256,6 +256,15 @@ group("each tool's parameters are its operation's", () => {
         `ops/1/${k}`,
       );
     }
+    // An op's acknowledge is taken only as ["discard_unseen"]; `overwrite` is not exposed.
+    expect(of("record_write", { ops: [{ table: "t", acknowledge: ["discard_unseen"] }] })).toBe(
+      undefined,
+    );
+    for (const a of [["overwrite"], ["discard_unseen", "overwrite"], [], "discard_unseen"]) {
+      expect(of("record_write", { ops: [{ table: "t", acknowledge: a }] }), String(a)).toBe(
+        "ops/0/acknowledge",
+      );
+    }
     expect(
       of("record_write", { ops: [{ table: "t" }], evidence: [{ kind: "agent_note", level: "x" }] }),
     ).toBe("evidence/0/level");

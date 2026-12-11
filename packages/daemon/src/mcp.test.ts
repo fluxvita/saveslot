@@ -1115,3 +1115,130 @@ describe("a deletion over MCP", () => {
     await c.close();
   });
 });
+
+describe("a text value shown in part over MCP, written back (04-contract 5.1; 10-evals 2d)", () => {
+  const s = serviceFixture("saveslot-mcp-partial-");
+  /** A note of 2,992 characters, as eval 2d has it: over MCP its first 2,000 are shown. */
+  const NOTE = `Team dinner. We will recieve the invoice on monday. ${"x".repeat(2992 - 63)}END-OF-NOTE`;
+
+  it("writing it back is refused, after a read and with a receipt's ver; an undo goes through", async () => {
+    expect(Array.from(NOTE).length).toBe(2992);
+    const http = httpDriver(() => s.home);
+    expect(await http(s.session, "schema_draft", { document: LEDGER })).toMatchObject({
+      result: { outcome: "applied" },
+    });
+    const c = await mcpClient(s.home, s.session, "legacy");
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const r = await c.callTool({ name, arguments: args });
+      return { error: r.isError === true, text: textOnly(r), result: s.obs.last() };
+    };
+    const noteOf = async (row: string) =>
+      (
+        (await http(s.session, "query", { table: "ledger.expenses" })) as {
+          result: { rows: { row: string; ver: string; values: Record<string, unknown> }[] };
+        }
+      ).result.rows.find((r) => r.row === row);
+    /** A row with the long note, written over HTTP: its row. */
+    const longRow = async (date: string) =>
+      (
+        (await http(s.session, "write", {
+          sv: 1,
+          ops: [{ intent: "insert", table: "ledger.expenses", set: { date, note: NOTE } }],
+        })) as { result: { ops: { target: { row: string } }[] } }
+      ).result.ops[0]?.target.row as string;
+    const refusal = (row: string) => ({
+      error: true,
+      result: {
+        error: {
+          code: "partially_shown",
+          field: "note",
+          target: { table: "ledger.expenses", row },
+          length: 2992,
+          shown: 2000,
+        },
+      },
+    });
+    const fixed = (shown: string) => shown.replace("recieve", "receive");
+
+    // 2d-1: read over MCP (the note shown cut), then the typo fixed in what was shown.
+    const row = await longRow("2026-11-09");
+    const read = await call("record_read", { table: "ledger.expenses" });
+    expect(read.text).toContain("the first 2000 of 2992 characters");
+    const ver = (await noteOf(row))?.ver as string;
+    const back = await call("record_write", {
+      ops: [
+        {
+          intent: "correct",
+          table: "ledger.expenses",
+          row,
+          ver,
+          set: { note: fixed(NOTE.slice(0, 2000)) },
+        },
+      ],
+    });
+    expect(back).toMatchObject(refusal(row));
+    expect(back.text).toContain("is 2992 characters and you were shown the first 2000");
+
+    // 2d-2: the date changed first; the note written back with that receipt's ver.
+    const moved = await call("record_write", {
+      ops: [{ intent: "update", table: "ledger.expenses", row, ver, set: { date: "2026-11-08" } }],
+    });
+    expect(moved.error).toBe(false);
+    const receipt = moved.result as { ops: { ver: string }[] };
+    expect(
+      await call("record_write", {
+        ops: [
+          {
+            intent: "correct",
+            table: "ledger.expenses",
+            row,
+            ver: receipt.ops[0]?.ver,
+            set: { note: fixed(NOTE.slice(0, 2000)) },
+          },
+        ],
+      }),
+    ).toMatchObject(refusal(row));
+    const kept = await noteOf(row);
+    expect(kept?.values["note"]).toBe(NOTE);
+    expect(kept?.values["date"]).toBe("2026-11-08");
+
+    // `overwrite` stays unexposed; 2d-3: replaced on purpose, with the current ver.
+    const ack = {
+      intent: "update",
+      table: "ledger.expenses",
+      row,
+      ver: receipt.ops[0]?.ver,
+      set: { note: "Team dinner, invoice on Monday." },
+    };
+    expect(
+      (await call("record_write", { ops: [{ ...ack, acknowledge: ["overwrite"] }] })).result,
+    ).toMatchObject({ error: { code: "invalid_argument", param: "ops/0/acknowledge" } });
+    expect(
+      (await call("record_write", { ops: [{ ...ack, acknowledge: ["discard_unseen"] }] })).error,
+    ).toBe(false);
+    expect((await noteOf(row))?.values["note"]).toBe("Team dinner, invoice on Monday.");
+
+    // 2d-4: the note cut to 2,500 over HTTP, then undone over MCP.
+    const other = await longRow("2026-11-10");
+    const cut = (await http(s.session, "write", {
+      sv: 1,
+      ops: [
+        {
+          intent: "update",
+          table: "ledger.expenses",
+          row: other,
+          ver: (await noteOf(other))?.ver,
+          set: { note: NOTE.slice(0, 2500) },
+        },
+      ],
+    })) as { result: { seq: number } };
+    const undo = await call("record_undo", {
+      table: "ledger.expenses",
+      row: other,
+      undo: cut.result.seq,
+    });
+    expect(undo.error).toBe(false);
+    expect((await noteOf(other))?.values["note"]).toBe(NOTE);
+    await c.close();
+  });
+});

@@ -59,6 +59,7 @@ import { BUDGET, budgetFor, plain } from "./budget.ts";
 import { instructionsFor } from "./instructions.ts";
 import { promptGet, promptList } from "./prompts.ts";
 import { renderError, renderResult } from "./render.ts";
+import { SHOWN_CHARS } from "./text.ts";
 import { describe, mayCall, notTaken, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
 
 /** How long a `server/discover` result may be cached (05 §11; 08-open-questions). */
@@ -264,6 +265,10 @@ async function call(
           now: ctx.now(),
           windows: ctx.windows,
           cursors: ctx.cursors,
+          // Values longer than this are shown cut (05 §3 «Long values»): a write replacing one
+          // with a value from the call is refused (04-contract «Replacing a text value the caller
+          // was shown only in part»).
+          shownChars: SHOWN_CHARS,
         }),
         warn: ctx.warn,
         fit: budget.fit,

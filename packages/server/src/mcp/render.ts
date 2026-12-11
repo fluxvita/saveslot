@@ -3227,6 +3227,8 @@ const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
       t`What the deletion would do has changed since the preview (the new preview is above): tell the user the new range, and carry it out with the new dc_ only once they agree.`,
     confirmation_mismatch: () =>
       t`The item changed after you read it (its current content is above): tell the user what changed, and resolve it with the new item_ver only once they decide again.`,
+    partially_shown: () =>
+      t`Nothing was written. Read it whole on the command line (saveslot record read), or ask the user; only if the user agrees the rest is to go, write again with acknowledge: ["discard_unseen"] and the current ver.`,
   } satisfies Partial<Record<ErrorCode, () => Part[]>>) as [string, () => Part[]][],
 );
 
@@ -3448,6 +3450,14 @@ function errorLines(error: R, now: Date): Line[] {
     const which = tg["entity"] ?? tg["row"];
     lines.push(
       t`Revoked: ${tableOf(tg["table"])}${which !== undefined ? t` ${as(String(which), id)}` : []}`,
+    );
+  }
+  // partially_shown: the value, how long it is and how much of it was shown (05 §7).
+  if (c === "partially_shown" && isObj(error["target"])) {
+    const tg = obj(error["target"]);
+    const which = tg["entity"] ?? tg["row"];
+    lines.push(
+      t`${fieldOf(error["field"])} of ${tableOf(tg["table"])}${which !== undefined ? t` ${as(String(which), id)}` : []} is ${count(error["length"])} characters and you were shown the first ${count(error["shown"])}; writing it from what you saw would drop the rest.`,
     );
   }
   // sql_rejected: where in the statement (04-contract-types §9 `line`, `node`) and the service's

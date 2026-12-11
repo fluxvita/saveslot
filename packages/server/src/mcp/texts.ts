@@ -828,6 +828,9 @@ export const WRITE_OP_FIELDS = {
     'Until (excluded: "until 11-20 included" is `2026-11-21`); default the next recorded change; `open`: no end, waiting for the user if it overwrites later changes.',
   ],
   evidence_refs: ["Indexes into `evidence`; none: all."],
+  acknowledge: [
+    "After `partially_shown`, only if the user agrees the unseen rest goes: with `ver`.",
+  ],
 } as const satisfies Record<string, Text>;
 
 // --- instructions -----------------------------------------------------------------------------------

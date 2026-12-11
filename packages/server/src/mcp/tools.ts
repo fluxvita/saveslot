@@ -142,9 +142,16 @@ const refuseLevel = (args: Args): string | undefined => {
 };
 
 /**
- * What record_write does not take in an op: `acknowledge` (05 §2), `revert` (record_undo's),
- * `premises` (at the top: 05 §2), an evidence segment's `level`. The rest goes to the operation,
- * which checks it.
+ * An op's `acknowledge` as MCP takes it (05 §2): exactly `["discard_unseen"]`; `overwrite` is not
+ * exposed, alone or with it.
+ */
+const exposedAcknowledge = (v: unknown): boolean =>
+  Array.isArray(v) && v.length === 1 && v[0] === "discard_unseen";
+
+/**
+ * What record_write does not take in an op: `acknowledge` other than `["discard_unseen"]` (05 §2),
+ * `revert` (record_undo's), `premises` (at the top: 05 §2), an evidence segment's `level`. The
+ * rest goes to the operation, which checks it.
  */
 function refuseInOps(list: "ops", withheld: readonly string[]) {
   return (args: Args): string | undefined => {
@@ -153,6 +160,8 @@ function refuseInOps(list: "ops", withheld: readonly string[]) {
       if (x === null || typeof x !== "object") continue;
       const k = withheld.find((w) => w in x);
       if (k !== undefined) return `${list}/${i}/${k}`;
+      if ("acknowledge" in x && !exposedAcknowledge((x as { acknowledge: unknown }).acknowledge))
+        return `${list}/${i}/acknowledge`;
       const at = levelIn((x as { evidence?: unknown }).evidence);
       if (at !== undefined) return `${list}/${i}/evidence/${at}/level`;
     }
@@ -179,9 +188,9 @@ function refuseInRecords(args: Args): string | undefined {
 }
 
 /**
- * An op of record_write (04-contract-types §5.1 `WriteOp`), without `acknowledge` (05 §2), without
- * `revert` (record_undo) and `premises` (record_write's own, at the top), and without what this
- * version does not take.
+ * An op of record_write (04-contract-types §5.1 `WriteOp`), its `acknowledge` with
+ * `discard_unseen` only (05 §2), without `revert` (record_undo) and `premises` (record_write's own,
+ * at the top), and without what this version does not take.
  */
 const WRITE_OP: JsonSchema = objectOf(
   {
@@ -196,6 +205,7 @@ const WRITE_OP: JsonSchema = objectOf(
     valid_from: str,
     valid_to: str,
     evidence_refs: { type: "array", items: int(0) },
+    acknowledge: { type: "array", items: { type: "string", enum: ["discard_unseen"] } },
   },
   ["table"],
 );
@@ -826,7 +836,7 @@ export const TOOLS: readonly Tool[] = [
     // `premises` goes into the ops (05 §2).
     fills: ["ops"],
     withheld: { mode: "jobs are not in this version (04-contract-types §0.2)" },
-    refuse: refuseInOps("ops", ["acknowledge", "revert", "premises"]),
+    refuse: refuseInOps("ops", ["revert", "premises"]),
     toContract: writeOf,
     annotations: changes,
     examples: [

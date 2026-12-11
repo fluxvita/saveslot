@@ -668,6 +668,16 @@
                   "minimum": 0
                 },
                 "description": "Indexes into `evidence`; none: all."
+              },
+              "acknowledge": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "discard_unseen"
+                  ]
+                },
+                "description": "After `partially_shown`, only if the user agrees the unseen rest goes: with `ver`."
               }
             },
             "required": [
