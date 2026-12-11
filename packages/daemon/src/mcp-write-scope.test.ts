@@ -46,7 +46,7 @@ const doc = (slot: string, table: string, fields: string[]) => ({
 type CallResult = { isError?: boolean; content: unknown };
 const textOf = (r: CallResult) =>
   ((r.content as { type: string; text: string }[])[0]?.text ?? "").replace(
-    /untrusted-data-[0-9a-f]{32}/g,
+    /untrusted-data-[0-9a-f]{16}/g,
     "untrusted-data-N",
   );
 async function call(credential: string, name: string, args: Record<string, unknown>) {
@@ -125,7 +125,8 @@ describe("saveslot_write by a connection scoped to one slot", () => {
       const read = async (credential: string, table: string) =>
         textOf(await call(credential, "saveslot_query", { table }));
       for (const what of ["noodles", "rice"]) {
-        const tag = `<untrusted-data-N>${what}</untrusted-data-N>`;
+        // The row's values in one boundary, as JSON (05-surfaces «Per-row boundary»).
+        const tag = `| "${what}"</untrusted-data-N>`;
         expect([what, await read(scoped, "diet.meals")]).toEqual([
           what,
           expect.stringContaining(tag),

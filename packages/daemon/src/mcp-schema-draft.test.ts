@@ -96,7 +96,7 @@ type CallResult = { isError?: boolean; content: unknown; seen?: Record<string, u
 const obs = observer();
 const textOf = (r: CallResult) =>
   ((r.content as { type: string; text: string }[])[0]?.text ?? "").replace(
-    /untrusted-data-[0-9a-f]{32}/g,
+    /untrusted-data-[0-9a-f]{16}/g,
     "untrusted-data-N",
   );
 const errorOf = (r: CallResult) =>
@@ -160,7 +160,10 @@ describe("saveslot_schema_draft: a new slot (P1)", () => {
     ).toBeDefined();
     expect(textOf(catalog)).toMatch(/^diet · schema v1 · /m);
     expect(written.isError).not.toBe(true);
-    expect(textOf(read)).toContain("<untrusted-data-N>noodles</untrusted-data-N>");
+    // The row's values in one boundary, as JSON (05-surfaces «Per-row boundary»).
+    expect(textOf(read)).toMatch(
+      / \| <untrusted-data-N>"2[0-9-]+" \| "noodles" \| null<\/untrusted-data-N>$/m,
+    );
 
     // The creation is this connection's: the slot's policy was set by it.
     const schema = await httpRequest(home, {
@@ -181,7 +184,7 @@ describe("saveslot_schema_draft: a new slot (P1)", () => {
     const c = await mcpClient(home, token.rw, "legacy");
     const instructions = c.getInstructions() ?? "";
     await c.close();
-    const n = /<untrusted-data-([0-9a-f]{32})>/.exec(instructions)?.[1];
+    const n = /<untrusted-data-([0-9a-f]{16})>/.exec(instructions)?.[1];
     expect(n).toBeDefined();
     const lines = instructions.split("\n");
     expect(lines).toContain(`<untrusted-data-${n}>diet</untrusted-data-${n}>: 2 tables`);

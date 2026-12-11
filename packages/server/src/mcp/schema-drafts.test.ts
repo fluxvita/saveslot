@@ -23,7 +23,7 @@ const SAMPLES = JSON.parse(
 ) as Record<string, Sample>;
 
 /** The text with the boundary's number, drawn anew for each result, made one fixed value. */
-const fixed = (s: string) => s.replace(/untrusted-data-[0-9a-f]{32}/g, "untrusted-data-N");
+const fixed = (s: string) => s.replace(/untrusted-data-[0-9a-f]{16}/g, "untrusted-data-N");
 const text = (s: Sample) =>
   fixed("error" in s ? renderError(s.error) : renderStrict(s.tool, s.result));
 

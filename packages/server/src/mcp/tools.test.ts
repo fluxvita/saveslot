@@ -386,20 +386,22 @@ group("what the SDK is given", () => {
 
 group("the untrusted boundary (05 §5)", () => {
   it("a number the content holds is drawn again", () => {
-    const draws = ["b".repeat(32), "c".repeat(32)];
-    const n = boundaryNumber([`x${"b".repeat(32)}x`], () => draws.shift() ?? "");
-    expect(n).toBe("c".repeat(32));
+    const draws = ["b".repeat(16), "c".repeat(16)];
+    const n = boundaryNumber([`x${"b".repeat(16)}x`], () => draws.shift() ?? "");
+    expect(n).toBe("c".repeat(16));
   });
 
-  it("a number is 128 random bits in 32 lowercase hex digits", () => {
+  it("a number is 64 random bits in 16 lowercase hex digits", () => {
     const seen = new Set<string>();
     for (let i = 0; i < 100; i++) {
       const n = boundaryNumber([]);
-      expect(n).toMatch(/^[0-9a-f]{32}$/);
+      expect(n).toMatch(/^[0-9a-f]{16}$/);
       seen.add(n);
     }
     expect(seen.size).toBe(100);
-    expect(() => boundaryNumber([], () => "A".repeat(32))).toThrow();
+    expect(() => boundaryNumber([], () => "A".repeat(16))).toThrow();
+    // The 128-bit numbers of before are no longer taken.
+    expect(() => boundaryNumber([], () => "a".repeat(32))).toThrow();
   });
 });
 

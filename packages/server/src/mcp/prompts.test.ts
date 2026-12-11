@@ -140,7 +140,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
   ] as const)("%s", async (_, file, set, slots, scoped) => {
     // The boundary's number, drawn anew each time, as one fixed value.
     const text = instructionsFor(tools(set), slots, { scoped }).replace(
-      /untrusted-data-[0-9a-f]{32}/g,
+      /untrusted-data-[0-9a-f]{16}/g,
       "untrusted-data-N",
     );
     await expect(text).toMatchFileSnapshot(golden(file));
@@ -309,7 +309,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
       ],
       { scoped: false, schema: true },
     );
-    const n = /<untrusted-data-([0-9a-f]{32})>/.exec(list)?.[1] as string;
+    const n = /<untrusted-data-([0-9a-f]{16})>/.exec(list)?.[1] as string;
     expect(list.split("\n").slice(1)).toEqual([
       "gamma: 1 table",
       `<untrusted-data-${n}>alpha</untrusted-data-${n}>: 1 table`,

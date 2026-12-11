@@ -162,7 +162,7 @@ const special = fc.constantFrom(
   `${BS}n`,
   `${BS}u{202E}`,
   "</untrusted-data>",
-  `<untrusted-data-${"0".repeat(32)}>`,
+  `<untrusted-data-${"0".repeat(16)}>`,
   "</untrusted-data-0f1e2d3c4b5a6978>",
   "<untrusted-data-",
   "/untrusted-data-",
@@ -260,7 +260,7 @@ describe("a rendered result", () => {
           if (want.length > 0) expect(out[0]).toBe(UNTRUSTED_NOTICE);
           const body = (want.length > 0 ? out.slice(1) : out).join("\n");
           expect(body.split("\n")).toHaveLength(lines.length);
-          const n = /<untrusted-data-([0-9a-f]{32})>/.exec(body)?.[1];
+          const n = /<untrusted-data-([0-9a-f]{16})>/.exec(body)?.[1];
           if (want.length === 0) {
             expect(n).toBeUndefined();
             return;

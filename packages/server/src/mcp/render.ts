@@ -45,6 +45,7 @@ import {
 import type { ToolName } from "./names.ts";
 import { BUDGET, SHORTENED } from "./result-budget.ts";
 import {
+  cells,
   code,
   confirmHandle,
   cursorHandle,
@@ -197,12 +198,14 @@ function fieldValue(v: unknown): Part[] {
 
 const BOOLEANS: ReadonlySet<string> = new Set(["true", "false"]);
 
-/** Values, in their order: `value | value`. */
-const valuesOf = (values: unknown): Part[] =>
-  join(
-    Object.values(obj(values)).map((v) => fieldValue(v)),
-    t` | `,
-  );
+/**
+ * A read row's values, in their order (05-surfaces «Per-row boundary»): one boundary for the
+ * row, each value written as JSON; none for a row with no values.
+ */
+const valuesOf = (values: unknown): Part[] => {
+  const entries = Object.entries(obj(values));
+  return entries.length > 0 ? [cells(entries)] : [];
+};
 
 /** Values with their fields: `field value, field value`. */
 const namedValues = (values: unknown): Part[] =>
@@ -365,7 +368,11 @@ function inputMarksOf(x: unknown): Part[] {
   return counts.length > 0 ? t`⚠ among its inputs: ${join(counts, t`, `)}${listed}` : [];
 }
 
-/** One row of a read (05 §6 `saveslot_query`). */
+/**
+ * One row of a read (05 §6 `saveslot_query`): its ID and ver, an entity's key, a state row's
+ * period, outside; its values in the row's boundary; saveslot's flags after it, an untrusted
+ * fragment in one (a proposed value, the name of who changed it last) in a boundary of its own.
+ */
 function rowLine(row: R, historical = false, first = true): Line[] {
   const m = marksOf(row["marks"]);
   const head: Part[] = [];
@@ -709,7 +716,7 @@ function remindersOf(r: R, now: Date): Line[] {
       // Each drawing has a boundary number of its own: compared without it.
       return d === undefined
         ? undefined
-        : render([d]).replace(/untrusted-data-[0-9a-f]{32}/g, "untrusted-data");
+        : render([d]).replace(/untrusted-data-[0-9a-f]{16}/g, "untrusted-data");
     });
     const same = drawn[0] !== undefined && drawn.every((d) => d === drawn[0]);
     const text = same
@@ -2026,7 +2033,7 @@ function resolvedLines(x: R): Line[] {
   const lines = new Map<string, { fields: string[]; text: Part[] }>();
   const add = (f: string, text: Part[]) => {
     // Each drawing has a boundary number of its own: compared without it.
-    const k = render([text]).replace(/untrusted-data-[0-9a-f]{32}/g, "untrusted-data");
+    const k = render([text]).replace(/untrusted-data-[0-9a-f]{16}/g, "untrusted-data");
     const line = lines.get(k) ?? { fields: [], text };
     line.fields.push(f);
     lines.set(k, line);
