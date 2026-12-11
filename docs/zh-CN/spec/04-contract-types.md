@@ -1318,7 +1318,7 @@ interface WriteOp extends EvidenceOnOp {
   /** 只用于状态类表。终点，不含。日期 / 时刻；"next_change"（默认：管到下一个已记录的变化）；"open"（一直延续）。 */
   valid_to?: BizTime | "next_change" | "open";
   /** ["overwrite"]：已与用户确认覆盖类的高影响，直接生效。只在这个 op 显式带了当前 ver 时有效。MCP 不暴露。
-   *  ["discard_unseen"]：这个 op 替换一个外化面只显示了一部分的文本值，其余部分要丢掉（5.1）。只在这个 op 显式带了当前 ver 时有效。MCP 暴露。 */
+   *  ["discard_unseen"]：这个 op 替换一个外化面只显示了一部分的文本值，其余部分要丢掉（5.1）。只在这个 op 显式带了当前 ver 时有效；按外部键的 op 不带 ver，对它这个标记不带 ver 也有效。MCP 暴露。 */
   acknowledge?: Array<"overwrite" | "discard_unseen">;
   /** 这次写入所用到的、已读到的别的行（写入的前提）。最多 16 条。带 revert 的 op、revoke、按来源键的 op 不能带。
    *  update 可以只带 premises、不带 set：值不变，重申这一行以这些为前提仍然成立。
