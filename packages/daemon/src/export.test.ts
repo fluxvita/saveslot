@@ -58,7 +58,12 @@ beforeAll(async () => {
             intent: "insert",
             table: "ledger.expenses",
             // Text outside ASCII too: its characters and its bytes differ in number (#770).
-            set: { date: "2026-11-16", note: `n${i} ${"x".repeat(600)} ${"跑步记录".repeat(75)}` },
+            // About 6 KB a note, so that the export (about 3.5 MB) outlasts the stall time at the
+            // slow reader's pace.
+            set: {
+              date: "2026-11-16",
+              note: `n${i} ${"x".repeat(2400)} ${"跑步记录".repeat(300)}`,
+            },
           },
         ],
       }),
@@ -190,8 +195,12 @@ describe("export over HTTP", () => {
   it(
     "a reader slower than the service, for longer than the stall time, still gets the whole export",
     async () => {
-      // Reads at about 128 KiB a second, so the service keeps finding the socket full and waits
-      // for it to drain; the whole answer takes several times the stall time (1.5 s here).
+      // Reads at about 640 KB a second, so the service keeps finding the socket full and waits
+      // for it to drain; the whole answer takes more than twice the stall time (1.5 s here). Not
+      // slower: on Linux a unix socket reports itself writable again only once its reader has
+      // taken about three quarters of its buffer (some 160 KB by default), so each wait for a
+      // drain lasts that much reading; at 128 KB a second it came close to the stall time, and a
+      // loaded machine went past it. Here a wait lasts about a quarter of a second.
       const t0 = Date.now();
       const body = await new Promise<string>((resolve, reject) => {
         const req = httpRequest(
@@ -206,7 +215,7 @@ describe("export over HTTP", () => {
             r.on("data", (c: Buffer) => {
               parts.push(c);
               r.pause();
-              setTimeout(() => r.resume(), Math.ceil(c.length / 128));
+              setTimeout(() => r.resume(), Math.ceil(c.length / 640));
             });
             r.on("end", () => resolve(Buffer.concat(parts).toString("utf8")));
             r.on("aborted", () => reject(new Error("cut off")));
