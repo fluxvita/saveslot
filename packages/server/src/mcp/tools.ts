@@ -11,7 +11,17 @@
 // not take inside its arrays (record_write's ops, record_upsert's records), and the operation checks
 // the rest by the contract; the fields of other elements are not checked against the schema here.
 
-import { SOURCE_KINDS } from "@fluxvita/saveslot-contract";
+import {
+  during as contractDuring,
+  duringBack,
+  refuseLevel,
+  SOURCE_KINDS,
+  ToolArgumentError,
+  under,
+  WRITE_TOOL_CONTRACT,
+  WRITE_TOOL_REFUSE,
+  type WriteToolName,
+} from "@fluxvita/saveslot-contract";
 import {
   ContractError,
   type Operation,
@@ -122,61 +132,33 @@ const changes = {
 const invalid = (message: string, details: Record<string, unknown>) =>
   new ContractError("invalid_argument", message, details as never);
 
+/**
+ * A conversion of the contract package's (its write tools', shared with the CLI): its refusal as
+ * the contract's error.
+ */
+function asContract<A extends unknown[], R>(f: (...a: A) => R): (...a: A) => R {
+  return (...a) => {
+    try {
+      return f(...a);
+    } catch (e) {
+      if (e instanceof ToolArgumentError) throw invalid(e.message, e.details);
+      throw e;
+    }
+  };
+}
+
+const during = asContract(contractDuring);
+/** The write tools' conversion and refusals, from the contract package (06-cli §2). */
+const writeTool = (n: WriteToolName) => ({
+  refuse: WRITE_TOOL_REFUSE[n],
+  toContract: asContract(WRITE_TOOL_CONTRACT[n]),
+});
+
 // The items of `where`, `order`, `evidence`, `premises` and `records` are listed as objects: their
 // fields are said in the descriptions (05 §9 "Budget"), and the operation checks them by the
 // contract, as it checks every argument (05 §2: the server does not relax because the schema is
 // written loosely). What MCP does not expose inside them is refused by the tool (`refuse`).
 const objects: JsonSchema = { type: "array", items: obj };
-
-/** The index of an evidence segment that carries `level`, if any (05 §2: not exposed). */
-function levelIn(evidence: unknown): number | undefined {
-  if (!Array.isArray(evidence)) return undefined;
-  const i = evidence.findIndex((e) => e !== null && typeof e === "object" && "level" in e);
-  return i < 0 ? undefined : i;
-}
-
-/** `evidence` with a segment's `level`: refused (05 §2), at the top of the arguments. */
-const refuseLevel = (args: Args): string | undefined => {
-  const at = levelIn(args["evidence"]);
-  return at !== undefined ? `evidence/${at}/level` : undefined;
-};
-
-/**
- * What record_write does not take in an op: `acknowledge` (05 §2), `revert` (record_undo's),
- * `premises` (at the top: 05 §2), an evidence segment's `level`. The rest goes to the operation,
- * which checks it.
- */
-function refuseInOps(list: "ops", withheld: readonly string[]) {
-  return (args: Args): string | undefined => {
-    const xs = Array.isArray(args[list]) ? (args[list] as unknown[]) : [];
-    for (const [i, x] of xs.entries()) {
-      if (x === null || typeof x !== "object") continue;
-      const k = withheld.find((w) => w in x);
-      if (k !== undefined) return `${list}/${i}/${k}`;
-      const at = levelIn((x as { evidence?: unknown }).evidence);
-      if (at !== undefined) return `${list}/${i}/evidence/${at}/level`;
-    }
-    return refuseLevel(args);
-  };
-}
-
-/** What a record of record_upsert takes (05 §2 "An op by source key"); anything else is refused. */
-const RECORD_FIELDS: readonly string[] = ["key", "set", "intent", "evidence_refs"];
-
-/**
- * record_upsert's records take only their own fields: a record's `table`, `row`, `ver`, `entity`,
- * `revert`, `premises`, interval and the like would pass into the op by source key, where the
- * tool's `table` or the rules of a write by source key do not hold them.
- */
-function refuseInRecords(args: Args): string | undefined {
-  const xs = Array.isArray(args["records"]) ? (args["records"] as unknown[]) : [];
-  for (const [i, x] of xs.entries()) {
-    if (x === null || typeof x !== "object" || Array.isArray(x)) continue;
-    const k = Object.keys(x).find((f) => !RECORD_FIELDS.includes(f));
-    if (k !== undefined) return `records/${i}/${k}`;
-  }
-  return refuseLevel(args);
-}
 
 /**
  * An op of record_write (04-contract-types §5.1 `WriteOp`), without `acknowledge` (05 §2), without
@@ -222,28 +204,6 @@ function tableNamed(args: Args): Args {
 const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 /**
- * A stretch of business time from `valid_from` and `valid_to` (05 §2 "The interval parameter
- * `valid_during`"): `[from, to)`, open when `to` is not given; `to` alone is refused.
- */
-function during(from: unknown, to: unknown, at: string): readonly [unknown, unknown] | undefined {
-  if (from === undefined && to === undefined) return undefined;
-  if (from === undefined) {
-    throw invalid("valid_to goes with valid_from", { reason: "missing", param: `${at}valid_from` });
-  }
-  return [from, to ?? null];
-}
-
-/** `valid_during` of the operation as the tool's `valid_from` / `valid_to`. */
-const duringBack =
-  (prefix: string) =>
-  (path: string): string | undefined => {
-    if (path === `${prefix}valid_during` || path === `${prefix}valid_during/0`)
-      return `${prefix}valid_from`;
-    if (path === `${prefix}valid_during/1`) return `${prefix}valid_to`;
-    return undefined;
-  };
-
-/**
  * A point in record time as one string (05 §2 "`as_of`, `since` and `until` of `history`"): `#41`
  * (or `41`) is an operation number; with `withRead`, `read:rd_…` and `task:<label>` are what that
  * read or task saw; anything else (a moment, `my_last_read`) is taken as it is, for the operation
@@ -256,12 +216,6 @@ function recordPoint(v: unknown, withRead: boolean): unknown {
   if (withRead && v.startsWith("read:")) return { read: v.slice("read:".length) };
   if (withRead && v.startsWith("task:")) return { task: v.slice("task:".length) };
   return v;
-}
-
-/** A path's first segments replaced: `ops/0/x` → `x` with `from: "ops/0/"`, `to: ""`. */
-function under(path: string, from: string, to: string): string | undefined {
-  if (path === from.replace(/\/$/, "")) return to.replace(/\/$/, "") || undefined;
-  return path.startsWith(from) ? `${to}${path.slice(from.length)}` : undefined;
 }
 
 /** The arguments of a tool whose operation takes them as they are, with some set by the tool. */
@@ -283,139 +237,6 @@ function historyOf(mode: "timeline" | "as_of" | "changes") {
       },
       paramOf: (q) => under(q, "as_of/", "as_of") ?? q,
     };
-  };
-}
-
-/**
- * record_write's arguments as `write` takes them: each premise, at the top with the index of its
- * op, into that op's `premises`; `{op, clear: true}` as the op's `premises: []`.
- */
-function writeOf(args: Args): ToContract {
-  const { premises, ops, ...rest } = args;
-  if (premises === undefined || !Array.isArray(ops)) return { params: args };
-  if (!Array.isArray(premises)) {
-    throw invalid("premises is a list", { reason: "malformed", param: "premises" });
-  }
-  const byOp = new Map<number, Record<string, unknown>[]>();
-  const cleared = new Set<number>();
-  /** Where each op's premise came from: its index at the top. */
-  const from = new Map<number, number[]>();
-  for (const [k, p] of premises.entries()) {
-    if (p === null || typeof p !== "object" || Array.isArray(p)) {
-      throw invalid("a premise is an object", { reason: "malformed", param: `premises/${k}` });
-    }
-    const { op, clear, valid_from, valid_to, ...premise } = p as Record<string, unknown>;
-    if (typeof op !== "number" || !Number.isInteger(op) || op < 0 || op >= ops.length) {
-      throw invalid("op is the index of an op of this request", {
-        reason: "malformed",
-        param: `premises/${k}/op`,
-      });
-    }
-    if (clear === true) {
-      if (Object.keys(premise).length > 0 || valid_from !== undefined || valid_to !== undefined) {
-        throw invalid("clear takes no premise with it", {
-          reason: "mutually_exclusive",
-          param: `premises/${k}/clear`,
-        });
-      }
-      cleared.add(op);
-      continue;
-    }
-    if (clear !== undefined && clear !== false) {
-      throw invalid("clear is true or not given", {
-        reason: "malformed",
-        param: `premises/${k}/clear`,
-      });
-    }
-    const stretch = during(valid_from, valid_to, `premises/${k}/`);
-    byOp.set(op, [
-      ...(byOp.get(op) ?? []),
-      { ...premise, ...(stretch !== undefined ? { valid_during: stretch } : {}) },
-    ]);
-    from.set(op, [...(from.get(op) ?? []), k]);
-  }
-  for (const op of cleared) {
-    if (byOp.has(op)) {
-      throw invalid("an op's premises are cleared or given, not both", {
-        reason: "mutually_exclusive",
-        param: `premises/${from.get(op)?.[0] ?? 0}`,
-      });
-    }
-  }
-  const withPremises = ops.map((o, i) => {
-    if (o === null || typeof o !== "object" || Array.isArray(o)) return o;
-    if (cleared.has(i)) return { ...o, premises: [] };
-    const ps = byOp.get(i);
-    return ps === undefined ? o : { ...o, premises: ps };
-  });
-  return {
-    params: { ...rest, ops: withPremises },
-    paramOf: (p) => {
-      const m = /^ops\/(\d+)\/premises(?:\/(\d+)(\/.*)?)?$/.exec(p);
-      if (m === null) return p;
-      const top = from.get(Number(m[1]));
-      if (m[2] === undefined || top === undefined) return "premises";
-      const k = top[Number(m[2])];
-      const tail = m[3] ?? "";
-      const back = duringBack("")(tail.slice(1));
-      return k === undefined
-        ? "premises"
-        : `premises/${k}${back !== undefined ? `/${back}` : tail}`;
-    },
-  };
-}
-
-/** record_undo's arguments as `write` takes them: one op with `revert` (05 §2 "The `revert` of `write`"). */
-function undoOf(args: Args): ToContract {
-  const { table, row, entity, entity_key, undo, include_later, ...rest } = args;
-  const op = {
-    ...(table !== undefined ? { table } : {}),
-    ...(row !== undefined ? { row } : {}),
-    ...(entity !== undefined ? { entity } : {}),
-    ...(entity_key !== undefined ? { entity_key } : {}),
-    revert: {
-      ...(undo !== undefined ? { undo } : {}),
-      ...(include_later !== undefined ? { include_later } : {}),
-    },
-  };
-  if (undo === undefined) throw invalid("undo is required", { reason: "missing", param: "undo" });
-  return {
-    params: { ...rest, ops: [op] },
-    paramOf: (p) =>
-      p === "ops" || p === "ops/0"
-        ? "undo"
-        : (under(p, "ops/0/revert/", "") ??
-          (p === "ops/0/revert" ? "undo" : (under(p, "ops/0/", "") ?? p))),
-  };
-}
-
-/**
- * record_upsert's arguments as `write` takes them: an op by source key for each record (05 §2 "An
- * op by source key"), `key` as `external_key`, `intent` `update` unless given.
- */
-function upsertOf(args: Args): ToContract {
-  const { table, records, ...rest } = args;
-  if (!Array.isArray(records)) return { params: { ...rest, ops: records } };
-  const ops = records.map((r) => {
-    if (r === null || typeof r !== "object" || Array.isArray(r)) return r;
-    const { key, intent, ...x } = r as Record<string, unknown>;
-    return {
-      intent: intent ?? "update",
-      ...(table !== undefined ? { table } : {}),
-      ...(key !== undefined ? { external_key: key } : {}),
-      ...x,
-    };
-  });
-  return {
-    params: { ...rest, ops },
-    paramOf: (p) => {
-      const m = /^ops(?:\/(\d+)(?:\/([^/]+)(\/.*)?)?)?$/.exec(p);
-      if (m === null) return p;
-      if (m[1] === undefined) return "records";
-      if (m[2] === "table") return "table";
-      if (m[2] === undefined) return `records/${m[1]}`;
-      return `records/${m[1]}/${m[2] === "external_key" ? "key" : m[2]}${m[3] ?? ""}`;
-    },
   };
 }
 
@@ -826,8 +647,7 @@ export const TOOLS: readonly Tool[] = [
     // `premises` goes into the ops (05 §2).
     fills: ["ops"],
     withheld: { mode: "jobs are not in this version (04-contract-types §0.2)" },
-    refuse: refuseInOps("ops", ["acknowledge", "revert", "premises"]),
-    toContract: writeOf,
+    ...writeTool("record_write"),
     annotations: changes,
     examples: [
       {
@@ -859,8 +679,7 @@ export const TOOLS: readonly Tool[] = [
     withheld: {
       sv: "an undo names no field: the version its write was in is the one undone (05 §2)",
     },
-    refuse: refuseLevel,
-    toContract: undoOf,
+    ...writeTool("record_undo"),
     annotations: changes,
     examples: [{ table: "ledger.expenses", row: R, undo: 1 }],
   },
@@ -884,8 +703,7 @@ export const TOOLS: readonly Tool[] = [
     },
     fills: ["ops"],
     withheld: {},
-    refuse: refuseInRecords,
-    toContract: upsertOf,
+    ...writeTool("record_upsert"),
     annotations: changes,
     examples: [
       {

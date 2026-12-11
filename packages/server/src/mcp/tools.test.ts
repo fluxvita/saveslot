@@ -7,6 +7,7 @@
 // credential has no scope for is found before the SDK (05 §1).
 
 import { readFileSync } from "node:fs";
+import { WRITE_TOOL_PARAMS } from "@fluxvita/saveslot-contract";
 import type { Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { expect, describe as group, it } from "vitest";
@@ -1017,3 +1018,14 @@ group(
     );
   },
 );
+
+group("the write tools' arguments, shared with the CLI (06-cli §2)", () => {
+  it("the contract package lists the parameters each write tool's schema has", () => {
+    for (const name of ["record_write", "record_undo", "record_upsert"] as const) {
+      const tool = TOOLS.find((t) => t.name === name);
+      expect(Object.keys(tool?.params ?? {}).sort(), name).toEqual(
+        [...WRITE_TOOL_PARAMS[name]].sort(),
+      );
+    }
+  });
+});
