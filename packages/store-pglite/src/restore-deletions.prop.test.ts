@@ -708,11 +708,18 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     }
   };
   /** The kind `act` is refused with (`not_implemented`), or "accepted". */
+  /** What `act` is refused with (`not_implemented`): its kind and the members it names. */
   const refusalOf = (act: Promise<void>) =>
     act.then(
       () => "accepted",
-      (e: unknown) => (e instanceof WriteError ? (e.detail as { kind?: unknown }).kind : String(e)),
+      (e: unknown) => {
+        if (!(e instanceof WriteError)) return String(e);
+        const d = e.detail as { kind?: unknown; members?: unknown };
+        return { kind: d.kind, members: d.members };
+      },
     );
+  /** The refusal of the check this version makes: #51's f3 named. */
+  const unheld = (kind: string) => ({ kind, members: ["51/f3"] });
 
   // The same with no third deletion: D1, D2, D1 cancelled, D2 cancelled. D3 is not what leaves #51's
   // f3 in no open item: D1's cancellation superseded its item, and D2's would make it a candidate
@@ -725,7 +732,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       await del(d2, 40);
       await cancel(d1);
       const tail = (await store.read((tx) => readTail(tx)))?.seq;
-      expect(await refusalOf(cancel(d2))).toBe("cancellation_opens_item");
+      expect(await refusalOf(cancel(d2))).toEqual(unheld("cancellation_opens_item"));
       expect((await store.read((tx) => readTail(tx)))?.seq).toBe(tail);
       expect({ ...(await read(store)), open: undefined }).toEqual({
         ...expected(entries),
@@ -748,9 +755,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         await del(d2, 40);
         await cancel(d1);
         const tail = (await store.read((tx) => readTail(tx)))?.seq;
-        expect(await refusalOf(del(d3, 10))).toBe("items_restored");
+        expect(await refusalOf(del(d3, 10))).toEqual(unheld("items_restored"));
         expect((await store.read((tx) => readTail(tx)))?.seq).toBe(tail);
-        expect(await refusalOf(cancel(d2))).toBe("cancellation_opens_item");
+        expect(await refusalOf(cancel(d2))).toEqual(unheld("cancellation_opens_item"));
         expect((await store.read((tx) => readTail(tx)))?.seq).toBe(tail);
         expect({ ...(await read(store)), open: undefined }).toEqual({
           ...expected(entries),

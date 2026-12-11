@@ -119,8 +119,9 @@ export interface ItemsResult {
    * (event, target)s pending after (a candidate or an awaiting write) whose item, as this layer
    * places them (the item they go to, or the one they close with), an earlier cancellation
    * superseded (`deletion_cancelled`) and this operation does not restore: a candidate in no open
-   * item, which 03-deletion «Cancelling a deletion and the grace period» does not allow (each candidate is in a pending item or
-   * closed with an item closed for one of the reasons it names). Sorted.
+   * item, which 03-deletion «Cancelling a deletion and the grace period» does not allow (each
+   * candidate is in a pending item or closed with an item closed for one of the reasons it names).
+   * Sorted.
    */
   readonly unheld: readonly string[];
 }
@@ -205,7 +206,7 @@ export function itemsResult(
   const byDeletion = (x: { standing: ItemStanding }) =>
     x.standing.kind === "superseded" && x.standing.reason === "deleted";
   const join = (id: string, key: string) => joining.set(id, [...(joining.get(id) ?? []), key]);
-  /** Pending after, placed with an item `holds` checks once the restored items are known. */
+  /** Pending after, by the item it goes to or closes with: `unheld` is read from it below. */
   const placed = new Map<string, string>();
   for (const key of pendingTargets(records).sort()) {
     const [ev, target] = splitKey(key);
@@ -240,7 +241,7 @@ export function itemsResult(
       const closedHere = closedBy(cur);
       if (closedHere !== undefined) {
         fates.set(key, { kind: "returned", item: id, into: closedHere });
-        placed.set(key, id);
+        if (a !== undefined) placed.set(key, id);
         continue;
       }
     }
