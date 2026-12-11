@@ -40,7 +40,7 @@ import type {
 } from "./model.ts";
 import { seenOf } from "./model.ts";
 import { type Resolved, resolve, uniqueRefs } from "./resolve.ts";
-import { type Item, type Limit, NO_VALUE, RowState, refOf, valueToken } from "./state.ts";
+import { type Item, type Limit, NO_VALUE, type RowState, refOf, valueToken } from "./state.ts";
 import { type SyncBaseline, syncBaseline } from "./sync.ts";
 
 /** What judging one write or revoke gives, before the record is assembled. */
@@ -649,30 +649,14 @@ function conflictingOps(
   curAt: Limit,
 ): { ops: OpNumber[]; revoke: boolean } {
   const out: OpNumber[] = [];
-  // An operation a deletion's replay judged again (`rejudged`) is judged on the records with its
-  // items as they now stand, by the same rule; every other one on the records as written.
-  const laid = w.rejudged === undefined ? undefined : new RowState(state.table, w.rejudged.records);
-  const again = new Set<OpNumber>(w.rejudged?.ops ?? []);
-  const judgedOn: [OpNumber, RowState][] = [
-    ...state
-      .opsBetween(seen, w.op)
-      .filter((m) => !again.has(m))
-      .map((m): [OpNumber, RowState] => [m, state]),
-    ...(laid === undefined
-      ? []
-      : laid
-          .opsBetween(seen, w.op)
-          .filter((m) => again.has(m))
-          .map((m): [OpNumber, RowState] => [m, laid])),
-  ].sort((x, y) => x[0] - y[0]);
-  for (const [m, st] of judgedOn) {
-    const changed = unionOf(...unit.map((g) => st.changedBy(m, g)));
+  for (const m of state.opsBetween(seen, w.op)) {
+    const changed = unionOf(...unit.map((g) => state.changedBy(m, g)));
     if (isNothing(changed)) continue;
-    if (!st.isState) {
+    if (!state.isState) {
       out.push(m);
       continue;
     }
-    const lItems = st.items.filter(
+    const lItems = state.items.filter(
       (x) =>
         x.op === m &&
         x.status === "applied" &&
@@ -683,10 +667,11 @@ function conflictingOps(
       // Both with a default end: a conflict when they start together and the group values differ.
       const lFrom = startOf((lFields[0] as Item).valid);
       if (lFrom !== null && lFrom === p.from) {
-        const seg = st.pieces([[{ from: lFrom, to: null }]]).find((s) => s.from === lFrom);
+        const seg = state.pieces([[{ from: lFrom, to: null }]]).find((s) => s.from === lFrom);
         if (
           seg !== undefined &&
-          groupOfWrite(state, w, unit, seenRes, seg, seenAt) !== groupAt(st, unit, seg, { upTo: m })
+          groupOfWrite(state, w, unit, seenRes, seg, seenAt) !==
+            groupAt(state, unit, seg, { upTo: m })
         ) {
           out.push(m);
         }
@@ -696,10 +681,11 @@ function conflictingOps(
     const lValid = lItems.length > 0 ? unionOf(...lItems.map((x) => x.valid)) : changed;
     const inter = meet(p.seenValid, lValid);
     if (
-      st
+      state
         .piecesIn(inter)
         .some(
-          (s) => groupOfWrite(state, w, unit, seenRes, s, seenAt) !== groupAt(st, unit, s, curAt),
+          (s) =>
+            groupOfWrite(state, w, unit, seenRes, s, seenAt) !== groupAt(state, unit, s, curAt),
         )
     ) {
       out.push(m);
@@ -728,7 +714,7 @@ function conflictingOps(
     }
   }
   // The conflict is with a revoke when one of these operations revoked where the part lies.
-  const revoke = [...state.items, ...(laid?.items ?? [])].some(
+  const revoke = state.items.some(
     (x) =>
       out.includes(x.op) &&
       x.status === "applied" &&
@@ -786,10 +772,7 @@ function acknowledges(state: RowState, w: WriteInput): boolean {
   return (
     !state.items.some(
       (x) => x.op > seen && x.op < w.op && x.status === "applied" && x.schemaConst === undefined,
-    ) &&
-    !externalSince(w, seen).some((e) => e.changedEntity) &&
-    // An operation a deletion's replay made stand in effect is a change after it as well.
-    (w.rejudged?.ops ?? []).every((m) => m <= seen || m >= w.op)
+    ) && !externalSince(w, seen).some((e) => e.changedEntity)
   );
 }
 

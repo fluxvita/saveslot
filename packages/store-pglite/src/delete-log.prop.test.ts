@@ -1210,6 +1210,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     staleRefused: 0,
   };
   const refused: Record<string, number> = {};
+  /** The refusal of a write that missed a deletion, as the stale step counts it (07-scope-v1 §3.4). */
+  const MISSED =
+    "stale the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read";
   const unknownPaths = new Set<string>();
 
   const compare = compareOn(schema, unknownPaths);
@@ -2590,6 +2593,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   it.runIf(isState)(
     "a corroboration a deletion made give the value, a write that missed the deletion: refused (fixed sample)",
     async () => {
+      const before = refused[MISSED] ?? 0;
       // #10 1 from 10-01 (S1); #20 1 from 11-01 with its evidence pointed at, a corroboration.
       // Deleting S1 leaves #20 giving 1 from 11-01: the replay judged #20 again. A write seen at #10
       // sets x over 11-01..11-03: it missed the deletion on a row with a re-judged operation, and
@@ -2620,13 +2624,14 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 0, fields: ["f2"], value: "x", from: "2026-11-01", to: "2026-11-03" }],
       );
-      expect(sent).toEqual([]);
+      expect({ sent, refused: refused[MISSED] ?? 0 }).toEqual({ sent: [], refused: before + 1 });
     },
   );
 
   it.runIf(isState)(
     "a write a deletion made give the value, then a later write giving the start the stale write's value: refused (fixed sample)",
     async () => {
+      const before = refused[MISSED] ?? 0;
       // #10 1 from 10-01 (S1); #20 1 from 11-01 to the next change, its evidence pointed at: a
       // corroboration; #30 w from 11-01 to the next change. Deleting S1 leaves #20 giving 1 from
       // 11-01 (judged again). A write seen at #10 sets w from 11-01 to the next change: it missed
@@ -2660,20 +2665,21 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 0, fields: ["f2"], value: "w", from: "2026-11-01", to: "next_change" }],
       );
-      expect(sent).toEqual([]);
+      expect({ sent, refused: refused[MISSED] ?? 0 }).toEqual({ sent: [], refused: before + 1 });
     },
   );
 
   it.runIf(isState)(
-    "a corroboration a sources_changed deletion made give the value meets a stale write starting with it by the default-end rule (fixed sample)",
+    "a corroboration a sources_changed deletion made give the value, a stale write on the row: refused (fixed sample)",
     async () => {
       // #10 0 from 09-01 (S10); #20 1 from 10-01 to the next change (S20); #30 1 from 10-01 to the
-      // next change (S30), its evidence pointed at: a corroboration; #40 5 from 12-01 to the next change (S40). Deleting
-      // S20 swaps the giver only (`sources_changed`): no refusal, and the replay judges #30 again, now
-      // giving 1 from 10-01. A write with #20's version sets x from 10-01 to the next change: #30,
-      // laid over its record, is its L, and both have the default end and start together; #30
-      // changed the value there from 0 to 1, not x: a conflict (09-references-conflict-sync «冲突判据»,
-      // the row for both with a default end). The reference evaluator agrees (`checkSample`).
+      // next change (S30), its evidence pointed at: a corroboration; #40 5 from 12-01 to the next
+      // change (S40). Deleting S20 swaps the giver only (`sources_changed`), and the replay judges #30
+      // again, now giving 1 from 10-01. A write with #20's version sets x from 10-01 to the next
+      // change: on a row an operation of which the replay judged again, it is refused as before
+      // (07-scope-v1 §3.4), whatever the missed deletion's outcome; the reference evaluator, which
+      // judges it (a candidate), is not asked.
+      const before = refused[MISSED] ?? 0;
       const write = (
         op: number,
         value: string,
@@ -2701,7 +2707,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 1, fields: ["f2"], value: "x", from: "2026-10-01", to: "next_change" }],
       );
-      expect(sent.map((x) => [x.ver, x.results["f2"]])).toEqual([[20, ["candidate"]]]);
+      expect({ sent, refused: refused[MISSED] ?? 0 }).toEqual({ sent: [], refused: before + 1 });
     },
   );
 
