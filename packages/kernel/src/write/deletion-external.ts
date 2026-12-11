@@ -20,7 +20,7 @@ import { stateAt } from "../delta/state.ts";
 import type { TargetState } from "../delta/types.ts";
 import type { ExternalChange, ItemStatus, OpRecord, RecordedItem } from "../judge/model.ts";
 import { decodeColumns } from "../request/index.ts";
-import { erasedStretches } from "../store/erased.ts";
+import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import type { Interval, IntervalSet } from "../time/interval.ts";
 import { WriteError } from "./errors.ts";
@@ -157,7 +157,9 @@ export async function deletionExternalChanges(
     // Where the event's record lies in record time a carried-out deletion erased, or a block of
     // it was cleared by one, where it changed the value can no longer be told: judging it as L
     // then is not in this version (07-scope-v1 §3.4), and the write is refused.
-    if (erased.some((s) => s.from <= at && at <= s.to)) await refuseMissed(tx, seq, param);
+    // A `sources_changed` event changed no value and is told without the state before it.
+    if (x.outcome !== "sources_changed" && inErasedStretch(erased, at))
+      await refuseMissed(tx, seq, param);
     const listed = await untrusted(tx, seq, row);
     if (listed.cleared) await refuseMissed(tx, seq, param);
     // The values did not change (09-event-format §5.9 `outcome` `sources_changed`): no interval,
