@@ -1806,7 +1806,7 @@ The `reason` of `item.superseded`:
 | `schema_switched` | the schema has switched and the item involves a changed field |
 | `deleted` | a privacy deletion leaves the item without a target, the candidate or the proposal without any value source, or deletes its cause |
 | `draft_replaced` | the draft that the `schema_change` item corresponds to was superseded by a new draft |
-| `deletion_cancelled` | an awaiting-confirmation item generated because of a deletion no longer holds after the deletion is cancelled |
+| `deletion_cancelled` | an item that no longer holds after a deletion is cancelled: an awaiting-confirmation item generated because of the deletion, or an item every pending member of which leaves with the cancellation |
 | `matched_changed` | one of the two rows that a `flagged` item matched was revoked or changed, and the suspected duplicate no longer holds |
 | `nothing_to_revert` | after an awaiting-confirmation item of the revert kind is judged again against the current state, there is no segment left to write back and no write to hide or revert |
 

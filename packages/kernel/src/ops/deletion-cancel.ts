@@ -329,6 +329,15 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
         });
       }
     }
+    // A candidate or an awaiting write the cancellation's replay leaves in an item an earlier
+    // cancellation superseded (the item layer's `unheld`): this version puts no such item back
+    // and opens none (07-scope «Cancellations in this version»).
+    if (result.items.unheld.length > 0) {
+      throw refuse("cancellation_opens_item", "leaving a pending write in no open item", {
+        row: id,
+        members: result.items.unheld,
+      });
+    }
     const items = cancellationItemEventsOf({
       slot: d.slot,
       events,
