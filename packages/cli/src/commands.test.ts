@@ -67,13 +67,17 @@ beforeEach(() => {
 
 async function cli(
   argv: string[],
-  o: { token?: boolean; stdin?: string } = {},
+  o: { token?: boolean | string; stdin?: string } = {},
 ): Promise<{ code: number; out: string; err: string }> {
   let out = "";
   let err = "";
   const code = await run(
     ["--home", home, ...argv],
-    o.token === true ? { SAVESLOT_TOKEN: TOKEN } : {},
+    o.token === true
+      ? { SAVESLOT_TOKEN: TOKEN }
+      : typeof o.token === "string"
+        ? { SAVESLOT_TOKEN: o.token }
+        : {},
     {
       out: (s) => {
         out += s;
@@ -211,6 +215,40 @@ describe("old spellings (06 §4)", () => {
 });
 
 describe("who may run a command (06 §2, §8.3)", () => {
+  it("policy show runs with a connection token too: not the user's only (06 §4)", async () => {
+    const POLICY = {
+      slot: "health",
+      slot_id: `sl_${"1".repeat(26)}`,
+      version: 1,
+      auto_apply: ["add_table"],
+      undo_revoke_others: "apply",
+    };
+    answer = (_, res) => json(res, 200, POLICY);
+    const r = await cli(["policy", "show", "health", "--json"], { token: true });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(seen.map((x) => `${x.method} ${x.url} ${x.auth}`)).toEqual([
+      `GET /v1/slots/health/policy Bearer ${TOKEN}`,
+    ]);
+    expect(JSON.parse(r.out)).toEqual(POLICY);
+  });
+
+  it.each([
+    ["write", { sv: 1, ops: [{ intent: "insert", table: "t", set: { a: 1 } }] }],
+    ["undo", { table: "t", row: `r_${"4".repeat(26)}`, undo: 1 }],
+    ["upsert", { table: "t", records: [{ key: { id: "1" }, set: { a: 1 } }] }],
+  ])(
+    "record %s with SAVESLOT_TOKEN set but empty: refused by the credential (token_empty, 6), not the connection check; nothing sent",
+    async (w, args) => {
+      const r = await cli(["record", w, "--args", JSON.stringify(args)], { token: "" });
+      expect(r.code).toBe(6);
+      // The variable is set, so the connection check lets it by; the client refuses its value.
+      expect(r.err).not.toContain(TEXTS.writeNeedsToken);
+      expect(r.err).toContain(TEXTS.credential("token_empty"));
+      expect(seen).toEqual([]);
+    },
+  );
+
   it.each([
     [["connect", "claude-code", "--name", "x"]],
     [["connect", "shell", "--name", "x"]],
