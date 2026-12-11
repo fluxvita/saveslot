@@ -66,7 +66,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | 证据段上的 `level` | **不暴露**，级别只由证据 `kind` 推出 | 级别只在字面命中时参与裁决，覆盖它在 MCP 侧几乎没有作用 |
 | `catalog` 的档，`history`、`sources` 的模式，`pending` 的列表与详情 | **拆成各自的工具**（第 1 节），没有 `level` 与 `mode` 参数：每个工具只收它那个档或模式用得上的参数 | 模式与参数配错是最常见的参数错误。拆开之后，一个参数在它所在的工具里总有意义，`mode_mismatch` 这类错误不再出现 |
 | `catalog`（`list`）的 `include_profiles` | **不暴露**：`slot_list` 不收它；这是上一行"每个工具只收它那一档用得上的参数"的例外 | 它是给客户端首页一次取全各表行数用的；这一版 MCP 工具不加参数，免得每个宿主的工具清单都变长。要不要给 agent，随目录工具下一次的设计再定 |
-| `inputSchema` 的写法 | 所有工具、所有配置用同一种严格的方言：不用 `additionalProperties`、`prefixItems`、类型列表（可空的写成唯一的非空类型，空值在说明里写明）、`oneOf`、`anyOf`、`allOf`、`if`、`not`；对象数组的元素里不再有对象数组。服务端照契约校验参数，不因 schema 写得宽而放松（成对的值仍按对校验） | 有的宿主只接受这样一个子集，收到别的构造就整份拒绝；嵌套的对象数组也会被评为过深。顶层的多选一还有一个问题：有的宿主在调用前按 schema 裁剪参数，把每个分支的 `properties` 当作封闭的，删掉分支里没列的参数 |
+| `inputSchema` 的写法 | 所有工具、所有配置用同一种严格的方言：不用 `additionalProperties`、`prefixItems`、类型列表（可空的写成唯一的非空类型，空值在说明里写明）、`oneOf`、`anyOf`、`allOf`、`if`、`not`；对象数组的元素里不再有对象数组；元素可以是任何 JSON 标量的数组（`record_sql` 的 `params`）写成 `items: {}`，字段由工具说明列出的对象数组元素（`where`、`order`、`evidence`、`premises`、`records`）可以只写 `{type: "object"}`，以守住下面的预算。服务端照契约校验参数，不因 schema 写得宽而放松（成对的值仍按对校验） | 有的宿主只接受这样一个子集，收到别的构造就整份拒绝；嵌套的对象数组也会被评为过深。顶层的多选一还有一个问题：有的宿主在调用前按 schema 裁剪参数，把每个分支的 `properties` 当作封闭的，删掉分支里没列的参数 |
 | 区间参数 `valid_during`（`query`；前提的业务时间） | 写成两个参数 `valid_from`（含）与 `valid_to`（不含，不给就是开放） | 元组要 `prefixItems`，严格的方言不收 |
 | `history` 的 `as_of`、`since`、`until` | 各写成一个字符串：操作号写 `#n`，时刻照契约的写法，`as_of` 另收 `read:rd_…`（那次读取看到的）与 `task:<标识>`；`since` 另收 `my_last_read`。服务端按契约解析 | 契约里是几种形状之一，严格的方言不收 `oneOf` |
 | `write` 的 op 里的前提 | `record_write` 在请求顶层收 `premises`，每条带 `op`（它所属的 op 的下标），其余字段同契约；一个 op 的 `premises: []`（清除）写成顶层一条 `{op, clear: true}` | 契约里前提是 op 里的对象数组，再嵌进 `ops` 就是对象数组套对象数组 |
@@ -745,7 +745,7 @@ Returns: <要点>
   - `set`：只写要改的字段；清空一个可选字段写 `null`；带时区的时刻怎么写，只带偏移的按 slot 时区记并有提醒，写成对象会被拒。
   - `valid_from` / `valid_to`：用户说了起始日期就要传；`valid_to` **不含**（"到 11-20（含）"传 11-21）；默认只改到下一个已记录的变化为止；`open` 会一直延续：之后有已记录的变化时会把它们盖掉，这样的写入要等用户确认；之后没有已记录的变化时直接生效。
   - `evidence_refs`：不给（或给 `[]`）时顶层的全部段都是这个 op 的证据。〔P2 起〕`evidence_by_field`：重申一个没变的值、想让这句话也成为它的证据时必须用它指明。
-  - 〔P2 起〕`premises`：**不是 `evidence`**，它指向 saveslot 里的记录；每条用 `op` 指明它属于哪个 op；只列真正用到的，用到的是汇总值时列出它所汇总的那条基础记录；读到带"前提已变"的行，不需要调整时用不带 `set` 的 `update` 只带前提重申，不原样重写；这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；`{op, clear: true}` 清掉那一行的前提。
+  - `premises`：**不是 `evidence`**，它指向 saveslot 里的记录；每条用 `op` 指明它属于哪个 op；只列真正用到的，用到的是汇总值时列出它所汇总的那条基础记录；读到带"前提已变"的行，不需要调整时用不带 `set` 的 `update` 只带前提重申，不原样重写；这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；`{op, clear: true}` 清掉那一行的前提。
   - `idempotency_key`：`replayed: true` 表示重发、没有新的写入。
 - **`record_undo`**：`table` 与 `row` / `entity` / `entity_key` 指明撤回哪一行或哪个实体上的改动；`undo` 是那次写入的 #n（来自它的回执或 `history_show`）；那次写入改了几行时每行各调一次；别人后来改过的部分默认跳过；**只在用户明确要求时**才带 `include_later: true`，那时后来的写入一并撤回并进入待确认。slot 设定撤回别人写下的值要用户确认时，会去掉别人写下的值的撤回进待确认、只有用户本人能确认。
 - **`record_upsert`**：〔P2 起〕只在表声明了来源键时用；`records` 每条的 `key` 是来源系统里的键、每个键字段都给；`intent` 不给就是 `update`，来源系统里的值本来就错了用 `correct`；不带 `ver` 与 `row`（给一行没有来源键的已有行补上来源键，是 `record_write` 的 `update`，带 `row` 与 `ver`）；用户撤销过的记录跳过。
@@ -755,7 +755,7 @@ Returns: <要点>
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
 
-**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,500 token；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。
+**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,500 token，配置了外部只读表的提供方时不超过 6,800（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。
 
 ## 10. 增强（缺了流程照样走通）
 
