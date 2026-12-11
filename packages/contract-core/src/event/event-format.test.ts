@@ -18,9 +18,9 @@ const pairs = (version: Readonly<Partial<Record<string, readonly number[]>>>): s
 
 /**
  * What each settled version holds, copied when its release shipped and never changed (§1.7: a
- * version never changes once its release ships). Version 1: FORMAT_VERSIONS of v0.3.0. Version 2 is
- * copied here when 0.4.0 ships; until then it is still open. The latest version's copy is a step of
- * the release (RELEASING.md, "A release", step 2): the test below requires only the others'.
+ * version never changes once its release ships). Version 1: FORMAT_VERSIONS of v0.3.0. Version 2:
+ * what 0.4.0 adds, copied before 0.4.0's version was set. The latest version's copy is a step of the
+ * release (RELEASING.md, "A release", step 2): the test below requires only the others'.
  */
 const SETTLED: Readonly<Record<number, Readonly<Partial<Record<string, readonly number[]>>>>> = {
   1: {
@@ -53,6 +53,16 @@ const SETTLED: Readonly<Record<number, Readonly<Partial<Record<string, readonly 
     "deletion.cancelled": [1],
     "deletion.executed": [1],
     "premise.changed": [1],
+  },
+  2: {
+    "principal.scope_changed": [2],
+    "principal.revoked": [2],
+    "slot.policy_set": [3],
+    "schema.compiled": [2, 3],
+    "item.created": [2],
+    "item.refreshed": [2],
+    "deletion.confirmed": [2],
+    "deletion.executed": [2],
   },
 };
 
