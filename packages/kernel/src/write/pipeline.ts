@@ -2820,9 +2820,13 @@ async function writeIn(
       : [];
     // A revoke meeting a missed event whose existence record a pending deletion lists: the existence
     // unit counts as changed whole there, which judging a revoke does not take in in this version
-    // (07-scope-v1 §3.4): refused as before, the deletions that changed the row named.
+    // (07-scope-v1 §3.4): refused as before, the deletions that list the row named.
     if (o.kind === "revoke" && missed.some((m) => m.existenceListed === true)) {
-      const ids = [...new Set((await deletionChanges(tx, id, seen, op)).map((x) => x.deletion))];
+      // Every deletion whose events list the row, `sources_changed` included: such an event is met
+      // here though it changed no value.
+      const ids = [
+        ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
+      ];
       if (ids.length > 0) {
         throw new WriteError(
           "internal",
