@@ -1220,3 +1220,68 @@ describe("a write that missed a deletion whose replay judged again an item it sa
     T,
   );
 });
+
+// A write that missed a pending deletion whose replay judged again an operation after the version
+// the write saw: judging reads the state it saw and the current one from the records as written, so
+// the write is refused as one that missed a deletion was before (07-scope-v1 §3.4), not taken as a
+// no-op. #7 1 from 10-01 (S1); #10 2 from 10-01 (S3), with #7's version; #13 5 from 10-01 (S4),
+// with #7's version, meeting #10: a candidate. Deleting S3 (pending) makes #13 give 5. A write of 1
+// with #7's or #10's version, over each way of giving its interval.
+describe("a write that missed a deletion whose replay judged again a later write", () => {
+  for (const which of ["first", "second"] as const)
+    for (const valid of [
+      { valid_from: "2026-11-01" },
+      { valid_from: "2026-11-01", valid_to: "2026-11-03" },
+      { valid_from: "2026-10-01" },
+      { valid_from: "2026-10-01", valid_to: "open" },
+    ])
+      it(
+        `refused, not taken as a no-op: the ${which} write's version, ${JSON.stringify(valid)}`,
+        async () => {
+          const a = await w("S1 one from October", [
+            { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
+          ]);
+          const e = a.ops[0].target.entity as string;
+          const two = await w("S3 two from October", [
+            {
+              intent: "update",
+              table: "budget",
+              entity: e,
+              ver: a.ops[0].ver,
+              set: { amount: "2" },
+              valid_from: "2026-10-01",
+            },
+          ]);
+          const five = await w("S4 five from October", [
+            {
+              intent: "update",
+              table: "budget",
+              entity: e,
+              ver: a.ops[0].ver,
+              set: { amount: "5" },
+              valid_from: "2026-10-01",
+            },
+          ]);
+          expect(five.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["candidate"]);
+          const d = await deleteSource("S3 two from October");
+          const r = await w("one", [
+            {
+              intent: "update",
+              table: "budget",
+              entity: e,
+              ver: (which === "first" ? a : two).ops[0].ver,
+              set: { amount: "1" },
+              ...valid,
+            },
+          ]).then(
+            (x: Any) => x.ops[0].fields,
+            (x: Any) => ({ code: x.code, detail: x.detail }),
+          );
+          expect(r).toEqual({
+            code: "internal",
+            detail: { reason: "not_implemented", param: "ops/0/ver", deletions: [d.deletion.id] },
+          });
+        },
+        T,
+      );
+});
