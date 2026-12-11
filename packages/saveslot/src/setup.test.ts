@@ -222,7 +222,7 @@ async function setup(
 async function connections(home: string) {
   let out = "";
   await dispatch(
-    ["connections", "list", "--json", "--home", home],
+    ["connection", "list", "--json", "--home", home],
     {},
     {
       out: (s) => {
@@ -365,7 +365,7 @@ describe("setup on a terminal, from nothing", () => {
   it("an entry whose instance is revoked: not confirmed, said how to replace it; still 0", async () => {
     const codex = (await connections(home)).find((c) => c.name === "testhost · Codex");
     await dispatch(
-      ["connections", "revoke", codex?.id as string, "--yes", "--home", home],
+      ["connection", "revoke", codex?.id as string, "--yes", "--home", home],
       {},
       {
         out: () => {},
@@ -734,7 +734,7 @@ describe("setup: an entry there, and what it holds", () => {
     expect(r.code).toBe(1);
     const id = (await connections(home))[0]?.id as string;
     expect(r.out).toContain("claude mcp remove saveslot --scope user");
-    expect(r.out).toContain(`saveslot connections revoke ${id}`);
+    expect(r.out).toContain(`saveslot connection revoke ${id}`);
   });
 
   it("the look-up after the add does not end: failed (lookup_failed), the instance kept", async () => {
@@ -962,7 +962,7 @@ describe("setup: asked to stop while a host's command runs", () => {
     expect(list.map((c) => c.state)).toEqual([undefined]);
     expect(r.err).toContain(`Codex: failed · 「testhost · Codex」 (${list[0]?.id})`);
     expect(r.err).toContain(TEXTS.entryNotChecked);
-    expect(r.err).toContain(`saveslot connections revoke ${list[0]?.id}`);
+    expect(r.err).toContain(`saveslot connection revoke ${list[0]?.id}`);
     expect(calls()).toEqual(["codex"]);
     expect(alive).toBe(false);
     const json = await stopped("SIGINT", ["--json"], { mode: "hangafter", marker: "looking" });
@@ -1065,7 +1065,7 @@ describe("setup: its own instances, whatever the computer is called now", () => 
     expect((await setup(home, ["--yes", "--host", "codex"], { terminal: false })).code).toBe(0);
     const own = (await connections(home))[0]?.id as string;
     await dispatch(
-      ["connections", "revoke", own, "--yes", "--home", home],
+      ["connection", "revoke", own, "--yes", "--home", home],
       {},
       { out: () => {}, err: () => {}, stdoutIsTTY: false, stderrIsTTY: false },
     );
@@ -1331,7 +1331,7 @@ describe("setup: more of what it is given", () => {
     ]);
     let out = "";
     await dispatch(
-      ["connections", "list", "--json", "--home", home],
+      ["connection", "list", "--json", "--home", home],
       {},
       {
         out: (x) => {

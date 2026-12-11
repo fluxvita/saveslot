@@ -138,7 +138,7 @@ describe("connect, then the host reads, then reads shows it", () => {
   });
 
   it("connections list: name, ID, scopes, all slots, when issued", async () => {
-    const r = await saveslot(["connections", "list"]);
+    const r = await saveslot(["connection", "list"]);
     expect(r.code).toBe(0);
     expect(r.out).toMatch(
       new RegExp(
@@ -156,7 +156,7 @@ describe("connect, then the host reads, then reads shows it", () => {
   });
 
   it("revoke by name, asked and answered y: the token refused from then on", async () => {
-    const r = await saveslot(["connections", "revoke", "MacBook · Claude Code"], {
+    const r = await saveslot(["connection", "revoke", "MacBook · Claude Code"], {
       answers: ["y"],
     });
     expect(r.code).toBe(0);
@@ -165,10 +165,10 @@ describe("connect, then the host reads, then reads shows it", () => {
     ]);
     expect(r.out).toContain(TEXTS.revokedNow);
     expect(await catalogWith(token)).not.toBe("ok");
-    const again = await saveslot(["connections", "revoke", id, "--yes"]);
+    const again = await saveslot(["connection", "revoke", id, "--yes"]);
     expect(again.code).toBe(0);
     expect(again.out).toContain(TEXTS.alreadyRevoked);
-    const list = await saveslot(["connections", "list"]);
+    const list = await saveslot(["connection", "list"]);
     expect(list.out).toContain(`${TEXTS.revokedAt} 20`);
   });
 });
@@ -243,29 +243,29 @@ describe("connect --apply: the host's own command, run without a shell", () => {
   });
 
   it("the host not on PATH: refused before anything is issued, 1", async () => {
-    const before = (await saveslot(["connections", "list", "--json"])).out;
+    const before = (await saveslot(["connection", "list", "--json"])).out;
     const r = await saveslot(["connect", "claude-code", "--name", "apply · none", "--apply"], {
       env: { PATH: join(root, "my bin") },
     });
     expect(r.code).toBe(1);
     expect(r.err).toBe(`${TEXTS.applyNotFound}\n`);
     expect(r.out).toBe("");
-    expect((await saveslot(["connections", "list", "--json"])).out).toBe(before);
+    expect((await saveslot(["connection", "list", "--json"])).out).toBe(before);
   });
 });
 
 describe("connections revoke: what it takes", () => {
   it("not found: 4; no terminal and no --yes: 8, nothing revoked; answered n: 8", async () => {
-    expect((await saveslot(["connections", "revoke", "nobody", "--yes"])).code).toBe(4);
+    expect((await saveslot(["connection", "revoke", "nobody", "--yes"])).code).toBe(4);
     const r = await saveslot(["connect", "http", "--name", "to keep"]);
     const token = (r.out.match(TOKEN) ?? [])[0] as string;
-    const noTty = await saveslot(["connections", "revoke", "to keep"], { stdinIsTTY: false });
+    const noTty = await saveslot(["connection", "revoke", "to keep"], { stdinIsTTY: false });
     expect(noTty.code).toBe(8);
     expect(noTty.err).toBe(`${TEXTS.revokeNoTerminal}\n`);
-    const no = await saveslot(["connections", "revoke", "to keep"], { answers: ["n"] });
+    const no = await saveslot(["connection", "revoke", "to keep"], { answers: ["n"] });
     expect(no.code).toBe(8);
     expect(await catalogWith(token)).toBe("ok");
-    const yes = await saveslot(["connections", "revoke", "to keep", "--yes"]);
+    const yes = await saveslot(["connection", "revoke", "to keep", "--yes"]);
     expect(yes.code).toBe(0);
     expect(yes.asked).toEqual([]);
     expect(await catalogWith(token)).not.toBe("ok");
@@ -276,23 +276,23 @@ describe("connections rename", () => {
   it("by name: the new name in the list, its token still works; a name taken: 5; a revoked one too", async () => {
     const r = await saveslot(["connect", "http", "--name", "before rename"]);
     const token = (r.out.match(TOKEN) ?? [])[0] as string;
-    const done = await saveslot(["connections", "rename", "before rename", "after rename"]);
+    const done = await saveslot(["connection", "rename", "before rename", "after rename"]);
     expect(done.code).toBe(0);
     expect(done.out).toContain("「after rename」");
     expect(done.out).toContain(`${TEXTS.renamedFrom} 「before rename」: ${TEXTS.renamedNow}`);
-    const list = await saveslot(["connections", "list"]);
+    const list = await saveslot(["connection", "list"]);
     expect(list.out).toContain("「after rename」");
     expect(list.out).not.toContain("「before rename」");
     expect(await catalogWith(token)).toBe("ok");
     // Another instance's name: the service refuses it, nothing changed.
     await saveslot(["connect", "http", "--name", "taken name"]);
-    const taken = await saveslot(["connections", "rename", "after rename", "taken name"]);
+    const taken = await saveslot(["connection", "rename", "after rename", "taken name"]);
     expect(taken.code).toBe(5);
     expect(taken.err).toContain("duplicate_name");
     // A revoked instance is renamed as well.
-    await saveslot(["connections", "revoke", "after rename", "--yes"]);
-    expect((await saveslot(["connections", "rename", "after rename", "revoked one"])).code).toBe(0);
-    expect((await saveslot(["connections", "list"])).out).toContain("「revoked one」");
+    await saveslot(["connection", "revoke", "after rename", "--yes"]);
+    expect((await saveslot(["connection", "rename", "after rename", "revoked one"])).code).toBe(0);
+    expect((await saveslot(["connection", "list"])).out).toContain("「revoked one」");
   });
 });
 
@@ -437,7 +437,7 @@ describe("the self-check refused by the real service's relay", () => {
     expect(r.err).toContain(TEXTS.selfcheckRevoked);
     expect(refusedToken).toMatch(new RegExp(`^${TOKEN.source}$`));
     expect(await catalogWith(refusedToken)).toBe("unauthenticated");
-    const list = JSON.parse((await saveslot(["connections", "list", "--json"])).out) as {
+    const list = JSON.parse((await saveslot(["connection", "list", "--json"])).out) as {
       connections: { name: string; state?: string }[];
     };
     expect(list.connections.find((c) => c.name === "refused · relay")?.state).toBe("revoked");
@@ -485,7 +485,7 @@ describe("the saveslot executable", () => {
     expect(r.err).toContain(TEXTS.outputLostRevoked);
     expect(r.err).not.toMatch(/\n\s+at /);
     expect(r.err).not.toMatch(TOKEN);
-    const list = JSON.parse((await saveslot(["connections", "list", "--json"])).out) as {
+    const list = JSON.parse((await saveslot(["connection", "list", "--json"])).out) as {
       connections: { name: string; state?: string }[];
     };
     expect(list.connections.find((c) => c.name === "epipe")?.state).toBe("revoked");
@@ -525,7 +525,7 @@ describe("connect --slots: a range of some slots (06-cli §3.2)", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain(`\n  ${TEXTS.rangeWord} health\n`);
     expect(r.out).toContain(`${TEXTS.selfcheckPassed} 1 ${TEXTS.selfcheckSlots}`);
-    const listed = await saveslot(["connections", "list"]);
+    const listed = await saveslot(["connection", "list"]);
     expect(listed.out).toMatch(
       /「band · connector」 {2}ci_[0-9A-Z]{26} {2}saveslot\.read saveslot\.write saveslot\.schema {2}health {2}/,
     );
@@ -540,7 +540,7 @@ describe("connect --slots: a range of some slots (06-cli §3.2)", () => {
     ]);
     expect([nowhere.code, nowhere.out]).toEqual([4, ""]);
     expect(nowhere.err).toContain("not_found");
-    expect((await saveslot(["connections", "list"])).out).not.toContain("other");
+    expect((await saveslot(["connection", "list"])).out).not.toContain("other");
   });
 });
 

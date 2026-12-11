@@ -2140,6 +2140,14 @@ const OLD_OWN: ReadonlyMap<string, Command> = new Map([
   ["history", historyOld],
   ["delete", deleteOld],
   ["schema draft", schemaDraftOld],
+  // `sources search` takes words: without them, a usage error as it was.
+  [
+    "sources search",
+    command(sourceFindCommand.options, async (o, client, io, env) => {
+      if (o.args.join(" ").trim() === "") throw new UsageError(TEXTS.sourcesSearchArgs);
+      return sourceFindCommand.run(o, client, io, env);
+    }),
+  ],
 ]);
 
 const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
