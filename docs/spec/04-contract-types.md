@@ -1315,7 +1315,7 @@ interface WriteOp extends EvidenceOnOp {
   /** State tables only. The end point, exclusive. A date / instant; "next_change" (default: reaches to the next recorded change); "open" (continues indefinitely). */
   valid_to?: BizTime | "next_change" | "open";
   /** ["overwrite"]: a high-impact overwrite that has been confirmed with the user takes effect directly. Valid only when this op explicitly carries the current ver. Not exposed through MCP.
-   *  ["discard_unseen"]: the op replaces a text value the surface showed only in part, and the rest is to be dropped (5.1). Valid only when this op explicitly carries the current ver. Exposed through MCP. */
+   *  ["discard_unseen"]: the op replaces a text value the surface showed only in part, and the rest is to be dropped (5.1). Valid only when this op explicitly carries the current ver; an op by external key carries no ver, and for it the flag is valid without one. Exposed through MCP. */
   acknowledge?: Array<"overwrite" | "discard_unseen">;
   /** Other rows, already read, that this write used (the premises of the write). At most 16. An op that carries revert, revoke, and an op by external key cannot carry it.
    *  An update may carry only premises and no set: the values stay unchanged, and it restates that this row still holds on the basis of these.
