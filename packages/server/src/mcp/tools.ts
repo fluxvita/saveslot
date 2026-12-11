@@ -7,7 +7,9 @@
 // Every input schema is written in one strict dialect (05 §2 "How `inputSchema` is written"): no
 // `additionalProperties`, `prefixItems`, type lists, `oneOf`, `anyOf`, `allOf`, `if` or `not`, and
 // no array of objects inside an element of an array of objects. The server does not relax for it:
-// `closed` refuses what a schema does not list, as `additionalProperties: false` said before.
+// `notTaken` refuses a top-level argument a tool does not list, each tool's `refuse` what it does
+// not take inside its arrays (record_write's ops, record_upsert's records), and the operation checks
+// the rest by the contract; the fields of other elements are not checked against the schema here.
 
 import { SOURCE_KINDS } from "@fluxvita/saveslot-contract";
 import {
@@ -141,10 +143,10 @@ const refuseLevel = (args: Args): string | undefined => {
 
 /**
  * What record_write does not take in an op: `acknowledge` (05 §2), `revert` (record_undo's),
- * `premises` (at the top: 05 §2), an evidence segment's `level`; and anything of a record of
- * record_upsert that is not its own. The rest goes to the operation, which checks it.
+ * `premises` (at the top: 05 §2), an evidence segment's `level`. The rest goes to the operation,
+ * which checks it.
  */
-function refuseInOps(list: "ops" | "records", withheld: readonly string[]) {
+function refuseInOps(list: "ops", withheld: readonly string[]) {
   return (args: Args): string | undefined => {
     const xs = Array.isArray(args[list]) ? (args[list] as unknown[]) : [];
     for (const [i, x] of xs.entries()) {
@@ -156,6 +158,24 @@ function refuseInOps(list: "ops" | "records", withheld: readonly string[]) {
     }
     return refuseLevel(args);
   };
+}
+
+/** What a record of record_upsert takes (05 §2 "An op by source key"); anything else is refused. */
+const RECORD_FIELDS: readonly string[] = ["key", "set", "intent", "evidence_refs"];
+
+/**
+ * record_upsert's records take only their own fields: a record's `table`, `row`, `ver`, `entity`,
+ * `revert`, `premises`, interval and the like would pass into the op by source key, where the
+ * tool's `table` or the rules of a write by source key do not hold them.
+ */
+function refuseInRecords(args: Args): string | undefined {
+  const xs = Array.isArray(args["records"]) ? (args["records"] as unknown[]) : [];
+  for (const [i, x] of xs.entries()) {
+    if (x === null || typeof x !== "object" || Array.isArray(x)) continue;
+    const k = Object.keys(x).find((f) => !RECORD_FIELDS.includes(f));
+    if (k !== undefined) return `records/${i}/${k}`;
+  }
+  return refuseLevel(args);
 }
 
 /**
@@ -864,7 +884,7 @@ export const TOOLS: readonly Tool[] = [
     },
     fills: ["ops"],
     withheld: {},
-    refuse: refuseInOps("records", ["acknowledge", "external_key"]),
+    refuse: refuseInRecords,
     toContract: upsertOf,
     annotations: changes,
     examples: [

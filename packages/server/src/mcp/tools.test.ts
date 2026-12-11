@@ -270,6 +270,26 @@ group("each tool's parameters are its operation's", () => {
     expect(of("record_upsert", { table: "t", records: [{ key: {}, external_key: {} }] })).toBe(
       "records/0/external_key",
     );
+    // A record takes only key, set, intent and evidence_refs: its own table or row is refused, not
+    // passed into the op by source key.
+    expect(of("record_upsert", { table: "t", records: [{ key: {}, table: "other" }] })).toBe(
+      "records/0/table",
+    );
+    expect(
+      of("record_upsert", {
+        table: "t",
+        records: [
+          { key: {}, set: {} },
+          { key: {}, row: "r_1" },
+        ],
+      }),
+    ).toBe("records/1/row");
+    expect(
+      of("record_upsert", {
+        table: "t",
+        records: [{ key: {}, set: {}, intent: "correct", evidence_refs: ["e1"] }],
+      }),
+    ).toBeUndefined();
     // What the operation checks by the contract goes to it: a field it may take or refuse itself.
     expect(
       of("record_write", { ops: [{ table: "t", as: "p1", set: { anything: 1 } }] }),
