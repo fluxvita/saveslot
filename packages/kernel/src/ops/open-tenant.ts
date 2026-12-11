@@ -19,7 +19,9 @@
 // A tenant that serves needs the restricted SQL parser: reading a derived table, refreshing one
 // after a write and replaying a derived write all evaluate rules, and evaluating does not load the
 // parser itself. `openTenant` loads it before it lets the tenant serve; the host calls it when it
-// opens the tenant's storage, and every evaluating path comes after.
+// opens the tenant's storage, and every evaluating path of a serving tenant comes after. The flows a
+// host runs on a tenant that does not serve (the restore, the import's re-entry, the log's
+// reconciliation) load it themselves (rules/rsql/load.ts).
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { loadRsql } from "../rules/index.ts";

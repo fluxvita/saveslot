@@ -31,6 +31,7 @@
 // tombstone commit together: a re-entry finds the deletion executed in the log, or not at all.
 
 import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
+import { loadRsql } from "../rules/index.ts";
 import type { AnchorStore, DeletionEntry, DeletionId, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
@@ -248,6 +249,9 @@ export async function reapplyDeletions(o: {
   readonly now: Instant;
   readonly restoreCount: number;
 }): Promise<DeletionsReapplied> {
+  // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
+  // evaluated, and a host calls this without having opened the tenant to serve.
+  await loadRsql();
   const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
   for (const kind of ["impossible", "not_implemented"] as const) {
     const stop = rows.filter((r) => r.step.kind === kind);
@@ -502,6 +506,9 @@ export async function trialDeletions(o: {
   readonly tenant: TenantId;
   readonly now: Instant;
 }): Promise<RefusedAgain | undefined> {
+  // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
+  // evaluated, and a host calls this without having opened the tenant to serve.
+  await loadRsql();
   const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
   const tried = new Set<RestoreStep["kind"]>(["confirm", "cancel", "tombstone", "erase"]);
   if (!rows.some((r) => tried.has(r.step.kind))) return undefined;
