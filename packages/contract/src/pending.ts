@@ -158,6 +158,12 @@ export interface ItemBase {
    */
   user_session_only?: Decision[];
   /**
+   * Server mode, when `user_session_only` is not empty: the address of a one-time confirmation
+   * page (05-surfaces «Confirmation page for the user in person»), handed to the user to confirm in
+   * a browser as themselves. The same while its token is live; not given in local mode.
+   */
+  confirm_url?: string;
+  /**
    * The target is affected by a deletion still pending (items other than `deletion` and
    * `schema_change`): `decisions` is empty and any decision is `invalid_argument`
    * (`pending_deletion_target`). `deletions` by operation; `expires_at` the latest due.
