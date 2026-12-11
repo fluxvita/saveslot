@@ -215,18 +215,17 @@ export async function rejudgedOf(
 }
 
 /**
- * Whether an item of an operation at or before `seen` stands in the source table otherwise than
- * its record says (a deletion's replay judged it again: its status or its interval): judging a
- * write that saw that version does not lay it over the state it saw, so such a write is refused
- * (07-scope-v1 §3.4).
+ * Whether an item of any operation on the row stands in the source table otherwise than its record
+ * says (a deletion's replay judged it again: its status or its interval). Judging a write reads the
+ * state it saw, and the current one where it takes no-ops, from the records as written, not as
+ * re-judged; a write that missed a pending deletion on such a row is refused (07-scope-v1 §3.4).
  */
-export async function rejudgedAtOrBefore(
+export async function rejudgedOnRow(
   tx: ReadTx,
   row: string,
   records: readonly OpRecord[],
-  seen: number,
 ): Promise<boolean> {
-  const before = records.filter((r) => r.op <= seen && "items" in r);
+  const before = records.filter((r) => "items" in r);
   if (before.length === 0) return false;
   const now = await currentItems(tx, row);
   return before.some((r) =>
