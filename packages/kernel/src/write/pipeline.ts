@@ -2887,6 +2887,26 @@ async function writeIn(
             Object.entries(fields ?? {}).filter(([f]) => !keyIds.includes(f as FieldId)),
           );
     }
+    // Creating the row by external key is an ordinary insert (04-write-and-read «按来源键写入»):
+    // its `set`, with the key's fields, carries every required field, or it is refused as an insert
+    // leaving one out is (`required_missing`, by the request's normalization), nothing recorded.
+    // Normalization cannot say it there: only the key index tells a row created from one hit.
+    if (external !== undefined && isNew) {
+      const missing = table.fields.filter(
+        (f) => f.required === true && fields?.[f.id] === undefined,
+      );
+      if (missing.length > 0) {
+        throw new WriteError("validation_failed", "a required field is missing", {
+          reason: "write",
+          details: missing.map((f) => ({
+            op: o.index,
+            table: qualifiedTable(slot.name, table),
+            field: f.name,
+            code: "required_missing" as const,
+          })),
+        });
+      }
+    }
 
     // A restatement or a clearing (an update without `set`, 02-integrity «覆盖、取代与清除»): no
     // judgement, no write.base, the row's ver unchanged. Its row must be there (`revoked` as any
