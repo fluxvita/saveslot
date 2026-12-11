@@ -1,5 +1,5 @@
 // A cancellation bringing back an item, its conflict item with it, while another pending deletion
-// lists entries that item uses (07-scope «Cancelling a deletion provided from 0.4.0 on»:
+// lists entries that item uses (07-scope «Cancellations in this version»:
 // `items_restored`). A state entity: an insert (#A), an interval revoke at the insert's version, a
 // write over part of it at the same version (a candidate: the revoke came after the version it
 // saw), and another write. D3 deletes the insert's words and restates the candidate as in effect;

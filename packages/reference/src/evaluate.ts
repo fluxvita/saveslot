@@ -2791,7 +2791,7 @@ class Replay {
     // `assignIndices` falls back to the block as last given, which the history lacks here. Under
     // an index its write did not give, a later cancellation would not list that index as dropped
     // nor count it as used; but such a deletion numbers the (event, target) anew, which this
-    // version refuses (07-scope «0.4.0 起提供的隐私删除»: `item_numbered_anew`), so no history
+    // version refuses (07-scope «Deletions refused whole in this version»: `item_numbered_anew`), so no history
     // compared with the kernel has one.
     for (const x of this.items) {
       const key = etKey(x.event, x.target);
@@ -3774,7 +3774,7 @@ function cancelDeletion(
     // undo's write-back is kept in effect (03-deletion «撤回与宽限期» counts an undo as a write);
     // it is settled before the refusal below is lifted. In this version the rule does not show: a
     // cancellation is refused whole when an affected row was written or decided on after the
-    // deletion (07-scope «0.4.0 起提供的撤回删除»: `ops_after_deletion`), so `kept_effective` is
+    // deletion (07-scope «Cancellations in this version»: `ops_after_deletion`), so `kept_effective` is
     // always empty, for an undo's write-back as for any write.
     const writer = ops.find((o) => o.event === event);
     const madeEffective =

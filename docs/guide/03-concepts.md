@@ -25,7 +25,7 @@ The name takes the sense of "save slot": a slot holds a complete state that can 
 A slot is the unit for three things:
 
 - **Schema version.** A slot has one current schema version (`sv`). A change to table structure raises the version per slot. The time zone is also set per slot.
-- **The scope of one deletion.** One privacy deletion touches the source data of only one slot. When one sentence speaks about things in two slots, it is stored as two pieces of source data, and each is deleted on its own (chapter 8; privacy deletion is not provided yet in 0.2.0, see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).
+- **The scope of one deletion.** One privacy deletion touches the source data of only one slot. When one sentence speaks about things in two slots, it is stored as two pieces of source data, and each is deleted on its own (chapter 8).
 - **The smallest unit of a credential's authorization scope.** When a credential is issued it can be limited to certain slots: a connector responsible only for health data gets a credential that sees only `health`, and the other slots are, for it, the same as nonexistent (chapter 11). A scope goes down to the slot level only, not to a single table or field; table-level and field-level data permissions are for later.
 
 Export is not per slot: the first version exports the whole log of the tenant (chapter 11). Exporting only one slot is for later.
@@ -128,13 +128,13 @@ Read records belong to (c): they are large in volume, have their own retention p
 - **History and provenance come built in.** "What was it at some moment" and "on what grounds is this value" need no separate mechanism.
 - **Changing table structure is the same action.** Tables of the new version are built by replaying the log into the new structure.
 
-> Three things in this section are not provided yet in 0.2.0: the replay comparison used for self-checking (`saveslot verify --replay`); migrations that rebuild physical tables, the kind that replays the log into a new structure; and the clean-up of read records at expiry (0.2.0 does not clean up read records; they only grow). See [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.
+> Two things in this section are not provided yet in this version: the replay comparison used for self-checking (`saveslot verify --replay`); and the clean-up of read records at expiry (this version does not clean up read records; they only grow). See [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.
 
 Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §3 "The log is the only source of truth"; which tables each kind has is in §8 "Storage format v1" of the same file; the fields of each kind of event are in [`../spec/09-event-format.md`](../spec/09-event-format.md), and a first reading does not need to go through all of it.
 
 ## 4. Event headers are separate from content
 
-"The log is append-only" and "the user has the right to demand complete deletion" conflict. saveslot's solution is to split each event into two parts (the clearing of whole blocks described in this section comes from privacy deletion, which is not provided yet in 0.2.0; see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7):
+"The log is append-only" and "the user has the right to demand complete deletion" conflict. saveslot's solution is to split each event into two parts (the clearing of whole blocks described in this section comes from privacy deletion's physical erasure at expiry):
 
 | | What is in it | Can it be deleted | Is it in the chain |
 |---|---|---|---|
@@ -218,7 +218,7 @@ A premise exists only when the agent declares it explicitly at write time; saves
 
 ### Why there are two kinds of source
 
-So that deletion is computed correctly (privacy deletion is not provided yet in 0.2.0; this describes the design, see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7). Privacy deletion propagates only along **value sources**: when a sentence is deleted, the values it provided must be handled; but writes that it only "triggered" are not affected.
+So that deletion is computed correctly. Privacy deletion propagates only along **value sources**: when a sentence is deleted, the values it provided must be handled; but writes that it only "triggered" are not affected.
 
 Take revoking: the user says "revoke that lunch entry", and later asks to delete this sentence. Deletion follows value sources to find the affected values, finds no value provided by this sentence, so the row's state does not change and it remains revoked. What is deleted is only the sentence itself. Without the two kinds of source, deleting this sentence would make that row "come back to life", which amounts to undoing, on the user's behalf, a decision the user had made.
 
@@ -265,7 +265,7 @@ It has three uses:
 - **Restoring by moment.** Which version a given task saw at that time.
 - **Fallback.** When the agent forgot to pass `ver` in a write, saveslot substitutes the version this connection most recently read, and says so in the receipt.
 
-Read records have a retention period and are cleaned up when it expires. So a correction impact query can cover only the reads within the retention period, and the result states up to which day it covers. Chapter 6 covers this in detail. (The clean-up at expiry is not provided yet in 0.2.0: 0.2.0 does not clean up read records; they only grow. See [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.)
+Read records have a retention period and are cleaned up when it expires. So a correction impact query can cover only the reads within the retention period, and the result states up to which day it covers. Chapter 6 covers this in detail. (The clean-up at expiry is not provided yet in this version: read records only grow. See [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.)
 
 Specification: [`../spec/03-data-model/02-integrity-and-records.md`](../spec/03-data-model/02-integrity-and-records.md), "The read record: `read_log`" and "Querying the reads a correction affects".
 
@@ -313,7 +313,7 @@ Some matters saveslot cannot decide by itself, and a person or an agent has to j
 | Awaiting confirmation | A high-impact write | No, it waits for confirmation | Confirm / reject |
 | Flagged | A suspected duplicate record | Yes, it is only marked out | Keep / revoke |
 | Schema change | A table structure change that cannot take effect automatically | No, it waits for confirmation | Confirm / reject |
-| Deletion grace period (not provided yet in 0.2.0) | A confirmed deletion, within 24 hours | Can no longer be read, not yet physically erased | Cancel the deletion |
+| Deletion grace period (cannot be cancelled in this version) | A confirmed deletion, within 24 hours | Can no longer be read, not yet physically erased | Cancel the deletion |
 
 (There is one more kind of item, related to table structure migration, left for chapter 9.)
 

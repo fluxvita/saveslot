@@ -13,8 +13,6 @@ This chapter has quite a few new concepts, and they come from shallow to deep. F
 The example adds a budget table to that ledger; the rules themselves have nothing to do with budgets. The timeline of the main thread is this: on November 11 the table is added, that evening A records two budgets one after the other (writes #49 and #52), and on November 12 the user adds one more sentence (write #55). In a few sections a different premise is used to make one rule clear; when that happens, it is said explicitly.
 
 > This chapter describes the complete design, and marks on the spot what the first version does not do.
->
-> **0.2.0 does not provide privacy deletion yet**: where this chapter speaks of deletion (resolving an interval again after a deletion, how a revoke fares in a deletion, `partially_deleted`, what a deletion does to conflicts and high-impact writes), it describes the design, which comes in later versions ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).
 
 ## 1. Two timelines
 
@@ -255,7 +253,7 @@ On a state table, an entity can have no value during some stretch of valid time:
 - after an explicit end ("5000 until October 10", and nobody has said what it is afterwards);
 - in the hole left by a revoke with an interval ("the stretch from October 10 to 20 doesn't count").
 
-The specification calls all of these an **interval without a value**, and the rule is the same for each. "Has a value" is defined as: all required fields have a value at that instant. On a table with no required field, there is a value at an instant when any field has a write in effect there (clearing it with `null` counts too). When judging whether there is a value, a required field that was given a constant backfill at a schema change (a newly added required field, or a field changed from optional to required; on a table that has been written to, these two changes rebuild the physical table, which 0.2.0 does not provide yet) is not counted, at write time and at deletion time alike (chapter 9): after a deletion clears the backfill, a blank stretch does not appear out of nowhere. But when writing into a blank stretch, these fields still have to be carried, because they are still required.
+The specification calls all of these an **interval without a value**, and the rule is the same for each. "Has a value" is defined as: all required fields have a value at that instant. On a table with no required field, there is a value at an instant when any field has a write in effect there (clearing it with `null` counts too). When judging whether there is a value, a required field that was given a constant backfill at a schema change (a newly added required field, or a field changed from optional to required) is not counted, at write time and at deletion time alike (chapter 9): after a deletion clears the backfill, a blank stretch does not appear out of nowhere. But when writing into a blank stretch, these fields still have to be carried, because they are still required.
 
 Here is an example. It uses a different set of data (not the dining budget of the main thread): a budget is `[10-01, 10-10) 5000`, then has no value, then `[10-20, ∞) 4000`.
 
@@ -331,7 +329,7 @@ Both orders arrive at `[10-01, 11-02) 5000`, `[11-02, 11-20) 3000`, `[11-20, ∞
 
 This shows that on a state table, a field in one write can get different results by period: the stretch that still equals the current value is corroboration, and the stretch that someone else has already changed is an ordinary write (which may take effect or may become a candidate). The receipt lists them stretch by stretch.
 
-**So for a restated value to count, the agent has to point to evidence.** In 0.2.0 `evidence_by_field` is taken over HTTP and the CLI, not over MCP, so an agent connected through MCP cannot restate this way yet. Why not treat every same-value write as a stop point: agents often pass back a value they read unchanged, and if every unchanged pass-back left a boundary, writes with the default end would be blocked everywhere. A user would see a flat stretch of 3000, say "2000 from some day in the middle", and the result would only reach as far as an invisible boundary.
+**So for a restated value to count, the agent has to point to evidence.** In this version `evidence_by_field` is taken over HTTP and the CLI, not over MCP, so an agent connected through MCP cannot restate this way yet. Why not treat every same-value write as a stop point: agents often pass back a value they read unchanged, and if every unchanged pass-back left a boundary, writes with the default end would be blocked everywhere. A user would see a flat stretch of 3000, say "2000 from some day in the middle", and the result would only reach as far as an invisible boundary.
 
 When a write covers a stretch that someone else corroborated without erasing a value change, it is not high-impact, and the receipt carries a reminder.
 
@@ -426,7 +424,7 @@ A few notes:
 
 A derived table does not store history separately. Asked "what was the monthly total last Wednesday", saveslot recomputes it with the rule version of that time, on the base data of that time.
 
-There is one boundary: if some of the base data of that time was later privacy-deleted, the recomputed value may differ from what was read then. In that case the result carries a mark "the input of that time has been partly deleted" (`partially_deleted`; 0.2.0 has no privacy deletion, so it does not occur).
+There is one boundary: if some of the base data of that time was later privacy-deleted, the recomputed value may differ from what was read then. In that case the result carries a mark "the input of that time has been partly deleted" (`partially_deleted`).
 
 ## 13. Two agents writing a state table at the same time
 
