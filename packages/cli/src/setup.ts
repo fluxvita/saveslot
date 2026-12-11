@@ -1056,7 +1056,7 @@ async function addHost(
       why: [
         [words(TEXTS.entryNotChecked)],
         t`  ${shellLine(removeCommand(host) as string[])}`,
-        t`  ${shellLine(["saveslot", "connections", "revoke", checked.connection.id])}`,
+        t`  ${shellLine(["saveslot", "connection", "revoke", checked.connection.id])}`,
         ...stale,
       ],
     };
@@ -1070,7 +1070,7 @@ async function addHost(
       why: [
         [words(TEXTS.entryNotSeen)],
         t`  ${shellLine(removeCommand(host) as string[])}`,
-        t`  ${shellLine(["saveslot", "connections", "revoke", checked.connection.id])}`,
+        t`  ${shellLine(["saveslot", "connection", "revoke", checked.connection.id])}`,
         ...stale,
       ],
     };

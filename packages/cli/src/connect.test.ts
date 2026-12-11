@@ -1653,7 +1653,7 @@ describe("connections slots: the range after the change worked out here, sent wh
     expect(
       (
         await cli([
-          "connections",
+          "connection",
           "slots",
           "watch · connector",
           "--add",
