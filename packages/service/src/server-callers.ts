@@ -5,7 +5,7 @@
 // port as the local mode's (callers.ts).
 
 import type { LinkedProviders } from "@fluxvita/saveslot-kernel";
-import type { AuthFailure } from "./auth.ts";
+import { type AuthFailure, type Principal, principalFromRow, principalRow } from "./auth.ts";
 import type { CallerResolver, ServedTenant } from "./callers.ts";
 import {
   ContractError,
@@ -118,6 +118,84 @@ export function poolContractError(e: unknown): unknown {
   return e;
 }
 
+/** A tenant the pool lent, as the operations are served it (`ResolvedCaller.use`). */
+function servedTenant(
+  o: {
+    readonly control: ControlPlane;
+    readonly oauth: RevokedOAuth;
+    readonly linked?: LinkedProviders;
+  },
+  tenant: TenantId,
+  t: OpenTenant,
+  retryOnLost: boolean,
+): ServedTenant {
+  return {
+    tenant,
+    store: t.store,
+    anchor: o.control.anchors,
+    retryOnLost,
+    ...(o.linked !== undefined ? { linked: o.linked } : {}),
+    connections: {
+      issue: (ctx, params) =>
+        issueServerConnection({
+          control: o.control,
+          tenant,
+          store: t.store,
+          ctx,
+          params,
+          via: "token",
+        }),
+      revoke: (ctx, id, after) =>
+        revokeServerConnection({
+          control: o.control,
+          oauth: o.oauth,
+          tenant,
+          store: t.store,
+          ctx,
+          id,
+          ...(after ?? {}),
+        }),
+    },
+  };
+}
+
+/**
+ * A tenant's owner as a caller with a user session's rights, for a page the user is signed in to
+ * in a browser (05-surfaces «Confirmation page for the user in person»: what the page reads and
+ * executes, it does "with that user's session"). The user is checked as a session's is
+ * (`principalFromRow`): one not active in the tenant's log is `unauthenticated`. `use` lends the
+ * tenant as a request's caller has it, once more when a read met its connection gone.
+ */
+export function serverUserCaller(o: {
+  readonly control: ControlPlane;
+  readonly pool: { use<T>(tenant: TenantId, fn: (t: OpenTenant) => Promise<T>): Promise<T> };
+  readonly oauth?: RevokedOAuth;
+  readonly linked?: LinkedProviders;
+  readonly tenant: TenantId;
+  readonly user: UserId;
+}): { use<T>(fn: (t: ServedTenant, principal: Principal) => Promise<T>): Promise<T> } {
+  const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };
+  const lend = <T>(fn: (t: ServedTenant, p: Principal) => Promise<T>, retryOnLost: boolean) =>
+    serving(() =>
+      o.pool.use(o.tenant, async (t) => {
+        const p = principalFromRow("session", o.user, await principalRow(t.store, o.user));
+        if (!("kind" in p))
+          throw new ContractError("unauthenticated", "not an active user", { reason: p.reason });
+        return fn(servedTenant({ ...o, oauth }, o.tenant, t, retryOnLost), p);
+      }),
+    );
+  return {
+    async use(fn) {
+      try {
+        return await lend(fn, true);
+      } catch (e) {
+        if (!(e instanceof RetryOnLostConnection)) throw e;
+        return lend(fn, false);
+      }
+    },
+  };
+}
+
 export function serverCallers(o: {
   readonly control: ControlPlane;
   readonly pool: TenantPool;
@@ -140,34 +218,8 @@ export function serverCallers(o: {
 }): CallerResolver {
   const authenticate = o.authenticate ?? authenticateServer;
   const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };
-  const served = (tenant: TenantId, t: OpenTenant, retryOnLost: boolean): ServedTenant => ({
-    tenant,
-    store: t.store,
-    anchor: o.control.anchors,
-    retryOnLost,
-    ...(o.linked !== undefined ? { linked: o.linked } : {}),
-    connections: {
-      issue: (ctx, params) =>
-        issueServerConnection({
-          control: o.control,
-          tenant,
-          store: t.store,
-          ctx,
-          params,
-          via: "token",
-        }),
-      revoke: (ctx, id, after) =>
-        revokeServerConnection({
-          control: o.control,
-          oauth,
-          tenant,
-          store: t.store,
-          ctx,
-          id,
-          ...(after ?? {}),
-        }),
-    },
-  });
+  const served = (tenant: TenantId, t: OpenTenant, retryOnLost: boolean): ServedTenant =>
+    servedTenant({ ...o, oauth }, tenant, t, retryOnLost);
   return {
     async resolve(authorization) {
       const once = () =>

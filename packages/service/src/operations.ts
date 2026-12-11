@@ -339,6 +339,78 @@ export async function resolveScopeNeeded(o: {
   return (type !== undefined ? DECISION_SCOPE.get(type) : undefined) ?? "saveslot.write";
 }
 
+/**
+ * The address of the confirmation page for an item only the user in person may confirm (server
+ * mode; 05-surfaces «Confirmation page for the user in person»): the same while its token is live.
+ */
+export type ConfirmUrlOf = (o: {
+  readonly tenant: ServedTenant["tenant"];
+  readonly item: string;
+  readonly itemVer: string;
+  /** The principal shown it. */
+  readonly issuer: string;
+  readonly now: string;
+}) => Promise<string>;
+
+/** `o` with `confirm_url` right after `user_session_only`. */
+function withConfirmUrl(o: Record<string, unknown>, url: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (k === "confirm_url") continue;
+    out[k] = v;
+    if (k === "user_session_only") out["confirm_url"] = url;
+  }
+  if (!("confirm_url" in out)) out["confirm_url"] = url;
+  return out;
+}
+
+/**
+ * A result with the confirmation page's address where the contract gives it (04-contract-types
+ * `confirm_url`): an open item's detail whose `user_session_only` is not empty, and a write
+ * receipt's new items of cause `other_writer` (every one of them is only the user's to confirm,
+ * 05-surfaces "Items only the user in person can confirm"), for which the receipt gives `item_ver`.
+ * A merged or refreshed item carries no `item_ver`; its detail gives the address.
+ */
+async function confirmUrls(
+  operation: Operation,
+  result: unknown,
+  of: (item: string, itemVer: string) => Promise<string | undefined>,
+): Promise<unknown> {
+  if (result === null || typeof result !== "object" || Array.isArray(result)) return result;
+  const r = result as Record<string, unknown>;
+  if (operation === "pending") {
+    const only = r["user_session_only"];
+    if (
+      r["status"] !== "open" ||
+      !Array.isArray(only) ||
+      only.length === 0 ||
+      typeof r["id"] !== "string" ||
+      typeof r["item_ver"] !== "string"
+    ) {
+      return result;
+    }
+    const url = await of(r["id"], r["item_ver"]);
+    return url === undefined ? result : withConfirmUrl(r, url);
+  }
+  if (operation === "write" && Array.isArray(r["pending"]) && r["replayed"] !== true) {
+    const refs: unknown[] = [];
+    for (const p of r["pending"] as unknown[]) {
+      const x = p as Record<string, unknown> | null;
+      const url =
+        x !== null &&
+        typeof x === "object" &&
+        x["reason"] === "other_writer" &&
+        typeof x["id"] === "string" &&
+        typeof x["item_ver"] === "string"
+          ? await of(x["id"], x["item_ver"])
+          : undefined;
+      refs.push(url === undefined ? p : { ...(x as Record<string, unknown>), confirm_url: url });
+    }
+    return { ...r, pending: refs };
+  }
+  return result;
+}
+
 /** Runs `call` as `operation`; resolves with the contract result, rejects with a ContractError. */
 /** The operations that append to the log: each says what it did (log/effect.ts) when it succeeds. */
 export const APPENDING_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
@@ -495,6 +567,8 @@ export async function runOperation(o: {
    * appends: appended, replayed or none, with the operation and restore count), for its record.
    */
   readonly onEffect?: (effect: CallEffect) => void;
+  /** The server mode: the confirmation page's address, given where the contract gives it. */
+  readonly confirmUrl?: ConfirmUrlOf;
 }): Promise<unknown> {
   const { ctx, params } = o.call;
   const store = o.tenant.store;
@@ -739,8 +813,16 @@ export async function runOperation(o: {
       }
     })();
     done = true;
+    const confirmUrl = o.confirmUrl;
+    const shown =
+      confirmUrl === undefined
+        ? result
+        : await confirmUrls(o.operation, result, (item, itemVer) =>
+            // A failure here, the operation done, is answered as any after it: `internal`.
+            confirmUrl({ tenant: o.tenant.tenant, item, itemVer, issuer: ctx.actor, now: ctx.now }),
+          );
     const answer = contractResult(
-      await withNotices(o.tenant, ctx, o.operation, params, result),
+      await withNotices(o.tenant, ctx, o.operation, params, shown),
       o.cursors,
       ctx.actor,
       ctx.now,
