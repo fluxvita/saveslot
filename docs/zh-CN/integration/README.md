@@ -31,6 +31,7 @@ saveslot 有两种接入方式，按你要接的东西选：
 - **改时区或改表的时间字段。**
 - **本机模式下从备份恢复之后的恢复流程**：服务器模式有（`saveslot server restore --tenant <id>`），本机模式的 `saveslot start --restored` 还没有（见[数据与升级](#五数据与升级)）。
 - 另有一项尚未接入：重放对拍（`saveslot verify --replay`；`POST /v1/log/reconcile` 报 `not_in_this_version`）。读取记录不清理，只增不减。
+- 另外几类，见[规格 `07-scope-v1.md` 第 7 节](../spec/07-scope-v1.md#7-这一版提供哪些)。
 
 调用了这个版本还没有的操作或参数，都返回 `not_in_this_version`（状态码 501）。
 
@@ -320,7 +321,7 @@ saveslot connections revoke "账单同步脚本"
 | 413 | `too_large` | 请求体超过 1 MiB，或写入里的内容超过某项上限（`reason` 说明是哪一项）；拆成几个请求 |
 | 422 | `validation_failed` | 按 `details` 逐条改 |
 | 429、503 | `rate_limited`、`unavailable` | 按 `Retry-After` 等待后重试 |
-| 501 | `not_in_this_version` | 这个版本还没有这项操作或参数（如删除），见[这一版有什么、还没有什么](#这一版有什么还没有什么) |
+| 501 | `not_in_this_version` | 这个版本还没有这项操作或参数（如改时区），见[这一版有什么、还没有什么](#这一版有什么还没有什么) |
 
 **重试**：带 `Idempotency-Key` 请求头的写入可以放心重发：24 小时内同一个键只执行一次，重发返回原结果并带 `replayed: true`。不带键时，服务端按请求内容算请求键，只在 10 分钟内有效：10 分钟内原样重发不会写两遍，过了 10 分钟再发就是一次新的写入。同一个键配不同的内容会报 `invalid_argument`。被拒的请求不去重，改对后可以用同一个键重发。只含按来源键写入的请求不计算服务端请求键：让重发安全的是来源键本身，不限时间，同样的内容再交一遍得到 `unchanged`。
 

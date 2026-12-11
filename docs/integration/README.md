@@ -31,6 +31,7 @@ This version has both local mode and server mode. The full list is in [spec `07-
 - **Changing the time zone or a table's time field.**
 - **The recovery flow after restoring from a backup, in local mode:** server mode has it (`saveslot server restore --tenant <id>`); local mode does not have `saveslot start --restored` yet (see [Data and upgrades](#5-data-and-upgrades)).
 - Also not connected yet: the replay comparison (`saveslot verify --replay`; `POST /v1/log/reconcile` returns `not_in_this_version`). Read records are not pruned; they only grow.
+- A few other kinds: see [spec `07-scope-v1.md` §7](../spec/07-scope-v1.md#7-what-this-version-provides).
 
 An operation or parameter this version does not have returns `not_in_this_version` (status 501).
 
@@ -320,7 +321,7 @@ Rules: [spec `04-contract.md` §12](../spec/04-contract.md#12-callers-credential
 | 413 | `too_large` | The request body is over 1 MiB, or the write carries more than a limit allows (`reason` says which); split the request |
 | 422 | `validation_failed` | Fix each entry in `details` |
 | 429, 503 | `rate_limited`, `unavailable` | Wait for `Retry-After`, then retry |
-| 501 | `not_in_this_version` | This version does not have the operation or parameter yet (deletion, for example); see [What this version has and does not have yet](#what-this-version-has-and-does-not-have-yet) |
+| 501 | `not_in_this_version` | This version does not have the operation or parameter yet (changing the time zone, for example); see [What this version has and does not have yet](#what-this-version-has-and-does-not-have-yet) |
 
 **Retries:** a write with an `Idempotency-Key` header is safe to send again: the same key runs only once within 24 hours, and a repeat returns the original result with `replayed: true`. Without a key, the server derives a request key from the content, valid for 10 minutes only: the same request sent again within 10 minutes is not written twice, and after that it is a new write. The same key with different content returns `invalid_argument`. Rejected requests are not deduplicated, so a corrected request can reuse the key. A request made only of writes by external key gets no server request key: the external key is what makes it safe to repeat, at any time, and the same content sent again returns `unchanged`.
 
