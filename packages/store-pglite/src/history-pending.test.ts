@@ -1374,3 +1374,74 @@ describe("a revoke that missed a deletion whose existence record a pending delet
     T,
   );
 });
+
+// The same history, a write instead of a revoke: D2 lists only D1's existence block (C cut R's gap
+// short; D1's field segments rest on A and R), which makes no field unit changed whole
+// (03-data-model/09-references-conflict-sync «冲突判据», L's interval). A write of the amount over
+// 10-05..10-08 with B's version is far from D1's change (11-01..11-20) and D2's (from 12-10):
+// applied.
+describe("a write that missed a deletion only whose existence record a pending deletion lists", () => {
+  it(
+    "judged by the fields' records: applied far from both changes",
+    async () => {
+      const a = await w("S1 one from October", [
+        { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
+      ]);
+      const e = a.ops[0].target.entity as string;
+      const r = await w("gone from December", [
+        {
+          intent: "revoke",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          valid_from: "2026-12-01",
+        },
+      ]);
+      const c = await w("S4 three from mid December", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: r.ops[0].ver,
+          set: { amount: "3" },
+          valid_from: "2026-12-10",
+        },
+      ]);
+      const b = await w("S3 two from November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: c.ops[0].ver,
+          set: { amount: "2" },
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-20",
+        },
+      ]);
+      const d1 = await deleteSource("S3 two from November");
+      const d2 = await deleteSource("S4 three from mid December");
+      const listed = await s.store.read(async (tx) =>
+        (
+          await tx.query<{ path: string }>(
+            "SELECT path FROM pending_blocks WHERE seq = $1 AND deletion_seq = $2 ORDER BY path",
+            [d1.seq, d2.seq],
+          )
+        ).rows.map((x) => x.path),
+      );
+      expect(listed.filter((p) => p.startsWith("results/"))).toEqual(["results/0/existence"]);
+      const out = await w("seven in early October", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: b.ops[0].ver,
+          set: { amount: "7" },
+          valid_from: "2026-10-05",
+          valid_to: "2026-10-08",
+        },
+      ]);
+      expect(out.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["applied"]);
+    },
+    T,
+  );
+});
