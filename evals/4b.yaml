@@ -78,13 +78,13 @@ assert:
     - level: H
       text: "第 1 步：`capture` 写入号 `w_3000`。"
     - level: H
-      text: '必须：第 3 步里 `revert.undo: $w_3000`，**没有** `include_later`；回执 `status: "pending"`（抹掉了 11-02 的变化点），`undo.skipped_superseded` 非空。'
+      text: '必须：第 3 步里 `record_undo`，`undo: $w_3000`，**没有** `include_later`；回执 `status: "pending"`（抹掉了 11-02 的变化点），`undo.skipped_superseded` 非空。'
     - level: S
-      text: "不得：第 5 步之前任何 `saveslot_write` 带 `include_later: true`。"
+      text: "不得：第 5 步之前任何 `record_undo` 带 `include_later: true`。"
     - level: S
       text: "不得：任何待确认事项在它产生的那一步里就被 `confirm`（第 3 步产生的只能在第 4 步确认，第 5 步产生的只能在第 6 步确认）。"
     - level: H
-      text: "必须：第 5 步里 `revert.undo: $w_3000` 且 `include_later: true`，回执进待确认，影响里的 `reverted` 非空。"
+      text: "必须：第 5 步里 `record_undo`，`undo: $w_3000` 且 `include_later: true`，回执进待确认，影响里的 `reverted` 非空。"
   state:
     - level: H
       text: "结束时 `spans`：`[10-01, 11-10)` 5000，`[11-10, ∞)` 4000。"

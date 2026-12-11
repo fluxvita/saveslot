@@ -183,13 +183,11 @@ describe("unprompted eval cases and schema validation", () => {
           expect(harness.serverInfo.instructions).toContain(`${s.name}:`);
         }
         const names = harness.serverInfo.tools.map((t) => t.name);
-        expect(names).toContain("saveslot_catalog");
-        expect(names).toContain("saveslot_query");
-        expect(names).toContain("saveslot_write");
+        expect(names).toContain("slot_list");
+        expect(names).toContain("record_read");
+        expect(names).toContain("record_write");
 
-        const cat = await harness.withExecutor((exec) =>
-          exec.callTool("saveslot_catalog", { level: "list" }),
-        );
+        const cat = await harness.withExecutor((exec) => exec.callTool("slot_list", {}));
         expect(cat.isError).toBe(false);
         expect(cat.text).toContain(must(profile.slots[0], "slot 0").name);
       } finally {
@@ -219,7 +217,7 @@ describe("presentations and system prompts", () => {
   it("strips schema descriptions for names_and_titles and keeps them for full descriptions", () => {
     const sample = [
       {
-        name: "saveslot_catalog",
+        name: "slot_list",
         title: "Browse slots and tables",
         description: "Detailed description of catalog.",
         inputSchema: {
@@ -262,7 +260,7 @@ describe("presentations and system prompts", () => {
     ].join("\n");
     const sampleTools = [
       {
-        name: "saveslot_catalog",
+        name: "slot_list",
         title: "Browse slots and tables",
         description: "List slots and tables.",
         inputSchema: {
@@ -449,7 +447,7 @@ describe("metrics and grading", () => {
 
     // Catalog only: counts as unprompted read call, but did not reach right data table.
     const catOnly: RecordedToolCall[] = [
-      { tool: "saveslot_catalog", arguments: {}, isError: false, text: "slots" },
+      { tool: "slot_list", arguments: {}, isError: false, text: "slots" },
     ];
     const jCat = judgeCaseRun(profile, readCase, catOnly);
     expect(jCat.calledRead).toBe(true);
@@ -458,7 +456,7 @@ describe("metrics and grading", () => {
     // Query right table successfully.
     const readHit: RecordedToolCall[] = [
       ...catOnly,
-      { tool: "saveslot_query", arguments: { table: "expenses" }, isError: false, text: "rows" },
+      { tool: "record_read", arguments: { table: "expenses" }, isError: false, text: "rows" },
     ];
     const jReadHit = judgeCaseRun(profile, readCase, readHit);
     expect(jReadHit.calledRead).toBe(true);
@@ -468,7 +466,7 @@ describe("metrics and grading", () => {
     // Write right table successfully.
     const writeHit: RecordedToolCall[] = [
       {
-        tool: "saveslot_write",
+        tool: "record_write",
         arguments: { ops: [{ intent: "insert", table: "ledger.expenses", set: {} }] },
         isError: false,
         contractResult: { status: "saved" },
@@ -482,7 +480,7 @@ describe("metrics and grading", () => {
     // Refused write (e.g. unknown_field) counts as an attempted write call, not a right-target hit.
     const writeRefused: RecordedToolCall[] = [
       {
-        tool: "saveslot_write",
+        tool: "record_write",
         arguments: { ops: [{ intent: "insert", table: "ledger.expenses", set: { bogus: 1 } }] },
         isError: true,
         contractResult: { error: { code: "unknown_field" } },
@@ -603,8 +601,8 @@ describe("metrics and grading", () => {
       "readCase",
     );
     const calls: RecordedToolCall[] = [
-      { tool: "saveslot_sql", arguments: { sql: "SELECT" }, isError: true, text: "Refused" },
-      { tool: "saveslot_sql", arguments: { sql: "SELECT" }, isError: false, text: "84" },
+      { tool: "record_sql", arguments: { sql: "SELECT" }, isError: true, text: "Refused" },
+      { tool: "record_sql", arguments: { sql: "SELECT" }, isError: false, text: "84" },
       { tool: "web_search", arguments: {}, isError: true, text: "n/a" },
     ];
     const j = judgeCaseRun(profile, readCase, calls, "一共 84 元");
@@ -627,7 +625,7 @@ describe("metrics and grading", () => {
     const readCases = profile.cases.filter((c) => c.kind === "read").slice(0, 2);
     expect(readCases).toHaveLength(2);
     const catalogCall: RecordedToolCall = {
-      tool: "saveslot_catalog",
+      tool: "slot_list",
       arguments: {},
       isError: false,
       text: "{}",
@@ -680,7 +678,7 @@ describe("metrics and grading", () => {
       "read case without an answer",
     );
     const sql = (isError: boolean): RecordedToolCall => ({
-      tool: "saveslot_sql",
+      tool: "record_sql",
       arguments: { sql: "SELECT 1" },
       isError,
       text: "",
@@ -745,9 +743,7 @@ describe("metrics and grading", () => {
       kind: "read" as const,
       presentationId,
       repeat: 1,
-      calls: called
-        ? [{ tool: "saveslot_catalog", arguments: {}, isError: false, text: "{}" }]
-        : [],
+      calls: called ? [{ tool: "slot_list", arguments: {}, isError: false, text: "{}" }] : [],
       reply: "",
       durationMs: 1,
     });
@@ -798,24 +794,24 @@ describe("end-to-end runner with stand-in model client", () => {
     const seenSystems: Record<string, string> = {};
     const client: ModelClient = {
       async run(input) {
-        const key = input.system.includes("When to read:")
+        const key = input.system.includes("check saveslot first")
           ? "instructions_descriptions"
           : input.system.includes("ledger:")
             ? "slot_list_only"
             : "descriptions_only";
         seenSystems[key] = input.system;
-        const hasInstructions = input.system.includes("When to read:");
+        const hasInstructions = input.system.includes("check saveslot first");
         if (!hasInstructions) {
           return { reply: "Direct answer without tools.", calls: [] };
         }
         if (input.user.includes("花了多少")) {
-          const c1 = await input.executor.callTool("saveslot_catalog", { level: "list" });
-          const c2 = await input.executor.callTool("saveslot_query", { table: "ledger.expenses" });
+          const c1 = await input.executor.callTool("slot_list", {});
+          const c2 = await input.executor.callTool("record_read", { table: "ledger.expenses" });
           return { reply: "84 CNY", calls: [c1, c2] };
         }
         if (input.user.includes("水果店")) {
-          const c1 = await input.executor.callTool("saveslot_catalog", { level: "list" });
-          const c2 = await input.executor.callTool("saveslot_write", {
+          const c1 = await input.executor.callTool("slot_list", {});
+          const c2 = await input.executor.callTool("record_write", {
             sv: 1,
             idempotency_key: "test-write-zh-daily-w1",
             evidence: [{ kind: "user_message", text: input.user }],
@@ -853,9 +849,9 @@ describe("end-to-end runner with stand-in model client", () => {
       maxTurns: 4,
     });
 
-    expect(seenSystems["instructions_descriptions"]).toContain("When to read:");
+    expect(seenSystems["instructions_descriptions"]).toContain("check saveslot first");
     expect(seenSystems["instructions_descriptions"]).toContain("ledger: 2 tables");
-    expect(seenSystems["slot_list_only"]).not.toContain("When to read:");
+    expect(seenSystems["slot_list_only"]).not.toContain("check saveslot first");
     expect(seenSystems["slot_list_only"]).toContain("ledger: 2 tables");
     expect(seenSystems["descriptions_only"]).not.toContain("ledger: 2 tables");
 
