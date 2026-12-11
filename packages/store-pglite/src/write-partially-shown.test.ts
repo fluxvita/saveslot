@@ -8,6 +8,8 @@
 import {
   createOpsContext,
   createTenant,
+  pending,
+  query,
   readTail,
   schemaDraft,
   write,
@@ -354,6 +356,117 @@ describe("a write replacing a text value shown in part", () => {
         length: LONG.length,
         shown: SHOWN,
       });
+    },
+    T,
+  );
+
+  it(
+    "clearing with null is a value from the call: refused, and taken with the acknowledgement",
+    async () => {
+      const { row, ver } = await longNote();
+      const before = await tail();
+      expect(
+        await refused([{ intent: "update", table: "notes", row, ver, set: { note: null } }]),
+      ).toEqual(refusal(row));
+      expect(await tail()).toBe(before);
+      const r = await w([
+        {
+          intent: "update",
+          table: "notes",
+          row,
+          ver,
+          set: { note: null },
+          acknowledge: ["discard_unseen"],
+        },
+      ]);
+      expect(r.status).toBe("saved");
+      expect(r.ops[0].fields.note.result).toBe("applied");
+    },
+    T,
+  );
+
+  it(
+    "an op both replacing a cut value and high impact is refused before the high-impact step",
+    async () => {
+      // A long bio from 11-01, and a later recorded change from 11-20, written whole (HTTP).
+      const e = await w(
+        [
+          {
+            intent: "update",
+            table: "people",
+            entity_key: { name: "ann" },
+            set: { bio: LONG },
+            valid_from: "2026-11-01",
+          },
+        ],
+        null,
+      );
+      const entity = e.ops[0].target.entity as string;
+      const later = await w(
+        [
+          {
+            intent: "update",
+            table: "people",
+            entity,
+            ver: e.ops[0].ver,
+            set: { bio: "later" },
+            valid_from: "2026-11-20",
+          },
+        ],
+        null,
+      );
+      // From 11-03 with no end: it replaces the long value and erases the 11-20 change.
+      const op = {
+        intent: "update",
+        table: "people",
+        entity,
+        ver: later.ops[0].ver,
+        set: { bio: CUT },
+        valid_from: "2026-11-03",
+        valid_to: "open",
+      };
+      const before = await tail();
+      expect(await refused([op])).toEqual({
+        code: "partially_shown",
+        param: "ops/0/set/bio",
+        field: "bio",
+        target: { table: "home.people", entity },
+        length: LONG.length,
+        shown: SHOWN,
+      });
+      expect(await tail()).toBe(before);
+      expect(((await pending(s.store, ctx(null), {})) as Any).items).toEqual([]);
+      // The same op without the limit is high impact: it awaits confirmation.
+      const control = await w([op], null);
+      expect(control.status).toBe("pending");
+      expect(control.pending?.[0]?.type).toBe("awaiting_confirmation");
+    },
+    T,
+  );
+
+  it(
+    "a refused op rejects the whole request: the op before it is not applied",
+    async () => {
+      const { row, ver } = await longNote();
+      const other = await longNote("short");
+      const before = await tail();
+      expect(
+        await refused([
+          {
+            intent: "update",
+            table: "notes",
+            row: other.row,
+            ver: other.ver,
+            set: { title: "changed" },
+          },
+          { intent: "update", table: "notes", row, ver, set: { note: CUT } },
+        ]),
+      ).toEqual({ ...refusal(row), param: "ops/1/set/note" });
+      expect(await tail()).toBe(before);
+      // The first op's row as it was: its title and its ver.
+      const read = (await query(s.store, ctx(null), { table: "home.notes" })) as Any;
+      const first = read.rows.find((x: Any) => x.row === other.row);
+      expect([first.values.title, first.ver]).toEqual(["dinner", other.ver]);
     },
     T,
   );
