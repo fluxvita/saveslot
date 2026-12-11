@@ -2664,6 +2664,47 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  it.runIf(isState)(
+    "a corroboration a sources_changed deletion made give the value meets a stale write starting with it by the default-end rule (fixed sample)",
+    async () => {
+      // #10 0 from 09-01 (S10); #20 1 from 10-01 to the next change (S20); #30 1 from 10-01 to the
+      // next change (S30), its evidence pointed at: a corroboration; #40 5 from 12-01 to the next change (S40). Deleting
+      // S20 swaps the giver only (`sources_changed`): no refusal, and the replay judges #30 again, now
+      // giving 1 from 10-01. A write with #20's version sets x from 10-01 to the next change: #30,
+      // laid over its record, is its L, and both have the default end and start together; #30
+      // changed the value there from 0 to 1, not x: a conflict (09-references-conflict-sync «冲突判据»,
+      // the row for both with a default end). The reference evaluator agrees (`checkSample`).
+      const write = (
+        op: number,
+        value: string,
+        from: string,
+        to: "next_change" | "open",
+        explicit = false,
+      ) => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen: op - 10,
+        valid: { from: { mode: "given", value: from }, to: { mode: to } },
+        fields: { f2: { value, sources: [`S${op}`], ...(explicit ? { explicit: true } : {}) } },
+        acknowledge: ["overwrite"],
+      });
+      const sent = await checkSample(
+        [
+          write(10, "0", "2026-09-01", "open"),
+          write(20, "1", "2026-10-01", "next_change"),
+          write(30, "1", "2026-10-01", "next_change", true),
+          write(40, "5", "2026-12-01", "next_change"),
+        ] as unknown as Op[],
+        [] as never,
+        [1],
+        0,
+        [{ ver: 1, fields: ["f2"], value: "x", from: "2026-10-01", to: "next_change" }],
+      );
+      expect(sent.map((x) => [x.ver, x.results["f2"]])).toEqual([[20, ["candidate"]]]);
+    },
+  );
+
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     const stats = () => {
       if (process.env["DELETE_LOG_STATS"])
