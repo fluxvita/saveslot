@@ -600,7 +600,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot deletion cancel <pi_…>` | `resolve`（`deletion` · `cancel`） | `--yes` | 撤回结果：退回原状态的写入、恢复的事项、新 `ver`；（后续：被重新判定的候选及各自的结果，`rejudged`） | P3 |
 | `saveslot deletion status <pi_…>` | `pending`（详情，`deletion`） | — | 宽限期到期时刻、每处的状态（逻辑删除 → 物理删除 → 残留清理 → 备份失效日期）；到期后仍可查 | P3 |
 
-这一版尚未提供 `saveslot delete status`（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。
+这一版尚未提供 `saveslot deletion status`（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。
 
 撤销一行不是删除，是一次业务写入，由 Agent 用 `revoke` 做。
 
