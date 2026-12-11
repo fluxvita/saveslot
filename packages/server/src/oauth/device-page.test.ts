@@ -646,6 +646,64 @@ describe("use another account", () => {
   );
 
   it(
+    "refused without the form's own good token: none (403), used, or the authorization page's (400); no login ended",
+    async () => {
+      loginsEnded = [];
+      expect((await post(0, { user_code: "", decision: "switch" })).status).toBe(403);
+      const token = await formToken(await getPage(0));
+      expect((await post(0, { form_token: token, user_code: "", decision: "switch" })).status).toBe(
+        200,
+      );
+      loginsEnded = [];
+      const used = await post(0, { form_token: token, user_code: "", decision: "switch" });
+      expect(used.status).toBe(400);
+      // The authorization page's token, of the same login: bound to that page, not this one.
+      const authorize = new URLSearchParams({
+        client_id: "saveslot-cli",
+        redirect_uri: "http://127.0.0.1:49152/callback",
+        response_type: "code",
+        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        code_challenge_method: "S256",
+        state: "st-1",
+      });
+      const consent = await fetch(`${base}/oauth/authorize?${authorize}`, {
+        headers: { cookie: "sid=s-1" },
+        redirect: "manual",
+      });
+      expect(consent.status).toBe(200);
+      const theirs = await formToken(consent);
+      const crossed = await post(1, { form_token: theirs, user_code: "", decision: "switch" });
+      expect(crossed.status).toBe(400);
+      expect(loginsEnded).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "an answer does not read prompt=login from the address: an approval with it approves",
+    async () => {
+      const d = await startDevice();
+      const token = await formToken(await getPage(0));
+      loginsBegun = [];
+      const r = await fetch(`${base}${VERIFY}?prompt=login`, {
+        method: "POST",
+        headers: { ...FORM, cookie: "sid=s-0" },
+        body: new URLSearchParams({
+          form_token: token,
+          user_code: d.user_code,
+          decision: "approve",
+        }).toString(),
+        redirect: "manual",
+      });
+      expect(r.status).toBe(200);
+      expect(loginsBegun).toEqual([]);
+      expect(loginsEnded).toEqual([]);
+      expect((await poll(d.device_code)).status).toBe(200);
+    },
+    T,
+  );
+
+  it(
     "GET with prompt=login: starts sign-in with promptLogin=true and strips prompt from returnTo",
     async () => {
       loginsBegun = [];
