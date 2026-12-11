@@ -233,21 +233,14 @@ export class PostgresBackend implements StorageBackend {
 
   /**
    * Whether the role may run `pg_switch_wal()` in `cell`'s maintenance database, where the clean-up
-   * runs it: asked once a process and kept (a grant supplied later counts from the next start). Not
-   * asked (the maintenance database not reached): not kept, and not counted as missing, since it is
-   * not known to be; the step itself is the guard, refused there for want of it
-   * (`PurgePermissionError`), failing otherwise and tried again.
+   * runs it, as the check at start found it (`residueGrants`), dropped at a refusal of the switch.
+   * Not known (no check at start, or one that failed, or dropped since): not counted as missing, and
+   * not asked here, so that opening a tenant never waits on the maintenance database; the step
+   * itself is the guard, refused there for want of it (`PurgePermissionError`), failing otherwise
+   * and tried again (02-architecture §7 «Physical erasure on time»).
    */
-  async #switchGrantedIn(cellName: string, cell: PostgresCell): Promise<boolean> {
-    const known = this.#switchGranted.get(cellName);
-    if (known !== undefined) return known;
-    try {
-      const r = await this.#onMaintenance(cell, residueGrantsOf);
-      this.#switchGranted.set(cellName, r.pg_switch_wal === true);
-      return r.pg_switch_wal === true;
-    } catch {
-      return true;
-    }
+  #switchGrantedIn(cellName: string): boolean {
+    return this.#switchGranted.get(cellName) ?? true;
   }
 
   /**
@@ -436,7 +429,7 @@ export class PostgresBackend implements StorageBackend {
         formatVersion,
         residueMode: modeOf({
           ...(await residueGrantsOf(conn)),
-          pg_switch_wal: await this.#switchGrantedIn(tenant.cell, cell),
+          pg_switch_wal: this.#switchGrantedIn(tenant.cell),
         }),
         purgeSnapshotWaitMs: this.#purgeSnapshotWaitMs,
         purgeLockWaitMs: this.#purgeLockWaitMs,

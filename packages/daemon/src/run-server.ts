@@ -396,7 +396,7 @@ export function withGrant(
   if (!(fields["missing"]?.split(",") ?? []).includes("pg_switch_wal")) return fields;
   return {
     ...fields,
-    grant: `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${config.cell.user}`,
+    grant: `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO "${config.cell.user}"`,
     in: config.cell.maintenanceDatabase ?? "postgres",
   };
 }
@@ -692,8 +692,12 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // The residue clean-up's grants on the cell's instance, checked once at start on its
     // maintenance database (02-architecture §7 «Privileges residue cleanup needs on PostgreSQL»):
     // any missing, a warning; the server starts all the same. Not asked: not warned of.
-    if (cellStorage instanceof PostgresBackend) {
-      const missing = await cellStorage.residueGrants(config.cellName).catch(() => undefined);
+    // Any backend that can be asked (the PostgreSQL one; a test's own may stand in for it).
+    const asked = cellStorage as {
+      residueGrants?: (cell: string) => Promise<readonly string[]>;
+    };
+    if (typeof asked.residueGrants === "function") {
+      const missing = await asked.residueGrants(config.cellName).catch(() => undefined);
       if (missing !== undefined && missing.length > 0) {
         warn("residue_cleanup_unavailable", withGrant({ missing: missing.join(",") }, config));
       }

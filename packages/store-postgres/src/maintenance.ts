@@ -8,8 +8,10 @@
 // A creation is waited for by a request: one waiting more than MAINTENANCE_WAIT_MS is refused with
 // `maintenance_busy`, a retry later. A drop is waited for by no one (it comes after an import's
 // answer, or on a tenant's opening, which goes on without it when it fails): it waits its turn. The
-// residue clean-up's `pg_switch_wal()` and the check of its grant take the drop's turn too, each for
-// one statement: nothing a request waits for, so the same unbounded wait.
+// residue clean-up's `pg_switch_wal()` and the server's check at start of the clean-up's grants take
+// the drop's turn too, each for one statement: the clean-up runs apart from any request, and the
+// check before the server serves, so no request waits on them either (opening a tenant reads what
+// the check found, and never comes here).
 
 import { PostgresStoreError } from "./errors.ts";
 
