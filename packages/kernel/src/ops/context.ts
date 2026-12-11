@@ -76,6 +76,13 @@ export interface OpsContext {
   /** The current time, taken at the entry; the kernel does not read a clock. */
   readonly now: Instant;
   readonly confirmation: Confirmation | null;
+  /**
+   * How many characters (code points) of a long text value the calling surface shows, when it
+   * shows such values cut (MCP); absent where values are shown whole (HTTP, the CLI). A write that
+   * replaces a longer `text` value with one from the call is refused (04-contract «Replacing a
+   * text value the caller was shown only in part»).
+   */
+  readonly shown_chars?: number;
 }
 
 /**
@@ -216,7 +223,7 @@ function deepFreeze<T>(v: T): T {
  * {@link OpsContextError}.
  */
 export function createOpsContext(input: Json): OpsContext {
-  const o = exactKeys(input, "context", KEYS);
+  const o = exactKeys(input, "context", KEYS, ["shown_chars"]);
   const tenant = o["tenant"];
   if (!str(tenant) || !isId("tenant", tenant)) fail("tenant is not a tenant ID");
   const actor = o["actor"];
@@ -234,6 +241,9 @@ export function createOpsContext(input: Json): OpsContext {
   if (!isEventInteger(keyWindow)) fail("idempotency_key_window is not a non-negative integer");
   const now = o["now"];
   if (!str(now) || !isInstant(now)) fail("now is not an instant");
+  const shown = o["shown_chars"];
+  if (shown !== undefined && (!isEventInteger(shown) || shown < 1))
+    fail("shown_chars is not a positive integer");
   return deepFreeze({
     tenant: tenant as TenantId,
     actor: actor as PrincipalId,
@@ -244,6 +254,7 @@ export function createOpsContext(input: Json): OpsContext {
     idempotency_key_window: keyWindow,
     now: now as Instant,
     confirmation: confirmation(o["confirmation"]),
+    ...(shown !== undefined ? { shown_chars: shown } : {}),
   });
 }
 

@@ -76,6 +76,13 @@ export type ChangedFields = ReadonlyMap<`${TableId}/${FieldId}` | `${TableId}/*`
 
 export type Intent = "insert" | "update" | "correct" | "revoke";
 
+/**
+ * A value of an op's `acknowledge` (04-contract-types §5.1 `WriteOp`): `overwrite`, a high-impact
+ * overwrite confirmed with the user; `discard_unseen`, a text value shown in part replaced, the rest
+ * dropped (04-contract «Replacing a text value the caller was shown only in part»).
+ */
+export type Acknowledgement = "overwrite" | "discard_unseen";
+
 export type NormalizedTarget =
   | { readonly kind: "new" }
   | { readonly kind: "row"; readonly row: RowId }
@@ -148,8 +155,8 @@ export interface NormalizedOp {
   /** State tables only. `now` carries no value: the caller takes it from the input. */
   readonly valid?: ValidParam;
   readonly undo?: { readonly target: OpNumber; readonly includeLater: boolean };
-  /** As the caller wrote it: the values given, each known (`["overwrite"]` today). */
-  readonly acknowledge: readonly "overwrite"[];
+  /** As the caller wrote it: the values given, each known, in the order given. */
+  readonly acknowledge: readonly Acknowledgement[];
   /**
    * Request-level evidence segments this op refers to; absent = all of them, unless the op has
    * segments of its own (then none: 04-contract §3).
