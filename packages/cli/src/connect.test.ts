@@ -177,7 +177,7 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(r.out).toContain(TEXTS.connectFinishLead("claude-code"));
     expect(r.out).toContain("~/.claude/CLAUDE.md");
     expect(r.out).toContain("## saveslot");
-    expect(r.out).toContain("saveslot_catalog");
+    expect(r.out).toContain("slot_list");
     expect(r.out).toContain("only one copy remains");
     expect(r.out).not.toContain("optional: saveslot snippet");
     // The default instance can create slots: no hint of how to let it.
@@ -245,7 +245,7 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(generic.out).not.toContain("snippet");
     expect(generic.out).not.toContain("Next, send this");
     expect(generic.out).not.toContain("## saveslot");
-    expect(generic.out).not.toContain("saveslot_catalog");
+    expect(generic.out).not.toContain("slot_list");
     const http = await cli(["connect", "http", "--name", "h"], { entry: null });
     expect(http.code).toBe(0);
     expect(http.out).toContain(`  SAVESLOT_TOKEN=${NEW}\n`);
@@ -253,7 +253,7 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(http.out).not.toContain("snippet");
     expect(http.out).not.toContain("Next, send this");
     expect(http.out).not.toContain("## saveslot");
-    expect(http.out).not.toContain("saveslot_catalog");
+    expect(http.out).not.toContain("slot_list");
     for (const r of [cursor, generic, http]) {
       expect(occurrences(r.out, NEW)).toBe(1);
       expect(r.err).toBe(`${TEXTS.tokenOnce}\n`);
