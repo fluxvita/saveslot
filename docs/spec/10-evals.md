@@ -209,6 +209,7 @@ Matchers (appearing in `args`, `result` and `expect`):
 |---|---|
 | A scalar | Equal. Numbers are compared as numbers |
 | `$name` | Equal to the value taken by `bind` or `capture` |
+| `{$name}` inside a longer string | Replaced by the string bound under that name (a seed's text can carry a real ID, as in 7f); a name not bound yet, or bound to something that is not a string, fails the run |
 | `{in: […]}` | One of these |
 | `{present: true}` / `{absent: true}` | The key is present / absent |
 | `{quantity: {value, unit}}` | The quantities are equal (compared after converting to the same unit) |
