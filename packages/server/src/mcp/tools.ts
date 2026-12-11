@@ -556,7 +556,6 @@ export const TOOLS: readonly Tool[] = [
         fields: ["date", "note"],
         valid_from: "2026-11-01",
         limit: 5,
-        detail: "concise",
         task: "weekly-review",
       },
     ],
@@ -870,7 +869,8 @@ export const TOOLS: readonly Tool[] = [
     annotations: changes,
     examples: [
       {
-        table: "health.workouts",
+        // Its table is an example's, as slot_create's is: not a table to write to.
+        table: "example_slot.example_table",
         records: [{ key: { source_id: "w-1" }, set: { minutes: 30 } }],
         evidence: [{ kind: "tool_result", text: "workouts export, 1 record" }],
       },
@@ -984,14 +984,14 @@ export const TOOLS: readonly Tool[] = [
           timezone: "UTC",
           tables: [
             {
-              id: `t_${"1".repeat(16)}`,
+              id: "t1",
               name: "example_table",
               kind: "base",
               description: "an example: one row per happening",
               time: { type: "event", field: "day" },
               fields: [
                 {
-                  id: `f_${"1".repeat(16)}`,
+                  id: "f1",
                   name: "day",
                   type: "date",
                   required: true,
