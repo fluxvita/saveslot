@@ -16,7 +16,7 @@ English · [简体中文](README.zh-CN.md)
 
 **The open-source database all your AI agents share**
 
-Stop letting your agents guess on their own—query exact records with SQL over MCP, backed by original evidence and full change history.
+Your agents turn emails, documents, conversations and business data into structured records they can query with SQL and change like code in Git, with version history and rollback.
 
 ![One agent flags a duplicate order already in saveslot before writing; another agent queries that order and computes remaining stock across tables](docs/assets/readme-dual-agent-demo.png)
 
@@ -39,9 +39,20 @@ If your agent asks whether it may use saveslot's tools, allow it. The run is now
 
 ## Why saveslot
 
-- **Exact SQL, not fuzzy guesses.** Agents interpret what you say into structured writes; saveslot validates, stores, and queries them deterministically with SQL—calling no model on its core path.
-- **Shared across every agent.** One local-first database (embedded PGlite locally, PostgreSQL in server mode) shared by Claude Code, Codex, Cursor, Claude Desktop, VS Code, and your scripts.
-- **Full history, evidence, and explicit conflicts.** All state is derived from one append-only log. Every value keeps its timeline and source quote; conflicting updates are surfaced instead of silently clobbered.
+Ask three agents about the same thing and you get three answers: each keeps its own copy, some of it out of date, none of it saying where it came from. Give them one shared database and new problems appear: one agent overwrites what another has just written, a correction erases what the value used to be, and nothing tells you which agent wrote a value, or why.
+
+Databases and spreadsheets are built for people and for applications. saveslot is built for a different job: agents that make mistakes, keeping one person's records over years, several of them at once. That job needs four things a database does not do on its own.
+
+1. **Every value leads back to its evidence.** A write keeps where it came from (which conversation, which file, which outside system) together with the original text. "Why is this value what it is?" always has an answer, so a mistake an agent made can be checked and corrected. A database keeps the result, not the reason.
+2. **Two timelines: when something happened, and when saveslot learned it.** You changed jobs in March and told your agent in May. saveslot answers both "where did I work in March?" and "in April, where did saveslot think I worked?". An ordinary update overwrites the old value; Git keeps only when a change was committed. Keeping both timelines (the bitemporal model) is rare even among databases.
+3. **Many agents share one copy without overwriting each other.** A change to an existing record says which version of it the agent read. If someone else changed it in between, the change is not applied over theirs: it becomes a conflict, and you decide. A write with a large effect, such as one that erases earlier changes over a stretch of time, waits for your confirmation. In most databases and shared spreadsheets the last writer wins.
+4. **History is never rewritten, yet what you delete is really gone** (0.4.0). You delete by source: preview what it affects, confirm, and keep a grace period in which you can take it back. Then it is removed, including what is left behind in the database's files, and deleted again if a backup is restored. What you did not delete keeps its full history. Deleting something for good from Git's history is hard, and a database's delete often leaves copies in its files and backups.
+
+Underneath:
+
+- **Agents interpret, saveslot executes.** The model decides what you meant; saveslot validates, stores and queries deterministically with SQL, calling no model on its core path, so the same writes always give the same result.
+- **Stored text is marked untrusted when read out**, so instructions hidden in your data are less likely to steer the agent that reads them.
+- **Your data, not an app's.** One local-first database (embedded PGlite locally, PostgreSQL in server mode) shared by Claude Code, Codex, Cursor, Claude Desktop, VS Code and your scripts, which you can export and import whole.
 
 ```mermaid
 flowchart LR
@@ -56,16 +67,17 @@ flowchart LR
   L -- "export" --> E["Your data, as the log"]
 ```
 
-## How it fits with RAG and `MEMORY.md`
+## How it fits with RAG, `MEMORY.md` and a database
 
 saveslot complements vector memory and flat markdown notes rather than replacing them: use RAG for fuzzy recall, and use saveslot for structured facts that need exact math, cross-agent sharing, and auditability.
 
-| | Best at | Exact counts & SQL | Shared across agents | History & source evidence |
-|---|---|---|---|---|
-| Vector memory / RAG | Fuzzy semantic recall | No | Varies | Usually not |
-| `MEMORY.md` / flat files | Lightweight preferences & notes | No | Manual | No |
-| Conventional database | App-owned current state | Yes | App-specific | Not built in |
-| **saveslot** | **Structured facts & timelines** | **Yes** | **Yes (MCP + HTTP)** | **Every write** |
+| | Best at | Exact counts & SQL | Evidence for each value | When it happened and when it was learned | Several agents writing |
+|---|---|---|---|---|---|
+| Vector memory / RAG | Fuzzy semantic recall | No | Sometimes the source chunk | No | Varies |
+| `MEMORY.md` / flat files | Lightweight preferences & notes | No | No | No | Manual merging |
+| Conventional database | App-owned current state | Yes | Not built in | Rarely both | Last writer wins unless the app checks versions |
+| Spreadsheet-style database | Shared tables people edit | Partly | No | Edit history only | Last edit wins |
+| **saveslot** | **Structured facts & timelines** | **Yes** | **Every write, with the original text** | **Both, for any past moment** | **Version-checked; conflicts go to you** |
 
 ## Supported hosts
 
