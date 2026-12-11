@@ -233,8 +233,10 @@ export class PostgresBackend implements StorageBackend {
 
   /**
    * Whether the role may run `pg_switch_wal()` in `cell`'s maintenance database, where the clean-up
-   * runs it: asked once a process and kept (a grant supplied later counts from the next start), not
-   * kept when it could not be asked, which counts as not granted for this open.
+   * runs it: asked once a process and kept (a grant supplied later counts from the next start). Not
+   * asked (the maintenance database not reached): not kept, and not counted as missing, since it is
+   * not known to be; the step itself is the guard, refused there for want of it
+   * (`PurgePermissionError`), failing otherwise and tried again.
    */
   async #switchGrantedIn(cellName: string, cell: PostgresCell): Promise<boolean> {
     const known = this.#switchGranted.get(cellName);
@@ -244,7 +246,7 @@ export class PostgresBackend implements StorageBackend {
       this.#switchGranted.set(cellName, r.pg_switch_wal === true);
       return r.pg_switch_wal === true;
     } catch {
-      return false;
+      return true;
     }
   }
 
@@ -268,7 +270,8 @@ export class PostgresBackend implements StorageBackend {
   /**
    * `fn` on a connection to `cell`'s maintenance database, made for it and ended after, in the
    * process's turn at dropping databases (./maintenance.ts): within the connection budget (06-cli
-   * §4.1), and never holding back a creation, which a request waits for.
+   * §4.1), and never holding back a creation, which a request waits for. Held for one statement;
+   * it may wait behind a drop's checkpoint.
    */
   #onMaintenance<T>(cell: PostgresCell, fn: (c: Connection) => Promise<T>): Promise<T> {
     return withDropTurn(async () => {

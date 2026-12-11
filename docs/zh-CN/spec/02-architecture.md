@@ -579,7 +579,7 @@ PGlite 是单用户模式，没有别的会话，没有第 1、4 步。
 - 语句清单固定在存储后端里，不接受外部 SQL；全部语句幂等，中途崩溃或没成都从头重做。两条语句之间插进来的写入不影响：进度按墓碑位置记，新写入里没有已删的原文。
 - 代价（10 万行的租户，macOS）：PostgreSQL 约 0.3 s、PGlite 约 0.5 s；清理期间一条写入最长等 PostgreSQL 约 10 ms、PGlite 约 50 ms（PGlite 上写入与清理同一个队列，最多等一条语句）。
 - **拿不到下一节的权限时**（典型是托管的 PostgreSQL 服务）：不做原地清理，这个租户的残留留在库的文件里（预写日志、空闲页、旧的统计行），直到授权补齐之后的下一次清理。清理一开头就拒绝（`purge_permission`，在任何一步之前，一张表也不重写），拒绝与服务日志的 `residue_cleanup_not_done` 带着缺的每一项（`missing`），不报成功；同一次打开里不再试。删除回执与删除事项详情的 `states` 里，这样的部署从确认起就列出 `residue` 这一处：`retained`、`since` 为确认的时刻、不带 `due`、带 `missing`（[`04-contract-types.md`](04-contract-types.md) §4.8 `DeletionState`），用户在确认删除时就知道这里清不掉残留；能原地清理的部署，执行之后、清完之前才列，清完就不再列。本机模式的 `saveslot status` 与 `saveslot doctor` 经 `/health` 的 `residue` 写明没清、缺的是哪一项（[`06-cli.md`](06-cli.md)）。另一种做法是重建（同实例新库重放日志，能保证到哪一步、代价与回执的说法见决定稿 [`residue-cleanup-managed-postgres.md`](../process/decisions/residue-cleanup-managed-postgres.md)），不在本节的做法之内（[`07-scope-v1.md`](07-scope-v1.md) 风险 7）。
-- **启动时核对**（PostgreSQL）：`server start` 在 cell 的维护库上把下一节的各项授权与实例的 `wal_recycle` 核一次，缺了就警告（§9 `residue_cleanup_unavailable`），照常启动；每次打开租户时再核对连接角色有没有下一节的各项授权（`pg_switch_wal()` 在维护库里，一个进程查一次）、实例的 `wal_recycle` 是不是 `off`；都具备才做原地清理，缺任何一项就不做；核对的结果（`residueMode`：原地，或者不是、缺的是哪几项）由存储端口给出，宿主读得到。PGlite 上总是原地清理。
+- **启动时核对**（PostgreSQL）：`server start` 在 cell 的维护库上把下一节的各项授权与实例的 `wal_recycle` 核一次，缺了就警告（§9 `residue_cleanup_unavailable`），照常启动；每次打开租户时再核对连接角色有没有下一节的各项授权（`pg_switch_wal()` 在维护库里，一个进程查一次；在那里问不到时不算缺，由切换日志段那一步自己被拒或出错）、实例的 `wal_recycle` 是不是 `off`；都具备才做原地清理，缺任何一项就不做；核对的结果（`residueMode`：原地，或者不是、缺的是哪几项）由存储端口给出，宿主读得到。PGlite 上总是原地清理。
 - 不处理的：文件删除后留在文件系统空闲块或固态硬盘上的旧数据，删除回执如实说明。
 
 ### 残留清理在 PostgreSQL 上需要的权限
