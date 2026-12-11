@@ -38,8 +38,11 @@ import {
   resolveCredential,
   resolveProfileCredential,
   type TimelineResult,
+  ToolArgumentError,
   TransportError,
   useProfile,
+  type WriteToolName,
+  writeToolCall,
 } from "@fluxvita/saveslot-client";
 import {
   APPLIES,
@@ -61,7 +64,7 @@ import {
   runHostCommand,
   writes,
 } from "./connect.ts";
-import { describeError, exitOf, timezoneHint } from "./errors.ts";
+import { describeError, timezoneHint } from "./errors.ts";
 import { logVerified, readsList, verifyFound } from "./render/admin.ts";
 import { channelsText } from "./render/channels.ts";
 import {
@@ -113,6 +116,7 @@ import {
   untrusted,
   words,
 } from "./render/text.ts";
+import { writeReceipt } from "./render/writes.ts";
 import { TEMPLATES, templateDocument } from "./templates.ts";
 import { type Static, TEXTS } from "./texts.ts";
 
@@ -1443,11 +1447,12 @@ async function readStdin(): Promise<string> {
 
 /**
  * `saveslot record write | undo | upsert --args '<json>' | --args -` (06 §2 «What it does not
- * do», §4.7): the MCP tool's arguments as they are, given to that very tool on this service, so
- * that the arguments, their checks and the receipt's text are the tool's. Only with a connection
- * instance's token (06 §2): the writer is that instance.
+ * do», §4.7): the MCP tool's arguments, turned into the contract's `write` by the same code as the
+ * tool's (the contract package's `writeToolCall`), so they are exactly the tool's; sent through the
+ * client over HTTP. The receipt in the CLI's words; an error names the parameter as the tool
+ * does. Only with a connection instance's token (06 §2): the writer is that instance.
  */
-const writeCommand = (tool: "record_write" | "record_undo" | "record_upsert"): Command => ({
+const writeCommand = (tool: WriteToolName): Command => ({
   ...command(["args"], async (o, client, io) => {
     if (o.args.length > 0) throw new UsageError(TEXTS.argsMissing);
     const given = ownString(o, "args");
@@ -1461,15 +1466,34 @@ const writeCommand = (tool: "record_write" | "record_undo" | "record_upsert"): C
     }
     if (args === null || typeof args !== "object" || Array.isArray(args))
       throw new UsageError(TEXTS.argsBad);
-    const r = await (await client()).toolCall(tool, args as Record<string, unknown>);
-    // A refusal's text begins, after the line about the tags, with `Refused: <code>` (05 §7).
-    const code = /^Refused: ([a-z_]+)/m.exec(r.text)?.[1];
-    return {
-      json: { text: r.text, is_error: r.isError },
-      lines: [],
-      plain: r.text,
-      exit: r.isError ? exitOf(code ?? "invalid_argument", undefined) : 0,
-    };
+    let call: ReturnType<typeof writeToolCall>;
+    try {
+      call = writeToolCall(tool, args as Record<string, unknown>);
+    } catch (e) {
+      // Refused as the tool refuses it: the contract's error, as the service would give it.
+      if (e instanceof ToolArgumentError)
+        throw new ContractCallError(400, {
+          code: "invalid_argument",
+          message: e.message,
+          ...e.details,
+        });
+      throw e;
+    }
+    const { params, paramOf, task, idempotencyKey } = call;
+    try {
+      const r = await (await client()).write({
+        ...params,
+        ...(typeof task === "string" ? { task } : {}),
+        ...(typeof idempotencyKey === "string" ? { idempotency_key: idempotencyKey } : {}),
+      });
+      return { json: r, lines: writeReceipt(r) };
+    } catch (e) {
+      // The parameter as the tool names it (`ops/0/revert/undo` is `undo`).
+      const param = e instanceof ContractCallError ? e.body["param"] : undefined;
+      if (e instanceof ContractCallError && typeof param === "string" && paramOf !== undefined)
+        throw new ContractCallError(e.status, { ...e.body, param: paramOf(param) });
+      throw e;
+    }
   }),
   who: "connection",
 });

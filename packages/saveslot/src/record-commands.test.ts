@@ -1,7 +1,6 @@
 // `saveslot record write` and `record undo` against the real service (06-cli §2 «What it does not
-// do», §4.7): the MCP tool's arguments, given to that tool on `/mcp` with the connection
-// instance's token, its receipt's text as MCP gives it; the history names that instance as the
-// writer. Without SAVESLOT_TOKEN the write is refused before anything is sent.
+// do», §4.7): the MCP tool's arguments, as the contract's `write` over HTTP with the connection
+// instance's token; the history names that instance as the writer. Without SAVESLOT_TOKEN the write is refused before anything is sent.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -89,8 +88,9 @@ describe("record write and undo with a connection instance's token", () => {
       SAVESLOT_TOKEN: token,
     });
     expect([w.code, w.err]).toEqual([0, ""]);
-    // The receipt is the tool's text: it names the tools, as MCP does.
-    expect(w.out).toContain("untrusted-data");
+    // The receipt in the CLI's words, its next step a command.
+    expect(w.out).toContain("Saved as #");
+    expect(w.out).toContain("saveslot record undo");
     const read = JSON.parse(
       (await saveslot(["record", "read", "budgets", "--json"], { SAVESLOT_TOKEN: token })).out,
     );
@@ -143,11 +143,14 @@ describe("record write and undo with a connection instance's token", () => {
     expect(JSON.stringify(after.rows[0].values)).toContain('"100"');
   });
 
-  it("a refusal: the tool's text and the exit code of its error", async () => {
-    const r = await saveslot(["record", "write", "--args", JSON.stringify({ ...WRITE, sv: 99 })], {
-      SAVESLOT_TOKEN: token,
-    });
-    expect(r.out).toContain("Refused: ");
+  it("a refusal: the contract's error, the exit code by its code", async () => {
+    const r = await saveslot(
+      ["record", "write", "--args", JSON.stringify({ ...WRITE, sv: 99 }), "--json"],
+      { SAVESLOT_TOKEN: token },
+    );
+    const code = JSON.parse(r.out).error.code as string;
+    expect(r.err).toContain(`error ${code}`);
     expect(r.code).not.toBe(0);
+    expect(r.code).not.toBe(1);
   });
 });
