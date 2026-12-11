@@ -6,15 +6,28 @@
 // by a deletion in the current deleted set, or cleared by one carried out), the field counts as
 // changed whole. Only identities and intervals leave this module: the values compared stay inside.
 
-import type { CompiledBaseTable, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import type {
+  CompiledBaseTable,
+  FieldId,
+  FieldValue,
+  OpNumber,
+} from "@fluxvita/saveslot-contract-core";
+import { storedValid } from "../apply/write-base.ts";
 import { sameValue } from "../delta/same-value.ts";
 import { stateAt } from "../delta/state.ts";
 import type { TargetState } from "../delta/types.ts";
-import type { ExternalChange } from "../judge/model.ts";
+import { stateFromRecord } from "../judge/judge.ts";
+import type {
+  ExternalChange,
+  ItemStatus,
+  OpRecord,
+  RecordedItem,
+  TableShape,
+} from "../judge/model.ts";
 import { decodeColumns } from "../request/index.ts";
 import { erasedStretches } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import type { Interval, IntervalSet } from "../time/interval.ts";
+import { type Interval, type IntervalSet, isNothing } from "../time/interval.ts";
 
 /** A field's value as the state shows it on a piece of business time; no value there is its own. */
 const GAP = "\u0000gap";
@@ -127,6 +140,78 @@ export async function deletionExternalChanges(
       for (const f of await untrusted(tx, seq, row)) changed.set(f, "whole");
     }
     out.push({ op: at as never, changed: changed as never, changedEntity: true });
+  }
+  return out;
+}
+
+/**
+ * The writes after operation `seen` and before `op` whose item a deletion's replay judged again so
+ * that it now changes the value in effect differently from its record (a corroboration that now
+ * gives the value, an interval given again), as L of the conflict criterion (09-references
+ * «冲突判据» ②: L's interval is the current resolved result of the item, the interval the replay of
+ * a later privacy deletion re-resolved for it when the log gave that last). The records judge
+ * works on hold each item as written; the source table (`base_sources`) holds its current status
+ * and interval. Where an item differs, the records with the current items laid over give, by
+ * operation, where it changed each field; judged as an explicit interval.
+ */
+export async function reresolvedChanges(
+  tx: ReadTx,
+  shape: TableShape,
+  row: string,
+  records: readonly OpRecord[],
+  seen: number,
+  op: number,
+): Promise<ExternalChange[]> {
+  const later = records.filter((r) => r.op > seen && r.op < op && "items" in r);
+  if (later.length === 0) return [];
+  const cur = await tx.query<{
+    event_seq: unknown;
+    field_id: string;
+    k: number;
+    status: string;
+    valid_from: string | null;
+    valid_to: string | null;
+  }>(
+    `SELECT event_seq, field_id, k, status, valid_from, valid_to FROM base_sources
+     WHERE row_id = $1 AND n = 0`,
+    [row],
+  );
+  if (cur.rows.length === 0) return [];
+  const now = new Map(
+    cur.rows.map((x) => [
+      `${Number(x.event_seq)}/${x.field_id}/${x.k}`,
+      { status: x.status as ItemStatus, valid: storedValid(x.valid_from, x.valid_to) },
+    ]),
+  );
+  const changedOps = new Set<number>();
+  const laid = records.map((r) => {
+    if (!later.includes(r)) return r;
+    const items = (r as { items: readonly RecordedItem[] }).items;
+    let differs = false;
+    const next = items.map((x) => {
+      const c = now.get(`${r.event}/${x.target}/${x.k}`);
+      if (c === undefined) return x;
+      if (c.status === x.status && JSON.stringify(c.valid) === JSON.stringify(x.valid)) return x;
+      // Only a change to how the item stands in effect: now applied, or applied over another interval.
+      if (c.status !== "applied") return x;
+      differs = true;
+      return { ...x, status: c.status, valid: c.valid };
+    });
+    if (!differs) return r;
+    changedOps.add(r.op);
+    return { ...r, items: next } as OpRecord;
+  });
+  if (changedOps.size === 0) return [];
+  const state = stateFromRecord(shape, laid);
+  const out: ExternalChange[] = [];
+  for (const m of [...changedOps].sort((a, b) => a - b)) {
+    const changed = new Map<FieldId, IntervalSet | "whole">();
+    for (const f of shape.fields) {
+      const c = state.changedBy(m as OpNumber, f);
+      if (!isNothing(c)) changed.set(f, c);
+    }
+    if (changed.size > 0)
+      out.push({ op: m as never, changed: changed as never, changedEntity: false });
   }
   return out;
 }
