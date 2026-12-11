@@ -62,7 +62,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 
 | 契约字段 | MCP | 理由 |
 |---|---|---|
-| `write` 的 op 级 `acknowledge` | **只暴露 `discard_unseen`** | `overwrite` 不暴露：高影响按写入结果判断，模型在写入之前看不到会被覆盖的段；一律走"待确认 → `pending_resolve`"，回执把被覆盖的段写清楚，方便模型转述给用户后再确认。`discard_unseen` 暴露：拒绝 `partially_shown` 已经告诉模型它没看到什么（存着的长度、显示了多少），这正是 `overwrite` 缺的；只在用户决定其余部分可以丢掉之后才带（第 3 节） |
+| `write` 的 op 级 `acknowledge` | **只暴露 `discard_unseen`**，在 `record_write` 的 op 上（带当前 `ver`）与 `record_upsert` 的记录上（按来源键的 op，不带 `ver`） | `overwrite` 不暴露：高影响按写入结果判断，模型在写入之前看不到会被覆盖的段；一律走"待确认 → `pending_resolve`"，回执把被覆盖的段写清楚，方便模型转述给用户后再确认。`discard_unseen` 暴露：拒绝 `partially_shown` 已经告诉模型它没看到什么（存着的长度、显示了多少），这正是 `overwrite` 缺的；只在用户决定其余部分可以丢掉之后才带（第 3 节） |
 | 证据段上的 `level` | **不暴露**，级别只由证据 `kind` 推出 | 级别只在字面命中时参与裁决，覆盖它在 MCP 侧几乎没有作用 |
 | `catalog` 的档，`history`、`sources` 的模式，`pending` 的列表与详情 | **拆成各自的工具**（第 1 节），没有 `level` 与 `mode` 参数：每个工具只收它那个档或模式用得上的参数 | 模式与参数配错是最常见的参数错误。拆开之后，一个参数在它所在的工具里总有意义，`mode_mismatch` 这类错误不再出现 |
 | `catalog`（`list`）的 `include_profiles` | **不暴露**：`slot_list` 不收它；这是上一行"每个工具只收它那一档用得上的参数"的例外 | 它是给客户端首页一次取全各表行数用的；这一版 MCP 工具不加参数，免得每个宿主的工具清单都变长。要不要给 agent，随目录工具下一次的设计再定 |
