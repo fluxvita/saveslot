@@ -17,6 +17,7 @@ import { join } from "node:path";
 import {
   CONFIRM_KEY_PURPOSE,
   Confirmations,
+  type ConfirmUrlOf,
   CursorKeys,
   type IdentityProvider,
   type IdentityRequest,
@@ -34,7 +35,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type OAuthTestBed, oauthTestBed } from "../../../service/src/oauth.fixture.ts";
 import { rowsSlot, userConfirms } from "../../../service/src/testing/confirm-item.fixture.ts";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
-import { renderStrict } from "../mcp/render.ts";
+import { inPersonOf } from "../mcp/handler.ts";
+import { renderError, renderStrict } from "../mcp/render.ts";
 import type { ConfirmationKindHandler } from "./confirm-kinds.ts";
 import { handleOAuth } from "./routes.ts";
 
@@ -113,29 +115,48 @@ const served = (): ServedTenant => ({
   },
 });
 /** Runs `operation` as `principal`, with the confirmation page's address as the server gives it. */
-// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
-async function run(principal: Principal, operation: Operation, body: object): Promise<any> {
+async function run(
+  principal: Principal,
+  operation: Operation,
+  body: object,
+  o: {
+    /** `local`: no issuer, as in local mode; `failing`: an issuer that fails. */
+    readonly issuer?: "local" | "failing";
+    readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
+  } = {},
+  // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+): Promise<any> {
   const tenant = served();
+  const failing: ConfirmUrlOf = async () => {
+    throw new Error("the control database is gone");
+  };
   return runOperation({
     tenant,
     cursors,
     operation,
     call: kernelCall({ principal, tenant, operation, body, now: clock, windows, cursors }),
-    warn: () => {},
-    confirmUrl: (c) =>
-      confirmations.issue(
-        {
-          tenant: c.tenant,
-          account: USER,
-          kind: "pending_item",
-          object: c.item,
-          version: c.itemVer,
-          issuer: c.issuer,
-        },
-        c.now,
-      ),
+    warn: o.warn ?? (() => {}),
+    ...(o.issuer === "local"
+      ? {}
+      : o.issuer === "failing"
+        ? { confirmUrl: failing }
+        : { confirmUrl: issuer }),
   });
 }
+
+/** The server's issuer of confirmation pages, bound to the tenant's owner. */
+const issuer: ConfirmUrlOf = (c) =>
+  confirmations.issue(
+    {
+      tenant: c.tenant,
+      account: USER,
+      kind: "pending_item",
+      object: c.item,
+      version: c.itemVer,
+      issuer: c.issuer,
+    },
+    c.now,
+  );
 
 beforeAll(async () => {
   bed = await oauthTestBed({
@@ -200,7 +221,7 @@ let minute = 0;
  * receipt, as A was given it.
  */
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
-async function anItem(): Promise<any> {
+async function anItem(o: Parameters<typeof run>[3] = {}): Promise<any> {
   clock = later(60 * ++minute);
   const a = await run(conn(A), "write", {
     sv: 1,
@@ -212,7 +233,12 @@ async function anItem(): Promise<any> {
     ops: [{ intent: "update", table: "rows", row, ver: a.ops[0].ver, set: { c: "y" } }],
   });
   await userConfirms(bed.tenant, TENANT, USER, clock);
-  return run(conn(A), "write", { sv: 1, ops: [{ table: "rows", row, revert: { undo: b.seq } }] });
+  return run(
+    conn(A),
+    "write",
+    { sv: 1, ops: [{ table: "rows", row, revert: { undo: b.seq } }] },
+    o,
+  );
 }
 
 const tokenOf = (url: string) => url.slice(`${EXT}/confirm/`.length);
@@ -272,23 +298,152 @@ describe("the address, in the item's detail and the write receipt", () => {
   );
 
   it(
-    "the MCP text hands the user the address: in the detail and in the undo's receipt",
+    "the MCP text of the undo's receipt and of the detail: the user confirms it themselves, why, and what this connection can still do",
     async () => {
       const u = await anItem();
+      const id = u.pending[0].id as string;
       const url = u.pending[0].confirm_url as string;
       const receipt = renderStrict("record_undo", u, new Date(clock));
+      expect(receipt).toContain(`awaits confirmation in ${id}`);
+      expect(receipt).toContain("it would remove values another writer wrote:");
+      expect(receipt).toContain(B);
       expect(receipt).toContain(
-        `This time the user has to confirm it themselves: tell them the above in this reply, and hand them this address to confirm it in their browser, signed in as themselves (valid 10 minutes, once): ${url}.`,
+        `This time the user has to confirm it themselves: tell them in this reply whose values it would remove (above, who wrote them and in which write), and hand them this address to confirm it in their browser, signed in as themselves (valid 10 minutes, once): ${url}. A confirm by you is refused; do not do it with their user session either. You can reject it yourself (pending_resolve ${id} reject), and the other writer's values then stay as they are.`,
       );
       expect(receipt).not.toContain("Once they agree: pending_resolve");
+      expect(receipt).not.toContain("no value read now changes");
       const detail = renderStrict(
         "pending_show",
-        await run(conn(A), "pending", { id: u.pending[0].id }),
+        await run(conn(A), "pending", { id }),
         new Date(clock),
       );
       expect(detail).toContain(
-        `Only the user in person can take confirm: tell them what it would remove, and hand them this address to do it in their browser, signed in as themselves (valid 10 minutes, once): ${url}.`,
+        `Only the user in person can take confirm: it would remove values another writer wrote. Tell them whose (above), and hand them this address to do it in their browser, signed in as themselves (valid 10 minutes, once): ${url}. Do not do it on their behalf; this connection can still reject it (pending_resolve ${id} reject).`,
       );
+    },
+    T,
+  );
+
+  it(
+    "locally (no issuer): the receipt and the detail hand the user the command",
+    async () => {
+      const u = await anItem({ issuer: "local" });
+      const id = u.pending[0].id as string;
+      expect(u.pending[0].confirm_url).toBeUndefined();
+      const receipt = renderStrict("record_undo", u, new Date(clock));
+      expect(receipt).toContain(`hand them the command: saveslot pending resolve ${id} confirm.`);
+      const detail = renderStrict(
+        "pending_show",
+        await run(conn(A), "pending", { id }, { issuer: "local" }),
+        new Date(clock),
+      );
+      expect(detail).toContain(`hand them the command: saveslot pending resolve ${id} confirm.`);
+      expect(detail).not.toContain("/confirm/");
+    },
+    T,
+  );
+
+  it(
+    "an address that cannot be issued: the write still answered with its receipt, without it; told",
+    async () => {
+      const told: string[] = [];
+      const u = await anItem({ issuer: "failing", warn: (e) => told.push(e) });
+      expect(u.pending[0]).toMatchObject({ reason: "other_writer" });
+      expect(u.pending[0].confirm_url).toBeUndefined();
+      expect(typeof u.seq).toBe("number");
+      expect(told).toEqual(["confirm_url_failed"]);
+      const d = await run(
+        conn(A),
+        "pending",
+        { id: u.pending[0].id },
+        {
+          issuer: "failing",
+          warn: (e) => told.push(e),
+        },
+      );
+      expect(d.user_session_only).toEqual(["confirm"]);
+      expect(d.confirm_url).toBeUndefined();
+      expect(told).toEqual(["confirm_url_failed", "confirm_url_failed"]);
+    },
+    T,
+  );
+
+  it(
+    "a confirm the connection may not take: the text names the item, the page's address, and what it can still do",
+    async () => {
+      const u = await anItem();
+      const id = u.pending[0].id as string;
+      const error = await run(conn(A), "resolve", {
+        id,
+        decision: "confirm",
+        item_ver: u.pending[0].item_ver,
+      }).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(error).toMatchObject({
+        code: "insufficient_scope",
+        detail: { required_scope: "user_session" },
+      });
+      const tenant = served();
+      const ctx = { cursors, windows, now: () => clock, warn: () => {}, confirmUrl: issuer };
+      const said = await inPersonOf(
+        { principal: conn(A), ctx: ctx as never, tenant },
+        error as never,
+        { id, decision: "confirm" },
+      );
+      expect(said).toEqual({
+        in_person: {
+          item: id,
+          decision: "confirm",
+          local: false,
+          type: "awaiting_confirmation",
+          confirm_url: u.pending[0].confirm_url,
+        },
+      });
+      const text = renderError({
+        code: "insufficient_scope",
+        message: "confirming this needs the user",
+        required_scope: "user_session",
+        ...said,
+      });
+      expect(text).toContain(
+        `Only the user in person can take confirm on ${id}: it would remove values another writer wrote. Tell them, and hand them this address to do it in their browser, signed in as themselves (valid 10 minutes, once): ${u.pending[0].confirm_url}. Do not send it again, nor do it with their user session. This connection can still reject it (pending_resolve ${id} reject).`,
+      );
+      expect(text).not.toContain("the user can use a connection that may");
+      const local = renderError({
+        code: "insufficient_scope",
+        required_scope: "user_session",
+        in_person: { item: id, decision: "confirm", local: true },
+      });
+      expect(local).toContain(`hand them the command: saveslot pending resolve ${id} confirm.`);
+    },
+    T,
+  );
+
+  it(
+    "confirmation_mismatch: the item as it is now carries its address",
+    async () => {
+      const u = await anItem();
+      const id = u.pending[0].id as string;
+      // An item_ver of this item at an earlier operation: what was read is not what is there now.
+      const stale = String(u.pending[0].item_ver).replace(
+        /\.(\d+)\.(\d+)$/,
+        (_m, n, r) => `.${Number(n) - 1}.${r}`,
+      );
+      const error = (await run(conn(A), "resolve", {
+        id,
+        decision: "reject",
+        item_ver: stale,
+      }).then(
+        () => undefined,
+        (e: unknown) => e,
+      )) as { code: string; detail: Record<string, Record<string, unknown>> };
+      expect(error.code).toBe("confirmation_mismatch");
+      // As the detail gives it to this connection: confirm is the user's, not its.
+      expect(error.detail["current"]?.["decisions"]).toEqual(["reject"]);
+      expect(error.detail["current"]?.["user_session_only"]).toEqual(["confirm"]);
+      expect(error.detail["current"]?.["confirm_url"]).toBe(u.pending[0].confirm_url);
     },
     T,
   );
