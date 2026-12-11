@@ -1017,6 +1017,45 @@ describe("two pending deletions on the same row", () => {
 
 describe("the shapes this version refuses", () => {
   it(
+    "a write judged on a row no write creates any longer, in the grace period: the cancellation then refused, ops_after_deletion",
+    async () => {
+      // #10 45, a whole revoke at its version, 35 at #10's version (a candidate); #10's words
+      // deleted. No write creates the row any longer and items of it remain, so a write at #10's
+      // version is judged (03-deletion «撤回与宽限期»), not refused as gone. It is an operation on
+      // the row after the deletion: a cancellation of the deletion is then refused (07-scope
+      // «宽限期 24 小时、撤回（不核对事项版本）、宽限期内写入与重发»), the deletion still pending.
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        "lunch was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      const ver = r1.ops[0].ver;
+      await w([{ intent: "revoke", table: "lunches", row, ver }], "forget that lunch");
+      await w(
+        [{ intent: "correct", table: "lunches", row, ver, set: { amount: "35" } }],
+        "it was 35",
+      );
+      const receipt = await deleteWords("lunch was 45");
+      const before = await tail();
+      await w(
+        [{ intent: "correct", table: "lunches", row, ver, set: { amount: "1" } }],
+        "it was 1",
+      );
+      expect(await tail()).toBeGreaterThan(before);
+      const at = await tail();
+      const e = await thrown(() => cancel(receipt.deletion.id));
+      expect([e?.code, e?.detail?.reason, e?.detail?.kind]).toEqual([
+        "internal",
+        "not_implemented",
+        "ops_after_deletion",
+      ]);
+      expect(await tail()).toBe(at);
+      expect(await registryState(receipt.deletion.id)).toBe("pending");
+    },
+    T,
+  );
+
+  it(
     "a write on an affected row after the deletion: ops_after_deletion, nothing appended",
     async () => {
       const { row } = await lunch();
