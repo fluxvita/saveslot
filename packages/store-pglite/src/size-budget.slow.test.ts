@@ -1,9 +1,10 @@
 // The disk a local store takes per row (#59): a guard against it growing, not a target. A fixed
 // load of personal data (five event tables, about 10,000 rows, in requests of 200 ops each with a
 // short user message as evidence, and two derived tables) is written into a new store, and the
-// database's growth over the load, divided by the rows, must stay under BYTES_PER_ROW. Measured at
-// about 5.9 KB a row (#59, 33,800 rows of the same shape); the bound leaves a tenth over that.
-// Lower it when a change makes the store smaller. The WAL is not counted: it is bounded on its own
+// database's growth over the load, divided by the rows, must stay under BYTES_PER_ROW. In storage
+// format 6 this load takes about 5,560 bytes a row (about 5.9 KB in format 5: #59, 33,800 rows of the
+// same shape); the bound leaves about a tenth over that. Lower it when a change makes the store
+// smaller. The WAL is not counted: it is bounded on its own
 // (`max_wal_size`, durability.ts).
 //
 // About 50 s: a `.slow.test.ts`, run by `test:prop` (the property tests' job), not by `test:unit`.
@@ -16,7 +17,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
 /** The bound, in bytes per row. */
-const BYTES_PER_ROW = 6_656; // 6.5 KiB
+const BYTES_PER_ROW = 6_144; // 6 KiB
 
 const T = 600_000;
 const TENANT = `tn_${"5".repeat(26)}`;
