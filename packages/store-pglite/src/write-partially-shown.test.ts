@@ -290,6 +290,19 @@ describe("a write replacing a text value shown in part", () => {
           { intent: "update", table: "meals", external_key: key, set: { note: CUT } },
         ]),
       ).toEqual({ ...refusal(row), target: { table: "home.meals", row } });
+      // An op by external key carries no ver: the acknowledgement is valid without one
+      // (04-contract «Replacing a text value the caller was shown only in part»).
+      const r = await w([
+        {
+          intent: "update",
+          table: "meals",
+          external_key: key,
+          set: { note: CUT },
+          acknowledge: ["discard_unseen"],
+        },
+      ]);
+      expect(r.status).toBe("saved");
+      expect(r.ops[0].target.row).toBe(row);
     },
     T,
   );

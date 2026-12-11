@@ -3022,14 +3022,18 @@ async function writeIn(
     // A text value the caller was shown only in part, replaced by one from the call (04-contract
     // «Replacing a text value the caller was shown only in part»): refused whole, after `ver` and
     // the op's other checks of the state, before judging (and so before high impact), unless the
-    // op acknowledges dropping the rest with the explicit current `ver`. Not an undo (it carries
-    // no text of the caller's), not a row or entity created here (it replaces nothing).
+    // op acknowledges dropping the rest with the explicit current `ver` (an op by external key
+    // carries none: without it). Not an undo (it carries no text of the caller's), not a row or
+    // entity created here (it replaces nothing).
     if (
       input.shownChars !== undefined &&
       o.kind === "write" &&
       !isNew &&
       !work.createdHere &&
-      !(o.acknowledge.includes("discard_unseen") && seenExplicit && seenCurrent)
+      !(
+        o.acknowledge.includes("discard_unseen") &&
+        (external !== undefined || (seenExplicit && seenCurrent))
+      )
     ) {
       let cut: ReturnType<typeof partlyShown>;
       try {
