@@ -87,6 +87,10 @@ export type RequestOptions = Destination & {
   readonly task?: string;
   /** `Idempotency-Key` (04-contract-types §1.7 `idempotency_key`). */
   readonly idempotencyKey?: string;
+  /** What the answer may be (`Accept`); JSON when not given. */
+  readonly accept?: string;
+  /** `MCP-Protocol-Version`, for a request to `/mcp` (05-surfaces «Protocol and transport»). */
+  readonly mcpProtocolVersion?: string;
   /**
    * Milliseconds from the call until the whole answer is in, after which the request is given up
    * (default 60 s). A total limit: an answer that keeps trickling in does not extend it.
@@ -236,7 +240,10 @@ function prepare(o: RequestOptions): {
     }
     body = Buffer.from(text, "utf8");
   }
-  const headers: Record<string, string> = { accept: "application/json" };
+  const headers: Record<string, string> = { accept: o.accept ?? "application/json" };
+  if (o.mcpProtocolVersion !== undefined) {
+    headers["mcp-protocol-version"] = textHeaderValue("mcp_protocol_version", o.mcpProtocolVersion);
+  }
   if (o.token !== undefined) headers["authorization"] = `Bearer ${tokenValue(o.token)}`;
   if (o.task !== undefined) headers["x-task-id"] = textHeaderValue("task", o.task);
   if (o.idempotencyKey !== undefined) {

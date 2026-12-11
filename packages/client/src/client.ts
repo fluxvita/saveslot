@@ -74,6 +74,7 @@ import {
   ContractCallError,
   type Destination,
   encode,
+  MAX_ANSWER_BYTES,
   type RequestOptions,
   request,
   requestStream,
@@ -204,7 +205,26 @@ export interface Client {
    * the way is not sent whole: the request is destroyed, and its error is thrown.
    */
   import(body: AsyncIterable<Uint8Array>, p?: { task?: string }): Promise<ImportResult>;
+  /** The channels of linked tables (04-contract `channels.list`): the account's. */
+  channels(p?: { task?: string }): Promise<Record<string, unknown>>;
+  /** One channel's tables (04-contract `channels.tables`). */
+  channelTables(p: { channel: string; task?: string }): Promise<Record<string, unknown>>;
+  /**
+   * One MCP tool called on this service's `/mcp` with these arguments (05-surfaces §1): its text
+   * result, and whether it is a refusal. For the CLI's commands that take a tool's arguments as
+   * they are (06-cli «What it does not do»), so that they are the tool's by construction.
+   */
+  toolCall(name: string, args: Readonly<Record<string, unknown>>): Promise<ToolCallResult>;
 }
+
+/** A tool's result as MCP gives it: one text; `isError` when the tool refused. */
+export interface ToolCallResult {
+  readonly text: string;
+  readonly isError: boolean;
+}
+
+/** The protocol version a tool call is made with: 2025-11-25, which needs no handshake first. */
+export const MCP_PROTOCOL_VERSION = "2025-11-25";
 
 export interface ExportStream {
   readonly manifest: ExportHeader;
@@ -215,7 +235,17 @@ export function createClient(o: ClientOptions): Client {
   let token = o.token;
   const destination = o.server !== undefined ? { server: o.server } : { socketPath: o.socketPath };
   const once = (
-    r: Pick<RequestOptions, "method" | "path" | "query" | "body" | "task" | "idempotencyKey">,
+    r: Pick<
+      RequestOptions,
+      | "method"
+      | "path"
+      | "query"
+      | "body"
+      | "task"
+      | "idempotencyKey"
+      | "accept"
+      | "mcpProtocolVersion"
+    >,
   ) =>
     request({
       ...destination,
@@ -224,7 +254,17 @@ export function createClient(o: ClientOptions): Client {
       ...r,
     });
   const send = async (
-    r: Pick<RequestOptions, "method" | "path" | "query" | "body" | "task" | "idempotencyKey">,
+    r: Pick<
+      RequestOptions,
+      | "method"
+      | "path"
+      | "query"
+      | "body"
+      | "task"
+      | "idempotencyKey"
+      | "accept"
+      | "mcpProtocolVersion"
+    >,
   ) => {
     try {
       return await once(r);
@@ -407,7 +447,84 @@ export function createClient(o: ClientOptions): Client {
         contentType: "application/x-ndjson",
         ...(p.task !== undefined ? { task: p.task } : {}),
       }) as Promise<ImportResult>,
+    channels: async (p = {}) => (await get("/v1/channels", p)) as Record<string, unknown>,
+    channelTables: async (p) => {
+      const { channel, ...rest } = p;
+      return (await get(`/v1/channels/${seg(channel)}/tables`, rest)) as Record<string, unknown>;
+    },
+    toolCall: async (name, args) => {
+      // The 2025-11-25 transport: the client accepts JSON and an event stream, and the stateless
+      // server answers one call in an event stream of one message.
+      const res = await requestStream({
+        ...destination,
+        token,
+        ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
+        method: "POST",
+        path: "/mcp",
+        body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+        accept: "application/json, text/event-stream",
+        mcpProtocolVersion: MCP_PROTOCOL_VERSION,
+      });
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const c of res) {
+        size += (c as Buffer).length;
+        if (size > MAX_ANSWER_BYTES) {
+          res.destroy();
+          throw new TransportError("bad_answer", "the answer is too large");
+        }
+        chunks.push(c as Buffer);
+      }
+      const text = Buffer.concat(chunks).toString("utf8");
+      const stream = String(res.headers["content-type"] ?? "").startsWith("text/event-stream");
+      return toolResultOf(stream ? eventOf(text) : parsed(text));
+    },
   };
+}
+
+/** JSON text, or a `bad_answer`. */
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new TransportError("bad_answer", "an answer that is not JSON");
+  }
+}
+
+/** The JSON-RPC answer in an event stream: the `data` of its message that answers the call. */
+function eventOf(text: string): unknown {
+  for (const event of text.split(/\r?\n\r?\n/)) {
+    const data = event
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).replace(/^ /, ""))
+      .join("\n");
+    if (data === "") continue;
+    const m = parsed(data) as { id?: unknown };
+    if (m !== null && typeof m === "object" && m.id === 1) return m;
+  }
+  throw new TransportError("bad_answer", "the event stream holds no answer to the call");
+}
+
+/** A `tools/call` answer as its text and whether it is a refusal; anything else is not one. */
+function toolResultOf(answer: unknown): ToolCallResult {
+  const a = (answer ?? {}) as Record<string, unknown>;
+  const error = a["error"] as { message?: unknown } | undefined;
+  if (error !== undefined) {
+    // A refusal of the protocol (the arguments are not the tool's, say): said as one.
+    return { text: `Refused: ${String(error.message ?? "the call")}`, isError: true };
+  }
+  const r = (a["result"] ?? {}) as { content?: unknown; isError?: unknown };
+  const content = Array.isArray(r.content) ? r.content : [];
+  const text = content
+    .filter(
+      (c): c is { type: "text"; text: string } => c?.type === "text" && typeof c.text === "string",
+    )
+    .map((c) => c.text)
+    .join("\n");
+  if (content.length === 0)
+    throw new TransportError("bad_answer", "a tool call's answer has no result");
+  return { text, isError: r.isError === true };
 }
 
 type Connection = ConnectionsUpdateResult;
