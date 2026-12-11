@@ -122,7 +122,7 @@ import { READABLE_CONTENT, rawContentOf, readableContentOf } from "../store/read
 import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/restore-point.ts";
 import type { ValueOut } from "../time/index.ts";
 import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
-import { deletionExternalChanges, rejudgedOf } from "./deletion-external.ts";
+import { deletionExternalChanges, rejudgedAtOrBefore, rejudgedOf } from "./deletion-external.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
 import { ownWriteInStretch, rowChangedAfter, stretchesOf, touchedIn } from "./erased-versions.ts";
@@ -2791,14 +2791,17 @@ async function writeIn(
     if (judgesMissed) {
       const changedBy = await deletionChanges(tx, id, seen, op);
       const ids = [...new Set(changedBy.map((x) => x.deletion))];
+      // So is one whose version seen has, at or before it, an item a pending deletion's replay
+      // judged again: the state it saw is judged from the records as written, not as re-judged.
       if (
         ids.length > 0 &&
-        (
+        ((
           await tx.query(
             "SELECT 1 FROM deletions WHERE id = ANY($1) AND state = 'executed' LIMIT 1",
             [ids] as never,
           )
-        ).rows.length > 0
+        ).rows.length > 0 ||
+          (await rejudgedAtOrBefore(tx, id, work.state.records, seen)))
       ) {
         throw new WriteError(
           "internal",

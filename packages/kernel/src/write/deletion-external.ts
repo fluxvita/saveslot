@@ -195,24 +195,7 @@ export async function rejudgedOf(
   op: number,
 ): Promise<{ records: OpRecord[]; ops: OpNumber[] } | undefined> {
   if (!records.some((r) => r.op > seen && r.op < op && "items" in r)) return undefined;
-  const cur = await tx.query<{
-    event_seq: unknown;
-    field_id: string;
-    k: number;
-    status: string;
-    valid_from: string | null;
-    valid_to: string | null;
-  }>(
-    `SELECT event_seq, field_id, k, status, valid_from, valid_to FROM base_sources
-     WHERE row_id = $1 AND n = 0`,
-    [row],
-  );
-  const now = new Map(
-    cur.rows.map((x) => [
-      `${Number(x.event_seq)}/${x.field_id}/${x.k}`,
-      { status: x.status as ItemStatus, valid: storedValid(x.valid_from, x.valid_to) },
-    ]),
-  );
+  const now = await currentItems(tx, row);
   const ops: OpNumber[] = [];
   const laid = records.map((r) => {
     if (!(r.op > seen && r.op < op && "items" in r)) return r;
@@ -229,4 +212,55 @@ export async function rejudgedOf(
     return { ...r, items } as OpRecord;
   });
   return ops.length === 0 ? undefined : { records: laid, ops };
+}
+
+/**
+ * Whether an item of an operation at or before `seen` stands in the source table otherwise than
+ * its record says (a deletion's replay judged it again: its status or its interval): judging a
+ * write that saw that version does not lay it over the state it saw, so such a write is refused
+ * (07-scope-v1 §3.4).
+ */
+export async function rejudgedAtOrBefore(
+  tx: ReadTx,
+  row: string,
+  records: readonly OpRecord[],
+  seen: number,
+): Promise<boolean> {
+  const before = records.filter((r) => r.op <= seen && "items" in r);
+  if (before.length === 0) return false;
+  const now = await currentItems(tx, row);
+  return before.some((r) =>
+    (r as { items: readonly RecordedItem[] }).items.some((x) => {
+      const c = now.get(`${r.event}/${x.target}/${x.k}`);
+      return (
+        c !== undefined &&
+        (c.status !== x.status || JSON.stringify(c.valid) !== JSON.stringify(x.valid))
+      );
+    }),
+  );
+}
+
+/** The items in effect on row `row` as the source table holds them, by `<event>/<target>/<k>`. */
+async function currentItems(
+  tx: ReadTx,
+  row: string,
+): Promise<Map<string, { status: ItemStatus; valid: IntervalSet }>> {
+  const cur = await tx.query<{
+    event_seq: unknown;
+    field_id: string;
+    k: number;
+    status: string;
+    valid_from: string | null;
+    valid_to: string | null;
+  }>(
+    `SELECT event_seq, field_id, k, status, valid_from, valid_to FROM base_sources
+     WHERE row_id = $1 AND n = 0`,
+    [row],
+  );
+  return new Map(
+    cur.rows.map((x) => [
+      `${Number(x.event_seq)}/${x.field_id}/${x.k}`,
+      { status: x.status as ItemStatus, valid: storedValid(x.valid_from, x.valid_to) },
+    ]),
+  );
 }
