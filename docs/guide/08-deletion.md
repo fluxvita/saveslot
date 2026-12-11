@@ -8,7 +8,7 @@ Write numbers follow chapter 2 (write #21 records the lunch, #25 corrects the lu
 
 > This chapter describes the complete design and marks on the spot what the first version does not do.
 >
-> **Privacy deletion in this version goes only as far as the preview and the confirmation**: both over HTTP, not yet through MCP or the command line<!-- #388 depends on #461, #463 -->; after the confirmation the deleted content can no longer be read, but cancelling in the grace period, physical erasure at expiry and re-applying deletions after a backup restore are not provided yet, and what this chapter says of them is the design ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).<!-- #388 depends on #329 B, C -->
+> **Privacy deletion in this version**: the preview, the confirmation, cancelling in the grace period and physical erasure at expiry are provided over HTTP, MCP and the command line; re-applying deletions after a backup restore is provided in server mode, and local mode has no restore flow yet. The cases this version refuses as a whole, and what it does not give yet, are in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.
 
 ## 1. First, tell them apart: three kinds of "deletion", and deletion is not correction
 

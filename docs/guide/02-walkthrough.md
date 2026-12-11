@@ -289,7 +289,7 @@ The "disputed" mark is removed, and the amount stays 35. The other two decisions
 
 ## Step 4: deleting a sentence
 
-> Of the privacy deletion covered in this step, this version provides the preview and the confirmation, over HTTP; cancelling within 24 hours and physical erasure at expiry are not provided yet, and a deletion cannot be made through MCP or the command line yet (section 7 of [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md)). The first three steps can all be followed along in this version.<!-- #388 depends on #329 B, C, #461, #463 -->
+> All four steps can be followed along in this version, the deletion of this step over HTTP, MCP or the command line; the cases in which this version refuses a deletion as a whole, and what it does not give yet, are in section 7 of [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md).
 
 saveslot has three kinds of "deletion", with different meanings:
 

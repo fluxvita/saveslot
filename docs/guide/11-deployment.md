@@ -65,7 +65,7 @@ An agent connects to saveslot through **MCP** (introduced in chapter 1: a genera
 | `saveslot_write`        | Write | Write: add, change, correct, revoke |
 | `saveslot_resolve`      | Write | Resolve one pending item |
 | `saveslot_schema_draft` | Write | Submit a schema draft: create a slot, change an existing slot's schema (which changes take effect in this version: chapter 9) |
-| `saveslot_delete`       | Write | Execute a deletion that has been previewed (not provided yet in this version; deletion is over HTTP)<!-- #388 depends on #461 --> |
+| `saveslot_delete`       | Write | Execute a deletion that has been previewed |
 
 The complete design has two more tools related to "re-extraction"; they come later, together with that feature.
 
@@ -205,7 +205,7 @@ Permissions are chosen when a connection is issued, and come in four kinds by ac
 | `saveslot.read` | All read operations, including the deletion preview | Every connection must have it |
 | `saveslot.write` | Writing; handling items related to writing | Given |
 | `saveslot.schema` | Submitting schema drafts; handling schema-change items | Given when issued on the command line; on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all, and the user unticks it if they will not give it |
-| `saveslot.delete` | Executing deletions; cancelling a deletion (cancelling not provided yet in this version)<!-- #388 depends on #329 B --> | Not given when issued on the command line, must be asked for explicitly; on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all |
+| `saveslot.delete` | Executing deletions; cancelling a deletion | Not given when issued on the command line, must be asked for explicitly; on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all |
 
 When issuing on the command line, adjust with `--scope`. There are two forms, which cannot be mixed:
 

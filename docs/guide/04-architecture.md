@@ -96,7 +96,7 @@ A few notes:
 - **The first version relaxes none of them.** A few have a narrower area of application because the feature is not turned on: K5 (the first version has no background jobs for large writes, so derived values are never behind, which is stricter than the full design), K8 (the first version does not do "a candidate with a higher source level takes effect automatically"; during a conflict it always keeps the current value), K10 (the correction-impact query in the first version does not cover reads of derived values), K11 (the first version has no "evidence deletion" and no deletion by row, so the rules that concern them are not triggered for now), K12 (the check of "replay the log from an empty database and compare row for row with the live tables" is called a **replay comparison**; the first version has no periodic background spot check, and the user has to run it manually).
 - Every invariant has a corresponding test; see chapter 12.
 
-> Three of them do not fully apply in this version: K6's "the switch is atomic and reads do not stop" holds only for switches that do not rebuild tables, because a switch that rebuilds tables is done in one write transaction and reads queue meanwhile; K11 goes only as far as the confirmation: deleted content can no longer be read, but it is not physically erased yet<!-- #388 depends on #329 C -->; and K12's replay comparison (`saveslot verify --replay`) is not wired in yet, so it cannot be run manually either. See [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.
+> Two of them do not fully apply in this version: K6's "the switch is atomic and reads do not stop" holds only for switches that do not rebuild tables, because a switch that rebuilds tables is done in one write transaction and reads queue meanwhile; and K12's replay comparison (`saveslot verify --replay`) is not wired in yet, so it cannot be run manually either. See [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.
 
 ## 4. The modules inside the kernel
 
@@ -363,8 +363,6 @@ If the status of this segment were `candidate` or `awaiting`, `apply` would not 
 A correspondence between two names: the physical name of a business table carries the schema version number (of the form `t_<table ID>_v<version>`), so when a table's structure changes, a new version of the table can be built next to it and then switched atomically once it is built. These physical names appear only inside the kernel; agents and SQL always use names like `expenses`.
 
 ### After the content is deleted
-
-> This subsection describes the design of privacy deletion; this version provides only the preview and the confirmation, and cancelling and physical erasure at expiry are not provided yet ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).<!-- #388 depends on #329 B, C -->
 
 Suppose `s_2` was later privacy-deleted and the deletion has come due (case one in chapter 2). The four events of this write become:
 

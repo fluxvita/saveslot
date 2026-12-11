@@ -50,7 +50,7 @@
 
 | 哪一块 | 包括什么 | 类型在哪里 |
 |---|---|---|
-| 隐私删除的其余部分 | 撤回删除（`deletion` 事项的 `cancel`）<!-- #388 依赖 #329 B -->；到期物理删除与只因它而有的状态（`deletion: {state: "removed"}`，回执里的 `states`）<!-- #388 依赖 #329 C -->；预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources`；MCP 的 `saveslot_delete`<!-- #388 依赖 #461、#463 --> | 4.7、5.4 |
+| 隐私删除的其余部分 | 回执里的 `states`；预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources`；`deletion` 事项的详情与它的 `overdue` | 4.7、5.4 |
 | 部分结构改动 | 改时区（`change_timezone`）与改时间字段（`change_time_field`） | 5.3 |
 | 对拍 | `log.reconcile`（内核里有实现，还没有接入接口） | 8.4 里 `log.reconcile` 的部分 |
 

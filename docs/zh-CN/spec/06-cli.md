@@ -572,8 +572,6 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 ### 4.6 删除
 
-这一版尚未提供本节的命令，删除的预览与确认经 HTTP 提供（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。<!-- #388 依赖 #463 -->
-
 | 命令 | 契约操作 | 关键参数 | 输出要点 | 出现于 |
 |---|---|---|---|---|
 | `saveslot delete --source <s_…>…` | `deletion_preview`（`kind: privacy`）→ 人确认 → `delete` | 可重复 `--source` | 预览全文、确认提示、删除回执（撤回期限与方法） | P3 |
@@ -581,6 +579,8 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | `saveslot delete apply <dc_…>` | `deletion_preview`（`{confirm}`：按这个 `dc_` 重出预览）→ 人确认 → `delete` | `--yes`（跳过展示与提问） | 预览全文、确认提示、删除回执 | P3 |
 | `saveslot delete cancel <pi_…>` | `resolve`（`deletion` · `cancel`） | `--yes` | 撤回结果：退回原状态的写入、恢复的事项、新 `ver`；（后续：被重新判定的候选及各自的结果，`rejudged`） | P3 |
 | `saveslot delete status <pi_…>` | `pending`（详情，`deletion`） | — | 宽限期到期时刻、每处的状态（逻辑删除 → 物理删除 → 残留清理 → 备份失效日期）；到期后仍可查 | P3 |
+
+这一版尚未提供 `saveslot delete status`（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。
 
 撤销一行不是删除，是一次业务写入，由 Agent 用 `revoke` 做。
 

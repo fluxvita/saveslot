@@ -625,8 +625,8 @@ describe("an item a cancellation put back, for the deletions and cancellations a
       const b = await deleteWords("lunch was 45");
       expect(await openItems()).toEqual([]);
       // Cancelling A would put C back open, and B, carried out, would clear its previous value,
-      // leaving C open without it: refused in this version (07-scope «Cancelling a deletion
-      // provided from 0.4.0 on»: `items_restored`), the item named.
+      // leaving C open without it: refused in this version (07-scope «Cancellations in this
+      // version»: `items_restored`), the item named.
       const at = await tail();
       const e = await thrown(() => cancel(a.deletion.id));
       expect([e?.code, e?.detail?.reason, e?.detail?.kind, e?.detail?.item]).toEqual([

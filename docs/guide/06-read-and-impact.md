@@ -8,7 +8,7 @@ The examples continue with the same ledger.
 
 > This chapter describes the full design; where the first version does not do something, it is marked on the spot.
 >
-> **Privacy deletion in this version goes only as far as the preview and the confirmation**: where this chapter speaks of deletion (the preview before a deletion, how deleted rows and values show in reads and flags), this version does so; where it speaks of what follows cancelling or physical erasure at expiry, it describes the design ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).<!-- #388 depends on #329 B, C --> This version also does not clean up read records yet (section 8).
+> This version does not clean up read records yet (section 8).
 
 ## 1. What reading is for: supplying data
 
@@ -134,7 +134,7 @@ Provenance is not expanded by default; when needed, trace back step by step to t
 
 ## 6. Source data: `sources`
 
-It lists, searches and reads source data, answering "how did I put it last time". Reading a piece of source data returns what data it produced; for a deleted one, only the deletion time and the reason code are returned, without content. The preview before a deletion is also started through it (chapter 8; over HTTP in this version, not yet through MCP or the command line)<!-- #388 depends on #461, #463 -->.
+It lists, searches and reads source data, answering "how did I put it last time". Reading a piece of source data returns what data it produced; for a deleted one, only the deletion time and the reason code are returned, without content. The preview before a deletion is also started through it (chapter 8).
 
 > The search in the first version is substring matching, with no full-text index.
 

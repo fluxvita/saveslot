@@ -564,8 +564,8 @@ export function cancellationItemEventsOf(input: {
     }
     // An item restored one of whose entries in use another pending deletion lists: carried out,
     // that deletion clears it and leaves the item open without it. Its entries would need giving
-    // again on the item restored, which this version does not do (07-scope «Cancelling a deletion
-    // provided from 0.4.0 on»).
+    // again on the item restored, which this version does not do (07-scope «Cancellations in this
+    // version»).
     if (entryBlocksInUse(id, input.events, x.dropped).some((b) => input.listed?.has(b) === true)) {
       throw notCancelled("restoring an item whose entries another pending deletion lists", {
         kind: "items_restored",

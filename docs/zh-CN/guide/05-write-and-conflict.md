@@ -10,7 +10,7 @@
 
 > 本章讲完整设计，第一版不做的地方当场标出。操作名与参数名以 [`../spec/04-contract.md`](../spec/04-contract.md) 和 [`../spec/04-contract-types.md`](../spec/04-contract-types.md) 为准。
 >
-> **这一版的隐私删除只做到预览与确认**：本章讲到隐私删除的地方（证据被删时值怎么样、删除后重判）在确认时就生效，讲到撤回与到期物理删除的是设计（[`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) 第 7 节）。<!-- #388 依赖 #329 B、C --> 另外，这一版经 MCP 接入时不收 op 自己的证据段、`evidence_by_field`、`source_ref` 和新建行的临时名 `as`，也不能处理"已标记"事项；这几样经 HTTP 和 CLI 可用。
+> 这一版经 MCP 接入时不收 op 自己的证据段、`evidence_by_field`、`source_ref` 和新建行的临时名 `as`，也不能处理"已标记"事项；这几样经 HTTP 和 CLI 可用。
 
 ## 1. 一次写入：Agent 填什么，saveslot 补什么
 

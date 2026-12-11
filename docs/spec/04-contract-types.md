@@ -50,7 +50,7 @@ This document writes out the complete design. Parameters, values and operations 
 
 | Which part | What it includes | Where the types are |
 |---|---|---|
-| The rest of privacy deletion | canceling a deletion (`cancel` on a `deletion` item)<!-- #388 depends on #329 B -->; physical deletion at expiry and the states that exist only because of it (`deletion: {state: "removed"}`, `states` in the receipt)<!-- #388 depends on #329 C -->; paging the preview's `rows[]`; `dangling_refs` and `orphaned_sources` in the preview and the receipt; the MCP `saveslot_delete`<!-- #388 depends on #461, #463 --> | 4.7, 5.4 |
+| The rest of privacy deletion | `states` in the receipt; paging the preview's `rows[]`; `dangling_refs` and `orphaned_sources` in the preview and the receipt; the detail of a `deletion` item and its `overdue` | 4.7, 5.4 |
 | Some structural changes | changing the time zone (`change_timezone`) and the time field (`change_time_field`) | 5.3 |
 | Comparison | `log.reconcile` (implemented in the kernel, not yet wired to an interface) | the `log.reconcile` part of 8.4 |
 

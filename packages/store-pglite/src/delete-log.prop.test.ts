@@ -1930,7 +1930,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // lists the item's candidates' block, the item closed then. Cancelling D1 would put the item
       // back open with that block listed: carried out, D3 clears it, and the open item has no
       // candidate left. This version does not give an item's entries again at a cancellation:
-      // refused whole (07-scope «Cancelling a deletion provided from 0.4.0 on»: `items_restored`),
+      // refused whole (07-scope «Cancellations in this version»: `items_restored`),
       // nothing written.
       const before = refused["cancel items_restored"] ?? 0;
       await checkSample(

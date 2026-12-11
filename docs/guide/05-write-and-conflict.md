@@ -10,7 +10,7 @@ The first four sections are the main line, and reading them is enough to underst
 
 > This chapter describes the full design and marks on the spot what the first version does not do. Operation names and parameter names follow [`../spec/04-contract.md`](../spec/04-contract.md) and [`../spec/04-contract-types.md`](../spec/04-contract-types.md).
 >
-> **Privacy deletion in this version goes only as far as the preview and the confirmation**: where this chapter speaks of privacy deletion (what becomes of a value when its evidence is deleted, judging again after a deletion), that takes effect at the confirmation; where it speaks of cancelling and physical erasure at expiry, it describes the design ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).<!-- #388 depends on #329 B, C --> Also, through MCP this version does not take an op's own evidence segments, `evidence_by_field`, `source_ref`, or `as`, the temporary name of a new row, and cannot decide a flagged item; these are available over HTTP and the CLI.
+> Through MCP this version does not take an op's own evidence segments, `evidence_by_field`, `source_ref`, or `as`, the temporary name of a new row, and cannot decide a flagged item; these are available over HTTP and the CLI.
 
 ## 1. One write: what the agent fills in, what saveslot adds
 

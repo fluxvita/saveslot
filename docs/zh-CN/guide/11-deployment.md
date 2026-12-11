@@ -65,7 +65,7 @@ Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具�
 | `saveslot_write`        | 写     | 写入：新增、变更、纠错、撤销                                     |
 | `saveslot_resolve`      | 写     | 处理一个待处理事项                                          |
 | `saveslot_schema_draft` | 写     | 提交 schema 草稿：建 slot、改已有 slot 的 schema（这一版能生效哪些改动见第 9 章） |
-| `saveslot_delete`       | 写     | 执行一次已预览的删除（这一版尚未提供，删除经 HTTP）<!-- #388 依赖 #461 -->                              |
+| `saveslot_delete`       | 写     | 执行一次已预览的删除                              |
 
 完整设计里还有两个与"重新抽取"有关的工具，随那部分功能后做。
 
@@ -205,7 +205,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | `saveslot.read` | 全部读操作，含删除预览 | 每个连接实例都必须有 |
 | `saveslot.write` | 写入；处理与写入有关的事项 | 给 |
 | `saveslot.schema` | 提交 schema 草稿；处理 schema 变更事项 | 命令行签发时给；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选，不想给的自己去掉 |
-| `saveslot.delete` | 执行删除；撤回删除（撤回这一版尚未提供）<!-- #388 依赖 #329 B --> | 命令行签发时不给，要显式要求；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选 |
+| `saveslot.delete` | 执行删除；撤回删除 | 命令行签发时不给，要显式要求；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选 |
 
 命令行签发时用 `--scope` 调整。两种写法，不能混用：
 

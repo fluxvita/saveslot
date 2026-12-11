@@ -51,7 +51,7 @@ If any one of them is missing, saveslot does no in-place cleanup: the erased tex
 - A logical replication slot on the instance (for change data capture, say): while its consumer lags behind, the cleanup of every database waits for it, whichever database the slot is of. Drop slots that are not used.
 - **A high-availability standby**: when a standby is connected to the primary through a physical replication slot and runs with `hot_standby_feedback`, the slot's `xmin` follows the oldest query on the standby, and a long query there keeps the primary's cleanup waiting. The cleanup does not leave that slot out: a query on the standby can still see those rows, and a rewrite then would copy them into the new file as they are. The remedy is to keep queries on the standby from running long: set `statement_timeout` and `idle_in_transaction_session_timeout` on it, and run long queries elsewhere; or turn the standby's `hot_standby_feedback` off, at the cost of its queries possibly being cancelled when they conflict with the primary's cleanup. With a managed service, whether these settings can be changed is up to the provider.
 
-> Privacy deletion in this version does not carry out physical deletion at expiry or clean up residue, so these grants are not used now and<!-- #388 depends on #329 C, #223 --> saveslot does not check them; `saveslot doctor` checks local mode only and does not report this item.
+> saveslot does not check these grants in advance: without them the in-place clean-up is refused (`purge_permission`), said in the service log, and not tried again in place ([`../spec/02-architecture.md`](../spec/02-architecture.md) §7 "Physical erasure on time"); `saveslot doctor` checks local mode only and does not report this item.
 
 ## 2. Configuration
 

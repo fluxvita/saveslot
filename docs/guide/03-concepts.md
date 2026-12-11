@@ -134,7 +134,7 @@ Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §3 "T
 
 ## 4. Event headers are separate from content
 
-"The log is append-only" and "the user has the right to demand complete deletion" conflict. saveslot's solution is to split each event into two parts (the clearing of whole blocks described in this section comes from privacy deletion's physical erasure at expiry, which is not provided yet in this version; see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7)<!-- #388 depends on #329 C -->:
+"The log is append-only" and "the user has the right to demand complete deletion" conflict. saveslot's solution is to split each event into two parts (the clearing of whole blocks described in this section comes from privacy deletion's physical erasure at expiry):
 
 | | What is in it | Can it be deleted | Is it in the chain |
 |---|---|---|---|

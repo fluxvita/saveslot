@@ -8,7 +8,7 @@ The main line is one sentence:
 
 > **saveslot guarantees that the data is self-consistent, and this does not depend on the agent. saveslot does not guarantee that the data is true, and this depends on the agent.**
 
-> The guarantees in this chapter that concern privacy deletion (deletion can be regretted, deleted data does not come back, what remains after deletion) describe the design: privacy deletion in this version goes only as far as the preview and the confirmation, and cancelling, re-applying after a restore and physical erasure at expiry are not provided yet; these guarantees apply only once they are ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md), section 7).<!-- #388 depends on #329 B, C -->
+> The guarantees in this chapter that concern privacy deletion (deletion can be regretted, deleted data does not come back, what remains after deletion) hold in this version within the limits of [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md), section 7: the deletions and cancellations it refuses as a whole, and local mode having no restore flow yet.
 
 "Self-consistent" means: the log and the tables match, every value can be traced to its source and to who handled it, every change leaves a history, and the rules are applied consistently. "True" means: whether the value written in is itself right. The former is saveslot's responsibility; the latter is the responsibility of the agent that calls it.
 

@@ -572,8 +572,6 @@ When a required variable is missing or its value is malformed, the command does 
 
 ### 4.6 Deletion
 
-This version does not provide the commands of this section yet; the preview and the confirmation of a deletion are provided over HTTP ([`07-scope-v1.md`](07-scope-v1.md) section 7).<!-- #388 depends on #463 -->
-
 | Command | Contract operation | Key parameters | Output highlights | Appears in |
 |---|---|---|---|---|
 | `saveslot delete --source <s_…>…` | `deletion_preview` (`kind: privacy`) → person confirms → `delete` | `--source`, repeatable | The full preview, the confirmation prompt, the deletion receipt (the cancel deadline and how to cancel) | P3 |
@@ -581,6 +579,8 @@ This version does not provide the commands of this section yet; the preview and 
 | `saveslot delete apply <dc_…>` | `deletion_preview` (`{confirm}`: the preview is produced again from this `dc_`) → person confirms → `delete` | `--yes` (skips showing and asking) | The full preview, the confirmation prompt, the deletion receipt | P3 |
 | `saveslot delete cancel <pi_…>` | `resolve` (`deletion` · `cancel`) | `--yes` | The result of the cancellation: the writes returned to their original state, the items restored, the new `ver`; (later: the candidates that were judged again and the result of each, `rejudged`) | P3 |
 | `saveslot delete status <pi_…>` | `pending` (details, `deletion`) | — | When the grace period ends, the state of each place (logical deletion → physical erasure → residue cleanup → the date the backups expire); it can still be queried after it ends | P3 |
+
+This version does not provide `saveslot delete status` yet ([`07-scope-v1.md`](07-scope-v1.md) section 7).
 
 Revoking a row is not a deletion; it is an ordinary business write, done by the Agent with `revoke`.
 

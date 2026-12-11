@@ -338,7 +338,7 @@ describe("kept in effect at a cancellation", () => {
     // As the kernel's `keptBy`: only a write or a revoke is kept in effect, an undo's write-back
     // goes back and the undo awaits again. The specification has not settled whether an undo's
     // write-back is kept (03-deletion «撤回与宽限期»); in this version a cancellation after a
-    // grace-period write on the row is refused (07-scope «0.4.0 起提供的撤回删除»:
+    // grace-period write on the row is refused (07-scope «Cancellations in this version»:
     // `ops_after_deletion`), so this case is not reached through the operations.
     const g: WriteOp = {
       kind: "write",

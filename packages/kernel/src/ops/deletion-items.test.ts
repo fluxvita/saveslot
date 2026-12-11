@@ -1,6 +1,6 @@
 // The entry blocks an item uses now (`entryBlocksInUse`): what a cancellation restoring the item
-// checks against the other pending deletions' lists (07-scope «Cancelling a deletion provided from
-// 0.4.0 on»: `items_restored`). Hand-written item events; fictional IDs.
+// checks against the other pending deletions' lists (07-scope «Cancellations in this
+// version»: `items_restored`). Hand-written item events; fictional IDs.
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";

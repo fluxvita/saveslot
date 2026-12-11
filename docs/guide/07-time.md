@@ -13,8 +13,6 @@ This chapter has quite a few new concepts, and they come from shallow to deep. F
 The example adds a budget table to that ledger; the rules themselves have nothing to do with budgets. The timeline of the main thread is this: on November 11 the table is added, that evening A records two budgets one after the other (writes #49 and #52), and on November 12 the user adds one more sentence (write #55). In a few sections a different premise is used to make one rule clear; when that happens, it is said explicitly.
 
 > This chapter describes the complete design, and marks on the spot what the first version does not do.
->
-> **Privacy deletion in this version goes only as far as the preview and the confirmation**: where this chapter speaks of deletion (resolving an interval again after a deletion, how a revoke fares in a deletion, `partially_deleted`, what a deletion does to conflicts and high-impact writes), that takes effect at the confirmation; cancelling and physical erasure at expiry are not provided yet ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).<!-- #388 depends on #329 B, C -->
 
 ## 1. Two timelines
 
