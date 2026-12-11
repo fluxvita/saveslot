@@ -39,6 +39,7 @@ import { encodeCancellation } from "../delete/index.ts";
 import { readCitations } from "../delete/taken.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
+import { pendingIntoCancelledItem } from "../judge/fates.ts";
 import type { Restatement } from "../judge/index.ts";
 import { stateFromRecord } from "../judge/index.ts";
 import { cancellationResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
@@ -328,6 +329,26 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
           item: `${r.item.event}/${r.item.target}/${r.item.k}`,
         });
       }
+    }
+    // A write this cancellation makes a candidate or awaiting again whose item an earlier
+    // cancellation superseded: this version puts no such item back and opens none (07-scope
+    // «Cancellations in this version»), nor restates it as pending with nothing holding it.
+    const unheld = pendingIntoCancelledItem(
+      result.before,
+      result.replay.state,
+      records,
+      logItems.given,
+      result.items,
+    );
+    if (unheld.length > 0) {
+      throw refuse(
+        "cancellation_opens_item",
+        "putting back an item an earlier cancellation superseded",
+        {
+          row: id,
+          members: unheld,
+        },
+      );
     }
     const items = cancellationItemEventsOf({
       slot: d.slot,

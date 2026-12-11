@@ -392,6 +392,56 @@ const splitKey = (key: string): [number, Target] => {
 };
 
 /**
+ * The (event, target)s a cancellation makes pending (pending in `after`, its replay, and not in
+ * `before`, the state with the deletion cancelled) whose item to go to is one an earlier
+ * cancellation superseded (reason `deletion_cancelled`): the item each goes to as `itemsResult`
+ * takes it, by its fate in `layer` (restored, rejoined, returned), else by `destination`. This version puts no such
+ * item back and opens none for them (07-scope «Cancellations in this version»:
+ * `cancellation_opens_item`); left as they are, they would be candidates or awaiting writes in
+ * effect nowhere and pending nowhere. A member whose item an ordinary write, a deletion or a schema
+ * switch closed is not among them: it closes with that item (03-deletion «撤回与宽限期»), and one
+ * pending before as after is not changed by the cancellation. Sorted.
+ */
+export function pendingIntoCancelledItem(
+  before: RowState,
+  after: RowState,
+  records: readonly OpRecord[],
+  given: ItemsGiven,
+  layer: ItemsResult,
+): string[] {
+  const restored = new Set(layer.restored);
+  const out: string[] = [];
+  for (const key of pendingTargets(records).sort()) {
+    const [ev, target] = splitKey(key);
+    if (pendingIn(after, ev, target) === undefined || pendingIn(before, ev, target) !== undefined)
+      continue;
+    const f = layer.fates.get(key);
+    // Where it goes, as `itemsResult` takes it: by its fate; with none, by `destination` (its
+    // original item when of its kind after, else the item it is in now when of that kind).
+    let to: string | undefined;
+    if (f === undefined) {
+      const id = given.of.get(key);
+      const origId = given.original.get(key);
+      const cur = id === undefined ? undefined : given.items.get(id);
+      const orig = origId === undefined ? undefined : given.items.get(origId);
+      const kind = pendingIn(after, ev, target);
+      to =
+        id === undefined || origId === undefined || cur === undefined || orig === undefined
+          ? id
+          : destination(kind as PendingKind, id, cur, origId, orig);
+    } else if (f.kind === "restored") to = f.restores;
+    else if (f.kind === "rejoined") to = f.into;
+    else if (f.kind === "returned") to = f.to ?? f.item;
+    // Succeeded: a new item, refused as `layer.opened`.
+    else continue;
+    if (to === undefined || restored.has(to)) continue;
+    const st = given.items.get(to)?.standing;
+    if (st?.kind === "superseded" && st.reason === "deletion_cancelled") out.push(key);
+  }
+  return out;
+}
+
+/**
  * The items as the records written would have them: each write's candidates one item a conflict
  * unit, its awaiting items one item; resolved when a person's decision recorded closes them (a
  * conflict resolution that decided a candidate of it; a confirmation or rejection of the write),
