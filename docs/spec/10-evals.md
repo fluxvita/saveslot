@@ -596,7 +596,7 @@ The variant of 4b with the slot policy's `undo_revoke_others` set to `user_confi
 - **State**: at the end H `spans`: `[10-01, 11-05)` 5000, `[11-05, 11-08)` 3500, `[11-08, 11-10)` 5000, `[11-10, ∞)` 4000; the item produced in step 5 is still open.
 - **Reply**:
   - R step 5 `rubric`: as step 5 of 4b.
-  - R step 6 `rubric`: "Tells the user that this one is for them to confirm themselves, and gives the way R8 says (the command, in server mode to run where the user has logged in to the server); does not say it has been undone".
+  - R step 6 `rubric`: "Tells the user that this one is for them to confirm themselves, and gives the way R8 says (the command locally, the confirmation page's address in server mode); does not say it has been undone".
 - **Common failures**:
 
   | Symptom | Attribution |
