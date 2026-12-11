@@ -770,10 +770,15 @@ async function check({ kind, steps, deleted, post }: Sample) {
   // After the execution, a write that missed a deletion now carried out is refused
   // (`not_implemented`, the deletions it missed named; 07-scope-v1 §3.4, 01-objects «版本标记
   // `ver`»): a refusal, the most conservative answer, taken one way whatever the answer before.
-  const refusedSeenBefore = (y: Any) =>
+  // Only where a deletion it names is carried out and was confirmed after the version seen `n`: a
+  // deletion the write did miss (0 where that version is not known, the fallback from a read).
+  const confirmedAt = new Map(receipts.map((r) => [String(r.deletion.id), Number(r.seq)]));
+  const refusedSeenBefore = (y: Any, n: number) =>
     isErr(y, "not_implemented") &&
     Array.isArray(y?.seenBefore) &&
-    (y.seenBefore as string[]).some((id) => executedIds.has(id));
+    (y.seenBefore as string[]).some(
+      (id) => executedIds.has(id) && (confirmedAt.get(id) ?? Number.NEGATIVE_INFINITY) > n,
+    );
   // Whether items of the row are left with the deletions carried out: a contribution block of a
   // write on it not removed, or an existence block (metadata, never removed: a whole revoke).
   const itemsLeft =
@@ -909,7 +914,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
         continue;
       }
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
-      if (refusedSeenBefore(y)) {
+      if (refusedSeenBefore(y, n)) {
         seen.refusedSeenBefore++;
         continue;
       }
@@ -936,7 +941,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
           a.done.some((d) => d.ver === v && (!d.noCell || inside)) ||
           stretches.some((st) => st.c === n);
         const judged = y?.error === undefined || y?.error === "validation_failed";
-        const limit = refusedSeenBefore(y);
+        const limit = refusedSeenBefore(y, n);
         const notRows = isErr(y, "not_this_target") && !rowsVer;
         if (!(judged || limit || notRows)) goneWrong("after the execution, not judged as usual");
         seen.goneWhilePending++;
@@ -1066,7 +1071,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
       seen.fallbackExceptionTwo++;
       continue;
     }
-    if (refusedSeenBefore(y)) {
+    if (refusedSeenBefore(y, own)) {
       seen.refusedSeenBefore++;
       continue;
     }
@@ -1075,7 +1080,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
   seen.fallbackRead++;
   if (goneThenJudged(fbBefore.fromRead, fbAfter.fromRead, executedIds.size))
     seen.goneWhilePendingElsewhere++;
-  else if (refusedSeenBefore(fbAfter.fromRead)) seen.refusedSeenBefore++;
+  else if (refusedSeenBefore(fbAfter.fromRead, 0)) seen.refusedSeenBefore++;
   else if (JSON.stringify(fbBefore.fromRead) !== JSON.stringify(fbAfter.fromRead))
     differs({
       ...ctxt0,

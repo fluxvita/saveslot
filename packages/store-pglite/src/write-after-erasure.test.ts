@@ -1398,3 +1398,127 @@ describe("same value and conflicts read the log, not the cells", () => {
     T,
   );
 });
+
+describe("a write that missed a deletion carried out: what the refusal names, and what it is not", () => {
+  it(
+    "a deletion that only swapped a value's giver: no refusal after it is carried out, the same answer as before",
+    async () => {
+      // #7 a lunch, 12 (S0); #10 the amount 15 (S1); #13 the amount 15 again, its evidence pointed
+      // at (S2): a corroboration; #16 the place, the park. Deleting S1 leaves the amount 15, given by
+      // #13: the row's outcome is `sources_changed`, no value changed (09-event-format §5.9). A
+      // write with #10's version (not current: #16 follows) sets the amount to 20: with S1 deleted
+      // it saw 12, and #13, judged again into giving 15, is its L, a candidate. The deletion
+      // changed no value: carried out, nothing about it is left to refuse, the same answer.
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+          "a lunch, said by S0",
+        );
+        const row = r7.ops[0].target.row as string;
+        const r10 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "15" } }],
+          "it cost 15, said by S1",
+        );
+        const r13 = await w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r10.ops[0].ver,
+              set: { amount: "15" },
+              evidence_by_field: { amount: [0] },
+            },
+          ],
+          "15 indeed, said by S2",
+        );
+        expect(r13.ops[0].fields.amount.result).toBe("corroborated");
+        await w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r10.ops[0].ver,
+              set: { place: "park" },
+            },
+          ],
+          "at the park, said by S3",
+        );
+        const deletion = await deleteSaid("it cost 15, said by S1");
+        const outcome = await rows(
+          `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+          [deletion.seq],
+        );
+        expect(outcome.map((x) => JSON.parse(String(x["body"])).outcome)).toEqual([
+          "sources_changed",
+        ]);
+        return { deletion, x: { row, ver: r10.ops[0].ver as string } };
+      };
+      const probe = (x: { row: string; ver: string }) =>
+        answer(() =>
+          w(
+            [{ intent: "update", table: "lunches", row: x.row, ver: x.ver, set: { amount: "20" } }],
+            "20",
+          ),
+        );
+      const [before, after] = await twice(build, probe);
+      expect(before).toEqual({ ops: [{ fields: { amount: "candidate" } }] });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "two deletions missed, one carried out: refused, the op's ver named, both deletions in order",
+    async () => {
+      // #7 a lunch, 12 (S0); #10 the amount 15 (S1); #13 the place, the park (S2). D1 deletes S1
+      // (the amount back to 12), D2 deletes S2 (the place gone): both change the row. D1 is carried
+      // out, D2 pending. A request whose second op writes the row with #7's version missed both:
+      // refused as main refuses it (07-scope-v1 §3.4), `param` the second op's `ver`, `deletions`
+      // D1 then D2, each once.
+      await fresh();
+      const r7 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+        "a lunch, said by S0",
+      );
+      const row = r7.ops[0].target.row as string;
+      const r10 = await w(
+        [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "15" } }],
+        "it cost 15, said by S1",
+      );
+      await w(
+        [{ intent: "update", table: "lunches", row, ver: r10.ops[0].ver, set: { place: "park" } }],
+        "at the park, said by S2",
+      );
+      const d1 = await deleteSaid("it cost 15, said by S1");
+      const d2 = await deleteSaid("at the park, said by S2");
+      await execute(d1.deletion.id);
+      const e = await w(
+        [
+          { intent: "insert", table: "lunches", set: { amount: "9" } },
+          { intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "20" } },
+        ],
+        "another lunch, and 20",
+      ).then(
+        () => undefined,
+        (x: Any) => x,
+      );
+      expect({
+        code: e?.code,
+        detail: e?.detail,
+        message: e?.message,
+      }).toEqual({
+        code: "internal",
+        detail: {
+          reason: "not_implemented",
+          param: "ops/1/ver",
+          deletions: [d1.deletion.id, d2.deletion.id],
+        },
+        message:
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+      });
+    },
+    T,
+  );
+});
