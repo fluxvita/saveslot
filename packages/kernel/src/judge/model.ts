@@ -163,6 +163,13 @@ export interface WriteInput extends OpBase, SeenVersion {
   /** `acknowledge: ["overwrite"]`. */
   readonly acknowledge?: boolean;
   /**
+   * The operations after `seen` a deletion's replay judged again into standing in effect otherwise
+   * than their record says (09-references-conflict-sync «冲突判据», L's interval: the current
+   * resolved result), and the records with their items as they now stand: as L, these operations
+   * are judged on those records by the same rule as any other. Absent: none.
+   */
+  readonly rejudged?: { readonly records: readonly OpRecord[]; readonly ops: readonly OpNumber[] };
+  /**
    * A write by external key (04-write-and-read «按来源键写入»; event and timeless tables): its
    * items are sync contributions. Hitting a row (`creates` absent), each field is judged on its
    * own sync baseline (./sync.ts), worked out here: `seen` and `seenExplicit` are not read, and the

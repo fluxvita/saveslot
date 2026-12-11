@@ -122,7 +122,7 @@ import { READABLE_CONTENT, rawContentOf, readableContentOf } from "../store/read
 import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/restore-point.ts";
 import type { ValueOut } from "../time/index.ts";
 import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
-import { deletionExternalChanges, reresolvedChanges } from "./deletion-external.ts";
+import { deletionExternalChanges, rejudgedOf } from "./deletion-external.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
 import { ownWriteInStretch, rowChangedAfter, stretchesOf, touchedIn } from "./erased-versions.ts";
@@ -2779,15 +2779,14 @@ async function writeIn(
     // The deletion confirmations and cancellations after the version seen are L of the conflict
     // criterion (09-references-conflict-sync «冲突判据» ②, L's interval), read from the log for this
     // row or entity. An undo does no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
-    // So are the writes after it that a deletion's replay judged again into changing the value
-    // differently from their record (L's interval: the current resolved result).
-    const missed =
-      !isNew && !work.createdHere && external === undefined && o.kind !== "undo" && !seenCurrent
-        ? [
-            ...(await deletionExternalChanges(tx, table, id, seen, op)),
-            ...(await reresolvedChanges(tx, work.state.table, id, work.state.records, seen, op)),
-          ].sort((a, b) => a.op - b.op)
-        : [];
+    const judgesMissed =
+      !isNew && !work.createdHere && external === undefined && o.kind !== "undo" && !seenCurrent;
+    const missed = judgesMissed ? await deletionExternalChanges(tx, table, id, seen, op) : [];
+    // So are the writes after it a deletion's replay judged again into standing in effect
+    // otherwise than their record (L's interval: the current resolved result).
+    const rejudged = judgesMissed
+      ? await rejudgedOf(tx, id, work.state.records, seen, op)
+      : undefined;
     // What the op saw, as judging takes it (`seenOf`): with `ver` current, everything before it,
     // a corroboration that left the version as it was included. Its premises' covers are of this.
     const seenAt: Limit = {
@@ -2969,6 +2968,7 @@ async function writeIn(
       seenExplicit,
       ...(seenCurrent ? { seenCurrent: true as const } : {}),
       ...(missed.length > 0 ? { external: missed } : {}),
+      ...(rejudged !== undefined ? { rejudged } : {}),
     };
     const nowPoint = (granularity === "date" ? today : now) as never;
     // High impact ② (05-time «高影响写入»): a revoke of a row, or of a whole entity, still referred
