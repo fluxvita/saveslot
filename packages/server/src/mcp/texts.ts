@@ -789,7 +789,7 @@ export const INSTRUCTIONS = {
   /** The glossary, the routing table and R1–R8: the contract package's, one source for all. */
   glossary: AGENT_RULES.glossary,
   routing: AGENT_RULES.routing,
-  rules: AGENT_RULES.rules,
+  rules: AGENT_RULES.rules.map((r) => r.model),
   /** The paragraphs that stand in for rules or add to them, after the rules. */
   more: [
     [
