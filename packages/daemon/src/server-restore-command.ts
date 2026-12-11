@@ -182,7 +182,7 @@ async function restoreHeld(
     return 0;
   } catch (e) {
     if (e instanceof ServerRestoreError) {
-      io.err(TEXTS.server.restoreTenantRefused(e.code));
+      io.err(TEXTS.server.restoreTenantRefused(e.code, e.database, config.cell.user));
       return e.code === "unknown_tenant" ? 4 : 5;
     }
     if (e instanceof RestoreError) {

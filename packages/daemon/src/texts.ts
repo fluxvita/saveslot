@@ -6,6 +6,7 @@
 
 import type { HealthBody } from "@fluxvita/saveslot-server";
 import type { HandleKeyFileError, RestoreErrorCode } from "@fluxvita/saveslot-service";
+import { BUILTIN_LOCALE } from "@fluxvita/saveslot-store-postgres";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
 import type { ServerConfigProblem } from "./server-config.ts";
 
@@ -500,10 +501,16 @@ export const TEXTS = {
     /** A tenant's storage format upgrade failed (02-architecture §8): never the database's message. */
     upgradeFailed: (step: string | undefined, sqlState: string | undefined) =>
       `error: upgrading a tenant's storage format failed${step !== undefined ? ` at step ${step}` : ""}${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}, and the command stopped there. That step was undone; the steps before it stay done. The database's own message is not shown, since it may quote what the store holds; its SQLSTATE says what went wrong (53100: the disk is full). Deal with that, then run the command again: the upgrade goes on from that step. Without a SQLSTATE, the step failed in saveslot itself: this version cannot upgrade the store; report it.`,
-    restoreTenantRefused: (code: "unknown_tenant" | "tenant_not_active") =>
+    restoreTenantRefused: (
+      code: "unknown_tenant" | "tenant_not_active" | "database_locale",
+      database?: string,
+      owner?: string,
+    ) =>
       code === "unknown_tenant"
         ? "error: the tenant directory has no such tenant; nothing was done"
-        : "error: the tenant's creation has not finished: there is nothing to restore; nothing was done",
+        : code === "tenant_not_active"
+          ? "error: the tenant's creation has not finished: there is nothing to restore; nothing was done"
+          : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which saveslot makes a tenant's database with; nothing was done. Drop it, make it again as saveslot does and put the backup back into it: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
     restoreFlowRefused: (
       code: RestoreErrorCode,
       deletions: readonly string[],
