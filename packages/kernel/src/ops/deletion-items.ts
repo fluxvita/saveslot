@@ -315,6 +315,16 @@ export function itemEventsOf(input: {
   // (`restored`) or one still open (`back` of a refresh: an earlier deletion dropped them, this
   // one makes them pending again): the item events that put them back (`item.refreshed`
   // `restored_candidates`, 09 §5.8) are not made yet. Refused, both alike.
+  // A candidate or an awaiting write the replay leaves in an item an earlier cancellation
+  // superseded (`unheld`): it would have to go back to that item, which this version does not
+  // put back (07-scope «Deletions refused whole in this version»). Refused alike.
+  if (layer.unheld.length > 0) {
+    throw new WriteError("internal", "a deletion leaving a pending write in no open item", {
+      reason: "not_implemented",
+      kind: "items_restored",
+      members: layer.unheld,
+    });
+  }
   if (layer.restored.length > 0 || layer.refreshed.some((r) => r.back.length > 0)) {
     throw new WriteError(
       "internal",

@@ -115,6 +115,15 @@ export interface ItemsResult {
   }[];
   /** One item for each original item succeeded, by the item succeeded. */
   readonly opened: readonly OpenedItem[];
+  /**
+   * (event, target)s pending after (a candidate or an awaiting write) whose item, as this layer
+   * places them (the item they go to, or the one they close with), an earlier cancellation
+   * superseded (`deletion_cancelled`) and this operation does not restore: a candidate in no open
+   * item, which 03-deletion «Cancelling a deletion and the grace period» does not allow (each
+   * candidate is in a pending item or closed with an item closed for one of the reasons it names).
+   * Sorted.
+   */
+  readonly unheld: readonly string[];
 }
 
 /** The writes whose items stand for themselves in items: writes, revokes, and reverts. */
@@ -197,6 +206,8 @@ export function itemsResult(
   const byDeletion = (x: { standing: ItemStanding }) =>
     x.standing.kind === "superseded" && x.standing.reason === "deleted";
   const join = (id: string, key: string) => joining.set(id, [...(joining.get(id) ?? []), key]);
+  /** Pending after, by the item it goes to or closes with: `unheld` is read from it below. */
+  const placed = new Map<string, string>();
   for (const key of pendingTargets(records).sort()) {
     const [ev, target] = splitKey(key);
     const b = pendingIn(before, ev, target);
@@ -230,6 +241,7 @@ export function itemsResult(
       const closedHere = closedBy(cur);
       if (closedHere !== undefined) {
         fates.set(key, { kind: "returned", item: id, into: closedHere });
+        if (a !== undefined) placed.set(key, id);
         continue;
       }
     }
@@ -239,6 +251,7 @@ export function itemsResult(
       const into = to === origId ? orig : cur;
       const how = closedBy(into) ?? "merged";
       fates.set(key, { kind: "returned", item: id, into: how, ...(to !== id ? { to } : {}) });
+      placed.set(key, to);
       // Gone from the item it is in when it goes to another.
       if (member && to !== id) leaving.add(key);
       if (how === "merged") {
@@ -261,7 +274,10 @@ export function itemsResult(
       continue;
     }
     // Closed by a person's decision or superseded for another reason: closed on both sides.
-    if (closedBy(cur) !== undefined) continue;
+    if (closedBy(cur) !== undefined) {
+      if (a !== undefined) placed.set(key, id);
+      continue;
+    }
     // Not pending after (a decision closes the part gone back) with its item open: as closed.
     if (a === undefined) continue;
     if (to === undefined) {
@@ -274,7 +290,10 @@ export function itemsResult(
     const into = to === origId ? orig : cur;
     if (byDeletion(into)) fates.set(key, { kind: "restored", item: id, restores: to });
     else if (isOpen(into)) fates.set(key, { kind: "rejoined", item: id, into: to });
-    else continue;
+    else {
+      placed.set(key, to);
+      continue;
+    }
     join(to, key);
     if (member && to !== id) leaving.add(key);
   }
@@ -341,12 +360,21 @@ export function itemsResult(
       members: next,
     });
   }
+  const unheld = [...placed]
+    .filter(([, id]) => {
+      if (restored.has(id)) return false;
+      const st = given.items.get(id)?.standing;
+      return st?.kind === "superseded" && st.reason === "deletion_cancelled";
+    })
+    .map(([k]) => k)
+    .sort();
   return {
     fates,
     superseded: superseded.sort(),
     restored: [...restored].sort(),
     refreshed,
     opened: opened.sort((x, y) => (x.succeeds < y.succeeds ? -1 : 1)),
+    unheld,
   };
 }
 

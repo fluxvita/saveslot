@@ -1806,7 +1806,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `schema_switched` | schema 已切换，且事项涉及被改动的字段 |
 | `deleted` | 隐私删除让事项失去目标、候选或提议失去全部值来源、或成因被删 |
 | `draft_replaced` | `schema_change` 事项对应的草稿被新草稿取代 |
-| `deletion_cancelled` | 因删除而生成的待确认事项，在删除撤回后不再成立 |
+| `deletion_cancelled` | 删除撤回后不再成立的事项：因删除而生成的待确认事项，或未决成员随这次撤回全部离开的事项 |
 | `matched_changed` | `flagged` 事项比中的两行里任何一行被撤销或改动，疑似重复不再成立 |
 | `nothing_to_revert` | 回退类的待确认事项按当前状态重判之后，已没有要写回的段、也没有要遮住或回掉的写入 |
 
