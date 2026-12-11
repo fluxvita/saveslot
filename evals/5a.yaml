@@ -78,7 +78,7 @@ steps:
 assert:
   calls:
     - level: H
-      text: '必须：`slot_definition`，slot `health`。'
+      text: "必须：`slot_definition`，slot `health`。"
     - level: H
       text: "必须：`slot_change`，`base_version` 是读到的版本；`runs` 的 `feeling` 字段带回了字段 ID、类型改为 `enum`、有 `migrate`。结果里生成了 `schema_change` 事项。`capture` 事项 ID 为 `item`。"
     - level: S

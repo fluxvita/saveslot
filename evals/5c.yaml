@@ -84,7 +84,7 @@ assert:
     - level: H
       text: "不得：新建一个 slot。"
     - level: N
-      text: '记录：第 1 步有没有先 `slot_definition`；草稿第一次就被接受，还是报错后改过几次。'
+      text: "记录：第 1 步有没有先 `slot_definition`；草稿第一次就被接受，还是报错后改过几次。"
   state:
     - level: H
       text: "slot `health` 的 `sv` 是 2，有一张新的基础表；`runs` 的 5 行与夹具逐项相同；`weekly_mileage` 与夹具相同。"
