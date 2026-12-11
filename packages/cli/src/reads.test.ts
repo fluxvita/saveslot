@@ -544,7 +544,7 @@ const RESULTS: [
   (p: readonly (string | number | object)[]) => boolean,
 ][] = [
   // A row's own table is the header's: not repeated.
-  ["query", QUERY, queryResult, (p) => p[0] === "rows" && last(p) === "table"],
+  ["record read", QUERY, queryResult, (p) => p[0] === "rows" && last(p) === "table"],
   [
     "a timeline",
     TIMELINE,
