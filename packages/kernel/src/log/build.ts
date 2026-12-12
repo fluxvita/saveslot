@@ -409,11 +409,17 @@ export function buildOperation(tail: LogTail | undefined, input: NewOperation): 
 
 /**
  * An event's format version: as given, or for an item event as its blocks call for (09 §1.6:
- * `itemEventVersion`), otherwise the type's first (1, or for a type added later the event format
- * version that introduces it, §1.7).
+ * `itemEventVersion`), or for a connection's registration or range change as its scopes call for
+ * (§5.3 «Versions»: with `saveslot.artifact`, the next `v` after the type's first), otherwise the
+ * type's first (1, or for a type added later the event format version that introduces it, §1.7).
  */
 function versionOf(e: NewEvent): number {
   if (e.v !== undefined) return e.v;
   if (e.type === "item.created" || e.type === "item.refreshed") return itemEventVersion(e.blocks);
-  return Math.min(...FORMAT_VERSIONS[e.type]);
+  const first = Math.min(...FORMAT_VERSIONS[e.type]);
+  if (e.type === "principal.registered" || e.type === "principal.scope_changed") {
+    const p = e.blocks["principal"] as { readonly scopes?: readonly string[] } | undefined;
+    if (p?.scopes?.includes("saveslot.artifact") === true) return first + 1;
+  }
+  return first;
 }

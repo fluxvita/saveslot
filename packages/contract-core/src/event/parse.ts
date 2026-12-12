@@ -463,6 +463,24 @@ export function parseEvent(
     }
   }
   // §5.3: only `system` (a restore putting back a range) leaves a connection an empty range.
+  // §5.3 «Versions»: a connection with `saveslot.artifact` is written at the type's next `v`
+  // (`principal.registered` 2, `principal.scope_changed` 3), and one without it never is, so that
+  // a kernel that does not know the scope stops on the version instead of taking the event as
+  // invalid, and one set of scopes has one writing.
+  if (type === "principal.registered" || type === "principal.scope_changed") {
+    const v = (header as Readonly<Record<string, Json>>)["v"];
+    const p = blocks["principal"];
+    if (isObject(p) && Array.isArray(p["scopes"])) {
+      const artifact = p["scopes"].includes("saveslot.artifact");
+      const at = type === "principal.registered" ? 2 : 3;
+      check(
+        artifact === (v === at),
+        "header.v",
+        artifact ? `saveslot.artifact only at v = ${at}` : `${at} only with saveslot.artifact`,
+        issues,
+      );
+    }
+  }
   if (type === "principal.scope_changed") {
     const actor = (header as Readonly<Record<string, Json>>)["actor"];
     const p = blocks["principal"];

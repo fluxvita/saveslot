@@ -336,6 +336,7 @@ export const SCOPES = [
   "saveslot.write",
   "saveslot.schema",
   "saveslot.delete",
+  "saveslot.artifact",
 ] as const;
 export type Scope = (typeof SCOPES)[number];
 
