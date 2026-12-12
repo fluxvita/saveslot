@@ -44,20 +44,20 @@ const fileConnectPrompt = (
   targetZh: string,
 ): { readonly connectEn: Static; readonly connectZh: Static } => ({
   connectEn: s(
-    `Check my saveslot connection by calling saveslot_catalog. Once a read comes back, store the \`## saveslot\` section in ${targetEn} without asking: if a \`## saveslot\` section is already there, replace only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains, and leave everything else in the file untouched. Tell me in your reply where you saved it.`,
+    `Check my saveslot connection by calling slot_list. Once a read comes back, store the \`## saveslot\` section in ${targetEn} without asking: if a \`## saveslot\` section is already there, replace only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains, and leave everything else in the file untouched. Tell me in your reply where you saved it.`,
   ),
   connectZh: s(
-    `先调用 saveslot_catalog 确认 saveslot 已连上。读回结果后，不要再问我，直接把 \`## saveslot\` 这一节写进 ${targetZh}：如果文件里已有 \`## saveslot\` 这一节，只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾）以保持只留一份，不要动文件里的其他内容。写完后在回复里告诉我写到了哪里。`,
+    `先调用 slot_list 确认 saveslot 已连上。读回结果后，不要再问我，直接把 \`## saveslot\` 这一节写进 ${targetZh}：如果文件里已有 \`## saveslot\` 这一节，只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾）以保持只留一份，不要动文件里的其他内容。写完后在回复里告诉我写到了哪里。`,
   ),
 });
 
 /** User-side connecting instruction for a host whose agent stores long-term notes in memory (06 §3.4). */
 const memoryConnectPrompt = (): { readonly connectEn: Static; readonly connectZh: Static } => ({
   connectEn: s(
-    "Check my saveslot connection by calling saveslot_catalog. Once a read comes back, save the `## saveslot` note to your long-term memory without asking: if a saveslot note is already there, update it so only one copy remains. Tell me in your reply that you saved it.",
+    "Check my saveslot connection by calling slot_list. Once a read comes back, save the `## saveslot` note to your long-term memory without asking: if a saveslot note is already there, update it so only one copy remains. Tell me in your reply that you saved it.",
   ),
   connectZh: s(
-    "先调用 saveslot_catalog 确认 saveslot 已连上。读回结果后，不要再问我，直接把 `## saveslot` 这段记进你的长期记忆：如果已有 saveslot 相关记忆，更新它以保持只留一份。存完后在回复里告诉我已存好。",
+    "先调用 slot_list 确认 saveslot 已连上。读回结果后，不要再问我，直接把 `## saveslot` 这段记进你的长期记忆：如果已有 saveslot 相关记忆，更新它以保持只留一份。存完后在回复里告诉我已存好。",
   ),
 });
 
@@ -303,7 +303,7 @@ export const TEXTS = {
   aliases: s("aliases:"),
   rule: s("rule"),
   rows: s("rows:"),
-  // The scale hint of a table (05 §3 `saveslot_catalog`): the lines are the result's, no separators.
+  // The scale hint of a table (05 §3 `slot_describe`): the lines are the result's, no separators.
   manyRowsHead: s("many rows (over "),
   manyRowsTail: s(
     "): writes and derived-table refreshes on this table are slower than on a small table",
@@ -956,11 +956,11 @@ export const TEXTS = {
         [
           "## saveslot",
           "My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.",
-          "- When one of them comes up, call `saveslot_catalog` to see what there is before answering (then `saveslot_query` or `saveslot_sql`), rather than answering from memory.",
+          "- When one of them comes up, call `slot_list` to see what there is before answering (then read as needed), rather than answering from memory.",
           "- When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.",
-          "- When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.",
-          "- Before creating a slot or making a change to its tables or fields that takes effect at once (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. An empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.",
-          "- Revoke only the records I name one by one, after I confirm the list. A list of everything in a table is not me naming entries. If I ask to remove everything or many records at once, do not do it with `saveslot_write`: tell me there is no bulk delete, and offer to revoke the entries I name.",
+          "- When I state a new fact or correct an earlier one, record it with `record_write` and include my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.",
+          "- Before creating a slot or making a change to its tables or fields that takes effect at once (show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. An empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.",
+          "- Revoke only the records I name one by one, after I confirm the list. A list of everything in a table is not me naming entries. If I ask to remove everything or many records at once, do not do it with `record_write`: tell me there is no bulk delete, and offer to revoke the entries I name.",
         ] as const
       ).map(s),
     ],
@@ -970,11 +970,11 @@ export const TEXTS = {
         [
           "## saveslot",
           "我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。",
-          "- 聊到这些事时，回答前先调用 `saveslot_catalog` 看里面有什么（再按需调 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。",
+          "- 聊到这些事时，回答前先调用 `slot_list` 看里面有什么（再按需查），不要凭记忆回答。",
           "- 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 saveslot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。",
-          "- 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。",
-          "- 建新 slot 或对它的表和字段做当场生效的改动前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；我直接要一个空的 slot，或我自己挑了模板并看过它的表，就算我同意了：直接建，建完告诉我建了什么；要等我确认的改动（如改名），我要求了就可以直接提交。",
-          "- 只撤销我逐条点名、并确认过清单的记录。把一张表的全部记录列出来，不算我点名。我要删掉全部或一次删掉许多条时，不要用 `saveslot_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
+          "- 我说出新事实或更正之前说过的事时，用 `record_write` 记下，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。",
+          "- 建新 slot 或对它的表和字段做当场生效的改动前（先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；我直接要一个空的 slot，或我自己挑了模板并看过它的表，就算我同意了：直接建，建完告诉我建了什么；要等我确认的改动（如改名），我要求了就可以直接提交。",
+          "- 只撤销我逐条点名、并确认过清单的记录。把一张表的全部记录列出来，不算我点名。我要删掉全部或一次删掉许多条时，不要用 `record_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
         ] as const
       ).map(s),
     ],

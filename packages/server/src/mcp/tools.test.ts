@@ -1,17 +1,19 @@
-// The MCP tools against the contract: each tool's parameters are its operation's (04-contract-types,
-// read from the spec itself) less the ones named as not exposed (05-surfaces §2), so a parameter
-// added to the contract fails here until the tool takes it or says why not; its examples hold to
-// its own schema; a sentence naming another tool appears only when that tool is listed (05 §9);
-// a call of a tool the credential has no scope for is found before the SDK (05 §1).
+// The MCP tools against the contract: the tools of one operation together take its parameters
+// (04-contract-types, read from the spec itself), each one exposed, filled in from a tool's own,
+// set by a tool, or named as not exposed (05-surfaces «Differences between MCP and the contract»),
+// so a parameter added to the contract fails here until a tool takes it or says why not; a tool's
+// examples hold to its own schema; every schema is in the strict dialect (05 §2); a sentence
+// naming another tool appears only when that tool is listed (05 §9); a call of a tool the
+// credential has no scope for is found before the SDK (05 §1).
 
 import { readFileSync } from "node:fs";
 import type { Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { expect, describe as group, it } from "vitest";
 import { boundaryNumber } from "./boundary.ts";
-import { missingScope, sdkHeaders, withExample } from "./handler.ts";
-import { compose } from "./texts.ts";
-import { describe, TOOLS, type ToolName, toolsFor } from "./tools.ts";
+import { missingScope, namedBack, sdkHeaders, withExample } from "./handler.ts";
+import { compose, EFFECT } from "./texts.ts";
+import { describe, notTaken, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
 import { UNTRUSTED_FIELDS } from "./untrusted-fields.ts";
 
 const SPEC = readFileSync(
@@ -82,6 +84,18 @@ function paramsOf(name: string): Set<string> {
 const paramsType = (operation: string) =>
   `${operation.replace(/(^|[_.])(\w)/g, (_, __, c: string) => c.toUpperCase())}Params`;
 
+/**
+ * The parameters of an operation. `DeletionPreviewParams` is written as a union of intersections,
+ * which the parser does not read: its fields are taken from its own block of the spec.
+ */
+function contractOf(operation: string): Set<string> {
+  if (operation !== "deletion_preview") return paramsOf(paramsType(operation));
+  const block = /type DeletionPreviewParams =\n([\s\S]*?)\n\n/.exec(SPEC)?.[1] ?? "";
+  const own = [...block.matchAll(/^ {6}(\w+)\??:/gm)].map((m) => m[1] ?? "");
+  expect(own.sort()).toEqual(["confirm", "kind", "rows", "sources"]);
+  return new Set([...paramsOf("CommonParams"), ...paramsOf("PageParams"), ...own]);
+}
+
 group("each tool's parameters are its operation's", () => {
   it("the spec's interfaces are read (the parser finds what it is checked on)", () => {
     expect([...paramsOf("CommonParams")]).toEqual(["task"]);
@@ -93,24 +107,42 @@ group("each tool's parameters are its operation's", () => {
     expect(paramsOf("ResolveParams").has("evidence_refs")).toBe(false);
   });
 
+  /** What a tool does with its operation's parameters: those it exposes, fills, sets or withholds. */
+  const coveredBy = (tool: Tool, contract: ReadonlySet<string>) => [
+    ...Object.keys(tool.params).filter((p) => contract.has(p)),
+    ...(tool.fills ?? []),
+    ...(tool.fixed ?? []),
+    ...Object.keys(tool.withheld),
+  ];
+
   it.each(TOOLS.map((t) => [t.name, t] as const))(
-    "%s: every contract parameter exposed or named as withheld, nothing else",
+    "%s: every parameter is its operation's or fills one; what it sets or withholds is the operation's",
     (_, tool) => {
-      // A tool of more than one operation: the parameters of any of them.
-      const contract = new Set(
-        (tool.operations ?? [tool.operation]).flatMap((o) => [...paramsOf(paramsType(o))]),
-      );
-      // A parameter of the operation a mode reaches is that operation's (05 §1).
-      const exposed = Object.keys(tool.params).filter((p) => tool.routed?.[p] === undefined);
-      const withheld = Object.keys(tool.withheld);
-      expect({ unknown: exposed.filter((p) => !contract.has(p)) }).toEqual({ unknown: [] });
-      expect({ withheldUnknown: withheld.filter((p) => !contract.has(p)) }).toEqual({
-        withheldUnknown: [],
+      const contract = contractOf(tool.operation);
+      const own = Object.keys(tool.params).filter((p) => !contract.has(p));
+      // A parameter that is not the operation's is the tool's own, and fills one that is.
+      expect({ own: own.length > 0 && (tool.fills ?? []).length === 0 ? own : [] }).toEqual({
+        own: [],
       });
-      expect({
-        neither: [...contract].filter((p) => !exposed.includes(p) && !withheld.includes(p)),
-      }).toEqual({ neither: [] });
-      expect(exposed.filter((p) => withheld.includes(p))).toEqual([]);
+      for (const [what, xs] of [
+        ["fills", tool.fills ?? []],
+        ["fixed", tool.fixed ?? []],
+        ["withheld", Object.keys(tool.withheld)],
+      ] as const) {
+        expect({ [what]: xs.filter((p) => !contract.has(p)) }).toEqual({ [what]: [] });
+      }
+      expect(Object.keys(tool.params).filter((p) => Object.hasOwn(tool.withheld, p))).toEqual([]);
+    },
+  );
+
+  it.each([...new Set(TOOLS.map((t) => t.operation))].map((o) => [o] as const))(
+    "%s: its tools together take every parameter, or name it as not exposed",
+    (operation) => {
+      const contract = contractOf(operation);
+      const covered = new Set(
+        TOOLS.filter((t) => t.operation === operation).flatMap((t) => coveredBy(t, contract)),
+      );
+      expect({ neither: [...contract].filter((p) => !covered.has(p)) }).toEqual({ neither: [] });
     },
   );
 
@@ -140,82 +172,474 @@ group("each tool's parameters are its operation's", () => {
     },
   );
 
-  it("history: one flat table of parameters; which mode takes which is left to the operation (05 §2)", async () => {
-    const tool = TOOLS.find((t) => t.name === "saveslot_history");
-    if (tool === undefined) throw new Error("no saveslot_history");
-    const { inputSchema } = describe(tool, new Set());
-    expect(inputSchema.required).toEqual(["table"]);
-    const schema = fromJsonSchema(inputSchema as unknown as JsonSchemaType);
-    const ok = async (v: unknown) => (await schema["~standard"].validate(v)).issues === undefined;
+  it("history: a tool a mode, each taking its own parameters, the points in record time as strings (05 §2)", async () => {
     const r = `r_${"1".repeat(26)}`;
-    // The call a clamping host refused (#315).
-    expect(await ok({ mode: "timeline", table: "personal_finance.expenses" })).toBe(true);
-    expect(await ok({ table: "t", row: r, expand_sources: true })).toBe(true);
-    expect(await ok({ mode: "as_of", table: "t", row: r, as_of: { task: "x" } })).toBe(true);
-    expect(await ok({ mode: "changes", table: "t", since: "my_last_read" })).toBe(true);
-    // The schema still holds each parameter's own type, the modes, and nothing else.
-    expect(await ok({ mode: "changes" })).toBe(false);
-    expect(await ok({ mode: "composition", table: "t" })).toBe(false);
-    expect(await ok({ mode: "as_of", table: "t", row: r, as_of: 0 })).toBe(false);
-    expect(await ok({ table: "t", row: r, position: 1 })).toBe(false);
+    const ok = async (name: ToolName, v: unknown) => {
+      const { inputSchema } = describe(tool(name), new Set());
+      const schema = fromJsonSchema(inputSchema as unknown as JsonSchemaType);
+      return (await schema["~standard"].validate(v)).issues === undefined;
+    };
+    expect(await ok("history_show", { table: "personal_finance.expenses", row: r })).toBe(true);
+    expect(await ok("history_show", { table: "t", row: r, expand_sources: true })).toBe(true);
+    expect(await ok("history_as_of", { table: "t", row: r, as_of: "task:x" })).toBe(true);
+    expect(await ok("history_changes", { table: "t", since: "my_last_read" })).toBe(true);
+    // Each holds its required parameters and their types.
+    expect(await ok("history_changes", { table: "t" })).toBe(false);
+    expect(await ok("history_as_of", { table: "t", row: r })).toBe(false);
+    expect(await ok("history_as_of", { table: "t", row: r, as_of: { task: "x" } })).toBe(false);
+    for (const name of ["history_show", "history_as_of", "history_changes"] as const) {
+      expect(Object.keys(tool(name).params)).not.toContain("mode");
+    }
+    // The points as the operation takes them: an operation number, what a read or a task saw.
+    const to = (name: ToolName, args: Record<string, unknown>) =>
+      tool(name).toContract?.(args).params;
+    expect(to("history_as_of", { table: "t", row: r, as_of: "#41" })).toEqual({
+      table: "t",
+      row: r,
+      mode: "as_of",
+      as_of: 41,
+    });
+    expect(to("history_as_of", { table: "t", row: r, as_of: "read:rd_x" })?.["as_of"]).toEqual({
+      read: "rd_x",
+    });
+    expect(to("history_as_of", { table: "t", row: r, as_of: "task:wk" })?.["as_of"]).toEqual({
+      task: "wk",
+    });
+    expect(
+      to("history_as_of", { table: "t", row: r, as_of: "2026-11-03T21:05:00Z" })?.["as_of"],
+    ).toBe("2026-11-03T21:05:00Z");
+    expect(to("history_changes", { table: "t", since: "my_last_read", until: "57" })).toEqual({
+      table: "t",
+      mode: "changes",
+      since: "my_last_read",
+      until: 57,
+    });
+    expect(to("history_show", { table: "t", row: r })).toEqual({ table: "t", row: r });
   });
 
-  it("catalog: changing a slot's schema goes through level schema, a draft read by its ID (#375)", async () => {
-    const tool = TOOLS.find((t) => t.name === "saveslot_catalog");
-    if (tool === undefined) throw new Error("no saveslot_catalog");
+  it("slot_definition: changing a slot's schema goes through its document, a draft read by its ID (#375)", async () => {
     const all = new Set(TOOLS.map((t) => t.name));
-    const withDraft = describe(tool, all);
-    expect(withDraft.description).toContain('level: "schema"');
-    expect(withDraft.description).toContain("saveslot_schema_draft");
+    const withChange = describe(tool("slot_definition"), all);
+    expect(withChange.description).toContain("slot_change");
     // A credential that cannot submit a draft is not told to.
-    const readOnly = describe(tool, new Set([...all].filter((n) => n !== "saveslot_schema_draft")));
-    expect(readOnly.description).not.toContain("saveslot_schema_draft");
+    const readOnly = describe(
+      tool("slot_definition"),
+      new Set([...all].filter((n) => n !== "slot_change")),
+    );
+    expect(readOnly.description).not.toContain("slot_change");
     // A draft by its ID: the document with the IDs it was given, not the current version.
-    const schema = fromJsonSchema(withDraft.inputSchema as unknown as JsonSchemaType);
+    const schema = fromJsonSchema(withChange.inputSchema as unknown as JsonSchemaType);
     const d = `d_${"1".repeat(16)}`;
     expect(
-      (await schema["~standard"].validate({ level: "schema", slot: "ledger", draft: d })).issues,
+      (await schema["~standard"].validate({ slot: "ledger", draft: d })).issues,
     ).toBeUndefined();
+    expect(tool("slot_definition").toContract?.({ slot: "ledger" }).params).toEqual({
+      slot: "ledger",
+      level: "schema",
+    });
+    expect(tool("slot_list").toContract?.({}).params).toEqual({ level: "list" });
+    expect(tool("slot_describe").toContract?.({ tables: ["a.b"] }).params).toEqual({
+      tables: ["a.b"],
+      level: "table",
+    });
   });
 
-  it("a parameter that is not the tool's is refused by the schema", async () => {
-    const tool = TOOLS.find((t) => t.name === "saveslot_query");
-    if (tool === undefined) throw new Error("no saveslot_query");
-    const { inputSchema } = describe(tool, new Set());
-    const schema = fromJsonSchema(inputSchema as unknown as JsonSchemaType);
-    expect((await schema["~standard"].validate({ table: "t", position: 1 })).issues).toBeDefined();
-    expect((await schema["~standard"].validate({})).issues).toBeDefined();
+  it("a parameter that is not the tool's is refused, and what MCP does not expose inside one (05 §2)", () => {
+    const of = (name: ToolName, v: Record<string, unknown>) => notTaken(tool(name), v);
+    expect(of("record_read", { table: "t", position: 1 })).toBe("position");
+    expect(of("slot_list", { level: "table" })).toBe("level");
+    expect(of("deletion_preview", { sources: ["s_1"], confirm: "dc_x" })).toBe("confirm");
+    expect(of("history_changes", { table: "t", since: "#1", mode: "changes" })).toBe("mode");
+    // An op's acknowledge, revert or premises; an evidence segment's level.
+    for (const k of ["acknowledge", "revert", "premises"]) {
+      expect(of("record_write", { ops: [{ table: "t" }, { table: "t", [k]: 1 }] })).toBe(
+        `ops/1/${k}`,
+      );
+    }
+    expect(
+      of("record_write", { ops: [{ table: "t" }], evidence: [{ kind: "agent_note", level: "x" }] }),
+    ).toBe("evidence/0/level");
+    expect(
+      of("record_write", { ops: [{ table: "t", evidence: [{ kind: "agent_note", level: "x" }] }] }),
+    ).toBe("ops/0/evidence/0/level");
+    for (const name of ["record_undo", "record_upsert", "pending_resolve"] as const) {
+      expect(of(name, { evidence: [{ kind: "user_message", text: "x", level: "x" }] }), name).toBe(
+        "evidence/0/level",
+      );
+    }
+    expect(of("record_upsert", { table: "t", records: [{ key: {}, external_key: {} }] })).toBe(
+      "records/0/external_key",
+    );
+    // A record takes only key, set, intent and evidence_refs: its own table or row is refused, not
+    // passed into the op by source key.
+    expect(of("record_upsert", { table: "t", records: [{ key: {}, table: "other" }] })).toBe(
+      "records/0/table",
+    );
+    expect(
+      of("record_upsert", {
+        table: "t",
+        records: [
+          { key: {}, set: {} },
+          { key: {}, row: "r_1" },
+        ],
+      }),
+    ).toBe("records/1/row");
+    expect(
+      of("record_upsert", {
+        table: "t",
+        records: [{ key: {}, set: {}, intent: "correct", evidence_refs: ["e1"] }],
+      }),
+    ).toBeUndefined();
+    // What the operation checks by the contract goes to it: a field it may take or refuse itself.
+    expect(
+      of("record_write", { ops: [{ table: "t", as: "p1", set: { anything: 1 } }] }),
+    ).toBeUndefined();
+    expect(
+      of("record_read", { table: "t", where: [{ field: "a", op: "=", x: 1 }] }),
+    ).toBeUndefined();
+  });
+});
+
+group("each tool's arguments as its operation takes them (05 §2)", () => {
+  const to = (name: ToolName, args: Record<string, unknown>) => tool(name).toContract?.(args);
+  const r = `r_${"1".repeat(26)}`;
+
+  it("record_read: valid_from and valid_to are valid_during; valid_to alone is refused", () => {
+    expect(to("record_read", { table: "t", valid_from: "2026-11-01" })?.params).toEqual({
+      table: "t",
+      valid_during: ["2026-11-01", null],
+    });
+    expect(
+      to("record_read", { table: "t", valid_from: "2026-11-01", valid_to: "2026-11-08" })?.params,
+    ).toEqual({ table: "t", valid_during: ["2026-11-01", "2026-11-08"] });
+    expect(() => to("record_read", { table: "t", valid_to: "2026-11-08" })).toThrow(
+      expect.objectContaining({ code: "invalid_argument" }),
+    );
+    expect(to("record_read", { table: "t" })?.paramOf?.("valid_during/1")).toBe("valid_to");
+  });
+
+  it("record_write: premises at the top go into their op; clear is premises: []", () => {
+    const out = to("record_write", {
+      ops: [
+        { intent: "insert", table: "plan.tasks", set: { title: "a" } },
+        { intent: "update", table: "plan.tasks", row: r },
+      ],
+      premises: [
+        { op: 0, table: "plan.releases", row: r, ver: "v1", fields: ["date"] },
+        { op: 0, table: "plan.budget", entity: "e_1", valid_from: "2026-11-01" },
+        { op: 1, clear: true },
+      ],
+    });
+    expect(out?.params["ops"]).toEqual([
+      {
+        intent: "insert",
+        table: "plan.tasks",
+        set: { title: "a" },
+        premises: [
+          { table: "plan.releases", row: r, ver: "v1", fields: ["date"] },
+          { table: "plan.budget", entity: "e_1", valid_during: ["2026-11-01", null] },
+        ],
+      },
+      { intent: "update", table: "plan.tasks", row: r, premises: [] },
+    ]);
+    expect(out?.params).not.toHaveProperty("premises");
+    // The operation's names for them, back as the tool's.
+    expect(out?.paramOf?.("ops/0/premises/1/valid_during")).toBe("premises/1/valid_from");
+    expect(out?.paramOf?.("ops/0/premises/0/ver")).toBe("premises/0/ver");
+    expect(out?.paramOf?.("ops/1/set")).toBe("ops/1/set");
+    // An op not in the request, or clear with a premise for the same op: refused.
+    expect(() =>
+      to("record_write", { ops: [{ table: "t" }], premises: [{ op: 1, table: "t", row: r }] }),
+    ).toThrow(expect.objectContaining({ code: "invalid_argument" }));
+    expect(() =>
+      to("record_write", {
+        ops: [{ table: "t" }],
+        premises: [
+          { op: 0, clear: true },
+          { op: 0, table: "t", row: r },
+        ],
+      }),
+    ).toThrow(expect.objectContaining({ code: "invalid_argument" }));
+    // Without premises: as sent.
+    const plain = { ops: [{ table: "t" }] };
+    expect(to("record_write", plain)?.params).toBe(plain);
+  });
+
+  it("record_undo: one op with revert, on the row or entity named", () => {
+    const out = to("record_undo", {
+      table: "plan.budget",
+      entity_key: { category: "food" },
+      undo: 41,
+      include_later: true,
+      evidence: [{ kind: "user_message", text: "undo that" }],
+    });
+    expect(out?.params).toEqual({
+      evidence: [{ kind: "user_message", text: "undo that" }],
+      ops: [
+        {
+          table: "plan.budget",
+          entity_key: { category: "food" },
+          revert: { undo: 41, include_later: true },
+        },
+      ],
+    });
+    expect(out?.paramOf?.("ops/0/revert/undo")).toBe("undo");
+    expect(out?.paramOf?.("ops/0/entity_key")).toBe("entity_key");
+    expect(out?.paramOf?.("ops/0")).toBe("undo");
+    expect(() => to("record_undo", { table: "t", row: r })).toThrow(
+      expect.objectContaining({ code: "invalid_argument" }),
+    );
+  });
+
+  it("record_upsert: an op by source key a record, update unless said", () => {
+    const out = to("record_upsert", {
+      table: "health.workouts",
+      sv: 2,
+      records: [
+        { key: { source_id: "w-1" }, set: { minutes: 30 } },
+        { key: { source_id: "w-2" }, set: { minutes: 20 }, intent: "correct", evidence_refs: [0] },
+      ],
+    });
+    expect(out?.params).toEqual({
+      sv: 2,
+      ops: [
+        {
+          intent: "update",
+          table: "health.workouts",
+          external_key: { source_id: "w-1" },
+          set: { minutes: 30 },
+        },
+        {
+          intent: "correct",
+          table: "health.workouts",
+          external_key: { source_id: "w-2" },
+          set: { minutes: 20 },
+          evidence_refs: [0],
+        },
+      ],
+    });
+    expect(out?.paramOf?.("ops/1/external_key/source_id")).toBe("records/1/key/source_id");
+    expect(out?.paramOf?.("ops/0/table")).toBe("table");
+    expect(out?.paramOf?.("ops/0/set/minutes")).toBe("records/0/set/minutes");
+  });
+
+  it("deletion_preview: privacy deletion of the sources given", () => {
+    expect(to("deletion_preview", { sources: ["s_1"], task: "x" })?.params).toEqual({
+      sources: ["s_1"],
+      task: "x",
+      kind: "privacy",
+    });
+  });
+
+  it("slot_create takes a new slot's document, slot_change an existing one's", () => {
+    const doc = { slot: "x", timezone: "UTC", tables: [] };
+    expect(to("slot_create", { document: doc })?.params).toEqual({
+      document: { ...doc, base_version: null },
+    });
+    expect(to("slot_create", { document: { ...doc, base_version: null } })?.params).toEqual({
+      document: { ...doc, base_version: null },
+    });
+    expect(() => to("slot_create", { document: { ...doc, base_version: 2 } })).toThrow(
+      expect.objectContaining({ code: "invalid_argument" }),
+    );
+    expect(to("slot_change", { document: { ...doc, base_version: 2 } })?.params).toEqual({
+      document: { ...doc, base_version: 2 },
+    });
+    for (const base of [undefined, null]) {
+      expect(() => to("slot_change", { document: { ...doc, base_version: base } })).toThrow(
+        expect.objectContaining({ code: "invalid_argument" }),
+      );
+    }
+  });
+
+  it("an error's parameter is named back as the tool's", () => {
+    const e = { code: "invalid_argument", reason: "malformed", param: "ops/0/revert/undo" };
+    expect(namedBack(e, to("record_undo", { table: "t", row: r, undo: 1 })?.paramOf)).toEqual({
+      ...e,
+      param: "undo",
+    });
+    expect(namedBack(e, undefined)).toBe(e);
+  });
+});
+
+/** The tool of this name. */
+function tool(name: ToolName): Tool {
+  const t = TOOLS.find((x) => x.name === name);
+  if (t === undefined) throw new Error(name);
+  return t;
+}
+
+/** Every set of scopes a credential can have, and whether a provider of linked tables is there. */
+const SCOPES = ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"] as const;
+const CREDENTIALS = Array.from({ length: 1 << SCOPES.length }, (_, mask) =>
+  SCOPES.filter((_, i) => (mask & (1 << i)) !== 0),
+)
+  .filter((s) => s.includes("saveslot.read"))
+  .flatMap((scopes) => [false, true].map((linked) => ({ scopes, linked })));
+const listedTo = (c: (typeof CREDENTIALS)[number]) => {
+  const tools = toolsFor(
+    {
+      kind: "connection",
+      actor: `ci_${"1".repeat(16)}`,
+      scopes: c.scopes,
+      visibility: { kind: "all" },
+    },
+    { linked: c.linked },
+  );
+  return { tools, names: new Set(tools.map((t) => t.name)) };
+};
+
+group("the strict dialect of input schemas (05 §2)", () => {
+  const FORBIDDEN = [
+    "additionalProperties",
+    "prefixItems",
+    "oneOf",
+    "anyOf",
+    "allOf",
+    "if",
+    "then",
+    "else",
+    "not",
+  ];
+  /** Where a schema leaves the dialect, as paths. */
+  function outside(node: unknown, path: string, inItemOfObjects: boolean): string[] {
+    if (node === null || typeof node !== "object" || Array.isArray(node)) return [];
+    const o = node as Record<string, unknown>;
+    const out: string[] = [];
+    for (const k of FORBIDDEN) if (Object.hasOwn(o, k)) out.push(`${path}.${k}`);
+    if (Array.isArray(o["type"])) out.push(`${path}.type`);
+    const items = o["items"] as Record<string, unknown> | undefined;
+    const arrayOfObjects = o["type"] === "array" && items?.["type"] === "object";
+    if (arrayOfObjects && inItemOfObjects) out.push(`${path} (an array of objects inside one)`);
+    if (items !== undefined)
+      out.push(...outside(items, `${path}.items`, inItemOfObjects || arrayOfObjects));
+    for (const [k, v] of Object.entries((o["properties"] as Record<string, unknown>) ?? {}))
+      out.push(...outside(v, `${path}.${k}`, inItemOfObjects));
+    return out;
+  }
+
+  it("every tool, under every set of scopes, keeps to it", () => {
+    for (const c of CREDENTIALS) {
+      const { tools, names } = listedTo(c);
+      for (const t of tools) {
+        expect(outside(describe(t, names).inputSchema, t.name, false)).toEqual([]);
+      }
+    }
+  });
+
+  it("the check finds what it is for", () => {
+    expect(outside({ type: ["string", "null"] }, "x", false)).toEqual(["x.type"]);
+    expect(outside({ type: "object", additionalProperties: false }, "x", false)).toEqual([
+      "x.additionalProperties",
+    ]);
+    const nested = {
+      type: "array",
+      items: { type: "object", properties: { a: { type: "array", items: { type: "object" } } } },
+    };
+    expect(outside(nested, "x", false)).toEqual(["x.items.a (an array of objects inside one)"]);
+  });
+});
+
+group("descriptions in their fixed lines (05 §9 «Each tool's description»)", () => {
+  /** The `Effect:` code each tool has (05 §9's table of wordings). */
+  const EFFECTS: Record<ToolName, keyof typeof EFFECT> = {
+    slot_list: "read",
+    slot_describe: "read",
+    slot_definition: "read",
+    record_read: "read",
+    record_sql: "read",
+    history_show: "read",
+    history_as_of: "read",
+    history_changes: "read",
+    source_find: "read",
+    source_get: "read",
+    pending_list: "read",
+    pending_show: "read",
+    deletion_preview: "read",
+    channel_list: "read",
+    channel_tables: "read",
+    record_write: "write",
+    record_undo: "write",
+    record_upsert: "write",
+    pending_resolve: "decision",
+    slot_create: "no-confirm",
+    slot_change: "no-confirm-or-waits",
+    deletion_apply: "for-good",
+  };
+  const GATED: ReadonlySet<ToolName> = new Set(["slot_create", "slot_change", "deletion_apply"]);
+
+  it("each, for every credential: what it does, Use for / Not for, Effect in its wording, Precondition on the gated three only, Returns", () => {
+    for (const c of CREDENTIALS) {
+      const { tools, names } = listedTo(c);
+      for (const t of tools) {
+        const lines = describe(t, names).description.split("\n");
+        const at = `${t.name} ${c.scopes.join(" ")}`;
+        expect(lines[0], at).toMatch(/^[A-Z].*\.$/);
+        expect(lines[1], at).toMatch(/^Use for: .+\.( Not for: .+ → .+\.)?$/);
+        expect(lines[2], at).toBe(`Effect: ${EFFECT[EFFECTS[t.name]]}`);
+        const k = GATED.has(t.name) ? 4 : 3;
+        if (GATED.has(t.name))
+          expect(lines[3], at).toMatch(/^Precondition: the user has seen .+ agreed/);
+        expect(lines.slice(0, k).join("\n"), at).not.toMatch(/Precondition:.*\n.*Precondition:/s);
+        expect(lines[k], at).toMatch(/^Returns: .+/);
+        // At most three facts after it.
+        expect(lines.length - k - 1, at).toBeLessThanOrEqual(3);
+        if (!GATED.has(t.name)) expect(lines.join("\n"), at).not.toContain("Precondition:");
+      }
+    }
+  });
+
+  it("every tool with a result that can be long states the result's limit (05 §3)", () => {
+    const all = new Set(TOOLS.map((t) => t.name));
+    for (const name of [
+      "record_read",
+      "record_sql",
+      "history_show",
+      "history_as_of",
+      "history_changes",
+      "source_find",
+      "source_get",
+    ] as const) {
+      expect(describe(tool(name), all).description, name).toContain("36,000 bytes");
+    }
+  });
+
+  it("every parameter task says it never holds the user's words or data (05 §1)", () => {
+    const all = new Set(TOOLS.map((t) => t.name));
+    for (const t of TOOLS) {
+      const task = describe(t, all).inputSchema.properties["task"];
+      if (Object.keys(t.params).length > 0 && t.operation !== "channels.tables") {
+        expect(task?.["description"], t.name).toContain("never the user's words or data");
+      }
+    }
   });
 });
 
 group("static text", () => {
   it("a sentence naming another tool appears only when that tool is listed", () => {
-    const text = ["One.", { text: "Use saveslot_sql.", needs: "saveslot_sql" as ToolName }];
+    const text = ["One.", { text: "Use record_sql.", needs: "record_sql" as ToolName }];
     expect(compose(text, new Set())).toBe("One.");
-    expect(compose(text, new Set<ToolName>(["saveslot_sql"]))).toBe("One. Use saveslot_sql.");
+    expect(compose(text, new Set<ToolName>(["record_sql"]))).toBe("One. Use record_sql.");
   });
 
-  it("no listed text names a tool the credential is not listed", () => {
-    const all: ToolName[] = [
-      "saveslot_catalog",
-      "saveslot_query",
-      "saveslot_sql",
-      "saveslot_history",
-      "saveslot_sources",
-      "saveslot_pending",
-      "saveslot_write",
-      "saveslot_resolve",
-      "saveslot_schema_draft",
-      "saveslot_delete",
-    ];
-    const listed = new Set(TOOLS.map((t) => t.name));
-    for (const tool of TOOLS) {
-      const text = JSON.stringify(describe(tool, listed));
-      for (const name of all.filter((n) => !listed.has(n))) {
-        expect({ tool: tool.name, names: text.includes(name) ? name : null }).toEqual({
-          tool: tool.name,
-          names: null,
-        });
+  it("no listed text names a tool the credential is not listed, for every set of scopes", () => {
+    const all = TOOLS.map((t) => t.name);
+    for (const c of CREDENTIALS) {
+      const { tools, names } = listedTo(c);
+      for (const t of tools) {
+        // Its own name aside: a description names the tool it is of only as a neighbour's.
+        const text = JSON.stringify({ ...describe(t, names), name: "" });
+        for (const name of all.filter((n) => !names.has(n))) {
+          expect({
+            tool: t.name,
+            scopes: c.scopes,
+            names: new RegExp(`\\b${name}\\b`).test(text) ? name : null,
+          }).toEqual({
+            tool: t.name,
+            scopes: c.scopes,
+            names: null,
+          });
+        }
       }
     }
   });
@@ -239,17 +663,30 @@ group("static text", () => {
     expect(new Set(titles).size).toBe(TOOLS.length);
   });
 
-  it("each tool states every hint, and each tool that changes data is destructive (05 §8)", () => {
+  it("each tool states every hint, as 05 §8's table has them", () => {
     const listed = new Set(TOOLS.map((t) => t.name));
-    for (const tool of TOOLS) {
-      const { annotations } = describe(tool, listed);
-      expect(typeof annotations.readOnlyHint, tool.name).toBe("boolean");
-      expect(typeof annotations.destructiveHint, tool.name).toBe("boolean");
-      expect(annotations.openWorldHint, tool.name).toBe(false);
-      // A tool that can change a value can overwrite it; that it can be undone does not make it
-      // less destructive to a host.
-      expect(annotations.destructiveHint, tool.name).toBe(!annotations.readOnlyHint);
+    // Only slot_create of the tools that change data is not destructive: it only adds a slot.
+    // Every other one can overwrite, revoke, revert or drop what is recorded.
+    const additive: ReadonlySet<ToolName> = new Set(["slot_create"]);
+    for (const t of TOOLS) {
+      const { annotations } = describe(t, listed);
+      expect(typeof annotations.readOnlyHint, t.name).toBe("boolean");
+      expect(typeof annotations.destructiveHint, t.name).toBe("boolean");
+      expect(annotations.openWorldHint, t.name).toBe(false);
+      expect(annotations.destructiveHint, t.name).toBe(
+        !annotations.readOnlyHint && !additive.has(t.name),
+      );
+      if (!annotations.readOnlyHint) expect(annotations.idempotentHint, t.name).toBe(true);
     }
+    expect(TOOLS.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name)).toEqual([
+      "record_write",
+      "record_undo",
+      "record_upsert",
+      "pending_resolve",
+      "slot_create",
+      "slot_change",
+      "deletion_apply",
+    ]);
   });
 
   it("every enum states its type, nested ones included", () => {
@@ -279,8 +716,10 @@ group("static text", () => {
       walk(schema, tool.name);
       enums += JSON.stringify(schema).split('"enum":').length - 1;
     }
-    // The walk saw them: a schema with no enum at all would pass trivially.
-    expect(enums).toBeGreaterThan(10);
+    // The walk saw them: a schema with no enum at all would pass trivially. Since the strict
+    // dialect, the enums of nested items (a condition's op, an op's intent) are said in the
+    // descriptions and checked by the server; the top-level ones remain.
+    expect(enums).toBeGreaterThanOrEqual(5);
     expect(untyped).toEqual([]);
   });
 
@@ -311,53 +750,77 @@ group("scope", () => {
   });
 
   it("a tool is listed to a credential with its scope", () => {
-    expect(toolsFor(principal(["saveslot.read"])).map((t) => t.name)).toEqual([
-      "saveslot_catalog",
-      "saveslot_query",
-      "saveslot_sql",
-      "saveslot_history",
-      "saveslot_sources",
-      "saveslot_pending",
-    ]);
+    const reads = [
+      "slot_list",
+      "slot_describe",
+      "slot_definition",
+      "record_read",
+      "record_sql",
+      "history_show",
+      "history_as_of",
+      "history_changes",
+      "source_find",
+      "source_get",
+      "pending_list",
+      "pending_show",
+      "deletion_preview",
+    ];
+    expect(toolsFor(principal(["saveslot.read"])).map((t) => t.name)).toEqual(reads);
     expect(toolsFor(principal(["saveslot.read", "saveslot.write"])).map((t) => t.name)).toEqual([
-      "saveslot_catalog",
-      "saveslot_query",
-      "saveslot_sql",
-      "saveslot_history",
-      "saveslot_sources",
-      "saveslot_pending",
-      "saveslot_write",
-      "saveslot_resolve",
+      ...reads,
+      "record_write",
+      "record_undo",
+      "record_upsert",
+      "pending_resolve",
     ]);
+    expect(toolsFor(principal(["saveslot.read", "saveslot.schema"])).map((t) => t.name)).toEqual([
+      ...reads,
+      "pending_resolve",
+      "slot_create",
+      "slot_change",
+    ]);
+    expect(toolsFor(principal(["saveslot.read", "saveslot.delete"])).map((t) => t.name)).toEqual([
+      ...reads,
+      "pending_resolve",
+      "deletion_apply",
+    ]);
+    // slot_create is listed to a credential limited to some slots too, and refused when called
+    // (insufficient_scope, all_slots), so that it learns a wider range would let it (05 §1).
+    expect(
+      toolsFor({
+        ...principal(["saveslot.read", "saveslot.schema"]),
+        visibility: { kind: "scoped", slots: [] },
+      } as Principal).map((t) => t.name),
+    ).toContain("slot_create");
     expect(toolsFor(principal([]))).toEqual([]);
   });
 
-  it("saveslot_channels: listed where a provider is configured, to a limited range too", () => {
+  it("channel_list and channel_tables: listed where a provider is configured, to a limited range too", () => {
     const names = (p: Principal, linked: boolean) => toolsFor(p, { linked }).map((t) => t.name);
     const all = principal(["saveslot.read"]);
-    expect(names(all, true)).toContain("saveslot_channels");
-    expect(names(all, false)).not.toContain("saveslot_channels");
-    // A limited range: listed, refused when called (the operation's insufficient_scope, all_slots).
-    expect(
-      names({ ...all, visibility: { kind: "scoped", slots: [] } } as Principal, true),
-    ).toContain("saveslot_channels");
-    expect(names(principal(["saveslot.write"]), true)).not.toContain("saveslot_channels");
-    // The operation by the arguments: a channel given, its tables.
-    const tool = TOOLS.find((t) => t.name === "saveslot_channels");
-    expect(tool?.operationFor?.({})).toBe("channels.list");
-    expect(tool?.operationFor?.({ channel: "ch_x" })).toBe("channels.tables");
+    for (const name of ["channel_list", "channel_tables"] as const) {
+      expect(names(all, true)).toContain(name);
+      expect(names(all, false)).not.toContain(name);
+      // A limited range: listed, refused when called (the operation's insufficient_scope, all_slots).
+      expect(
+        names({ ...all, visibility: { kind: "scoped", slots: [] } } as Principal, true),
+      ).toContain(name);
+      expect(names(principal(["saveslot.write"]), true)).not.toContain(name);
+    }
+    expect(tool("channel_list").operation).toBe("channels.list");
+    expect(tool("channel_tables").operation).toBe("channels.tables");
   });
 
   it("a call of a tool without its scope needs that scope; anything else needs nothing", () => {
-    expect(missingScope(call("saveslot_query"), principal(["saveslot.write"]))).toBe(
-      "saveslot.read",
-    );
-    expect(missingScope(call("saveslot_query"), principal(["saveslot.read"]))).toBeUndefined();
-    // No tool by that name: the protocol's error, from the server, not a 403.
+    expect(missingScope(call("record_read"), principal(["saveslot.write"]))).toBe("saveslot.read");
+    expect(missingScope(call("record_read"), principal(["saveslot.read"]))).toBeUndefined();
+    expect(missingScope(call("slot_change"), principal(["saveslot.read"]))).toBe("saveslot.schema");
+    // No tool by that name, the old names among them: the protocol's error, not a 403.
+    expect(missingScope(call("saveslot_query"), principal([]))).toBeUndefined();
     expect(missingScope(call("saveslot_nothing"), principal([]))).toBeUndefined();
     expect(missingScope({ method: "tools/list" }, principal([]))).toBeUndefined();
     expect(missingScope("not json-rpc", principal([]))).toBeUndefined();
-    expect(missingScope([{ method: "tools/list" }, call("saveslot_catalog")], principal([]))).toBe(
+    expect(missingScope([{ method: "tools/list" }, call("slot_list")], principal([]))).toBe(
       "saveslot.read",
     );
   });
@@ -463,94 +926,94 @@ group("no outputSchema (05 §3)", () => {
   });
 });
 
-group("arguments sent without the schema in view (05 §2 «看不到 schema 时的写法»)", () => {
-  const tool = (name: ToolName) => {
-    const t = TOOLS.find((x) => x.name === name);
-    if (t === undefined) throw new Error(name);
-    return t;
-  };
-  const read = (name: ToolName, args: Record<string, unknown>) => tool(name).read?.(args) ?? args;
+group(
+  "arguments sent without the schema in view (05 §2 «Forms written without the schema in view»)",
+  () => {
+    const read = (name: ToolName, args: Record<string, unknown>) => tool(name).read?.(args) ?? args;
 
-  it("sql: the statement under query is read as sql; sql given wins, and is left as sent", () => {
-    expect(read("saveslot_sql", { query: "SELECT 1 AS n", max_rows: 5 })).toEqual({
-      sql: "SELECT 1 AS n",
-      max_rows: 5,
-    });
-    const both = { sql: "SELECT 1 AS n", query: "SELECT 2 AS n" };
-    expect(read("saveslot_sql", both)).toBe(both);
-    const notText = { query: 1 };
-    expect(read("saveslot_sql", notText)).toBe(notText);
-  });
-
-  it.each(["saveslot_query", "saveslot_history"] as const)(
-    "%s: slot and table apart are one name; slot alone is the table's name",
-    (name) => {
-      expect(read(name, { slot: "ledger", table: "expenses", limit: 5 })).toEqual({
-        table: "ledger.expenses",
-        limit: 5,
+    it("sql: the statement under query is read as sql; sql given wins, and is left as sent", () => {
+      expect(read("record_sql", { query: "SELECT 1 AS n", max_rows: 5 })).toEqual({
+        sql: "SELECT 1 AS n",
+        max_rows: 5,
       });
-      // The slot named twice, in either case: once.
-      expect(read(name, { slot: "Ledger", table: "ledger.expenses" })).toEqual({
-        table: "ledger.expenses",
-      });
-      // `slot.table` in slot, or a bare table name: the operation resolves it as any table name.
-      expect(read(name, { slot: "ledger.expenses" })).toEqual({ table: "ledger.expenses" });
-      expect(read(name, { slot: "expenses" })).toEqual({ table: "expenses" });
-      // Two slots named: left as sent, for the operation to refuse.
-      const two = { slot: "diary", table: "ledger.expenses" };
-      expect(read(name, two)).toBe(two);
-      // Nothing to read: as sent.
-      const plain = { table: "expenses" };
-      expect(read(name, plain)).toBe(plain);
-      const empty = { slot: "", table: "expenses" };
-      expect(read(name, empty)).toBe(empty);
-    },
-  );
-
-  it("the other tools take what they are sent", () => {
-    expect(TOOLS.filter((t) => t.read !== undefined).map((t) => t.name)).toEqual([
-      "saveslot_query",
-      "saveslot_sql",
-      "saveslot_history",
-    ]);
-  });
-
-  it("a refused argument comes with a whole call of the tool, the one with that parameter first", () => {
-    const refused = (param: string, reason = "malformed") => ({
-      code: "invalid_argument",
-      reason,
-      param,
+      const both = { sql: "SELECT 1 AS n", query: "SELECT 2 AS n" };
+      expect(read("record_sql", both)).toBe(both);
+      const notText = { query: 1 };
+      expect(read("record_sql", notText)).toBe(notText);
     });
-    const sql = tool("saveslot_sql");
-    expect(withExample(refused("params/0"), sql)["example"]).toEqual(
-      sql.examples.find((x) => "params" in x),
+
+    it.each(["record_read", "history_show", "history_as_of", "history_changes"] as const)(
+      "%s: slot and table apart are one name; slot alone is the table's name",
+      (name) => {
+        expect(read(name, { slot: "ledger", table: "expenses", limit: 5 })).toEqual({
+          table: "ledger.expenses",
+          limit: 5,
+        });
+        // The slot named twice, in either case: once.
+        expect(read(name, { slot: "Ledger", table: "ledger.expenses" })).toEqual({
+          table: "ledger.expenses",
+        });
+        // `slot.table` in slot, or a bare table name: the operation resolves it as any table name.
+        expect(read(name, { slot: "ledger.expenses" })).toEqual({ table: "ledger.expenses" });
+        expect(read(name, { slot: "expenses" })).toEqual({ table: "expenses" });
+        // Two slots named: left as sent, for the operation to refuse.
+        const two = { slot: "diary", table: "ledger.expenses" };
+        expect(read(name, two)).toBe(two);
+        // Nothing to read: as sent.
+        const plain = { table: "expenses" };
+        expect(read(name, plain)).toBe(plain);
+        const empty = { slot: "", table: "expenses" };
+        expect(read(name, empty)).toBe(empty);
+      },
     );
-    expect(withExample(refused("sql", "missing"), sql)["example"]).toEqual(sql.examples[0]);
-    // A parameter no example has: the first that has any.
-    const catalog = tool("saveslot_catalog");
-    expect(withExample(refused("slot"), catalog)["example"]).toEqual({ level: "list", limit: 10 });
-    expect(withExample(refused("query"), tool("saveslot_query"))["example"]).toEqual({
-      table: "ledger.expenses",
+
+    it("the other tools take what they are sent", () => {
+      expect(TOOLS.filter((t) => t.read !== undefined).map((t) => t.name)).toEqual([
+        "record_read",
+        "record_sql",
+        "history_show",
+        "history_as_of",
+        "history_changes",
+      ]);
     });
-  });
 
-  it("an example the service gives is kept; no other refusal gets one", () => {
-    const q = tool("saveslot_query");
-    const own = { code: "invalid_argument", reason: "malformed", param: "x", example: { a: 1 } };
-    expect(withExample(own, q)).toBe(own);
-    for (const e of [
-      { code: "invalid_argument", reason: "ambiguous_table", param: "table" },
-      { code: "invalid_argument", reason: "mode_mismatch", param: "row" },
-      { code: "unknown_table", param: "table" },
-      { code: "sql_rejected", param: "sql" },
-    ])
-      expect(withExample(e, q)).toBe(e);
-  });
+    it("a refused argument comes with a whole call of the tool, the one with that parameter first", () => {
+      const refused = (param: string, reason = "malformed") => ({
+        code: "invalid_argument",
+        reason,
+        param,
+      });
+      const sql = tool("record_sql");
+      expect(withExample(refused("params/0"), sql)["example"]).toEqual(
+        sql.examples.find((x) => "params" in x),
+      );
+      expect(withExample(refused("sql", "missing"), sql)["example"]).toEqual(sql.examples[0]);
+      // A parameter no example has: the first that has any.
+      const list = tool("slot_list");
+      expect(withExample(refused("cursor"), list)["example"]).toEqual({ limit: 10 });
+      expect(withExample(refused("query"), tool("record_read"))["example"]).toEqual({
+        table: "ledger.expenses",
+      });
+    });
 
-  it.each(TOOLS.map((t) => [t.name, t] as const))(
-    "%s: some example has an argument, to show",
-    (_, t) => {
-      expect(t.examples.some((x) => Object.keys(x).length > 0)).toBe(true);
-    },
-  );
-});
+    it("an example the service gives is kept; no other refusal gets one", () => {
+      const q = tool("record_read");
+      const own = { code: "invalid_argument", reason: "malformed", param: "x", example: { a: 1 } };
+      expect(withExample(own, q)).toBe(own);
+      for (const e of [
+        { code: "invalid_argument", reason: "ambiguous_table", param: "table" },
+        { code: "invalid_argument", reason: "mode_mismatch", param: "row" },
+        { code: "unknown_table", param: "table" },
+        { code: "sql_rejected", param: "sql" },
+      ])
+        expect(withExample(e, q)).toBe(e);
+    });
+
+    it.each(TOOLS.filter((t) => Object.keys(t.params).length > 0).map((t) => [t.name, t] as const))(
+      "%s: some example has an argument, to show",
+      (_, t) => {
+        expect(t.examples.some((x) => Object.keys(x).length > 0)).toBe(true);
+      },
+    );
+  },
+);

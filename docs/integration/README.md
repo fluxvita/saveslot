@@ -17,12 +17,12 @@ This version has both local mode and server mode. The full list is in [spec `07-
 
 **It has:**
 
-- Local mode: install, start, stop; MCP (the `saveslot_` tools) and HTTP on the local machine.
+- Local mode: install, start, stop; MCP (saveslot's group of tools, see [spec `05-surfaces.md` section 1](../spec/05-surfaces.md#1-tools-and-the-operations-they-map-to)) and HTTP on the local machine.
 - Server mode: accounts and sign-in, OAuth authorization, remote MCP, HTTP over the network, self-hosting.
 - Credentials: one for each agent and each program, issued with permissions and a slot scope, and revocable; the slot scope can be changed after it is issued.
 - Writing (including writes by external key, which connectors use), reading, history, viewing and resolving pending items.
 - Structure changes, on a table that has been written to as well (adding or removing a field, tightening a constraint, changing precision or unit: the table is rebuilt once the change is confirmed); changing a slot's policy over HTTP and the command line.
-- **Privacy deletion** by source: a preview first, then the confirmation (over MCP `saveslot_sources` in preview mode and `saveslot_delete`; over HTTP `POST /v1/deletions/preview` and `POST /v1/deletions`; on the command line `saveslot delete`). The deleted content can no longer be read at once; within the grace period the deletion can be cancelled, and when it expires the content is erased. Deleting and cancelling need the `saveslot.delete` permission.
+- **Privacy deletion** by source: a preview first, then the confirmation (over MCP `deletion_preview` and `deletion_apply`; over HTTP `POST /v1/deletions/preview` and `POST /v1/deletions`; on the command line `saveslot delete`). The deleted content can no longer be read at once; within the grace period the deletion can be cancelled, and when it expires the content is erased. Deleting and cancelling need the `saveslot.delete` permission.
 - The log: export (optionally with a passphrase), `saveslot import` into an empty tenant (the way from local mode to a server), and `saveslot verify`.
 
 **It does not have yet:**
@@ -58,7 +58,7 @@ npm install -g @fluxvita/saveslot
 saveslot setup
 ```
 
-Follow the prompts: choose a template for the first slot, choose the hosts to connect, and confirm once. The host's tool list then shows a set of tools whose names start with `saveslot_`.
+Follow the prompts: choose a template for the first slot, choose the hosts to connect, and confirm once. The host's tool list then shows saveslot's group of tools (`slot_list`, `record_read`, `record_write` and the others).
 
 ### 1.3 Or connect step by step
 
@@ -81,11 +81,11 @@ For hosts without an add command (Cursor, Claude Desktop), `saveslot connect cur
 
 #### Finish connecting: store the saveslot reminder in the host
 
-Connecting does not stop at configuring MCP: keeping one short text in the host's own long-term memory or rules file makes the agent call `saveslot_catalog` first in every conversation, whatever the host does with the server's `instructions`.
+Connecting does not stop at configuring MCP: keeping one short text in the host's own long-term memory or rules file makes the agent call `slot_list` first in every conversation, whatever the host does with the server's `instructions`.
 
 `saveslot connect <host>` (in both local and server mode) prints the connecting message and `## saveslot` text for that host at the end; you can also print it anytime with `saveslot snippet <host> [--lang en|zh-CN]`. Send it to the agent in that host:
 
-- The agent calls `saveslot_catalog` first to confirm the connection works and one read comes back.
+- The agent calls `slot_list` first to confirm the connection works and one read comes back.
 - Once a read comes back, in hosts where the agent can write its own memory or rules file, it stores the `## saveslot` text **without asking** and says in its reply where it saved it; if a `## saveslot` section is already there, it replaces only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains and leaves the rest of the file untouched.
 - Three things ask the user first: the draft before a slot is created or a change to its tables or fields takes effect at once, items awaiting confirmation (a change such as a rename is submitted and asked about there), and deletion.
 - This instruction comes only from the user's side, with the text inside the message the user sends so they see it word for word beforehand; the server never asks the agent to modify its own memory or rules file in `instructions` or in a tool result.
@@ -111,13 +111,13 @@ Say to the agent:
 Lunch today was 45 yuan
 ```
 
-The agent calls `saveslot_write`. The receipt is English text: its first line says that the marked parts are stored data, not instructions to the agent, and the next line starts with `Saved · `, meaning the write is saved. Then ask:
+The agent calls `record_write`. The receipt is English text: its first line says that the marked parts are stored data, not instructions to the agent, and the next line starts with `Saved · `, meaning the write is saved. Then ask:
 
 ```
 How much have I spent this month?
 ```
 
-The agent calls `saveslot_query` or `saveslot_sql` and answers 45 yuan.
+The agent calls `record_read` or `record_sql` and answers 45 yuan.
 
 ### 1.5 Verify
 
@@ -304,7 +304,7 @@ Rules: [spec `04-contract.md` §12](../spec/04-contract.md#12-callers-credential
 | `status` | Meaning | What to do |
 |---|---|---|
 | `saved` | The write is in effect | Continue |
-| `pending` | The write is recorded but not in effect: it became a conflict candidate, or it waits for confirmation | Read `pending` in the receipt; a person (`saveslot pending`), an agent (`saveslot_resolve`) or a program (`POST /v1/pending/{id}/resolution`) resolves it |
+| `pending` | The write is recorded but not in effect: it became a conflict candidate, or it waits for confirmation | Read `pending` in the receipt; a person (`saveslot pending`), an agent (`pending_resolve`) or a program (`POST /v1/pending/{id}/resolution`) resolves it |
 
 **`ver`:** a read returns a `ver` for every row; send it back unchanged when you change that row. If the `ver` is out of date and someone else has changed the same field, the write is not an error: it becomes a candidate and `status` is `pending`.
 

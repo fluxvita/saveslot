@@ -531,7 +531,7 @@ function renderParts(lines: readonly Line[], draw?: Draw): { text: string; tags:
 }
 
 /**
- * A table of stored data (05 §4 `saveslot_sql`, §5 «不嵌套»): `lead` and `tail` as lines, and
+ * A table of stored data (05 §4 `record_sql`, §5 «不嵌套»): `lead` and `tail` as lines, and
  * between them the whole table inside one boundary, nothing in it wrapped again: the header and
  * each row a line, each cell written as JSON as written (a string quoted, a number, true, false,
  * null), the cells apart by ` | `. A string past SHOWN_CHARS shows its first part only; a line

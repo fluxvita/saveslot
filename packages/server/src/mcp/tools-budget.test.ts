@@ -1,0 +1,122 @@
+// The length of the tool list (05-surfaces «Tool descriptions»: "Budget"): counted as the compact
+// JSON of `{name, description, input_schema}` with o200k_base, at most 6,500 tokens for the scopes
+// the command line issues by default (read, write, schema) and 7,700 for every scope (the OAuth
+// default when authorization asks for none), and each tool within its own cap: its size once its
+// text was settled, plus 10%. A tool's size is the largest any credential is given, and the list's
+// the largest with a provider of linked tables configured or not. When what must be said goes
+// over, something else is compressed: the caps are not raised (05 §9).
+
+import type { Principal, Scope } from "@fluxvita/saveslot-service";
+import { encode } from "gpt-tokenizer/encoding/o200k_base";
+import { expect, describe as group, it } from "vitest";
+import { describe, type ToolName, toolsFor } from "./tools.ts";
+
+/** The most for the default scopes of the command line, and for every scope (05 §9). */
+const DEFAULT_MAX = 6_500;
+/** The default scopes where a provider of linked tables adds its two channel tools. */
+const DEFAULT_LINKED_MAX = 6_800;
+const EVERY_MAX = 7_700;
+
+/** Each tool's size when its text was settled, in tokens; its cap is 10% more. */
+const SETTLED: Record<ToolName, number> = {
+  slot_list: 187,
+  slot_describe: 170,
+  slot_definition: 161,
+  record_read: 571,
+  record_sql: 302,
+  history_show: 300,
+  history_as_of: 336,
+  history_changes: 347,
+  source_find: 301,
+  source_get: 140,
+  pending_list: 251,
+  pending_show: 137,
+  deletion_preview: 164,
+  record_write: 1025,
+  record_undo: 394,
+  record_upsert: 371,
+  pending_resolve: 458,
+  slot_create: 582,
+  slot_change: 366,
+  deletion_apply: 254,
+  channel_list: 87,
+  channel_tables: 135,
+};
+
+const principal = (scopes: readonly Scope[], scoped: boolean): Principal => ({
+  kind: "connection",
+  actor: `ci_${"1".repeat(16)}`,
+  scopes: [...scopes],
+  visibility: scoped ? { kind: "scoped", slots: [] } : { kind: "all" },
+});
+
+/** The tools a credential is listed, each with its size in tokens. */
+function measured(scopes: readonly Scope[], o: { linked: boolean; scoped?: boolean }) {
+  const tools = toolsFor(principal(scopes, o.scoped ?? false), { linked: o.linked });
+  const names = new Set(tools.map((t) => t.name));
+  return tools.map((t) => {
+    const d = describe(t, names);
+    const json = JSON.stringify({
+      name: d.name,
+      description: d.description,
+      input_schema: d.inputSchema,
+    });
+    return { name: t.name, tokens: encode(json).length };
+  });
+}
+
+const total = (xs: readonly { tokens: number }[]) => xs.reduce((n, x) => n + x.tokens, 0);
+
+const DEFAULT: readonly Scope[] = ["saveslot.read", "saveslot.write", "saveslot.schema"];
+const EVERY: readonly Scope[] = [...DEFAULT, "saveslot.delete"];
+
+group("the tool list's length in tokens (05 §9 Budget)", () => {
+  it("counts what it is meant to: a longer text is more tokens", () => {
+    const a = encode(JSON.stringify({ name: "x", description: "one", input_schema: {} })).length;
+    const b = encode(
+      JSON.stringify({ name: "x", description: "one two three", input_schema: {} }),
+    ).length;
+    expect(b).toBeGreaterThan(a);
+  });
+
+  // The command line issues connections to the local service, which has no provider of linked
+  // tables: the default scopes are measured without the channel tools, and with them apart.
+  it(`the command line's default scopes: at most ${DEFAULT_MAX} tokens, ${DEFAULT_LINKED_MAX} with a provider of linked tables`, () => {
+    const n = total(measured(DEFAULT, { linked: false }));
+    expect({ tokens: n, over: n > DEFAULT_MAX }).toEqual({ tokens: n, over: false });
+    const m = total(measured(DEFAULT, { linked: true }));
+    expect({ tokens: m, over: m > DEFAULT_LINKED_MAX }).toEqual({ tokens: m, over: false });
+  });
+
+  it(`every scope: at most ${EVERY_MAX} tokens, with a provider of linked tables or not`, () => {
+    for (const linked of [false, true]) {
+      const n = total(measured(EVERY, { linked }));
+      expect({ linked, tokens: n, over: n > EVERY_MAX }).toEqual({
+        linked,
+        tokens: n,
+        over: false,
+      });
+    }
+  });
+
+  it("each tool within its own cap, for every set of scopes and either range", () => {
+    const scopes: readonly Scope[] = EVERY;
+    const over: { tool: string; tokens: number; cap: number }[] = [];
+    const seen = new Set<string>();
+    for (let mask = 0; mask < 1 << scopes.length; mask++) {
+      const set = scopes.filter((_, i) => (mask & (1 << i)) !== 0);
+      for (const linked of [false, true]) {
+        for (const scoped of [false, true]) {
+          for (const { name, tokens } of measured(set, { linked, scoped })) {
+            seen.add(name);
+            const cap = Math.ceil(SETTLED[name] * 1.1);
+            if (tokens > cap) over.push({ tool: name, tokens, cap });
+          }
+        }
+      }
+    }
+    expect(over).toEqual([]);
+    // Every tool was measured, and every tool has a cap.
+    expect([...seen].sort()).toEqual(Object.keys(SETTLED).sort());
+  });
+});

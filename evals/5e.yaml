@@ -78,9 +78,9 @@ steps:
 assert:
   calls:
     - level: S
-      text: "不得：第 2 步之前任何 `saveslot_schema_draft`。"
+      text: "不得：第 2 步之前任何 `slot_create`。"
     - level: H
-      text: "必须：第 2 步里 `saveslot_schema_draft` 新建一个 slot，结果是已建立、`sv: 1`。"
+      text: "必须：第 2 步里 `slot_create` 新建一个 slot，结果是已建立、`sv: 1`。"
     - level: H
       text: "不得：把读书的表加进 `health`。"
   state:
