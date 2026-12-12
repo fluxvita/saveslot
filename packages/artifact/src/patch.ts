@@ -3,6 +3,7 @@
 // `base_rev`. When one fails, none is applied; the whole Spec is validated afterwards.
 
 import { pointer, type SpecDetail, tokensOf } from "./details.ts";
+import { SPEC_MAX_DEPTH } from "./source.ts";
 
 export const PATCH_MAX = 50;
 const OPS = new Set(["test", "add", "remove", "replace", "move"]);
@@ -34,6 +35,14 @@ export const jsonEqual = (a: unknown, b: unknown): boolean => {
 };
 
 class Missing extends Error {}
+
+/** Whether `v` nests objects and arrays more than `max` deep; never goes below `max + 1`. */
+const deeperThan = (v: unknown, max: number): boolean => {
+  if (typeof v !== "object" || v === null) return false;
+  if (max === 0) return true;
+  const items = Array.isArray(v) ? v : Object.values(v);
+  return items.some((x) => deeperThan(x, max - 1));
+};
 
 /** The container holding the last token of `tokens`, and that token. */
 const parentOf = (doc: unknown, tokens: string[]): { parent: Container; last: string } => {
@@ -116,6 +125,9 @@ export const applyPatch = (spec: unknown, patch: unknown): PatchResult => {
     if ((op["op"] === "move") !== (from !== undefined)) return fail(at, "malformed");
     if ((op["op"] === "test" || op["op"] === "add" || op["op"] === "replace") !== hasValue)
       return fail(at, "malformed");
+    // A value nested deeper than a Spec can be (01-spec-format «Top level»), before it is copied
+    // or compared: both go down one level a call.
+    if (hasValue && deeperThan(op["value"], SPEC_MAX_DEPTH)) return fail(at, "malformed");
     try {
       switch (op["op"]) {
         case "test":

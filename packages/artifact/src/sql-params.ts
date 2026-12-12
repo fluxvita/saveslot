@@ -3,6 +3,9 @@
 // string is not a parameter. This reads only as much SQL as that takes; whether the statement is
 // restricted SQL is for the kernel to say at the trial run.
 
+/** A character an identifier or a keyword can hold (PostgreSQL: letters, digits, `_`, `$`). */
+const IDENT = /^[\p{L}\p{N}_$]$/u;
+
 /** The distinct parameter numbers the SQL uses, in ascending order. */
 export const positionalParams = (sql: string): number[] => {
   const found = new Set<number>();
@@ -12,7 +15,8 @@ export const positionalParams = (sql: string): number[] => {
     const c = sql.charAt(i);
     if (c === "'" || c === '"') {
       // A string ('…', with '' for a quote; E'…' takes backslash escapes) or an identifier ("…").
-      const escapes = c === "'" && i > 0 && /[eE]/.test(sql.charAt(i - 1));
+      // An `e` that ends a keyword or an identifier (`LIKE'…'`) makes no E string.
+      const escapes = c === "'" && /[eE]/.test(sql.charAt(i - 1)) && !IDENT.test(sql.charAt(i - 2));
       i++;
       while (i < n) {
         const d = sql.charAt(i);

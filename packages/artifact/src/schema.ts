@@ -164,10 +164,16 @@ const common = {
   hidden: z.boolean().optional(),
 };
 /**
+ * A query a block refers to: any string here. One that names no query, written as a name or not,
+ * is `unknown_reference` in step 2 (01-spec-format «Errors»); `duplicate_name` is for names
+ * declared wrongly. Documented as a name in the JSON Schema.
+ */
+const queryRef = () => z.string().meta({ pattern: NAME.source });
+/**
  * The query of a block that needs data. Optional in the definition so that a block without one
  * reports `missing_query` (01-spec-format «Errors») rather than a missing key; validate.ts checks it.
  */
-const query = () => name().optional();
+const query = () => queryRef().optional();
 
 const polarity = z.enum(["up_good", "down_good", "neutral"]);
 
@@ -262,7 +268,7 @@ export const InsightBlock = z.strictObject({
   ...common,
   type: z.literal("insight"),
   body: text(0, 2000),
-  based_on: list(name(), 1, 4),
+  based_on: list(queryRef(), 1, 4),
 });
 export const GoalsBlock = z.strictObject({
   ...common,

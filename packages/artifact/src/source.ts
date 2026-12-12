@@ -27,7 +27,8 @@ class Failed extends Error {
 
 /**
  * Parses the JSON text of a Spec. A text over the limit is `out_of_bounds` at `""`; text that is
- * not JSON is `malformed` at `""`; an object with a key twice is `malformed` at that object.
+ * not JSON is `malformed` at `""`; an object with a key twice is `malformed` at that object; an
+ * object or array deeper than `SPEC_MAX_DEPTH` is `malformed` where it begins.
  */
 export const parseSpecSource = (
   text: string,
@@ -82,6 +83,10 @@ class Parser {
   private value(): unknown {
     this.ws();
     const c = this.s.charAt(this.i);
+    // The containers above this one are `path`'s length: one more would pass the limit. Read
+    // recursively, one level a call, so the limit also bounds the stack.
+    if ((c === "{" || c === "[") && this.path.length >= SPEC_MAX_DEPTH)
+      throw new Failed(pointer(this.path));
     if (c === "{") return this.object();
     if (c === "[") return this.array();
     if (c === '"') return this.string();

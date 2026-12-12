@@ -28,6 +28,7 @@ import {
   SpecTop,
   text,
 } from "./schema.ts";
+import { SPEC_MAX_DEPTH } from "./source.ts";
 import { paramsMatch } from "./sql-params.ts";
 import { templateRefs } from "./template.ts";
 
@@ -86,7 +87,7 @@ const bounds = (at: Path, min: number, max: number): SpecDetail => ({
   max: String(max),
 });
 
-/** Every string, keys included: NFC once decoded, well-formed, no boundary marks. */
+/** Every string, keys included: NFC once decoded, well-formed, no boundary marks; and the depth. */
 const checkStrings = (v: unknown, at: Path, out: SpecDetail[]): void => {
   const one = (s: string, p: Path): void => {
     if (!s.isWellFormed() || s.normalize("NFC") !== s)
@@ -95,6 +96,10 @@ const checkStrings = (v: unknown, at: Path, out: SpecDetail[]): void => {
       out.push({ path: pointer(p), code: "untrusted_marker" });
   };
   if (typeof v === "string") one(v, at);
+  else if ((Array.isArray(v) || isObject(v)) && at.length >= SPEC_MAX_DEPTH)
+    // Deeper than a Spec nests (01-spec-format «Top level»): reported here and not gone into, so a
+    // value given already parsed (over MCP) cannot take the stack either.
+    out.push({ path: pointer(at), code: "malformed" });
   else if (Array.isArray(v))
     v.forEach((x, k) => {
       checkStrings(x, [...at, k], out);
