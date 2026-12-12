@@ -34,7 +34,15 @@ import {
   type RevertOutcome,
   undoEntries,
 } from "./revert.ts";
-import { EVERYTHING, effective, RowState, refKey, refOf, valueToken } from "./state.ts";
+import {
+  EVERYTHING,
+  effective,
+  givesFirstCreation,
+  RowState,
+  refKey,
+  refOf,
+  valueToken,
+} from "./state.ts";
 import { judgeTakeCandidate } from "./take.ts";
 import { judgeRevoke, judgeWrite } from "./write.ts";
 
@@ -319,19 +327,13 @@ export function openCandidates(state: RowState, unit: Unit, candidates: readonly
   }
 }
 
-/** The fields a first creation must give: the required ones, or else any field. */
-function givesAll(state: RowState, event: Seq): boolean {
-  const req = state.table.required;
-  const gives = (f: FieldId) =>
-    state.items.some((x) => x.event === event && x.target === f && effective(x.status));
-  return req.length > 0 ? req.every(gives) : state.table.fields.some(gives);
-}
-
 /** The first write giving every required field in effect (03-deletion «首次创建标记»). */
 function isFirstCreation(before: RowState, record: WriteRecord): boolean {
   const after = new RowState(before.table, [...before.records, record]);
-  const earlier = before.records.some((r) => r.kind === "write" && givesAll(after, r.event));
-  return !earlier && givesAll(after, record.event);
+  const earlier = before.records.some(
+    (r) => r.kind === "write" && givesFirstCreation(after, r.event),
+  );
+  return !earlier && givesFirstCreation(after, record.event);
 }
 
 /**
@@ -419,6 +421,8 @@ export function view(
       }
     }
   }
-  const created = state.records.find((r) => r.kind === "write" && givesAll(state, r.event))?.event;
+  const created = state.records.find(
+    (r) => r.kind === "write" && givesFirstCreation(state, r.event),
+  )?.event;
   return { kind: state.table.kind, exists, gaps, fields, created };
 }
