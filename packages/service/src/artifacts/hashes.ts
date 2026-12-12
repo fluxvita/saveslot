@@ -29,6 +29,12 @@ export function sameHash(keys: DerivedKeys, hash: string, value: unknown): boole
   return hash.slice(dot + 1) === mac;
 }
 
+/** Whether the key `hash` names is still held. */
+export function hashKeyKnown(keys: DerivedKeys, hash: string): boolean {
+  const dot = hash.indexOf(".");
+  return dot > 0 && keys.byId.has(hash.slice(0, dot));
+}
+
 /** What a result hash covers: each named query's columns and rows, in the order given. */
 export const resultsValue = (
   names: readonly string[],

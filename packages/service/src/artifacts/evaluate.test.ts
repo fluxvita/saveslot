@@ -5,6 +5,7 @@ import type { QueryOutcome } from "@fluxvita/saveslot-contract";
 import { describe, expect, it } from "vitest";
 import { cutToSize } from "./evaluate.ts";
 import { CheckIntervals } from "./interval.ts";
+import { readsOnlyTheLog } from "./reads.ts";
 
 const ok = (rows: number, width: number): QueryOutcome => ({
   status: "ok",
@@ -53,5 +54,39 @@ describe("CheckIntervals", () => {
     expect(c.take("k", 30_000)).toBeUndefined();
     // A check refused was not counted: the interval runs from the last one taken.
     expect(c.take("k", 45_000)).toBe(15);
+  });
+});
+
+describe("readsOnlyTheLog", () => {
+  const base = (id: string) => ({ id, kind: "base" }) as never;
+  const linked = (id: string) => ({ id, kind: "linked" }) as never;
+  const derived = (id: string, on: string[], time = "none") =>
+    ({
+      id,
+      kind: "derived",
+      rule: { time_dependency: time, depends_on: on.map((table) => ({ table, field: "f1" })) },
+    }) as never;
+  const tables = [
+    base("t1"),
+    linked("t2"),
+    derived("t3", ["t1"]),
+    derived("t4", ["t2"]),
+    derived("t5", ["t1"], "now"),
+    derived("t6", ["t4"]),
+    derived("t7", ["t8"]),
+    derived("t8", ["t7"]),
+  ];
+
+  it.each([
+    ["a base table", ["t1"], true],
+    ["a derived table over base tables", ["t3", "t1"], true],
+    ["a linked table", ["t2"], false],
+    ["a derived table over a linked one", ["t4"], false],
+    ["a derived table over that one", ["t6"], false],
+    ["a derived table on the clock", ["t5"], false],
+    ["a table not among them", ["t9"], false],
+    ["rules depending on each other, over nothing else", ["t7"], true],
+  ])("%s", (_n, read, ok) => {
+    expect(readsOnlyTheLog(tables, read)).toBe(ok);
   });
 });

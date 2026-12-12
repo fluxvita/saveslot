@@ -59,8 +59,27 @@ describe("analyzeSql", () => {
         { slot: LEDGER, table: "t1", field: "f1" },
         { slot: LEDGER, table: "t1", field: "f4" },
       ],
+      usesNow: false,
     });
   });
+
+  it.each([
+    ["saveslot_now()", "SELECT saveslot_now() AS t FROM spend", true],
+    ["now()", "SELECT now() AS t FROM spend", true],
+    ["CURRENT_TIMESTAMP", "SELECT CURRENT_TIMESTAMP AS t FROM spend", true],
+    ["a comment inside the call", "SELECT saveslot_now/**/() AS t FROM spend", true],
+    ["the name quoted", 'SELECT "saveslot_now"() AS t FROM spend', true],
+    ["saveslot_today()", "SELECT date FROM spend WHERE date = saveslot_today()", true],
+    ["CURRENT_DATE", "SELECT date FROM spend WHERE date = CURRENT_DATE", true],
+    ["a state table of instants, no time clause", "SELECT guest FROM rooms", true],
+    ["a state table of days, no time clause", "SELECT category FROM budgets", true],
+    ["an event table only", "SELECT note FROM spend WHERE date >= '2026-01-01'", false],
+  ])(
+    "whether the result can change with the evaluation instant alone: %s",
+    async (_n, sql, now) => {
+      expect((await analyze(sql)).usesNow).toBe(now);
+    },
+  );
 
   it("a `*` names every visible field of the table", async () => {
     const star = await analyze("SELECT * FROM spend");

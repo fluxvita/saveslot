@@ -932,6 +932,12 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
 /** What a statement resolves to (`analyzeSqlInTx`): table and field IDs, each once, in order. */
 export interface SqlNames {
   readonly tables: readonly { readonly slot: SlotId; readonly table: TableId }[];
+  /**
+   * The result can change with the evaluation instant alone: `saveslot_now()` or
+   * `saveslot_today()` in any spelling `sql` reads as them (`now()`, `CURRENT_TIMESTAMP`, …), or a
+   * state table read without a time clause (the segment holding the instant).
+   */
+  readonly usesNow: boolean;
   readonly fields: readonly {
     readonly slot: SlotId;
     readonly table: TableId;
@@ -988,5 +994,5 @@ export async function analyzeSqlInTx(
       });
   const ordered = <T>(m: Map<string, T>): T[] =>
     [...m.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v);
-  return { tables: ordered(tables), fields: ordered(fields) };
+  return { tables: ordered(tables), fields: ordered(fields), usesNow: analysis.usesNow };
 }

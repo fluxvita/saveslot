@@ -116,13 +116,15 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
       continue;
     }
     const maxRows = q.max_rows ?? ARTIFACT_DEFAULT_ROWS;
+    // The statement's timeout: what is left of the budget, at most a query's own.
+    const timeoutMs = Math.max(1, Math.min(ARTIFACT_QUERY_TIMEOUT_MS, Math.floor(left)));
     try {
       const r = await sql(
         o.store,
         o.ctx,
         { sql: q.sql, params: queryArgs(o.spec, q, o.params), max_rows: maxRows },
         {
-          timeoutMs: Math.max(1, Math.min(ARTIFACT_QUERY_TIMEOUT_MS, Math.floor(left))),
+          timeoutMs,
           origin: o.origin,
           ...(o.linked !== undefined ? { linked: o.linked } : {}),
           ...(o.onDatabaseError !== undefined ? { onDatabaseError: o.onDatabaseError } : {}),
@@ -147,6 +149,13 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
     } catch (e) {
       const f = failureOf(e);
       if (f === undefined) throw e;
+      // Cut by what was left of the budget, not by its own timeout: not reached in the budget
+      // (04-contract §18 «Health check»: health only from evaluations done within it).
+      if (f.code === "sql_timeout" && timeoutMs < ARTIFACT_QUERY_TIMEOUT_MS) {
+        skipped.push(name);
+        queries[name] = { status: "skipped" };
+        continue;
+      }
       failures.set(name, f);
       queries[name] = {
         status: "failed",

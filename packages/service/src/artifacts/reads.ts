@@ -32,6 +32,7 @@ import {
   readTail,
   type SlotState,
   slotState,
+  type VisibleSlot,
   visibleSlots,
 } from "@fluxvita/saveslot-kernel";
 import { type AppTx, withAppStorage } from "../app-storage.ts";
@@ -42,6 +43,7 @@ import { ARTIFACT_BUDGET_MS, type Evaluated, evaluateQueries } from "./evaluate.
 import {
   BASELINE_PURPOSE,
   ETAG_PURPOSE,
+  hashKeyKnown,
   keyedHash,
   parseBaselines,
   resultsValue,
@@ -186,6 +188,17 @@ export function artifactCatalog(params: Readonly<Record<string, unknown>>): unkn
 
 // --- artifact.list -----------------------------------------------------------------------------
 
+/**
+ * The page position a cursor carried (verified and unwrapped by the call), or undefined for the
+ * first page; one not of this operation's form is refused (`invalid_argument` at `cursor`).
+ */
+function pagePosition(v: unknown, form: RegExp): string | undefined {
+  if (v === undefined) return undefined;
+  const m = typeof v === "string" ? form.exec(v) : null;
+  if (m === null) throw invalid("cursor");
+  return m[1] as string;
+}
+
 function limitOf(v: unknown, dflt: number, max: number): number {
   if (v === undefined) return dflt;
   if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1 || v > max) throw invalid("limit");
@@ -195,8 +208,7 @@ function limitOf(v: unknown, dflt: number, max: number): number {
 export async function artifactList(c: ArtifactCall): Promise<unknown> {
   const s = settingOf(c.tenant);
   const limit = limitOf(c.params["limit"], LIST_DEFAULT, LIST_MAX);
-  const after =
-    typeof c.params["position"] === "string" ? c.params["position"].replace(/^ar:/, "") : undefined;
+  const after = pagePosition(c.params["position"], /^ar:(ar_[0-9A-Za-z]{16})$/);
   const restores = await restoresOf(c);
   const rows = await c.tenant.store.read(async (tx) => {
     // The slots whose Artifacts the caller lists: a connection those it sees (not removed).
@@ -370,58 +382,111 @@ async function blocksMeta(
       if (deletedAt === null)
         deletedAt = await lastExecutedDeletion(c.tenant.store, slot as SlotId);
       if (deletedAt === undefined || deletedAt <= base.seq)
-        stale = !sameHash(keys, base.hash, resultsValue(basedOn, e.results));
+        // A baseline whose key has been rotated out counts as absent: no stale.
+        stale =
+          hashKeyKnown(keys, base.hash) &&
+          !sameHash(keys, base.hash, resultsValue(basedOn, e.results));
     }
     meta[b.id] = { written_at: base.written_at, ...(stale ? { stale: true as const } : {}) };
   }
   return Object.keys(meta).length > 0 ? meta : undefined;
 }
 
-/** The queries that call `saveslot_now()` (by their text: a mention counts, erring towards it). */
-const NOW_CALL = /saveslot_now\s*\(/i;
+/** A table of a slot's compiled schema. */
+type CompiledTable = VisibleSlot["compiled"]["tables"][number];
 
 /**
- * The owner's etag from the write position (12-artifacts/03-evaluation §7), or undefined when it
- * must come from the result: a query calls `saveslot_now()` or reads a linked table.
+ * Whether reading `read` gives what the log alone decides: no linked table, and no derived table
+ * computed at read time from the clock or from a linked table, at any depth of its rule's
+ * dependencies (02-architecture K5). A table not found among `tables` counts as not.
  */
-async function positionEtag(
-  c: ArtifactCall,
-  found: Seen,
-  rev: number,
-  spec: ArtifactSpec,
-  params: Record<string, ResolvedParam>,
-  restores: number,
-): Promise<string | undefined> {
+export function readsOnlyTheLog(
+  tables: readonly CompiledTable[],
+  read: readonly string[],
+): boolean {
+  const byId = new Map(tables.map((x) => [x.id as string, x]));
+  const seenIds = new Set<string>();
+  const ok = (id: string): boolean => {
+    if (seenIds.has(id)) return true;
+    seenIds.add(id);
+    const x = byId.get(id);
+    if (x === undefined || x.kind === "linked") return false;
+    if (x.kind === "derived")
+      return x.rule.time_dependency === "none" && x.rule.depends_on.every((d) => ok(d.table));
+    return true;
+  };
+  return read.every(ok);
+}
+
+/**
+ * Whether the owner's etag may come from the write position (12-artifacts/03-evaluation §7): the
+ * result depends on the log alone. Not when a bound statement reads the evaluation instant in any
+ * spelling `sql` takes, or a state table without a time clause, or a table `readsOnlyTheLog`
+ * refuses; nor when a statement does not bind (its failure is the result's).
+ */
+async function followsTheLog(c: ArtifactCall, found: Seen, spec: ArtifactSpec): Promise<boolean> {
   const slot = found.slot;
-  if (slot === undefined) return undefined;
-  const queries = Object.values(spec.queries) as { sql: string; args?: unknown[] }[];
-  if (queries.some((q) => NOW_CALL.test(q.sql))) return undefined;
+  if (slot === undefined) return false;
   const ctx = { ...c.ctx, visibility: narrowed(c.ctx, slot.slot) };
-  const linked = await c.tenant.store.read(async (tx) => {
-    const v = (await visibleSlots(tx, ctx.visibility))[0];
-    return new Set(v?.compiled.tables.filter((t) => t.kind === "linked").map((t) => t.id) ?? []);
-  });
-  for (const q of queries) {
+  const tables = await c.tenant.store.read(
+    async (tx) => (await visibleSlots(tx, ctx.visibility))[0]?.compiled.tables ?? [],
+  );
+  for (const q of Object.values(spec.queries) as { sql: string; args?: unknown[] }[]) {
     try {
       const names = await analyzeSql(c.tenant.store, ctx, {
         sql: q.sql,
         paramCount: q.args?.length ?? 0,
       });
-      if (names.tables.some((t) => linked.has(t.table))) return undefined;
+      if (
+        names.usesNow ||
+        !readsOnlyTheLog(
+          tables,
+          names.tables.map((x) => x.table),
+        )
+      )
+        return false;
     } catch {
-      return undefined;
+      return false;
     }
   }
-  const end = await c.tenant.store.read(async (tx) => (await readTail(tx))?.seq ?? 0);
+  return true;
+}
+
+/** The log's end now: read before the first query, so a write after it moves the etag. */
+const logEndOf = (c: ArtifactCall): Promise<number> =>
+  c.tenant.store.read(async (tx) => (await readTail(tx))?.seq ?? 0);
+
+/** The owner's etag from the write position: revision, parameters, log end, restores, the day. */
+function positionEtag(
+  c: ArtifactCall,
+  found: Seen,
+  rev: number,
+  params: Record<string, ResolvedParam>,
+  restores: number,
+  end: number,
+): string {
   return keyedHash(c.cursors.derive(ETAG_PURPOSE), [
     "position",
     found.artifact.id,
     rev,
-    params,
+    canonical(params),
     end,
     restores,
-    localDay(c.ctx.now, slot.timezone),
+    localDay(c.ctx.now, found.slot?.timezone ?? "UTC"),
   ]);
+}
+
+/** Parameters with their names in order: the same values give the same key. */
+const canonical = (params: Record<string, ResolvedParam>): [string, ResolvedParam][] =>
+  Object.keys(params)
+    .sort()
+    .map((k) => [k, params[k] as ResolvedParam]);
+
+/** For the owner, before any query runs: whether the etag follows the log, and the log's end. */
+type Position = { readonly follows: boolean; readonly end: number };
+async function positionOf(c: ArtifactCall, found: Seen, spec: ArtifactSpec): Promise<Position> {
+  const end = await logEndOf(c);
+  return { follows: await followsTheLog(c, found, spec), end };
 }
 
 const localDay = (at: string, timezone: string): string =>
@@ -442,7 +507,6 @@ async function saveHealth(
   a: StoredArtifact,
   health: StoredHealth,
 ) {
-  if (health === a.health) return;
   try {
     await c.tenant.store.write((tx) =>
       withAppStorage(tx, s.role, (x: AppTx) => writeHealth(x, a.id, a.rev, health)),
@@ -462,8 +526,14 @@ async function evaluation(
   revision: { rev: number; spec: string; baselines: unknown },
   given: unknown,
   restores: number,
+  pre?: Position,
 ): Promise<{ result: ArtifactEvaluation; health?: StoredHealth }> {
   const { spec } = specOf(revision.spec);
+  // The owner's position, before the first query (a write after it moves the etag).
+  const position =
+    c.principal === "user" && found.slot !== undefined
+      ? (pre ?? (await positionOf(c, found, spec)))
+      : undefined;
   const r = await evaluateAs(c, s, found, revision.rev, spec, given);
   const defaults = atDefaults(spec, r.params);
   const queries: Record<string, QueryOutcome> =
@@ -472,9 +542,9 @@ async function evaluation(
       Object.keys(spec.queries).map((q) => [q, { status: "source_removed" as const }]),
     );
   const etag =
-    (c.principal === "user"
-      ? await positionEtag(c, found, revision.rev, spec, r.params, restores)
-      : undefined) ?? resultEtag(c, found.artifact.id, revision.rev, queries);
+    position?.follows === true
+      ? positionEtag(c, found, revision.rev, r.params, restores, position.end)
+      : resultEtag(c, found.artifact.id, revision.rev, queries);
   const meta =
     r.evaluated === undefined || found.slot === undefined
       ? undefined
@@ -504,13 +574,25 @@ export async function artifactEvaluate(c: ArtifactCall): Promise<unknown> {
   const found = await seen(c, s, c.params["artifact"]);
   const restores = await restoresOf(c);
   const ifNoneMatch = c.params["if_none_match"];
+  let pre: Position | undefined;
   if (ifNoneMatch !== undefined) {
     if (typeof ifNoneMatch !== "string") throw invalid("if_none_match");
+    const { spec } = specOf(found.artifact.spec);
+    const p = resolveParams(spec, c.params["params"], {
+      timezone: found.slot?.timezone ?? "UTC",
+      at: c.ctx.now,
+    });
+    if (!p.ok)
+      throw new ContractError("invalid_argument", "a parameter is not accepted", {
+        reason: "malformed",
+        param: p.refusal.param,
+      });
+    // Counted by the parameters as resolved: the defaults given or left out, in any key order, alike.
     const key = JSON.stringify([
       c.tenant.tenant,
       c.ctx.actor,
       found.artifact.id,
-      c.params["params"] ?? null,
+      canonical(p.params),
     ]);
     const wait = s.intervals.take(key, (c.clock ?? (() => performance.now()))());
     if (wait !== undefined)
@@ -519,22 +601,15 @@ export async function artifactEvaluate(c: ArtifactCall): Promise<unknown> {
         retry_after: wait,
       });
     // The owner: nothing run when the write position says nothing changed.
-    if (c.principal === "user") {
-      const { spec } = specOf(found.artifact.spec);
-      const p = resolveParams(spec, c.params["params"], {
-        timezone: found.slot?.timezone ?? "UTC",
-        at: c.ctx.now,
-      });
-      if (!p.ok)
-        throw new ContractError("invalid_argument", "a parameter is not accepted", {
-          reason: "malformed",
-          param: p.refusal.param,
-        });
-      const etag = await positionEtag(c, found, found.artifact.rev, spec, p.params, restores);
-      if (etag !== undefined && etag === ifNoneMatch) return { not_modified: true, etag };
+    if (c.principal === "user" && found.slot !== undefined) {
+      pre = await positionOf(c, found, spec);
+      if (pre.follows) {
+        const etag = positionEtag(c, found, found.artifact.rev, p.params, restores, pre.end);
+        if (etag === ifNoneMatch) return { not_modified: true, etag };
+      }
     }
   }
-  const e = await evaluation(c, s, found, found.artifact, c.params["params"], restores);
+  const e = await evaluation(c, s, found, found.artifact, c.params["params"], restores, pre);
   if (e.health !== undefined) await saveHealth(c, s, found.artifact, e.health);
   if (ifNoneMatch !== undefined && e.result.etag === ifNoneMatch)
     return { not_modified: true, etag: e.result.etag };
@@ -567,10 +642,8 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
   const found = await seen(c, s, c.params["artifact"]);
   const restores = await restoresOf(c);
   const limit = limitOf(c.params["limit"], REVISIONS_DEFAULT, REVISIONS_MAX);
-  const before =
-    typeof c.params["position"] === "string"
-      ? Number(c.params["position"].replace(/^rev:/, ""))
-      : undefined;
+  const at = pagePosition(c.params["position"], /^rev:([1-9][0-9]{0,15})$/);
+  const before = at === undefined ? undefined : Number(at);
   const wanted = c.params["rev"];
   if (
     wanted !== undefined &&
@@ -588,7 +661,7 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
             ? null
             : ((await readRevision(a, found.artifact.id, wanted as number)) ?? null),
       page: await revisionsPage(a, found.artifact.id, {
-        ...(before !== undefined && Number.isSafeInteger(before) ? { before } : {}),
+        ...(before !== undefined ? { before } : {}),
         limit: limit + 1,
       }),
     }));

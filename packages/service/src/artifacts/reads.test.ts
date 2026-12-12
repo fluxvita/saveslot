@@ -36,6 +36,7 @@ import {
   artifactHealth,
   artifactList,
 } from "./reads.ts";
+import { writeHealth } from "./storage.ts";
 
 /** A result read loosely, as a caller of the contract does. */
 type Loose = ReturnType<typeof JSON.parse>;
@@ -132,9 +133,12 @@ const call = (
     slots?: string[];
     tenant?: ServedTenant;
     clock?: () => number;
+    /** The call's instant; NOW by default. */
+    now?: string;
   } = {},
 ): ArtifactCall => {
   const connection = o.as === "connection";
+  const now = o.now ?? NOW;
   return {
     tenant: o.tenant ?? served(),
     ctx: connection
@@ -149,10 +153,10 @@ const call = (
               : { kind: "scoped", slots: o.slots.map((slot) => ({ slot })) },
           idempotency_window: 600_000,
           idempotency_key_window: 86_400_000,
-          now: NOW,
+          now,
           confirmation: null,
         } as never)
-      : localUserContext(t, { now: NOW }),
+      : localUserContext(t, { now }),
     principal: connection ? "connection" : "user",
     cursors: keys,
     params,
@@ -236,6 +240,38 @@ beforeAll(async () => {
         table: "spend",
         intent: "insert",
         set: { item: "book", amount: "30.00", day: "2026-11-20" },
+      },
+    ],
+  } as never);
+  // A second slot in use, with a table of the same name: an evaluation reads its own slot only.
+  await schemaDraft(t.store, ctx(), {
+    document: {
+      slot: "other",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "spend",
+          kind: "base",
+          description: "someone else's",
+          time: { type: "none" },
+          fields: [
+            { name: "item", type: "text", required: true, description: "what" },
+            { name: "amount", type: "decimal", scale: 2, description: "how much" },
+            { name: "day", type: "date", description: "when" },
+          ],
+        },
+      ],
+    },
+  } as never);
+  await write(t.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "a car" }],
+    ops: [
+      {
+        table: "other.spend",
+        intent: "insert",
+        set: { item: "car", amount: "9000.00", day: "2026-12-05" },
       },
     ],
   } as never);
@@ -599,6 +635,158 @@ describe("artifact.get with evaluate and check", () => {
         Loose
       >;
       expect(old["evaluation"]["rev"]).toBe(1);
+    },
+    T,
+  );
+});
+
+describe("the owner's etag follows the log only when the result does", () => {
+  // Later the same day in the slot's zone (Asia/Shanghai): 2026-12-13 10:00.
+  const LATER = "2026-12-13T02:00:00.000Z";
+
+  it(
+    "a result from the log alone, checked later the same day: not modified",
+    async () => {
+      const first = (await artifactEvaluate(call({ artifact: B }))) as Evaluation;
+      expect(
+        await artifactEvaluate(call({ artifact: B, if_none_match: first.etag }, { now: LATER })),
+      ).toEqual({ not_modified: true, etag: first.etag });
+    },
+    T,
+  );
+
+  it.each([
+    ["now()", "SELECT now() AS t, count(*) AS n FROM spend"],
+    ["CURRENT_TIMESTAMP", "SELECT CURRENT_TIMESTAMP AS t, count(*) AS n FROM spend"],
+    ["a comment in the call", "SELECT saveslot_now/**/() AS t, count(*) AS n FROM spend"],
+    ["the name quoted", 'SELECT "saveslot_now"() AS t, count(*) AS n FROM spend'],
+  ])(
+    "a query reading the instant as %s: evaluated again, the new result given",
+    async (_n, sql) => {
+      const id = `ar_${"N".repeat(12)}${String(sql.length).padStart(4, "0")}`;
+      await put(id, money, {
+        spec_version: 1,
+        title: "Now",
+        queries: { at: { sql } },
+        blocks: [{ id: "n", type: "stats", query: "at", items: [{ label: "Rows", column: "n" }] }],
+      });
+      const first = (await artifactEvaluate(call({ artifact: id }))) as Evaluation;
+      const later = (await artifactEvaluate(
+        call({ artifact: id, if_none_match: first.etag }, { now: LATER }),
+      )) as Evaluation;
+      expect(later.queries).toBeDefined();
+      expect(later.etag).not.toBe(first.etag);
+    },
+    T,
+  );
+
+  it(
+    "a write after the first evaluation: the check evaluates again",
+    async () => {
+      const id = `ar_${"W".repeat(16)}`;
+      await put(id, money, { ...SPEND, title: "Writes" });
+      const first = (await artifactEvaluate(call({ artifact: id }))) as Evaluation;
+      await write(t.store, localUserContext(t, { now: NOW }), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "a coffee" }],
+        ops: [
+          {
+            table: "money.spend",
+            intent: "insert",
+            set: { item: "coffee", amount: "4.00", day: "2026-12-11" },
+          },
+        ],
+      } as never);
+      const again = (await artifactEvaluate(
+        call({ artifact: id, if_none_match: first.etag }, { tenant: served() }),
+      )) as Evaluation;
+      expect(again.etag).not.toBe(first.etag);
+      expect(again.queries["total"].rows).toEqual([["56.5"]]);
+    },
+    T,
+  );
+});
+
+describe("health, written only for the revision it was computed from", () => {
+  it(
+    "a write for an older revision changes nothing; for the current one it does",
+    async () => {
+      const id = `ar_${"H".repeat(16)}`;
+      await put(id, money, SPEND, { rev: 2 });
+      const write1 = await t.store.write((tx) =>
+        withAppStorage(tx, DEFAULT_APP_ROLE, (a) => writeHealth(a, id, 1, "broken")),
+      );
+      expect(write1).toBe(false);
+      expect(
+        ((await artifactGet(call({ artifact: id }))) as Record<string, Loose>)["artifact"][
+          "health"
+        ],
+      ).toBe("ok");
+      expect(
+        await t.store.write((tx) =>
+          withAppStorage(tx, DEFAULT_APP_ROLE, (a) => writeHealth(a, id, 2, "broken")),
+        ),
+      ).toBe(true);
+      expect(
+        ((await artifactGet(call({ artifact: id }))) as Record<string, Loose>)["artifact"][
+          "health"
+        ],
+      ).toBe("broken");
+    },
+    T,
+  );
+});
+
+describe("the check interval, by the parameters as resolved", () => {
+  it(
+    "the defaults given or left out, in any key order: the same caller, Artifact and parameters",
+    async () => {
+      const tenant = served(new CheckIntervals());
+      const clock = () => 0;
+      await artifactEvaluate(call({ artifact: B, if_none_match: "x" }, { tenant, clock }));
+      expect(
+        await refusal(
+          artifactEvaluate(
+            call(
+              { artifact: B, if_none_match: "x", params: { period: { preset: "this_month" } } },
+              { tenant, clock },
+            ),
+          ),
+        ),
+      ).toMatchObject({ code: "rate_limited", reason: "min_interval" });
+    },
+    T,
+  );
+});
+
+describe("page positions", () => {
+  it(
+    "one not of the operation's form is refused, not ignored",
+    async () => {
+      expect(await refusal(artifactList(call({ position: "rev:2" })))).toMatchObject({
+        code: "invalid_argument",
+        param: "cursor",
+      });
+      expect(await refusal(artifactGet(call({ artifact: A, position: `ar:${B}` })))).toMatchObject({
+        code: "invalid_argument",
+        param: "cursor",
+      });
+    },
+    T,
+  );
+});
+
+describe("a baseline whose key was rotated out", () => {
+  it(
+    "counts as absent: written_at, no stale",
+    async () => {
+      const id = `ar_${"K".repeat(16)}`;
+      await put(id, money, SPEND, {
+        baselines: { say: { written_at: "2026-12-01T00:00:00.000Z", hash: "gone.abc", seq: 1 } },
+      });
+      expect(((await artifactEvaluate(call({ artifact: id }))) as Evaluation).blocks_meta).toEqual({
+        say: { written_at: "2026-12-01T00:00:00.000Z" },
+      });
     },
     T,
   );
