@@ -579,7 +579,7 @@ export const TOOL_TEXTS = {
     title: "Apply this user's decision on something waiting for them",
     description: {
       what: ["Resolves one pending item as the user decided."],
-      useFor: ["the user decided on an item they have seen"],
+      useFor: ["the user decided on an item or asked for its change"],
       notFor: [{ when: "changing a value afterwards", use: "record_write", needs: "record_write" }],
       effect: "decision",
       returns: ["the item, decision and new version, and its writes, each row with its new `ver`."],

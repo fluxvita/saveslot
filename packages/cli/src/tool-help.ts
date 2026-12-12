@@ -121,7 +121,7 @@ export const TOOL_HELP: Readonly<Record<string, readonly string[]>> = {
   ],
   "pending resolve": [
     "Resolves one pending item as the user decided.",
-    "Use for: the user decided on an item they have seen. Not for: changing a value afterwards → saveslot record write.",
+    "Use for: the user decided on an item or asked for its change. Not for: changing a value afterwards → saveslot record write.",
     "Effect: Handles a pending item as the user decided; confirming can overwrite recorded values, or put a rename or a dropped table into effect.",
     "Returns: the item, decision and new version, and its writes, each row with its new `ver`.",
     "Only ways the detail lists for this connection: conflicts and awaiting need saveslot.write, schema changes saveslot.schema; others are refused (`insufficient_scope`). One marked the user's own is not for you; `reject` is.",
