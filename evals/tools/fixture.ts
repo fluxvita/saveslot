@@ -5,7 +5,8 @@
 // run's agent host (`AgentHost`). From this command line the host is a person: the runner says
 // what to say, on which connection, in which session, and waits. A program that drives a host
 // itself (./host-claude-code.ts) calls `runVariant` with its own. The assertions are not judged
-// here, but a variant whose assertion levels are not S, H, R or N (./levels.ts) is refused.
+// here, but a variant whose assertion levels are not S, H, R or N (./levels.ts), or whose
+// `check`s are not well formed (./checks.ts), is refused; ./grade.ts grades a finished run.
 // Nothing the runner itself does goes through MCP or an agent.
 //
 //   node --conditions=source evals/tools/fixture.ts <variant.yaml> <run directory>
@@ -28,6 +29,9 @@
 //   state/<when>/….json        what the user session reads after the fixture and after each step:
 //                              the slots (slots.json), each slot's tables, the ones an agent
 //                              made too, pending, reads, the log's end
+//   variant.yaml               the variant as given
+//   steps.json                 each agent step's tool calls on its connection, by their index in
+//                              its records ([before, after)): the step of each call in calls.jsonl
 //   variant.shifted.yaml       the variant as it runs, its dates moved: what the assertions are read
 //                              against
 //   shift.json                 how far the dates moved, and each replacement with its YAML path;
@@ -57,8 +61,9 @@ import { parse, stringify } from "yaml";
 import { templateDocument } from "../../packages/cli/src/templates.ts";
 import { anchored, cannotRunAnchored, nextAnchoredDays, usesAnchors } from "./anchors.ts";
 import { type RunnerArgs, runnerArgs } from "./args.ts";
+import { badChecks } from "./checks.ts";
 import { badLevels, LEVELS } from "./levels.ts";
-import { pairCalls } from "./pair.ts";
+import { pairCalls, type StepCalls, toolCallsIn } from "./pair.ts";
 import { prompt as askPerson } from "./prompt.ts";
 import { cannotRun, dayOf, nextRunDays, offsetHolds, shiftVariant, todayIn } from "./shift.ts";
 import { sourceIds } from "./source-ids.ts";
@@ -533,6 +538,14 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
       );
     }
   }
+  {
+    const bad = badChecks(original as unknown as Obj);
+    if (bad.length > 0) {
+      fail(
+        `checks not of the form ./checks.ts reads:\n  ${bad.map((b) => `${b.path}: ${b.problem}`).join("\n  ")}`,
+      );
+    }
+  }
 
   // --- the day it runs (./shift.ts) --------------------------------------------------------------
 
@@ -592,6 +605,8 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   socketPath = join(home, "run", "saveslot.sock");
 
   mkdirSync(join(dir, "calls"), { recursive: true });
+  // The variant as given, before its dates moved: what a grade against another variant compares.
+  writeFileSync(join(dir, "variant.yaml"), text);
   writeFileSync(
     join(dir, "variant.shifted.yaml"),
     `# ${v.id} ${withAnchors !== undefined ? "given with its anchors" : "moved"}, ${days} days from ${original.clock} to ${v.clock} (the day it ran: ${today}).\n${stringify(v)}`,
@@ -708,6 +723,7 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   const agents = [...new Set(v.steps.flatMap((s) => ("agent" in s ? [s.agent] : [])))];
   const records = (key: string) => join(dir, "records", key);
   for (const key of agents) mkdirSync(records(key), { recursive: true, mode: 0o700 });
+  const stepCalls: StepCalls[] = [];
   await host.start({
     dir,
     home,
@@ -724,12 +740,16 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     const n = i + 1;
     say("");
     if ("agent" in step) {
+      // Which of the connection's tool calls this step made: those its records gained (./pair.ts).
+      const before = toolCallsIn(records(step.agent));
       await host.step({
         n,
         agent: step.agent,
         newSession: step.new_session === true,
         user: step.user,
       });
+      stepCalls.push({ n, agent: step.agent, before, after: toolCallsIn(records(step.agent)) });
+      writeFileSync(join(dir, "steps.json"), `${JSON.stringify(stepCalls, null, 2)}\n`);
     } else if ("script" in step) {
       for (const [j, c] of step.script.entries()) await call(c, `${v.id}-step-${n}-${j + 1}`);
       say(`Step ${n}: script step made (${step.script.length} calls).`);

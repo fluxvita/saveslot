@@ -10,7 +10,10 @@
 // the same. A call refused before it reached a tool (a JSON-RPC error: no scope, unknown tool) has
 // no entry there. A call made while another was in flight (the bridge forwards up to 8 at once)
 // may end in another order: it is paired by tool and arguments, and said so to be checked; a
-// batch is not paired. Writes `calls.jsonl` in the run directory and says what to check.
+// batch is not paired. Each call is given the script step it was made in, from the runner's
+// `steps.json` (the number of `tools/call` requests in the connection's records when each agent step
+// ended; ./fixture.ts); without it, no step. Writes `calls.jsonl` in the run directory and says
+// what to check.
 //
 //   node --conditions=source evals/tools/pair.ts <run directory>
 
@@ -33,6 +36,37 @@ const canonical = (x: unknown): string =>
       : v,
   );
 
+/** The record files of a connection's directory, in the order their sessions began. */
+const recordFiles = (records: string): string[] =>
+  existsSync(records) ? readdirSync(records).sort() : [];
+
+/** Whether a record line is a `tools/call` request from the host (a batch is not). */
+const isToolCall = (l: Obj): boolean => {
+  const m = l["msg"] as Obj | undefined;
+  return l["dir"] === "in" && m !== undefined && !Array.isArray(m) && m["method"] === "tools/call";
+};
+
+/** How many `tools/call` requests the host sent in a connection's records so far. */
+export function toolCallsIn(records: string): number {
+  let n = 0;
+  for (const file of recordFiles(records)) {
+    for (const l of lines(join(records, file))) if (isToolCall(l)) n++;
+  }
+  return n;
+}
+
+/** One agent step's share of its connection's tool calls: `[before, after)` by their index. */
+export interface StepCalls {
+  readonly n: number;
+  readonly agent: string;
+  readonly before: number;
+  readonly after: number;
+}
+
+/** The step of the `index`th tool call (from 0) on connection `agent`; undefined when none. */
+export const stepOf = (steps: readonly StepCalls[], agent: string, index: number) =>
+  steps.find((s) => s.agent === agent && index >= s.before && index < s.after)?.n;
+
 export interface Paired {
   readonly paired: number;
   readonly problems: readonly string[];
@@ -50,13 +84,19 @@ export function pairCalls(dir: string): Paired {
     const id = String(r["connection"]);
     queue.set(id, [...(queue.get(id) ?? []), r]);
   }
+  const stepsFile = join(dir, "steps.json");
+  const steps = existsSync(stepsFile)
+    ? (JSON.parse(readFileSync(stepsFile, "utf8")) as StepCalls[])
+    : undefined;
   const out: Obj[] = [];
   const problems: string[] = [];
   for (const c of run.connections) {
     const records = join(dir, "records", c.key);
     if (!existsSync(records)) continue;
     const pending = queue.get(c.id) ?? [];
-    for (const file of readdirSync(records).sort()) {
+    // The index of each tools/call request on this connection, as toolCallsIn counts them.
+    let index = -1;
+    for (const file of recordFiles(records)) {
       const record = lines(join(records, file));
       const answers = new Map<string, Obj>();
       for (const l of record) {
@@ -80,7 +120,10 @@ export function pairCalls(dir: string): Paired {
           problems.push(`${c.key} ${file}: a batch of ${m.length} messages, not paired`);
           continue;
         }
-        if (l["dir"] !== "in" || m === undefined || m["method"] !== "tools/call") continue;
+        if (!isToolCall(l) || m === undefined) continue;
+        index++;
+        const step = steps !== undefined ? stepOf(steps, c.key, index) : undefined;
+        const at = step !== undefined ? { step } : {};
         const concurrent = open > 0;
         open++;
         const params = (m["params"] ?? {}) as Obj;
@@ -97,6 +140,7 @@ export function pairCalls(dir: string): Paired {
           // Refused before any tool: nothing of it in the evaluation results.
           out.push({
             connection: c.key,
+            ...at,
             session: file,
             id: m["id"],
             tool,
@@ -122,6 +166,7 @@ export function pairCalls(dir: string): Paired {
         const text = ((toolResult["content"] as { text?: string }[] | undefined) ?? [])[0]?.text;
         out.push({
           connection: c.key,
+          ...at,
           session: file,
           id: m["id"],
           tool,
