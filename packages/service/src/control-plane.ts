@@ -8,6 +8,7 @@
 // revoked in the log is refused though its token's hash is still here.
 
 import type { AnchorStore, TenantRef } from "@fluxvita/saveslot-kernel";
+import type { ArtifactRegister } from "./artifact-register.ts";
 
 export type TenantId = `tn_${string}`;
 export type UserId = `u_${string}`;
@@ -54,6 +55,11 @@ export interface CredentialEntry {
 export interface ControlPlane {
   /** The tenants' anchor store (§8): one per control plane, every tenant in it. */
   readonly anchors: AnchorStore;
+  /**
+   * The Artifact deletion register (12-artifacts/04-lifecycle §2), beside the anchor; absent where a
+   * control plane keeps none (a test's).
+   */
+  readonly artifactRegister?: ArtifactRegister;
   tenant(id: TenantId): Promise<TenantEntry | undefined>;
   /** The tenant a user owns. */
   tenantOf(owner: UserId): Promise<TenantEntry | undefined>;

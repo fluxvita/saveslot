@@ -790,6 +790,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           reason: why.reason,
           ...(why.sqlState !== undefined ? { sqlstate: why.sqlState } : {}),
         }),
+      // An Artifact the register has as deleted, found in the tenant's storage and deleted again
+      // (12-artifacts/04-lifecycle §2: the database replaced by an earlier one unnoticed).
+      onArtifactDeletedAgain: (tenant, artifact) =>
+        warn("artifact_deleted_again", { tenant, artifact }),
       onAppStorage: (tenant, app) =>
         warn("app_storage_layer", {
           tenant,

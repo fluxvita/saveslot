@@ -29,6 +29,8 @@ import {
   type TenantRef,
   type Tx,
 } from "@fluxvita/saveslot-kernel";
+import type { ArtifactRegister } from "./artifact-register.ts";
+import { serverArtifactRegister } from "./artifact-register-server.ts";
 import type {
   CredentialEntry,
   PrincipalId,
@@ -71,11 +73,13 @@ export interface ControlDb {
  * `credentials` by the authorization a credential came from (voiding one deletes them by it); 4
  * adds `control_meta`'s `server_generation` row (§7 «控制面库断开»), indexes `anchor_deletions`
  * by the due time of the entries still pending (the due-time scan, 02-architecture «后台任务»), and
- * adds `anchor_principals`, the anchor's connection state (03-deletion «连接状态»).
- * Format 4 is not released yet: what this version adds to the control tables goes into its step,
- * as only a released format keeps a sample to upgrade from (02-architecture §8 «控制面库的升级»).
+ * adds `anchor_principals`, the anchor's connection state (03-deletion «连接状态»). 5 adds
+ * `anchor_artifacts` and `anchor_artifact_deletions`, the Artifact deletion register
+ * (12-artifacts/04-lifecycle §2), both empty: it only adds. Format 5 is not released yet: what this
+ * version adds to the control tables goes into its step, as only a released format keeps a sample
+ * to upgrade from (02-architecture §8 «The control database's upgrade»).
  */
-export const CONTROL_FORMAT = 4;
+export const CONTROL_FORMAT = 5;
 
 /**
  * The row format 4 adds, at 0: the same statement where the tables are made and where they upgrade.
@@ -107,6 +111,23 @@ const ANCHOR_PRINCIPALS_TABLE = `CREATE TABLE anchor_principals (
   UNIQUE (tenant, principal)
 )`;
 
+/**
+ * The tables format 5 adds: the Artifact deletion register, read and written by the service, not
+ * through the kernel's anchor port (./artifact-register-server.ts). No text: IDs, instants, states.
+ */
+const ANCHOR_ARTIFACTS_TABLES = `CREATE TABLE anchor_artifacts (
+  tenant text PRIMARY KEY,
+  redeleted_up_to bigint NOT NULL CHECK (redeleted_up_to >= 0)
+);
+CREATE TABLE anchor_artifact_deletions (
+  tenant text NOT NULL,
+  artifact text NOT NULL,
+  position bigint GENERATED ALWAYS AS IDENTITY,
+  at text NOT NULL,
+  state text NOT NULL CHECK (state IN ('intent', 'deleted')),
+  PRIMARY KEY (tenant, artifact)
+)`;
+
 /** The oldest control format this version upgrades: 1, the first, made by 0.1.0. */
 export const OLDEST_CONTROL_FORMAT = 1;
 
@@ -124,6 +145,8 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
     from: 3,
     run: `${SERVER_GENERATION_ROW}; ${ANCHOR_DELETIONS_DUE_INDEX}; ${ANCHOR_PRINCIPALS_TABLE}`,
   },
+  // The Artifact deletion register: two new tables, empty (no Artifact was deleted before them).
+  { from: 4, run: ANCHOR_ARTIFACTS_TABLES },
 ];
 
 const DDL = `
@@ -166,7 +189,8 @@ CREATE TABLE anchor_deletions (
   PRIMARY KEY (tenant, position)
 );
 ${ANCHOR_DELETIONS_DUE_INDEX};
-${ANCHOR_PRINCIPALS_TABLE};`;
+${ANCHOR_PRINCIPALS_TABLE};
+${ANCHOR_ARTIFACTS_TABLES};`;
 
 /**
  * Why the control plane refused. Stable codes; messages carry no stored content.
@@ -456,10 +480,12 @@ export function controlAnchorsOn(db: ControlDb): AnchorStore {
 export class ServerControlPlane implements ServerControl {
   readonly #db: ControlDb;
   readonly anchors: AnchorStore;
+  readonly artifactRegister: ArtifactRegister;
 
   private constructor(db: ControlDb) {
     this.#db = db;
     this.anchors = new ControlAnchorStore(db);
+    this.artifactRegister = serverArtifactRegister(db);
   }
 
   /** @internal Over a control database whose format was checked. */

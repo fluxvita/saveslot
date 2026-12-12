@@ -327,6 +327,17 @@ export const TEXTS = {
   doctorStrayFixExport:
     "putting the backup back is not advised (it would lose what was written since, it holds these files too, or there is none): export with a saveslot version that opens this storage (saveslot export > file), make a new home with this version (saveslot init --home <new>), and import into it (saveslot import file)",
   doctorSlotNamesOk: "no slot name has the shape of a slot ID",
+  doctorArtifactRegisterBad: (
+    file: string,
+    reason: "register_corrupt" | "register_too_new" | "register_unreadable",
+  ) =>
+    reason === "register_too_new"
+      ? `${file} is of a format newer than this saveslot knows: the service does not open the data`
+      : reason === "register_unreadable"
+        ? `${file} cannot be opened as a file (a directory there, or no permission): the service does not open the data`
+        : `${file} is not of its form: the service does not open the data`,
+  doctorArtifactRegisterFix:
+    "upgrade saveslot if a newer one wrote it; otherwise put back the control directory from the backup taken with the data. Do not delete the file: it remembers deleted Artifacts, and without it a restore would bring them back",
   doctorAppLayersLocal:
     "the first layer of isolation (local mode): restricted SQL reaches only the kernel's tables",
   doctorSlotNameLikeId: (name: string, id: string) =>
@@ -549,6 +560,12 @@ export const TEXTS = {
           readonly marked: readonly string[];
           readonly corrected: readonly string[];
         };
+        /** The Artifacts that came back, by ID and revision; absent before the restore knew any. */
+        readonly artifacts?: {
+          readonly cameBack: readonly { readonly id: string; readonly rev: number }[];
+          readonly redeleted: number;
+          readonly unsettled?: string;
+        };
       },
     ) =>
       [
@@ -596,6 +613,23 @@ export const TEXTS = {
           : [
               "Deletions the registry was behind on, set as the restored database has them:",
               ...r.deletions.corrected.map((d) => `  ${d}`),
+            ]),
+        // Only IDs and revisions: titles are the user's text (12-artifacts/04-lifecycle §2).
+        ...(r.artifacts === undefined || r.artifacts.cameBack.length === 0
+          ? []
+          : [
+              "Artifacts that came back with the backup, at the revision each went back to:",
+              ...r.artifacts.cameBack.map((a) => `  ${a.id} (revision ${a.rev})`),
+            ]),
+        ...(r.artifacts === undefined || r.artifacts.redeleted === 0
+          ? []
+          : [
+              `Artifacts deleted after the backup, deleted again by the Artifact deletion register: ${r.artifacts.redeleted}`,
+            ]),
+        ...(r.artifacts?.unsettled === undefined
+          ? []
+          : [
+              `Its Artifacts' storage could not be opened (${r.artifacts.unsettled}): Artifacts deleted after the backup are deleted again when it can be, before any is served.`,
             ]),
         `Its restore count is ${r.restoreCount}; its log ends at seq ${r.logEnd}. The server can be started`,
       ].join("\n"),

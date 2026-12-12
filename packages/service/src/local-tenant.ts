@@ -40,6 +40,8 @@ import {
   runDueDeletions,
 } from "@fluxvita/saveslot-kernel";
 import { AppStorageUnavailable, DEFAULT_APP_ROLE, openAppStorageOf } from "./app-storage.ts";
+import { artifactRegisterFile, FileArtifactRegister } from "./artifact-register-file.ts";
+import { settleArtifactRegister } from "./artifact-settle.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
 import {
   type LocalBackupOptions,
@@ -48,6 +50,7 @@ import {
   type StrayFilesOf,
 } from "./local-backup.ts";
 import {
+  controlDir as controlDirOf,
   LocalControlPlane,
   LocalTenantError,
   type LocalTenantFailure,
@@ -129,6 +132,10 @@ const reportMigrationToStderr = (migration: string, sqlState: string | undefined
   );
 };
 
+const reportArtifactDeletedAgainToStderr = (artifact: string): void => {
+  console.error(`saveslot: artifact_deleted_again: ${artifact}`);
+};
+
 /** The deletion registry not reconciled on opening, for an error of its own: its code only. */
 const reportRegistryToStderr = (code: string): void => {
   console.error(`saveslot: deletion_registry_deferred: ${code}`);
@@ -182,6 +189,11 @@ export async function openLocalTenant(o: {
   readonly onMigrationDeferred?: (migration: string, sqlState: string | undefined) => void;
   /** Told when the application-layer storage could not be opened: why. Standard error otherwise. */
   readonly onAppStorageUnavailable?: (why: AppStorageUnavailable) => void;
+  /**
+   * Told of an Artifact the deletion register has as deleted, found in storage and deleted again
+   * (the data directory replaced by an earlier one unnoticed): its ID. Standard error otherwise.
+   */
+  readonly onArtifactDeletedAgain?: (artifact: string) => void;
   /**
    * Told when reconciling the deletion registry on opening met an error of its own: its code. The
    * tenant serves all the same; the next opening reconciles again. Standard error otherwise.
@@ -328,6 +340,28 @@ export async function openLocalTenant(o: {
     const app = await openAppStorageOf(store, { mode: "local", role: DEFAULT_APP_ROLE });
     if (app instanceof AppStorageUnavailable)
       (o.onAppStorageUnavailable ?? reportAppStorageToStderr)(app);
+    const opened = !(app instanceof AppStorageUnavailable);
+    // The Artifact deletion register (`control/artifact-register.json`) settled with it, before the
+    // tenant serves (12-artifacts/04-lifecycle §2 «When a tenant is opened»). A register that
+    // cannot be read stops the opening: rebuilt, it would forget deletions.
+    // Not while the storage cannot be opened: nothing there is served, and the restore count not
+    // yet settled is settled at an opening that can.
+    // The file is read, and made when there is none, whether or not the storage opened: one that
+    // cannot be read stops the opening all the same.
+    const register = new FileArtifactRegister(artifactRegisterFile(controlDirOf(o.home)));
+    await register.ensure();
+    const settled = !opened
+      ? undefined
+      : await settleArtifactRegister({
+          store,
+          register,
+          tenant: dir.tenant,
+          restoreCount: (await anchor.read(dir.tenant)).restoreCount,
+          role: DEFAULT_APP_ROLE,
+        });
+    if (settled?.kind === "reconciled")
+      for (const a of settled.deletedAgain)
+        (o.onArtifactDeletedAgain ?? reportArtifactDeletedAgainToStderr)(a);
     const point = await store.read((tx) => restorePoint(tx));
     return {
       ok: true,

@@ -121,6 +121,7 @@ import {
   DEFAULT_APP_ROLE,
   openAppStorageOf,
 } from "./app-storage.ts";
+import { settleArtifactRegister } from "./artifact-settle.ts";
 import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
 import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
@@ -204,6 +205,11 @@ export interface TenantPoolOptions {
    * `app_storage_unavailable`).
    */
   readonly onAppStorageUnavailable?: (tenant: TenantId, why: AppStorageUnavailable) => void;
+  /**
+   * An Artifact the register has as deleted, found in the tenant's storage and deleted again: the
+   * database was replaced by an earlier one unnoticed (02-architecture §9 `artifact_deleted_again`).
+   */
+  readonly onArtifactDeletedAgain?: (tenant: TenantId, artifact: string) => void;
   /**
    * Told when a use is refused because the tenant's storage format upgrade failed and its back-off
    * has not passed: once a wait, at its first refusal. With the error the failure gave (refused with
@@ -1389,6 +1395,31 @@ export class TenantPool {
         }
       } catch {
         // A report that fails is not the pool's failure.
+      }
+      // The Artifact deletion register settled with that storage, before the tenant serves
+      // (12-artifacts/04-lifecycle §2 «When a tenant is opened»): after a restore or an import, the
+      // Artifacts deleted since deleted again.
+      // Not while the storage cannot be opened: nothing there is served, and the restore count not
+      // yet settled is settled at an opening that can.
+      // The register is read all the same: one that cannot be read stops the opening.
+      if (control.artifactRegister !== undefined && app instanceof AppStorageUnavailable)
+        await control.artifactRegister.read(tenant);
+      else if (control.artifactRegister !== undefined) {
+        const settled = await settleArtifactRegister({
+          store,
+          register: control.artifactRegister,
+          tenant,
+          restoreCount: (await control.anchors.read(tenant)).restoreCount,
+          role: this.options.appRole ?? DEFAULT_APP_ROLE,
+        });
+        if (settled.kind === "reconciled")
+          for (const artifact of settled.deletedAgain) {
+            try {
+              this.options.onArtifactDeletedAgain?.(tenant, artifact);
+            } catch {
+              // A report that fails is not the pool's failure.
+            }
+          }
       }
       const slot = this.#slot(tenant);
       // One storage object for as long as the tenant is open: what the kernel keeps by storage

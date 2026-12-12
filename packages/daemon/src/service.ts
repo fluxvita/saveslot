@@ -51,6 +51,7 @@ import { join, resolve } from "node:path";
 import type { HealthBody, LocalListener, ToolResultSeen } from "@fluxvita/saveslot-server";
 import { listenLocal } from "@fluxvita/saveslot-server";
 import {
+  ArtifactRegisterError,
   type BackupEvent,
   type BackupFound,
   ControlFileError,
@@ -876,7 +877,9 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     } catch (e) {
       if (stopping !== undefined) return;
       state = "failed";
-      reason = codeOf(e);
+      // The Artifact deletion register that cannot be read: a code of its own, as for the
+      // credentials, so the start says which file (`saveslot doctor` says what to do).
+      reason = e instanceof ArtifactRegisterError ? `artifact_${e.reason}` : codeOf(e);
       // A store of another format: the log also keeps what the backend says to do (its own text,
       // which holds no user data).
       const format =

@@ -548,6 +548,16 @@ describe("the service in process", () => {
       "credentials_corrupt",
       (h) => writeFileSync(join(h, "control", "credentials.json"), "{}", { mode: 0o600 }),
     ],
+    [
+      "the Artifact deletion register not of its form",
+      "artifact_register_corrupt",
+      (h) => writeFileSync(join(h, "control", "artifact-register.json"), "{}\n", { mode: 0o600 }),
+    ],
+    [
+      "the Artifact deletion register a directory",
+      "artifact_register_unreadable",
+      (h) => mkdirSync(join(h, "control", "artifact-register.json")),
+    ],
   ];
   for (const [what, reason, spoil] of credentialCases) {
     it(`does not serve with credentials open to others, or not of their form: ${what}`, async () => {

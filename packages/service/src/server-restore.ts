@@ -16,6 +16,8 @@
 // (a new `tenant.restored`, the restore count raised once more).
 
 import { type RestoreResult, restoreTenant, type StorageBackend } from "@fluxvita/saveslot-kernel";
+import { AppStorageUnavailable, DEFAULT_APP_ROLE, openAppStorageOf } from "./app-storage.ts";
+import { settleArtifactRegister } from "./artifact-settle.ts";
 import type { TenantId } from "./control-plane.ts";
 import type { RevokedOAuth } from "./server-connections.ts";
 import type { ServerControlPlane } from "./server-control-plane.ts";
@@ -45,6 +47,17 @@ export class ServerRestoreError extends Error {
  * `ServerRestoreError` for a tenant the directory does not have or has not finished, and the
  * kernel's `RestoreError` as it gives it.
  */
+/** The Artifacts after a restore: those that came back (ID and revision), and how many were deleted again. */
+export interface RestoredArtifacts {
+  readonly cameBack: readonly { readonly id: string; readonly rev: number }[];
+  readonly redeleted: number;
+  /**
+   * The application-layer storage could not be opened (why): nothing settled now; the opening that
+   * can open it settles the register (12-artifacts/04-lifecycle §2).
+   */
+  readonly unsettled?: AppStorageUnavailable["reason"];
+}
+
 export async function restoreTenantFromBackup(o: {
   readonly control: ServerControlPlane;
   readonly backend: StorageBackend;
@@ -52,7 +65,9 @@ export async function restoreTenantFromBackup(o: {
   readonly now: string;
   /** The OAuth tables; absent when the control database has none (no grant to clean up). */
   readonly oauth?: RevokedOAuth;
-}): Promise<RestoreResult> {
+  /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`); `DEFAULT_APP_ROLE` when absent. */
+  readonly appRole?: string;
+}): Promise<RestoreResult & { readonly artifacts: RestoredArtifacts }> {
   const entry = await o.control.tenant(o.tenant);
   if (entry === undefined) {
     throw new ServerRestoreError("unknown_tenant", "the tenant directory has no such tenant");
@@ -74,7 +89,7 @@ export async function restoreTenantFromBackup(o: {
     throw e;
   });
   try {
-    return await restoreTenant({
+    const restored = await restoreTenant({
       store,
       anchor: o.control.anchors,
       tenant: o.tenant,
@@ -83,6 +98,29 @@ export async function restoreTenantFromBackup(o: {
         for (const c of connections) await o.oauth?.dropRefreshTokens(o.tenant, c as never);
       },
     });
+    // Then the Artifacts deleted after the backup, deleted again by the register, before the
+    // output is given (12-artifacts/04-lifecycle §2): the output lists only those that came back.
+    const role = o.appRole ?? DEFAULT_APP_ROLE;
+    // A transient failure tried once more; one that recurs, or any other, leaves it unsettled.
+    const app = await openAppStorageOf(store, { mode: "server", role });
+    if (app instanceof AppStorageUnavailable)
+      return { ...restored, artifacts: { cameBack: [], redeleted: 0, unsettled: app.reason } };
+    const settled = await settleArtifactRegister({
+      store,
+      register: o.control.artifactRegister,
+      tenant: o.tenant,
+      restoreCount: (await o.control.anchors.read(o.tenant)).restoreCount,
+      role,
+    });
+    const artifacts: RestoredArtifacts =
+      settled.kind === "redeleted"
+        ? {
+            // The operator's output: IDs and revisions, never titles (user text).
+            cameBack: settled.cameBack.map(({ id, rev }) => ({ id, rev })),
+            redeleted: settled.redeleted,
+          }
+        : { cameBack: [], redeleted: 0 };
+    return { ...restored, artifacts };
   } finally {
     await store.close();
   }
