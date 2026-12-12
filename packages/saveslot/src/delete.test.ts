@@ -62,7 +62,7 @@ async function meal(said: string, day: string) {
     evidence: [{ kind: "user_message", text: said }],
     ops: [{ intent: "insert", table: "food.meals", set: { day, dish: "noodles" } }],
   });
-  const found = JSON.parse((await saveslot(["sources", "search", said, "--json"])).out) as {
+  const found = JSON.parse((await saveslot(["source", "find", said, "--json"])).out) as {
     sources: { id: string }[];
   };
   return {
@@ -107,19 +107,19 @@ afterAll(async () => {
 describe("saveslot delete", () => {
   it("preview --json: the preview and its handle; nothing deleted", async () => {
     const m = await meal("a lunch to forget", "2026-11-10");
-    const r = await saveslot(["delete", "preview", "--source", m.source, "--json"]);
+    const r = await saveslot(["deletion", "preview", "--source", m.source, "--json"]);
     expect(r.code).toBe(0);
     const p = JSON.parse(r.out) as { confirm: string; totals: { sources: number; rows: number } };
     expect(p.confirm).toMatch(/^dc_/);
     expect(p.totals).toMatchObject({ sources: 1, rows: 1 });
     // The kernel names a row's table without its slot here.
-    const text = await saveslot(["delete", "preview", "--source", m.source]);
+    const text = await saveslot(["deletion", "preview", "--source", m.source]);
     expect(text.out.split("\n")[0]).toBe(
       "Will delete 1 source, affecting 1 row, recomputing 0 derived values",
     );
     expect(text.out).toContain(`meals ${m.row} whole row deleted: day comes only from`);
     expect(text.out).toContain("These writes were not in effect and will take effect:\n  (none)");
-    expect(text.out).toMatch(/\nTo delete: saveslot delete apply dc_\S+ \(valid until \S+Z\)$/m);
+    expect(text.out).toMatch(/\nTo delete: saveslot deletion apply dc_\S+ \(valid until \S+Z\)$/m);
     const q = JSON.parse((await saveslot(["query", "food.meals", "--json"])).out) as {
       rows: { row: string }[];
     };
@@ -135,7 +135,7 @@ describe("saveslot delete", () => {
     expect(yes.code).toBe(0);
     expect(yes.err).toContain(`meals ${m.row} whole row deleted`);
     expect(yes.out).toMatch(/^Deleted: pi_\S+ \(#\d+\) · its grace period ends \S+Z$/m);
-    expect(yes.out).toMatch(/^It can be cancelled until \S+Z: saveslot delete cancel pi_\S+$/m);
+    expect(yes.out).toMatch(/^It can be cancelled until \S+Z: saveslot deletion cancel pi_\S+$/m);
     expect(yes.out).toContain("Kept after the deletion:");
     const q = JSON.parse((await saveslot(["query", "food.meals", "--json"])).out) as {
       rows: { row: string }[];
@@ -146,15 +146,15 @@ describe("saveslot delete", () => {
   it("cancel: asked y/N, the row back with a new ver; again, replayed", async () => {
     const m = await meal("a lunch to keep after all", "2026-11-14");
     const p = JSON.parse(
-      (await saveslot(["delete", "preview", "--source", m.source, "--json"])).out,
+      (await saveslot(["deletion", "preview", "--source", m.source, "--json"])).out,
     ) as { confirm: string };
     const d = JSON.parse(
-      (await saveslot(["delete", "apply", p.confirm, "--yes", "--json"])).out,
+      (await saveslot(["deletion", "apply", p.confirm, "--yes", "--json"])).out,
     ) as { deletion: { id: string } };
     const id = d.deletion.id;
-    const no = await saveslot(["delete", "cancel", id], ["n"]);
+    const no = await saveslot(["deletion", "cancel", id], ["n"]);
     expect(no.code).toBe(8);
-    const yes = await saveslot(["delete", "cancel", id], ["y"]);
+    const yes = await saveslot(["deletion", "cancel", id], ["y"]);
     expect(yes.code).toBe(0);
     expect(yes.asked).toHaveLength(1);
     expect(yes.out.split("\n")[0]).toMatch(new RegExp(`^Cancelled: ${id} · version iv_\\S+$`));
@@ -163,7 +163,7 @@ describe("saveslot delete", () => {
       rows: { row: string }[];
     };
     expect(q.rows.map((x) => x.row)).toContain(m.row);
-    const again = await saveslot(["delete", "cancel", id, "--yes"]);
+    const again = await saveslot(["deletion", "cancel", id, "--yes"]);
     expect(again.code).toBe(0);
     expect(again.out.split("\n")[0]).toBe(
       "This deletion was cancelled already: its receipt again; nothing new was done",
@@ -173,7 +173,7 @@ describe("saveslot delete", () => {
   it("a write since the preview: apply --yes refused with the new handle (3); that one deletes; again, replayed", async () => {
     const m = await meal("a breakfast to forget", "2026-11-12");
     const p = JSON.parse(
-      (await saveslot(["delete", "preview", "--source", m.source, "--json"])).out,
+      (await saveslot(["deletion", "preview", "--source", m.source, "--json"])).out,
     ) as { confirm: string };
     await write({
       sv: 1,
@@ -182,17 +182,17 @@ describe("saveslot delete", () => {
         { intent: "correct", table: "food.meals", row: m.row, ver: m.ver, set: { dish: "rice" } },
       ],
     });
-    const stale = await saveslot(["delete", "apply", p.confirm, "--yes", "--json"]);
+    const stale = await saveslot(["deletion", "apply", p.confirm, "--yes", "--json"]);
     expect(stale.code).toBe(3);
     const e = JSON.parse(stale.out) as { error: { code: string; confirm: string } };
     expect(e.error.code).toBe("preview_outdated");
     expect(e.error.confirm).toMatch(/^dc_/);
     expect(stale.err).toContain(`the new preview's handle: ${e.error.confirm}`);
-    const done = await saveslot(["delete", "apply", e.error.confirm, "--yes"]);
+    const done = await saveslot(["deletion", "apply", e.error.confirm, "--yes"]);
     expect(done.code).toBe(0);
     expect(done.err).toBe("");
     expect(done.out).toMatch(/^Deleted: pi_/m);
-    const again = await saveslot(["delete", "apply", e.error.confirm, "--yes"]);
+    const again = await saveslot(["deletion", "apply", e.error.confirm, "--yes"]);
     expect(again.code).toBe(0);
     expect(again.out.split("\n")[0]).toBe(
       "This deletion was confirmed already: its receipt again; nothing new was done",
@@ -246,9 +246,9 @@ describe("saveslot delete", () => {
   it("apply, asked: the preview again by its handle, shown, then confirmed", async () => {
     const m = await meal("a snack to forget", "2026-11-13");
     const p = JSON.parse(
-      (await saveslot(["delete", "preview", "--source", m.source, "--json"])).out,
+      (await saveslot(["deletion", "preview", "--source", m.source, "--json"])).out,
     ) as { confirm: string };
-    const r = await saveslot(["delete", "apply", p.confirm], ["delete"]);
+    const r = await saveslot(["deletion", "apply", p.confirm], ["delete"]);
     expect(r.code).toBe(0);
     expect(r.err).toContain(`meals ${m.row} whole row deleted`);
     expect(r.out).toMatch(/^Deleted: pi_/m);

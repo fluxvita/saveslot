@@ -57,7 +57,7 @@ describe("refusals as text: what the samples do not show", () => {
       deletions: ["pi_D3X7T10N0000AAAA"],
     });
     expect(one.split("\n").at(-1)).toBe(
-      "A deletion (pi_D3X7T10N0000AAAA) changed this row after the version this write saw: read the row again with saveslot_query and write with the ver you read. While a deletion is in its grace period, cancelling it (saveslot_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.",
+      "A deletion (pi_D3X7T10N0000AAAA) changed this row after the version this write saw: read the row again with record_read and write with the ver you read. While a deletion is in its grace period, cancelling it (pending_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.",
     );
     const two = text({
       code: "not_in_this_version",
@@ -67,12 +67,12 @@ describe("refusals as text: what the samples do not show", () => {
       deletions: ["pi_D3X7T10N0000AAAA", "pi_D3X7T10N0000BBBB"],
     });
     expect(two.split("\n").at(-1)).toBe(
-      "Deletions (pi_D3X7T10N0000AAAA, pi_D3X7T10N0000BBBB) changed this row after the version this write saw: read the row again with saveslot_query and write with the ver you read. While a deletion is in its grace period, cancelling one (saveslot_resolve pi_D3X7T10N0000AAAA cancel, saveslot_resolve pi_D3X7T10N0000BBBB cancel, which need saveslot.delete) brings back what it removed: do it only if the user asks.",
+      "Deletions (pi_D3X7T10N0000AAAA, pi_D3X7T10N0000BBBB) changed this row after the version this write saw: read the row again with record_read and write with the ver you read. While a deletion is in its grace period, cancelling one (pending_resolve pi_D3X7T10N0000AAAA cancel, pending_resolve pi_D3X7T10N0000BBBB cancel, which need saveslot.delete) brings back what it removed: do it only if the user asks.",
     );
     // Without deletions named, the general step, nothing made up.
     const none = text({ code: "not_in_this_version", reason: "not_implemented", message: "m" });
     expect(none).not.toContain("pi_");
-    expect(none).not.toContain("saveslot_resolve");
+    expect(none).not.toContain("pending_resolve");
   });
 
   it("revoked without the operation that revoked it: the general step", () => {
@@ -81,7 +81,7 @@ describe("refusals as text: what the samples do not show", () => {
       target: { table: "health.runs", row: "r_G7SPHZW6VTBFW8XPWK0TSGXGSY" },
     });
     expect(x).toContain("Revoked: health.runs r_G7SPHZW6VTBFW8XPWK0TSGXGSY");
-    expect(x).toContain("To restore it, use revert: {undo: n} with the operation that revoked it.");
+    expect(x).toContain("To restore it, use record_undo with undo: the operation that revoked it.");
   });
 
   it("an entity revoked on a state table is named as the entity", () => {
@@ -155,7 +155,7 @@ describe("refusals as text: what the samples do not show", () => {
     });
     expect(x).toContain("  op 0 health.runs shoe: ref_not_found");
     expect(x).toContain(
-      "    the row or entity it names is not there, is revoked, or is out of this connection's range: locate it with saveslot_query",
+      "    the row or entity it names is not there, is revoked, or is out of this connection's range: locate it with record_read",
     );
     expect(x).toContain("  op 1 health.runs shoe: ref_wrong_table");
     expect(x).toContain("    it names a row of another table than the one the field refers to");

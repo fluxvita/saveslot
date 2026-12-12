@@ -271,15 +271,15 @@ expenses r_01JC… row deleted entirely: date and category come only from s_1; a
   Evidence outside the same write: s_2 "No, lunch was 54 yuan" gave only amount. To keep this row, corroborate date and category by field first, then preview again
 monthly_total 2026-11: 89 CNY → 35 CNY
 The following sources stay after the deletion but no longer support any data; if their content should be forgotten too, add them to the deletion: s_2
-Not deleted: retained records such as event headers and internal IDs (see the description of saveslot_sources)
-Confirmation handle dc_8ZqK… (valid for 10 minutes). Execute: saveslot_delete; can be cancelled for 24 hours after confirmation
+Not deleted: retained records such as event headers and internal IDs (see the description of deletion_preview)
+Confirmation handle dc_8ZqK… (valid for 10 minutes). Execute: deletion_apply; can be cancelled for 24 hours after confirmation
 ```
 
 The first line is the totals; after it, each row's result and the reason for the judgement. When there are "writes that will take effect", "writes that will turn into awaiting confirmation", "rows whose premise is a value that will change" or "sources that no longer support any data", each gets its own paragraph, not mixed with the other results; when there are none, nothing is written. The agent works out the consequence from the single sentence "row deleted entirely: date and category come only from s_1" and relays it to the user. (The literal text is whatever the implementation's samples say; the elements are in section 6 of [`../spec/05-surfaces.md`](../spec/05-surfaces.md).)
 
 The reason for the judgement exists so that the caller can do something about it. Seeing "this row will be deleted entirely because the date comes only from this sentence", the agent can first corroborate the date with other evidence and then preview again. The paragraph on "no longer support any data" works the same way: after this row is deleted, the sentence `s_2`, "No, lunch was 54 yuan", is still in the source data; if what the user wants is "forget everything about this lunch", add it to the deletion as well and preview again.
 
-Through MCP, the preview is not a separate tool but the `deletion_preview` mode of the `saveslot_sources` tool.
+Through MCP, the preview is the `deletion_preview` tool.
 
 ### Step 2: confirm
 
