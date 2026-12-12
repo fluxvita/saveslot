@@ -38,6 +38,17 @@ const DOCUMENT = {
       ],
     },
     {
+      name: "accounts",
+      kind: "base",
+      description: "a balance over time, by account number",
+      time: { type: "state", granularity: "date" },
+      entity_key: ["acct"],
+      fields: [
+        { name: "acct", type: "integer", required: true, description: "the account number" },
+        { name: "balance", type: "decimal", description: "the balance" },
+      ],
+    },
+    {
       name: "orders",
       kind: "base",
       description: "orders from a shop, by their ID there",
@@ -57,6 +68,11 @@ const read = async (sql: string): Promise<unknown> =>
       result: { rows: unknown[][] };
     }
   ).result.rows[0]?.[0];
+
+/** The entity a write receipt's first op wrote. */
+const entityOf = (r: { body: string }): string =>
+  ((JSON.parse(r.body) as { ops: { target: { entity: string } }[] }).ops[0]?.target.entity ??
+    "") as string;
 
 /** Writes one expense whose `field` is `raw`, as it stands in the body; reads the field back. */
 async function roundTrip(field: string, raw: string) {
@@ -137,6 +153,56 @@ describe("a write's values sent over HTTP as JSON numbers keep their text", () =
         status: 200,
         value: "12345678901234567.89",
       });
+    },
+    T,
+  );
+
+  it(
+    "a state table's entity key past 2^53 − 1 as a number: the entity made by it as written, and found by it again",
+    async () => {
+      const op = (balance: string, from: string) =>
+        `{"intent":"update","table":"accounts","entity_key":{"acct":9007199254740993},"valid_from":"${from}","set":{"balance":${balance}}}`;
+      const write = (balance: string, from: string) =>
+        httpRequest(home, {
+          method: "POST",
+          path: "/v1/writes",
+          token: session,
+          body: `{"sv":1,"ops":[${op(balance, from)}]}`,
+        });
+      const first = await write('"10"', "2026-11-01");
+      expect(first.status).toBe(200);
+      expect(await read("SELECT acct FROM ledger.accounts FOR VALID_TIME AS OF '2026-11-15'")).toBe(
+        "9007199254740993",
+      );
+      // The same key again: the same entity, not a second one.
+      const again = await write('"12"', "2026-12-01");
+      expect(again.status).toBe(200);
+      expect(entityOf(again)).toBe(entityOf(first));
+    },
+    T,
+  );
+
+  it(
+    "a premise naming an entity by a key past 2^53 − 1 as a number: found as written, the write taken",
+    async () => {
+      const note = `n${Math.random().toString(36).slice(2)}`;
+      const premise = `{"table":"accounts","entity_key":{"acct":9007199254740993},"fields":["balance"]}`;
+      const body = `{"sv":1,"ops":[{"intent":"insert","table":"expenses","set":{"date":"2026-12-01","note":"${note}","amount":"3"},"premises":[${premise}]}]}`;
+      const r = await httpRequest(home, {
+        method: "POST",
+        path: "/v1/writes",
+        token: session,
+        body,
+      });
+      expect(r.status).toBe(200);
+      // The entity the premise names is the one the key made above.
+      const made = await httpRequest(home, {
+        method: "POST",
+        path: "/v1/writes",
+        token: session,
+        body: `{"sv":1,"ops":[{"intent":"update","table":"accounts","entity_key":{"acct":"9007199254740993"},"valid_from":"2026-12-05","set":{"balance":"13"}}]}`,
+      });
+      expect(r.body).toContain(entityOf(made));
     },
     T,
   );
