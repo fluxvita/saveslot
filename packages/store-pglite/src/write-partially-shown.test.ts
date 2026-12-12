@@ -360,6 +360,83 @@ describe("a write replacing a text value shown in part", () => {
     T,
   );
 
+  /**
+   * An entity whose bio is `first` from 11-01 and `second` from 11-10 (written whole, over HTTP),
+   * and an op by `entity` with its current ver over 11-05 to 11-15: two stretches.
+   */
+  async function twoStretches(first: string, second: string) {
+    const e = await w(
+      [
+        {
+          intent: "update",
+          table: "people",
+          entity_key: { name: "ann" },
+          set: { bio: first },
+          valid_from: "2026-11-01",
+        },
+      ],
+      null,
+    );
+    const entity = e.ops[0].target.entity as string;
+    const later = await w(
+      [
+        {
+          intent: "update",
+          table: "people",
+          entity,
+          ver: e.ops[0].ver,
+          set: { bio: second },
+          valid_from: "2026-11-10",
+        },
+      ],
+      null,
+    );
+    const ver = later.ops[0].ver as string;
+    const op = (from: string, to: string) => ({
+      intent: "update",
+      table: "people",
+      entity,
+      ver,
+      set: { bio: CUT },
+      valid_from: from,
+      valid_to: to,
+    });
+    return { entity, op };
+  }
+  const stateRefusal = (entity: string) => ({
+    code: "partially_shown",
+    param: "ops/0/set/bio",
+    field: "bio",
+    target: { table: "home.people", entity },
+    length: LONG.length,
+    shown: SHOWN,
+  });
+
+  it(
+    "a state table: an op over two stretches, the long value on the second, is refused",
+    async () => {
+      const { entity, op } = await twoStretches("young", LONG);
+      const before = await tail();
+      expect(await refused([op("2026-11-05", "2026-11-15")])).toEqual(stateRefusal(entity));
+      expect(await tail()).toBe(before);
+      // The first stretch alone holds only the short value: not refused.
+      const r = await w([op("2026-11-05", "2026-11-08")]);
+      expect(r.status).toBe("saved");
+    },
+    T,
+  );
+
+  it(
+    "a state table: an op over two stretches, the long value on the first, is refused",
+    async () => {
+      const { entity, op } = await twoStretches(LONG, "young");
+      const before = await tail();
+      expect(await refused([op("2026-11-05", "2026-11-15")])).toEqual(stateRefusal(entity));
+      expect(await tail()).toBe(before);
+    },
+    T,
+  );
+
   it(
     "clearing with null is a value from the call: refused, and taken with the acknowledgement",
     async () => {
