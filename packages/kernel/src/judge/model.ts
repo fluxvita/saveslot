@@ -108,6 +108,12 @@ export interface ExternalChange {
    * new version (03-deletion «重放规则», ver row): a `ver` before it is not current.
    */
   readonly changedEntity: boolean;
+  /**
+   * The event's record of the row's existence (`results/<k>/existence`) is listed by a pending
+   * deletion: the existence unit counts as changed whole (09-references «冲突判据», L's interval).
+   * Judging a revoke does not take that in yet; the caller refuses a revoke meeting it.
+   */
+  readonly existenceListed?: true;
 }
 
 interface SeenVersion {

@@ -2960,12 +2960,14 @@ function externalDeps(
       }
     }
     // Where the value changed over no listed segment (a stretch left without a value), the items
-    // in effect over it.
+    // in effect over it. Not where the entity is left with no value at all: no field segment is
+    // listed there, the gaps of "existence" give it (09-event-format §5.9 "Which to list").
+    const left = subtract(changed, after.gaps);
     for (const i of r.items) {
       if (
         (i.target === f || i.target === "existence") &&
         effective(i.status) &&
-        !isEmpty(intersect(i.valid, changed))
+        !isEmpty(intersect(i.valid, left))
       )
         deps.add(etKey(i.event, i.target));
     }

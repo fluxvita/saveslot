@@ -2792,12 +2792,14 @@ describe("existence without the pending deletions, resting on what a carried-out
 
 describe("a write to a row revoked whole, its creating write pending deletion, items of it left", () => {
   it(
-    "state table: two whole revokes, the insert's words deleted, a write at the insert's version fills a hole as usual",
+    "state table: two whole revokes, the insert's words deleted, a write at the insert's version: refused, an operation of the entity judged again",
     async () => {
       // An insert from 10-01 (#10), two revokes of the whole entity at its version (#20, #30); a
       // deletion of #10's words, pending. The entity is revoked with and without the deletion, and
-      // the revokes remain: not gone (03-deletion «撤回与宽限期»), so a write at #10's version over
-      // 09-01..10-01 is judged as usual and fills that stretch.
+      // the revokes remain: not gone (03-deletion «撤回与宽限期»). The replay judges an operation of
+      // the entity again, so a write at #10's version over 09-01..10-01, which missed the deletion,
+      // is refused in this version (07-scope-v1 §3.4, case (2)), nothing written, whatever the
+      // deletion's outcome; read again, it is judged as usual.
       const a = await w(
         [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
         "5000 from october",
@@ -2806,25 +2808,37 @@ describe("a write to a row revoked whole, its creating write pending deletion, i
       const ver = a.ops[0].ver;
       await w([{ intent: "revoke", table: "budget", entity, ver }], "no budget at all");
       await w([{ intent: "revoke", table: "budget", entity, ver }], "really no budget");
-      await confirm(
+      const d = await confirm(
         (await previewDeletion(s.store, { sources: [await sourceId("5000 from october")] }))
           .binding,
       );
       const at = await tail();
-      await w(
-        [
-          {
-            intent: "update",
-            table: "budget",
-            entity,
-            ver,
-            valid_from: "2026-09-01",
-            valid_to: "2026-10-01",
-            set: { amount: "1" },
-          },
-        ],
-        "1 in september",
-      );
+      const fill = (v: string) =>
+        w(
+          [
+            {
+              intent: "update",
+              table: "budget",
+              entity,
+              ver: v,
+              valid_from: "2026-09-01",
+              valid_to: "2026-10-01",
+              set: { amount: "1" },
+            },
+          ],
+          "1 in september",
+        );
+      const e = await thrown(() => fill(ver));
+      expect([e?.code, e?.detail?.reason, e?.detail?.param]).toEqual([
+        "internal",
+        "not_implemented",
+        "ops/0/ver",
+      ]);
+      expect(await tail()).toBe(at);
+      // With the deletion's own version (it lists the entity: one of its versions), nothing is
+      // missed, and the write is judged as usual.
+      const now = `v${d.seq}.0`;
+      await fill(now);
       expect(await tail()).toBeGreaterThan(at);
       const [row] = (await query(s.store, ctx(), { table: "budget", valid_at: "2026-09-15" }))
         .rows as Any[];

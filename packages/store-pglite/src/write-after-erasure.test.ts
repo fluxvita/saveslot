@@ -474,7 +474,7 @@ describe("exception two, and a deletion in the stretch as a change (§7, second 
   );
 
   it(
-    "another deletion E in the stretch, a change of the row: missed before it, current at it, both runs",
+    "another deletion E in the stretch, a change of the row: missed before it (judged pending, refused carried out), current at it, both runs",
     async () => {
       // #7 adds; #10 the cafe (S1); #11 another writer, the park; #13 the amount 15 (S2); E deletes
       // S2 (the amount back to 12: a change); D deletes S1 (the place still the park: no change). D's
@@ -528,8 +528,10 @@ describe("exception two, and a deletion in the stretch as a change (§7, second 
         );
       const [b1, a1, { erased }] = await twice(build, beforeE);
       expect(erased.length).toBeGreaterThan(0);
-      expect(a1).toEqual(b1);
-      expect(b1).toEqual({ error: "internal", reason: "not_implemented" });
+      // Pending, E and the deletion are L of the write and it is judged; carried out, the write
+      // that missed them is refused (07-scope-v1 §3.4): one way, more conservative.
+      expect(b1).toEqual({ ops: [{ fields: { place: "applied+merged" } }] });
+      expect(a1).toEqual({ error: "internal", reason: "not_implemented" });
       const atE = (x: X) =>
         answer(() =>
           w(
@@ -1071,7 +1073,7 @@ describe("a write in the stretch whose blocks on the row were all removed is no 
 
 describe("a candidate made effective by one deletion, its source deleted by another", () => {
   it(
-    "a ver before both: the same answer before and after (the second stretch starts at the candidate's own write)",
+    "a ver before both: judged with the deletions pending, refused once they are carried out (the second stretch starts at the candidate's own write)",
     async () => {
       const build = async () => {
         const a = await w(
@@ -1109,7 +1111,10 @@ describe("a candidate made effective by one deletion, its source deleted by anot
         );
       const [before, after, { erased, after: x }] = await twice(build, probe);
       expect(erased.map((e) => Number(e["c"]))).toContain((x as Any).d1);
-      expect(after).toEqual(before);
+      // Pending, D1 and D2 are L of the write and it is judged; carried out, the write that missed
+      // them is refused (07-scope-v1 §3.4).
+      expect(before).toEqual({ ops: [{ fields: { amount: "applied+merged" } }] });
+      expect(after).toEqual({ error: "internal", reason: "not_implemented" });
     },
     T,
   );
@@ -1326,18 +1331,23 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
   );
 
   it(
-    "a write: with the ver read, applied; with the older ver, the deletion missed; the same after the execution",
+    "a write: with the ver read, applied; with the older ver, the deletion missed: judged while pending, refused after the execution",
     async () => {
       const probe = async (x: X) => ({
         read: await amount(x, await readVer(x)),
         older: await amount(x, x.r.ops[0].ver),
       });
       const [before, after] = await twice(resegmented, probe);
+      // With the older ver the deletion is L: judged while it is pending, refused once it is
+      // carried out (07-scope-v1 §3.4).
       expect(before).toEqual({
         read: { ops: [{ fields: { amount: "applied" } }] },
+        older: { ops: [{ fields: { amount: "applied+merged" } }] },
+      });
+      expect(after).toEqual({
+        read: (before as { read: unknown }).read,
         older: { error: "internal", reason: "not_implemented" },
       });
-      expect(after).toEqual(before);
     },
     T,
   );
@@ -1384,6 +1394,130 @@ describe("same value and conflicts read the log, not the cells", () => {
       const [before, after] = await twice(cafeThenPark, probe);
       expect(after).toEqual(before);
       expect((before as Any).ops[0].fields.amount).toBe("applied+merged");
+    },
+    T,
+  );
+});
+
+describe("a write that missed a deletion carried out: what the refusal names, and what it is not", () => {
+  it(
+    "a deletion that only swapped a value's giver and made a corroboration give it: refused, pending or carried out",
+    async () => {
+      // #7 a lunch, 12 (S0); #10 the amount 15 (S1); #13 the amount 15 again, its evidence pointed
+      // at (S2): a corroboration; #16 the place, the park. Deleting S1 leaves the amount 15, given by
+      // #13: the row's outcome is `sources_changed`, no value changed (09-event-format §5.9). A
+      // write with #10's version (not current: #16 follows) sets the amount to 20: with S1 deleted
+      // it saw 12, and #13 was judged again into giving 15: on a row with a re-judged operation, the
+      // write is refused (07-scope-v1 §3.4), the deletion pending or carried out.
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+          "a lunch, said by S0",
+        );
+        const row = r7.ops[0].target.row as string;
+        const r10 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "15" } }],
+          "it cost 15, said by S1",
+        );
+        const r13 = await w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r10.ops[0].ver,
+              set: { amount: "15" },
+              evidence_by_field: { amount: [0] },
+            },
+          ],
+          "15 indeed, said by S2",
+        );
+        expect(r13.ops[0].fields.amount.result).toBe("corroborated");
+        await w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r10.ops[0].ver,
+              set: { place: "park" },
+            },
+          ],
+          "at the park, said by S3",
+        );
+        const deletion = await deleteSaid("it cost 15, said by S1");
+        const outcome = await rows(
+          `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+          [deletion.seq],
+        );
+        expect(outcome.map((x) => JSON.parse(String(x["body"])).outcome)).toEqual([
+          "sources_changed",
+        ]);
+        return { deletion, x: { row, ver: r10.ops[0].ver as string } };
+      };
+      const probe = (x: { row: string; ver: string }) =>
+        answer(() =>
+          w(
+            [{ intent: "update", table: "lunches", row: x.row, ver: x.ver, set: { amount: "20" } }],
+            "20",
+          ),
+        );
+      const [before, after] = await twice(build, probe);
+      expect(before).toEqual({ error: "internal", reason: "not_implemented" });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "two deletions missed, one carried out: refused, the op's ver named, both deletions in order",
+    async () => {
+      // #7 a lunch, 12 (S0); #10 the amount 15 (S1); #13 the place, the park (S2). D1 deletes S1
+      // (the amount back to 12), D2 deletes S2 (the place gone): both change the row. D1 is carried
+      // out, D2 pending. A request whose second op writes the row with #7's version missed both:
+      // refused as main refuses it (07-scope-v1 §3.4), `param` the second op's `ver`, `deletions`
+      // D1 then D2, each once.
+      await fresh();
+      const r7 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+        "a lunch, said by S0",
+      );
+      const row = r7.ops[0].target.row as string;
+      const r10 = await w(
+        [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "15" } }],
+        "it cost 15, said by S1",
+      );
+      await w(
+        [{ intent: "update", table: "lunches", row, ver: r10.ops[0].ver, set: { place: "park" } }],
+        "at the park, said by S2",
+      );
+      const d1 = await deleteSaid("it cost 15, said by S1");
+      const d2 = await deleteSaid("at the park, said by S2");
+      await execute(d1.deletion.id);
+      const e = await w(
+        [
+          { intent: "insert", table: "lunches", set: { amount: "9" } },
+          { intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "20" } },
+        ],
+        "another lunch, and 20",
+      ).then(
+        () => undefined,
+        (x: Any) => x,
+      );
+      expect({
+        code: e?.code,
+        detail: e?.detail,
+        message: e?.message,
+      }).toEqual({
+        code: "internal",
+        detail: {
+          reason: "not_implemented",
+          param: "ops/1/ver",
+          deletions: [d1.deletion.id, d2.deletion.id],
+        },
+        message:
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+      });
     },
     T,
   );

@@ -97,7 +97,11 @@ export interface ErrorDetails {
   holder?: RowId;
   /**
    * `external_key_in_use` (key frozen); `not_found` (row removed by pending deletions);
-   * `not_in_this_version` (a write with a version seen before deletions that changed its target).
+   * `not_in_this_version` (a write that missed deletions, refused in one of the four cases of
+   * 07-scope-v1 §3.4: a deletion that changed its target carried out: those deletions; an operation
+   * on the target judged again by a replay, or a revoke past an existence record a pending deletion
+   * lists: every deletion listing the target; a missed event's change no longer told: that event's
+   * deletion).
    */
   deletions?: ItemId[];
 

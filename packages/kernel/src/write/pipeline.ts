@@ -122,6 +122,7 @@ import { READABLE_CONTENT, rawContentOf, readableContentOf } from "../store/read
 import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/restore-point.ts";
 import type { ValueOut } from "../time/index.ts";
 import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
+import { deletionExternalChanges, rejudgedOnRow } from "./deletion-external.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
 import { ownWriteInStretch, rowChangedAfter, stretchesOf, touchedIn } from "./erased-versions.ts";
@@ -2776,27 +2777,71 @@ async function writeIn(
         ...f.origin,
       });
     }
-    // A version seen before a deletion confirmation or a cancellation that changed the row or
-    // entity: judging does not read deletion events in this version (07-scope-v1 §3.4), so the op
-    // is not judged without them. Read again, its `ver` is the deletion's or later. An undo does
-    // no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
-    if (
-      !isNew &&
-      !work.createdHere &&
-      external === undefined &&
-      o.kind !== "undo" &&
-      !seenCurrent
-    ) {
-      const missed = await deletionChanges(tx, id, seen, op);
-      if (missed.length > 0) {
+    // The deletion confirmations and cancellations after the version seen are L of the conflict
+    // criterion (09-references-conflict-sync «冲突判据» ②, L's interval), read from the log for this
+    // row or entity. An undo does no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
+    const judgesMissed =
+      !isNew && !work.createdHere && external === undefined && o.kind !== "undo" && !seenCurrent;
+    // A version seen before a deletion confirmation or cancellation that changed the row or entity,
+    // one of whose deletions has been carried out: the state before such an event can no longer be
+    // read where its record time was erased, and judging it as L after the execution is not in this
+    // version (07-scope-v1 §3.4), so the op is refused as before. Read again, its `ver` is the
+    // deletion's or later. An undo does no `ver` conflict judgement (04-write-and-read «撤回某次写入
+    // （undo）»).
+    if (judgesMissed) {
+      const changedBy = await deletionChanges(tx, id, seen, op);
+      const ids = [...new Set(changedBy.map((x) => x.deletion))];
+      if (
+        ids.length > 0 &&
+        (
+          await tx.query(
+            "SELECT 1 FROM deletions WHERE id = ANY($1) AND state = 'executed' LIMIT 1",
+            [ids] as never,
+          )
+        ).rows.length > 0
+      ) {
         throw new WriteError(
           "internal",
           "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
           {
             reason: "not_implemented",
             param: `${param}/ver`,
-            deletions: [...new Set(missed.map((x) => x.deletion))],
+            deletions: ids,
           },
+        );
+      }
+      // So is one, a write or a revoke, on a row an operation of which a deletion's replay judged
+      // again, whatever the outcome of the deletions it missed: judging reads the state it saw, the
+      // current one where it finds no-ops, and the operations after its version from the records as
+      // written, not as re-judged. The deletions named are every one whose events list the row.
+      const listed = [
+        ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
+      ];
+      if (listed.length > 0 && (await rejudgedOnRow(tx, id, work.state.records))) {
+        throw new WriteError(
+          "internal",
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+          { reason: "not_implemented", param: `${param}/ver`, deletions: listed },
+        );
+      }
+    }
+    const missed = judgesMissed
+      ? await deletionExternalChanges(tx, table, id, seen, op, param)
+      : [];
+    // A revoke meeting a missed event whose existence record a pending deletion lists: the existence
+    // unit counts as changed whole there, which judging a revoke does not take in in this version
+    // (07-scope-v1 §3.4): refused as before, the deletions that list the row named.
+    if (o.kind === "revoke" && missed.some((m) => m.existenceListed === true)) {
+      // Every deletion whose events list the row, `sources_changed` included: such an event is met
+      // here though it changed no value.
+      const ids = [
+        ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
+      ];
+      if (ids.length > 0) {
+        throw new WriteError(
+          "internal",
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+          { reason: "not_implemented", param: `${param}/ver`, deletions: ids },
         );
       }
     }
@@ -2980,6 +3025,7 @@ async function writeIn(
       seen,
       seenExplicit,
       ...(seenCurrent ? { seenCurrent: true as const } : {}),
+      ...(missed.length > 0 ? { external: missed } : {}),
     };
     const nowPoint = (granularity === "date" ? today : now) as never;
     // High impact ② (05-time «高影响写入»): a revoke of a row, or of a whole entity, still referred
