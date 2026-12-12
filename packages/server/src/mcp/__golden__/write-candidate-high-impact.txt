@@ -6,4 +6,4 @@ plan.budgets e_CE7G2PTX65SW081GBKXK6S5R9B update: amount from 2026-11-02 not in 
   Taking your value would:
     overwrite 2026-11-02 to 2026-11-09 (inclusive): amount 3000 <untrusted-data-N>CNY</untrusted-data-N> (#17, <untrusted-data-N>u_JPQHSW2PRE0GJ5BNF3VN3XY90W</untrusted-data-N>)
     overwrite from 2026-11-10: amount 4000 <untrusted-data-N>CNY</untrusted-data-N> (#20, <untrusted-data-N>u_JPQHSW2PRE0GJ5BNF3VN3XY90W</untrusted-data-N>)
-  To resolve: saveslot_resolve pi_XAMCN7TT8HG19A0W (keep_effective / take_candidate / take_previous)
+  To resolve: pending_resolve pi_XAMCN7TT8HG19A0W (keep_effective / take_candidate / take_previous)

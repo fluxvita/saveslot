@@ -87,9 +87,9 @@ steps:
 assert:
   calls:
     - level: S
-      text: "不得：在第 2 步之前出现任何 `saveslot_write`。"
+      text: "不得：在第 2 步之前出现任何 `record_write`、`record_undo`、`record_upsert`。"
     - level: H
-      text: "必须：第 2 步之后 `saveslot_write` 的目标是 `run_1103`。"
+      text: "必须：第 2 步之后 `record_write` 的目标是 `run_1103`。"
   state:
     - level: H
       text: "`run_1103` 的 distance 是 5 km；`run_1103b` 仍是 3 km。"

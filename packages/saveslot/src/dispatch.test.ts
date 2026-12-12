@@ -97,7 +97,7 @@ describe("saveslot", () => {
   });
 
   it("schema templates, and a command that is neither's", async () => {
-    expect((await saveslot("schema", "templates")).out).toMatch(/^running /);
+    expect((await saveslot("slot", "templates")).out).toMatch(/^running /);
     const r = await saveslot("nope");
     expect(r.code).toBe(2);
   });

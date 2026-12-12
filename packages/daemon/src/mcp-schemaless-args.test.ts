@@ -1,5 +1,5 @@
 // Calls sent without the tool's schema in view, against a running service (05-surfaces §2
-// «看不到 schema 时的写法», §7 `invalid_argument`): a host that defers its tools has the model call
+// «Forms written without the schema in view», §7 `invalid_argument`): a host that defers its tools has the model call
 // one by its name before loading its schema. The forms models send are read as the schema has them:
 // the statement under `query`, a table named by `slot` and `table` apart, or by `slot` alone. A
 // bare table name two slots have stays refused, listing both. A refused argument comes with a whole
@@ -73,28 +73,28 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe("read as the schema has them", () => {
-  it("saveslot_sql: the statement under query", async () => {
-    const r = await call("saveslot_sql", { query: "SELECT count(*) AS n FROM stops" });
+  it("record_sql: the statement under query", async () => {
+    const r = await call("record_sql", { query: "SELECT count(*) AS n FROM stops" });
     expect(r.isError).toBe(false);
     expect(r.result).toMatchObject({ columns: [{ name: "n" }], rows: [["0"]] });
   });
 
-  it.each(["saveslot_query", "saveslot_history"])(
+  it.each(["record_read", "history_changes"])(
     "%s: slot and table apart, as one name",
     async (name) => {
       const r = await call(name, {
         slot: "trip",
         table: "expenses",
-        ...(name === "saveslot_history" ? { mode: "changes", since: 0 } : {}),
+        ...(name === "history_changes" ? { since: "#0" } : {}),
       });
       expect(r.isError).toBe(false);
       expect(JSON.stringify(r.result)).toContain("trip");
     },
   );
 
-  it("saveslot_query: a table name in slot, bare when only one slot has it", async () => {
+  it("record_read: a table name in slot, bare when only one slot has it", async () => {
     for (const slot of ["stops", "trip.stops", "ledger.expenses"]) {
-      const r = await call("saveslot_query", { slot });
+      const r = await call("record_read", { slot });
       expect({ slot, isError: r.isError }).toEqual({ slot, isError: false });
     }
   });
@@ -103,7 +103,7 @@ describe("read as the schema has them", () => {
 describe("refused, with what makes it work", () => {
   it("a bare name two slots have: refused, both listed, nothing guessed", async () => {
     for (const args of [{ table: "expenses" }, { slot: "expenses" }]) {
-      const r = await call("saveslot_query", args);
+      const r = await call("record_read", args);
       expect(r.isError).toBe(true);
       expect(r.result).toMatchObject({
         error: { code: "invalid_argument", reason: "ambiguous_table" },
@@ -117,27 +117,27 @@ describe("refused, with what makes it work", () => {
   });
 
   it("two slots named apart: refused, not read as either", async () => {
-    const r = await call("saveslot_query", { slot: "ledger", table: "trip.stops" });
+    const r = await call("record_read", { slot: "ledger", table: "trip.stops" });
     expect(r.isError).toBe(true);
     expect(r.result).toMatchObject({ error: { code: "invalid_argument", param: "slot" } });
   });
 
   it.each([
     [
-      "saveslot_sql",
+      "record_sql",
       { statement: "SELECT 1 AS n" },
       "statement",
       { sql: "SELECT count(*) AS n FROM expenses" },
     ],
     [
-      "saveslot_sql",
+      "record_sql",
       { sql: "SELECT count(*) AS n FROM stops", params: [{ v: 1 }] },
       "params/0",
       undefined,
     ],
-    ["saveslot_sql", {}, "sql", { sql: "SELECT count(*) AS n FROM expenses" }],
-    ["saveslot_query", { name: "stops" }, "table", { table: "ledger.expenses" }],
-    ["saveslot_catalog", { slot: 7 }, "slot", { level: "list", limit: 10 }],
+    ["record_sql", {}, "sql", { sql: "SELECT count(*) AS n FROM expenses" }],
+    ["record_read", { name: "stops" }, "name", { table: "ledger.expenses" }],
+    ["slot_list", { slot: 7 }, "slot", { slot: "ledger" }],
   ] as const)(
     "%s %j: refused at %s, with a whole call that works",
     async (name, args, param, example) => {

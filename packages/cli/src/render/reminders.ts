@@ -140,7 +140,7 @@ const NOTICES = {
     const changed = arr(n["changed"]);
     const what =
       changed.length > 0 ? t`; changed: ${named(changed, (c) => [untrusted(String(c))])}` : [];
-    return t`the schema of ${slotOf(n["slot"])} was updated from v${count(n["from"])} to v${count(n["to"])}${what}: saveslot slot show ${slotOf(n["slot"])}`;
+    return t`the schema of ${slotOf(n["slot"])} was updated from v${count(n["from"])} to v${count(n["to"])}${what}: saveslot slot describe ${slotOf(n["slot"])}`;
   },
   migration_progress: (n) =>
     t`${slotOf(n["slot"])} is moving to schema v${count(n["target_sv"])}: ${count(n["done"])} of ${count(n["total"])} done: ${n["item"] !== undefined ? t`saveslot pending show ${idOf(n["item"])}` : t`saveslot pending list --slot ${slotOf(n["slot"])}`}`,

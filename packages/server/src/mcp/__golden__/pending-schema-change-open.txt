@@ -4,5 +4,5 @@ pi_JN2N3HV0YD29R6ZB schema_change · slot diet · open · opened 2 h ago (2026-1
     meals.dish: rename_field (metadata) · writes in the earlier version still taken · loses no data · waits for confirmation
   Impact: 0 rows to change
   Not in effect; the slot is unchanged.
-  Tell the user the changes above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: saveslot_resolve pi_JN2N3HV0YD29R6ZB confirm (or reject).
+  Tell the user the changes above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: pending_resolve pi_JN2N3HV0YD29R6ZB confirm (or reject).
   Choices: confirm / reject
