@@ -342,9 +342,13 @@ function itemsAfter(
           if (noContent()) continue;
           throw inconsistent(seq, "unreachable");
         }
+        // An existence item an earlier deletion restated: what it is now is that restatement's (a
+        // replay may have turned a write-back that restored existence into a revoke), not the
+        // block as written.
+        const existenceLast = row.lastRestated?.get(k)?.block ?? own;
         content =
           target === "existence"
-            ? (own as Obj)["restored"] === true
+            ? (existenceLast as Obj)["restored"] === true
               ? { kind: "restore" }
               : { kind: "revoke" }
             : fieldContent(last);
