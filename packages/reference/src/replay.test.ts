@@ -815,3 +815,71 @@ describe("a decision closes a write's candidates in its own unit only", () => {
     ]);
   });
 });
+
+describe("the first-creation mark a deletion recomputes", () => {
+  // 03-deletion «First-creation mark (recomputed)»: a write counts whether its items took effect
+  // when written or later through a decision on its item. #10 creates the entity from 11-05; #20
+  // revokes 11-01..11-07; #30 gives 2 there with #10's version, a candidate on existence; #40 takes
+  // it. With S10 deleted the entity is left over 11-01..11-07 from #30 alone.
+  const ops: Op[] = [
+    put(10, 11, "1", ["S10"], "11-05", "open"),
+    {
+      kind: "revoke",
+      op: 20,
+      event: 21,
+      seen: 10,
+      valid: {
+        from: { mode: "given", value: d("11-01") },
+        to: { mode: "given", value: d("11-07") },
+      },
+      validSources: ["S20"],
+    },
+    put(30, 31, "2", ["S30"], "11-01", "11-07", { seen: 10 }),
+    {
+      kind: "resolve",
+      op: 40,
+      event: 41,
+      decision: "take_candidate",
+      candidates: [31],
+      take: 31,
+      unit: "existence",
+    },
+  ];
+
+  it("the candidate taken becomes it, not another candidate of the same value", () => {
+    // #50 gives 2 there too, a second candidate; #60 takes #50, carrying #30's item as well.
+    const two: Op[] = [
+      ...ops.slice(0, 3),
+      put(50, 51, "2", ["S50"], "11-01", "11-07", { seen: 10 }),
+      {
+        kind: "resolve",
+        op: 60,
+        event: 61,
+        decision: "take_candidate",
+        candidates: [31, 51],
+        take: 51,
+        unit: "existence",
+      },
+    ];
+    expect(evaluate(STATE, two, ["S10"]).created).toBe(51);
+  });
+
+  it("a write a confirmation put in effect becomes it", () => {
+    // #10 creates from 10-01; #20 changes f2 from 11-01; #30 writes from 10-01 with #20's version,
+    // erasing the change point at 11-01 (high impact, awaiting); #40 confirms it.
+    const confirmed: Op[] = [
+      put(10, 11, "1", ["S10"], "10-01", "open"),
+      put(20, 21, "2", ["S20"], "11-01", "open", { seen: 10, seenCurrent: true }),
+      put(30, 31, "3", ["S30"], "10-01", "open", { seen: 20, seenCurrent: true }),
+      { kind: "confirm", op: 40, event: 41, target: 31 },
+    ];
+    expect(evaluate(STATE, confirmed).created).toBe(11);
+    expect(evaluate(STATE, confirmed, ["S10", "S20"]).created).toBe(31);
+  });
+
+  it("a write whose candidate a take put in effect becomes it", () => {
+    expect(evaluate(STATE, ops).created).toBe(11);
+    const ev = evaluate(STATE, ops, ["S10"]);
+    expect({ exists: ev.exists, created: ev.created }).toEqual({ exists: true, created: 31 });
+  });
+});
