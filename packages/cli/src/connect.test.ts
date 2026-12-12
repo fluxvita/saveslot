@@ -227,6 +227,25 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect([...TEXTS.snippetPlace.keys()].sort()).toEqual([...SNIPPET_HOSTS].sort());
   });
 
+  // The host's text says what counts as agreement to a new slot as `instructions` and the tool's
+  // description do (06 §3.4 item 5; 05 §4.3 «Exception one»): the draft shown first, except an
+  // empty slot asked for outright and a template picked with its tables seen; a change asked first.
+  it("snippet: the draft shown before a slot is created, but for an empty slot asked for and a template picked and seen", async () => {
+    const en = await cli(["snippet", "claude-code", "--lang", "en"]);
+    expect(en.code).toBe(0);
+    expect(en.out).toContain("show me the draft first");
+    expect(en.out).toContain(
+      "An empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made.",
+    );
+    expect(en.out).toContain("A change that waits for my confirmation, such as a rename");
+    const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
+    expect(zh.code).toBe(0);
+    expect(zh.out).toContain("先把草稿给我看");
+    expect(zh.out).toContain(
+      "我直接要一个空的 slot，或我自己挑了模板并看过它的表，就算我同意了：直接建，建完告诉我建了什么",
+    );
+  });
+
   it("each host's setup: a command, a configuration to paste, or the token and the socket", async () => {
     service();
     const cursor = await cli(["connect", "cursor", "--name", "c"]);
