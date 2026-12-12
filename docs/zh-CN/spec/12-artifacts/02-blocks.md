@@ -80,6 +80,7 @@ interface DataBlockBase extends BlockBase {
 - 只能引用**标量形状**的查询（保存时检查；多行报 `binding_shape`）。
 - 显示时按 §3 的规则格式化，**自带单位**（`quantity` 带它的单位，时长按渲染端的规则写成「7小时20分」这类形式）；正文里不要再写单位。值为 `null` 显示「暂无记录」。
 - 正文其余部分是纯文本；`{{` 与 `}}` 之外不解释任何语法。要显示字面的 `{{`，写 `\{{`。
+- **引用的写法**：`{{` 由其后第一个 `}}` 闭合，中间恰好是 `查询名.列名`，名字两侧不带空格：查询名符合名字的写法（[`01-spec-format.md`](01-spec-format.md) §1），列名不空、不含 `{` 与 `}`。`{{` 没有闭合，或中间是别的内容，正文报 `malformed`（第 1 步，`path` 指到 `body`）。
 - **保存时的检查**，三种区块相同（[`01-spec-format.md`](01-spec-format.md) §6）：引用的查询不在 `queries` 里，报 `unknown_reference`（第 2 步）；查询在、列不在它的结果里，报 `binding_column_missing`（第 4 步，附 `columns`）。两者的 `path` 都指到 `body` 这个字符串（如 `"/blocks/3/body"`）。`insight` 另有 `based_on` 的检查（§5）。
 - **只被正文引用的查询也算用到了**：不给 `query_unused`（[`01-spec-format.md`](01-spec-format.md) §6.2）。
 

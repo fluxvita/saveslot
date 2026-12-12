@@ -80,6 +80,7 @@ The bodies of `text`, `callout` and `insight` can embed `{{query_name.column_nam
 - Only queries of **scalar shape** can be referred to (checked at save time; several rows report `binding_shape`).
 - When shown, the value is formatted by the rules of §3 and **carries its own unit** (`quantity` with its unit, a duration written by the renderer's rules in a form such as "7 h 20 min"); do not write the unit again in the body. A `null` value shows "No record yet".
 - The rest of the body is plain text; no syntax is interpreted outside `{{` and `}}`. To show a literal `{{`, write `\{{`.
+- **How a reference is written**: a `{{` is closed by the next `}}` and holds exactly `query_name.column_name`, with no spaces around the names: the query name written as a name ([`01-spec-format.md`](01-spec-format.md) §1), the column name not empty and with no `{` or `}`. A `{{` that is not closed, or that holds anything else, makes the body `malformed` (step 1, with `path` pointing to `body`).
 - **Checks at save time**, the same for all three blocks ([`01-spec-format.md`](01-spec-format.md) §6): a referenced query not in `queries` reports `unknown_reference` (step 2); a query that is there but without the column in its result reports `binding_column_missing` (step 4, with `columns`). Both have `path` pointing to the `body` string (such as `"/blocks/3/body"`). `insight` has the `based_on` check as well (§5).
 - **A query referred to only by a body counts as used**: no `query_unused` is given ([`01-spec-format.md`](01-spec-format.md) §6.2).
 

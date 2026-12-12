@@ -30,6 +30,7 @@ interface ArtifactSpec {
 - **Plain text**: every string in a Spec meant for people (titles, descriptions, labels, block text) is plain text, not Markdown, and HTML is not interpreted.
 - **Strings must already be NFC**: any string in a Spec (keys and values) that, once decoded (with `\u` escapes resolved), is not Unicode NFC is rejected by the validation (`malformed`, with `path` pointing to that string). The server does not normalize for the caller: normalizing would change strings the caller wrote, and a text stored as received would have to be serialized again; normalizing only the JSON text would not reach characters written as escapes.
 - **A key twice in one object**: when the JSON text received is stored (HTTP), an object in it that has the same key twice is rejected by the validation (`malformed`, with `path` pointing to that object). Through the other channels the Spec arrives already parsed, and the question does not arise.
+- **At most 32 levels deep**: objects and arrays nest at most 32 deep, the Spec itself being the first (a valid Spec nests about 6 deep). A deeper object or array is rejected by the validation (`malformed`, with `path` pointing to where the limit is reached), whether the Spec arrives as text or already parsed. The same limit holds for a `value` in a JSON Patch (`malformed` at `"/patch/<n>"`).
 
 ## 2. What is not accepted
 
@@ -131,8 +132,8 @@ Saving (create, update, restore) takes the steps below in order; if a step has e
 |---|---|
 | `malformed` | Not valid JSON, a value of the wrong type, or a string that is not NFC once decoded (§1) |
 | `out_of_bounds` | A count, length or size over its limit (with `max`) |
-| `duplicate_name` | A block ID or option value repeats; also used, with `reason: "name"`, when a name is not written as required |
-| `unknown_reference` | A block refers to a query that does not exist (including the query name of a `{{query_name.column_name}}` in a body); `args` refers to a parameter that does not exist, or `part` does not fit the kind of the parameter |
+| `duplicate_name` | A block ID or option value repeats; also used, with `reason: "name"`, when a declared name (a parameter name, a query name, a block ID) is not written as required |
+| `unknown_reference` | A block refers to a query that does not exist (including the query name of a `{{query_name.column_name}}` in a body, and a `query` or `based_on` entry not written as a name: it names no query); `args` refers to a parameter that does not exist, or `part` does not fit the kind of the parameter |
 | `untrusted_marker` | Leftover untrusted boundary marks |
 
 **New detail codes**:

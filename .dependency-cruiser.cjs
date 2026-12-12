@@ -14,6 +14,8 @@ const PACKAGE_DEPS = {
   "store-pglite": ["kernel"],
   "store-postgres": ["kernel"],
   contract: ["contract-core"],
+  // The Artifact Spec's structure and structural validation: pure, no kernel or storage.
+  artifact: ["contract-core"],
   service: ["kernel", "contract"],
   server: ["service", "contract"],
   daemon: ["server", "service", "store-pglite", "store-postgres"],
