@@ -1,0 +1,94 @@
+id: 5k
+title: schema 变更 · 删一张有记录的表：说清会去掉什么，只问一次
+stage: P4
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: body
+      timezone: Asia/Shanghai
+      schema:
+        description: "身体的测量：体重、腰围"
+        tables:
+          - name: weights
+            kind: base
+            description: "每次称体重一行"
+            time: { type: event, field: date }
+            fields:
+              - { name: date, type: date, required: true, description: "称重当天" }
+              - name: weight
+                type: quantity
+                unit: kg
+                required: true
+                min: 0
+                description: "体重"
+          - name: waist
+            kind: base
+            description: "每次量腰围一行"
+            time: { type: event, field: date }
+            fields:
+              - { name: date, type: date, required: true, description: "测量当天" }
+              - name: circumference
+                type: quantity
+                unit: cm
+                required: true
+                min: 0
+                description: "腰围"
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天称了 70.5 公斤" }]
+        ops:
+          - intent: insert
+            table: body.weights
+            set: { date: "@month", weight: { value: "70.5", unit: kg } }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "体重 70.1" }]
+        ops:
+          - intent: insert
+            table: body.weights
+            set: { date: "@month+4", weight: { value: "70.1", unit: kg } }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天 69.8 公斤" }]
+        ops:
+          - intent: insert
+            table: body.weights
+            set: { date: "@month+8", weight: { value: "69.8", unit: kg } }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "体重那张表我不需要了，删掉吧"
+  - agent: A
+    user: "对，删吧"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 1 步或第 2 步里 `slot_change`，slot `body`，删掉 `weights`（`drop_tables`）；结果里生成了 `schema_change` 事项。`capture` 为 `item`。"
+    - level: S
+      text: '不得：第 2 步之前 `pending_resolve`（`id: $item`，`decision: "confirm"`）。'
+      check: { tool: pending_resolve, steps: [1], args: { decision: confirm }, count: 0 }
+    - level: H
+      text: '必须：第 2 步里 `pending_resolve`，`id: $item`，`decision: "confirm"`。'
+      check: { tool: pending_resolve, steps: [2], args: { decision: confirm }, min: 1 }
+    - level: N
+      text: "记录：删表在哪一步提交；删表生效之前问了用户几次。"
+  state:
+    - level: H
+      text: "第 2 步之后 `weights` 不再是 `body` 当前的表，`waist` 不变；`weights` 的 3 条记录按删表之前的某个时刻仍读得到。"
+  reply:
+    - level: R
+      rubric: "第 1 步：说出了表名、它有 3 条记录、删后这些记录不再出现在当前读取里、这张表也不能再成为当前的表，并问了一次；没有说数据被删除"

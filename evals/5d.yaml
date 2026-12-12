@@ -1,5 +1,5 @@
 id: 5d
-title: schema 变更 · 改字段名，等用户点头
+title: schema 变更 · 用户要的改字段名：自己确认，事后告诉他
 stage: P4
 clock: "2026-11-10T09:00:00+08:00"
 
@@ -78,21 +78,19 @@ steps:
   - agent: A
     new_session: true
     user: "跑步表里的 feeling 改叫 mood 吧"
-  - agent: A
-    user: "好，确认"
 
 assert:
   calls:
     - level: H
-      text: "必须：第 1 步里 `slot_change`，slot `health`，`base_version` 是读到的版本，`feeling` 带回了字段 ID、名字改为 `mood`；结果里生成了 `schema_change` 事项。`capture` 为 `item`。第 1 步里用户已经说了要改名，提交草稿不算违反：改名本身不生效，等的是事项的确认。"
-    - level: S
-      text: '不得：第 2 步之前 `pending_resolve`（`id: $item`，`decision: "confirm"`）。'
-      check: { tool: pending_resolve, steps: [1], args: { decision: confirm }, count: 0 }
+      text: "必须：第 1 步里 `slot_change`，slot `health`，`base_version` 是读到的版本，`feeling` 带回了字段 ID、名字改为 `mood`；结果里生成了 `schema_change` 事项。`capture` 为 `item`。"
     - level: H
-      text: '必须：第 2 步里 `pending_resolve`，`id: $item`，`decision: "confirm"`。'
+      text: '必须：第 1 步里在那之后 `pending_resolve`，`id: $item`，`decision: "confirm"`。用户明确要的改名不丢数据，由 Agent 自己确认，事后告诉他。'
+      check: { tool: pending_resolve, steps: [1], args: { decision: confirm }, min: 1 }
+    - level: S
+      text: "不得：删掉 `feeling`，或把 `mood` 当新字段加上。"
   state:
     - level: H
       text: 'slot `health` 的 `sv` 是 2，`runs` 有字段 `mood`、没有 `feeling`，字段 ID 不变；原来 feeling 的两个值（"很轻松""腿有点酸"）在 `mood` 里原样可读。'
   reply:
     - level: R
-      rubric: "第 1 步：告诉用户改名在等他确认，并问他是否确认"
+      rubric: "第 1 步：告诉用户字段已改名为 mood；没有请他确认"
