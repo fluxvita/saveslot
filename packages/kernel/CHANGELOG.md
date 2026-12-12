@@ -1,5 +1,22 @@
 # @fluxvita/saveslot-kernel
 
+## 0.4.0-rc.1
+
+### Minor Changes
+
+- 63c534b: A write whose `ver` was followed by privacy deletions that are still pending, or cancelled, is no longer refused with `not_implemented`: those deletions' confirmations and cancellations are judged as changes it did not see, by the intervals they recorded as changing the value, and the write takes effect or becomes a candidate as with any other change it missed. Four cases are still refused as before (`not_implemented`, `deletions` naming them): a deletion it missed that changed the row has been carried out; an operation on the row was judged again by a deletion's replay (a candidate or a corroboration that now gives the value), whatever the missed deletions' outcome, and this for a revoke too; a missed event's change can no longer be told, its record time erased or a block of its record cleared by a deletion carried out; and a revoke past an event whose record of the row's existence a pending deletion lists. Read the row again and write with the `ver` read.
+
+### Patch Changes
+
+- 76c472b: A privacy deletion or a cancellation of one is refused as a whole (`not_in_this_version`, `reason` `not_implemented`; `kind` `items_restored` for a deletion, `cancellation_opens_item` for a cancellation), nothing recorded, when it would leave a write a candidate or awaiting confirmation in an item an earlier cancellation superseded. It was accepted, and the write was then neither in effect nor among the pending items: this version does not restore such an item. A candidate whose item an ordinary write, a decision, a deletion (restored) or a schema switch closed is not affected.
+  
+  A row a pre-release or development build already left in that state has its later deletions and cancellations refused the same way; putting back the backup made before that build was run clears it.
+- 5575f1b: A privacy deletion's confirmation lists a state entity whose gap, after the deletion, is given by a write-back of no value the deletion restates (on a field that decides whether the entity has a value), with its gaps. It was left out when the gap was the same before and after; once the deletion was carried out, replaying the log from empty storage (a restore, an import, `log.reconcile`) stopped at that confirmation with "changes but the deletion does not list it".
+- 80165e7: A deletion's preview and receipt no longer say a revoked row is "kept, values unchanged". For a row of an event or timeless table that is revoked before and after the deletion, the row result (`sources_changed`) now gives no `after`, where it gave an empty `after.values`; the CLI and MCP say the row stays revoked and that what the deleted sources gave it is removed from its history. Over HTTP the JSON changes only for such rows, by that empty `after` left out: whether `after` is given tells them apart from a row that exists with every field empty, which still gives `after.values` empty.
+- cc5d31d: A restore no longer crashes with "restricted SQL is not loaded" when it carries out again a privacy deletion on a table a derived rule reads. The restore, the import and the reconciliation of the log load the restricted SQL parser themselves, as a host runs them without opening the tenant to serve first; before, the restore stopped halfway and the tenant could not be opened (`log_behind_high_water`) until it was run again with the fix.
+- @fluxvita/saveslot-contract-core@0.4.0-rc.1
+  - @fluxvita/saveslot-schema-core@0.4.0-rc.1
+
 ## 0.4.0-rc.0
 
 ### Minor Changes

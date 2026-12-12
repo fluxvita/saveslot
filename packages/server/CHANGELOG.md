@@ -1,5 +1,18 @@
 # @fluxvita/saveslot-server
 
+## 0.4.0-rc.1
+
+### Patch Changes
+
+- 966655e: An export is no longer cut off while its reader is still reading. When the log held text outside ASCII and the reader was slower than the service (on macOS local mode, nearly always past a near-empty store; on any OS with a slow reader), the service waited for a socket drain that never came and cut the export after 30 s. Lines are now written as bytes, so the service waits only while the reader has really stopped taking them.
+- 2390537: Over MCP, a write refused because its version seen is before deletions that changed its row (`not_in_this_version` with `deletions`) now names those deletions, as HTTP does, says to read the row again and write with the `ver` read, and that cancelling one still in its grace period (`saveslot_resolve <id> cancel`, which needs `saveslot.delete`) brings back what it removed, only if the user asks. It said only that this is not in this version.
+- 80165e7: A deletion's preview and receipt no longer say a revoked row is "kept, values unchanged". For a row of an event or timeless table that is revoked before and after the deletion, the row result (`sources_changed`) now gives no `after`, where it gave an empty `after.values`; the CLI and MCP say the row stays revoked and that what the deleted sources gave it is removed from its history. Over HTTP the JSON changes only for such rows, by that empty `after` left out: whether `after` is given tells them apart from a row that exists with every field empty, which still gives `after.values` empty.
+- Updated dependencies [80165e7]
+- Updated dependencies [e4e9e08]
+- Updated dependencies [63c534b]
+  - @fluxvita/saveslot-contract@0.4.0-rc.1
+  - @fluxvita/saveslot-service@0.4.0-rc.1
+
 ## 0.4.0-rc.0
 
 ### Minor Changes

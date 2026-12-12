@@ -1,6 +1,6 @@
 {
   "name": "@fluxvita/saveslot-schema-core",
-  "version": "0.4.0-rc.0",
+  "version": "0.4.0-rc.1",
   "description": "Reading schema documents and checking the values a write carries, as the kernel does, without the kernel and its storage.",
   "license": "Apache-2.0",
   "repository": {

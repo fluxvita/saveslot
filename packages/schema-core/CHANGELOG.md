@@ -1,5 +1,11 @@
 # @fluxvita/saveslot-schema-core
 
+## 0.4.0-rc.1
+
+### Patch Changes
+
+- @fluxvita/saveslot-contract-core@0.4.0-rc.1
+
 ## 0.4.0-rc.0
 
 ### Minor Changes
