@@ -825,7 +825,7 @@ describe("an observer of tool results that fails", () => {
 describe("an empty catalog over MCP: the credential's next step", () => {
   const s = serviceFixture("saveslot-mcp-empty-");
 
-  it("the user's session drafts a schema; a connection without saveslot.schema sends the user to the command line", async () => {
+  it("the user's session creates the slot asked for; a connection without saveslot.schema sends the user to the command line", async () => {
     const catalog = async (token: string) => {
       const c = await mcpClient(s.home, token, "legacy");
       try {
@@ -835,7 +835,7 @@ describe("an empty catalog over MCP: the credential's next step", () => {
       }
     };
     expect(await catalog(s.session)).toContain(
-      "This user has no slots yet. When they want to start recording something, draft a schema to show them",
+      "This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create",
     );
     const issued = (await httpDriver(() => s.home)(s.session, "connections.issue", {
       name: "reader",

@@ -621,7 +621,7 @@ export const TOOL_TEXTS = {
       notFor: [{ when: "a table for an existing slot", use: "slot_change" }],
       effect: "no-confirm",
       precondition:
-        "the user has seen the tables, fields and units and agreed, or picked a template and saw its tables there, or asks outright for an empty slot; not one you chose or they only named.",
+        "the user asked for this slot or such records, not a mention, question or supposition; unsure: ask.",
       returns: [
         "the tables as compiled and the schema version",
         { text: "(writes carry this `sv`)", needs: "record_write" },
@@ -652,7 +652,8 @@ export const TOOL_TEXTS = {
       useFor: ["adding, renaming or dropping a table or field; changing descriptions or aliases"],
       notFor: [{ when: "a new kind of thing", use: "slot_create" }],
       effect: "no-confirm-or-waits",
-      precondition: "the user has seen the change and agreed.",
+      precondition:
+        "the user asked for it or to record what fits no table; your own or dropping a table with records: once they agree.",
       returns: [
         "each change, in effect or waiting, and the new schema version",
         {
@@ -827,7 +828,7 @@ export const INSTRUCTIONS = {
   /** In place of the list when the credential sees no slot (05 §9 «The slot list» 4). */
   noSlots: {
     schema:
-      "This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with slot_create only after they agree: it takes effect at once. An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.",
+      "This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.",
     noSchema:
       "This user has no slots yet; they make one on the command line with saveslot slot create.",
     scoped:

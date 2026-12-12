@@ -230,8 +230,10 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         }
         // The gate before what has no confirmation after it, for each tool that has one.
         const r3 = lines.find((l) => l.startsWith("R3. ")) ?? "";
-        expect(r3.includes("Creating a slot"), at).toBe(listed.has("slot_create") && !scoped);
-        expect(r3.includes("Submit a slot change"), at).toBe(listed.has("slot_change"));
+        expect(r3.includes("Create a slot when asked"), at).toBe(
+          listed.has("slot_create") && !scoped,
+        );
+        expect(r3.includes("Make a slot change they ask for"), at).toBe(listed.has("slot_change"));
         expect(r3.includes("Delete only once they agree"), at).toBe(listed.has("deletion_apply"));
         expect(r3.includes("Cancel a deletion only when they ask".toLowerCase()), at).toBe(
           listed.has("pending_resolve"),
@@ -494,52 +496,65 @@ describe("the slot list: the user's own slots before those a connection created"
   });
 });
 
-describe("what counts as the user's agreement to a new slot (05 §4.3 «The division of labor between `instructions` and tool descriptions», 10-evals 5f, 5g, 5h)", () => {
-  // R3 names the two cases only; what is not one of them (a draft the agent wrote, a template it
-  // chose or inferred, one the user only named) the description's Precondition: says, below.
-  const EMPTY =
-    "(an empty slot asked for outright, or a template they picked and saw the tables of, is agreement; then say what was made)";
+describe("what the user asks for is done and told after; what is asked first (05 §4.3 «The division of labor between `instructions` and tool descriptions», 10-evals 5c–5l)", () => {
+  const CREATE =
+    "Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask), then say its tables, fields, units; prefer a fitting slot.";
+  const CHANGE =
+    "Make a slot change they ask for, then say what changed; ask before one of your own; show a plan first if asked.";
+  const ITEMS =
+    "what they said before it appeared is not agreement, unless they asked for it and it loses no data: confirm it then;";
 
-  it("an empty slot the user asked for, and a template they picked and saw the tables of, are created without asking again; any other draft is shown first", () => {
+  it("R3 keeps the gate, then creating a slot and changing one when asked, each told after, and what is asked first", () => {
     for (const slots of [TWO, []]) {
-      const text = instructionsFor(tools("readSchema"), slots, { scoped: false });
-      // The gate that stays, then the two cases, in one rule and in this order.
-      const gate = text.indexOf(
-        "Creating a slot: show the draft (tables, fields, units), submit once they agree",
-      );
+      const text = instructionsFor(tools("default"), slots, { scoped: false });
+      const gate = text.indexOf("R3. Call a tool with a Precondition: only once it holds.");
       expect(gate).toBeGreaterThan(-1);
-      expect(text.indexOf(EMPTY)).toBeGreaterThan(gate);
-      expect(text.indexOf("it takes effect at once")).toBeGreaterThan(text.indexOf(EMPTY));
+      expect(text.indexOf(CREATE)).toBeGreaterThan(gate);
+      expect(text.indexOf(CHANGE)).toBeGreaterThan(text.indexOf(CREATE));
+      expect(text.indexOf(ITEMS)).toBeGreaterThan(text.indexOf(CHANGE));
     }
   });
 
-  it("the narrowing is only for creating a slot: the sentence on changing a slot still asks first", () => {
-    const text = instructionsFor(tools("readSchema"), TWO, { scoped: false });
-    expect(text).toContain("Submit a slot change that takes effect at once only after they agree.");
+  it("R2 adds a table for what no table fits only where the credential can change a slot; else it tells the user first", () => {
+    const can = instructionsFor(tools("default"), TWO, { scoped: false });
+    expect(can).toContain(
+      "Not what they only ask or suppose; if no table fits, add one and record there.",
+    );
+    const cannot = instructionsFor(tools("readWrite"), TWO, { scoped: false });
+    expect(cannot).toContain(
+      "Not what they only ask or suppose; if no table fits, tell them first.",
+    );
+    expect(cannot).not.toContain("add one and record there");
   });
 
-  it("the description keeps the requirement to show the draft first, and names the two cases and what is not one of them", () => {
-    const listed = tools("readSchema");
-    const create = toolsFor(
+  it("the descriptions keep a requirement on behaviour, not a statement of fact: asked for, not a mention, a question or a supposition; the agent's own change and a dropped table with records once the user agrees", () => {
+    const listed = tools("default");
+    const all = toolsFor(
       {
         kind: "connection",
         actor: `ci_${"0".repeat(26)}`,
-        scopes: ["saveslot.read", "saveslot.schema"],
+        scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
         visibility: { kind: "all" },
       },
       { linked: false },
-    ).find((t) => t.name === "slot_create");
-    expect(create).toBeDefined();
-    const description = create === undefined ? "" : describeTool(create, listed).description;
-    expect(description).toContain(
-      "Precondition: the user has seen the tables, fields and units and agreed, or picked a template and saw its tables there, or asks outright for an empty slot; not one you chose or they only named.",
+    );
+    const of = (name: string) => {
+      const tool = all.find((t) => t.name === name);
+      expect(tool).toBeDefined();
+      return tool === undefined ? "" : describeTool(tool, listed).description;
+    };
+    expect(of("slot_create")).toContain(
+      "Precondition: the user asked for this slot or such records, not a mention, question or supposition; unsure: ask.",
+    );
+    expect(of("slot_change")).toContain(
+      "Precondition: the user asked for it or to record what fits no table; your own or dropping a table with records: once they agree.",
     );
   });
 
   it("a user with no slots is told the same in the line that stands in for the list", () => {
     const text = instructionsFor(tools("readSchema"), [], { scoped: false });
     expect(text).toContain(
-      "An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.",
+      "When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.",
     );
   });
 });
@@ -548,11 +563,9 @@ describe("the gate before a slot is created", () => {
   it("is given to a credential that can create a slot without writing, slots or none", () => {
     for (const slots of [TWO, []]) {
       const text = instructionsFor(tools("readSchema"), slots, { scoped: false });
-      expect(text).toContain(
-        "Creating a slot: show the draft (tables, fields, units), submit once they agree",
-      );
-      if (slots.length === 0)
-        expect(text).toContain("submit it with slot_create only after they agree");
+      expect(text).toContain("R3. Call a tool with a Precondition: only once it holds.");
+      expect(text).toContain("Create a slot when asked for one or to keep records no slot fits");
+      if (slots.length === 0) expect(text).toContain("not on a mention, question or supposition");
     }
   });
 });

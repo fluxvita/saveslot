@@ -82,10 +82,10 @@ for (const era of ["legacy", "modern"] as const satisfies readonly Era[]) {
       await c.close();
       expect(capabilities?.prompts).toEqual({ listChanged: false });
       expect(instructions).toContain("R2. Record unasked");
-      // slot_create is listed (it creates slots), and deletion_apply: the rule on agreeing to a
-      // slot's draft and to a deletion's range first (R3).
+      // slot_create is listed (it creates slots), and deletion_apply: the rules on creating a slot
+      // the user asks for, telling them after, and on agreeing to a deletion's range first (R3).
       expect(instructions).toContain(
-        "Creating a slot: show the draft (tables, fields, units), submit once they agree",
+        "Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask)",
       );
       expect(instructions).toContain("Delete only once they agree to the preview's range.");
       expect(instructions.endsWith("health: 1 table\nledger: 1 table")).toBe(true);

@@ -886,7 +886,7 @@
   {
     "name": "slot_create",
     "title": "Start keeping records of a new kind of thing",
-    "description": "Creates a new slot from a schema document.\nUse for: the user wants to record a kind of thing no slot fits. Not for: a table for an existing slot → slot_change.\nEffect: Takes effect at once, with no confirmation step after it.\nPrecondition: the user has seen the tables, fields and units and agreed, or picked a template and saw its tables there, or asks outright for an empty slot; not one you chose or they only named.\nReturns: the tables as compiled and the schema version (writes carry this `sv`).\nNeeds a connection over all slots. Describe the slot in one sentence (what it records and not): other agents pick where to write by it. Units are unit-vocabulary codes (km, min, CNY); per minute (heart rate) is `/min`.",
+    "description": "Creates a new slot from a schema document.\nUse for: the user wants to record a kind of thing no slot fits. Not for: a table for an existing slot → slot_change.\nEffect: Takes effect at once, with no confirmation step after it.\nPrecondition: the user asked for this slot or such records, not a mention, question or supposition; unsure: ask.\nReturns: the tables as compiled and the schema version (writes carry this `sv`).\nNeeds a connection over all slots. Describe the slot in one sentence (what it records and not): other agents pick where to write by it. Units are unit-vocabulary codes (km, min, CNY); per minute (heart rate) is `/min`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -918,7 +918,7 @@
   {
     "name": "slot_change",
     "title": "Change how one kind of this user's records is structured",
-    "description": "Changes an existing slot's schema.\nUse for: adding, renaming or dropping a table or field; changing descriptions or aliases. Not for: a new kind of thing → slot_create.\nEffect: Some changes take effect at once, with no confirmation step after it (new tables and fields, descriptions, aliases, looser constraints); the rest (a rename, a dropped table) wait for the user to decide; the receipt says which.\nPrecondition: the user has seen the change and agreed.\nReturns: each change, in effect or waiting, and the new schema version.\nA never-written table can change its time type, keys and references. Every table of the slot must be in range. A waiting change is a `schema_change` item for pending_resolve.",
+    "description": "Changes an existing slot's schema.\nUse for: adding, renaming or dropping a table or field; changing descriptions or aliases. Not for: a new kind of thing → slot_create.\nEffect: Some changes take effect at once, with no confirmation step after it (new tables and fields, descriptions, aliases, looser constraints); the rest (a rename, a dropped table) wait for the user to decide; the receipt says which.\nPrecondition: the user asked for it or to record what fits no table; your own or dropping a table with records: once they agree.\nReturns: each change, in effect or waiting, and the new schema version.\nA never-written table can change its time type, keys and references. Every table of the slot must be in range. A waiting change is a `schema_change` item for pending_resolve.",
     "inputSchema": {
       "type": "object",
       "properties": {

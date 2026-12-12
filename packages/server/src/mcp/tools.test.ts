@@ -579,8 +579,16 @@ group("descriptions in their fixed lines (05 §9 «Each tool's description»)", 
         expect(lines[1], at).toMatch(/^Use for: .+\.( Not for: .+ → .+\.)?$/);
         expect(lines[2], at).toBe(`Effect: ${EFFECT[EFFECTS[t.name]]}`);
         const k = GATED.has(t.name) ? 4 : 3;
+        // A requirement on behaviour, not a statement of fact (05 §4.3 «Exception»): a request the
+        // user made, or what they saw and agreed to.
         if (GATED.has(t.name))
-          expect(lines[3], at).toMatch(/^Precondition: the user has seen .+ agreed/);
+          expect(lines[3], at).toMatch(
+            t.name === "slot_create"
+              ? /^Precondition: the user asked for .+; unsure: ask\.$/
+              : t.name === "slot_change"
+                ? /^Precondition: the user asked for .+: once they agree\.$/
+                : /^Precondition: the user has seen .+ agreed/,
+          );
         expect(lines.slice(0, k).join("\n"), at).not.toMatch(/Precondition:.*\n.*Precondition:/s);
         expect(lines[k], at).toMatch(/^Returns: .+/);
         // At most three facts after it.
