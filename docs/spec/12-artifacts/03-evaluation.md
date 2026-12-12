@@ -107,7 +107,7 @@ The type of the result is `ArtifactEvaluation` ([`../04-contract-types.md`](../0
 | Parameters | 3 |
 | Rows per query | Default 100, at most 500 |
 | SQL length | 8,000 characters |
-| Spec size | 64 KiB (UTF-8 bytes of the JSON source received, [`01-spec-format.md`](01-spec-format.md) §1) |
+| Spec size | 64 KiB (UTF-8 bytes of the stored text, [`01-spec-format.md`](01-spec-format.md) §1) |
 | Labels (the `value` and `label` of a `choice` option, the `label` of each item of `stats`, `table` and `cards`, the `label` of a `band`) | 60 characters |
 | A string constant in a query's `args` | 200 characters |
 | The response of one evaluation | 4 MiB (§4) |

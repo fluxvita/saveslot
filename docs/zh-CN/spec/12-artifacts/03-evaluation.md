@@ -107,7 +107,7 @@
 | 参数数 | 3 |
 | 每条查询的行数 | 默认 100，至多 500 |
 | SQL 长度 | 8,000 个字符 |
-| Spec 大小 | 64 KiB（收到的 JSON 原文的 UTF-8 字节数，[`01-spec-format.md`](01-spec-format.md) §1） |
+| Spec 大小 | 64 KiB（存下的文本的 UTF-8 字节数，[`01-spec-format.md`](01-spec-format.md) §1） |
 | 标签（`choice` 选项的 `value` 与 `label`，`stats`、`table`、`cards` 各项的 `label`，`band` 的 `label`） | 60 个字符 |
 | 查询 `args` 里的字符串常量 | 200 个字符 |
 | 一次求值的响应 | 4 MiB（§4） |
