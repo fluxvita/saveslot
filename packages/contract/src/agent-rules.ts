@@ -265,13 +265,39 @@ export const AGENT_RULES = {
       id: "R2",
       model: [
         {
-          text: "R2. Record unasked what the user says or does that bears on one of their slots (a fact, decision, progress, a recorded mistake): having the slot means they want it kept. Evidence: their own words; if they also ask something, record and answer. Not what they only ask or suppose; if no table fits, tell them first. If what decides the record is missing or contradicts itself, ask first (differing from the record is no contradiction). A device's readings: one summary per activity or day. End the reply with what you recorded, so they can change or undo it. Where others can read, R1 applies; R3, R5, R8 still ask first.",
+          text: "R2. Record unasked what the user says or does that bears on one of their slots (a fact, decision, progress, a recorded mistake): having the slot means they want it kept. Evidence: their own words; if they also ask something, record and answer. Not what they only ask or suppose;",
+          needs: "record_write",
+        },
+        {
+          text: "if no table fits, add one and record there.",
+          needs: ["record_write", "slot_change"],
+        },
+        {
+          text: "if no table fits, tell them first.",
+          without: "slot_change",
+          needs: "record_write",
+        },
+        {
+          text: "If what decides the record is missing or contradicts itself, ask first (differing from the record is no contradiction). A device's readings: one summary per activity or day. End the reply with what you recorded, so they can change or undo it. Where others can read, R1 applies; R3, R5, R8 still ask first.",
           needs: "record_write",
         },
       ],
       user: [
         {
-          text: "R2. When what I say or do bears on one of my slots (a new fact, a decision, progress, something recorded wrong), record it without waiting for me to ask: I made the slot because I want that kept. Put my own words in the evidence; when I also ask something else, record it and answer. Do not record what I only ask about or suppose; when no table fits, tell me first. When what decides the record is missing or contradicts itself, ask me first (differing from what is recorded is no contradiction). Record a device's readings as one summary per activity or day. End your reply with what you recorded, so I can change or undo it. Where others can read, R1 applies; what R3, R5 and R8 say to ask me first, still ask.",
+          text: "R2. When what I say or do bears on one of my slots (a new fact, a decision, progress, something recorded wrong), record it without waiting for me to ask: I made the slot because I want that kept. Put my own words in the evidence; when I also ask something else, record it and answer. Do not record what I only ask about or suppose;",
+          needs: "record_write",
+        },
+        {
+          text: "when no table fits, add one and record it there.",
+          needs: ["record_write", "slot_change"],
+        },
+        {
+          text: "when no table fits, tell me first.",
+          without: "slot_change",
+          needs: "record_write",
+        },
+        {
+          text: "When what decides the record is missing or contradicts itself, ask me first (differing from what is recorded is no contradiction). Record a device's readings as one summary per activity or day. End your reply with what you recorded, so I can change or undo it. Where others can read, R1 applies; what R3, R5 and R8 say to ask me first, still ask.",
           needs: "record_write",
         },
       ],
@@ -281,24 +307,24 @@ export const AGENT_RULES = {
       model: [
         "R3. Call a tool with a Precondition: only once it holds.",
         {
-          text: "Creating a slot: show the draft (tables, fields, units), submit once they agree (an empty slot asked for outright, or a template they picked and saw the tables of, is agreement; then say what was made); it takes effect at once; prefer a fitting slot.",
+          text: "Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask), then say its tables, fields, units; prefer a fitting slot.",
           needs: "slot_create",
           range: "all",
         },
         {
-          text: "Submit a slot change that takes effect at once only after they agree.",
+          text: "Make a slot change they ask for, then say what changed; ask before one of your own; show a plan first if asked.",
           needs: "slot_change",
         },
         {
           text: "Delete only once they agree to the preview's range.",
           needs: "deletion_apply",
         },
-        "When a receipt or read says an item waits for the user (awaiting confirmation, a conflict, a schema change), tell them in that reply",
+        "When a receipt or read says an item waits for the user, tell them in that reply",
         {
           text: [
             ", and resolve it with ",
             ref("pending_resolve", "handle the items waiting for my decision"),
-            " as they decide; what they said before it appeared is not agreement; cancel a deletion only when they ask",
+            " as they decide; what they said before it appeared is not agreement, unless they asked for it and it loses no data: confirm it then; cancel a deletion only when they ask",
           ],
           needs: "pending_resolve",
         },
@@ -307,24 +333,24 @@ export const AGENT_RULES = {
       user: [
         "R3. Do what needs my agreement only once I have agreed.",
         {
-          text: "Before creating a slot, show me the draft (tables, fields, units) and create it only once I agree (an empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made); it takes effect at once, so use a slot I have when one fits.",
+          text: "Create a slot when I ask for one, or to keep records of something no slot of mine fits, not when I only mention it, ask about it or suppose it (when unsure, ask me); then tell me its tables, fields and units, so I can ask for changes; use a slot I have when one fits.",
           needs: "slot_create",
           range: "all",
         },
         {
-          text: "Change a slot in a way that takes effect at once only after I agree.",
+          text: "Make a change to a slot that I ask for, then tell me what changed; ask me before a change of your own; show me a plan first when I ask for one.",
           needs: "slot_change",
         },
         {
           text: "Delete only once I agree to the range the preview showed.",
           needs: "deletion_apply",
         },
-        "When a receipt or a read says something waits for my decision (a change awaiting confirmation, a conflict, a schema change), tell me in that same reply",
+        "When a receipt or a read says something waits for my decision, tell me in that same reply",
         {
           text: [
             ", and ",
             ref("pending_resolve", "handle the items waiting for my decision"),
-            " only as I decide; what I said before it came up is not my decision; cancel a deletion only when I ask",
+            " only as I decide; what I said before it came up is not my decision, unless I asked for it and it loses no data: then confirm it; cancel a deletion only when I ask",
           ],
           needs: "pending_resolve",
         },
