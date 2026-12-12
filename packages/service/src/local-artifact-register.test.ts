@@ -8,9 +8,12 @@ import { cp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  currentRole,
   issueConnection,
   readTail,
   type StorageBackend,
+  sessionRoleOf,
+  sql,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -172,6 +175,34 @@ describe("the Artifact deletion register at a local tenant's opening", () => {
         redeletedUpTo: 1,
         entries: [{ artifact: X, at: NOW, state: "deleted" }],
       });
+    },
+    T,
+  );
+});
+
+describe("a local tenant's opening: the role restricted SQL keeps to", () => {
+  it(
+    "noted at the opening as the role current then; a role set on the connection since is refused (internal)",
+    async () => {
+      const t = await opened(await home());
+      const now = await t.store.read((tx) => currentRole(tx));
+      expect(sessionRoleOf(t.store)).toBe(now);
+      const ctx = localUserContext(t, { now: NOW });
+      expect((await sql(t.store, ctx, { sql: "SELECT 1 AS x" })).rows).toEqual([["1"]]);
+      await t.store.write((tx) =>
+        tx.query(
+          "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'local_other_role') THEN CREATE ROLE local_other_role SUPERUSER; END IF; END $$",
+        ),
+      );
+      // Left on the connection, past its transaction: what the check is there for.
+      await t.store.write((tx) => tx.query("SET ROLE local_other_role"));
+      try {
+        await expect(sql(t.store, ctx, { sql: "SELECT 1 AS x" })).rejects.toMatchObject({
+          code: "internal",
+        });
+      } finally {
+        await t.store.write((tx) => tx.query("RESET ROLE"));
+      }
     },
     T,
   );
