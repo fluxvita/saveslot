@@ -144,6 +144,8 @@ interface StaleSent {
   readonly op: number;
   /** The version lies between a deletion's confirmation and its cancellation. */
   readonly between: boolean;
+  /** The version was current, as the write recorded it (and the test found it). */
+  readonly current: boolean;
   readonly results: Record<string, string[]>;
 }
 /** When the stale writes are sent: after the deletions, within their grace period. */
@@ -1378,8 +1380,29 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const earlier = versions.filter((v) => v < last);
     if (earlier.length === 0) return "none";
     const ver = earlier[s.ver % earlier.length] as number;
-    // The version is current when the row has none after it (01-objects «版本标记 `ver`»).
-    const current = !versions.some((v) => v > ver);
+    // The version is current when the row has had no change after it (01-objects "Whether the
+    // version a write saw is current"): a later version of any other operation, or a deletion
+    // confirmation or cancellation whose results list the row with an outcome other than
+    // `sources_changed`, told from that metadata alone (its cells do not count either way).
+    const changes = await store.read(async (tx) =>
+      (
+        await tx.query<{ seq: unknown; type: string; body: string | null }>(
+          `SELECT e.seq, e.type, c.body FROM log_events e
+           LEFT JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'results/%/target'
+           WHERE e.seq > $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')`,
+          [ver],
+        )
+      ).rows.map((x) => ({
+        seq: Number(x.seq),
+        change:
+          x.body !== null &&
+          (({ row, entity, outcome }: { row?: string; entity?: string; outcome: string }) =>
+            (row ?? entity) === id && outcome !== "sources_changed")(JSON.parse(x.body)),
+      })),
+    );
+    const deletionEvents = new Set(changes.map((x) => x.seq));
+    const current =
+      !versions.some((v) => v > ver && !deletionEvents.has(v)) && !changes.some((x) => x.change);
     const between = entries.some(
       (d) =>
         d.kind === "deletion" &&
@@ -1542,7 +1565,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         return [f, (Array.isArray(r) ? r : [r]).map((x: { result: string }) => x.result)];
       }),
     );
-    return { entry, sent: { ver, op, between, results } };
+    return { entry, sent: { ver, op, between, current, results } };
   };
 
   const checkSample = async (
@@ -2746,6 +2769,60 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       { ver: 20, results: isState ? { f2: ["applied"] } : { f3: ["applied"] } },
     ]);
   });
+
+  // Event table: on a state table the write is refused before it is judged, its row restated by
+  // the pending deletion (07-scope-v1 §3.4); the criterion of currency is the same.
+  it.runIf(!isState)(
+    "a version followed only by a deletion that changed the giver alone is current (fixed sample)",
+    async () => {
+      // 2 from 10-01 (#10, S10); 1 (#20, S20); #20 undone (#30): 2 again, given by the undo. Deleting
+      // S20 changes only who gives the value (`sources_changed`, #10 again): not a change of the row
+      // (01-objects "Whether the version a write saw is current"), though the deletion records a
+      // cell. A write with the undo's version, #30, is a write with the current one.
+      const at = isState
+        ? { valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } } }
+        : {};
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            ...at,
+            fields: { f2: { value: "2", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            ...at,
+            fields: { f2: { value: "1", sources: ["S20"] } },
+            acknowledge: ["overwrite"],
+          },
+          { kind: "undo", op: 30, event: 31, target: 20, includeLater: false },
+        ] as unknown as Op[],
+        [],
+        [1],
+        0,
+        [{ ver: 2, fields: ["f3"], value: "7", from: "2026-12-01", to: "2026-12-05" }],
+      );
+      const outcomes = await main.store.read(async (tx) =>
+        (
+          await tx.query<{ body: string }>(
+            `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE e.type = 'deletion.confirmed' AND c.path LIKE 'results/%/target'`,
+          )
+        ).rows.map((x) => (JSON.parse(x.body) as { outcome: string }).outcome),
+      );
+      expect({ outcomes, sent: sent.map((x) => ({ ver: x.ver, current: x.current })) }).toEqual({
+        outcomes: ["sources_changed"],
+        sent: [{ ver: 30, current: true }],
+      });
+    },
+  );
 
   it.runIf(isState)(
     "a write that missed a deletion whose record another pending deletion lists is a candidate (fixed sample)",
