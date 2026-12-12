@@ -4,7 +4,7 @@
 // earlier versions are made by hand: a retired version in `schema_versions` with the schema's
 // definition of the time, which is all that the lookup reads.
 
-import { loadRsql } from "@fluxvita/saveslot-kernel";
+import { analyzeSql, createOpsContext, loadRsql } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 import {
@@ -134,5 +134,29 @@ describe("a name that does not resolve", () => {
   it("and where the call can see that slot, the former name resolves", async () => {
     const r = await call("SELECT 1 FROM hoard");
     expect(r.result.warnings).toEqual([{ code: "renamed", from: "hoard", to: "secrets" }]);
+  });
+});
+
+describe("analyzeSql with a name of the last 10 versions", () => {
+  const ctx = createOpsContext({
+    tenant: `tn_${"8".repeat(26)}`,
+    actor: `u_${"1".repeat(26)}`,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: "2026-11-05T04:00:00.000Z",
+    confirmation: null,
+  });
+  const analyze = (sql: string) => analyzeSql(s.store, ctx, { sql, paramCount: 0 });
+
+  it("resolves to the IDs the current name resolves to", async () => {
+    expect(await analyze("SELECT memo FROM outlay")).toEqual(
+      await analyze("SELECT note FROM spend"),
+    );
+    expect((await analyze("SELECT memo FROM outlay")).fields).toEqual([
+      { slot: LEDGER, table: "t1", field: "f4" },
+    ]);
   });
 });
