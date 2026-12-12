@@ -236,6 +236,9 @@ export const TEXTS = {
   ),
   loginServerInvalid: s("--server takes the server's address: https://host[:port], with no path"),
   loginOpen: s("To sign in, open this address in a browser:"),
+  loginOpened: s(
+    "A browser was opened to sign in; finish there. Only if no browser opened, open this address:",
+  ),
   loginDeviceOpen: s("To sign in, open this address on any device:"),
   loginDeviceCode: s("and enter the code"),
   loginDeviceComplete: s("or open this address, which carries the code:"),
