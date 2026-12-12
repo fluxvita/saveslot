@@ -1,8 +1,7 @@
 // A write on a row whose item a pending deletion restates (09-event-format §5.9 `restated/<k>`):
-// the deletion lists the item's original blocks (§3.5 rule 1), so the row as a write reads it lacks
-// the item, while the stored state has its restatement. Judging such a row is not in this version
-// (07-scope-v1 §7, the grace period row): the write is refused as not implemented, on every kind of
-// table, instead of being judged on the row without the item. Fictional names and values.
+// the deletion lists the item's original blocks (§3.5 rule 1). The write is judged on the state the
+// pending deletions leave, as `apply` stores it (03-deletion: writes in the grace period are carried
+// out as usual on the state after the deletion), on every kind of table. Fictional names and values.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,7 +46,7 @@ afterAll(async () => {
 }, T);
 
 it(
-  "an event row: an undo's write-back restated by a pending deletion, then a write with the version after the undo: refused as not implemented",
+  "an event row: an undo's write-back restated by a pending deletion, then a write with the version after the undo: judged on the state after the deletion",
   async () => {
     const dir = mkdtempSync(join(tmpdir(), "saveslot-write-restated-pending-anchor-"));
     const anchor = openFileAnchorStore(join(dir, "anchor.json"));
@@ -117,24 +116,23 @@ it(
     // The deletions change nothing the row shows: still 2, and the version after the undo current.
     const shown = ((await query(s.store, ctx(), { table: "rows" })) as Any).rows;
     expect(shown.map((x: Any) => [x.values.b, x.ver])).toEqual([["2", afterUndo]]);
-    // The second deletion restates the undo's write-back (its giver changed): refused, not judged
-    // on the row without it (which read 1 there, and answered a change as a no-op).
-    const e = await w(
+    // The second deletion restates the undo's write-back (its giver changed): the write is judged
+    // on the row with the restatement, where b is 2 (not on the row without it, which read 1 there
+    // and answered a change as a no-op). The version is current: applied.
+    const r = await w(
       [{ table: "rows", intent: "correct", row, ver: afterUndo, set: { b: "1" } }],
       "S48 one",
-    ).then(
-      () => undefined,
-      (x: unknown) => x,
     );
-    expect(e).toMatchObject({ code: "internal", detail: { reason: "not_implemented" } });
-    expect((e as Any).detail.kind).toBe("restated_by_pending_deletion");
+    expect(r.ops[0].fields.b.result).toBe("applied");
+    const after = ((await query(s.store, ctx(), { table: "rows" })) as Any).rows;
+    expect(after.map((x: Any) => x.values.b)).toEqual(["1"]);
     rmSync(dir, { recursive: true, force: true });
   },
   T,
 );
 
 it(
-  "a timeless row: a correction undone, its source deleted, then a correction: refused as not implemented",
+  "a timeless row: a correction undone, its source deleted, then a correction: judged on the state after the deletion",
   async () => {
     // The history of delete-replay-cleared's "a correction after the deletion, before the
     // tombstone" as it was: the deletion of the insert's source restates the undo's write-back.
@@ -177,24 +175,17 @@ it(
     ).rows[0]?.source_id as string;
     const { binding } = await previewDeletion(s.store, { sources: [src] });
     await confirmDeletion(s.store, anchor, ctx(), { binding, handle: "dc_w0" });
-    const e = await w(
-      [{ intent: "correct", table: "lunches", row, set: { amount: "50" } }],
-      "W9",
-    ).then(
-      () => undefined,
-      (z: unknown) => z,
-    );
-    expect(e).toMatchObject({
-      code: "internal",
-      detail: { reason: "not_implemented", kind: "restated_by_pending_deletion" },
-    });
+    const r = await w([{ intent: "correct", table: "lunches", row, set: { amount: "50" } }], "W9");
+    expect(r.ops[0].fields.amount.result).toBe("applied");
+    const after = ((await query(s.store, ctx(), { table: "lunches" })) as Any).rows;
+    expect(after.map((x: Any) => x.values.amount)).toEqual(["50"]);
     rmSync(dir, { recursive: true, force: true });
   },
   T,
 );
 
 it(
-  "a state entity: a deletion lists only the span of an undo's item and restates it: a write is refused as not implemented, as restated",
+  "a state entity: a deletion lists only the span of an undo's item and restates it: a write is judged on the state after the deletion",
   async () => {
     // The history of the deletion property's seed 777777 (four writes): 1 from 10-01, 9 from
     // 11-03, 2 from 11-01 to the next change, that write undone (awaiting confirmation, high
@@ -274,17 +265,11 @@ it(
       ),
     );
     expect(listed.rows.map((r) => r.path)).toEqual(["span/f1/0"]);
-    const e = await w(
+    const r = await w(
       [{ intent: "update", table: "plans", entity, valid_from: "2026-12-01", set: { v: "7" } }],
       "S50",
-    ).then(
-      () => undefined,
-      (z: unknown) => z,
     );
-    expect(e).toMatchObject({
-      code: "internal",
-      detail: { reason: "not_implemented", kind: "restated_by_pending_deletion" },
-    });
+    expect(r.ops[0].fields.v.map((x: Any) => x.result)).toEqual(["applied"]);
     rmSync(dir, { recursive: true, force: true });
   },
   T,
