@@ -280,10 +280,11 @@ function itemsAfter(
         status = st;
         valid = isState ? intervalIn(r.block["valid"]) : [WHOLE];
         if (target === "existence") {
-          content =
-            r.block["restored"] === true || own?.["restored"] === true
-              ? { kind: "restore" }
-              : { kind: "revoke" };
+          // The restatement's own: a restore exactly when it says so, as the replay reads it
+          // (judge/restate.ts `contentOf`). A replay may turn a revert's write-back that restored
+          // existence when written into a revoke (the state before the reverted operation has no
+          // existence there any more): the block as written does not say what it is now.
+          content = r.block["restored"] === true ? { kind: "restore" } : { kind: "revoke" };
           if (!isState || own?.["scope"] !== "interval") valid = [WHOLE];
         } else if (givesContent(r.block)) {
           content = fieldContent(r.block);
