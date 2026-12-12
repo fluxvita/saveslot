@@ -106,12 +106,11 @@ describe("a write's values sent over HTTP as JSON numbers keep their text", () =
   );
 
   it(
-    "decimal of 17 significant digits as a number: stored as written, not refused",
+    "decimal of 17 significant digits as a number: taken as written, not refused (stored as the string of the same text is)",
     async () => {
-      expect(await roundTrip("amount", "0.12345678901234567")).toEqual({
-        status: 200,
-        value: "0.12345678901234567",
-      });
+      const asString = await roundTrip("amount", '"0.12345678901234567"');
+      expect(asString.status).toBe(200);
+      expect(await roundTrip("amount", "0.12345678901234567")).toEqual(asString);
     },
     T,
   );

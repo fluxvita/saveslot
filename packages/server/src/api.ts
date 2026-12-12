@@ -35,7 +35,9 @@ import {
   contractError,
   EXPORT_STALL_MS,
   IMPORT_BUSY_RETRY_AFTER,
+  isJsonNumber,
   type KernelCall,
+  keepNumberText,
   kernelCall,
   newCallId,
   type Operation,
@@ -466,8 +468,13 @@ export function isJson(req: IncomingMessage): boolean {
   return type === "application/json";
 }
 
-/** The body as a JSON object, read as it arrives, cut off past the limit. */
-async function readBody(req: IncomingMessage): Promise<Obj> {
+/**
+ * The body as a JSON object, read as it arrives, cut off past the limit. With `writeValues`, a JSON
+ * number among a write's values is kept with the text it has in the body (04-contract §1 «值的编码»:
+ * on HTTP it is parsed from its original text, not through a double; `writeNumbers`); every other
+ * number is a plain one, as without it.
+ */
+async function readBody(req: IncomingMessage, writeValues = false): Promise<Obj> {
   if (!isJson(req)) {
     throw new ContractError(
       "invalid_argument",
@@ -478,7 +485,9 @@ async function readBody(req: IncomingMessage): Promise<Obj> {
   const bytes = await readBytes(req);
   let v: unknown;
   try {
-    v = JSON.parse(bytes.toString("utf8"));
+    v = writeValues
+      ? JSON.parse(bytes.toString("utf8"), keepNumberText)
+      : JSON.parse(bytes.toString("utf8"));
   } catch {
     throw new ContractError("invalid_argument", "the body is not JSON", {
       reason: "malformed",
@@ -491,7 +500,49 @@ async function readBody(req: IncomingMessage): Promise<Obj> {
       param: "",
     });
   }
-  return v as Obj;
+  return writeValues ? writeNumbers(v as Obj) : (v as Obj);
+}
+
+/** The keys of a write's op, and of a premise in it, that hold field values (04-contract-types §5.1). */
+const VALUE_KEYS: ReadonlySet<string> = new Set(["set", "entity_key", "external_key"]);
+
+/** A number kept with its text (`keep`), or made a plain one, everywhere in `v`. */
+function numbers(v: unknown, keep: boolean): unknown {
+  if (isJsonNumber(v)) return keep ? v : v.valueOf();
+  if (Array.isArray(v)) return v.map((x) => numbers(x, keep));
+  if (v !== null && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, numbers(x, keep)]));
+  }
+  return v;
+}
+
+/**
+ * A write's body read with every number's text kept: the text stays only in the field values, those
+ * of each op's `set`, `entity_key` and `external_key` and of each of its premises' `entity_key`
+ * (a quantity's `value` among them), where the kernel reads a decimal or an integer from it; every
+ * other number (`sv`, a premise's position, …) is made a plain one, as the rest of the service
+ * expects.
+ */
+function writeNumbers(body: Obj): Obj {
+  const valuesIn = (o: unknown): unknown =>
+    o !== null && typeof o === "object" && !Array.isArray(o)
+      ? Object.fromEntries(
+          Object.entries(o).map(([k, x]) => [
+            k,
+            VALUE_KEYS.has(k)
+              ? numbers(x, true)
+              : k === "premises" && Array.isArray(x)
+                ? x.map(valuesIn)
+                : numbers(x, false),
+          ]),
+        )
+      : numbers(o, false);
+  return Object.fromEntries(
+    Object.entries(body).map(([k, x]) => [
+      k,
+      k === "ops" && Array.isArray(x) ? x.map(valuesIn) : numbers(x, false),
+    ]),
+  );
 }
 
 /**
@@ -837,7 +888,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             param: "",
           });
         }
-        body = await readBody(req);
+        body = await readBody(req, r.operation === "write");
       }
       const params = r.params !== undefined ? r.params(parts, query, body) : r.body ? body : query;
       const task = textHeader(req, "x-task-id", "task");
