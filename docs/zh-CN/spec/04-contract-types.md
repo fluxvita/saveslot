@@ -2569,7 +2569,7 @@ interface ArtifactRestoreParams extends WriteCommonParams {
   to_rev: number;                      // 修订号；已删掉或比当前大：not_found（revision）
 }
 
-/** artifact.delete：删除 Artifact、它的修订与幂等记录。不动 slot 数据。 */
+/** artifact.delete：删除 Artifact 与它的修订；它的幂等记录保留到窗口结束。不动 slot 数据。 */
 interface ArtifactDeleteParams extends WriteCommonParams {
   artifact: ArtifactId;
   base_rev: string;                    // 修订标记；必填，不是当前修订的标记报 artifact_outdated

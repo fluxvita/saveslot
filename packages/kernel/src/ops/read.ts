@@ -11,7 +11,7 @@ import type {
   SlotId,
   TenantId,
 } from "@fluxvita/saveslot-contract-core";
-import { type ReadOrigin, readBufferOf } from "../audit/index.ts";
+import { type ReadEntry, type ReadOrigin, readBufferOf } from "../audit/index.ts";
 import {
   type LinkedProvider,
   type LinkedProviders,
@@ -759,6 +759,11 @@ export async function sql(
     readonly linked?: LinkedProviders;
     /** The read origin, for a read the service makes for an Artifact (`SqlInput.origin`). */
     readonly origin?: ReadOrigin;
+    /**
+     * The read handed to the caller instead of kept: the caller keeps it (`keepRead`) once it
+     * knows what its origin says (a save's trial run: the revision made, or 0 when none was).
+     */
+    readonly deferKeep?: (entry: ReadEntry) => void;
   } = {},
 ): Promise<SqlReadResult> {
   const timeoutMs =
@@ -883,7 +888,8 @@ export async function sql(
     options.fit,
     "max_rows",
   );
-  await keepRead(store, entry);
+  if (options.deferKeep !== undefined) options.deferKeep(entry);
+  else await keepRead(store, entry);
   return result;
 }
 

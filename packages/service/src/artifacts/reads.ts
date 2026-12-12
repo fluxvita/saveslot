@@ -82,12 +82,12 @@ const REVISIONS_MAX = 100;
 const LIST_DEFAULT = 50;
 const LIST_MAX = 200;
 
-const notFound = (reason: "artifact" | "revision" | "slot") =>
+export const notFound = (reason: "artifact" | "revision" | "slot") =>
   new ContractError("not_found", `no such ${reason}`, { reason });
-const invalid = (param: string, reason: "malformed" | "unknown_block_type" = "malformed") =>
+export const invalid = (param: string, reason: "malformed" | "unknown_block_type" = "malformed") =>
   new ContractError("invalid_argument", `${param} is not accepted here`, { reason, param });
 
-function settingOf(t: ServedTenant): ArtifactSetting {
+export function settingOf(t: ServedTenant): ArtifactSetting {
   const s = t.artifacts;
   if (s === undefined)
     throw new ContractError("unavailable", "Artifacts are not served here", { reason: "starting" });
@@ -99,7 +99,7 @@ function settingOf(t: ServedTenant): ArtifactSetting {
 }
 
 /** The stored Spec as its source (key order kept) and as a checked Spec. */
-function specOf(text: string): { source: Record<string, unknown>; spec: ArtifactSpec } {
+export function specOf(text: string): { source: Record<string, unknown>; spec: ArtifactSpec } {
   const source = JSON.parse(text) as Record<string, unknown>;
   const r = validateSpec(source);
   if (!r.ok) throw new Error("a stored Spec does not validate");
@@ -121,18 +121,18 @@ function inRange(ctx: OpsContext, slot: string): boolean {
 }
 
 /** The caller's visible range narrowed to `slot` (12-artifacts/03-evaluation §2). */
-function narrowed(ctx: OpsContext, slot: string): OpsContext["visibility"] {
+export function narrowed(ctx: OpsContext, slot: string): OpsContext["visibility"] {
   if (ctx.visibility.kind === "all") return { kind: "scoped", slots: [{ slot: slot as SlotId }] };
   return { kind: "scoped", slots: ctx.visibility.slots.filter((s) => s.slot === slot) };
 }
 
 /** An Artifact as the caller may see it: its row, and its slot (undefined: removed). */
-interface Seen {
+export interface Seen {
   readonly artifact: StoredArtifact;
   readonly slot: SlotState | undefined;
 }
 
-async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Promise<Seen> {
+export async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Promise<Seen> {
   if (typeof id !== "string" || !/^ar_[0-9A-Za-z]{16}$/.test(id)) throw notFound("artifact");
   const found = await c.tenant.store.read(async (tx) => {
     const artifact = await withAppStorage(tx, s.role, (a) => readArtifact(a, id));
@@ -150,7 +150,7 @@ async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Promise<S
 }
 
 /** The summary of `a` (04-contract-types §10.1). */
-async function summaryOf(
+export async function summaryOf(
   c: ArtifactCall,
   s: ArtifactSetting,
   a: StoredArtifact,
@@ -173,7 +173,7 @@ async function summaryOf(
   };
 }
 
-const restoresOf = async (c: ArtifactCall): Promise<number> =>
+export const restoresOf = async (c: ArtifactCall): Promise<number> =>
   (await c.tenant.anchor.read(c.tenant.tenant)).restoreCount;
 
 // --- artifact.catalog --------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 // What a tenant's Artifacts need of the deployment (`ServedTenant.artifacts`): apart from the
 // operations, which take a served tenant, so that callers.ts can name it.
 
+import type { ArtifactRegister } from "../artifact-register.ts";
 import type { CheckIntervals } from "./interval.ts";
 
 /** What a tenant's Artifacts need of the deployment (`ServedTenant.artifacts`). */
@@ -13,4 +14,6 @@ export interface ArtifactSetting {
   /** The address to view an Artifact at; absent in local mode, or with no viewer configured. */
   readonly link?: (id: string) => string;
   readonly intervals: CheckIntervals;
+  /** The Artifact deletion register: absent, deletions are refused (`unavailable`). */
+  readonly register?: ArtifactRegister;
 }

@@ -49,7 +49,13 @@ import {
   artifactHealth,
   artifactList,
 } from "./artifacts/reads.ts";
-import type { Principal, Scope } from "./auth.ts";
+import {
+  artifactCreate,
+  artifactDelete,
+  artifactRestore,
+  artifactUpdate,
+} from "./artifacts/writes.ts";
+import type { Principal, PrincipalScope, Scope } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
 import { contractResult, type KernelCall, type Operation } from "./calls.ts";
 import { channelsList, channelsTables } from "./channels.ts";
@@ -287,7 +293,7 @@ const DECISION_SCOPE: ReadonlyMap<string, Scope> = new Map([
  * are not filtered here: a write receipt is only ever given to a credential with saveslot.write,
  * which may take those decisions.
  */
-export function decisionsFor(scopes: readonly Scope[], x: unknown): unknown {
+export function decisionsFor(scopes: readonly PrincipalScope[], x: unknown): unknown {
   if (x === null || typeof x !== "object" || Array.isArray(x)) return x;
   const o = x as Record<string, unknown>;
   if (!Array.isArray(o["decisions"]) || typeof o["type"] !== "string") return x;
@@ -563,7 +569,11 @@ export async function runOperation(o: {
         case "artifact.list":
         case "artifact.get":
         case "artifact.evaluate":
-        case "artifact.health": {
+        case "artifact.health":
+        case "artifact.create":
+        case "artifact.update":
+        case "artifact.restore":
+        case "artifact.delete": {
           const call = {
             tenant: o.tenant,
             ctx,
@@ -572,6 +582,10 @@ export async function runOperation(o: {
             params,
             warn: o.warn,
           };
+          if (o.operation === "artifact.create") return artifactCreate(call);
+          if (o.operation === "artifact.update") return artifactUpdate(call);
+          if (o.operation === "artifact.restore") return artifactRestore(call);
+          if (o.operation === "artifact.delete") return artifactDelete(call);
           return o.operation === "artifact.list"
             ? artifactList(call)
             : o.operation === "artifact.get"

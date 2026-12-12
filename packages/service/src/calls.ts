@@ -12,7 +12,7 @@
 
 import type { ErrorReason } from "@fluxvita/saveslot-contract";
 import { createOpsContext, type OpsContext } from "@fluxvita/saveslot-kernel";
-import type { Principal, Scope } from "./auth.ts";
+import type { Principal, PrincipalScope } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
 import { ContractError } from "./contract-error.ts";
 import type { CursorKeys } from "./cursor.ts";
@@ -22,8 +22,8 @@ interface OperationRule {
    * The scope it needs; `user_session`: the management operations. With `anyOf`, any one of those
    * lets the call in, and `scope` is the one named when none does.
    */
-  readonly scope: Scope | "user_session";
-  readonly anyOf?: readonly Scope[];
+  readonly scope: PrincipalScope | "user_session";
+  readonly anyOf?: readonly PrincipalScope[];
   /** A write operation: takes an idempotency key. */
   readonly write?: true;
   /** Pages by `cursor`. */
@@ -86,6 +86,11 @@ export const OPERATIONS = {
   "artifact.get": { scope: "saveslot.read", paged: true },
   "artifact.evaluate": { scope: "saveslot.read" },
   "artifact.health": { scope: "saveslot.read" },
+  // Changing Artifacts needs saveslot.artifact (04-contract §18 «Writes»): a user session has it.
+  "artifact.create": { scope: "saveslot.artifact", write: true },
+  "artifact.update": { scope: "saveslot.artifact", write: true },
+  "artifact.restore": { scope: "saveslot.artifact", write: true },
+  "artifact.delete": { scope: "saveslot.artifact", write: true },
 } as const satisfies Readonly<Record<string, OperationRule>>;
 export type Operation = keyof typeof OPERATIONS;
 
@@ -94,7 +99,7 @@ export interface KernelCall {
   readonly ctx: OpsContext;
   readonly params: Readonly<Record<string, unknown>>;
   /** The credential's scopes: what goes by the item's type is checked with them (operations.ts). */
-  readonly scopes: readonly Scope[];
+  readonly scopes: readonly PrincipalScope[];
 }
 
 const invalid = (param: string, reason: ErrorReason<"invalid_argument"> = "malformed") =>

@@ -18,7 +18,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
-import { SCOPES } from "./auth.ts";
+import { PRINCIPAL_SCOPES } from "./auth.ts";
 import type { TenantEntry, UserId } from "./control-plane.ts";
 import type { ImportHold, ImportHolders } from "./import-holders.ts";
 import {
@@ -163,7 +163,7 @@ describe("authenticateServer", () => {
         principal: {
           kind: "user",
           actor: tenant.owner,
-          scopes: SCOPES,
+          scopes: PRINCIPAL_SCOPES,
           visibility: { kind: "all" },
         },
         release: expect.any(Function),

@@ -40,6 +40,7 @@ import {
   runDueDeletions,
 } from "@fluxvita/saveslot-kernel";
 import { AppStorageUnavailable, DEFAULT_APP_ROLE, openAppStorageOf } from "./app-storage.ts";
+import type { ArtifactRegister } from "./artifact-register.ts";
 import { artifactRegisterFile, FileArtifactRegister } from "./artifact-register-file.ts";
 import { settleArtifactRegister } from "./artifact-settle.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
@@ -91,6 +92,8 @@ export interface LocalTenant {
   readonly restorePoint: RestorePoint;
   /** Why its application-layer storage could not be opened; absent: it was. */
   readonly appUnavailable?: AppStorageUnavailable["reason"];
+  /** The Artifact deletion register (`control/artifact-register.json`). */
+  readonly artifactRegister?: ArtifactRegister;
 }
 
 export type OpenLocalTenantResult =
@@ -375,6 +378,7 @@ export async function openLocalTenant(o: {
         dataDir: dir.dataDir,
         restorePoint: point,
         ...(app instanceof AppStorageUnavailable ? { appUnavailable: app.reason } : {}),
+        artifactRegister: register,
       },
       executed,
     };

@@ -23,6 +23,7 @@ import type { ArtifactColumn, QueryOutcome } from "@fluxvita/saveslot-contract";
 import {
   type LinkedProviders,
   type OpsContext,
+  type ReadEntry,
   ReadError,
   type SqlReadResult,
   sql,
@@ -71,6 +72,11 @@ export interface EvaluationInput {
   readonly clock?: () => number;
   /** A statement the database refused: its SQLSTATE goes to the service log, never its text. */
   readonly onDatabaseError?: (e: unknown) => void;
+  /**
+   * The reads handed back instead of kept (a save's trial run): the caller keeps them once it
+   * knows the revision its origin names (12-artifacts/03-evaluation §6).
+   */
+  readonly deferReads?: (entry: ReadEntry) => void;
 }
 
 const columnsOf = (r: SqlReadResult): ArtifactColumn[] =>
@@ -128,6 +134,7 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
           origin: o.origin,
           ...(o.linked !== undefined ? { linked: o.linked } : {}),
           ...(o.onDatabaseError !== undefined ? { onDatabaseError: o.onDatabaseError } : {}),
+          ...(o.deferReads !== undefined ? { deferKeep: o.deferReads } : {}),
         },
       );
       const columns = columnsOf(r);

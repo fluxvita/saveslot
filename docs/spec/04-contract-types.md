@@ -2566,7 +2566,7 @@ interface ArtifactRestoreParams extends WriteCommonParams {
   to_rev: number;                      // a revision number; deleted or larger than the current one: not_found (revision)
 }
 
-/** artifact.delete: delete the Artifact, its revisions and its idempotency records. Slot data is not touched. */
+/** artifact.delete: delete the Artifact and its revisions; its idempotency records stay until their window ends. Slot data is not touched. */
 interface ArtifactDeleteParams extends WriteCommonParams {
   artifact: ArtifactId;
   base_rev: string;                    // a revision token; required, and one that is not the current revision's token reports artifact_outdated

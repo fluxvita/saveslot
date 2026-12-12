@@ -99,6 +99,7 @@ export function localServedTenant(tenant: LocalTenant, credentials: Credentials)
       role: DEFAULT_APP_ROLE,
       intervals: PROCESS_INTERVALS,
       ...(tenant.appUnavailable !== undefined ? { unavailable: tenant.appUnavailable } : {}),
+      ...(tenant.artifactRegister !== undefined ? { register: tenant.artifactRegister } : {}),
     },
     connections: {
       issue: (ctx, params) => issueLocalConnection({ tenant, credentials, ctx, params }),

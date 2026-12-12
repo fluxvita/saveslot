@@ -125,7 +125,13 @@ describe("init and the user session", () => {
     expect(await auth(`Bearer ${sessionToken()}`)).toEqual({
       kind: "user",
       actor: tenant().user,
-      scopes: ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"],
+      scopes: [
+        "saveslot.read",
+        "saveslot.write",
+        "saveslot.schema",
+        "saveslot.delete",
+        "saveslot.artifact",
+      ],
       visibility: { kind: "all" },
     });
   });

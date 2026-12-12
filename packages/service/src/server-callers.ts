@@ -155,6 +155,7 @@ export function serverCallers(o: {
       role: o.appRole ?? DEFAULT_APP_ROLE,
       intervals: PROCESS_INTERVALS,
       ...(t.app instanceof AppStorageUnavailable ? { unavailable: t.app.reason } : {}),
+      ...(o.control.artifactRegister !== undefined ? { register: o.control.artifactRegister } : {}),
     },
     connections: {
       issue: (ctx, params) =>

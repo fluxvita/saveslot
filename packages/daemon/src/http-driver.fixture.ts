@@ -117,6 +117,18 @@ export const httpDriver =
         path: `/v1/artifacts/${String(rest["artifact"])}/evaluate`,
         body: true,
       },
+      "artifact.create": { method: "POST", path: "/v1/artifacts", body: true },
+      "artifact.update": {
+        method: "PATCH",
+        path: `/v1/artifacts/${String(rest["artifact"])}`,
+        body: true,
+      },
+      "artifact.restore": {
+        method: "POST",
+        path: `/v1/artifacts/${String(rest["artifact"])}/restore`,
+        body: true,
+      },
+      "artifact.delete": { method: "DELETE", path: `/v1/artifacts/${String(rest["artifact"])}` },
       "artifact.health": {
         method: "GET",
         path: `/v1/artifacts/${String(rest["artifact"])}/health`,
