@@ -211,6 +211,33 @@ describe("a linked table added", () => {
   );
 });
 
+describe("a linked table in a draft's receipt", () => {
+  it(
+    "a new slot's receipt gives its time and fields as compiled, as catalog's document does",
+    async () => {
+      const r = await draft({
+        slot: "health",
+        base_version: null,
+        timezone: "UTC",
+        tables: [RUNS, SLEEP],
+      });
+      const given = (r.document.tables as Any[]).find((x) => x.name === "sleep");
+      expect(given).toMatchObject({ kind: "linked", time: { type: "event", field: "start_at" } });
+      expect((given.fields as Any[]).map((f) => [f.name, f.type])).toEqual([
+        ["start_at", "zoned_datetime"],
+        ["minutes", "integer"],
+        ["score", "decimal"],
+      ]);
+      const now = ((await documentNow()).tables as Any[]).find((x) => x.name === "sleep");
+      expect({ time: given.time, fields: given.fields }).toEqual({
+        time: now.time,
+        fields: now.fields,
+      });
+    },
+    T,
+  );
+});
+
 describe("what may change on a linked table", () => {
   const withSleep = async () => {
     await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [RUNS, SLEEP] });
