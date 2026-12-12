@@ -2907,6 +2907,12 @@ interface Fixed {
   /** The deletions in turn, each by the scenario ops whose sources it deletes. */
   /** Each by op (its own source, `S<op>`) or by a source's name (an op that keeps its sources). */
   readonly deletions: readonly (readonly (number | string)[])[];
+  /** Run after the deletions, while the anchor store they were confirmed with is still there. */
+  readonly after?: (
+    store: PgliteTenantStore,
+    anchor: ReturnType<typeof openFileAnchorStore>,
+    done: readonly { id: string; seq: number }[],
+  ) => Promise<void>;
 }
 
 /** A fixed history sent, then deleted from step by step; returns what the checks need after. */
@@ -2989,10 +2995,35 @@ async function runFixed(f: Fixed) {
         ).rows.map((x) => ({ id: x.id, ver: `iv_${x.id.slice(3)}.${Number(x.v)}.0` })),
       );
       if (item === undefined) throw new Error(`no open conflict item to take at #${o.op}`);
+      // Which candidate a take names, when the item has several (04-contract `candidate`).
+      const { candidates, take: taken } = o as { candidates?: readonly number[]; take?: number };
+      const index =
+        candidates !== undefined && candidates.length > 1 && taken !== undefined
+          ? candidates.indexOf(taken)
+          : undefined;
       await resolveOp(store, opsCtx(`step-${k}`, `${now}T04:00:00.000Z`), {
         id: item.id,
         item_ver: item.ver,
         decision: (o as { decision?: "take_previous" }).decision ?? "take_candidate",
+        ...(index !== undefined && index >= 0 ? { candidate: index } : {}),
+        idempotency_key: `step-${k}`,
+      });
+      continue;
+    }
+    if (o.kind === "confirm") {
+      // A confirmation of the open awaiting item, at its current version.
+      const [item] = await store.read(async (tx) =>
+        (
+          await tx.query<{ id: string; v: unknown }>(
+            "SELECT id, version_op AS v FROM pending_items WHERE state = 'open' AND type = 'awaiting_confirmation' ORDER BY id",
+          )
+        ).rows.map((x) => ({ id: x.id, ver: `iv_${x.id.slice(3)}.${Number(x.v)}.0` })),
+      );
+      if (item === undefined) throw new Error(`no open awaiting item to confirm at #${o.op}`);
+      await resolveOp(store, opsCtx(`step-${k}`, `${now}T04:00:00.000Z`), {
+        id: item.id,
+        item_ver: item.ver,
+        decision: "confirm",
         idempotency_key: `step-${k}`,
       });
       continue;
@@ -3107,6 +3138,7 @@ async function runFixed(f: Fixed) {
       expect(own.length).toBeGreaterThan(0);
       expect(own.filter((x) => !ids.listed.includes(x))).toEqual([]);
     }
+    await f.after?.(store, anchor, done);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -3471,6 +3503,251 @@ describe("fixed histories through the delete operation's entry", () => {
       origin_event: 32,
       unit: ["f2"],
     });
+  });
+
+  it("an entity whose creating write is deleted, kept by a candidate a decision took: that write is its first creation, pending and carried out (state table)", async () => {
+    // #1 gives 1 from 11-05, creating the entity; #2 revokes 11-01..11-07; #3 gives 2 there with
+    // #1's version: a candidate on existence; #4 takes it. Deleting #1's source leaves the entity
+    // over 11-01..11-07, from #3 alone, in effect through #4: #3 becomes its first creation
+    // (03-deletion «First-creation mark (recomputed)»), and the entity is written to as one that
+    // exists, before and after the deletion is carried out.
+    const seen: Record<string, unknown> = {};
+    await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "1", "2026-11-05"),
+        { kind: "revoke", op: 2, event: 3, seen: 1, ...span("2026-11-01", "2026-11-07") } as Op,
+        sv(3, 1, "2", "2026-11-01", "2026-11-07", { acknowledge: undefined } as Partial<Op>),
+        {
+          kind: "resolve",
+          op: 4,
+          event: 5,
+          decision: "take_candidate",
+          candidates: [32],
+          take: 32,
+          unit: "existence",
+        } as unknown as Op,
+      ],
+      deletions: [[1]],
+      after: async (store, anchor, done) => {
+        const deletion = done[0] as { id: string; seq: number };
+        const q = <T>(sql: string, args: unknown[] = []) =>
+          store.read(async (tx) => (await tx.query(sql, args as never)).rows as T[]);
+        const origin = async () =>
+          (
+            await q<{ origin_seq: unknown }>(
+              "SELECT origin_seq FROM row_origins WHERE row_id = $1",
+              [ENTITY],
+            )
+          ).map((x) => Number(x.origin_seq));
+        let n = 0;
+        /** A request's first op as answered: its receipt part, or the refusal's code and reason. */
+        const send = async (op: Record<string, unknown>, keep: boolean) => {
+          const key = `after-${++n}`;
+          try {
+            const receipt = await store.write(async (tx) => {
+              const out = await writeInTx(tx, {
+                actor: USER as never,
+                task: key,
+                now: "2026-11-10T08:00:00.000Z",
+                windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+                visibility: { kind: "all" },
+                params: {
+                  sv: 1,
+                  idempotency_key: key,
+                  ops: [{ table: "entities", entity: ENTITY, ...op }],
+                },
+                reads: readBufferOf(store),
+                newId: (kind) =>
+                  kind === "item"
+                    ? `pi_A${String(n).padStart(15, "0")}`
+                    : `s_9${String(n).padStart(15, "0")}`,
+              });
+              if (!keep) throw Object.assign(new Error("rolled back"), { out });
+              return out;
+            });
+            return { seq: Number(receipt.seq), op: receipt.ops?.[0] };
+          } catch (e) {
+            const x = e as {
+              out?: Json;
+              code?: string;
+              detail?: { reason?: string };
+              message?: string;
+            };
+            if (x.out !== undefined) return { op: x.out.ops?.[0] };
+            return { refused: `${x.code} ${x.detail?.reason}`, message: x.message };
+          }
+        };
+        const write = (keep: boolean) =>
+          send(
+            {
+              intent: "update",
+              ver: `v${deletion.seq}.0`,
+              valid_from: "2026-09-01",
+              valid_to: "2026-10-01",
+              set: { b: "9" },
+            },
+            keep,
+          );
+        const shape = (x: Awaited<ReturnType<typeof send>>) =>
+          "refused" in x
+            ? x.refused
+            : {
+                created: x.op?.created_entity === true,
+                b: (x.op?.fields?.b ?? []).map((y: { result: string }) => y.result),
+              };
+        // Pending.
+        seen["recreated"] = (
+          await q<{ body: string }>(
+            "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'recreated/%' ORDER BY path",
+            [deletion.seq],
+          )
+        ).map((x) => JSON.parse(x.body));
+        seen["pendingOrigin"] = await origin();
+        seen["pendingWrite"] = shape(await write(false));
+        seen["pendingUndo30"] = shape(await send({ revert: { undo: 30 } }, false));
+        // Carried out.
+        await executeDeletion(store, anchor, {
+          tenant: TENANT as never,
+          id: deletion.id,
+          now: NOW_DELETE,
+        });
+        seen["executedOrigin"] = await origin();
+        const undo30 = await send({ revert: { undo: 30 } }, false);
+        seen["executedUndo30"] = shape(undo30);
+        // As the first creation (04-write-and-read: revoke instead), not as nothing to undo.
+        seen["executedUndo30Says"] = "message" in undo30 ? undo30.message : undefined;
+        const after = await write(true);
+        seen["executedWrite"] = shape(after);
+        seen["undoOfIt"] =
+          "seq" in after && after.seq !== undefined
+            ? // It erases the change points it recorded (05-time high impact ①): acknowledged, with the
+              // version it read.
+              shape(
+                await send(
+                  {
+                    revert: { undo: after.seq },
+                    ver: after.op?.ver,
+                    acknowledge: ["overwrite"],
+                  },
+                  false,
+                ),
+              )
+            : "not written";
+      },
+    });
+    expect(seen).toEqual({
+      recreated: [
+        { event: 12, created: false },
+        { event: 32, created: true },
+      ],
+      pendingOrigin: [32],
+      pendingWrite: { created: false, b: ["applied"] },
+      pendingUndo30: "invalid_argument pending_deletion_target",
+      executedOrigin: [32],
+      executedUndo30: "invalid_argument undo_target",
+      executedUndo30Says: "the first creation cannot be undone; revoke it",
+      executedWrite: { created: false, b: ["applied"] },
+      undoOfIt: { created: false, b: ["applied"] },
+    });
+  });
+
+  it("a candidate a decision took becomes the first creation, not another candidate of the same value (state table)", async () => {
+    // As above, with a second candidate #5 of the same value; #6 takes #5. The take carries #3's
+    // item too (03-data-model/01-objects, take_candidate: "the contributions of the other
+    // candidates in the item with the same value are also value sources"), but #3 does not take
+    // effect: #5, the one taken, becomes the first creation.
+    const marks: unknown[] = [];
+    await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "1", "2026-11-05"),
+        { kind: "revoke", op: 2, event: 3, seen: 1, ...span("2026-11-01", "2026-11-07") } as Op,
+        sv(3, 1, "2", "2026-11-01", "2026-11-07", { acknowledge: undefined } as Partial<Op>),
+        sv(5, 1, "2", "2026-11-01", "2026-11-07", { acknowledge: undefined } as Partial<Op>),
+        {
+          kind: "resolve",
+          op: 6,
+          event: 7,
+          decision: "take_candidate",
+          candidates: [32, 52],
+          take: 52,
+          unit: "existence",
+        } as unknown as Op,
+      ],
+      deletions: [[1]],
+      after: async (store, _anchor, done) => {
+        marks.push(
+          await store.read(async (tx) => ({
+            recreated: (
+              await tx.query<{ body: string }>(
+                "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'recreated/%' ORDER BY path",
+                [done[0]?.seq as number],
+              )
+            ).rows.map((x) => JSON.parse(x.body)),
+            origin: (
+              await tx.query<{ origin_seq: unknown }>(
+                "SELECT origin_seq FROM row_origins WHERE row_id = $1",
+                [ENTITY],
+              )
+            ).rows.map((x) => Number(x.origin_seq)),
+          })),
+        );
+      },
+    });
+    expect(marks).toEqual([
+      {
+        recreated: [
+          { event: 12, created: false },
+          { event: 52, created: true },
+        ],
+        origin: [52],
+      },
+    ]);
+  });
+
+  it("a write a confirmation put in effect becomes the first creation (state table)", async () => {
+    // #1 creates the entity from 10-01; #2 changes f2 from 11-01; #3 writes from 10-01 with #2's
+    // version, erasing the change point at 11-01: high impact, awaiting; #4 confirms it. With the
+    // sources of #1 and #2 deleted, #3 is left giving f2, in effect through the confirmation.
+    const marks: unknown[] = [];
+    await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "1", "2026-10-01"),
+        sv(2, 1, "2", "2026-11-01"),
+        sv(3, 2, "3", "2026-10-01", undefined, { acknowledge: undefined } as Partial<Op>),
+        { kind: "confirm", op: 4, event: 5, target: 32 } as unknown as Op,
+      ],
+      deletions: [[1, 2]],
+      after: async (store, _anchor, done) => {
+        marks.push(
+          await store.read(async (tx) => ({
+            recreated: (
+              await tx.query<{ body: string }>(
+                "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'recreated/%' ORDER BY path",
+                [done[0]?.seq as number],
+              )
+            ).rows.map((x) => JSON.parse(x.body)),
+            origin: (
+              await tx.query<{ origin_seq: unknown }>(
+                "SELECT origin_seq FROM row_origins WHERE row_id = $1",
+                [ENTITY],
+              )
+            ).rows.map((x) => Number(x.origin_seq)),
+          })),
+        );
+      },
+    });
+    expect(marks).toEqual([
+      {
+        recreated: [
+          { event: 12, created: false },
+          { event: 32, created: true },
+        ],
+        origin: [32],
+      },
+    ]);
   });
 
   it("a conflict's cause deleted: its item superseded (event table)", async () => {
