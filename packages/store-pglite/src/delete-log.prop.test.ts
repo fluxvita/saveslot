@@ -4138,4 +4138,51 @@ describe("fixed histories through the delete operation's entry", () => {
     expect(await giverStates(r.store, [40], "all", "2026-11-07")).toBe(true);
     await daysCheck(r);
   });
+
+  it("the days check: an end cut by existence a write-back restored, the gap beside it written over since (state table)", async () => {
+    // An insert from 10-01 (#1); a revoke 11-01..11-07 (#2); a write 11-03..11-05 seen at #1, a
+    // candidate (#3); the item resolved by taking the previous (#4): existence written back over
+    // 11-03..11-05, #1's values there, the revoke's gap left on either side. A write of f2
+    // 11-01..11-03 seen at #3 (#5); then f2 11-01..11-05 seen at #5 (#6), which writes
+    // existence back over the gap 11-01..11-03 and leaves f3 there without a value. #1's words
+    // deleted. At #6 `as_of` ends a stretch at 11-03, where f3 goes from no value to #1's: no
+    // field's item has an end there, and the revoke's cell that had one was recorded over by #6.
+    // Only the existence #4 wrote back gives it (03-deletion «版本表», "an end cut by existence a
+    // later write-back restored goes with that write-back's interval"); its block is listed by no
+    // deletion: given, and the check accepts it only through `restoredGiving` from the field's
+    // cell cut there.
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "1", "2026-10-01", undefined, {
+          fields: { f2: { value: "1", sources: ["S1"] }, f3: { value: "a", sources: ["S1"] } },
+        } as Partial<Op>),
+        { kind: "revoke", op: 2, event: 3, seen: 1, ...span("2026-11-01", "2026-11-07") } as Op,
+        sv(3, 1, "2", "2026-11-03", "2026-11-05", {
+          fields: { f2: { value: "2", sources: ["S3"] }, f3: { value: "b", sources: ["S3"] } },
+          acknowledge: undefined,
+        } as Partial<Op>),
+        {
+          kind: "resolve",
+          op: 4,
+          event: 5,
+          decision: "take_previous",
+          candidates: [32],
+          unit: "existence",
+        } as unknown as Op,
+        sv(5, 3, "1", "2026-11-01", "2026-11-03"),
+        sv(6, 5, "1", "2026-11-01", "2026-11-05"),
+      ],
+      deletions: [[1]],
+    });
+    const at: Json = await history(r.store, READ_CTX(), {
+      table: "entities",
+      entity: ENTITY,
+      mode: "as_of",
+      as_of: 60,
+    } as never);
+    expect(daysUnder(at.rows, ["valid_to"])).toContain("2026-11-03");
+    expect(await giverStates(r.store, [60], "all", "2026-11-03")).toBe(true);
+    await daysCheck(r);
+  });
 });
