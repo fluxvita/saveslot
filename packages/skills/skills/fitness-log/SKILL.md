@@ -45,19 +45,31 @@ memory table is `about`, keep its existing `topic` keys and use the same rows fo
 ## Data sources
 
 The person connects data sources (a phone's health data, a ring, a scale, a food app) to their
-SaveSlot account, not to a Slot, on the console's data sources page (`/sources`), where it is
-offered. Bringing a source's records into this Slot is not something you can do: you have no tool
-for it. Two things the person can do themselves:
+SaveSlot account, not to a Slot, on the console's data sources page. A connected source's tables
+can go into this Slot as linked tables: the records stay with the source and are read when you read
+the table, nothing is copied, and nobody writes to them.
 
-- On the data sources page, subscribe this Slot to a source they connected: the source's tables
-  are copied into the Slot, and you read them like the Slot's own.
-- Turn on "use with agents" for a source there. You can read only the sources they turned it on
-  for; some sources keep it off, by their own terms.
+- When `saveslot_channels` is among your tools, call it as you set up the Slot, and again whenever
+  the person says they connected something. It lists the sources they connected and the tables
+  each gives, by name only. Then call it again with each suitable source's `channel`: that lists
+  the source's tables with each one's `target`, which is what goes in the `link`, not the name.
+- Add every table of a connected source that fits this Slot, in one `saveslot_schema_draft`: for
+  each, a `name`, `kind: "linked"`, a `description` and its `link`, no `time` or `fields`. The
+  `link` is `{"provider": "channels", "target": "<the table's target, exactly as listed>"}`: the
+  provider is `channels` for every source, not the source's name. When `saveslot_channels` gives a
+  table's `link` itself, use that as given.
+- A linked table holds nothing of theirs and dropping it loses nothing, so, like making the Slot,
+  it needs no go-ahead: add it. Then read each table you added before you tell the person what is
+  in the Slot: say which sources you can read, and for any that gives no values, why (below).
+- Two sources of the same kind both go in, under different table names. Read each one's values as
+  its own; do not merge or pick between them.
+- Some sources keep their records from agents, by their own terms or because the person turned
+  that off on the data sources page. Reading such a table gives no values and says why: tell the
+  person, and where they can turn it on when they can. Do not promise what a source will show
+  before you have read it.
+- Without `saveslot_channels` you cannot see their sources: work from what they tell you.
 
-So work from what the person tells you and from the records already in the Slot, and record what
-they say in the Slot's own tables (below). When a source would help, tell them where to connect
-and subscribe it. Do not promise that a device will fill a table, and do not say you can connect
-or subscribe a source yourself.
+Record what the person tells you in the Slot's own tables (below); the linked tables are only read.
 
 ## Two kinds of table in the Slot
 
@@ -101,15 +113,17 @@ For totals, add a derived table by day, like `meals_daily` in `references/table-
 
 ## Recommending sources
 
-When the person asks about their devices or apps, name what fits, most useful first:
+When a source would help and the person has not connected it, name what fits, most useful first:
 
 1. Apple Health (iPhone) or Health Connect (Android): everything the phone and its apps collect.
 2. A wearable: Garmin, Oura, Withings.
 3. A food app: MyFitnessPal.
 
-Point them to the console's data sources page (`/sources`) to connect one. Sources are optional.
-Without any, the person tells you what they ate, how they trained and how they feel, and you
-record it in tables you designed.
+`saveslot_channels` lists the sources they can connect, each with the address where they connect
+it (`connect_at`): give that address as it is. When it gives none, point them to the console's
+data sources page. Connecting is theirs to do in the browser; once they say it is done, look again
+(above). Sources are optional. Without any, the person tells you what they ate, how they trained
+and how they feel, and you record it in tables you designed.
 
 ## Guiding the person, step by step
 
