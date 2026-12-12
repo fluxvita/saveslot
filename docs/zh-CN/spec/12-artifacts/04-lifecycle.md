@@ -78,5 +78,5 @@
 ## 5. schema 变化
 
 - **查询按名字保存，每次求值重新绑定**（同 `sql` 的场合，[`../03-data-model/11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「三种场合」）。改名后，旧名在最近 10 个 schema 版本内仍能解析并给 `renamed` 提醒（[`../03-data-model/07-schema-evolution.md`](../03-data-model/07-schema-evolution.md)）；之后不再能解析，查询失败，健康状态变为 `broken`。
-- **schema 草稿的回执另列受影响的 Artifact**：草稿删表、删字段、改名时，服务层按各 Artifact 当前修订里查询引用的表与字段，算出会受影响的 Artifact，放进回执的 `affected_artifacts`。表与字段取自受限 SQL 的名字解析：服务层对每条查询调内核的 `analyzeSql`（[`../03-data-model/11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「处理步骤」第 1–5 步，到名字解析为止，不执行；[`../02-architecture.md`](../02-architecture.md) §4「契约操作与内部操作」），得到它解析到的表 ID 与字段 ID，与草稿改到的比较。这一步由服务层做：内核不依赖外层（[`../02-architecture.md`](../02-architecture.md) §11）。
+- **schema 草稿的回执另列受影响的 Artifact**：草稿删表、删字段、改名时，服务层按各 Artifact 当前修订里查询引用的表与字段，算出会受影响的 Artifact，放进回执的 `affected_artifacts`。表与字段取自受限 SQL 的名字解析：服务层对每条查询调内核的 `analyzeSql`（[`../03-data-model/11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「处理步骤」第 1–6 步，像 `sql` 那样检查并绑定，不执行；[`../02-architecture.md`](../02-architecture.md) §4「契约操作与内部操作」），得到它解析到的表 ID 与字段 ID，与草稿改到的比较。这一步由服务层做：内核不依赖外层（[`../02-architecture.md`](../02-architecture.md) §11）。
 - 健康检查（[`../04-contract.md`](../04-contract.md) §18「健康检查」）给出失效的查询与区块，Agent 据此修。
