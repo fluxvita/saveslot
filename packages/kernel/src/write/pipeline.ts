@@ -100,6 +100,7 @@ import {
 import {
   checkSvCompatibility,
   get,
+  isJsonNumber,
   isObj,
   type NormalizedField,
   type NormalizedOp,
@@ -3567,7 +3568,7 @@ async function writeIn(
   const sources: NewEvent[] = [
     ...evidence.fresh.map((ev) => evidenceSource(ev, slot.slot, input.newId("source"))),
     ...apiCallOps.map((o): NewEvent => {
-      const raw = rawOps[o.index] as Record<string, JsonValue>;
+      const raw = numberTexts(rawOps[o.index]) as Record<string, JsonValue>;
       const noop = noopNames.get(o.index) ?? [];
       const set = raw["set"] as Record<string, JsonValue> | undefined;
       const request: Record<string, JsonValue> = { ...raw };
@@ -3964,4 +3965,18 @@ async function replayBeforeResolving(
     replayed: true,
     visible: sees,
   });
+}
+
+/**
+ * An op's request as its `api_call` source's `request` block holds it (09 §5.6): a JSON number the
+ * surface kept with its text (HTTP, 04-contract §1) written as that text, a string, as every decimal
+ * in an event is (09 §1); nothing of it lost, and nothing a canonical encoding would rewrite.
+ */
+function numberTexts(v: unknown): unknown {
+  if (isJsonNumber(v)) return v.text;
+  if (Array.isArray(v)) return v.map(numberTexts);
+  if (v !== null && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, numberTexts(x)]));
+  }
+  return v;
 }
