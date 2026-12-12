@@ -1,4 +1,4 @@
-// `saveslot query --where` and `--where-json` (docs/zh-CN/spec/06-cli.md §4.7): the conditions of
+// `saveslot record read --where` and `--where-json` (docs/zh-CN/spec/06-cli.md §4.7): the conditions of
 // the contract's `query` (04-contract-types §4.3 `where`), written on the command line.
 //
 // - `--where '<field><op><value>'`: one condition per option. The field is a name as the spec

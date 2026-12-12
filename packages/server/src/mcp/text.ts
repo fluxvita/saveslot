@@ -92,6 +92,11 @@ const SHAPES = {
   number: /^-?(?:0|[1-9][0-9]{0,30})(?:\.[0-9]{0,29}[1-9])?$/,
   // A code of the contract's (and from the set allowed where it is made).
   code: /^[a-z][a-z0-9_.]{0,63}$/,
+  // The address of a confirmation page the service just issued: its public address (scheme, host,
+  // port, path), then `/confirm/` and the token (05-surfaces «Confirmation page for the user in
+  // person»).
+  confirmUrl:
+    /^https?:\/\/[A-Za-z0-9.:[\]-]{1,255}(?:\/[A-Za-z0-9._~-]{1,255}){0,16}\/confirm\/[A-Za-z0-9_-]{22}$/,
 } as const;
 
 /** The time zones a moment may name: the runtime's, and UTC. */
@@ -130,6 +135,7 @@ const isShaped = (v: string) =>
   SHAPES.name.test(v) ||
   SHAPES.number.test(v) ||
   SHAPES.code.test(v) ||
+  SHAPES.confirmUrl.test(v) ||
   isTime(v) ||
   isLocal(v);
 
@@ -145,6 +151,10 @@ export const cursorHandle = (v: string): Part =>
 /** A preview's `dc_` the service just signed; never one a caller sent. */
 export const confirmHandle = (v: string): Part =>
   shaped(isConfirm(mustString(v)), "a deletion handle", v);
+
+/** A confirmation page's address the service just issued; never one a caller sent. */
+export const confirmUrl = (v: string): Part =>
+  shaped(SHAPES.confirmUrl.test(mustString(v)), "a confirmation page's address", v);
 
 /** An ID or a version token, as the service writes it; never one a caller sent. */
 export const id = (v: string): Part => shaped(SHAPES.id.test(mustString(v)), "an ID", v);
@@ -531,7 +541,7 @@ function renderParts(lines: readonly Line[], draw?: Draw): { text: string; tags:
 }
 
 /**
- * A table of stored data (05 §4 `saveslot_sql`, §5 «不嵌套»): `lead` and `tail` as lines, and
+ * A table of stored data (05 §4 `record_sql`, §5 «不嵌套»): `lead` and `tail` as lines, and
  * between them the whole table inside one boundary, nothing in it wrapped again: the header and
  * each row a line, each cell written as JSON as written (a string quoted, a number, true, false,
  * null), the cells apart by ` | `. A string past SHOWN_CHARS shows its first part only; a line

@@ -1,4 +1,4 @@
-// `saveslot query` and `saveslot history` against a real service (06-cli §4.7): a slot made from a
+// `saveslot record read` and `saveslot history` against a real service (06-cli §4.7): a slot made from a
 // file with a quantity and a zoned_datetime field, rows written, then read through the command
 // line: --where by the fields' types, the timeline of a row, the row as of an operation.
 
@@ -133,9 +133,9 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe("saveslot query", () => {
+describe("saveslot record read", () => {
   it("--where on a quantity, with its unit: the matching row only; a moment shown as written", async () => {
-    const r = await saveslot("query", "food.meals", "--where", "cost>60CNY");
+    const r = await saveslot("record", "read", "food.meals", "--where", "cost>60CNY");
     expect(r.code).toBe(0);
     const lines = r.out.trim().split("\n");
     expect(lines[0]).toBe("food.meals · food schema v1 · 1 rows");
@@ -157,13 +157,13 @@ describe("saveslot query", () => {
   });
 
   it("--detail detailed: the service gives each row its detail (drawn as text with the CLI's own lines later)", async () => {
-    const q = await saveslot("query", "food.meals", "--detail", "detailed", "--json");
+    const q = await saveslot("record", "read", "food.meals", "--detail", "detailed", "--json");
     expect(q.code).toBe(0);
     const rows = (JSON.parse(q.out) as { rows: { detail?: { seq?: number } }[] }).rows;
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) expect(typeof r.detail?.seq).toBe("number");
     // As text: below each row, its last change and its fields.
-    const shown = await saveslot("query", "food.meals", "--detail", "detailed");
+    const shown = await saveslot("record", "read", "food.meals", "--detail", "detailed");
     expect(shown.code).toBe(0);
     expect(shown.out).toContain("  last changed in #");
     expect(shown.out).toMatch(/\n {2}[a-z_]+: literal (hit|miss|not applicable)/);
@@ -180,7 +180,7 @@ describe("saveslot query", () => {
   });
 
   it("a quantity --where with no unit: a usage error before any query", async () => {
-    const r = await saveslot("query", "food.meals", "--where", "cost>60");
+    const r = await saveslot("record", "read", "food.meals", "--where", "cost>60");
     expect(r.code).toBe(2);
   });
 });
@@ -235,7 +235,7 @@ describe("saveslot history changes", () => {
   });
 
   it("my_last_read: the changes since the user's last read of the table; the call is a read too", async () => {
-    expect((await saveslot("query", "food.meals")).code).toBe(0);
+    expect((await saveslot("record", "read", "food.meals")).code).toBe(0);
     await write({
       sv: 1,
       evidence: [{ kind: "user_message", text: "snack 9" }],

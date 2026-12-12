@@ -1084,6 +1084,9 @@ interface ItemBase {
    *  awaiting_confirmation 的 confirm；conflict 的 take_candidate、take_previous；flagged 的 revoke。reject、keep_effective、keep 不会在这里。
    *  按查看时的状态与当前策略列出，只供参考：查看之后、resolve 之前判定可能变，以 resolve 时的判定为准。不随查看者变：take_candidate、take_previous、revoke 只在任何连接实例都做不了时列出（contract §6）。连接实例看到的 decisions 不列它们，也不列只有别的连接实例做得了的处理。没有时不给。 */
   user_session_only?: Decision[];
+  /** 服务器模式、user_session_only 不为空时：一次性的本人确认页地址（surfaces 第 15 节「本人确认页」），交给用户在浏览器里以自己的身份确认。
+   *  这个事项在当前 item_ver 上的令牌有效期间，再次显示（或回执里带出这个事项）给回同一个地址；只有 item_ver 变了、或有效的那个已过期或用过，才新签发，同一连接实例先前为这个事项签发的随之作废；10 分钟内有效、用一次即失效，绑定账户、这个事项与此刻的 item_ver；本机模式不给（本机给的是命令）。 */
+  confirm_url?: string;
   resolution?: ItemResolution;                                        // status: resolved
   superseded?: { reason: SupersededReason; by?: Seq; at: Instant };   // status: superseded
 }
@@ -1488,6 +1491,8 @@ interface PendingRef {
   /** 只在 replayed 的回执里给：事项现在的状态；已解决的附处理方式。 */
   state?: "open" | "resolved" | "superseded";
   decision?: Decision;
+  /** 服务器模式：这次写入开出的、只能由用户本人确认的事项（成因 other_writer、带 item_ver），给出本人确认页的地址（surfaces 第 15 节）；别的事项看详情。 */
+  confirm_url?: string;
 }
 
 interface AffectedReads {

@@ -84,14 +84,14 @@ afterAll(async () => {
 
 describe("saveslot sources", () => {
   it("lists them newest first, the start of each text in the boundary; --json is the contract's", async () => {
-    const r = await saveslot("sources");
+    const r = await saveslot("source", "find");
     expect(r.code).toBe(0);
     const lines = r.out.trimEnd().split("\n");
     expect(lines[0]).toBe("2 sources");
     expect(lines[1]).toMatch(/^s_\S+ user_message · ledger · .* · 「then tea \\x1b\[2J cleared」$/);
     expect(lines[2]).toMatch(/「noodles for lunch」$/);
     expect(r.out).not.toContain(ESC);
-    const j = await saveslot("sources", "--json", "--limit", "1");
+    const j = await saveslot("source", "find", "--json", "--limit", "1");
     const parsed = JSON.parse(j.out) as { mode: string; sources: unknown[]; next_cursor?: string };
     expect(parsed.mode).toBe("list");
     expect(parsed.sources).toHaveLength(1);
@@ -100,7 +100,7 @@ describe("saveslot sources", () => {
 
   it("--kind, --from and --to filter the list and the search", async () => {
     const ids = async (...argv: string[]) => {
-      const r = await saveslot("sources", ...argv, "--json");
+      const r = await saveslot("source", "find", ...argv, "--json");
       expect(r.code).toBe(0);
       return (JSON.parse(r.out) as { sources: unknown[] }).sources.length;
     };
@@ -110,33 +110,34 @@ describe("saveslot sources", () => {
     expect(await ids("--from", "2999-01-01T00:00:00Z")).toBe(0);
     expect(await ids("--to", "2000-01-01T00:00:00Z")).toBe(0);
     expect(await ids("--to", "2999-01-01T00:00:00Z")).toBe(2);
-    expect(await ids("search", "noodles", "--kind", "file_ref")).toBe(0);
-    expect(await ids("search", "noodles", "--kind", "user_message")).toBe(1);
+    expect(await ids("noodles", "--kind", "file_ref")).toBe(0);
+    expect(await ids("noodles", "--kind", "user_message")).toBe(1);
     // A kind the contract does not have: the service refuses it (invalid_argument, 5).
-    expect((await saveslot("sources", "--kind", "nonsense")).code).toBe(5);
+    expect((await saveslot("source", "find", "--kind", "nonsense")).code).toBe(5);
   });
 
   it("search: the words as one text; none given is a usage error", async () => {
-    const r = await saveslot("sources", "search", "NOODLES", "for");
+    const r = await saveslot("source", "find", "NOODLES", "for");
     expect(r.code).toBe(0);
     expect(r.out).toContain("「noodles for lunch」");
     expect(r.out).not.toContain("then tea");
+    // The old spelling takes words: none given is a usage error.
     expect((await saveslot("sources", "search")).code).toBe(2);
   });
 
   it("get: its text and what it produced; a source that is not there is not_found, 4", async () => {
-    const list = JSON.parse((await saveslot("sources", "--json")).out) as {
+    const list = JSON.parse((await saveslot("source", "find", "--json")).out) as {
       sources: { id: string; excerpt: string }[];
     };
     const id = list.sources.find((x) => x.excerpt === "noodles for lunch")?.id as string;
-    const r = await saveslot("sources", "get", id);
+    const r = await saveslot("source", "get", id);
     expect(r.code).toBe(0);
     expect(r.out).toContain("  text 「noodles for lunch」");
     expect(r.out).toContain(`ledger.lunch ${row}`);
     expect(r.out).toContain("note as value source");
-    const none = await saveslot("sources", "get", `s_${"9".repeat(16)}`);
+    const none = await saveslot("source", "get", `s_${"9".repeat(16)}`);
     expect(none.code).toBe(4);
     expect(none.err).toContain("not_found");
-    expect((await saveslot("sources", "get")).code).toBe(2);
+    expect((await saveslot("source", "get")).code).toBe(2);
   });
 });

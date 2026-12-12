@@ -1,9 +1,27 @@
-// The MCP tools and the contract operations they call (docs/zh-CN/spec/05-surfaces.md §1, §2,
-// §8, §9.1). A tool is listed to a credential that has its scope (05 §1 «工具列表按 scope 裁剪»);
-// its parameters are the operation's, less the ones MCP does not expose (05 §2), each of which is
-// named in `withheld`.
+// The MCP tools and the contract operations they call (05-surfaces «Tools and the operations they
+// map to», «Differences between MCP and the contract», «Annotations», «Parameter descriptions»).
+// A tool is named `group_action` and does one thing: several tools call the same operation, each
+// with its own part of the parameters, which `toContract` turns into the operation's. A tool is
+// listed to a credential that has its scope (05 §1 "The tool list is trimmed by scope").
+//
+// Every input schema is written in one strict dialect (05 §2 "How `inputSchema` is written"): no
+// `additionalProperties`, `prefixItems`, type lists, `oneOf`, `anyOf`, `allOf`, `if` or `not`, and
+// no array of objects inside an element of an array of objects. The server does not relax for it:
+// `notTaken` refuses a top-level argument a tool does not list, each tool's `refuse` what it does
+// not take inside its arrays (record_write's ops, record_upsert's records), and the operation checks
+// the rest by the contract; the fields of other elements are not checked against the schema here.
 
-import { SOURCE_KINDS } from "@fluxvita/saveslot-contract";
+import {
+  during as contractDuring,
+  duringBack,
+  refuseLevel,
+  SOURCE_KINDS,
+  ToolArgumentError,
+  under,
+  WRITE_TOOL_CONTRACT,
+  WRITE_TOOL_REFUSE,
+  type WriteToolName,
+} from "@fluxvita/saveslot-contract";
 import {
   ContractError,
   type Operation,
@@ -13,36 +31,33 @@ import {
 import type { JSONObject } from "@modelcontextprotocol/server";
 import type { ToolName } from "./names.ts";
 import {
-  CATALOG,
-  CHANNELS,
-  COMMON,
   compose,
-  DELETE,
-  DRAFT_IDEMPOTENCY_KEY,
-  HISTORY,
-  IDEMPOTENCY_KEY,
-  PENDING,
-  QUERY,
-  RESOLVE,
-  SCHEMA_DRAFT,
-  SOURCES,
-  SQL,
+  composeDescription,
   type Text,
-  WRITE,
+  TOOL_TEXTS,
+  type ToolTexts,
   WRITE_OP_FIELDS,
 } from "./texts.ts";
 
 export type { ToolName };
 
 type JsonSchema = JSONObject;
+type Args = Readonly<Record<string, unknown>>;
 
 /** A parameter: its JSON Schema without the description, and the description's text. */
 interface Param {
   readonly schema: JsonSchema;
   readonly text: Text;
   readonly required?: true;
-  /** An array of objects: the description of each field of its items (`ops[]`: 05 §9). */
+  /** An array of objects: the description of each field of its items. */
   readonly fields?: Readonly<Record<string, Text>>;
+}
+
+/** The arguments as the operation takes them, and how to name its parameters back (`paramOf`). */
+interface ToContract {
+  readonly params: Record<string, unknown>;
+  /** A parameter the operation names (`ops/0/revert/undo`), as this tool's (`undo`). */
+  readonly paramOf?: (path: string) => string;
 }
 
 export interface Tool {
@@ -56,31 +71,27 @@ export interface Tool {
   readonly anyOf?: readonly Scope[];
   /** The name a host shows a person for the tool (05 §8): plain words, not the identifier. */
   readonly title: string;
-  readonly description: Text;
+  readonly texts: ToolTexts;
   readonly params: Readonly<Record<string, Param>>;
+  /**
+   * The operation's parameters this tool fills in from its own (`valid_from` and `valid_to` give
+   * `valid_during`), by the contract's name; the tool's own name for each is its key in `params`.
+   */
+  readonly fills?: readonly string[];
+  /** The operation's parameters this tool sets itself (`level`, `mode`, `kind`). */
+  readonly fixed?: readonly string[];
   /** The operation's parameters MCP does not expose (05 §2), with why. */
   readonly withheld: Readonly<Record<string, string>>;
-  /** A field inside the arguments MCP does not expose (05 §2), as the path to it, if one is there. */
-  readonly refuse?: (args: Readonly<Record<string, unknown>>) => string | undefined;
   /**
    * The arguments as the tool's schema has them, from the forms a host sends when it calls the
-   * tool before loading its schema (05 §2 «看不到 schema 时的写法»); anything else as it is.
+   * tool before loading its schema (05 §2 "Forms written without the schema in view"); anything
+   * else as it is.
    */
-  readonly read?: (args: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
-  /**
-   * Another operation for these arguments, with its parameters (a mode of the tool that is an
-   * operation of its own: `deletion_preview` of saveslot_sources, 05 §1); undefined: the tool's.
-   * `routed` names the parameters that are that operation's, not the tool's own.
-   */
-  readonly route?: (args: Readonly<Record<string, unknown>>) =>
-    | {
-        readonly operation: Operation;
-        readonly params: Readonly<Record<string, unknown>>;
-        /** The whole call of that mode a refused argument's error shows (05 §7 `invalid_argument`). */
-        readonly example?: Readonly<Record<string, unknown>>;
-      }
-    | undefined;
-  readonly routed?: Readonly<Record<string, Operation>>;
+  readonly read?: (args: Args) => Args;
+  /** A field inside the arguments MCP does not expose (05 §2), as the path to it, if one is there. */
+  readonly refuse?: (args: Args) => string | undefined;
+  /** The arguments, checked to be the tool's, as the operation takes them. */
+  readonly toContract?: (args: Args) => ToContract;
   /** Every hint stated, the read tools' `destructiveHint: false` too: some hosts require each one (05 §8). */
   readonly annotations: {
     readonly readOnlyHint: boolean;
@@ -89,129 +100,97 @@ export interface Tool {
     readonly openWorldHint: false;
   };
   /** Arguments that are right as they stand, checked against the schema and the kernel. */
-  readonly examples: readonly Readonly<Record<string, unknown>>[];
-  /** A tool of more than one operation: all of them, and the one the arguments call. */
-  readonly operations?: readonly Operation[];
-  readonly operationFor?: (args: Readonly<Record<string, unknown>>) => Operation;
+  readonly examples: readonly Args[];
   /**
-   * Listed only where a provider of linked tables is configured (02-architecture «外部只读表的提供方»).
-   * A credential limited to some slots has it listed still, and is refused when it calls it
-   * (`insufficient_scope`, `all_slots`): so it can learn that a wider range would let it.
+   * Listed only where a provider of linked tables is configured (02-architecture «The provider of
+   * linked tables»). A credential limited to some slots has it listed still, and is refused when
+   * it calls it (`insufficient_scope`, `all_slots`): so it can learn that a wider range would let it.
    */
   readonly onlyWhere?: { readonly linked: true };
 }
 
 const str: JsonSchema = { type: "string" };
 const bool: JsonSchema = { type: "boolean" };
+const obj: JsonSchema = { type: "object" };
 const names: JsonSchema = { type: "array", items: str };
+const int = (minimum: number): JsonSchema => ({ type: "integer", minimum });
 const limit = (max: number): JsonSchema => ({ type: "integer", minimum: 1, maximum: max });
-
-const task: Param = { schema: str, text: COMMON.task };
-const cursor: Param = { schema: str, text: COMMON.cursor };
-
-/** 04-contract-types §4.3 `WhereOp`. */
-const WHERE_OPS = ["=", "!=", "<", "<=", ">", ">=", "in", "contains", "is_null"];
-
-/** An evidence segment (04-contract-types §2), without `level`: MCP does not expose it (05 §2). */
-// Which fields go with which kind is said in each field's description, not by a `oneOf` per
-// kind: a host may flatten or refuse alternatives inside an array's items. `source_ref` (and its
-// `id`) is not taken in this version (05 §9 «这一版不出现的句子»).
-const fileRefOnly = (what: string) => `${what} \`file_ref\` only.`;
-const SEGMENT: JsonSchema = {
+const objectOf = (properties: Record<string, JsonSchema>, required: string[] = []): JsonSchema => ({
   type: "object",
-  properties: {
-    kind: { type: "string", enum: ["user_message", "agent_note", "tool_result", "file_ref"] },
-    text: {
-      ...str,
-      description:
-        "Required for `user_message`, `agent_note` and `tool_result`; not with `file_ref`.",
-    },
-    stated_at: {
-      ...str,
-      description: "Any kind: when the words were said, a moment with its offset.",
-    },
-    name: { ...str, description: fileRefOnly("The file's name. Required, and for") },
-    mime: { ...str, description: fileRefOnly("Its media type. Required, and for") },
-    size: {
-      type: "integer",
-      minimum: 0,
-      description: fileRefOnly("Its size in bytes. Required, and for"),
-    },
-    sha256: { ...str, description: fileRefOnly("Its SHA-256, 64 hex digits. Required, and for") },
-    origin: { ...str, description: fileRefOnly("Where it came from. Optional, and for") },
-    excerpt: { ...str, description: fileRefOnly("The part of it that matters. Optional, and for") },
-  },
-  required: ["kind"],
-  additionalProperties: false,
-};
+  properties,
+  ...(required.length > 0 ? { required } : {}),
+});
 
-const keyValues: JsonSchema = { type: "object" };
+const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
+const changes = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
+const invalid = (message: string, details: Record<string, unknown>) =>
+  new ContractError("invalid_argument", message, details as never);
 
 /**
- * A premise of a write op (04-contract-types §5.1 `PremiseRef`). Which target is given, how many
- * premises and the rest are the kernel's checks, as on every entry.
+ * A conversion of the contract package's (its write tools', shared with the CLI): its refusal as
+ * the contract's error.
  */
-const PREMISE: JsonSchema = {
-  type: "object",
-  properties: {
-    table: str,
-    row: str,
-    entity: str,
-    entity_key: keyValues,
-    fields: names,
-    ver: str,
-    valid_at: str,
-    valid_during: {
-      type: "array",
-      prefixItems: [str, { type: ["string", "null"] }],
-      minItems: 2,
-      maxItems: 2,
-    },
-  },
-  required: ["table"],
-  additionalProperties: false,
-};
+function asContract<A extends unknown[], R>(f: (...a: A) => R): (...a: A) => R {
+  return (...a) => {
+    try {
+      return f(...a);
+    } catch (e) {
+      if (e instanceof ToolArgumentError) throw invalid(e.message, e.details);
+      throw e;
+    }
+  };
+}
+
+const during = asContract(contractDuring);
+/** The write tools' conversion and refusals, from the contract package (06-cli §2). */
+const writeTool = (n: WriteToolName) => ({
+  refuse: WRITE_TOOL_REFUSE[n],
+  toContract: asContract(WRITE_TOOL_CONTRACT[n]),
+});
+
+// The items of `where`, `order`, `evidence`, `premises` and `records` are listed as objects: their
+// fields are said in the descriptions (05 §9 "Budget"), and the operation checks them by the
+// contract, as it checks every argument (05 §2: the server does not relax because the schema is
+// written loosely). What MCP does not expose inside them is refused by the tool (`refuse`).
+const objects: JsonSchema = { type: "array", items: obj };
 
 /**
- * A write op (04-contract-types §5.1 `WriteOp`), without `acknowledge` (05 §2), and without what
- * this version does not take.
+ * An op of record_write (04-contract-types §5.1 `WriteOp`), without `acknowledge` (05 §2), without
+ * `revert` (record_undo) and `premises` (record_write's own, at the top), and without what this
+ * version does not take.
  */
-const WRITE_OP: JsonSchema = {
-  type: "object",
-  properties: {
+const WRITE_OP: JsonSchema = objectOf(
+  {
     intent: { type: "string", enum: ["insert", "update", "correct", "revoke"] },
     table: str,
     row: str,
     entity: str,
-    entity_key: keyValues,
-    external_key: keyValues,
+    entity_key: obj,
+    external_key: obj,
     ver: str,
-    set: { type: "object" },
-    revert: {
-      type: "object",
-      properties: { undo: { type: "integer", minimum: 1 }, include_later: bool },
-      required: ["undo"],
-      additionalProperties: false,
-    },
+    set: obj,
     valid_from: str,
     valid_to: str,
-    // `as`, an op's own `evidence` and `evidence_by_field` are not taken in this
-    // version, and not listed (05 §9 «这一版不出现的句子»).
-    evidence_refs: { type: "array", items: { type: "integer", minimum: 0 } },
-    premises: { type: "array", items: PREMISE },
+    evidence_refs: { type: "array", items: int(0) },
   },
-  required: ["table"],
-  additionalProperties: false,
-};
+  ["table"],
+);
 
 /**
- * A table named by `slot` and `table` apart, or by `slot` alone, as one name (05 §2 «看不到 schema
- * 时的写法»): `slot` and a bare `table` are `slot.table`; `slot` with no `table` is the table's name,
- * bare or `slot.table`, which the operation resolves as any table name: one visible slot having a
- * bare name reads it, two are `ambiguous_table` with both. A `table` that names its slot already
- * drops a `slot` that is that slot, and keeps any other, which the operation refuses.
+ * A table named by `slot` and `table` apart, or by `slot` alone, as one name (05 §2 "Forms written
+ * without the schema in view"): `slot` and a bare `table` are `slot.table`; `slot` with no `table`
+ * is the table's name, bare or `slot.table`, which the operation resolves as any table name: one
+ * visible slot having a bare name reads it, two are `ambiguous_table` with both. A `table` that
+ * names its slot already drops a `slot` that is that slot, and keeps any other, which the
+ * operation refuses.
  */
-function tableNamed(args: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+function tableNamed(args: Args): Args {
   const { slot, table, ...rest } = args;
   if (typeof slot !== "string" || slot === "") return args;
   if (table === undefined) return { ...rest, table: slot };
@@ -224,174 +203,191 @@ function tableNamed(args: Readonly<Record<string, unknown>>): Readonly<Record<st
 /** A name as the kernel compares names: ASCII letters folded. */
 const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
-/** The index of an evidence segment that carries `level`, if any. */
-function levelIn(evidence: unknown): number | undefined {
-  if (!Array.isArray(evidence)) return undefined;
-  const i = evidence.findIndex((e) => e !== null && typeof e === "object" && "level" in e);
-  return i < 0 ? undefined : i;
+/**
+ * A point in record time as one string (05 §2 "`as_of`, `since` and `until` of `history`"): `#41`
+ * (or `41`) is an operation number; with `withRead`, `read:rd_…` and `task:<label>` are what that
+ * read or task saw; anything else (a moment, `my_last_read`) is taken as it is, for the operation
+ * to judge. A number is taken as it is too.
+ */
+function recordPoint(v: unknown, withRead: boolean): unknown {
+  if (typeof v !== "string") return v;
+  const n = /^#?(0|[1-9][0-9]{0,15})$/.exec(v.trim());
+  if (n !== null) return Number(n[1]);
+  if (withRead && v.startsWith("read:")) return { read: v.slice("read:".length) };
+  if (withRead && v.startsWith("task:")) return { task: v.slice("task:".length) };
+  return v;
 }
 
-/** The parameters of saveslot_sources' own modes, which `deletion_preview` does not take. */
-const SOURCES_MODE_PARAMS = ["slot", "kind", "from", "to", "q", "id", "limit", "cursor"];
+/** The arguments of a tool whose operation takes them as they are, with some set by the tool. */
+const withFixed =
+  (fixed: Record<string, unknown>) =>
+  (args: Args): ToContract => ({ params: { ...args, ...fixed } });
 
-/** A whole call of `deletion_preview`, given with a `mode_mismatch` (05 §2). */
-const PREVIEW_EXAMPLE = {
-  mode: "deletion_preview",
-  deletion: { kind: "privacy", sources: [`s_${"1".repeat(16)}`] },
-};
-
-/**
- * `mode: "deletion_preview"` of saveslot_sources is the operation `deletion_preview` with
- * `deletion`'s `{kind, sources}` (05 §1); `deletion` with another mode, or a list mode's parameter
- * with this one, is `mode_mismatch`, and the mode without `deletion` is `missing` (05 §2).
- */
-function previewRoute(args: Readonly<Record<string, unknown>>) {
-  const { mode, deletion, task, ...rest } = args;
-  if (mode !== "deletion_preview") {
-    if (deletion === undefined) return undefined;
-    throw new ContractError("invalid_argument", "deletion goes with mode deletion_preview", {
-      reason: "mode_mismatch",
-      param: "deletion",
-      example: PREVIEW_EXAMPLE,
-    } as never);
-  }
-  // `deletion` (and `task`) only: any other key, a list mode's or one the tool does not have
-  // (the `{confirm}` MCP does not expose, 05 §2), is refused, not passed to the operation.
-  const other = Object.keys(rest)[0];
-  if (other !== undefined) {
-    const mine = SOURCES_MODE_PARAMS.includes(other);
-    throw new ContractError(
-      "invalid_argument",
-      mine ? "deletion_preview takes deletion only" : "not a parameter of this tool",
-      {
-        reason: mine ? "mode_mismatch" : "malformed",
-        param: other,
-        ...(mine ? { example: PREVIEW_EXAMPLE } : {}),
-      } as never,
-    );
-  }
-  if (deletion === undefined) {
-    throw new ContractError("invalid_argument", "deletion_preview needs deletion", {
-      reason: "missing",
-      param: "deletion",
-      example: PREVIEW_EXAMPLE,
-    } as never);
-  }
-  if (deletion === null || typeof deletion !== "object" || Array.isArray(deletion)) {
-    throw new ContractError("invalid_argument", "deletion is {kind, sources}", {
-      reason: "malformed",
-      param: "deletion",
-      example: PREVIEW_EXAMPLE,
-    } as never);
-  }
-  // `kind` and `sources` only, as the tool's schema says (`additionalProperties: false`): the
-  // `{confirm}` form (05 §2) is refused before this, and any other key of `deletion` is refused as
-  // a key the tool does not have is, so that nothing else of it reaches the operation.
-  const { kind, sources, ...extra } = deletion as Record<string, unknown>;
-  const stray = Object.keys(extra)[0];
-  if (stray !== undefined) {
-    throw new ContractError("invalid_argument", "not a parameter of this tool", {
-      reason: "malformed",
-      param: `deletion/${stray}`,
-      example: PREVIEW_EXAMPLE,
-    } as never);
-  }
-  return {
-    operation: "deletion_preview" as const,
-    params: {
-      ...(kind !== undefined ? { kind } : {}),
-      ...(sources !== undefined ? { sources } : {}),
-      ...(task !== undefined ? { task } : {}),
-    },
-    example: PREVIEW_EXAMPLE,
+/** The history tools: a mode each, the points in record time read from their strings. */
+function historyOf(mode: "timeline" | "as_of" | "changes") {
+  return (args: Args): ToContract => {
+    const { as_of, since, until, ...rest } = args;
+    return {
+      params: {
+        ...rest,
+        ...(mode !== "timeline" ? { mode } : {}),
+        ...(as_of !== undefined ? { as_of: recordPoint(as_of, true) } : {}),
+        ...(since !== undefined ? { since: recordPoint(since, false) } : {}),
+        ...(until !== undefined ? { until: recordPoint(until, false) } : {}),
+      },
+      paramOf: (q) => under(q, "as_of/", "as_of") ?? q,
+    };
   };
 }
+
+/** A document of slot_create has `base_version: null`; one of slot_change has a version. */
+function draftOf(creates: boolean) {
+  return (args: Args): ToContract => {
+    const doc = args["document"];
+    if (doc !== null && typeof doc === "object" && !Array.isArray(doc)) {
+      const base = (doc as Record<string, unknown>)["base_version"];
+      if (creates && base !== undefined && base !== null) {
+        throw invalid(
+          "a new slot's document has base_version null; to change a slot, use slot_change",
+          {
+            reason: "malformed",
+            param: "document/base_version",
+          },
+        );
+      }
+      if (!creates && (base === undefined || base === null)) {
+        throw invalid(
+          "a changed slot's document keeps its base_version; to create a slot, use slot_create",
+          {
+            reason: base === undefined ? "missing" : "malformed",
+            param: "document/base_version",
+          },
+        );
+      }
+      if (creates && base === undefined) {
+        return { params: { ...args, document: { ...doc, base_version: null } } };
+      }
+    }
+    return { params: args };
+  };
+}
+
+const TEXT = TOOL_TEXTS;
+const p = <N extends ToolName>(n: N, k: keyof (typeof TEXT)[N]["params"]): Text =>
+  (TEXT[n].params as Record<string, Text>)[k as string] as Text;
+
+/** A row or entity, as the history tools and record_undo take one. */
+const target = <N extends "history_show" | "history_as_of" | "history_changes" | "record_undo">(
+  n: N,
+) => ({
+  row: { schema: str, text: p(n, "row" as never) },
+  entity: { schema: str, text: p(n, "entity" as never) },
+  entity_key: { schema: obj, text: p(n, "entity_key" as never) },
+});
+
+const R = `r_${"1".repeat(26)}`;
+
+/**
+ * `detail` takes only its default, `concise`, in this version: a parameter with nothing to choose
+ * is left out of the tool list (05 §9 "Sentences that do not appear in this version"); `detailed`
+ * comes with P2, and the parameter with it.
+ */
+const DETAIL_LATER = "only concise in this version; detailed comes with P2 (05 §9.1)";
 
 /** The tools of this version, in the order they are listed. */
 export const TOOLS: readonly Tool[] = [
   {
-    name: "saveslot_catalog",
+    name: "slot_list",
     operation: "catalog",
     scope: "saveslot.read",
-    title: CATALOG.title,
-    description: CATALOG.description,
+    title: TEXT.slot_list.title,
+    texts: TEXT.slot_list,
     params: {
-      level: {
-        schema: { type: "string", enum: ["list", "table", "schema"] },
-        text: CATALOG.params.level,
-      },
-      slot: { schema: str, text: CATALOG.params.slot },
-      tables: {
-        schema: { ...names, minItems: 1, maxItems: 10 },
-        text: CATALOG.params.tables,
-      },
-      draft: { schema: str, text: CATALOG.params.draft },
-      limit: { schema: limit(200), text: CATALOG.params.limit },
-      cursor,
-      task,
+      slot: { schema: str, text: p("slot_list", "slot") },
+      limit: { schema: limit(200), text: p("slot_list", "limit") },
+      cursor: { schema: str, text: p("slot_list", "cursor") },
+      task: { schema: str, text: p("slot_list", "task") },
     },
+    fixed: ["level"],
     withheld: {
       include_profiles:
         "the list's row counts are for a client's home page in one call; this version's MCP tools take no new parameter (05 §2)",
     },
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    examples: [{}, { level: "list", limit: 10 }, { level: "table", tables: ["ledger.expenses"] }],
+    toContract: withFixed({ level: "list" }),
+    annotations: read,
+    examples: [{}, { limit: 10 }, { slot: "ledger" }],
   },
   {
-    name: "saveslot_query",
+    name: "slot_describe",
+    operation: "catalog",
+    scope: "saveslot.read",
+    title: TEXT.slot_describe.title,
+    texts: TEXT.slot_describe,
+    params: {
+      tables: {
+        schema: { ...names, minItems: 1, maxItems: 10 },
+        text: p("slot_describe", "tables"),
+        required: true,
+      },
+      task: { schema: str, text: p("slot_describe", "task") },
+    },
+    fixed: ["level"],
+    withheld: {},
+    toContract: withFixed({ level: "table" }),
+    annotations: read,
+    examples: [{ tables: ["ledger.expenses"] }],
+  },
+  {
+    name: "slot_definition",
+    operation: "catalog",
+    scope: "saveslot.read",
+    title: TEXT.slot_definition.title,
+    texts: TEXT.slot_definition,
+    params: {
+      slot: { schema: str, text: p("slot_definition", "slot"), required: true },
+      draft: { schema: str, text: p("slot_definition", "draft") },
+      task: { schema: str, text: p("slot_definition", "task") },
+    },
+    fixed: ["level"],
+    withheld: {},
+    toContract: withFixed({ level: "schema" }),
+    annotations: read,
+    examples: [{ slot: "ledger" }, { slot: "ledger", draft: `d_${"1".repeat(16)}` }],
+  },
+  {
+    name: "record_read",
     operation: "query",
     scope: "saveslot.read",
-    title: QUERY.title,
-    description: QUERY.description,
+    title: TEXT.record_read.title,
+    texts: TEXT.record_read,
     params: {
-      table: { schema: str, text: QUERY.params.table, required: true },
-      where: {
-        schema: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: { field: str, op: { type: "string", enum: WHERE_OPS }, value: {} },
-            required: ["field", "op"],
-            additionalProperties: false,
-          },
-        },
-        text: QUERY.params.where,
-      },
-      order: {
-        schema: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: { field: str, dir: { type: "string", enum: ["asc", "desc"] } },
-            required: ["field"],
-            additionalProperties: false,
-          },
-        },
-        text: QUERY.params.order,
-      },
-      fields: { schema: names, text: QUERY.params.fields },
-      valid_at: { schema: str, text: QUERY.params.valid_at },
-      valid_during: {
-        schema: {
-          type: "array",
-          prefixItems: [str, { type: ["string", "null"] }],
-          minItems: 2,
-          maxItems: 2,
-        },
-        text: QUERY.params.valid_during,
-      },
-      clip: { schema: bool, text: QUERY.params.clip },
-      coalesce: { schema: bool, text: QUERY.params.coalesce },
-      at: { schema: str, text: QUERY.params.at },
-      include_revoked: { schema: bool, text: QUERY.params.include_revoked },
-      detail: { schema: { type: "string", enum: ["concise"] }, text: COMMON.detail },
-      limit: { schema: limit(200), text: COMMON.limit },
-      cursor,
-      task,
+      table: { schema: str, text: p("record_read", "table"), required: true },
+      where: { schema: objects, text: p("record_read", "where") },
+      order: { schema: objects, text: p("record_read", "order") },
+      fields: { schema: names, text: p("record_read", "fields") },
+      valid_at: { schema: str, text: p("record_read", "valid_at") },
+      valid_from: { schema: str, text: p("record_read", "valid_from") },
+      valid_to: { schema: str, text: p("record_read", "valid_to") },
+      clip: { schema: bool, text: p("record_read", "clip") },
+      coalesce: { schema: bool, text: p("record_read", "coalesce") },
+      at: { schema: str, text: p("record_read", "at") },
+      include_revoked: { schema: bool, text: p("record_read", "include_revoked") },
+      limit: { schema: limit(200), text: p("record_read", "limit") },
+      cursor: { schema: str, text: p("record_read", "cursor") },
+      task: { schema: str, text: p("record_read", "task") },
     },
-    withheld: {},
+    fills: ["valid_during"],
+    withheld: { detail: DETAIL_LATER },
     read: tableNamed,
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    toContract: (args) => {
+      const { valid_from, valid_to, ...rest } = args;
+      const stretch = during(valid_from, valid_to, "");
+      return {
+        params: { ...rest, ...(stretch !== undefined ? { valid_during: stretch } : {}) },
+        paramOf: (q) => duringBack("")(q) ?? q,
+      };
+    },
+    annotations: read,
     examples: [
       { table: "ledger.expenses" },
       {
@@ -399,28 +395,26 @@ export const TOOLS: readonly Tool[] = [
         where: [{ field: "note", op: "contains", value: "tea" }],
         order: [{ field: "date", dir: "asc" }],
         fields: ["date", "note"],
-        valid_during: ["2026-11-01", null],
+        valid_from: "2026-11-01",
         limit: 5,
-        detail: "concise",
         task: "weekly-review",
       },
     ],
   },
   {
-    name: "saveslot_sql",
+    name: "record_sql",
     operation: "sql",
     scope: "saveslot.read",
-    title: SQL.title,
-    description: SQL.description,
+    title: TEXT.record_sql.title,
+    texts: TEXT.record_sql,
     params: {
-      sql: { schema: str, text: SQL.params.sql, required: true },
-      params: {
-        schema: { type: "array", items: { type: ["string", "number", "boolean", "null"] } },
-        text: SQL.params.params,
-      },
-      max_rows: { schema: limit(1000), text: SQL.params.max_rows },
-      at: { schema: str, text: SQL.params.at },
-      task,
+      sql: { schema: str, text: p("record_sql", "sql"), required: true },
+      // A value is a string, a number, true or false, or null: no one type, and a type list is
+      // not in the dialect, so the items say none (05 §2).
+      params: { schema: { type: "array", items: {} }, text: p("record_sql", "params") },
+      max_rows: { schema: limit(1000), text: p("record_sql", "max_rows") },
+      at: { schema: str, text: p("record_sql", "at") },
+      task: { schema: str, text: p("record_sql", "task") },
     },
     withheld: {
       cursor:
@@ -433,7 +427,7 @@ export const TOOLS: readonly Tool[] = [
         ? { ...rest, sql: query }
         : args;
     },
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    annotations: read,
     examples: [
       { sql: "SELECT count(*) AS n FROM expenses" },
       {
@@ -445,196 +439,216 @@ export const TOOLS: readonly Tool[] = [
     ],
   },
   {
-    name: "saveslot_history",
+    name: "history_show",
     operation: "history",
     scope: "saveslot.read",
-    title: HISTORY.title,
-    description: HISTORY.description,
+    title: TEXT.history_show.title,
+    texts: TEXT.history_show,
     params: {
-      mode: {
-        schema: { type: "string", enum: ["timeline", "as_of", "changes"] },
-        text: HISTORY.params.mode,
-      },
-      table: { schema: str, text: HISTORY.params.table, required: true },
-      row: { schema: str, text: HISTORY.params.row },
-      entity: { schema: str, text: HISTORY.params.entity },
-      entity_key: { schema: { type: "object" }, text: HISTORY.params.entity_key },
-      expand_sources: { schema: bool, text: HISTORY.params.expand_sources },
-      as_of: {
-        schema: {
-          oneOf: [
-            { type: "integer", minimum: 1 },
-            str,
-            {
-              type: "object",
-              properties: { read: str },
-              required: ["read"],
-              additionalProperties: false,
-            },
-            {
-              type: "object",
-              properties: { task: str },
-              required: ["task"],
-              additionalProperties: false,
-            },
-          ],
-        },
-        text: HISTORY.params.as_of,
-      },
-      valid_at: { schema: str, text: HISTORY.params.valid_at },
-      since: {
-        schema: {
-          oneOf: [{ type: "integer", minimum: 0 }, str],
-        },
-        text: HISTORY.params.since,
-      },
-      until: {
-        schema: {
-          oneOf: [{ type: "integer", minimum: 0 }, str],
-        },
-        text: HISTORY.params.until,
-      },
-      detail: { schema: { type: "string", enum: ["concise"] }, text: COMMON.detail },
-      limit: { schema: limit(200), text: COMMON.limit },
-      cursor,
-      task,
+      table: { schema: str, text: p("history_show", "table"), required: true },
+      ...target("history_show"),
+      expand_sources: { schema: bool, text: p("history_show", "expand_sources") },
+      limit: { schema: limit(200), text: p("history_show", "limit") },
+      cursor: { schema: str, text: p("history_show", "cursor") },
+      task: { schema: str, text: p("history_show", "task") },
     },
+    fixed: ["mode"],
     withheld: {
       external_key: "a read takes no source key (04-contract-types §1.5)",
       key: "05 §9.1 gives history no derived-row target",
     },
     read: tableNamed,
-    // Which parameters go with which `mode` is said in each parameter's description, and the
-    // operation refuses a mode with the wrong ones (`mode_mismatch`) or without its own
-    // (`missing`): not a top-level `oneOf` by mode, which a host that clamps the arguments to the
-    // schema reads as closed branches and strips every other argument against (05 §2).
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    toContract: historyOf("timeline"),
+    annotations: read,
+    examples: [{ table: "ledger.expenses", row: R }],
+  },
+  {
+    name: "history_as_of",
+    operation: "history",
+    scope: "saveslot.read",
+    title: TEXT.history_as_of.title,
+    texts: TEXT.history_as_of,
+    params: {
+      table: { schema: str, text: p("history_as_of", "table"), required: true },
+      ...target("history_as_of"),
+      as_of: { schema: str, text: p("history_as_of", "as_of"), required: true },
+      valid_at: { schema: str, text: p("history_as_of", "valid_at") },
+      limit: { schema: limit(200), text: p("history_as_of", "limit") },
+      cursor: { schema: str, text: p("history_as_of", "cursor") },
+      task: { schema: str, text: p("history_as_of", "task") },
+    },
+    fixed: ["mode"],
+    withheld: { detail: DETAIL_LATER },
+    read: tableNamed,
+    toContract: historyOf("as_of"),
+    annotations: read,
     examples: [
-      { table: "ledger.expenses", row: `r_${"1".repeat(26)}` },
-      { mode: "as_of", table: "expenses", row: `r_${"1".repeat(26)}`, as_of: 1 },
-      { mode: "changes", table: "ledger.expenses", since: 1 },
-      { mode: "changes", table: "expenses", since: 1, until: "2026-12-01T00:00:00Z", limit: 5 },
+      { table: "ledger.expenses", row: R, as_of: "#1" },
+      { table: "expenses", row: R, as_of: "task:weekly-review" },
     ],
   },
   {
-    name: "saveslot_sources",
+    name: "history_changes",
+    operation: "history",
+    scope: "saveslot.read",
+    title: TEXT.history_changes.title,
+    texts: TEXT.history_changes,
+    params: {
+      table: { schema: str, text: p("history_changes", "table"), required: true },
+      ...target("history_changes"),
+      since: { schema: str, text: p("history_changes", "since"), required: true },
+      until: { schema: str, text: p("history_changes", "until") },
+      limit: { schema: limit(200), text: p("history_changes", "limit") },
+      cursor: { schema: str, text: p("history_changes", "cursor") },
+      task: { schema: str, text: p("history_changes", "task") },
+    },
+    fixed: ["mode"],
+    withheld: {},
+    read: tableNamed,
+    toContract: historyOf("changes"),
+    annotations: read,
+    examples: [
+      { table: "ledger.expenses", since: "#1" },
+      { table: "expenses", since: "#1", until: "2026-12-01T00:00:00Z", limit: 5 },
+    ],
+  },
+  {
+    name: "source_find",
     operation: "sources",
     scope: "saveslot.read",
-    title: SOURCES.title,
-    description: SOURCES.description,
+    title: TEXT.source_find.title,
+    texts: TEXT.source_find,
     params: {
-      mode: {
-        schema: { type: "string", enum: ["list", "search", "get", "deletion_preview"] },
-        text: SOURCES.params.mode,
-      },
-      slot: { schema: str, text: SOURCES.params.slot },
-      kind: {
-        schema: { type: "string", enum: [...SOURCE_KINDS] },
-        text: SOURCES.params.kind,
-      },
-      from: { schema: str, text: SOURCES.params.from },
-      to: { schema: str, text: SOURCES.params.to },
-      q: { schema: str, text: SOURCES.params.q },
-      id: { schema: str, text: SOURCES.params.id },
-      deletion: {
-        schema: {
-          type: "object",
-          properties: {
-            kind: { type: "string", enum: ["privacy"] },
-            sources: { type: "array", minItems: 1, items: str },
-          },
-          required: ["kind", "sources"],
-          additionalProperties: false,
-        },
-        text: SOURCES.params.deletion,
-      },
-      limit: { schema: limit(200), text: COMMON.limit },
-      cursor,
-      task,
+      q: { schema: str, text: p("source_find", "q") },
+      slot: { schema: str, text: p("source_find", "slot") },
+      kind: { schema: { type: "string", enum: [...SOURCE_KINDS] }, text: p("source_find", "kind") },
+      from: { schema: str, text: p("source_find", "from") },
+      to: { schema: str, text: p("source_find", "to") },
+      limit: { schema: limit(200), text: p("source_find", "limit") },
+      cursor: { schema: str, text: p("source_find", "cursor") },
+      task: { schema: str, text: p("source_find", "task") },
     },
+    fixed: ["mode"],
     withheld: {},
-    // `{confirm}` of `deletion_preview` (the preview again by a `dc_`) is not exposed (05 §2).
-    refuse: (args) => {
-      if ("confirm" in args) return "confirm";
-      const d = args["deletion"];
-      return d !== null && typeof d === "object" && "confirm" in d ? "deletion/confirm" : undefined;
-    },
-    route: previewRoute,
-    routed: { deletion: "deletion_preview" },
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    examples: [
-      {},
-      { slot: "ledger", kind: "user_message", limit: 5 },
-      { mode: "search", q: "lunch" },
-      { mode: "get", id: `s_${"1".repeat(16)}` },
-      PREVIEW_EXAMPLE,
-    ],
+    // With words to find, a search; without, the list (05 §1).
+    toContract: (args) => ({
+      params: { ...args, mode: args["q"] !== undefined ? "search" : "list" },
+    }),
+    annotations: read,
+    examples: [{}, { slot: "ledger", kind: "user_message", limit: 5 }, { q: "lunch" }],
   },
   {
-    name: "saveslot_pending",
+    name: "source_get",
+    operation: "sources",
+    scope: "saveslot.read",
+    title: TEXT.source_get.title,
+    texts: TEXT.source_get,
+    params: {
+      id: { schema: str, text: p("source_get", "id"), required: true },
+      task: { schema: str, text: p("source_get", "task") },
+    },
+    fixed: ["mode"],
+    withheld: {},
+    toContract: withFixed({ mode: "get" }),
+    annotations: read,
+    examples: [{ id: `s_${"1".repeat(16)}` }],
+  },
+  {
+    name: "pending_list",
     operation: "pending",
     scope: "saveslot.read",
-    title: PENDING.title,
-    description: PENDING.description,
+    title: TEXT.pending_list.title,
+    texts: TEXT.pending_list,
     params: {
-      id: { schema: str, text: PENDING.params.id },
-      slot: { schema: str, text: PENDING.params.slot },
+      slot: { schema: str, text: p("pending_list", "slot") },
       type: {
         schema: {
           type: "string",
           enum: ["conflict", "awaiting_confirmation", "flagged", "schema_change", "deletion"],
         },
-        text: PENDING.params.type,
+        text: p("pending_list", "type"),
       },
       status: {
         schema: { type: "string", enum: ["open", "resolved", "superseded", "all"] },
-        text: PENDING.params.status,
+        text: p("pending_list", "status"),
       },
-      limit: { schema: limit(200), text: COMMON.limit },
-      cursor,
-      task,
+      limit: { schema: limit(200), text: p("pending_list", "limit") },
+      cursor: { schema: str, text: p("pending_list", "cursor") },
+      task: { schema: str, text: p("pending_list", "task") },
     },
     withheld: {},
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    examples: [{}, { slot: "ledger", status: "all", limit: 5 }, { id: `pi_${"1".repeat(16)}` }],
+    annotations: read,
+    examples: [{}, { slot: "ledger", status: "all", limit: 5 }],
   },
   {
-    name: "saveslot_write",
+    name: "pending_show",
+    operation: "pending",
+    scope: "saveslot.read",
+    title: TEXT.pending_show.title,
+    texts: TEXT.pending_show,
+    params: {
+      id: { schema: str, text: p("pending_show", "id"), required: true },
+      task: { schema: str, text: p("pending_show", "task") },
+    },
+    withheld: {},
+    annotations: read,
+    examples: [{ id: `pi_${"1".repeat(16)}` }],
+  },
+  {
+    name: "deletion_preview",
+    operation: "deletion_preview",
+    scope: "saveslot.read",
+    title: TEXT.deletion_preview.title,
+    texts: TEXT.deletion_preview,
+    params: {
+      sources: {
+        schema: { type: "array", minItems: 1, items: str },
+        text: p("deletion_preview", "sources"),
+        required: true,
+      },
+      task: { schema: str, text: p("deletion_preview", "task") },
+    },
+    fixed: ["kind"],
+    withheld: {
+      confirm:
+        "the preview again by a dc_ is for a caller that got one from someone else; an agent previews again (05 §2)",
+      rows: "not in this version (04-contract-types §0.2)",
+      limit: "a preview has no page in this version (05 §3)",
+      cursor: "a preview has no page in this version (05 §3)",
+    },
+    toContract: (args) => ({
+      params: { ...args, kind: "privacy" },
+      paramOf: (q) => (q === "kind" ? "sources" : q),
+    }),
+    annotations: read,
+    examples: [{ sources: [`s_${"1".repeat(16)}`] }],
+  },
+  {
+    name: "record_write",
     operation: "write",
     scope: "saveslot.write",
-    title: WRITE.title,
-    description: WRITE.description,
+    title: TEXT.record_write.title,
+    texts: TEXT.record_write,
     params: {
-      sv: { schema: { type: "integer", minimum: 1 }, text: WRITE.params.sv },
-      evidence: { schema: { type: "array", items: SEGMENT }, text: WRITE.params.evidence },
+      sv: { schema: int(1), text: p("record_write", "sv") },
+      // Its segments' fields are said in the description, which a model reads; the server holds
+      // the argument to all of them (05 §9 "counted in the budget").
+      evidence: { schema: objects, text: p("record_write", "evidence") },
       ops: {
         schema: { type: "array", minItems: 1, items: WRITE_OP },
-        text: WRITE.params.ops,
+        text: p("record_write", "ops"),
         fields: WRITE_OP_FIELDS,
         required: true,
       },
-      idempotency_key: { schema: str, text: IDEMPOTENCY_KEY },
-      task,
+      premises: { schema: objects, text: p("record_write", "premises") },
+      idempotency_key: { schema: str, text: p("record_write", "idempotency_key") },
+      task: { schema: str, text: p("record_write", "task") },
     },
+    // `premises` goes into the ops (05 §2).
+    fills: ["ops"],
     withheld: { mode: "jobs are not in this version (04-contract-types §0.2)" },
-    refuse: (args) => {
-      const ops = Array.isArray(args["ops"]) ? (args["ops"] as unknown[]) : [];
-      for (const [i, op] of ops.entries()) {
-        if (op !== null && typeof op === "object" && "acknowledge" in op) {
-          return `ops/${i}/acknowledge`;
-        }
-        const at = levelIn((op as { evidence?: unknown } | null)?.evidence);
-        if (at !== undefined) return `ops/${i}/evidence/${at}/level`;
-      }
-      const at = levelIn(args["evidence"]);
-      return at !== undefined ? `evidence/${at}/level` : undefined;
-    },
-    annotations: {
-      readOnlyHint: false,
-      destructiveHint: true,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    ...writeTool("record_write"),
+    annotations: changes,
     examples: [
       {
         sv: 1,
@@ -647,16 +661,70 @@ export const TOOLS: readonly Tool[] = [
     ],
   },
   {
-    name: "saveslot_resolve",
+    name: "record_undo",
+    operation: "write",
+    scope: "saveslot.write",
+    title: TEXT.record_undo.title,
+    texts: TEXT.record_undo,
+    params: {
+      table: { schema: str, text: p("record_undo", "table"), required: true },
+      ...target("record_undo"),
+      undo: { schema: int(1), text: p("record_undo", "undo"), required: true },
+      include_later: { schema: bool, text: p("record_undo", "include_later") },
+      evidence: { schema: objects, text: p("record_undo", "evidence") },
+      idempotency_key: { schema: str, text: p("record_undo", "idempotency_key") },
+      task: { schema: str, text: p("record_undo", "task") },
+    },
+    fills: ["ops"],
+    withheld: {
+      sv: "an undo names no field: the version its write was in is the one undone (05 §2)",
+    },
+    ...writeTool("record_undo"),
+    annotations: changes,
+    examples: [{ table: "ledger.expenses", row: R, undo: 1 }],
+  },
+  {
+    name: "record_upsert",
+    operation: "write",
+    scope: "saveslot.write",
+    title: TEXT.record_upsert.title,
+    texts: TEXT.record_upsert,
+    params: {
+      table: { schema: str, text: p("record_upsert", "table"), required: true },
+      records: {
+        schema: { type: "array", minItems: 1, items: obj },
+        text: p("record_upsert", "records"),
+        required: true,
+      },
+      sv: { schema: int(1), text: p("record_upsert", "sv") },
+      evidence: { schema: objects, text: p("record_upsert", "evidence") },
+      idempotency_key: { schema: str, text: p("record_upsert", "idempotency_key") },
+      task: { schema: str, text: p("record_upsert", "task") },
+    },
+    fills: ["ops"],
+    withheld: {},
+    ...writeTool("record_upsert"),
+    annotations: changes,
+    examples: [
+      {
+        // Its table is an example's, as slot_create's is: not a table to write to.
+        table: "example_slot.example_table",
+        records: [{ key: { source_id: "w-1" }, set: { minutes: 30 } }],
+        evidence: [{ kind: "tool_result", text: "workouts export, 1 record" }],
+      },
+    ],
+  },
+  {
+    name: "pending_resolve",
     operation: "resolve",
     // The service's rule for resolve: any decision scope lets it in; the one the item's type needs
     // is checked when it is called (04-contract §6).
     scope: "saveslot.write",
     anyOf: ["saveslot.write", "saveslot.schema", "saveslot.delete"],
-    title: RESOLVE.title,
-    description: RESOLVE.description,
+    title: TEXT.pending_resolve.title,
+    texts: TEXT.pending_resolve,
     params: {
-      id: { schema: str, text: RESOLVE.params.id, required: true },
+      id: { schema: str, text: p("pending_resolve", "id"), required: true },
       decision: {
         schema: {
           // This version's items are conflicts, changes awaiting confirmation, schema changes and
@@ -671,54 +739,42 @@ export const TOOLS: readonly Tool[] = [
             "cancel",
           ],
         },
-        text: RESOLVE.params.decision,
+        text: p("pending_resolve", "decision"),
         required: true,
       },
-      item_ver: { schema: str, text: RESOLVE.params.item_ver },
-      candidate: { schema: { type: "integer", minimum: 0 }, text: RESOLVE.params.candidate },
-      note: { schema: str, text: RESOLVE.params.note },
-      evidence: { schema: { type: "array", items: SEGMENT }, text: RESOLVE.params.evidence },
-      idempotency_key: { schema: str, text: IDEMPOTENCY_KEY },
-      task,
+      item_ver: { schema: str, text: p("pending_resolve", "item_ver") },
+      candidate: { schema: int(0), text: p("pending_resolve", "candidate") },
+      note: { schema: str, text: p("pending_resolve", "note") },
+      evidence: { schema: objects, text: p("pending_resolve", "evidence") },
+      idempotency_key: { schema: str, text: p("pending_resolve", "idempotency_key") },
+      task: { schema: str, text: p("pending_resolve", "task") },
     },
     withheld: {
       evidence_by_field: "not taken in this version (07-scope-v1 P2)",
       diff_upto: "migration differences are not in this version (04-contract-types §0.2)",
       rows: "migration differences are not in this version (04-contract-types §0.2)",
     },
-    refuse: (args) => {
-      const at = levelIn(args["evidence"]);
-      return at !== undefined ? `evidence/${at}/level` : undefined;
-    },
-    annotations: {
-      readOnlyHint: false,
-      destructiveHint: true,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    refuse: refuseLevel,
+    annotations: changes,
     examples: [
       { id: `pi_${"1".repeat(16)}`, decision: "confirm", item_ver: `iv_${"1".repeat(16)}.1.0` },
     ],
   },
   {
-    name: "saveslot_schema_draft",
+    name: "slot_create",
     operation: "schema_draft",
     scope: "saveslot.schema",
-    title: SCHEMA_DRAFT.title,
-    description: SCHEMA_DRAFT.description,
+    title: TEXT.slot_create.title,
+    texts: TEXT.slot_create,
     params: {
-      document: { schema: { type: "object" }, text: SCHEMA_DRAFT.params.document, required: true },
-      idempotency_key: { schema: str, text: DRAFT_IDEMPOTENCY_KEY },
-      task,
+      document: { schema: obj, text: p("slot_create", "document"), required: true },
+      idempotency_key: { schema: str, text: p("slot_create", "idempotency_key") },
+      task: { schema: str, text: p("slot_create", "task") },
     },
     withheld: {},
-    // 05 §8: a draft is not destructive; submitting the same one again gives the same receipt.
-    annotations: {
-      readOnlyHint: false,
-      destructiveHint: true,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    toContract: draftOf(true),
+    // 05 §8: creating a slot only adds one; submitting the same one again gives the same receipt.
+    annotations: { ...changes, destructiveHint: false },
     // The shape of a document only: its names say they are an example, not a table to copy.
     examples: [
       {
@@ -744,42 +800,89 @@ export const TOOLS: readonly Tool[] = [
     ],
   },
   {
-    name: "saveslot_channels",
-    operation: "channels.list",
-    operations: ["channels.list", "channels.tables"],
-    // A channel given: its tables; else the list.
-    operationFor: (args) => (args["channel"] !== undefined ? "channels.tables" : "channels.list"),
-    scope: "saveslot.read",
-    onlyWhere: { linked: true },
-    title: CHANNELS.title,
-    description: CHANNELS.description,
+    name: "slot_change",
+    operation: "schema_draft",
+    scope: "saveslot.schema",
+    title: TEXT.slot_change.title,
+    texts: TEXT.slot_change,
     params: {
-      channel: { schema: str, text: CHANNELS.params.channel },
+      document: { schema: obj, text: p("slot_change", "document"), required: true },
+      idempotency_key: { schema: str, text: p("slot_change", "idempotency_key") },
+      task: { schema: str, text: p("slot_change", "task") },
     },
     withheld: {},
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    examples: [{}, { channel: "ch_example" }],
+    toContract: draftOf(false),
+    // 05 §8: it can rename or drop tables, which take effect once the user confirms them.
+    annotations: changes,
+    examples: [
+      {
+        document: {
+          slot: "example_slot",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [
+            {
+              id: "t1",
+              name: "example_table",
+              kind: "base",
+              description: "an example: one row per happening",
+              time: { type: "event", field: "day" },
+              fields: [
+                {
+                  id: "f1",
+                  name: "day",
+                  type: "date",
+                  required: true,
+                  description: "the day it happened",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
   },
   {
-    name: "saveslot_delete",
+    name: "deletion_apply",
     operation: "delete",
     scope: "saveslot.delete",
-    title: DELETE.title,
-    description: DELETE.description,
+    title: TEXT.deletion_apply.title,
+    texts: TEXT.deletion_apply,
     params: {
-      confirm: { schema: str, text: DELETE.params.confirm, required: true },
-      idempotency_key: { schema: str, text: DELETE.params.idempotency_key },
-      task,
+      confirm: { schema: str, text: p("deletion_apply", "confirm"), required: true },
+      idempotency_key: { schema: str, text: p("deletion_apply", "idempotency_key") },
+      task: { schema: str, text: p("deletion_apply", "task") },
     },
     withheld: {},
     // 05 §8: destructive; the same `dc_` again gives the first receipt.
-    annotations: {
-      readOnlyHint: false,
-      destructiveHint: true,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    annotations: changes,
     examples: [{ confirm: `dc_${"1".repeat(22)}` }],
+  },
+  {
+    name: "channel_list",
+    operation: "channels.list",
+    scope: "saveslot.read",
+    onlyWhere: { linked: true },
+    title: TEXT.channel_list.title,
+    texts: TEXT.channel_list,
+    params: {},
+    withheld: {},
+    annotations: read,
+    examples: [{}],
+  },
+  {
+    name: "channel_tables",
+    operation: "channels.tables",
+    scope: "saveslot.read",
+    onlyWhere: { linked: true },
+    title: TEXT.channel_tables.title,
+    texts: TEXT.channel_tables,
+    params: {
+      channel: { schema: str, text: p("channel_tables", "channel"), required: true },
+    },
+    withheld: {},
+    annotations: read,
+    examples: [{ channel: "ch_example" }],
   },
 ];
 
@@ -825,25 +928,33 @@ function withFields(
 export function describe(tool: Tool, listed: ReadonlySet<ToolName>) {
   const properties: Record<string, JsonSchema> = {};
   const required: string[] = [];
-  for (const [name, p] of Object.entries(tool.params)) {
+  for (const [name, param] of Object.entries(tool.params)) {
     properties[name] = {
-      ...withFields(p.schema, p.fields, listed),
-      description: compose(p.text, listed),
+      ...withFields(param.schema, param.fields, listed),
+      description: compose(param.text, listed),
     };
-    if (p.required) required.push(name);
+    if (param.required) required.push(name);
   }
   return {
     name: tool.name,
     title: tool.title,
-    description: compose(tool.description, listed),
+    description: composeDescription(tool.texts.description, listed),
     inputSchema: {
       type: "object" as const,
       properties,
       ...(required.length > 0 ? { required } : {}),
-      additionalProperties: false,
     },
     // The title also among the annotations: MCP's display order is `title`, then
     // `annotations.title`, then `name`, and some hosts read only the annotations.
     annotations: { title: tool.title, ...tool.annotations },
   };
+}
+
+/**
+ * The first argument the tool does not take, as a path: a top-level parameter its schema does not
+ * list (answered by the MCP side with `invalid_argument`: 05 §9 "Sentences that do not appear in
+ * this version"), or a field inside one that MCP does not expose (05 §2).
+ */
+export function notTaken(tool: Tool, args: Args): string | undefined {
+  return Object.keys(args).find((k) => !Object.hasOwn(tool.params, k)) ?? tool.refuse?.(args);
 }

@@ -41,6 +41,7 @@ export {
   type PendingInput,
   type PendingReadResult,
   pendingInTx,
+  pendingItemNowInTx,
   pendingItemTypeInTx,
 } from "./pending.ts";
 export {

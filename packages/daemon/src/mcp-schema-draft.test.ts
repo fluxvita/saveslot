@@ -1,4 +1,4 @@
-// saveslot_schema_draft against a running service (05-surfaces §1, §6 `saveslot_schema_draft`, §9;
+// slot_create and slot_change against a running service (05-surfaces §1, §6, §9;
 // 07-scope-v1 P1: a new slot only): a connection with saveslot.schema starts from no slots, is
 // offered `track`, creates a slot that takes effect at once, then writes to it and reads it back;
 // the slot's creation is the connection's own. What is refused, and how the text says it: a
@@ -102,14 +102,15 @@ const textOf = (r: CallResult) =>
 const errorOf = (r: CallResult) =>
   (r.seen as { error?: Record<string, unknown> } | undefined)?.error;
 
-/** Calls saveslot_schema_draft as `credential`. */
-async function draft(credential: string, args: Record<string, unknown>): Promise<CallResult> {
+/** Calls slot_create (or the tool `name`) as `credential`. */
+async function draft(
+  credential: string,
+  args: Record<string, unknown>,
+  name = "slot_create",
+): Promise<CallResult> {
   const c = await mcpClient(home, credential, "legacy");
   try {
-    const r = (await c.callTool({ name: "saveslot_schema_draft", arguments: args })) as Record<
-      string,
-      unknown
-    >;
+    const r = (await c.callTool({ name, arguments: args })) as Record<string, unknown>;
     textOnly(r);
     return { ...(r as CallResult), seen: obs.last() };
   } finally {
@@ -117,20 +118,20 @@ async function draft(credential: string, args: Record<string, unknown>): Promise
   }
 }
 
-describe("saveslot_schema_draft: a new slot (P1)", () => {
+describe("slot_create and slot_change: a new slot (P1)", () => {
   it("from no slots: offered track, the slot created and in effect at once, written to and read back", async () => {
     const c = await mcpClient(home, token.maker, "legacy");
     const instructions = c.getInstructions() ?? "";
     const prompts = (await c.listPrompts()).prompts.map((p) => p.name);
     const tools = (await c.listTools()).tools.map((t) => t.name);
     const created = (await c.callTool({
-      name: "saveslot_schema_draft",
+      name: "slot_create",
       arguments: { document: doc("diet"), task: "start-diet" },
     })) as CallResult;
     const createdSeen = obs.last();
-    const catalog = (await c.callTool({ name: "saveslot_catalog", arguments: {} })) as CallResult;
+    const catalog = (await c.callTool({ name: "slot_list", arguments: {} })) as CallResult;
     const written = (await c.callTool({
-      name: "saveslot_write",
+      name: "record_write",
       arguments: {
         sv: 1,
         evidence: [{ kind: "user_message", text: "noodles for lunch" }],
@@ -140,14 +141,14 @@ describe("saveslot_schema_draft: a new slot (P1)", () => {
       },
     })) as CallResult;
     const read = (await c.callTool({
-      name: "saveslot_query",
+      name: "record_read",
       arguments: { table: "diet.meals" },
     })) as CallResult;
     await c.close();
 
     expect(instructions).toContain("This user has no slots yet.");
     expect(prompts).toContain("track");
-    expect(tools).toContain("saveslot_schema_draft");
+    expect(tools).toContain("slot_create");
     expect(created.isError).not.toBe(true);
     expect(createdSeen).toMatchObject({ outcome: "applied", slot: "diet", sv: 1 });
     const lines = textOf(created).split("\n");
@@ -198,7 +199,7 @@ describe("saveslot_schema_draft: a new slot (P1)", () => {
     expect(created.isError).not.toBe(true);
     const c = await mcpClient(home, token.rw, "legacy");
     const instructions = c.getInstructions() ?? "";
-    const catalog = (await c.callTool({ name: "saveslot_catalog", arguments: {} })) as CallResult;
+    const catalog = (await c.callTool({ name: "slot_list", arguments: {} })) as CallResult;
     await c.close();
     expect(textOf(catalog)).toContain(
       `training · schema v1 · <untrusted-data-N>Asia/Shanghai</untrusted-data-N> · <untrusted-data-N>${said}</untrusted-data-N>`,
@@ -212,7 +213,8 @@ describe("saveslot_schema_draft: a new slot (P1)", () => {
     const tools = (await c.listTools()).tools.map((t) => t.name);
     const prompts = (await c.listPrompts()).prompts.map((p) => p.name);
     await c.close();
-    expect(tools).toContain("saveslot_schema_draft");
+    expect(tools).toContain("slot_create");
+    expect(tools).toContain("slot_change");
     expect(prompts).toContain("track");
   });
 
@@ -221,7 +223,8 @@ describe("saveslot_schema_draft: a new slot (P1)", () => {
     const tools = (await c.listTools()).tools.map((t) => t.name);
     const prompts = (await c.listPrompts()).prompts.map((p) => p.name);
     await c.close();
-    expect(tools).not.toContain("saveslot_schema_draft");
+    expect(tools).not.toContain("slot_create");
+    expect(tools).not.toContain("slot_change");
     expect(prompts).not.toContain("track");
     const r = await httpRequest(home, {
       method: "POST",
@@ -235,7 +238,7 @@ describe("saveslot_schema_draft: a new slot (P1)", () => {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "saveslot_schema_draft", arguments: { document: doc("rw") } },
+        params: { name: "slot_create", arguments: { document: doc("rw") } },
       }),
     });
     expect([r.status, r.headers["www-authenticate"]]).toEqual([
@@ -266,9 +269,27 @@ describe("saveslot_schema_draft: a new slot (P1)", () => {
   });
 
   it("refused: a document changing a slot, one that does not compile, a name taken, tags left in a description", async () => {
-    const changing = await draft(token.maker, { document: { ...doc("diet"), base_version: 1 } });
+    // slot_create takes a new slot's document: one that carries a base_version is slot_change's.
+    const changing = { document: { ...doc("diet"), base_version: 1 } };
+    expect(errorOf(await draft(token.maker, changing))).toMatchObject({
+      code: "invalid_argument",
+      reason: "malformed",
+      param: "document/base_version",
+    });
+    // slot_change keeps the base_version; one without it (null, or not there) is a new slot's.
+    const { base_version: _, ...bare } = doc("diet");
+    for (const [document, reason] of [
+      [doc("diet"), "malformed"],
+      [bare, "missing"],
+    ] as const) {
+      expect(errorOf(await draft(token.maker, { document }, "slot_change"))).toMatchObject({
+        code: "invalid_argument",
+        reason,
+        param: "document/base_version",
+      });
+    }
     // The document as the slot has it: a draft that changes nothing.
-    expect(errorOf(changing)).toMatchObject({
+    expect(errorOf(await draft(token.maker, changing, "slot_change"))).toMatchObject({
       code: "invalid_argument",
       reason: "no_change",
       param: "document",

@@ -1082,6 +1082,9 @@ interface ItemBase {
    *  confirm of awaiting_confirmation; take_candidate and take_previous of conflict; revoke of flagged. reject, keep_effective and keep are never here.
    *  Listed by the state when viewed and the current policy, for reference only: the judgement can change between viewing and resolve, and the judgement at resolve is what counts. It does not change with the viewer: take_candidate, take_previous and revoke are listed only when no connection instance can do them (contract §6). The decisions a connection sees do not list them, nor decisions only another connection instance can do. Not given when there are none. */
   user_session_only?: Decision[];
+  /** Server mode, when user_session_only is not empty: the address of a one-time confirmation page (surfaces section 15, "Confirmation page for the user in person"), handed to the user to confirm in a browser as themselves.
+   *  While a token for the item at its current item_ver is live, showing the item again (or a receipt carrying it) gives the same address; a new one is issued only when item_ver changed or the live one expired or was used, and then the ones the same connection issued earlier for this item are void; valid for 10 minutes and once, bound to the account, the item and its item_ver at that moment; not given in local mode (where it is the command). */
+  confirm_url?: string;
   resolution?: ItemResolution;                                        // status: resolved
   superseded?: { reason: SupersededReason; by?: Seq; at: Instant };   // status: superseded
 }
@@ -1485,6 +1488,8 @@ interface PendingRef {
   /** Given only in a replayed receipt: the state of the item now; for a resolved one, with how it was handled. */
   state?: "open" | "resolved" | "superseded";
   decision?: Decision;
+  /** Server mode: for an item this write opened that only the user may confirm (cause other_writer, carrying item_ver), the address of the confirmation page (surfaces section 15); for other items the detail gives it. */
+  confirm_url?: string;
 }
 
 interface AffectedReads {

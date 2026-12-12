@@ -67,6 +67,7 @@ import type {
   SqlResult,
   TimelineParams,
   TimelineResult,
+  WriteResult,
 } from "@fluxvita/saveslot-contract";
 import { CredentialError } from "./credentials.ts";
 import {
@@ -204,6 +205,17 @@ export interface Client {
    * the way is not sent whole: the request is destroyed, and its error is thrown.
    */
   import(body: AsyncIterable<Uint8Array>, p?: { task?: string }): Promise<ImportResult>;
+  /** The channels of linked tables (04-contract `channels.list`): the account's. */
+  channels(p?: { task?: string }): Promise<Record<string, unknown>>;
+  /** One channel's tables (04-contract `channels.tables`). */
+  channelTables(p: { channel: string; task?: string }): Promise<Record<string, unknown>>;
+  /**
+   * The contract's `write` (04-contract «write»): the ops as the operation takes them; `task` and
+   * `idempotency_key` go as headers.
+   */
+  write(
+    p: Record<string, unknown> & { task?: string; idempotency_key?: string },
+  ): Promise<WriteResult>;
 }
 
 export interface ExportStream {
@@ -407,6 +419,12 @@ export function createClient(o: ClientOptions): Client {
         contentType: "application/x-ndjson",
         ...(p.task !== undefined ? { task: p.task } : {}),
       }) as Promise<ImportResult>,
+    channels: async (p = {}) => (await get("/v1/channels", p)) as Record<string, unknown>,
+    channelTables: async (p) => {
+      const { channel, ...rest } = p;
+      return (await get(`/v1/channels/${seg(channel)}/tables`, rest)) as Record<string, unknown>;
+    },
+    write: async (p) => withBody("POST", "/v1/writes", p) as Promise<WriteResult>,
   };
 }
 

@@ -4,4 +4,4 @@ pi_47G7WJXFA1PQC58N conflict · plan.expenses r_FW103YV2NYWERJMC947XWH3NWH note 
   Candidate 0: note <untrusted-data-N>supper</untrusted-data-N> (#37, <untrusted-data-N>u_MR82KF91XP1TVCV5WQK6DD983K</untrusted-data-N>, update)
   Before (#31): note <untrusted-data-N>lunch</untrusted-data-N>
   take_previous would undo: #34 (<untrusted-data-N>u_MR82KF91XP1TVCV5WQK6DD983K</untrusted-data-N>)
-  No decision for now: its target is affected by a deletion still pending (pi_D3X7T10N0000AAAA; due 2026-11-19T12:40:00.000Z): decide after it has run. Cancelling it (saveslot_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.
+  No decision for now: its target is affected by a deletion still pending (pi_D3X7T10N0000AAAA; due 2026-11-19T12:40:00.000Z): decide after it has run. Cancelling it (pending_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.

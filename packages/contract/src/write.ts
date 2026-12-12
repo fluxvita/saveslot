@@ -267,6 +267,12 @@ export interface PendingRef {
   /** Replayed receipts only. */
   state?: "open" | "resolved" | "superseded";
   decision?: Decision;
+  /**
+   * Server mode, an item new in this receipt of cause `other_writer` (only the user in person may
+   * confirm it): the address of its confirmation page, as the item's detail gives it (04-contract-types
+   * `ItemBase.confirm_url`; 05-surfaces «Confirmation page for the user in person»).
+   */
+  confirm_url?: string;
 }
 
 /** 04-contract-types §5.1 `AffectedReads`. */

@@ -1,5 +1,6 @@
 // The MCP adapter as the contract suite's driver: the official client over the service's socket,
-// speaking either protocol era, calling an operation's tool (05-surfaces §1). A tool result is
+// speaking either protocol era, calling the tool that makes an operation with its parameters
+// (05-surfaces «Tools and the operations they map to»). A tool result is
 // text only (05 §3): the outcome is the contract result the service saw the call end with
 // (`onToolResult`, given to the service in code), and every result is checked to carry no
 // structuredContent. A refusal at the transport (401, 403: 05 §1, §3) is read from the
@@ -42,17 +43,164 @@ export function textOnly(r: Record<string, unknown>): string {
 /** The protocol era a client speaks: 2025-11-25 by `initialize`, 2026-07-28 by `server/discover`. */
 export type Era = "legacy" | "modern";
 
-/** The operations MCP has a tool for, or a mode of one (`deletion_preview`: 05-surfaces §1). */
-export const MCP_OPERATIONS: ReadonlySet<Operation> = new Set(
-  TOOLS.flatMap((t) => [t.operation, ...Object.values(t.routed ?? {})]),
-);
+/** The operations MCP has a tool for (05-surfaces «Tools and the operations they map to»). */
+export const MCP_OPERATIONS: ReadonlySet<Operation> = new Set(TOOLS.map((t) => t.operation));
+
+type Params = Readonly<Record<string, unknown>>;
+
+/** A stretch `[from, to)` as two parameters (05 §2): `valid_from` and, when it ends, `valid_to`. */
+const stretch = (v: unknown, prefix = "") => {
+  if (!Array.isArray(v)) return v === undefined ? {} : undefined;
+  const [from, to] = v as unknown[];
+  return { [`${prefix}valid_from`]: from, ...(to !== null ? { [`${prefix}valid_to`]: to } : {}) };
+};
+
+/** A point in record time as the history tools write it (05 §2): `read:`, `task:`, or as it is. */
+const pointOf = (v: unknown): unknown => {
+  if (v === null || typeof v !== "object") return v;
+  const o = v as Record<string, unknown>;
+  if (typeof o["read"] === "string") return `read:${o["read"]}`;
+  if (typeof o["task"] === "string") return `task:${o["task"]}`;
+  return v;
+};
+
+/** A write's ops as record_write takes them: each op's premises at the top, with its index. */
+function writeCall(params: Params): { name: string; arguments: Params } | undefined {
+  const { ops, ...rest } = params;
+  if (!Array.isArray(ops)) return { name: "record_write", arguments: params };
+  const premises: Record<string, unknown>[] = [];
+  const bare: unknown[] = [];
+  for (const [i, op] of ops.entries()) {
+    if (op === null || typeof op !== "object" || Array.isArray(op)) {
+      bare.push(op);
+      continue;
+    }
+    const { premises: ps, ...o } = op as Record<string, unknown>;
+    bare.push(o);
+    if (ps === undefined) continue;
+    if (!Array.isArray(ps)) return undefined;
+    if (ps.length === 0) premises.push({ op: i, clear: true });
+    for (const p of ps) {
+      if (p === null || typeof p !== "object") return undefined;
+      const { valid_during, ...x } = p as Record<string, unknown>;
+      const s = stretch(valid_during);
+      if (s === undefined) return undefined;
+      premises.push({ op: i, ...x, ...s });
+    }
+  }
+  return {
+    name: "record_write",
+    arguments: { ...rest, ops: bare, ...(premises.length > 0 ? { premises } : {}) },
+  };
+}
 
 /**
- * Whether MCP takes this call: an operation it has, less what it does not expose (05-surfaces
- * §2: the `{confirm}` of `deletion_preview`, the preview again by a handle).
+ * The tool call that makes this operation with these parameters, or undefined when no tool's
+ * parameters say it (05 §2: the `{confirm}` of `deletion_preview`, a write that mixes an undo with
+ * other ops, `include_profiles` of the catalog).
  */
-export const mcpTakes = (operation: Operation, params: Readonly<Record<string, unknown>>) =>
-  MCP_OPERATIONS.has(operation) && !(operation === "deletion_preview" && "confirm" in params);
+export function toolCall(
+  operation: Operation,
+  params: Params,
+): { name: string; arguments: Params } | undefined {
+  switch (operation) {
+    case "catalog": {
+      const { level, include_profiles, ...rest } = params;
+      if (include_profiles !== undefined) return undefined;
+      const name =
+        level === undefined || level === "list"
+          ? "slot_list"
+          : level === "table"
+            ? "slot_describe"
+            : level === "schema"
+              ? "slot_definition"
+              : undefined;
+      return name === undefined ? undefined : { name, arguments: rest };
+    }
+    case "query": {
+      const { valid_during, ...rest } = params;
+      const s = stretch(valid_during);
+      return s === undefined ? undefined : { name: "record_read", arguments: { ...rest, ...s } };
+    }
+    case "sql":
+      return { name: "record_sql", arguments: params };
+    case "history": {
+      const { mode, as_of, ...rest } = params;
+      const name =
+        mode === undefined || mode === "timeline"
+          ? "history_show"
+          : mode === "as_of"
+            ? "history_as_of"
+            : mode === "changes"
+              ? "history_changes"
+              : undefined;
+      if (name === undefined) return undefined;
+      return {
+        name,
+        arguments: { ...rest, ...(as_of !== undefined ? { as_of: pointOf(as_of) } : {}) },
+      };
+    }
+    case "sources": {
+      const { mode, ...rest } = params;
+      if (mode === "get") return { name: "source_get", arguments: rest };
+      // A search is a list with words to find (05 §1); a search without them is no call of its.
+      if (mode === "search" && rest["q"] === undefined) return undefined;
+      if (mode === "list" && rest["q"] !== undefined) return undefined;
+      return mode === undefined || mode === "list" || mode === "search"
+        ? { name: "source_find", arguments: rest }
+        : undefined;
+    }
+    case "pending":
+      return {
+        name: params["id"] !== undefined ? "pending_show" : "pending_list",
+        arguments: params,
+      };
+    case "deletion_preview": {
+      const { kind, ...rest } = params;
+      if ("confirm" in params || (kind !== undefined && kind !== "privacy")) return undefined;
+      return { name: "deletion_preview", arguments: rest };
+    }
+    case "write": {
+      const ops = Array.isArray(params["ops"]) ? (params["ops"] as Record<string, unknown>[]) : [];
+      const undo = ops.filter((o) => o !== null && typeof o === "object" && "revert" in o);
+      if (undo.length > 0) {
+        // One op that undoes, and nothing an undo does not take: record_undo (05 §2).
+        const [op] = undo;
+        if (ops.length !== 1 || op === undefined) return undefined;
+        const { revert, intent: _, ...target } = op as Record<string, unknown>;
+        const { sv: __, ops: ___, ...rest } = params;
+        const r = (revert ?? {}) as Record<string, unknown>;
+        if (
+          "to" in r ||
+          Object.keys(target).some((k) => !["table", "row", "entity", "entity_key"].includes(k))
+        )
+          return undefined;
+        return { name: "record_undo", arguments: { ...rest, ...target, ...r } };
+      }
+      return writeCall(params);
+    }
+    case "resolve":
+      return { name: "pending_resolve", arguments: params };
+    case "schema_draft": {
+      const doc = params["document"] as Record<string, unknown> | null | undefined;
+      const creates =
+        doc === null || typeof doc !== "object" || (doc["base_version"] ?? null) === null;
+      return { name: creates ? "slot_create" : "slot_change", arguments: params };
+    }
+    case "delete":
+      return { name: "deletion_apply", arguments: params };
+    case "channels.list":
+      return { name: "channel_list", arguments: params };
+    case "channels.tables":
+      return { name: "channel_tables", arguments: params };
+    default:
+      return undefined;
+  }
+}
+
+/** Whether MCP takes this call: an operation it has, by a tool whose parameters say it. */
+export const mcpTakes = (operation: Operation, params: Params) =>
+  MCP_OPERATIONS.has(operation) && toolCall(operation, params) !== undefined;
 
 interface Sent {
   readonly status: number;
@@ -123,21 +271,6 @@ export async function mcpClient(
   return client;
 }
 
-const toolOf = (operation: Operation) => {
-  const tool =
-    TOOLS.find((t) => t.operation === operation) ??
-    TOOLS.find((t) => Object.values(t.routed ?? {}).includes(operation));
-  if (tool === undefined) throw new Error(`no tool for ${operation}`);
-  return tool.name;
-};
-
-/** An operation's parameters as its tool takes them: a preview is a mode of saveslot_sources. */
-const argumentsOf = (operation: Operation, params: Readonly<Record<string, unknown>>) => {
-  if (operation !== "deletion_preview") return params;
-  const { kind, sources, ...rest } = params;
-  return { ...rest, mode: "deletion_preview", deletion: { kind, sources } };
-};
-
 /** The contract's operations over MCP, on the service at `home()`. */
 export const mcpDriver =
   (home: () => Target, era: Era, obs: { readonly seen: readonly ToolResultSeen[] }): Driver =>
@@ -155,10 +288,12 @@ export const mcpDriver =
         last = r;
       });
       const before = obs.seen.length;
+      const call = toolCall(operation, params);
+      if (call === undefined) throw new Error(`no tool call for ${operation}`);
       const r = await client.callTool({
-        name: toolOf(operation),
+        name: call.name,
         arguments: {
-          ...argumentsOf(operation, params),
+          ...call.arguments,
           ...(o.task !== undefined ? { task: o.task } : {}),
           ...(o.idempotencyKey !== undefined ? { idempotency_key: o.idempotencyKey } : {}),
         },
@@ -167,8 +302,8 @@ export const mcpDriver =
       // This call's own result: exactly one more seen, of this tool, with these arguments. A
       // path that did not report would otherwise hand on the result of the call before.
       const seen = obs.seen.slice(before);
-      if (seen.length !== 1 || seen[0]?.tool !== toolOf(operation)) {
-        throw new Error(`${toolOf(operation)}: ${seen.length} results seen for one call`);
+      if (seen.length !== 1 || seen[0]?.tool !== call.name) {
+        throw new Error(`${call.name}: ${seen.length} results seen for one call`);
       }
       const content = seen[0].result as Record<string, unknown>;
       if (r.isError === true) {

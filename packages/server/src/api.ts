@@ -29,6 +29,7 @@ import {
   type CallEnd,
   type CallerResolver,
   type CallRecorder,
+  type ConfirmUrlOf,
   ContractError,
   type CursorKeys,
   callRecord,
@@ -107,6 +108,12 @@ export interface ApiContext {
    * (`unavailable`, `importing`), another import with `rate_limited` (`busy`).
    */
   readonly importing?: () => boolean;
+  /**
+   * The server mode: the address of the confirmation page for an item only the user in person may
+   * confirm, given in its detail and in a write receipt (05-surfaces «Confirmation page for the
+   * user in person»). Absent (the local mode): none.
+   */
+  readonly confirmUrl?: ConfirmUrlOf;
 }
 
 /** One MCP tool call, as the service saw it end. */
@@ -886,6 +893,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           onEffect: (e) => {
             effect = e;
           },
+          ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
         });
       });
       if (result === STREAMED) return;

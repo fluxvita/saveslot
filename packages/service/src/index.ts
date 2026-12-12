@@ -8,6 +8,7 @@ export * from "./callers.ts";
 export * from "./calls.ts";
 export { CHANNELS_PROVIDER } from "./channels.ts";
 export * from "./config-fingerprint.ts";
+export * from "./confirmations.ts";
 export * from "./contract-error.ts";
 export * from "./control-files.ts";
 export * from "./control-plane.ts";

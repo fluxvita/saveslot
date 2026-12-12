@@ -24,6 +24,7 @@ import {
   ContractError,
   callRecord,
   contractError,
+  itemNow,
   kernelCall,
   newCallId,
   type Principal,
@@ -59,7 +60,7 @@ import { BUDGET, budgetFor, plain } from "./budget.ts";
 import { instructionsFor } from "./instructions.ts";
 import { promptGet, promptList } from "./prompts.ts";
 import { renderError, renderResult } from "./render.ts";
-import { describe, mayCall, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
+import { describe, mayCall, notTaken, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
 
 /** How long a `server/discover` result may be cached (05 §11; 08-open-questions). */
 const DISCOVER_TTL_MS = 5 * 60_000;
@@ -200,17 +201,69 @@ const whereOf = (tenant: ServedTenant) => ({
   linked: tenant.linked?.(CHANNELS_PROVIDER) !== undefined,
 });
 
+/**
+ * What the text of a decision refused for needing the user in person says besides the error
+ * (05-surfaces §7 `insufficient_scope`): the item and the decision, the item's type, and in server
+ * mode the address of its confirmation page, for the item as it is now (looked up, not read: nothing
+ * is recorded as the connection's read); locally, nothing more
+ * (the text gives the command). For the text only: the error itself is the contract's. Nothing
+ * when the refusal is another, or the item cannot be read now.
+ */
+export async function inPersonOf(
+  { principal, ctx, tenant }: Pick<Caller, "principal" | "ctx" | "tenant">,
+  refused: ContractError,
+  params: Readonly<Record<string, unknown>> | undefined,
+): Promise<Record<string, unknown>> {
+  const id = params?.["id"];
+  const decision = params?.["decision"];
+  if (
+    refused.code !== "insufficient_scope" ||
+    refused.detail["required_scope"] !== "user_session" ||
+    typeof id !== "string" ||
+    typeof decision !== "string"
+  ) {
+    return {};
+  }
+  const said = { item: id, decision, local: ctx.confirmUrl === undefined };
+  try {
+    // Looked up, not read: the caller is not taken to have seen the item by a refusal's text.
+    const now = ctx.now();
+    const item = await itemNow({ tenant, principal, id, now });
+    if (item === undefined) return { in_person: said };
+    let url: string | undefined;
+    if (ctx.confirmUrl !== undefined && item.status === "open") {
+      try {
+        url = await ctx.confirmUrl({
+          tenant: tenant.tenant,
+          item: id,
+          itemVer: item.item_ver,
+          issuer: principal.actor,
+          now,
+        });
+      } catch (e) {
+        ctx.warn("confirm_url_failed", { error: e instanceof Error ? e.name : "unknown" });
+      }
+    }
+    return {
+      in_person: { ...said, type: item.type, ...(url !== undefined ? { confirm_url: url } : {}) },
+    };
+  } catch {
+    return { in_person: said };
+  }
+}
+
 /** Calls the tool's operation: the result, or the contract's error as an error result. */
 async function call(
   { principal, ctx, tenant, lost, closing, record }: Caller,
   tool: Tool,
   args: Readonly<Record<string, unknown>>,
 ): Promise<CallToolResult> {
-  let example: Readonly<Record<string, unknown>> | undefined;
   const t0 = performance.now();
-  let operation = tool.operation;
+  const operation = tool.operation;
   let effect: CallEffect | undefined;
   let refused: ContractError | undefined;
+  let paramOf: ((path: string) => string) | undefined;
+  let called: Readonly<Record<string, unknown>> | undefined;
   let outcome:
     | { readonly result: Record<string, unknown> }
     | { readonly error: Record<string, unknown> };
@@ -221,24 +274,16 @@ async function call(
     if (tenant.retryOnLost !== false) ctx.rateLimit?.take(tenant.tenant);
     // The forms a host sends before loading the schema, read as the schema has them (05 §2).
     const read = tool.read?.(args) ?? args;
-    operation = tool.operationFor?.(read) ?? operation;
-    // What MCP does not expose (05 §2) is refused here: the operation itself would take it.
-    const withheld =
-      Object.keys(read).find((k) => Object.hasOwn(tool.withheld, k)) ?? tool.refuse?.(read);
+    // What the tool does not take, what MCP does not expose (05 §2) among it, is refused here:
+    // the operation itself might take it.
+    const withheld = notTaken(tool, read);
     if (withheld !== undefined) {
       throw new ContractError("invalid_argument", "not a parameter of this tool", {
         reason: "malformed",
         param: withheld,
       });
     }
-    // As on HTTP, the key goes with the call, not in the parameters; an operation that takes
-    // none (a read) refuses it.
-    const routed = tool.route?.(read);
-    if (routed !== undefined) {
-      operation = routed.operation;
-      example = routed.example;
-    }
-    const { task, idempotency_key: idempotencyKey, ...params } = routed?.params ?? read;
+    const { task, idempotency_key: idempotencyKey, ...own } = read;
     for (const [param, v] of [
       ["task", task],
       ["idempotency_key", idempotencyKey],
@@ -250,6 +295,12 @@ async function call(
         });
       }
     }
+    // As on HTTP, the key goes with the call, not in the parameters; an operation that takes
+    // none (a read) refuses it. The tool's own parameters as its operation takes them (05 §1).
+    const contract = tool.toContract?.(own) ?? { params: own };
+    paramOf = contract.paramOf;
+    const params = contract.params;
+    called = params;
     // Within the result budget (05 §3): a read is kept to what fits, and recorded so.
     const budget = budgetFor(tool.name, BUDGET, operation);
     const run = async (body: Record<string, unknown>) =>
@@ -273,6 +324,7 @@ async function call(
         onEffect: (e) => {
           effect = e;
         },
+        ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
       })) as Record<string, unknown>;
     outcome = { result: budget.finish(plain(await run(params))) };
   } catch (e) {
@@ -284,17 +336,11 @@ async function call(
     }
     refused = contractError(e, ctx.warn, { tenant: tenant.tenant });
     if (closesConnection(refused)) closing.hit = true;
-    // Refused in a mode that is an operation of its own: that mode's call, not a list call.
-    outcome = {
-      error: withExample(
-        errorBody(refused),
-        example !== undefined ? { examples: [example] } : tool,
-      ),
-    };
+    outcome = { error: withExample(namedBack(errorBody(refused), paramOf), tool) };
   }
   // Its record (02-architecture §9 «调用记录»): one a tool call, the one answered.
   record?.(
-    operation === tool.operation ? tool : { ...tool, operation },
+    tool,
     t0,
     refused !== undefined
       ? { ok: false, error: refused }
@@ -313,9 +359,16 @@ async function call(
     ctx.warn("tool_result_observer_failed", {});
   }
   if ("error" in outcome) {
+    const inPerson =
+      refused !== undefined ? await inPersonOf({ principal, ctx, tenant }, refused, called) : {};
     return {
       isError: true,
-      content: [{ type: "text", text: renderError(outcome.error, new Date(ctx.now())) }],
+      content: [
+        {
+          type: "text",
+          text: renderError({ ...outcome.error, ...inPerson }, new Date(ctx.now())),
+        },
+      ],
     };
   }
   // The text only, inside the untrusted boundary (05 §3, §5): no structuredContent, whose
@@ -327,14 +380,23 @@ async function call(
         type: "text",
         text: renderResult(tool.name, outcome.result, new Date(ctx.now()), {
           scoped: principal.visibility.kind === "scoped",
-          schema: toolsFor(principal, whereOf(tenant)).some(
-            (t) => t.name === "saveslot_schema_draft",
-          ),
-          delete: toolsFor(principal, whereOf(tenant)).some((t) => t.name === "saveslot_delete"),
+          schema: toolsFor(principal, whereOf(tenant)).some((t) => t.scope === "saveslot.schema"),
+          delete: toolsFor(principal, whereOf(tenant)).some((t) => t.name === "deletion_apply"),
         }),
       },
     ],
   };
+}
+
+/** An error's parameter as the tool names it, when the operation named it by its own. */
+export function namedBack(
+  error: Record<string, unknown>,
+  paramOf: ((path: string) => string) | undefined,
+): Record<string, unknown> {
+  const param = error["param"];
+  if (paramOf === undefined || typeof param !== "string") return error;
+  const named = paramOf(param);
+  return named === param ? error : { ...error, param: named };
 }
 
 /**
@@ -487,7 +549,7 @@ export function handleMcp(
         // The whole request refused: each call of it the credential may not make has its record.
         // A call of it that would have been let through did not happen, and has none.
         const t0 = performance.now();
-        // A `saveslot_resolve` names the scope its item needs (operations.ts `resolveScopeNeeded`).
+        // A `pending_resolve` names the scope its item needs (operations.ts `resolveScopeNeeded`).
         // Only the first refused call's item is looked up, as only it names the challenge: a
         // refused request takes no token from the rate limiter, so a batch of refused calls must
         // not cost a lookup each. The other calls' records keep the tool's own scope.
@@ -495,7 +557,7 @@ export function handleMcp(
         const scope =
           first === undefined
             ? undefined
-            : first.tool.name === "saveslot_resolve"
+            : first.tool.name === "pending_resolve"
               ? await resolved.use((tenant) =>
                   resolveScopeNeeded({
                     tenant,

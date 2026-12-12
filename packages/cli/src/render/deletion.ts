@@ -318,7 +318,7 @@ const totalsLine = (r: R): Line =>
 
 /**
  * The preview (06 §5.3), totals first; with `handle`, the line that says how to carry it out with
- * its `dc_` (`saveslot delete preview`).
+ * its `dc_` (`saveslot deletion preview`).
  */
 export function deletionPreview(p: DeletionPreviewResult, o: { handle: boolean }): Line[] {
   const r = p as unknown as R;
@@ -329,7 +329,7 @@ export function deletionPreview(p: DeletionPreviewResult, o: { handle: boolean }
   out.push(...sections(r, false), ...warningsAndNotices(p));
   if (o.handle) {
     out.push(
-      t`To delete: saveslot delete apply ${confirmHandle(String(r["confirm"] ?? ""))} (valid until ${time(String(r["confirm_expires_at"] ?? ""))})`,
+      t`To delete: saveslot deletion apply ${confirmHandle(String(r["confirm"] ?? ""))} (valid until ${time(String(r["confirm_expires_at"] ?? ""))})`,
     );
   }
   return out;
@@ -374,7 +374,7 @@ export function deleteReceipt(d: DeleteResult): Line[] {
     t`Deleted: ${idOf(del["id"])} (${op(r["seq"])}) · its grace period ends ${time(String(del["expires_at"] ?? ""))}`,
   );
   out.push(
-    t`It can be cancelled until ${time(String(del["expires_at"] ?? ""))}: saveslot delete cancel ${idOf(del["id"])}`,
+    t`It can be cancelled until ${time(String(del["expires_at"] ?? ""))}: saveslot deletion cancel ${idOf(del["id"])}`,
   );
   out.push(
     t`Deleted ${sources(totalOf(r, "sources"))}; ${rows(totalOf(r, "rows"))} affected; ${derived(totalOf(r, "derived"))} recomputed`,
@@ -404,7 +404,7 @@ export function deleteReceipt(d: DeleteResult): Line[] {
 }
 
 /**
- * The receipt of `saveslot delete cancel` (06 §4.6, §5.3; 04-contract-types `ResolveResult.cancelled`):
+ * The receipt of `saveslot deletion cancel` (06 §4.6, §5.3; 04-contract-types `ResolveResult.cancelled`):
  * the deletion cancelled, each row with its new `ver` or that it no longer exists, the writes pending
  * again as before the deletion, the items put back undecided, the derived values recomputed. A
  * repeated request's receipt is rebuilt from the log and does not list the writes or derived values.
