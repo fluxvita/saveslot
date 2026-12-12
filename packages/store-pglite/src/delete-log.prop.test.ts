@@ -2958,6 +2958,78 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     );
   }
 
+  it.runIf(isState)(
+    "a write of a field the missed deletion did not change, where it left no value: not a candidate, refused for the required field it leaves without a value (fixed sample)",
+    async () => {
+      // The deletion property's counterexample (seed 20261127): 1 from 10-01 (#10); a revoke over
+      // 11-01..11-07 (#20); 5 over 11-03..11-05 (#30), undone (#40); the revoke undone (#50); 6 over
+      // 11-01..11-03 (#60); #50 undone (#70). Deleting S10 leaves nothing before 11-01. A write of
+      // f3 over 09-01..11-01 with #10's version: f3 was empty there before the deletion and has no
+      // value after it; the deletion changed existence there, not f3's value (09-references
+      // «Conflict criteria», "The interval of L"): no conflict with it (the reference evaluator
+      // applies the write). Writing f3 alone where the entity has no value leaves f2, required,
+      // without one: refused (`validation_failed`), a check on the request the reference does not
+      // model; not a candidate.
+      const before = refused["stale validation_failed write"] ?? 0;
+      const at = (from: string, to?: string) => ({
+        valid: {
+          from: { mode: "given", value: from },
+          to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+        },
+      });
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            ...at("2026-10-01"),
+            fields: { f2: { value: "1", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "revoke",
+            op: 20,
+            event: 21,
+            seen: 10,
+            ...at("2026-11-01", "2026-11-07"),
+            validSources: ["S20"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 20,
+            ...at("2026-11-03", "2026-11-05"),
+            fields: { f2: { value: "5", sources: ["S30"] } },
+            acknowledge: ["overwrite"],
+          },
+          { kind: "undo", op: 40, event: 41, target: 30, seen: 30, acknowledge: ["overwrite"] },
+          { kind: "undo", op: 50, event: 51, target: 20, seen: 40, acknowledge: ["overwrite"] },
+          {
+            kind: "write",
+            op: 60,
+            event: 61,
+            seen: 50,
+            ...at("2026-11-01", "2026-11-03"),
+            fields: { f2: { value: "6", sources: ["S60"] } },
+            acknowledge: ["overwrite"],
+          },
+          { kind: "undo", op: 70, event: 71, target: 50 },
+        ] as unknown as Op[],
+        [],
+        [0],
+        0,
+        [{ ver: 0, fields: ["f3"], value: "1", from: "2026-09-01", to: "2026-11-01" }],
+      );
+      expect({ sent, refused: refused["stale validation_failed write"] ?? 0 }).toEqual({
+        sent: [],
+        refused: before + 1,
+      });
+    },
+  );
+
   // Event table: on a state table the write is refused before it is judged, its row restated by
   // the pending deletion (07-scope-v1 §3.4); the criterion of currency is the same.
   it.runIf(!isState)(
