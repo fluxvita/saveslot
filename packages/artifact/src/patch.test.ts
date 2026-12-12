@@ -87,6 +87,11 @@ describe("applyPatch", () => {
     ],
     ["add without a value", [{ op: "add", path: "/x" }], { path: "/patch/0", code: "malformed" }],
     [
+      "from on an operation other than move, though it is no pointer",
+      [{ op: "remove", path: "/title", from: "not a pointer" }],
+      { path: "/patch/0", code: "malformed" },
+    ],
+    [
       "a path that is no pointer",
       [{ op: "remove", path: "blocks/0" }],
       { path: "/patch/0", code: "malformed" },
