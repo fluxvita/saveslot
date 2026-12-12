@@ -8,6 +8,7 @@
     { "path": "packages/store-pglite" },
     { "path": "packages/store-postgres" },
     { "path": "packages/contract" },
+    { "path": "packages/artifact" },
     { "path": "packages/service" },
     { "path": "packages/server" },
     { "path": "packages/daemon" },

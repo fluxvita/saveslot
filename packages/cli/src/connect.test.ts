@@ -834,6 +834,11 @@ describe("parseScopes and shellWord", () => {
     expect(parseScopes(["saveslot.read,saveslot.read"])).toEqual(["saveslot.read"]);
   });
 
+  it("parseScopes: saveslot.artifact is no scope this version issues, in any form", () => {
+    for (const given of [["artifact"], ["read,artifact"], ["+artifact"], ["saveslot.artifact"]])
+      expect(() => parseScopes(given), given.join(" ")).toThrow(TEXTS.scopeUnknown);
+  });
+
   it("shellWord: a shell reads back exactly what was quoted", () => {
     const words = [
       "plain",

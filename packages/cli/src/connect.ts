@@ -17,6 +17,7 @@ import {
   type ConnectionsIssueResult,
   createClient,
   type Destination,
+  ISSUABLE_SCOPES,
   SCOPES,
   type Scope,
   SELFCHECK_TASK,
@@ -114,7 +115,8 @@ export const writes = (scopes: readonly Scope[] | undefined): boolean =>
 /** A scope as the command line names it, with or without `saveslot.`; undefined if none. */
 function scopeNamed(s: string): Scope | undefined {
   const full = s.startsWith("saveslot.") ? s : `saveslot.${s}`;
-  return (SCOPES as readonly string[]).includes(full) ? (full as Scope) : undefined;
+  // The scopes this version issues: one it knows but does not issue is no scope here either.
+  return (ISSUABLE_SCOPES as readonly string[]).includes(full) ? (full as Scope) : undefined;
 }
 
 /**

@@ -1,4 +1,4 @@
-// A store of storage format 5 made of one of format 6, for the tests of the step from 5 to 6
+// A store of storage format 5 made of one of the kernel's format (by way of format 6, ./format-6.fixture.ts), for the tests of the step from 5 to 6
 // (store-pglite format-6-upgrade.test.ts and format-6-log-tables.test.ts, store-postgres
 // upgrade.test.ts). There is no code of format 5 left to make such a store. Format 5's DDL is
 // format 6's minus exactly: the kernel's indexes on the base tables and their version tables
@@ -9,6 +9,7 @@
 
 import { META_KEYS } from "../store/format-v1.ts";
 import type { Tx } from "../store/ports.ts";
+import { toFormat6InTx } from "./format-6.fixture.ts";
 
 const T = 'TEXT COLLATE "C"';
 
@@ -55,11 +56,12 @@ const FORMAT_5_LOG = [
 ] as const;
 
 /**
- * Takes the store in `tx`, of format 6, back to the shape of format 5. `DROP COLUMN` leaves a
+ * Takes the store in `tx`, of the kernel's format, back to the shape of format 5 (first to 6). `DROP COLUMN` leaves a
  * dropped attribute behind, so a column added again has an `ordinal_position` one more than on a
  * real store of format 5: compare column names in order, not positions.
  */
 export async function toFormat5InTx(tx: Tx): Promise<void> {
+  await toFormat6InTx(tx);
   const idx = await tx.query<{ i: string }>(
     `SELECT indexname AS i FROM pg_indexes
       WHERE schemaname = 'public' AND tablename LIKE 't\\_%' AND indexname LIKE '%\\_\\_i\\_%'`,

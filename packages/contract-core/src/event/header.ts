@@ -358,9 +358,9 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "tenant.genesis": [1],
   "tenant.restored": [1],
   "tenant.imported": [1],
-  "principal.registered": [1],
+  "principal.registered": [1, 2],
   "principal.renamed": [1],
-  "principal.scope_changed": [2],
+  "principal.scope_changed": [2, 3],
   "principal.revoked": [1, 2],
   "slot.policy_set": [1, 2, 3],
   "slot.removed": [1],
@@ -441,6 +441,11 @@ export const EVENT_FORMAT_VERSIONS: readonly Readonly<
     "item.refreshed": [2],
     "deletion.confirmed": [2],
     "deletion.executed": [2],
+  },
+  // 3: what Artifacts add (§5.3 «Versions»): a connection with `saveslot.artifact`.
+  {
+    "principal.registered": [2],
+    "principal.scope_changed": [3],
   },
 ];
 

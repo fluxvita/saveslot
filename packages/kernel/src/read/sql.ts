@@ -29,7 +29,7 @@ import type {
   SlotId,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import type { ReadEntry, ReadRow, ReadValid } from "../audit/index.ts";
+import type { ReadEntry, ReadOrigin, ReadRow, ReadValid } from "../audit/index.ts";
 import {
   canonical,
   get,
@@ -119,6 +119,12 @@ export interface SqlInput {
    * them outside the transaction: 04-contract «读外部只读表»).
    */
   readonly linked?: ReadonlyMap<string, LinkedSqlFetch>;
+  /**
+   * The read origin, recorded on the read (12-artifacts/03-evaluation «Read records and read
+   * origin»). Given by the service only: no parameter of the contract's `sql` carries it, so a
+   * caller that brings one is refused with the other unknown keys.
+   */
+  readonly origin?: ReadOrigin;
 }
 
 /** A linked table the statement reads, and the range to ask its provider for. */
@@ -766,6 +772,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
     // A linked table read is recorded at table level, with the rows fetched (decision §3).
     coarse: [...recorded.coarse, ...[...(input.linked?.keys() ?? [])].map((id) => id as TableId)],
     ...(linked.length > 0 ? { fetchedRows: linked.reduce((n, l) => n + l.fetchedRows, 0) } : {}),
+    ...(input.origin !== undefined ? { origin: input.origin } : {}),
     // `sql` is no read of a row's version for the fallback, only of the slot's `sv`.
     lastRead: slotsRead.map(([slot, s]) => ({
       kind: "sv" as const,
@@ -901,4 +908,68 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
         : {}),
     };
   });
+}
+
+// --- analysis for the service -------------------------------------------------------------------
+
+/** What a statement resolves to (`analyzeSqlInTx`): table and field IDs, each once, in order. */
+export interface SqlNames {
+  readonly tables: readonly { readonly slot: SlotId; readonly table: TableId }[];
+  readonly fields: readonly {
+    readonly slot: SlotId;
+    readonly table: TableId;
+    readonly field: FieldId;
+  }[];
+}
+
+/**
+ * SQL analysis (02-architecture §4 «Contract operations and internal operations», `analyzeSql`):
+ * one restricted statement checked and bound as `sql` binds it, against what `visibility` sees
+ * and the names of the last 10 schema versions, and the table and field IDs its names resolve to.
+ * It is not executed and no read is recorded. The service works out an Artifact's
+ * `affected_artifacts` from it (12-artifacts/04-lifecycle §5).
+ *
+ * The check is `sql`'s whole front end: names are resolved in the same pass that infers types, so
+ * a statement whose types no longer agree is refused here too, as `sql` refuses it.
+ * `paramCount`: how many positional parameters the caller will give, as `sql`'s `params`.
+ */
+export async function analyzeSqlInTx(
+  tx: ReadTx,
+  input: { readonly sql: string; readonly paramCount: number; readonly visibility: Visibility },
+): Promise<SqlNames> {
+  const visible = await visibleSlots(tx, input.visibility);
+  const former = await formerNamesOf(tx, visible);
+  const slots: SqlSlot[] = visible.map((s) => ({
+    slot: s.slot,
+    name: s.name,
+    timezone: s.timezone,
+    sv: s.sv,
+    tables: s.tables,
+    ...(former.has(s.slot) ? { formerNames: former.get(s.slot) as FormerNames } : {}),
+  }));
+  const checked = checkSql({
+    sql: input.sql,
+    // Only their number: `checkSql` types a parameter by where it is used, never by its value
+    // (`SqlInput.params`), so `null`s bind as the caller's values will. Were it ever to type one by
+    // its value, the analysis could differ from a real call.
+    params: Array.from({ length: input.paramCount }, () => null),
+    slots,
+    context: "S",
+  });
+  if (!checked.ok) throw refused(checked.error);
+  const { analysis } = checked;
+  const tables = new Map<string, { slot: SlotId; table: TableId }>();
+  for (const t of analysis.tables.values())
+    tables.set(`${t.slot}\u0000${t.table}`, { slot: t.slot as SlotId, table: t.table });
+  const fields = new Map<string, { slot: SlotId; table: TableId; field: FieldId }>();
+  for (const c of analysis.resolved.values())
+    if (c.kind === "field")
+      fields.set(`${c.slot}\u0000${c.table}\u0000${c.field}`, {
+        slot: c.slot as SlotId,
+        table: c.table,
+        field: c.field,
+      });
+  const ordered = <T>(m: Map<string, T>): T[] =>
+    [...m.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v);
+  return { tables: ordered(tables), fields: ordered(fields) };
 }

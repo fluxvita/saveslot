@@ -537,6 +537,24 @@ describe("reads (06 §4.8)", () => {
     );
   });
 
+  it("a read made for an Artifact says which one and which revision; a trial run is marked", () => {
+    const r = {
+      ...READS,
+      reads: [
+        { ...READS.reads[1], task: undefined, origin: { artifact: "ar_7C2E4KWKRM296X61", rev: 3 } },
+        {
+          ...READS.reads[1],
+          task: undefined,
+          origin: { artifact: "ar_7C2E4KWKRM296X61", rev: 0, trial: true },
+        },
+      ],
+    } as never;
+    expect(render(readsList(r), terminal).split("\n").slice(1)).toEqual([
+      "2026-11-10T13:04:00.000Z  「MacBook · Codex」  query  health.runs (sv 1)  rows health.runs r_4KWKRM296X61WJ89DY5XJNVA4P #12 (of 3)  for Artifact ar_7C2E4KWKRM296X61 revision 3",
+      "2026-11-10T13:04:00.000Z  「MacBook · Codex」  query  health.runs (sv 1)  rows health.runs r_4KWKRM296X61WJ89DY5XJNVA4P #12 (of 3)  for Artifact ar_7C2E4KWKRM296X61 revision 0 (trial run)",
+    ]);
+  });
+
   it("a task that only says it is the self-check is not marked", () => {
     const r = { ...READS, reads: [{ ...READS.reads[0], selfcheck: undefined }] } as never;
     expect(render(readsList(r), terminal)).not.toContain("self-check (saveslot connect)");
