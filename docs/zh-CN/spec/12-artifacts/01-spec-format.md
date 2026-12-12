@@ -30,6 +30,7 @@ interface ArtifactSpec {
 - **纯文本**：Spec 里所有给人看的字符串（标题、说明、标签、区块文字）都是纯文本，不是 Markdown，不解释 HTML。
 - **字符串必须已是 NFC**：Spec 里任何一个字符串（键与值），解码之后（`\u` 转义还原之后）不是 Unicode NFC 的，校验拒绝（`malformed`，`path` 指到这个字符串）。服务端不替调用方规范化：规范化会改掉调用方写的字符串，按原文存的文本也就得重新序列化；只对 JSON 文本做规范化，又碰不到写成转义的字符。
 - **同一个对象里键出现两次**：存下收到的 JSON 文本时（HTTP），其中某个对象有重复的键，校验拒绝（`malformed`，`path` 指到这个对象）。经其他渠道送来的 Spec 已经解析过，不存在这个问题。
+- **至多嵌套 32 层**：对象与数组至多嵌套 32 层，Spec 本身算第一层（合法的 Spec 大约 6 层）。更深的对象或数组，校验拒绝（`malformed`，`path` 指到到达上限的那一处），不论 Spec 是以文本送来还是已经解析过。JSON Patch 里的 `value` 同样受这个上限（`malformed`，`path` 是 `"/patch/<n>"`）。
 
 ## 2. 不接受的东西
 
@@ -131,8 +132,8 @@ type QueryArg =
 |---|---|
 | `malformed` | 不是合法 JSON，值的类型不对，或字符串解码之后不是 NFC（§1） |
 | `out_of_bounds` | 个数、长度、大小超限（带 `max`） |
-| `duplicate_name` | 区块 ID、选项值重复；名字不符合写法时也用它，`reason: "name"` |
-| `unknown_reference` | 区块引用了不存在的查询（含正文里 `{{查询名.列名}}` 的查询名）；`args` 引用了不存在的参数，或 `part` 与参数种类不符 |
+| `duplicate_name` | 区块 ID、选项值重复；声明的名字（参数名、查询名、区块 ID）不符合写法时也用它，`reason: "name"` |
+| `unknown_reference` | 区块引用了不存在的查询（含正文里 `{{查询名.列名}}` 的查询名，以及不符合名字写法的 `query`、`based_on` 项：它不指向任何查询）；`args` 引用了不存在的参数，或 `part` 与参数种类不符 |
 | `untrusted_marker` | 残留的不可信边界标记 |
 
 **新增的明细码**：
