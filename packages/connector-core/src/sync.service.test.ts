@@ -1309,7 +1309,7 @@ describe("a record the slot refuses", () => {
 });
 
 describe("a deletion whose row's history cannot be read", () => {
-  /** n1 and n2 synced, then both deleted at the source, after `before` (given n1's row). */
+  /** n1 and n2 synced, then both deleted at the source, after `before` (given n1's row); with the source's token. */
   async function deleteBoth(before: (n1row: string) => Promise<void>) {
     const { sourceAccount, token } = await source();
     const slot = await userSlot();
@@ -1320,7 +1320,7 @@ describe("a deletion whose row's history cannot be read", () => {
     await before(String(n1?.row));
     await write(core, token, [revokeOp("n1"), revokeOp("n2")]);
     await core.idle();
-    return { slot, sub, n1 };
+    return { slot, sub, n1, token };
   }
   /** n1's row, as the sync holds it, is `row`: the service itself answers a read of its history. */
   const mappedTo = (row: string) => async () => {
@@ -1342,6 +1342,28 @@ describe("a deletion whose row's history cannot be read", () => {
       const { slot, sub } = await deleteBoth(mappedTo(row));
       // Not revoked at the version the sync holds: n1's row stays, n2's is taken away.
       expect(revokes.map((r) => r.row)).not.toContain(row);
+      expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+      expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+        behind: 0,
+        skipped: 1,
+        lastError: null,
+      });
+      expect((await core.skipped("acc_ada", sub.id)).map((k) => [k.recordKey, k.code])).toEqual([
+        ['["n1"]', code],
+      ]);
+    });
+
+    it(`writes nothing back when the source makes the key again after its row ${name}`, async () => {
+      const { slot, sub, token } = await deleteBoth(mappedTo(row));
+      sent.length = 0;
+      revokes.length = 0;
+      await write(core, token, [nightOp("n1", { minutes: 450 })]);
+      await core.idle();
+      // The record made again is a new one, and the row the sync holds stands for the deleted one:
+      // its history is read again, refused again, and the record set aside again. As after a
+      // revoke that succeeded, nothing of it is written into the slot.
+      expect(revokes).toEqual([]);
+      expect(sent).toEqual([]);
       expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
       expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
         behind: 0,
