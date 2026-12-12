@@ -56,6 +56,25 @@ describe("the catalog's list with no slot: the credential's next step (golden)",
     expect(fixed(renderStrict("saveslot_catalog", empty, NOW, who))).toContain(slotList([], who));
   });
 
+  it("a linked table in the list: marked linked and read-only, not base", () => {
+    const list = sample("catalog-list");
+    const slots = list["slots"] as R[];
+    const first = slots[0] as R;
+    const linked = {
+      table: "sleep",
+      kind: "linked",
+      description: "nights, from the watch",
+      provider: "channels",
+    };
+    const withLinked = {
+      ...list,
+      slots: [{ ...first, tables: [...(first["tables"] as R[]), linked] }, ...slots.slice(1)],
+    };
+    const out = fixed(renderStrict("saveslot_catalog", withLinked, NOW));
+    expect(out).toContain("  sleep (linked · read-only) ");
+    expect(out).not.toContain("sleep (base)");
+  });
+
   it("with slots, the credential changes nothing; with no credential given, the bare fact", () => {
     const list = sample("catalog-list");
     expect(fixed(renderStrict("saveslot_catalog", list, NOW, CREDENTIALS["schema"]))).toBe(
