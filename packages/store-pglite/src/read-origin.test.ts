@@ -190,8 +190,8 @@ describe("the step from storage format 6 to 7", () => {
       await sql(s, ctx(), SELECT);
       const before = await sqlReads(s);
       await s.write((tx) => toFormat6InTx(tx));
-      expect(await formatOf(s)).toBe(6);
-      expect(await originColumn(s)).toEqual([]);
+      // The store is closed at once: a backend checks the format at each transaction, and this
+      // one is no longer of its format.
       await s.close();
 
       // Opened by the kernel's backend: the step runs.
