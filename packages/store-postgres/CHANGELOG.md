@@ -1,5 +1,100 @@
 # @fluxvita/saveslot-store-postgres
 
+## 0.4.0
+
+### Minor Changes
+
+- 6bd1df2: Server mode: a short break of the control database's connection no longer stops the server at once. The server cuts every tenant connection it has open, so that it writes to no tenant while it holds no lock, and takes no new work (`/health` `starting` with `reason: "control_database_lost"`, `/ready` 503, `/v1` requests `unavailable` (`starting`)); a request that was writing gets a retryable error. It reconnects for 30 seconds at most, each try bounded by the time left, takes the "server is running" lock shared again and compares the server generation with the one it kept, then serves on (`control_database_reconnected`). Not back within 30 seconds, another session holding the lock alone, or the generation changed: it gives up (`control_database_given_up`, with why) and exits 7 as before.
+  
+  The server generation is a new row of `control_meta` (`server_generation`), added by control format 4 (the step 3 → 4) and raised each time a session gets the lock alone: `server start` when it gets it alone, `server restore`, `server init` when it gets it alone. A version before this one refuses a control database of format 4. `raiseServerGeneration`, `serverGeneration`, `TenantPool.severAll` and an optional `TenantStore.sever` are added.
+- e258c51: Writing by `entity_key` no longer reads every entity of the table. Locating the entity that holds a key, and the `existing_keys` and `similar_keys` a receipt lists, now read a new kernel table of storage format 6, `entity_keys`: one row per entity of a state table that declares `entity_key`, with its key as the store holds it and where it was last written, indexed for a lookup by key and for the latest written keys. The answers are the same as before, in content and order: a key field a pending deletion lists still has no value, an entity none of whose key fields can be read is still left out of the keys listed, and an entity with no cell still comes last.
+  
+  `apply` keeps the table with `row_origins`; a switch recomputes where each entity was last written (and a rebuilt table's keys in the new version's shape); a removed slot's rows go with its tables. The key values are content: the table is listed among the plaintext residue and the tables the residue clean-up rewrites. Opening a store of format 5 builds the table and fills it in the upgrade to format 6, from `row_origins` and the stored key blocks, retired tables included; replay from an empty store gives the same rows.
+- 303b0f7: The log's own tables are stored more compactly from storage format 6: `events` and `content` become `log_events` and `log_content`, an event header hash and a block checksum stored as 32 bytes instead of 64 hex characters, so a local home takes less space a row. A hash or checksum that is not 64 lowercase hex characters (only from damage or an old defect) is kept as its text in a column beside, never decoded: export writes the same bytes and `verify` reports the same as before. A tombstone clears both columns with the value.
+  
+  The upgrade of a format 5 store rewrites the log's tables and, in the same transaction, proves that nothing the log says changed: an event-by-event digest of the old and new tables, the whole `verify` of each with equal results (mismatches the store already had are carried over as they were), and every block a pending deletion lists still unreadable. It takes time in proportion to the log's size. The old tables are dropped in the same step in both modes. When the proof fails, the upgrade fails with `upgrade_failed`, the store stays at format 5, and the error carries what differed and at which event, without an SQLSTATE: `PgliteStoreError.mismatch` and `PostgresStoreError.mismatch` (`{ class, seq }`), the PostgreSQL backend's `upgrade_failed` event and the local service's log with `mismatch` and `seq`. Kernel: `UpgradeStepError` has `mismatch`; `hashText`, `hashParams` and `storedAsBytes` are exported; the backends' test option `formatUpgrade` takes `UpgradeStepSpec` (`upgradeStepOf`).
+- 1793a55: The residue clean-up after a physical deletion can now be run and followed. The kernel's `runResidueCleanUp` cleans up the tombstones after the residue progress and moves the progress to the last of them only when the clean-up is done; not done, it is kept with its reason (and, for a wait that ran out, what held it) and tried again after a back-off of one minute, doubling, at most an hour, which `residueStatus` reads. The service's `cleanUpResidue` runs it and logs `residue_cleanup_not_done`. `purgeResidue` takes a `signal`: aborted, the step running finishes and the outcome is `stopped`. Both backends now clear the affected tables' statistics (`pg_clear_attribute_stats`) before `ANALYZE`, so that a table a deletion emptied keeps no old statistics. With a grant missing on PostgreSQL, no clean-up is done in place, and the documentation no longer says a rebuild takes its place.
+  
+  Two changes to types `@fluxvita/saveslot-store-postgres` exports since 0.3.0, not compatible: `ResidueMode`, when the clean-up cannot be done in place, is now `{ inPlace: false, missing }` instead of `{ rebuild: true, missing }` (the type moved to the kernel's storage port, and store-postgres exports it still); test `mode !== "in_place"` or `mode.inPlace === false`, not `mode.rebuild`. A clean-up asked while another runs on the same store now throws `PurgeRunningError` (code `purge_running`, from the kernel) instead of a plain `Error`; catch it by its class or its code. A clean-up on a store whose `residueMode` is not in place is now refused at its start with `PurgePermissionError`, step `grants`, `missing` listing what is missing, before any table is rewritten.
+- 1c95901: The residue clean-up after a physical deletion (`purgeResidue`) no longer reports done while deleted rows may still be in the database's files. On PostgreSQL it waits, before the tables are rewritten and again before `pg_statistic` is, until nothing that can still see the deleted rows is left: a transaction with an ID or a prepared transaction of any database, a snapshot of the same database, or a replication slot of any database, read by transaction ID from `pg_stat_activity`, `pg_prepared_xacts` and `pg_replication_slots`. It no longer reads anything the server says in words, so it works the same whatever language the server reports in, and a rewrite or `ANALYZE` PostgreSQL skips for want of a grant now throws `purge_permission` instead of going unnoticed. `PurgeOutcome`'s `dead_not_removable` is gone; `snapshot_timeout` now names the holders still keeping the wait (`holders`: a session's database and pid, a prepared transaction's database and GID, a slot's name and database, and when it began where the role can read it), and not done may also be `horizon_unreadable`, naming the view that could not be read and its SQLSTATE. PGlite drops its final check, which nothing there could fail.
+- 8262c91: The tenant storage format is 6. A store written by 0.1.0 to 0.3.x (format 5) is upgraded in place when this version first opens it: the kernel builds indexes from each table's schema (the time field of an event table, each group of duplicate keys, each reference field, the stretch end of a state table, and the record interval of version tables; a text value indexed by its SHA-256 through the function `saveslot_text_sha256` it creates), and timeless tables get a column `last_ver` for their default order. The wait grows with the data; local mode backs up first. Once upgraded, versions before 0.4.0 refuse the store when they open it, changing nothing: going back means putting back the backup made before the upgrade. Kernel: `STORAGE_FORMAT_VERSION` is 6; `UPGRADE_STEPS` holds the step from 5 to 6; `upgradePath` takes its steps explicitly; `physicalDefinitions` is exported.
+- 6c39241: A storage format upgrade step (`UpgradeStep`) is a function given the step's transaction and the backend it runs on, `{ from, run(tx, ctx) }`, instead of a script of statements. Its transaction (`UpgradeTx`) sends one statement a call, by the extended query protocol; a statement controlling the transaction or the session is refused before it is sent (`refusedStatement`), and a change of transaction is found after each statement; either fails the step (`upgrade_failed`, with no SQLSTATE: `UpgradeStepError`). New exports: `UpgradeTx`, `UpgradeContext`, `UpgradeBackend`, `SqlUpgradeStep`, `sqlStep`, `runUpgradeStep`, `guardedTx`, `refusedStatement`, `UpgradeStepError`; `transactionControl` is removed. The backends' test option `formatUpgrade.steps` takes steps as lists of statements (`SqlUpgradeStep`). In local mode an upgrade failure carries a SQLSTATE only when the database refused the step.
+
+### Patch Changes
+
+- ffedb5c: Server mode: dropping an import's staging database, or the database an import replaced, no longer goes ahead on a decision a `server restore` may have overturned. Just before the drop, the tenant directory is read again on the control database connection it was first read on: if that connection broke meanwhile, or the directory names the database again, nothing is dropped (`discard_deferred`), the record is kept and the next opening tries again. A restore during a break of the server's control database connection could otherwise have had the tenant's restored database dropped.
+- 7302fc2: On PostgreSQL, a statement of the residue clean-up after a physical deletion (`purgeResidue`) now waits for its locks at most 5 seconds. Before, a `VACUUM FULL` behind another process's read of the same table waited for as long as that read lasted, and every read and write of that tenant in this process waited behind it. A statement that runs out of time leaves the clean-up not done, a new `PurgeOutcome` `{ ok: false, why: "lock_timeout", step }`, to be tried again like a wait that ran out.
+- e4e9e08: The residue clean-up runs `pg_switch_wal()`, and checks its grant, on the cell's maintenance database (the one `SAVESLOT_CELL_DATABASE_URL` names): a tenant's database is made from `template0`, which a grant made elsewhere does not reach, so the grant given in the guide never served a tenant and every in-place clean-up was refused. All four grants are now given once for the instance. `saveslot server start` checks them once and logs `residue_cleanup_unavailable` naming any missing, and the not-done line names where to grant `pg_switch_wal()`. `saveslot server restore` refuses a tenant's database put back without UTF8 and the builtin `C.UTF-8` locale with exit code 5 and the `CREATE DATABASE` that makes it as saveslot does, where it threw before.
+- Updated dependencies [aba4a01]
+- Updated dependencies [c800c9a]
+- Updated dependencies [3e781dc]
+- Updated dependencies [c97788f]
+- Updated dependencies [50a8ef7]
+- Updated dependencies [76c472b]
+- Updated dependencies [0e88439]
+- Updated dependencies [5beeba0]
+- Updated dependencies [203e9c1]
+- Updated dependencies [8e0eb8d]
+- Updated dependencies [1cedb91]
+- Updated dependencies [326df3a]
+- Updated dependencies [bbb04a6]
+- Updated dependencies [6bd1df2]
+- Updated dependencies [7cf1406]
+- Updated dependencies [e114473]
+- Updated dependencies [fe4b46d]
+- Updated dependencies [50a8ef7]
+- Updated dependencies [50a8ef7]
+- Updated dependencies [5575f1b]
+- Updated dependencies [89217a5]
+- Updated dependencies [f531e91]
+- Updated dependencies [50a8ef7]
+- Updated dependencies [ec3ee09]
+- Updated dependencies [38b1395]
+- Updated dependencies [e258c51]
+- Updated dependencies [50a8ef7]
+- Updated dependencies [74a9df2]
+- Updated dependencies [8c748b6]
+- Updated dependencies [3383f4a]
+- Updated dependencies [470508d]
+- Updated dependencies [f8a1333]
+- Updated dependencies [8a1c8d7]
+- Updated dependencies [8a1c8d7]
+- Updated dependencies [8a1c8d7]
+- Updated dependencies [303b0f7]
+- Updated dependencies [f29f0a8]
+- Updated dependencies [aa10b23]
+- Updated dependencies [703c8d8]
+- Updated dependencies [80165e7]
+- Updated dependencies [83c18b3]
+- Updated dependencies [0dc84dd]
+- Updated dependencies [7302fc2]
+- Updated dependencies [1793a55]
+- Updated dependencies [1c95901]
+- Updated dependencies [50ff83c]
+- Updated dependencies [cc5d31d]
+- Updated dependencies [1df5435]
+- Updated dependencies [3d8622f]
+- Updated dependencies [a7d2a63]
+- Updated dependencies [75ffcc6]
+- Updated dependencies [fbb7a5f]
+- Updated dependencies [b8c6865]
+- Updated dependencies [b8e949b]
+- Updated dependencies [77966d2]
+- Updated dependencies [8262c91]
+- Updated dependencies [8dacc53]
+- Updated dependencies [8dacc53]
+- Updated dependencies [8dacc53]
+- Updated dependencies [ee88b4c]
+- Updated dependencies [0de0818]
+- Updated dependencies [6c39241]
+- Updated dependencies [cddfe1d]
+- Updated dependencies [50a8ef7]
+- Updated dependencies [e44f2b5]
+- Updated dependencies [9b96a8f]
+- Updated dependencies [63c534b]
+- Updated dependencies [2d4483e]
+  - @fluxvita/saveslot-kernel@0.4.0
+
 ## 0.4.0-rc.1
 
 ### Patch Changes

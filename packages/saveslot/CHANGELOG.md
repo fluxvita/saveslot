@@ -1,5 +1,68 @@
 # @fluxvita/saveslot
 
+## 0.4.0
+
+### Minor Changes
+
+- 8e0eb8d: `catalog` at the `list` level takes `include_profiles: true` (`GET /v1/slots?include_profiles=true`): each table of the page then carries its `profile` (the number of rows, the business time range, the scale hint), as the `table` level gives it and within the same visible range, so one call gives every slot's tables with their row counts. A linked table, and a derived table computed when read, carry none. Without it the answer is unchanged.
+- 326df3a: `history` `changes` on a state table leaves out an end of a changed stretch that came from content a pending deletion removed, and marks the entry `partially_deleted`; stretches cut only inside removed content run together. An entry's `valid` is a `ChangeInterval`, new: an `Interval` whose ends may be missing. MCP and the CLI write a missing end as "(deleted)". The contract's `changes` entry gains `partially_deleted?: true`, which the kernel already gave.
+- 899cc5e: `saveslot delete cancel <pi_…>` cancels a deletion within its grace period: it asks `y/N` (or nothing with `--yes`; without a terminal and without `--yes`, nothing is done, exit 8) and gives the receipt: each row's new `ver`, or that it does not exist after the cancellation, the writes pending again as before the deletion, the items put back undecided and the derived values recomputed. The same cancellation again gives its receipt again. A deletion's receipt now says how to cancel it, and an item or a refusal blocked by a deletion still pending names `saveslot delete cancel` for each deletion. `saveslot delete status` is not in this version.
+- c684fcc: `saveslot delete --source <s_…>…` deletes source data with the CLI. It shows the preview (the totals first, each row's result and what it rests on, the writes that will take effect, "(none)" when none, those that will become awaiting confirmation, the items superseded, what is not deleted), asks the person to type `delete` (a `y` is not taken), and confirms with the handle of the preview just shown. The receipt gives the deletion's ID, when its grace period ends, each row's new `ver` and the metadata kept. When what the deletion would do changes before the answer, the new preview is shown and asked again; an expired confirmation is previewed again. A source that is not there, not visible, deleted already or pending deletion is named with its state, and a pending one with its deletion.
+  
+  `saveslot delete preview --source …` gives the preview and its `dc_` handle (valid 10 minutes), `--json` for scripts. `saveslot delete apply <dc_…>` shows that preview again and asks, or with `--yes` deletes without showing or asking. `--limit` and `--cursor` are passed to the preview, which does not page its rows in this version.
+  
+  Exit codes: a handle outdated since its preview, expired or confirmed already exits 3 (an outdated one writes the new handle); without a terminal and without `--yes`, a declined question, and `--source` with `--yes`, nothing is done (exit 8). `saveslot delete status` is not in this version.
+  
+  The client has `deletionPreview` and `delete`, and the contract package the types of `deletion_preview` and `delete`.
+- bbb04a6: A connection's slot range can be changed after it is issued, without a new authorization or token, for connections made through OAuth and for static tokens alike. A user session calls `connections.update` with `slots` (slot names or IDs, or `"all"`) instead of `name`, one of the two per call; over HTTP, `PATCH /v1/connections/{id}` with `{"slots": [...]}` or `{"slots": "all"}`; on the command line, `saveslot connections slots <name or ID>` with a comma list that replaces the range, `--add` and `--remove`, or `--all`, showing the slots added and taken away before it asks. The scopes do not change. The new range applies from the connection's next request: slots taken away are then out of its range everywhere, and a list moved to "all" may create slots again. The same range as now records nothing; a revoked or disabled connection is refused (`invalid_argument`, `connection_inactive`), and a connection cannot change its own range.
+  
+  The change is recorded as a new event type, `principal.scope_changed` (`v` = 1), carrying the connection's whole new state. Its actor is the user principal, or `system` with trigger `restore`, the writing a restore uses to put back the range a connection last had; only that writing may leave the range empty. A log that has one cannot be replayed, verified or imported by an earlier version: the earlier kernel stops on the unknown event type and, since a type it does not know cannot be told from damage, reports it as an invalid event (an import is refused as unrecognized, `verify --replay` finds an invalid event), not as a file from a newer saveslot. Use this version or later to open or import such a log.
+  
+  A page cursor is bound to the caller's range as stored: a later page after the range changed is refused with `handle_expired` (`scope_changed`); a cursor issued before this version carries no range and is refused with `handle_expired` (`format_changed`), whether or not the range changed. A write sent again under the same request key after its slot left the caller's range is refused as `unknown_table` instead of being replayed or written into another slot with a table of that name; a `resolve` sent again on an item now out of range is `not_found`; a `dc_` whose slot is now out of range is answered as one the service never gave, also when it was confirmed already.
+- 1df5435: Restoring a tenant's storage from a backup no longer brings back access taken away after the backup. The anchor store, kept apart from the tenant's storage, now records each connection's latest state and slot range whenever a connection is revoked or its range changes, before the change is recorded in the log; opening a tenant corrects it from the log. The restore flow (`saveslot server restore`) compares it with the restored log and, before the tenant serves, revokes again the connections revoked after the backup and puts back the ranges changed after it, recorded by `system` with `trigger: "restore"`; a slot the restored log does not have is left out of the range, which may end empty (the connection then sees no slot until its range is changed). In the server mode the refresh tokens of every revoked connection are dropped again, and `saveslot server restore` lists, by name and ID, the connections it revoked again and those whose range it put back. `principal.revoked` gains the `system` writing with `trigger: "restore"`, at format version 2 of the event, so a 0.3.x release replaying or importing a log that has it reports a version it does not know (asking for an upgrade) rather than a damaged log. A revocation or a range change now advances the tenant's high-water mark as soon as it commits, so a backup taken before it is refused on opening rather than taken for a change that never committed. Formats: the local anchor file (`control/anchor.json`) goes to format 2, upgraded by the first write after an upgrade; the control database's control plane tables go to format 4, adding one table, so upgrading a server stops every process once (`saveslot server start` or `server init` upgrades it). The new table starts empty and each tenant's connection state is recorded when the new version first opens that tenant (the server opens a tenant when a request comes for it): a tenant restored after the upgrade and before it was opened does not get back the revocations and range changes made before the upgrade, so let it be opened once first, before its backup is put back (opening the put-back copy records the backup's state), or check `saveslot connections list` after the restore. A local data directory restored together with its configuration directory (a whole-home system backup) still goes back as a whole: check `saveslot connections list` after such a restore. Going back to 0.3 in local mode: once 0.4.0 has written the anchor file as format 2, 0.3 refuses it as a corrupt anchor file and `saveslot start` prints "error: the saveslot service did not start (internal)" and exits 7, with no hint to upgrade (rather than reporting the storage as too new, which it does only if 0.4.0 never wrote the anchor). The file is not damaged: do not repair or remove it, which would lose the deletion register; go back only by restoring the backup made before the upgrade.
+- 77966d2: `saveslot_sql` over MCP says, after the rows, which time range each linked table was read with, whether it was the default window, and what the provider did not show; these lines stay when only the first rows fit. A `sql` result's `linked` entry carries `whole: true` when the table was fetched whole for a derived table computed from it.
+
+### Patch Changes
+
+- 3383f4a: An export taken with `include_pending_deletion` while a privacy deletion is pending now imports into an empty tenant: the deletion stays pending with its due time, the import rebuilds its entry in the deletion registry from the log, and the import's result counts it under `pending_deletions.carried`. It stopped with an internal error. A file that holds pending content as placeholders (the default export) is still refused, now as `import_rejected` (`replay_failed`) at the deletion, until the import adds their tombstones; which content is a placeholder is read from the file's blocks, whatever its manifest says.
+- Updated dependencies [54f2b65]
+- Updated dependencies [8e0eb8d]
+- Updated dependencies [326df3a]
+- Updated dependencies [899cc5e]
+- Updated dependencies [c684fcc]
+- Updated dependencies [bbb04a6]
+- Updated dependencies [6bd1df2]
+- Updated dependencies [50a8ef7]
+- Updated dependencies [f531e91]
+- Updated dependencies [ffedb5c]
+- Updated dependencies [74a9df2]
+- Updated dependencies [8c748b6]
+- Updated dependencies [bfafd04]
+- Updated dependencies [4e75cc0]
+- Updated dependencies [8a1c8d7]
+- Updated dependencies [8a1c8d7]
+- Updated dependencies [303b0f7]
+- Updated dependencies [d5cf40e]
+- Updated dependencies [f29f0a8]
+- Updated dependencies [80165e7]
+- Updated dependencies [494ee94]
+- Updated dependencies [0dc84dd]
+- Updated dependencies [e4e9e08]
+- Updated dependencies [50ff83c]
+- Updated dependencies [1df5435]
+- Updated dependencies [3d8622f]
+- Updated dependencies [98a43eb]
+- Updated dependencies [b8c6865]
+- Updated dependencies [b8e949b]
+- Updated dependencies [77966d2]
+- Updated dependencies [8262c91]
+- Updated dependencies [cdc3e02]
+- Updated dependencies [8dacc53]
+- Updated dependencies [0de0818]
+- Updated dependencies [cddfe1d]
+  - @fluxvita/saveslot-cli@0.4.0
+  - @fluxvita/saveslot-daemon@0.4.0
+
 ## 0.4.0-rc.1
 
 ### Patch Changes
