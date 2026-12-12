@@ -758,7 +758,7 @@ Returns: <要点>
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
 
-**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,550 token，配置了外部只读表的提供方时不超过 6,850（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。默认的两个上限从 6,500、6,800 抬到 6,550、6,850，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。
+**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。
 
 ## 10. 增强（缺了流程照样走通）
 
