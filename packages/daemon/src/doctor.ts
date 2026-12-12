@@ -598,6 +598,9 @@ export async function findings(
       });
     }
   }
+  // The application-layer storage's isolation (02-architecture §8 «Application-layer storage»):
+  // local mode has the first layer only, restricted SQL resolving names through the kernel.
+  add({ verdict: "pass", item: "application-layer storage", says: TEXTS.doctorAppLayersLocal });
   return out;
 }
 

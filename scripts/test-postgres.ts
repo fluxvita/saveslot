@@ -40,6 +40,8 @@ export const TESTED = [
   "packages/server/src/oauth/consent.test.ts",
   "packages/server/src/oauth/device-page.test.ts",
   "packages/service/src/server-tenant.test.ts",
+  // Application-layer storage: its two layers of isolation are roles, a PostgreSQL server's.
+  "packages/service/src/app-storage.test.ts",
   "packages/service/src/tenant-pool.test.ts",
   "packages/service/src/server-auth.test.ts",
   // The server mode's connection tokens: a control plane and a tenant store, both PostgreSQL there.

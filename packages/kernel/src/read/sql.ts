@@ -98,6 +98,11 @@ const SQL_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 export interface SqlInput {
+  /**
+   * The role statements must run as: the one noted when the tenant was opened
+   * (store/session-role.ts). Absent, nothing is compared.
+   */
+  readonly role?: string;
   readonly actor: ReadEntry["actor"];
   readonly task: string | null;
   /** The entry instant: the evaluation time when the call gives no `at`. */
@@ -617,6 +622,18 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
     at = instantText(p.epochMs);
   }
 
+  // From here on statements run, each as the role noted when the tenant was opened, never with
+  // another set: the application-layer role a transaction may set is reset before anything else
+  // runs in it (02-architecture §8 «Application-layer storage»), and a role left set is a fault.
+  if (input.role !== undefined) {
+    const own = (await tx.query<{ own: boolean }>("SELECT current_user = $1 AS own", [input.role]))
+      .rows[0]?.own;
+    if (own !== true)
+      throw new ReadError(
+        "internal",
+        "restricted SQL would run with a role other than the tenant's when it was opened",
+      );
+  }
   // The names the call can see, and the statement bound against them.
   const visible = await visibleSlots(tx, input.visibility);
   const former = await formerNamesOf(tx, visible);

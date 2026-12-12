@@ -467,7 +467,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | `saveslot status` | 进程状态 + 概况 | — | 版本、数据目录、监听、单写者锁（经 `/health` 的 `writer_lock`）、省内存设置是开是关（经 `/health` 的 `low_memory`，按服务进程自己的启动参数，不是 `config.toml`）、启动时补跑了哪些到期任务；待处理事项数（经 `pending`）；逾期未物理删除的删除；残留清理未完成时一行（经 `/health` 的 `residue`：自哪条墓碑起、原因、时刻、下次什么时候试；等待超时时挡着它的持有者，锁等待超时时是哪一步，做不了原地清理时缺的各项）；提醒：系统时钟比日志末端的记录时刻早 5 分钟以上（日志末端经 `log.end`，与待处理数一样带用户会话；取不到时这一条不出，也不报错）、行数超过舒适线或实测线的表；服务没在运行而上一次启动失败了时，加一行写出失败的原因码与时刻（`run/last-failure.json`，服务就绪后删掉；只有原因码与时刻，存储格式升级失败时另有失败的那一步）；服务在升级存储格式或升级失败时，加一行写出从哪个格式到哪个格式、正在做或失败在哪一步；以测试时钟运行时，第一行写明测试时钟的当前时刻，时钟落后的提醒也按它算 | P1（删除相关 P3；规模提醒随 P2 的目录概况） |
 | `saveslot mcp` | 给 MCP 宿主的 stdio 桥 | 令牌取环境变量 `SAVESLOT_TOKEN`；`--record <文件>`（调用记录，只用于评测，[`05-surfaces.md`](05-surfaces.md) §11） | 不给人看；固定连本地；saveslot 服务未运行时先拉起（细节见 [`05-surfaces.md`](05-surfaces.md) §11「本机的 stdio 桥」） | P1 |
 | `saveslot service install` / `uninstall` | 开机自启 | — | 写入的系统服务位置。作业里记的 Node 写成升级后仍在的路径：包管理器把每个版本放在带版本号的目录里（如 Homebrew 的 `Cellar/node/<版本>/bin/node`，升级后就没了），而固定的几处（`/opt/homebrew/bin`、`/usr/local/bin`、`/home/linuxbrew/.linuxbrew/bin`、`/usr/bin`、`/bin`；不读 PATH，那里可能有只在当前 shell 存活的链接目录）的 `node` 实际指向的正是这个 Node 时，写那个链接；找不到就写当前进程的路径。作业的命令行按安装时的 `service.low_memory` 带不带 Node 的 `--liftoff-only`。`saveslot doctor` 检查作业记的 Node 与 saveslot 入口还在不在、Node 版本够不够，不满足时给出重新 install 的命令；作业里的省内存设置与 `config.toml` 不同时提醒重新 install | P6 |
-| `saveslot doctor` | 逐项自检（第 3 节第 7 步） | — | 每项通过 / 不通过 / 提醒 / 跳过，不通过的附修法；提醒（时钟落后、数据规模、宿主条目看不出这个 saveslot 的路径或查看命令没结束、宿主还没有经连接实例读过、正在运行的服务或开机自启作业的省内存设置与 `config.toml` 不同、slot 名是 `slot_id` 的形状、数据目录里多出来的文件）与跳过（这次没法查的项，写明为什么）不算不通过 | P6 |
+| `saveslot doctor` | 逐项自检（第 3 节第 7 步） | — | 每项通过 / 不通过 / 提醒 / 跳过，不通过的附修法；提醒（时钟落后、数据规模、宿主条目看不出这个 saveslot 的路径或查看命令没结束、宿主还没有经连接实例读过、正在运行的服务或开机自启作业的省内存设置与 `config.toml` 不同、slot 名是 `slot_id` 的形状、数据目录里多出来的文件）与跳过（这次没法查的项，写明为什么）不算不通过；另外说明应用层存储用的是哪一道隔离，本机模式是第一道（02-architecture §8「应用层存储」） | P6 |
 
 **服务器自部署的运维命令**（P5；在服务器上跑，由 `daemon` 提供，不是契约操作；我们的云服务用的是同一组）：
 
@@ -500,6 +500,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | `SAVESLOT_SHUTDOWN_DRAIN` | 下线的摘除等待：收到终止信号之后照常处理请求的秒数（这期间 `/ready` 已回 503，见上面 `server start`），0 到 3600 的整数；0 表示不等 | `10` |
 | `SAVESLOT_SHUTDOWN_TIMEOUT` | 下线的在途上限：摘除等待之后，等进行中的请求做完至多多少秒，0 到 3600 的整数；到时仍未结束的连接被关闭；0 表示不等、直接关闭 | `30` |
 | `SAVESLOT_TENANT_CONNECTIONS` | 一个进程同时打开的租户数上限，也就是租户连接数的上限（每个打开的租户一条连接，[`02-architecture.md`](02-architecture.md) §7「连接」），1 到 10000 的整数。到上限时先关闲置最久的租户；没有闲置的，请求排队，5 秒内等不到回 `unavailable`（`busy`）。缺省 50：按下面的连接预算，一个进程在 PostgreSQL 默认的 `max_connections`（100）里用得下，还留出控制面库、导入与运维的余量；多于一个进程时，调低这一项或调高 `max_connections`；大的部署在连接预算之内调高 | `50` |
+| `SAVESLOT_APP_ROLE` | 应用层角色（02-architecture §8「应用层存储」）：第二道隔离具备时，拥有各租户应用层 schema 的数据库角色。角色属于整个 PostgreSQL 服务器而不属于某个库，所以同一服务器上的两个部署各取一个名字。服务角色有 `CREATEROLE` 时由服务建；否则由部署方建（`CREATE ROLE <名字> NOLOGIN`）并授给服务角色（`GRANT <名字> TO <服务角色> WITH INHERIT FALSE, SET TRUE`）；两者都没有时只靠第一道运行 | `saveslot_app` |
 | `SAVESLOT_TENANT_IDLE` | 一个租户最后一次使用之后，空闲多少秒关掉它、放回它的连接，1 到 86400 的整数 | `300` |
 | `SAVESLOT_CALL_RECORDS` | `on` 时，每次调用结束在标准输出上写一行调用记录（JSON，带 `"record": "call"`；字段见 [`02-architecture.md`](02-architecture.md) §9「调用记录」），由部署方的日志收集取走；`off` 时不写，标准输出与没有这一项时相同。应答头 `Saveslot-Call` 不随它变 | `off` |
 | `SAVESLOT_SETUP_URL` | 接入说明页的地址：给人和 Agent 看的、怎么把 Agent 接到这个部署的那一页。设了，两份 OAuth 元数据里各多一项指向它（受保护资源元数据的 `resource_documentation`，授权服务器元数据的 `service_documentation`，[`05-surfaces.md`](05-surfaces.md) §15），只拿到 MCP 地址的 Agent 能顺着找到接入步骤；不设，两项都不出现。必须是 `https://`，只有主机是回环地址时才收 `http://`；可以带路径与查询，不带片段，原样写进元数据 | 不设 |
@@ -509,7 +510,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | `SAVESLOT_OAUTH_DCR` | 动态客户端注册（[`05-surfaces.md`](05-surfaces.md) 第 15 节）：`on` 时开放 `/oauth/register`，授权服务器元数据里列出它；`off` 时没有这个端点，动态注册的客户端 ID 一律不认，已经授权得到的连接实例照常可用、可吊销。只在自己团队里用、宿主都支持客户端 ID 元数据文档的部署可以关 | `on` |
 | `SAVESLOT_HSTS` | 每个应答上 `Strict-Transport-Security` 的值（[`05-surfaces.md`](05-surfaces.md) 第 14 节「基线安全响应头」）：`max-age=<秒>`，要的话后面跟 `includeSubDomains`、`preload`，各至多一次，用 `;` 隔开，例如 `max-age=31536000; includeSubDomains`。它属于管着这个域名的人：浏览器收到后会在这段时间里只用 https 访问这个域名（含子域名，若写了 `includeSubDomains`），所以只在确定整个域名都走 https 时才设。公开地址是 `http://`（只在本机试用时允许）时设它算格式错误，因为浏览器不会从 http 上接受它。各进程不必一致，不在指纹里 | 不设：不发这个头 |
 
-**各进程相同的配置**：一个部署的各个进程必须用同一组设置：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`，登录方式（用不用外部登录；用时它的签发方、登录地址与公钥的 `kid` 集合），`SAVESLOT_HANDLE_KEY_FILE` 里各把密钥的标识（不含密钥本身），以及租户库所在的 PostgreSQL 是哪一个。`server start` 把每一项各取一个 SHA-256（名单不计顺序与重复）作为配置指纹，与控制面库里记着的比对（[`02-architecture.md`](02-architecture.md) §5「控制面存储」；只记哈希，不记配置的值）。
+**各进程相同的配置**：一个部署的各个进程必须用同一组设置：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`、`SAVESLOT_APP_ROLE`，登录方式（用不用外部登录；用时它的签发方、登录地址与公钥的 `kid` 集合），`SAVESLOT_HANDLE_KEY_FILE` 里各把密钥的标识（不含密钥本身），以及租户库所在的 PostgreSQL 是哪一个。`server start` 把每一项各取一个 SHA-256（名单不计顺序与重复）作为配置指纹，与控制面库里记着的比对（[`02-architecture.md`](02-architecture.md) §5「控制面存储」；只记哈希，不记配置的值）。
 - 库里没有：持有独占的「服务器在运行」锁的进程记下；没有独占这把锁的进程拒绝启动，退出码 5，报错写明要停下所有进程再启动。
 - 相同：照常启动。
 - 不同：持有独占的「服务器在运行」锁的进程改记新的，服务日志记 `config_fingerprint_changed`，只带变了的项名；没有独占这把锁的进程拒绝启动，退出码 5，报错写明哪几项不同，不写配置的值。改这组设置就要停下所有进程。

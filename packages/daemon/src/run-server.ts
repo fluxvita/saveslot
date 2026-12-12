@@ -58,6 +58,7 @@ import {
   sendError,
 } from "@fluxvita/saveslot-server";
 import {
+  APP_SCHEMA,
   CallRecorder,
   type CellIdentity,
   CLIENT_PATH,
@@ -72,6 +73,7 @@ import {
   controlImportHolders,
   controlResidueLock,
   DCR_KEY_PURPOSE,
+  DEFAULT_APP_ROLE,
   type DiscardDatabase,
   type FingerprintDifference,
   fingerprintOf,
@@ -737,6 +739,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         : {}),
       handleKeyIds: cursors.keyIds(),
       cell,
+      appRole: config.appRole ?? DEFAULT_APP_ROLE,
     });
     // Alone, they are recorded, a change logged (every other process was stopped for it); shared,
     // a change is refused, and so is a deployment with none recorded.
@@ -776,6 +779,29 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       },
       // A seal no import accounts for, lifted on opening (02-architecture §8 «跨进程的占有»).
       onSealLifted: (tenant) => warn("tenant_seal_lifted", { tenant }),
+      // Its application-layer storage made, with its layers; or one of the first layer that could
+      // have two (02-architecture §8 «Application-layer storage», §9 `app_storage_layer`).
+      appRole: config.appRole ?? DEFAULT_APP_ROLE,
+      // Its application-layer storage could not be opened: the tenant serves the kernel; only the
+      // operations that use the storage are refused (02-architecture §9 `app_storage_unavailable`).
+      onAppStorageUnavailable: (tenant, why) =>
+        warn("app_storage_unavailable", {
+          tenant,
+          reason: why.reason,
+          ...(why.sqlState !== undefined ? { sqlstate: why.sqlState } : {}),
+        }),
+      onAppStorage: (tenant, app) =>
+        warn("app_storage_layer", {
+          tenant,
+          layers: String(app.layers.layers),
+          ...(app.layers.layers === 1 ? { why: app.layers.why } : {}),
+          ...(app.could !== undefined
+            ? {
+                could: String(app.could),
+                message: `to give it two layers, make the schema ${APP_SCHEMA} and its tables owned by ${config.appRole ?? DEFAULT_APP_ROLE}`,
+              }
+            : {}),
+        }),
       control,
       backend,
       idleMs: o.idleMs ?? config.tenants.idleSeconds * 1000,

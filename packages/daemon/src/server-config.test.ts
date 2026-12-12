@@ -51,6 +51,7 @@ describe("the server mode's configuration", () => {
       allowedOrigins: [],
       shutdown: { drainSeconds: 10, timeoutSeconds: 30 },
       tenants: { maxOpen: 50, idleSeconds: 300 },
+      appRole: "saveslot_app",
     });
   });
 
@@ -112,6 +113,8 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_TENANT_CONNECTIONS", "10001", "not an integer of 1 to 10000"],
     ["SAVESLOT_TENANT_IDLE", "0", "not an integer of 1 to 86400"],
     ["SAVESLOT_TENANT_IDLE", "5m", "not an integer of 1 to 86400"],
+    ["SAVESLOT_APP_ROLE", "r".repeat(64), "a role name, at most 63 bytes"],
+    ["SAVESLOT_APP_ROLE", "app\nrole", "a role name, at most 63 bytes"],
     ["SAVESLOT_SETUP_URL", "saveslot.example.com/setup", "not a URL"],
     [
       "SAVESLOT_SETUP_URL",
@@ -293,6 +296,13 @@ describe("the server mode's configuration", () => {
       readServerConfig({ ...GOOD, SAVESLOT_TENANT_CONNECTIONS: "200", SAVESLOT_TENANT_IDLE: "60" })
         .tenants,
     ).toEqual({ maxOpen: 200, idleSeconds: 60 });
+  });
+
+  it("the application-layer role: SAVESLOT_APP_ROLE, saveslot_app by default", () => {
+    expect(readServerConfig({ ...GOOD, SAVESLOT_APP_ROLE: "saveslot_app_staging" }).appRole).toBe(
+      "saveslot_app_staging",
+    );
+    expect(readServerConfig(GOOD).appRole).toBe("saveslot_app");
   });
 
   it("trusted proxies: single addresses and CIDR ranges, each in one written form", () => {

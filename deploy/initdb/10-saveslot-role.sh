@@ -11,6 +11,11 @@
 # postgresql.auto.conf, read at every start). Without any of them the in-place clean-up is refused
 # and the residue stays in the database's files; `saveslot server start` logs
 # residue_cleanup_unavailable naming what is missing.
+#
+# Last, the application-layer role (02-architecture §8 «Application-layer storage»): it owns each
+# tenant's application-layer schema, and saveslot's role is its member without inheriting its
+# privileges, so restricted SQL, run as saveslot, cannot reach that schema. Its name is the default
+# of SAVESLOT_APP_ROLE.
 set -eu
 password=$(cat /run/secrets/saveslot-db-password)
 psql -v ON_ERROR_STOP=1 -v pw="$password" --username "$POSTGRES_USER" --dbname postgres <<'SQL'
@@ -20,4 +25,6 @@ GRANT pg_maintain TO saveslot;
 GRANT pg_checkpoint TO saveslot;
 GRANT EXECUTE ON FUNCTION pg_switch_wal() TO saveslot;
 ALTER SYSTEM SET wal_recycle = off;
+CREATE ROLE saveslot_app NOLOGIN;
+GRANT saveslot_app TO saveslot WITH INHERIT FALSE, SET TRUE;
 SQL

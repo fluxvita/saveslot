@@ -8,7 +8,11 @@
 
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
-import { type ProxyEntryProblem, parseProxyEntry } from "@fluxvita/saveslot-service";
+import {
+  DEFAULT_APP_ROLE,
+  type ProxyEntryProblem,
+  parseProxyEntry,
+} from "@fluxvita/saveslot-service";
 import type { PostgresCell } from "@fluxvita/saveslot-store-postgres";
 
 /** The variables, in the order of 06-cli §4.1's table. */
@@ -29,6 +33,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_SHUTDOWN_TIMEOUT",
   "SAVESLOT_TENANT_CONNECTIONS",
   "SAVESLOT_TENANT_IDLE",
+  "SAVESLOT_APP_ROLE",
   "SAVESLOT_CALL_RECORDS",
   "SAVESLOT_SETUP_URL",
   "SAVESLOT_OAUTH_DCR",
@@ -112,6 +117,13 @@ export interface ServerConfig {
    * on its own connection; one unused for `idleSeconds` is closed.
    */
   readonly tenants: { readonly maxOpen: number; readonly idleSeconds: number };
+  /**
+   * The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`; 02-architecture §8
+   * «Application-layer storage»): owns each tenant's application-layer schema when its second
+   * layer of isolation is in place. Absent: `DEFAULT_APP_ROLE` (the configuration read from the
+   * environment always has it).
+   */
+  readonly appRole?: string;
 }
 
 /**
@@ -458,6 +470,13 @@ export function readServerConfig(
   const maxOpen =
     take("SAVESLOT_TENANT_CONNECTIONS", false, within(MAX_TENANT_CONNECTIONS)) ??
     DEFAULT_TENANTS.maxOpen;
+  // A PostgreSQL role name: 1 to 63 bytes, no control characters (it is written quoted).
+  const appRole =
+    take("SAVESLOT_APP_ROLE", false, (s) => {
+      if (Buffer.byteLength(s, "utf8") > 63 || /\p{Cc}/u.test(s))
+        throw new Bad("a role name, at most 63 bytes");
+      return s;
+    }) ?? DEFAULT_APP_ROLE;
   const idleSeconds =
     take("SAVESLOT_TENANT_IDLE", false, within(MAX_TENANT_IDLE_SECONDS)) ??
     DEFAULT_TENANTS.idleSeconds;
@@ -523,6 +542,7 @@ export function readServerConfig(
       : {}),
     shutdown: { drainSeconds, timeoutSeconds },
     tenants: { maxOpen, idleSeconds },
+    appRole,
     ...(callRecords ? { callRecords: true as const } : {}),
     ...(setupUrl !== undefined ? { setupUrl } : {}),
     ...(knownAppsFile !== undefined ? { knownAppsFile } : {}),
