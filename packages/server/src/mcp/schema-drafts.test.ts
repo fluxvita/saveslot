@@ -47,6 +47,36 @@ describe("schema drafts as text: what the samples do not show", () => {
     expect(text({ tool: "saveslot_schema_draft", result: pending })).not.toContain("pauses");
   });
 
+  it("a linked table in a new slot: marked linked and read-only, with its fields as compiled; not one of its base tables", () => {
+    const sleep = {
+      id: "t_sleep",
+      name: "sleep",
+      kind: "linked",
+      description: "nights, from the watch",
+      link: { provider: "channels", target: "sleep-v1" },
+      time: { type: "event", field: "start_at" },
+      fields: [
+        { id: "f1", name: "start_at", type: "zoned_datetime", description: "when" },
+        { id: "f2", name: "minutes", type: "integer", description: "how long" },
+      ],
+    };
+    const doc = created["document"] as R;
+    const withLinked = {
+      ...created,
+      document: { ...doc, tables: [...(doc["tables"] as R[]), sleep] },
+    };
+    const out = text({ tool: "saveslot_schema_draft", result: withLinked });
+    expect(out).toContain(
+      "sleep (linked · read-only · event, by start_at): start_at zoned_datetime, minutes integer",
+    );
+    expect(out).toContain("Write to its base tables with sv 1.");
+    // A slot of linked tables only has no base table to write to.
+    const only = { ...created, document: { ...doc, tables: [sleep] } };
+    expect(text({ tool: "saveslot_schema_draft", result: only })).not.toContain(
+      "Write to its base tables",
+    );
+  });
+
   it("a change this version does not make is shown as written, inside the boundary", () => {
     const changes = [{ target: { table: "meals" }, change: "drop_field", class: "destructive" }];
     expect(text({ tool: "saveslot_schema_draft", result: { ...created, changes } })).toContain(

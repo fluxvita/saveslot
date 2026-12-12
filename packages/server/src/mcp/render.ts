@@ -737,13 +737,15 @@ const GRANULARITIES: ReadonlySet<string> = new Set<string>(CONTRACT_GRANULARITIE
 /** A table's kind and time type, as a catalog or a schema document gives them. */
 function tableKind(tb: R): Part[] {
   const tm = obj(tb["time"]);
+  // A linked table: fetched from its provider, read-only, an event table or one without time.
+  const kind = tb["kind"] === "linked" ? t`linked · read-only` : t`base`;
   return tb["kind"] === "derived"
     ? t`derived · read-only`
     : tm["type"] === "event"
-      ? t`base · event, by ${fieldOf(tm["field"])}`
+      ? t`${kind} · event, by ${fieldOf(tm["field"])}`
       : tm["type"] === "state"
-        ? t`base · state, by ${codeIn(tm["granularity"], GRANULARITIES)}`
-        : t`base · without time`;
+        ? t`${kind} · state, by ${codeIn(tm["granularity"], GRANULARITIES)}`
+        : t`${kind} · without time`;
 }
 
 /** The tables of a catalog's list page. */
@@ -938,7 +940,12 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     );
     for (const x of arr(slot["tables"])) {
       const tb = obj(x);
-      const kind = tb["kind"] === "derived" ? t`derived · read-only` : t`base`;
+      const kind =
+        tb["kind"] === "derived"
+          ? t`derived · read-only`
+          : tb["kind"] === "linked"
+            ? t`linked · read-only`
+            : t`base`;
       out.push(
         t`  ${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}`,
       );
@@ -2690,7 +2697,14 @@ function schemaDraft(r: R, now: Date): Line[] {
       t`Its tables and fields are left out of this receipt to fit: saveslot_catalog with level "table" shows them.`,
     );
   }
-  out.push(t`Write to its base tables with sv ${count(r["sv"])}.`);
+  // Its base tables, if it has any: a derived or linked table is not written to.
+  const base = arr(obj(r["document"])["tables"]).some((x) => {
+    const kind = obj(x)["kind"];
+    return kind !== "derived" && kind !== "linked";
+  });
+  if (base || omitted.includes("document")) {
+    out.push(t`Write to its base tables with sv ${count(r["sv"])}.`);
+  }
   // Shortened to fit the budget (05 §3): the slot was created all the same.
   const shortened =
     omitted.length > 0 ? [t`The receipt was shortened to fit; the slot was created.`] : [];
