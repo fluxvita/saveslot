@@ -25,8 +25,8 @@ import { testBackend } from "./testing/test-backend.fixture.ts";
 const T = 120_000;
 const TENANT = `tn_${"7".repeat(26)}`;
 const USER = `u_${"4".repeat(26)}`;
-const AR = `ar_${"a".repeat(16)}`;
-const OTHER = `ar_${"b".repeat(16)}`;
+const AR = `ar_${"A".repeat(16)}`;
+const OTHER = `ar_${"B".repeat(16)}`;
 
 const roots: string[] = [];
 const tenantDir = (): string => {
@@ -139,6 +139,46 @@ describe("the read origin", () => {
         position: first.next_position,
       });
       expect(next.reads.map((x) => x.origin?.artifact)).toEqual([AR]);
+      await s.close();
+    },
+    T,
+  );
+
+  it(
+    "a position is of its filter: refused without it or with another; without one, as before",
+    async () => {
+      const s = await made(tenantDir());
+      for (let i = 0; i < 2; i++) {
+        await sql(s, ctx(), SELECT, { origin: { artifact: AR, rev: 1 } });
+        await sql(s, ctx(), SELECT, { origin: { artifact: OTHER, rev: 1 } });
+      }
+      const filtered = await readsList(s, ctx(), { origin_artifact: AR, limit: 1 });
+      const position = filtered.next_position;
+      expect(position).toBeDefined();
+      for (const other of [{}, { origin_artifact: OTHER }])
+        await expect(readsList(s, ctx(), { ...other, limit: 1, position })).rejects.toMatchObject({
+          code: "invalid_argument",
+        });
+      // Without the filter, a position's identity is what it was before the filter existed: a
+      // cursor given out by the previous version stays good.
+      const plain = await readsList(s, ctx(), { limit: 1 });
+      const decoded = JSON.parse(
+        Buffer.from(String(plain.next_position), "base64url").toString("utf8"),
+      ) as { q: string };
+      expect(decoded.q).toBe("5933c022ee945fb6f5e3433e97f1f83f");
+      await s.close();
+    },
+    T,
+  );
+
+  it(
+    "a filter that is no Artifact ID is refused, not answered empty",
+    async () => {
+      const s = await made(tenantDir());
+      for (const bad of ["ar_aaaaaaaaaaaaaaaa", "ar_ABC", "rd_AAAAAAAAAAAAAAAA"])
+        await expect(readsList(s, ctx(), { origin_artifact: bad })).rejects.toMatchObject({
+          code: "invalid_argument",
+        });
       await s.close();
     },
     T,

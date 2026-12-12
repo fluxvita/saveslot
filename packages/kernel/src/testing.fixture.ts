@@ -78,6 +78,7 @@ export { type SqlInput, type SqlOutput, sqlInTx } from "./read/sql.ts";
 export { decodeColumns } from "./request/index.ts";
 export * from "./store/anchor-conformance.fixture.ts";
 export { scratchAnchorStore } from "./store/anchor-scratch.fixture.ts";
+export { type KernelCatalog, kernelCatalog } from "./store/kernel-catalog.fixture.ts";
 // An operation's events and their blocks, as receipts read them (store-pglite receipt-blocks.test);
 // and the revokes of an interval in effect by record time, as the reads of ends take them
 // (`revokeItems`, store-pglite interval-ends-as-of.test).

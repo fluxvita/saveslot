@@ -118,6 +118,9 @@ export async function readsListInTx(
   const until = instant("until");
   const ofTask = text("of_task");
   const originArtifact = text("origin_artifact");
+  // An Artifact ID, or nothing could match: refused, not answered empty.
+  if (originArtifact !== undefined && !isId("artifact", originArtifact))
+    throw invalid("malformed", "origin_artifact");
 
   // Names of slots and tables (current definitions).
   const slots = await visibleSlots(tx, { kind: "all" });
