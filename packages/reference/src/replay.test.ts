@@ -846,6 +846,37 @@ describe("the first-creation mark a deletion recomputes", () => {
     },
   ];
 
+  it("the candidate taken becomes it, not another candidate of the same value", () => {
+    // #50 gives 2 there too, a second candidate; #60 takes #50, carrying #30's item as well.
+    const two: Op[] = [
+      ...ops.slice(0, 3),
+      put(50, 51, "2", ["S50"], "11-01", "11-07", { seen: 10 }),
+      {
+        kind: "resolve",
+        op: 60,
+        event: 61,
+        decision: "take_candidate",
+        candidates: [31, 51],
+        take: 51,
+        unit: "existence",
+      },
+    ];
+    expect(evaluate(STATE, two, ["S10"]).created).toBe(51);
+  });
+
+  it("a write a confirmation put in effect becomes it", () => {
+    // #10 creates from 10-01; #20 changes f2 from 11-01; #30 writes from 10-01 with #20's version,
+    // erasing the change point at 11-01 (high impact, awaiting); #40 confirms it.
+    const confirmed: Op[] = [
+      put(10, 11, "1", ["S10"], "10-01", "open"),
+      put(20, 21, "2", ["S20"], "11-01", "open", { seen: 10, seenCurrent: true }),
+      put(30, 31, "3", ["S30"], "10-01", "open", { seen: 20, seenCurrent: true }),
+      { kind: "confirm", op: 40, event: 41, target: 31 },
+    ];
+    expect(evaluate(STATE, confirmed).created).toBe(11);
+    expect(evaluate(STATE, confirmed, ["S10", "S20"]).created).toBe(31);
+  });
+
   it("a write whose candidate a take put in effect becomes it", () => {
     expect(evaluate(STATE, ops).created).toBe(11);
     const ev = evaluate(STATE, ops, ["S10"]);
