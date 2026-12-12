@@ -141,12 +141,28 @@ let down = false;
 /** Set: each write waits for it before it reaches the service. */
 let writesWait: Promise<void> | undefined;
 const sent: { key: string | null; ops: number }[] = [];
+/** Every revoke the service is sent: its row and the version it is at. */
+const revokes: { row: string; ver: string }[] = [];
+/** Set: the service answers a read of this row's history with this status and error. */
+let historyFails: { row: string; status: number; code: string; param?: string } | undefined;
 const toService: typeof fetch = async (input, init) => {
   if (down) throw new Error("the service is unreachable");
   if (init?.method === "POST" && pathOf(input) === "/v1/writes") {
     await writesWait;
-    const body = JSON.parse(String(init.body)) as { ops: unknown[] };
+    const body = JSON.parse(String(init.body)) as {
+      ops: { intent?: string; row?: string; ver?: string }[];
+    };
     sent.push({ key: new Headers(init.headers).get("idempotency-key"), ops: body.ops.length });
+    for (const op of body.ops)
+      if (op.intent === "revoke") revokes.push({ row: String(op.row), ver: String(op.ver) });
+  }
+  if (init?.method === "POST" && pathOf(input) === "/v1/history" && historyFails) {
+    const body = JSON.parse(String(init.body)) as { row?: string };
+    if (body.row === historyFails.row)
+      return Response.json(
+        { error: { code: historyFails.code, message: "refused", param: historyFails.param } },
+        { status: historyFails.status },
+      );
   }
   return viaSocket()(input, init);
 };
@@ -174,6 +190,8 @@ beforeEach(async () => {
   down = false;
   writesWait = undefined;
   sent.length = 0;
+  revokes.length = 0;
+  historyFails = undefined;
   synced = [];
   errors = [];
   pg = await testDb();
@@ -415,6 +433,29 @@ describe("subscribing", () => {
     expect(await core.subscriptions("acc_ada")).toEqual([]);
   });
 
+  it("refuses a state table of the same name, which has no source key", async () => {
+    // A deletion's history read on a state table is refused as the row's own: subscribing into one
+    // would set every deletion aside.
+    const { sourceAccount } = await source();
+    const slot = await userSlot([
+      {
+        name: "sleep",
+        kind: "base",
+        description: "Sleep as it is now",
+        time: { type: "state", granularity: "instant" },
+        fields: [
+          { name: "record_id", type: "text", required: true, description: "ID" },
+          { name: "minutes", type: "integer", description: "How long" },
+        ],
+        entity_key: ["record_id"],
+      },
+    ]);
+    await expect(
+      subscribe(sourceAccount, slot, { fields: ["started_at", "minutes"] }),
+    ).rejects.toMatchObject({ status: 409, code: "conflict", extra: { reason: "target_table" } });
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
+  });
+
   it("fills the table with what the source has, skipping records with none of the chosen fields", async () => {
     const { sourceAccount, token } = await source();
     await write(core, token, [
@@ -634,6 +675,45 @@ describe("a source's changes", () => {
       );
     });
   }
+
+  it("revoke a row the user changed twice, with a sync between, at the version before the first change", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    await core.idle();
+    const [synced1] = await rowsOf(`${slot}.sleep`);
+    const correct = async (minutes: number) => {
+      const [r] = await rowsOf(`${slot}.sleep`);
+      await asUser("POST", "/v1/writes", {
+        ops: [
+          { intent: "update", table: `${slot}.sleep`, row: r?.row, ver: r?.ver, set: { minutes } },
+        ],
+      });
+    };
+    await correct(450);
+    await write(core, token, [nightOp("n1", { minutes: 410 })]);
+    await core.idle();
+    await correct(460);
+    await write(core, token, [revokeOp("n1")]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "460" });
+    // Before the user's first change. The sync's write between the two changes was held as a
+    // candidate, not a version of the row: a revoke at it would be refused and set aside.
+    expect(revokes).toEqual([{ row: synced1?.row, ver: synced1?.ver }]);
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+      behind: 0,
+      skipped: 0,
+      lastError: null,
+    });
+    expect((await asUser("GET", "/v1/pending"))["items"]).toContainEqual(
+      expect.objectContaining({
+        type: "conflict",
+        status: "open",
+        target: expect.objectContaining({ row: synced1?.row, unit: ["*"] }),
+      }),
+    );
+  });
 
   it("take away a row only the source changed, after more than one sync wrote it", async () => {
     const { sourceAccount, token } = await source();
@@ -1226,6 +1306,84 @@ describe("a record the slot refuses", () => {
       ['["n2"]', "invalid_argument"],
     ]);
   });
+});
+
+describe("a deletion whose row's history cannot be read", () => {
+  /** n1 and n2 synced, then both deleted at the source, after `before` (given n1's row). */
+  async function deleteBoth(before: (n1row: string) => Promise<void>) {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    await write(core, token, [nightOp("n1", { minutes: 400 }), nightOp("n2", { minutes: 300 })]);
+    await core.idle();
+    const n1 = (await rowsOf(`${slot}.sleep`)).find((r) => r.values["record_id"] === "n1");
+    await before(String(n1?.row));
+    await write(core, token, [revokeOp("n1"), revokeOp("n2")]);
+    await core.idle();
+    return { slot, sub, n1 };
+  }
+  /** n1's row, as the sync holds it, is `row`: the service itself answers a read of its history. */
+  const mappedTo = (row: string) => async () => {
+    await pg.query("update connector_core.row_map set row_id = $1 where record_key = $2", [
+      row,
+      '["n1"]',
+    ]);
+  };
+  /** The service answers a read of n1's history with this status and error. */
+  const answered = (status: number, code: string, param?: string) => async (row: string) => {
+    historyFails = { row, status, code, ...(param === undefined ? {} : { param }) };
+  };
+
+  for (const [name, row, code] of [
+    ["is not there", `r_${"0".repeat(26)}`, "not_found"],
+    ["is not a row id", "r_not_a_row", "invalid_argument"],
+  ] as const) {
+    it(`sets the record aside when its row ${name}, and the other records of the batch go on`, async () => {
+      const { slot, sub } = await deleteBoth(mappedTo(row));
+      // Not revoked at the version the sync holds: n1's row stays, n2's is taken away.
+      expect(revokes.map((r) => r.row)).not.toContain(row);
+      expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+      expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+        behind: 0,
+        skipped: 1,
+        lastError: null,
+      });
+      expect((await core.skipped("acc_ada", sub.id)).map((k) => [k.recordKey, k.code])).toEqual([
+        ['["n1"]', code],
+      ]);
+    });
+  }
+
+  for (const [name, status, code, param] of [
+    ["the service fails", 503, "unavailable", undefined],
+    ["the row's not_found comes with a 5xx", 500, "not_found", "row"],
+    ["a not_found names the slot, not the row", 404, "not_found", "slot"],
+    [
+      "an invalid_argument names the request's cursor, not the row",
+      400,
+      "invalid_argument",
+      "cursor",
+    ],
+  ] as const) {
+    it(`stops the sync when ${name}, and the next sync takes both`, async () => {
+      const { slot, sub } = await deleteBoth(answered(status, code, param));
+      const at = await position(sub.id);
+      expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400", n2: "300" });
+      expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+        behind: 2,
+        skipped: 0,
+        lastError: expect.stringContaining("v1/history"),
+      });
+      historyFails = undefined;
+      await core.catchUp();
+      expect(await position(sub.id)).toBeGreaterThan(at);
+      expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+      expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+        behind: 0,
+        lastError: null,
+      });
+    });
+  }
 });
 
 describe("forgetting an account with subscriptions", () => {
