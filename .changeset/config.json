@@ -5,6 +5,7 @@
   "fixed": [
     [
       "@fluxvita/saveslot",
+      "@fluxvita/saveslot-artifact",
       "@fluxvita/saveslot-cli",
       "@fluxvita/saveslot-client",
       "@fluxvita/saveslot-contract",
