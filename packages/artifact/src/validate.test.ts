@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { SpecDetail } from "./details.ts";
+import { SPEC_MAX_DEPTH } from "./source.ts";
 import { validateSpec } from "./validate.ts";
 
 /** The example of 01-spec-format §8, read from the specification itself. */
@@ -352,6 +353,16 @@ describe("step 1: the structure", () => {
     expect(details(spec)).toEqual(expected);
   });
 
+  it("a value nested deeper than the limit, arriving already parsed: malformed where the limit is reached", () => {
+    let deep: unknown = [];
+    for (let k = 0; k < 30_000; k++) deep = [deep];
+    const spec = with_((s) => (s["extra"] = deep));
+    expect(details(spec)).toEqual([
+      { path: `/extra${"/0".repeat(SPEC_MAX_DEPTH - 1)}`, code: "malformed" },
+      { path: "/extra", code: "unknown_key" },
+    ]);
+  });
+
   it("step 2 is not taken when step 1 fails", () => {
     const spec = with_((s) => {
       s["theme"] = "dark";
@@ -435,5 +446,14 @@ describe("step 2: the references", () => {
       b(s).push({ id: "note", type: "text", body: "Write \\{{weekly.total}} for a value" }),
     );
     expect(details(spec)).toEqual([]);
+  });
+
+  it("a reference not written as a name is a reference to nothing: unknown_reference in step 2", () => {
+    expect(details(with_((s) => (b(s)[1] = { ...b(s)[1], query: "Q-1" })))).toEqual([
+      { path: "/blocks/1/query", code: "unknown_reference" },
+    ]);
+    expect(details(with_((s) => (b(s)[2] = { ...b(s)[2], based_on: ["summary", "Q-1"] })))).toEqual(
+      [{ path: "/blocks/2/based_on/1", code: "unknown_reference" }],
+    );
   });
 });

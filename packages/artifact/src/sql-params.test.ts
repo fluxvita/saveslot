@@ -16,6 +16,13 @@ describe("positionalParams", () => {
     ["SELECT /* $1 /* $2 */ $3 */ $4", [4]],
     ["SELECT $$ $1 $$, $tag$ $2 $tag$, $3", [3]],
     ["SELECT a$1, $2", [2]],
+    // An `e` that ends a keyword or an identifier does not make an E string (it is a standard one).
+    ["SELECT count(*) FROM notes WHERE title LIKE'%\\' AND id = $1", [1]],
+    ["SELECT 1 FROM t WHERE abcE'\\' = x AND y = $1", [1]],
+    ["SELECT 1 FROM t WHERE éE'\\' = x AND y = $1", [1]],
+    // An E string after a space or a parenthesis takes backslash escapes.
+    ["SELECT E'\\'$1', $2", [2]],
+    ["SELECT (e'\\'$1'), $2", [2]],
   ])("%s", (sql, used) => {
     expect(positionalParams(sql)).toEqual(used);
   });

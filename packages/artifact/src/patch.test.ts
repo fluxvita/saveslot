@@ -129,4 +129,17 @@ describe("applyPatch", () => {
     expect(Object.hasOwn(v, "__proto__")).toBe(true);
     expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
   });
+
+  it("a value nested deeper than the limit is malformed at its operation, not a crash", () => {
+    let deep: unknown = [];
+    for (let k = 0; k < 30_000; k++) deep = [deep];
+    expect(applyPatch(doc(), [{ op: "add", path: "/x", value: deep }])).toEqual({
+      ok: false,
+      details: [{ path: "/patch/0", code: "malformed" }],
+    });
+    expect(applyPatch(doc(), [{ op: "test", path: "/title", value: deep }])).toEqual({
+      ok: false,
+      details: [{ path: "/patch/0", code: "malformed" }],
+    });
+  });
 });

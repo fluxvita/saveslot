@@ -7,6 +7,12 @@ import { pointer, type SpecDetail } from "./details.ts";
 /** The largest Spec, in UTF-8 bytes of the stored text. */
 export const SPEC_MAX_BYTES = 64 * 1024;
 
+/**
+ * The deepest a Spec nests, objects and arrays counted, the Spec itself being the first
+ * (01-spec-format «Top level»). A valid Spec nests about 6 deep.
+ */
+export const SPEC_MAX_DEPTH = 32;
+
 const utf8 = new TextEncoder();
 /** The UTF-8 size of a Spec's stored text. The package runs in the viewer too: no `Buffer`. */
 export const specBytes = (text: string): number => utf8.encode(text).length;
