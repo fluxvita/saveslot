@@ -37,7 +37,12 @@ import {
   resumeMigrations,
   runDueDeletions,
 } from "@fluxvita/saveslot-kernel";
-import { DEFAULT_APP_ROLE, openAppStorage } from "./app-storage.ts";
+import {
+  type AppStorageUnavailable,
+  DEFAULT_APP_ROLE,
+  openAppStorage,
+  unavailableOf,
+} from "./app-storage.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
 import {
   type LocalBackupOptions,
@@ -115,6 +120,12 @@ export type OpenLocalTenantResult =
  * of the storage itself (locked, another format version, durability not applied) are thrown as
  * the backend throws them.
  */
+const reportAppStorageToStderr = (why: AppStorageUnavailable): void => {
+  console.error(
+    `saveslot: app_storage_unavailable: ${why.reason}${why.sqlState !== undefined ? ` (${why.sqlState})` : ""}`,
+  );
+};
+
 const reportMigrationToStderr = (migration: string, sqlState: string | undefined): void => {
   console.error(
     `saveslot: migration_deferred: ${migration}${sqlState !== undefined ? ` (${sqlState})` : ""}`,
@@ -172,6 +183,8 @@ export async function openLocalTenant(o: {
    * version; the next opening tries again. Standard error otherwise.
    */
   readonly onMigrationDeferred?: (migration: string, sqlState: string | undefined) => void;
+  /** Told when the application-layer storage could not be opened: why. Standard error otherwise. */
+  readonly onAppStorageUnavailable?: (why: AppStorageUnavailable) => void;
   /**
    * Told when reconciling the deletion registry on opening met an error of its own: its code. The
    * tenant serves all the same; the next opening reconciles again. Standard error otherwise.
@@ -312,7 +325,13 @@ export async function openLocalTenant(o: {
     // The application-layer storage (02-architecture §8 «Application-layer storage»): made, or
     // upgraded, under the data directory's lock, before the tenant serves. Local mode has the
     // first layer only.
-    await store.write((tx) => openAppStorage(tx, { mode: "local", role: DEFAULT_APP_ROLE }));
+    // Storage that cannot be opened (a format this version does not take, say): told, and the
+    // tenant serves all the same; only the operations that use it are refused.
+    await store
+      .write((tx) => openAppStorage(tx, { mode: "local", role: DEFAULT_APP_ROLE }))
+      .catch((e: unknown) =>
+        (o.onAppStorageUnavailable ?? reportAppStorageToStderr)(unavailableOf(e)),
+      );
     const point = await store.read((tx) => restorePoint(tx));
     return {
       ok: true,

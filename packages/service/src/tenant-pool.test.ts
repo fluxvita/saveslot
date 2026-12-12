@@ -29,6 +29,7 @@ import {
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { APP_FORMAT, APP_SCHEMA, AppStorageUnavailable } from "./app-storage.ts";
 import type { TenantEntry, TenantId } from "./control-plane.ts";
 import type { ImportHolders } from "./import-holders.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
@@ -144,6 +145,33 @@ function pool(idleMs = 60_000, more: Partial<TenantPoolOptions> = {}): TenantPoo
 const discarded: string[] = [];
 
 describe("TenantPool", () => {
+  it(
+    "a tenant whose application-layer storage cannot be opened serves the kernel all the same, and says why (02-architecture §8)",
+    async () => {
+      const e = await tenantOf(owner());
+      const first = pool();
+      await first.use(e.id, (t) =>
+        t.store.write((tx) =>
+          tx.query(`UPDATE ${APP_SCHEMA}.app_meta SET value = $1 WHERE key = 'format'`, [
+            String(APP_FORMAT + 1),
+          ]),
+        ),
+      );
+      await first.closeAll();
+      const told: [string, string][] = [];
+      const p = pool(60_000, { onAppStorageUnavailable: (t, why) => told.push([t, why.reason]) });
+      const got = await p.use(e.id, async (t) => ({
+        tail: await t.store.read((tx) => readTail(tx)),
+        app: t.app,
+      }));
+      expect(got.tail).toBeDefined();
+      expect(got.app).toBeInstanceOf(AppStorageUnavailable);
+      expect(told).toEqual([[e.id, "outdated"]]);
+      await p.closeAll();
+    },
+    T,
+  );
+
   it(
     "lends one opening to uses at the same time",
     async () => {

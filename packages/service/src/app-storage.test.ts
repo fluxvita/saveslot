@@ -18,7 +18,7 @@ import {
 import {
   APP_FORMAT,
   APP_SCHEMA,
-  AppStorageOutdated,
+  AppStorageUnavailable,
   openAppStorage,
   withAppStorage,
 } from "./app-storage.ts";
@@ -98,9 +98,34 @@ describe("application-layer storage, local mode", () => {
         );
         await expect(
           s.read((tx) => withAppStorage(tx, ROLE, async () => "used")),
-        ).rejects.toBeInstanceOf(AppStorageOutdated);
-        const again = await s.write((tx) => openAppStorage(tx, { mode: "local", role: ROLE }));
-        expect(again.format).toBe(APP_FORMAT + 1);
+        ).rejects.toBeInstanceOf(AppStorageUnavailable);
+        await expect(
+          s.write((tx) => openAppStorage(tx, { mode: "local", role: ROLE })),
+        ).rejects.toMatchObject({ reason: "outdated", format: APP_FORMAT + 1 });
+        const left = await s.read((tx) =>
+          tx.query<{ value: string }>(`SELECT value FROM ${S}.app_meta WHERE key = 'format'`),
+        );
+        expect(left.rows[0]?.value).toBe(String(APP_FORMAT + 1));
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "no format recorded: refused as no_format, at opening and at use",
+    async () => {
+      const s = await open();
+      try {
+        await s.write((tx) => openAppStorage(tx, { mode: "local", role: ROLE }));
+        await s.write((tx) => tx.query(`DELETE FROM ${S}.app_meta WHERE key = 'format'`));
+        await expect(
+          s.write((tx) => openAppStorage(tx, { mode: "local", role: ROLE })),
+        ).rejects.toMatchObject({ name: "AppStorageUnavailable", reason: "no_format" });
+        await expect(
+          s.read((tx) => withAppStorage(tx, ROLE, async () => "used")),
+        ).rejects.toMatchObject({ reason: "no_format" });
       } finally {
         await s.close();
       }
@@ -241,6 +266,157 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           format: APP_FORMAT,
         });
         expect(await ownerOf(db)).toBe(db.role);
+      },
+      T,
+    );
+
+    /** The service role's own privileges on the schema, without setting a role. */
+    const usage = async (db: RoleDatabase) =>
+      db.asRole(
+        async (tx) =>
+          (
+            await tx.query<{ u: boolean }>(
+              "SELECT has_schema_privilege(current_user, $1, 'USAGE') AS u",
+              [S],
+            )
+          ).rows[0]?.u,
+      );
+
+    it(
+      "made with the role, the role reset before the transaction goes on",
+      async () => {
+        const { db, app } = await service("app_reset", true);
+        const me = await db.asRole(async (tx) => {
+          await openAppStorage(tx, { mode: "server", role: app });
+          return (await tx.query<{ me: string }>("SELECT current_user AS me")).rows[0]?.me;
+        });
+        expect(me).toBe(db.role);
+      },
+      T,
+    );
+
+    for (const predefined of ["pg_read_all_data", "pg_write_all_data"]) {
+      it(
+        `the service role a member of ${predefined}: it reaches the schema on its own, so the first layer, made and reopened`,
+        async () => {
+          const { db, app } = await service(`app_${predefined.slice(3, 7)}`, true);
+          await db.asServer(`GRANT ${predefined} TO "${db.role}"`);
+          expect((await open(db, app)).layers).toEqual({ layers: 1, why: "reaches" });
+          expect(await usage(db)).toBe(true);
+          expect((await open(db, app)).layers).toEqual({ layers: 1, why: "reaches" });
+        },
+        T,
+      );
+    }
+
+    it(
+      "made with two layers, then a predefined role granted: reported with the first at the next opening",
+      async () => {
+        const { db, app } = await service("app_drift", true);
+        expect((await open(db, app)).layers).toEqual({ layers: 2 });
+        await db.asServer(`GRANT pg_read_all_data TO "${db.role}"`);
+        expect((await open(db, app)).layers).toEqual({ layers: 1, why: "reaches" });
+      },
+      T,
+    );
+
+    it(
+      "the role's privileges inherited through another role, beside a direct membership that sets: the first layer",
+      async () => {
+        const { db, app } = await service("app_chain", false);
+        const mid = roleName("app_chain_mid");
+        await db.asServer(`CREATE ROLE "${app}" NOLOGIN`);
+        await db.asServer(`CREATE ROLE "${mid}" NOLOGIN`);
+        await db.asServer(`GRANT "${app}" TO "${mid}" WITH INHERIT TRUE`);
+        await db.asServer(`GRANT "${mid}" TO "${db.role}" WITH INHERIT TRUE`);
+        await db.asServer(`GRANT "${app}" TO "${db.role}" WITH INHERIT FALSE, SET TRUE`);
+        try {
+          expect((await open(db, app)).layers).toEqual({ layers: 1, why: "inherits" });
+          expect(await ownerOf(db)).toBe(db.role);
+        } finally {
+          await db.asServer(`REVOKE "${mid}" FROM "${db.role}"`);
+          await db.asServer(`DROP ROLE "${mid}"`);
+        }
+      },
+      T,
+    );
+
+    it(
+      "a role with an attribute besides NOLOGIN: the first layer",
+      async () => {
+        const { db, app } = await service("app_attr", false);
+        await db.asServer(`CREATE ROLE "${app}" NOLOGIN CREATEDB`);
+        await db.asServer(`GRANT "${app}" TO "${db.role}" WITH INHERIT FALSE, SET TRUE`);
+        expect((await open(db, app)).layers).toEqual({ layers: 1, why: "role_attributes" });
+        expect(await ownerOf(db)).toBe(db.role);
+      },
+      T,
+    );
+
+    it(
+      "the service role a superuser: the first layer, said so",
+      async () => {
+        const { db, app } = await service("app_su", false);
+        await db.asServer(`CREATE ROLE "${app}" NOLOGIN`);
+        await db.asServer(`GRANT "${app}" TO "${db.role}" WITH INHERIT FALSE, SET TRUE`);
+        await db.asServer(`ALTER ROLE "${db.role}" SUPERUSER`);
+        try {
+          expect((await open(db, app)).layers).toEqual({ layers: 1, why: "superuser" });
+          expect(await ownerOf(db)).toBe(db.role);
+        } finally {
+          await db.asServer(`ALTER ROLE "${db.role}" NOSUPERUSER`);
+        }
+      },
+      T,
+    );
+
+    it(
+      "made with two layers, then the membership revoked or SAVESLOT_APP_ROLE changed: unopened, not a database error",
+      async () => {
+        const { db, app } = await service("app_gone", false);
+        await db.asServer(`CREATE ROLE "${app}" NOLOGIN`);
+        await db.asServer(`GRANT "${app}" TO "${db.role}" WITH INHERIT FALSE, SET TRUE`);
+        expect((await open(db, app)).layers).toEqual({ layers: 2 });
+        await expect(open(db, roleName("app_gone_other"))).rejects.toMatchObject({
+          name: "AppStorageUnavailable",
+          reason: "unopened",
+        });
+        await db.asServer(`REVOKE "${app}" FROM "${db.role}"`);
+        await expect(open(db, app)).rejects.toMatchObject({
+          name: "AppStorageUnavailable",
+          reason: "unopened",
+          sqlState: "42501",
+        });
+        await expect(
+          db.asRole((tx) => withAppStorage(tx, app, async () => "used")),
+        ).rejects.toMatchObject({ reason: "unopened" });
+      },
+      T,
+    );
+
+    it(
+      "a statement that fails inside: its own error, not the transaction's abort",
+      async () => {
+        const { db, app } = await service("app_err", true);
+        await open(db, app);
+        const got = await denied(db, (tx) =>
+          withAppStorage(tx, app, (a) => a.query(`SELECT * FROM ${S}.no_such_table`)),
+        );
+        expect(got).toBe("42P01");
+      },
+      T,
+    );
+
+    it(
+      "two tenants of one service role opened at once, the role not there: both made with two layers",
+      async () => {
+        const { db, app } = await service("app_race", true);
+        const both = await Promise.all([
+          open(db, app),
+          db.asRoleOnSecond((tx) => openAppStorage(tx, { mode: "server", role: app })),
+        ]);
+        expect(both.map((b) => b.made)).toEqual([true, true]);
+        expect(both.map((b) => b.layers)).toEqual([{ layers: 2 }, { layers: 2 }]);
       },
       T,
     );

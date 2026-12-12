@@ -25,6 +25,8 @@ export interface RoleDatabase {
   readonly database: string;
   /** Runs `fn` in one transaction as the role, committed when it returns. */
   asRole<T>(fn: (tx: RoleTx) => Promise<T>): Promise<T>;
+  /** The same, on a second database the role owns (made at the first call): another tenant. */
+  asRoleOnSecond<T>(fn: (tx: RoleTx) => Promise<T>): Promise<T>;
   /** One statement as the server's own user, on the database. */
   asServer(
     text: string,
@@ -64,32 +66,43 @@ export async function roleDatabase(o: {
   );
   await sqlOn(server, maintenance, `CREATE DATABASE ${q(database)} OWNER ${q(role)}`);
   const cell: PostgresCell = { ...server, user: role };
+  const second = `${database}_b`;
+  let secondMade = false;
+  const asRoleOn = async <T>(on: string, fn: (tx: RoleTx) => Promise<T>): Promise<T> => {
+    const c = await Connection.connect(cell, on);
+    try {
+      await c.run("BEGIN");
+      try {
+        const out = await fn({
+          query: async (text, params) => (await c.run(text, params as never)) as never,
+        });
+        await c.run("COMMIT");
+        return out;
+      } catch (e) {
+        await c.run("ROLLBACK").catch(() => {});
+        throw e;
+      }
+    } finally {
+      await c.end();
+    }
+  };
   return {
     role,
     database,
-    async asRole(fn) {
-      const c = await Connection.connect(cell, database);
-      try {
-        await c.run("BEGIN");
-        try {
-          const out = await fn({
-            query: async (text, params) => (await c.run(text, params as never)) as never,
-          });
-          await c.run("COMMIT");
-          return out;
-        } catch (e) {
-          await c.run("ROLLBACK").catch(() => {});
-          throw e;
-        }
-      } finally {
-        await c.end();
+    asRole: (fn) => asRoleOn(database, fn),
+    async asRoleOnSecond(fn) {
+      if (!secondMade) {
+        await sqlOn(server, maintenance, `CREATE DATABASE ${q(second)} OWNER ${q(role)}`);
+        secondMade = true;
       }
+      return asRoleOn(second, fn);
     },
     async asServer(text, params) {
       return (await sqlOn(server, database, text, params as never)) as never;
     },
     async drop(others = []) {
-      await sqlOn(server, maintenance, `DROP DATABASE IF EXISTS ${q(database)} WITH (FORCE)`);
+      for (const d of [database, second])
+        await sqlOn(server, maintenance, `DROP DATABASE IF EXISTS ${q(d)} WITH (FORCE)`);
       for (const r of [...others, role]) {
         // A role the test made may own nothing elsewhere: what it owned went with the database.
         await sqlOn(server, maintenance, `DROP ROLE IF EXISTS ${q(r)}`);

@@ -157,3 +157,30 @@ describe("the settings of the session", () => {
     expect(limits(seen)[0]).toBeLessThanOrEqual(250);
   });
 });
+
+describe("the role the statement runs as", () => {
+  it("is the session's own: with another role set in the transaction, the call is refused as internal, nothing run", async () => {
+    await s.store.write((tx) =>
+      tx.query(
+        "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sql_session_other') THEN CREATE ROLE sql_session_other NOLOGIN; END IF; END $$",
+      ),
+    );
+    const got = await s.store
+      .read(async (tx) => {
+        await tx.query("SET LOCAL ROLE sql_session_other");
+        return sqlInTx(tx, {
+          actor: USER as never,
+          task: null,
+          now: NOW as never,
+          visibility: { kind: "all" },
+          params: { sql: "SELECT note FROM spend" },
+          read: `rd_${"0".repeat(16)}` as never,
+        });
+      })
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect(got).toMatchObject({ code: "internal" });
+  });
+});

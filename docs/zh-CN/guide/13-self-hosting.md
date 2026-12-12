@@ -41,6 +41,8 @@ GRANT saveslot_app TO saveslot WITH INHERIT FALSE, SET TRUE;
 
 角色名是 `SAVESLOT_APP_ROLE`，默认 `saveslot_app`。角色属于整个服务器，所以同一服务器上的两个部署各取一个名字。两样都没有时，saveslot 只靠第一道运行。每个用户的 database 用哪一种，在建它的 schema 时决定，服务日志会记下（`app_storage_layer`）。只有第一道的 database 一直保持这样；后来有了这个角色，日志会在每个进程里说一次它本可以有两道，以及怎么做。
 
+第二道只在 saveslot 的角色自己碰不到这个 schema 时才成立。属于 `pg_read_all_data` 或 `pg_write_all_data` 的角色、超级用户、经会继承的授权成为这个角色成员的角色，都只有第一道，日志会说明原因。用这个角色建过 database 之后，请保留角色和授权：删了角色、撤了授权或改了 `SAVESLOT_APP_ROLE`，这些 database 的其他功能照常，但其中的 Artifact 会答 `unavailable`，直到角色恢复，日志会记下（`app_storage_unavailable`）。
+
 **删除之后的明文残留，还要四项授权。** 隐私删除到期后，saveslot 要让数据库的文件里（包括预写日志）也搜不到被删的明文。最快的做法是原地清理，它要这个角色多几项授权，实例还要关掉预写日志段的复用：
 
 ```sql

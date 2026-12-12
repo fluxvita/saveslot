@@ -113,7 +113,13 @@ import {
   type TenantStore,
   type Tx,
 } from "@fluxvita/saveslot-kernel";
-import { type AppStorageOpened, DEFAULT_APP_ROLE, openAppStorage } from "./app-storage.ts";
+import {
+  type AppStorageOpened,
+  AppStorageUnavailable,
+  DEFAULT_APP_ROLE,
+  openAppStorage,
+  unavailableOf,
+} from "./app-storage.ts";
 import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
 import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
@@ -129,6 +135,8 @@ export interface OpenTenant {
   readonly owner: UserId;
   readonly store: TenantStore;
   readonly anchor: AnchorStore;
+  /** Its application-layer storage as opened, or why it could not be; absent where none is kept. */
+  readonly app?: AppStorageOpened | AppStorageUnavailable;
 }
 
 export interface TenantPoolOptions {
@@ -189,6 +197,12 @@ export interface TenantPoolOptions {
    * one of the first layer that could have two (02-architecture §9 `app_storage_layer`).
    */
   readonly onAppStorage?: (tenant: TenantId, opened: AppStorageOpened) => void;
+  /**
+   * A tenant's application-layer storage that could not be opened: the tenant serves the kernel,
+   * and the operations that use the storage answer `unavailable` (02-architecture §9
+   * `app_storage_unavailable`).
+   */
+  readonly onAppStorageUnavailable?: (tenant: TenantId, why: AppStorageUnavailable) => void;
   /**
    * Told when a use is refused because the tenant's storage format upgrade failed and its back-off
    * has not passed: once a wait, at its first refusal. With the error the failure gave (refused with
@@ -1356,16 +1370,23 @@ export class TenantPool {
         if (r.outcome === "deferred" || r.outcome === "failed") this.#reportMigration(tenant, r);
       // The application-layer storage (02-architecture §8 «Application-layer storage»): made, or
       // upgraded, under the tenant's write lock, before the tenant serves.
-      const app = await store.write((tx) =>
-        openAppStorage(tx, { mode: "server", role: this.options.appRole ?? DEFAULT_APP_ROLE }),
-      );
-      if (app.made || (app.could !== undefined && !this.#appCouldTold.has(tenant))) {
-        if (!app.made) this.#appCouldTold.add(tenant);
-        try {
+      // Storage that cannot be opened (its role dropped or no longer settable, a format this
+      // version does not take): told, and the tenant serves the kernel all the same; only the
+      // operations that use it are refused (`unavailable`).
+      const app = await store
+        .write((tx) =>
+          openAppStorage(tx, { mode: "server", role: this.options.appRole ?? DEFAULT_APP_ROLE }),
+        )
+        .catch((e: unknown) => unavailableOf(e));
+      try {
+        if (app instanceof AppStorageUnavailable)
+          this.options.onAppStorageUnavailable?.(tenant, app);
+        else if (app.made || (app.could !== undefined && !this.#appCouldTold.has(tenant))) {
+          if (!app.made) this.#appCouldTold.add(tenant);
           this.options.onAppStorage?.(tenant, app);
-        } catch {
-          // A report that fails is not the pool's failure.
         }
+      } catch {
+        // A report that fails is not the pool's failure.
       }
       const slot = this.#slot(tenant);
       // One storage object for as long as the tenant is open: what the kernel keeps by storage
@@ -1382,7 +1403,14 @@ export class TenantPool {
       // again on opening (02-architecture §7 «物理删除按时执行»). Not waited for: its use of the
       // tenant waits for this opening to end.
       void this.options.residue?.opened(tenant, executed);
-      return { tenant, owner: entry.owner, store: lent, anchor: control.anchors, ref: entry.ref };
+      return {
+        tenant,
+        owner: entry.owner,
+        store: lent,
+        anchor: control.anchors,
+        ref: entry.ref,
+        app,
+      };
     } catch (e) {
       await store.close().catch(() => {});
       throw e;

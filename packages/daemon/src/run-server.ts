@@ -782,6 +782,14 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // Its application-layer storage made, with its layers; or one of the first layer that could
       // have two (02-architecture §8 «Application-layer storage», §9 `app_storage_layer`).
       appRole: config.appRole ?? DEFAULT_APP_ROLE,
+      // Its application-layer storage could not be opened: the tenant serves the kernel; only the
+      // operations that use the storage are refused (02-architecture §9 `app_storage_unavailable`).
+      onAppStorageUnavailable: (tenant, why) =>
+        warn("app_storage_unavailable", {
+          tenant,
+          reason: why.reason,
+          ...(why.sqlState !== undefined ? { sqlstate: why.sqlState } : {}),
+        }),
       onAppStorage: (tenant, app) =>
         warn("app_storage_layer", {
           tenant,

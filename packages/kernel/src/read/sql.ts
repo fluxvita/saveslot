@@ -617,6 +617,16 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
     at = instantText(p.epochMs);
   }
 
+  // From here on statements run, each as the service's own role, never with another set: the
+  // application-layer role a transaction may set is reset before anything else runs in it
+  // (02-architecture §8 «Application-layer storage»), and a role left set is a fault, not a read.
+  const own = (await tx.query<{ own: boolean }>("SELECT current_user = session_user AS own"))
+    .rows[0]?.own;
+  if (own !== true)
+    throw new ReadError(
+      "internal",
+      "restricted SQL would run with a role other than the session's",
+    );
   // The names the call can see, and the statement bound against them.
   const visible = await visibleSlots(tx, input.visibility);
   const former = await formerNamesOf(tx, visible);
