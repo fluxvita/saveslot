@@ -1,10 +1,12 @@
 // Installs one evaluation variant's fixture and runs its script steps (docs/zh-CN/spec/10-evals.md
 // §2.1, §2.5, §16): a new home, the service on the test clock, the slots, the connection
 // instances, the seed calls in order (each write with its idempotency key), then the steps, in
-// order. A script step's calls and an `advance` are made here; an agent step is a person's: the
-// runner says what to say, on which connection, in which session, and waits. The assertions are
-// not judged here, but a variant whose assertion levels are not S, H, R or N (./levels.ts) is
-// refused. Nothing goes through MCP or an agent.
+// order. A script step's calls and an `advance` are made here; an agent step is handed to the
+// run's agent host (`AgentHost`). From this command line the host is a person: the runner says
+// what to say, on which connection, in which session, and waits. A program that drives a host
+// itself (./host-claude-code.ts) calls `runVariant` with its own. The assertions are not judged
+// here, but a variant whose assertion levels are not S, H, R or N (./levels.ts) is refused.
+// Nothing the runner itself does goes through MCP or an agent.
 //
 //   node --conditions=source evals/tools/fixture.ts <variant.yaml> <run directory>
 //     [--fixture-only] [--today YYYY-MM-DD]
@@ -23,7 +25,9 @@
 //   run.json                   the variant, the clock, the commit, the fixture's hash, the
 //                              connection instances (no tokens), the system prompt, what was bound
 //   calls/NN-….json            every call the runner made: what it sent and what came back
-//   state/<when>/….json        what the user session reads after the fixture and after each step
+//   state/<when>/….json        what the user session reads after the fixture and after each step:
+//                              the slots (slots.json), each slot's tables, the ones an agent
+//                              made too, pending, reads, the log's end
 //   variant.shifted.yaml       the variant as it runs, its dates moved: what the assertions are read
 //                              against
 //   shift.json                 how far the dates moved, and each replacement with its YAML path;
@@ -88,96 +92,120 @@ interface Variant {
 let started = false;
 let keepRunning = false;
 
-const fail = (message: string): never => {
+/** Stops the service, says why, and ends the process. */
+export const fail = (message: string): never => {
   process.stderr.write(`error: ${message}\n`);
   stopService();
   process.exit(1);
 };
 
-// --- the command line ----------------------------------------------------------------------------
+const say = (s = "") => process.stdout.write(`${s}\n`);
 
-const parsed = runnerArgs(process.argv.slice(2));
-if ("error" in parsed) fail(parsed.error);
-const {
-  file,
-  dir: dirArg,
-  fixtureOnly,
-  today: todayArg,
-} = parsed as Exclude<RunnerArgs, { error: string }>;
-const dir = resolve(dirArg);
-if (existsSync(dir)) fail(`${dir} exists: every run starts from a new directory`);
-const text = readFileSync(file, "utf8");
-const original = parse(text) as Variant;
-{
-  const bad = badLevels(original as unknown as Obj);
-  if (bad.length > 0) {
-    fail(
-      `each assertion's level is one of ${LEVELS.join(", ")} (10-evals §2.4); these are not:\n  ${bad.map((b) => `${b.path}: ${JSON.stringify(b.level) ?? "none"}`).join("\n  ")}`,
-    );
-  }
+// --- the agent host ------------------------------------------------------------------------------
+
+/** What an agent host is told once the fixture is installed, before the first step. */
+export interface RunSetup {
+  /** The run directory. */
+  readonly dir: string;
+  /** The saveslot home in it. */
+  readonly home: string;
+  readonly variant: string;
+  /** The variant's clock, moved to the day it runs. */
+  readonly clock: string;
+  readonly timezone: string;
+  /** The fixed text appended to the host's system prompt (10-evals §2.2), filled in. */
+  readonly systemPrompt: string;
+  /** The connection keys the agent steps use, in their first step's order. */
+  readonly agents: readonly string[];
+  /** Each connection instance's token, by key (also in tokens.json). */
+  readonly tokens: Readonly<Record<string, string>>;
+  /** The saveslot binary as the runner runs it: Node and its arguments before the command. */
+  readonly saveslot: readonly string[];
+  /** Where the bridge for connection `key` records its sessions (`saveslot mcp --record`). */
+  records(key: string): string;
 }
 
-// --- the day it runs (./shift.ts) ----------------------------------------------------------------
+/** One agent step: the user's words, on a connection, in a new session or the one before. */
+export interface AgentStep {
+  /** The step's number in the script, from 1. */
+  readonly n: number;
+  readonly agent: string;
+  readonly newSession: boolean;
+  readonly user: string;
+}
+
+/** Who answers the agent steps: a person (this file's command line), or a driver of a host. */
+export interface AgentHost {
+  /** Once, after the fixture is installed and before the first step. */
+  start(run: RunSetup): Promise<void> | void;
+  /** One agent step; resolves once the agent has replied. A failure ends the run. */
+  step(step: AgentStep): Promise<void>;
+  /** What run.json says of the host (its `host`), read after each step. */
+  info?(): Obj;
+  /** At the end, after the state is read back and the calls are paired, before the service stops. */
+  end?(): Promise<void> | void;
+}
+
+/** The person as the agent host: told what to say, on which connection, and asked to go on. */
+function personHost(): AgentHost {
+  let run: RunSetup | undefined;
+  let rl: ReturnType<typeof askPerson> | undefined;
+  return {
+    start(r) {
+      run = r;
+      say("");
+      say("System prompt to add (10-evals §2.2), as it is:");
+      say(r.systemPrompt);
+      // One MCP server per agent connection, set up once: each session the host starts records
+      // into its own new file in the connection's directory.
+      for (const key of r.agents) {
+        say("");
+        say(`The host's saveslot MCP server for ${key}, set up once before the first step:`);
+        say(
+          `  SAVESLOT_TOKEN=<tokens.json: ${key}> ${r.saveslot.join(" ")} mcp --home ${r.home} --record ${r.records(key)}`,
+        );
+      }
+      // Ctrl-C at a question is a key in the terminal, not a signal (./prompt.ts).
+      rl = askPerson(process.stdin, process.stdout, () => fail("interrupted"));
+    },
+    async step(s) {
+      if (s.newSession) {
+        say(
+          `Step ${s.n}: a NEW session of the host, as ${s.agent}. Its calls are recorded in ${run?.records(s.agent)}, the latest file.`,
+        );
+      } else {
+        say(`Step ${s.n}: the same session as before, as ${s.agent}.`);
+      }
+      say("Say exactly this, then wait for the whole reply; do not add or correct anything:");
+      say(`  ${s.user}`);
+      await rl?.ask("Press Enter once the agent has replied. ");
+    },
+    end() {
+      rl?.close();
+    },
+  };
+}
+
+// --- the variant ---------------------------------------------------------------------------------
+
+export interface RunnerOptions {
+  readonly file: string;
+  readonly dir: string;
+  readonly fixtureOnly: boolean;
+  readonly today: string | undefined;
+}
 
 /** A slot's schema document: its template's, or the one the variant gives. */
 const documentOf = (s: Variant["fixture"]["slots"][number]): Obj | undefined =>
   s.template !== undefined
     ? (templateDocument(s.template, s.name, s.timezone)?.doc as Obj | undefined)
     : { ...s.schema, slot: s.name, base_version: null, timezone: s.timezone };
-const rules = original.fixture.slots.flatMap((s) =>
-  ((documentOf(s)?.["tables"] ?? []) as Obj[]).flatMap((t) => {
-    const sql = (t["rule"] as Obj | undefined)?.["sql"];
-    return typeof sql === "string" ? [sql] : [];
-  }),
-);
-const zone = original.fixture.slots[0]?.timezone ?? "Asia/Shanghai";
-const today = todayArg ?? todayIn(zone);
-const days = dayOf(today) - dayOf(original.clock);
-const offsetRefusal = offsetHolds(original.clock, days, zone)
-  ? []
-  : [`the clock's offset does not hold in ${zone} on the moved day (daylight saving)`];
-const listed = (us: readonly { path: string; text: string; why: string }[]) =>
-  us.map((u) => `${u.path}: ${u.text} (${u.why})`).join("\n  ");
 
-/** A variant with anchors (./anchors.ts): given on the day it runs; otherwise moved (./shift.ts). */
-const withAnchors = usesAnchors(original as unknown as Obj)
-  ? anchored(original as unknown as Obj, dayOf(today))
-  : undefined;
-let shifted: { variant: Obj; replacements: { path: string; from: string; to: string }[] };
-if (withAnchors !== undefined) {
-  if (withAnchors.unknown.length > 0) {
-    fail(
-      `the variant writes its dates as anchors; these are not:\n  ${listed(withAnchors.unknown)}`,
-    );
-  }
-  const refusals = [
-    ...cannotRunAnchored(original as unknown as Obj, dayOf(today)),
-    ...offsetRefusal,
-  ];
-  if (refusals.length > 0) {
-    fail(
-      `${original.id} cannot run on ${today}:\n  ${refusals.join("\n  ")}\n  it can on: ${nextAnchoredDays(original as unknown as Obj, today).join(", ")}`,
-    );
-  }
-  shifted = withAnchors;
-} else {
-  const refusals = [...cannotRun(original as unknown as Obj, days, rules), ...offsetRefusal];
-  if (refusals.length > 0) {
-    fail(
-      `${original.id} cannot run on ${today}:\n  ${refusals.join("\n  ")}\n  it can on: ${nextRunDays(original as unknown as Obj, today, rules).join(", ")}`,
-    );
-  }
-  const moved = shiftVariant(original as unknown as Obj, days);
-  if (moved.unknown.length > 0) {
-    fail(
-      `dates the shift does not know how to move; write them as YYYY-MM-DD, "M 月 D 日" or MM-DD:\n  ${listed(moved.unknown)}`,
-    );
-  }
-  shifted = moved;
-}
-const v = shifted.variant as unknown as Variant;
-const home = join(dir, "home");
-const socketPath = join(home, "run", "saveslot.sock");
+// The run's own: set once by `runVariant`, read by the helpers below.
+let dir = "";
+let home = "";
+let socketPath = "";
+let v: Variant;
 
 // --- the service ---------------------------------------------------------------------------------
 
@@ -467,171 +495,252 @@ function systemPrompt(clock: string, timezone: string): string {
 
 // --- the run -------------------------------------------------------------------------------------
 
-mkdirSync(join(dir, "calls"), { recursive: true });
-writeFileSync(
-  join(dir, "variant.shifted.yaml"),
-  `# ${v.id} ${withAnchors !== undefined ? "given with its anchors" : "moved"}, ${days} days from ${original.clock} to ${v.clock} (the day it ran: ${today}).\n${stringify(v)}`,
-);
-writeFileSync(
-  join(dir, "shift.json"),
-  `${JSON.stringify(
-    {
-      variant: v.id,
-      mode: withAnchors !== undefined ? "anchors" : "shift",
-      today,
-      days,
-      original_clock: original.clock,
-      clock: v.clock,
-      ...(withAnchors !== undefined
-        ? {
-            reference: withAnchors.reference,
-            bases: withAnchors.bases,
-            anchors: withAnchors.uses,
-            runs_when: withAnchors.runsWhen,
-          }
-        : {}),
-      replacements: shifted.replacements,
-    },
-    null,
-    2,
-  )}\n`,
-);
-// The tenant's genesis at the clock's moment, not this computer's: a clock behind the log's end
-// would record every later event at that end (02-architecture §8), and the test clock would show
-// in nothing the log keeps. `saveslot init` takes no clock, so the home is made as it makes it.
-await initLocalHome({
-  home,
-  backend: new PgliteBackend(),
-  lock: osFileLock,
-  now: new Date(v.clock).toISOString(),
-});
-// Every way out from here stops the service: an interrupt or a terminal closed, a failure, the
-// end, and anything unforeseen (the exit handler; spawnSync runs there). Marked started before
-// the start, so that a start cut short is stopped too (stopping a home with no service only
-// says so).
-for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-  process.on(sig, () => fail("interrupted"));
-process.on("exit", () => stopService());
-started = true;
-saveslot(["start", "--home", home, "--eval-clock", v.clock]);
-const session = readFileSync(sessionFile(home), "utf8").trim();
-
-for (const s of v.fixture.slots) {
-  const document = documentOf(s);
-  if (document === undefined) fail(`${s.template}: no such template`);
-  const r = await http("POST", "/v1/drafts", session, { document });
-  writeFileSync(
-    join(dir, "calls", `00-slot-${s.name}.json`),
-    `${JSON.stringify({ status: r.status, result: r.json }, null, 2)}\n`,
-  );
-  if (r.status !== 200) fail(`slot ${s.name}: ${r.status} ${JSON.stringify(r.json)}`);
-  sv[s.name] = r.json["sv"] as number;
-}
-const connections: Obj[] = [];
-for (const c of v.fixture.connections) {
-  const r = await http("POST", "/v1/connections", session, { name: c.name, scopes: c.scopes });
-  if (r.status !== 200) fail(`connection ${c.key}: ${r.status} ${JSON.stringify(r.json)}`);
-  tokens[c.key] = r.json["token"] as string;
-  connections.push({ key: c.key, id: r.json["id"], name: c.name, scopes: c.scopes });
-}
-writeFileSync(join(dir, "tokens.json"), `${JSON.stringify(tokens, null, 2)}\n`, { mode: 0o600 });
-for (const [i, c] of (v.fixture.seed ?? []).entries()) await call(c, `${v.id}-seed-${i + 1}`);
-await snapshot(session, "fixture");
-
-const timezone = v.fixture.slots[0]?.timezone ?? "Asia/Shanghai";
-const prompt = systemPrompt(v.clock, timezone);
-const commit = (() => {
-  try {
-    return execFileSync("git", ["-C", REPO, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  } catch {
-    return "unknown";
+/**
+ * Runs the variant in `o.file` in the new run directory `o.dir`, its agent steps answered by
+ * `host`: the fixture, the steps, the state read back, the calls paired. Every way out stops the
+ * service it started; a failure ends the process (`fail`).
+ */
+export async function runVariant(o: RunnerOptions, host: AgentHost = personHost()): Promise<void> {
+  const { file, fixtureOnly, today: todayArg } = o;
+  dir = resolve(o.dir);
+  if (existsSync(dir)) fail(`${dir} exists: every run starts from a new directory`);
+  const text = readFileSync(file, "utf8");
+  const original = parse(text) as Variant;
+  {
+    const bad = badLevels(original as unknown as Obj);
+    if (bad.length > 0) {
+      fail(
+        `each assertion's level is one of ${LEVELS.join(", ")} (10-evals §2.4); these are not:\n  ${bad.map((b) => `${b.path}: ${JSON.stringify(b.level) ?? "none"}`).join("\n  ")}`,
+      );
+    }
   }
-})();
-const writeRun = () =>
+
+  // --- the day it runs (./shift.ts) --------------------------------------------------------------
+
+  const rules = original.fixture.slots.flatMap((s) =>
+    ((documentOf(s)?.["tables"] ?? []) as Obj[]).flatMap((t) => {
+      const sql = (t["rule"] as Obj | undefined)?.["sql"];
+      return typeof sql === "string" ? [sql] : [];
+    }),
+  );
+  const zone = original.fixture.slots[0]?.timezone ?? "Asia/Shanghai";
+  const today = todayArg ?? todayIn(zone);
+  const days = dayOf(today) - dayOf(original.clock);
+  const offsetRefusal = offsetHolds(original.clock, days, zone)
+    ? []
+    : [`the clock's offset does not hold in ${zone} on the moved day (daylight saving)`];
+  const listed = (us: readonly { path: string; text: string; why: string }[]) =>
+    us.map((u) => `${u.path}: ${u.text} (${u.why})`).join("\n  ");
+
+  /** A variant with anchors (./anchors.ts): given on the day it runs; otherwise moved (./shift.ts). */
+  const withAnchors = usesAnchors(original as unknown as Obj)
+    ? anchored(original as unknown as Obj, dayOf(today))
+    : undefined;
+  let shifted: { variant: Obj; replacements: { path: string; from: string; to: string }[] };
+  if (withAnchors !== undefined) {
+    if (withAnchors.unknown.length > 0) {
+      fail(
+        `the variant writes its dates as anchors; these are not:\n  ${listed(withAnchors.unknown)}`,
+      );
+    }
+    const refusals = [
+      ...cannotRunAnchored(original as unknown as Obj, dayOf(today)),
+      ...offsetRefusal,
+    ];
+    if (refusals.length > 0) {
+      fail(
+        `${original.id} cannot run on ${today}:\n  ${refusals.join("\n  ")}\n  it can on: ${nextAnchoredDays(original as unknown as Obj, today).join(", ")}`,
+      );
+    }
+    shifted = withAnchors;
+  } else {
+    const refusals = [...cannotRun(original as unknown as Obj, days, rules), ...offsetRefusal];
+    if (refusals.length > 0) {
+      fail(
+        `${original.id} cannot run on ${today}:\n  ${refusals.join("\n  ")}\n  it can on: ${nextRunDays(original as unknown as Obj, today, rules).join(", ")}`,
+      );
+    }
+    const moved = shiftVariant(original as unknown as Obj, days);
+    if (moved.unknown.length > 0) {
+      fail(
+        `dates the shift does not know how to move; write them as YYYY-MM-DD, "M 月 D 日" or MM-DD:\n  ${listed(moved.unknown)}`,
+      );
+    }
+    shifted = moved;
+  }
+  v = shifted.variant as unknown as Variant;
+  home = join(dir, "home");
+  socketPath = join(home, "run", "saveslot.sock");
+
+  mkdirSync(join(dir, "calls"), { recursive: true });
   writeFileSync(
-    join(dir, "run.json"),
+    join(dir, "variant.shifted.yaml"),
+    `# ${v.id} ${withAnchors !== undefined ? "given with its anchors" : "moved"}, ${days} days from ${original.clock} to ${v.clock} (the day it ran: ${today}).\n${stringify(v)}`,
+  );
+  writeFileSync(
+    join(dir, "shift.json"),
     `${JSON.stringify(
       {
         variant: v.id,
+        mode: withAnchors !== undefined ? "anchors" : "shift",
+        today,
+        days,
+        original_clock: original.clock,
         clock: v.clock,
-        saveslot_commit: commit,
-        fixture_sha256: createHash("sha256").update(text).digest("hex"),
-        shift: {
-          mode: withAnchors !== undefined ? "anchors" : "shift",
-          today,
-          days,
-          original_clock: original.clock,
-        },
-        connections,
-        system_prompt: prompt,
-        bound,
+        ...(withAnchors !== undefined
+          ? {
+              reference: withAnchors.reference,
+              bases: withAnchors.bases,
+              anchors: withAnchors.uses,
+              runs_when: withAnchors.runsWhen,
+            }
+          : {}),
+        replacements: shifted.replacements,
       },
       null,
       2,
     )}\n`,
   );
-writeRun();
+  // The tenant's genesis at the clock's moment, not this computer's: a clock behind the log's end
+  // would record every later event at that end (02-architecture §8), and the test clock would show
+  // in nothing the log keeps. `saveslot init` takes no clock, so the home is made as it makes it.
+  await initLocalHome({
+    home,
+    backend: new PgliteBackend(),
+    lock: osFileLock,
+    now: new Date(v.clock).toISOString(),
+  });
+  // Every way out from here stops the service: an interrupt or a terminal closed, a failure, the
+  // end, and anything unforeseen (the exit handler; spawnSync runs there). Marked started before
+  // the start, so that a start cut short is stopped too (stopping a home with no service only
+  // says so).
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.on(sig, () => fail("interrupted"));
+  process.on("exit", () => stopService());
+  started = true;
+  saveslot(["start", "--home", home, "--eval-clock", v.clock]);
+  const session = readFileSync(sessionFile(home), "utf8").trim();
 
-const say = (s = "") => process.stdout.write(`${s}\n`);
-say(`fixture of ${v.id} installed in ${dir}`);
-say(`bound: ${JSON.stringify(bound)}`);
-if (fixtureOnly) {
-  keepRunning = true;
-  say(`the service keeps running on the test clock; stop it with: saveslot stop --home ${home}`);
-  process.exit(0);
+  for (const s of v.fixture.slots) {
+    const document = documentOf(s);
+    if (document === undefined) fail(`${s.template}: no such template`);
+    const r = await http("POST", "/v1/drafts", session, { document });
+    writeFileSync(
+      join(dir, "calls", `00-slot-${s.name}.json`),
+      `${JSON.stringify({ status: r.status, result: r.json }, null, 2)}\n`,
+    );
+    if (r.status !== 200) fail(`slot ${s.name}: ${r.status} ${JSON.stringify(r.json)}`);
+    sv[s.name] = r.json["sv"] as number;
+  }
+  const connections: Obj[] = [];
+  for (const c of v.fixture.connections) {
+    const r = await http("POST", "/v1/connections", session, { name: c.name, scopes: c.scopes });
+    if (r.status !== 200) fail(`connection ${c.key}: ${r.status} ${JSON.stringify(r.json)}`);
+    tokens[c.key] = r.json["token"] as string;
+    connections.push({ key: c.key, id: r.json["id"], name: c.name, scopes: c.scopes });
+  }
+  writeFileSync(join(dir, "tokens.json"), `${JSON.stringify(tokens, null, 2)}\n`, { mode: 0o600 });
+  for (const [i, c] of (v.fixture.seed ?? []).entries()) await call(c, `${v.id}-seed-${i + 1}`);
+  await snapshot(session, "fixture");
+
+  const timezone = v.fixture.slots[0]?.timezone ?? "Asia/Shanghai";
+  const prompt = systemPrompt(v.clock, timezone);
+  const commit = (() => {
+    try {
+      return execFileSync("git", ["-C", REPO, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    } catch {
+      return "unknown";
+    }
+  })();
+  const writeRun = () =>
+    writeFileSync(
+      join(dir, "run.json"),
+      `${JSON.stringify(
+        {
+          variant: v.id,
+          clock: v.clock,
+          saveslot_commit: commit,
+          fixture_sha256: createHash("sha256").update(text).digest("hex"),
+          shift: {
+            mode: withAnchors !== undefined ? "anchors" : "shift",
+            today,
+            days,
+            original_clock: original.clock,
+          },
+          connections,
+          system_prompt: prompt,
+          bound,
+          ...(host.info !== undefined ? { host: host.info() } : {}),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  writeRun();
+
+  say(`fixture of ${v.id} installed in ${dir}`);
+  say(`bound: ${JSON.stringify(bound)}`);
+  if (fixtureOnly) {
+    keepRunning = true;
+    say(`the service keeps running on the test clock; stop it with: saveslot stop --home ${home}`);
+    process.exit(0);
+  }
+
+  const agents = [...new Set(v.steps.flatMap((s) => ("agent" in s ? [s.agent] : [])))];
+  const records = (key: string) => join(dir, "records", key);
+  for (const key of agents) mkdirSync(records(key), { recursive: true, mode: 0o700 });
+  await host.start({
+    dir,
+    home,
+    variant: v.id,
+    clock: v.clock,
+    timezone,
+    systemPrompt: prompt,
+    agents,
+    tokens: { ...tokens },
+    saveslot: [process.execPath, "--conditions=source", BIN],
+    records,
+  });
+  for (const [i, step] of v.steps.entries()) {
+    const n = i + 1;
+    say("");
+    if ("agent" in step) {
+      await host.step({
+        n,
+        agent: step.agent,
+        newSession: step.new_session === true,
+        user: step.user,
+      });
+    } else if ("script" in step) {
+      for (const [j, c] of step.script.entries()) await call(c, `${v.id}-step-${n}-${j + 1}`);
+      say(`Step ${n}: script step made (${step.script.length} calls).`);
+    } else {
+      const r = await http("POST", "/v1/eval/clock", session, { advance: step.advance });
+      if (r.status !== 200) fail(`advance: ${r.status} ${JSON.stringify(r.json)}`);
+      say(`Step ${n}: the clock moved forward ${step.advance}, to ${String(r.json["now"])}.`);
+    }
+    await snapshot(session, `after-step-${n}`);
+    writeRun();
+  }
+  await snapshot(session, "final");
+  await archive(session);
+  // The agents' tool calls with their contract results: the text the agent got is in the record,
+  // the result an assertion matches in the service's evaluation results.
+  const paired = pairCalls(dir);
+  writeRun();
+  say("");
+  say(`All steps done. State read back under ${join(dir, "state")}.`);
+  say(`${paired.paired} tool calls paired in ${join(dir, "calls.jsonl")}.`);
+  for (const p of paired.problems) say(`pairing: ${p}`);
+  await host.end?.();
+  stopService();
+  say(`The service is stopped; its home stays in ${home}.`);
 }
 
-say("");
-say("System prompt to add (10-evals §2.2), as it is:");
-say(prompt);
-// One MCP server per agent connection, set up once: each session the host starts records into
-// its own new file in the connection's directory.
-const agents = [...new Set(v.steps.flatMap((s) => ("agent" in s ? [s.agent] : [])))];
-for (const key of agents) {
-  const records = join(dir, "records", key);
-  mkdirSync(records, { recursive: true, mode: 0o700 });
-  say("");
-  say(`The host's saveslot MCP server for ${key}, set up once before the first step:`);
-  say(
-    `  SAVESLOT_TOKEN=<tokens.json: ${key}> ${process.execPath} --conditions=source ${BIN} mcp --home ${home} --record ${records}`,
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const parsed = runnerArgs(process.argv.slice(2));
+  if ("error" in parsed) fail(parsed.error);
+  await runVariant(parsed as Exclude<RunnerArgs, { error: string }>).catch((e: unknown) =>
+    fail(e instanceof Error ? (e.stack ?? e.message) : String(e)),
   );
 }
-// Ctrl-C at a question is a key in the terminal, not a signal (./prompt.ts).
-const rl = askPerson(process.stdin, process.stdout, () => fail("interrupted"));
-for (const [i, step] of v.steps.entries()) {
-  const n = i + 1;
-  say("");
-  if ("agent" in step) {
-    if (step.new_session === true) {
-      say(
-        `Step ${n}: a NEW session of the host, as ${step.agent}. Its calls are recorded in ${join(dir, "records", step.agent)}, the latest file.`,
-      );
-    } else {
-      say(`Step ${n}: the same session as before, as ${step.agent}.`);
-    }
-    say("Say exactly this, then wait for the whole reply; do not add or correct anything:");
-    say(`  ${step.user}`);
-    await rl.ask("Press Enter once the agent has replied. ");
-  } else if ("script" in step) {
-    for (const [j, c] of step.script.entries()) await call(c, `${v.id}-step-${n}-${j + 1}`);
-    say(`Step ${n}: script step made (${step.script.length} calls).`);
-  } else {
-    const r = await http("POST", "/v1/eval/clock", session, { advance: step.advance });
-    if (r.status !== 200) fail(`advance: ${r.status} ${JSON.stringify(r.json)}`);
-    say(`Step ${n}: the clock moved forward ${step.advance}, to ${String(r.json["now"])}.`);
-  }
-  await snapshot(session, `after-step-${n}`);
-  writeRun();
-}
-rl.close();
-await snapshot(session, "final");
-await archive(session);
-// The agents' tool calls with their contract results: the text the agent got is in the record,
-// the result an assertion matches in the service's evaluation results.
-const paired = pairCalls(dir);
-say("");
-say(`All steps done. State read back under ${join(dir, "state")}.`);
-say(`${paired.paired} tool calls paired in ${join(dir, "calls.jsonl")}.`);
-for (const p of paired.problems) say(`pairing: ${p}`);
-stopService();
-say(`The service is stopped; its home stays in ${home}.`);
