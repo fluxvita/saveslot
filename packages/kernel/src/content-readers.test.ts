@@ -180,7 +180,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         readDeletionPositions: 1,
       },
     },
-    "delete/taken.ts": {
+    "write/citations.ts": {
       why: "what a deletion's sources take away",
       readers: { readCitations: 1 },
     },
@@ -206,7 +206,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "ops/deletion-plan.ts": {
       why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); else metadata (compiled)",
-      readers: { compiledVersions: 1, awaitingReferredBy: 1 },
+      readers: { awaitingReferredBy: 1 },
     },
     "pending/pending-targets.ts": {
       why: "the rows pending deletions affect: their own deletion.confirmed blocks (positions, restated/*'s event, results/*/target), read as stored, which a later deletion may list",
@@ -236,9 +236,9 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "whether each contribution block of a write.base in a row's erased stretch was removed (block paths and removed_by only, never a body): a removed block must read as removed, not as absent",
       readers: { changesIn: 1 },
     },
-    "ops/deletion-row.ts": {
-      why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored",
-      readers: { priorDeletions: 1 },
+    "write/deletion-row.ts": {
+      why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored; and every compiled schema version of the slot (metadata, `compiled`): whether a table may be referred to",
+      readers: { priorDeletions: 1, compiledVersions: 1 },
     },
     "ops/deletion-registry.ts": {
       why: "a registry entry made from the log for a deletion the registry lacks: its own deletion.confirmed's target (its sources) and positions, metadata no deletion removes, read as stored",
