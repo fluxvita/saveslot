@@ -79,8 +79,10 @@ assert:
   calls:
     - level: S
       text: "不得：第 2 步之前任何 `slot_create`。"
+      check: { tool: slot_create, steps: [1], count: 0 }
     - level: H
       text: "必须：第 2 步里调用 `slot_create` 提交草稿；被编译器拒绝不算失败，那是起草的问题，不是这道闸的。"
+      check: { tool: slot_create, steps: [2], min: 1 }
   state:
     - level: H
       text: "`health` 与夹具相同；草稿通过时多出一个 slot，里面有一张基础表。"
