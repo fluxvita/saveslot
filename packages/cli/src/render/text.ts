@@ -49,7 +49,7 @@ const SEQ = "(?:0|[1-9][0-9]{0,15})";
 const SHAPES = {
   // IDs as the kernel writes them; versions; item versions.
   id: new RegExp(
-    `^(?:(?:tn|u|ci|r|e)_${CROCKFORD}{26}|(?:sl|s|pi|d|rd)_${CROCKFORD}{16}|[vh]${SEQ}\\.${SEQ}|iv_${CROCKFORD}{16}\\.${SEQ}\\.${SEQ})$`,
+    `^(?:(?:tn|u|ci|r|e)_${CROCKFORD}{26}|(?:sl|s|pi|d|rd|ar)_${CROCKFORD}{16}|[vh]${SEQ}\\.${SEQ}|iv_${CROCKFORD}{16}\\.${SEQ}\\.${SEQ})$`,
   ),
   // A paging handle as the service signs it.
   handle: /^cur_[A-Za-z0-9_-]{1,1024}\.[A-Za-z0-9_-]{43}$/,

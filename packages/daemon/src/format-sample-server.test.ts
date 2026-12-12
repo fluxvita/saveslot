@@ -32,6 +32,7 @@ import {
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
 import { BUILTIN_LOCALE, type ControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { kernelCatalog } from "../../store-pglite/src/testing/kernel-catalog.fixture.ts";
 import { cellFromEnv, sqlOn } from "../../store-postgres/src/testing/server.fixture.ts";
 import { databaseOf, TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import {
@@ -296,6 +297,19 @@ async function readSample(dir: string): Promise<void> {
       expect(r.mismatches).toEqual([]);
       expect(r.compared_to).toBe(t.expected.log_end);
       expect(r.tables.length).toBeGreaterThan(10);
+      // The kernel's tables, as the scratch database created at this format has them (02-architecture
+      // §8 «The upgrade mechanism»): a column, index or function a step leaves out is told here.
+      const scratch = await d.backend.open(
+        { kind: "postgres", cell: CELL, database: scratchDatabaseOf(t.tenant as TenantId) },
+        {},
+      );
+      try {
+        expect(await live.read((tx) => kernelCatalog(tx))).toEqual(
+          await scratch.read((tx) => kernelCatalog(tx)),
+        );
+      } finally {
+        await scratch.close();
+      }
     } finally {
       await live.close();
     }
