@@ -4527,7 +4527,7 @@ describe("fixed histories through the delete operation's entry", () => {
     );
   });
 
-  it("in the grace period, on the row the deletion affects: no decision, no undo, no write; nothing appended", async () => {
+  it("in the grace period, on the row the deletion affects: no decision, no undo; a write judged as usual", async () => {
     // As in "a deletion opening an awaiting item": the entity is affected by the pending deletion.
     const r = await runFixed({
       schema: STATE,
@@ -4594,27 +4594,28 @@ describe("fixed histories through the delete operation's entry", () => {
         send({ sv: 1, ops: [{ table: "entities", entity: ENTITY, ver, revert: { undo: 20 } }] }),
       ),
     ).toEqual(["invalid_argument", "pending_deletion_target"]);
-    expect(
-      await refused(() =>
-        send({
-          sv: 1,
-          ops: [
-            {
-              intent: "update",
-              table: "entities",
-              entity: ENTITY,
-              ver,
-              valid_from: "2026-12-05",
-              valid_to: "2026-12-10",
-              set: { b: "1" },
-            },
-          ],
-        }),
-      ),
-    ).toEqual(["internal", "not_implemented"]);
     const unknown = new Set<string>();
     await compareOn(STATE, unknown)(r.store, r.entries, r.model, r.done);
     expect([...unknown]).toEqual([]);
+    // A write outside the item at the current version: judged on the state the deletion leaves,
+    // applied (as the reference evaluator has it), the item still open.
+    const at = (await r.store.read(readTail))?.seq ?? 0;
+    const out = (await send({
+      sv: 1,
+      ops: [
+        {
+          intent: "update",
+          table: "entities",
+          entity: ENTITY,
+          ver,
+          valid_from: "2026-12-05",
+          valid_to: "2026-12-10",
+          set: { b: "1" },
+        },
+      ],
+    })) as unknown as { ops: { fields: Record<string, { result: string }[]> }[] };
+    expect(out.ops[0]?.fields["b"]?.map((x) => x.result)).toEqual(["applied"]);
+    expect((await r.store.read(readTail))?.seq).toBeGreaterThan(at);
   });
 
   it("one of an item's candidates deleted, another still in conflict (event table)", async () => {
