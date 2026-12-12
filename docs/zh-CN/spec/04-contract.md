@@ -24,6 +24,7 @@
 | `catalog` | 读 | `saveslot.read` | 数据目录：slot、表、字段、关系、概况、规则；完整 schema 文档 | 做（概况简化） |
 | `query` | 读 | `saveslot.read` | 简单查询，可按业务时间 | 做 |
 | `sql` | 读 | `saveslot.read` | 只读受限 SQL | 做 |
+| `lookup` | 读 | `saveslot.read` | 用几个词找到表，一次给出汇总、最近几行和所跑的 SQL | 0.5.0 起 |
 | `history` | 读 | `saveslot.read` | 一行 / 实体的时间线、某个记录时刻的样子、一段时间内的变化、派生值的构成 | 做（无 `composition`） |
 | `sources` | 读 | `saveslot.read` | 列出、搜索、读取源数据 | 做（搜索是子串匹配） |
 | `deletion_preview` | 读 | `saveslot.read` | 删除的影响预览，返回删除确认句柄 | 做（只有按源数据的隐私删除） |
@@ -484,6 +485,30 @@
 - **读取记录**：照常记一条：表 ID 与 `sv`、业务时间范围、取回的行数；不记 `target`（它在编译结果里，又可能含用户选的筛选值），也不记行版本（它没有）。
 - **从外部只读表算出的派生表**：派生规则可以读外部只读表，这样的规则是 `time_dependency: "now"`（data-model「派生规则」），读时计算、不存任何东西，行带 `computed_at_read`。读它（`query`，或 `sql` 经由它）时，与直接读一样在事务外把外部只读表取回来，再按规则算；规则自己的 `WHERE` 在取回之后算。**这一版规则不向提供方下推任何条件**，连规则自己写的时间条件也不下推，也不用缺省窗口（缺省窗口会悄悄改掉「全部时间的合计」这类值的意思）：向提供方要整张表，受上面的上限约束；结果的 `linked` 给这张表标 `whole: true`（同一条 `sql` 里另有不写时间子句的直接引用时，另带 `default_window_hours`，说那处引用只留缺省窗口）。所以读密集的表的规则很容易碰到上限，报 `too_large`（`linked`），附 `derived` 写明是哪张派生表；出路是直接读那张外部只读表并给时间范围（`valid_during`，或 `FOR VALID_TIME FROM … TO …`）。把规则自己的时间条件下推留到以后的版本。不翻页；取数之后定义变了报 `handle_expired`（`definition_changed`）。一条 `sql` 里同一张外部只读表既被规则读、又被直接读时，整张取一次，没写时间子句的直接引用仍只留它的缺省窗口。
 - **`catalog`**：标出 `kind: "linked"` 与提供方。`table` 档里，行数与最早、最晚的业务时间这类要现取的信息，一次 `catalog` 在读事务之后对每个提供方批量问一次（提供方可以用短时间的缓存回答），写在 `link.facts` 里，时刻是 UTC；它们是提示，不是数据。等提供方照接口的时间上限（5 秒），没配置、取不到、超时、太旧或提供方的缺陷（密钥被拒、应答不合形状、抛错）都标 `{unavailable: true}`，`catalog` 照常回答、不报错，也不被提供方拖住；后三种照读时那样在服务日志记一行，带 `linked_problem`。`list` 档不给。
+
+### `lookup`
+
+调用方用用户的说法说要什么，服务器对上一张表、写成受限 SQL、经 `sql` 执行，一次给出答案。服务器上不跑模型：对词是确定性的，同样的数据与参数得同样的结果。类型见 contract-types 4.9。
+
+- **对词只用 schema 里已有的三样**：slot、表、字段的名字；表与字段的别名（`aliases`）；`enum` 字段的取值。不对说明做文字匹配，不读任何行。这是别名第一次参与把话对到表上；请求与受限 SQL 里的名字解析仍只认名字（`catalog` 一条）。
+  - 规范化：NFKC，大小写折叠。`about` 按非字母数字切成词；汉字、假名、谚文连成的一段按子串比（任一方包含另一方即对上）。名字按下划线切开。英文词去掉末尾的 `s` 后再比一次。不做别的词形变化，不做同义词。
+  - 每个词在每张可见的表上找它对得上的：表名、表的别名、所属 slot 名（`slot`、`table`、`table_alias`）；字段名、字段的别名（`field`、`field_alias`）；`enum` 字段的取值（`enum_value`）。对上的字段是"问的字段"；对上的取值加一个条件（同一字段的几个取值是 `IN`）。
+  - 每张表按对上的词得分；各类的权重不在规格里，写在实现与固定用例中，由评测调整。判据只有两条：只在至少一个词对上了表名、表的别名或 `enum` 取值的表里比（只对上 slot 名或字段名的表不够格）；够格的表里得分最高的只有一张才答，否则不猜。
+  - `about` 写成 `slot.table`（或在可见范围内不重名时的表名）时不对词，直接用这张表；不存在或不可见报 `unknown_table`，`nearest` 照第 11 节。
+  - 只看可见范围内的 slot、表、字段与取值；`matched`、候选、`closest`、`slots` 里都不出现范围外的名字。
+- **`period` 的写法**（英文，大小写不论，前后空白不论）：`today`、`yesterday`；`this week`、`this month`、`this year`；`last week`、`last month`、`last year`（上一个完整的日历周、月、年）；`last N days`、`last N weeks`、`last N months`（N 为 1–366，到今天为止、含今天：`last 7 days` 是今天和之前的 6 天）；`YYYY`、`YYYY-MM`、`YYYY-MM-DD`；`YYYY-MM-DD..YYYY-MM-DD`（两端都含，前者不晚于后者）。"今天"按这张表所属 slot 的时区取入口时刻的日期，一周从周一开始。结果的 `period` 给出换算后的两个日期与时区。写法不对报 `invalid_argument`（`malformed`，`param: "period"`），`allowed_values` 列出全部写法，`example` 是一个完整的请求。
+- **答案**：对上一张表后写出至多三条受限 SQL（汇总；给了 `group_by` 时的分组；`rows` 不为 0 时的最近几行），在同一个只读事务里经 `sql` 的同一条路径执行：可见范围、白名单、改写、时限、`marks_summary` 都照 `sql`。三条原样放在 `queries` 里，交给 `sql` 得到同样的结果。
+  - 时段落在哪：事件类表落在发生时间字段上，`date` 字段按日期比，`zoned_datetime` 字段按时段两端在 slot 时区下的时刻比（`[from 的 00:00, to 的次日 00:00)`，时刻由服务器算好作参数）；状态类表取与时段重叠的段（`FOR VALID_TIME FROM … TO …`）；无时间表与派生表不用时段，`period.applied` 为 `false`，`warnings` 给 `period_not_applied`。
+  - 汇总：事件类表给时段内的条数，以及"问的字段"的合计、平均、最小、最大；没有对上字段时取全部 `integer`、`decimal`、`quantity` 字段，按 schema 中的次序至多 6 个。对上的字段不是这三种类型时只给条数。状态类表给段数：不给 `period` 时是今天有效的段，给了是与时段重叠的段；不给逐字段的汇总。无时间表、派生表给行数。
+  - 分组：`group_by` 只用在事件类表上，按发生时间字段在 slot 时区下的日、周（周一为始）、月、年分组，每组一行与汇总同样的数。发生时间字段是 `zoned_datetime` 时按日取值要 `saveslot_date`，这一版没有：只给汇总，`warnings` 给 `group_by_unavailable`。别的表上给了 `group_by` 同样只给汇总并带这条提醒。
+  - 行：表的全部字段，按 schema 中的次序；事件类表按发生时间倒序，状态类表按 `valid_from` 倒序，无时间表按最近改动倒序，派生表按分组键升序；同一键再按行 ID 或实体 ID 升序。至多 `rows` 行。
+  - 时段内一条也没有、表里另有记录时，`latest` 给最近一条的发生时间（事件类表）或最晚一段的 `valid_from`（状态类表），不带值。
+- **`ambiguous`**：至少一个词对上了表名、表的别名或 `enum` 取值，但这样的表里得分最高的不止一张。不答，`candidates` 列出并列的表（至多 5 张，按全称升序），各带说明与对上的词。两张同名的表对上同一个词也在这里，不猜。
+- **`no_match`**：没有一张表有词对上表名、表的别名或 `enum` 取值。`closest` 列出只对上了 slot 名或字段名的表，按得分取至多 3 张（同分按全称升序）；一张都没有时为空，改给 `slots`：可见的 slot（至多 10 个，按名字升序）、各自的说明与表名，超出的计数在 `slots_omitted`。
+- **外部只读表**照 `sql` 读（「读外部只读表」）：对词用它在 schema 里的名字、别名与取值，同别的表。给了 `period` 时，三条语句在表名后写 `FOR VALID_TIME FROM … TO …`，把时段下推给提供方；不给时取缺省窗口，不是"全部"：结果的 `linked` 照 `sql` 写明取了哪一段、是不是缺省窗口。不给 `latest`（要向提供方另要时段之外的行）。上限照 `sql`，超出报 `too_large`（`linked`），缩小 `period` 再问。
+- 报错只在参数本身不合格时：`about` 为空或超过 200 个字符、`period` 写法不对、`group_by` 取值不对、`rows` 越界，都是 `invalid_argument`（`malformed`，带 `param` 与 `example`）。执行时照 `sql`：`sql_timeout`；MCP 上结果超出预算照外化面的规定。
+- 读取记录照 `sql`：每条执行的语句按 `sql` 的规则记（data-model「读取记录里记什么形状」），`about` 原文与对词的过程不记。业务时间条件照常另记。
+- 不改任何东西，不产生事件。
 
 ### `history`
 

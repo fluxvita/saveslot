@@ -26,6 +26,7 @@
 | `slot_list` | 读 | `catalog`（`level: "list"`；不暴露 `include_profiles`） | `saveslot.read` | 开 |
 | `slot_describe` | 读 | `catalog`（`level: "table"`） | `saveslot.read` | 开 |
 | `slot_definition` | 读 | `catalog`（`level: "schema"`） | `saveslot.read` | 开 |
+| `record_lookup` | 读 | `lookup` | `saveslot.read` | 0.5.0 起 |
 | `record_read` | 读 | `query` | `saveslot.read` | 开 |
 | `record_sql` | 读 | `sql`（不暴露 `cursor`） | `saveslot.read` | 开 |
 | `history_show` | 读 | `history`（`timeline`） | `saveslot.read` | 开 |
@@ -168,6 +169,8 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | `external_key_skipped` | 哪几个 op 被跳过，各自的原因：对应的行已撤销（在哪次操作），或来源键有一项可撤回的删除（事项 ID） |
 | `external_key_resync` | 这些行来自外部系统，删除之后连接器再同步同一条记录，它会重新出现；要彻底忘掉，先在来源系统里删除，或让连接器停止同步它 |
 | `single_field_external_key` | 哪张表的来源键只有一个字段：多个来源系统写这张表时 ID 可能相撞 |
+| `period_not_applied` | 哪张表没有发生时间（无时间表、派生表），没按时段筛，给的是全部 |
+| `group_by_unavailable` | 哪张表这一版不能按所给的时段分组，只给了汇总 |
 | `group_key_free_text` | 哪张派生表的分组键取自用户原文：删除时随分组一起清除 |
 | `multi_segment_unmapped` | 写成下次怎么做：哪个 op 的哪些字段以它引用的全部证据段为来源，下次只给每个 op 它的值所来自的那几段（`evidence_refs`）。这一版 MCP 不收 `evidence_by_field`，所以不提它；删除预览那一侧另有对应说明（`co_evidence`） |
 
@@ -317,6 +320,14 @@ e_01JA… ver=v103.0 | 2026-10-01 至 2026-11-09（含）| 5000 CNY
 ```
 
 **`record_sql`**：调用方写的表达式被读作另一种写法时（11-restricted-sql「时间」），每个一行 `sql_rewritten` 提醒，写出原文里的表达式与它读成的写法（4.3）。结果头部写汇总标记（"本结果涉及 2 行有争议；逐行查看可用 record_read"）；列名一行（`quantity` 列带单位），之后每行一条；结果表整体包在一个不可信边界里。表里每个单元格按 JSON 写（字符串带引号，`null`、`true` / `false` 照写），单元格之间用 ` | ` 隔开：值里的竖线、换行、引号都在引号里转义，空值与字符串 `"null"` 分得开。一行宽到放不进结果预算时报 `too_large`（`result_budget`），`narrow_by: ["sql"]`：在语句里少选几列、选短的列或改成聚合。读了外部只读表时，结果表之后每张外部只读表另写一句，写法与 `record_read` 的那一句相同：表名、从提供方取了哪段时间（是不是缺省窗口；换一段用紧跟表名的 `FOR VALID_TIME FROM … TO …`），以及提供方没给你看的时间段、扣下的字段与原因（原因是外来文字，进不可信边界，与结果表的边界分开）。同一张表在语句里引用几次也只写一句，时间段是这次取回用的范围（各处引用的并集）；为从它算出的派生表整张取回的，写明整张取回、不限时间。取回的比缺省窗口宽、而有引用没写时间子句时，另写明那些引用只留缺省窗口（最近多少天），聚合的含义随它。这几句写在结果表之后、"还有更多"的提示之前；结果因预算只显示前若干行时照写，不随行一起省掉。
+
+**`record_lookup`**：按 `status` 三种写法，都不是报错。各要说清的：
+
+- `answered`：用了哪张表、按什么时段（换算后的两个日期与时区；外部只读表没给 `period` 时写明用的是缺省窗口、最近多少天）；每个对上的词对上了什么（表名、别名，或哪个字段的哪个取值）；汇总（条数，问的字段的合计、平均、最小、最大，带单位）；有分组时每组一行；最近几行，写法同 `record_sql` 的结果表；最后是 `queries` 里的每条语句与参数，并说明改了交给 `record_sql` 能接着问。汇总标记照 `record_sql` 写在头部。条数为 0 时说这段时间没有记录，有 `latest` 时接着说最近一条在哪天。读的是外部只读表时，另写 `record_sql` 的那一句（从提供方取了哪段时间、提供方没给看的部分与原因）。
+- `ambiguous`：对上了不止一张表，没有替调用方挑；每张候选一行：全称、说明、对上的词，以及再调一次时 `about` 写什么。
+- `no_match`：没有表对上；列出 `closest`（每张一行，写法同上），或者 `slots`（每个 slot 的名字、说明与表名，超出的说另有几个）。
+- 不可信边界：对上的词、取值、说明、行，回显的 `about`，以及语句的参数，都放进边界；语句里的表名、字段名是受限的值，放在边界外（第 4 节）。
+- 结果预算：不分页。超出时先少显示行（截断点就是行的边界，写明显示了几行），对上的词、汇总、分组与语句总在；仍放不下报 `too_large`（`result_budget`），`narrow_by: ["period", "rows"]`。
 
 **`history_show`、`history_as_of`、`history_changes`**
 
@@ -567,14 +578,15 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 ## 8. 注解
 
-每个工具带一个 `title`：宿主展示给人看的名字，不少宿主也把它交给模型读，所以写法同时面向两类读者：用平常的话说这个工具做什么，不用标识符，在人看到的工具列表里读着自然。`tools/list` 里它既在工具顶层，也在 `annotations.title`：MCP 规定的展示顺序是 `title`、`annotations.title`、`name`，有的宿主只读注解。标题不说 slot：这是项目自己的叫法，人在工具列表和确认框里未必认得，只拿到名字和标题的模型也读不出里面是这位用户的记录；标题直接说"用户的记录""一类新事情"，slot 这个叫法留给描述、`instructions` 与 CLI。标题用第三人称（"用户的"），`slot_list` 带"从这里开始"，是写给模型的：在只把名字和标题交给模型的宿主上，只有标题能告诉它这些工具里是这位用户自己的记录、该先用哪个；人在确认框里读到"用户"，指的就是自己，读着也通。它和工具描述一样是给宿主的静态文本，第一版用英文（第 9 节「语言」）：
+每个工具带一个 `title`：宿主展示给人看的名字，不少宿主也把它交给模型读，所以写法同时面向两类读者：用平常的话说这个工具做什么，不用标识符，在人看到的工具列表里读着自然。`tools/list` 里它既在工具顶层，也在 `annotations.title`：MCP 规定的展示顺序是 `title`、`annotations.title`、`name`，有的宿主只读注解。标题不说 slot：这是项目自己的叫法，人在工具列表和确认框里未必认得，只拿到名字和标题的模型也读不出里面是这位用户的记录；标题直接说"用户的记录""一类新事情"，slot 这个叫法留给描述、`instructions` 与 CLI。标题用第三人称（"用户的"），`record_lookup` 带"从这里开始"，是写给模型的：在只把名字和标题交给模型的宿主上，只有标题能告诉它这些工具里是这位用户自己的记录、该先用哪个；人在确认框里读到"用户"，指的就是自己，读着也通。它和工具描述一样是给宿主的静态文本，第一版用英文（第 9 节「语言」）：
 
 | 工具 | `title`（中文为内容的权威版本） | 英文 |
 |---|---|---|
-| `slot_list` | 查看用户记了哪些东西（从这里开始） | See what this user keeps records of (start here) |
+| `slot_list` | 查看用户记了哪些东西 | See what this user keeps records of |
 | `slot_describe` | 查看用户某几张表的字段和单位 | See the fields and units of this user's tables |
 | `slot_definition` | 取用户一类记录的完整结构定义 | Get the full definition of one area of this user's records |
-| `record_read` | 查用户的记录 | Look up this user's records |
+| `record_lookup` | 从用户的记录里找答案（从这里开始） | Answer from this user's records (start here) |
+| `record_read` | 逐行读用户的记录 | Read this user's records row by row |
 | `record_sql` | 汇总或比较用户的记录（只读 SQL） | Summarize or compare this user's records (read-only SQL) |
 | `history_show` | 看用户某条记录是怎么改过来的 | See how one of this user's records changed |
 | `history_as_of` | 看用户的记录在过去某时记成什么样 | See this user's records as recorded at a past point |
@@ -598,7 +610,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 | 工具 | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
-| 读工具（`slot_`、`record_read`、`record_sql`、`history_`、`source_`、`pending_list`、`pending_show`、`deletion_preview`）与 `channel_list`、`channel_tables` | true（只写读取记录，不改数据；两个 `channel_` 工具什么都不记） | false | — | false（两个 `channel_` 工具问的是部署方配置的那个提供方，不是开放的外部世界；它给回的内容照样当不可信，放进不可信边界，第 6 节） |
+| 读工具（`slot_`、`record_lookup`、`record_read`、`record_sql`、`history_`、`source_`、`pending_list`、`pending_show`、`deletion_preview`）与 `channel_list`、`channel_tables` | true（只写读取记录，不改数据；两个 `channel_` 工具什么都不记） | false | — | false（两个 `channel_` 工具问的是部署方配置的那个提供方，不是开放的外部世界；它给回的内容照样当不可信，放进不可信边界，第 6 节） |
 | `record_write`、`record_undo`、`record_upsert` | false | true（更新、更正会覆盖当前值，撤销会让记录不再出现在当前结果里，撤回会回退当前值；历史都保留） | true（服务端幂等） | false |
 | `pending_resolve` | false | true（确认一项可能覆盖已记的值，或让改名、删表这样的结构变更生效） | true | false |
 | `slot_create` | false | false（只新增一个 slot） | true | false |
@@ -622,7 +634,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 |---|---|---|
 | 定位与何时读 | 始终 | saveslot 是这位用户的长期记录，他用的各个 Agent 共用同一份，内容随时间变化，每个值都留着来源与历史。用户问到自己的记录、数字、进度或过去的情况，而答案可能在列出的 slot 里时，先查再回答；回答以查到的为准，不以对话里的印象为准（这一条只写在这里，读工具的描述不重复） |
 | 术语表 | 始终 | slot：一个领域的一组表，表名写作 `slot.table`；基础表与派生表（派生表由基础表算出，只读）；事件类表与状态类表（状态类表的值在一段业务时间里有效，区间是 `[valid_from, valid_to)`）；`ver`（一行的版本，读到的原样带回）与 `sv`（slot 的 schema 版本）；待处理事项（`pi_…`，等用户决定的冲突、待确认的改动、schema 变更、可撤回的删除）；源数据（值的来源：用户原话、工具结果、文件）；〔有 `channel_list`〕外部只读表（行由接入的来源提供，只读）；`task`（一次任务的短标签，不含用户内容）与 `cursor`（翻页句柄，原样带回） |
-| 选用表 | 始终，按本凭证的工具清单组合 | 什么问题用哪个工具：不知道有哪些表 → `slot_list`，再 `slot_describe`；一张表里的若干行、要改的那一行 → `record_read`；汇总、关联、时间窗口 → `record_sql`；一个值怎么变成现在这样、谁改的 → `history_show`；过去某时记成什么样 → `history_as_of`；一段时间里改了什么 → `history_changes`；用户的原话与交来的文件 → `source_find`、`source_get`；等用户决定的事 → `pending_list`、`pending_show`。只列本凭证工具清单里有的 |
+| 选用表 | 始终，按本凭证的工具清单组合 | 什么问题用哪个工具，`record_lookup` 排第一：用户用自己的话问一个数、一段时间的合计或平均、最近几条 → `record_lookup`（不用先知道表名；它给的语句改了交给 `record_sql` 接着问）；要看有哪些表 → `slot_list`，再 `slot_describe`；一张表里的若干行、要改的那一行 → `record_read`；汇总、关联、时间窗口 → `record_sql`；一个值怎么变成现在这样、谁改的 → `history_show`；过去某时记成什么样 → `history_as_of`；一段时间里改了什么 → `history_changes`；用户的原话与交来的文件 → `source_find`、`source_get`；等用户决定的事 → `pending_list`、`pending_show`。只列本凭证工具清单里有的 |
 | R1 别人也看得到回复时 | 始终 | 除了用户还有别人能看到回复时（群聊、频道、会议、共享的文档或屏幕），只在用户当场要求时才用 saveslot，只给他问到的；别人问起他的记录不去查，不主动提起，也不记下他顺口说的事 |
 | R2 主动记录 | 有 `saveslot.write` | 用户说的话或做的事与他已经建好的某个 slot 相关时（一件新的事实、决定、进展，或指出之前记错了），不等他提醒就记下：他建了那个 slot，就说明他要留着这类数据。把用户的原话放进证据；说了这样一件事又顺带问了别的，照样写下再回答，不改成问他要不要记；只是提问或假设时不写；没有合适的表时先告诉用户。缺了决定这条记录是什么的信息，或这句话自己前后对不上时，先问清再写，不先写一条不完整的；与已有记录不同不算矛盾，照做。设备连续产生的读数记每次活动或每天的汇总，不逐点写。写入之后，回复末尾说记下了什么，方便他改或撤销。别人也看得到回复的场合照 R1，不记下用户顺口说的事；要用户同意的（R3、R5、R8）照旧先问 |
 | R3 同意 | 始终；按本凭证的工具清单组合 | 描述里带 `Precondition:` 的工具，满足前提才调用：〔有 `saveslot.schema`、slot 范围为全部〕新建 slot 先把草稿（表、字段、单位）给用户看，他同意后才提交（用户在看得到各表的地方自己挑了模板、或要一个空 slot 时，这就是同意，建好后告诉他建了什么），新 slot 立即生效、之后没有确认这一步；已有合适的 slot 时用它，不再新建。〔有 `slot_change`〕不经确认就生效的 slot 改动（如新增表）用户同意后才提交。〔有 `deletion_apply`〕删除先把预览里的范围告诉用户，得到同意再执行。回执或读取结果说有事项等用户决定时（待确认的写入、冲突、schema 变更），在这次回复里把它是什么告诉用户，按他的决定用 `pending_resolve` 处理；他在它出现之前说的话不算同意。〔P3 起，且有 `pending_resolve`〕只在用户要求时才取消删除 |
@@ -688,9 +700,10 @@ Returns: <要点>
 
 | 工具 | Use for / Not for | Effect / Precondition | 另要说清的 |
 |---|---|---|---|
-| `slot_list` | 不知道有哪些 slot 与表时，或要决定一件事写进哪个 slot 时先用它；这次对话里看过、之后没收到 schema 更新的提示就不必再看。Not for：字段与单位 → `slot_describe`；数据 → `record_read`、`record_sql` | read | 每个 slot 的说明（记什么、不记什么）、时区与它的表；〔P2 起〕别名是用户对表与字段的叫法，用来对上用户的说法，写请求时用名字 |
+| `slot_list` | 要看用户记了哪些 slot 与表时，或要决定一件事写进哪个 slot 时；这次对话里看过、之后没收到 schema 更新的提示就不必再看。Not for：字段与单位 → `slot_describe`；数据 → `record_lookup`、`record_read`、`record_sql` | read | 每个 slot 的说明（记什么、不记什么）、时区与它的表；〔P2 起〕别名是用户对表与字段的叫法，用来对上用户的说法，写请求时用名字 |
 | `slot_describe` | 按字段名与单位读写、加条件之前。Not for：数据 → `record_read` | read | 每张表的种类（基础或派生；事件、状态或无时间）、字段与单位、引用、行数与时间范围 |
 | `slot_definition` | 〔有 `slot_change`〕要改一个 slot 时取完整文档，改完交给 `slot_change`。Not for：只看结构 → `slot_describe` | read | 返回 JSON 原文，带 ID 与 `base_version`，整份在一个边界里，交回前去掉标签；`draft` 读一份草稿的文档 |
+| `record_lookup` | 用户用自己的话问他记下的东西：一个数、一段时间的合计或平均、最近几条；不用先知道表名。Not for：要改的那一行（这里没有 `ver`）→ `record_read`；跨表关联、改它给的语句再问 → `record_sql` | read | 按表名、字段名、别名与选项值对上一张表（不读说明，不读行）；返回用了哪张表、哪些字段与条件、汇总、可选的分组、最近几行，以及它跑的语句（改了交给 `record_sql`）；对上不止一张时不猜，列出候选，`about` 写成其中一张的 `slot.table` 再调；没对上时列出最接近的表或用户的 slot |
 | `record_read` | 用户问到某张表里的记录（某一天、某段时间、某一类）时；改一条已有的记录前先读到那一行。Not for：汇总、关联 → `record_sql`；一行怎么变成这样 → `history_show`；用户的原话 → `source_find` | read | 返回每行的 `ver`，改这一行时带上；标记说明行的状态，待确认或有争议的行带事项 ID，提议或候选的内容由 `pending_show` 给出，事项处理之前读到的仍是当前值；状态类表上问某天之后还有没有安排，用从那天起的区间 |
 | `record_sql` | 关联、聚合、时间窗口。Not for：逐行读、要改的那一行（这里没有 `ver`）→ `record_read`；按记录时间回看 → `history_as_of`；用户的原话 → `source_find` | read | 受限的只读方言，单条 SELECT；表与字段用名字；不能用 `NOW()`，"今天"写 `saveslot_today()`，它按 `at` 取值；结果不带 `ver`，标记只有汇总 |
 | `history_show` | 用户问一个值为什么是现在这样、谁改的、原来是多少时；要撤回一次写入时找到它的 #n。Not for：当前值 → `record_read`；按内容找原话 → `source_find` | read | 每次改动、谁改的、证据、〔P2 起〕以哪些记录为前提、哪些任务读过 |
@@ -728,6 +741,7 @@ Returns: <要点>
 - **`slot_list`**：`slot` 只列这一个 slot。
 - **`slot_describe`**：`tables` 写名字，不写别名；表名在能看到的各 slot 里不重名时可以只写表名。
 - **`slot_definition`**：`draft` 取那份草稿回填了 ID 的文档，草稿是什么状态都能读。
+- **`record_lookup`**：`about` 写用户的几个词（不写成问句、不放时段），也可以直接写 `slot.table`；`period` 只收契约 `lookup` 列出的几种写法，按 slot 的时区，一周从周一开始，不给是全部（外部只读表是缺省窗口）；`group_by` 在汇总之外按日、周、月、年分组，只用在事件类表上；`rows` 是最近几行，默认 5，0 是只要汇总。
 - **`record_read`**：一次只查一张表，关联多张表用 `record_sql`。`valid_at` 是业务时间上的某一天或某一刻，**不是**"当时系统记的是什么"（那是 `history_as_of`），只对状态类表；`valid_from` / `valid_to` 是一段业务时间，`valid_to` 不含，不给就是开放，与 `valid_at` 只能给一种。带单位的条件值写成值加单位；"或"的条件用 `in` 或改用 `record_sql`。`coalesce` 默认合并相邻值相同的段，要看每一次变化的边界时关掉。不给 `order` 时按表的种类取默认顺序（事件类表按发生时间倒序）；已撤销的行默认不返回，要看带 `include_revoked`。
 - **`record_sql`**：用户给的值一律走 `params`，不拼进 `sql` 文本；带单位的量传该列声明单位下的数。不能用 `NOW()`；状态类表按业务时间查用 `FOR VALID_TIME AS OF …`。结果不带 `ver`，要改某一行先用 `record_read` 读它。超出 `max_rows` 时结果说明还有更多。
 - **`history_show`**、**`history_as_of`**、**`history_changes`**：`row`、`entity`、`entity_key` 给一个（`history_changes` 都不给就是整张表）。`history_as_of` 的 `as_of` 是记录时间上的一点（`#n`、时刻、`read:rd_…`、`task:<标识>`），**不是**业务日期。`history_changes` 的 `since: "my_last_read"` 只认同一任务下的读取：整张表的调用只认读过这张表的读取（只看过其中一行不算，翻页读到最后一页才算读完）；按一行或一个实体调用时，读过那一行也算；没读过时报 `read_first`。
@@ -755,7 +769,7 @@ Returns: <要点>
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
 
-**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,500 token，配置了外部只读表的提供方时不超过 6,800（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。
+**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,500 token，配置了外部只读表的提供方时不超过 6,800（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。0.5.0 加入 `record_lookup`：三个上限各加它定稿后的实测值。它是新加的一件事，不是原有的话变长；它让一次读少几次调用，省下的由 10-evals 的评测量出（14.5 的读取用例），省下的少于它占的，就不加它。
 
 ## 10. 增强（缺了流程照样走通）
 
@@ -902,6 +916,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/slots/{slot}/tables` | `catalog`（`table`，多张表） | `tables`（必填，最多 10 张） | `saveslot.read` | 200 |
 | `POST /v1/query` | `query` | 请求体 | `saveslot.read` | 200 |
 | `POST /v1/sql` | `sql` | 请求体 | `saveslot.read` | 200 |
+| `POST /v1/lookup` | `lookup` | 请求体 | `saveslot.read` | 200 |
 | `POST /v1/history` | `history`（各模式，含表级 `changes`） | 请求体 | `saveslot.read` | 200 |
 | `GET /v1/sources` | `sources`（`list`；带 `q` 即 `search`） | `slot`、`kind`、`from`、`to`、`q`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/sources/{id}` | `sources`（`get`） | — | `saveslot.read` | 200 |

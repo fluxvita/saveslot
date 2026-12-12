@@ -610,6 +610,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 |---|---|---|---|---|
 | `saveslot record read <表>` | `query` | `--where 'distance>5km'`（可重复）、`--order`、`--fields`、`--valid-at` / `--valid-during`、`--include-revoked`、`--detail` | 同 MCP `record_read` 的行文本：`ver`、值、全部标记（含"前提已变"）；`--detail detailed` 在每行下面另起缩进行：最近一次改动的操作号与时刻、各字段的字面命中与来源级别（`ref` 字段附被引用行的摘要）、当前生效的全部前提声明（措辞同 MCP 文本，05 §4.1、§4.2） | P1（`--detail detailed` P2；派生表上服务回 `not_in_this_version`，CLI 按通用错误输出并补一句提示） |
 | `saveslot record sql '<SELECT …>'` | `sql` | `--param`、`--max-rows`、`--at` | 紧凑表格；头部汇总标记 | P2 |
+| `saveslot record lookup <about>` | `lookup` | `--period`、`--group-by`、`--rows` | 同 MCP `record_lookup` 的文本（05 第 6 节）：用了哪张表与时段、对上的词、汇总、分组、最近几行、所跑的语句；`ambiguous` 与 `no_match` 照常输出、退出码 0 | 0.5.0 起 |
 | `saveslot record write` | `write`（insert、update、correct、revoke，含前提） | `--args '<json>'` 或 `--args -`（参数同 MCP `record_write`）、`--yes` 不需要（写入没有确认这一步） | 回执，文本同 MCP；要等用户决定的写明事项 ID 与 `saveslot pending show` | 后续；只凭连接实例令牌（第 2 节） |
 | `saveslot record undo` | `write`（带 `revert` 的 op） | `--args '<json>'` 或 `--args -`（参数同 MCP `record_undo`：`table`、`row` / `entity` / `entity_key`、`undo`、`include_later`，后者只在用户要求时） | 回执，文本同 MCP `record_undo` | 后续；只凭连接实例令牌（第 2 节） |
 | `saveslot record upsert` | `write`（按来源键的 op） | `--args '<json>'` 或 `--args -`（参数同 MCP `record_upsert`） | 回执，文本同 MCP `record_upsert` | 后续；只凭连接实例令牌（第 2 节） |
