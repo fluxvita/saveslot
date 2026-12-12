@@ -3750,6 +3750,50 @@ describe("fixed histories through the delete operation's entry", () => {
     ]);
   });
 
+  it("an undone confirmation brings a revoke back under a taken candidate: the deletion applies, the revoke's gap kept (state table)", async () => {
+    // 1 from 11-01 (#1); a revoke over 11-03..11-05 (#2); 5 over 11-01..11-07 with #2's version,
+    // acknowledged (#3), filling the revoke's gap; #2 undone with its later writes (#4, awaiting);
+    // 3 over 11-01..11-07 with #2's version (#5, a candidate); #4 confirmed (#6); #5 taken (#7); the
+    // confirmation undone (#8), its write-back giving existence back over 11-03..11-05 as it was
+    // before #6. Deleting #3's source: before #6 the gap is no longer filled, so the replay restates
+    // #8's write-back as a revoke (no `restored`), and the revoke's gap is kept, as the reference
+    // evaluator gives it. Apply reads the restatement's content, not the write-back's own block.
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "1", "2026-11-01"),
+        { kind: "revoke", op: 2, event: 3, seen: 1, ...span("2026-11-03", "2026-11-05") } as Op,
+        sv(3, 2, "5", "2026-11-01", "2026-11-07"),
+        {
+          kind: "undo",
+          op: 4,
+          event: 5,
+          target: 2,
+          includeLater: true,
+          acknowledge: ["overwrite"],
+        } as unknown as Op,
+        sv(5, 2, "3", "2026-11-01", "2026-11-07", { acknowledge: undefined } as Partial<Op>),
+        { kind: "confirm", op: 6, event: 7, target: 42 } as unknown as Op,
+        {
+          kind: "resolve",
+          op: 7,
+          event: 8,
+          decision: "take_candidate",
+          candidates: [52],
+          take: 52,
+          unit: "f2",
+        } as unknown as Op,
+        { kind: "undo", op: 8, event: 9, target: 6, includeLater: false } as unknown as Op,
+      ],
+      deletions: [[3]],
+    });
+    const cells = await r.store.read((tx) => fromCells(tx, true, ["f2"]));
+    expect(cells.gaps).toEqual([
+      { from: null, to: "2026-11-01" },
+      { from: "2026-11-03", to: "2026-11-05" },
+    ]);
+  });
+
   it("a conflict's cause deleted: its item superseded (event table)", async () => {
     const r = await runFixed({
       schema: EVENT,
