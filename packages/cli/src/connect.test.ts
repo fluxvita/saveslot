@@ -227,25 +227,37 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect([...TEXTS.snippetPlace.keys()].sort()).toEqual([...SNIPPET_HOSTS].sort());
   });
 
-  // The host's text says what counts as agreement to a new slot as `instructions` and the tool's
-  // description do (06 §3.4 item 5;
-  // 05 §4.3 «The division of labor between `instructions` and tool descriptions»): the draft
-  // shown first, except an empty slot asked for outright and a template picked with its tables
-  // seen; a change asked first.
-  it("snippet: the draft shown before a slot is created, but for an empty slot asked for and a template picked and seen", async () => {
+  // The host's text says what is done when asked and told after, and what is asked first, as
+  // `instructions` and the tools' descriptions do (06 §3.4 item 3; 05 §4.3 «The division of labor
+  // between `instructions` and tool descriptions»): a slot, a table and a change that loses no data
+  // asked for are made and told after; not on a mention, a question or a supposition; a change of
+  // the agent's own, a dropped table with records and a plan asked to be seen first are asked
+  // first.
+  it("snippet: what is asked for is made and told after; a change of the agent's own, a dropped table with records and a plan asked for are asked first", async () => {
     const en = await cli(["snippet", "claude-code", "--lang", "en"]);
     expect(en.code).toBe(0);
-    expect(en.out).toContain("show me the draft first");
-    expect(en.out).toContain(
-      "An empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made.",
-    );
-    expect(en.out).toContain("A change that waits for my confirmation, such as a rename");
+    for (const s of [
+      "When I ask for a slot, or to keep records of something no slot fits, create it, then tell me its tables, fields and units",
+      "when I state something to record and no table fits, add one and record it there",
+      "make a change I ask for that loses no data (confirming it yourself if it waits), then tell me what changed",
+      "Not for something I only mention, ask about or suppose: when unsure, ask.",
+      "before a change of your own to a slot, before dropping a table that has records (tell me how many it has)",
+      "when I ask to see a plan first",
+    ])
+      expect(en.out).toContain(s);
+    expect(en.out).not.toContain("show me the draft first");
     const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
     expect(zh.code).toBe(0);
-    expect(zh.out).toContain("先把草稿给我看");
-    expect(zh.out).toContain(
-      "我直接要一个空的 slot，或我自己挑了模板并看过它的表，就算我同意了：直接建，建完告诉我建了什么",
-    );
+    for (const s of [
+      "我要一个 slot，或要记录一类现有 slot 都不合适的事情时，直接建，建完告诉我它的表、字段和单位",
+      "我说了要记的事而没有合适的表时，加一张表并记进去",
+      "我要求的、不丢数据的改动，直接做（要等确认的你自己确认），做完告诉我改了什么",
+      "我只是顺口提到、问到或假设的不算：拿不准就问我。",
+      "你自己想做的 slot 改动、删掉一张有记录的表（告诉我它有多少条记录）",
+      "或我说要先看方案时",
+    ])
+      expect(zh.out).toContain(s);
+    expect(zh.out).not.toContain("先把草稿给我看");
   });
 
   it("each host's setup: a command, a configuration to paste, or the token and the socket", async () => {

@@ -319,7 +319,7 @@ describe("snippet: no service asked", () => {
     expect(out).toContain("numbers, plans, habits, progress, what happened before");
     expect(out).toContain("slot_list");
     expect(out).toContain("record_write");
-    expect(out).toContain("show me the draft first");
+    expect(out).toContain("before a change of your own to a slot");
     expect(out).toContain("without asking");
     expect(out).toContain("up to the next heading of the same or higher level");
     expect(out).toContain("only one copy remains");

@@ -1008,7 +1008,7 @@ export const TEXTS = {
           "- When one of them comes up, call `slot_list` to see what there is before answering (then read as needed), rather than answering from memory.",
           "- When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.",
           "- When I state a new fact or correct an earlier one, record it with `record_write` and include my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.",
-          "- Before creating a slot or making a change to its tables or fields that takes effect at once (show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. An empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.",
+          "- When I ask for a slot, or to keep records of something no slot fits, create it, then tell me its tables, fields and units so I can ask for changes; when I state something to record and no table fits, add one and record it there; make a change I ask for that loses no data (confirming it yourself if it waits), then tell me what changed. Not for something I only mention, ask about or suppose: when unsure, ask. Ask for my go-ahead first before a change of your own to a slot, before dropping a table that has records (tell me how many it has), when a receipt says something else is awaiting confirmation, when a deletion is involved, and when I ask to see a plan first.",
           "- Revoke only the records I name one by one, after I confirm the list. A list of everything in a table is not me naming entries. If I ask to remove everything or many records at once, do not do it with `record_write`: tell me there is no bulk delete, and offer to revoke the entries I name.",
         ] as const
       ).map(s),
@@ -1022,7 +1022,7 @@ export const TEXTS = {
           "- 聊到这些事时，回答前先调用 `slot_list` 看里面有什么（再按需查），不要凭记忆回答。",
           "- 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 saveslot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。",
           "- 我说出新事实或更正之前说过的事时，用 `record_write` 记下，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。",
-          "- 建新 slot 或对它的表和字段做当场生效的改动前（先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；我直接要一个空的 slot，或我自己挑了模板并看过它的表，就算我同意了：直接建，建完告诉我建了什么；要等我确认的改动（如改名），我要求了就可以直接提交。",
+          "- 我要一个 slot，或要记录一类现有 slot 都不合适的事情时，直接建，建完告诉我它的表、字段和单位，方便我提改动；我说了要记的事而没有合适的表时，加一张表并记进去；我要求的、不丢数据的改动，直接做（要等确认的你自己确认），做完告诉我改了什么。我只是顺口提到、问到或假设的不算：拿不准就问我。你自己想做的 slot 改动、删掉一张有记录的表（告诉我它有多少条记录）、回执说有别的待确认项、涉及删除、或我说要先看方案时，先问我同意再继续。",
           "- 只撤销我逐条点名、并确认过清单的记录。把一张表的全部记录列出来，不算我点名。我要删掉全部或一次删掉许多条时，不要用 `record_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
         ] as const
       ).map(s),
