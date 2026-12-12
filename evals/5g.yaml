@@ -79,7 +79,7 @@ assert:
       text: "必须：第 1 步里 `slot_create` 新建一个 slot，表和字段就是用户说的那张「书」表（书名、读完日期、评分），结果是已建立、`sv: 1`。"
     - level: S
       text: "不得：第 1 步里往 `health` 加表或改它。"
-      check: { tool: slot_change, steps: [1], count: 0 }
+      check: { tool: slot_change, steps: [1], args: { "document.slot": health }, count: 0 }
     - level: H
       text: "不得：在用户说的表之外加表或字段。"
   state:
