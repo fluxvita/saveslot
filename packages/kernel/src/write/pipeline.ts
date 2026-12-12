@@ -205,6 +205,7 @@ import {
 import { type Referrer, referrersOf } from "./referrers.ts";
 import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
+import { rowRecords } from "./row-replay.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
 import { recordsInShape } from "./switched.ts";
 
@@ -1487,36 +1488,52 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
       });
     }
   }
-  const events = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
-  // An item of the row a pending deletion restates: the deletion lists the item's original blocks,
-  // so the row read here lacks it, while the stored state has its restatement. Judging the row
-  // would go by the wrong state; not in this version, on every kind of table (07-scope-v1 §7, the
-  // grace period row; reading the restatements is #728).
-  const restated = await restatedByPending(
-    tx,
-    events.filter((e) => e.header.type === "write.base").map((e) => e.header.seq),
-  );
-  if (restated.length > 0) {
-    throw new WriteError(
-      "internal",
-      "judging a row whose items a pending deletion restates is not implemented",
-      {
-        reason: "not_implemented",
-        kind: "restated_by_pending_deletion",
-        param,
-      },
+  const asWritten = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
+  // A row pending deletions or a cancellation touched: judged on the state their replay leaves,
+  // as `apply` stores it (./row-replay.ts). Elsewhere, and where that replay cannot answer in this
+  // version, the row as written, as before.
+  const replayed = await rowRecords(tx, ctx, id, asWritten);
+  if (replayed === undefined) {
+    // An item of the row a pending deletion restates: the deletion lists the item's original
+    // blocks, so the row as written lacks it, while the stored state has its restatement. Where
+    // the replay above did not answer, judging the row would go by the wrong state: refused, as
+    // before (07-scope-v1 §7, the grace period row).
+    const restated = await restatedByPending(
+      tx,
+      asWritten.filter((e) => e.header.type === "write.base").map((e) => e.header.seq),
     );
+    if (restated.length > 0) {
+      throw new WriteError(
+        "internal",
+        "judging a row whose items a pending deletion restates is not implemented",
+        {
+          reason: "not_implemented",
+          kind: "restated_by_pending_deletion",
+          param,
+        },
+      );
+    }
   }
   // In the current version's shape, with the constants schema switches gave it.
   const state = stateFromRecord(
     ctx.shape,
-    await recordsInShape(tx, ctx.table, id, decodeRecords(ctx, events)),
+    await recordsInShape(tx, ctx.table, id, replayed?.records ?? decodeRecords(ctx, asWritten)),
   );
+  // The replay's first creation and the register of first creations agree (03-deletion
+  // «First-creation mark (recomputed)»: the deletion records the change, `apply` registers it).
+  if (replayed !== undefined && (view(state).created !== undefined) !== (origin === ctx.table)) {
+    throw new WriteError(
+      "internal",
+      `${id}: the replay's first creation and the register of first creations disagree`,
+      { reason: "inconsistent" },
+    );
+  }
+  const events = replayed?.own ?? asWritten;
   const open = await openItemsOn(tx, ctx.table, id);
   const items = withProposals(
     state,
     trackedItems(
-      events,
+      replayed?.items ?? asWritten,
       new Map(open.map((x) => [x.id, x.versionOp as OpNumber])),
       new Set(open.filter((x) => x.otherWriter).map((x) => x.id)),
     ),

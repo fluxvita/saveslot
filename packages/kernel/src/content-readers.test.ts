@@ -76,6 +76,10 @@ const PENDING_REPLAYS: readonly string[] = [
   // A write to a row gone whole: whether it exists with every pending deletion taken out, which
   // decides whether `not_found` names them; only existence is read, nothing is returned.
   "kernel/src/write/pipeline.ts existsWithoutPending",
+  // A write to a row pending deletions touched: judged on the state their replay
+  // leaves, as `apply` stores it; the replay of the row as a deletion's plan replays it for the
+  // state before it, every contribution, those pending deletions list included.
+  "kernel/src/write/row-replay.ts rowRecords",
   // The case that the option reads what the write path does not.
   "store-pglite/src/pending-reads.test.ts the row's log as the write path reads it (rowEvents) has no pending value; a deletion's replay, asking, has it",
 ];

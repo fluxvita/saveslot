@@ -23,8 +23,7 @@ import { takenAway } from "../judge/taken.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
 import { readCitations } from "./citations.ts";
-import { proposalPolicies } from "./reads.ts";
-import { actorsOf } from "./receipt.ts";
+import { actorsOf, proposalPolicies } from "./reads.ts";
 import {
   decodeDeletionRecords,
   decodeRecords,

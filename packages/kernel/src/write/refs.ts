@@ -36,6 +36,7 @@ import { restoreHistory } from "../store/restore-point.ts";
 import { tableShape } from "./plan.ts";
 import { rowEvents, rowTable } from "./reads.ts";
 import { decodeRecords } from "./record.ts";
+import { rowRecords } from "./row-replay.ts";
 import { recordsInShape } from "./switched.ts";
 
 /** A row or entity this request has worked on so far: its table and state. */
@@ -163,11 +164,15 @@ async function readTarget(tx: Tx, c: RefCheck, id: string): Promise<StoredTarget
     granularity: isState && t.time.type === "state" ? t.time.granularity : "date",
     restores: await restoreHistory(tx),
   } as const;
+  // As a write judges a row (./row-replay.ts): on the state pending deletions leave, where they
+  // or a cancellation touched it.
+  const events = await rowEvents(tx, table, id);
+  const replayed = await rowRecords(tx, ctx, id, events);
   return {
     table,
     state: stateFromRecord(
       shape,
-      await recordsInShape(tx, table, id, decodeRecords(ctx, await rowEvents(tx, table, id))),
+      await recordsInShape(tx, table, id, replayed?.records ?? decodeRecords(ctx, events)),
     ),
   };
 }
