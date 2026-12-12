@@ -3,7 +3,10 @@
 // (01-spec-format «Errors»). The contract package lists these codes among its detail codes; this
 // package depends on contract-core only (02-architecture §11), so it names its own.
 
-/** The detail codes the checks before the trial run give (01-spec-format «Errors», steps 1 and 2). */
+/**
+ * The detail codes of saving (01-spec-format «Errors»): steps 1 and 2 here, and steps 3 (the trial
+ * run, the service's) and 4 (the bindings, bindings.ts).
+ */
 export type SpecDetailCode =
   | "malformed"
   | "out_of_bounds"
@@ -17,7 +20,12 @@ export type SpecDetailCode =
   | "missing_query"
   | "template_query_not_based_on"
   | "patch_test_failed"
-  | "patch_path_missing";
+  | "patch_path_missing"
+  | "query_failed"
+  | "trial_budget_exceeded"
+  | "binding_column_missing"
+  | "binding_type_mismatch"
+  | "binding_shape";
 
 export interface SpecDetail {
   /** A JSON pointer into the Spec (`""` for the whole Spec; `/patch/<n>` for a patch operation). */
@@ -28,11 +36,17 @@ export interface SpecDetail {
   max?: string;
   /** `duplicate_name` for a name not written as names must be (01-spec-format «Top level»). */
   reason?: "name";
+  /** `query_failed`: the restricted SQL's reason, as `sql_rejected`'s; `timeout` for a timeout. */
+  sql_reason?: string;
+  /** `query_failed`: the line of the SQL, when the refusal gives one. */
+  line?: number;
+  /** `binding_*`: the columns the query actually has. */
+  columns?: { name: string; type: string; unit?: string }[];
 }
 
-/** A save-time warning that needs no query result (01-spec-format «Warnings»). */
+/** A save-time warning (01-spec-format «Warnings»): `query_empty` and `scalar_missing` from the trial run. */
 export interface SpecWarning {
-  code: "query_unused" | "insight_literal_number";
+  code: "query_unused" | "insight_literal_number" | "query_empty" | "scalar_missing";
   path: string;
 }
 

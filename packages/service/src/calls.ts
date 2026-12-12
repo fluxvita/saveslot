@@ -79,6 +79,13 @@ export const OPERATIONS = {
   "log.end": { scope: "user_session" },
   // Streams NDJSON, not a JSON result: `runExport`, not `runOperation`.
   export: { scope: "user_session" },
+  // Artifacts (04-contract §18): reading, evaluating and checking need saveslot.read only; the
+  // writes of the summary's health they make are not changes.
+  "artifact.catalog": { scope: "saveslot.read" },
+  "artifact.list": { scope: "saveslot.read", paged: true },
+  "artifact.get": { scope: "saveslot.read", paged: true },
+  "artifact.evaluate": { scope: "saveslot.read" },
+  "artifact.health": { scope: "saveslot.read" },
 } as const satisfies Readonly<Record<string, OperationRule>>;
 export type Operation = keyof typeof OPERATIONS;
 

@@ -75,7 +75,7 @@ interface ChoiceParam {
 }
 ```
 
-- **Dates are computed in the slot's time zone**: at evaluation, `today`, `this_week` and the like are turned into start and end dates (first and last day included) in the time zone of the slot the Artifact references; a week starts on Monday, the same as `date_trunc('week', …)` in restricted SQL.
+- **Dates are computed in the slot's time zone**: at evaluation, `today`, `this_week` and the like are turned into start and end dates (first and last day included) in the time zone of the slot the Artifact references; a week starts on Monday, the same as `date_trunc('week', …)` in restricted SQL. `this_week`, `this_month` and `this_year` are the whole calendar period that holds today (Monday to Sunday, the 1st to the last day of the month, January 1 to December 31), days after today included, as `last_week` and `last_month` are the whole period before; `today` and `yesterday` are one day, and `last_7_days`, `last_30_days` and `last_90_days` end today. For a range up to today, use a `last_…_days` preset.
 - **How values are written**: `integer` as a decimal string, `date` as `YYYY-MM-DD`, the same as the encoding of values in the contract.
 - **No multiple choice**: the number of selected items is not fixed, so it cannot be written as a fixed number of positional parameters, and restricted SQL takes no array parameters ([`11-restricted-sql.md`](../03-data-model/11-restricted-sql.md) "Statement shape").
 - **Options are static**: they are not taken from query results, so the value passed in can be checked before evaluation ([`03-evaluation.md`](03-evaluation.md) §3).

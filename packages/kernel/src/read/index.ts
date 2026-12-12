@@ -59,7 +59,9 @@ export { logPosition, restoreCount } from "./select.ts";
 export {
   type NamedTable,
   resolveTableAt,
+  type SlotState,
   slotCreators,
+  slotState,
   type Visibility,
   type VisibleSlot,
   visibleSlots,

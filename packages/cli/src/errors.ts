@@ -39,6 +39,7 @@ export const EXIT_BY_CODE: ReadonlyMap<ErrorCode, number> = new Map<ErrorCode, n
   ["handle_expired", 3],
   ["draft_outdated", 3],
   ["schema_incompatible", 3],
+  ["artifact_outdated", 3],
   ["not_found", 4],
   ["unknown_table", 4],
   ["unknown_field", 4],

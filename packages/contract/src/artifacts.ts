@@ -1,0 +1,247 @@
+// Artifacts (docs/spec/04-contract-types.md §10; rules in 04-contract §18, the mechanism in
+// 12-artifacts/). These operations belong to the service layer: Artifacts are kept in
+// application-layer storage, and the kernel does not know them. The Spec's own structure is the
+// `artifact` package's; here it is an object, the stored source as the caller gave it.
+
+import type {
+  Actor,
+  CommonParams,
+  CommonResult,
+  DateStr,
+  Instant,
+  PageParams,
+  PageResult,
+  SlotId,
+  SlotName,
+  Sv,
+  UntrustedText,
+  WriteCommonParams,
+} from "./common.ts";
+import type { ErrorCode } from "./errors.ts";
+import type { SqlResult } from "./read.ts";
+import type { ArtifactColumn, ValidationDetail, ValidationDetailCode } from "./validation.ts";
+
+// --- 10.1 Identifier and summary -----------------------------------------------------------------
+
+/** `"ar_"` and 16 characters, unique within the tenant. */
+export type ArtifactId = string;
+export type ParamName = string;
+export type QueryName = string;
+
+/** An Artifact Spec (12-artifacts/01-spec-format): its structure is the `artifact` package's. */
+export type ArtifactSpec = Record<string, unknown>;
+
+export const ARTIFACT_HEALTH = ["ok", "broken", "source_removed"] as const;
+export type ArtifactHealth = (typeof ARTIFACT_HEALTH)[number];
+
+export interface ArtifactSummary {
+  id: ArtifactId;
+  /** The referenced slot; cannot be changed after creation. */
+  slot: SlotId;
+  title: UntrustedText;
+  /** The current revision number, from 1; for display. */
+  rev: number;
+  /** The current revision's token, `"<rev>.<restore count>"`; given back as `base_rev`. */
+  rev_token: string;
+  updated_at: Instant;
+  updated_by: Actor;
+  /** The latest conclusion, not live (04-contract §18 "Health check"). */
+  health: ArtifactHealth;
+  /** The address to view it at; none in local mode. */
+  link?: string;
+}
+
+export type { ArtifactColumn } from "./validation.ts";
+
+// --- 10.2 Reads ----------------------------------------------------------------------------------
+
+export const BLOCK_SHAPES = ["scalar", "series", "rows", "none"] as const;
+export type BlockShape = (typeof BLOCK_SHAPES)[number];
+
+/** artifact.catalog: the block catalog. Reads no user data. */
+export interface ArtifactCatalogParams extends CommonParams {
+  block_type?: string;
+}
+export interface ArtifactCatalogResult extends CommonResult {
+  spec_version: 1;
+  blocks: Array<{
+    type: string;
+    summary: string;
+    shape: BlockShape;
+    schema?: object;
+    example?: object;
+  }>;
+  patterns?: Array<{ name: string; summary: string; blocks: string[] }>;
+  guidance?: string[];
+}
+
+/** artifact.list: only what the caller can see (04-contract §18 "Visibility"). */
+export interface ArtifactListParams extends CommonParams, PageParams {
+  slot?: SlotName | SlotId;
+}
+export interface ArtifactListResult extends CommonResult, PageResult {
+  artifacts: ArtifactSummary[];
+}
+
+export const DATE_RANGE_PRESETS = [
+  "today",
+  "yesterday",
+  "last_7_days",
+  "last_30_days",
+  "last_90_days",
+  "this_week",
+  "last_week",
+  "this_month",
+  "last_month",
+  "this_year",
+] as const;
+export type DateRangePreset = (typeof DATE_RANGE_PRESETS)[number];
+
+export type ParamValue = string | { preset: DateRangePreset } | { from: DateStr; to: DateStr };
+
+/** artifact.get. Paging applies only to revisions: 20 by default, at most 100. */
+export interface ArtifactGetParams extends CommonParams, PageParams {
+  artifact: ArtifactId;
+  /** A revision number; absent: the current one. */
+  rev?: number;
+  evaluate?: boolean;
+  params?: Record<ParamName, ParamValue>;
+  check?: boolean;
+}
+export interface ArtifactRevisionEntry {
+  rev: number;
+  rev_token: string;
+  at: Instant;
+  actor: Actor;
+  note?: UntrustedText;
+}
+export interface ArtifactGetResult extends CommonResult, PageResult {
+  artifact: ArtifactSummary;
+  /** The stored JSON source, as it is (the order of keys unchanged); untrusted text throughout. */
+  spec: ArtifactSpec;
+  /** Newest first. */
+  revisions: ArtifactRevisionEntry[];
+  evaluation?: ArtifactEvaluation;
+  health?: ArtifactHealth;
+  problems?: ArtifactProblem[];
+}
+
+/** artifact.evaluate */
+export interface ArtifactEvaluateParams extends CommonParams {
+  artifact: ArtifactId;
+  params?: Record<ParamName, ParamValue>;
+  /** The previous etag: when nothing changed, the result is `ArtifactNotModified`. */
+  if_none_match?: string;
+}
+export interface ArtifactNotModified {
+  not_modified: true;
+  etag: string;
+}
+export type ArtifactEvaluateResult = ArtifactEvaluation | ArtifactNotModified;
+
+/** artifact.health */
+export interface ArtifactHealthParams extends CommonParams {
+  artifact: ArtifactId;
+}
+export interface ArtifactHealthResult extends CommonResult {
+  health: ArtifactHealth;
+  problems?: ArtifactProblem[];
+}
+
+export interface ArtifactProblem {
+  path: string;
+  code: ValidationDetailCode | ErrorCode;
+  sql_reason?: ValidationDetail["sql_reason"];
+  blocks: string[];
+}
+
+// --- 10.3 Writes ---------------------------------------------------------------------------------
+
+export interface ArtifactCreateParams extends WriteCommonParams {
+  slot: SlotName | SlotId;
+  spec: ArtifactSpec;
+  /** At most 200 characters. */
+  note?: string;
+}
+
+export const PATCH_OPS = ["test", "add", "remove", "replace", "move"] as const;
+export interface ArtifactPatchOp {
+  op: (typeof PATCH_OPS)[number];
+  path: string;
+  from?: string;
+  value?: unknown;
+}
+
+/** Exactly one of `spec` and `patch`. */
+export interface ArtifactUpdateParams extends WriteCommonParams {
+  artifact: ArtifactId;
+  base_rev: string;
+  spec?: ArtifactSpec;
+  patch?: ArtifactPatchOp[];
+  note?: string;
+}
+
+export interface ArtifactRestoreParams extends WriteCommonParams {
+  artifact: ArtifactId;
+  base_rev: string;
+  to_rev: number;
+}
+
+export interface ArtifactDeleteParams extends WriteCommonParams {
+  artifact: ArtifactId;
+  base_rev: string;
+}
+
+/** A summary without text: a replay whose Artifact is gone, or a deletion's replay. */
+export interface ArtifactRef {
+  id: ArtifactId;
+  rev: number;
+  rev_token: string;
+}
+
+export interface ArtifactWriteResult extends CommonResult {
+  artifact: ArtifactSummary | ArtifactRef;
+  /** The revision number this request made; the same on a replay. */
+  rev: number;
+  replayed?: true;
+}
+
+export interface ArtifactDeleteResult extends CommonResult {
+  artifact: ArtifactSummary | ArtifactRef;
+  /** How many revisions were deleted; the same on a replay. */
+  revisions: number;
+  replayed?: true;
+}
+
+// --- 10.4 Evaluation result and read origin ------------------------------------------------------
+
+export interface ArtifactEvaluation {
+  artifact: ArtifactId;
+  rev: number;
+  /** The evaluation instant. */
+  at: Instant;
+  params: Record<ParamName, ResolvedParam>;
+  /** The schema version of the referenced slot. */
+  sv: Sv;
+  etag: string;
+  queries: Record<QueryName, QueryOutcome>;
+  /** When each insight block was written; `stale` only to the owner's own user session. */
+  blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
+}
+
+export type ResolvedParam =
+  | { kind: "choice"; value: string }
+  | { kind: "date_range"; preset?: DateRangePreset; from: DateStr; to: DateStr };
+
+export type QueryOutcome =
+  | {
+      status: "ok";
+      columns: ArtifactColumn[];
+      rows: Array<Array<string | number | boolean | null>>;
+      truncated?: true;
+      truncated_by?: "response_size";
+      marks_summary?: SqlResult["marks_summary"];
+    }
+  | { status: "failed"; error: { code: ErrorCode; reason?: string } }
+  | { status: "skipped" }
+  | { status: "source_removed" };

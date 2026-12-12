@@ -41,6 +41,42 @@ export interface VisibleSlot {
  */
 export const wholeSlot = (s: VisibleSlot): boolean => s.tables.length === s.compiled.tables.length;
 
+/** A slot by ID as it is now, whatever the caller's range: for the service's Artifacts. */
+export interface SlotState {
+  readonly slot: SlotId;
+  readonly name: string;
+  readonly timezone: string;
+  readonly sv: number;
+  /** A deletion of the whole slot holds it: its tables are not read meanwhile. */
+  readonly frozen: boolean;
+}
+
+/**
+ * The slot `id` as it is now, or undefined when it is not there: a `slot.removed` deletes its row
+ * (12-artifacts/04-lifecycle §3: an Artifact whose slot is removed is `source_removed`).
+ */
+export async function slotState(tx: ReadTx, id: string): Promise<SlotState | undefined> {
+  const r = await tx.query<{
+    name: string;
+    timezone: string;
+    current_sv: unknown;
+    frozen: boolean;
+  }>(
+    "SELECT name, timezone, current_sv, frozen_by IS NOT NULL AS frozen FROM slots WHERE id = $1",
+    [id],
+  );
+  const row = r.rows[0];
+  return row === undefined
+    ? undefined
+    : {
+        slot: id as SlotId,
+        name: row.name,
+        timezone: row.timezone,
+        sv: Number(row.current_sv),
+        frozen: row.frozen,
+      };
+}
+
 /** The slots with a current definition that the caller can see, with their visible tables. */
 export async function visibleSlots(tx: ReadTx, visibility: Visibility): Promise<VisibleSlot[]> {
   const r = await tx.query<{

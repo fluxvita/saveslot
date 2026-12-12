@@ -917,6 +917,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         now,
         warn,
         ...(linked !== undefined ? { linked } : {}),
+        ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
       }),
       resourceMetadata: `${config.publicUrl}/.well-known/oauth-protected-resource`,
       ...(callRecords !== undefined ? { callRecords } : {}),

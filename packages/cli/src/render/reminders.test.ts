@@ -89,6 +89,15 @@ const WARNINGS: Record<Warning["code"], Warning> = {
     to: "(date::timestamp - interval '1 month')::date",
     line: 3,
   } as Warning,
+  query_empty: { code: "query_empty", path: "/queries/daily" },
+  scalar_missing: { code: "scalar_missing", path: "/blocks/0/value/column" },
+  query_unused: { code: "query_unused", path: "/queries/spare" },
+  derived_candidate: {
+    code: "derived_candidate",
+    path: "/queries/daily/sql",
+    table: "health.daily",
+  },
+  insight_literal_number: { code: "insight_literal_number", path: "/blocks/3/body" },
 };
 const NOTICES: Record<Notice["code"], Notice> = {
   pending_items: {

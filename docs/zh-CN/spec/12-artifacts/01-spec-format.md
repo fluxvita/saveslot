@@ -75,7 +75,7 @@ interface ChoiceParam {
 }
 ```
 
-- **日期按 slot 的时区计算**：`today`、`this_week` 等在求值时按 Artifact 引用的 slot 的时区换成起止日期（含首日、含末日）；周以周一为始，与受限 SQL 的 `date_trunc('week', …)` 一致。
+- **日期按 slot 的时区计算**：`today`、`this_week` 等在求值时按 Artifact 引用的 slot 的时区换成起止日期（含首日、含末日）；周以周一为始，与受限 SQL 的 `date_trunc('week', …)` 一致。`this_week`、`this_month`、`this_year` 是含今天的整个日历周期（周一到周日、当月 1 日到月末、1 月 1 日到 12 月 31 日），今天之后的日子也在内，与 `last_week`、`last_month` 取上一个完整周期一致；`today`、`yesterday` 各是一天，`last_7_days`、`last_30_days`、`last_90_days` 都截止到今天。要「截止到今天」，用 `last_…_days`。
 - **值的写法**：`integer` 写成十进制字符串，`date` 写成 `YYYY-MM-DD`，与契约里值的编码一致。
 - **不做多选**：选中项个数不固定，写不成固定个数的位置参数，而受限 SQL 不收数组参数（[`11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「语句形状」）。
 - **选项是静态的**：不从查询结果里取，所以能在求值前核对传来的值（[`03-evaluation.md`](03-evaluation.md) §3）。

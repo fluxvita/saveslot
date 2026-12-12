@@ -533,6 +533,13 @@ const WARNINGS = textsBy<Warning["code"]>({
   group_key_free_text: () =>
     t`a derived table groups by a free-text field: deleting it clears the whole group`,
   sql_rewritten: () => t`an expression of the query was read in another form`,
+  query_empty: () => t`a query returned no rows in the trial run`,
+  scalar_missing: () => t`a value a block shows on its own was null in the trial run`,
+  query_unused: () => t`a query is used by no block`,
+  derived_candidate: () =>
+    t`a query's aggregate matches a derived table, or recurs in other Artifacts of the slot: a derived table can hold it`,
+  insight_literal_number: () =>
+    t`an insight's body has a number outside {{…}}: refer to it as {{query.column}} instead`,
 });
 
 /** Where a fallback version came from (04-contract-types §7 `FallbackOrigin`). */

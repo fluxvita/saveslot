@@ -373,6 +373,9 @@ importers:
 
   packages/service:
     dependencies:
+      '@fluxvita/saveslot-artifact':
+        specifier: workspace:*
+        version: link:../artifact
       '@fluxvita/saveslot-contract':
         specifier: workspace:*
         version: link:../contract

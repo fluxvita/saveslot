@@ -13,6 +13,9 @@ import type {
   OpsContext,
   TenantStore,
 } from "@fluxvita/saveslot-kernel";
+import { DEFAULT_APP_ROLE } from "./app-storage.ts";
+import { PROCESS_INTERVALS } from "./artifacts/interval.ts";
+import type { ArtifactSetting } from "./artifacts/setting.ts";
 import { type AuthFailure, authenticate, type Principal } from "./auth.ts";
 import type { CallerSource } from "./caller-source.ts";
 import type { Credentials } from "./credentials.ts";
@@ -35,6 +38,8 @@ export interface ServedTenant {
   readonly retryOnLost?: boolean;
   /** The providers of linked tables the deployment configures; absent: none. */
   readonly linked?: LinkedProviders;
+  /** What its Artifacts need of the deployment; absent: Artifacts are not served. */
+  readonly artifacts?: ArtifactSetting;
 }
 
 export interface ConnectionIssuer {
@@ -88,6 +93,13 @@ export function localServedTenant(tenant: LocalTenant, credentials: Credentials)
     tenant: tenant.tenant,
     store: tenant.store,
     anchor: tenant.anchor,
+    // Local mode: the first layer only, no viewer link (04-contract-types §10.1 `link`).
+    artifacts: {
+      mode: "local",
+      role: DEFAULT_APP_ROLE,
+      intervals: PROCESS_INTERVALS,
+      ...(tenant.appUnavailable !== undefined ? { unavailable: tenant.appUnavailable } : {}),
+    },
     connections: {
       issue: (ctx, params) => issueLocalConnection({ tenant, credentials, ctx, params }),
       revoke: (ctx, id, after) => revokeLocalConnection({ tenant, ctx, id, ...(after ?? {}) }),

@@ -42,6 +42,13 @@ import {
   sqlStateOf,
   write,
 } from "@fluxvita/saveslot-kernel";
+import {
+  artifactCatalog,
+  artifactEvaluate,
+  artifactGet,
+  artifactHealth,
+  artifactList,
+} from "./artifacts/reads.ts";
 import type { Principal, Scope } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
 import { contractResult, type KernelCall, type Operation } from "./calls.ts";
@@ -551,6 +558,28 @@ export async function runOperation(o: {
           });
         case "pending":
           return decisionsFor(o.call.scopes, await pending(store, ctx, params, fit));
+        case "artifact.catalog":
+          return artifactCatalog(params);
+        case "artifact.list":
+        case "artifact.get":
+        case "artifact.evaluate":
+        case "artifact.health": {
+          const call = {
+            tenant: o.tenant,
+            ctx,
+            principal: ctx.actor.startsWith("u_") ? ("user" as const) : ("connection" as const),
+            cursors: o.cursors,
+            params,
+            warn: o.warn,
+          };
+          return o.operation === "artifact.list"
+            ? artifactList(call)
+            : o.operation === "artifact.get"
+              ? artifactGet(call)
+              : o.operation === "artifact.evaluate"
+                ? artifactEvaluate(call)
+                : artifactHealth(call);
+        }
         case "policy.get":
           return policyGet(store, ctx, params);
         case "channels.list":

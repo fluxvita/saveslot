@@ -50,7 +50,7 @@
 
 ## 三、可以开发后再定
 
-- **Artifact 的求值预算**：整次求值的时间预算、每条查询的超时（服务器与本机），以及限流的数值。用合成数据压测后定；候选：单条查询 2–3 秒（[`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §4、§9）。
+- **Artifact 的求值预算**：整次求值的时间预算、每条查询的超时（服务器与本机），以及限流的数值。暂定，待用合成数据压测后确定：单条查询 3 秒，整次求值服务器 10 秒、本机 5 秒；同一调用方、Artifact 与参数带 `If-None-Match` 的检查至少相隔 30 秒（[`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §4、§9）。
 - **Artifact 的候选区块**：`chips`、`sequence`、`matrix` 的字段与绑定未定；加入时只做加法（[`12-artifacts/02-blocks.md`](12-artifacts/02-blocks.md) §6）。
 - **slot 的变更通知**：让查看中的 Artifact 在有写入时才重查（[`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §7）。比 Artifact 更基础的能力，单独设计。
 

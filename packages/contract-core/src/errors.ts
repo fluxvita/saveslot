@@ -76,6 +76,9 @@ export const DOMAIN_ERROR_REASONS = {
     "premise_duplicate_target",
     "premise_target_pending",
     "no_change",
+    // Artifacts (04-contract §18): the tenant has 200 already; `artifact.catalog`'s block_type.
+    "too_many_artifacts",
+    "unknown_block_type",
   ],
   unknown_table: [],
   unknown_field: [],
@@ -90,10 +93,12 @@ export const DOMAIN_ERROR_REASONS = {
     "slot",
     "route",
     "channel",
+    "artifact",
+    "revision",
   ],
   revoked: [],
   derived_readonly: [],
-  validation_failed: ["write", "schema"],
+  validation_failed: ["write", "schema", "artifact"],
   read_first: ["no_read", "task_mismatch"],
   schema_incompatible: [],
   too_large: [

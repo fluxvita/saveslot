@@ -108,6 +108,19 @@ export const httpDriver =
       schema_draft: { method: "POST", path: "/v1/drafts", body: true },
       "connections.issue": { method: "POST", path: "/v1/connections", body: true },
       "connections.list": { method: "GET", path: "/v1/connections" },
+      // The Artifact endpoints (05-surfaces §13); routed by the server once it serves them.
+      "artifact.catalog": { method: "GET", path: "/v1/artifacts/catalog" },
+      "artifact.list": { method: "GET", path: "/v1/artifacts" },
+      "artifact.get": { method: "GET", path: `/v1/artifacts/${String(rest["artifact"])}` },
+      "artifact.evaluate": {
+        method: "POST",
+        path: `/v1/artifacts/${String(rest["artifact"])}/evaluate`,
+        body: true,
+      },
+      "artifact.health": {
+        method: "GET",
+        path: `/v1/artifacts/${String(rest["artifact"])}/health`,
+      },
       "connections.update": { method: "PATCH", path: `/v1/connections/${id}`, body: true },
       "connections.revoke": { method: "DELETE", path: `/v1/connections/${id}` },
       "slots.remove": { method: "DELETE", path: `/v1/slots/${String(rest["slot_id"])}` },

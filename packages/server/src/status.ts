@@ -20,6 +20,7 @@ export const HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   confirmation_mismatch: 409,
   item_closed: 409,
   preview_outdated: 409,
+  artifact_outdated: 409,
   handle_expired: 410,
   too_large: 413,
   validation_failed: 422,

@@ -3,6 +3,7 @@
 // have no `CommonParams` and, except where the spec says so, no `CommonResult`.
 
 import type { PrincipalVia, Scope } from "@fluxvita/saveslot-contract-core";
+import type { ArtifactId } from "./artifacts.ts";
 import type {
   Actor,
   BizTime,
@@ -176,9 +177,6 @@ export interface ReadRecord {
   /** The read origin: given by the server, never by a caller (04-contract-types §10.4). */
   origin?: ReadOrigin;
 }
-
-/** 04-contract-types §10.1 `ArtifactId`: "ar_" and 16 characters. */
-export type ArtifactId = string;
 
 /** 04-contract-types §10.4 `ReadOrigin`. */
 export interface ReadOrigin {
