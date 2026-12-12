@@ -101,15 +101,16 @@ export const effective = (s: ItemStatus): boolean => s === "applied" || s === "c
 /**
  * The fields a first creation must give: the required ones, or else any field. A write gives a
  * field by an item of its own in effect, or by one a decision on its item put in effect, carrying
- * its item: a `take_candidate` taking one of its candidates, a `confirm` of it awaiting (03-deletion
+ * its item: a `take_candidate` taking its candidate, a `confirm` of it awaiting (03-deletion
  * «First-creation mark (recomputed)»: what counts is that they are in effect after the replay). Not
- * a value a take carries from the merge base, nor a write-back of a revert.
+ * a same-valued candidate the take carries along (01-objects, `take_candidate`: it does not take
+ * effect), nor a value a take carries from the merge base, nor a write-back of a revert.
  */
 export function givesFirstCreation(state: RowState, event: Seq): boolean {
   const req = state.table.required;
   const decisions = new Map(
     state.records.flatMap((r) =>
-      (r.kind === "take_candidate" && r.candidates.includes(event)) ||
+      (r.kind === "take_candidate" && r.take === event) ||
       (r.kind === "confirm" && r.target === event)
         ? [[r.event, r] as const]
         : [],

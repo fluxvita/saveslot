@@ -2584,14 +2584,13 @@ class Replay {
     // The first write giving every required field in effect; with none required, any field (a
     // clearing too), so that a write's mark does not wait on fields written after it (03-deletion
     // «首次创建标记»). A field it gives by its own item, or by the item a decision on its item put
-    // in effect, carrying it: a take_candidate taking one of its candidates, a confirmation of it
-    // awaiting. Not a value a take carries from the merge base, nor a write-back.
+    // in effect, carrying it: a take_candidate taking its candidate, a confirmation of it awaiting.
+    // Not a same-valued candidate the take carries along, nor a value it carries from the merge
+    // base, nor a write-back.
     const decidedOn = (x: Item, w: WriteOp) => {
       const o = this.opsByEvent.get(x.event);
       const decision =
-        (o?.kind === "resolve" &&
-          o.decision === "take_candidate" &&
-          o.candidates.includes(w.event)) ||
+        (o?.kind === "resolve" && o.decision === "take_candidate" && o.take === w.event) ||
         (o?.kind === "confirm" && o.target === w.event);
       return decision && (x.carried ?? []).some((c) => c.event === w.event);
     };
