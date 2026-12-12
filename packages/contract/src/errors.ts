@@ -208,7 +208,7 @@ export interface ErrorDetails {
   /**
    * With `unsupported_format`: a file a newer saveslot wrote, or one not recognized. With
    * `replay_failed`, when it is a shape this version refuses: `pending_deletion_placeholder`, a
-   * deletion in its grace period exported as placeholders.
+   * whole slot's deletion in its grace period exported as placeholders.
    */
   kind?: "newer_version" | "unrecognized" | "pending_deletion_placeholder";
 }
