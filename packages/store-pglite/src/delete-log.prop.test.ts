@@ -2770,6 +2770,194 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     ]);
   });
 
+  // A write that missed a deletion is judged on the state the pending deletions leave: the version
+  // it saw as that state shows it, the deletion events after it as L (09-references «Conflict
+  // criteria» ①: "V is taken as it looks after the deletions that were confirmed and not cancelled
+  // at the time of the write").
+
+  it.runIf(isState)(
+    "a write that missed a deletion whose replay judged an earlier write again: judged against the value the replay gives (fixed sample)",
+    async () => {
+      // 1 from 10-01 (#10); 2 from 10-01 (#20); 5 from 10-01 with #10's version (#30): it meets #20,
+      // a candidate; a note in f3 (#40). Deleting S20 leaves #30 giving 5 from 10-01 (judged again).
+      // A write of 1 over 11-01..11-03 with #40's version: 5 is the value there, and the deletion
+      // changed it after #40: a candidate (not a no-op on the records as written).
+      const at = (from: string, to?: string) => ({
+        valid: {
+          from: { mode: "given", value: from },
+          to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+        },
+      });
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            ...at("2026-10-01"),
+            fields: { f2: { value: "1", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            ...at("2026-10-01"),
+            fields: { f2: { value: "2", sources: ["S20"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 10,
+            ...at("2026-10-01"),
+            fields: { f2: { value: "5", sources: ["S30"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 40,
+            event: 41,
+            seen: 20,
+            ...at("2026-10-01"),
+            fields: { f3: { value: "note", sources: ["S40"] } },
+            acknowledge: ["overwrite"],
+          },
+        ] as unknown as Op[],
+        [],
+        [1],
+        0,
+        [{ ver: 2, fields: ["f2"], value: "1", from: "2026-11-01", to: "2026-11-03" }],
+      );
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 40, results: { f2: ["candidate"] } },
+      ]);
+    },
+  );
+
+  it.runIf(isState)(
+    "a write that missed a deletion leaving a corroboration to give the value: the value it saw is that one, a no-op (fixed sample)",
+    async () => {
+      // 1 from 10-01 (#10); the same 1 from 11-01, its evidence pointed at (#20): a corroboration;
+      // a note in f3 (#30). Deleting S10 leaves #20 giving 1 from 11-01. A write of 1 over
+      // 11-01..11-03 with #30's version: 1 is the value it saw there, as the state after the
+      // deletion shows it: a no-op (not applied).
+      const at = (from: string, to?: string) => ({
+        valid: {
+          from: { mode: "given", value: from },
+          to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+        },
+      });
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            ...at("2026-10-01"),
+            fields: { f2: { value: "1", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            ...at("2026-11-01"),
+            fields: { f2: { value: "1", sources: ["S20"], explicit: true } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 10,
+            ...at("2026-10-01"),
+            fields: { f3: { value: "note", sources: ["S30"] } },
+            acknowledge: ["overwrite"],
+          },
+        ] as unknown as Op[],
+        [],
+        [0],
+        0,
+        [{ ver: 1, fields: ["f2"], value: "1", from: "2026-11-01", to: "2026-11-03" }],
+      );
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 30, results: { f2: ["noop"] } },
+      ]);
+    },
+  );
+
+  for (const [value, result] of [
+    ["1", "noop"],
+    ["2", "candidate"],
+  ] as const) {
+    it.runIf(!isState)(
+      `a write seen at a version a later pending deletion listed a block of: judged on the state after it, ${value} a ${result} (fixed sample)`,
+      async () => {
+        // The deletion property's counterexample (seed 20261127): 2 (#10); 1 (#20); 2 (#30); 3
+        // (#40); #40 undone (#43, its write-back carrying #31); S40 deleted (#45: the giver only),
+        // S30 deleted (#46: 1, by #44 carrying #21), #45 cancelled (#47), S10 deleted (#48). A
+        // write with #45's version: at 45 the state after the pending deletions gives 1 (not the 3
+        // the records as written show once #46 hides #44), and #46 changed it after: writing 1
+        // changes nothing; writing 2 meets #46.
+        const sent = await checkSample(
+          [
+            {
+              kind: "write",
+              op: 10,
+              event: 11,
+              seen: 0,
+              fields: { f2: { value: "2", sources: ["S1"] } },
+            },
+            {
+              kind: "write",
+              op: 20,
+              event: 21,
+              seen: 10,
+              fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+            },
+            {
+              kind: "write",
+              op: 30,
+              event: 31,
+              seen: 20,
+              fields: { f2: { value: "2", sources: ["S1"], explicit: false } },
+            },
+            {
+              kind: "write",
+              op: 40,
+              event: 41,
+              seen: 30,
+              fields: { f2: { value: "3", sources: ["S5"], explicit: false } },
+              acknowledge: ["overwrite"],
+            },
+          ] as unknown as Op[],
+          [{ after: 1220754271, pick: 1571665143, kind: "undo", flag: 0, focus: false }] as never,
+          [832737391, 183492506, 0],
+          2147483619,
+          [
+            {
+              ver: 2147483629,
+              fields: ["f2"],
+              value,
+              from: "2026-10-01",
+              to: "next_change",
+              acknowledge: true,
+            },
+          ],
+        );
+        expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+          { ver: 45, results: { f2: [result] } },
+        ]);
+      },
+    );
+  }
+
   // Event table: on a state table the write is refused before it is judged, its row restated by
   // the pending deletion (07-scope-v1 §3.4); the criterion of currency is the same.
   it.runIf(!isState)(
