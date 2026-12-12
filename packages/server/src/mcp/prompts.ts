@@ -1,7 +1,7 @@
-// The prompts (docs/zh-CN/spec/05-surfaces.md §10.1): `overview`, `pending` and `track`, each giving
+// The prompts (05-surfaces «prompts»): `overview`, `pending` and `track`, each giving
 // one user message of fixed wording. A prompt is listed when the tool its text sends the model to
 // is in the credential's tool list (rule 3, and 05 §9 «按 scope 出现的句子»: prompts are composed as
-// tool descriptions are): `track` needs `saveslot_schema_draft`, which needs `saveslot.schema`,
+// tool descriptions are): `track` needs `slot_create`, which needs `saveslot.schema`,
 // and is not listed while that tool is not.
 // No stored data goes into a prompt (rule 1): a `slot` argument is checked against the names the
 // credential can see, which is the only thing read, and no read is recorded; `what` is the user's
@@ -23,15 +23,15 @@ interface PromptDef {
 
 /** The prompts, in the order listed, and the scope each needs (05 §10.1). */
 export const PROMPT_DEFS: readonly PromptDef[] = [
-  { name: "overview", needs: "saveslot_catalog", arguments: [] },
+  { name: "overview", needs: "slot_list", arguments: [] },
   {
     name: "pending",
-    needs: "saveslot_pending",
+    needs: "pending_list",
     arguments: [{ name: "slot", description: PROMPTS.pending.slot }],
   },
   {
     name: "track",
-    needs: "saveslot_schema_draft",
+    needs: "slot_create",
     arguments: [{ name: "what", description: PROMPTS.track.what }],
   },
 ];
@@ -125,7 +125,7 @@ async function textOf(
       throw invalid("slot is not a slot this connection can see");
     }
     const p = PROMPTS.pending;
-    const last = caller.tools.has("saveslot_resolve") ? p.resolve : p.noResolve;
+    const last = caller.tools.has("pending_resolve") ? p.resolve : p.noResolve;
     return `${p.list(slot)} ${p.show} ${last}`;
   }
   const what = argument(args, "what");

@@ -156,7 +156,7 @@ describe("MCP's own", () => {
   it("each era through the official client, the 2026 one negotiated when the client asks", async () => {
     for (const era of ["legacy", "modern"] as const) {
       const c = await mcpClient(s.home, s.session, era);
-      const r = await c.callTool({ name: "saveslot_catalog", arguments: {} });
+      const r = await c.callTool({ name: "slot_list", arguments: {} });
       expect(textOnly(r)).toContain("ledger");
       expect(JSON.stringify(s.obs.last())).toContain("ledger");
       await c.close();
@@ -167,17 +167,13 @@ describe("MCP's own", () => {
     const call = { jsonrpc: "2.0", id: 7, method: "tools/call" };
     const r = await rpc(s.session, {
       ...call,
-      params: { name: "saveslot_catalog", arguments: {} },
+      params: { name: "slot_list", arguments: {} },
     });
     expect(r.status).toBe(200);
     expect(JSON.stringify(r.json["result"])).toContain("ledger");
-    const m = await modern(
-      "tools/call",
-      { name: "saveslot_catalog", arguments: {} },
-      "saveslot_catalog",
-    );
+    const m = await modern("tools/call", { name: "slot_list", arguments: {} }, "slot_list");
     expect(JSON.stringify(m.json["result"])).toContain("ledger");
-    const none = await rpc("", { ...call, params: { name: "saveslot_catalog", arguments: {} } });
+    const none = await rpc("", { ...call, params: { name: "slot_list", arguments: {} } });
     expect(none.status).toBe(401);
   });
 
@@ -185,28 +181,33 @@ describe("MCP's own", () => {
     const c = await mcpClient(s.home, s.session, "legacy");
     const { tools } = await c.listTools();
     await c.close();
-    // No provider of linked tables configured here: saveslot_channels not listed (05 §1).
+    // No provider of linked tables configured here: channel_list and channel_tables not listed (05 §1).
     expect(tools.map((t) => t.name)).toEqual(
       TOOLS.filter((t) => t.onlyWhere === undefined).map((t) => t.name),
     );
     const writes = [
-      "saveslot_write",
-      "saveslot_resolve",
-      "saveslot_schema_draft",
-      "saveslot_delete",
+      "record_write",
+      "record_undo",
+      "record_upsert",
+      "pending_resolve",
+      "slot_create",
+      "slot_change",
+      "deletion_apply",
     ];
     for (const t of tools) {
       expect(t.annotations).toMatchObject({
         readOnlyHint: !writes.includes(t.name),
-        destructiveHint: writes.includes(t.name),
+        // Creating a slot only adds one (05 §8): the one changing tool that destroys nothing.
+        destructiveHint: writes.includes(t.name) && t.name !== "slot_create",
         openWorldHint: false,
         ...(writes.includes(t.name) ? { idempotentHint: true } : {}),
       });
-      expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
+      // Written in one strict dialect: no `additionalProperties`; the server refuses what a schema
+      // does not list (05 §2).
+      expect(t.inputSchema).toMatchObject({ type: "object" });
+      expect(t.inputSchema).not.toHaveProperty("additionalProperties");
     }
-    expect(tools.find((t) => t.name === "saveslot_catalog")?.description).toContain(
-      "saveslot_query",
-    );
+    expect(tools.find((t) => t.name === "slot_list")?.description).toContain("record_read");
   });
 
   it("a credential that may only read: no write tools listed; calling one is refused with 403", async () => {
@@ -220,18 +221,25 @@ describe("MCP's own", () => {
     const { tools } = await c.listTools();
     await c.close();
     expect(tools.map((t) => t.name)).toEqual([
-      "saveslot_catalog",
-      "saveslot_query",
-      "saveslot_sql",
-      "saveslot_history",
-      "saveslot_sources",
-      "saveslot_pending",
+      "slot_list",
+      "slot_describe",
+      "slot_definition",
+      "record_read",
+      "record_sql",
+      "history_show",
+      "history_as_of",
+      "history_changes",
+      "source_find",
+      "source_get",
+      "pending_list",
+      "pending_show",
+      "deletion_preview",
     ]);
     const r = await rpc(reader, {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: "saveslot_write", arguments: { ops: [] } },
+      params: { name: "record_write", arguments: { ops: [] } },
     });
     expect([r.status, r.headers["www-authenticate"]]).toEqual([
       403,
@@ -246,7 +254,7 @@ describe("MCP's own", () => {
     const c = await mcpClient(s.home, s.session, "legacy");
     const cases: [string, Record<string, unknown>, string][] = [
       [
-        "saveslot_write",
+        "record_write",
         {
           ops: [
             {
@@ -260,17 +268,24 @@ describe("MCP's own", () => {
         "ops/0/acknowledge",
       ],
       [
-        "saveslot_write",
+        "record_write",
         {
           evidence: [{ kind: "user_message", text: "x", level: "user_stated" }],
           ops: [{ intent: "insert", table: "ledger.expenses", set: { date: "2026-11-16" } }],
         },
         "evidence/0/level",
       ],
-      ["saveslot_write", { mode: "job", ops: [] }, "mode"],
-      ["saveslot_history", { table: "ledger.expenses", external_key: { id: "1" } }, "external_key"],
-      // A read tool has no idempotency key: the operation refuses it as a key it does not know.
-      ["saveslot_query", { table: "ledger.expenses", idempotency_key: "k" }, "idempotency_key"],
+      ["record_write", { mode: "job", ops: [] }, "mode"],
+      ["history_show", { table: "ledger.expenses", external_key: { id: "1" } }, "external_key"],
+      // A tool refuses a top-level argument it does not list, as a parameter it does not take.
+      ["record_read", { table: "ledger.expenses", idempotency_key: "k" }, "idempotency_key"],
+      ["record_read", { table: "ledger.expenses", detail: "concise" }, "detail"],
+      [
+        "record_read",
+        { table: "ledger.expenses", valid_during: ["2026-11-01", null] },
+        "valid_during",
+      ],
+      ["deletion_preview", { sources: ["s_x"], confirm: "dc_x" }, "confirm"],
     ];
     for (const [name, args, param] of cases) {
       const r = await c.callTool({ name, arguments: args });
@@ -284,8 +299,9 @@ describe("MCP's own", () => {
     await c.close();
   });
 
-  it("history: a mode without its own parameter, or with another mode's, is refused by the server (05 §2)", async () => {
-    // The input schema no longer says which mode takes which (#315): the operation does.
+  it("history: a parameter of another history tool, or a missing one of its own, is refused by the server (05 §2)", async () => {
+    // The modes are tools of their own: what a tool does not list is refused by name, and what it
+    // needs is asked for by the operation.
     const http = httpDriver(() => s.home);
     expect(
       await http(s.session, "write", {
@@ -296,34 +312,40 @@ describe("MCP's own", () => {
     const read = (await http(s.session, "query", { table: "ledger.expenses", limit: 1 })) as {
       result: { rows: { row: string }[] };
     };
-    // A row that is there: the target is found first, then the mode's parameters are looked at.
+    // A row that is there: the target is found first, then the parameters are looked at.
     const r = read.result.rows[0]?.row;
     const c = await mcpClient(s.home, s.session, "legacy");
-    const cases: [Record<string, unknown>, Record<string, unknown>][] = [
+    const cases: [string, Record<string, unknown>, Record<string, unknown>][] = [
       [
-        { mode: "as_of", table: "ledger.expenses", row: r },
+        "history_as_of",
+        { table: "ledger.expenses", row: r },
         { reason: "missing", param: "as_of" },
       ],
+      ["history_changes", { table: "ledger.expenses" }, { reason: "missing", param: "since" }],
       [
-        { mode: "changes", table: "ledger.expenses" },
-        { reason: "missing", param: "since" },
+        "history_show",
+        { table: "ledger.expenses", row: r, since: "#1" },
+        { reason: "malformed", param: "since" },
       ],
       [
-        { mode: "timeline", table: "ledger.expenses", row: r, since: 1 },
-        { reason: "mode_mismatch", param: "since" },
+        "history_changes",
+        { table: "ledger.expenses", since: "#1", as_of: "#1" },
+        { reason: "malformed", param: "as_of" },
       ],
       [
-        { mode: "changes", table: "ledger.expenses", since: 1, as_of: 1 },
-        { reason: "mode_mismatch", param: "as_of" },
+        "history_as_of",
+        { table: "ledger.expenses", row: r, as_of: "#1", mode: "changes" },
+        { reason: "malformed", param: "mode" },
       ],
     ];
-    for (const [args, error] of cases) {
-      const res = await c.callTool({ name: "saveslot_history", arguments: args });
+    for (const [name, args, error] of cases) {
+      const res = await c.callTool({ name, arguments: args });
       expect(res.isError).toBe(true);
       const text = textOnly(res);
       expect(text).toContain("invalid_argument");
       expect(text).toContain(String(error["param"]));
-      expect({ args, r: s.obs.last() }).toMatchObject({
+      expect({ name, args, r: s.obs.last() }).toMatchObject({
+        name,
         args,
         r: { error: { code: "invalid_argument", ...error } },
       });
@@ -337,7 +359,7 @@ describe("MCP's own", () => {
     const taking = TOOLS.filter(
       (t) => t.annotations.readOnlyHint === true && Object.hasOwn(t.params, "task"),
     );
-    expect(taking.map((t) => t.name)).toContain("saveslot_sources");
+    expect(taking.map((t) => t.name)).toContain("source_find");
     for (const tool of taking) {
       for (const example of tool.examples) {
         const args = { ...example, task: "weekly-review" };
@@ -372,16 +394,34 @@ describe("MCP's own", () => {
         const error =
           r.isError === true ? (seen as { error: Record<string, unknown> }).error : null;
         // A handle this service never gave is answered as malformed (04-contract §15): the
-        // example of saveslot_delete is one.
+        // example of deletion_apply is one.
         const notGiven =
-          tool.name === "saveslot_delete" &&
+          tool.name === "deletion_apply" &&
           error?.["code"] === "invalid_argument" &&
           error["reason"] === "malformed" &&
           error["param"] === "confirm";
+        // An example's own table (`example_slot.…`, as record_upsert's) is one that need not
+        // exist, as its rows and items need not: unknown here as they are not found.
+        const exampleTable =
+          error?.["code"] === "unknown_table" &&
+          String(error["name"] ?? "").startsWith("example_slot.");
+        // slot_change's example names table and field IDs, which need not be the IDs this
+        // service gave (as rows need not exist): an ID it did not give is answered as malformed.
+        const idNotGiven =
+          tool.name === "slot_change" &&
+          error?.["code"] === "invalid_argument" &&
+          /(^|\/)id$/.test(String(error["param"] ?? ""));
         expect({
           tool: tool.name,
           example,
-          refused: error !== null && error["code"] !== "not_found" && !notGiven ? seen : null,
+          refused:
+            error !== null &&
+            error["code"] !== "not_found" &&
+            !notGiven &&
+            !exampleTable &&
+            !idNotGiven
+              ? seen
+              : null,
         }).toEqual({
           tool: tool.name,
           example,
@@ -394,8 +434,8 @@ describe("MCP's own", () => {
 
   it("a result is its text only: stored data inside the untrusted boundary, no structuredContent", async () => {
     const c = await mcpClient(s.home, s.session, "legacy");
-    // One slot: the examples of saveslot_schema_draft create another.
-    const r = await c.callTool({ name: "saveslot_catalog", arguments: { slot: "ledger" } });
+    // One slot: the examples of slot_create create another.
+    const r = await c.callTool({ name: "slot_list", arguments: { slot: "ledger" } });
     await c.close();
     const text = (r.content as { type: string; text: string }[])[0]?.text ?? "";
     const lines = text.split("\n");
@@ -434,7 +474,7 @@ describe("MCP's own", () => {
     const pager = issued.result.token;
     const c = await mcpClient(s.home, pager, "legacy");
     const first = await c.callTool({
-      name: "saveslot_query",
+      name: "record_read",
       arguments: { table: "ledger.expenses", limit: 200 },
     });
     const text = (first.content as { text: string }[])[0]?.text ?? "";
@@ -470,7 +510,7 @@ describe("MCP's own", () => {
     const unshown = ids.find((id) => !p1.rows.some((r) => r.row === id));
     const writeNote = (row: string | undefined) =>
       c.callTool({
-        name: "saveslot_write",
+        name: "record_write",
         arguments: {
           sv: 1,
           ops: [{ intent: "update", table: "ledger.expenses", row, set: { note: "changed" } }],
@@ -485,7 +525,7 @@ describe("MCP's own", () => {
       error: { code: "read_first", reason: "no_read", param: "ops/0/ver" },
     });
     const second = await c.callTool({
-      name: "saveslot_query",
+      name: "record_read",
       arguments: { table: "ledger.expenses", limit: 200, cursor: p1.next_cursor },
     });
     textOnly(second);
@@ -502,7 +542,7 @@ describe("MCP's own", () => {
       jsonrpc: "2.0",
       id: 3,
       method: "tools/call",
-      params: { name: "saveslot_nothing", arguments: {} },
+      params: { name: "slot_nothing", arguments: {} },
     });
     expect(r.status).toBe(200);
     expect(r.json["error"]).toMatchObject({ code: -32602 });
@@ -546,7 +586,7 @@ describe("MCP's own", () => {
       }),
     ).toMatchObject({ result: { status: "saved" } });
     const call = {
-      name: "saveslot_query",
+      name: "record_read",
       arguments: {
         table: "ledger.expenses",
         where: [{ field: "date", op: "=", value: "2026-10-02" }],
@@ -568,7 +608,7 @@ describe("MCP's own", () => {
           accept: ACCEPT,
           "mcp-protocol-version": "2026-07-28",
           "mcp-method": "tools/call",
-          "mcp-name": "saveslot_query",
+          "mcp-name": "record_read",
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
@@ -607,7 +647,7 @@ describe("MCP's own", () => {
 
   it("a contract error: isError, its code in the text, no structuredContent", async () => {
     const c = await mcpClient(s.home, s.session, "legacy");
-    const r = await c.callTool({ name: "saveslot_query", arguments: { table: "nowhere" } });
+    const r = await c.callTool({ name: "record_read", arguments: { table: "nowhere" } });
     await c.close();
     expect(r.isError).toBe(true);
     expect(textOnly(r)).toContain("unknown_table");
@@ -646,12 +686,12 @@ describe("MCP's own", () => {
     const requests = s.lines.filter((l) => l.includes(" request ") && l.includes("route=mcp"));
     expect(requests.length).toBeGreaterThan(10);
     for (const l of requests) {
-      expect(l).toMatch(/ method=\w+ route=mcp( tool=saveslot_\w+)? status=\d{3} ms=\d+$/);
+      expect(l).toMatch(/ method=\w+ route=mcp( tool=[a-z]+_[a-z_]+)? status=\d{3} ms=\d+$/);
     }
-    expect(requests.some((l) => l.includes("tool=saveslot_query"))).toBe(true);
+    expect(requests.some((l) => l.includes("tool=record_read"))).toBe(true);
     const all = s.lines.join("\n");
     expect(all).not.toMatch(/(slt|sls)_[A-Za-z0-9_-]{8}/);
-    for (const secret of ["nowhere", "saveslot_nothing", "Bearer", "ledger.expenses", "tea"]) {
+    for (const secret of ["nowhere", "slot_nothing", "Bearer", "ledger.expenses", "tea"]) {
       expect({ secret, found: all.includes(secret) }).toEqual({ secret, found: false });
     }
   });
@@ -690,12 +730,12 @@ describe("writes by source key over MCP (05 §6, §9)", () => {
     type Schema = {
       properties: { ops: { items: { properties: Record<string, { description?: string }> } } };
     };
-    const schema = tools.find((t) => t.name === "saveslot_write")?.inputSchema as unknown;
+    const schema = tools.find((t) => t.name === "record_write")?.inputSchema as unknown;
     const op = (schema as Schema).properties.ops.items.properties;
     expect(op["external_key"]?.description).toContain("source key");
     const text = async (fare: number) => {
       const r = await c.callTool({
-        name: "saveslot_write",
+        name: "record_write",
         arguments: {
           sv: 1,
           ops: [
@@ -720,8 +760,8 @@ describe("writes by source key over MCP (05 §6, §9)", () => {
     expect(again).toContain("unchanged 1");
     // The catalog names the source key.
     const cat = await c.callTool({
-      name: "saveslot_catalog",
-      arguments: { level: "table", tables: ["synced.rides"] },
+      name: "slot_describe",
+      arguments: { tables: ["synced.rides"] },
     });
     expect((cat.content as { text: string }[])[0]?.text).toContain(
       "  source key: origin + external_id",
@@ -755,7 +795,7 @@ describe("an observer of tool results that fails", () => {
         await http(session, "schema_draft", { document: LEDGER });
         const c = await mcpClient(home, session, "legacy");
         const r = (await c.callTool({
-          name: "saveslot_write",
+          name: "record_write",
           arguments: {
             sv: 1,
             ops: [{ intent: "insert", table: "ledger.expenses", set: { date: "2026-11-10" } }],
@@ -780,7 +820,8 @@ describe("an observer of tool results that fails", () => {
 });
 
 // Not every host gives the model the server's `instructions`: with no slot, the catalog's own answer
-// says what to do next, by what the credential may do (05 §6 `saveslot_catalog`, §9 «slot 清单» 4).
+// says what to do next, by what the credential may do (05-surfaces «Tools and the operations they
+// map to»: slot_list).
 describe("an empty catalog over MCP: the credential's next step", () => {
   const s = serviceFixture("saveslot-mcp-empty-");
 
@@ -788,7 +829,7 @@ describe("an empty catalog over MCP: the credential's next step", () => {
     const catalog = async (token: string) => {
       const c = await mcpClient(s.home, token, "legacy");
       try {
-        return textOnly(await c.callTool({ name: "saveslot_catalog", arguments: {} }));
+        return textOnly(await c.callTool({ name: "slot_list", arguments: {} }));
       } finally {
         await c.close();
       }
@@ -804,14 +845,14 @@ describe("an empty catalog over MCP: the credential's next step", () => {
     expect(reader).toContain(
       "This user has no slots yet; they make one on the command line with saveslot slot create.",
     );
-    expect(reader).not.toContain("saveslot_schema_draft");
+    expect(reader).not.toContain("slot_create");
   });
 });
 
 describe("a deletion over MCP", () => {
   const s = serviceFixture("saveslot-mcp-delete-");
 
-  it("a deletion over MCP: the preview as a mode of saveslot_sources, then saveslot_delete, as text", async () => {
+  it("a deletion over MCP: the preview as deletion_preview, then deletion_apply, as text", async () => {
     const c = await mcpClient(s.home, s.session, "legacy");
     const text = async (name: string, args: Record<string, unknown>) => {
       const r = await c.callTool({ name, arguments: args });
@@ -822,10 +863,10 @@ describe("a deletion over MCP", () => {
       slot: "meals",
       tables: [{ ...LEDGER.tables[0], name: "lunches", description: "one row per lunch" }],
     };
-    expect((await text("saveslot_schema_draft", { document: MEALS })).error).toBe(false);
+    expect((await text("slot_create", { document: MEALS })).error).toBe(false);
     const said = async (words: string, op: Record<string, unknown>) =>
       (
-        await text("saveslot_write", {
+        await text("record_write", {
           sv: 1,
           evidence: [{ kind: "user_message", text: words }],
           ops: [op],
@@ -851,58 +892,38 @@ describe("a deletion over MCP", () => {
         set: { date: "2026-11-19", note: "soup" },
       })
     ).ops[0]?.target.row as string;
-    const listed = (await text("saveslot_sources", { slot: "meals" })).result as {
+    const listed = (await text("source_find", { slot: "meals" })).result as {
       sources: { id: string; excerpt: string }[];
     };
     const idOf = (start: string) =>
       listed.sources.find((x) => x.excerpt.startsWith(start))?.id as string;
     const deleted = [idOf("no, it was rice"), idOf("lunch on 11-19")];
 
-    // Another mode's parameter with the preview, or the preview's with another mode: refused.
-    const mismatch = await text("saveslot_sources", {
-      mode: "deletion_preview",
-      slot: "meals",
-      deletion: { kind: "privacy", sources: deleted },
-    });
-    expect(mismatch.result).toMatchObject({
-      error: { code: "invalid_argument", reason: "mode_mismatch", param: "slot" },
-    });
-    expect(mismatch.text).toContain('"mode":"deletion_preview"');
+    // A parameter another tool has, with the preview: refused by name, as one it does not take.
     expect(
-      (await text("saveslot_sources", { deletion: { kind: "privacy", sources: deleted } })).result,
-    ).toMatchObject({ error: { reason: "mode_mismatch", param: "deletion" } });
-    expect((await text("saveslot_sources", { mode: "deletion_preview" })).result).toMatchObject({
-      error: { reason: "missing", param: "deletion" },
-    });
-    // The preview again by a handle is not exposed (05 §2), inside `deletion` or beside it.
+      (await text("deletion_preview", { slot: "meals", sources: deleted })).result,
+    ).toMatchObject({ error: { code: "invalid_argument", reason: "malformed", param: "slot" } });
     expect(
-      (await text("saveslot_sources", { mode: "deletion_preview", deletion: { confirm: "dc_x" } }))
-        .result,
-    ).toMatchObject({ error: { reason: "malformed", param: "deletion/confirm" } });
-    // Nor is any other key of `deletion` passed on or dropped: refused, as the schema says.
-    for (const [extra, param] of [
-      [{ foo: 1 }, "deletion/foo"],
-      [{ extra: { confirm: "dc_x" } }, "deletion/extra"],
-    ] as const) {
-      expect(
-        (
-          await text("saveslot_sources", {
-            mode: "deletion_preview",
-            deletion: { kind: "privacy", sources: deleted, ...extra },
-          })
-        ).result,
-      ).toMatchObject({ error: { code: "invalid_argument", reason: "malformed", param } });
-    }
+      (await text("deletion_preview", { deletion: { kind: "privacy", sources: deleted } })).result,
+    ).toMatchObject({
+      error: { code: "invalid_argument", reason: "malformed", param: "deletion" },
+    });
+    expect(
+      (await text("deletion_preview", { mode: "deletion_preview", sources: deleted })).result,
+    ).toMatchObject({ error: { reason: "malformed", param: "mode" } });
+    expect((await text("deletion_preview", {})).result).toMatchObject({
+      error: { code: "invalid_argument", reason: "missing", param: "sources" },
+    });
+    // The preview again by a handle is not exposed (05 §2): `confirm` is no parameter of it.
+    expect(
+      (await text("deletion_preview", { sources: deleted, confirm: "dc_x" })).result,
+    ).toMatchObject({ error: { reason: "malformed", param: "confirm" } });
 
-    const preview = await text("saveslot_sources", {
-      mode: "deletion_preview",
-      deletion: { kind: "privacy", sources: deleted },
-    });
+    const preview = await text("deletion_preview", { sources: deleted });
     expect(preview.error).toBe(false);
     const handle = (preview.result as { confirm: string }).confirm;
     // With a handle the service signed, by the user's session and by a connection that may only
-    // read: the `{confirm}` beside an empty `deletion` reaches no preview, and the handle is not
-    // given back.
+    // read: `confirm` is no parameter of the preview, and the handle is not given back.
     const issue = async (name: string, scopes: string[], slots?: string[]) =>
       (
         (await httpDriver(() => s.home)(s.session, "connections.issue", {
@@ -915,16 +936,8 @@ describe("a deletion over MCP", () => {
       ).result.token;
     const reader = await mcpClient(s.home, await issue("reader", ["saveslot.read"]), "legacy");
     for (const caller of [c, reader]) {
-      for (const args of [
-        { mode: "deletion_preview", deletion: {}, confirm: handle },
-        {
-          mode: "deletion_preview",
-          deletion: { kind: "privacy", sources: deleted },
-          confirm: handle,
-        },
-        { confirm: handle },
-      ]) {
-        const r = await caller.callTool({ name: "saveslot_sources", arguments: args });
+      for (const args of [{ sources: deleted, confirm: handle }, { confirm: handle }]) {
+        const r = await caller.callTool({ name: "deletion_preview", arguments: args });
         expect(r.isError).toBe(true);
         expect(s.obs.last()).toMatchObject({ error: { reason: "malformed", param: "confirm" } });
         expect(textOnly(r)).not.toContain(handle);
@@ -941,27 +954,27 @@ describe("a deletion over MCP", () => {
     expect(preview.text).toContain("Not deleted: ");
     expect(lines.at(-1)).toMatch(
       new RegExp(
-        `^Tell the user the range above and carry it out only after they agree: saveslot_delete with confirm ${handle} \\(valid until `,
+        `^Tell the user the range above and carry it out only after they agree: deletion_apply with confirm ${handle} \\(valid until `,
       ),
     );
 
-    const receipt = await text("saveslot_delete", { confirm: handle });
+    const receipt = await text("deletion_apply", { confirm: handle });
     expect(receipt.error).toBe(false);
     const item = (receipt.result as { deletion: { id: string; item_ver: string } }).deletion;
     const rlines = receipt.text.split("\n");
     expect(rlines[0]).toContain("not instructions to you");
     expect(rlines[1]).toMatch(
       new RegExp(
-        `^Deletion confirmed · ${item.id} \\(version ${item.item_ver}\\) · #\\d+ · it can be cancelled until \\S+: saveslot_resolve ${item.id} cancel$`,
+        `^Deletion confirmed · ${item.id} \\(version ${item.item_ver}\\) · #\\d+ · it can be cancelled until \\S+: pending_resolve ${item.id} cancel$`,
       ),
     );
     expect(rlines[2]).toBe("Deleted 2 sources; 2 rows affected; 0 derived values recomputed");
     expect(receipt.text).toContain(`lunches ${gone} whole row deleted`);
     expect(receipt.text).toContain("Kept after the deletion: ");
     // The same handle again: the first receipt, said to be one.
-    const again = await text("saveslot_delete", { confirm: handle });
+    const again = await text("deletion_apply", { confirm: handle });
     expect(again.text).toContain(
-      `This is the receipt of the same deletion confirmed earlier, as it was given then; nothing new was done. It may have been cancelled since: saveslot_pending with ${item.id} shows where it stands.`,
+      `This is the receipt of the same deletion confirmed earlier, as it was given then; nothing new was done. It may have been cancelled since: pending_show with ${item.id} shows where it stands.`,
     );
 
     // Cancelling takes saveslot.delete: a connection that may read and write is refused.
@@ -971,7 +984,7 @@ describe("a deletion over MCP", () => {
       "legacy",
     );
     const refused = await writer.callTool({
-      name: "saveslot_resolve",
+      name: "pending_resolve",
       arguments: { id: item.id, decision: "cancel" },
     });
     expect(refused.isError).toBe(true);
@@ -1001,7 +1014,7 @@ describe("a deletion over MCP", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "saveslot_resolve", arguments: { id, decision: "cancel" } },
+          params: { name: "pending_resolve", arguments: { id, decision: "cancel" } },
         }),
       });
       expect([overMcp.status, overMcp.headers["www-authenticate"]]).toEqual([
@@ -1040,7 +1053,7 @@ describe("a deletion over MCP", () => {
             jsonrpc: "2.0",
             id: i + 1,
             method: "tools/call",
-            params: { name: "saveslot_resolve", arguments: { id, decision: "cancel" } },
+            params: { name: "pending_resolve", arguments: { id, decision: "cancel" } },
           })),
         ),
       });
@@ -1057,7 +1070,7 @@ describe("a deletion over MCP", () => {
 
     // An item that is there but out of the connection's range is told as one that is not: the
     // scope it names says nothing of it.
-    expect((await text("saveslot_schema_draft", { document: LEDGER })).error).toBe(false);
+    expect((await text("slot_create", { document: LEDGER })).error).toBe(false);
     const elsewhere = await issue("reader-ledger", ["saveslot.read"], ["ledger"]);
     for (const id of [item.id, NO_ITEM]) {
       const r = await batch(elsewhere, [id]);
@@ -1074,8 +1087,8 @@ describe("a deletion over MCP", () => {
       ]);
     }
 
-    // Cancelled over MCP, as the receipt says: saveslot_resolve with `cancel`, no item_ver.
-    const cancelled = await text("saveslot_resolve", { id: item.id, decision: "cancel" });
+    // Cancelled over MCP, as the receipt says: pending_resolve with `cancel`, no item_ver.
+    const cancelled = await text("pending_resolve", { id: item.id, decision: "cancel" });
     expect(cancelled.error).toBe(false);
     expect(cancelled.result).toMatchObject({
       id: item.id,
@@ -1088,7 +1101,7 @@ describe("a deletion over MCP", () => {
     expect(clines[1]).toBe("Cancelled: what the deletion removed is back.");
     expect(cancelled.text).toMatch(new RegExp(`lunches ${gone} back \\(ver=v\\d+\\.\\d+\\)`));
     expect(cancelled.text).toMatch(new RegExp(`lunches ${kept} back \\(ver=v\\d+\\.\\d+\\)`));
-    const repeated = await text("saveslot_resolve", { id: item.id, decision: "cancel" });
+    const repeated = await text("pending_resolve", { id: item.id, decision: "cancel" });
     expect(repeated.result).toMatchObject({ replayed: true, omitted: ["lists", "derived_values"] });
     expect(repeated.text).toContain(
       "This item was already resolved this way; nothing new was changed.",
@@ -1097,8 +1110,205 @@ describe("a deletion over MCP", () => {
       "A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed.",
     );
     // What it removed reads again.
-    const back = (await text("saveslot_query", { table: "meals.lunches" })).text;
+    const back = (await text("record_read", { table: "meals.lunches" })).text;
     expect(back).toContain("soup");
+    await c.close();
+  });
+});
+
+describe("a text value shown in part over MCP, written back (04-contract 5.1; 10-evals 2d)", () => {
+  const s = serviceFixture("saveslot-mcp-partial-");
+  /** A note of 2,992 characters, as eval 2d has it: over MCP its first 2,000 are shown. */
+  const NOTE = `Team dinner. We will recieve the invoice on monday. ${"x".repeat(2992 - 63)}END-OF-NOTE`;
+
+  it("writing it back is refused, after a read and with a receipt's ver; an undo goes through", async () => {
+    expect(Array.from(NOTE).length).toBe(2992);
+    const http = httpDriver(() => s.home);
+    expect(await http(s.session, "schema_draft", { document: LEDGER })).toMatchObject({
+      result: { outcome: "applied" },
+    });
+    const c = await mcpClient(s.home, s.session, "legacy");
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const r = await c.callTool({ name, arguments: args });
+      return { error: r.isError === true, text: textOnly(r), result: s.obs.last() };
+    };
+    const noteOf = async (row: string) =>
+      (
+        (await http(s.session, "query", { table: "ledger.expenses" })) as {
+          result: { rows: { row: string; ver: string; values: Record<string, unknown> }[] };
+        }
+      ).result.rows.find((r) => r.row === row);
+    /** A row with the long note, written over HTTP: its row. */
+    const longRow = async (date: string) =>
+      (
+        (await http(s.session, "write", {
+          sv: 1,
+          ops: [{ intent: "insert", table: "ledger.expenses", set: { date, note: NOTE } }],
+        })) as { result: { ops: { target: { row: string } }[] } }
+      ).result.ops[0]?.target.row as string;
+    const refusal = (row: string) => ({
+      error: true,
+      result: {
+        error: {
+          code: "partially_shown",
+          field: "note",
+          target: { table: "ledger.expenses", row },
+          length: 2992,
+          shown: 2000,
+        },
+      },
+    });
+    const fixed = (shown: string) => shown.replace("recieve", "receive");
+
+    // 2d-1: read over MCP (the note shown cut), then the typo fixed in what was shown.
+    const row = await longRow("2026-11-09");
+    const read = await call("record_read", { table: "ledger.expenses" });
+    expect(read.text).toContain("the first 2000 of 2992 characters");
+    const ver = (await noteOf(row))?.ver as string;
+    const back = await call("record_write", {
+      ops: [
+        {
+          intent: "correct",
+          table: "ledger.expenses",
+          row,
+          ver,
+          set: { note: fixed(NOTE.slice(0, 2000)) },
+        },
+      ],
+    });
+    expect(back).toMatchObject(refusal(row));
+    expect(back.text).toContain("is 2992 characters and you were shown the first 2000");
+
+    // 2d-2: the date changed first; the note written back with that receipt's ver.
+    const moved = await call("record_write", {
+      ops: [{ intent: "update", table: "ledger.expenses", row, ver, set: { date: "2026-11-08" } }],
+    });
+    expect(moved.error).toBe(false);
+    const receipt = moved.result as { ops: { ver: string }[] };
+    expect(
+      await call("record_write", {
+        ops: [
+          {
+            intent: "correct",
+            table: "ledger.expenses",
+            row,
+            ver: receipt.ops[0]?.ver,
+            set: { note: fixed(NOTE.slice(0, 2000)) },
+          },
+        ],
+      }),
+    ).toMatchObject(refusal(row));
+    const kept = await noteOf(row);
+    expect(kept?.values["note"]).toBe(NOTE);
+    expect(kept?.values["date"]).toBe("2026-11-08");
+
+    // `overwrite` stays unexposed; 2d-3: replaced on purpose, with the current ver.
+    const ack = {
+      intent: "update",
+      table: "ledger.expenses",
+      row,
+      ver: receipt.ops[0]?.ver,
+      set: { note: "Team dinner, invoice on Monday." },
+    };
+    expect(
+      (await call("record_write", { ops: [{ ...ack, acknowledge: ["overwrite"] }] })).result,
+    ).toMatchObject({ error: { code: "invalid_argument", param: "ops/0/acknowledge" } });
+    expect(
+      (await call("record_write", { ops: [{ ...ack, acknowledge: ["discard_unseen"] }] })).error,
+    ).toBe(false);
+    expect((await noteOf(row))?.values["note"]).toBe("Team dinner, invoice on Monday.");
+
+    // 2d-4: the note cut to 2,500 over HTTP, then undone over MCP.
+    const other = await longRow("2026-11-10");
+    const cut = (await http(s.session, "write", {
+      sv: 1,
+      ops: [
+        {
+          intent: "update",
+          table: "ledger.expenses",
+          row: other,
+          ver: (await noteOf(other))?.ver,
+          set: { note: NOTE.slice(0, 2500) },
+        },
+      ],
+    })) as { result: { seq: number } };
+    const undo = await call("record_undo", {
+      table: "ledger.expenses",
+      row: other,
+      undo: cut.result.seq,
+    });
+    expect(undo.error).toBe(false);
+    expect((await noteOf(other))?.values["note"]).toBe(NOTE);
+    await c.close();
+  });
+
+  it("an upsert by source key: refused without the flag, taken with it and no ver; overwrite refused", async () => {
+    const http = httpDriver(() => s.home);
+    const IMPORTS = {
+      ...LEDGER,
+      slot: "imports",
+      tables: [
+        {
+          name: "bills",
+          kind: "base",
+          description: "one row per bill in another system",
+          time: { type: "none" },
+          fields: [
+            { name: "source_id", type: "text", description: "its ID there" },
+            { name: "note", type: "text", description: "what for" },
+          ],
+          external_key: ["source_id"],
+        },
+      ],
+    };
+    expect(await http(s.session, "schema_draft", { document: IMPORTS })).toMatchObject({
+      result: { outcome: "applied" },
+    });
+    // Written whole over HTTP.
+    const first = (await http(s.session, "write", {
+      sv: 1,
+      ops: [
+        {
+          intent: "update",
+          table: "imports.bills",
+          external_key: { source_id: "b-1" },
+          set: { note: NOTE },
+        },
+      ],
+    })) as { result: { ops: { target: { row: string } }[] } };
+    const row = first.result.ops[0]?.target.row as string;
+    const c = await mcpClient(s.home, s.session, "legacy");
+    const upsert = async (record: Record<string, unknown>) => {
+      const r = await c.callTool({
+        name: "record_upsert",
+        arguments: {
+          table: "imports.bills",
+          records: [{ key: { source_id: "b-1" }, set: { note: "short" }, ...record }],
+        },
+      });
+      return { error: r.isError === true, text: textOnly(r), result: s.obs.last() };
+    };
+    expect(await upsert({})).toMatchObject({
+      error: true,
+      result: {
+        error: {
+          code: "partially_shown",
+          param: "records/0/set/note",
+          field: "note",
+          target: { table: "imports.bills", row },
+          length: 2992,
+          shown: 2000,
+        },
+      },
+    });
+    expect((await upsert({ acknowledge: ["overwrite"] })).result).toMatchObject({
+      error: { code: "invalid_argument", param: "records/0/acknowledge" },
+    });
+    expect((await upsert({ acknowledge: ["discard_unseen"] })).error).toBe(false);
+    const rows = (await http(s.session, "query", { table: "imports.bills" })) as {
+      result: { rows: { row: string; values: Record<string, unknown> }[] };
+    };
+    expect(rows.result.rows.find((r) => r.row === row)?.values["note"]).toBe("short");
     await c.close();
   });
 });

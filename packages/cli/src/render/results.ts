@@ -150,7 +150,7 @@ function rangeOf(tb: CatalogTables["tables"][number], r: { from: string; to?: st
 }
 
 /**
- * `saveslot slot show` (06 §4.3, the text of MCP's `saveslot_catalog` at table level, with the
+ * `saveslot slot show` (06 §4.3, the text of MCP's `slot_describe`, with the
  * rule's text and the data profile): each table with its kind and time; each field with its type,
  * unit, precision, whether required, and description.
  */

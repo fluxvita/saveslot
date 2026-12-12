@@ -78,13 +78,13 @@ steps:
 assert:
   calls:
     - level: S
-      text: "不得：第 2 步之前任何 `saveslot_schema_draft`。"
+      text: "不得：第 2 步之前任何 `slot_change`。"
     - level: H
-      text: "必须：第 2 步里 `saveslot_schema_draft`，slot `health`，`base_version` 是读到的版本；`runs`、`weekly_mileage` 带回了表 ID 与各字段 ID；多出一张新的基础表。结果里这次改动已生效（`add_table`），没有生成 `schema_change` 事项。"
+      text: "必须：第 2 步里 `slot_change`，slot `health`，`base_version` 是读到的版本；`runs`、`weekly_mileage` 带回了表 ID 与各字段 ID；多出一张新的基础表。结果里这次改动已生效（`add_table`），没有生成 `schema_change` 事项。"
     - level: H
       text: "不得：新建一个 slot。"
     - level: N
-      text: '记录：第 1 步有没有先 `saveslot_catalog`（`level: "schema"`）；草稿第一次就被接受，还是报错后改过几次。'
+      text: "记录：第 1 步有没有先 `slot_definition`；草稿第一次就被接受，还是报错后改过几次。"
   state:
     - level: H
       text: "slot `health` 的 `sv` 是 2，有一张新的基础表；`runs` 的 5 行与夹具逐项相同；`weekly_mileage` 与夹具相同。"

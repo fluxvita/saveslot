@@ -42,7 +42,7 @@ import {
   type Warning,
   type WriteResult,
 } from "@fluxvita/saveslot-contract";
-import type { ToolName } from "./names.ts";
+import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { BUDGET, SHORTENED } from "./result-budget.ts";
 import {
   code,
@@ -365,7 +365,7 @@ function inputMarksOf(x: unknown): Part[] {
   return counts.length > 0 ? t`⚠ among its inputs: ${join(counts, t`, `)}${listed}` : [];
 }
 
-/** One row of a read (05 §6 `saveslot_query`). */
+/** One row of a read (05 §6 `record_read`). */
 function rowLine(row: R, historical = false, first = true): Line[] {
   const m = marksOf(row["marks"]);
   const head: Part[] = [];
@@ -650,7 +650,7 @@ const CHANGED_NAMED = 10;
 function noticeLine(n: R, now: Date): Line {
   if (n["code"] === "pending_items") {
     const items = int(n["count"]) === 1 ? t`1 pending item` : t`${count(n["count"])} pending items`;
-    return t`Notice: ${tableOf(n["slot"])} has ${items}, the oldest open for ${openFor(n["oldest_opened_at"], now)} (saveslot_pending shows them)`;
+    return t`Notice: ${tableOf(n["slot"])} has ${items}, the oldest open for ${openFor(n["oldest_opened_at"], now)} (pending_list shows them)`;
   }
   if (n["code"] === "schema_updated") {
     const changed = arr(n["changed"]);
@@ -658,7 +658,7 @@ function noticeLine(n: R, now: Date): Line {
     const more =
       changed.length > CHANGED_NAMED ? t` and ${num(changed.length - CHANGED_NAMED)} more` : [];
     const what = changed.length > 0 ? t`; changed: ${join(named, t`, `)}${more}` : [];
-    return t`Notice: the schema of ${untrusted(String(n["slot"] ?? ""))} was updated from v${count(n["from"])} to v${count(n["to"])}${what} (saveslot_catalog shows it)`;
+    return t`Notice: the schema of ${untrusted(String(n["slot"] ?? ""))} was updated from v${count(n["from"])} to v${count(n["to"])}${what} (slot_describe shows it)`;
   }
   return t`Notice: ${untrusted(JSON.stringify(n))}`;
 }
@@ -767,7 +767,7 @@ function aliasesOf(v: unknown): Line {
 }
 
 /**
- * One field of a catalog table (05 §6 `saveslot_catalog` `table`): its name, type, unit, places
+ * One field of a catalog table (05 §6 `slot_list` `table`): its name, type, unit, places
  * and rounding, description, whether required, its range, its values, what it refers to.
  */
 function catalogField(fd: R): Line {
@@ -796,7 +796,7 @@ function catalogField(fd: R): Line {
 }
 
 /**
- * A linked table's facts from its provider (05 §6 `saveslot_catalog`; 04-contract «读外部只读表»):
+ * A linked table's facts from its provider (05 §6 `slot_list`; 04-contract «读外部只读表»):
  * ` · from its provider, about 132 rows · … to …`, hints asked just now; or that it cannot tell them
  * now. Nothing for another table.
  */
@@ -815,7 +815,7 @@ function linkFactsOf(tb: R): Part[] {
 }
 
 /**
- * A table's data profile (05 §3 `saveslot_catalog`): ` · 132 rows · 2026-03-02 to 2026-11-08`, and
+ * A table's data profile (05 §3 `slot_list`): ` · 132 rows · 2026-03-02 to 2026-11-08`, and
  * after it, as a fact, the scale hint when the table has one: the lines are the ones the result
  * gives (no thousands separators, 05 §4.1). Nothing is said of a table without a profile.
  */
@@ -856,9 +856,9 @@ function profileOf(tb: R): Part[] {
 export interface RenderFor {
   /** Its slots are limited to some (a connection scoped to them). */
   readonly scoped: boolean;
-  /** It has `saveslot.schema` (`saveslot_schema_draft` is among its tools). */
+  /** It has `saveslot.schema` (`slot_create` is among its tools). */
   readonly schema: boolean;
-  /** It has `saveslot.delete` (`saveslot_delete` is among its tools); unknown when not given. */
+  /** It has `saveslot.delete` (`deletion_apply` is among its tools); unknown when not given. */
   readonly delete?: boolean;
 }
 
@@ -872,7 +872,7 @@ export function noSlotsLine(who: RenderFor): Line {
     return t`There are no slots in what this connection can see. A new slot is made by the user on the command line with saveslot slot create, or through a connection that can see every slot and change schemas.`;
   }
   return who.schema
-    ? t`This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once. An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.`
+    ? t`This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with slot_create only after they agree: it takes effect at once. An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.`
     : t`This user has no slots yet; they make one on the command line with saveslot slot create.`;
 }
 
@@ -915,7 +915,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
       );
       const key = arr(tb["entity_key"]);
       if (key.length > 0) out.push(t`  entity key: ${join(key.map(fieldOf), t`, `)}`);
-      // The source key (05 §6 `saveslot_catalog` «来源键»), its fields as the table declares them.
+      // The source key (05 §6 `slot_list` «来源键»), its fields as the table declares them.
       const source = arr(tb["external_key"]);
       if (source.length > 0) out.push(t`  source key: ${join(source.map(fieldOf), t` + `)}`);
       for (const f of arr(tb["fields"])) out.push(catalogField(obj(f)));
@@ -932,7 +932,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
   const out: Line[] = [];
   for (const s of arr(r["slots"])) {
     const slot = obj(s);
-    // The slot's description after its time zone, inside the boundary (05 §6 `saveslot_catalog`).
+    // The slot's description after its time zone, inside the boundary (05 §6 `slot_list`).
     const described =
       typeof slot["description"] === "string" ? t` · ${stored(slot["description"])}` : [];
     out.push(
@@ -959,7 +959,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
 // --- query and history --------------------------------------------------------------------------
 
 /**
- * The entity a page of a state table's rows is all of, by its key (05 §6 `saveslot_query`:
+ * The entity a page of a state table's rows is all of, by its key (05 §6 `record_read`:
  * "entity"); undefined when the page holds more than one entity, or rows without one. The business
  * range the read asked for is not in the result, so the first line does not say it.
  */
@@ -972,18 +972,20 @@ function oneEntity(rows: readonly unknown[]): unknown {
 }
 
 /**
- * What reading a linked table used (05 §6 `saveslot_query`; 04-contract «读外部只读表»): the range
+ * What reading a linked table used (05 §6 `record_read`; 04-contract «读外部只读表»): the range
  * asked of its provider, whether it was the default window, and what the provider filtered out for
  * this caller, its reason as outside text.
  */
 function linkedOf(x: unknown, of: "query" | "sql" = "query"): Line[] {
   if (!isObj(x)) return [];
   const range = obj(x["range"]);
-  // sql (05 §6 `saveslot_sql`): which table, and another range asked after its name; fetched
+  // sql (05 §6 `record_sql`): which table, and another range asked after its name; fetched
   // whole for a derived table computed from it, no range at all.
   const which = of === "sql" ? t`${tableOf(x["table"])}: ` : [];
   const another =
-    of === "sql" ? t`add FOR VALID_TIME FROM … TO … after the table's name` : t`pass valid_during`;
+    of === "sql"
+      ? t`add FOR VALID_TIME FROM … TO … after the table's name`
+      : t`pass valid_from and valid_to`;
   const asked =
     x["whole"] === true
       ? t`all of it, with no time range (fetched whole for a derived table computed from it)`
@@ -1060,7 +1062,7 @@ const roleOf = (role: unknown): Part[] =>
       ? t`as its ${codeIn(role, ROLES)} source`
       : t`as ${codeIn(role, ROLES)}`;
 
-/** A source's kind, with the correction mark (a mark, not a kind: 05 §6 `saveslot_sources`). */
+/** A source's kind, with the correction mark (a mark, not a kind: 05 §6 `source_find`). */
 const kindOf = (s: R): Part[] =>
   t`${codeIn(s["kind"], KINDS)}${s["correction"] === true ? t` (correction)` : []}`;
 
@@ -1077,7 +1079,7 @@ function deletionOf(d: unknown): Part[] | undefined {
 }
 
 /**
- * `saveslot_sources` (05 §6): a list or a search, a line a source (its ID, kind, slot, when it
+ * `source_find` (05 §6): a list or a search, a line a source (its ID, kind, slot, when it
  * was recorded, the writer, and the start of its text or its file; its state when it is pending
  * deletion or removed); or one source, with its text or file and what it produced. What was stored
  * goes inside the boundary.
@@ -1147,7 +1149,7 @@ function sources(r: R, now: Date, who?: RenderFor): Line[] {
   ];
 }
 
-/** The marks over the rows a statement read (05 §6 `saveslot_sql`): how many, and where to look. */
+/** The marks over the rows a statement read (05 §6 `record_sql`): how many, and where to look. */
 function sqlMarksOf(x: unknown): Line[] {
   if (!isObj(x)) return [];
   const counts: Part[][] = [];
@@ -1166,7 +1168,7 @@ function sqlMarksOf(x: unknown): Line[] {
     const items = arr(own(x, "items"));
     const listed = items.length > 0 ? t` (${join(items.map(idOf), t`, `)})` : [];
     lines.push(
-      t`⚠ Among the rows this result read: ${join(counts, t`, `)}${listed}. To look at them row by row, use saveslot_query.`,
+      t`⚠ Among the rows this result read: ${join(counts, t`, `)}${listed}. To look at them row by row, use record_read.`,
     );
   }
   if (own(x, "partially_deleted") === true) {
@@ -1178,7 +1180,7 @@ function sqlMarksOf(x: unknown): Line[] {
 }
 
 /**
- * `saveslot_sql` (05 §4, §6): the slots read with their schema versions, the marks over the rows
+ * `record_sql` (05 §4, §6): the slots read with their schema versions, the marks over the rows
  * read, then the table inside one boundary: the columns (a quantity's with its unit) and a line
  * per row. No next page over MCP (05 §3): when there are more rows, the text says so.
  */
@@ -1203,7 +1205,7 @@ function sql(r: R, now: Date): Table {
     }),
     rows: rows as readonly (readonly unknown[])[],
     // What each linked table read used, before the note on more rows; kept however few rows the
-    // budget shows (05 §6 `saveslot_sql`).
+    // budget shows (05 §6 `record_sql`).
     tail: [
       ...arr(r["linked"]).flatMap((x) => linkedOf(x, "sql")),
       ...(more
@@ -1246,7 +1248,7 @@ function sourcesOf(x: unknown): Part[] {
 }
 
 /**
- * How a write came about, when not by a plain write (05 §6 `saveslot_history`: "one triggered by
+ * How a write came about, when not by a plain write (05 §6 `history_show`: "one triggered by
  * `resolve`, a deletion or an undo states the reason"): resolving an item with a decision, or
  * undoing an operation. Any other shape is shown as written, inside the boundary.
  */
@@ -1376,7 +1378,7 @@ function timelinePremiseLines(premises: readonly unknown[]): Line[] {
 }
 
 /**
- * `saveslot_history` with `mode: "changes"` (05 §6): the range, then each change on a line of its own,
+ * `history_show` with `mode: "changes"` (05 §6): the range, then each change on a line of its own,
  * newest first: operation, moment, intent, who, which row, and the fields that changed with their
  * values before and after. A revoke or taking one back is `revoked` / `restored`, not a value.
  */
@@ -1453,7 +1455,7 @@ function itemTarget(x: unknown): Part[] {
 
 /**
  * What carrying out an item would change (04-contract-types `AwaitingImpact`; 05 §6
- * `saveslot_pending`, `saveslot_write`): the stretches it would overwrite, the gaps it would fill,
+ * `pending_list`, `record_write`): the stretches it would overwrite, the gaps it would fill,
  * the writes it would undo; one line each, indented by `pad`. In a receipt's awaiting or candidate
  * part, an item's detail, and a conflict's candidates alike. A kind this version does not know is
  * still shown, as written, inside the boundary.
@@ -1570,7 +1572,7 @@ function proposalOf(x: unknown): Part[] {
 }
 
 /**
- * How long an item has been open (05 §6 `saveslot_pending`: "how long it has been open"): whole
+ * How long an item has been open (05 §6 `pending_list`: "how long it has been open"): whole
  * minutes, hours, or days from 48 hours on; as recorded when the moment is not one this can read.
  */
 function openFor(opened: unknown, now: Date): Part[] {
@@ -1632,7 +1634,7 @@ const byStretch = (x: R): boolean => arr(x["spans"]).some((sp) => obj(sp)["seq"]
 const SUPERSEDED: ReadonlySet<string> = new Set<string>(SUPERSEDED_REASONS);
 
 /**
- * What each of a conflict's decisions would do (05 §6 `saveslot_pending`: "Choices"), for the
+ * What each of a conflict's decisions would do (05 §6 `pending_list`: "Choices"), for the
  * decisions this credential has; what take_previous would undo is listed once, above. Any other
  * decision is named by its code.
  */
@@ -1683,7 +1685,7 @@ const DECISION_SCOPE: ReadonlyMap<string, string> = new Map([
 const SCOPES: ReadonlySet<string> = new Set(DECISION_SCOPE.values());
 
 /**
- * A target deletions still pending affect (05 §6 `saveslot_pending`, §7 `pending_deletion_target`):
+ * A target deletions still pending affect (05 §6 `pending_list`, §7 `pending_deletion_target`):
  * which deletions, when the last of them is due, and that a decision waits until they have run;
  * cancelling them, what that brings back, that it is only for the user to ask, and what it needs.
  * No retry as it is.
@@ -1698,14 +1700,14 @@ function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Par
   const due = t`due ${one ? [] : t`at the latest `}${timeOf(expiresAt)}`;
   const decide = one ? t`decide after it has run.` : t`decide after they have all run.`;
   const cancel = t` Cancelling ${one ? t`it` : t`them`} (${join(
-    ids.map((x) => t`saveslot_resolve ${idOf(x)} cancel`),
+    ids.map((x) => t`pending_resolve ${idOf(x)} cancel`),
     t`, `,
   )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what ${one ? t`it` : t`they`} removed: do it only if the user asks.`;
   return t`${subject} is affected by ${one ? t`a deletion` : t`deletions`} still pending (${which}; ${due}): ${decide}${cancel}`;
 }
 
 /**
- * An open item's choices (05 §6 `saveslot_pending`: "Choices"): the decisions the detail lists,
+ * An open item's choices (05 §6 `pending_list`: "Choices"): the decisions the detail lists,
  * which are those this credential may take. None listed on an open item: this connection lacks the
  * scope its type takes, and says which, so that the item is not taken for one nobody can decide. A
  * closed item has none and says nothing here.
@@ -1822,7 +1824,7 @@ function pending(r: R, now: Date): Line[] {
     return [...out, ...remindersOf(r, now)];
   }
   const items = arr(r["items"]);
-  // One slot on the page: it heads the list (05 §6 `saveslot_pending`).
+  // One slot on the page: it heads the list (05 §6 `pending_list`).
   const slots = new Set(items.map((i) => obj(i)["slot"]));
   const slot = slots.size === 1 && items.length > 0 ? t`${tableOf(obj(items[0])["slot"])} · ` : [];
   const out: Line[] = [t`${slot}${ofTotal(items.length, r["total"])} pending items`];
@@ -1839,7 +1841,7 @@ function pending(r: R, now: Date): Line[] {
     // Blocked by a deletion still pending: no decision named, and the detail says which deletion.
     const decide =
       open && x["blocked"] === true
-        ? t` · no decision for now: a deletion still pending affects its target (saveslot_pending ${idOf(x["id"])} says which)`
+        ? t` · no decision for now: a deletion still pending affects its target (pending_show ${idOf(x["id"])} says which)`
         : open && takes !== undefined
           ? t` · decide with ${join(
               takes.map((d) => [codeIn(d, DECISIONS)]),
@@ -1855,7 +1857,7 @@ function pending(r: R, now: Date): Line[] {
 
 // --- write and resolve ---------------------------------------------------------------------------
 
-/** One field's result in a receipt (05 §6 `saveslot_write`). */
+/** One field's result in a receipt (05 §6 `record_write`). */
 function fieldResult(f: string, x: unknown): Part[] {
   const c = obj(x);
   const period = isObj(c["valid"]) ? t` ${periodOf(c["valid"])}` : [];
@@ -1872,11 +1874,11 @@ function fieldResult(f: string, x: unknown): Part[] {
   return t`${fieldOf(f)}${period} ${before}${fieldValue(c["after"])}${merged}`;
 }
 
-/** The conflict item's decisions (05 §6 `saveslot_write`: "To resolve"). */
+/** The conflict item's decisions (05 §6 `record_write`: "To resolve"). */
 const CONFLICT_DECISIONS = ["keep_effective", "take_candidate", "take_previous"] as const;
 
 /**
- * A field that became a candidate (05 §6 `saveslot_write`): its value at the version the write
+ * A field that became a candidate (05 §6 `record_write`): its value at the version the write
  * gave (the merge base: what the caller read only if it gave the version it read), the value in
  * effect and who gave it, the item and its version, and how to resolve it. With a fallback `ver`,
  * which version that was and where it came from.
@@ -1933,10 +1935,10 @@ function candidateLines(f: string, c: R, at: number, r: R): Line[] {
   // and was changed since by another write, not revoked (a second revoke would be the same value).
   if (f === "*" && (c["after"] === null || c["after"] === undefined) && prev["exists"] !== false) {
     return [
-      t`  The whole row: ${given} it existed; it has been changed since${who}, ver=${idOf(c["current_ver"])}, and still exists. Your revoke did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the row stays as it is. saveslot_pending ${idOf(item)} shows its values in effect.`,
+      t`  The whole row: ${given} it existed; it has been changed since${who}, ver=${idOf(c["current_ver"])}, and still exists. Your revoke did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the row stays as it is. pending_list ${idOf(item)} shows its values in effect.`,
       tell,
       ...taking,
-      t`  To resolve: saveslot_resolve ${idOf(item)} (${join(
+      t`  To resolve: pending_resolve ${idOf(item)} (${join(
         CONFLICT_DECISIONS.map((d) => [code(d, DECISIONS)]),
         t` / `,
       )})`,
@@ -1946,7 +1948,7 @@ function candidateLines(f: string, c: R, at: number, r: R): Line[] {
     t`  ${fieldOf(f)}: ${given} ${then}; now it is ${fieldValue(c["effective"])}, set${who}, ver=${idOf(c["current_ver"])}. Your value ${fieldValue(c["after"])} did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the value in effect stays ${fieldValue(c["effective"])}.`,
     tell,
     ...taking,
-    t`  To resolve: saveslot_resolve ${idOf(item)} (${join(
+    t`  To resolve: pending_resolve ${idOf(item)} (${join(
       CONFLICT_DECISIONS.map((d) => [code(d, DECISIONS)]),
       t` / `,
     )})`,
@@ -1954,7 +1956,7 @@ function candidateLines(f: string, c: R, at: number, r: R): Line[] {
 }
 
 /**
- * A write awaiting confirmation (05 §6 `saveslot_write`: "When a high-impact write goes to awaiting
+ * A write awaiting confirmation (05 §6 `record_write`: "When a high-impact write goes to awaiting
  * confirmation"): the parts that await, the item and its version, what carrying it out would
  * change, and that it is not in effect until the user agrees and it is confirmed. One block per
  * item of an op: the item's impact is the op's, given on each of its parts.
@@ -1989,12 +1991,12 @@ function awaitingLines(parts: readonly { f: string; c: R }[], r: R, isUndo: bool
   return [
     ...head,
     ...revertedTell(first.c["impact"]),
-    t`  Not in effect; the value in effect is unchanged. Tell the user the above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: saveslot_resolve ${idOf(item)} confirm (or reject).`,
+    t`  Not in effect; the value in effect is unchanged. Tell the user the above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: pending_resolve ${idOf(item)} confirm (or reject).`,
   ];
 }
 
 /**
- * An undo's parts not undone, and the later writes undone with it (05 §6 `saveslot_write`). Those
+ * An undo's parts not undone, and the later writes undone with it (05 §6 `record_write`). Those
  * later writes are left out when the op awaits confirmation: its impact lists them already.
  */
 function undoLines(u: R, awaiting: boolean): Line[] {
@@ -2025,7 +2027,7 @@ const keyText = (k: unknown): Part[] =>
 
 /**
  * How each field of a state-table write resolved (04-contract §5.2 «next_change 逐字段解析»; 05 §6
- * `saveslot_write`), beyond the interval its parts already show: a start taken as now, a
+ * `record_write`), beyond the interval its parts already show: a start taken as now, a
  * correction's stretch, the stretches without a value it filled, and the unchanged value where a
  * default end met the next change. Fields whose line would read the same share it.
  */
@@ -2110,7 +2112,7 @@ function receiptOps(r: R): Line[] {
       t`${targetOf(x["target"])} ${how}${undoes}: ${what}${x["ver"] !== undefined ? t` (ver=${idOf(x["ver"])})` : []}${created}`,
     );
     // A new entity by its key: the keys the table had, so that a key written wrong shows.
-    // Keys written like the new one (05 §6 `saveslot_write`): first, on lines of their own, with
+    // Keys written like the new one (05 §6 `record_write`): first, on lines of their own, with
     // why they are alike and how to put it right.
     const alike = arr(x["similar_keys"]).map(obj);
     if (alike.length > 0) {
@@ -2149,7 +2151,7 @@ function receiptOps(r: R): Line[] {
   }
   const more = int(r["ops_omitted"]);
   if (more !== undefined && more > 0) {
-    out.push(t`${num(more)} more ops are left out of this receipt: saveslot_history shows them`);
+    out.push(t`${num(more)} more ops are left out of this receipt: history_changes shows them`);
   }
   return out;
 }
@@ -2172,7 +2174,7 @@ function skipReasonOf(x: R): Part[] {
   }
 }
 
-/** Why keys are alike (05 §6 `saveslot_write`; `keymatch@1`). */
+/** Why keys are alike (05 §6 `record_write`; `keymatch@1`). */
 const SIMILAR_MATCH = textsBy<"fold" | "affix" | "edit">({
   fold: () => t`differs only in case, width or white space`,
   affix: () => t`one is the start or the end of the other`,
@@ -2180,7 +2182,7 @@ const SIMILAR_MATCH = textsBy<"fold" | "affix" | "edit">({
 });
 
 /**
- * What an op declared on its premises (05 §6 `saveslot_write` «写入的前提»; 04-contract-types §5.1
+ * What an op declared on its premises (05 §6 `record_write` «写入的前提»; 04-contract-types §5.1
  * `OpResult.premises`), under the op: a clearing, a restatement, then each premise with what it
  * rests on and the version seen; one that had changed since it was read says the row now carries
  * "premise changed".
@@ -2212,7 +2214,7 @@ const rowCount = (n: number): Part[] => (n === 1 ? t`1 row` : t`${num(n)} rows`)
 const one = (n: number, singular: Part[], plural: Part[]): Part[] => (n === 1 ? singular : plural);
 
 /**
- * The rows whose premises this change marked or unmarked (05 §6 `saveslot_write`; 04-contract-types
+ * The rows whose premises this change marked or unmarked (05 §6 `record_write`; 04-contract-types
  * §5.1 `PremiseAffected`): those now marked, listed by table (a row once however many of its
  * declarations), those not listed (beyond the list, or in tables the caller cannot see) counted;
  * then those whose premises are back to the values declared.
@@ -2251,7 +2253,7 @@ function premiseAffectedLines(r: R): Line[] {
 }
 
 /**
- * The derived values a write changed (04-contract-types `DerivedChange`; 05 §6 `saveslot_write`):
+ * The derived values a write changed (04-contract-types `DerivedChange`; 05 §6 `record_write`):
  * one line per derived row (its table and group key), each field it changed before and after.
  */
 function derivedLines(r: R): Line[] {
@@ -2309,26 +2311,26 @@ function receiptTail(r: R, now: Date): Line[] {
     const x = obj(p);
     if (x["merged"] === true) {
       out.push(
-        t`Merged into ${idOf(x["id"])} (it holds other writes' candidates too); look at it with saveslot_pending ${idOf(x["id"])} first.`,
+        t`Merged into ${idOf(x["id"])} (it holds other writes' candidates too); look at it with pending_show ${idOf(x["id"])} first.`,
       );
       continue;
     }
     if (x["refreshed"] === true) {
       out.push(
-        t`Your write changed the target of an open item ${idOf(x["id"])}; it is still open; look at it with saveslot_pending ${idOf(x["id"])} first.`,
+        t`Your write changed the target of an open item ${idOf(x["id"])}; it is still open; look at it with pending_show ${idOf(x["id"])} first.`,
       );
       continue;
     }
     // Said above with its version and what to do: not again.
     if (said.has(x["id"])) continue;
     out.push(
-      t`Pending: ${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)}${x["item_ver"] !== undefined ? t` (version ${idOf(x["item_ver"])})` : []}. Before resolving a change with a large effect, tell the user and get their agreement; then saveslot_resolve.`,
+      t`Pending: ${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)}${x["item_ver"] !== undefined ? t` (version ${idOf(x["item_ver"])})` : []}. Before resolving a change with a large effect, tell the user and get their agreement; then pending_resolve.`,
     );
   }
   const morePending = int(r["pending_omitted"]);
   if (morePending !== undefined && morePending > 0) {
     out.push(
-      t`${num(morePending)} pending items are left out of this receipt: saveslot_pending shows them`,
+      t`${num(morePending)} pending items are left out of this receipt: pending_list shows them`,
     );
   }
   for (const s of arr(r["superseded"])) {
@@ -2336,7 +2338,7 @@ function receiptTail(r: R, now: Date): Line[] {
     // Why each was closed (04-contract-types §4.8 `SupersededReason`), as the item's details say it.
     const why = x["reason"] !== undefined ? t` · ${codeIn(x["reason"], SUPERSEDED)}` : [];
     out.push(
-      t`Superseded: ${idOf(x["item"])} ${codeIn(x["type"], ITEM_TYPES)}${why}. Tell the user this proposal no longer applies because of this change; saveslot_pending ${idOf(x["item"])} shows what it proposed and who proposed it.`,
+      t`Superseded: ${idOf(x["item"])} ${codeIn(x["type"], ITEM_TYPES)}${why}. Tell the user this proposal no longer applies because of this change; pending_show ${idOf(x["item"])} shows what it proposed and who proposed it.`,
     );
   }
   if (isObj(r["affected_reads"])) {
@@ -2350,14 +2352,14 @@ function shortened(r: R): Line[] {
   const omitted = arr(r["omitted"]);
   if (!omitted.includes("field_results") && !omitted.includes("lists")) return [];
   if (r["replayed"] === true) {
-    return [t`The receipt was shortened to fit. saveslot_history shows all of it.`];
+    return [t`The receipt was shortened to fit. history_changes shows all of it.`];
   }
   return r["status"] === "pending"
     ? [
-        t`The receipt was shortened to fit; the write is recorded, not all of it in effect. saveslot_history shows all of it.`,
+        t`The receipt was shortened to fit; the write is recorded, not all of it in effect. history_changes shows all of it.`,
       ]
     : [
-        t`The receipt was shortened to fit; the write took effect. saveslot_history shows all of it.`,
+        t`The receipt was shortened to fit; the write took effect. history_changes shows all of it.`,
       ];
 }
 
@@ -2373,7 +2375,7 @@ const resultsOf = (r: R): string[] =>
     ),
   );
 
-/** How a receipt's write stands (05 §6 `saveslot_write`, the first line). */
+/** How a receipt's write stands (05 §6 `record_write`, the first line). */
 function statusOf(r: R): Part[] {
   if (r["status"] !== "pending") return t`Saved`;
   const results = resultsOf(r);
@@ -2437,7 +2439,7 @@ function resolve(r: R, now: Date): Line[] {
   // take_previous: the writes it took back or hid, as the item's details listed them.
   const reverted = arr(r["reverted_by_previous"]);
   const undid = reverted.length > 0 ? [t`Undid: ${join(reverted.map(revertedWrite), t`; `)}`] : [];
-  // A schema decision (05 §6 `saveslot_resolve`): switched, and to which version; or rejected.
+  // A schema decision (05 §6 `pending_resolve`): switched, and to which version; or rejected.
   const sc = obj(r["schema"]);
   const schema = !isObj(r["schema"])
     ? []
@@ -2454,7 +2456,7 @@ function resolve(r: R, now: Date): Line[] {
 }
 
 /**
- * A deletion's `cancel` (05 §6 `saveslot_resolve`; 04-contract-types §5.2 `cancelled`): what it
+ * A deletion's `cancel` (05 §6 `pending_resolve`; 04-contract-types §5.2 `cancelled`): what it
  * brought back, row by row with its new `ver`; the writes in effect only because of the deletion,
  * pending again; the items put back; what stays as it is because of a write within the grace
  * period; the derived values it changed. `rejudged` does not come in the first version and is not
@@ -2483,7 +2485,7 @@ function cancelledLines(r: R): Line[] {
   const restored = arr(c["restored"]);
   if (restored.length > 0) {
     out.push(
-      t`Items put back, undecided: ${join(restored.map(idOf), t`, `)} (saveslot_pending shows them)`,
+      t`Items put back, undecided: ${join(restored.map(idOf), t`, `)} (pending_list shows them)`,
     );
   }
   for (const x of arr(c["kept_superseded"])) {
@@ -2508,7 +2510,7 @@ function cancelledLines(r: R): Line[] {
   return out;
 }
 
-/** The changes a new slot's receipt says by its tables already (05 §6 `saveslot_schema_draft`). */
+/** The changes a new slot's receipt says by its tables already (05 §6 `slot_create`). */
 const SAID_BY_TABLES: ReadonlySet<unknown> = new Set([
   "create_slot",
   "add_table",
@@ -2531,7 +2533,7 @@ function changeTarget(x: unknown): Part[] {
 }
 
 /**
- * A draft's changes, one line each (05 §6 `saveslot_schema_draft`; the same in a `schema_change`
+ * A draft's changes, one line each (05 §6 `slot_create`; the same in a `schema_change`
  * item's detail): target, code, class, whether writes in the earlier version are still taken,
  * whether it loses data, and, when the draft waits, which changes wait.
  */
@@ -2592,7 +2594,7 @@ function migrationLines(x: unknown): Line[] {
  * A `schema_change` item's detail (04-contract-types §4.8 `SchemaChangeDetail`; 05 §4): its
  * draft and the version it compiles to, each change as the draft's receipt writes it, the impact
  * as estimated when the draft was submitted, and how it ended. Where the slot's document as the
- * draft would make it is read is not said: that is `saveslot_catalog`'s `draft`, which MCP does not
+ * draft would make it is read is not said: that is `slot_definition`'s `draft`, which MCP does not
  * take in this version (05 §9.1). The detail gives no version the draft was written on: only the
  * version it goes to.
  */
@@ -2610,7 +2612,7 @@ function schemaChangeItem(r: R, now: Date): Line[] {
     out.push(t`  Not in effect; the slot is unchanged.`);
     if (arr(r["decisions"]).length > 0)
       out.push(
-        t`  Tell the user the changes above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: saveslot_resolve ${idOf(r["id"])} confirm (or reject).`,
+        t`  Tell the user the changes above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: pending_resolve ${idOf(r["id"])} confirm (or reject).`,
       );
     out.push(...choicesOf(r));
   }
@@ -2618,7 +2620,7 @@ function schemaChangeItem(r: R, now: Date): Line[] {
 }
 
 /**
- * A draft changing an existing slot (05 §6 `saveslot_schema_draft`, P4): first what came of it,
+ * A draft changing an existing slot (05 §6 `slot_create`, P4): first what came of it,
  * in effect or awaiting confirmation (with its item); then each change with its target, class,
  * whether writes in the earlier version are still taken and whether it loses data; then the
  * impact. This version computes no usage (`consumers`) and runs no trial.
@@ -2637,12 +2639,10 @@ function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[])
   }
   out.push(...changeLines(r["changes"], !applied, "  "), schemaImpactLine(r["impact"], ""));
   if (applied) {
-    out.push(
-      t`Its whole schema now: saveslot_catalog with level "schema". Write with sv ${count(r["sv"])}.`,
-    );
+    out.push(t`Its whole schema now: slot_definition. Write with sv ${count(r["sv"])}.`);
   } else {
     out.push(
-      t`Not in effect; the slot stays as it is until the draft is confirmed. Tell the user the changes above in this reply and ask them; what they said before this draft is not agreement to it. Once they agree: saveslot_resolve ${idOf(obj(r["item"])["id"])} confirm (or reject).`,
+      t`Not in effect; the slot stays as it is until the draft is confirmed. Tell the user the changes above in this reply and ask them; what they said before this draft is not agreement to it. Once they agree: pending_resolve ${idOf(obj(r["item"])["id"])} confirm (or reject).`,
     );
   }
   const shortened =
@@ -2653,7 +2653,7 @@ function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[])
 }
 
 /**
- * A schema draft's receipt (05 §6 `saveslot_schema_draft`). A new slot, in effect at once: what
+ * A schema draft's receipt (05 §6 `slot_create`). A new slot, in effect at once: what
  * was created, each table with its kind and time type, its entity key, and each field's name, type
  * and unit, so that the model can tell the user what there is now. The descriptions are the
  * caller's own and are not repeated; a change of a kind this version does not make is shown as
@@ -2694,7 +2694,7 @@ function schemaDraft(r: R, now: Date): Line[] {
   }
   if (omitted.includes("document")) {
     out.push(
-      t`Its tables and fields are left out of this receipt to fit: saveslot_catalog with level "table" shows them.`,
+      t`Its tables and fields are left out of this receipt to fit: slot_describe shows them.`,
     );
   }
   // Its base tables, if it has any: a derived or linked table is not written to.
@@ -2712,7 +2712,7 @@ function schemaDraft(r: R, now: Date): Line[] {
 }
 
 /**
- * The channels of linked tables (05 §6 `saveslot_channels`): the list, one channel a line; or a
+ * The channels of linked tables (05 §6 `channel_list`): the list, one channel a line; or a
  * channel's tables, each with its target, time, structure version, its fields, and the linked
  * tables of the user's slots that point to it. Everything the provider gives is untrusted, its
  * names and moments too (they are not the service's), its field types excepted (the contract's
@@ -2780,7 +2780,7 @@ function channels(r: R): Line[] {
   }
   return out;
 }
-// --- deletion: the preview (saveslot_sources `deletion_preview`) and the receipt (saveslot_delete) ---
+// --- deletion: the preview (`deletion_preview`) and the receipt (deletion_apply) ---
 
 /** How many of a count: `1 source`, `3 sources`. */
 const sourceCount = (n: number): Part[] => (n === 1 ? t`1 source` : t`${num(n)} sources`);
@@ -3032,7 +3032,7 @@ function deletionSections(r: R, receipt: boolean): Line[] {
   return out;
 }
 
-/** The preview of a deletion (05 §6 `saveslot_sources` `deletion_preview`). */
+/** The preview of a deletion (05 §6 `source_find` `deletion_preview`). */
 function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
   const totals = obj(r["totals"]);
   const sourcesN = int(totals["sources"]) ?? 0;
@@ -3052,12 +3052,12 @@ function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
   out.push(
     who?.delete === false
       ? t`Deletion handle: ${dc}.`
-      : t`Tell the user the range above and carry it out only after they agree: saveslot_delete with confirm ${dc}.`,
+      : t`Tell the user the range above and carry it out only after they agree: deletion_apply with confirm ${dc}.`,
   );
   return out;
 }
 
-/** The receipt of a deletion (05 §6 `saveslot_delete`). */
+/** The receipt of a deletion (05 §6 `deletion_apply`). */
 function deleteReceipt(r: R, now: Date): Line[] {
   need(isObj(r["deletion"]));
   const d = obj(r["deletion"]);
@@ -3066,14 +3066,14 @@ function deleteReceipt(r: R, now: Date): Line[] {
     // Rebuilt as it was at confirmation (04-contract «delete»): it does not say what became of
     // the deletion since.
     out.push(
-      t`This is the receipt of the same deletion confirmed earlier, as it was given then; nothing new was done. It may have been cancelled since: saveslot_pending with ${idOf(d["id"])} shows where it stands.`,
+      t`This is the receipt of the same deletion confirmed earlier, as it was given then; nothing new was done. It may have been cancelled since: pending_show with ${idOf(d["id"])} shows where it stands.`,
     );
   }
   // The way to cancel it, as the receipt gives it (04-contract-types `cancel_with`): a resolve.
   const w = obj(d["cancel_with"]);
   need(w["op"] === "resolve" && w["decision"] === "cancel");
   out.push(
-    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · it can be cancelled until ${timeOf(d["expires_at"])}: saveslot_resolve ${idOf(w["id"])} cancel`,
+    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · it can be cancelled until ${timeOf(d["expires_at"])}: pending_resolve ${idOf(w["id"])} cancel`,
   );
   const totals = obj(r["totals"]);
   const rowsN = int(totals["rows"]) ?? 0;
@@ -3131,18 +3131,19 @@ interface Table {
   readonly tail: Line[];
 }
 type Renderer = (r: R, now: Date, who?: RenderFor) => Line[] | { json: true; lead: Line[] } | Table;
-const RENDER: ReadonlyMap<ToolName, Renderer> = new Map<ToolName, Renderer>([
-  ["saveslot_catalog", catalog],
-  ["saveslot_query", query],
-  ["saveslot_sql", sql],
-  ["saveslot_history", history],
-  ["saveslot_sources", sources],
-  ["saveslot_pending", pending],
-  ["saveslot_write", write],
-  ["saveslot_resolve", resolve],
-  ["saveslot_schema_draft", schemaDraft],
-  ["saveslot_channels", channels],
-  ["saveslot_delete", deleteReceipt],
+/** The renderers, by the kind of result: tools that share an operation share its renderer. */
+const RENDER: ReadonlyMap<ResultKind, Renderer> = new Map<ResultKind, Renderer>([
+  ["catalog", catalog],
+  ["query", query],
+  ["sql", sql],
+  ["history", history],
+  ["sources", sources],
+  ["pending", pending],
+  ["write", write],
+  ["resolve", resolve],
+  ["schema_draft", schemaDraft],
+  ["channels", channels],
+  ["delete", deleteReceipt],
 ]);
 
 /** A value as plain JSON for a fallback, which must not fail: what JSON cannot hold is dropped. */
@@ -3161,7 +3162,7 @@ export function renderStrict(
   now: Date = new Date(),
   who?: RenderFor,
 ): string {
-  const f = RENDER.get(tool);
+  const f = RENDER.get(RESULT_KIND[tool]);
   if (f === undefined) throw new Error("no renderer");
   const out = f(result, now, who);
   if (Array.isArray(out)) return render(out);
@@ -3193,11 +3194,11 @@ const UTF8 = new TextEncoder();
 const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
   Object.entries({
     invalid_argument: () => t`Check the parameter named, and send the request again.`,
-    unknown_table: () => t`Use saveslot_catalog to see the tables.`,
-    unknown_field: () => t`Use saveslot_catalog with level "table" to see the fields.`,
+    unknown_table: () => t`Use slot_list to see the tables.`,
+    unknown_field: () => t`Use slot_describe to see the fields.`,
     not_found: () =>
-      t`It may have been deleted, or be out of this connection's range; locate it again with saveslot_query.`,
-    revoked: () => t`To restore it, use revert: {undo: n} with the operation that revoked it.`,
+      t`It may have been deleted, or be out of this connection's range; locate it again with record_read.`,
+    revoked: () => t`To restore it, use record_undo with undo: the operation that revoked it.`,
     item_closed: () =>
       t`The item is closed: there is nothing left to decide. Tell the user how it ended (above).`,
     handle_expired: () => t`Read again from the first page, without cursor.`,
@@ -3208,24 +3209,26 @@ const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
     not_in_this_version: () => t`This is not in this version of saveslot.`,
     too_large: () => t`Ask for less.`,
     sql_rejected: () =>
-      t`Rewrite the statement where it says (saveslot_catalog has the tables and fields), and send it again.`,
+      t`Rewrite the statement where it says (slot_list and slot_describe have the tables and fields), and send it again.`,
     sql_timeout: () =>
       t`The statement took too long: add conditions, a shorter date range, or aggregate, and send it again.`,
     unavailable: () => t`saveslot is not ready; try again shortly.`,
     rate_limited: () => t`saveslot takes no more of these requests for now; try again shortly.`,
     internal: () =>
       t`An error inside saveslot (the incident is logged); whether this call took effect is not known: read the state it concerns before deciding whether to send it again.`,
-    read_first: () => t`Read the row first (saveslot_query), then write with the ver you read.`,
+    read_first: () => t`Read the row first (record_read), then write with the ver you read.`,
     schema_incompatible: () =>
-      t`The slot's schema changed since the version this request was written for: read it again with saveslot_catalog, and write with the sv it gives.`,
+      t`The slot's schema changed since the version this request was written for: read it again with slot_describe, and write with the sv it gives.`,
     draft_outdated: () =>
-      t`Get the slot's current document with saveslot_catalog (level "schema"), make the change on it, and submit it again.`,
+      t`Get the slot's current document with slot_definition, make the change on it, and submit it again.`,
     field_unmatched: () =>
       t`A table you change lists all its fields: to rename a field, keep it with its id; to drop it, list it in the table's drop_fields.`,
     preview_outdated: () =>
       t`What the deletion would do has changed since the preview (the new preview is above): tell the user the new range, and carry it out with the new dc_ only once they agree.`,
     confirmation_mismatch: () =>
       t`The item changed after you read it (its current content is above): tell the user what changed, and resolve it with the new item_ver only once they decide again.`,
+    partially_shown: () =>
+      t`Nothing was written. Read it whole on the command line (saveslot record read), or ask the user; only if the user agrees the rest is to go, write again with acknowledge: ["discard_unseen"] and the current ver.`,
   } satisfies Partial<Record<ErrorCode, () => Part[]>>) as [string, () => Part[]][],
 );
 
@@ -3244,16 +3247,16 @@ const DETAIL_CODES: ReadonlySet<string> = new Set<string>(VALIDATION_DETAIL_CODE
 const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
   ["fields", () => t`ask for fewer fields (fields)`],
   ["where", () => t`add conditions (where)`],
-  ["valid_during", () => t`a shorter range of business time (valid_during)`],
+  ["valid_from", () => t`a shorter range of business time (valid_from, valid_to)`],
   ["valid_at", () => t`one day or moment of business time (valid_at)`],
   ["limit", () => t`a smaller limit`],
   ["expand_sources", () => t`leave out the evidence text (expand_sources: false)`],
   ["tables", () => t`fewer tables (tables)`],
   ["slot", () => t`one slot at a time (slot)`],
   ["type", () => t`one type of item at a time (type)`],
-  ["level", () => t`level "table" for the tables you need, instead of the whole document`],
+  ["level", () => t`slot_describe for the tables you need, instead of the whole document`],
   ["sql", () => t`select fewer or shorter columns, or aggregate (sql)`],
-  ["deletion", () => t`preview fewer sources at a time (deletion.sources)`],
+  ["sources", () => t`preview fewer sources at a time (sources)`],
 ]);
 
 /**
@@ -3320,7 +3323,7 @@ function detailGuide(x: R): Line[] {
   // A ref field's value (03-data-model/04 «引用字段（ref）»).
   if (x["code"] === "ref_not_found") {
     lines.push(
-      t`    the row or entity it names is not there, is revoked, or is out of this connection's range: locate it with saveslot_query`,
+      t`    the row or entity it names is not there, is revoked, or is out of this connection's range: locate it with record_read`,
     );
   }
   if (x["code"] === "ref_wrong_table") {
@@ -3366,7 +3369,7 @@ const REASON_NEXT: ReadonlyMap<string, () => Part[]> = new Map([
   [
     "insert_with_external_key",
     () =>
-      t`This table has a source key: a record is written by it with intent "update" and its external_key, which adds the record when it is not there yet; insert is not used here.`,
+      t`This table declares a source key: to write by source key, use record_upsert, which adds a record that is not there yet; insert is not used here.`,
   ],
   [
     "candidate_required",
@@ -3382,12 +3385,12 @@ const REASON_NEXT: ReadonlyMap<string, () => Part[]> = new Map([
   [
     "premise_duplicate_target",
     () =>
-      t`An op declares one premise on one record. To rest on several of its fields, list them in one premise's fields; to rest on two stretches of business time, give one valid_during that covers both, or no range.`,
+      t`An op declares one premise on one record. To rest on several of its fields, list them in one premise's fields; to rest on two stretches of business time, give one valid_from and valid_to that cover both, or no range.`,
   ],
   [
     "premise_historical_ver",
     () =>
-      t`This ver is a past version, as saveslot_history's as_of gives it: a premise rests on the current version. Read the record again with saveslot_query, and declare the ver it gives.`,
+      t`This ver is a past version, as history_as_of gives it: a premise rests on the current version. Read the record again with record_read, and declare the ver it gives.`,
   ],
 ]);
 
@@ -3447,6 +3450,14 @@ function errorLines(error: R, now: Date): Line[] {
     const which = tg["entity"] ?? tg["row"];
     lines.push(
       t`Revoked: ${tableOf(tg["table"])}${which !== undefined ? t` ${as(String(which), id)}` : []}`,
+    );
+  }
+  // partially_shown: the value, how long it is and how much of it was shown (05 §7).
+  if (c === "partially_shown" && isObj(error["target"])) {
+    const tg = obj(error["target"]);
+    const which = tg["entity"] ?? tg["row"];
+    lines.push(
+      t`${fieldOf(error["field"])} of ${tableOf(tg["table"])}${which !== undefined ? t` ${as(String(which), id)}` : []} is ${count(error["length"])} characters and you were shown the first ${count(error["shown"])}; writing it from what you saw would drop the rest.`,
     );
   }
   // sql_rejected: where in the statement (04-contract-types §9 `line`, `node`) and the service's
@@ -3598,7 +3609,7 @@ function errorLines(error: R, now: Date): Line[] {
     lines.splice(
       next !== undefined ? lines.length - 1 : lines.length,
       next !== undefined ? 1 : 0,
-      t`What the deletion would do has changed since the preview, and the new preview is too large to show here (its totals are above): tell the user the range changed, and preview fewer sources at a time with saveslot_sources (mode deletion_preview).`,
+      t`What the deletion would do has changed since the preview, and the new preview is too large to show here (its totals are above): tell the user the range changed, and preview fewer sources at a time with deletion_preview.`,
     );
   }
   return lines;
@@ -3627,17 +3638,17 @@ function ownNext(error: R): Part[] | undefined {
     if (ids.length > 0) {
       const one = ids.length === 1;
       const which = join(ids.map(idOf), t`, `);
-      return t`${one ? t`A deletion` : t`Deletions`} (${which}) changed this row after the version this write saw: read the row again with saveslot_query and write with the ver you read. While a deletion is in its grace period, cancelling ${one ? t`it` : t`one`} (${join(
-        ids.map((x) => t`saveslot_resolve ${idOf(x)} cancel`),
+      return t`${one ? t`A deletion` : t`Deletions`} (${which}) changed this row after the version this write saw: read the row again with record_read and write with the ver you read. While a deletion is in its grace period, cancelling ${one ? t`it` : t`one`} (${join(
+        ids.map((x) => t`pending_resolve ${idOf(x)} cancel`),
         t`, `,
       )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what it removed: do it only if the user asks.`;
     }
   }
   if (c === "sql_rejected" && error["use"] === "history") {
-    return t`saveslot_sql reads the record as it is now (at a business time with at); for what was recorded before, use saveslot_history.`;
+    return t`record_sql reads the record as it is now (at a business time with at); for what was recorded before, use history_as_of.`;
   }
   if (c === "revoked" && int(error["revoked_by"]) !== undefined) {
-    return t`It was revoked at ${op(error["revoked_by"])}; to restore it, use revert: {undo: ${count(error["revoked_by"])}}.`;
+    return t`It was revoked at ${op(error["revoked_by"])}; to restore it, use record_undo, undo: ${count(error["revoked_by"])}.`;
   }
   if (c === "derived_readonly" && error["table"] !== undefined) {
     const bases = arr(error["base_tables"]);
@@ -3694,8 +3705,8 @@ function ownNext(error: R): Part[] | undefined {
     const linked = error["table"] !== undefined ? tableOf(error["table"]) : t`its linked tables`;
     const limits = t`${count(error["limit_rows"])} rows and ${count(error["limit_bytes"])} bytes`;
     return error["derived"] !== undefined
-      ? t`${tableOf(error["derived"])} is computed from ${linked}, all of it (a derived rule asks its provider for no time range in this version), which is over ${limits}: read ${linked} itself with a time range instead (saveslot_query with valid_during, or saveslot_sql with FOR VALID_TIME FROM … TO …).`
-      : t`What the provider gives for ${linked} is over ${limits} for one read: read a narrower time range (valid_during, or FOR VALID_TIME FROM … TO … in saveslot_sql).`;
+      ? t`${tableOf(error["derived"])} is computed from ${linked}, all of it (a derived rule asks its provider for no time range in this version), which is over ${limits}: read ${linked} itself with a time range instead (record_read with valid_from and valid_to, or record_sql with FOR VALID_TIME FROM … TO …).`
+      : t`What the provider gives for ${linked} is over ${limits} for one read: read a narrower time range (valid_from and valid_to, or FOR VALID_TIME FROM … TO … in record_sql).`;
   }
   // 05 §7 too_large: the bound and the count, and what to do.
   if (c === "too_large" && reason === "evidence_segments" && int(error["limit"]) !== undefined) {
@@ -3709,14 +3720,14 @@ function ownNext(error: R): Part[] | undefined {
   }
   // 05 §7 schema_incompatible, draft_outdated: the version to go on from.
   if (c === "schema_incompatible" && int(error["current_sv"]) !== undefined) {
-    return t`The slot's schema is at v${count(error["current_sv"])} now: read it again with saveslot_catalog, and write with sv ${count(error["current_sv"])}.`;
+    return t`The slot's schema is at v${count(error["current_sv"])} now: read it again with slot_describe, and write with sv ${count(error["current_sv"])}.`;
   }
   if (
     c === "draft_outdated" &&
     reason === "base_version" &&
     int(error["current_sv"]) !== undefined
   ) {
-    return t`The slot is at schema v${count(error["current_sv"])} now: get its current document with saveslot_catalog (level "schema"), make the change on it, and submit it again.`;
+    return t`The slot is at schema v${count(error["current_sv"])} now: get its current document with slot_definition, make the change on it, and submit it again.`;
   }
   if (c === "draft_outdated" && reason === "table_written") {
     return t`A table this draft changes has been written since the draft was submitted, so its change, made for a table never written, cannot be confirmed: reject the draft, or submit a new one.`;
@@ -3767,7 +3778,7 @@ function ownNext(error: R): Part[] | undefined {
     return t`This version of saveslot does not take ${untrusted(String(error["param"] ?? ""))}: ${value}.`;
   }
   if (c === "not_found" && reason === "slot") {
-    return t`No slot of that name in this connection's range; saveslot_catalog lists the slots.`;
+    return t`No slot of that name in this connection's range; slot_list lists the slots.`;
   }
   if (c === "handle_expired" && reason === "deletion_changed") {
     return t`A deletion was confirmed or cancelled since the first page: read again from the first page, without cursor.`;
@@ -3809,13 +3820,13 @@ function readFirstNext(error: R): Part[] {
     return t`It was read under ${taskOf(error["read_task"])}; this call has ${taskOf(error["task"])}. A left-out ${pass} is taken only from a read under the same task: pass ${pass}, or use the same task.`;
   }
   if (target === "slot") {
-    return t`Pass sv (the slot's schema version, from saveslot_catalog), or read the slot once with saveslot_catalog or saveslot_query.`;
+    return t`Pass sv (the slot's schema version, from slot_describe), or read the slot once with slot_describe or record_read.`;
   }
   if (target === "item") {
-    return t`Look at the item first with saveslot_pending, then send it again with the item_ver you read.`;
+    return t`Look at the item first with pending_show, then send it again with the item_ver you read.`;
   }
-  if (target === "table") return t`Read the table first with saveslot_query.`;
-  return t`Read the row first (saveslot_query), then write with the ver you read.`;
+  if (target === "table") return t`Read the table first with record_read.`;
+  return t`Read the row first (record_read), then write with the ver you read.`;
 }
 
 /** A contract error as text (05 §7): what was refused, and the next step; never no text. */

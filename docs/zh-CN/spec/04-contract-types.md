@@ -1317,8 +1317,9 @@ interface WriteOp extends EvidenceOnOp {
   valid_from?: BizTime;
   /** 只用于状态类表。终点，不含。日期 / 时刻；"next_change"（默认：管到下一个已记录的变化）；"open"（一直延续）。 */
   valid_to?: BizTime | "next_change" | "open";
-  /** ["overwrite"]：已与用户确认覆盖类的高影响，直接生效。只在这个 op 显式带了当前 ver 时有效。MCP 不暴露。 */
-  acknowledge?: Array<"overwrite">;
+  /** ["overwrite"]：已与用户确认覆盖类的高影响，直接生效。只在这个 op 显式带了当前 ver 时有效。MCP 不暴露。
+   *  ["discard_unseen"]：这个 op 替换一个外化面只显示了一部分的文本值，其余部分要丢掉（5.1）。只在这个 op 显式带了当前 ver 时有效；按外部键的 op 不带 ver，对它这个标记不带 ver 也有效。MCP 暴露。 */
+  acknowledge?: Array<"overwrite" | "discard_unseen">;
   /** 这次写入所用到的、已读到的别的行（写入的前提）。最多 16 条。带 revert 的 op、revoke、按来源键的 op 不能带。
    *  update 可以只带 premises、不带 set：值不变，重申这一行以这些为前提仍然成立。
    *  premises: [] 表示清掉这一行的前提声明。 */
@@ -2322,7 +2323,7 @@ type ErrorCode =
   | "invalid_argument" | "unknown_table" | "unknown_field" | "not_found" | "revoked"
   | "derived_readonly" | "validation_failed" | "read_first" | "schema_incompatible"
   | "too_large" | "sql_rejected" | "sql_timeout" | "draft_outdated" | "field_unmatched"
-  | "confirmation_mismatch" | "item_closed" | "preview_outdated"
+  | "confirmation_mismatch" | "item_closed" | "preview_outdated" | "partially_shown"
   | "referenced" | "lease_expired"                         // @later
   // 外层错误（contract）
   | "unauthenticated" | "insufficient_scope" | "rate_limited" | "handle_expired"
@@ -2380,6 +2381,7 @@ type ValidationDetailCode =
 | `draft_outdated` | `base_version` / `migrating` / `table_written`（确认时，草稿所改结构的那张表已被写入）/ `migrate_failed`（确认时，`migrate` 对试跑之后的新写入求值失败）/ `name_taken`（确认时，草稿要改成的 slot 名已被另一个 slot 用着）/ `backfill_required`（确认时，草稿收紧而没给 `backfill` 的约束被其间写入的值违反）/ `rule_eval_failed`（确认时，切换要按新规则填的派生表在当前基础数据上求值出错） | `current_sv`；`migrating` 时 `migration: MigrationStatus`；`backfill_required` 时 `details`（形状同 `schema_draft` 的 `backfill_required` 明细） |
 | `field_unmatched` | — | `fields: Array<{table, id, name}>` |
 | `confirmation_mismatch` | `changed` / `restored` | `current: ItemDetail`（含新的 `item_ver`） |
+| `partially_shown` | — | `target: TargetRef`、`field`、`length`、`shown` |
 | `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?`（形状同事项详情）；`expired`（`deletion` 的宽限期已过）：已执行给 `resolution`（执行一支），尚未执行给 `expires_at` |
 | `preview_outdated` | — | `preview: DeletionPreviewResult`（含新的 `dc_`） |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
@@ -2405,7 +2407,7 @@ type ValidationDetailCode =
 | `sources` | `not_found`（含 `slot`）、`handle_expired` |
 | `deletion_preview` | `not_found`、`handle_expired`、`preview_outdated`、`too_large`（`result_budget`） |
 | `pending` | `not_found`（含 `slot`）、`handle_expired`、`too_large`（`result_budget`） |
-| `write` | `unknown_table`、`unknown_field`、`not_found`（含前提指向的行）、`revoked`、`derived_readonly`、`validation_failed`、`read_first`、`schema_incompatible`、`too_large`（含 `premise_entries`、`premise_fan_in`） |
+| `write` | `unknown_table`、`unknown_field`、`not_found`（含前提指向的行）、`revoked`、`derived_readonly`、`validation_failed`、`read_first`、`schema_incompatible`、`too_large`（含 `premise_entries`、`premise_fan_in`）、`partially_shown` |
 | `resolve` | `not_found`、`item_closed`、`confirmation_mismatch`、`read_first`、`insufficient_scope`（`required_scope: "user_session"`：slot 策略 `undo_revoke_others` 下只给用户会话的处理，contract §6）、`draft_outdated`（`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`：`schema_change` 的 `confirm`），以及触发的写入可能返回的 |
 | `schema_draft` | `validation_failed`、`draft_outdated`、`field_unmatched`、`too_large` |
 | `delete` | `handle_expired`、`preview_outdated` |

@@ -14,7 +14,7 @@ Keep one thing in mind; every step that follows confirms it: **the log is the fa
 
 > How to read this chapter
 >
-> - Operation names and parameter names in the calls follow the operation contract (the rules are in [`../spec/04-contract.md`](../spec/04-contract.md), the type definitions in [`../spec/04-contract-types.md`](../spec/04-contract-types.md)). Through MCP, the tool name is the operation name with a `saveslot_` prefix (`write` → `saveslot_write`).
+> - Operation names and parameter names in the calls follow the operation contract (the rules are in [`../spec/04-contract.md`](../spec/04-contract.md), the type definitions in [`../spec/04-contract-types.md`](../spec/04-contract-types.md)). Through MCP, the tool names are not the operation names themselves (`write` → `record_write`).
 > - Event numbers and structure follow the event format specification ([`../spec/09-event-format.md`](../spec/09-event-format.md)). To keep the main line clear, the tables list only "what each event records", not the field-level shape; chapter 4 expands one of these events in full.
 > - **How numbers are written.** `#27` or "event #27" means the 27th event in the log. "Write #25" means the write whose write number is 25; in the log it is a run of consecutive events (#25–#28). Step 1 explains what a write number is. The whole guide uses this notation.
 > - **How identifiers are written.** Identifiers for rows, items and the like are long strings that saveslot assigns; the examples show only the first few characters followed by an ellipsis (`r_01JC…`, `pi_7C…`). The two sources are abbreviated as `s_1` and `s_2` so they are easy to tell apart; real source identifiers are also long strings.
@@ -253,7 +253,7 @@ Recorded, not in effect · ledger schema v1 · #37
 ledger.expenses r_01JD… correct: amount not in effect (see below) (ver=v33.0)
   amount: at the version you gave (#29) it was 30 CNY; now it is 35 CNY, set by MacBook · Codex (#33), ver=v33.0. Your value 32 CNY did not take effect: it is a candidate in conflict item pi_7C… (version iv_2d…); the value in effect stays 35 CNY.
   Tell the user this was not done: MacBook · Codex changed the record (#33) after the version you gave; ask what they want before resolving.
-  To resolve: saveslot_resolve pi_7C… (keep_effective / take_candidate / take_previous)
+  To resolve: pending_resolve pi_7C… (keep_effective / take_candidate / take_previous)
 ```
 
 It states several things in full: what it was at the version A gave (as it stood after write #29), what it is now, who changed it in which write, that A's value did not take effect, and in which item it is recorded. ("The version A gave" is the version A read, provided A honestly passed back the ver it read.) The separate line is an instruction to A: tell the user this was not done and who changed it, and ask them before resolving. A is in the middle of a conversation with the user and can tell them the situation right away.
@@ -317,7 +317,7 @@ Here we assume the user has given A the permission to delete. When a credential 
 
 Why two steps: the consequences of a privacy deletion are often not intuitive (case 2 shows "delete one sentence and the whole row is gone"), and letting an agent or the user execute directly could easily delete something unexpected. So a **trial calculation** comes first: it tells you what would happen if you deleted, but deletes nothing.
 
-**First step, preview.** A calls `deletion_preview` (through MCP, the `deletion_preview` mode of the `saveslot_sources` tool), with the parameters: kind privacy deletion, target `s_2`. saveslot computes the result as if `s_2` had never existed, and returns:
+**First step, preview.** A calls `deletion_preview` with the source data to delete: `s_2`. saveslot computes the result as if `s_2` had never existed, and returns:
 
 - The totals: 1 source deleted, 1 row affected, 1 derived value recomputed;
 - The result for each row, with the reason: the lunch row's **amount goes back to 45**;

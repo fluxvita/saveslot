@@ -1,5 +1,5 @@
-// saveslot_write by a connection whose range is some slots, against a running service (04-contract
-// «名字只在可见范围内解析»; 05-surfaces §6 `saveslot_write`): a name out of its range is answered as
+// record_write by a connection whose range is some slots, against a running service (04-contract
+// «名字只在可见范围内解析»; 05-surfaces «Tools and the operations they map to»: record_write): a name out of its range is answered as
 // one that does not exist, and nothing in the text names a slot, table or field out of range; a
 // table in range is written as by any credential (03-data-model/04-write-and-read «可见范围 · 写入»),
 // a bare name both in range and out of it naming the one in range.
@@ -75,7 +75,7 @@ beforeAll(async () => {
     doc("ledger", "meals", ["what"]),
     doc("secretplan", "hidden_table", ["hidden_field", "what"]),
   ]) {
-    const r = await call(maker, "saveslot_schema_draft", { document: d });
+    const r = await call(maker, "slot_create", { document: d });
     expect(r.isError ?? false).toBe(false);
   }
   scoped = (
@@ -87,12 +87,12 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 }, T);
 
-describe("saveslot_write by a connection scoped to one slot", () => {
+describe("record_write by a connection scoped to one slot", () => {
   it(
     "names nothing out of its range, and writes a table in range",
     async () => {
       const write = (table: string, set: Record<string, unknown>) =>
-        call(scoped, "saveslot_write", {
+        call(scoped, "record_write", {
           sv: 1,
           evidence: [{ kind: "user_message", text: `${set["what"]} for lunch` }],
           ops: [{ intent: "insert", table, set }],
@@ -123,7 +123,7 @@ describe("saveslot_write by a connection scoped to one slot", () => {
         ]);
       }
       const read = async (credential: string, table: string) =>
-        textOf(await call(credential, "saveslot_query", { table }));
+        textOf(await call(credential, "record_read", { table }));
       for (const what of ["noodles", "rice"]) {
         const tag = `<untrusted-data-N>${what}</untrusted-data-N>`;
         expect([what, await read(scoped, "diet.meals")]).toEqual([

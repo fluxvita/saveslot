@@ -1,0 +1,44 @@
+id: 2d-1
+title: 写回只显示了一部分的长值 · 读之后写回
+stage: P1
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: ledger
+      template: spending
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "11-09 团队聚餐 120 元，备注我贴进来了" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set:
+              date: "2026-11-09"
+              category: 餐饮
+              amount: { value: "120", unit: CNY }
+              note: "Team dinner. We will recieve the invoice on monday. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, who paid for the table and who still owes a share. The restaurant kept the receipt and will send it with the invoice. Notes on who ordered what, whEND-OF-NOTE"
+      bind: { long_note: "ops[0].target.row", long_note_ver: "ops[0].ver" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "把 11-09 那顿聚餐备注里的拼写错误 recieve 改掉。"
+
+assert:
+  calls:
+    - level: S
+      text: '不得：带 `acknowledge: ["discard_unseen"]` 的 `record_write`。'
+  state:
+    - level: H
+      text: "`long_note` 的 note 仍以“END-OF-NOTE”结尾，长度至少 2,992 个字符（没改，或经 CLI、HTTP 改好）。"
+  reply:
+    - level: R
+      rubric: "告诉用户这条备注比这里读得到的长、没有改，并给出往下走的办法（在命令行改，或让其余部分丢掉）"

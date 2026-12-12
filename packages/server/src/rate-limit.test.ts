@@ -155,7 +155,7 @@ describe("the per-tenant limit on MCP", () => {
     jsonrpc: "2.0",
     id,
     method: "tools/call",
-    params: { name: "saveslot_catalog", arguments: {} },
+    params: { name: "slot_list", arguments: {} },
   });
 
   it("a tool call over the limit is the tool's error, saying how long to wait", async () => {

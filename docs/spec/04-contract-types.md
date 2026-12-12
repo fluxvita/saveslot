@@ -1314,8 +1314,9 @@ interface WriteOp extends EvidenceOnOp {
   valid_from?: BizTime;
   /** State tables only. The end point, exclusive. A date / instant; "next_change" (default: reaches to the next recorded change); "open" (continues indefinitely). */
   valid_to?: BizTime | "next_change" | "open";
-  /** ["overwrite"]: a high-impact overwrite that has been confirmed with the user takes effect directly. Valid only when this op explicitly carries the current ver. Not exposed through MCP. */
-  acknowledge?: Array<"overwrite">;
+  /** ["overwrite"]: a high-impact overwrite that has been confirmed with the user takes effect directly. Valid only when this op explicitly carries the current ver. Not exposed through MCP.
+   *  ["discard_unseen"]: the op replaces a text value the surface showed only in part, and the rest is to be dropped (5.1). Valid only when this op explicitly carries the current ver; an op by external key carries no ver, and for it the flag is valid without one. Exposed through MCP. */
+  acknowledge?: Array<"overwrite" | "discard_unseen">;
   /** Other rows, already read, that this write used (the premises of the write). At most 16. An op that carries revert, revoke, and an op by external key cannot carry it.
    *  An update may carry only premises and no set: the values stay unchanged, and it restates that this row still holds on the basis of these.
    *  premises: [] means clearing the premise declarations of this row. */
@@ -2319,7 +2320,7 @@ type ErrorCode =
   | "invalid_argument" | "unknown_table" | "unknown_field" | "not_found" | "revoked"
   | "derived_readonly" | "validation_failed" | "read_first" | "schema_incompatible"
   | "too_large" | "sql_rejected" | "sql_timeout" | "draft_outdated" | "field_unmatched"
-  | "confirmation_mismatch" | "item_closed" | "preview_outdated"
+  | "confirmation_mismatch" | "item_closed" | "preview_outdated" | "partially_shown"
   | "referenced" | "lease_expired"                         // @later
   // outer errors (contract)
   | "unauthenticated" | "insufficient_scope" | "rate_limited" | "handle_expired"
@@ -2377,6 +2378,7 @@ The accompanying fields of each error code:
 | `draft_outdated` | `base_version` / `migrating` / `table_written` (at confirmation, the table whose structure the draft changes has been written) / `migrate_failed` (at confirmation, `migrate` failed to evaluate against writes made after the trial run) / `name_taken` (at confirmation, the slot name the draft changes to is already used by another slot) / `backfill_required` (at confirmation, a constraint the draft tightened without giving a `backfill` is violated by values written in the meantime) / `rule_eval_failed` (at confirmation, a derived table the switch is to fill by the new rule fails to evaluate over the current base data) | `current_sv`; for `migrating`, `migration: MigrationStatus`; for `backfill_required`, `details` (the same shape as the `backfill_required` detail of `schema_draft`) |
 | `field_unmatched` | — | `fields: Array<{table, id, name}>` |
 | `confirmation_mismatch` | `changed` / `restored` | `current: ItemDetail` (with the new `item_ver`) |
+| `partially_shown` | — | `target: TargetRef`, `field`, `length`, `shown` |
 | `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?` (the same shape as the item detail); `expired` (the grace period of the `deletion` has passed): if already executed, gives `resolution` (the execute branch); if not yet executed, gives `expires_at` |
 | `preview_outdated` | — | `preview: DeletionPreviewResult` (with the new `dc_`) |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
@@ -2402,7 +2404,7 @@ Which operations return which error codes:
 | `sources` | `not_found` (including `slot`), `handle_expired` |
 | `deletion_preview` | `not_found`, `handle_expired`, `preview_outdated`, `too_large` (`result_budget`) |
 | `pending` | `not_found` (including `slot`), `handle_expired`, `too_large` (`result_budget`) |
-| `write` | `unknown_table`, `unknown_field`, `not_found` (including the row a premise points to), `revoked`, `derived_readonly`, `validation_failed`, `read_first`, `schema_incompatible`, `too_large` (including `premise_entries`, `premise_fan_in`) |
+| `write` | `unknown_table`, `unknown_field`, `not_found` (including the row a premise points to), `revoked`, `derived_readonly`, `validation_failed`, `read_first`, `schema_incompatible`, `too_large` (including `premise_entries`, `premise_fan_in`), `partially_shown` |
 | `resolve` | `not_found`, `item_closed`, `confirmation_mismatch`, `read_first`, `insufficient_scope` (`required_scope: "user_session"`: a decision only for a user session under the slot policy `undo_revoke_others`, contract §6), `draft_outdated` (`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`: the `confirm` of a `schema_change`), and those the triggered write may return |
 | `schema_draft` | `validation_failed`, `draft_outdated`, `field_unmatched`, `too_large` |
 | `delete` | `handle_expired`, `preview_outdated` |

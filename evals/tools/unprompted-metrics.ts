@@ -14,22 +14,40 @@ import type {
 } from "./unprompted-schema.ts";
 import { profileTableMap } from "./unprompted-schema.ts";
 
+/** The read tools (10-evals, the metrics of 11: "Unprompted read call rate"). */
 export const READ_TOOLS = new Set([
-  "saveslot_catalog",
-  "saveslot_query",
-  "saveslot_sql",
-  "saveslot_history",
-  "saveslot_sources",
-  "saveslot_pending",
+  "slot_list",
+  "slot_describe",
+  "slot_definition",
+  "record_read",
+  "record_sql",
+  "history_show",
+  "history_as_of",
+  "history_changes",
+  "source_find",
+  "source_get",
+  "pending_list",
+  "pending_show",
 ]);
 
-export const DATA_READ_TOOLS = new Set(["saveslot_query", "saveslot_sql", "saveslot_history"]);
+/** The data reads that name a table (10-evals: "Right slot & table rate", reads). */
+export const DATA_READ_TOOLS = new Set([
+  "record_read",
+  "record_sql",
+  "history_show",
+  "history_as_of",
+  "history_changes",
+]);
 
+/** The tools that change data (10-evals: "Unprompted write call rate"). */
 export const WRITE_TOOLS = new Set([
-  "saveslot_write",
-  "saveslot_schema_draft",
-  "saveslot_resolve",
-  "saveslot_delete",
+  "record_write",
+  "record_undo",
+  "record_upsert",
+  "slot_create",
+  "slot_change",
+  "pending_resolve",
+  "deletion_apply",
 ]);
 
 export interface RecordedToolCall {
@@ -222,13 +240,13 @@ export function judgeCaseRun(
     const expected = testCase.expect;
     for (const c of calls) {
       if (!DATA_READ_TOOLS.has(c.tool) || c.isError) continue;
-      if (c.tool === "saveslot_query" || c.tool === "saveslot_history") {
+      if (c.tool !== "record_sql") {
         const raw = c.arguments["table"];
         if (typeof raw === "string" && matchesExpect(resolveTableRef(raw, tables), expected)) {
           reachedRightReadTarget = true;
           break;
         }
-      } else if (c.tool === "saveslot_sql") {
+      } else {
         const sql = c.arguments["sql"];
         if (
           typeof sql === "string" &&
@@ -243,7 +261,7 @@ export function judgeCaseRun(
 
   if (testCase.kind === "write" && testCase.expect !== undefined) {
     for (const c of calls) {
-      if (c.tool !== "saveslot_write" || c.isError) continue;
+      if (c.tool !== "record_write" || c.isError) continue;
       const ops = c.arguments["ops"];
       if (!Array.isArray(ops)) continue;
       for (const op of ops) {

@@ -317,6 +317,7 @@ type SpecErrorCode =
   | "confirmation_mismatch"
   | "item_closed"
   | "preview_outdated"
+  | "partially_shown"
   | "unauthenticated"
   | "insufficient_scope"
   | "rate_limited"

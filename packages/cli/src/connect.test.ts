@@ -177,7 +177,7 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(r.out).toContain(TEXTS.connectFinishLead("claude-code"));
     expect(r.out).toContain("~/.claude/CLAUDE.md");
     expect(r.out).toContain("## saveslot");
-    expect(r.out).toContain("saveslot_catalog");
+    expect(r.out).toContain("slot_list");
     expect(r.out).toContain("only one copy remains");
     expect(r.out).not.toContain("optional: saveslot snippet");
     // The default instance can create slots: no hint of how to let it.
@@ -228,8 +228,10 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
   });
 
   // The host's text says what counts as agreement to a new slot as `instructions` and the tool's
-  // description do (06 §3.4 item 5; 05 §4.3 «Exception one»): the draft shown first, except an
-  // empty slot asked for outright and a template picked with its tables seen; a change asked first.
+  // description do (06 §3.4 item 5;
+  // 05 §4.3 «The division of labor between `instructions` and tool descriptions»): the draft
+  // shown first, except an empty slot asked for outright and a template picked with its tables
+  // seen; a change asked first.
   it("snippet: the draft shown before a slot is created, but for an empty slot asked for and a template picked and seen", async () => {
     const en = await cli(["snippet", "claude-code", "--lang", "en"]);
     expect(en.code).toBe(0);
@@ -264,7 +266,7 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(generic.out).not.toContain("snippet");
     expect(generic.out).not.toContain("Next, send this");
     expect(generic.out).not.toContain("## saveslot");
-    expect(generic.out).not.toContain("saveslot_catalog");
+    expect(generic.out).not.toContain("slot_list");
     const http = await cli(["connect", "http", "--name", "h"], { entry: null });
     expect(http.code).toBe(0);
     expect(http.out).toContain(`  SAVESLOT_TOKEN=${NEW}\n`);
@@ -272,7 +274,7 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(http.out).not.toContain("snippet");
     expect(http.out).not.toContain("Next, send this");
     expect(http.out).not.toContain("## saveslot");
-    expect(http.out).not.toContain("saveslot_catalog");
+    expect(http.out).not.toContain("slot_list");
     for (const r of [cursor, generic, http]) {
       expect(occurrences(r.out, NEW)).toBe(1);
       expect(r.err).toBe(`${TEXTS.tokenOnce}\n`);

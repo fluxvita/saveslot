@@ -18,6 +18,7 @@ export const HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   schema_incompatible: 409,
   draft_outdated: 409,
   confirmation_mismatch: 409,
+  partially_shown: 409,
   item_closed: 409,
   preview_outdated: 409,
   handle_expired: 410,

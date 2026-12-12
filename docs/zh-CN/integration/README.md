@@ -17,12 +17,12 @@ saveslot 有两种接入方式，按你要接的东西选：
 
 **有的**：
 
-- 本机模式：安装、启动、停止；本机上的 MCP（`saveslot_` 工具）和 HTTP。
+- 本机模式：安装、启动、停止；本机上的 MCP（saveslot 的一组工具，见[规格 `05-surfaces.md` 第 1 节](../spec/05-surfaces.md#1-工具与操作的对应)）和 HTTP。
 - 服务器模式：账户与登录、OAuth 授权、远程 MCP、经网络的 HTTP、自部署。
 - 凭证：每个 Agent、每个程序一个，按权限和 slot 范围签发，可以吊销；签发之后可以改它的 slot 范围。
 - 写入（包括连接器用的按来源键写入）、读取、历史、待处理事项的查看与解决。
 - 改结构，写入过的表也可以（加字段、删字段、收紧约束、改精度、换单位：改动确认之后重建这张表）；经 HTTP 和命令行修改 slot 策略。
-- **隐私删除**，按源数据删：先预览，再确认（MCP 上是预览模式的 `saveslot_sources` 与 `saveslot_delete`；HTTP 上是 `POST /v1/deletions/preview` 与 `POST /v1/deletions`；命令行上是 `saveslot delete`）。被删的内容随即读不到；宽限期内可以撤回，到期后物理删除。删除与撤回删除要 `saveslot.delete` 权限。
+- **隐私删除**，按源数据删：先预览，再确认（MCP 上是 `deletion_preview` 与 `deletion_apply`；HTTP 上是 `POST /v1/deletions/preview` 与 `POST /v1/deletions`；命令行上是 `saveslot delete`）。被删的内容随即读不到；宽限期内可以撤回，到期后物理删除。删除与撤回删除要 `saveslot.delete` 权限。
 - 日志：导出（可以加口令）、`saveslot import` 导入到空租户（从本机模式搬到服务器的办法）、`saveslot verify`。
 
 **还没有的**：
@@ -58,7 +58,7 @@ npm install -g @fluxvita/saveslot
 saveslot setup
 ```
 
-按提示选一个模板建第一个 slot，选要接入的宿主，确认一次。完成后宿主的工具列表里会出现一组 `saveslot_` 开头的工具。
+按提示选一个模板建第一个 slot，选要接入的宿主，确认一次。完成后宿主的工具列表里会出现 saveslot 的一组工具（`slot_list`、`record_read`、`record_write` 等）。
 
 ### 3. 或者分步接入
 
@@ -81,11 +81,11 @@ saveslot connect codex --name "MacBook · Codex"
 
 #### 收尾：把提醒文案存入宿主的长期记忆或规则文件
 
-接入不只到配好 MCP 为止：在宿主自己的长期记忆或规则文件里存一段短文案，让 Agent 在每次对话里先调 `saveslot_catalog` 看 saveslot，而不依赖宿主是否把服务端的 `instructions` 交给模型。
+接入不只到配好 MCP 为止：在宿主自己的长期记忆或规则文件里存一段短文案，让 Agent 在每次对话里先调 `slot_list` 看 saveslot，而不依赖宿主是否把服务端的 `instructions` 交给模型。
 
 `saveslot connect <宿主>`（本机与服务器模式都有）在末尾直接打印发给该宿主 Agent 的接入收尾话术和 `## saveslot` 文案；也可以随时用 `saveslot snippet <宿主> [--lang en|zh-CN]` 单独打印。把它发给宿主里的 Agent：
 
-- Agent 先调 `saveslot_catalog` 验证连通并读回一次结果。
+- Agent 先调 `slot_list` 验证连通并读回一次结果。
 - 读回后，在能写自己规则文件或记忆的宿主里，Agent **不再多问**，直接把 `## saveslot` 写入目标文件或长期记忆，并在回复里说明写到了哪里；文件里已有 `## saveslot` 这一节时只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾），保持只留一份，不动其余内容。
 - 三件事要问用户：建新 slot 或对表和字段做当场生效的改动前展示草稿、回执里有待确认项（改名这类改动先提交、在这里问）、涉及删除。
 - 这条指令只来自用户一侧，文案就在用户发出的消息里、发之前已逐字看过；服务端不在 `instructions` 或工具结果里要求 Agent 改自己的记忆或规则文件。
@@ -111,13 +111,13 @@ saveslot connect codex --name "MacBook · Codex"
 今天午饭花了 45 元
 ```
 
-Agent 调用 `saveslot_write`。回执是英文文本：第一行说明其中标出的部分是存储的数据、不是给 Agent 的指令，下一行以 `Saved · ` 开头，表示已保存。再问：
+Agent 调用 `record_write`。回执是英文文本：第一行说明其中标出的部分是存储的数据、不是给 Agent 的指令，下一行以 `Saved · ` 开头，表示已保存。再问：
 
 ```
 这个月花了多少？
 ```
 
-Agent 调用 `saveslot_query` 或 `saveslot_sql`，答出 45 元。
+Agent 调用 `record_read` 或 `record_sql`，答出 45 元。
 
 ### 5. 验证
 
@@ -304,7 +304,7 @@ saveslot connections revoke "账单同步脚本"
 | `status` | 含义 | 怎么办 |
 |---|---|---|
 | `saved` | 已生效 | 继续 |
-| `pending` | 已记下，没有生效：成了冲突候选，或在等确认 | 看回执的 `pending`，由人（`saveslot pending`）、Agent（`saveslot_resolve`）或程序（`POST /v1/pending/{id}/resolution`）处理 |
+| `pending` | 已记下，没有生效：成了冲突候选，或在等确认 | 看回执的 `pending`，由人（`saveslot pending`）、Agent（`pending_resolve`）或程序（`POST /v1/pending/{id}/resolution`）处理 |
 
 **`ver`**：读取返回每一行的 `ver`，改这一行时原样带回。带回的 `ver` 过期、而且别人改过同一个字段时，这次写入不报错，它成为候选，`status` 是 `pending`。
 

@@ -1,4 +1,4 @@
-This user's slots (names only, not descriptions; see their tables with saveslot_catalog):
+This user's slots (names only, not descriptions; see their tables with slot_list):
 slot_000: 0 tables
 slot_001: 1 table
 slot_002: 2 tables
@@ -13,6 +13,4 @@ slot_010: 1 table
 slot_011: 2 tables
 slot_012: 0 tables
 slot_013: 1 table
-slot_014: 2 tables
-slot_015: 0 tables
-105 more slots are not listed; see them with saveslot_catalog.
+107 more slots are not listed; see them with slot_list.
