@@ -8,6 +8,7 @@ import type {
   CompiledDerivedTable,
   CompiledLinkedTable,
   CompiledTable,
+  SlotId,
   TenantId,
 } from "@fluxvita/saveslot-contract-core";
 import { readBufferOf } from "../audit/index.ts";
@@ -19,6 +20,7 @@ import {
 } from "../linked/index.ts";
 import {
   type AsOfResult,
+  analyzeSqlInTx,
   type CatalogResult,
   type CatalogTablesResult,
   type ChangesResult,
@@ -32,6 +34,7 @@ import {
   LinkedRowShape,
   type LinkedSqlFetch,
   type LinkedSqlRef,
+  lastExecutedDeletionInTx,
   linkedRange,
   type NamedTable,
   type PendingReadResult,
@@ -49,6 +52,7 @@ import {
   type SlotPolicy,
   type SourcesResult,
   SQL_TIMEOUT_MS,
+  type SqlNames,
   type SqlReadResult,
   sourcesInTx,
   sqlInTx,
@@ -876,4 +880,28 @@ export async function sql(
   );
   await keepRead(store, entry);
   return result;
+}
+
+/**
+ * SQL analysis (02-architecture §4, `analyzeSql`): the table and field IDs one restricted
+ * statement resolves to, for what `ctx` sees; not executed, no read recorded. Refused as `sql`
+ * refuses the statement. For the service only: it is no contract operation.
+ */
+export async function analyzeSql(
+  store: TenantStore,
+  ctx: OpsContext,
+  input: { readonly sql: string; readonly paramCount: number },
+): Promise<SqlNames> {
+  return store.read((tx) => analyzeSqlInTx(tx, { ...input, visibility: ctx.visibility }));
+}
+
+/**
+ * The latest executed deletion of `slot` (02-architecture §4, `lastExecutedDeletion`): its
+ * tombstone's `seq`, or undefined. For the service only: it is no contract operation.
+ */
+export async function lastExecutedDeletion(
+  store: TenantStore,
+  slot: SlotId,
+): Promise<number | undefined> {
+  return store.read((tx) => lastExecutedDeletionInTx(tx, slot));
 }
