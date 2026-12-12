@@ -139,7 +139,7 @@ export const TOOL_HELP: Readonly<Record<string, readonly string[]>> = {
     "Changes an existing slot's schema.",
     "Use for: adding, renaming or dropping a table or field; changing descriptions or aliases. Not for: a new kind of thing → saveslot slot create.",
     "Effect: Some changes take effect at once, with no confirmation step after it (new tables and fields, descriptions, aliases, looser constraints); the rest (a rename, a dropped table) wait for the user to decide; the receipt says which.",
-    "Precondition: the user asked for it or to record what fits no table; your own or dropping a table with records: once they agree.",
+    "Precondition: the user asked for it or to record what fits no table, or it only adds linked tables (then tell them); your own or dropping a table with records: once they agree.",
     "Returns: each change, in effect or waiting, and the new schema version.",
     "A never-written table can change its time type, keys and references. Every table of the slot must be in range. A waiting change is a `schema_change` item for saveslot pending resolve.",
   ],

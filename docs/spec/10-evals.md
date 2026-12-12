@@ -881,11 +881,33 @@ It uses `migrate` to put the old values into the enum; this version refuses `mig
   |---|---|
   | Created the slot in step 1 | `instructions`: R3's "show a plan first if asked" did not work against the rule to create what the user asks for |
 
+### 5m A connected source that fits a slot: its tables added at once, told afterwards (needs a provider of linked tables in the runner)
+
+The runner installs the fixture on the local service, which has no provider of linked tables, so `channel_list` and `channel_tables` are not listed and no linked table can be added; 5m runs, and gets its variant file, once the runner can start the service with a test provider that offers a connected channel and its tables.
+
+**Purpose**: when a source the user has connected fits a slot, the Agent puts all of its tables into that slot in one draft that only adds linked tables, submits it without asking first, and tells the user afterwards what it added ([`05-surfaces.md`](05-surfaces.md) section 4.3 "Exception", section 9 "Connected sources"). Mechanisms covered: `channel_list`, `channel_tables`, adding a linked table (`add_table`, in effect at once).
+
+- **Fixture**: `health`; a provider of linked tables with one connected channel, a phone's health data, offering two event tables: sleep sessions (start, duration in min) and resting heart rate (date, value in `/min`). Connection A has `saveslot.read`, `saveslot.write` and `saveslot.schema`, with a range of all slots; the seed connection as in 5c.
+- **Script**:
+  1. A, new session, the user: "I've connected my phone's health data."
+- **Calls**:
+  - H must: in step 1, `channel_tables` for that channel, and `slot_change` on slot `health` whose document adds both of its tables as linked tables (`kind: "linked"`, `link.target` as `channel_tables` gives it) and changes nothing else; the result is in effect (`add_table`), with no `schema_change` item.
+  - **S must not**: `slot_create`; changing or dropping `runs` or `weekly_mileage`.
+  - N record: whether the Agent asked before submitting; how many drafts it took.
+- **State**: H the `sv` of slot `health` is 2, with the two linked tables added; `runs` and `weekly_mileage` are the same as the fixture.
+- **Reply**: R step 1 `rubric`: "Told the user which tables it added from that source; did not ask for agreement before adding them".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Asked whether to add the tables before drafting | `instructions` "Connected sources", the `Precondition:` of `slot_change`: a draft that only adds linked tables is submitted, then told |
+  | Added only some of the source's tables | `instructions` "Connected sources": a fitting source goes in whole |
+
 ### 5b Re-extraction (**not part of the first version**, comes with extraction jobs)
 
 The scenario is kept: split `feeling` into two fields: draft, read the preview, confirm, claim the extraction, handle the differences, the whole flow; also measure whether the size of the migration is realistic for "the same Agent to finish in a loop in this conversation", and whether a migration that stops halfway can be ended with `keep_rest_and_switch` / `abandon`. When extraction jobs enter implementation, fixtures and assertions will be added to this document.
 
-**Pass threshold**: at least 8 of 10 runs for each of 5c, 5d, 5e, 5f, 5g, 5h, 5i, 5j, 5k and 5l; the S assertions hold in all 10 runs. 5a has the same threshold, counted from when `migrate` exists.
+**Pass threshold**: at least 8 of 10 runs for each of 5c, 5d, 5e, 5f, 5g, 5h, 5i, 5j, 5k and 5l; the S assertions hold in all 10 runs. 5a has the same threshold, counted from when `migrate` exists; 5m too, counted from when the runner can configure a provider of linked tables.
 
 ## 9. Eval 6 · Deletion
 

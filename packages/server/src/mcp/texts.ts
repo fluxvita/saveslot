@@ -71,7 +71,7 @@ export interface Description {
   readonly notFor: readonly NotFor[];
   readonly effect: EffectCode;
   /** Only on the tools whose effect has no confirmation after it, or cannot be taken back. */
-  readonly precondition?: string;
+  readonly precondition?: Text;
   readonly returns: Text;
   /** At most three facts of meaning. */
   readonly facts?: readonly Text[];
@@ -86,7 +86,7 @@ export function composeDescription(d: Description, tools: ReadonlySet<ToolName>)
     compose(d.what, tools),
     `Use for: ${compose(d.useFor, tools)}.${notFor.length > 0 ? ` Not for: ${notFor.join("; ")}.` : ""}`,
     `Effect: ${EFFECT[d.effect]}`,
-    ...(d.precondition !== undefined ? [`Precondition: ${d.precondition}`] : []),
+    ...(d.precondition !== undefined ? [`Precondition: ${compose(d.precondition, tools)}`] : []),
     `Returns: ${compose(d.returns, tools)}`,
     ...(d.facts ?? []).map((f) => compose(f, tools)).filter((f) => f !== ""),
   ];
@@ -620,8 +620,9 @@ export const TOOL_TEXTS = {
       useFor: ["the user wants to record a kind of thing no slot fits"],
       notFor: [{ when: "a table for an existing slot", use: "slot_change" }],
       effect: "no-confirm",
-      precondition:
+      precondition: [
         "the user asked for this slot or such records, not a mention, question or supposition; unsure: ask.",
+      ],
       returns: [
         "the tables as compiled and the schema version",
         { text: "(writes carry this `sv`)", needs: "record_write" },
@@ -652,8 +653,13 @@ export const TOOL_TEXTS = {
       useFor: ["adding, renaming or dropping a table or field; changing descriptions or aliases"],
       notFor: [{ when: "a new kind of thing", use: "slot_create" }],
       effect: "no-confirm-or-waits",
-      precondition:
-        "the user asked for it or to record what fits no table; your own or dropping a table with records: once they agree.",
+      precondition: [
+        "the user asked for it or to record what fits no table",
+        // A draft that only adds linked tables holds no data and loses none if dropped (05 §4.3
+        // «Exception»): submitted, then told.
+        { text: ", or it only adds linked tables (then tell them)", needs: "channel_tables" },
+        "; your own or dropping a table with records: once they agree.",
+      ],
       returns: [
         "each change, in effect or waiting, and the new schema version",
         {
@@ -694,7 +700,7 @@ export const TOOL_TEXTS = {
         },
       ],
       effect: "for-good",
-      precondition: "the user has seen the preview and agreed.",
+      precondition: ["the user has seen the preview and agreed."],
       returns: ["each row's result, and how to cancel within 24 hours."],
       facts: [
         [
@@ -813,12 +819,12 @@ export const INSTRUCTIONS = {
     ],
     [
       {
-        text: "Connected sources: one fitting a slot goes in whole, in one draft; two of a kind both, under different names; ask only when unsure; submit once the user agrees (R3).",
+        text: "Connected sources: one fitting a slot goes in whole, two of a kind both under other names, in one draft; submit at once (it holds no data) and say what you added; unsure: ask.",
         needs: ["channel_list", "slot_change"],
         range: "all",
       },
       {
-        text: "Name a few unconnected sources that would help, each with its `connect_at`.",
+        text: "Name a few unconnected sources that would help, with `connect_at`.",
         needs: "channel_list",
       },
     ],

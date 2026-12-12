@@ -551,6 +551,26 @@ describe("what the user asks for is done and told after; what is asked first (05
     );
   });
 
+  it("a draft that only adds linked tables is submitted at once and told after, where a provider of linked tables is configured (05 §4.3 «Exception», 10-evals 5m)", () => {
+    const listed = tools("defaultLinked");
+    const tool = toolsFor(
+      {
+        kind: "connection",
+        actor: `ci_${"0".repeat(26)}`,
+        scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
+        visibility: { kind: "all" },
+      },
+      { linked: true },
+    ).find((t) => t.name === "slot_change");
+    expect(tool).toBeDefined();
+    expect(tool === undefined ? "" : describeTool(tool, listed).description).toContain(
+      "Precondition: the user asked for it or to record what fits no table, or it only adds linked tables (then tell them); your own or dropping a table with records: once they agree.",
+    );
+    expect(instructionsFor(listed, TWO, { scoped: false })).toContain(
+      "in one draft; submit at once (it holds no data) and say what you added; unsure: ask.",
+    );
+  });
+
   it("a user with no slots is told the same in the line that stands in for the list", () => {
     const text = instructionsFor(tools("readSchema"), [], { scoped: false });
     expect(text).toContain(
