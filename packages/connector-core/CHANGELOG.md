@@ -1,5 +1,20 @@
 # @fluxvita/saveslot-connector-core
 
+## 0.4.0
+
+### Minor Changes
+
+- 24224c6: A subscription no longer takes away a row the user corrected when the source deletes the record. A sync after the correction answers with a version that already has the correction in it, and so does a subscription made again into the same table, from its first write; the deletion used to be revoked at that version, so the service saw nothing to ask the user about. Now connector-core reads the row's history before revoking it: if anyone but a sync (the subscription, or an earlier one of the account's) changed the row, it revokes at the version just before the first such change, and the revoke waits for the user as documented. A subscription made by an earlier build, with no connection recorded, revokes as before.
+  
+  A record the source deletes and makes again under the same key before the next sync (in one write, or while the service cannot be reached) no longer leaves the deleted record's values in the slot's row. The sync revokes the deleted record's row, as it does when a sync runs in between, instead of writing the new record over it.
+  
+  `migrate()` moves the database to layout version 7, which records when each record was made and the service connections the account's subscriptions wrote with (kept after a subscription is gone, removed with the account); it rewrites no record. This is one way: after it, the `migrate()` of a 0.3 build refuses the database, so going back to 0.3 means putting back a backup taken before the upgrade. Stop every process of an earlier build before the upgrade: unlike layout version 4, nothing makes them fail after it, so one left running keeps writing and syncing without what layout version 7 records, and the records and deletions it handles go back to the earlier behaviour.
+
+### Patch Changes
+
+- d93bac3: Moving a database from sealed records to records in the clear (layout version 4) is faster. `migrate()` writes the records it opened back 500 to a statement instead of one a statement, so the step no longer takes a round trip to the database for every record. On a local PostgreSQL 18, 200,000 records take 4.7 s instead of 14.0 s; on a database across a network the gain is larger, since the round trips were most of the time. It is still one transaction, done whole or not at all, and what it writes is the same.
+- fc17672: A deletion whose row's history the service will not give because of the row (`not_found` or `invalid_argument` naming the row) no longer holds back the whole batch and the subscription at that record. The record is set aside with the service's reason, as a record the slot refuses is, and the other records of the batch go on; it is not revoked at the version the last sync wrote, which could take a corrected row away. Such a record is not tried again. Any other refusal of the read, a service that cannot be reached, or a refused connection still stops the sync, which is tried again.
+
 ## 0.3.0
 
 ### Minor Changes
