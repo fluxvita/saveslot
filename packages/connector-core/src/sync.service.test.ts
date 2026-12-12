@@ -433,6 +433,29 @@ describe("subscribing", () => {
     expect(await core.subscriptions("acc_ada")).toEqual([]);
   });
 
+  it("refuses a state table of the same name, which has no source key", async () => {
+    // A deletion's history read on a state table is refused as the row's own: subscribing into one
+    // would set every deletion aside.
+    const { sourceAccount } = await source();
+    const slot = await userSlot([
+      {
+        name: "sleep",
+        kind: "base",
+        description: "Sleep as it is now",
+        time: { type: "state", granularity: "instant" },
+        fields: [
+          { name: "record_id", type: "text", required: true, description: "ID" },
+          { name: "minutes", type: "integer", description: "How long" },
+        ],
+        entity_key: ["record_id"],
+      },
+    ]);
+    await expect(
+      subscribe(sourceAccount, slot, { fields: ["started_at", "minutes"] }),
+    ).rejects.toMatchObject({ status: 409, code: "conflict", extra: { reason: "target_table" } });
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
+  });
+
   it("fills the table with what the source has, skipping records with none of the chosen fields", async () => {
     const { sourceAccount, token } = await source();
     await write(core, token, [
