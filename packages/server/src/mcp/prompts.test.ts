@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { instructionsFor, SLOT_LIST_MAX, slotList } from "./instructions.ts";
 import type { ToolName } from "./names.ts";
 import { type PromptCaller, promptGet, promptList, WHAT_MAX } from "./prompts.ts";
+import { SCHEMA_DRAFT } from "./texts.ts";
 import { toolsFor } from "./tools.ts";
 
 /**
@@ -468,6 +469,49 @@ describe("the slot list: the user's own slots before those a connection created"
     expect(lines.slice(0, 2)).toEqual(["diet: 1 table", "ledger: 1 table"]);
     expect(lines.at(-1)).toMatch(/^\d+ more slots are not listed/);
     expect(Array.from(list).length).toBeLessThanOrEqual(SLOT_LIST_MAX);
+  });
+});
+
+describe("what counts as the user's agreement to a new slot (05 §4.3 «Exception one», 10-evals 5f, 5g, 5h)", () => {
+  const readAndSchema = new Set<ToolName>([...TOOLSETS.readOnly, "saveslot_schema_draft"]);
+  const EMPTY =
+    "When they ask outright for an empty slot, or picked a template and saw its tables, that is their agreement: create it and say what you made.";
+  const DRAFT = "A template you chose or they only named is a draft.";
+
+  it("an empty slot the user asked for, and a template they picked and saw the tables of, are created without asking again; any other draft is shown first", () => {
+    for (const slots of [TWO, []]) {
+      const text = instructionsFor(readAndSchema, slots, { scoped: false });
+      // The two cases and the gate that stays, in one paragraph and in this order.
+      const gate = text.indexOf("submit it with saveslot_schema_draft only after they agree");
+      expect(gate).toBeGreaterThan(-1);
+      expect(text.indexOf(EMPTY)).toBeGreaterThan(gate);
+      expect(text.indexOf(DRAFT)).toBeGreaterThan(text.indexOf(EMPTY));
+    }
+  });
+
+  it("the narrowing is only for creating a slot: the sentence on changing a slot still asks first", () => {
+    const text = instructionsFor(readAndSchema, TWO, { scoped: false });
+    expect(text).toContain(
+      "Submit a slot change that takes effect at once (such as a new table) only after the user agrees.",
+    );
+  });
+
+  it("the description keeps the requirement to show the draft first, and names the two cases and what is not one of them", () => {
+    const description = SCHEMA_DRAFT.description.join("\n");
+    expect(description).toContain("and call it only after they agree");
+    expect(description).toContain(
+      "an empty slot the user asked for outright, and a template the user picked and was shown the tables of where they picked it",
+    );
+    expect(description).toContain(
+      "A draft you wrote, a template you chose or inferred, a template the user only named, and a change to an existing slot are not those cases.",
+    );
+  });
+
+  it("a user with no slots is told the same in the line that stands in for the list", () => {
+    const text = instructionsFor(readAndSchema, [], { scoped: false });
+    expect(text).toContain(
+      "An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.",
+    );
   });
 });
 
