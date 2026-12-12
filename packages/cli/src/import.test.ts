@@ -377,10 +377,10 @@ describe("import: the service's refusals", () => {
 });
 
 describe("import: a refusal that says what to do instead", () => {
-  it("a placeholder export: the reason and both ways out printed, as the service gave them", async () => {
+  it("placeholders of a deletion the file later cancels: the reason and both ways out printed, as the service gave them", async () => {
     // The words the service passes on from the kernel for this refusal (04-contract §9).
     const message =
-      "the export holds a deletion in its grace period as placeholders, which this version cannot import: export again once the deletion has been carried out, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)";
+      "the export holds placeholders of a deletion it later cancels, so the content they stand for is not in it: export again from before this deletion was confirmed, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)";
     answer = (res) =>
       json(res, 422, {
         error: {
@@ -394,8 +394,8 @@ describe("import: a refusal that says what to do instead", () => {
     const r = await cli([file(exportText({ events: 1 })), "--yes"]);
     expect(r.code).toBe(5);
     expect(r.err).toContain("import_rejected (replay_failed)");
-    expect(r.err).toContain("a deletion in its grace period as placeholders");
-    expect(r.err).toContain("export again once the deletion has been carried out");
+    expect(r.err).toContain("placeholders of a deletion it later cancels");
+    expect(r.err).toContain("export again from before this deletion was confirmed");
     expect(r.err).toContain("--include-pending-deletion");
   });
 });

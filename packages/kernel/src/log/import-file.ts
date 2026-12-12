@@ -400,10 +400,10 @@ export class ExportFileReader {
    *   tombstone lists it;
    * - a deletion by source is judged by its blocks: one any block of whose positions is a
    *   placeholder needs one, unless its tombstone is in the file (it would have two); one cancelled
-   *   in the file is refused (`incomplete`, at its confirmation), the content its placeholders
-   *   stand for never coming, unless every one of those blocks is listed by another deletion that
-   *   leaves a tombstone (one executed in the file, or one needing a tombstone here), or held by a
-   *   whole slot's that does; a cancelled one needs none;
+   *   in the file is refused (`replay_failed`, kind `pending_deletion_placeholder`, at its
+   *   confirmation), the content its placeholders stand for never coming, unless every one of
+   *   those blocks is listed by another deletion that leaves a tombstone (one executed in the file,
+   *   or one needing a tombstone here); a cancelled one needs none;
    * - every whole slot's deletion listed as pending that the file neither executes nor cancels.
    * A whole slot's deletion here stops the import at its event (step ③): its tombstone is not in
    * this version.
@@ -430,10 +430,9 @@ export class ExportFileReader {
     const leaving = bySource.filter(
       (d) => !this.cancelled.has(d.deletion) || this.sourceExecuted.has(d.deletion),
     );
+    // A block of a slot deleted whole is not checked here: a deletion by source in a slot
+    // `slot_deletions` lists is left out of `bySource` above, and that slot's tombstone lists it.
     const covered = (d: (typeof bySource)[number], block: string) => {
-      const seq = Number(block.slice(0, block.indexOf("/")));
-      if (d.slot !== undefined && ((goneUpto.get(d.slot) ?? 0) >= seq || pendingSlots.has(d.slot)))
-        return true;
       return (
         leaving.some((x) => x !== d && x.listed.has(block)) ||
         [...this.sourceConfirmed.values()].some(
