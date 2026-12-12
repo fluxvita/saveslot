@@ -942,6 +942,9 @@ export async function analyzeSqlInTx(
   }));
   const checked = checkSql({
     sql: input.sql,
+    // Only their number: `checkSql` types a parameter by where it is used, never by its value
+    // (`SqlInput.params`), so `null`s bind as the caller's values will. Were it ever to type one by
+    // its value, the analysis could differ from a real call.
     params: Array.from({ length: input.paramCount }, () => null),
     slots,
     context: "S",
