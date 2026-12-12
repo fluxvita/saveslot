@@ -122,7 +122,10 @@ export const applyPatch = (spec: unknown, patch: unknown): PatchResult => {
     const hasValue = Object.hasOwn(op, "value");
     if (typeof op["op"] !== "string" || !OPS.has(op["op"]) || path === undefined)
       return fail(at, "malformed");
-    if ((op["op"] === "move") !== (from !== undefined)) return fail(at, "malformed");
+    // `from` belongs to `move` alone, and there is a pointer (04-contract §18 «Writes»).
+    const hasFrom = Object.hasOwn(op, "from");
+    if ((op["op"] === "move") !== hasFrom || (hasFrom && from === undefined))
+      return fail(at, "malformed");
     if ((op["op"] === "test" || op["op"] === "add" || op["op"] === "replace") !== hasValue)
       return fail(at, "malformed");
     // A value nested deeper than a Spec can be (01-spec-format «Top level»), before it is copied
