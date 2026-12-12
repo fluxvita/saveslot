@@ -30,8 +30,17 @@ function shownAt(s: TargetState, field: FieldId, from: string): FieldValue | typ
   if (s.presence !== "live") return GAP;
   return (s.fields[field]?.value ?? null) as FieldValue;
 }
-const same = (a: FieldValue | typeof GAP, b: FieldValue | typeof GAP): boolean =>
-  a === GAP || b === GAP ? a === b : sameValue(a, b);
+/**
+ * Whether a field's shown value is the same: an empty field and no value there (the row or entity
+ * not there) are, for a field (09-references «Conflict criteria», "The interval of L": where the
+ * event changed the value on the unit; a change of existence is the existence unit's, and makes
+ * the entity changed, `changedEntity`).
+ */
+const same = (a: FieldValue | typeof GAP, b: FieldValue | typeof GAP): boolean => {
+  const x = a === GAP ? null : a;
+  const y = b === GAP ? null : b;
+  return sameValue(x, y);
+};
 
 /** Where each field's shown value differs between two states of one row (a deletion event's L). */
 function changedRegions(
