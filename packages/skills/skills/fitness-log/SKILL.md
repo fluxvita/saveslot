@@ -51,7 +51,8 @@ the table, nothing is copied, and nobody writes to them.
 
 - When `saveslot_channels` is among your tools, call it as you set up the Slot, and again whenever
   the person says they connected something. It lists the sources they connected and the tables
-  each gives, with each table's `target`.
+  each gives, by name only. Then call it again with each suitable source's `channel`: that lists
+  the source's tables with each one's `target`, which is what goes in the `link`, not the name.
 - Add every table of a connected source that fits this Slot, in one `saveslot_schema_draft`: for
   each, a `name`, `kind: "linked"`, a `description` and its `link`, no `time` or `fields`. The
   `link` is `{"provider": "channels", "target": "<the table's target, exactly as listed>"}`: the
