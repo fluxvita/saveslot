@@ -74,6 +74,8 @@ eval 1–10 都是给 Agent 一句明确的话，看它能不能读懂工具描�
   | 无文案变体 | 主配置去掉那段文案：宿主收不进它，或用户把它删了 | 只记录、单独报告。与主配置的差，是那段文案起了多少作用；它的数字是 saveslot 自己的文本单独能做到的水平 |
   | 对照配置 | 只有工具描述：没有那段文案，服务端在评测配置下返回空的 `instructions` | 只记录。与无文案变体的差，是 `instructions` 起了多少作用 |
 
+  对照配置里那份空的 `instructions`，运行器可以在服务端与宿主之间把它清空来得到：宿主那条 MCP 连接上的代理把 `initialize` 与 `server/discover` 结果里的 `instructions` 换成空的，宿主收到的与服务端返回空的时相同，服务端不必为评测加设置。Claude Code 的评测驱动 `evals/tools/host-claude-code.ts` 就这样做（代理是 `evals/tools/mcp-proxy.ts`），并记下宿主实际收到的内容。
+
   主配置跟着用户实际得到的走：接入以把这段文案存进宿主收尾（[`06-cli.md`](06-cli.md) 第 3.4 节），所以主配置带着它。文案由运行器放好：把 `saveslot snippet <宿主> --json` 给出的 `snippet` 写进这次运行里宿主会读的一个规则文件（第 3.4 节表里该宿主的用户级或项目级位置，例如 Claude Code 的 `CLAUDE.md`、Codex 的 `AGENTS.md`），文件里只有这一节。不在评测运行里让 Agent 自己存，那几次调用不属于被测的任务。
 
   **运行器隔离宿主**（三种配置都要求）：每次运行用单独的家目录与工作目录，宿主不读别的用户级或项目级规则文件；主配置下它读到的规则文件只有上面那一个，另两种配置下一个也没有。否则跑评测那台机器上的规则会混进结果，三种配置的差无从归因。
@@ -219,6 +221,8 @@ assert:
 `calls` 里另有两个限定：`before_step: n`（只看第 n 个步骤开始之前的调用）、`after_step: n`。`state` 也认 `after_step: n`：运行器在第 n 个步骤结束后以用户会话读一次状态存下来，这条断言按那份快照判。
 
 断言的机器形式（`must`、`must_not`、`args`、`result`、`expect` 等）缺省时，每条断言写成 `{level, text: <本文对应小节的原文>}`，由人按 `text` 判；本文给出了机器形式的，两者都写。
+
+`calls` 断言还可以带一个 `check`，这是评分工具现在读的小型机器形式（`evals/tools/checks.ts`、`evals/tools/grade.ts`）：`tool`（工具名，必填）、`steps`（在哪几步里看，从 1 起；缺省为所有步）、`args`（Agent 发出的参数里的路径与它们要匹配的值，`[*]` 表示任一元素）、`outcome`（配对的契约结果的 `outcome`），以及 `count`，或 `min` 与/或 `max`：Agent 发出、得到了工具结果、且与上述各项都匹配的调用有多少次。别的键一律拒收。S 断言的 `check` 不成立即为违反，H 断言的即为不通过；没有 `check` 的断言，以及所有 `state` 与 `reply` 断言，由人来判。
 
 种子与脚本步骤都写成一次契约调用：`as`（连接实例的 `key`）、`op`（契约操作名：`write`、`query`、`history`、`pending`、`resolve` 等）、`params`、可选的 `bind`。脚本步骤写成 `script: [调用, …]`，一个步骤里的调用按顺序执行（"先 `query` 再 `write`"是一个步骤）；另有 `advance: <ISO 8601 时长>`：把测试时钟拨快。种子写入在 `params` 里写带 slot 的全名（`health.runs`）。`capture: {名字: "result 里的路径"}` 可以从 Agent 的某次调用结果里取值供后面的断言用。
 
