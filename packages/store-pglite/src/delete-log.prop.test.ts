@@ -3794,6 +3794,67 @@ describe("fixed histories through the delete operation's entry", () => {
     ]);
   });
 
+  it("an earlier deletion turned a write-back into a revoke, a later one leaves it as it is: the later deletion applies, the revoke kept (state table)", async () => {
+    // The history of the case above, then f3 = x over 11-06..11-07 with the current version (#9).
+    // Deleting #3's source restates #8's write-back as a revoke; deleting #9's source then touches
+    // the entity (its f3) and does not restate that write-back: applying it reads the write-back as
+    // the earlier restatement left it, a revoke, not as written.
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "1", "2026-11-01"),
+        { kind: "revoke", op: 2, event: 3, seen: 1, ...span("2026-11-03", "2026-11-05") } as Op,
+        sv(3, 2, "5", "2026-11-01", "2026-11-07"),
+        {
+          kind: "undo",
+          op: 4,
+          event: 5,
+          target: 2,
+          includeLater: true,
+          acknowledge: ["overwrite"],
+        } as unknown as Op,
+        sv(5, 2, "3", "2026-11-01", "2026-11-07", { acknowledge: undefined } as Partial<Op>),
+        { kind: "confirm", op: 6, event: 7, target: 42 } as unknown as Op,
+        {
+          kind: "resolve",
+          op: 7,
+          event: 8,
+          decision: "take_candidate",
+          candidates: [52],
+          take: 52,
+          unit: "f2",
+        } as unknown as Op,
+        { kind: "undo", op: 8, event: 9, target: 6, includeLater: false } as unknown as Op,
+        {
+          kind: "write",
+          op: 9,
+          event: 10,
+          seen: 8,
+          ...span("2026-11-06", "2026-11-07"),
+          fields: { f3: { value: "x", sources: ["S9"] } },
+          acknowledge: ["overwrite"],
+        } as unknown as Op,
+      ],
+      deletions: [[3], [9]],
+    });
+    // The later deletion leaves #8's write-back (event 82) as the earlier one restated it.
+    const second = r.done[1]?.seq as number;
+    const restated = await r.store.read(async (tx) =>
+      (
+        await tx.query<{ body: string }>(
+          "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'restated/%'",
+          [second],
+        )
+      ).rows.map((x) => JSON.parse(x.body) as { event: number; existence?: number }),
+    );
+    expect(restated.some((x) => x.event === 82 && x.existence !== undefined)).toBe(false);
+    const cells = await r.store.read((tx) => fromCells(tx, true, ["f2"]));
+    expect(cells.gaps).toEqual([
+      { from: null, to: "2026-11-01" },
+      { from: "2026-11-03", to: "2026-11-05" },
+    ]);
+  });
+
   it("a conflict's cause deleted: its item superseded (event table)", async () => {
     const r = await runFixed({
       schema: EVENT,
