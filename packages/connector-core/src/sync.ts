@@ -220,9 +220,11 @@ interface Refused {
 }
 
 /**
- * Error codes of the service's `v1/history` that are the row's (it is not there for this
- * connection, or not a row of the table), not the sync's: an unknown table, a refused connection
- * or a service that cannot be reached stops the sync as any write's would.
+ * Error codes of the service's `v1/history` that are the row's, when they name the request's `row`:
+ * it is not there for this connection (`not_found`), or not a row id (`invalid_argument`). The same
+ * codes naming anything else (the table, the slot, a cursor) are the sync's, as are an unknown
+ * table, a refused connection and a service that cannot be reached: every deletion would be
+ * refused alike, and one set aside is not tried again, so the sync stops as any write's would.
  */
 const ROW_HISTORY_ERRORS = new Set(["not_found", "invalid_argument"]);
 
@@ -232,6 +234,8 @@ export function historyRefusal(err: unknown): { code: string; message: string } 
   const status = err.extra["upstream_status"];
   if (typeof status !== "number" || status < 400 || status > 499) return undefined;
   if (!ROW_HISTORY_ERRORS.has(err.code)) return undefined;
+  const upstream = isObject(err.extra["upstream"]) ? err.extra["upstream"] : {};
+  if (upstream["param"] !== "row") return undefined;
   return { code: err.code, message: err.message };
 }
 

@@ -144,7 +144,7 @@ const sent: { key: string | null; ops: number }[] = [];
 /** Every revoke the service is sent: its row and the version it is at. */
 const revokes: { row: string; ver: string }[] = [];
 /** Set: the service answers a read of this row's history with this status and error. */
-let historyFails: { row: string; status: number; code: string } | undefined;
+let historyFails: { row: string; status: number; code: string; param?: string } | undefined;
 const toService: typeof fetch = async (input, init) => {
   if (down) throw new Error("the service is unreachable");
   if (init?.method === "POST" && pathOf(input) === "/v1/writes") {
@@ -160,7 +160,7 @@ const toService: typeof fetch = async (input, init) => {
     const body = JSON.parse(String(init.body)) as { row?: string };
     if (body.row === historyFails.row)
       return Response.json(
-        { error: { code: historyFails.code, message: "refused" } },
+        { error: { code: historyFails.code, message: "refused", param: historyFails.param } },
         { status: historyFails.status },
       );
   }
@@ -1286,50 +1286,81 @@ describe("a record the slot refuses", () => {
 });
 
 describe("a deletion whose row's history cannot be read", () => {
-  /** n1 and n2 synced, then both deleted at the source, with n1's history answered as given. */
-  async function deleteBoth(status: number, code: string) {
+  /** n1 and n2 synced, then both deleted at the source, after `before` (given n1's row). */
+  async function deleteBoth(before: (n1row: string) => Promise<void>) {
     const { sourceAccount, token } = await source();
     const slot = await userSlot();
     const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
     await write(core, token, [nightOp("n1", { minutes: 400 }), nightOp("n2", { minutes: 300 })]);
     await core.idle();
     const n1 = (await rowsOf(`${slot}.sleep`)).find((r) => r.values["record_id"] === "n1");
-    historyFails = { row: String(n1?.row), status, code };
+    await before(String(n1?.row));
     await write(core, token, [revokeOp("n1"), revokeOp("n2")]);
     await core.idle();
     return { slot, sub, n1 };
   }
-
-  it("sets that record aside, and the other records of the batch go on", async () => {
-    const { slot, sub, n1 } = await deleteBoth(404, "not_found");
-    // Not revoked at the version the sync holds: the row stays.
-    expect(revokes.map((r) => r.row)).not.toContain(n1?.row);
-    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
-    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
-      behind: 0,
-      skipped: 1,
-      lastError: null,
-    });
-    expect((await core.skipped("acc_ada", sub.id)).map((k) => [k.recordKey, k.code])).toEqual([
-      ['["n1"]', "not_found"],
+  /** n1's row, as the sync holds it, is `row`: the service itself answers a read of its history. */
+  const mappedTo = (row: string) => async () => {
+    await pg.query("update connector_core.row_map set row_id = $1 where record_key = $2", [
+      row,
+      '["n1"]',
     ]);
-  });
+  };
+  /** The service answers a read of n1's history with this status and error. */
+  const answered = (status: number, code: string, param?: string) => async (row: string) => {
+    historyFails = { row, status, code, ...(param === undefined ? {} : { param }) };
+  };
 
-  it("stops the sync when the service fails, and the next sync takes both", async () => {
-    const { slot, sub } = await deleteBoth(503, "unavailable");
-    const at = await position(sub.id);
-    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400", n2: "300" });
-    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
-      behind: 2,
-      skipped: 0,
-      lastError: expect.stringContaining("v1/history"),
+  for (const [name, row, code] of [
+    ["is not there", `r_${"0".repeat(26)}`, "not_found"],
+    ["is not a row id", "r_not_a_row", "invalid_argument"],
+  ] as const) {
+    it(`sets the record aside when its row ${name}, and the other records of the batch go on`, async () => {
+      const { slot, sub } = await deleteBoth(mappedTo(row));
+      // Not revoked at the version the sync holds: n1's row stays, n2's is taken away.
+      expect(revokes.map((r) => r.row)).not.toContain(row);
+      expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+      expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+        behind: 0,
+        skipped: 1,
+        lastError: null,
+      });
+      expect((await core.skipped("acc_ada", sub.id)).map((k) => [k.recordKey, k.code])).toEqual([
+        ['["n1"]', code],
+      ]);
     });
-    historyFails = undefined;
-    await core.catchUp();
-    expect(await position(sub.id)).toBeGreaterThan(at);
-    expect(await minutesOf(`${slot}.sleep`)).toEqual({});
-    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
-  });
+  }
+
+  for (const [name, status, code, param] of [
+    ["the service fails", 503, "unavailable", undefined],
+    ["the row's not_found comes with a 5xx", 500, "not_found", "row"],
+    ["a not_found names the slot, not the row", 404, "not_found", "slot"],
+    [
+      "an invalid_argument names the request's cursor, not the row",
+      400,
+      "invalid_argument",
+      "cursor",
+    ],
+  ] as const) {
+    it(`stops the sync when ${name}, and the next sync takes both`, async () => {
+      const { slot, sub } = await deleteBoth(answered(status, code, param));
+      const at = await position(sub.id);
+      expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400", n2: "300" });
+      expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+        behind: 2,
+        skipped: 0,
+        lastError: expect.stringContaining("v1/history"),
+      });
+      historyFails = undefined;
+      await core.catchUp();
+      expect(await position(sub.id)).toBeGreaterThan(at);
+      expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+      expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+        behind: 0,
+        lastError: null,
+      });
+    });
+  }
 });
 
 describe("forgetting an account with subscriptions", () => {
