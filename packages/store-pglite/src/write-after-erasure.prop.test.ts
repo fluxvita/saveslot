@@ -1536,13 +1536,15 @@ describe("a counterexample, as a fixed case", () => {
     T,
   );
   it(
-    "a write that missed a deletion whose replay judged again an item it saw: refused, pending or carried out",
+    "a write that missed a deletion whose replay judged again an item it saw: judged while pending, refused once carried out",
     async () => {
       // Seed 20261206 of the property: a lunch added (#10); the amount corroborated (#13); the
       // amount updated with #10's version (#16). #10's words deleted (c 19): the replay judges #13
-      // again (it now gives the amount). A write with #16's version missed the confirmation, and
-      // #13, before its version, stands otherwise than written: refused, the deletion pending or
-      // carried out (07-scope-v1 §3.4).
+      // again (it now gives the amount). A write with #16's version missed the confirmation. While
+      // the deletion is pending it is judged on the state the deletion leaves: the deletion changed
+      // the place, not the amount, after its version, so applied (as the reference evaluator has
+      // it). Once it is carried out, this version reads the row as written and refuses a write that
+      // missed it (07-scope-v1 §3.4): more conservative, never less.
       const steps: Step[] = [
         { k: "corroborate", field: 0, by: 0 },
         { k: "update", field: 0, stale: 0, by: 0 },
@@ -1555,7 +1557,7 @@ describe("a counterexample, as a fixed case", () => {
         if (carry) await execute(d.deletion.id);
         return writeWith(a, "v16.0", "amount");
       };
-      expect(await run(false)).toEqual({ error: "internal", reason: "not_implemented" });
+      expect(await run(false)).toEqual({ ops: [{ fields: { amount: "applied+merged" } }] });
       expect(await run(true)).toEqual({ error: "internal", reason: "not_implemented" });
     },
     T,
