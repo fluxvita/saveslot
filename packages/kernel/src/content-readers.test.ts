@@ -260,6 +260,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     // user, tenant, op_sources, positions, a write head's request, revert): no deletion lists them.
     "log/actors.ts": { why: META, readers: { actorsAsOf: 1 } },
     "ops/connection-state.ts": { why: META, readers: { changedConnections: 1 } },
+    "ops/import-event.ts": {
+      why: "whether a confirmation the file holds as placeholders is a whole slot's: its `target` (whose `upto` says so), metadata no deletion lists",
+      readers: { appendImportEvent: 1 },
+    },
     "ops/import-finish.ts": { why: META, readers: { runImport: 1 } },
     "ops/principals.ts": { why: META, readers: { PRINCIPALS: 1 } },
     // The slot's current policy block, written again whole with a new auto_apply.

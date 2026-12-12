@@ -71,8 +71,9 @@ export type UnsupportedFormatKind = "newer_version" | "unrecognized";
 
 /**
  * 04-contract-types §9: what `replay_failed` found, when it is a shape this version knows it
- * refuses. `pending_deletion_placeholder`: the file holds a deletion in its grace period as
- * placeholders (a default export taken then), whose import tombstones are not in this version.
+ * refuses. `pending_deletion_placeholder`: the file holds placeholders it cannot be imported with:
+ * of a whole slot's deletion in its grace period (its import tombstone is not in this version), or
+ * of a deletion the file later cancels (the content they stand for is not in it).
  */
 export type ReplayFailedKind = "pending_deletion_placeholder";
 
@@ -308,6 +309,12 @@ export class ExportFileReader {
   private readonly slotTombstoneBy = new Map<string, Seq>();
   /** The deletions a `deletion.cancelled` of the file names. */
   private readonly cancelled = new Set<string>();
+  /** Deletions by source: each confirmation's deletion and the blocks it lists, by its `seq`. */
+  private readonly sourceConfirmed = new Map<Seq, { deletion: string; listed: Set<string> }>();
+  /** Deletions by source whose tombstone the file holds. */
+  private readonly sourceExecuted = new Set<string>();
+  /** Every placeholder block of the file, by `seq/path`. */
+  private readonly placeholderBlocks = new Set<string>();
   /** This segment's: the whole slots' tombstones (by deletion), the slots it has placeholders of. */
   private segmentTombstones = new Set<string>();
   private segmentPlaceholderSlots = new Set<string>();
@@ -391,9 +398,15 @@ export class ExportFileReader {
    *   event, the content its placeholders stand for never coming;
    * - a deletion by source in a slot `slot_deletions` lists (either kind) needs none: that slot's
    *   tombstone lists it;
-   * - every other placeholder's, and every whole slot's deletion listed as pending that the file
-   *   neither executes nor cancels.
-   * This version adds no tombstone at the import's event: any confirmation here stops the import.
+   * - a deletion by source is judged by its blocks: one any block of whose positions is a
+   *   placeholder needs one, unless its tombstone is in the file (it would have two); one cancelled
+   *   in the file is refused (`incomplete`, at its confirmation), the content its placeholders
+   *   stand for never coming, unless every one of those blocks is listed by another deletion that
+   *   leaves a tombstone (one executed in the file, or one needing a tombstone here), or held by a
+   *   whole slot's that does; a cancelled one needs none;
+   * - every whole slot's deletion listed as pending that the file neither executes nor cancels.
+   * A whole slot's deletion here stops the import at its event (step ③): its tombstone is not in
+   * this version.
    */
   private needTombstones(): Seq[] {
     const out = new Set<Seq>();
@@ -405,13 +418,48 @@ export class ExportFileReader {
     );
     const pendingSlots = new Set<string>(pendingAtEnd.map((e) => e.slot_id));
     const listedSlots = new Set<string>([...this.listed.values()].map((e) => e.slot_id));
+    // Deletions by source, by their blocks (§5.2): each with the placeholders among its positions.
+    const bySource = [...this.sourceConfirmed]
+      .map(([confirmed, d]) => ({
+        confirmed,
+        ...d,
+        held: [...d.listed].filter((b) => this.placeholderBlocks.has(b)),
+        slot: this.confirmationSlot.get(confirmed),
+      }))
+      .filter((d) => d.held.length > 0 && (d.slot === undefined || !listedSlots.has(d.slot)));
+    const leaving = bySource.filter(
+      (d) => !this.cancelled.has(d.deletion) || this.sourceExecuted.has(d.deletion),
+    );
+    const covered = (d: (typeof bySource)[number], block: string) => {
+      const seq = Number(block.slice(0, block.indexOf("/")));
+      if (d.slot !== undefined && ((goneUpto.get(d.slot) ?? 0) >= seq || pendingSlots.has(d.slot)))
+        return true;
+      return (
+        leaving.some((x) => x !== d && x.listed.has(block)) ||
+        [...this.sourceConfirmed.values()].some(
+          (x) =>
+            x.deletion !== d.deletion && this.sourceExecuted.has(x.deletion) && x.listed.has(block),
+        )
+      );
+    };
+    for (const d of bySource) {
+      if (this.sourceExecuted.has(d.deletion)) continue;
+      if (this.cancelled.has(d.deletion)) {
+        if (d.held.every((b) => covered(d, b))) continue;
+        // As for any placeholder this version cannot import (04-contract `import_rejected`): the
+        // file is whole, but the content the placeholders stand for is not in it.
+        throw new ImportRejected(
+          "replay_failed",
+          "the export holds placeholders of a deletion it later cancels, so the content they stand for is not in it: export again from before this deletion was confirmed, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)",
+          { seq: d.confirmed, kind: "pending_deletion_placeholder" },
+        );
+      }
+      out.add(d.confirmed);
+    }
     for (const [confirmed, highest] of this.placeholderOf) {
       const slot = this.confirmationSlot.get(confirmed);
       const whole = this.slotConfirmed.get(confirmed);
-      if (whole === undefined) {
-        if (slot === undefined || !listedSlots.has(slot)) out.add(confirmed);
-        continue;
-      }
+      if (whole === undefined) continue;
       if (this.slotTombstoneBy.has(whole.deletion)) continue;
       const covered =
         slot !== undefined && ((goneUpto.get(slot) ?? 0) >= highest || pendingSlots.has(slot));
@@ -620,6 +668,7 @@ export class ExportFileReader {
         return;
       case "placeholder": {
         if (slot !== undefined) this.segmentPlaceholderSlots.add(slot);
+        this.placeholderBlocks.add(at);
         this.placeholderOf.set(b.of, Math.max(seq, this.placeholderOf.get(b.of) ?? 0));
         // A whole slot's confirmation holds back its slot's blocks up to its `upto`, which may
         // come after it (the confirming operation's later events).
@@ -658,12 +707,16 @@ export class ExportFileReader {
       if (whole !== undefined) {
         this.slotConfirmed.set(seq, whole);
         this.slotConfirmedBy.set(whole.deletion, { ...whole, seq });
+      } else if (deletion !== undefined) {
+        this.sourceConfirmed.set(seq, { deletion, listed: listed ?? new Set() });
       }
     }
     if (type === "deletion.executed" && whole !== undefined) {
       this.slotTombstone.set(seq, whole);
       this.slotTombstoneBy.set(whole.deletion, seq);
       this.segmentTombstones.add(whole.deletion);
+    } else if (type === "deletion.executed" && deletion !== undefined) {
+      this.sourceExecuted.add(deletion);
     }
     if (type === "deletion.cancelled" && deletion !== undefined) this.cancelled.add(deletion);
     for (const [waiting, by] of [

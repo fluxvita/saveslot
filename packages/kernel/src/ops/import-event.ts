@@ -11,17 +11,15 @@
 // manifest does not describe the log it came with and nothing is appended. The import ID is not
 // in the event.
 //
-// Not here yet: the tombstones ③ adds after the event for a placeholder export's pending deletions
-// (`deletion.executed`, trigger `import`, reason `import_placeholder`; 03-deletion «删除之后»), of
-// either kind: a whole slot's deletion a manifest lists as pending is one. They
-// need apply of `deletion.executed`, which the due execution brings. Until then a file holding a
-// placeholder is refused here (`replay_failed`, `kind` `pending_deletion_placeholder`, at the first
-// such `deletion.confirmed`, saying what to do instead), before ④,
-// the tenant left empty: imported without its tombstones, the deletion would stay pending and
-// could be withdrawn, though its content never came. Which deletions are placeholders is judged by
-// the file's blocks (09 §5.2), not by the manifest's `pending_deletions`: segments may differ (§8),
-// and the manifest is under no checksum. A file that includes the pending content imports, its
-// deletions still pending.
+// Then, for each deletion the file holds as placeholders (`placeholders`, ascending), its tombstone
+// (`deletion.executed`, trigger `import`, reason `import_placeholder`; 09-event-format §5.2,
+// 03-deletion «删除之后»), placed after the event: the deletion is carried out at the target, its
+// content never having come, and cannot be cancelled there. Which deletions are placeholders is
+// judged by the file's blocks (09 §5.2, `ExportFileReader`), not by the manifest's
+// `pending_deletions`: segments may differ (§8), and the manifest is under no checksum. A file that
+// includes the pending content imports, its deletions still pending. A whole slot's deletion held as
+// placeholders is refused here (`replay_failed`, `kind` `pending_deletion_placeholder`, saying what
+// to do instead), before ④, the tenant left empty: its tombstone is not in this version.
 
 import type {
   ExportManifest,
@@ -36,6 +34,7 @@ import { appendOperation, forgetRestores, ImportRejected, readTail } from "../lo
 import { STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
 import type { TenantStore } from "../store/ports.ts";
 import { restorePoint } from "../store/restore-point.ts";
+import { appendTombstone } from "./deletion-execute.ts";
 import { OpsError } from "./errors.ts";
 import { newNodeId } from "./ids.ts";
 
@@ -130,15 +129,39 @@ export async function appendImportEvent(
         `the manifest's restore count is not the imported log's own (${latest.restoreCount})`,
       );
     }
-    // Any placeholder: its deletion is pending (no tombstones yet) or was withdrawn after the
-    // segment holding it (its content never comes); executed ones wait for the tombstones too.
-    const [placeholder] = o.placeholders ?? [];
-    if (placeholder !== undefined) {
-      throw new ImportRejected(
-        "replay_failed",
-        "the export holds a deletion in its grace period as placeholders, which this version cannot import: export again once the deletion has been carried out, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)",
-        { seq: placeholder, kind: "pending_deletion_placeholder" },
-      );
+    // The deletions the tombstones below carry out, as the replayed log has them: pending, by
+    // source. A whole slot's is refused.
+    const held: { seq: Seq; id: string }[] = [];
+    for (const placeholder of [...(o.placeholders ?? [])].sort((x, y) => x - y)) {
+      // A whole slot's confirmation names its `upto` (09 §5.9 «整个 slot 的删除»); its slot's events
+      // are not applied at import, so the deletions table does not hold it.
+      const target = (
+        await tx.query<{ body: string | null }>(
+          "SELECT body FROM log_content WHERE seq = $1 AND path = 'target'",
+          [placeholder],
+        )
+      ).rows[0]?.body;
+      const whole = target != null && (JSON.parse(target) as { upto?: unknown }).upto !== undefined;
+      const d = (
+        await tx.query<{ id: string; kind: string; state: string }>(
+          "SELECT id, kind, state FROM deletions WHERE confirmed_seq = $1",
+          [placeholder],
+        )
+      ).rows[0];
+      if (whole || d?.kind === "slot") {
+        throw new ImportRejected(
+          "replay_failed",
+          "the export holds a whole slot's deletion in its grace period as placeholders, which this version cannot import: export again once the deletion has been carried out, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)",
+          { seq: placeholder, kind: "pending_deletion_placeholder" },
+        );
+      }
+      if (d === undefined || d.state !== "pending") {
+        throw new OpsError(
+          "internal",
+          `appendImportEvent: the deletion confirmed at ${placeholder} is not pending in the imported log`,
+        );
+      }
+      held.push({ seq: placeholder, id: d.id });
     }
     const op = await appendOperation(tx, {
       actor: o.user,
@@ -166,6 +189,13 @@ export async function appendImportEvent(
       ],
     });
     await applyEvents(tx, eventsOf(op));
+    for (const d of held) {
+      await appendTombstone(tx, {
+        id: d.id,
+        now: o.now,
+        why: { reason: "import_placeholder", trigger: "import" },
+      });
+    }
     return { seq: op.op, importedUpto: tail.seq, restoreCount, node_id };
   });
 }

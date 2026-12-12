@@ -42,7 +42,7 @@ export async function appendImportEventCounted(
       [
         await countDisabled(tx),
         await count(tx, "slots"),
-        await countRemoved(tx),
+        await countRemoved(tx, ev.importedUpto),
         await countPending(tx),
       ] as const,
   );
@@ -56,9 +56,9 @@ export async function appendImportEventCounted(
       principals_disabled: disabledAfter - disabledBefore,
       slots,
       removed,
-      // The deletions the imported log leaves pending. ③ adds no tombstones yet: a file holding a
-      // placeholder is refused (`replay_failed`), so none is executed by the import.
-      pending_deletions: { executed: 0, carried },
+      // The deletions ③ carried out by a tombstone of its own (one each, a placeholder of the file
+      // standing for its content), and those the imported log leaves pending.
+      pending_deletions: { executed: o.staged.placeholders.length, carried },
       exported_at: o.staged.manifest.exported_at,
       not_imported: NOT_IMPORTED,
     },
@@ -83,11 +83,13 @@ const countPending = async (tx: ReadTx): Promise<number> =>
       .rows[0]?.n ?? 0,
   );
 
-const countRemoved = async (tx: ReadTx): Promise<number> =>
+/** The blocks already removed in the file: by a tombstone it holds, not one ③ adds. */
+const countRemoved = async (tx: ReadTx, importedUpto: number): Promise<number> =>
   Number(
     (
       await tx.query<{ n: unknown }>(
-        "SELECT count(*) AS n FROM log_content WHERE removed_by IS NOT NULL",
+        "SELECT count(*) AS n FROM log_content WHERE removed_by IS NOT NULL AND removed_by <= $1",
+        [importedUpto],
       )
     ).rows[0]?.n ?? 0,
   );
