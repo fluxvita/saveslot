@@ -523,7 +523,7 @@ function numbers(v: unknown, keep: boolean): unknown {
  * other number (`sv`, a premise's position, …) is made a plain one, as the rest of the service
  * expects.
  */
-function writeNumbers(body: Obj): Obj {
+export function writeNumbers(body: Obj): Obj {
   const valuesIn = (o: unknown): unknown =>
     o !== null && typeof o === "object" && !Array.isArray(o)
       ? Object.fromEntries(
