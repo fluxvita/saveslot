@@ -259,6 +259,30 @@ describe("building an operation", () => {
         },
       );
     });
+    it("a connection's registration: its v follows its scopes, and a v given otherwise is refused (09 §5.3 «Versions»)", () => {
+      const registered = (scopes: string[], v?: number): NewOperation => ({
+        actor: USER,
+        now: t("04:11"),
+        events: [
+          {
+            type: "principal.registered",
+            ...(v !== undefined ? { v } : {}),
+            blocks: {
+              ctx: { now: t("04:11"), ruleset_version: 1 },
+              principal: { principal: CONN, kind: "connection", scopes, via: "token" },
+              name: { name: "laptop" },
+            },
+          },
+        ],
+      });
+      const vOf = (op: NewOperation) =>
+        (JSON.parse(buildOperation(tail, op).events[0]?.header as string) as { v: number }).v;
+      expect(vOf(registered(["saveslot.read"]))).toBe(1);
+      expect(vOf(registered(["saveslot.read", "saveslot.artifact"]))).toBe(2);
+      expect(vOf(registered(["saveslot.read", "saveslot.artifact"], 2))).toBe(2);
+      refuse(tail, registered(["saveslot.read", "saveslot.artifact"], 1));
+      refuse(tail, registered(["saveslot.read"], 2));
+    });
     it("a member event first, a head event as a member, an empty operation", () => {
       refuse(tail, { ...w, events: [base] });
       refuse(tail, { ...w, events: [head, head] });

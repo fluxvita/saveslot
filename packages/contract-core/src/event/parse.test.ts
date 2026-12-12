@@ -828,15 +828,17 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     expect(issues(parse(atOne))).toContain(rule);
   });
 
-  it("slot.policy_set at v = 4, principal.revoked at v = 3, and every other type with no version 2: unknown_version", () => {
+  it("slot.policy_set at v = 4, principal.revoked at v = 3, principal.registered at v = 3, principal.scope_changed at v = 4, and every other type with no version 2: unknown_version", () => {
     expect(parse(withHeader(confirming, { v: 4 }))).toMatchObject({ kind: "unknown_version" });
     expect(parse(withHeader(revoked, { v: 3, actor: "system", trigger: "restore" }))).toMatchObject(
       { kind: "unknown_version" },
     );
-    for (const s of [genesis, imported, registered, renamed, slotRemoved])
+    for (const s of [genesis, imported, renamed, slotRemoved])
       expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
-    expect(parse(withHeader(scopeChanged, { v: 3 }))).toMatchObject({ kind: "unknown_version" });
-    // The types with a version 2 (principal.scope_changed from its start; principal.revoked for a
+    expect(parse(withHeader(registered, { v: 3 }))).toMatchObject({ kind: "unknown_version" });
+    expect(parse(withHeader(scopeChanged, { v: 4 }))).toMatchObject({ kind: "unknown_version" });
+    // The types with a version 2 (principal.registered for a connection with saveslot.artifact;
+    // principal.scope_changed from its start; principal.revoked for a
     // restore's revocation; for the two deletion events, a whole slot's deletion form, §5.9): the
     // table says so.
     expect(
@@ -844,6 +846,7 @@ describe("parseEvent: format versions by type (§1.6)", () => {
         .filter(([, vs]) => vs.includes(2))
         .map(([t]) => t),
     ).toEqual([
+      "principal.registered",
       "principal.scope_changed",
       "principal.revoked",
       "slot.policy_set",
@@ -857,7 +860,35 @@ describe("parseEvent: format versions by type (§1.6)", () => {
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(3))
         .map(([t]) => t),
-    ).toEqual(["slot.policy_set", "schema.compiled"]);
+    ).toEqual(["principal.scope_changed", "slot.policy_set", "schema.compiled"]);
+  });
+
+  it("a parser knowing the principal events' earlier versions only (0.4) refuses a connection with saveslot.artifact as a version it does not know, not as invalid", () => {
+    const art = ["saveslot.read", "saveslot.artifact"];
+    const reg = {
+      header: { ...registered.header, v: 2 },
+      blocks: { ...registered.blocks, principal: { ...registered.blocks.principal, scopes: art } },
+    };
+    const changed = {
+      header: { ...scopeChanged.header, v: 3 },
+      blocks: {
+        ...scopeChanged.blocks,
+        principal: { ...scopeChanged.blocks.principal, scopes: art },
+      },
+    };
+    const versions = FORMAT_VERSIONS as unknown as Record<string, readonly number[]>;
+    const kept = [versions["principal.registered"], versions["principal.scope_changed"]];
+    versions["principal.registered"] = [1];
+    versions["principal.scope_changed"] = [2];
+    try {
+      expect(parse(reg)).toMatchObject({ ok: false, kind: "unknown_version" });
+      expect(parse(changed)).toMatchObject({ ok: false, kind: "unknown_version" });
+    } finally {
+      versions["principal.registered"] = kept[0] as readonly number[];
+      versions["principal.scope_changed"] = kept[1] as readonly number[];
+    }
+    expect(parse(reg)).toEqual({ ok: true, type: "principal.registered" });
+    expect(parse(changed)).toEqual({ ok: true, type: "principal.scope_changed" });
   });
 
   it("a parser knowing principal.revoked at v = 1 only (0.3.x) refuses a restore's revocation as a version it does not know", () => {
@@ -885,5 +916,55 @@ describe("parseEvent: format versions by type (§1.6)", () => {
       versions["slot.policy_set"] = kept;
     }
     expect(parse(policyChange)).toEqual({ ok: true, type: "slot.policy_set" });
+  });
+});
+
+describe("parseEvent: a connection with saveslot.artifact (09 §5.3 «Versions»)", () => {
+  const withScopes = (s: Sample, scopes: string[], v: number): Sample => ({
+    header: { ...s.header, v },
+    blocks: { ...s.blocks, principal: { ...(s.blocks["principal"] as object), scopes } },
+  });
+  const ART = ["saveslot.read", "saveslot.artifact"];
+  const ALL = [
+    "saveslot.read",
+    "saveslot.write",
+    "saveslot.schema",
+    "saveslot.delete",
+    "saveslot.artifact",
+  ];
+
+  it("a registration with it is at v = 2, a range change with it at v = 3", () => {
+    expect(parse(withScopes(registered, ART, 2))).toEqual({
+      ok: true,
+      type: "principal.registered",
+    });
+    expect(parse(withScopes(registered, ALL, 2))).toEqual({
+      ok: true,
+      type: "principal.registered",
+    });
+    expect(parse(withScopes(scopeChanged, ART, 3))).toEqual({
+      ok: true,
+      type: "principal.scope_changed",
+    });
+  });
+
+  it("with it at the type's earlier v, or without it at the later one: invalid, one writing a set", () => {
+    expect(issues(parse(withScopes(registered, ART, 1)))).toContain(
+      "header.v: saveslot.artifact only at v = 2",
+    );
+    expect(issues(parse(withScopes(registered, ["saveslot.read"], 2)))).toContain(
+      "header.v: 2 only with saveslot.artifact",
+    );
+    expect(issues(parse(withScopes(scopeChanged, ART, 2)))).toContain(
+      "header.v: saveslot.artifact only at v = 3",
+    );
+    expect(issues(parse(withScopes(scopeChanged, ["saveslot.read"], 3)))).toContain(
+      "header.v: 3 only with saveslot.artifact",
+    );
+  });
+
+  it("it is listed last, in the order of the enumeration", () => {
+    const out = ["saveslot.read", "saveslot.artifact", "saveslot.write"];
+    expect(issues(parse(withScopes(registered, out, 2)))).toContain("principal: scopes");
   });
 });

@@ -1874,8 +1874,8 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       );
       return;
     case "principal_scope_change": {
-      // 09 §5.3 `principal.scope_changed`: an active connection registered before it; at `v` = 2
-      // its scopes stay as they are; every slot of the range is in the log and not removed (a
+      // 09 §5.3 `principal.scope_changed`: an active connection registered before it; at `v` = 2,
+      // or 3 with `saveslot.artifact` («Versions»), its scopes stay as they are; every slot of the range is in the log and not removed (a
       // removed slot is no longer in `slots`). The kernel writes none other: stop on it.
       const r = await tx.query<{ kind: string; state: string; scopes: string | null }>(
         "SELECT kind, state, scopes FROM principals WHERE id = $1",
