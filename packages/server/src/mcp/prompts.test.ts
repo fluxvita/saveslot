@@ -472,7 +472,7 @@ describe("the slot list: the user's own slots before those a connection created"
   });
 });
 
-describe("what counts as the user's agreement to a new slot (05 §4.3 «例外一», 10-evals 5f, 5g, 5h)", () => {
+describe("what counts as the user's agreement to a new slot (05 §4.3 «Exception one», 10-evals 5f, 5g, 5h)", () => {
   const readAndSchema = new Set<ToolName>([...TOOLSETS.readOnly, "saveslot_schema_draft"]);
   const EMPTY =
     "When they ask outright for an empty slot, or picked a template and saw its tables, that is their agreement: create it and say what you made.";
