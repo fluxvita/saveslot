@@ -572,6 +572,8 @@ const seen = {
    * §3.4): the most conservative answer, taken one way.
    */
   refusedSeenBefore: 0,
+  /** Judged before the execution, refused by the request's check after it (see there). */
+  revalidatedAfterExecution: 0,
   /**
    * Writes `not_found` naming the pending deletions before the execution (the row gone with them,
    * there without them), judged after it: outside the property (see there).
@@ -948,6 +950,15 @@ async function check({ kind, steps, deleted, post }: Sample) {
         clearedRow
       ) {
         seen.refusedAfterExecution++;
+        continue;
+      }
+      // Judged before the execution on the state the pending deletions leave; after it, a row a
+      // carried-out deletion touched is read as written in this version (write/row-replay.ts: the
+      // replay does not read such a row), so the check on the request may refuse a write leaving a
+      // required field without a value there (`validation_failed`). A refusal after a judged
+      // write: more conservative, never less.
+      if (x?.error === undefined && y?.error === "validation_failed" && isErr(y, "write")) {
+        seen.revalidatedAfterExecution++;
         continue;
       }
       // The same, any other answer after the execution: judged as usual (a receipt, or a refusal
@@ -1580,13 +1591,15 @@ describe("a counterexample, as a fixed case", () => {
   );
 
   it(
-    "a write leaving a required field without a value: refused so before the execution, refused after it, never a candidate",
+    "a write after a deletion that made corroborations give the values: judged before the execution, refused after it, never a candidate",
     async () => {
       // Seed 10 of the property (state table): a budget entry added (#10); its amount corroborated
       // (#13); its note corroborated (#16). #10's words deleted (c 19): the replay judges #13 and
-      // #16 again. A write of the place with #10's version: before the execution the version is
-      // current and the write is refused for leaving the amount without a value
-      // (`validation_failed`); after it, the version is not current and the write missed the
+      // #16 again, and they give the amount and the note now. A write of the place with #10's
+      // version: before the execution the version is current, and on the state the deletion
+      // leaves the amount has a value: applied (as the reference evaluator has it; on the records
+      // as written, without #13's restatement, it was refused for leaving the amount without a
+      // value). After it, the version is not current and the write missed the
       // deletion and the re-judged writes, which this version does not judge as L once a deletion
       // is carried out: refused (07-scope-v1 §3.4), not taken as a candidate.
       const steps: Step[] = [
@@ -1601,7 +1614,7 @@ describe("a counterexample, as a fixed case", () => {
         if (carry) await execute(d.deletion.id);
         return writeWith(a, "v10.0", "place");
       };
-      expect(await run(false)).toEqual({ error: "validation_failed", reason: "write" });
+      expect(await run(false)).toMatchObject({ ops: [{ fields: { place: "applied" } }] });
       expect(await run(true)).toEqual({ error: "internal", reason: "not_implemented" });
     },
     T,
