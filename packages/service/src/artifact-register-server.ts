@@ -1,0 +1,57 @@
+// The Artifact deletion register in server mode (12-artifacts/04-lifecycle §2): `anchor_artifacts`
+// (each tenant's count, the restore count up to which re-deletion has been done) and
+// `anchor_artifact_deletions` (its entries) in the control database, format 5. A write commits
+// before it returns. Entries are read in the order they were first written.
+
+import type { ReadTx, Tx } from "@fluxvita/saveslot-kernel";
+import type { ArtifactRegister, ArtifactRegisterState } from "./artifact-register.ts";
+
+/** The control database's transactions: what this needs of `ControlDb` (./server-control-plane.ts). */
+interface RegisterDb {
+  read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>;
+  write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
+}
+
+export function serverArtifactRegister(db: RegisterDb): ArtifactRegister {
+  return {
+    read: (tenant) =>
+      db.read(async (tx): Promise<ArtifactRegisterState> => {
+        const n = await tx.query<{ n: string | number }>(
+          "SELECT redeleted_up_to AS n FROM anchor_artifacts WHERE tenant = $1",
+          [tenant],
+        );
+        const e = await tx.query<{ artifact: string; at: string; state: "intent" | "deleted" }>(
+          `SELECT artifact, at, state FROM anchor_artifact_deletions
+            WHERE tenant = $1 ORDER BY position`,
+          [tenant],
+        );
+        return {
+          redeletedUpTo: Number(n.rows[0]?.n ?? 0),
+          entries: e.rows.map((r) => ({ artifact: r.artifact, at: r.at, state: r.state })),
+        };
+      }),
+    put: (tenant, entry) =>
+      db.write(async (tx) => {
+        await tx.query(
+          `INSERT INTO anchor_artifact_deletions (tenant, artifact, at, state) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (tenant, artifact) DO UPDATE SET at = EXCLUDED.at, state = EXCLUDED.state`,
+          [tenant, entry.artifact, entry.at, entry.state],
+        );
+      }),
+    remove: (tenant, artifact) =>
+      db.write(async (tx) => {
+        await tx.query(
+          "DELETE FROM anchor_artifact_deletions WHERE tenant = $1 AND artifact = $2",
+          [tenant, artifact],
+        );
+      }),
+    setRedeletedUpTo: (tenant, n) =>
+      db.write(async (tx) => {
+        await tx.query(
+          `INSERT INTO anchor_artifacts (tenant, redeleted_up_to) VALUES ($1, $2)
+           ON CONFLICT (tenant) DO UPDATE SET redeleted_up_to = GREATEST(anchor_artifacts.redeleted_up_to, EXCLUDED.redeleted_up_to)`,
+          [tenant, n],
+        );
+      }),
+  };
+}

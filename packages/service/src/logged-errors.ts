@@ -12,6 +12,7 @@ export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "AlreadyInitialized",
   "AnchorStoreError",
   "AppStorageUnavailable",
+  "ArtifactRegisterError",
   "ApplyError",
   "ClientError",
   "ConfigFingerprintMismatch",

@@ -2,6 +2,10 @@
 
 export { hasSlotIdShape } from "@fluxvita/saveslot-kernel";
 export * from "./app-storage.ts";
+export * from "./artifact-register.ts";
+export * from "./artifact-register-file.ts";
+export * from "./artifact-register-server.ts";
+export * from "./artifact-settle.ts";
 export * from "./auth.ts";
 export * from "./call-records.ts";
 export * from "./caller-source.ts";

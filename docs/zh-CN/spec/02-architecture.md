@@ -385,7 +385,7 @@
 | 凭证（连接实例令牌的哈希、用户会话）、OAuth 客户端注册 | `control/credentials.json` | 控制面库 |
 | 租户目录（用户 → 租户；将来共享 slot 成员、开发者 → 终端用户租户） | `control/tenant.json`（只有一个租户）：`{"format": 1, "user": "u_…", "tenant": "tn_…"}`，恰好这三个键 | 控制面库 |
 | 路由（租户 → cell → 进程）、冷租户归档索引 | — | 控制面库 |
-| 锚点存储的内容（§8）：删除登记、连接状态、`seq` 高水位、恢复次数、"恢复进行中"与"导入进行中"标记、Artifact 删除登记 | `control/anchor.json` | 控制面库里的表 |
+| 锚点存储的内容（§8）：删除登记、连接状态、`seq` 高水位、恢复次数、"恢复进行中"与"导入进行中"标记、Artifact 删除登记 | `control/anchor.json`；Artifact 删除登记在 `control/artifact-register.json` | 控制面库里的表 |
 | 句柄签名密钥 | `control/keys/` | 环境配置，由部署方保管（第一版不接 KMS）。本地账户登录表单的密钥、动态注册的客户端 ID 的签名密钥（[`05-surfaces.md`](05-surfaces.md) §15「动态客户端注册」）与 Artifact 求值的结果哈希的密钥（`insight` 的比较基准与 `etag`，[`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §5、§7；不存在租户库里，租户库的备份不带它）也由它派生：每把密钥为每种用途各派生一把（HMAC-SHA256，用途标签互不相同，也与句柄签名分开），签发用当前那把，验签认文件里的每一把，所以一个进程签发的另一个进程收得下 |
 
 - **本机控制面用文件**，不用第二个数据库实例：数据量极小、结构固定、单进程写。写法是写到同目录的临时文件 → 落盘 → 改名覆盖 → 目录落盘；只有 saveslot 服务进程写，进程内串行。
@@ -683,7 +683,7 @@ interface AnchorStore {
 - 接口在 `kernel` 包里；登记项的字段、状态与对照表的权威定义在 data-model「删除之后 · 删除登记」，连接状态的字段、写入先后、校正与恢复时的补回在 data-model「连接状态：恢复备份不让吊销与范围变化失效」。
 - 谁实现：saveslot 服务由 `service` 用控制面实现（§5）；内核测试用文件实现；SDK 嵌入时由宿主实现，或用内核附带的文件实现并由宿主指定路径。
 - 谁调用：`ops` 持有它，下层模块只返回"要写进锚点的内容"，由 `ops` 在提交前后按 data-model 规定的先后调用。
-- **Artifact 删除登记**：`artifact.delete` 删掉的 Artifact 记在同一份锚点存储里（本机模式 `anchor.json`，服务器模式 `anchor_artifacts` 与 `anchor_artifact_deletions`，§5），让租户库从备份还原之后再删一次。它不在上面的 `AnchorStore` 端口上：内核不知道 Artifact（§11），由服务层读写；存放、备份与落盘的要求同上。每项只有租户、Artifact ID、删除时刻与状态，不存文字；保留同删除登记，写下之后一直保留。写入的先后、打开时的对账与恢复后的补删，权威定义在 [`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2。
+- **Artifact 删除登记**：`artifact.delete` 删掉的 Artifact 记在锚点存储里（本机模式是服务层自己的文件 `control/artifact-register.json`，与 `anchor.json` 并列，内核的锚点文件不装它；服务器模式是 `anchor_artifacts` 与 `anchor_artifact_deletions`，§5），让租户库从备份还原之后再删一次。它不在上面的 `AnchorStore` 端口上：内核不知道 Artifact（§11），由服务层读写；存放、备份与落盘的要求同上。每项只有租户、Artifact ID、删除时刻与状态，不存文字；保留同删除登记，写下之后一直保留。写入的先后、打开时的对账与恢复后的补删，权威定义在 [`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2。
 - **高水位的推进时刻**：删除相关的租户事务提交之后、把登记项改到新状态时；关闭租户或放弃所有权之前；自上次推进以来已追加 1000 条事件或已过 60 秒（两个数是初值）。这几种都推进到**当时的日志末端**。另有一种：吊销连接或改连接的范围，事件一提交就推进到**这条事件的 `seq`**，不推进到日志末端（[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「连接状态：恢复备份不让吊销与范围变化失效」）。推进不在写事务里做，失败不影响写入；提交之后推进失败的，照关闭时推进失败一样报出来。确认删除时"先写登记"写的只是登记项（`intent`），不推进高水位：高水位永远不超过已提交的日志末端，恢复事件因此不会占用一条已提交事件的 `seq`。
 
 ### 存储格式 v1
@@ -1075,6 +1075,7 @@ interface AnchorStore {
   | `residue_cleanup_unavailable` | `server start` 时在 cell 的维护库上核对残留清理要的授权（§7「残留清理在 PostgreSQL 上需要的权限」），缺了一项或几项：`missing`（缺的各项，逗号隔开），其中有 `pg_switch_wal` 时同上带 `grant` 与 `in`。只是警告：服务器照常启动，缺着的期间原地清理被拒 |
   | `app_storage_layer` | 一个租户的应用层 schema 建立时（§8「应用层存储」）：`tenant`、`layers`（`1` 或 `2`），为 `1` 时附原因 `why`（`no_role`：没有能切换过去的角色，也没有 `CREATEROLE`；`role_attributes`：角色不是 `NOLOGIN` 或带有别的属性；`inherits`：服务角色经会继承的成员关系拿到了这个角色的权限；`superuser`：服务角色是超级用户；`reaches`：服务角色自己就能用这个 schema，比如经 `pg_read_all_data`）。打开租户时，只有第一道而现在角色已可用的租户，每个进程一次：`layers` `1`、`could` `2`，消息里写明做法（把 schema 与其中的表改归这个角色所有） |
   | `app_storage_unavailable` | 一个租户的应用层存储打不开（§8「应用层存储」）；租户照常提供内核的服务，用到这份存储的操作被拒（`unavailable`）：`tenant`、`reason`（`outdated`、`no_format`、`unopened`），为 `unopened` 时有 `sqlstate` 就附上 |
+  | `artifact_deleted_again` | 打开租户时，删除登记记为 `deleted` 的 Artifact 却在应用层存储里，再删一次：租户库被换成了更早的、恢复流程没察觉（12-artifacts/04-lifecycle §2）：`tenant`、`artifact` |
   | `tenant_format_too_new` | 租户的存储比这个进程认得的新（§7「锁与格式核对」） |
   | `upgrading` | 打开租户时开始升级它的存储格式（§8） |
   | `upgrade_step` | 租户存储格式升级的一步做完（§8） |

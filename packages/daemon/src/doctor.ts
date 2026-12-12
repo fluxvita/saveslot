@@ -17,6 +17,8 @@ import { access, constants, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { HealthBody } from "@fluxvita/saveslot-server";
 import {
+  artifactRegisterFile,
+  artifactRegisterProblem,
   backupControlMatches,
   checkMode,
   credentialsDir,
@@ -601,6 +603,20 @@ export async function findings(
   // The application-layer storage's isolation (02-architecture §8 «Application-layer storage»):
   // local mode has the first layer only, restricted SQL resolving names through the kernel.
   add({ verdict: "pass", item: "application-layer storage", says: TEXTS.doctorAppLayersLocal });
+  // The Artifact deletion register (12-artifacts/04-lifecycle §2): a file that cannot be read stops
+  // the tenant's opening; it is never rebuilt, as that would forget deletions.
+  const register = artifactRegisterFile(join(home, "control"));
+  const problem = artifactRegisterProblem(register);
+  add(
+    problem === undefined
+      ? { verdict: "pass", item: "Artifact deletion register", says: register }
+      : {
+          verdict: "fail",
+          item: "Artifact deletion register",
+          says: TEXTS.doctorArtifactRegisterBad(register, problem.reason),
+          fix: TEXTS.doctorArtifactRegisterFix,
+        },
+  );
   return out;
 }
 
