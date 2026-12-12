@@ -51,11 +51,15 @@ the table, nothing is copied, and nobody writes to them.
 
 - When `saveslot_channels` is among your tools, call it as you set up the Slot, and again whenever
   the person says they connected something. It lists the sources they connected and the tables
-  each gives, with the `target` and the `link` to add each table with.
+  each gives, with each table's `target`.
 - Add every table of a connected source that fits this Slot, in one `saveslot_schema_draft`: for
-  each, a `name`, `kind: "linked"`, a `description` and the `link` as given, no `time` or `fields`.
-  A linked table holds nothing of theirs and dropping it loses nothing, so, like making the Slot,
-  it needs no go-ahead: add it, then say in a few words which sources are in the Slot now.
+  each, a `name`, `kind: "linked"`, a `description` and its `link`, no `time` or `fields`. The
+  `link` is `{"provider": "channels", "target": "<the table's target, exactly as listed>"}`: the
+  provider is `channels` for every source, not the source's name. When `saveslot_channels` gives a
+  table's `link` itself, use that as given.
+- A linked table holds nothing of theirs and dropping it loses nothing, so, like making the Slot,
+  it needs no go-ahead: add it. Then read each table you added before you tell the person what is
+  in the Slot: say which sources you can read, and for any that gives no values, why (below).
 - Two sources of the same kind both go in, under different table names. Read each one's values as
   its own; do not merge or pick between them.
 - Some sources keep their records from agents, by their own terms or because the person turned
