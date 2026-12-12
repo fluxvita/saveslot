@@ -956,9 +956,9 @@ export const TEXTS = {
         [
           "## saveslot",
           "My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.",
-          "- When one of them comes up, call `saveslot_catalog` to see what there is before answering (then `saveslot_query` or `saveslot_sql`), rather than answering from memory.",
+          "- When I ask about my own plans, numbers, habits, progress, or past decisions, call `saveslot_catalog` first and read the relevant table (`saveslot_query` or `saveslot_sql`) before answering, rather than answering from memory.",
           "- When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.",
-          "- When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.",
+          "- Do not wait for me to remind you to save: whenever I share a new fact, measurement, decision, progress update, or correction, automatically archive it with `saveslot_write` using my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.",
           "- Before creating a slot or making a change to its tables or fields that takes effect at once (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.",
           "- Revoke only the records I name one by one, after I confirm the list. A list of everything in a table is not me naming entries. If I ask to remove everything or many records at once, do not do it with `saveslot_write`: tell me there is no bulk delete, and offer to revoke the entries I name.",
         ] as const
@@ -970,9 +970,9 @@ export const TEXTS = {
         [
           "## saveslot",
           "我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。",
-          "- 聊到这些事时，回答前先调用 `saveslot_catalog` 看里面有什么（再按需调 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。",
+          "- 我问到自己的计划、数字、习惯、进展与过往决定时，先调用 `saveslot_catalog` 查清有哪些表，再按需用 `saveslot_query` 或 `saveslot_sql` 读取，不要凭记忆回答。",
           "- 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 saveslot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。",
-          "- 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。",
+          "- 不要等我提醒才记：只要我说出新事实、数值、决定、进展更新或更正之前的事，主动用 `saveslot_write` 自动归档，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。",
           "- 建新 slot 或对它的表和字段做当场生效的改动前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；要等我确认的改动（如改名），我要求了就可以直接提交。",
           "- 只撤销我逐条点名、并确认过清单的记录。把一张表的全部记录列出来，不算我点名。我要删掉全部或一次删掉许多条时，不要用 `saveslot_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
         ] as const
@@ -1114,11 +1114,20 @@ export const TEXTS = {
   planSlot: s("make a slot from the template"),
   planNoSlot: s("  make no slot (no --template)"),
   planHost: s("add saveslot to"),
+  planRules: s("update rules & skill:"),
+  planRulesHeader: s(
+    "The following host rule and skill files will also be updated (## saveslot section and saveslot skill):",
+  ),
   planNoHost: s("  add saveslot to no host (no --host)"),
   planIssue: s(
     "A connection instance will be issued for each host, and the host's command run (scope",
   ),
   runThese: (n: number) => s(`Run ${n === 1 ? "this command" : `these ${n} commands`}? [Y/n] `),
+  updateRulesPrompt: (n: number) =>
+    s(`Update rules and skill for ${n === 1 ? "this host" : `these ${n} hosts`}? [Y/n] `),
+  rulesUpdated: s("rules & skill updated:"),
+  rulesFailed: s("rules & skill could not be updated:"),
+  rulesFallback: (host: string) => s(`run saveslot snippet ${host} to store the rules manually`),
   setupDeclined: s(
     "not done: nothing was issued, and no host was changed. Later, saveslot connect <host> adds one host",
   ),
@@ -1144,7 +1153,8 @@ export const TEXTS = {
         "usage: saveslot setup [--template <template>]… [--timezone <zone>] [--host claude-code|codex]… [--scope <scopes>] [--yes]",
         "",
         "  Sets saveslot up in one go: initialises it, starts the service, makes a slot when there is none,",
-        "  and connects the hosts found on this machine, asking once before it changes any host.",
+        "  connects the hosts found on this machine, and writes the ## saveslot rules and skill, asking once",
+        "  before it changes any host.",
         "",
         `  --template <template>  a slot from a template (repeatable): ${templates.join(", ")}`,
         "  --timezone <zone>      the time zone of the slots --template makes (an IANA name)",
@@ -1160,14 +1170,22 @@ export const TEXTS = {
   stepHosts: s("the hosts on this computer"),
   stepAdd: s("adding saveslot to the hosts"),
   // Claude Code's command only when it is among the hosts saveslot is in (06 §3.2).
-  setupDone: (claudeCode: boolean) =>
-    claudeCode
-      ? s(
-          "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder (in Claude Code you can also type /mcp__saveslot__overview, shown as /saveslot:overview in the / menu).",
-        )
-      : s(
-          "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder.",
-        ),
+  setupDone: (claudeCode: boolean, rulesInstalled = false) =>
+    rulesInstalled
+      ? claudeCode
+        ? s(
+            "Done. Host rules and skill are in place; send one message (or run saveslot snippet <host>) to verify the connection (in Claude Code you can also type /mcp__saveslot__overview, shown as /saveslot:overview in the / menu).",
+          )
+        : s(
+            "Done. Host rules and skill are in place; send one message (or run saveslot snippet <host>) to verify the connection.",
+          )
+      : claudeCode
+        ? s(
+            "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder (in Claude Code you can also type /mcp__saveslot__overview, shown as /saveslot:overview in the / menu).",
+          )
+        : s(
+            "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder.",
+          ),
   stepNoHosts: s("no host found on this computer: saveslot connect <host> adds one"),
   // `saveslot doctor`'s lines for the hosts (06 §3 step 7).
   doctorHostNoLookup: s("not checked: it has no look-up command to ask"),

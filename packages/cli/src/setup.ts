@@ -45,6 +45,13 @@ import {
 } from "./connect.ts";
 import { describeError, timezoneHint } from "./errors.ts";
 import { hostInstances, lastRead } from "./host-instances.ts";
+import {
+  applyHostRules,
+  displayRulePath,
+  type HostRuleApplyResult,
+  hostRulesPending,
+  hostRuleTargets,
+} from "./host-rules.ts";
 import { allConnections } from "./pages.ts";
 import { appliedLines, connectionLine, setupShowable } from "./render/connections.ts";
 import { slotCreated } from "./render/results.ts";
@@ -157,6 +164,8 @@ interface HostResult {
   /** An entry there and more than one instance it may hold (existing, or instance_unsure): each, with its last read. */
   readonly connections?: ReadonlyArray<Instance & { readonly last_read: string | null }>;
   readonly why?: Line[];
+  /** Result of injecting the `## saveslot` rules section and skill (human summary only). */
+  readonly rules?: HostRuleApplyResult;
 }
 
 /** What has been done so far: the result, and what is said when `setup` stops early. */
@@ -274,6 +283,31 @@ const scopeWords = (scopes: ReturnType<typeof parseScopes>): Line =>
     k === 0 ? [code(x, SCOPE_SET)] : t` ${code(x, SCOPE_SET)}`,
   );
 
+/** Formats rule/skill paths as a comma-separated list inside the untrusted boundary. */
+const pathList = (paths: readonly string[], env: SetupInput["env"]): Line =>
+  paths.flatMap((p, k) =>
+    k === 0 ? [untrusted(displayRulePath(p, env))] : t`, ${untrusted(displayRulePath(p, env))}`,
+  );
+
+/** Summary lines describing rule & skill injection for one host. */
+function ruleLines(
+  host: SetupHost,
+  rules: HostRuleApplyResult | undefined,
+  env: SetupInput["env"],
+): Line[] {
+  if (rules === undefined) return [];
+  const out: Line[] = [];
+  if (rules.written.length > 0) {
+    out.push(t`${words(TEXTS.rulesUpdated)} ${pathList(rules.written, env)}`);
+  }
+  for (const f of rules.failed) {
+    out.push(
+      t`${words(TEXTS.rulesFailed)} ${untrusted(displayRulePath(f.path, env))} (${untrusted(f.reason)}); ${words(TEXTS.rulesFallback(host))}`,
+    );
+  }
+  return out;
+}
+
 /** Runs `setup`: what it did, step by step, and its exit code. */
 export async function setup(given: SetupInput): Promise<SetupOutput> {
   const i: SetupInput = {
@@ -309,12 +343,22 @@ export async function setup(given: SetupInput): Promise<SetupOutput> {
       plan.push(t`  ${words(TEXTS.planHost)} ${words(TEXTS.hostDisplay(h))}`);
       const exe = await onPath(HOST_INFO[h].exe as string, i.env["PATH"]);
       if (exe === undefined) plan.push(t`    ${words(TEXTS.hostNotFound)}`);
-      else if (setupShowable(h, entry, i.socket, exe))
-        plan.push(
-          ...appliedLines(h, "", entry, exe, true)
-            .slice(1)
-            .map((l) => t`  ${l}`),
-        );
+      else {
+        if (setupShowable(h, entry, i.socket, exe))
+          plan.push(
+            ...appliedLines(h, "", entry, exe, true)
+              .slice(1)
+              .map((l) => t`  ${l}`),
+          );
+        const targets = hostRuleTargets(h, i.env);
+        if (targets.length > 0)
+          plan.push(
+            t`    ${words(TEXTS.planRules)} ${pathList(
+              targets.map((x) => x.path),
+              i.env,
+            )}`,
+          );
+      }
     }
     if (i.hosts.length === 0) plan.push([words(TEXTS.planNoHost)]);
     i.sayErr(plan);
@@ -370,7 +414,12 @@ export async function setup(given: SetupInput): Promise<SetupOutput> {
         : report.hosts.some((h) => h.state === "done") && !createsSlots(scopes)
           ? [[words(TEXTS.noSchemaHint(writes(scopes)))]]
           : [];
-    return { json: jsonOf(report), lines: [...summary(report, true), ...hint], errLines: [], exit };
+    return {
+      json: jsonOf(report),
+      lines: [...summary(report, true, i.env), ...hint],
+      errLines: [],
+      exit,
+    };
   } catch (e) {
     // Stopped by a signal only where the stop is the signal's; another error says its own cause.
     const s =
@@ -381,7 +430,7 @@ export async function setup(given: SetupInput): Promise<SetupOutput> {
     return {
       json: { ...jsonOf(report), ...(s.stopped !== undefined ? { stopped: s.stopped } : {}) },
       lines: [],
-      errLines: [...s.said, ...doneSoFar(report), ...summary(report, false)],
+      errLines: [...s.said, ...doneSoFar(report), ...summary(report, false, i.env)],
       exit: s.exit,
     };
   } finally {
@@ -576,14 +625,47 @@ async function steps(
   };
   record();
 
+  const rulesOnly: SetupHost[] = [];
+  const rulesOnlyPaths: string[] = [];
+  for (const host of chosen) {
+    const r = byHost.get(host);
+    if (r !== undefined && r !== "todo" && r.state === "existing") {
+      const pending = await hostRulesPending(host, i.env);
+      if (pending.length > 0) {
+        rulesOnly.push(host);
+        for (const p of pending) rulesOnlyPaths.push(p.path);
+      }
+    }
+  }
+  const previewRulePaths = unique([
+    ...todo.flatMap((d) => hostRuleTargets(d.host, i.env).map((x) => x.path)),
+    ...rulesOnlyPaths,
+  ]);
+
   if (todo.length > 0) {
     // Shown with <token> where the token goes: nothing is issued before the answer (item 3).
     i.sayErr([
       t`${words(TEXTS.planIssue)} ${scopeWords(scopes)}):`,
       ...todo.flatMap((d) => appliedLines(d.host, "", entry, d.exe, true).slice(1)),
+      ...(previewRulePaths.length > 0
+        ? [
+            [words(TEXTS.planRulesHeader)],
+            ...previewRulePaths.map((p) => t`  ${untrusted(displayRulePath(p, i.env))}`),
+          ]
+        : []),
     ]);
     if (!i.yes) {
       const a = await asked(i, stop, TEXTS.runThese(todo.length));
+      if (!/^(|y|yes)$/i.test(a.trim()))
+        throw new Stop(8, [[words(TEXTS.setupDeclined)]], "declined");
+    }
+  } else if (rulesOnly.length > 0) {
+    i.sayErr([
+      [words(TEXTS.planRulesHeader)],
+      ...unique(rulesOnlyPaths).map((p) => t`  ${untrusted(displayRulePath(p, i.env))}`),
+    ]);
+    if (!i.yes) {
+      const a = await asked(i, stop, TEXTS.updateRulesPrompt(rulesOnly.length));
       if (!/^(|y|yes)$/i.test(a.trim()))
         throw new Stop(8, [[words(TEXTS.setupDeclined)]], "declined");
     }
@@ -591,8 +673,20 @@ async function steps(
   step(5, [words(TEXTS.stepAdd)]);
   for (const d of todo) {
     halt();
-    byHost.set(d.host, await addHost(i, session, scopes, entry, d, stop));
+    const res = await addHost(i, session, scopes, entry, d, stop);
+    byHost.set(
+      d.host,
+      res.state === "done" ? { ...res, rules: await applyHostRules(d.host, i.env) } : res,
+    );
     record();
+  }
+  for (const host of rulesOnly) {
+    halt();
+    const prev = byHost.get(host);
+    if (prev !== undefined && prev !== "todo") {
+      byHost.set(host, { ...prev, rules: await applyHostRules(host, i.env) });
+      record();
+    }
   }
   halt();
   return report.hosts.some((r) => r.state === "failed" || r.state === "not_found") ? 1 : 0;
@@ -625,7 +719,17 @@ async function serverPlan(
     plan.push(t`  ${words(TEXTS.planHost)} ${words(TEXTS.hostDisplay(h))}`);
     const exe = await onPath(HOST_INFO[h].exe as string, i.env["PATH"]);
     if (exe === undefined) plan.push(t`    ${words(TEXTS.hostNotFound)}`);
-    else plan.push(t`    ${shellLine(remoteRun(h, exe, url))}`);
+    else {
+      plan.push(t`    ${shellLine(remoteRun(h, exe, url))}`);
+      const targets = hostRuleTargets(h, i.env);
+      if (targets.length > 0)
+        plan.push(
+          t`    ${words(TEXTS.planRules)} ${pathList(
+            targets.map((x) => x.path),
+            i.env,
+          )}`,
+        );
+    }
   }
   if (i.hosts.length === 0) plan.push([words(TEXTS.planNoHost)]);
   return plan;
@@ -767,14 +871,47 @@ async function serverSteps(
   };
   record();
 
+  const rulesOnly: SetupHost[] = [];
+  const rulesOnlyPaths: string[] = [];
+  for (const host of chosen) {
+    const r = byHost.get(host);
+    if (r !== undefined && r !== "todo" && r.state === "existing") {
+      const pending = await hostRulesPending(host, i.env);
+      if (pending.length > 0) {
+        rulesOnly.push(host);
+        for (const p of pending) rulesOnlyPaths.push(p.path);
+      }
+    }
+  }
+  const previewRulePaths = unique([
+    ...todo.flatMap((d) => hostRuleTargets(d.host, i.env).map((x) => x.path)),
+    ...rulesOnlyPaths,
+  ]);
+
   if (todo.length > 0) {
     // No token in them: each host signs in itself when first used.
     i.sayErr([
       [words(TEXTS.remoteSignsIn)],
       ...todo.map((d) => t`  ${shellLine(remoteRun(d.host, d.exe, url))}`),
+      ...(previewRulePaths.length > 0
+        ? [
+            [words(TEXTS.planRulesHeader)],
+            ...previewRulePaths.map((p) => t`  ${untrusted(displayRulePath(p, i.env))}`),
+          ]
+        : []),
     ]);
     if (!i.yes) {
       const a = await asked(i, stop, TEXTS.runThese(todo.length));
+      if (!/^(|y|yes)$/i.test(a.trim()))
+        throw new Stop(8, [[words(TEXTS.setupDeclined)]], "declined");
+    }
+  } else if (rulesOnly.length > 0) {
+    i.sayErr([
+      [words(TEXTS.planRulesHeader)],
+      ...unique(rulesOnlyPaths).map((p) => t`  ${untrusted(displayRulePath(p, i.env))}`),
+    ]);
+    if (!i.yes) {
+      const a = await asked(i, stop, TEXTS.updateRulesPrompt(rulesOnly.length));
       if (!/^(|y|yes)$/i.test(a.trim()))
         throw new Stop(8, [[words(TEXTS.setupDeclined)]], "declined");
     }
@@ -782,8 +919,20 @@ async function serverSteps(
   step(4, [words(TEXTS.stepAdd)]);
   for (const d of todo) {
     halt();
-    byHost.set(d.host, await addRemote(i, d.host, d.exe, url, stop));
+    const res = await addRemote(i, d.host, d.exe, url, stop);
+    byHost.set(
+      d.host,
+      res.state === "done" ? { ...res, rules: await applyHostRules(d.host, i.env) } : res,
+    );
     record();
+  }
+  for (const host of rulesOnly) {
+    halt();
+    const prev = byHost.get(host);
+    if (prev !== undefined && prev !== "todo") {
+      byHost.set(host, { ...prev, rules: await applyHostRules(host, i.env) });
+      record();
+    }
   }
   halt();
   return report.hosts.some((r) => r.state === "failed" || r.state === "not_found") ? 1 : 0;
@@ -1140,7 +1289,7 @@ function doneSoFar(r: Report): Line[] {
 }
 
 /** The summary: each host, how it ended, and why when it did not end well (06 §3.3 item 8). */
-function summary(r: Report, finished: boolean): Line[] {
+function summary(r: Report, finished: boolean, env: SetupInput["env"]): Line[] {
   const out: Line[] = [];
   for (const h of r.hosts) {
     out.push([
@@ -1150,9 +1299,15 @@ function summary(r: Report, finished: boolean): Line[] {
         : []),
     ]);
     for (const w of h.why ?? []) out.push(t`  ${w}`);
+    for (const rl of ruleLines(h.host, h.rules, env)) out.push(t`  ${rl}`);
   }
   for (const h of r.hosts) {
-    if (h.state === "done" || h.state === "existing") out.push([words(TEXTS.snippetHint(h.host))]);
+    if (
+      (h.state === "done" || h.state === "existing") &&
+      (h.rules === undefined || h.rules.status === "skipped" || h.rules.status === "failed")
+    ) {
+      out.push([words(TEXTS.snippetHint(h.host))]);
+    }
   }
   // Setup does not install the start at login: the MCP bridge starts the service (06 §3.3 item 11).
   if (finished && r.service === "ready") out.push([words(TEXTS.autostartHint)]);
@@ -1165,7 +1320,11 @@ function summary(r: Report, finished: boolean): Line[] {
     const claudeCode = r.hosts.some(
       (h) => h.host === "claude-code" && (h.state === "done" || h.state === "existing"),
     );
-    out.push([words(TEXTS.setupDone(claudeCode))]);
+    const rulesInstalled = r.hosts.some(
+      (h) =>
+        h.rules !== undefined && (h.rules.status === "written" || h.rules.status === "unchanged"),
+    );
+    out.push([words(TEXTS.setupDone(claudeCode, rulesInstalled))]);
   }
   return out;
 }

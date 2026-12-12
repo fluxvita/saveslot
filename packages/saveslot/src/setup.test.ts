@@ -341,9 +341,27 @@ describe("setup on a terminal, from nothing", () => {
     expect(readFileSync(join(hosts, "claude.entry"), "utf8")).toContain(entry);
     // The start at login is the user's to choose (06 §3.3 item 11).
     expect(r.out).toContain(TEXTS.autostartHint);
+    // Rules & skill files were previewed on stderr and written for both hosts (06 §3.3 item 10).
+    expect(r.err).toContain("~/.claude/CLAUDE.md");
+    expect(r.err).toContain("~/.codex/AGENTS.md");
+    expect(readFileSync(join(root, "user-home", ".claude", "CLAUDE.md"), "utf8")).toContain(
+      "## saveslot",
+    );
+    expect(readFileSync(join(root, "user-home", ".codex", "AGENTS.md"), "utf8")).toContain(
+      "## saveslot",
+    );
+    expect(
+      readFileSync(join(root, "user-home", ".claude", "skills", "saveslot", "SKILL.md"), "utf8"),
+    ).toContain("name: saveslot");
+    expect(
+      readFileSync(join(root, "user-home", ".codex", "skills", "saveslot", "SKILL.md"), "utf8"),
+    ).toContain("name: saveslot");
+    expect(
+      readFileSync(join(root, "user-home", ".agents", "skills", "saveslot", "SKILL.md"), "utf8"),
+    ).toContain("name: saveslot");
     // Claude Code is among the hosts: the closing line gives its command (06 §3.2).
     expect(r.out).toContain(
-      "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder (in Claude Code you can also type /mcp__saveslot__overview, shown as /saveslot:overview in the / menu).",
+      "Done. Host rules and skill are in place; send one message (or run saveslot snippet <host>) to verify the connection (in Claude Code you can also type /mcp__saveslot__overview, shown as /saveslot:overview in the / menu).",
     );
   });
 
@@ -443,7 +461,7 @@ describe("setup without a terminal", () => {
     expect(existsSync(join(hosts, "claude.entry"))).toBe(false);
     // Claude Code is not among the hosts: the closing line does not name it (06 §3.2).
     expect(r.out).toContain(
-      "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder.",
+      "Done. Host rules and skill are in place; send one message (or run saveslot snippet <host>) to verify the connection.",
     );
     expect(r.out).not.toContain("Claude Code");
   });
@@ -503,14 +521,43 @@ describe("setup without a terminal", () => {
 });
 
 describe("setup: asked and declined, refused, or busy", () => {
-  it("declined: nothing issued, no host changed, 8", async () => {
+  it("declined: nothing issued, no host changed, no rules written, 8", async () => {
     freshHosts();
     const home = newHome();
-    const r = await setup(home, ["--template", "running"], { answers: ["", "n"] });
+    const isolatedHome = mkdtempSync(join(root, "declined-home-"));
+    const r = await setup(home, ["--template", "running"], {
+      answers: ["", "n"],
+      env: { HOME: isolatedHome },
+    });
     expect(r.code).toBe(8);
     expect(r.err).toContain(TEXTS.setupDeclined);
     expect(await connections(home)).toEqual([]);
     expect(existsSync(join(hosts, "claude.entry"))).toBe(false);
+    expect(existsSync(join(isolatedHome, ".claude", "CLAUDE.md"))).toBe(false);
+    expect(existsSync(join(isolatedHome, ".claude", "skills", "saveslot", "SKILL.md"))).toBe(false);
+    expect(existsSync(join(isolatedHome, ".agents", "skills", "saveslot", "SKILL.md"))).toBe(false);
+  });
+
+  it("replaces an older ## saveslot section in place and preserves custom user rules", async () => {
+    freshHosts();
+    const home = initializedHome();
+    const isolatedHome = mkdtempSync(join(root, "custom-home-"));
+    mkdirSync(join(isolatedHome, ".claude"), { recursive: true });
+    const claudeMd = join(isolatedHome, ".claude", "CLAUDE.md");
+    writeFileSync(
+      claudeMd,
+      "# Personal\n\nBefore.\n\n## saveslot\nOutdated rule.\n\n## Footer\nAfter.\n",
+    );
+    const r = await setup(home, ["--yes", "--host", "claude-code"], {
+      terminal: false,
+      env: { HOME: isolatedHome },
+    });
+    expect(r.code).toBe(0);
+    const content = readFileSync(claudeMd, "utf8");
+    expect(content).toContain("# Personal\n\nBefore.");
+    expect(content).toContain("## Footer\nAfter.");
+    expect(content).not.toContain("Outdated rule.");
+    expect(content).toContain("Do not wait for me to remind you to save");
   });
 
   it.each([

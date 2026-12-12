@@ -35,13 +35,13 @@
 - **不做业务写入**：第一版没有 `saveslot write`。写入要把用户的话变成意图、行、值与证据，这是 Agent 的事（positioning「数据层」）；人要改数据，对 Agent 说，证据就是这句原话。没有 Agent 的脚本走 HTTP `POST /v1/writes`。
 - **不直接打开数据目录**：除 `saveslot init` 外不碰 PGlite，所有读写都经 saveslot 服务，单写者锁与审计不被绕过。
 - **不判断内核规则**：冲突、高影响、删除结果都由内核算出，CLI 只渲染契约返回的结构化字段。
-- **不改宿主的配置文件，也不改宿主的指令文件**：只打印宿主自带的添加命令或配置片段，`--apply` 与 `saveslot setup` 时代为执行宿主自己的命令，不直接编辑 `~/.claude.json`、`~/.codex/config.toml` 之类文件；写进宿主长期记忆或规则文件的文案（3.4）由用户在接入收尾时发给 Agent、由 Agent 自己存进它的记忆或规则文件（只在界面里设置的宿主由用户粘贴），saveslot CLI 自身不写 `CLAUDE.md`、`AGENTS.md` 之类文件。理由：
+- **不改宿主的 MCP 配置文件**：对 MCP 注册只打印宿主自带的添加命令或配置片段，`--apply` 与 `saveslot setup` 时代为执行宿主自己的命令，不直接编辑 `~/.claude.json`、`~/.codex/config.toml` 之类文件；理由：
   1. **格式与位置归宿主所有，而且在变。** 同一个宿主有几处配置（按作用域分几处；有的宿主有两套 MCP 配置、其中一套将被移除），格式各异（JSON、带注释的 JSON、TOML）。宿主自己的命令跟着宿主走；saveslot 自己写文件，就得追着每个宿主的每次改动。
-  2. **那些文件里不只有 saveslot。** 里面是用户别的 MCP 服务、别的密钥与设置。saveslot 的写入一旦出错（宿主正在运行时并发改写、丢掉注释与格式、写了一半），坏掉的是与 saveslot 无关的东西，而且用户很难知道是谁干的。指令文件更敏感：它是用户亲手写的、直接决定模型怎么做事的文字。
-  3. **同意的对象可以逐字展示。** 展示给用户的就是将要执行的那条命令，它是宿主文档里写着的、用户自己也能敲的命令；"saveslot 将修改某某文件的某一段"做不到同样的确定。悄悄改别的程序的配置是不受欢迎的软件的行为方式，宿主与安全软件将来也可能拦截。
-  4. **撤销是对称的**：用宿主的移除命令就能完整撤掉，不留 saveslot 自己的痕迹。
+  2. **那些文件里不只有 saveslot。** 里面是用户别的 MCP 服务、别的密钥与设置。saveslot 的写入一旦出错（宿主正在运行时并发改写、丢掉注释与格式、写了一半），坏掉的是与 saveslot 无关的东西，而且用户很难知道是谁干的。
+  3. **同意的对象可以逐字展示。** 展示给用户的就是将要执行的那条命令，它是宿主文档里写着的、用户自己也能敲的命令；悄悄改别的程序的 MCP 配置是不受欢迎的软件的行为方式，宿主与安全软件将来也可能拦截。
+  4. **撤销是对称的**：用宿主的移除命令就能完整撤掉 MCP 注册，不留 saveslot 自己的痕迹。
 
-  代价是没有添加命令的宿主只能手动粘贴配置——这是第 1 节设计要求的已知例外，接受它，不为此破例去改文件。
+  代价是没有添加命令的宿主只能手动粘贴配置——这是第 1 节设计要求的已知例外，接受它，不为此破例去改 MCP 配置文件。与之相对，**宿主的 Markdown 规则文件（`~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md` 或 `$CODEX_HOME/AGENTS.md`）与 Skill 目录（`~/.claude/skills/saveslot/SKILL.md`、`~/.codex/skills/saveslot/SKILL.md`、`~/.agents/skills/saveslot/SKILL.md`）由 `saveslot setup` 在一次同意屏里明示路径后自动写入**：规则文件只原地替换或追加独立的 `## saveslot` 一节（忽略代码块内的同名标题，不动其余内容），并按原子写盘保持符号链接有效；写入失败时不回滚已接通的 MCP，改为提示 `saveslot snippet <宿主>` 手动补齐（3.3 第 10 条、3.4）。
 
 ### 与 HTTP、MCP 的关系
 
@@ -396,7 +396,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
    任何宿主失败（`failed`）或 `--host` 给了却没找到（`not_found`）时，最后的退出码是 1；汇总逐步写明"已有 / 本次完成 / 失败"。宿主命令失败时，它的退出状态（或被信号终止、执行不了、超时）写到标准错误，文本与 `--json` 两种输出都写。从 npx 的缓存启动时与 `connect` 一样提醒路径可能失效。宿主命令失败时吊销而不是保留，与 `saveslot connect --apply` 不同：`connect` 会把命令（含令牌）打印出来让人自己执行，`setup` 不显示令牌，留着一个没人拿到令牌的连接实例没有用处。
 9. **令牌经过的地方**：只在 CLI 进程的内存、宿主命令执行期间的进程参数、宿主的配置文件里；不显示在终端上，不进 shell 历史（对照表见 8.2）。`--json` 的输出里没有令牌；非交互式下没给 `--yes` 时写到标准错误的步骤里也没有（那时还没有签发）。
-10. **不直接编辑宿主的指令文件**，只在末尾为每个已接上或已有的宿主写一行下一步提示（CLI 原文 `next: saveslot snippet <宿主>`），由用户把接入收尾指令发给宿主里的 Agent 完成读回并存入（3.4）。
+10. **自动向宿主的规则文件与 Skill 目录注入读写触发规则**：在同意屏（第 5 步）及非交互预演中一并列出将写入的路径——`claude-code` 写 `~/.claude/CLAUDE.md`（原地替换或追加 `## saveslot` 一节）、`~/.claude/skills/saveslot/SKILL.md` 与 `~/.agents/skills/saveslot/SKILL.md`；`codex` 写 `$CODEX_HOME/AGENTS.md`（未设 `CODEX_HOME` 时为 `~/.codex/AGENTS.md`，同样只动 `## saveslot` 一节）、`$CODEX_HOME/skills/saveslot/SKILL.md`（或 `~/.codex/skills/saveslot/SKILL.md`）与 `~/.agents/skills/saveslot/SKILL.md`——用户同意（或给 `--yes`）并在宿主命令成功后自动写入（已有条目但规则/Skill 缺失或过期时，也会在同意或 `--yes` 后补齐；若已最新则不重复写也不再提问）。环境里未设 `HOME`（及 `CODEX_HOME`）时跳过；若某个文件写入失败，不吊销已接通的连接实例，在汇总里报出路径与原因并回退提示 `next: saveslot snippet <宿主>`（3.4）。`--json` 结构保持不变。
 11. **与现有命令的关系**：`init`、`start`、`slot create`、`connect`、`connections …` 全部保留、行为不变；`connect` 的默认仍是打印，`--apply` 才执行。评测与脚本继续用单条命令。`setup` 不安装开机自启（`saveslot mcp` 的自动拉起已经保证宿主能用）；汇总里提示 `saveslot service install` 随该命令（P6）一起加。
 12. **`--json`**：见 6.1。
 13. **服务器模式**：`saveslot setup --profile <名字>`（名字是 `cloud` 或已登记的服务器 profile；`local` 或不给就是本机这一支，与当前使用的 profile 无关）的步骤换成——没有登录就先走 `saveslot login`；没有 slot 时按模板建；对选中的宿主执行远程形式的添加命令（3.2）。这条路上**没有令牌**：凭证由宿主自己走 OAuth 取得，授权页上的"授权"就是那一次同意。
@@ -449,7 +449,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 这张表随宿主的文档变，由适配表一起维护；发布前逐个核实。Gemini CLI 与 Antigravity CLI 并存：Antigravity CLI 面向所有用户，Gemini CLI 仍可经企业许可与付费 API 密钥使用；两者都读 `~/.gemini/GEMINI.md`，放在那里两边都生效。
 
-**为什么由 Agent（或用户）而不是 saveslot CLI 直接写文件**：saveslot CLI 自身不直接编辑宿主的指令文件（理由见第 2 节"不做什么"）。在能写自己规则文件或记忆的宿主里，由用户在接入收尾时发一句话交给 Agent 自己写入并在回复里报备——文案就在用户自己发出的那条消息里，发之前已逐字看过（与第 2 节理由 2"指令文件是用户亲手写的、直接决定模型怎么做事的文字"相接）——既不让 CLI 越界改别的程序的文件，也不把放文案留成容易被跳过的一步；在仅靠设置界面配置的宿主里，则由用户照提示粘贴（或交给宿主的长期记忆）。评测的主配置带着这段文案、按它算通过线，不带文案的作为无文案变体只记录、单独报告（[`10-evals.md`](10-evals.md)「Agent 一侧」）。
+**为什么由 `saveslot setup` 自动写入规则文件与 Skill（并保留 `snippet` 兜底）**：只靠人类每次记得提醒 AI 查表或记账，Agent 很容易退回靠上下文猜测或忘记录入。对 `saveslot setup` 能自动接入的宿主（Claude Code、Codex），在同意屏明示路径后直接原地更新 `CLAUDE.md` / `AGENTS.md` 的 `## saveslot` 一节并写入 `skills/saveslot/SKILL.md`，让 Agent 在用户问到自己的记录时先查表、在用户说出新事实/决定/更正时自动归档；只动独立 `## saveslot` 一节且原子写盘，不破坏用户其余手写规则。对没有自动接入或仅靠设置界面配置的宿主（Cursor、Claude 桌面端、ChatGPT 等），以及写入受阻的场合，仍由 `saveslot connect` / `saveslot snippet` 提供接入收尾话术与粘贴指引。评测的主配置带着这段文案、按它算通过线，不带文案的作为无文案变体只记录、单独报告（[`10-evals.md`](10-evals.md)「Agent 一侧」）。
 
 ## 4. 命令清单
 
