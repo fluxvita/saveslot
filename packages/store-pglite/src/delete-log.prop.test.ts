@@ -68,7 +68,7 @@ import {
   type Op,
   type TableSchema,
 } from "@fluxvita/saveslot-reference";
-import { EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
+import { DAYS, EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
@@ -122,6 +122,11 @@ let newItems = 0;
  */
 interface StaleWrite {
   /**
+   * A revoke instead of an update: `fields` and `value` are not sent; on state tables the interval
+   * is, `whole` a revoke of the entity over the whole time (no interval given).
+   */
+  readonly revoke?: "interval" | "whole";
+  /**
    * The version sent: an index, taken modulo their number, into the row's versions earlier than
    * the last deletion event, ascending.
    */
@@ -143,6 +148,43 @@ interface StaleSent {
 }
 /** When the stale writes are sent: after the deletions, within their grace period. */
 const STALE_NOW = "2026-11-10T08:00:00.000Z";
+/** The days a stale write's interval is drawn from: the scenarios', and some far from them. */
+const STALE_DAYS = ["2026-09-01", "2026-10-01", ...DAYS, "2026-12-01", "2027-01-01"];
+/**
+ * A random stale write (the property's stale step): an update of one or both fields, or a revoke;
+ * on state tables over two of `STALE_DAYS`, open, or to the next change (updates only).
+ */
+const staleWrite = fc
+  .record({
+    ver: fc.nat(),
+    revoke: fc.constantFrom(undefined, undefined, undefined, "interval" as const, "whole" as const),
+    fields: fc.constantFrom<readonly ("f2" | "f3")[]>(["f2"], ["f3"], ["f2", "f3"]),
+    value: fc.constantFrom("1", "5", "x"),
+    ends: fc.uniqueArray(fc.nat(STALE_DAYS.length - 1), { minLength: 2, maxLength: 2 }),
+    to: fc.constantFrom("given" as const, "given" as const, "open" as const, "next" as const),
+    acknowledge: fc.boolean(),
+  })
+  .map(({ revoke, ends, to, acknowledge, ...rest }): StaleWrite => {
+    const [a, b] = [...ends].sort((x, y) => x - y) as [number, number];
+    return {
+      ...rest,
+      ...(revoke !== undefined ? { revoke } : {}),
+      from: STALE_DAYS[a] as string,
+      to:
+        to === "open"
+          ? null
+          : to === "next" && revoke === undefined
+            ? "next_change"
+            : (STALE_DAYS[b] as string),
+      ...(acknowledge ? { acknowledge: true as const } : {}),
+    };
+  });
+/** None in some samples, one in most, two in some. */
+const staleWrites = fc.oneof(
+  { weight: 1, arbitrary: fc.constant([] as StaleWrite[]) },
+  { weight: 3, arbitrary: fc.array(staleWrite, { minLength: 1, maxLength: 1 }) },
+  { weight: 1, arbitrary: fc.array(staleWrite, { minLength: 2, maxLength: 2 }) },
+);
 /** The ops of the fixed sample of a deletion leaving the entity with no value (state table). */
 const STALE_GAP_OPS = [
   {
@@ -357,7 +399,68 @@ type Compare = (
   model: InstanceType<typeof BlockModel>,
   done: readonly { id: string; seq: number }[],
   confirmed?: readonly { id: string; seq: number }[],
+  /** The reference evaluator's options (`forcedWhole`, as the stale step gives it). */
+  options?: Parameters<typeof evaluateLog>[2],
 ) => Promise<void>;
+
+/**
+ * Where the kernel counts a deletion event a write missed as changing a unit whole (09-references
+ * «Conflict criteria», "The interval of L": a block of its results for the unit on the list of
+ * positions of a deletion in the current deleted set, `write/deletion-external.ts` `untrusted`),
+ * from the store: by the event's operation, the fields whose `results/<k>/fields/…` blocks a pending
+ * deletion lists or a carried-out one cleared, and "existence" where its `results/<k>/existence`
+ * block is. The reference evaluator has no real deps and approximates this by ends; it is given
+ * the kernel's, for the current deleted set only (`forcedWhole`), as replay-deletion.prop.test.ts
+ * gives it. Every other deleted set keeps the approximation.
+ */
+async function forcedWholeOf(
+  store: PgliteTenantStore,
+  row: string,
+  entries: readonly LogEntry[],
+): Promise<Parameters<typeof evaluateLog>[2]> {
+  const rows = await store.read(
+    async (tx) =>
+      (
+        await tx.query<{ seq: unknown; path: string }>(
+          `SELECT b.seq, b.path FROM log_content t
+           JOIN log_events e ON e.seq = t.seq AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
+           JOIN log_content b ON b.seq = t.seq
+             AND (b.path LIKE 'results/' || split_part(t.path, '/', 2) || '/fields/%'
+               OR b.path = 'results/' || split_part(t.path, '/', 2) || '/existence')
+           WHERE t.path LIKE 'results/%/target' AND t.body IS NOT NULL
+             AND (t.body::jsonb ->> 'row' = $1 OR t.body::jsonb ->> 'entity' = $1)
+             AND (b.removed_by IS NOT NULL
+               OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = b.seq AND p.path = b.path))`,
+          [row],
+        )
+      ).rows,
+  );
+  const whole = new Map<number, Set<string>>();
+  for (const r of rows) {
+    const unit = r.path.endsWith("/existence") ? "existence" : (r.path.split("/")[3] as string);
+    const at = Number(r.seq);
+    whole.set(at, (whole.get(at) ?? new Set()).add(unit));
+  }
+  // The current deleted set: the sources of the deletions neither cancelled nor carried out.
+  const over = new Set(
+    entries.flatMap((e) =>
+      e.kind === "cancel" || e.kind === "execute" ? [(e as { id: string }).id] : [],
+    ),
+  );
+  const now = new Set(
+    entries.flatMap((e) =>
+      e.kind === "deletion" && !over.has((e as { id: string }).id)
+        ? [...(e as { sources: readonly string[] }).sources]
+        : [],
+    ),
+  );
+  return {
+    forcedWhole: (op, deleted) =>
+      deleted.size === now.size && [...now].every((x) => deleted.has(x as never))
+        ? ((whole.get(op) ?? new Set()) as unknown as ReadonlySet<never>)
+        : undefined,
+  };
+}
 
 /**
  * The criterion of a deletion as a change of a row (01-objects «版本标记 `ver`»), against the version
@@ -1090,10 +1193,11 @@ function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
     done: readonly { id: string; seq: number }[],
     /** Every deletion confirmed, cancelled ones too: a list names an earlier one by its seq. */
     confirmed: readonly { id: string; seq: number }[] = done,
+    options?: Parameters<typeof evaluateLog>[2],
   ) => {
     const id = isState ? ENTITY : ROW;
     const ids = ["f2", "f3"];
-    const ref = evaluateLog(schema, entries as LogEntry[]).final;
+    const ref = evaluateLog(schema, entries as LogEntry[], options).final;
     // What a read shows (`readable`): a field empty all along with no giver is not compared, as
     // the store may keep an empty cell where the reference lists nothing (a row created again).
     const refView = readable({
@@ -1230,6 +1334,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     staleApplied: 0,
     /** Stale writes whose version lies between a deletion's confirmation and its cancellation. */
     staleBetween: 0,
+    /** Stale revokes taken (each also counted by its result above). */
+    staleRevoke: 0,
     /** Stale writes refused, the reference refusing them too. */
     staleRefused: 0,
   };
@@ -1288,30 +1394,32 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       idempotency_key: `stale-${k}`,
       ops: [
         {
-          intent: "update",
+          intent: s.revoke !== undefined ? "revoke" : "update",
           table: isState ? "entities" : "rows",
           ...(isState ? { entity: ENTITY } : { row: ROW }),
           ver: `v${ver}.0`,
           ...(s.acknowledge ? { acknowledge: ["overwrite"] } : {}),
-          ...(isState
+          ...(isState && s.revoke !== "whole"
             ? {
                 valid_from: s.from,
                 ...(s.to === "next_change" ? {} : { valid_to: s.to ?? "open" }),
               }
             : {}),
-          set: Object.fromEntries(s.fields.map((f) => [NAME[f] as string, s.value])),
+          ...(s.revoke !== undefined
+            ? {}
+            : { set: Object.fromEntries(s.fields.map((f) => [NAME[f] as string, s.value])) }),
         },
       ],
     };
     /** The reference evaluator's entry, its source named `S<seq>` and its event `base`. */
     const entryOf = (op: number, base: number, source: number): LogEntry =>
       ({
-        kind: "write",
+        kind: s.revoke !== undefined ? "revoke" : "write",
         op,
         event: base,
         seen: ver,
         ...(current ? { seenCurrent: true } : {}),
-        ...(isState
+        ...(isState && s.revoke !== "whole"
           ? {
               valid: {
                 from: { mode: "given", value: s.from },
@@ -1325,13 +1433,18 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
               validSources: [`S${source}`],
             }
           : {}),
-        fields: Object.fromEntries(
-          s.fields.map((f) => [f, { value: s.value, sources: [`S${source}`] }]),
-        ),
+        ...(s.revoke !== undefined
+          ? {}
+          : {
+              fields: Object.fromEntries(
+                s.fields.map((f) => [f, { value: s.value, sources: [`S${source}`] }]),
+              ),
+            }),
         ...(s.acknowledge ? { acknowledge: ["overwrite"] } : {}),
       }) as LogEntry;
+    const forced = await forcedWholeOf(store, id, entries);
     const refStep = (entry: LogEntry) =>
-      evaluateLog(schema, [...entries, entry]).steps.find((x) => x.entry === entry);
+      evaluateLog(schema, [...entries, entry], forced).steps.find((x) => x.entry === entry);
     let receipt: Json;
     try {
       receipt = await store.write((tx) =>
@@ -1360,6 +1473,19 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // check): the request is invalid, a check the reference evaluator does not model. Counted.
       if (e.code === "validation_failed" && reason === "write")
         return { refused: "stale validation_failed write" };
+      // A write to a row revoked as the write finds it (04-contract `revoked`): a check on the
+      // request the reference evaluator does not model either. Counted only where the reference
+      // has the row revoked before the write: not existing, a revoke in effect.
+      if (e.code === "revoked") {
+        const before = evaluateLog(schema, [...entries]).final;
+        const revoked =
+          !before.exists &&
+          before.items.some(
+            (x) =>
+              x.target === "existence" && x.status === "applied" && x.content.kind === "revoke",
+          );
+        if (revoked) return { refused: "stale revoked" };
+      }
       const step = refStep(entryOf(tail + 1, tail + 3, tail + 2));
       expect({ ver, refused: `${e.code} ${reason}`, reference: step?.refused }).toEqual({
         ver,
@@ -1408,10 +1534,11 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const entry = entryOf(op, base ?? op, source[0] ?? op);
     const step = refStep(entry);
     expect({ ver, op, reference: step?.refused }).toEqual({ ver, op, reference: false });
-    // A field's results: a list by stretch on a state table, one result on an event table.
+    // A field's results: a list by stretch on a state table, one result on an event table; a
+    // revoke's under "*" (04-contract-types §5.1).
     const results = Object.fromEntries(
-      s.fields.map((f) => {
-        const r = receipt.ops?.[0]?.fields?.[NAME[f] as string] ?? [];
+      (s.revoke !== undefined ? ["*"] : s.fields).map((f) => {
+        const r = receipt.ops?.[0]?.fields?.[NAME[f] ?? f] ?? [];
         return [f, (Array.isArray(r) ? r : [r]).map((x: { result: string }) => x.result)];
       }),
     );
@@ -1599,10 +1726,18 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         if (results.includes("candidate")) seen.staleCandidate++;
         if (results.includes("applied")) seen.staleApplied++;
         if (out.sent.between) seen.staleBetween++;
+        if (s.revoke !== undefined) seen.staleRevoke++;
       }
       if (sent.length > 0) {
         seen.stale++;
-        await compare(store, entries, model, done, confirmed);
+        await compare(
+          store,
+          entries,
+          model,
+          done,
+          confirmed,
+          await forcedWholeOf(store, isState ? ENTITY : ROW, entries),
+        );
         if (isState) await changesDaysInAsOf(store, seen);
       }
       // The first deletion carried out, on either table: the log replayed from empty and exported
@@ -2853,8 +2988,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
           // Which ops' intervals cite a source of their own, apart from their values'.
           fc.nat(),
-          async ({ ops, decisions }, picks, mask) => {
-            await checkSample(ops, decisions, picks, mask, [], true);
+          // Writes and revokes sent after the deletions with a version from before one of them.
+          staleWrites,
+          async ({ ops, decisions }, picks, mask, stale) => {
+            await checkSample(ops, decisions, picks, mask, stale, true);
           },
         ),
         {
