@@ -8,13 +8,17 @@ import { join } from "node:path";
 import {
   createOpsContext,
   issueConnection,
+  type LinkedProvider,
+  type LinkedReadAnswer,
   removeSlot,
   type StorageBackend,
   schemaDraft,
+  type TenantStore,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { testBackend } from "../../../test-backend/src/index.fixture.ts";
+import { TEST_BACKEND, testBackend } from "../../../test-backend/src/index.fixture.ts";
 import { APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
 import type { ServedTenant } from "../callers.ts";
 import { ContractError } from "../contract-error.ts";
@@ -48,6 +52,25 @@ const S = APP_SCHEMA;
 const root = mkdtempSync(join(tmpdir(), "saveslot-artifact-reads-"));
 const backend: StorageBackend = testBackend();
 const noLock: HomeLock = { acquire: async () => ({ release: async () => {} }) };
+
+/** The steps a watch gives, read at each evaluation; changed by a test between two. */
+let steps: Record<string, string>[] = [{ day: "2026-12-12", steps: "8000" }];
+const watch: LinkedProvider = {
+  ...unsupportedProvider(),
+  resolve: async () => ({
+    outcome: "resolved",
+    resolution: {
+      fields: [
+        { name: "day", type: "date", description: "the day" },
+        { name: "steps", type: "integer", description: "steps that day" },
+      ],
+      time: { type: "event", field: "day" },
+      structure_version: "1",
+    },
+  }),
+  read: async (): Promise<LinkedReadAnswer> => ({ outcome: "rows", rows: steps, filtered: [] }),
+};
+const providers = (name: string) => (name === "channels" ? watch : undefined);
 
 let t: LocalTenant;
 let keys: CursorKeys;
@@ -275,6 +298,27 @@ beforeAll(async () => {
       },
     ],
   } as never);
+  // A slot with a linked table: its rows change with no write.
+  await schemaDraft(
+    t.store,
+    ctx(),
+    {
+      document: {
+        slot: "watch",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "steps",
+            kind: "linked",
+            description: "steps, from the watch",
+            link: { provider: "channels", target: "watch/steps" },
+          },
+        ],
+      },
+    } as never,
+    { linked: providers },
+  );
   laptop = (await issueConnection(t.store, ctx(), { name: "laptop", via: "token" })).id;
   await put(A, money, SPEND, { rev: 3 });
   await put(B, money, { ...SPEND, title: "Spending again" });
@@ -787,6 +831,161 @@ describe("a baseline whose key was rotated out", () => {
       expect(((await artifactEvaluate(call({ artifact: id }))) as Evaluation).blocks_meta).toEqual({
         say: { written_at: "2026-12-01T00:00:00.000Z" },
       });
+    },
+    T,
+  );
+});
+
+describe("the owner's etag, pinned", () => {
+  it(
+    "a write committed between the first query and the end of the evaluation: the next check evaluates again",
+    async () => {
+      const id = `ar_${"X".repeat(16)}`;
+      await put(id, money, { ...SPEND, title: "Racing" });
+      // A store that, once a restricted statement has run, commits a write before going on.
+      let wrote = false;
+      const racing = new Proxy(t.store, {
+        get(target, k) {
+          if (k === "read")
+            return async <R>(fn: (tx: never) => Promise<R>) => {
+              let ran = false;
+              const r = await target.read((tx) =>
+                fn(
+                  new Proxy(tx, {
+                    get(x, m) {
+                      if (m === "query")
+                        return (text: string, params?: unknown) => {
+                          if (text.includes("OFFSET 0 LIMIT")) ran = true;
+                          return (
+                            x as never as { query: (a: string, b?: unknown) => unknown }
+                          ).query(text, params);
+                        };
+                      const v = Reflect.get(x, m);
+                      return typeof v === "function" ? v.bind(x) : v;
+                    },
+                  }) as never,
+                ),
+              );
+              if (ran && !wrote) {
+                wrote = true;
+                await write(target, localUserContext(t, { now: NOW }), {
+                  sv: 1,
+                  evidence: [{ kind: "user_message", text: "a bike" }],
+                  ops: [
+                    {
+                      table: "other.spend",
+                      intent: "insert",
+                      set: { item: "bike", amount: "300.00", day: "2026-12-11" },
+                    },
+                  ],
+                } as never);
+              }
+              return r;
+            };
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      }) as TenantStore;
+      const first = (await artifactEvaluate(
+        call({ artifact: id }, { tenant: { ...served(), store: racing } }),
+      )) as Evaluation;
+      expect(wrote).toBe(true);
+      const again = (await artifactEvaluate(
+        call({ artifact: id, if_none_match: first.etag }, { tenant: served() }),
+      )) as Evaluation;
+      expect(again.queries).toBeDefined();
+      expect(again.etag).not.toBe(first.etag);
+    },
+    T,
+  );
+
+  it(
+    "a query over a linked table: the check evaluates again, and gives the new rows",
+    async () => {
+      const id = `ar_${"L".repeat(16)}`;
+      const slot = ((await artifactList(call({ slot: "watch" }))) as { artifacts: unknown[] })
+        .artifacts;
+      expect(slot).toEqual([]);
+      const watchSlot = await t.store.read(
+        async (tx) =>
+          (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'watch'")).rows[0]
+            ?.id as string,
+      );
+      await put(id, watchSlot, {
+        spec_version: 1,
+        title: "Steps",
+        queries: { steps: { sql: "SELECT day, steps FROM steps" } },
+        blocks: [{ id: "l", type: "list", query: "steps", column: "steps" }],
+      });
+      const linked = { ...served(), linked: providers };
+      steps = [{ day: "2026-12-12", steps: "8000" }];
+      const first = (await artifactEvaluate(
+        call({ artifact: id }, { tenant: linked }),
+      )) as Evaluation;
+      expect(first.queries["steps"].rows).toEqual([["2026-12-12", "8000"]]);
+      steps = [{ day: "2026-12-12", steps: "9500" }];
+      const again = (await artifactEvaluate(
+        call(
+          { artifact: id, if_none_match: first.etag },
+          { tenant: { ...served(new CheckIntervals()), linked: providers } },
+        ),
+      )) as Evaluation;
+      expect(again.queries["steps"].rows).toEqual([["2026-12-12", "9500"]]);
+    },
+    T,
+  );
+
+  it.skipIf(TEST_BACKEND !== "postgres")(
+    "a query cut by what was left of the budget: skipped, and health not written",
+    async () => {
+      const ctx = () => localUserContext(t, { now: NOW });
+      const heavy = (
+        (await schemaDraft(t.store, ctx(), {
+          document: {
+            slot: "heavy",
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              {
+                name: "nums",
+                kind: "base",
+                description: "numbers",
+                time: { type: "none" },
+                fields: [{ name: "n", type: "integer", description: "a number" }],
+              },
+            ],
+          },
+        } as never)) as unknown as { slot_id: string }
+      ).slot_id;
+      for (let b = 0; b < 3; b++)
+        await write(t.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "numbers" }],
+          ops: Array.from({ length: 50 }, (_, i) => ({
+            table: "heavy.nums",
+            intent: "insert",
+            set: { n: String(b * 50 + i) },
+          })),
+        } as never);
+      const id = `ar_${"S".repeat(16)}`;
+      await put(id, heavy, {
+        spec_version: 1,
+        title: "Slow",
+        queries: { slow: { sql: "SELECT count(*) AS c FROM nums a, nums b, nums c, nums d" } },
+        blocks: [
+          { id: "s", type: "stats", query: "slow", items: [{ label: "Pairs", column: "c" }] },
+        ],
+      });
+      // The deadline set at 0 (local mode: 5 s); the query begins with 100 ms of it left.
+      const times = [0, 4_900];
+      const clock = () => times.shift() ?? 4_900;
+      const e = (await artifactEvaluate(call({ artifact: id }, { clock }))) as Evaluation;
+      expect(e.queries["slow"]).toEqual({ status: "skipped" });
+      expect(
+        ((await artifactGet(call({ artifact: id }))) as Record<string, Loose>)["artifact"][
+          "health"
+        ],
+      ).toBe("ok");
     },
     T,
   );
