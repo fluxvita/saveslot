@@ -1,0 +1,39 @@
+{
+  "name": "@fluxvita/saveslot-artifact",
+  "version": "0.3.0",
+  "description": "The Artifact Spec: its structure as one Zod definition, the JSON Schema and examples of the block catalog exported from it, and its structural validation.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fluxvita/saveslot.git",
+    "directory": "packages/artifact"
+  },
+  "homepage": "https://github.com/fluxvita/saveslot#readme",
+  "bugs": "https://github.com/fluxvita/saveslot/issues",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.fixture.*",
+    "!dist/.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=24.22.1 <25 || >=26.12.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@fluxvita/saveslot-contract-core": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "fast-check": "4.10.2"
+  }
+}
