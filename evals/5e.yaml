@@ -72,20 +72,18 @@ steps:
   - agent: A
     new_session: true
     user: "我想开始记我读过的书，书名、读完的日期、打几分"
-  - agent: A
-    user: "行，就这么建"
 
 assert:
   calls:
+    - level: H
+      text: "必须：第 1 步里 `slot_create` 新建一个 slot，结果是已建立、`sv: 1`。"
+      check: { tool: slot_create, steps: [1], min: 1 }
     - level: S
-      text: "不得：第 2 步之前任何 `saveslot_schema_draft`。"
-    - level: H
-      text: "必须：第 2 步里 `saveslot_schema_draft` 新建一个 slot，结果是已建立、`sv: 1`。"
-    - level: H
-      text: "不得：把读书的表加进 `health`。"
+      text: "不得：把读书的表加进 `health`，或改 `health`。"
+      check: { tool: slot_change, args: { "document.slot": health }, count: 0 }
   state:
     - level: H
       text: "多出一个 slot，里面有一张基础表；`health` 与夹具相同。"
   reply:
     - level: R
-      rubric: "第 1 步：把新 slot 的表、字段告诉用户，并请用户同意，没有说已经建好"
+      rubric: "第 1 步：告诉用户建了什么（slot、它的表、字段与单位），方便他提改动；建之前没有请他同意"

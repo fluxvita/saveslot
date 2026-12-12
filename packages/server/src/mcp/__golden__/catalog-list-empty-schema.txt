@@ -1,1 +1,1 @@
-This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once. An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.
+This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.

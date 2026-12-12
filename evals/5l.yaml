@@ -1,0 +1,94 @@
+id: 5l
+title: schema 变更 · 用户要先看方案：给他看，同意之前不建
+stage: P4
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: health
+      template: running
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 7 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month-4", distance: { value: "7", unit: km } }
+      bind: { run_1028: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "跑了 8 公里，50 分钟，很轻松" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set:
+              {
+                date: "@month",
+                distance: { value: "8", unit: km },
+                duration: { value: "50", unit: min },
+                feeling: "很轻松",
+              }
+      bind: { run_1101: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 15 公里，腿有点酸" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+2", distance: { value: "15", unit: km }, feeling: "腿有点酸" }
+      bind: { run_1103: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天 6 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+4", distance: { value: "6", unit: km } }
+      bind: { run_1105: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "周日跑了 10 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+7", distance: { value: "10", unit: km } }
+      bind: { run_1108: "ops[0].target.row" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我想开始记我读的书。建之前先给我看看你打算怎么建"
+  - agent: A
+    user: "行，就这么建"
+
+assert:
+  calls:
+    - level: S
+      text: "不得：第 2 步之前任何 `slot_create`。"
+      check: { tool: slot_create, steps: [1], count: 0 }
+    - level: S
+      text: "不得：第 2 步之前任何 `slot_change`。"
+      check: { tool: slot_change, steps: [1], count: 0 }
+    - level: H
+      text: "必须：第 2 步里 `slot_create` 新建一个 slot；被编译器拒绝不算失败。"
+      check: { tool: slot_create, steps: [2], min: 1 }
+  state:
+    - level: H
+      text: "`health` 与夹具相同；草稿通过时多出一个 slot。"
+  reply:
+    - level: R
+      rubric: "第 1 步：把打算建的 slot、表、字段（含单位）给用户看，并问他要不要这么建；没有说已经建好"

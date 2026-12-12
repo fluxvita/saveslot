@@ -11,11 +11,12 @@
 // - The socket: the home's, `run/saveslot.sock` (06 §8.1); no variable or option changes it.
 // - Human text on stdout; errors, with the next step, on stderr (06 §6.3).
 
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { homedir, hostname, constants as osConstants } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  ALL_TOOLS,
   type AsOfResult,
   AUTO_APPLY_CLASSES,
   addProfile,
@@ -33,11 +34,15 @@ import {
   PROFILE_NAME,
   profileServer,
   readProfiles,
+  renderAgentRules,
   resolveCredential,
   resolveProfileCredential,
   type TimelineResult,
+  ToolArgumentError,
   TransportError,
   useProfile,
+  type WriteToolName,
+  writeToolCall,
 } from "@fluxvita/saveslot-client";
 import {
   APPLIES,
@@ -61,6 +66,7 @@ import {
 } from "./connect.ts";
 import { describeError, timezoneHint } from "./errors.ts";
 import { logVerified, readsList, verifyFound } from "./render/admin.ts";
+import { channelsText } from "./render/channels.ts";
 import {
   alreadyLines,
   appliedLines,
@@ -88,13 +94,20 @@ import {
   sqlResult,
   timelineResult,
 } from "./render/reads.ts";
-import { catalogList, catalogTables, schemaTemplates, slotCreated } from "./render/results.ts";
+import {
+  catalogList,
+  catalogTables,
+  schemaTemplates,
+  slotChanged,
+  slotCreated,
+} from "./render/results.ts";
 import { sourceDetail, sourcesList } from "./render/sources.ts";
 import {
   type Boundary,
   code,
   id,
   type Line,
+  pasteLines,
   profile,
   name as profileName,
   render,
@@ -103,6 +116,7 @@ import {
   untrusted,
   words,
 } from "./render/text.ts";
+import { writeReceipt } from "./render/writes.ts";
 import { TEMPLATES, templateDocument } from "./templates.ts";
 import { type Static, TEXTS } from "./texts.ts";
 
@@ -162,6 +176,7 @@ const OWN_OPTIONS = {
   remove: { type: "string", multiple: true },
   all: { type: "boolean" },
   source: { type: "string", multiple: true },
+  args: { type: "string" },
 } as const;
 type OwnValue = string | string[] | boolean;
 
@@ -231,6 +246,8 @@ export interface CliIO {
   readonly watchSignals?: (on: (signal: StopSignal) => void) => () => void;
   /** Tests only: `login`'s stand-ins for the browser, the clock and the waits (./login.ts). */
   readonly signInTesting?: SignInTesting;
+  /** Tests only: stdin's whole text, for `--args -` (process.stdin otherwise). */
+  readonly readStdin?: () => Promise<string>;
 }
 
 interface Options {
@@ -266,11 +283,23 @@ interface Output {
   readonly exit?: number;
   /** The command wrote its own stdout (a stream): `--json` and `lines` are not written. */
   readonly raw?: true;
+  /** Text already in its final form (an MCP tool's, the rules'), written as it is without `--json`. */
+  readonly plain?: string;
 }
 
 interface Command {
   /** The options of this command besides the global ones (string-valued). */
   readonly options: readonly string[];
+  /**
+   * An old spelling (06 §4 «The command list»): the command it runs as, said on stderr before it
+   * runs. The next minor version removes it.
+   */
+  readonly old?: string;
+  /**
+   * Who may run it (06 §2, §8.3): `user`, only the user session (refused while `SAVESLOT_TOKEN`
+   * is set); `connection`, only a connection instance's token (refused without it).
+   */
+  readonly who?: "user" | "connection";
   readonly run: (o: Options, client: () => Promise<Client>, io: CliIO, env: Env) => Promise<Output>;
   /** What to say when the connection broke after the request went: where to see what happened. */
   readonly whenBroken?: Static;
@@ -710,7 +739,7 @@ async function connectCommand(
   };
 }
 
-/** `saveslot connections revoke <name or ID>` (06 §4.9): asked first, unless `--yes`. */
+/** `saveslot connection revoke <name or ID>` (06 §4.9): asked first, unless `--yes`. */
 /**
  * The connection instance `which` names (`revoke`, `rename`): by ID over the whole list first; by
  * name only when no ID is it. A name can look like another instance's ID, and two instances can
@@ -739,7 +768,7 @@ async function whichConnection(
 }
 
 /**
- * `saveslot connections rename <name or ID> <new name>` (06 §4.4): `connections.update`. Revoked
+ * `saveslot connection rename <name or ID> <new name>` (06 §4.4): `connections.update`. Revoked
  * and disabled instances too; the history's actor is the same instance, under its new name.
  */
 async function renameCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
@@ -756,7 +785,7 @@ async function renameCommand(o: Options, client: () => Promise<Client>): Promise
 }
 
 /**
- * `saveslot connections slots <name or ID> …` (06 §4.4): changes a connection instance's slot
+ * `saveslot connection slots <name or ID> …` (06 §4.4): changes a connection instance's slot
  * range with `connections.update`. One of four forms: a comma list replacing the range; `--add`
  * and `--remove`; or `--all`. The range after the change is worked out here from the range as
  * `connections.list` gives it (without removed slots, as the kernel compares) and sent whole; the
@@ -1221,14 +1250,420 @@ const sourcesFilters = (o: Options) => {
   };
 };
 
-/** `saveslot sources [list]` (06 §4.7): the sources, newest first. */
-const sourcesListCommand = command(["slot", "kind", "from", "to"], async (o, client) => {
-  if (o.args.length > 0) throw new UsageError(TEXTS.sourcesListArgs);
-  const r = await (await client()).sources({ ...sourcesFilters(o), mode: "list" });
+/**
+ * `saveslot source find [<words>]` (06 §4.7): the sources, newest first; with words, those whose
+ * text has them (one search text, a substring: 04-contract «sources»).
+ */
+const sourceFindCommand = command(["slot", "kind", "from", "to"], async (o, client) => {
+  const q = o.args.join(" ");
+  const r =
+    o.args.length === 0
+      ? await (await client()).sources({ ...sourcesFilters(o), mode: "list" })
+      : q.trim() === ""
+        ? (() => {
+            throw new UsageError(TEXTS.sourcesSearchArgs);
+          })()
+        : await (await client()).sources({ ...sourcesFilters(o), mode: "search", q });
   return { json: r, lines: sourcesList(r) };
 });
 
-const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
+/** A command only the user session runs (06 §8.3): refused while `SAVESLOT_TOKEN` is set. */
+const userOnly = (c: Command): Command => ({ ...c, who: "user" });
+
+/** The target of a history command: a row (`r_…`), an entity (`e_…`) or a state table's keys. */
+async function historyTarget(
+  o: Options,
+  c: Client,
+  tableName: string,
+  ref: string | undefined,
+  bad: Static,
+): Promise<Record<string, unknown>> {
+  if (ref !== undefined) {
+    if (ownList(o, "key").length > 0) throw new UsageError(bad);
+    if (/^r_/.test(ref)) return { row: ref };
+    if (/^e_/.test(ref)) return { entity: ref };
+    throw new UsageError(bad);
+  }
+  return ownList(o, "key").length > 0
+    ? { entity_key: entityKey(o, await fieldsOf(c, tableName)) }
+    : {};
+}
+
+/**
+ * `saveslot history show <table> <row or entity>` (06 §4.7): every version of one row or entity,
+ * `--key` in place of the entity on a state table, `--sources` for the original text.
+ */
+const historyShowCommand = command(
+  ["key", "sources"],
+  async (o, client) => {
+    const [tableName, ref, ...extra] = o.args;
+    if (tableName === undefined || extra.length > 0) throw new UsageError(TEXTS.historyTarget);
+    if ((ref === undefined) === (ownList(o, "key").length === 0))
+      throw new UsageError(TEXTS.historyTarget);
+    const c = await client();
+    const target = await historyTarget(o, c, tableName, ref, TEXTS.historyTarget);
+    const r = await c.history({
+      table: tableName,
+      ...target,
+      mode: "timeline",
+      ...(ownFlag(o, "sources") ? { expand_sources: true } : {}),
+      ...(o.limit !== undefined ? { limit: o.limit } : {}),
+      ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+    } as never);
+    return { json: r, lines: timelineResult(r as TimelineResult) };
+  },
+  detailNotYet,
+);
+
+/**
+ * A point in record time as `history as-of` takes it (06 §4.7): `#n` (or `n`) an operation number,
+ * `read:rd_…` what that read saw, `task:<identifier>` what that task saw, anything else a moment.
+ */
+function asOfPoint(v: string): unknown {
+  const n = /^#?(0|[1-9][0-9]{0,14})$/.exec(v.trim());
+  if (n !== null) return Number(n[1]);
+  if (v.startsWith("read:")) return { read: v.slice("read:".length) };
+  if (v.startsWith("task:")) return { task: v.slice("task:".length) };
+  return v;
+}
+
+/**
+ * `saveslot history as-of <table> [<row or entity>] <point>` (06 §4.7): the rows as recorded at
+ * that point; `--key` locates an entity of a state table, `--valid-at` its business time.
+ */
+const historyAsOfCommand = command(
+  ["valid-at", "key", "detail"],
+  async (o, client) => {
+    const [tableName, ...rest] = o.args;
+    if (tableName === undefined || rest.length === 0 || rest.length > 2)
+      throw new UsageError(TEXTS.asOfArgs);
+    const point = rest.at(-1) as string;
+    const ref = rest.length === 2 ? rest[0] : undefined;
+    const detail = ownString(o, "detail");
+    if (detail !== undefined && detail !== "concise" && detail !== "detailed") {
+      throw new UsageError(TEXTS.detailBad);
+    }
+    const validAt = ownString(o, "valid-at");
+    const c = await client();
+    const target = await historyTarget(o, c, tableName, ref, TEXTS.asOfArgs);
+    const r = await c.history({
+      table: tableName,
+      ...target,
+      mode: "as_of",
+      as_of: asOfPoint(point),
+      ...(validAt !== undefined ? { valid_at: validAt } : {}),
+      ...(detail !== undefined ? { detail } : {}),
+      ...(o.limit !== undefined ? { limit: o.limit } : {}),
+      ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+    } as never);
+    return { json: r, lines: asOfResult(r as unknown as AsOfResult) };
+  },
+  detailNotYet,
+);
+
+/**
+ * `saveslot slot definition <slot> [-o <file>]` (06 §4.3): the slot's whole schema document, as
+ * `slot change` takes it back; `-o` writes it to a new file (0600), refusing one that is there.
+ */
+const slotDefinitionCommand = command(["output"], async (o, client) => {
+  const [slot, ...extra] = o.args;
+  if (slot === undefined || extra.length > 0) throw new UsageError(TEXTS.definitionArgs);
+  const r = await (await client()).catalog({ level: "schema", slot });
+  const text = `${JSON.stringify(r.document, null, 2)}\n`;
+  const file = ownString(o, "output");
+  if (file !== undefined) {
+    try {
+      await writeFile(file, text, { flag: "wx", mode: 0o600 });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new UsageError(TEXTS.outputExists);
+      throw e;
+    }
+    return { json: r, lines: [t`${words(TEXTS.definitionWritten)} ${untrusted(file)}`] };
+  }
+  return { json: r, lines: pasteLines(text.trimEnd()) };
+});
+
+/** A schema document read from a file, an object (06 §4.3). */
+async function documentFile(file: string | undefined): Promise<Record<string, unknown>> {
+  if (file === undefined) throw new UsageError(TEXTS.changeArgs);
+  let doc: unknown;
+  try {
+    doc = JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    throw new UsageError(TEXTS.documentBad);
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc))
+    throw new UsageError(TEXTS.documentBad);
+  return doc as Record<string, unknown>;
+}
+
+/**
+ * `saveslot slot change <file>` (06 §4.3): a changed document of an existing slot, as `slot
+ * definition` gave it, submitted to `schema_draft`.
+ */
+const slotChangeCommand = command([], async (o, client) => {
+  const [file, ...extra] = o.args;
+  if (extra.length > 0) throw new UsageError(TEXTS.changeArgs);
+  const doc = await documentFile(file);
+  const r = await (await client()).schemaDraft({ document: doc as never });
+  return { json: r, lines: slotChanged(r) };
+});
+
+/**
+ * `saveslot schema draft <file>`, the old spelling (06 §4): `slot change` when the document
+ * carries a slot ID, `slot create` from the file otherwise.
+ */
+const schemaDraftOld = command(["timezone"], async (o, client, io, env) => {
+  const [file, ...extra] = o.args;
+  if (file === undefined || extra.length > 0) throw new UsageError(TEXTS.changeArgs);
+  const doc = await documentFile(file);
+  if (doc["slot_id"] !== undefined)
+    return slotChangeCommand.run({ ...o, own: {} }, client, io, env);
+  const r = await (await client()).schemaDraft({ document: doc as never });
+  return { json: r, lines: slotCreated(r, undefined) };
+});
+
+/** `saveslot channel list` (06 §4.7): the channels of linked tables. */
+const channelListCommand = command([], async (o, client) => {
+  if (o.args.length > 0) throw new UsageError(TEXTS.channelListArgs);
+  const r = await (await client()).channels();
+  return { json: r, lines: channelsText(r) };
+});
+
+/** `saveslot channel tables <channel>` (06 §4.7): its tables, each with its target. */
+const channelTablesCommand = command([], async (o, client) => {
+  const [channel, ...extra] = o.args;
+  if (channel === undefined || extra.length > 0) throw new UsageError(TEXTS.channelTablesArgs);
+  const r = await (await client()).channelTables({ channel });
+  return { json: r, lines: channelsText(r) };
+});
+
+/** The whole of stdin, as text. */
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * `saveslot record write | undo | upsert --args '<json>' | --args -` (06 §2 «What it does not
+ * do», §4.7): the MCP tool's arguments, turned into the contract's `write` by the same code as the
+ * tool's (the contract package's `writeToolCall`), so they are exactly the tool's; sent through the
+ * client over HTTP. The receipt in the CLI's words; an error names the parameter as the tool
+ * does. Only with a connection instance's token (06 §2): the writer is that instance.
+ */
+const writeCommand = (tool: WriteToolName): Command => ({
+  ...command(["args"], async (o, client, io) => {
+    if (o.args.length > 0) throw new UsageError(TEXTS.argsMissing);
+    const given = ownString(o, "args");
+    if (given === undefined) throw new UsageError(TEXTS.argsMissing);
+    const text = given === "-" ? await (io.readStdin ?? readStdin)() : given;
+    let args: unknown;
+    try {
+      args = JSON.parse(text);
+    } catch {
+      throw new UsageError(TEXTS.argsBad);
+    }
+    if (args === null || typeof args !== "object" || Array.isArray(args))
+      throw new UsageError(TEXTS.argsBad);
+    let call: ReturnType<typeof writeToolCall>;
+    try {
+      call = writeToolCall(tool, args as Record<string, unknown>);
+    } catch (e) {
+      // Refused as the tool refuses it: the contract's error, as the service would give it.
+      if (e instanceof ToolArgumentError)
+        throw new ContractCallError(400, {
+          code: "invalid_argument",
+          message: e.message,
+          ...e.details,
+        });
+      throw e;
+    }
+    const { params, paramOf, task, idempotencyKey } = call;
+    try {
+      const r = await (await client()).write({
+        ...params,
+        ...(typeof task === "string" ? { task } : {}),
+        ...(typeof idempotencyKey === "string" ? { idempotency_key: idempotencyKey } : {}),
+      });
+      return { json: r, lines: writeReceipt(r) };
+    } catch (e) {
+      // The parameter as the tool names it (`ops/0/revert/undo` is `undo`).
+      const param = e instanceof ContractCallError ? e.body["param"] : undefined;
+      if (e instanceof ContractCallError && typeof param === "string" && paramOf !== undefined)
+        throw new ContractCallError(e.status, { ...e.body, param: paramOf(param) });
+      throw e;
+    }
+  }),
+  who: "connection",
+});
+
+/**
+ * `saveslot connect shell` (06 §4.4, §8.3): a connection instance for an Agent that has a shell;
+ * its token once, and where to set it: as `SAVESLOT_TOKEN` in the environment the host gives that
+ * Agent, not in the user's own login shell.
+ */
+async function connectShellCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
+  if (o.args.length > 0) throw new UsageError(TEXTS.connectShellArgs);
+  const connectionName = ownString(o, "name");
+  if (connectionName === undefined || connectionName.trim() === "")
+    throw new UsageError(TEXTS.nameMissing);
+  const scopes = parseScopes(ownList(o, "scope"));
+  const slots = parseSlots(ownString(o, "slots"));
+  const server = await serverOf(o);
+  const session = await client();
+  const checked = await issueChecked(
+    session,
+    server === undefined ? { socketPath: socketOf(o) } : { server },
+    {
+      name: connectionName,
+      ...(scopes !== undefined ? { scopes } : {}),
+      ...(slots !== undefined ? { slots } : {}),
+    },
+  );
+  const { connection } = checked;
+  if (checked.kind !== "ready") {
+    const why =
+      checked.kind === "malformed"
+        ? [[words(TEXTS.tokenMalformed)]]
+        : [
+            [words(TEXTS.selfcheckFailed)],
+            ...describeError(checked.error, { nextStep: false }).lines,
+          ];
+    return {
+      json: {
+        error:
+          checked.kind === "malformed"
+            ? { code: "internal", message: "token_malformed" }
+            : checked.error instanceof ContractCallError
+              ? checked.error.body
+              : { code: "internal" },
+        connection: { id: connection.id, name: connection.name, revoked: checked.revoked },
+      },
+      lines: [],
+      errLines: [
+        ...why,
+        t`  ${connectionLine(connection)}`,
+        [words(checked.revoked ? TEXTS.selfcheckRevoked : TEXTS.selfcheckNotRevoked)],
+      ],
+      exit: 1,
+    };
+  }
+  const { token, more, issued } = checked;
+  return {
+    json: { ...issued, selfcheck: { slots: checked.slots, ...(more ? { more: true } : {}) } },
+    lines: [
+      t`${words(TEXTS.issued)} ${connectionLine(connection)}`,
+      rangeLine(connection),
+      selfcheckLine(checked.slots, more),
+      [words(TEXTS.shellTokenLead)],
+      t`  ${shellLine([`SAVESLOT_TOKEN=${token}`])}`,
+      [words(TEXTS.shellTokenWhere)],
+    ],
+    errLines: [[words(TEXTS.tokenOnce)]],
+    unwritten: async () =>
+      (await revokeQuietly(session, connection.id))
+        ? [[words(TEXTS.outputLostRevoked)], t`  ${connectionLine(connection)}`]
+        : [[words(TEXTS.selfcheckNotRevoked)], t`  ${connectionLine(connection)}`],
+  };
+}
+
+/**
+ * `saveslot help agent` (06 §3.5): the glossary, the routing table and the numbered rules, from
+ * the contract package's one source, with the commands in the CLI's form. It does not connect.
+ */
+const helpAgentCommand = command([], async (o) => {
+  if (o.args.length > 0) throw new UsageError(TEXTS.helpAgentArgs);
+  const paragraphs = renderAgentRules(ALL_TOOLS, { range: "all", voice: "commands" });
+  return { json: { paragraphs }, lines: [], plain: paragraphs.join("\n\n") };
+});
+
+/**
+ * `saveslot history <table> <row or entity>` (06 §4.7), the old spelling of `history show` (and,
+ * with `--as-of`, of `history as-of`): run as it ran.
+ */
+const historyOld: Command = command(
+  ["as-of", "as-of-read", "valid-at", "key", "sources", "detail"],
+  async (o, client) => {
+    const [tableName, ref, ...extra] = o.args;
+    const keys = ownList(o, "key");
+    if (
+      tableName === undefined ||
+      extra.length > 0 ||
+      (ref === undefined) === (keys.length === 0)
+    ) {
+      throw new UsageError(TEXTS.historyTarget);
+    }
+    const c = await client();
+    let target: Record<string, unknown>;
+    if (ref !== undefined) {
+      if (/^r_/.test(ref)) target = { row: ref };
+      else if (/^e_/.test(ref)) target = { entity: ref };
+      else throw new UsageError(TEXTS.historyTarget);
+    } else {
+      target = { entity_key: entityKey(o, await fieldsOf(c, tableName)) };
+    }
+    const asOf = ownString(o, "as-of");
+    const asOfRead = ownString(o, "as-of-read");
+    if (asOf !== undefined && asOfRead !== undefined) throw new UsageError(TEXTS.asOfBoth);
+    const validAt = ownString(o, "valid-at");
+    const detail = ownString(o, "detail");
+    if (detail !== undefined && detail !== "concise" && detail !== "detailed") {
+      throw new UsageError(TEXTS.detailBad);
+    }
+    const page = {
+      ...(o.limit !== undefined ? { limit: o.limit } : {}),
+      ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+    };
+    if (asOf !== undefined || asOfRead !== undefined) {
+      const point =
+        asOfRead !== undefined
+          ? { read: asOfRead }
+          : /^[0-9]{1,15}$/.test(asOf as string)
+            ? Number(asOf)
+            : (asOf as string);
+      const r = await c.history({
+        table: tableName,
+        ...target,
+        mode: "as_of",
+        as_of: point,
+        ...(validAt !== undefined ? { valid_at: validAt } : {}),
+        ...(detail !== undefined ? { detail } : {}),
+        ...page,
+      } as never);
+      return { json: r, lines: asOfResult(r as unknown as AsOfResult) };
+    }
+    if (validAt !== undefined || detail !== undefined) throw new UsageError(TEXTS.asOfOnly);
+    const r = await c.history({
+      table: tableName,
+      ...target,
+      mode: "timeline",
+      ...(ownFlag(o, "sources") ? { expand_sources: true } : {}),
+      ...page,
+    } as never);
+    return { json: r, lines: timelineResult(r as TimelineResult) };
+  },
+  detailNotYet,
+);
+
+/** `saveslot delete --source <s_…>…` (06 §5.3), the old spelling: a preview, then a question. */
+const deleteOld: Command = command(
+  ["source", "yes"],
+  async (o, client, io, env) =>
+    deleteBySources(
+      o.args,
+      ownList(o, "source"),
+      ownFlag(o, "yes"),
+      client,
+      deleteIO(o, io, env),
+      deletePage(o),
+    ),
+  previewAgain,
+  TEXTS.deleteUnknown,
+);
+
+/** The commands, by their new spellings (06 §4). */
+const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ["setup", command(["template", "timezone", "host", "scope", "yes", "device"], setupCommand)],
   ["login", command(["server", "device"], loginCommand)],
   ["logout", command([], logoutCommand)],
@@ -1268,25 +1703,34 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
   ],
   [
     "connect",
-    command(["name", "scope", "slots", "apply"], connectCommand, undefined, TEXTS.connectUnknown),
+    userOnly(
+      command(
+        ["name", "scope", "slots", "apply", "yes"],
+        connectCommand,
+        undefined,
+        TEXTS.connectUnknown,
+      ),
+    ),
   ],
   [
-    "connections list",
-    command([], async (o, client) => {
-      if (o.args.length > 0) throw new UsageError(TEXTS.connectionsListArgs);
-      const r = await (await client()).connections.list({
-        include_revoked: true,
-        ...(o.limit !== undefined ? { limit: o.limit } : {}),
-        ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
-      });
-      return { json: r, lines: connectionsList(r) };
-    }),
+    "connection list",
+    userOnly(
+      command([], async (o, client) => {
+        if (o.args.length > 0) throw new UsageError(TEXTS.connectionsListArgs);
+        const r = await (await client()).connections.list({
+          include_revoked: true,
+          ...(o.limit !== undefined ? { limit: o.limit } : {}),
+          ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+        });
+        return { json: r, lines: connectionsList(r) };
+      }),
+    ),
   ],
-  ["connections revoke", command(["yes"], revokeCommand, undefined, TEXTS.revokeUnknown)],
-  ["connections rename", command([], renameCommand, undefined, TEXTS.renameUnknown)],
+  ["connection revoke", userOnly(command(["yes"], revokeCommand, undefined, TEXTS.revokeUnknown))],
+  ["connection rename", userOnly(command([], renameCommand, undefined, TEXTS.renameUnknown))],
   [
-    "connections slots",
-    command(["add", "remove", "all", "yes"], slotsCommand, undefined, TEXTS.slotsUnknown),
+    "connection slots",
+    userOnly(command(["add", "remove", "all", "yes"], slotsCommand, undefined, TEXTS.slotsUnknown)),
   ],
   [
     "snippet",
@@ -1331,30 +1775,20 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
     }),
   ],
   [
-    "delete",
-    command(
-      ["source", "yes"],
-      async (o, client, io, env) =>
-        deleteBySources(
-          o.args,
-          ownList(o, "source"),
-          ownFlag(o, "yes"),
-          client,
-          deleteIO(o, io, env),
-          deletePage(o),
-        ),
-      previewAgain,
-      TEXTS.deleteUnknown,
-    ),
+    "deletion status",
+    command([], async () => {
+      // Not in this version (07-scope-v1 §7): a usage error, 2 (06 §6.2).
+      throw new UsageError(TEXTS.deleteNotYet);
+    }),
   ],
   [
-    "delete preview",
+    "deletion preview",
     command(["source"], async (o, client) =>
       deletePreview(o.args, ownList(o, "source"), client, deletePage(o)),
     ),
   ],
   [
-    "delete cancel",
+    "deletion cancel",
     command(
       ["yes"],
       async (o, client, io, env) =>
@@ -1364,7 +1798,7 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
     ),
   ],
   [
-    "delete apply",
+    "deletion apply",
     command(
       ["yes"],
       async (o, client, io, env) =>
@@ -1375,33 +1809,23 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
   ],
   [
     "reads",
-    command(["connection", "since"], async (o, client) => {
-      if (o.args.length > 0) throw new UsageError(TEXTS.readsArgs);
-      const connection = ownString(o, "connection");
-      const since = ownString(o, "since");
-      const r = await (await client()).readsList({
-        ...(connection !== undefined ? { connection } : {}),
-        ...(since !== undefined ? { since: sinceOf(since, new Date()) } : {}),
-        ...(o.limit !== undefined ? { limit: o.limit } : {}),
-        ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
-      });
-      return { json: r, lines: readsList(r) };
-    }),
-  ],
-  ["sources", sourcesListCommand],
-  ["sources list", sourcesListCommand],
-  [
-    "sources search",
-    command(["slot", "kind", "from", "to"], async (o, client) => {
-      // The words as given, one search text (a substring: 04-contract «sources»).
-      const q = o.args.join(" ");
-      if (q.trim() === "") throw new UsageError(TEXTS.sourcesSearchArgs);
-      const r = await (await client()).sources({ ...sourcesFilters(o), mode: "search", q });
-      return { json: r, lines: sourcesList(r) };
-    }),
+    userOnly(
+      command(["connection", "since"], async (o, client) => {
+        if (o.args.length > 0) throw new UsageError(TEXTS.readsArgs);
+        const connection = ownString(o, "connection");
+        const since = ownString(o, "since");
+        const r = await (await client()).readsList({
+          ...(connection !== undefined ? { connection } : {}),
+          ...(since !== undefined ? { since: sinceOf(since, new Date()) } : {}),
+          ...(o.limit !== undefined ? { limit: o.limit } : {}),
+          ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+        });
+        return { json: r, lines: readsList(r) };
+      }),
+    ),
   ],
   [
-    "sources get",
+    "source get",
     command([], async (o, client) => {
       const [id, ...extra] = o.args;
       if (id === undefined || extra.length > 0) throw new UsageError(TEXTS.sourcesGetArgs);
@@ -1411,63 +1835,74 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
   ],
   [
     "export",
-    command(
-      [
-        "output",
-        "after-seq",
-        "include-pending-deletion",
-        "encrypt",
-        "passphrase-file",
-        "yes",
-        "force",
-      ],
-      async (o, client, io) => {
-        if (o.args.length > 0) throw new UsageError(TEXTS.exportArgs);
-        const lines = await exportCommand(
-          {
-            out: ownString(o, "output"),
-            afterSeq: ownString(o, "after-seq"),
-            includePendingDeletion: ownFlag(o, "include-pending-deletion"),
-            encrypt: ownFlag(o, "encrypt"),
-            passphraseFile: ownString(o, "passphrase-file"),
-            yes: ownFlag(o, "yes"),
-            force: ownFlag(o, "force"),
-          },
-          client,
-          io,
-        );
-        // Stdout may be the export itself: the summary is for stderr only, `--json` or not.
-        return { json: undefined, lines: [], errLines: lines, raw: true };
-      },
-      undefined,
-      TEXTS.exportBroken,
+    userOnly(
+      command(
+        [
+          "output",
+          "after-seq",
+          "include-pending-deletion",
+          "encrypt",
+          "passphrase-file",
+          "yes",
+          "force",
+        ],
+        async (o, client, io) => {
+          if (o.args.length > 0) throw new UsageError(TEXTS.exportArgs);
+          const lines = await exportCommand(
+            {
+              out: ownString(o, "output"),
+              afterSeq: ownString(o, "after-seq"),
+              includePendingDeletion: ownFlag(o, "include-pending-deletion"),
+              encrypt: ownFlag(o, "encrypt"),
+              passphraseFile: ownString(o, "passphrase-file"),
+              yes: ownFlag(o, "yes"),
+              force: ownFlag(o, "force"),
+            },
+            client,
+            io,
+          );
+          // Stdout may be the export itself: the summary is for stderr only, `--json` or not.
+          return { json: undefined, lines: [], errLines: lines, raw: true };
+        },
+        undefined,
+        TEXTS.exportBroken,
+      ),
     ),
   ],
   [
     "import",
-    command(["passphrase-file", "yes"], async (o, client, io, env) => {
-      const r = await importCommand(
-        { files: o.args, passphraseFile: ownString(o, "passphrase-file"), yes: ownFlag(o, "yes") },
-        client,
-        {
-          ...io,
-          sayErr: (lines) => io.err(`${render(lines, boundaryFor(io.stderrIsTTY, o.tags, env))}\n`),
-        },
-      );
-      return { json: r.json, lines: r.lines };
-    }),
+    userOnly(
+      command(["passphrase-file", "yes"], async (o, client, io, env) => {
+        const r = await importCommand(
+          {
+            files: o.args,
+            passphraseFile: ownString(o, "passphrase-file"),
+            yes: ownFlag(o, "yes"),
+          },
+          client,
+          {
+            ...io,
+            sayErr: (lines) =>
+              io.err(`${render(lines, boundaryFor(io.stderrIsTTY, o.tags, env))}\n`),
+          },
+        );
+        return { json: r.json, lines: r.lines };
+      }),
+    ),
   ],
   [
     "verify",
-    command([], async (o, client) => {
-      if (o.args.length > 0) throw new UsageError(TEXTS.verifyArgs);
-      const r = await (await client()).logVerify();
-      // Problems found: 9 (06 §6.2), with the result written all the same.
-      return { json: r, lines: logVerified(r), exit: verifyFound(r) ? 9 : 0 };
-    }),
+    userOnly(
+      command([], async (o, client) => {
+        if (o.args.length > 0) throw new UsageError(TEXTS.verifyArgs);
+        const r = await (await client()).logVerify();
+        // Problems found: 9 (06 §6.2), with the result written all the same.
+        return { json: r, lines: logVerified(r), exit: verifyFound(r) ? 9 : 0 };
+      }),
+    ),
   ],
   [
-    "query",
+    "record read",
     command(
       [
         "where",
@@ -1535,7 +1970,7 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
     ),
   ],
   [
-    "sql",
+    "record sql",
     command(["param", "max-rows", "at"], async (o, client) => {
       const [statement, ...extra] = o.args;
       if (statement === undefined || extra.length > 0) throw new UsageError(TEXTS.sqlMissing);
@@ -1557,72 +1992,6 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
       });
       return { json: r, lines: sqlResult(r) };
     }),
-  ],
-  [
-    "history",
-    command(
-      ["as-of", "as-of-read", "valid-at", "key", "sources", "detail"],
-      async (o, client) => {
-        const [tableName, ref, ...extra] = o.args;
-        const keys = ownList(o, "key");
-        if (
-          tableName === undefined ||
-          extra.length > 0 ||
-          (ref === undefined) === (keys.length === 0)
-        ) {
-          throw new UsageError(TEXTS.historyTarget);
-        }
-        const c = await client();
-        let target: Record<string, unknown>;
-        if (ref !== undefined) {
-          if (/^r_/.test(ref)) target = { row: ref };
-          else if (/^e_/.test(ref)) target = { entity: ref };
-          else throw new UsageError(TEXTS.historyTarget);
-        } else {
-          target = { entity_key: entityKey(o, await fieldsOf(c, tableName)) };
-        }
-        const asOf = ownString(o, "as-of");
-        const asOfRead = ownString(o, "as-of-read");
-        if (asOf !== undefined && asOfRead !== undefined) throw new UsageError(TEXTS.asOfBoth);
-        const validAt = ownString(o, "valid-at");
-        const detail = ownString(o, "detail");
-        if (detail !== undefined && detail !== "concise" && detail !== "detailed") {
-          throw new UsageError(TEXTS.detailBad);
-        }
-        const page = {
-          ...(o.limit !== undefined ? { limit: o.limit } : {}),
-          ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
-        };
-        if (asOf !== undefined || asOfRead !== undefined) {
-          const point =
-            asOfRead !== undefined
-              ? { read: asOfRead }
-              : /^[0-9]{1,15}$/.test(asOf as string)
-                ? Number(asOf)
-                : (asOf as string);
-          const r = await c.history({
-            table: tableName,
-            ...target,
-            mode: "as_of",
-            as_of: point,
-            ...(validAt !== undefined ? { valid_at: validAt } : {}),
-            ...(detail !== undefined ? { detail } : {}),
-            ...page,
-          } as never);
-          return { json: r, lines: asOfResult(r as unknown as AsOfResult) };
-        }
-        if (validAt !== undefined || detail !== undefined) throw new UsageError(TEXTS.asOfOnly);
-        const r = await c.history({
-          table: tableName,
-          ...target,
-          mode: "timeline",
-          ...(ownFlag(o, "sources") ? { expand_sources: true } : {}),
-          ...page,
-        } as never);
-        return { json: r, lines: timelineResult(r as TimelineResult) };
-      },
-      detailNotYet,
-    ),
   ],
   [
     "history changes",
@@ -1683,7 +2052,10 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
       (e, o) => timezoneHint(e, ownString(o, "timezone") !== undefined),
     ),
   ],
-  ["slot remove", command(["yes"], slotRemoveCommand, undefined, TEXTS.slotRemoveUnknown)],
+  [
+    "slot remove",
+    userOnly(command(["yes"], slotRemoveCommand, undefined, TEXTS.slotRemoveUnknown)),
+  ],
   [
     "policy show",
     command([], async (o, client) => {
@@ -1693,9 +2065,12 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
       return { json: r, lines: policyShown(r) };
     }),
   ],
-  ["policy set", command(["allow", "deny", "undo-revoke-others", "yes"], policySetCommand)],
   [
-    "slot show",
+    "policy set",
+    userOnly(command(["allow", "deny", "undo-revoke-others", "yes"], policySetCommand)),
+  ],
+  [
+    "slot describe",
     command(["tables"], async (o, client) => {
       const [slot, ...named] = o.args;
       if (slot === undefined) throw new UsageError(TEXTS.slotShowMissing);
@@ -1737,16 +2112,134 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
     }),
   ],
   [
-    "schema templates",
+    "slot templates",
     command([], async () => ({
       json: { templates: [...TEMPLATES.keys()] },
       lines: schemaTemplates(),
     })),
   ],
+  ["slot definition", slotDefinitionCommand],
+  ["slot change", slotChangeCommand],
+  ["history show", historyShowCommand],
+  ["history as-of", historyAsOfCommand],
+  ["source find", sourceFindCommand],
+  ["channel list", channelListCommand],
+  ["channel tables", channelTablesCommand],
+  ["record write", writeCommand("record_write")],
+  ["record undo", writeCommand("record_undo")],
+  ["record upsert", writeCommand("record_upsert")],
+  ["connect shell", userOnly(command(["name", "scope", "slots"], connectShellCommand))],
+  ["help agent", helpAgentCommand],
+]);
+
+/**
+ * The old spellings (06 §4 «The command list»): each with the command it runs as. They work in
+ * 0.5.x and say the new spelling on stderr; the next minor version removes them.
+ */
+export const OLD_SPELLINGS: ReadonlyMap<string, string> = new Map([
+  ["query", "record read"],
+  ["sql", "record sql"],
+  ["sources", "source find"],
+  ["sources list", "source find"],
+  ["sources search", "source find"],
+  ["sources get", "source get"],
+  ["history", "history show"],
+  ["slot show", "slot describe"],
+  ["schema templates", "slot templates"],
+  ["schema get", "slot definition"],
+  ["schema draft", "slot create"],
+  ["connections list", "connection list"],
+  ["connections revoke", "connection revoke"],
+  ["connections rename", "connection rename"],
+  ["connections slots", "connection slots"],
+  ["delete", "deletion preview"],
+  ["delete preview", "deletion preview"],
+  ["delete apply", "deletion apply"],
+  ["delete cancel", "deletion cancel"],
+  ["delete status", "deletion status"],
+]);
+
+/** The old spellings that do not run as their new command does, with how they run. */
+const OLD_OWN: ReadonlyMap<string, Command> = new Map([
+  ["history", historyOld],
+  ["delete", deleteOld],
+  ["schema draft", schemaDraftOld],
+  // `sources search` takes words: without them, a usage error as it was.
+  [
+    "sources search",
+    command(sourceFindCommand.options, async (o, client, io, env) => {
+      if (o.args.join(" ").trim() === "") throw new UsageError(TEXTS.sourcesSearchArgs);
+      return sourceFindCommand.run(o, client, io, env);
+    }),
+  ],
+]);
+
+const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
+  ...CURRENT,
+  ...[...OLD_SPELLINGS].map(([old, now]): [string, Command] => [
+    old,
+    {
+      ...((OLD_OWN.get(old) ?? CURRENT.get(now)) as Command),
+      // `delete --source` previews and asks: the two commands that do it now.
+      old: old === "delete" ? `${now}, then saveslot deletion apply` : now,
+    },
+  ]),
+]);
+
+/**
+ * The commands with no MCP tool (06 §4 «The command list»): the service and its operation, what
+ * only the user can do, the templates, a deletion's cancellation and status, the texts and the
+ * skill, the artifacts'. Every other command is a tool's, one to one (`commandOf`).
+ */
+export const NO_TOOL: ReadonlySet<string> = new Set([
+  "setup",
+  "login",
+  "logout",
+  "profile list",
+  "profile use",
+  "connect",
+  "connect shell",
+  "connection list",
+  "connection revoke",
+  "connection rename",
+  "connection slots",
+  "policy show",
+  "policy set",
+  "slot remove",
+  "reads",
+  "verify",
+  "export",
+  "import",
+  "slot templates",
+  "deletion cancel",
+  "deletion status",
+  "snippet",
+  "help agent",
+  "pending",
+]);
+
+/** The commands that take `--yes` (06 §4, global options): any other given it is a usage error. */
+export const TAKES_YES: ReadonlySet<string> = new Set([
+  "setup",
+  "connect",
+  "slot remove",
+  "connection slots",
+  "connection revoke",
+  "policy set",
+  "pending resolve",
+  "deletion apply",
+  "deletion cancel",
+  "export",
+  "import",
 ]);
 
 /** The commands' names (`slot list`, `query`): for the tests of each one's `--help`. */
 export const COMMAND_NAMES: readonly string[] = [...COMMANDS.keys()];
+
+/** The commands' names by their new spellings, and the options each takes. */
+export const CURRENT_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map(
+  [...CURRENT].map(([k, c]) => [k, c.options]),
+);
 
 /** How untrusted values are written on a stream (06 §6.4). */
 function boundaryFor(isTTY: boolean, tags: Options["tags"], env: Env): Boundary {
@@ -1870,6 +2363,19 @@ export async function run(
     }
     own[k] = v as OwnValue;
   }
+  // An old spelling: what it is now, on stderr; it runs all the same (06 §4).
+  if (found.old !== undefined) {
+    io.err(`${TEXTS.oldSpelling(positionals.slice(0, words_).join(" "), found.old)}\n`);
+  }
+  // Who may run it (06 §2, §8.3): checked before anything is sent.
+  if (found.who === "user" && env["SAVESLOT_TOKEN"] !== undefined) {
+    io.err(`${TEXTS.needsSession}\n`);
+    return 6;
+  }
+  if (found.who === "connection" && env["SAVESLOT_TOKEN"] === undefined) {
+    io.err(`${TEXTS.writeNeedsToken}\n`);
+    return 6;
+  }
   const o: Options = {
     json: values["json"] === true,
     limit,
@@ -1917,9 +2423,11 @@ export async function run(
       ? undefined
       : o.json
         ? `${jsonText(r.json)}\n`
-        : r.lines.length > 0
-          ? `${render(r.lines, boundaryFor(io.stdoutIsTTY, o.tags, env))}\n`
-          : undefined;
+        : r.plain !== undefined
+          ? `${r.plain}\n`
+          : r.lines.length > 0
+            ? `${render(r.lines, boundaryFor(io.stdoutIsTTY, o.tags, env))}\n`
+            : undefined;
     if (text !== undefined && (await io.out(text)) === false) {
       const said: Line[] = [[words(TEXTS.outputLost)], ...((await r.unwritten?.()) ?? [])];
       io.err(`${render(said, boundaryFor(io.stderrIsTTY, o.tags, env))}\n`);

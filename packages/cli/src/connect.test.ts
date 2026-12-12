@@ -177,7 +177,7 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(r.out).toContain(TEXTS.connectFinishLead("claude-code"));
     expect(r.out).toContain("~/.claude/CLAUDE.md");
     expect(r.out).toContain("## saveslot");
-    expect(r.out).toContain("saveslot_catalog");
+    expect(r.out).toContain("slot_list");
     expect(r.out).toContain("only one copy remains");
     expect(r.out).not.toContain("optional: saveslot snippet");
     // The default instance can create slots: no hint of how to let it.
@@ -227,23 +227,37 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect([...TEXTS.snippetPlace.keys()].sort()).toEqual([...SNIPPET_HOSTS].sort());
   });
 
-  // The host's text says what counts as agreement to a new slot as `instructions` and the tool's
-  // description do (06 §3.4 item 5; 05 §4.3 «Exception one»): the draft shown first, except an
-  // empty slot asked for outright and a template picked with its tables seen; a change asked first.
-  it("snippet: the draft shown before a slot is created, but for an empty slot asked for and a template picked and seen", async () => {
+  // The host's text says what is done when asked and told after, and what is asked first, as
+  // `instructions` and the tools' descriptions do (06 §3.4 item 3; 05 §4.3 «The division of labor
+  // between `instructions` and tool descriptions»): a slot, a table and a change that loses no data
+  // asked for are made and told after; not on a mention, a question or a supposition; a change of
+  // the agent's own, a dropped table with records and a plan asked to be seen first are asked
+  // first.
+  it("snippet: what is asked for is made and told after; a change of the agent's own, a dropped table with records and a plan asked for are asked first", async () => {
     const en = await cli(["snippet", "claude-code", "--lang", "en"]);
     expect(en.code).toBe(0);
-    expect(en.out).toContain("show me the draft first");
-    expect(en.out).toContain(
-      "An empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made.",
-    );
-    expect(en.out).toContain("A change that waits for my confirmation, such as a rename");
+    for (const s of [
+      "When I ask for a slot, or to keep records of something no slot fits, create it, then tell me its tables, fields and units",
+      "when I state something to record and no table fits, add one and record it there",
+      "make a change I ask for that loses no data (confirming it yourself if it waits), then tell me what changed",
+      "Not for something I only mention, ask about or suppose: when unsure, ask.",
+      "before a change of your own to a slot, before dropping a table that has records (tell me how many it has)",
+      "when I ask to see a plan first",
+    ])
+      expect(en.out).toContain(s);
+    expect(en.out).not.toContain("show me the draft first");
     const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
     expect(zh.code).toBe(0);
-    expect(zh.out).toContain("先把草稿给我看");
-    expect(zh.out).toContain(
-      "我直接要一个空的 slot，或我自己挑了模板并看过它的表，就算我同意了：直接建，建完告诉我建了什么",
-    );
+    for (const s of [
+      "我要一个 slot，或要记录一类现有 slot 都不合适的事情时，直接建，建完告诉我它的表、字段和单位",
+      "我说了要记的事而没有合适的表时，加一张表并记进去",
+      "我要求的、不丢数据的改动，直接做（要等确认的你自己确认），做完告诉我改了什么",
+      "我只是顺口提到、问到或假设的不算：拿不准就问我。",
+      "你自己想做的 slot 改动、删掉一张有记录的表（告诉我它有多少条记录）",
+      "或我说要先看方案时",
+    ])
+      expect(zh.out).toContain(s);
+    expect(zh.out).not.toContain("先把草稿给我看");
   });
 
   it("each host's setup: a command, a configuration to paste, or the token and the socket", async () => {
@@ -264,7 +278,7 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(generic.out).not.toContain("snippet");
     expect(generic.out).not.toContain("Next, send this");
     expect(generic.out).not.toContain("## saveslot");
-    expect(generic.out).not.toContain("saveslot_catalog");
+    expect(generic.out).not.toContain("slot_list");
     const http = await cli(["connect", "http", "--name", "h"], { entry: null });
     expect(http.code).toBe(0);
     expect(http.out).toContain(`  SAVESLOT_TOKEN=${NEW}\n`);
@@ -272,7 +286,7 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(http.out).not.toContain("snippet");
     expect(http.out).not.toContain("Next, send this");
     expect(http.out).not.toContain("## saveslot");
-    expect(http.out).not.toContain("saveslot_catalog");
+    expect(http.out).not.toContain("slot_list");
     for (const r of [cursor, generic, http]) {
       expect(occurrences(r.out, NEW)).toBe(1);
       expect(r.err).toBe(`${TEXTS.tokenOnce}\n`);
@@ -1094,7 +1108,7 @@ describe("connections revoke: which one, and paging that would not end", () => {
 
   it("an ID that is also another instance's name: the instance with that ID", async () => {
     listing([[conn(B, A), conn(A, "one")]], () => undefined);
-    const r = await cli(["connections", "revoke", A, "--yes"]);
+    const r = await cli(["connection", "revoke", A, "--yes"]);
     expect(r.code).toBe(0);
     expect(deleted()).toEqual([A]);
   });
@@ -1104,7 +1118,7 @@ describe("connections revoke: which one, and paging that would not end", () => {
       [[conn(A, "X", { state: "revoked", revoked_at: "2026-11-18T09:00:00Z" }), conn(B, "X")]],
       () => undefined,
     );
-    const r = await cli(["connections", "revoke", "X", "--yes"]);
+    const r = await cli(["connection", "revoke", "X", "--yes"]);
     expect(r.code).toBe(2);
     expect(r.err).toContain(TEXTS.nameAmbiguous);
     expect(r.err).toContain(A);
@@ -1117,7 +1131,7 @@ describe("connections revoke: which one, and paging that would not end", () => {
 
   it("rename: by ID before name; the new name sent; the old and new names said", async () => {
     listing([[conn(B, A), conn(A, "one")]], () => undefined);
-    const r = await cli(["connections", "rename", A, "uno"]);
+    const r = await cli(["connection", "rename", A, "uno"]);
     expect(r.code).toBe(0);
     expect(renamed()).toEqual([[A, { name: "uno" }]]);
     // Not a terminal: the names inside the boundary's tags.
@@ -1133,32 +1147,32 @@ describe("connections revoke: which one, and paging that would not end", () => {
       [[conn(A, "X"), conn(B, "X"), conn("ci_01JF00000000000000000000CC", "Y")]],
       () => undefined,
     );
-    const two = await cli(["connections", "rename", "X", "Z"]);
+    const two = await cli(["connection", "rename", "X", "Z"]);
     expect(two.code).toBe(2);
     expect(two.err).toContain(TEXTS.nameAmbiguousRename);
     expect(two.err).toContain(A);
     expect(two.err).toContain(B);
-    const same = await cli(["connections", "rename", "Y", "Y"]);
+    const same = await cli(["connection", "rename", "Y", "Y"]);
     expect(same.code).toBe(0);
     expect(same.out).toContain(TEXTS.renamedAlready);
     expect(renamed()).toEqual([]);
     for (const args of [["X"], ["X", "Y", "Z"], []]) {
-      expect((await cli(["connections", "rename", ...args])).code).toBe(2);
+      expect((await cli(["connection", "rename", ...args])).code).toBe(2);
     }
-    expect((await cli(["connections", "rename", "nobody", "W"])).code).toBe(4);
+    expect((await cli(["connection", "rename", "nobody", "W"])).code).toBe(4);
     expect(renamed()).toEqual([]);
   });
 
   it("the one named on a later page: found, by its ID", async () => {
     listing([[conn(A, "one")], [conn(B, "two")]], (i) => (i === 0 ? cursorOf(1) : undefined));
-    const r = await cli(["connections", "revoke", "two", "--yes"]);
+    const r = await cli(["connection", "revoke", "two", "--yes"]);
     expect(r.code).toBe(0);
     expect(deleted()).toEqual([B]);
   });
 
   it("the same cursor given again: stopped (1), nothing revoked", async () => {
     listing([[conn(A, "one")]], () => cursorOf(1));
-    const r = await cli(["connections", "revoke", "nobody", "--yes"]);
+    const r = await cli(["connection", "revoke", "nobody", "--yes"]);
     expect(r.code).toBe(1);
     expect(r.err).toBe(`${TEXTS.pagesRepeat}\n`);
     expect(seen.filter((x) => x.method === "GET")).toHaveLength(2);
@@ -1166,7 +1180,7 @@ describe("connections revoke: which one, and paging that would not end", () => {
 
   it("pages that never end: stopped at the limit (1), nothing revoked", async () => {
     listing([[conn(A, "one")]], (i) => cursorOf(i + 1));
-    const r = await cli(["connections", "revoke", "nobody", "--yes"]);
+    const r = await cli(["connection", "revoke", "nobody", "--yes"]);
     expect(r.code).toBe(1);
     expect(r.err).toBe(`${TEXTS.pagesTooMany}\n`);
     expect(MAX_PAGES).toBe(1000);
@@ -1177,7 +1191,7 @@ describe("connections revoke: which one, and paging that would not end", () => {
   it("slot show's tables, the same cursor again: stopped (1)", async () => {
     answer = (_, res) =>
       json(res, 200, { level: "list", total: 1, slots: [], next_cursor: cursorOf(1) });
-    const r = await cli(["slot", "show", "health"]);
+    const r = await cli(["slot", "describe", "health"]);
     expect(r.code).toBe(1);
     expect(r.err).toBe(`${TEXTS.pagesRepeat}\n`);
   });
@@ -1270,7 +1284,7 @@ describe("connections list: a range of removed slots is no slots, never all slot
       }
       json(res, 404, { error: { code: "not_found", message: "no route" } });
     };
-    const r = await cli(["connections", "list"]);
+    const r = await cli(["connection", "list"]);
     expect(r.code).toBe(0);
     const line = (name: string) => r.out.split("\n").find((l) => l.includes(name)) ?? "";
     const all = TEXTS.allSlots.toString();
@@ -1660,7 +1674,7 @@ describe("connections slots: the range after the change worked out here, sent wh
 
   it("a comma list replaces the range: by name, sent as slot IDs ascending, once", async () => {
     serve([HEALTH]);
-    const r = await cli(["connections", "slots", A, "ledger,Health,ledger", "--yes"]);
+    const r = await cli(["connection", "slots", A, "ledger,Health,ledger", "--yes"]);
     expect(r.code).toBe(0);
     expect(sent()).toEqual([[A, { slots: [HEALTH, LEDGER].sort() }]]);
     expect(r.out).toContain(TEXTS.slotsAdded.toString());
@@ -1672,7 +1686,7 @@ describe("connections slots: the range after the change worked out here, sent wh
     expect(
       (
         await cli([
-          "connections",
+          "connection",
           "slots",
           "watch · connector",
           "--add",
@@ -1683,7 +1697,7 @@ describe("connections slots: the range after the change worked out here, sent wh
         ])
       ).code,
     ).toBe(0);
-    expect((await cli(["connections", "slots", A, "--all", "--yes"])).code).toBe(0);
+    expect((await cli(["connection", "slots", A, "--all", "--yes"])).code).toBe(0);
     expect(sent()).toEqual([
       [A, { slots: [HEALTH, GYM].sort() }],
       [A, { slots: "all" }],
@@ -1693,12 +1707,12 @@ describe("connections slots: the range after the change worked out here, sent wh
   it("the same range as now: said, nothing sent, exit 0", async () => {
     serve([HEALTH]);
     for (const args of [["health"], ["--add", "health"], ["--remove", "gym"]]) {
-      const r = await cli(["connections", "slots", A, ...args, "--yes"]);
+      const r = await cli(["connection", "slots", A, ...args, "--yes"]);
       expect(r.code).toBe(0);
       expect(r.out).toContain(TEXTS.slotsNoChange.toString());
     }
     serve(undefined);
-    expect((await cli(["connections", "slots", A, "--all", "--yes"])).out).toContain(
+    expect((await cli(["connection", "slots", A, "--all", "--yes"])).out).toContain(
       TEXTS.slotsNoChange.toString(),
     );
     expect(sent()).toEqual([]);
@@ -1706,7 +1720,7 @@ describe("connections slots: the range after the change worked out here, sent wh
 
   it("nothing left in the range: refused (2), told to revoke, nothing sent", async () => {
     serve([HEALTH]);
-    const r = await cli(["connections", "slots", A, "--remove", "health", "--yes"]);
+    const r = await cli(["connection", "slots", A, "--remove", "health", "--yes"]);
     expect(r.code).toBe(2);
     expect(r.err).toContain(TEXTS.slotsNoneLeft.toString());
     expect(sent()).toEqual([]);
@@ -1722,10 +1736,10 @@ describe("connections slots: the range after the change worked out here, sent wh
       [A, "health,,gym"],
       [A, "health", "extra"],
     ]) {
-      expect((await cli(["connections", "slots", ...args, "--yes"])).code).toBe(2);
+      expect((await cli(["connection", "slots", ...args, "--yes"])).code).toBe(2);
     }
     serve(undefined);
-    const fromAll = await cli(["connections", "slots", A, "--remove", "gym", "--yes"]);
+    const fromAll = await cli(["connection", "slots", A, "--remove", "gym", "--yes"]);
     expect(fromAll.code).toBe(2);
     expect(fromAll.err).toContain(TEXTS.slotsRemoveFromAll.toString());
     expect(sent()).toEqual([]);
@@ -1733,18 +1747,18 @@ describe("connections slots: the range after the change worked out here, sent wh
 
   it("a revoked instance: nothing sent, exit 5; no such instance 4; no such slot 4", async () => {
     serve([HEALTH]);
-    const revoked = await cli(["connections", "slots", R, "--all", "--yes"]);
+    const revoked = await cli(["connection", "slots", R, "--all", "--yes"]);
     expect(revoked.code).toBe(5);
     expect(revoked.err).toContain(TEXTS.slotsInactive.toString());
-    expect((await cli(["connections", "slots", "nobody", "--all", "--yes"])).code).toBe(4);
-    expect((await cli(["connections", "slots", A, "--add", "garden", "--yes"])).code).toBe(4);
+    expect((await cli(["connection", "slots", "nobody", "--all", "--yes"])).code).toBe(4);
+    expect((await cli(["connection", "slots", A, "--add", "garden", "--yes"])).code).toBe(4);
     expect(sent()).toEqual([]);
   });
 
   it("on a terminal: what is added, what is taken away and the range after, asked; n sends nothing", async () => {
     serve(undefined);
     const asked: string[] = [];
-    const r = await cli(["connections", "slots", A, "health"], { answers: ["n"], asked });
+    const r = await cli(["connection", "slots", A, "health"], { answers: ["n"], asked });
     expect(r.code).not.toBe(0);
     expect(asked).toHaveLength(1);
     const q = asked[0] ?? "";
@@ -1755,7 +1769,7 @@ describe("connections slots: the range after the change worked out here, sent wh
     expect(q).toContain(TEXTS.slotsTakenNote.toString());
     expect(sent()).toEqual([]);
     // No terminal and no --yes: not done (8).
-    expect((await cli(["connections", "slots", A, "health"])).code).toBe(8);
+    expect((await cli(["connection", "slots", A, "health"])).code).toBe(8);
     expect(sent()).toEqual([]);
   });
 });

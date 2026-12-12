@@ -5,7 +5,7 @@
       "role": "user",
       "content": {
         "type": "text",
-        "text": "List all pending items with saveslot_pending, starting with the one waiting longest, and show me each one's detail one at a time (the current value, the proposal or candidates, what it would change). For each, tell me how it can be resolved; this connection cannot resolve items, so I will do it on the command line."
+        "text": "List all pending items with pending_list, starting with the one waiting longest, and show me each one's detail one at a time with pending_show (the current value, the proposal or candidates, what it would change). For each, tell me how it can be resolved; this connection cannot resolve items, so I will do it on the command line."
       }
     }
   ]

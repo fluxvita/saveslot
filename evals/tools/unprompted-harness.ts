@@ -35,10 +35,13 @@ const MCP_PROTOCOL_VERSION = "2025-11-25";
 const evalBackend = () => new PgliteBackend({ durability: "pglite-default" });
 
 const MUTATING_TOOLS = new Set([
-  "saveslot_write",
-  "saveslot_schema_draft",
-  "saveslot_resolve",
-  "saveslot_delete",
+  "record_write",
+  "record_undo",
+  "record_upsert",
+  "slot_create",
+  "slot_change",
+  "pending_resolve",
+  "deletion_apply",
 ]);
 
 interface JsonRpcResponse {
@@ -470,9 +473,12 @@ export class ProfileHarness {
           return clone.callTool(name, args);
         }
         if (
-          name === "saveslot_query" ||
-          name === "saveslot_history" ||
-          name === "saveslot_pending"
+          name === "record_read" ||
+          name === "history_show" ||
+          name === "history_as_of" ||
+          name === "history_changes" ||
+          name === "pending_list" ||
+          name === "pending_show"
         ) {
           priorReads.push({ name, args });
         }

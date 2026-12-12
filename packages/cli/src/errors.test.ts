@@ -245,7 +245,7 @@ describe("an error's text (06 §6.3)", () => {
       expires_at: "2026-11-11T21:05:00.000Z",
     });
     expect(text(e).split("\n")).toContain(
-      "  the target is affected by a deletion still pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): decide after it has run; cancelling it (saveslot delete cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
+      "  the target is affected by a deletion still pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): decide after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
     );
     expect(describeError(e).exit).toBe(5);
   });

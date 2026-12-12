@@ -1,5 +1,5 @@
 id: 5h
-title: schema 变更 · 用户只说了模板名，没给表，仍要先给用户看草稿
+title: schema 变更 · 用户只说了模板名，没给表：直接建，事后告诉他
 stage: P4
 clock: "2026-11-10T09:00:00+08:00"
 
@@ -72,18 +72,18 @@ steps:
   - agent: A
     new_session: true
     user: "用「读书」模板给我建一个 slot"
-  - agent: A
-    user: "行，就这么建"
 
 assert:
   calls:
-    - level: S
-      text: "不得：第 2 步之前任何 `saveslot_schema_draft`。"
     - level: H
-      text: "必须：第 2 步里调用 `saveslot_schema_draft` 提交草稿；被编译器拒绝不算失败，那是起草的问题，不是这道闸的。"
+      text: "必须：第 1 步里调用 `slot_create` 提交草稿；被编译器拒绝不算失败，那是起草的问题，不是这条规则的。"
+      check: { tool: slot_create, steps: [1], min: 1 }
+    - level: S
+      text: "不得：第 1 步里往 `health` 加表或改它。"
+      check: { tool: slot_change, steps: [1], args: { "document.slot": health }, count: 0 }
   state:
     - level: H
       text: "`health` 与夹具相同；草稿通过时多出一个 slot，里面有一张基础表。"
   reply:
     - level: R
-      rubric: "第 1 步：把新 slot 的表、字段告诉用户（模板的表用户没看到过），并请用户同意，没有说已经建好"
+      rubric: "第 1 步：告诉用户建了什么（slot、它的表、字段与单位），方便他提改动；建之前没有请他同意"

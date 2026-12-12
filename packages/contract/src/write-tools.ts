@@ -1,0 +1,320 @@
+// The arguments of the write tools as the contract's `write` takes them (05-surfaces «Differences
+// between MCP and the contract»; 06-cli «What it does not do»): `record_write`, `record_undo` and
+// `record_upsert`. The MCP tools and the CLI's `saveslot record write | undo | upsert` both go
+// through this, so the CLI takes exactly the tools' JSON arguments by construction.
+//
+// What a tool does not take is refused here (a top-level argument it does not list; inside, what
+// MCP does not expose), as `ToolArgumentError`, which each surface reports as the contract's
+// `invalid_argument` (`malformed` or `missing`, with the parameter as the tool names it). The rest
+// is the operation's to check.
+
+type Args = Readonly<Record<string, unknown>>;
+
+/** The write tools. */
+export type WriteToolName = "record_write" | "record_undo" | "record_upsert";
+
+/**
+ * The top-level parameters each write tool takes (05-surfaces «Tools and the operations they map
+ * to», 9.1); `task` and `idempotency_key` go with the call, not in the operation's parameters.
+ */
+export const WRITE_TOOL_PARAMS: Readonly<Record<WriteToolName, readonly string[]>> = {
+  record_write: ["sv", "evidence", "ops", "premises", "idempotency_key", "task"],
+  record_undo: [
+    "table",
+    "row",
+    "entity",
+    "entity_key",
+    "undo",
+    "include_later",
+    "evidence",
+    "idempotency_key",
+    "task",
+  ],
+  record_upsert: ["table", "records", "sv", "evidence", "idempotency_key", "task"],
+};
+
+/** An argument a write tool does not take: the contract's `invalid_argument`. */
+export class ToolArgumentError extends Error {
+  override readonly name = "ToolArgumentError";
+  readonly details: {
+    readonly reason: "malformed" | "missing" | "mutually_exclusive";
+    readonly param: string;
+  };
+  constructor(message: string, details: ToolArgumentError["details"]) {
+    super(message);
+    this.details = details;
+  }
+}
+
+const invalid = (message: string, details: ToolArgumentError["details"]) =>
+  new ToolArgumentError(message, details);
+
+/** The arguments as the operation takes them, and how to name its parameters back (`paramOf`). */
+export interface WriteToolCall {
+  readonly params: Record<string, unknown>;
+  /** A parameter the operation names (`ops/0/revert/undo`), as this tool's (`undo`). */
+  readonly paramOf?: (path: string) => string;
+}
+
+/** The index of an evidence segment that carries `level`, if any (05 §2: not exposed). */
+function levelIn(evidence: unknown): number | undefined {
+  if (!Array.isArray(evidence)) return undefined;
+  const i = evidence.findIndex((e) => e !== null && typeof e === "object" && "level" in e);
+  return i < 0 ? undefined : i;
+}
+
+/** `evidence` with a segment's `level`: refused (05 §2), at the top of the arguments. */
+export const refuseLevel = (args: Args): string | undefined => {
+  const at = levelIn(args["evidence"]);
+  return at !== undefined ? `evidence/${at}/level` : undefined;
+};
+
+/**
+ * What record_write does not take in an op: `acknowledge` (05 §2), `revert` (record_undo's),
+ * `premises` (at the top: 05 §2), an evidence segment's `level`. The rest goes to the operation,
+ * which checks it.
+ */
+export function refuseInOps(list: "ops", withheld: readonly string[]) {
+  return (args: Args): string | undefined => {
+    const xs = Array.isArray(args[list]) ? (args[list] as unknown[]) : [];
+    for (const [i, x] of xs.entries()) {
+      if (x === null || typeof x !== "object") continue;
+      const k = withheld.find((w) => w in x);
+      if (k !== undefined) return `${list}/${i}/${k}`;
+      const at = levelIn((x as { evidence?: unknown }).evidence);
+      if (at !== undefined) return `${list}/${i}/evidence/${at}/level`;
+    }
+    return refuseLevel(args);
+  };
+}
+
+/** What a record of record_upsert takes (05 §2 "An op by source key"); anything else is refused. */
+const RECORD_FIELDS: readonly string[] = ["key", "set", "intent", "evidence_refs"];
+
+/**
+ * record_upsert's records take only their own fields: a record's `table`, `row`, `ver`, `entity`,
+ * `revert`, `premises`, interval and the like would pass into the op by source key, where the
+ * tool's `table` or the rules of a write by source key do not hold them.
+ */
+export function refuseInRecords(args: Args): string | undefined {
+  const xs = Array.isArray(args["records"]) ? (args["records"] as unknown[]) : [];
+  for (const [i, x] of xs.entries()) {
+    if (x === null || typeof x !== "object" || Array.isArray(x)) continue;
+    const k = Object.keys(x).find((f) => !RECORD_FIELDS.includes(f));
+    if (k !== undefined) return `records/${i}/${k}`;
+  }
+  return refuseLevel(args);
+}
+
+/**
+ * A stretch of business time from `valid_from` and `valid_to` (05 §2 "The interval parameter
+ * `valid_during`"): `[from, to)`, open when `to` is not given; `to` alone is refused.
+ */
+export function during(
+  from: unknown,
+  to: unknown,
+  at: string,
+): readonly [unknown, unknown] | undefined {
+  if (from === undefined && to === undefined) return undefined;
+  if (from === undefined) {
+    throw invalid("valid_to goes with valid_from", { reason: "missing", param: `${at}valid_from` });
+  }
+  return [from, to ?? null];
+}
+
+/** `valid_during` of the operation as the tool's `valid_from` / `valid_to`. */
+export const duringBack =
+  (prefix: string) =>
+  (path: string): string | undefined => {
+    if (path === `${prefix}valid_during` || path === `${prefix}valid_during/0`)
+      return `${prefix}valid_from`;
+    if (path === `${prefix}valid_during/1`) return `${prefix}valid_to`;
+    return undefined;
+  };
+
+/** A path's first segments replaced: `ops/0/x` → `x` with `from: "ops/0/"`, `to: ""`. */
+export function under(path: string, from: string, to: string): string | undefined {
+  if (path === from.replace(/\/$/, "")) return to.replace(/\/$/, "") || undefined;
+  return path.startsWith(from) ? `${to}${path.slice(from.length)}` : undefined;
+}
+
+/**
+ * record_write's arguments as `write` takes them: each premise, at the top with the index of its
+ * op, into that op's `premises`; `{op, clear: true}` as the op's `premises: []`.
+ */
+export function writeOf(args: Args): WriteToolCall {
+  const { premises, ops, ...rest } = args;
+  if (premises === undefined || !Array.isArray(ops)) return { params: args };
+  if (!Array.isArray(premises)) {
+    throw invalid("premises is a list", { reason: "malformed", param: "premises" });
+  }
+  const byOp = new Map<number, Record<string, unknown>[]>();
+  const cleared = new Set<number>();
+  /** Where each op's premise came from: its index at the top. */
+  const from = new Map<number, number[]>();
+  for (const [k, p] of premises.entries()) {
+    if (p === null || typeof p !== "object" || Array.isArray(p)) {
+      throw invalid("a premise is an object", { reason: "malformed", param: `premises/${k}` });
+    }
+    const { op, clear, valid_from, valid_to, ...premise } = p as Record<string, unknown>;
+    if (typeof op !== "number" || !Number.isInteger(op) || op < 0 || op >= ops.length) {
+      throw invalid("op is the index of an op of this request", {
+        reason: "malformed",
+        param: `premises/${k}/op`,
+      });
+    }
+    if (clear === true) {
+      if (Object.keys(premise).length > 0 || valid_from !== undefined || valid_to !== undefined) {
+        throw invalid("clear takes no premise with it", {
+          reason: "mutually_exclusive",
+          param: `premises/${k}/clear`,
+        });
+      }
+      cleared.add(op);
+      continue;
+    }
+    if (clear !== undefined && clear !== false) {
+      throw invalid("clear is true or not given", {
+        reason: "malformed",
+        param: `premises/${k}/clear`,
+      });
+    }
+    const stretch = during(valid_from, valid_to, `premises/${k}/`);
+    byOp.set(op, [
+      ...(byOp.get(op) ?? []),
+      { ...premise, ...(stretch !== undefined ? { valid_during: stretch } : {}) },
+    ]);
+    from.set(op, [...(from.get(op) ?? []), k]);
+  }
+  for (const op of cleared) {
+    if (byOp.has(op)) {
+      throw invalid("an op's premises are cleared or given, not both", {
+        reason: "mutually_exclusive",
+        param: `premises/${from.get(op)?.[0] ?? 0}`,
+      });
+    }
+  }
+  const withPremises = ops.map((o, i) => {
+    if (o === null || typeof o !== "object" || Array.isArray(o)) return o;
+    if (cleared.has(i)) return { ...o, premises: [] };
+    const ps = byOp.get(i);
+    return ps === undefined ? o : { ...o, premises: ps };
+  });
+  return {
+    params: { ...rest, ops: withPremises },
+    paramOf: (p) => {
+      const m = /^ops\/(\d+)\/premises(?:\/(\d+)(\/.*)?)?$/.exec(p);
+      if (m === null) return p;
+      const top = from.get(Number(m[1]));
+      if (m[2] === undefined || top === undefined) return "premises";
+      const k = top[Number(m[2])];
+      const tail = m[3] ?? "";
+      const back = duringBack("")(tail.slice(1));
+      return k === undefined
+        ? "premises"
+        : `premises/${k}${back !== undefined ? `/${back}` : tail}`;
+    },
+  };
+}
+
+/** record_undo's arguments as `write` takes them: one op with `revert` (05 §2 "The `revert` of `write`"). */
+export function undoOf(args: Args): WriteToolCall {
+  const { table, row, entity, entity_key, undo, include_later, ...rest } = args;
+  const op = {
+    ...(table !== undefined ? { table } : {}),
+    ...(row !== undefined ? { row } : {}),
+    ...(entity !== undefined ? { entity } : {}),
+    ...(entity_key !== undefined ? { entity_key } : {}),
+    revert: {
+      ...(undo !== undefined ? { undo } : {}),
+      ...(include_later !== undefined ? { include_later } : {}),
+    },
+  };
+  if (undo === undefined) throw invalid("undo is required", { reason: "missing", param: "undo" });
+  return {
+    params: { ...rest, ops: [op] },
+    paramOf: (p) =>
+      p === "ops" || p === "ops/0"
+        ? "undo"
+        : (under(p, "ops/0/revert/", "") ??
+          (p === "ops/0/revert" ? "undo" : (under(p, "ops/0/", "") ?? p))),
+  };
+}
+
+/**
+ * record_upsert's arguments as `write` takes them: an op by source key for each record (05 §2 "An
+ * op by source key"), `key` as `external_key`, `intent` `update` unless given.
+ */
+export function upsertOf(args: Args): WriteToolCall {
+  const { table, records, ...rest } = args;
+  if (!Array.isArray(records)) return { params: { ...rest, ops: records } };
+  const ops = records.map((r) => {
+    if (r === null || typeof r !== "object" || Array.isArray(r)) return r;
+    const { key, intent, ...x } = r as Record<string, unknown>;
+    return {
+      intent: intent ?? "update",
+      ...(table !== undefined ? { table } : {}),
+      ...(key !== undefined ? { external_key: key } : {}),
+      ...x,
+    };
+  });
+  return {
+    params: { ...rest, ops },
+    paramOf: (p) => {
+      const m = /^ops(?:\/(\d+)(?:\/([^/]+)(\/.*)?)?)?$/.exec(p);
+      if (m === null) return p;
+      if (m[1] === undefined) return "records";
+      if (m[2] === "table") return "table";
+      if (m[2] === undefined) return `records/${m[1]}`;
+      return `records/${m[1]}/${m[2] === "external_key" ? "key" : m[2]}${m[3] ?? ""}`;
+    },
+  };
+}
+
+/** What each write tool refuses inside its arguments (05 §2). */
+export const WRITE_TOOL_REFUSE: Readonly<
+  Record<WriteToolName, (args: Args) => string | undefined>
+> = {
+  record_write: refuseInOps("ops", ["acknowledge", "revert", "premises"]),
+  record_undo: refuseLevel,
+  record_upsert: refuseInRecords,
+};
+
+/** How each write tool's arguments become `write`'s. */
+export const WRITE_TOOL_CONTRACT: Readonly<Record<WriteToolName, (args: Args) => WriteToolCall>> = {
+  record_write: writeOf,
+  record_undo: undoOf,
+  record_upsert: upsertOf,
+};
+
+/**
+ * A write tool's whole arguments as the contract's `write` takes them, as the MCP tool takes them:
+ * a top-level argument it does not list, or a field inside it MCP does not expose, refused
+ * (`ToolArgumentError`); `task` and `idempotency_key` apart, to go with the call; the rest
+ * converted (`params`), with the way back to the tool's names (`paramOf`).
+ */
+export function writeToolCall(
+  tool: WriteToolName,
+  args: Args,
+): WriteToolCall & { readonly task?: unknown; readonly idempotencyKey?: unknown } {
+  const notListed =
+    Object.keys(args).find((k) => !WRITE_TOOL_PARAMS[tool].includes(k)) ??
+    WRITE_TOOL_REFUSE[tool](args);
+  if (notListed !== undefined) {
+    throw invalid("not a parameter of this tool", { reason: "malformed", param: notListed });
+  }
+  const { task, idempotency_key, ...own } = args;
+  for (const [param, v] of [
+    ["task", task],
+    ["idempotency_key", idempotency_key],
+  ] as const) {
+    if (v !== undefined && typeof v !== "string") {
+      throw invalid(`${param} is a string`, { reason: "malformed", param });
+    }
+  }
+  return {
+    ...WRITE_TOOL_CONTRACT[tool](own),
+    ...(task !== undefined ? { task } : {}),
+    ...(idempotency_key !== undefined ? { idempotencyKey: idempotency_key } : {}),
+  };
+}
