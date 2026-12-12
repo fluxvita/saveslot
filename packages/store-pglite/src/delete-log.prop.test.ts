@@ -1342,9 +1342,6 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     staleRefused: 0,
   };
   const refused: Record<string, number> = {};
-  /** The refusal of a write that missed a deletion, as the stale step counts it (07-scope-v1 §3.4). */
-  const MISSED =
-    "stale the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read";
   const unknownPaths = new Set<string>();
 
   const compare = compareOn(schema, unknownPaths);
@@ -3190,13 +3187,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   );
 
   it.runIf(isState)(
-    "a corroboration a deletion made give the value, a write that missed the deletion: refused (fixed sample)",
+    "a corroboration a deletion made give the value, a write that missed the deletion: judged against it, a candidate (fixed sample)",
     async () => {
-      const before = refused[MISSED] ?? 0;
       // #10 1 from 10-01 (S1); #20 1 from 11-01 with its evidence pointed at, a corroboration.
       // Deleting S1 leaves #20 giving 1 from 11-01: the replay judged #20 again. A write seen at #10
-      // sets x over 11-01..11-03: it missed the deletion on a row with a re-judged operation, and
-      // is refused as before (07-scope-v1 §3.4): nothing sent to compare.
+      // sets x over 11-01..11-03: on the state the deletion leaves #20 gives 1 there, and the
+      // deletion changed it after #10 (L): a candidate, as the reference evaluator has it.
       const sent = await checkSample(
         [
           {
@@ -3223,19 +3219,20 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 0, fields: ["f2"], value: "x", from: "2026-11-01", to: "2026-11-03" }],
       );
-      expect({ sent, refused: refused[MISSED] ?? 0 }).toEqual({ sent: [], refused: before + 1 });
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 10, results: { f2: ["candidate"] } },
+      ]);
     },
   );
 
   it.runIf(isState)(
-    "a write a deletion made give the value, then a later write giving the start the stale write's value: refused (fixed sample)",
+    "a write a deletion made give the value, then a later write giving the start the stale write's value: judged against it, a candidate (fixed sample)",
     async () => {
-      const before = refused[MISSED] ?? 0;
       // #10 1 from 10-01 (S1); #20 1 from 11-01 to the next change, its evidence pointed at: a
       // corroboration; #30 w from 11-01 to the next change. Deleting S1 leaves #20 giving 1 from
-      // 11-01 (judged again). A write seen at #10 sets w from 11-01 to the next change: it missed
-      // the deletion on a row with a re-judged operation, and is refused as before (07-scope-v1
-      // §3.4): nothing sent to compare.
+      // 11-01 (judged again). A write seen at #10 sets w from 11-01 to the next change: judged on
+      // the state the deletion leaves, the deletion and #30 after the version it saw: a
+      // candidate, as the reference evaluator has it.
       const write = (op: number, value: string, sources: string[], explicit: boolean) => ({
         kind: "write",
         op,
@@ -3264,21 +3261,21 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 0, fields: ["f2"], value: "w", from: "2026-11-01", to: "next_change" }],
       );
-      expect({ sent, refused: refused[MISSED] ?? 0 }).toEqual({ sent: [], refused: before + 1 });
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 10, results: { f2: ["candidate"] } },
+      ]);
     },
   );
 
   it.runIf(isState)(
-    "a corroboration a sources_changed deletion made give the value, a stale write on the row: refused (fixed sample)",
+    "a corroboration a sources_changed deletion made give the value, a stale write on the row: judged, a candidate (fixed sample)",
     async () => {
       // #10 0 from 09-01 (S10); #20 1 from 10-01 to the next change (S20); #30 1 from 10-01 to the
       // next change (S30), its evidence pointed at: a corroboration; #40 5 from 12-01 to the next
       // change (S40). Deleting S20 swaps the giver only (`sources_changed`), and the replay judges #30
       // again, now giving 1 from 10-01. A write with #20's version sets x from 10-01 to the next
-      // change: on a row an operation of which the replay judged again, it is refused as before
-      // (07-scope-v1 §3.4), whatever the missed deletion's outcome; the reference evaluator, which
-      // judges it (a candidate), is not asked.
-      const before = refused[MISSED] ?? 0;
+      // change: judged on the state the deletion leaves, where #30 gives 1 from 10-01 and #40 changed
+      // it from 12-01 after #20's version: a candidate, as the reference evaluator has it.
       const write = (
         op: number,
         value: string,
@@ -3306,7 +3303,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 1, fields: ["f2"], value: "x", from: "2026-10-01", to: "next_change" }],
       );
-      expect({ sent, refused: refused[MISSED] ?? 0 }).toEqual({ sent: [], refused: before + 1 });
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 20, results: { f2: ["candidate"] } },
+      ]);
     },
   );
 
