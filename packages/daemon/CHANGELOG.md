@@ -1,5 +1,15 @@
 # @fluxvita/saveslot-daemon
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [98d81c5]
+  - @fluxvita/saveslot-server@0.4.1
+  - @fluxvita/saveslot-service@0.4.1
+  - @fluxvita/saveslot-store-pglite@0.4.1
+  - @fluxvita/saveslot-store-postgres@0.4.1
+
 ## 0.4.0
 
 ### Minor Changes
