@@ -36,7 +36,8 @@
 //                              session (the host starts the bridge anew), the latest one last
 //   calls.jsonl                each tool call the agents made, paired with its contract result
 //                              from the service's evaluation results (./pair.ts)
-//   state/final/history/       at the end: every row's and entity's history (timeline, every page)
+//   state/final/history/       at the end: every row's and entity's history (timeline, every page),
+//                              in every slot
 //   state/final/pending-all.json  at the end: every item, closed ones too, each with its detail
 //   state/final/sources/<s_…>.json  at the end: each source the histories refer to (value and
 //                              operation sources), as `sources` gives it (./source-ids.ts); one
@@ -339,18 +340,36 @@ async function call(c: Call, key: string): Promise<Obj> {
 
 // --- state ---------------------------------------------------------------------------------------
 
-/** What the user session reads: each slot's tables (state tables over all time), pending, reads. */
+/**
+ * The slots there are, the fixture's and any an agent made, as `catalog` lists them (every
+ * page); their names in the order listed.
+ */
+async function slotsNow(session: string): Promise<{ list: Obj; names: string[] }> {
+  const list = await allPages("GET", "/v1/slots", session, "slots");
+  const names = [...new Set(((list["slots"] ?? []) as Obj[]).map((s) => String(s["slot"])))];
+  return { list, names };
+}
+
+/**
+ * What the user session reads: the slots, each slot's tables (state tables over all time), the
+ * ones an agent made too, pending, reads.
+ */
 async function snapshot(session: string, when: string): Promise<void> {
   const out = join(dir, "state", when);
   mkdirSync(out, { recursive: true });
   const save = (name: string, x: unknown) =>
     writeFileSync(join(out, `${name}.json`), `${JSON.stringify(x, null, 2)}\n`);
-  for (const s of v.fixture.slots) {
-    const cat = await http("GET", `/v1/slots/${s.name}/schema`, session);
+  const { list, names } = await slotsNow(session);
+  save("slots", list);
+  for (const slot of names) {
+    const cat = await http("GET", `/v1/slots/${slot}/schema`, session);
     const tables = (at(cat.json, "document.tables") ?? []) as Obj[];
-    if (tables.length === 0) fail(`${s.name}: its schema lists no tables`);
+    // A slot of the fixture has its tables; one an agent made may have none (an empty slot).
+    if (tables.length === 0 && v.fixture.slots.some((s) => s.name === slot)) {
+      fail(`${slot}: its schema lists no tables`);
+    }
     for (const t of tables) {
-      const name = `${s.name}.${String(t["name"])}`;
+      const name = `${slot}.${String(t["name"])}`;
       const state = at(t, "time.type") === "state";
       // Every page: the rows as the user session reads them, revoked ones too.
       const rows: unknown[] = [];
@@ -423,11 +442,11 @@ async function archive(session: string): Promise<void> {
   const historyDir = join(out, "history");
   mkdirSync(historyDir, { recursive: true });
   const referred: string[] = [];
-  for (const s of v.fixture.slots) {
-    const cat = await http("GET", `/v1/slots/${s.name}/schema`, session);
+  for (const slot of (await slotsNow(session)).names) {
+    const cat = await http("GET", `/v1/slots/${slot}/schema`, session);
     for (const t of (at(cat.json, "document.tables") ?? []) as Obj[]) {
       if (t["kind"] === "derived") continue;
-      const table = `${s.name}.${String(t["name"])}`;
+      const table = `${slot}.${String(t["name"])}`;
       const state = JSON.parse(readFileSync(join(out, `${table}.json`), "utf8")) as Obj;
       const targets = new Set<string>();
       for (const row of (state["rows"] ?? []) as Obj[]) {
