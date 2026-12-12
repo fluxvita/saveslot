@@ -340,6 +340,14 @@ export const SCOPES = [
 ] as const;
 export type Scope = (typeof SCOPES)[number];
 
+/**
+ * The scopes a connection is issued with in this version: `SCOPES` but `saveslot.artifact`. The
+ * event format knows that scope (§5.3 «Versions») and a log holding it is read, replayed and
+ * exported as any other; it is not issued until the operations it grants are there, so that no
+ * log gets a shape of event format version 3 before the release that settles that version (§1.7).
+ */
+export const ISSUABLE_SCOPES: readonly Scope[] = SCOPES.filter((s) => s !== "saveslot.artifact");
+
 /** Schema change codes (`schema.compiled` `changes[].change`). Contract `SchemaChangeCode` without `reextract`. */
 export const SCHEMA_CHANGE_CODES = [
   "create_slot",

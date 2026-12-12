@@ -462,7 +462,6 @@ export function parseEvent(
       issues.push("principal: a connection revokes no principal but itself");
     }
   }
-  // §5.3: only `system` (a restore putting back a range) leaves a connection an empty range.
   // §5.3 «Versions»: a connection with `saveslot.artifact` is written at the type's next `v`
   // (`principal.registered` 2, `principal.scope_changed` 3), and one without it never is, so that
   // a kernel that does not know the scope stops on the version instead of taking the event as
@@ -481,6 +480,7 @@ export function parseEvent(
       );
     }
   }
+  // §5.3: only `system` (a restore putting back a range) leaves a connection an empty range.
   if (type === "principal.scope_changed") {
     const actor = (header as Readonly<Record<string, Json>>)["actor"];
     const p = blocks["principal"];
