@@ -32,6 +32,15 @@ CREATE DATABASE saveslot_control OWNER saveslot;
 
 所以有的托管 PostgreSQL（云厂商的数据库服务）用不了：只给一个库、不给 `CREATEDB` 的，第一版不支持。
 
+**Artifact 由一个专用角色隔开，前提是有这个角色。** 每个用户的 database 里还有一个存应用层数据的 schema，`saveslot_app`，Artifact 存在这里。受限 SQL 无论如何都引用不到它，这是第一道。第二道是一个专用角色：schema 归它所有，saveslot 的角色是它的成员但不继承它的权限，只在用到这些数据的事务里才取得这些权限。要有第二道，要么给 saveslot 的角色 `CREATEROLE`，让它自己建；要么事先由有权限的角色建好（PostgreSQL 16 起，要对新角色有 `ADMIN` 选项，比如建它的那个角色）：
+
+```sql
+CREATE ROLE saveslot_app NOLOGIN;
+GRANT saveslot_app TO saveslot WITH INHERIT FALSE, SET TRUE;
+```
+
+角色名是 `SAVESLOT_APP_ROLE`，默认 `saveslot_app`。角色属于整个服务器，所以同一服务器上的两个部署各取一个名字。两样都没有时，saveslot 只靠第一道运行。每个用户的 database 用哪一种，在建它的 schema 时决定，服务日志会记下（`app_storage_layer`）。只有第一道的 database 一直保持这样；后来有了这个角色，日志会在每个进程里说一次它本可以有两道，以及怎么做。
+
 **删除之后的明文残留，还要四项授权。** 隐私删除到期后，saveslot 要让数据库的文件里（包括预写日志）也搜不到被删的明文。最快的做法是原地清理，它要这个角色多几项授权，实例还要关掉预写日志段的复用：
 
 ```sql

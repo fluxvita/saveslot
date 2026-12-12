@@ -37,6 +37,7 @@ import {
   resumeMigrations,
   runDueDeletions,
 } from "@fluxvita/saveslot-kernel";
+import { DEFAULT_APP_ROLE, openAppStorage } from "./app-storage.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
 import {
   type LocalBackupOptions,
@@ -308,6 +309,10 @@ export async function openLocalTenant(o: {
         (o.onMigrationDeferred ?? reportMigrationToStderr)(r.migration, r.sqlState);
       else if (r.outcome === "failed")
         (o.onMigrationFailed ?? reportMigrationFailedToStderr)(r.migration, r.detail);
+    // The application-layer storage (02-architecture §8 «Application-layer storage»): made, or
+    // upgraded, under the data directory's lock, before the tenant serves. Local mode has the
+    // first layer only.
+    await store.write((tx) => openAppStorage(tx, { mode: "local", role: DEFAULT_APP_ROLE }));
     const point = await store.read((tx) => restorePoint(tx));
     return {
       ok: true,

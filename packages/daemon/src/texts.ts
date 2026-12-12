@@ -327,6 +327,8 @@ export const TEXTS = {
   doctorStrayFixExport:
     "putting the backup back is not advised (it would lose what was written since, it holds these files too, or there is none): export with a saveslot version that opens this storage (saveslot export > file), make a new home with this version (saveslot init --home <new>), and import into it (saveslot import file)",
   doctorSlotNamesOk: "no slot name has the shape of a slot ID",
+  doctorAppLayersLocal:
+    "the first layer of isolation (local mode): restricted SQL reaches only the kernel's tables",
   doctorSlotNameLikeId: (name: string, id: string) =>
     `the slot ${name} (${id}) has a name of the shape of a slot ID: where a name or an ID is taken, that name is read as an ID`,
   doctorSlotNameLikeIdFix: "rename the slot: submit a schema draft with rename_to",

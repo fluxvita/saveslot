@@ -30,6 +30,7 @@ const BASE: FingerprintInput = {
   allowedOrigins: ["https://app.example", "https://other.example"],
   handleKeyIds: ["k1111111111111111", "k2222222222222222"],
   cell: { by: "system_identifier", value: "7712000000000000001" },
+  appRole: "saveslot_app",
 };
 
 describe("the fingerprint of a process's settings", () => {
@@ -48,6 +49,7 @@ describe("the fingerprint of a process's settings", () => {
       ],
       [{ ...BASE, handleKeyIds: ["k1111111111111111"] }, "handle_keys"],
       [{ ...BASE, cell: { by: "system_identifier", value: "7712000000000000002" } }, "cell"],
+      [{ ...BASE, appRole: "saveslot_app_staging" }, "app_role"],
     ];
     for (const [input, item] of changed) {
       expect(differences(base, fingerprintOf(input))).toEqual([{ item }]);
@@ -91,6 +93,16 @@ describe("the fingerprint of a process's settings", () => {
       expect(text).not.toContain(v);
     }
     expect(parseFingerprint(text)).toEqual(fingerprintOf(BASE));
+  });
+
+  it("a record made before the application-layer role was a setting reads as the default role's", () => {
+    const here = fingerprintOf(BASE);
+    const { app_role: _, ...older } = here.items;
+    const read = parseFingerprint(JSON.stringify({ v: 1, items: older }));
+    expect(read).toEqual(here);
+    // Another role than the default differs from such a record in that item only.
+    const other = fingerprintOf({ ...BASE, appRole: "saveslot_app_staging" });
+    expect(differences(read as never, other)).toEqual([{ item: "app_role" }]);
   });
 
   it("a record not of its form is not read", () => {

@@ -32,6 +32,15 @@ CREATE DATABASE saveslot_control OWNER saveslot;
 
 So some managed PostgreSQL services (database services from cloud vendors) cannot be used: ones that give you a single database and no `CREATEDB` are not supported in the first version.
 
+**Artifacts are kept apart by a role of their own, when there is one.** Each user's database also holds a schema of application-layer data, `saveslot_app`, where Artifacts are kept. Restricted SQL cannot name it in any case: that is the first layer. For a second layer, a role of its own owns the schema, and saveslot's role is a member of that role without inheriting its privileges, taking them only within a transaction that uses this data. To have it, let saveslot make the role by giving its role `CREATEROLE`, or make the role in advance as a role that may (on PostgreSQL 16 and later, one with `ADMIN` on the new role, such as the one that makes it):
+
+```sql
+CREATE ROLE saveslot_app NOLOGIN;
+GRANT saveslot_app TO saveslot WITH INHERIT FALSE, SET TRUE;
+```
+
+The role's name is `SAVESLOT_APP_ROLE`, `saveslot_app` by default. Roles belong to the server, so two deployments on one server name two roles. With neither, saveslot runs with the first layer only. Which layer a user's database has is decided when its schema is made, and the service log records it (`app_storage_layer`). A database made with the first layer keeps it; when the role is there later, the log says once a process that it could have two, and how.
+
 **Plaintext left behind after a deletion needs four more grants.** After a privacy deletion comes due, saveslot has to make sure the deleted plaintext cannot be found in the database files either (including the write-ahead log). The fastest way is to clean in place; it needs a few more grants for this role, and the instance must also turn off reuse of write-ahead log segments:
 
 ```sql
