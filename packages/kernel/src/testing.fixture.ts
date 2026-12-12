@@ -91,6 +91,7 @@ export { versionOps } from "./store/version-ops.ts";
 // A store of format 6 taken back to the shape of format 5, for the step from 5 to 6 on either
 // backend (store-pglite, store-postgres).
 export { toFormat5InTx } from "./upgrade/format-5.fixture.ts";
+export { toFormat6InTx } from "./upgrade/format-6.fixture.ts";
 export { failPremiseDetectionForTests } from "./write/detect-premises.ts";
 export {
   createKeyCache,
