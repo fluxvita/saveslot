@@ -16,12 +16,7 @@
 // (a new `tenant.restored`, the restore count raised once more).
 
 import { type RestoreResult, restoreTenant, type StorageBackend } from "@fluxvita/saveslot-kernel";
-import {
-  type AppStorageUnavailable,
-  DEFAULT_APP_ROLE,
-  openAppStorage,
-  unavailableOf,
-} from "./app-storage.ts";
+import { AppStorageUnavailable, DEFAULT_APP_ROLE, openAppStorageOf } from "./app-storage.ts";
 import { settleArtifactRegister } from "./artifact-settle.ts";
 import type { TenantId } from "./control-plane.ts";
 import type { RevokedOAuth } from "./server-connections.ts";
@@ -106,14 +101,10 @@ export async function restoreTenantFromBackup(o: {
     // Then the Artifacts deleted after the backup, deleted again by the register, before the
     // output is given (12-artifacts/04-lifecycle §2): the output lists only those that came back.
     const role = o.appRole ?? DEFAULT_APP_ROLE;
-    const unopened = await store
-      .write((tx) => openAppStorage(tx, { mode: "server", role }))
-      .then(
-        () => undefined,
-        (e: unknown) => unavailableOf(e),
-      );
-    if (unopened !== undefined)
-      return { ...restored, artifacts: { cameBack: [], redeleted: 0, unsettled: unopened.reason } };
+    // A transient failure tried once more; one that recurs, or any other, leaves it unsettled.
+    const app = await openAppStorageOf(store, { mode: "server", role });
+    if (app instanceof AppStorageUnavailable)
+      return { ...restored, artifacts: { cameBack: [], redeleted: 0, unsettled: app.reason } };
     const settled = await settleArtifactRegister({
       store,
       register: o.control.artifactRegister,

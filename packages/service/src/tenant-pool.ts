@@ -1401,7 +1401,10 @@ export class TenantPool {
       // Artifacts deleted since deleted again.
       // Not while the storage cannot be opened: nothing there is served, and the restore count not
       // yet settled is settled at an opening that can.
-      if (control.artifactRegister !== undefined && !(app instanceof AppStorageUnavailable)) {
+      // The register is read all the same: one that cannot be read stops the opening.
+      if (control.artifactRegister !== undefined && app instanceof AppStorageUnavailable)
+        await control.artifactRegister.read(tenant);
+      else if (control.artifactRegister !== undefined) {
         const settled = await settleArtifactRegister({
           store,
           register: control.artifactRegister,

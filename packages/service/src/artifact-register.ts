@@ -29,23 +29,43 @@ export interface ArtifactRegister {
   put(tenant: string, entry: ArtifactRegisterEntry): Promise<void>;
   /** Removes the Artifact's entry; nothing when there is none. */
   remove(tenant: string, artifact: string): Promise<void>;
+  /**
+   * Corrects an entry read before: to `deleted`, or removed (`undefined`), only while it is still
+   * the one read (the same state and instant). Whether it was: a deletion retried since wrote an
+   * entry of its own, which a correction from the earlier one must not touch.
+   */
+  correct(tenant: string, was: ArtifactRegisterEntry, to: "deleted" | undefined): Promise<boolean>;
   /** Raises the count to `n`; a lower `n` changes nothing. */
   setRedeletedUpTo(tenant: string, n: number): Promise<void>;
 }
 
+/** Why the register cannot be read. */
+export type ArtifactRegisterProblem =
+  | "register_corrupt"
+  | "register_too_new"
+  | "register_unreadable";
+
 /**
- * The register cannot be read: a file not of its form, or of a format newer than this version's.
- * Refused, never rebuilt (as the anchor is): the operations that need it answer `unavailable`.
+ * The register cannot be read: a file not of its form, of a format newer than this version's, or
+ * one the file system does not give (a directory at its path, no permission). Refused, never
+ * rebuilt (as the anchor is): the tenant is not opened.
  */
 export class ArtifactRegisterError extends Error {
   override readonly name = "ArtifactRegisterError";
   readonly code = "unavailable";
-  readonly reason: "register_corrupt" | "register_too_new";
-  constructor(reason: "register_corrupt" | "register_too_new", message: string) {
+  readonly reason: ArtifactRegisterProblem;
+  constructor(reason: ArtifactRegisterProblem, message: string) {
     super(message);
     this.reason = reason;
   }
 }
+
+/** Whether `e` is still the entry `was`: the same Artifact, state and instant. */
+export const sameEntry = (
+  e: ArtifactRegisterEntry | undefined,
+  was: ArtifactRegisterEntry,
+): boolean =>
+  e !== undefined && e.artifact === was.artifact && e.state === was.state && e.at === was.at;
 
 /** An entry as one of the register: its keys, its state. */
 export function isRegisterEntry(v: unknown): v is ArtifactRegisterEntry {

@@ -44,6 +44,7 @@ export const TESTED = [
   "packages/service/src/app-storage.test.ts",
   // The Artifact deletion register's tables in the control database.
   "packages/service/src/artifact-register-server.test.ts",
+  "packages/service/src/artifact-settle.test.ts",
   "packages/service/src/tenant-pool.test.ts",
   "packages/service/src/server-auth.test.ts",
   // The server mode's connection tokens: a control plane and a tenant store, both PostgreSQL there.

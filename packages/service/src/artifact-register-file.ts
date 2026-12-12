@@ -17,6 +17,7 @@ import {
   ArtifactRegisterError,
   type ArtifactRegisterState,
   isRegisterEntry,
+  sameEntry,
 } from "./artifact-register.ts";
 
 /** The register file's format. */
@@ -36,7 +37,10 @@ function loadRegister(path: string): Map<string, TenantPart> {
     text = fs.readFileSync(path, "utf8");
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return new Map();
-    throw e;
+    throw new ArtifactRegisterError(
+      "register_unreadable",
+      `${path}: ${(e as NodeJS.ErrnoException).code ?? "not readable"}`,
+    );
   }
   const corrupt = (what: string) =>
     new ArtifactRegisterError("register_corrupt", `${path}: ${what}`);
@@ -80,6 +84,9 @@ function loadRegister(path: string): Map<string, TenantPart> {
       throw corrupt("a tenant: not of its form");
     out.set(tenant, { redeleted_up_to: n, entries: [...entries] });
   }
+  // As this writes it, byte for byte: a key given twice (which parsing keeps the last of, silently)
+  // or anything else not written here is not of its form.
+  if (`${JSON.stringify(v)}\n` !== text) throw corrupt("not as it is written");
   return out;
 }
 
@@ -175,6 +182,28 @@ export class FileArtifactRegister implements ArtifactRegister {
     });
   }
 
+  correct(tenant: string, was: ArtifactRegisterEntry, to: "deleted" | undefined): Promise<boolean> {
+    let done = false;
+    return this.#change(tenant, (p) => {
+      const i = p.entries.findIndex((e) => e.artifact === was.artifact);
+      if (!sameEntry(p.entries[i], was)) return undefined;
+      done = true;
+      const entries =
+        to === undefined
+          ? p.entries.filter((_, k) => k !== i)
+          : p.entries.map((e, k) => (k === i ? { ...e, state: to } : e));
+      return { ...p, entries };
+    }).then(() => done);
+  }
+
+  /** Makes the file, empty, when there is none; one there is read, and refused if it cannot be. */
+  ensure(): Promise<void> {
+    return this.#run(() => {
+      const all = this.#load();
+      if (!fs.existsSync(this.#path)) this.#store(all);
+    });
+  }
+
   remove(tenant: string, artifact: string): Promise<void> {
     return this.#change(tenant, (p) =>
       p.entries.some((e) => e.artifact === artifact)
@@ -203,7 +232,8 @@ export function artifactRegisterProblem(path: string): ArtifactRegisterError | u
     loadRegister(path);
     return undefined;
   } catch (e) {
-    if (e instanceof ArtifactRegisterError) return e;
-    throw e;
+    return e instanceof ArtifactRegisterError
+      ? e
+      : new ArtifactRegisterError("register_unreadable", `${path}: ${String(e)}`);
   }
 }

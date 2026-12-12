@@ -45,6 +45,22 @@ export function serverArtifactRegister(db: RegisterDb): ArtifactRegister {
           [tenant, artifact],
         );
       }),
+    correct: (tenant, was, to) =>
+      db.write(async (tx) => {
+        const r =
+          to === undefined
+            ? await tx.query(
+                `DELETE FROM anchor_artifact_deletions
+                  WHERE tenant = $1 AND artifact = $2 AND state = $3 AND at = $4 RETURNING artifact`,
+                [tenant, was.artifact, was.state, was.at],
+              )
+            : await tx.query(
+                `UPDATE anchor_artifact_deletions SET state = $5
+                  WHERE tenant = $1 AND artifact = $2 AND state = $3 AND at = $4 RETURNING artifact`,
+                [tenant, was.artifact, was.state, was.at, to],
+              );
+        return r.rows.length > 0;
+      }),
     setRedeletedUpTo: (tenant, n) =>
       db.write(async (tx) => {
         await tx.query(

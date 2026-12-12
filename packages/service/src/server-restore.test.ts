@@ -14,6 +14,7 @@ import {
   RestoreError,
   readEvents,
   readTail,
+  restoreTenant,
   type StorageBackend,
   schemaDraft,
   type TenantRef,
@@ -23,10 +24,12 @@ import {
 import { deletionEntry } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { APP_SCHEMA, DEFAULT_APP_ROLE, openAppStorage, withAppStorage } from "./app-storage.ts";
 import type { TenantId } from "./control-plane.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
 import { restoreTenantFromBackup, ServerRestoreError } from "./server-restore.ts";
 import { createServerTenant } from "./server-tenant.ts";
+import { TenantPool } from "./tenant-pool.ts";
 
 const T = 120_000;
 const NOW = "2026-11-21T09:00:00.000Z";
@@ -519,6 +522,137 @@ describe("restoreTenantFromBackup", () => {
       expect(e).toBeInstanceOf(ServerRestoreError);
       expect(e).toMatchObject({ code: "tenant_not_active" });
       expect(closes).toBe(before);
+    },
+    T,
+  );
+});
+
+const X = `ar_${"X".repeat(16)}`;
+const Y = `ar_${"Y".repeat(16)}`;
+
+/** The tenant's storage ref. */
+async function refOf(id: TenantId): Promise<TenantRef> {
+  const e = await cp.tenant(id);
+  return (e as NonNullable<typeof e>).ref;
+}
+
+/** Stores Artifacts in the tenant's application-layer storage, made first: `[id, revision]`. */
+async function seedArtifacts(id: TenantId, list: readonly (readonly [string, number])[]) {
+  const s = await backend.open(await refOf(id), { create: false });
+  try {
+    await s.write((tx) => openAppStorage(tx, { mode: "server", role: DEFAULT_APP_ROLE }));
+    await s.write((tx) =>
+      withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+        for (const [x, rev] of list) {
+          await a.query(
+            `INSERT INTO ${APP_SCHEMA}.artifacts VALUES ($1, 'sl_AAAAAAAAAAAAAAAA', $2, 'u_x', $3, 'u_x', $3, 'ok')`,
+            [x, rev, NOW],
+          );
+          await a.query(
+            `INSERT INTO ${APP_SCHEMA}.artifact_revisions VALUES ($1, $2, '{"spec_version":1,"title":"a board"}', NULL, 'u_x', $3, NULL)`,
+            [x, rev, NOW],
+          );
+        }
+      }),
+    );
+  } finally {
+    await s.close();
+  }
+}
+
+/** The Artifacts the tenant's storage holds, by ID. */
+async function artifactsIn(id: TenantId): Promise<string[]> {
+  const s = await backend.open(await refOf(id), { create: false });
+  try {
+    return await s.read((tx) =>
+      withAppStorage(tx, DEFAULT_APP_ROLE, async (a) =>
+        (
+          await a.query<{ id: string }>(`SELECT id FROM ${APP_SCHEMA}.artifacts ORDER BY id`)
+        ).rows.map((r) => r.id),
+      ),
+    );
+  } finally {
+    await s.close();
+  }
+}
+
+/** Opens the tenant for serving, as the server does, and closes it: what it deleted again. */
+async function openedForServing(id: TenantId): Promise<string[]> {
+  const again: string[] = [];
+  const pool = new TenantPool({
+    control: cp,
+    backend,
+    idleMs: 60_000,
+    discardStaging: async () => {},
+    discardScratch: async () => {},
+    onArtifactDeletedAgain: (_t, a) => again.push(a),
+  });
+  try {
+    await pool.use(id, async () => undefined);
+  } finally {
+    await pool.closeAll();
+  }
+  return again;
+}
+
+describe("the Artifact deletion register at a restore and at the next opening (12-artifacts/04-lifecycle §2)", () => {
+  it(
+    "Artifacts deleted after the backup: deleted again at the restore, listed, still gone when opened again",
+    async () => {
+      const id = await tenant();
+      // The backup's content: two Artifacts. X deleted after it; then the database put back.
+      await seedArtifacts(id, [
+        [X, 1],
+        [Y, 3],
+      ]);
+      await cp.artifactRegister.put(id, { artifact: X, at: NOW, state: "deleted" });
+      await putBack(id, 2);
+      const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
+      // The output: the one that came back, by ID and revision; how many deleted again.
+      expect(r.artifacts).toEqual({ cameBack: [{ id: Y, rev: 3 }], redeleted: 1 });
+      expect(await artifactsIn(id)).toEqual([Y]);
+      expect((await cp.artifactRegister.read(id)).redeletedUpTo).toBe(r.restoreCount);
+      // Opened again for serving: still gone, nothing deleted again.
+      expect(await openedForServing(id)).toEqual([]);
+      expect(await artifactsIn(id)).toEqual([Y]);
+    },
+    T,
+  );
+
+  it(
+    "a restore that stopped before settling: the next opening re-deletes by the restore count, not as reconciliation",
+    async () => {
+      const id = await tenant();
+      await seedArtifacts(id, [
+        [X, 1],
+        [Y, 3],
+      ]);
+      await cp.artifactRegister.put(id, { artifact: X, at: NOW, state: "deleted" });
+      await putBack(id, 2);
+      // The kernel's restore alone, as a restore stopped before the service settled the register.
+      const s = await backend.open(await refOf(id), { create: false });
+      try {
+        await restoreTenant({ store: s, anchor: cp.anchors, tenant: id, now: NOW as never });
+      } finally {
+        await s.close();
+      }
+      expect((await cp.anchors.read(id)).restoreCount).toBe(1);
+      // Re-deletion, the count raised: not reported as a database replaced unnoticed.
+      expect(await openedForServing(id)).toEqual([]);
+      expect(await artifactsIn(id)).toEqual([Y]);
+      expect((await cp.artifactRegister.read(id)).redeletedUpTo).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "no restore, an Artifact the register has as deleted found in storage: deleted again at opening, and reported",
+    async () => {
+      const id = await tenant();
+      await seedArtifacts(id, [[X, 1]]);
+      await cp.artifactRegister.put(id, { artifact: X, at: NOW, state: "deleted" });
+      expect(await openedForServing(id)).toEqual([X]);
+      expect(await artifactsIn(id)).toEqual([]);
     },
     T,
   );

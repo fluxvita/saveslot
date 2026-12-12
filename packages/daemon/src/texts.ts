@@ -327,10 +327,15 @@ export const TEXTS = {
   doctorStrayFixExport:
     "putting the backup back is not advised (it would lose what was written since, it holds these files too, or there is none): export with a saveslot version that opens this storage (saveslot export > file), make a new home with this version (saveslot init --home <new>), and import into it (saveslot import file)",
   doctorSlotNamesOk: "no slot name has the shape of a slot ID",
-  doctorArtifactRegisterBad: (file: string, reason: "register_corrupt" | "register_too_new") =>
+  doctorArtifactRegisterBad: (
+    file: string,
+    reason: "register_corrupt" | "register_too_new" | "register_unreadable",
+  ) =>
     reason === "register_too_new"
       ? `${file} is of a format newer than this saveslot knows: the service does not open the data`
-      : `${file} cannot be read: the service does not open the data`,
+      : reason === "register_unreadable"
+        ? `${file} cannot be opened as a file (a directory there, or no permission): the service does not open the data`
+        : `${file} is not of its form: the service does not open the data`,
   doctorArtifactRegisterFix:
     "upgrade saveslot if a newer one wrote it; otherwise put back the control directory from the backup taken with the data. Do not delete the file: it remembers deleted Artifacts, and without it a restore would bring them back",
   doctorAppLayersLocal:

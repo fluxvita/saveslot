@@ -12,6 +12,7 @@ import { APP_SCHEMA, openAppStorage, withAppStorage } from "./app-storage.ts";
 import type { ArtifactRegister } from "./artifact-register.ts";
 import { artifactRegisterFile, FileArtifactRegister } from "./artifact-register-file.ts";
 import { settleArtifactRegister } from "./artifact-settle.ts";
+import { initControlPlane } from "./server-control-plane.ts";
 
 const T = 120_000;
 const S = APP_SCHEMA;
@@ -200,6 +201,7 @@ describe("settling the Artifact deletion register", () => {
           read: (t) => register.read(t),
           put: (t, e) => register.put(t, e),
           remove: (t, a) => register.remove(t, a),
+          correct: (t, w, to) => register.correct(t, w, to),
           setRedeletedUpTo: async () => {
             throw new Error("the disk is gone");
           },
@@ -224,7 +226,8 @@ describe("settling the Artifact deletion register", () => {
         expect(again).toEqual({
           kind: "redeleted",
           cameBack: [{ id: id("C"), rev: 2, title: `board ${id("C")} r2` }],
-          redeleted: 0,
+          // A, deleted by the stopped run, still counted: from what that run noted.
+          redeleted: 1,
         });
         expect((await register.read(TENANT)).redeletedUpTo).toBe(1);
         expect((await held(s)).artifacts).toEqual([id("C")]);
@@ -234,4 +237,72 @@ describe("settling the Artifact deletion register", () => {
     },
     T,
   );
+
+  for (const kind of ["file", "control database"] as const) {
+    it(
+      `a deletion retried while reconciliation judges the first attempt's intent: the retry's entry kept (${kind})`,
+      async () => {
+        const { s, register: file } = await setup();
+        const register =
+          kind === "file"
+            ? file
+            : (
+                await initControlPlane(
+                  await testBackend().open(
+                    { kind: "pglite", dir: join(roots[roots.length - 1] as string, "control-db") },
+                    { create: true },
+                  ),
+                )
+              ).artifactRegister;
+        try {
+          // The first attempt's intent, its transaction rolled back: the Artifact still there.
+          await store(s, id("A"));
+          const first = { artifact: id("A"), at: AT, state: "intent" as const };
+          await register.put(TENANT, first);
+          // Another process retries the deletion and writes its own intent just before
+          // reconciliation corrects the first one: the worst moment.
+          const retry = {
+            artifact: id("A"),
+            at: "2026-12-12T09:00:01.000Z",
+            state: "intent" as const,
+          };
+          const racing: ArtifactRegister = {
+            read: (t) => register.read(t),
+            put: (t, e) => register.put(t, e),
+            remove: (t, a) => register.remove(t, a),
+            correct: async (t, w, to) => {
+              await register.put(t, retry);
+              return register.correct(t, w, to);
+            },
+            setRedeletedUpTo: (t, n) => register.setRedeletedUpTo(t, n),
+          };
+          expect(
+            await settleArtifactRegister({
+              store: s,
+              register: racing,
+              tenant: TENANT,
+              restoreCount: 0,
+              role: ROLE,
+            }),
+          ).toEqual({ kind: "reconciled", deletedAgain: [] });
+          // The retry's entry is still there: when its transaction commits, the deletion is
+          // registered, and a restore will not bring the Artifact back.
+          expect((await register.read(TENANT)).entries).toEqual([retry]);
+          // Without the race, the same intent is removed: its deletion does not exist.
+          await register.put(TENANT, first);
+          await settleArtifactRegister({
+            store: s,
+            register,
+            tenant: TENANT,
+            restoreCount: 0,
+            role: ROLE,
+          });
+          expect((await register.read(TENANT)).entries).toEqual([]);
+        } finally {
+          await s.close();
+        }
+      },
+      T,
+    );
+  }
 });

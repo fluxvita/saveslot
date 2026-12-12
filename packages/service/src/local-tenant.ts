@@ -346,11 +346,15 @@ export async function openLocalTenant(o: {
     // cannot be read stops the opening: rebuilt, it would forget deletions.
     // Not while the storage cannot be opened: nothing there is served, and the restore count not
     // yet settled is settled at an opening that can.
+    // The file is read, and made when there is none, whether or not the storage opened: one that
+    // cannot be read stops the opening all the same.
+    const register = new FileArtifactRegister(artifactRegisterFile(controlDirOf(o.home)));
+    await register.ensure();
     const settled = !opened
       ? undefined
       : await settleArtifactRegister({
           store,
-          register: new FileArtifactRegister(artifactRegisterFile(controlDirOf(o.home))),
+          register,
           tenant: dir.tenant,
           restoreCount: (await anchor.read(dir.tenant)).restoreCount,
           role: DEFAULT_APP_ROLE,

@@ -8,7 +8,7 @@
 
 import type { TenantStore } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, type AppTx, withAppStorage } from "./app-storage.ts";
-import type { ArtifactRegister, ArtifactRegisterEntry } from "./artifact-register.ts";
+import type { ArtifactRegister } from "./artifact-register.ts";
 
 const S = APP_SCHEMA;
 
@@ -40,6 +40,18 @@ async function deleteArtifact(a: AppTx, id: string): Promise<boolean> {
   return r.rows.length > 0;
 }
 
+/** What a re-deletion noted in `app_meta`: the restore count it was for, how many it deleted. */
+function parseNoted(value: string): { restoreCount: number; count: number } | undefined {
+  try {
+    const v = JSON.parse(value) as { restore_count?: unknown; count?: unknown };
+    return typeof v.restore_count === "number" && typeof v.count === "number"
+      ? { restoreCount: v.restore_count, count: v.count }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The title of a stored Spec, when it has one as a string. */
 function titleOf(spec: string): string | undefined {
   try {
@@ -67,8 +79,20 @@ export async function settleArtifactRegister(o: {
     const ids = state.entries.map((e) => e.artifact);
     const { redeleted, cameBack } = await store.write((tx) =>
       withAppStorage(tx, role, async (a) => {
-        let redeleted = 0;
+        // A run stopped after this transaction committed and before the count was raised is done
+        // again: what it deleted then is counted from what it noted, with the restore count it
+        // was for, in the same transaction as its deletions.
+        const noted = await a.query<{ value: string }>(
+          `SELECT value FROM ${S}.app_meta WHERE key = 'redeletion'`,
+        );
+        const before = noted.rows[0] === undefined ? undefined : parseNoted(noted.rows[0].value);
+        let redeleted = before?.restoreCount === o.restoreCount ? before.count : 0;
         for (const id of ids) if (await deleteArtifact(a, id)) redeleted++;
+        await a.query(
+          `INSERT INTO ${S}.app_meta (key, value) VALUES ('redeletion', $1)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+          [JSON.stringify({ restore_count: o.restoreCount, count: redeleted })],
+        );
         // The backup's baselines were computed before these deletions (03-evaluation §5).
         await a.query(
           `UPDATE ${S}.artifact_revisions SET baselines = NULL WHERE baselines IS NOT NULL`,
@@ -87,35 +111,35 @@ export async function settleArtifactRegister(o: {
         };
       }),
     );
-    // The entries are `deleted` now; the count raised last: a stop before it does it all again.
+    // The entries are `deleted` now, each only while it is still the one read; the count raised
+    // last: a stop before it does it all again.
     for (const e of state.entries)
-      if (e.state === "intent") await register.put(tenant, { ...e, state: "deleted" });
+      if (e.state === "intent") await register.correct(tenant, e, "deleted");
     await register.setRedeletedUpTo(tenant, o.restoreCount);
     return { kind: "redeleted", cameBack, redeleted };
   }
-  // Reconciliation: each entry judged under the lock on its Artifact's row, which a deletion in
-  // progress holds; the register corrected after the transaction.
-  const plan = await store.write((tx) =>
+  // Reconciliation: each entry judged, and the register corrected, while the lock on its
+  // Artifact's row is held, which a deletion in progress holds too. A correction applies only to
+  // the entry read: a deletion retried since (another process's) wrote an entry of its own.
+  const deletedAgain = await store.write((tx) =>
     withAppStorage(tx, role, async (a) => {
-      const out: { entry: ArtifactRegisterEntry; present: boolean }[] = [];
+      const again: string[] = [];
       for (const entry of state.entries) {
         const r = await a.query(`SELECT 1 FROM ${S}.artifacts WHERE id = $1 FOR UPDATE`, [
           entry.artifact,
         ]);
         const present = r.rows.length > 0;
-        // `deleted` and present: the database was replaced by an earlier one unnoticed.
-        if (entry.state === "deleted" && present) await deleteArtifact(a, entry.artifact);
-        out.push({ entry, present });
+        if (entry.state === "intent")
+          // Absent: its transaction committed. Present: it did not, and this deletion does not exist.
+          await register.correct(tenant, entry, present ? undefined : "deleted");
+        else if (present) {
+          // `deleted` and present: the database was replaced by an earlier one unnoticed.
+          await deleteArtifact(a, entry.artifact);
+          again.push(entry.artifact);
+        }
       }
-      return out;
+      return again;
     }),
   );
-  const deletedAgain: string[] = [];
-  for (const { entry, present } of plan) {
-    if (entry.state === "intent" && !present)
-      await register.put(tenant, { ...entry, state: "deleted" });
-    else if (entry.state === "intent" && present) await register.remove(tenant, entry.artifact);
-    else if (entry.state === "deleted" && present) deletedAgain.push(entry.artifact);
-  }
   return { kind: "reconciled", deletedAgain };
 }
