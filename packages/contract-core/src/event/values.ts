@@ -181,6 +181,7 @@ export const ID_PATTERNS = {
   migration: new RegExp(`^m_${CROCKFORD}{16}$`),
   partition: new RegExp(`^p_${CROCKFORD}{16}$`),
   restore: new RegExp(`^rs_${CROCKFORD}{16}$`),
+  artifact: new RegExp(`^ar_${CROCKFORD}{16}$`),
   row: new RegExp(`^r_${CROCKFORD}{26}$`),
   entity: new RegExp(`^e_${CROCKFORD}{26}$`),
   table: new RegExp(`^t${SHORT_NUMBER}$`),
