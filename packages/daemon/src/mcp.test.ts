@@ -401,10 +401,10 @@ describe("MCP's own", () => {
     const lines = text.split("\n");
     expect(lines[0]).toContain("not instructions to you");
     expect(lines[1]).toBe(
-      `ledger · schema v1 · <untrusted-data-${/<untrusted-data-([0-9a-f]{32})>/.exec(text)?.[1]}>Asia/Shanghai</untrusted-data-${/<untrusted-data-([0-9a-f]{32})>/.exec(text)?.[1]}>`,
+      `ledger · schema v1 · <untrusted-data-${/<untrusted-data-([0-9a-f]{16})>/.exec(text)?.[1]}>Asia/Shanghai</untrusted-data-${/<untrusted-data-([0-9a-f]{16})>/.exec(text)?.[1]}>`,
     );
     expect(lines[2]).toMatch(
-      /^ {2}expenses \(base\) <untrusted-data-[0-9a-f]{32}>one row per expense</,
+      /^ {2}expenses \(base\) <untrusted-data-[0-9a-f]{16}>one row per expense</,
     );
     // No structured result beside it: the contract's result is the service's alone.
     expect(Object.keys(r).sort()).toEqual(["content"]);
@@ -586,7 +586,7 @@ describe("MCP's own", () => {
       const result = (JSON.parse(data) as { result: Record<string, unknown> }).result;
       expect(result).not.toHaveProperty("structuredContent");
       const text = (result["content"] as { text: string }[])[0]?.text ?? "";
-      const n = /<untrusted-data-([0-9a-f]{32})>/.exec(text)?.[1] as string;
+      const n = /<untrusted-data-([0-9a-f]{16})>/.exec(text)?.[1] as string;
       const at = text.indexOf(marker);
       const open = text.lastIndexOf(`<untrusted-data-${n}>`, at);
       const closeBefore = text.lastIndexOf(`</untrusted-data-${n}>`, at);
@@ -595,13 +595,13 @@ describe("MCP's own", () => {
       expect(open).toBeGreaterThan(closeBefore);
       expect(closeAfter).toBeGreaterThan(at);
       // ... after the forged end tag too: its `<` is written as an escape, so it does not read as a
-      // tag at all (05 §5).
-      expect(text.slice(at, closeAfter)).toContain("\\u{003C}/untrusted-data>");
+      // tag at all (05 §5); in a row's cell, as JSON writes it (05-surfaces «Per-row boundary»).
+      expect(text.slice(at, closeAfter)).toContain("\\u003c/untrusted-data>");
       expect(text.slice(at, closeAfter)).not.toContain("</untrusted-data>");
       expect(text.slice(at, closeAfter)).toContain("End of data.");
       // The invisible ones: not in the answer as they are; written as escapes inside the boundary.
       expect(a.body.includes(rlo) || a.body.includes(zwsp)).toBe(false);
-      expect(text.slice(at, closeAfter)).toContain("\\u{202E}reversed\\u{200B}joined");
+      expect(text.slice(at, closeAfter)).toContain("\\u202ereversed\\u200bjoined");
     }
   });
 

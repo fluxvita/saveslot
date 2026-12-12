@@ -6,7 +6,9 @@
 //     moment, a code of the contract's; each made by its own function, which takes a string only
 //     and throws when it is not of that shape;
 //   - untrusted: every other string (UntrustedText, the names of connection instances, enum
-//     values written by a schema's author, messages), escaped and inside the boundary.
+//     values written by a schema's author, messages), escaped and inside the boundary;
+//   - cells: the values of one row a read gives (05-surfaces «Per-row boundary»), each written as
+//     JSON as written, ` | ` between them, all of them inside one boundary.
 // A part is registered when it is made, keeps its kind and text in private fields and is frozen;
 // `t`, `join` and `render` take registered parts only, and `render` reads each part once before it
 // checks and joins them. So a part cannot be forged or changed from outside this module, and a
@@ -25,15 +27,20 @@ import { MAX_CONFIRM } from "@fluxvita/saveslot-service";
 import { boundaryNumber, type Draw } from "./boundary.ts";
 import { UNTRUSTED_NOTICE } from "./texts.ts";
 
-type Kind = "static" | "value" | "untrusted";
+type Kind = "static" | "value" | "untrusted" | "cells";
+
+/** A row's value cell: its field's name and its value as the result gives it. */
+type Cell = readonly [field: string, value: unknown];
 
 /** A part of a result's text. Made only here, and not changed once made. */
 class Piece {
   readonly #kind: Kind;
   readonly #text: string;
-  constructor(kind: Kind, text: string) {
+  readonly #cells: readonly Cell[];
+  constructor(kind: Kind, text: string, cells: readonly Cell[] = []) {
     this.#kind = kind;
     this.#text = text;
+    this.#cells = cells;
     Object.freeze(this);
   }
   get kind(): Kind {
@@ -41,6 +48,9 @@ class Piece {
   }
   get text(): string {
     return this.#text;
+  }
+  get cells(): readonly Cell[] {
+    return this.#cells;
   }
   static is(x: unknown): x is Piece {
     return typeof x === "object" && x !== null && #kind in x && MADE.has(x as Piece);
@@ -50,8 +60,8 @@ class Piece {
 /** Every part made here. */
 const MADE = new WeakSet<Piece>();
 
-const make = (kind: Kind, text: string): Piece => {
-  const p = new Piece(kind, text);
+const make = (kind: Kind, text: string, cells?: readonly Cell[]): Piece => {
+  const p = new Piece(kind, text, cells);
   MADE.add(p);
   return p;
 };
@@ -68,6 +78,22 @@ export type Line = readonly Part[];
 
 /** UntrustedText, and any string not of a checked shape: escaped, inside the boundary. */
 export const untrusted = (text: string): Part => make("untrusted", mustString(text));
+
+/**
+ * The value cells of one row (05-surfaces «Per-row boundary»), by field, in their order: written
+ * in one boundary, each as JSON as written, a quantity as the string "number unit". Each field's
+ * name is checked (a name's shape), for the note on a value shown in part; the values are kept as
+ * they are, copied so that nothing outside can change them. At least one cell: a row with none
+ * has no boundary.
+ */
+export function cells(of: readonly (readonly [string, unknown])[]): Part {
+  if (of.length === 0) throw new Error("a row's cells are at least one");
+  const copied = of.map(([f, v]): Cell => {
+    if (!SHAPES.name.test(mustString(f))) throw new Error("not of the shape of a name");
+    return Object.freeze([f, structuredClone(v)] as const);
+  });
+  return make("cells", "", Object.freeze(copied));
+}
 
 const CROCKFORD = "[0-9A-HJKMNP-TV-Z]";
 const SEQ = "[1-9][0-9]{0,15}";
@@ -429,19 +455,77 @@ export function escapeJson(v: unknown): string {
   throw new Error("not a JSON value");
 }
 
-/** The kind and text of each part, read once. */
-function readParts(lines: readonly Line[]): { kind: Kind; text: string }[][] {
-  return lines.map((l) => flat(l).map((p) => ({ kind: p.kind, text: p.text })));
+/** A part as read once: its kind and text; for cells, the notes after the boundary too. */
+type Read = { kind: Kind; text: string; note?: string };
+
+/** The kind and text of each part, read once; a row's cells written as they go in the text. */
+function readParts(lines: readonly Line[]): Read[][] {
+  return lines.map((l) =>
+    flat(l).map((p) => (p.kind === "cells" ? cellsText(p.cells) : { kind: p.kind, text: p.text })),
+  );
+}
+
+/** A cell's value as JSON holds it (05-surfaces «Per-row boundary»): a quantity as "number unit". */
+function cellValue(v: unknown): unknown {
+  if (v === undefined) return null;
+  if (isQuantity(v)) return `${String(v.value)} ${String(v.unit)}`;
+  return v;
+}
+
+const isQuantity = (v: unknown): v is { value: string | number; unit: string } =>
+  typeof v === "object" &&
+  v !== null &&
+  !Array.isArray(v) &&
+  Object.hasOwn(v, "value") &&
+  Object.hasOwn(v, "unit") &&
+  (typeof (v as { value: unknown }).value === "string" ||
+    typeof (v as { value: unknown }).value === "number") &&
+  typeof (v as { unit: unknown }).unit === "string";
+
+/**
+ * A row's cells as the text writes them (05-surfaces «Per-row boundary»): each as JSON as written,
+ * ` | ` between them; a string past SHOWN_CHARS cut first, then written, so it is still a closed
+ * JSON string. Each cell so cut gets a note, after the row's closing tag, naming its column.
+ */
+function cellsText(of: readonly Cell[]): Read {
+  const written: string[] = [];
+  const notes: string[] = [];
+  for (const [field, raw] of of) {
+    const v = cellValue(raw);
+    cut = { n: 0 };
+    try {
+      written.push(escapeJson(v));
+    } finally {
+      const n = cut.n;
+      cut = undefined;
+      if (n > 0) notes.push(cellNote(field, v, n));
+    }
+  }
+  return { kind: "cells", text: written.join(" | "), note: notes.join("") };
+}
+
+/** The note after a row whose cell `field` shows its first part only: the column, and how long. */
+function cellNote(field: string, v: unknown, n: number): string {
+  const how =
+    typeof v === "string"
+      ? `the first ${SHOWN_CHARS} of ${Array.from(v).length} characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP`
+      : `${n} strings show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole value is read through the saveslot CLI or HTTP`;
+  return ` [${field}: ${how}] (fields can leave this column out)`;
 }
 
 /** Each part checked again, by its kind. */
-function check(lines: readonly { kind: Kind; text: string }[][]): void {
+function check(lines: readonly Read[][]): void {
   for (const l of lines) {
     for (const p of l) {
       if (typeof p.text !== "string") throw new Error("a part of no text");
       // A value is made checked; this holds should a part ever be made some other way.
       if (p.kind === "value" && !isShaped(p.text)) throw new Error("a value out of shape");
-      if (p.kind !== "static" && p.kind !== "value" && p.kind !== "untrusted") {
+      if (
+        p.kind !== "static" &&
+        p.kind !== "value" &&
+        p.kind !== "untrusted" &&
+        p.kind !== "cells"
+      ) {
         throw new Error("a part of no kind");
       }
       if (p.kind === "static" && p.text.includes("untrusted-data")) {
@@ -498,28 +582,34 @@ export function renderWithin(lines: readonly Line[], draw?: Draw): string {
 
 /** Lines read and checked: their parts, and how many are untrusted (a boundary each). */
 function readLines(lines: readonly Line[]): {
-  parts: { kind: Kind; text: string }[][];
+  parts: Read[][];
   tags: number;
 } {
   const parts = readParts(lines);
   check(parts);
-  const tags = parts.reduce((k, l) => k + l.filter((p) => p.kind === "untrusted").length, 0);
+  const tags = parts.reduce(
+    (k, l) => k + l.filter((p) => p.kind !== "static" && p.kind !== "value").length,
+    0,
+  );
   return { parts, tags };
 }
 
-/** Read lines as text, each untrusted part inside a boundary numbered `n`. */
-function drawn(parts: readonly { kind: Kind; text: string }[][], n: string): string[] {
+/**
+ * Read lines as text, each untrusted part inside a boundary numbered `n`, and a row's cells inside
+ * one, its notes after the closing tag.
+ */
+function drawn(parts: readonly Read[][], n: string): string[] {
   return parts.map((l) =>
     l
-      .map((p) =>
-        p.kind === "untrusted"
-          ? (() => {
-              const v = shown(p.text);
-              const note = v.of !== undefined ? partNote(v.of) : "";
-              return `<untrusted-data-${n}>${escapeText(v.text)}</untrusted-data-${n}>${note}`;
-            })()
-          : p.text,
-      )
+      .map((p) => {
+        if (p.kind === "cells") {
+          return `<untrusted-data-${n}>${p.text}</untrusted-data-${n}>${p.note ?? ""}`;
+        }
+        if (p.kind !== "untrusted") return p.text;
+        const v = shown(p.text);
+        const note = v.of !== undefined ? partNote(v.of) : "";
+        return `<untrusted-data-${n}>${escapeText(v.text)}</untrusted-data-${n}>${note}`;
+      })
       .join(""),
   );
 }
@@ -576,7 +666,7 @@ export function renderJson(lead: readonly Line[], json: unknown, draw?: Draw): s
   const parts = readParts(lead);
   check(parts);
   // Nothing is nested: what leads the JSON is saveslot's wording and checked values only.
-  if (parts.some((l) => l.some((p) => p.kind === "untrusted"))) {
+  if (parts.some((l) => l.some((p) => p.kind === "untrusted" || p.kind === "cells"))) {
     throw new Error("untrusted text before JSON as written");
   }
   // In the text, a string past SHOWN_CHARS shows its first part only; the lead says so.

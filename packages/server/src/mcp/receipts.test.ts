@@ -30,7 +30,7 @@ const SAMPLES = JSON.parse(
 /** A fixed "now", for how long a notice's oldest item has been open. */
 const NOW = new Date("2026-11-05T05:00:00Z");
 /** The text with the boundary's number, drawn anew for each result, made one fixed value. */
-const fixed = (s: string) => s.replace(/untrusted-data-[0-9a-f]{32}/g, "untrusted-data-N");
+const fixed = (s: string) => s.replace(/untrusted-data-[0-9a-f]{16}/g, "untrusted-data-N");
 
 describe("receipts as text (golden)", () => {
   it.each(Object.keys(SAMPLES))("%s", async (name) => {

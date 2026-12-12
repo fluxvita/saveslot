@@ -267,18 +267,32 @@ const sv: Record<string, number> = {};
 const tokens: Record<string, string> = {};
 let callNo = 0;
 
-/** `params` with every `$name` replaced by what was bound under it. */
+/**
+ * `params` with every `$name` replaced by what was bound under it; in a longer text, `{$name}` by
+ * the string bound under it (eval 7f writes a row's real ID into a stored value).
+ */
 function resolveRefs(x: unknown): unknown {
   if (typeof x === "string" && /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(x)) {
     const name = x.slice(1);
     if (!Object.hasOwn(bound, name)) fail(`$${name} is not bound yet`);
     return bound[name];
   }
+  if (typeof x === "string") return interpolated(x);
   if (Array.isArray(x)) return x.map(resolveRefs);
   if (x !== null && typeof x === "object") {
     return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, resolveRefs(y)]));
   }
   return x;
+}
+
+/** `s` with each `{$name}` replaced by the string bound under it. */
+function interpolated(s: string): string {
+  return s.replace(/\{\$([A-Za-z_][A-Za-z0-9_]*)\}/g, (_all, name: string) => {
+    if (!Object.hasOwn(bound, name)) fail(`$${name} is not bound yet`);
+    const v = bound[name];
+    if (typeof v !== "string") fail(`{$${name}}: what is bound under it is no string`);
+    return v as string;
+  });
 }
 
 /** The value at `path` (`ops[0].target.row`, `seq`) in `x`; undefined when there is none. */

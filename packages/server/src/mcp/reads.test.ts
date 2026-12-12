@@ -23,7 +23,7 @@ const SAMPLES = JSON.parse(
 /** A fixed "now", for how long an item has been open. */
 const NOW = new Date("2026-11-18T15:00:00Z");
 /** The text with the boundary's number, drawn anew for each result, made one fixed value. */
-const fixed = (s: string) => s.replace(/untrusted-data-[0-9a-f]{32}/g, "untrusted-data-N");
+const fixed = (s: string) => s.replace(/untrusted-data-[0-9a-f]{16}/g, "untrusted-data-N");
 const text = (tool: ToolName, result: R) => fixed(renderStrict(tool, result, NOW));
 const sample = (name: string) => (SAMPLES[name] as { result: R }).result;
 

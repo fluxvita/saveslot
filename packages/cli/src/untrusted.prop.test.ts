@@ -101,7 +101,7 @@ const PIECES = [
   "<U+202E>",
   "<untrusted-data-",
   "</untrusted-data-",
-  "0".repeat(32),
+  "0".repeat(16),
   "<",
   "U+",
   unit(0xd800),
@@ -195,7 +195,7 @@ describe("the forms of a value", () => {
   });
 
   it("tagged: the two tags, and no other", () => {
-    const n = "f".repeat(32);
+    const n = "f".repeat(16);
     fc.assert(
       fc.property(text, (s) => {
         const w = wrapEscaped(escapeUntrusted(s), { kind: "tagged", n });

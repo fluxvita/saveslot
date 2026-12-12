@@ -94,7 +94,7 @@ describe("slot list", () => {
     expect(r.code).toBe(0);
     expect(seen[0]?.headers["authorization"]).toBe(`Bearer ${TOKEN}`);
     expect(seen[0]?.url).toBe("/v1/slots?limit=20");
-    const n = /<untrusted-data-([0-9a-f]{32})>/.exec(r.out)?.[1] as string;
+    const n = /<untrusted-data-([0-9a-f]{16})>/.exec(r.out)?.[1] as string;
     expect(r.out).toContain(`<untrusted-data-${n}>runs <U+202E></untrusted-data-${n}>`);
     expect(r.out).not.toContain("\u202e");
     expect(r.err).toBe("");
@@ -118,7 +118,7 @@ describe("slot list", () => {
   it("--untrusted-tags: always tags in a terminal; never leaves them out off one", async () => {
     answer = (_, res) => json(res, 200, LIST);
     expect((await cli(["slot", "list", "--untrusted-tags", "always"], { tty: true })).out).toMatch(
-      /<untrusted-data-[0-9a-f]{32}>/,
+      /<untrusted-data-[0-9a-f]{16}>/,
     );
     const never = await cli(["slot", "list", "--untrusted-tags", "never"]);
     expect(never.out).not.toContain("untrusted-data");
@@ -374,7 +374,7 @@ describe("slot create", () => {
       });
     const r = await cli(["slot", "create", "mine", "--template", "running"]);
     expect(r.code).toBe(5);
-    const lines = r.err.replace(/untrusted-data-[0-9a-f]{32}/g, "U").split("\n");
+    const lines = r.err.replace(/untrusted-data-[0-9a-f]{16}/g, "U").split("\n");
     expect(lines.slice(1, 3)).toEqual([
       // The keys are the CLI's words; the values, the service's, are inside the boundary.
       "  reserved_name  at path <U>tables/0/fields/1</U>",

@@ -365,8 +365,9 @@ describe("a value too long for the text", () => {
     });
     const text = renderResult("saveslot_query", out);
     expect(text.length).toBeLessThanOrEqual(100_000);
-    expect(text).toContain(
-      "[the first 2000 of 13000 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP] (fields can leave this column out)",
+    // After the row's closing tag, naming the column (05-surfaces «Per-row boundary»).
+    expect(text).toMatch(
+      /"y{2000}" \| "54 CNY"<\/untrusted-data-[0-9a-f]{16}> \[note: the first 2000 of 13000 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP\] \(fields can leave this column out\) \| /,
     );
     // The stored value is not cut: only the text shows part of it.
     expect((((out["rows"] as R[])[1] ?? {})["values"] as R)["note"]).toHaveLength(13_000);

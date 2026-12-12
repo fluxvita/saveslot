@@ -42,17 +42,17 @@ describe("saveslot's own words", () => {
 describe("one boundary number per output", () => {
   it("the same number in every tag of the output", () => {
     const text = render([[untrusted("a")], [untrusted("b")]], { kind: "tagged" });
-    const ns = [...text.matchAll(/untrusted-data-([0-9a-f]{32})>/g)].map((m) => m[1]);
+    const ns = [...text.matchAll(/untrusted-data-([0-9a-f]{16})>/g)].map((m) => m[1]);
     expect(ns).toHaveLength(4);
     expect(new Set(ns).size).toBe(1);
   });
 
   it("drawn again while the output holds it outside the values too (checked on the whole text)", () => {
-    const first = "0123456789abcdef0123456789abcdef";
-    const second = "f".repeat(32);
+    const first = "0123456789abcdef";
+    const second = "f".repeat(16);
     const draws = [first, second];
     // No value holds the first number; saveslot's own text of this output does.
-    const lines = [[...t`count 0123456789abcdef0123456789abcdef: `, untrusted("a")]];
+    const lines = [[...t`count 0123456789abcdef: `, untrusted("a")]];
     const text = render(lines, { kind: "tagged" }, () => draws.shift() as string);
     expect(text).toBe(`count ${first}: <untrusted-data-${second}>a</untrusted-data-${second}>`);
   });

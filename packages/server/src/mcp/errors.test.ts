@@ -19,7 +19,7 @@ const SAMPLES = JSON.parse(
 ) as Record<string, { error: R }>;
 
 /** The text with the boundary's number, drawn anew for each result, made one fixed value. */
-const fixed = (s: string) => s.replace(/untrusted-data-[0-9a-f]{32}/g, "untrusted-data-N");
+const fixed = (s: string) => s.replace(/untrusted-data-[0-9a-f]{16}/g, "untrusted-data-N");
 /** A fixed now: nothing here says how long ago, but the renderer takes one. */
 const NOW = new Date("2026-11-16T12:00:00.000Z");
 
