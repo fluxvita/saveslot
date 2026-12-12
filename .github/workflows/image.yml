@@ -1,6 +1,13 @@
 # Builds the server mode's container image from deploy/Dockerfile (RELEASING.md «Container image»),
-# for linux/amd64 and linux/arm64, each on a runner of its own architecture. On pull requests and on
-# pushes to main and release branches it only builds. It pushes ghcr.io/fluxvita/saveslot:<version>,
+# for linux/amd64 and linux/arm64, each on a runner of its own architecture. On every push to main and
+# release branches it only builds, whatever changed. On a pull request it only builds, and only when
+# the pull request changes something the image is built from (the paths below): the Dockerfile copies
+# the whole repository and builds every package with `pnpm build`, so that is the packages' sources
+# and manifests, the workspace's lockfile and TypeScript configuration, the build's own script,
+# deploy/ and this workflow; the documentation, the changesets, the scripts the build does not run,
+# and the packages' test files (every package's tsconfig leaves *.test.ts out of the build) are not.
+# It is not a required check, so a pull request it does not run on is not held back by it. It pushes
+# ghcr.io/fluxvita/saveslot:<version>,
 # <version> being the entry package's version at the commit built, in two cases:
 # - called by the release workflow once it has published a release to npm, on the commit published;
 #   that image is also tagged `latest`;
@@ -13,6 +20,21 @@ name: image
 
 on:
   pull_request:
+    # What deploy/Dockerfile builds from (`COPY . .`, then `pnpm install --frozen-lockfile` and
+    # `pnpm build`, i.e. `tsc -b` over tsconfig.json's references and scripts/mark-bins.ts), less
+    # what deploy/Dockerfile.dockerignore leaves out. A test file is left out after packages/**: no
+    # package builds one.
+    paths:
+      - deploy/**
+      - packages/**
+      - "!packages/**/*.test.ts"
+      - "**/package.json"
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.json
+      - tsconfig.base.json
+      - scripts/mark-bins.ts
+      - .github/workflows/image.yml
   push:
     branches: [main, "release/**"]
   workflow_dispatch:
