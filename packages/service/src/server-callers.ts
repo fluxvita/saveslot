@@ -5,6 +5,8 @@
 // port as the local mode's (callers.ts).
 
 import type { LinkedProviders } from "@fluxvita/saveslot-kernel";
+import { AppStorageUnavailable, DEFAULT_APP_ROLE } from "./app-storage.ts";
+import { PROCESS_INTERVALS } from "./artifacts/interval.ts";
 import type { AuthFailure } from "./auth.ts";
 import type { CallerResolver, ServedTenant } from "./callers.ts";
 import {
@@ -137,6 +139,8 @@ export function serverCallers(o: {
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
   /** The providers of linked tables the deployment configures; absent: none. */
   readonly linked?: LinkedProviders;
+  /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`); the default when absent. */
+  readonly appRole?: string;
 }): CallerResolver {
   const authenticate = o.authenticate ?? authenticateServer;
   const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };
@@ -146,6 +150,12 @@ export function serverCallers(o: {
     anchor: o.control.anchors,
     retryOnLost,
     ...(o.linked !== undefined ? { linked: o.linked } : {}),
+    artifacts: {
+      mode: "server",
+      role: o.appRole ?? DEFAULT_APP_ROLE,
+      intervals: PROCESS_INTERVALS,
+      ...(t.app instanceof AppStorageUnavailable ? { unavailable: t.app.reason } : {}),
+    },
     connections: {
       issue: (ctx, params) =>
         issueServerConnection({

@@ -89,6 +89,8 @@ export interface LocalTenant {
    * so a request that began before one sees another here when it is served.
    */
   readonly restorePoint: RestorePoint;
+  /** Why its application-layer storage could not be opened; absent: it was. */
+  readonly appUnavailable?: AppStorageUnavailable["reason"];
 }
 
 export type OpenLocalTenantResult =
@@ -372,6 +374,7 @@ export async function openLocalTenant(o: {
         anchor,
         dataDir: dir.dataDir,
         restorePoint: point,
+        ...(app instanceof AppStorageUnavailable ? { appUnavailable: app.reason } : {}),
       },
       executed,
     };

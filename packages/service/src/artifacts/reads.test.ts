@@ -1,0 +1,992 @@
+// The reads of Artifacts (04-contract §18; 12-artifacts/03-evaluation): catalog, list, get,
+// evaluate and health, as a user session and as a connection, on a local tenant whose
+// application-layer storage holds Artifacts put there directly. Fictional data.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createOpsContext,
+  issueConnection,
+  type LinkedProvider,
+  type LinkedReadAnswer,
+  removeSlot,
+  type StorageBackend,
+  schemaDraft,
+  type TenantStore,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TEST_BACKEND, testBackend } from "../../../test-backend/src/index.fixture.ts";
+import { APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
+import type { ServedTenant } from "../callers.ts";
+import { ContractError } from "../contract-error.ts";
+import { CursorKeys } from "../cursor.ts";
+import { type HomeLock, initLocalHome } from "../local-init.ts";
+import {
+  closeLocalTenant,
+  type LocalTenant,
+  localUserContext,
+  openLocalTenant,
+} from "../local-tenant.ts";
+import { BASELINE_PURPOSE, keyedHash, resultsValue } from "./hashes.ts";
+import { CheckIntervals } from "./interval.ts";
+import {
+  type ArtifactCall,
+  artifactCatalog,
+  artifactEvaluate,
+  artifactGet,
+  artifactHealth,
+  artifactList,
+} from "./reads.ts";
+import { writeHealth } from "./storage.ts";
+
+/** A result read loosely, as a caller of the contract does. */
+type Loose = ReturnType<typeof JSON.parse>;
+
+const T = 120_000;
+// 2026-12-13 01:30 in Shanghai: the slot's "today" is the 13th.
+const NOW = "2026-12-12T17:30:00.000Z";
+const S = APP_SCHEMA;
+const root = mkdtempSync(join(tmpdir(), "saveslot-artifact-reads-"));
+const backend: StorageBackend = testBackend();
+const noLock: HomeLock = { acquire: async () => ({ release: async () => {} }) };
+
+/** The steps a watch gives, read at each evaluation; changed by a test between two. */
+let steps: Record<string, string>[] = [{ day: "2026-12-12", steps: "8000" }];
+const watch: LinkedProvider = {
+  ...unsupportedProvider(),
+  resolve: async () => ({
+    outcome: "resolved",
+    resolution: {
+      fields: [
+        { name: "day", type: "date", description: "the day" },
+        { name: "steps", type: "integer", description: "steps that day" },
+      ],
+      time: { type: "event", field: "day" },
+      structure_version: "1",
+    },
+  }),
+  read: async (): Promise<LinkedReadAnswer> => ({ outcome: "rows", rows: steps, filtered: [] }),
+};
+const providers = (name: string) => (name === "channels" ? watch : undefined);
+
+let t: LocalTenant;
+let keys: CursorKeys;
+let money: string;
+let spare: string;
+let laptop: `ci_${string}`;
+
+const A = `ar_${"A".repeat(16)}`;
+const B = `ar_${"B".repeat(16)}`;
+const R = `ar_${"R".repeat(16)}`;
+
+/** A Spec over `spend`: a scalar total for the period, the daily series, an insight. */
+const SPEND = {
+  spec_version: 1,
+  title: "Spending",
+  params: {
+    period: { kind: "date_range", label: "Period", default: "this_month", presets: ["today"] },
+  },
+  queries: {
+    total: {
+      sql: "SELECT sum(amount) AS total FROM spend WHERE day BETWEEN $1 AND $2",
+      args: [
+        { param: "period", part: "from" },
+        { param: "period", part: "to" },
+      ],
+    },
+    daily: { sql: "SELECT day, sum(amount) AS total FROM spend GROUP BY day ORDER BY day" },
+  },
+  blocks: [
+    { id: "kpis", type: "stats", query: "total", items: [{ label: "Spent", column: "total" }] },
+    { id: "trend", type: "chart", query: "daily", kind: "bar", x: "day", y: ["total"] },
+    { id: "say", type: "insight", body: "Spent {{total.total}} this month.", based_on: ["total"] },
+  ],
+};
+
+async function put(
+  id: string,
+  slot: string,
+  spec: unknown,
+  o: { rev?: number; baselines?: unknown; health?: string } = {},
+) {
+  const rev = o.rev ?? 1;
+  await t.store.write((tx) =>
+    withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+      await a.query(`INSERT INTO ${S}.artifacts VALUES ($1, $2, $3, $4, $5, $4, $5, $6)`, [
+        id,
+        slot,
+        rev,
+        t.user,
+        NOW,
+        o.health ?? "ok",
+      ]);
+      for (let r = 1; r <= rev; r++)
+        await a.query(
+          `INSERT INTO ${S}.artifact_revisions VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)`,
+          [
+            id,
+            r,
+            JSON.stringify(spec),
+            r === rev && o.baselines !== undefined ? JSON.stringify(o.baselines) : null,
+            t.user,
+            `2026-12-0${r}T00:00:00.000Z`,
+            r === 1 ? null : `revision ${r}`,
+          ],
+        );
+    }),
+  );
+}
+
+const served = (intervals = new CheckIntervals()): ServedTenant => ({
+  tenant: t.tenant,
+  store: t.store,
+  anchor: t.anchor,
+  connections: {} as never,
+  artifacts: { mode: "local", role: DEFAULT_APP_ROLE, intervals },
+});
+
+/** A call as the user session, or as `laptop` seeing `slots` (all when absent). */
+const call = (
+  params: Record<string, unknown>,
+  o: {
+    as?: "user" | "connection";
+    slots?: string[];
+    tenant?: ServedTenant;
+    clock?: () => number;
+    /** The call's instant; NOW by default. */
+    now?: string;
+  } = {},
+): ArtifactCall => {
+  const connection = o.as === "connection";
+  const now = o.now ?? NOW;
+  return {
+    tenant: o.tenant ?? served(),
+    ctx: connection
+      ? createOpsContext({
+          tenant: t.tenant,
+          actor: laptop,
+          trigger: null,
+          task: null,
+          visibility:
+            o.slots === undefined
+              ? { kind: "all" }
+              : { kind: "scoped", slots: o.slots.map((slot) => ({ slot })) },
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now,
+          confirmation: null,
+        } as never)
+      : localUserContext(t, { now }),
+    principal: connection ? "connection" : "user",
+    cursors: keys,
+    params,
+    ...(o.clock !== undefined ? { clock: o.clock } : {}),
+  };
+};
+
+const refusal = async (p: Promise<unknown>) => {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof ContractError) return { code: e.code, ...e.detail };
+    throw e;
+  }
+  return undefined;
+};
+
+beforeAll(async () => {
+  const home = join(root, "home");
+  await initLocalHome({ home, backend, lock: noLock, now: NOW });
+  const r = await openLocalTenant({ home, backend, now: () => NOW });
+  if (!r.ok) throw new Error(r.failure);
+  t = r.tenant;
+  keys = await CursorKeys.open(home, NOW);
+  const ctx = () => localUserContext(t, { now: NOW });
+  money = (
+    (await schemaDraft(t.store, ctx(), {
+      document: {
+        slot: "money",
+        base_version: null,
+        timezone: "Asia/Shanghai",
+        tables: [
+          {
+            name: "spend",
+            kind: "base",
+            description: "one row per purchase",
+            time: { type: "none" },
+            fields: [
+              { name: "item", type: "text", required: true, description: "what" },
+              { name: "amount", type: "decimal", scale: 2, description: "how much" },
+              { name: "day", type: "date", description: "when" },
+            ],
+          },
+        ],
+      },
+    } as never)) as unknown as { slot_id: string }
+  ).slot_id;
+  spare = (
+    (await schemaDraft(t.store, ctx(), {
+      document: {
+        slot: "spare",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "notes",
+            kind: "base",
+            description: "nothing yet",
+            time: { type: "none" },
+            fields: [{ name: "note", type: "text", description: "what" }],
+          },
+        ],
+      },
+    } as never)) as unknown as { slot_id: string }
+  ).slot_id;
+  await write(t.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "groceries and a lunch" }],
+    ops: [
+      {
+        table: "spend",
+        intent: "insert",
+        set: { item: "groceries", amount: "40.00", day: "2026-12-02" },
+      },
+      {
+        table: "spend",
+        intent: "insert",
+        set: { item: "lunch", amount: "12.50", day: "2026-12-10" },
+      },
+      {
+        table: "spend",
+        intent: "insert",
+        set: { item: "book", amount: "30.00", day: "2026-11-20" },
+      },
+    ],
+  } as never);
+  // A second slot in use, with a table of the same name: an evaluation reads its own slot only.
+  await schemaDraft(t.store, ctx(), {
+    document: {
+      slot: "other",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "spend",
+          kind: "base",
+          description: "someone else's",
+          time: { type: "none" },
+          fields: [
+            { name: "item", type: "text", required: true, description: "what" },
+            { name: "amount", type: "decimal", scale: 2, description: "how much" },
+            { name: "day", type: "date", description: "when" },
+          ],
+        },
+      ],
+    },
+  } as never);
+  await write(t.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "a car" }],
+    ops: [
+      {
+        table: "other.spend",
+        intent: "insert",
+        set: { item: "car", amount: "9000.00", day: "2026-12-05" },
+      },
+    ],
+  } as never);
+  // A slot with a linked table: its rows change with no write.
+  await schemaDraft(
+    t.store,
+    ctx(),
+    {
+      document: {
+        slot: "watch",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "steps",
+            kind: "linked",
+            description: "steps, from the watch",
+            link: { provider: "channels", target: "watch/steps" },
+          },
+        ],
+      },
+    } as never,
+    { linked: providers },
+  );
+  laptop = (await issueConnection(t.store, ctx(), { name: "laptop", via: "token" })).id;
+  await put(A, money, SPEND, { rev: 3 });
+  await put(B, money, { ...SPEND, title: "Spending again" });
+  await put(R, spare, { ...SPEND, title: "Of a removed slot" });
+  await removeSlot(t.store, ctx(), { slot_id: spare } as never);
+}, T);
+
+afterAll(async () => {
+  await closeLocalTenant(t).catch(() => {});
+  rmSync(root, { recursive: true, force: true });
+}, T);
+
+describe("artifact.catalog", () => {
+  it("every block type; one with its schema; an unknown one refused", () => {
+    const all = artifactCatalog({}) as { blocks: { type: string; schema?: object }[] };
+    expect(all.blocks.length).toBe(16);
+    const one = artifactCatalog({ block_type: "chart" }) as { blocks: { schema?: object }[] };
+    expect(one.blocks).toHaveLength(1);
+    expect(one.blocks[0]?.schema).toBeDefined();
+    expect(() => artifactCatalog({ block_type: "gauge" })).toThrow(
+      expect.objectContaining({
+        code: "invalid_argument",
+        detail: expect.objectContaining({ reason: "unknown_block_type" }),
+      }),
+    );
+  });
+});
+
+describe("artifact.list", () => {
+  it(
+    "a user session sees all, the removed slot's included; a connection sees only what its range holds",
+    async () => {
+      const ids = async (c: ArtifactCall) =>
+        ((await artifactList(c)) as { artifacts: { id: string }[] }).artifacts.map((a) => a.id);
+      expect(await ids(call({}))).toEqual([A, B, R]);
+      expect(await ids(call({}, { as: "connection" }))).toEqual([A, B]);
+      expect(await ids(call({}, { as: "connection", slots: [spare] }))).toEqual([]);
+      expect(await ids(call({ slot: "money" }))).toEqual([A, B]);
+      expect(
+        await refusal(artifactList(call({ slot: "money" }, { as: "connection", slots: [] }))),
+      ).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+      });
+    },
+    T,
+  );
+
+  it(
+    "pages by ID: limit, then the position after the last",
+    async () => {
+      const first = (await artifactList(call({ limit: 2 }))) as {
+        artifacts: { id: string }[];
+        next_position?: string;
+      };
+      expect(first.artifacts.map((a) => a.id)).toEqual([A, B]);
+      expect(first.next_position).toBe(`ar:${B}`);
+      const second = (await artifactList(call({ limit: 2, position: first.next_position }))) as {
+        artifacts: { id: string }[];
+        next_position?: string;
+      };
+      expect(second.artifacts.map((a) => a.id)).toEqual([R]);
+      expect(second.next_position).toBeUndefined();
+    },
+    T,
+  );
+});
+
+describe("artifact.get", () => {
+  it(
+    "the summary, the Spec as stored, the revisions newest first and paged",
+    async () => {
+      const r = (await artifactGet(call({ artifact: A, limit: 2 }))) as Record<string, Loose>;
+      expect(r["artifact"]).toMatchObject({
+        id: A,
+        slot: money,
+        title: "Spending",
+        rev: 3,
+        rev_token: "3.0",
+        health: "ok",
+        updated_by: { kind: "user", id: t.user },
+      });
+      expect(r["artifact"]["link"]).toBeUndefined();
+      expect(Object.keys(r["spec"])).toEqual([
+        "spec_version",
+        "title",
+        "params",
+        "queries",
+        "blocks",
+      ]);
+      expect(r["revisions"].map((x: { rev: number }) => x.rev)).toEqual([3, 2]);
+      expect(r["revisions"][0]).toMatchObject({ rev_token: "3.0", note: "revision 3" });
+      expect(r["next_position"]).toBe("rev:2");
+      const rest = (await artifactGet(call({ artifact: A, position: "rev:2" }))) as Record<
+        string,
+        Loose
+      >;
+      expect(rest["revisions"].map((x: { rev: number }) => x.rev)).toEqual([1]);
+      expect(rest["revisions"][0]["note"]).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "an older revision by number; a number past the current: not_found (revision)",
+    async () => {
+      const r = (await artifactGet(call({ artifact: A, rev: 1 }))) as Record<string, Loose>;
+      expect(r["spec"]["title"]).toBe("Spending");
+      expect(await refusal(artifactGet(call({ artifact: A, rev: 4 })))).toMatchObject({
+        code: "not_found",
+        reason: "revision",
+      });
+    },
+    T,
+  );
+
+  it(
+    "not there, or out of a connection's range, or its slot removed for a connection: the same not_found",
+    async () => {
+      const nf = { code: "not_found", reason: "artifact" };
+      expect(await refusal(artifactGet(call({ artifact: `ar_${"Z".repeat(16)}` })))).toEqual(nf);
+      expect(await refusal(artifactGet(call({ artifact: "not-an-id" })))).toEqual(nf);
+      expect(
+        await refusal(artifactGet(call({ artifact: A }, { as: "connection", slots: [spare] }))),
+      ).toEqual(nf);
+      expect(await refusal(artifactGet(call({ artifact: R }, { as: "connection" })))).toEqual(nf);
+      // The user session still reads it.
+      expect(
+        ((await artifactGet(call({ artifact: R }))) as Record<string, Loose>)["artifact"]["id"],
+      ).toBe(R);
+    },
+    T,
+  );
+});
+
+type Evaluation = {
+  rev: number;
+  params: Record<string, unknown>;
+  etag: string;
+  queries: Record<string, Loose>;
+  blocks_meta?: Record<string, Loose>;
+};
+
+describe("artifact.evaluate", () => {
+  it(
+    "each query once, as the caller, on the slot; the period in the slot's time zone",
+    async () => {
+      const e = (await artifactEvaluate(call({ artifact: A }))) as Evaluation;
+      expect(e.rev).toBe(3);
+      expect(e.params).toEqual({
+        period: { kind: "date_range", preset: "this_month", from: "2026-12-01", to: "2026-12-31" },
+      });
+      expect(e.queries["total"]).toMatchObject({ status: "ok", rows: [["52.5"]] });
+      expect(e.queries["daily"]).toMatchObject({
+        status: "ok",
+        columns: [
+          { name: "day", type: "date" },
+          { name: "total", type: "decimal" },
+        ],
+      });
+      expect(e.queries["daily"].rows).toHaveLength(3);
+      const today = (await artifactEvaluate(
+        call({ artifact: A, params: { period: { preset: "today" } } }),
+      )) as Evaluation;
+      expect(today.queries["total"].rows).toEqual([[null]]);
+    },
+    T,
+  );
+
+  it(
+    "a parameter not offered: invalid_argument at it",
+    async () => {
+      expect(
+        await refusal(
+          artifactEvaluate(call({ artifact: A, params: { period: { preset: "this_year" } } })),
+        ),
+      ).toMatchObject({ code: "invalid_argument", param: "params/period" });
+    },
+    T,
+  );
+
+  it(
+    "a query that fails fails alone; health written broken at the defaults, ok again when fixed",
+    async () => {
+      const id = `ar_${"F".repeat(16)}`;
+      const bad = {
+        ...SPEND,
+        queries: {
+          ...SPEND.queries,
+          daily: { sql: "SELECT day, sum(amount) AS total FROM nowhere GROUP BY day" },
+        },
+      };
+      await put(id, money, bad);
+      const e = (await artifactEvaluate(call({ artifact: id }))) as Evaluation;
+      expect(e.queries["total"].status).toBe("ok");
+      expect(e.queries["daily"]).toMatchObject({
+        status: "failed",
+        error: { code: "sql_rejected" },
+      });
+      const h = (await artifactHealth(call({ artifact: id }))) as Record<string, Loose>;
+      expect(h["health"]).toBe("broken");
+      expect(h["problems"]).toEqual([
+        expect.objectContaining({
+          path: "/queries/daily",
+          code: "sql_rejected",
+          blocks: ["trend"],
+        }),
+      ]);
+      const listed = (await artifactGet(call({ artifact: id }))) as Record<string, Loose>;
+      expect(listed["artifact"]["health"]).toBe("broken");
+    },
+    T,
+  );
+
+  it(
+    "the budget runs out: the queries not reached are skipped, and health is not written",
+    async () => {
+      // The deadline set at 0; the first query begins at 0, the second after the budget.
+      const times = [0, 0, 6_000];
+      const clock = () => times.shift() ?? 6_000;
+      const e = (await artifactEvaluate(call({ artifact: B }, { clock }))) as Evaluation;
+      expect(e.queries["total"].status).toBe("ok");
+      expect(e.queries["daily"]).toEqual({ status: "skipped" });
+    },
+    T,
+  );
+
+  it(
+    "the removed slot's Artifact for the user session: every query source_removed",
+    async () => {
+      const e = (await artifactEvaluate(call({ artifact: R }))) as Evaluation;
+      expect(Object.values(e.queries)).toEqual([
+        { status: "source_removed" },
+        { status: "source_removed" },
+      ]);
+      const h = (await artifactHealth(call({ artifact: R }))) as Record<string, Loose>;
+      expect(h).toEqual({ health: "source_removed" });
+    },
+    T,
+  );
+
+  it(
+    "if_none_match: the owner's not modified without running; a connection's when the result is the same",
+    async () => {
+      const first = (await artifactEvaluate(call({ artifact: A }))) as Evaluation;
+      const again = await artifactEvaluate(
+        call({ artifact: A, if_none_match: first.etag }, { tenant: served() }),
+      );
+      expect(again).toEqual({ not_modified: true, etag: first.etag });
+      const viaConnection = (await artifactEvaluate(
+        call({ artifact: A }, { as: "connection" }),
+      )) as Evaluation;
+      expect(viaConnection.etag).not.toBe(first.etag);
+      expect(
+        await artifactEvaluate(
+          call(
+            { artifact: A, if_none_match: viaConnection.etag },
+            { as: "connection", tenant: served() },
+          ),
+        ),
+      ).toEqual({ not_modified: true, etag: viaConnection.etag });
+    },
+    T,
+  );
+
+  it(
+    "checks of the same caller, Artifact and parameters within 30 s: rate_limited (min_interval)",
+    async () => {
+      const tenant = served(new CheckIntervals());
+      let ms = 0;
+      const clock = () => ms;
+      await artifactEvaluate(call({ artifact: B, if_none_match: "x" }, { tenant, clock }));
+      ms = 10_000;
+      expect(
+        await refusal(
+          artifactEvaluate(call({ artifact: B, if_none_match: "x" }, { tenant, clock })),
+        ),
+      ).toMatchObject({
+        code: "rate_limited",
+        reason: "min_interval",
+        retry_after: 20,
+      });
+      // Other parameters, or no if_none_match: not counted against it.
+      await artifactEvaluate(
+        call(
+          { artifact: B, if_none_match: "x", params: { period: { preset: "today" } } },
+          { tenant, clock },
+        ),
+      );
+      await artifactEvaluate(call({ artifact: B }, { tenant, clock }));
+      ms = 31_000;
+      await artifactEvaluate(call({ artifact: B, if_none_match: "x" }, { tenant, clock }));
+    },
+    T,
+  );
+
+  it(
+    "an insight's written_at to all; stale only to the owner, only at the defaults, only when the result moved",
+    async () => {
+      const id = `ar_${"I".repeat(16)}`;
+      const current = (await artifactEvaluate(call({ artifact: A }))) as Evaluation;
+      const results = new Map([
+        [
+          "total",
+          { columns: current.queries["total"].columns, rows: current.queries["total"].rows },
+        ],
+      ]);
+      const same = keyedHash(keys.derive(BASELINE_PURPOSE), resultsValue(["total"], results));
+      await put(id, money, SPEND, {
+        baselines: { say: { written_at: "2026-12-01T00:00:00.000Z", hash: same, seq: 1 } },
+      });
+      const fresh = (await artifactEvaluate(call({ artifact: id }))) as Evaluation;
+      expect(fresh.blocks_meta).toEqual({ say: { written_at: "2026-12-01T00:00:00.000Z" } });
+      const moved = `ar_${"J".repeat(16)}`;
+      await put(moved, money, SPEND, {
+        baselines: {
+          say: {
+            written_at: "2026-12-01T00:00:00.000Z",
+            hash: `${keys.derive(BASELINE_PURPOSE).current}.other`,
+            seq: 1,
+          },
+        },
+      });
+      expect(
+        ((await artifactEvaluate(call({ artifact: moved }))) as Evaluation).blocks_meta,
+      ).toEqual({
+        say: { written_at: "2026-12-01T00:00:00.000Z", stale: true },
+      });
+      expect(
+        ((await artifactEvaluate(call({ artifact: moved }, { as: "connection" }))) as Evaluation)
+          .blocks_meta,
+      ).toEqual({ say: { written_at: "2026-12-01T00:00:00.000Z" } });
+      expect(
+        (
+          (await artifactEvaluate(
+            call({ artifact: moved, params: { period: { preset: "today" } } }),
+          )) as Evaluation
+        ).blocks_meta,
+      ).toEqual({ say: { written_at: "2026-12-01T00:00:00.000Z" } });
+    },
+    T,
+  );
+});
+
+describe("artifact.get with evaluate and check", () => {
+  it(
+    "the evaluation of the revision shown; the check of the current revision at the defaults",
+    async () => {
+      const r = (await artifactGet(call({ artifact: A, evaluate: true, check: true }))) as Record<
+        string,
+        Loose
+      >;
+      expect(r["evaluation"]).toMatchObject({ artifact: A, rev: 3 });
+      expect(r["health"]).toBe("ok");
+      expect(r["problems"]).toBeUndefined();
+      const old = (await artifactGet(call({ artifact: A, rev: 1, evaluate: true }))) as Record<
+        string,
+        Loose
+      >;
+      expect(old["evaluation"]["rev"]).toBe(1);
+    },
+    T,
+  );
+});
+
+describe("the owner's etag follows the log only when the result does", () => {
+  // Later the same day in the slot's zone (Asia/Shanghai): 2026-12-13 10:00.
+  const LATER = "2026-12-13T02:00:00.000Z";
+
+  it(
+    "a result from the log alone, checked later the same day: not modified",
+    async () => {
+      const first = (await artifactEvaluate(call({ artifact: B }))) as Evaluation;
+      expect(
+        await artifactEvaluate(call({ artifact: B, if_none_match: first.etag }, { now: LATER })),
+      ).toEqual({ not_modified: true, etag: first.etag });
+    },
+    T,
+  );
+
+  it.each([
+    ["now()", "SELECT now() AS t, count(*) AS n FROM spend"],
+    ["CURRENT_TIMESTAMP", "SELECT CURRENT_TIMESTAMP AS t, count(*) AS n FROM spend"],
+    ["a comment in the call", "SELECT saveslot_now/**/() AS t, count(*) AS n FROM spend"],
+    ["the name quoted", 'SELECT "saveslot_now"() AS t, count(*) AS n FROM spend'],
+  ])(
+    "a query reading the instant as %s: evaluated again, the new result given",
+    async (_n, sql) => {
+      const id = `ar_${"N".repeat(12)}${String(sql.length).padStart(4, "0")}`;
+      await put(id, money, {
+        spec_version: 1,
+        title: "Now",
+        queries: { at: { sql } },
+        blocks: [{ id: "n", type: "stats", query: "at", items: [{ label: "Rows", column: "n" }] }],
+      });
+      const first = (await artifactEvaluate(call({ artifact: id }))) as Evaluation;
+      const later = (await artifactEvaluate(
+        call({ artifact: id, if_none_match: first.etag }, { now: LATER }),
+      )) as Evaluation;
+      expect(later.queries).toBeDefined();
+      expect(later.etag).not.toBe(first.etag);
+    },
+    T,
+  );
+
+  it(
+    "a write after the first evaluation: the check evaluates again",
+    async () => {
+      const id = `ar_${"W".repeat(16)}`;
+      await put(id, money, { ...SPEND, title: "Writes" });
+      const first = (await artifactEvaluate(call({ artifact: id }))) as Evaluation;
+      await write(t.store, localUserContext(t, { now: NOW }), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "a coffee" }],
+        ops: [
+          {
+            table: "money.spend",
+            intent: "insert",
+            set: { item: "coffee", amount: "4.00", day: "2026-12-11" },
+          },
+        ],
+      } as never);
+      const again = (await artifactEvaluate(
+        call({ artifact: id, if_none_match: first.etag }, { tenant: served() }),
+      )) as Evaluation;
+      expect(again.etag).not.toBe(first.etag);
+      expect(again.queries["total"].rows).toEqual([["56.5"]]);
+    },
+    T,
+  );
+});
+
+describe("health, written only for the revision it was computed from", () => {
+  it(
+    "a write for an older revision changes nothing; for the current one it does",
+    async () => {
+      const id = `ar_${"H".repeat(16)}`;
+      await put(id, money, SPEND, { rev: 2 });
+      const write1 = await t.store.write((tx) =>
+        withAppStorage(tx, DEFAULT_APP_ROLE, (a) => writeHealth(a, id, 1, "broken")),
+      );
+      expect(write1).toBe(false);
+      expect(
+        ((await artifactGet(call({ artifact: id }))) as Record<string, Loose>)["artifact"][
+          "health"
+        ],
+      ).toBe("ok");
+      expect(
+        await t.store.write((tx) =>
+          withAppStorage(tx, DEFAULT_APP_ROLE, (a) => writeHealth(a, id, 2, "broken")),
+        ),
+      ).toBe(true);
+      expect(
+        ((await artifactGet(call({ artifact: id }))) as Record<string, Loose>)["artifact"][
+          "health"
+        ],
+      ).toBe("broken");
+    },
+    T,
+  );
+});
+
+describe("the check interval, by the parameters as resolved", () => {
+  it(
+    "the defaults given or left out, in any key order: the same caller, Artifact and parameters",
+    async () => {
+      const tenant = served(new CheckIntervals());
+      const clock = () => 0;
+      await artifactEvaluate(call({ artifact: B, if_none_match: "x" }, { tenant, clock }));
+      expect(
+        await refusal(
+          artifactEvaluate(
+            call(
+              { artifact: B, if_none_match: "x", params: { period: { preset: "this_month" } } },
+              { tenant, clock },
+            ),
+          ),
+        ),
+      ).toMatchObject({ code: "rate_limited", reason: "min_interval" });
+    },
+    T,
+  );
+});
+
+describe("page positions", () => {
+  it(
+    "one not of the operation's form is refused, not ignored",
+    async () => {
+      expect(await refusal(artifactList(call({ position: "rev:2" })))).toMatchObject({
+        code: "invalid_argument",
+        param: "cursor",
+      });
+      expect(await refusal(artifactGet(call({ artifact: A, position: `ar:${B}` })))).toMatchObject({
+        code: "invalid_argument",
+        param: "cursor",
+      });
+    },
+    T,
+  );
+});
+
+describe("a baseline whose key was rotated out", () => {
+  it(
+    "counts as absent: written_at, no stale",
+    async () => {
+      const id = `ar_${"K".repeat(16)}`;
+      await put(id, money, SPEND, {
+        baselines: { say: { written_at: "2026-12-01T00:00:00.000Z", hash: "gone.abc", seq: 1 } },
+      });
+      expect(((await artifactEvaluate(call({ artifact: id }))) as Evaluation).blocks_meta).toEqual({
+        say: { written_at: "2026-12-01T00:00:00.000Z" },
+      });
+    },
+    T,
+  );
+});
+
+describe("the owner's etag, pinned", () => {
+  it(
+    "a write committed between the first query and the end of the evaluation: the next check evaluates again",
+    async () => {
+      const id = `ar_${"X".repeat(16)}`;
+      await put(id, money, { ...SPEND, title: "Racing" });
+      // A store that, once a restricted statement has run, commits a write before going on.
+      let wrote = false;
+      const racing = new Proxy(t.store, {
+        get(target, k) {
+          if (k === "read")
+            return async <R>(fn: (tx: never) => Promise<R>) => {
+              let ran = false;
+              const r = await target.read((tx) =>
+                fn(
+                  new Proxy(tx, {
+                    get(x, m) {
+                      if (m === "query")
+                        return (text: string, params?: unknown) => {
+                          if (text.includes("OFFSET 0 LIMIT")) ran = true;
+                          return (
+                            x as never as { query: (a: string, b?: unknown) => unknown }
+                          ).query(text, params);
+                        };
+                      const v = Reflect.get(x, m);
+                      return typeof v === "function" ? v.bind(x) : v;
+                    },
+                  }) as never,
+                ),
+              );
+              if (ran && !wrote) {
+                wrote = true;
+                await write(target, localUserContext(t, { now: NOW }), {
+                  sv: 1,
+                  evidence: [{ kind: "user_message", text: "a bike" }],
+                  ops: [
+                    {
+                      table: "other.spend",
+                      intent: "insert",
+                      set: { item: "bike", amount: "300.00", day: "2026-12-11" },
+                    },
+                  ],
+                } as never);
+              }
+              return r;
+            };
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      }) as TenantStore;
+      const first = (await artifactEvaluate(
+        call({ artifact: id }, { tenant: { ...served(), store: racing } }),
+      )) as Evaluation;
+      expect(wrote).toBe(true);
+      const again = (await artifactEvaluate(
+        call({ artifact: id, if_none_match: first.etag }, { tenant: served() }),
+      )) as Evaluation;
+      expect(again.queries).toBeDefined();
+      expect(again.etag).not.toBe(first.etag);
+    },
+    T,
+  );
+
+  it(
+    "a query over a linked table: the check evaluates again, and gives the new rows",
+    async () => {
+      const id = `ar_${"L".repeat(16)}`;
+      const slot = ((await artifactList(call({ slot: "watch" }))) as { artifacts: unknown[] })
+        .artifacts;
+      expect(slot).toEqual([]);
+      const watchSlot = await t.store.read(
+        async (tx) =>
+          (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'watch'")).rows[0]
+            ?.id as string,
+      );
+      await put(id, watchSlot, {
+        spec_version: 1,
+        title: "Steps",
+        queries: { steps: { sql: "SELECT day, steps FROM steps" } },
+        blocks: [{ id: "l", type: "list", query: "steps", column: "steps" }],
+      });
+      const linked = { ...served(), linked: providers };
+      steps = [{ day: "2026-12-12", steps: "8000" }];
+      const first = (await artifactEvaluate(
+        call({ artifact: id }, { tenant: linked }),
+      )) as Evaluation;
+      expect(first.queries["steps"].rows).toEqual([["2026-12-12", "8000"]]);
+      steps = [{ day: "2026-12-12", steps: "9500" }];
+      const again = (await artifactEvaluate(
+        call(
+          { artifact: id, if_none_match: first.etag },
+          { tenant: { ...served(new CheckIntervals()), linked: providers } },
+        ),
+      )) as Evaluation;
+      expect(again.queries["steps"].rows).toEqual([["2026-12-12", "9500"]]);
+    },
+    T,
+  );
+
+  it.skipIf(TEST_BACKEND !== "postgres")(
+    "a query cut by what was left of the budget: skipped, and health not written",
+    async () => {
+      const ctx = () => localUserContext(t, { now: NOW });
+      const heavy = (
+        (await schemaDraft(t.store, ctx(), {
+          document: {
+            slot: "heavy",
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              {
+                name: "nums",
+                kind: "base",
+                description: "numbers",
+                time: { type: "none" },
+                fields: [{ name: "n", type: "integer", description: "a number" }],
+              },
+            ],
+          },
+        } as never)) as unknown as { slot_id: string }
+      ).slot_id;
+      for (let b = 0; b < 3; b++)
+        await write(t.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "numbers" }],
+          ops: Array.from({ length: 50 }, (_, i) => ({
+            table: "heavy.nums",
+            intent: "insert",
+            set: { n: String(b * 50 + i) },
+          })),
+        } as never);
+      const id = `ar_${"S".repeat(16)}`;
+      await put(id, heavy, {
+        spec_version: 1,
+        title: "Slow",
+        queries: { slow: { sql: "SELECT count(*) AS c FROM nums a, nums b, nums c, nums d" } },
+        blocks: [
+          { id: "s", type: "stats", query: "slow", items: [{ label: "Pairs", column: "c" }] },
+        ],
+      });
+      // The deadline set at 0 (local mode: 5 s); the query begins with 100 ms of it left.
+      const times = [0, 4_900];
+      const clock = () => times.shift() ?? 4_900;
+      const e = (await artifactEvaluate(call({ artifact: id }, { clock }))) as Evaluation;
+      expect(e.queries["slow"]).toEqual({ status: "skipped" });
+      expect(
+        ((await artifactGet(call({ artifact: id }))) as Record<string, Loose>)["artifact"][
+          "health"
+        ],
+      ).toBe("ok");
+    },
+    T,
+  );
+});

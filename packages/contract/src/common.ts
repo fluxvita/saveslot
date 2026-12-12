@@ -236,6 +236,12 @@ export type Warning =
   | { code: "external_key_resync"; rows: TargetRef[]; rows_total: number }
   | { code: "single_field_external_key"; table: TableName }
   | { code: "group_key_free_text"; table: TableName }
+  // saving an Artifact (section 10; path is a JSON pointer into the Spec)
+  | { code: "query_empty"; path: string }
+  | { code: "scalar_missing"; path: string }
+  | { code: "query_unused"; path: string }
+  | { code: "derived_candidate"; path: string; table?: TableName }
+  | { code: "insight_literal_number"; path: string }
   /**
    * `sql` read an expression as another form (11-restricted-sql.md «时间»): `from` is the caller's
    * expression as written, `to` what it was read as, `line` its line in the caller's text.
@@ -265,6 +271,11 @@ export const WARNING_CODES = [
   "single_field_external_key",
   "group_key_free_text",
   "sql_rewritten",
+  "query_empty",
+  "scalar_missing",
+  "query_unused",
+  "derived_candidate",
+  "insight_literal_number",
 ] as const satisfies readonly Warning["code"][];
 
 /** 04-contract-types §7 `Notice`: hints about this call, at most 3, within the caller's visible slots. */

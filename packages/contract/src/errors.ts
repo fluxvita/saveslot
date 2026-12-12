@@ -30,7 +30,7 @@ import type { ValidationDetail } from "./validation.ts";
 export const OUTER_ERROR_REASONS = {
   unauthenticated: ["missing", "invalid", "revoked", "expired", "account_disabled"],
   insufficient_scope: [],
-  rate_limited: ["quota", "busy"],
+  rate_limited: ["quota", "busy", "min_interval"],
   handle_expired: [
     "expired",
     "restored",
@@ -64,6 +64,8 @@ export const OUTER_ERROR_REASONS = {
     "incomplete",
     "replay_failed",
   ],
+  // Artifact operations (section 10): base_rev is not the current revision's token.
+  artifact_outdated: [],
 } as const satisfies Record<string, readonly string[]>;
 
 /** 04-contract-types §9: every error code this version gives, with its reasons. */
@@ -201,6 +203,10 @@ export interface ErrorDetails {
   // internal
   /** Incident number for investigation; no content. */
   incident?: string;
+
+  // artifact_outdated (section 10)
+  current_rev?: number;
+  current_rev_token?: string;
 
   // import_rejected
   seq?: number;

@@ -162,6 +162,11 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | `external_key_resync` | 这些行来自外部系统，删除之后连接器再同步同一条记录，它会重新出现；要彻底忘掉，先在来源系统里删除，或让连接器停止同步它 |
 | `single_field_external_key` | 哪张表的来源键只有一个字段：多个来源系统写这张表时 ID 可能相撞 |
 | `group_key_free_text` | 哪张派生表的分组键取自用户原文：删除时随分组一起清除 |
+| `query_empty` | 哪个查询（它在 Spec 里的路径）在试运行里没有返回行 |
+| `scalar_missing` | 哪个单值（它的路径）在试运行里是 null |
+| `query_unused` | 哪个查询（它的路径）没有区块用到 |
+| `derived_candidate` | 哪个查询（它的路径）里的聚合与某个派生表相同（有就说是哪个），或在这个 slot 的其他 Artifact 里重复出现：可以做成派生表 |
+| `insight_literal_number` | 哪个 insight 的正文（它的路径）在 `{{…}}` 之外写了数字：应写成 `{{查询名.列名}}` 引用 |
 | `multi_segment_unmapped` | 写成下次怎么做：哪个 op 的哪些字段以它引用的全部证据段为来源，下次只给每个 op 它的值所来自的那几段（`evidence_refs`）。这一版 MCP 不收 `evidence_by_field`，所以不提它；删除预览那一侧另有对应说明（`co_evidence`） |
 
 **`notices[]`**：每个结果末尾最多 3 条，只陈述事实；每一种都只按本次调用可见的范围计算，范围外的 slot 不出现在任何提示里。各自要说清的：

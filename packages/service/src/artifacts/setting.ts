@@ -1,0 +1,16 @@
+// What a tenant's Artifacts need of the deployment (`ServedTenant.artifacts`): apart from the
+// operations, which take a served tenant, so that callers.ts can name it.
+
+import type { CheckIntervals } from "./interval.ts";
+
+/** What a tenant's Artifacts need of the deployment (`ServedTenant.artifacts`). */
+export interface ArtifactSetting {
+  readonly mode: "local" | "server";
+  /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`). */
+  readonly role: string;
+  /** Why its application-layer storage could not be opened; absent: it was. */
+  readonly unavailable?: "outdated" | "no_format" | "unopened";
+  /** The address to view an Artifact at; absent in local mode, or with no viewer configured. */
+  readonly link?: (id: string) => string;
+  readonly intervals: CheckIntervals;
+}

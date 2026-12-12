@@ -17,6 +17,7 @@ export * from "./judge/index.ts";
 export * from "./linked/index.ts";
 export * from "./log/index.ts";
 export * from "./ops/index.ts";
+export { actorsNow } from "./pending/actors.ts";
 export type { DecisionResolution } from "./pending/closing.ts";
 export {
   type AsOfResult,
@@ -39,6 +40,7 @@ export {
   type ScaleBounds,
   type SchemaUpdatedNotice,
   SEARCH_SCAN,
+  type SlotState,
   type SourcesGetResult,
   type SourcesListItem,
   type SourcesListResult,
@@ -50,6 +52,7 @@ export {
   type SqlReadResult,
   scaleOf,
   slotCreators,
+  slotState,
   sourcesInTx,
   type TimelineResult,
   type VisibleSlot,

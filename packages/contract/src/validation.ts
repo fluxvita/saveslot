@@ -50,12 +50,33 @@ export const VALIDATION_DETAIL_CODES = [
   "link_target_not_found",
   "link_refused",
   "linked_structure",
+  // saving an Artifact (section 10; path is a JSON pointer into the Spec)
+  "unknown_key",
+  "spec_version",
+  "unknown_block_type",
+  "args_mismatch",
+  "query_failed",
+  "binding_column_missing",
+  "binding_type_mismatch",
+  "binding_shape",
+  "missing_query",
+  "template_query_not_based_on",
+  "trial_budget_exceeded",
+  "patch_test_failed",
+  "patch_path_missing",
 ] as const;
+/** A column of an Artifact query's result (04-contract-types §10.4): its name, type and unit. */
+export interface ArtifactColumn {
+  name: string;
+  type: FieldType | "unknown";
+  unit?: string;
+}
+
 /** 04-contract-types §9 `ValidationDetailCode`. */
 export type ValidationDetailCode = (typeof VALIDATION_DETAIL_CODES)[number];
 
 /** 04-contract-types §9 `ValidationDetail.sql_reason`; the same values as `sql_rejected`'s `reason`. */
-import type { SqlReason } from "@fluxvita/saveslot-contract-core";
+import type { FieldType, SqlReason } from "@fluxvita/saveslot-contract-core";
 
 export { SQL_REASONS, type SqlReason } from "@fluxvita/saveslot-contract-core";
 
@@ -105,7 +126,10 @@ export interface ValidationDetail {
    * them, else as names (`table.field`; a derived table by its name).
    */
   referenced_by?: string[];
-  sql_reason?: SqlReason;
+  /** `timeout` only for an Artifact's `query_failed`: the query timed out in the trial run. */
+  sql_reason?: SqlReason | "timeout";
+  /** `binding_*` of an Artifact: the columns the query actually has. */
+  columns?: ArtifactColumn[];
   /** A machine-usable fix, such as a replacement SQL fragment. */
   suggestion?: string;
   /**

@@ -50,7 +50,7 @@ Things that will be written into log events and are hard to change once settled.
 
 ## III. Can be decided after development
 
-- **The evaluation budget of Artifacts**: the time budget of a whole evaluation, the timeout of each query (server and local), and the values of rate limiting. To be set after load testing with synthetic data; candidate: 2–3 seconds for a single query ([`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §4, §9).
+- **The evaluation budget of Artifacts**: the time budget of a whole evaluation, the timeout of each query (server and local), and the values of rate limiting. Provisional until load testing with synthetic data: 3 seconds for a single query, 10 seconds for a whole evaluation in server mode and 5 seconds in local mode; at least 30 seconds between checks of the same caller, Artifact and parameters with `If-None-Match` ([`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §4, §9).
 - **Candidate blocks of Artifacts**: the fields and bindings of `chips`, `sequence` and `matrix` are not decided; they will be added additively ([`12-artifacts/02-blocks.md`](12-artifacts/02-blocks.md) §6).
 - **Change notification for slots**: letting an Artifact being viewed query again only when there are writes ([`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §7). A capability more basic than Artifacts, to be designed on its own.
 

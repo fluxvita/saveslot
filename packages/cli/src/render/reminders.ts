@@ -130,6 +130,16 @@ const WARNINGS = {
   // boundary: the first is the caller's own text.
   sql_rewritten: (w) =>
     t`${int(w["line"]) !== undefined ? t`line ${count(w["line"])}: ` : []}${untrusted(String(w["from"] ?? ""))} was read as ${untrusted(String(w["to"] ?? ""))}`,
+  // Saving an Artifact (12-artifacts/01-spec-format «Warnings»): where in the Spec, as a pointer.
+  query_empty: (w) =>
+    t`${untrusted(String(w["path"] ?? ""))}: the query returned no rows in the trial run`,
+  scalar_missing: (w) =>
+    t`${untrusted(String(w["path"] ?? ""))}: the value is null in the trial run`,
+  query_unused: (w) => t`${untrusted(String(w["path"] ?? ""))}: no block uses this query`,
+  derived_candidate: (w) =>
+    t`${untrusted(String(w["path"] ?? ""))}: the aggregate matches a derived table${w["table"] !== undefined ? t` (${table(String(w["table"]))})` : []}, or recurs in other Artifacts of the slot: a derived table can hold it`,
+  insight_literal_number: (w) =>
+    t`${untrusted(String(w["path"] ?? ""))}: a number outside {{…}}; refer to it as {{query.column}} instead`,
 } satisfies Record<Warning["code"], (w: R) => Part[]>;
 
 /** Each notice's sentence and the command that shows more (05 §4.3; here a CLI command). */
@@ -174,6 +184,11 @@ const NEEDS: Readonly<Record<Warning["code"] | Notice["code"], readonly string[]
   single_field_external_key: ["table"],
   group_key_free_text: ["table"],
   sql_rewritten: ["from", "to"],
+  query_empty: ["path"],
+  scalar_missing: ["path"],
+  query_unused: ["path"],
+  derived_candidate: ["path"],
+  insight_literal_number: ["path"],
   pending_items: ["slot", "count", "oldest_opened_at"],
   schema_updated: ["slot", "from", "to", "changed"],
   migration_progress: ["slot", "target_sv", "done", "total"],

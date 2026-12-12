@@ -1075,6 +1075,7 @@ interface AnchorStore {
   | `residue_cleanup_unavailable` | `server start` 时在 cell 的维护库上核对残留清理要的授权（§7「残留清理在 PostgreSQL 上需要的权限」），缺了一项或几项：`missing`（缺的各项，逗号隔开），其中有 `pg_switch_wal` 时同上带 `grant` 与 `in`。只是警告：服务器照常启动，缺着的期间原地清理被拒 |
   | `app_storage_layer` | 一个租户的应用层 schema 建立时（§8「应用层存储」）：`tenant`、`layers`（`1` 或 `2`），为 `1` 时附原因 `why`（`no_role`：没有能切换过去的角色，也没有 `CREATEROLE`；`role_attributes`：角色不是 `NOLOGIN` 或带有别的属性；`inherits`：服务角色经会继承的成员关系拿到了这个角色的权限；`superuser`：服务角色是超级用户；`reaches`：服务角色自己就能用这个 schema，比如经 `pg_read_all_data`）。打开租户时，只有第一道而现在角色已可用的租户，每个进程一次：`layers` `1`、`could` `2`，消息里写明做法（把 schema 与其中的表改归这个角色所有） |
   | `app_storage_unavailable` | 一个租户的应用层存储打不开（§8「应用层存储」）；租户照常提供内核的服务，用到这份存储的操作被拒（`unavailable`）：`tenant`、`reason`（`outdated`、`no_format`、`unopened`），为 `unopened` 时有 `sqlstate` 就附上 |
+  | `artifact_health_not_written` | 求值或健康检查之后写 Artifact 的 `health` 失败（04-contract §18「健康检查」）；调用照常应答，下一次按默认参数的求值再写：`code` |
   | `artifact_deleted_again` | 打开租户时，删除登记记为 `deleted` 的 Artifact 却在应用层存储里，再删一次：租户库被换成了更早的、恢复流程没察觉（12-artifacts/04-lifecycle §2）：`tenant`、`artifact` |
   | `tenant_format_too_new` | 租户的存储比这个进程认得的新（§7「锁与格式核对」） |
   | `upgrading` | 打开租户时开始升级它的存储格式（§8） |

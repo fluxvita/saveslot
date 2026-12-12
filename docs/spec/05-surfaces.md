@@ -162,6 +162,11 @@ The text of `premise_changed` says only which premise, which field, and how it c
 | `external_key_resync` | These rows come from an external system; after a deletion, if a connector syncs the same record again, it will appear again; to forget it for good, delete it in the source system first, or make the connector stop syncing it |
 | `single_field_external_key` | Which table's source key has one field: IDs may collide when several source systems write this table |
 | `group_key_free_text` | Which derived table's grouping key is taken from the user's own words: a deletion clears it together with the group |
+| `query_empty` | Which query (its path in the Spec) returned no rows in the trial run |
+| `scalar_missing` | Which value a block shows on its own (its path) was null in the trial run |
+| `query_unused` | Which query (its path) no block uses |
+| `derived_candidate` | Which query (its path) has an aggregate matching a derived table (which one, when there is one) or recurring in other Artifacts of the slot: a derived table can hold it |
+| `insight_literal_number` | Which insight's body (its path) has a number outside `{{…}}`: it should be a `{{query_name.column_name}}` reference |
 | `multi_segment_unmapped` | Written as what to do next time: which fields of which op take all the evidence segments it cites as their source, and next time each op should be given only the segments its values come from (`evidence_refs`). This version of MCP does not accept `evidence_by_field`, so it does not mention it; the deletion preview has a corresponding note of its own (`co_evidence`) |
 
 **`notices[]`**: at most 3 at the end of each result, stating facts only; each kind is computed only over the range visible to this call, and a slot outside the range appears in no hint. What each must make clear:
