@@ -22,7 +22,7 @@ import type {
   SourceId,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { canonicalize } from "@fluxvita/saveslot-contract-core";
+import { canonicalize, type JcsValue } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx, Tx } from "../store/ports.ts";
 
 /** A read's ID (01-objects «标识的写法»): `rd_` and 16 Crockford Base32 characters. */
@@ -70,6 +70,19 @@ export interface LastReadEntry {
   readonly restoreCount: number;
 }
 
+/**
+ * The read origin (12-artifacts/03-evaluation «Read records and read origin»): the Artifact a read
+ * was made for, given by the service; never by a caller. An object, so that a key added later does
+ * not change the storage format.
+ */
+export interface ReadOrigin {
+  readonly artifact: string;
+  /** The revision; 0 for the trial run of a save that did not succeed. */
+  readonly rev: number;
+  /** The trial run at save time. */
+  readonly trial?: true;
+}
+
 export interface ReadEntry {
   readonly read: ReadId;
   readonly actor: PrincipalId;
@@ -104,6 +117,8 @@ export interface ReadEntry {
   readonly evaluatedAt?: Instant;
   /** A linked table read: the rows its provider gave (decision linked-tables §3 «读取记录»). */
   readonly fetchedRows?: number;
+  /** The read origin, for a read made for an Artifact. */
+  readonly origin?: ReadOrigin;
   /** Rows read with their versions: one per entity on state tables. */
   readonly rows: readonly ReadRow[];
   /** Tables recorded at table level (read beyond the threshold): no rows. */
@@ -209,8 +224,10 @@ export async function writeReads(tx: Tx, entries: readonly ReadEntry[]): Promise
   for (const e of entries) {
     await tx.query(
       `INSERT INTO read_log (read_id, actor, task, at, pos, operation, selfcheck, historical,
-         slot_id, sv, table_id, shape, valid, source_id, rule_version, evaluated_at, fetched_rows)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+         slot_id, sv, table_id, shape, valid, source_id, rule_version, evaluated_at, fetched_rows,
+         origin)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+         $18::jsonb)`,
       [
         e.read,
         e.actor,
@@ -229,6 +246,7 @@ export async function writeReads(tx: Tx, entries: readonly ReadEntry[]): Promise
         e.ruleVersion ?? null,
         e.evaluatedAt ?? null,
         e.fetchedRows ?? null,
+        e.origin === undefined ? null : canonicalize({ ...e.origin } as Record<string, JcsValue>),
       ],
     );
     const rows: [TableId, string | null, ReadVersion | undefined][] = [

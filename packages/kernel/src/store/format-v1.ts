@@ -29,10 +29,11 @@
  * `pending_blocks` (the blocks a pending deletion lists). 6: the kernel's indexes on base and version
  * tables from the compiled definition (../apply/indexes.ts), timeless tables' `last_ver`, the entity
  * key index `entity_keys`, and the log's tables `log_events` and `log_content` in place of `events` and `content`, hashes and
- * checksums stored as bytes (../upgrade/log-tables.ts). A store
- * of format 5 or later is upgraded in place (../upgrade); an older one is refused, not migrated.
+ * checksums stored as bytes (../upgrade/log-tables.ts). 7: `read_log.origin`, the read origin the
+ * service gives a read made for an Artifact (../upgrade/format-7.ts). A store of format 5 or later
+ * is upgraded in place (../upgrade); an older one is refused, not migrated.
  */
-export const STORAGE_FORMAT_VERSION = 6;
+export const STORAGE_FORMAT_VERSION = 7;
 
 /** Where a table's state comes from (§3 «日志是唯一事实来源»). */
 export type StateClass = "fact" | "materialized" | "local";
@@ -573,8 +574,12 @@ CREATE INDEX premise_edges_target ON premise_edges (target);`,
   rule_version INTEGER,
   evaluated_at ${T},
   -- A linked table read (04-contract «读外部只读表»): the rows its provider gave. NULL on any other
-  -- read. Last, as the step from format 5 adds it (../upgrade/format-6.ts).
-  fetched_rows BIGINT
+  -- read. As the step from format 5 adds it (../upgrade/format-6.ts).
+  fetched_rows BIGINT,
+  -- The read origin (12-artifacts/03-evaluation «Read records and read origin»): an object the
+  -- service gives, kept as it is; NULL on a read made for no Artifact. Last, as the step from
+  -- format 6 adds it (../upgrade/format-7.ts).
+  origin JSONB
 );
 CREATE INDEX read_log_at ON read_log (at);
 CREATE INDEX read_log_actor ON read_log (actor, n);`,

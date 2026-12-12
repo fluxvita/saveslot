@@ -11,7 +11,7 @@ import type {
   SlotId,
   TenantId,
 } from "@fluxvita/saveslot-contract-core";
-import { readBufferOf } from "../audit/index.ts";
+import { type ReadOrigin, readBufferOf } from "../audit/index.ts";
 import {
   type LinkedProvider,
   type LinkedProviders,
@@ -756,6 +756,8 @@ export async function sql(
     readonly fit?: Fit;
     /** The providers of linked tables the deployment configures; none by default. */
     readonly linked?: LinkedProviders;
+    /** The read origin, for a read the service makes for an Artifact (`SqlInput.origin`). */
+    readonly origin?: ReadOrigin;
   } = {},
 ): Promise<SqlReadResult> {
   const timeoutMs =
@@ -766,6 +768,7 @@ export async function sql(
     now: ctx.now,
     visibility: ctx.visibility,
     read: newReadId(),
+    ...(options.origin !== undefined ? { origin: options.origin } : {}),
   };
   // The linked tables it reads: named first, fetched outside any transaction, once each, then
   // the statement run with their rows, the definitions checked again (04-contract «读外部只读表»).

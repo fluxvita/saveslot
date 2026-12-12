@@ -29,7 +29,7 @@ import type {
   SlotId,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import type { ReadEntry, ReadRow, ReadValid } from "../audit/index.ts";
+import type { ReadEntry, ReadOrigin, ReadRow, ReadValid } from "../audit/index.ts";
 import {
   canonical,
   get,
@@ -119,6 +119,12 @@ export interface SqlInput {
    * them outside the transaction: 04-contract «读外部只读表»).
    */
   readonly linked?: ReadonlyMap<string, LinkedSqlFetch>;
+  /**
+   * The read origin, recorded on the read (12-artifacts/03-evaluation «Read records and read
+   * origin»). Given by the service only: no parameter of the contract's `sql` carries it, so a
+   * caller that brings one is refused with the other unknown keys.
+   */
+  readonly origin?: ReadOrigin;
 }
 
 /** A linked table the statement reads, and the range to ask its provider for. */
@@ -766,6 +772,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
     // A linked table read is recorded at table level, with the rows fetched (decision §3).
     coarse: [...recorded.coarse, ...[...(input.linked?.keys() ?? [])].map((id) => id as TableId)],
     ...(linked.length > 0 ? { fetchedRows: linked.reduce((n, l) => n + l.fetchedRows, 0) } : {}),
+    ...(input.origin !== undefined ? { origin: input.origin } : {}),
     // `sql` is no read of a row's version for the fallback, only of the slot's `sv`.
     lastRead: slotsRead.map(([slot, s]) => ({
       kind: "sv" as const,

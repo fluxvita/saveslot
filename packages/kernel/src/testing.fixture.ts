@@ -78,6 +78,7 @@ export { type SqlInput, type SqlOutput, sqlInTx } from "./read/sql.ts";
 export { decodeColumns } from "./request/index.ts";
 export * from "./store/anchor-conformance.fixture.ts";
 export { scratchAnchorStore } from "./store/anchor-scratch.fixture.ts";
+export { type KernelCatalog, kernelCatalog } from "./store/kernel-catalog.fixture.ts";
 // An operation's events and their blocks, as receipts read them (store-pglite receipt-blocks.test);
 // and the revokes of an interval in effect by record time, as the reads of ends take them
 // (`revokeItems`, store-pglite interval-ends-as-of.test).
@@ -91,6 +92,7 @@ export { versionOps } from "./store/version-ops.ts";
 // A store of format 6 taken back to the shape of format 5, for the step from 5 to 6 on either
 // backend (store-pglite, store-postgres).
 export { toFormat5InTx } from "./upgrade/format-5.fixture.ts";
+export { toFormat6InTx } from "./upgrade/format-6.fixture.ts";
 export { failPremiseDetectionForTests } from "./write/detect-premises.ts";
 export {
   createKeyCache,

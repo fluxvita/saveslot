@@ -68,11 +68,11 @@ const ref = (dir: string) => ({ kind: "pglite", dir }) as const;
 const current = () => testBackend({ analyze: "stale" });
 /** A backend of format 5 with no steps: opens a store of format 5 as it is. */
 const atFormat5 = () => testBackend({ analyze: "stale", formatUpgrade: { format: 5, steps: [] } });
-/** The kernel's step to 6 with `fault` made in its log tables' part. */
+/** The kernel's step to 6 with `fault` made in its log tables' part, and no step after it. */
 const faulty = (fault: LogTablesFault) =>
   testBackend({
     analyze: "stale",
-    formatUpgrade: { format: F, steps: [{ from: 5, logTablesFault: fault }] },
+    formatUpgrade: { format: 6, steps: [{ from: 5, logTablesFault: fault }] },
   });
 
 let minute = 0;
