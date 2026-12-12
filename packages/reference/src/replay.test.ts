@@ -815,3 +815,40 @@ describe("a decision closes a write's candidates in its own unit only", () => {
     ]);
   });
 });
+
+describe("the first-creation mark a deletion recomputes", () => {
+  // 03-deletion «First-creation mark (recomputed)»: a write counts whether its items took effect
+  // when written or later through a decision on its item. #10 creates the entity from 11-05; #20
+  // revokes 11-01..11-07; #30 gives 2 there with #10's version, a candidate on existence; #40 takes
+  // it. With S10 deleted the entity is left over 11-01..11-07 from #30 alone.
+  const ops: Op[] = [
+    put(10, 11, "1", ["S10"], "11-05", "open"),
+    {
+      kind: "revoke",
+      op: 20,
+      event: 21,
+      seen: 10,
+      valid: {
+        from: { mode: "given", value: d("11-01") },
+        to: { mode: "given", value: d("11-07") },
+      },
+      validSources: ["S20"],
+    },
+    put(30, 31, "2", ["S30"], "11-01", "11-07", { seen: 10 }),
+    {
+      kind: "resolve",
+      op: 40,
+      event: 41,
+      decision: "take_candidate",
+      candidates: [31],
+      take: 31,
+      unit: "existence",
+    },
+  ];
+
+  it("a write whose candidate a take put in effect becomes it", () => {
+    expect(evaluate(STATE, ops).created).toBe(11);
+    const ev = evaluate(STATE, ops, ["S10"]);
+    expect({ exists: ev.exists, created: ev.created }).toEqual({ exists: true, created: 31 });
+  });
+});
