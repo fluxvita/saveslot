@@ -917,6 +917,15 @@ function giversOf(tx: ReadTx, day: string | null) {
         const cut = await revokeCut(at, c);
         if (cut === "kept") return "kept";
         out = either(out, cut);
+        // A field's cell cut there by existence a write-back restored, the revoke's cell that met
+        // the day since recorded over (a later write restoring existence on the gap's other side):
+        // the end goes with that write-back's interval all the same (03-deletion «版本表», "an end
+        // cut by existence a later write-back restored goes with that write-back's interval").
+        if (c.field_id !== "existence") {
+          const back = await restoredGiving(at);
+          if (back === "kept") return "kept";
+          out = either(out, back);
+        }
       }
     }
     if (lent.length === 0) return out;
