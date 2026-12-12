@@ -1108,11 +1108,12 @@ describe("a deletion that left the entity with no value, and a later deletion of
 
 // 1 from 10-01 (A, S1); 1 from 11-01 with its evidence pointed at (B, S2), a corroboration.
 // Deleting S1 (pending) leaves B giving 1 from 11-01: the replay judged B again, and the deletion
-// changed the entity. A write with A's version sets x over 11-01..11-03: it missed the deletion on a
-// row an operation of which the replay judged again, and is refused as before (07-scope-v1 §3.4).
+// changed the entity. A write with A's version sets x over 11-01..11-03: judged on the state the
+// deletion leaves, where B gives 1 there and the deletion changed it after A's version: a
+// candidate, as the reference evaluator has it.
 describe("a corroboration a deletion made give the value, a write that missed the deletion", () => {
   it(
-    "refused, the deletion named",
+    "judged on the state after the deletion: a candidate",
     async () => {
       const a = await w("S1 one from October", [
         { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
@@ -1143,27 +1144,25 @@ describe("a corroboration a deletion made give the value, a write that missed th
           valid_to: "2026-11-03",
         },
       ]).then(
-        () => undefined,
+        (x: Any) => x.ops[0].fields.amount.map((y: Any) => [y.result, y.effective]),
         (x: Any) => ({ code: x.code, detail: x.detail }),
       );
-      expect(r).toEqual({
-        code: "internal",
-        detail: { reason: "not_implemented", param: "ops/0/ver", deletions: [d.deletion.id] },
-      });
+      void d;
+      expect(r).toEqual([["candidate", "1"]]);
     },
     T,
   );
 });
 
 // A write that missed a pending deletion whose replay judged again an item at or before the version
-// the write saw: judging does not lay that re-judged item over the state the write saw, so the
-// write is refused as one that missed a deletion was before (07-scope-v1 §3.4), not taken as a
-// no-op. #7 1 from 10-01 (S1); #10 2 from 10-01 (S3); #13 5 from 10-01 with #7's version, meeting
+// the write saw: judged on the state the deletion leaves, the re-judged item laid over the state
+// the write saw; the deletion changed the amount after that version, so a candidate, not a no-op
+// (as the reference evaluator has it). #7 1 from 10-01 (S1); #10 2 from 10-01 (S3); #13 5 from 10-01 with #7's version, meeting
 // #10: a candidate; #16 a note. Deleting S3 makes #13 give 5. A write with #16's version sets 1
 // over 11-01..11-03.
 describe("a write that missed a deletion whose replay judged again an item it saw", () => {
   it(
-    "refused, naming the deletion, not taken as a no-op",
+    "judged on the state after the deletion: a candidate, not a no-op",
     async () => {
       const a = await w("S1 one from October", [
         { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
@@ -1212,15 +1211,11 @@ describe("a write that missed a deletion whose replay judged again an item it sa
           valid_to: "2026-11-03",
         },
       ]).then(
-        () => undefined,
+        (x: Any) => x.ops[0].fields.amount.map((y: Any) => [y.result, y.effective]),
         (x: Any) => x,
       );
-      expect({ code: r?.code, detail: r?.detail, message: r?.message }).toEqual({
-        code: "internal",
-        detail: { reason: "not_implemented", param: "ops/0/ver", deletions: [d.deletion.id] },
-        message:
-          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
-      });
+      void d;
+      expect(r).toEqual([["candidate", "5"]]);
     },
     T,
   );
@@ -1547,15 +1542,15 @@ describe("a revoke that missed sources_changed deletions, one listing the other'
   );
 });
 
-// A revoke on a row an operation of which a pending deletion's replay judged again: judging a
-// revoke does not take the re-judged operation in, so it is refused as a write is (07-scope-v1
-// §3.4). #10 0 from 09-01; #20 1 from 10-01 to the next change (S20); #30 the same, its evidence
+// A revoke on a row an operation of which a pending deletion's replay judged again: judged on the
+// state the deletion leaves, the deletion an operation after the version it saw that changed the
+// entity there (a candidate, as the reference evaluator has it). #10 0 from 09-01; #20 1 from 10-01 to the next change (S20); #30 the same, its evidence
 // pointed at (a corroboration); #40 5 from 12-01 to the next change. Deleting S20 (pending) only
 // swaps the giver (`sources_changed`): #30 now gives the value. A revoke over 10-10..10-20 with
 // #20's version.
 describe("a revoke on a row an operation of which a pending deletion's replay judged again", () => {
   it(
-    "refused, the deletion named",
+    "judged on the state after the deletion: a candidate",
     async () => {
       const a = await w("S10 zero from September", [
         { intent: "insert", table: "budget", set: { amount: "0" }, valid_from: "2026-09-01" },
@@ -1600,10 +1595,9 @@ describe("a revoke on a row an operation of which a pending deletion's replay ju
         (x: Any) => x.ops[0].fields,
         (x: Any) => ({ code: x.code, detail: x.detail }),
       );
-      expect(out).toEqual({
-        code: "internal",
-        detail: { reason: "not_implemented", param: "ops/0/ver", deletions: [d.deletion.id] },
-      });
+      expect(Object.values(out).flatMap((x: Any) => x.map((y: Any) => y.result))).toEqual([
+        "candidate",
+      ]);
     },
     T,
   );
