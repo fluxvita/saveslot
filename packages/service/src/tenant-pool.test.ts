@@ -11,6 +11,7 @@ import {
   confirmDeletion,
   createOpsContext,
   createTenant,
+  currentRole,
   importIntoStaging,
   issueConnection,
   previewDeletion,
@@ -21,6 +22,7 @@ import {
   runImport,
   type StorageBackend,
   schemaDraft,
+  sessionRoleOf,
   type TenantRef,
   type TenantStore,
   write,
@@ -166,6 +168,12 @@ describe("TenantPool", () => {
       }));
       expect(got.tail).toBeDefined();
       expect(got.app).toBeInstanceOf(AppStorageUnavailable);
+      // The role its statements run as, noted at the opening for restricted SQL to keep to.
+      const noted = await p.use(e.id, async (t) => ({
+        noted: sessionRoleOf(t.store),
+        now: await t.store.read((tx) => currentRole(tx)),
+      }));
+      expect(noted.noted).toBe(noted.now);
       expect(told).toEqual([[e.id, "outdated"]]);
       await p.closeAll();
     },

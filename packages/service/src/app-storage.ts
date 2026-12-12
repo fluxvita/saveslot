@@ -393,3 +393,43 @@ export function unavailableOf(e: unknown): AppStorageUnavailable {
     },
   );
 }
+
+/**
+ * A failure that says nothing of the storage: a conflict (40), the connection (08, or the store's
+ * `connection_failed`, `connection_lost`, `commit_unknown`), the server shutting down or starting
+ * (57P01 to 57P03). Opening again may succeed.
+ */
+function transient(e: unknown): boolean {
+  const s = sqlStateOf(e);
+  if (s === undefined) return false;
+  return (
+    s.startsWith("40") ||
+    s.startsWith("08") ||
+    s === "57P01" ||
+    s === "57P02" ||
+    s === "57P03" ||
+    s === "connection_failed" ||
+    s === "connection_lost" ||
+    s === "commit_unknown"
+  );
+}
+
+/**
+ * Opens the application-layer storage of `store` in a write transaction of its own: what was found
+ * or made, or why it cannot be used. A transient failure is tried once more (opening is idempotent:
+ * a schema made by a commit that seemed lost is found); a second, or any other, is the storage
+ * unavailable, and the tenant serves the kernel all the same.
+ */
+export async function openAppStorageOf(
+  store: { write<T>(fn: (tx: Tx) => Promise<T>): Promise<T> },
+  o: { readonly mode: "local" | "server"; readonly role: string },
+): Promise<AppStorageOpened | AppStorageUnavailable> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await store.write((tx) => openAppStorage(tx, o));
+    } catch (e) {
+      if (attempt === 1 && transient(e)) continue;
+      return unavailableOf(e);
+    }
+  }
+}

@@ -98,10 +98,12 @@
 import {
   type AnchorStore,
   abortImportOnOpen,
+  currentRole,
   finishImport,
   importEventInLog,
   META_KEYS,
   nextRetryDelay,
+  noteSessionRole,
   type OpenTenantDecision,
   type OpenTenantStop,
   openTenant,
@@ -117,8 +119,7 @@ import {
   type AppStorageOpened,
   AppStorageUnavailable,
   DEFAULT_APP_ROLE,
-  openAppStorage,
-  unavailableOf,
+  openAppStorageOf,
 } from "./app-storage.ts";
 import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
@@ -1372,12 +1373,13 @@ export class TenantPool {
       // upgraded, under the tenant's write lock, before the tenant serves.
       // Storage that cannot be opened (its role dropped or no longer settable, a format this
       // version does not take): told, and the tenant serves the kernel all the same; only the
-      // operations that use it are refused (`unavailable`).
-      const app = await store
-        .write((tx) =>
-          openAppStorage(tx, { mode: "server", role: this.options.appRole ?? DEFAULT_APP_ROLE }),
-        )
-        .catch((e: unknown) => unavailableOf(e));
+      // operations that use it are refused (`unavailable`). A transient failure is tried once more.
+      // The role statements run as, read first: restricted SQL runs only as it (02-architecture §8).
+      const role = await store.read((tx) => currentRole(tx));
+      const app = await openAppStorageOf(store, {
+        mode: "server",
+        role: this.options.appRole ?? DEFAULT_APP_ROLE,
+      });
       try {
         if (app instanceof AppStorageUnavailable)
           this.options.onAppStorageUnavailable?.(tenant, app);
@@ -1399,6 +1401,7 @@ export class TenantPool {
           : watchingSeal(store, () => {
               if (slot.lent?.store === lent) slot.sealedSeen = true;
             });
+      noteSessionRole(lent, role);
       // The residue clean-up after the tombstones this opening put, or one not done before tried
       // again on opening (02-architecture §7 «物理删除按时执行»). Not waited for: its use of the
       // tenant waits for this opening to end.

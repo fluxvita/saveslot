@@ -59,6 +59,7 @@ import {
 } from "../read/index.ts";
 import { computedAtRead } from "../rules/index.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
+import { sessionRoleOf } from "../store/session-role.ts";
 import { usersOnlyDecisions } from "../write/index.ts";
 import { createOpsContext, type OpsContext } from "./context.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
@@ -765,6 +766,7 @@ export async function sql(
     visibility: ctx.visibility,
     read: newReadId(),
     ...(options.origin !== undefined ? { origin: options.origin } : {}),
+    ...(sessionRoleOf(store) !== undefined ? { role: sessionRoleOf(store) as string } : {}),
   };
   // The linked tables it reads: named first, fetched outside any transaction, once each, then
   // the statement run with their rows, the definitions checked again (04-contract «读外部只读表»).

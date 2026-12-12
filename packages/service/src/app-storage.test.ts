@@ -20,6 +20,7 @@ import {
   APP_SCHEMA,
   AppStorageUnavailable,
   openAppStorage,
+  openAppStorageOf,
   withAppStorage,
 } from "./app-storage.ts";
 
@@ -126,6 +127,86 @@ describe("application-layer storage, local mode", () => {
         await expect(
           s.read((tx) => withAppStorage(tx, ROLE, async () => "used")),
         ).rejects.toMatchObject({ reason: "no_format" });
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+});
+
+describe("opening the storage, a transient failure", () => {
+  const open = async (): Promise<TenantStore> => {
+    const root = mkdtempSync(join(tmpdir(), "saveslot-app-storage-"));
+    roots.push(root);
+    return testBackend().open({ kind: "pglite", dir: join(root, "tenant") }, { create: true });
+  };
+  /** `s` with its first `fails` writes failing with `error` before they run. */
+  const failing = (s: TenantStore, fails: number, error: object) => {
+    let left = fails;
+    return {
+      writes: 0,
+      write<T>(fn: Parameters<TenantStore["write"]>[0] & ((tx: never) => Promise<T>)): Promise<T> {
+        this.writes++;
+        if (left > 0) {
+          left--;
+          return Promise.reject(Object.assign(new Error("PROBE"), error));
+        }
+        return s.write(fn as never) as Promise<T>;
+      },
+    };
+  };
+  const O = { mode: "local", role: "saveslot_app" } as const;
+
+  it.each([
+    ["a serialization failure", { sqlState: "40001" }],
+    ["a connection lost", { code: "connection_lost" }],
+    ["the server shutting down", { sqlState: "57P01" }],
+  ])(
+    "tried once more after %s",
+    async (_n, error) => {
+      const s = await open();
+      try {
+        const f = failing(s, 1, error);
+        expect(await openAppStorageOf(f, O)).toMatchObject({ made: true });
+        expect(f.writes).toBe(2);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "twice: unavailable, not tried a third time",
+    async () => {
+      const s = await open();
+      try {
+        const f = failing(s, 2, { sqlState: "40001" });
+        expect(await openAppStorageOf(f, O)).toMatchObject({
+          name: "AppStorageUnavailable",
+          reason: "unopened",
+          sqlState: "40001",
+        });
+        expect(f.writes).toBe(2);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a failure that is not transient: unavailable at once",
+    async () => {
+      const s = await open();
+      try {
+        const f = failing(s, 1, { sqlState: "42501" });
+        expect(await openAppStorageOf(f, O)).toMatchObject({
+          reason: "unopened",
+          sqlState: "42501",
+        });
+        expect(f.writes).toBe(1);
       } finally {
         await s.close();
       }

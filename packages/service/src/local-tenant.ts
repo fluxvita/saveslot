@@ -24,11 +24,13 @@ import type {
 import {
   abortImportOnOpen,
   createOpsContext,
+  currentRole,
   finishImport,
   flushReads,
   type InternalOperation,
   importEventInLog,
   type MigrationStepTesting,
+  noteSessionRole,
   type OpsContext,
   openTenant,
   readTail,
@@ -37,12 +39,7 @@ import {
   resumeMigrations,
   runDueDeletions,
 } from "@fluxvita/saveslot-kernel";
-import {
-  type AppStorageUnavailable,
-  DEFAULT_APP_ROLE,
-  openAppStorage,
-  unavailableOf,
-} from "./app-storage.ts";
+import { AppStorageUnavailable, DEFAULT_APP_ROLE, openAppStorageOf } from "./app-storage.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
 import {
   type LocalBackupOptions,
@@ -327,11 +324,10 @@ export async function openLocalTenant(o: {
     // first layer only.
     // Storage that cannot be opened (a format this version does not take, say): told, and the
     // tenant serves all the same; only the operations that use it are refused.
-    await store
-      .write((tx) => openAppStorage(tx, { mode: "local", role: DEFAULT_APP_ROLE }))
-      .catch((e: unknown) =>
-        (o.onAppStorageUnavailable ?? reportAppStorageToStderr)(unavailableOf(e)),
-      );
+    noteSessionRole(store, await store.read((tx) => currentRole(tx)));
+    const app = await openAppStorageOf(store, { mode: "local", role: DEFAULT_APP_ROLE });
+    if (app instanceof AppStorageUnavailable)
+      (o.onAppStorageUnavailable ?? reportAppStorageToStderr)(app);
     const point = await store.read((tx) => restorePoint(tx));
     return {
       ok: true,
