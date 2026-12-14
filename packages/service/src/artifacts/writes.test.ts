@@ -581,6 +581,55 @@ describe("a web session's update and restore", () => {
   );
 
   it(
+    "a change of the parameters alone is a change of the query part: by a Spec, a patch and a restore",
+    async () => {
+      const withParam = {
+        ...SPEND,
+        params: {
+          day: {
+            kind: "choice",
+            label: "Day",
+            value_type: "text",
+            options: [
+              { value: "all", label: "All" },
+              { value: "mon", label: "Monday" },
+            ],
+            default: "all",
+          },
+        },
+      };
+      const made = (await artifactCreate(call({ slot: "money", spec: withParam }))) as Loose;
+      const id = made.artifact.id as string;
+      const token = made.artifact.rev_token as string;
+      const otherDefault = {
+        ...withParam,
+        params: { day: { ...withParam.params.day, default: "mon" } },
+      };
+      const refused = { code: "invalid_argument", reason: "queries_need_agent" };
+      expect(
+        await refusal(artifactUpdate(asWeb({ artifact: id, base_rev: token, spec: otherDefault }))),
+      ).toMatchObject(refused);
+      expect(
+        await refusal(
+          artifactUpdate(
+            asWeb({
+              artifact: id,
+              base_rev: token,
+              patch: [{ op: "replace", path: "/params/day/default", value: "mon" }],
+            }),
+          ),
+        ),
+      ).toMatchObject(refused);
+      // The user session changes it; the web session cannot restore the first.
+      await artifactUpdate(call({ artifact: id, base_rev: token, spec: otherDefault }));
+      expect(
+        await refusal(artifactRestore(asWeb({ artifact: id, base_rev: "2.0", to_rev: 1 }))),
+      ).toMatchObject(refused);
+    },
+    T,
+  );
+
+  it(
     "checked before the request key is looked up: a user session's update under a key, sent again by a web session, is refused, not replayed",
     async () => {
       const { id, token } = await created();

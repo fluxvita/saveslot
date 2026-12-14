@@ -94,6 +94,7 @@ import {
   REQUESTS_CLEANUP_MS,
   ResidueRunner,
   raiseServerGeneration,
+  refuseUnknownFormats,
   rememberRequestId,
   requestIdOf,
   requestSource,
@@ -659,6 +660,17 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // alone, before anything is upgraded or recorded, so that a process whose connection broke
     // meanwhile gives up even if this start fails after changing something; read when it is had
     // shared. Kept, to be compared once connected again after a break.
+    // A group or a format this version does not know: refused before anything is written, the
+    // generation included (02-architecture §8 "nothing changed").
+    const formats = tableFormats(o.testing?.tableFormats);
+    try {
+      await refuseUnknownFormats(db, inOrder(formats));
+    } catch (e) {
+      if (!(e instanceof TableFormatError)) throw e;
+      throw e.code === "unknown_table_group"
+        ? new UnknownTableGroup(e.group ?? "", e.since)
+        : new ServerStartRefused(e.tables, "format");
+    }
     if (alone) generation = await raiseServerGeneration(db);
     // The lock lives on this connection: a host that crashes or loses the network is found gone,
     // and its shared hold released, within about a minute rather than the default two hours, so
@@ -681,7 +693,6 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // Every group of the control database's tables made, upgraded only alone, each step in the
     // server's log (02-architecture §8; 06-cli §4.1 `server start`); then every group checked
     // before any is opened: an older one with others running refuses the start, nothing changed.
-    const formats = tableFormats(o.testing?.tableFormats);
     try {
       if (alone) {
         await upgradeTables(db, inOrder(formats), {

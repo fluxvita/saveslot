@@ -254,6 +254,28 @@ export async function checkTableFormats(
 }
 
 /**
+ * Read only, before anything is written (the server generation included): refuses a group this
+ * version does not know (`unknown_table_group`), then one of a format it does not know
+ * (`<group>_format_mismatch`), the first in `TABLE_GROUPS`' order. An older format is not refused
+ * here: `server start` and `server init` upgrade it with the lock alone (02-architecture §8).
+ */
+export async function refuseUnknownFormats(
+  db: ControlDb,
+  formats: readonly TableFormat[],
+): Promise<void> {
+  const { states, unknown } = await db.read(async (tx) => {
+    const m = new Map<TableGroup, FormatState>();
+    for (const t of ordered(formats)) m.set(t.tables, await formatState(tx, t));
+    return { states: m, unknown: await unknownGroupRefusal(tx) };
+  });
+  if (unknown !== undefined) throw unknown;
+  for (const t of ordered(formats)) {
+    const s = states.get(t.tables);
+    if (s?.state === "unknown") throw refusalOf(t, s);
+  }
+}
+
+/**
  * Upgrades every group made whose format is older than this version's, in `TABLE_GROUPS`' order,
  * once every group's format has been read: one this version does not know refuses all, with
  * nothing changed. A group that fails stops it: the groups after it are not upgraded. The caller

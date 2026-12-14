@@ -282,6 +282,10 @@ describe("a one-time code and its redemption", () => {
       expect(
         await refusal(web.redeem(identity, { ...b, now: "2026-12-14T10:01:00.000Z" })),
       ).toEqual(["code_invalid", "expired"]);
+      // Not marked used: tried again, still expired, not code_used.
+      expect(
+        await refusal(web.redeem(identity, { ...b, now: "2026-12-14T10:01:00.000Z" })),
+      ).toEqual(["code_invalid", "expired"]);
     },
     T,
   );

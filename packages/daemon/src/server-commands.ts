@@ -39,6 +39,7 @@ import {
   PASSWORD_MAX,
   PASSWORD_MIN,
   raiseServerGeneration,
+  refuseUnknownFormats,
   TableFormatError,
   tableFormats,
   upgradeTables,
@@ -352,11 +353,20 @@ async function initWith(
     // (02-architecture §8; 06-cli §4.1 `server init`). Every group made is upgraded, then the
     // groups not made yet are made, of this version's format.
     const alone = await takeServerLock(db);
+    const formats = tableFormats(io.tableFormats);
+    // A group or a format this version does not know: refused before anything is written, the
+    // server generation included (02-architecture §8 "nothing changed").
+    try {
+      await refuseUnknownFormats(db, inOrder(formats));
+    } catch (e) {
+      if (alone) await releaseServerLock(db);
+      if (e instanceof TableFormatError) return sayFormatRefused(e, io);
+      throw e;
+    }
     // Had alone: the server generation raised first (02-architecture §7 «控制面库断开»), before any
     // group is upgraded or made, so that a server whose connection broke meanwhile gives up even
     // if this init fails after changing something.
     if (alone) await raiseServerGeneration(db);
-    const formats = tableFormats(io.tableFormats);
     // Each group upgraded, with its steps' counts (what each voided, deleted), said on the
     // terminal as the steps' log lines have them: `server init` is the way a large database is
     // upgraded (13-self-hosting).

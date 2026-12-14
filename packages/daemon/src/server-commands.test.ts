@@ -387,7 +387,7 @@ describe("saveslot server init: the server generation", () => {
   );
 
   it(
-    "is raised by an init that then refuses a group of a format it does not know (5)",
+    "is not raised by an init that refuses a group of a format it does not know (5): refused before anything is written",
     async () => {
       const db = await controlDb();
       const keyFile = join(keyDir(), "handle-key");
@@ -396,8 +396,9 @@ describe("saveslot server init: the server generation", () => {
       await db.store.write((tx) =>
         tx.query("UPDATE control_meta SET value = '9' WHERE key = 'accounts_format'"),
       );
+      const before = await serverGeneration(db.store);
       expect((await server(["init"], io)).code).toBe(5);
-      expect(await serverGeneration(db.store)).toBe(1n);
+      expect(await serverGeneration(db.store)).toBe(before);
     },
     T,
   );
@@ -557,6 +558,7 @@ describe("saveslot server: the control database's groups of tables, an older or 
         });
       await later("0.6.0");
       const before = await tables(db.store);
+      const generation = await serverGeneration(db.store);
       for (const argv of [
         ["start"],
         ["init"],
@@ -571,6 +573,8 @@ describe("saveslot server: the control database's groups of tables, an older or 
       }
       expect(await tables(db.store)).toEqual(before);
       expect(await meta(db.store, "format")).toBe(String(CONTROL_FORMAT));
+      // Refused before anything is written: not even the server generation is raised.
+      expect(await serverGeneration(db.store)).toBe(generation);
       // A group that recorded no version: said to be a later saveslot's.
       await later();
       const r = await server(["user", "list"], io);

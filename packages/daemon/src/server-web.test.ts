@@ -484,9 +484,38 @@ describe("the web viewer's routes, server mode", () => {
         "invalid_argument",
         "queries_need_agent",
       ]);
-      // create is not a web session's.
-      const create = await web("POST", "/web/artifacts", { slot: "orchard", spec });
+      // create is not a web session's: refused under a fresh key before anything is done, so it
+      // makes no Artifact and records no key; the user session's same request under that key is
+      // made, not replayed.
+      const count = async () => json(await v1("GET", "/v1/artifacts")).artifacts.length as number;
+      const before = await count();
+      const create = await send(s, {
+        method: "POST",
+        path: "/web/artifacts",
+        headers: {
+          cookie: w.cookie,
+          origin: VIEWER,
+          "x-csrf-token": w.csrf,
+          "content-type": "application/json",
+          "idempotency-key": "create-orchard-1",
+        },
+        body: JSON.stringify({ slot: "orchard", spec }),
+      });
       expect([create.status, json(create).error.required_scope]).toEqual([403, "user_session"]);
+      expect(await count()).toBe(before);
+      const mine = await send(s, {
+        method: "POST",
+        path: "/v1/artifacts",
+        headers: {
+          authorization: `Bearer ${session}`,
+          "content-type": "application/json",
+          "idempotency-key": "create-orchard-1",
+        },
+        body: JSON.stringify({ slot: "orchard", spec }),
+      });
+      expect(mine.status).toBe(200);
+      expect(json(mine).replayed).not.toBe(true);
+      expect(await count()).toBe(before + 1);
     },
     T,
   );
@@ -513,10 +542,17 @@ describe("the web viewer's routes, server mode", () => {
     async () => {
       const w = await signedIn();
       const other = await signedIn();
+      // The request names the other login, in its query and its body: never read.
       const out = await send(s, {
         method: "POST",
-        path: "/web/logout",
-        headers: { cookie: w.cookie, origin: VIEWER, "x-csrf-token": w.csrf },
+        path: `/web/logout?user=${user}&login=${other.login.id}`,
+        headers: {
+          cookie: w.cookie,
+          origin: VIEWER,
+          "x-csrf-token": w.csrf,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ user, login: other.login.id }),
       });
       expect(out.status).toBe(204);
       expect((out.headers["set-cookie"] as string[])[0]).toMatch(

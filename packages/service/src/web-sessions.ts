@@ -91,7 +91,10 @@ export async function initWebTables(
       ]);
       // The version that added the group, for one that does not know it (./control-tables.ts).
       if (t.since !== undefined) {
-        await tx.query("INSERT INTO control_meta (key, value) VALUES ('web_since', $1)", [t.since]);
+        await tx.query("INSERT INTO control_meta (key, value) VALUES ($1, $2)", [
+          `${t.tables}_since`,
+          t.since,
+        ]);
       }
       return;
     }
@@ -327,10 +330,11 @@ export class WebSessions {
           await tx.query("DELETE FROM web_sessions WHERE code_hash = $1", [hash]);
           return { refused: new WebCodeError("code_used") };
         }
-        // Used once, whatever happens next: a code is redeemed once.
-        await tx.query("UPDATE web_codes SET used = true WHERE code_hash = $1", [hash]);
+        // Expired: refused as expired, again on every try; it is not marked used (02-sessions §5).
         if (code.expires_at <= o.now)
           return { refused: new WebCodeError("code_invalid", "expired") };
+        // Used once, whatever happens next: a code is redeemed once.
+        await tx.query("UPDATE web_codes SET used = true WHERE code_hash = $1", [hash]);
         if (!VERIFIER.test(o.verifier) || s256(o.verifier) !== code.code_challenge)
           return { refused: new WebCodeError("code_invalid", "verifier_mismatch") };
         const token = randomPart();
