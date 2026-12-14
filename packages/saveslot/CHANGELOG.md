@@ -1,5 +1,12 @@
 # @fluxvita/saveslot
 
+## 0.4.3
+
+### Patch Changes
+
+- @fluxvita/saveslot-daemon@0.4.3
+  - @fluxvita/saveslot-cli@0.4.3
+
 ## 0.4.2
 
 ### Patch Changes
