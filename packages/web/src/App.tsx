@@ -26,9 +26,15 @@ export function App({
 
   useEffect(() => {
     let ignore = false;
-    started.then((s) => {
-      if (!ignore) setState(s);
-    });
+    started.then(
+      (s) => {
+        if (!ignore) setState(s);
+      },
+      // `boot` does not reject; should it ever, the page says so rather than loading for good.
+      (e: unknown) => {
+        if (!ignore) setState({ kind: "failed", error: String(e) });
+      },
+    );
     return () => {
       ignore = true;
     };

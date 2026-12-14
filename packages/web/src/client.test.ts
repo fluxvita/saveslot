@@ -184,6 +184,24 @@ describe("answers that are not the service's JSON", () => {
       .catch((x: unknown) => x);
     expect(proxy).toMatchObject({ status: 502, code: "http_error", body: undefined });
   });
+
+  it("JSON that is not the service's error body (a gateway's): a WebError with the status and no body", async () => {
+    for (const text of [
+      '{"message":"Bad Gateway"}',
+      "[1]",
+      '"down"',
+      '{"error":"down"}',
+      '{"error":{"code":5}}',
+    ]) {
+      const c = new WebClient({
+        fetch: async () =>
+          new Response(text, { status: 502, headers: { "content-type": "application/json" } }),
+      });
+      const e = await c.listArtifacts().catch((x: unknown) => x);
+      expect(e, text).toBeInstanceOf(WebError);
+      expect(e, text).toMatchObject({ status: 502, code: "http_error", body: undefined });
+    }
+  });
 });
 
 describe("the Artifact operations through the client and the mock", () => {

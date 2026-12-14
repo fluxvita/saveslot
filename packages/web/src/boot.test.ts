@@ -82,4 +82,32 @@ describe("boot", () => {
     const s = await boot(clientOf(scenarioFrom("local,unauthenticated")), placeOf("").place);
     expect(s).toEqual({ kind: "signed_out", login: undefined });
   });
+
+  it("whatever throws on the way is a failed state, never a rejection: a fragment that does not decode, the address not replaced", async () => {
+    const client = clientOf(scenarioFrom("local,unauthenticated"));
+    expect(await boot(client, placeOf("code=%E0").place)).toMatchObject({ kind: "failed" });
+    const store = memory();
+    const throwing: BootPlace = {
+      hash: "code=from-saveslot-open",
+      replace: () => {
+        throw new Error("history refused");
+      },
+      store,
+    };
+    expect(await boot(client, throwing)).toEqual({
+      kind: "failed",
+      error: "Error: history refused",
+    });
+  });
+
+  it("local mode: a page reloaded has no token, and is signed out (saveslot open again)", async () => {
+    const scenario = scenarioFrom("local");
+    const first = await boot(clientOf(scenario), placeOf("code=from-saveslot-open").place);
+    expect(first).toMatchObject({ kind: "ready" });
+    // Reloaded: a new client, no token in memory, no code in the address.
+    expect(await boot(clientOf(scenario), placeOf("").place)).toEqual({
+      kind: "signed_out",
+      login: undefined,
+    });
+  });
 });

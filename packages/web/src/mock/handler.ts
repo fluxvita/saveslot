@@ -141,6 +141,10 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   if (path === "/web/session" && method === "POST") return redeem(scenario, req);
   if (scenario.state === "unauthenticated" && scenario.signedIn !== true)
     return unauthenticated(scenario.mode);
+  // Local mode: only the short-lived token a redemption gave, kept in the page's memory; a page
+  // reloaded has none, and must be opened again with `saveslot open` (03-local-access §2 step 3).
+  if (scenario.mode === "local" && req.headers["x-web-session"] !== TOKEN)
+    return unauthenticated(scenario.mode);
   // A request with Authorization is refused on /web, always (02-sessions §3).
   if (req.headers["authorization"] !== undefined) return unauthenticated(scenario.mode);
   if (path === "/web/session" && method === "GET")

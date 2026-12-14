@@ -19,6 +19,19 @@ import type {
 } from "@fluxvita/saveslot-contract";
 import type { WebErrorBody, WebSession } from "./session.ts";
 
+/**
+ * An answer's body as the service's error body, `{"error": {"code": "…", …}}`; undefined for
+ * anything else (a gateway's `{"message": "Bad Gateway"}`, an array, a string), which is then no
+ * body of the service's, as a non-JSON answer is.
+ */
+function serviceError(body: unknown): WebErrorBody | undefined {
+  if (body === null || typeof body !== "object") return undefined;
+  const e = (body as { error?: unknown }).error;
+  if (e === null || typeof e !== "object" || typeof (e as { code?: unknown }).code !== "string")
+    return undefined;
+  return body as WebErrorBody;
+}
+
 /** A refused call: the HTTP status and the error body's code, reason and the rest. */
 export class WebError extends Error {
   override readonly name = "WebError";
@@ -113,7 +126,7 @@ export class WebClient {
       json = false;
     }
     if (res.ok && json) return body as T;
-    const error = new WebError(res.status, json ? (body as WebErrorBody | undefined) : undefined);
+    const error = new WebError(res.status, serviceError(json ? body : undefined));
     // Another tab replaced the session: its current token, then once more (02-sessions §5).
     // Never a redemption: a code is redeemed once, never retried.
     if (

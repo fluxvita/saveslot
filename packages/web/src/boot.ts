@@ -42,7 +42,19 @@ async function signedOut(client: WebClient, failed?: string): Promise<BootState>
   }
 }
 
+/**
+ * Never rejects: anything thrown on the way (a fragment that does not decode, the address not
+ * replaced) is a `failed` state the page shows, not a page left loading.
+ */
 export async function boot(client: WebClient, place: BootPlace): Promise<BootState> {
+  try {
+    return await steps(client, place);
+  } catch (e) {
+    return { kind: "failed", error: failure(e) };
+  }
+}
+
+async function steps(client: WebClient, place: BootPlace): Promise<BootState> {
   const code = codeIn(place.hash);
   // Kept once only: a failure drops it, and signing in again makes a new one (§2.1 step 3).
   const pending = takeSignIn(place.store);

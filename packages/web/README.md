@@ -17,10 +17,10 @@ Then open the address Vite prints. The dev server answers `/web/…` from a mock
 
 | `SAVESLOT_WEB_MOCK` | What the page meets |
 |---|---|
-| (unset), `local` | Local mode, a session, three Artifacts: one that evaluates, one whose query fails (`broken`), one whose slot was removed (`source_removed`) |
+| (unset), `local` | Local mode: open `/#code=anything` to redeem a code as `saveslot open` would; the short-lived token is kept in memory, so a reload signs out. Three Artifacts: one that evaluates, one whose query fails (`broken`), one whose slot was removed (`source_removed`) |
 | `server` | Server mode, signed in: the session carries a CSRF token, and every non-GET request must send it |
 | `server,unauthenticated` | Server mode, signed out: `401` with `login`. "Sign in" goes through the whole sign-in (below): the mock plays the login entry `/oauth/web` and checks the `code_verifier` when the code is redeemed |
-| `unauthenticated` | Local mode, no session: `401` without `login`; open `/#code=anything` to redeem a code as `saveslot open` would |
+| `unauthenticated` | Local mode, as above (a request without the token is `401` without `login`) |
 | `server,csrf_once` | The first non-GET request is refused with `csrf_mismatch`; the client reads the session again and sends it once more |
 | `code_used` | Redeeming a one-time code (`#code=…` in the address) answers `code_used` |
 
