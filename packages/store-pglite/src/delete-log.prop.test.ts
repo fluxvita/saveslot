@@ -31,6 +31,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   appendDeletion,
   cancelDeletion,
@@ -56,6 +57,7 @@ import {
   BlockModel,
   createSlotEvents,
   deletedContributions,
+  judgeAsWrittenForTests,
   judged,
   SLOT,
   scenario,
@@ -1185,6 +1187,50 @@ async function changesDaysInAsOf(
   }
 }
 
+/**
+ * What the reference evaluator's state shows, as a read of the store is compared with it: the
+ * row's view (`readable`) and the items in effect with their stretches (`storedItems`).
+ */
+function referenceSide(
+  schema: TableSchema,
+  ref: ReturnType<typeof evaluateLog>["final"],
+): { view: ReturnType<typeof readable>; items: string[] } {
+  const isState = schema.kind === "state";
+  const ids = ["f2", "f3"];
+  // What a read shows (`readable`): a field empty all along with no giver is not compared, as
+  // the store may keep an empty cell where the reference lists nothing (a row created again).
+  const view = readable({
+    exists: ref.exists,
+    gaps: ref.gaps,
+    fields:
+      ref.exists || isState
+        ? Object.fromEntries(ids.map((f) => [f, (ref.fields as Record<string, unknown>)[f] ?? []]))
+        : {},
+  });
+  // The source table holds the items in effect only: candidates and awaiting writes are in the
+  // pending items, compared live against replayed (a deletion finds their contributions from
+  // the log, not this table).
+  const items = ref.items
+    .filter((x) => x.status === "applied" || x.status === "corroborated")
+    .flatMap((x) => {
+      const v = (isState ? x.valid : [WHOLE]) as { from: string | null; to: string | null }[];
+      return v.map((s) => `${x.event}/${x.target}/${x.k} ${x.status} ${s.from}..${s.to}`);
+    })
+    .sort();
+  return { view, items };
+}
+
+/** The store's side of `referenceSide`, read in `tx`. */
+async function storeSide(
+  tx: Parameters<Parameters<PgliteTenantStore["read"]>[0]>[0],
+  isState: boolean,
+): Promise<{ view: ReturnType<typeof readable>; items: string[] }> {
+  return {
+    view: readable(await fromCells(tx, isState, ["f2", "f3"])),
+    items: await storedItems(tx, isState ? ENTITY : ROW),
+  };
+}
+
 /** The three sides and the block model, after the deletions so far. */
 function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
   const isState = schema.kind === "state";
@@ -1200,28 +1246,7 @@ function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
     const id = isState ? ENTITY : ROW;
     const ids = ["f2", "f3"];
     const ref = evaluateLog(schema, entries as LogEntry[], options).final;
-    // What a read shows (`readable`): a field empty all along with no giver is not compared, as
-    // the store may keep an empty cell where the reference lists nothing (a row created again).
-    const refView = readable({
-      exists: ref.exists,
-      gaps: ref.gaps,
-      fields:
-        ref.exists || isState
-          ? Object.fromEntries(
-              ids.map((f) => [f, (ref.fields as Record<string, unknown>)[f] ?? []]),
-            )
-          : {},
-    });
-    // The source table holds the items in effect only: candidates and awaiting writes are in the
-    // pending items, compared live against replayed (a deletion finds their contributions from
-    // the log, not this table).
-    const refItems = ref.items
-      .filter((x) => x.status === "applied" || x.status === "corroborated")
-      .flatMap((x) => {
-        const v = (isState ? x.valid : [WHOLE]) as { from: string | null; to: string | null }[];
-        return v.map((s) => `${x.event}/${x.target}/${x.k} ${x.status} ${s.from}..${s.to}`);
-      })
-      .sort();
+    const { view: refView, items: refItems } = referenceSide(schema, ref);
     const read = (s: PgliteTenantStore) =>
       s.read(async (tx) => ({
         view: readable(await fromCells(tx, isState, ids)),
@@ -1340,11 +1365,64 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     staleRevoke: 0,
     /** Stale writes refused, the reference refusing them too. */
     staleRefused: 0,
+    /**
+     * Stale writes taken, by how the row they leave compares with the reference's, on the old
+     * reading (every row as written) and on this one: the old one off and this one agreeing (what
+     * judging on the deletions' replay fixed); both off. Old agreeing and this one off fails.
+     */
+    staleFixed: 0,
+    staleBothOff: 0,
   };
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
 
   const compare = compareOn(schema, unknownPaths);
+
+  /**
+   * Write `params` on the old reading (`judgeAsWrittenForTests`), in a transaction rolled back:
+   * the row it leaves (`storeSide`), or its refusal. Its own item IDs and read buffer, so the
+   * write sent after it is as without it.
+   */
+  const asWrittenTrial = async (
+    store: PgliteTenantStore,
+    params: Record<string, unknown>,
+  ): Promise<{ view: ReturnType<typeof readable>; items: string[] } | { refused: string }> => {
+    const rollback = Symbol("rollback");
+    let out: { view: ReturnType<typeof readable>; items: string[] } | { refused: string } = {
+      refused: "none",
+    };
+    let trialItems = 0;
+    judgeAsWrittenForTests(true);
+    try {
+      await store.write(async (tx) => {
+        try {
+          await writeInTx(tx, {
+            actor: USER as never,
+            task: "stale-as-written",
+            now: STALE_NOW,
+            windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+            visibility: { kind: "all" },
+            params: params as never,
+            reads: readBufferOf({}),
+            newId: (kind) =>
+              kind === "item"
+                ? `pi_XX${String(++trialItems).padStart(14, "0")}`
+                : `s_7${String(++trialItems).padStart(15, "0")}`,
+          });
+          out = await storeSide(tx, isState);
+        } catch (e) {
+          if (!(e instanceof WriteError)) throw e;
+          out = { refused: `${e.code} ${String((e.detail as { reason?: unknown }).reason)}` };
+        }
+        throw rollback;
+      });
+    } catch (e) {
+      if (e !== rollback) throw e;
+    } finally {
+      judgeAsWrittenForTests(false);
+    }
+    return out;
+  };
 
   /**
    * Sends stale write `s` (the `k`th of the sample) and gives the reference evaluator's entry for
@@ -1465,6 +1543,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const forced = await forcedWholeOf(store, id, entries);
     const refStep = (entry: LogEntry) =>
       evaluateLog(schema, [...entries, entry], forced).steps.find((x) => x.entry === entry);
+    // The same write on the old reading (every row as written, as the write path read it before
+    // judging on the pending deletions' replay), in a transaction rolled back: the row it leaves,
+    // or its refusal. The log's numbers are the ones the write below takes.
+    const old = await asWrittenTrial(store, params);
     let receipt: Json;
     try {
       receipt = await store.write((tx) =>
@@ -1485,10 +1567,17 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     } catch (e) {
       if (!(e instanceof WriteError)) throw e;
       const reason = String((e.detail as { reason?: unknown }).reason);
-      if (reason === "not_implemented")
+      if (reason === "not_implemented") {
+        // No write refused that the old reading took (07-scope-v1 §3.4: refusals are listed).
+        expect({ ver, notImplemented: true, old }).toEqual({
+          ver,
+          notImplemented: true,
+          old: { refused: expect.any(String) },
+        });
         return {
           refused: `stale ${String((e.detail as { kind?: unknown }).kind ?? e.message)}`,
         };
+      }
       // A write leaving a required field without a value where the entity exists (judge's gap
       // check): the request is invalid, a check the reference evaluator does not model. Counted.
       if (e.code === "validation_failed" && reason === "write")
@@ -1554,6 +1643,21 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const entry = entryOf(op, base ?? op, source[0] ?? op);
     const step = refStep(entry);
     expect({ ver, op, reference: step?.refused }).toEqual({ ver, op, reference: false });
+    // Old, new and the reference on the row the write leaves: the old reading agreeing with the
+    // reference and this one not never happens; the old reading off and this one agreeing is
+    // what judging on the deletions' replay fixed (counted).
+    const wanted = referenceSide(schema, evaluateLog(schema, [...entries, entry], forced).final);
+    const fresh = await store.read((tx) => storeSide(tx, isState));
+    const newAgrees = isDeepStrictEqual(fresh, wanted);
+    const oldAgrees = !("refused" in old) && isDeepStrictEqual(old, wanted);
+    expect({ ver, op, old, oldAgreesNewNot: oldAgrees && !newAgrees }).toEqual({
+      ver,
+      op,
+      old,
+      oldAgreesNewNot: false,
+    });
+    if (!oldAgrees && newAgrees) seen.staleFixed++;
+    if (!oldAgrees && !newAgrees) seen.staleBothOff++;
     // A field's results: a list by stretch on a state table, one result on an event table; a
     // revoke's under "*" (04-contract-types §5.1).
     const results = Object.fromEntries(

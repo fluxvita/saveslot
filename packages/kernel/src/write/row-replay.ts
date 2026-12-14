@@ -70,6 +70,12 @@ async function slotOf(tx: ReadTx, events: readonly StoredEvent[]): Promise<strin
   );
 }
 
+/** Tests only: read every row as written, as the write path did before this replay. */
+let asWrittenForTests = false;
+export function judgeAsWrittenForTests(on: boolean): void {
+  asWrittenForTests = on;
+}
+
 const notImplemented = (e: unknown): boolean =>
   (e instanceof JudgeError && e.reason === "not_implemented") ||
   (e instanceof WriteError && e.detail.reason === "not_implemented");
@@ -89,6 +95,7 @@ export async function rowRecords(
   before?: number,
 ): Promise<RowRecords | undefined> {
   const plain = (): undefined => undefined;
+  if (asWrittenForTests) return plain();
   const slot = await slotOf(tx, asWritten);
   if (slot === undefined) return plain();
   // Touched: by a pending deletion (its results or positions).
