@@ -20,6 +20,7 @@ import type { IdentityProvider } from "./identity.ts";
 import { isInstant } from "./server-control-plane.ts";
 import type { TenantPool } from "./tenant-pool.ts";
 import { bearerToken, tokenHash } from "./tokens.ts";
+import type { WebSessionRow, WebSessions } from "./web-sessions.ts";
 
 /**
  * A further check of a credential found and not expired, before its tenant is opened: an OAuth
@@ -83,6 +84,24 @@ export async function authenticateServer(o: {
   if (o.checkCredential !== undefined && (await o.checkCredential(entry)) !== "ok") {
     return { code: "unauthenticated", reason: "invalid" };
   }
+  return callerOf(o, entry);
+}
+
+/**
+ * The caller of a credential found and current, its principal `entry.principal` in the tenant
+ * `entry.tenant`: the checks every credential's authentication makes past its own (02-architecture
+ * §5): the tenant's owner's account state (disabled refused as `account_disabled`, unknown as
+ * `invalid`, the tenant not opened), then the tenant, lent by the pool (one not active throws its
+ * `TenantPoolError`), then the principal's state in the tenant's log.
+ */
+async function callerOf(
+  o: {
+    readonly control: ControlPlane;
+    readonly pool: TenantPool;
+    readonly identity: Pick<IdentityProvider, "userState">;
+  },
+  entry: Pick<CredentialEntry, "tenant" | "principal" | "kind">,
+): Promise<Caller | AuthFailure> {
   const tenant = await o.control.tenant(entry.tenant);
   const state = tenant === undefined ? "unknown" : await o.identity.userState(tenant.owner);
   if (state === "disabled") return { code: "unauthenticated", reason: "account_disabled" };
@@ -121,4 +140,33 @@ export async function authenticateServer(o: {
         ...(tenant !== undefined && tenant.importHolder === undefined ? { entry: tenant } : {}),
       }
     : (principal as AuthFailure);
+}
+
+/**
+ * Finds the caller of a request of the web viewer by its web session's token (13-web-viewer/
+ * 02-sessions §1, §2.2): the session's row, current, then the same checks as a user session's
+ * (`callerOf`): a disabled account, a tenant not active, a disabled user principal (after an
+ * import) refuse it as they refuse the user session, with the same reason. A web session is the
+ * user principal's: its caller is the user of the user's tenant, never another principal.
+ */
+export async function authenticateWebSession(o: {
+  readonly control: ControlPlane;
+  readonly pool: TenantPool;
+  readonly identity: Pick<IdentityProvider, "userState">;
+  readonly web: Pick<WebSessions, "sessionOf">;
+  /** The session's token, as the cookie or the header carried it; undefined when none was sent. */
+  readonly token: string | undefined;
+  readonly now: string;
+}): Promise<(Caller & { readonly session: WebSessionRow }) | AuthFailure> {
+  if (!isInstant(o.now)) {
+    throw new Error("the request's time is an instant as toISOString writes it");
+  }
+  if (o.token === undefined || o.token === "")
+    return { code: "unauthenticated", reason: "missing" };
+  const session = await o.web.sessionOf(o.token, o.now);
+  if (session === undefined) return { code: "unauthenticated", reason: "invalid" };
+  const tenant = await o.control.tenantOf(session.user);
+  if (tenant === undefined) return { code: "unauthenticated", reason: "invalid" };
+  const c = await callerOf(o, { tenant: tenant.id, principal: session.user, kind: "session" });
+  return "code" in c ? c : { ...c, session };
 }

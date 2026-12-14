@@ -21,9 +21,8 @@ import { LOGIN_FORM_PURPOSE, LocalIdentity } from "./local-identity.ts";
 import { hashPassword, useScryptForTests } from "./local-passwords.ts";
 import { initOAuthTables, voidLoginGrants } from "./oauth-store.ts";
 import { initControlPlane } from "./server-control-plane.ts";
+import { tokenHash } from "./tokens.ts";
 import {
-  deleteWebCodes,
-  deleteWebSessions,
   initWebTables,
   openWebSessions,
   revokeAllWebSessions,
@@ -120,7 +119,12 @@ describe("a one-time code and its redemption", () => {
     async () => {
       const s = await signedIn();
       const { verifier, challenge } = pkce();
-      const code = await web.issueCode({ user: s.user, login: s.login, challenge, now: NOW });
+      const code = await web.issueCode(identity, {
+        user: s.user,
+        login: s.login,
+        challenge,
+        now: NOW,
+      });
       expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
       const r = await web.redeem(identity, { code, verifier, now: at(5) });
       expect(r.session).toEqual({
@@ -130,8 +134,8 @@ describe("a one-time code and its redemption", () => {
         establishedAt: at(5),
         expiresAt: at(5 + WEB_SESSION_SECONDS),
       });
-      expect(await web.authenticate(r.token, at(10))).toEqual(r.session);
-      expect(await web.authenticate(r.token, at(5 + WEB_SESSION_SECONDS))).toBeUndefined();
+      expect(await web.sessionOf(r.token, at(10))).toEqual(r.session);
+      expect(await web.sessionOf(r.token, at(5 + WEB_SESSION_SECONDS))).toBeUndefined();
       const kept = await db.read((tx) =>
         tx.query<{ token_hash: string }>("SELECT token_hash FROM web_sessions WHERE user_id = $1", [
           s.user,
@@ -157,7 +161,7 @@ describe("a one-time code and its redemption", () => {
         const p = pkce();
         return {
           ...p,
-          code: await web.issueCode({
+          code: await web.issueCode(identity, {
             user: s.user,
             login: s.login,
             challenge: p.challenge,
@@ -196,7 +200,7 @@ describe("a one-time code and its redemption", () => {
       ).toEqual(["code_invalid", "login_ended"]);
       const d = await signedIn();
       const p = pkce();
-      const code = await web.issueCode({
+      const code = await web.issueCode(identity, {
         user: d.user,
         login: d.login,
         challenge: p.challenge,
@@ -218,7 +222,7 @@ describe("a one-time code and its redemption", () => {
     async () => {
       const s = await signedIn();
       const p = pkce();
-      const code = await web.issueCode({
+      const code = await web.issueCode(identity, {
         user: s.user,
         login: s.login,
         challenge: p.challenge,
@@ -228,7 +232,7 @@ describe("a one-time code and its redemption", () => {
       expect(await refusal(web.redeem(identity, { code, verifier: p.verifier, now: NOW }))).toEqual(
         ["code_used", undefined],
       );
-      expect(await web.authenticate(first.token, NOW)).toBeUndefined();
+      expect(await web.sessionOf(first.token, NOW)).toBeUndefined();
     },
     T,
   );
@@ -238,7 +242,7 @@ describe("a one-time code and its redemption", () => {
     async () => {
       const s = await signedIn();
       const p = pkce();
-      const code = await web.issueCode({
+      const code = await web.issueCode(identity, {
         user: s.user,
         login: s.login,
         challenge: p.challenge,
@@ -250,31 +254,121 @@ describe("a one-time code and its redemption", () => {
       expect(await refusal(web.redeem(identity, { code, verifier: p.verifier, now: NOW }))).toEqual(
         ["code_used", undefined],
       );
-      expect(await web.authenticate(first.token, NOW)).toBeUndefined();
+      expect(await web.sessionOf(first.token, NOW)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "issued at 10:00:00.000, it redeems at 10:00:59.999 and has expired at 10:01:00.000",
+    async () => {
+      const s = await signedIn();
+      const issue = async () => {
+        const p = pkce();
+        const code = await web.issueCode(identity, {
+          user: s.user,
+          login: s.login,
+          challenge: p.challenge,
+          now: "2026-12-14T10:00:00.000Z",
+        });
+        return { code, verifier: p.verifier };
+      };
+      const a = await issue();
+      expect(await web.redeem(identity, { ...a, now: "2026-12-14T10:00:59.999Z" })).toMatchObject({
+        session: { user: s.user },
+      });
+      const b = await issue();
+      expect(
+        await refusal(web.redeem(identity, { ...b, now: "2026-12-14T10:01:00.000Z" })),
+      ).toEqual(["code_invalid", "expired"]);
+    },
+    T,
+  );
+
+  it(
+    "only hashes are stored: neither the code nor the token is in any column",
+    async () => {
+      const s = await signedIn();
+      const p = pkce();
+      const code = await web.issueCode(identity, {
+        user: s.user,
+        login: s.login,
+        challenge: p.challenge,
+        now: NOW,
+      });
+      const r = await web.redeem(identity, { code, verifier: p.verifier, now: NOW });
+      const rows = await db.read(async (tx) => ({
+        codes: (await tx.query("SELECT * FROM web_codes WHERE user_id = $1", [s.user])).rows,
+        sessions: (await tx.query("SELECT * FROM web_sessions WHERE user_id = $1", [s.user])).rows,
+      }));
+      expect(rows.codes).toMatchObject([{ code_hash: tokenHash(code) }]);
+      expect(rows.sessions).toMatchObject([
+        { token_hash: tokenHash(r.token), code_hash: tokenHash(code) },
+      ]);
+      const all = JSON.stringify(rows);
+      expect(all).not.toContain(code);
+      expect(all).not.toContain(r.token);
+      expect(all).not.toContain(p.verifier);
+    },
+    T,
+  );
+
+  it(
+    "the code and the session take the login's platform session ID from its row, as the provider gives it",
+    async () => {
+      const s = await signedIn();
+      // As an external login's provider gives it (the "inLogin" cases of ./external-identity.test.ts).
+      const external: Pick<IdentityProvider, "inLogin"> = {
+        inLogin: (u, l, n, fn) =>
+          identity.inLogin(u, l, n, (tx) => fn(tx, { sid: "sid-from-row" })),
+      };
+      const p = pkce();
+      const code = await web.issueCode(external, {
+        user: s.user,
+        login: s.login,
+        challenge: p.challenge,
+        now: NOW,
+      });
+      const sids = async (table: string) =>
+        (
+          await db.read((tx) =>
+            tx.query<{ login_sid: string | null }>(
+              `SELECT login_sid FROM ${table} WHERE user_id = $1`,
+              [s.user],
+            ),
+          )
+        ).rows.map((x) => x.login_sid);
+      expect(await sids("web_codes")).toEqual(["sid-from-row"]);
+      const r = await web.redeem(external, { code, verifier: p.verifier, now: NOW });
+      expect(r.session.sid).toBe("sid-from-row");
+      expect(await sids("web_sessions")).toEqual(["sid-from-row"]);
+      // A login that has ended gets no code.
+      await db.write((tx) => tx.query("DELETE FROM web_logins WHERE id = $1", [s.login]));
+      await expect(
+        web.issueCode(identity, { user: s.user, login: s.login, challenge: p.challenge, now: NOW }),
+      ).rejects.toMatchObject({ code: "login_ended" });
     },
     T,
   );
 });
 
 describe("voided with the login it came from", () => {
-  /** A session and an unredeemed code of the login, the code's and the session's `sid` as given. */
-  async function both(s: { user: UserId; login: string }, sid?: string) {
+  /** A session and an unredeemed code of the login. */
+  async function both(s: { user: UserId; login: string }) {
     const a = pkce();
-    const code = await web.issueCode({
+    const code = await web.issueCode(identity, {
       user: s.user,
       login: s.login,
       challenge: a.challenge,
       now: NOW,
-      ...(sid !== undefined ? { sid } : {}),
     });
     const session = await web.redeem(identity, { code, verifier: a.verifier, now: NOW });
     const b = pkce();
-    await web.issueCode({
+    await web.issueCode(identity, {
       user: s.user,
       login: s.login,
       challenge: b.challenge,
       now: NOW,
-      ...(sid !== undefined ? { sid } : {}),
     });
     return session.token;
   }
@@ -290,20 +384,23 @@ describe("voided with the login it came from", () => {
           [otherLogin, `h-${otherLogin}`, s.user, at(3600)],
         ),
       );
-      const mine = await both(s, "sid-1");
-      const other = await both({ user: s.user, login: otherLogin }, "sid-2");
+      const mine = await both(s);
+      const other = await both({ user: s.user, login: otherLogin });
       const r = await db.write((tx) => voidLoginGrants(tx, s.user, { login: s.login }, NOW));
       expect(r.webSessions).toBe(1);
-      expect(await web.authenticate(mine, NOW)).toBeUndefined();
-      expect(await web.authenticate(other, NOW)).toBeDefined();
+      expect(await web.sessionOf(mine, NOW)).toBeUndefined();
+      expect(await web.sessionOf(other, NOW)).toBeDefined();
       // The other login's two codes (one redeemed, one not) are kept.
       expect(await counted("web_codes", s.user)).toBe(2);
       // A platform's sign-out by its session ID reaches the session, the login gone or not. A local
       // login has none: the session recorded as an external login's would be, its `sid` the
       // login's (the "inLogin" cases of ./external-identity.test.ts show where it comes from).
-      await db.write((tx) =>
-        tx.query("UPDATE web_sessions SET login_sid = 'sid-2' WHERE login = $1", [otherLogin]),
-      );
+      await db.write(async (tx) => {
+        await tx.query("UPDATE web_sessions SET login_sid = 'sid-2' WHERE login = $1", [
+          otherLogin,
+        ]);
+        await tx.query("UPDATE web_codes SET login_sid = 'sid-2' WHERE login = $1", [otherLogin]);
+      });
       await db.write((tx) => tx.query("DELETE FROM web_logins WHERE id = $1", [otherLogin]));
       const bySid = await db.write((tx) => voidLoginGrants(tx, s.user, { sid: "sid-2" }, NOW));
       expect(bySid.webSessions).toBe(1);
@@ -378,7 +475,7 @@ describe("voided with the login it came from", () => {
       for (let round = 0; round < 10; round++) {
         const s = await signedIn();
         const p = pkce();
-        const code = await web.issueCode({
+        const code = await web.issueCode(identity, {
           user: s.user,
           login: s.login,
           challenge: p.challenge,
@@ -394,7 +491,7 @@ describe("voided with the login it came from", () => {
         ]);
         expect(await counted("web_sessions", s.user)).toBe(0);
         if (redeemed.status === "fulfilled")
-          expect(await web.authenticate(redeemed.value.token, NOW)).toBeUndefined();
+          expect(await web.sessionOf(redeemed.value.token, NOW)).toBeUndefined();
       }
     },
     T,
@@ -407,7 +504,7 @@ describe("revoke-all and the sweep", () => {
     async () => {
       const s = await signedIn();
       const p = pkce();
-      const code = await web.issueCode({
+      const code = await web.issueCode(identity, {
         user: s.user,
         login: s.login,
         challenge: p.challenge,
@@ -415,11 +512,11 @@ describe("revoke-all and the sweep", () => {
       });
       await web.redeem(identity, { code, verifier: p.verifier, now: NOW });
       const live = pkce();
-      await web.issueCode({
+      await web.issueCode(identity, {
         user: s.user,
         login: s.login,
         challenge: live.challenge,
-        now: at(10_000),
+        now: at(30),
       });
       const swept = await sweepWebSessions(db, at(WEB_CODE_SECONDS));
       expect(swept.codes).toBeGreaterThanOrEqual(1);
@@ -493,7 +590,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
       async () => {
         const s = await signedIn();
         const p = pkce();
-        const code = await web.issueCode({
+        const code = await web.issueCode(identity, {
           user: s.user,
           login: s.login,
           challenge: p.challenge,
@@ -504,21 +601,53 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           const gated = stopped();
           const redeeming = web.redeem(gated.provider, { code, verifier: p.verifier, now: NOW });
           await gated.there;
-          let locked = false;
-          // As a password change does it: the account's row, then its logins, codes and sessions.
-          const changing = second.write(async (tx) => {
-            await tx.query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE", [s.user]);
-            locked = true;
-            await tx.query("DELETE FROM web_logins WHERE user_id = $1", [s.user]);
-            await deleteWebCodes(tx, s.user, { all: true });
-            await deleteWebSessions(tx, s.user, { all: true });
+          // The password changed on the other connection, as `saveslot server user passwd` does.
+          let changed = false;
+          const changing = setLocalPassword(await initLocalAccounts(second), {
+            name: s.name,
+            password: "another good passphrase",
+            now: NOW,
+          }).then(() => {
+            changed = true;
           });
           await sleep(300);
-          expect(locked).toBe(false);
+          expect(changed).toBe(false);
           gated.release();
           const r = await redeeming;
           await changing;
-          expect(await web.authenticate(r.token, NOW)).toBeUndefined();
+          expect(await web.sessionOf(r.token, NOW)).toBeUndefined();
+          expect(await counted("web_sessions", s.user)).toBe(0);
+        } finally {
+          await second.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "revoke-all, which takes no account's lock, waits for a redemption holding its code, then deletes its session",
+      async () => {
+        const s = await signedIn();
+        const p = pkce();
+        const code = await web.issueCode(identity, {
+          user: s.user,
+          login: s.login,
+          challenge: p.challenge,
+          now: NOW,
+        });
+        const second = await secondConnection(join(root, "control"));
+        try {
+          const gated = stopped();
+          const redeeming = web.redeem(gated.provider, { code, verifier: p.verifier, now: NOW });
+          await gated.there;
+          // The codes first: it waits on the code's row the redemption holds, so the session
+          // written meanwhile is committed, and deleted, before it goes on to the sessions.
+          const revoking = revokeAllWebSessions(second);
+          await sleep(300);
+          gated.release();
+          const r = await redeeming;
+          await revoking;
+          expect(await web.sessionOf(r.token, NOW)).toBeUndefined();
           expect(await counted("web_sessions", s.user)).toBe(0);
         } finally {
           await second.close();
@@ -532,7 +661,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
       async () => {
         const s = await signedIn();
         const p = pkce();
-        const code = await web.issueCode({
+        const code = await web.issueCode(identity, {
           user: s.user,
           login: s.login,
           challenge: p.challenge,
@@ -559,7 +688,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           gated.release();
           const got = await first;
           expect(await again).toEqual(["code_used", undefined]);
-          expect(await web.authenticate(got.token, NOW)).toBeUndefined();
+          expect(await web.sessionOf(got.token, NOW)).toBeUndefined();
           expect(await counted("web_sessions", s.user)).toBe(0);
         } finally {
           await second.close();
@@ -573,7 +702,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
       async () => {
         const s = await signedIn();
         const p = pkce();
-        const code = await web.issueCode({
+        const code = await web.issueCode(identity, {
           user: s.user,
           login: s.login,
           challenge: p.challenge,

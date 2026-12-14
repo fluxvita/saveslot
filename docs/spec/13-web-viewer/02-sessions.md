@@ -31,7 +31,7 @@ When the viewer finds it has no web session:
 3. The viewer exchanges the code and the `code_verifier` for a web session (`POST /web/session`, request body `{code, code_verifier}`), and the service checks the digest; then the viewer removes the fragment with `history.replaceState` and returns to the path kept in step 1. **It redeems once and never retries**: a second redemption voids the session the first one produced, so a retried request would sign the person out of the session just obtained; on any failure of the exchange it drops the fragment and the kept `code_verifier` and starts again from step 1.
 
 - **A code can be redeemed only from this tab**: a code that leaks into the browser history, an extension or anywhere else gives no session without the `code_verifier`; when someone hands the user their own code, the user's tab has no matching `code_verifier` and cannot redeem it either, so the user is not logged in to someone else's account.
-- A one-time code can be used only once and expires within 60 seconds; the address it returns to can only be the configured `SAVESLOT_WEB_ORIGIN`. **When the same code is redeemed a second time**, besides refusing, the web session obtained with it the first time is voided (as RFC 6749 §4.1.2 does).
+- A one-time code can be used only once and expires within 60 seconds; the address it returns to can only be the configured `SAVESLOT_WEB_ORIGIN`. **When the same code is redeemed a second time**, besides refusing, the web session obtained with it the first time is voided (as RFC 6749 §4.1.2 does). This holds while the code is kept, that is within its lifetime: the periodic cleanup deletes codes past their 60 seconds, used or not, and a code no longer kept is refused as unknown, its first session left as it is. Used codes are not kept longer for this.
 - Codes and web session tokens are random numbers of at least 128 bits; the CSRF token is derived from the session token (§2.2).
 - The code is put in the URL's fragment, so it does not reach the server's access log or `Referer`.
 
@@ -53,7 +53,7 @@ When the viewer finds it has no web session:
 - **An account disable**: nothing is deleted, and they are refused at authentication; once the account is enabled again they can be used as before, as with a user session ([`../06-cli.md`](../06-cli.md) 4.1 `server user disable`).
 - **After the control database is restored from a backup**: the control database cannot detect by itself that it was restored, so the deployer has to run `saveslot server web revoke-all`, which voids all web sessions and one-time codes ([`../06-cli.md`](../06-cli.md) 4.1); otherwise sessions that already signed out come back with the backup.
 
-The order of voiding and the locks of redemption are in [`../02-architecture.md`](../02-architecture.md) §12: the one-time codes are deleted first, then the web sessions; redemption takes shared locks on the account row and that login, and checks that the login still exists. So when a sign-out and a redemption happen at the same time, no session is left unvoided.
+The order of voiding and the locks of redemption are in [`../02-architecture.md`](../02-architecture.md) §12 ("Lock order" and "Signing out"): the one-time codes are deleted first, then the web sessions; redemption takes shared locks on the account row and that login, and checks that the login still exists. So when a sign-out and a redemption happen at the same time, no session is left unvoided.
 
 ## 3. `/web` and `/v1`
 

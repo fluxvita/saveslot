@@ -194,24 +194,26 @@ export class WebSessions {
   }
 
   /**
-   * A one-time code for `login` (with its platform session `sid`, external login, for a sign-out by
-   * `sid` to delete the code; the session takes its `sid` from the login's row when redeemed) and
-   * the page's
-   * `code_challenge` (02-sessions §2.1 step 2): shown this once, valid 60 seconds. The caller has
-   * checked that the login has more time left than that.
+   * A one-time code for `login` and the page's `code_challenge` (02-sessions §2.1 step 2): shown
+   * this once, valid 60 seconds. Issued in the provider's `inLogin`, as a redemption is: the
+   * account active and the login still there, its platform session ID (external login) taken from
+   * the login's row, for a sign-out by that ID to delete the code (§4). The caller has checked
+   * that the login has more time left than 60 seconds.
    */
-  async issueCode(o: {
-    readonly user: UserId;
-    readonly login: string;
-    readonly sid?: string;
-    readonly challenge: string;
-    readonly now: string;
-  }): Promise<string> {
+  async issueCode(
+    identity: Pick<IdentityProvider, "inLogin">,
+    o: {
+      readonly user: UserId;
+      readonly login: string;
+      readonly challenge: string;
+      readonly now: string;
+    },
+  ): Promise<string> {
     if (!CHALLENGE.test(o.challenge))
       throw new Error("a code_challenge is 43 base64url characters");
     checkNow(o.now);
     const code = randomPart();
-    await this.#db.write((tx) =>
+    await identity.inLogin(o.user, o.login, o.now, (tx, login) =>
       tx.query(
         `INSERT INTO web_codes (code_hash, user_id, login, login_sid, code_challenge, expires_at)
            VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -219,7 +221,7 @@ export class WebSessions {
           tokenHash(code),
           o.user,
           o.login,
-          o.sid ?? null,
+          login.sid ?? null,
           o.challenge,
           plusSeconds(o.now, WEB_CODE_SECONDS),
         ],
@@ -317,11 +319,12 @@ export class WebSessions {
   }
 
   /**
-   * The web session of `token`, unexpired; undefined otherwise. The account's state is the
-   * caller's to check, as for a user session: a disabled account's sessions are kept and refused
-   * (02-sessions §2.3).
+   * The web session of `token`, unexpired; undefined otherwise. Not an authentication by itself:
+   * `authenticateWebSession` (./server-auth.ts) is, checking the account, the tenant and the user
+   * principal as for a user session; a disabled account's sessions are kept and refused there
+   * (02-sessions §1, §2.3).
    */
-  async authenticate(token: string, now: string): Promise<WebSessionRow | undefined> {
+  async sessionOf(token: string, now: string): Promise<WebSessionRow | undefined> {
     checkNow(now);
     const r = await this.#db.read((tx) =>
       tx.query<{
