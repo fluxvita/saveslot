@@ -546,6 +546,30 @@ describe("a served tenant's provider of linked tables", () => {
     });
     expect(await run("channels.list", {})).toEqual({ channels: [] });
     expect(asked).toEqual(["resolve sleep-v1", "channels"]);
+    // A provider by a name it does not configure: the caller's to put right, with the names.
+    const wrong = await run("schema_draft", {
+      document: {
+        slot: "nights",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "sleep",
+            kind: "linked",
+            description: "nights",
+            link: { provider: "withings", target: "sleep-v1" },
+          },
+        ],
+      },
+    });
+    expect(wrong).toMatchObject({
+      refused: "validation_failed",
+      reason: "schema",
+      details: [
+        { path: "tables/0/link/provider", code: "link_provider_unknown", providers: ["channels"] },
+      ],
+    });
+    expect(asked).toEqual(["resolve sleep-v1", "channels"]);
   });
 });
 

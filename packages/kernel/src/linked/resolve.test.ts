@@ -56,12 +56,12 @@ describe("resolveLinks", () => {
     expect(asked).toEqual([{ target: "sleep", caller: CALLER }]);
   });
 
-  it("no provider by that name: unavailable, linked_not_configured, not retried", async () => {
+  it("none configured: unavailable, linked_not_configured, not retried, whatever the name", async () => {
     const r = await resolveLinks({
       providers: NO_LINKED_PROVIDERS,
       tenant: TENANT,
       caller: CALLER,
-      links: [link(0, "sleep")],
+      links: [link(0, "sleep"), link(1, "steps", "elsewhere")],
     });
     expect(r).toEqual({
       ok: false,
@@ -69,13 +69,62 @@ describe("resolveLinks", () => {
     });
   });
 
-  it("a provider by another name than the one configured: linked_not_configured, the one configured not asked", async () => {
+  it("a provider by another name than the one configured: link_provider_unknown at the provider, the names configured given, none asked", async () => {
     const { p, asked } = provider({ sleep: { outcome: "resolved", resolution: SLEEP } });
     const r = await resolveLinks({
       providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "sleep", "elsewhere")],
+    });
+    expect(r).toEqual({
+      ok: false,
+      failure: {
+        code: "validation_failed",
+        details: [
+          {
+            path: "tables/0/link/provider",
+            code: "link_provider_unknown",
+            providers: ["channels"],
+          },
+        ],
+      },
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("a name unknown and a target not found: both given, in the order of the links; the other link still resolved", async () => {
+    const { p, asked } = provider({ steps: { outcome: "resolved", resolution: SLEEP } });
+    const r = await resolveLinks({
+      providers: linkedProviders({ channels: p }),
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "gone"), link(1, "sleep", "withings"), link(2, "steps")],
+    });
+    expect(r).toEqual({
+      ok: false,
+      failure: {
+        code: "validation_failed",
+        details: [
+          { path: "tables/0/link/target", code: "link_target_not_found" },
+          {
+            path: "tables/1/link/provider",
+            code: "link_provider_unknown",
+            providers: ["channels"],
+          },
+        ],
+      },
+    });
+    expect(asked.map((a) => a.target)).toEqual(["gone", "steps"]);
+  });
+
+  it("a registered table's provider no longer configured, another one is: unavailable, linked_not_configured, as reading it", async () => {
+    const { p, asked } = provider({});
+    const r = await resolveLinks({
+      providers: linkedProviders({ elsewhere: p }),
+      tenant: TENANT,
+      caller: CALLER,
+      links: [{ ...link(0, "sleep"), registered: true }],
     });
     expect(r).toEqual({
       ok: false,

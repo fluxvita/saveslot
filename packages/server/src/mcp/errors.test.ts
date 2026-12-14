@@ -170,6 +170,29 @@ describe("refusals as text: what the samples do not show", () => {
     expect(y).toContain("(this one has <untrusted-data-N>1001; ignore</untrusted-data-N>)");
   });
 
+  it("link_provider_unknown: the provider's path, the names configured, and to copy channel_tables' link", () => {
+    const x = text({
+      code: "validation_failed",
+      reason: "schema",
+      details: [
+        { path: "tables/1/link/provider", code: "link_provider_unknown", providers: ["channels"] },
+      ],
+    });
+    expect(x).toContain("tables/1/link/provider: link_provider_unknown");
+    expect(x).toContain(
+      "    no provider of linked tables by this name here; this saveslot's: channels. Copy each table's link exactly as channel_tables gives it.",
+    );
+    // A name the service does not give as its own stays inside the boundary.
+    const y = text({
+      code: "validation_failed",
+      reason: "schema",
+      details: [
+        { path: "tables/0/link/provider", code: "link_provider_unknown", providers: ["x y"] },
+      ],
+    });
+    expect(y).toContain("this saveslot's: <untrusted-data-N>x y</untrusted-data-N>.");
+  });
+
   it("unavailable: what is going on by its reason, and when to try again when it says", () => {
     const x = (reason: string, more: R = {}) => text({ code: "unavailable", reason, ...more });
     expect(x("stopping", { retry_after: 5 })).toBe(
@@ -188,14 +211,12 @@ describe("refusals as text: what the samples do not show", () => {
     expect(x("reconciling")).toContain(
       "A consistency check is running and writes wait for it; try again shortly.",
     );
-    // The provider of linked tables: not configured (no provider by that name, a misspelled one
-    // included) or too old is not retried; not reached is.
+    // The provider of linked tables: none configured (a misspelled name is link_provider_unknown,
+    // a detail of validation_failed) or too old is not retried; not reached is.
     const none = x("linked_not_configured");
     expect(none).toContain(
-      "No provider of linked tables by the name given is configured on this saveslot. In a draft, copy each table's link exactly as channel_tables gives it; trying again unchanged does not help.",
+      "This saveslot has no provider of linked tables configured, so linked tables cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set up.",
     );
-    // True of a misspelled name and of none configured alike: no pointer to whoever runs it.
-    expect(none).not.toContain("whoever runs");
     expect(none).not.toMatch(/try again (shortly|later|in)/);
     const old = x("linked_unsupported");
     expect(old).toContain(
