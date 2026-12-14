@@ -11,6 +11,7 @@ import {
   confirmDeletion,
   createOpsContext,
   createTenant,
+  executeDeletion,
   previewDeletion,
   query,
   schemaDraft,
@@ -82,7 +83,13 @@ async function setup(table: Any) {
     return d.deletion.id as string;
   };
   const shown = async () => ((await query(s.store, ctx(), { table: table.name })) as Any).rows;
-  return { w, del, shown };
+  const execute = (id: string) =>
+    executeDeletion(s.store, anchor, {
+      tenant: TENANT as never,
+      id,
+      now: "2026-11-12T09:00:00.000Z" as never,
+    });
+  return { w, del, execute, shown };
 }
 
 const thrown = async (f: () => Promise<unknown>): Promise<Any> => {
@@ -97,7 +104,7 @@ const thrown = async (f: () => Promise<unknown>): Promise<Any> => {
 it(
   "an event row: a stale revoke a candidate, its rival's source deleted: the revoke in effect, a write with an earlier version is not_found naming the deletion",
   async () => {
-    const { w, del, shown } = await setup({
+    const { w, del, execute, shown } = await setup({
       name: "rows",
       kind: "base",
       description: "rows",
@@ -147,6 +154,31 @@ it(
       reason: "row",
       param: "ops/0",
       deletions: [d],
+    });
+    // Carried out, the row is read as written again (07-scope-v1 §3.4), where the revoke is still
+    // a candidate; the source table holds it in effect, as the deletion's replay left it. A write
+    // at the current version meets the row as stored: revoked, as an ordinary write to a revoked
+    // row is (04-contract `revoked`), no wider than the answer while the deletion was pending.
+    await execute(d);
+    expect(await shown()).toEqual([]);
+    // The row's current version: the latest version-table entry (the version table is the
+    // business table's `__ver`).
+    const now = await s.store.read(async (tx) => {
+      const t = (
+        await tx.query<{ table_name: string }>(
+          "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 't\\_%\\_\\_ver'",
+        )
+      ).rows[0]?.table_name as string;
+      return Number(
+        (await tx.query<{ v: unknown }>(`SELECT max(rec_from) AS v FROM "${t}"`)).rows[0]?.v,
+      );
+    });
+    const late = await thrown(() =>
+      w([{ table: "rows", intent: "correct", row, ver: `v${now}.0`, set: { b: "9" } }], "G06 nine"),
+    );
+    expect({ code: late?.code, revoked_by: late?.detail?.revoked_by }).toEqual({
+      code: "revoked",
+      revoked_by: rv.seq,
     });
   },
   T,
