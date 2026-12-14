@@ -81,6 +81,7 @@ export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "TableFormatError",
   "TenantPoolError",
   "TokenError",
+  "UnknownVersion",
   "UpgradeStepError",
   "UserSessionError",
   "WorkerError",

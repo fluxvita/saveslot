@@ -42,6 +42,7 @@ import {
   sqlStateOf,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { draftAffectedArtifacts, slotRemovedArtifacts } from "./artifacts/affected.ts";
 import {
   artifactCatalog,
   artifactEvaluate,
@@ -634,8 +635,8 @@ export async function runOperation(o: {
               anchor: o.tenant.anchor,
             }),
           );
-        case "schema_draft":
-          return noted(
+        case "schema_draft": {
+          const receipt = noted(
             await schemaDraft(
               store,
               ctx,
@@ -643,6 +644,9 @@ export async function runOperation(o: {
               o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {},
             ),
           );
+          const affected = await draftAffectedArtifacts(o.tenant, ctx, receipt, o.warn);
+          return affected.length > 0 ? { ...receipt, affected_artifacts: affected } : receipt;
+        }
         case "reads.list":
           return readsList(store, ctx, params);
         case "log.verify":
@@ -752,9 +756,12 @@ export async function runOperation(o: {
           );
           return connectionOut(c, (await slotNames(o.tenant)).name);
         }
-        case "slots.remove":
+        case "slots.remove": {
           keysOnly(params, ["slot_id"]);
-          return noted(await removeSlot(store, ctx, params as never));
+          const removed = noted(await removeSlot(store, ctx, params as never));
+          const affected = await slotRemovedArtifacts(o.tenant, removed.slot_id, o.warn);
+          return affected.length > 0 ? { ...removed, affected_artifacts: affected } : removed;
+        }
         // The policy keys this version does not change pass on, for the kernel to answer
         // `not_in_this_version` (04-contract §17); anything else, such as an idempotency key, is
         // refused here as for `slots.remove`.

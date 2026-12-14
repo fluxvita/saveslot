@@ -877,6 +877,9 @@ export const TEXTS = {
   slotRemovedNow: s(
     "is removed; its name can be used again, and a slot created under it is another slot",
   ),
+  slotRemovedArtifactsKept: s(
+    "these Artifacts reference it: they are kept, and show that their data source was deleted",
+  ),
   slotRemoveUnknown: s(
     "the connection broke before the answer: it is not known whether the slot was removed. See saveslot slot list",
   ),

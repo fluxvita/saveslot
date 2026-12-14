@@ -59,6 +59,7 @@ import {
   type StoredArtifact,
   type StoredHealth,
   type StoredRevision,
+  titleOf,
   writeHealth,
 } from "./storage.ts";
 
@@ -105,15 +106,6 @@ export function specOf(text: string): { source: Record<string, unknown>; spec: A
   if (!r.ok) throw new Error("a stored Spec does not validate");
   return { source, spec: r.spec };
 }
-
-const titleOf = (text: string): string => {
-  try {
-    const t = (JSON.parse(text) as { title?: unknown }).title;
-    return typeof t === "string" ? t : "";
-  } catch {
-    return "";
-  }
-};
 
 /** Whether the caller's range holds `slot` (not whether the slot is there). */
 function inRange(ctx: OpsContext, slot: string): boolean {
