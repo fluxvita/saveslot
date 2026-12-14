@@ -2,6 +2,8 @@
 
 > 已批准（#563，2026-12-07 合入）。改事件格式（`schema.compiled` 用到新取值时 `v` 升到 3，第 6 节）；改操作契约（加一种表、几个错误原因的取值、几个读取标记、一组通道管理操作，第 7 节）；**不改 K1–K14 的定义，收窄其中四条的适用范围**（第 5 节），这是对内核不变量适用方式的说明，审过才落进规格。本机模式与服务器模式都做；没有配置提供方的部署里，这一切不出现。
 
+> 2026-12-14 补充（第 11 节）：草稿里 `link.provider` 写了部署没有配置的名字、而部署配了别的提供方时，改报 `validation_failed`，新明细码 `link_provider_unknown`，附部署配了的提供方名字；一个都没配时照旧报 `unavailable` `linked_not_configured`。第 3 节「解析与读取都经提供方」的表与第 7 节随之各补一行。改操作契约：只加一个明细码和它的一个附带字段，不改已有取值的含义。
+
 ## 要解决什么
 
 连接器把外部系统的数据持续搬进来（[`01-positioning.md`](../../spec/01-positioning.md)「saveslot 管什么，不管什么」：连接器是客户端）。一个数据源对应一条**数据通道**：通道由连接器持续写入，连接器是它的运行程序。把通道里的数据收下来、保留多久、怎么去重，是每个数据源各自的事，实现在内核之外（`packages/connector-core`，#483）。
@@ -85,6 +87,7 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
   | 情况 | 错误 |
   |---|---|
   | 没有配置提供方 | `unavailable`（`reason: "linked_not_configured"`，不带 `retry_after`） |
+  | 配了提供方，但没有 `link.provider` 写的这个名字 | `validation_failed`，明细码 `link_provider_unknown`，`path` 指到 `tables/<i>/link/provider`，附配了的名字（第 11 节） |
   | 提供方取不到或超时 | `unavailable`（`reason: "linked_unreachable"`，带 `retry_after`） |
   | `target` 不存在，或不属于这个租户 | `validation_failed`，明细码 `link_target_not_found`，`path` 指到 `tables/<i>/link/target` |
   | 提供方自己对提交方的规则 | `validation_failed`，明细码 `link_refused`，同一个 `path`；提供方给的原因是外部文字，按不可信内容呈现 |
@@ -197,7 +200,7 @@ Agent 要加外部只读表，先得知道有哪些通道、每条通道有哪�
 |---|---|
 | 表的种类 | `kind` 加 `linked`；`catalog` 结果标出 |
 | 读取标记 | `linked`、`linked_filtered` |
-| 错误原因 | `too_large` 加 `linked`；`unavailable` 加 `linked_unreachable`、`linked_not_configured`、`linked_unsupported`；`invalid_argument` 加 `linked_table`、`linked_structure_changed`；`validation_failed` 的明细码加 `link_target_not_found`、`link_refused`、`linked_structure`；提供方给回的定义或行用不了报 `internal` |
+| 错误原因 | `too_large` 加 `linked`；`unavailable` 加 `linked_unreachable`、`linked_not_configured`、`linked_unsupported`；`invalid_argument` 加 `linked_table`、`linked_structure_changed`；`validation_failed` 的明细码加 `link_target_not_found`、`link_refused`、`linked_structure`，以及 `link_provider_unknown`（第 11 节）；提供方给回的定义或行用不了报 `internal` |
 | schema 改动 | 改动码 `change_link_target`：类别 `metadata`（不建物理表），在 `SchemaChangeCode` 里排在表一组的 `drop_external_key` 之后（这决定它在 `schema.compiled` 的 `changes` 里的次序）；改动表里它的 `auto_apply` 类别是 `add_table`，只在原有字段全都保留、类型与单位不变时给 `auto: true`，否则没有类别、要确认。外部只读表上的写、撤销、`undo`、结构改动（除加、删、改指向、改表的说明与别名）拒绝 |
 | 通道管理 | 契约操作 `channels.list`、`channels.tables`；HTTP 与 MCP（`saveslot_channels`）各有一个入口 |
 
@@ -234,3 +237,41 @@ Agent 要加外部只读表，先得知道有哪些通道、每条通道有哪�
 
 - **源头的表结构变了**：读时内核把登记时的结构版本交给提供方，只按编译结果的字段要，提供方没有的字段给空；提供方能按那个版本给就照旧给，给不了就回「这个结构版本给不了了」，内核报 `linked_structure_changed`，提示改指向；提供方声称按那个版本给、类型却对不上，报 `internal`（第 3 节「读时按登记的结构版本」「提供方给回的东西内核用不了」）。`channels.tables` 标出源头结构比登记时新的外部只读表，由 Agent 或用户决定是否 `change_link_target`，按第 2 节的规则判断要不要确认。
 - **还可以连接的通道**：给名字、能提供哪些表、去哪里连接（第 4 节）。
+
+## 11. 提供方的名字写错了
+
+**情况。** 草稿加外部只读表或改指向时，`link.provider` 写了一个部署没有配置的名字。原来的规定只有一行「没有配置提供方」，答 `unavailable` `linked_not_configured`。这把两件不同的事归成了一类：
+
+- 部署一个提供方都没配：调用方改不了，要部署方去配，归 `unavailable`、不可重试，没错。
+- 部署配了提供方，只是名字写错了：错在调用方的输入，结果是确定的，重试多少次都一样，改成配了的名字马上就对。归成 `unavailable`，调用方会当成服务暂时不可用；HTTP 与 CLI 的调用方也拿不到是哪个字段错了。Agent 实际碰到的就是后一种：`channels.tables` 的结果里没看到提供方的名字，猜了几个都被拒，于是告诉用户服务挂了，让他晚点再试。
+
+**决定。**
+
+| 情况 | 错误 |
+|---|---|
+| 部署一个提供方都没配 | 不变：`unavailable`（`reason: "linked_not_configured"`，不带 `retry_after`，不可重试） |
+| 部署配了提供方，但没有这个名字 | `validation_failed`（`reason: "schema"`），明细 `{path: "tables/<i>/link/provider", code: "link_provider_unknown", providers: string[]}` |
+
+- `providers` 只列部署配了的提供方的名字，按码点排序，不带地址、接口版本或别的配置。名字是部署自己的配置，不是外部文字，不放进不可信边界。在这一版里它就是 `["channels"]`（06-cli 的 `SAVESLOT_LINKED_PROVIDER_URL`：一个部署最多配一个，名字是 `channels`）。
+- 与 `link_target_not_found`、`link_refused` 一样，这个明细与同一份草稿里其余指向的明细一起给出：名字不认识的那个指向不再去问提供方，其余的照常解析；遇到 `unavailable` 照旧整份草稿停下。
+- 读一张已经登记了的外部只读表时，它的提供方后来不再配置了：不变，仍报 `unavailable` `linked_not_configured`。那张表已在日志里，读的人改不了它的提供方，这是部署的事。
+- `channels.list`、`channels.tables` 不受影响：它们只问名为 `channels` 的提供方，没有调用方写的名字。
+
+**契约。** `ValidationDetailCode` 加 `link_provider_unknown`，明细加附带字段 `providers`。只加不改，契约升次版本号（02-architecture §6），调用方要容忍不认识的明细码。对同一个输入，调用方拿到的错误由 `unavailable` 变成 `validation_failed`：外部只读表从 0.4.0 才有，原来那个答法本身就是错的分类，按缺陷修。
+
+**落进规格与代码的地方**（审过之后，两个版本同一个 PR 一起改）：
+
+| 内容 | 位置 |
+|---|---|
+| 解析失败的表加一行 | `02-architecture.md`「外部只读表的提供方」 |
+| 明细码与 `providers` | `04-contract-types.md`（`ValidationDetailCode`）、`04-contract.md` |
+| MCP 的提示：指出字段，给出配了的名字 | `05-surfaces.md` 第 7 节 |
+| 提供方的接口给内核配了的名字；解析时区分两种情况 | `packages/kernel` 的 `linked` 模块与草稿解析；`packages/contract` 的明细码 |
+
+**怎么验。** 内核的解析测试：配了 `channels`、草稿写别的名字，得到这个明细，`providers` 为 `["channels"]`，那个指向没有问过提供方；一个都没配，仍是 `unavailable` `linked_not_configured`；同一份草稿里一个名字写错、另一个 `target` 不存在，两个明细一起给出。MCP 与 HTTP 各一个端到端用例。
+
+**不选的做法。**
+
+- 只改 MCP 的提示文字，错误码不动：HTTP 与 CLI 的调用方仍拿到可重试一类的错误，也没有 `path`，错误的分类本身没改。
+- 只配了一个提供方时允许草稿省略 `link.provider`：要改 schema 文档的规则，部署以后配了第二个提供方，已有的写法就变成有歧义。`channels.tables` 给出现成的 `link`，照抄就对，用不着省略。
+- 用 `invalid_argument`：这是草稿内容里某一处的错，和 `link_target_not_found` 同一类，按草稿的惯例报 `validation_failed` 并给 `path`。
