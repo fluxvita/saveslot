@@ -304,9 +304,9 @@ export const changedLimit = (limit: number): number => Math.max(1000, 20 * limit
  * all of them, at most `changedLimit`, with A's page and one more.
  *
  * Undefined, for the whole read: state tables over an interval with an order asked for; a schema
- * switch or a deletion carried out since X (`switchedOrExecutedSince`); more than `changedLimit`
- * rows in C. A deletion confirmed or cancelled since X expired the position already
- * (`handle_expired`, `deletion_changed`).
+ * switch or a deletion carried out since X in the table's slot (`switchedOrExecutedSince`); more
+ * than `changedLimit` rows in C. A deletion confirmed or cancelled since X expired the position
+ * already (`handle_expired`, `deletion_changed`).
  */
 async function queryRowsLater(
   tx: ReadTx,
@@ -319,7 +319,7 @@ async function queryRowsLater(
   const during = plan.kind === "state" && plan.time.kind === "during";
   if (during && plan.order.length > 0) return undefined;
   const x = position.seq;
-  if (await switchedOrExecutedSince(tx, x)) return undefined;
+  if (await switchedOrExecutedSince(tx, x, plan.named.slot.slot)) return undefined;
   const c = await changedSince(tx, plan.table, x, changedLimit(plan.limit));
   if (c === undefined) return undefined;
   const k = position.keys;
