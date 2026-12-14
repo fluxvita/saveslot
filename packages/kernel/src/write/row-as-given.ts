@@ -221,16 +221,32 @@ export async function readRowRecords(
           : { ...p, events: p.events.filter((e) => (e.header.seq as number) < before) };
     }
   }
-  const given = recordsAsGiven(ctx, id, own, prior);
-  if (given.unknown !== undefined) {
+  const refuse = async (message: string, detail: Record<string, unknown> = {}): Promise<never> => {
     const executed = await executedTouching(
       tx,
       own.map((e) => e.header.seq as number),
     );
-    throw new WriteError("internal", `judging this row is not implemented: ${given.unknown}`, {
+    throw new WriteError("internal", message, {
+      ...detail,
       reason: "not_implemented",
       ...(executed ? { kind: "executed_deletion_on_row" } : {}),
     });
+  };
+  let given: AsGiven;
+  try {
+    given = recordsAsGiven(ctx, id, own, prior);
+  } catch (e) {
+    // The item layer's refusals (a deletion gave an item its candidates again): the same as with
+    // the row read as written, named as on a row a carried-out deletion touched where one did.
+    if (
+      e instanceof WriteError &&
+      e.detail.reason === "not_implemented" &&
+      e.detail["kind"] === undefined
+    )
+      return refuse(e.message, e.detail);
+    throw e;
   }
+  if (given.unknown !== undefined)
+    return refuse(`judging this row is not implemented: ${given.unknown}`);
   return { records: given.records, given };
 }
