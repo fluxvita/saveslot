@@ -169,6 +169,48 @@ describe("TenantPool", () => {
   );
 
   it(
+    "a use whose function throws leaves the count: the bound's uses get in again after it",
+    async () => {
+      const e = await tenantOf(owner());
+      const admission = new TenantAdmission(1, { now: () => 0 });
+      const p = pool(60_000, { admission });
+      await expect(
+        p.use(e.id, async () => {
+          throw new Error("the handler failed");
+        }),
+      ).rejects.toThrow("the handler failed");
+      expect(admission.inFlight(e.id)).toBe(0);
+      expect(await p.use(e.id, async () => "in again")).toBe("in again");
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "the due-deletion run is the service's own: it runs while the tenant has its bound of uses in flight",
+    async () => {
+      const e = await tenantOf(owner());
+      const deferred: string[] = [];
+      const p = pool(60_000, {
+        admission: new TenantAdmission(1, { now: () => 0 }),
+        onDeletionDeferred: (_tenant, deletion, reason) => deferred.push(`${deletion} ${reason}`),
+      });
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      const busy = p.use(e.id, async () => held);
+      await p.runDue([e.id], NOW);
+      // Not refused for the bound: no deferral reported (requests_max would be one).
+      expect(deferred).toEqual([]);
+      release();
+      await busy;
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
     "lends one opening to uses at the same time",
     async () => {
       const e = await tenantOf(owner());

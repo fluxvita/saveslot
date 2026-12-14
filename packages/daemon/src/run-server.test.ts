@@ -6354,16 +6354,21 @@ describe("runServer: a tenant's requests in flight", () => {
         open: async (ref, opts) => {
           const store = await t.backend.open(ref, opts);
           let first = true;
-          return Object.assign(Object.create(store) as typeof store, {
-            read: async (fn: Parameters<typeof store.read>[0]) => {
-              if (gating && first && opens++ === 0) {
-                first = false;
-                await held;
-              }
-              return store.read(fn);
+          // A proxy whose methods run on the store itself: the PostgreSQL store's private fields
+          // are not read through another object.
+          return new Proxy(store, {
+            get(target, k) {
+              if (k === "read")
+                return async (fn: Parameters<typeof store.read>[0]) => {
+                  if (gating && first && opens++ === 0) {
+                    first = false;
+                    await held;
+                  }
+                  return target.read(fn);
+                };
+              const v = Reflect.get(target, k, target);
+              return typeof v === "function" ? v.bind(target) : v;
             },
-            write: store.write.bind(store),
-            close: store.close.bind(store),
           });
         },
       };
