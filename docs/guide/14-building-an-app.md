@@ -15,7 +15,7 @@ A view that shows a total, a count or an average per day, week or category shoul
 - **A derived table** (chapter 9): its rule, a grouped aggregate in restricted SQL, is part of the slot's schema, and saveslot keeps it current as writes come in. One `query` of the derived table gives one row per group, however many rows the base table has. A summary the app shows every time it opens belongs here.
 - **One `sql` query** (chapter 6): a single `SELECT` with `GROUP BY` that the service computes, for a summary that is not worth a derived table. It returns at most `max_rows` rows a page (default 100, at most 1,000).
 
-The catalog describes the schema, which changes only when the schema does. Read it when the app starts, and again when a result's `sv` (the schema version) is not the one the app has, or after a refusal for an unknown name (section 4); not on every refresh.
+The catalog describes the schema, which changes only when the schema does. Read it when the app starts, and again when a result's `sv` (the schema version) is not the one the app has, or after a refusal for an unknown name (section 4); not on every refresh. Ask for the tables' profiles (`include_profiles: true`, row counts and time ranges) only once at start or when the person opens a view that shows them: each profile is computed over the whole table on every call, so asking for it on every refresh is the load this chapter is about.
 
 ## 2. Refresh only when something changed
 
