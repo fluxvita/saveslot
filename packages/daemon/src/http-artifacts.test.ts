@@ -202,6 +202,42 @@ describe("the Artifact endpoints", () => {
         headers: { "if-none-match": etag },
       });
       expect([both.status, err(both)["param"]]).toEqual([400, "if_none_match"]);
+      // As RFC 9110 writes an entity-tag: quoted, the same etag. On an Artifact of its own: a
+      // check of the same one waits out its interval.
+      const other = json(
+        await http({
+          method: "POST",
+          path: "/v1/artifacts",
+          token: session,
+          body: JSON.stringify({ slot: "ledger", spec: { ...SPEC, title: "Quoted" } }),
+        }),
+      ).artifact.id as string;
+      const evaluate = (headers: Record<string, string> = {}) =>
+        http({
+          method: "POST",
+          path: `/v1/artifacts/${other}/evaluate`,
+          token: session,
+          body: "{}",
+          headers,
+        });
+      const its = json(await evaluate()).etag as string;
+      const quoted = await evaluate({ "if-none-match": `"${its}"` });
+      expect([quoted.status, json(quoted)]).toEqual([200, { not_modified: true, etag: its }]);
+      // A weak one, a list, `*`: refused, an evaluation comparing one etag exactly.
+      for (const v of [`W/"${etag}"`, `"${etag}", "other"`, "*"]) {
+        const r = await http({
+          method: "POST",
+          path: `/v1/artifacts/${id}/evaluate`,
+          token: session,
+          body: "{}",
+          headers: { "if-none-match": v },
+        });
+        expect([r.status, err(r)["reason"], err(r)["param"]], v).toEqual([
+          400,
+          "malformed",
+          "if_none_match",
+        ]);
+      }
     },
     T,
   );
@@ -247,7 +283,53 @@ describe("artifact.get's parameters in its query string (p.<name>)", () => {
     "%s: invalid_argument at the parameter as the query string names it",
     async (_n, q, param) => {
       const r = await get(q);
-      expect([r.status, err(r)["code"], err(r)["param"]]).toEqual([400, "invalid_argument", param]);
+      expect([r.status, err(r)["code"], err(r)["reason"], err(r)["param"]]).toEqual([
+        400,
+        "invalid_argument",
+        "malformed",
+        param,
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "refused as the evaluation's body refuses the same parameters: the same reason, the names checked before the values",
+    async () => {
+      const evaluate = (params: Record<string, unknown>) =>
+        http({
+          method: "POST",
+          path: `/v1/artifacts/${id}/evaluate`,
+          token: session,
+          body: JSON.stringify({ params }),
+        });
+      for (const [q, params] of [
+        ["evaluate=true&p.colour=red", { colour: "red" }],
+        // A bad value before a name not declared: the name is what is refused, in both.
+        [
+          "evaluate=true&p.period=2026-12-01..soon&p.colour=red",
+          { period: { from: "2026-12-01", to: "soon" }, colour: "red" },
+        ],
+      ] as const) {
+        const byQuery = err(await get(q));
+        const byBody = err(await evaluate(params));
+        expect([byQuery["code"], byQuery["reason"]]).toEqual([byBody["code"], byBody["reason"]]);
+        expect(byQuery["param"]).toBe("p.colour");
+        expect(byBody["param"]).toBe("params/colour");
+      }
+    },
+    T,
+  );
+
+  it(
+    "a caller's own query_params is no way in: an ordinary parameter, the query string's taken apart",
+    async () => {
+      const r = await get("evaluate=true&query_params=x&p.kind=all");
+      expect(r.status).toBe(200);
+      expect(json(r).evaluation.params.kind).toEqual({ kind: "choice", value: "all" });
+      const alone = await get("query_params=x");
+      expect(alone.status).toBe(200);
+      expect(json(alone)).not.toHaveProperty("evaluation");
     },
     T,
   );

@@ -71,6 +71,8 @@ const MARKERS = ["<untrusted-data-", "</untrusted-data-"];
 export interface WriteExtras {
   /** The JSON text of `spec` as received (stored as it is, 01-spec-format §1); absent: serialized once. */
   readonly specText?: string;
+  /** `artifact.get`: the Artifact's parameters of the query string (`ArtifactCall.queryParams`). */
+  readonly queryParams?: Readonly<Record<string, string>>;
 }
 
 const failed = (details: readonly SpecDetail[]) =>

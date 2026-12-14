@@ -219,13 +219,17 @@ export function paramsFromQuery(
 ): { ok: true; params: Record<string, unknown> } | { ok: false; refusal: QueryParamRefusal } {
   const decls: Record<string, ParamDecl> = (spec.params ?? {}) as Record<string, ParamDecl>;
   const params: Record<string, unknown> = {};
+  const refuse = (name: string, reason: QueryParamRefusal["reason"]) => ({
+    ok: false as const,
+    refusal: { param: `p.${name}`, reason },
+  });
+  // Every name first, as `resolveParams` checks a body's: one the Spec does not declare is refused
+  // before any value is read.
+  for (const name of Object.keys(texts)) {
+    if (!Object.hasOwn(decls, name)) return refuse(name, "unknown");
+  }
   for (const [name, text] of Object.entries(texts)) {
-    const refuse = (reason: QueryParamRefusal["reason"]) => ({
-      ok: false as const,
-      refusal: { param: `p.${name}`, reason },
-    });
-    const decl = Object.hasOwn(decls, name) ? decls[name] : undefined;
-    if (decl === undefined) return refuse("unknown");
+    const decl = decls[name] as ParamDecl;
     if (decl.kind === "choice") {
       params[name] = text;
       continue;
@@ -237,7 +241,7 @@ export function paramsFromQuery(
     }
     const from = text.slice(0, at);
     const to = text.slice(at + 2);
-    if (dayOf(from) === undefined || dayOf(to) === undefined) return refuse("malformed");
+    if (dayOf(from) === undefined || dayOf(to) === undefined) return refuse(name, "malformed");
     params[name] = { from, to };
   }
   return { ok: true, params };

@@ -892,7 +892,7 @@ Iterate on the number of calls, parameter errors and token usage.
 | `GET /v1/artifacts/catalog` | `artifact.catalog` | `block_type` | `saveslot.read` | 200 |
 | `GET /v1/artifacts` | `artifact.list` | `slot`, `limit`, `cursor` | `saveslot.read` | 200 |
 | `GET /v1/artifacts/{id}` | `artifact.get` | `rev`, `evaluate`, `p.<name>` (the Artifact's parameters, with `evaluate=true` only: see above), `check`, `limit`, `cursor` (the list of revisions) | `saveslot.read` | 200 |
-| `POST /v1/artifacts/{id}/evaluate` | `artifact.evaluate`; with `If-None-Match` and nothing changed, answers 200 with `{"not_modified": true, "etag": …}`, without results, not `304` (12-artifacts/03-evaluation §7); the response carries `Cache-Control: no-store` | Request body | `saveslot.read` | 200 |
+| `POST /v1/artifacts/{id}/evaluate` | `artifact.evaluate`; with `If-None-Match` and nothing changed, answers 200 with `{"not_modified": true, "etag": …}`, without results, not `304` (12-artifacts/03-evaluation §7); the response carries `Cache-Control: no-store`. `If-None-Match` names one strong entity-tag as RFC 9110 writes it (`"<etag>"`, its quotes taken off), or the etag unquoted; a weak one (`W/"…"`), a list or `*` is `invalid_argument` (`malformed`, `if_none_match`), an evaluation comparing one etag exactly | Request body | `saveslot.read` | 200 |
 | `GET /v1/artifacts/{id}/health` | `artifact.health` | — | `saveslot.read` | 200 |
 | `POST /v1/artifacts` | `artifact.create` | Request body | `saveslot.artifact` | 200 |
 | `PATCH /v1/artifacts/{id}` | `artifact.update` | Request body | `saveslot.artifact` | 200 |

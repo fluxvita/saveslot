@@ -76,6 +76,12 @@ export interface ArtifactCall {
   readonly params: Readonly<Record<string, unknown>>;
   /** Milliseconds, for the budget and the check interval; `performance.now` by default. */
   readonly clock?: () => number;
+  /**
+   * `artifact.get`: the Artifact's parameters as a query string gave them, `p.<name>` as written
+   * and percent-decoded (05-surfaces «Endpoints», `GET /v1/artifacts/{id}`). Given by the surface
+   * apart from the parameters, never by a caller: not one of the contract's parameters.
+   */
+  readonly queryParams?: Readonly<Record<string, string>>;
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
 }
 
@@ -640,19 +646,13 @@ export async function artifactHealth(c: ArtifactCall): Promise<unknown> {
 // --- artifact.get ------------------------------------------------------------------------------
 
 /**
- * The internal parameter a surface puts the parameters of its query string in, `p.<name>` as
- * written and percent-decoded (05-surfaces «Endpoints», `GET /v1/artifacts/{id}`): not one of the
- * contract's parameters.
- */
-export const QUERY_PARAMS = "query_params";
-
-/**
  * The parameters of `artifact.get`'s evaluation: the contract's `params`, or those of a query
- * string (`QUERY_PARAMS`) read by each parameter's kind in the revision shown. Those of a query
- * string only with `evaluate`, and never with `params` as well.
+ * string (`ArtifactCall.queryParams`, given by the surface apart from the parameters) read by each
+ * parameter's kind in the revision shown. Those of a query string only with `evaluate`, and never
+ * with `params` as well; refused as a body's are, with the same reason.
  */
 function paramsGiven(c: ArtifactCall, specText: string): unknown {
-  const texts = c.params[QUERY_PARAMS] as Record<string, string> | undefined;
+  const texts = c.queryParams;
   if (texts === undefined) return c.params["params"];
   const first = Object.keys(texts)[0] ?? "";
   if (c.params["evaluate"] !== true || c.params["params"] !== undefined)
@@ -662,6 +662,8 @@ function paramsGiven(c: ArtifactCall, specText: string): unknown {
     });
   const r = paramsFromQuery(specOf(specText).spec, texts);
   if (!r.ok)
+    // As a body's refusal is answered (`resolveParams`): `malformed`, the contract having no
+    // reason of its own for a name the Spec does not declare.
     throw new ContractError("invalid_argument", "a parameter is not accepted", {
       reason: "malformed",
       param: r.refusal.param,
@@ -675,7 +677,7 @@ async function asQueryParams<T>(c: ArtifactCall, f: () => Promise<T>): Promise<T
     return await f();
   } catch (e) {
     if (
-      c.params[QUERY_PARAMS] !== undefined &&
+      c.queryParams !== undefined &&
       e instanceof ContractError &&
       e.code === "invalid_argument" &&
       typeof e.detail["param"] === "string"

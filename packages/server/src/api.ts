@@ -41,7 +41,6 @@ import {
   type Operation,
   operationAllowed,
   type Principal,
-  QUERY_PARAMS,
   releaseWithResponse,
   requestIdFor,
   resolveScopeNeeded,
@@ -408,24 +407,49 @@ const ROUTES: readonly Route[] = [
 
 /**
  * `artifact.get`'s parameters from its query string: `rev` a number, `evaluate` and `check`
- * booleans, and the Artifact's parameters `p.<name>`, put as written (percent-decoded) in the
- * service's `QUERY_PARAMS`, for it to read by each one's kind in the Spec (05-surfaces §14).
+ * booleans. The Artifact's parameters `p.<name>` are not among them: `queryTexts` gives them to
+ * the operation apart (`extras.queryParams`), where no caller can set them.
  */
 function artifactGetParams(artifact: string, q: Obj): Obj {
   const out: Obj = Object.create(null) as Obj;
-  const texts: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const [k, v] of Object.entries(q)) {
-    if (k.startsWith("p.")) texts[k.slice(2)] = v as string;
-    else
-      out[k] =
-        k === "rev" && typeof v === "string" && /^[1-9][0-9]{0,15}$/.test(v)
-          ? Number(v)
-          : (k === "evaluate" || k === "check") && (v === "true" || v === "false")
-            ? v === "true"
-            : v;
+    if (k.startsWith("p.")) continue;
+    out[k] =
+      k === "rev" && typeof v === "string" && /^[1-9][0-9]{0,15}$/.test(v)
+        ? Number(v)
+        : (k === "evaluate" || k === "check") && (v === "true" || v === "false")
+          ? v === "true"
+          : v;
   }
-  if (Object.keys(texts).length > 0) out[QUERY_PARAMS] = texts;
   return withPath(out, "artifact", artifact);
+}
+
+/**
+ * The Artifact's parameters of `artifact.get`'s query string, `p.<name>` as written
+ * (percent-decoded), for the service to read by each one's kind in the Spec (05-surfaces §14).
+ */
+function queryTexts(q: Obj): Record<string, string> | undefined {
+  const texts: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const [k, v] of Object.entries(q)) if (k.startsWith("p.")) texts[k.slice(2)] = v as string;
+  return Object.keys(texts).length > 0 ? texts : undefined;
+}
+
+/**
+ * The etag `If-None-Match` names (05-surfaces §14): one strong entity-tag as RFC 9110 §8.8.3 writes
+ * it, its quotes taken off (`"…"`), or the etag as it is, unquoted. A weak one (`W/"…"`), a list of
+ * them and `*` are refused: an evaluation compares one etag exactly.
+ */
+function entityTag(v: string): string {
+  const t = v.trim();
+  const quoted = /^"([\x21\x23-\x7e]*)"$/.exec(t);
+  if (quoted !== null) return quoted[1] as string;
+  if (t === "*" || t.startsWith("W/") || t.includes(",") || t.includes('"') || t === "") {
+    throw new ContractError("invalid_argument", "If-None-Match names one strong etag", {
+      reason: "malformed",
+      param: "if_none_match",
+    });
+  }
+  return t;
 }
 
 /** The query string as parameters, by the contract's names. */
@@ -905,7 +929,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       });
       const query = queryParams(url.searchParams);
       let body: Obj = {};
-      let extras: { specText: string } | undefined;
+      let extras: { specText?: string; queryParams?: Record<string, string> } | undefined;
       if (r.body) {
         if (url.search !== "") {
           throw new ContractError("invalid_argument", "parameters go in the body", {
@@ -927,6 +951,10 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         }
       }
       let params = r.params !== undefined ? r.params(parts, query, body) : r.body ? body : query;
+      if (r.operation === "artifact.get") {
+        const texts = queryTexts(query);
+        if (texts !== undefined) extras = { ...extras, queryParams: texts };
+      }
       // An evaluation's previous etag, in `If-None-Match` (05-surfaces §14), or in the body.
       const etag = req.headers["if-none-match"];
       if (r.name === "artifact_evaluate" && typeof etag === "string") {
@@ -936,7 +964,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             param: "if_none_match",
           });
         }
-        params = { ...params, if_none_match: etag };
+        params = { ...params, if_none_match: entityTag(etag) };
       }
       const task = textHeader(req, "x-task-id", "task");
       const idempotencyKey = textHeader(req, "idempotency-key", "idempotency_key");

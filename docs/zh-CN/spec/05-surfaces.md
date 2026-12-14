@@ -892,7 +892,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/artifacts/catalog` | `artifact.catalog` | `block_type` | `saveslot.read` | 200 |
 | `GET /v1/artifacts` | `artifact.list` | `slot`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/artifacts/{id}` | `artifact.get` | `rev`、`evaluate`、`p.<名字>`（Artifact 的参数，只在 `evaluate=true` 时给，见上文）、`check`、`limit`、`cursor`（修订列表） | `saveslot.read` | 200 |
-| `POST /v1/artifacts/{id}/evaluate` | `artifact.evaluate`；带 `If-None-Match` 而没有变化时回 200 与 `{"not_modified": true, "etag": …}`，不带结果、不用 `304`（12-artifacts/03-evaluation §7）；响应 `Cache-Control: no-store` | 请求体 | `saveslot.read` | 200 |
+| `POST /v1/artifacts/{id}/evaluate` | `artifact.evaluate`；带 `If-None-Match` 而没有变化时回 200 与 `{"not_modified": true, "etag": …}`，不带结果、不用 `304`（12-artifacts/03-evaluation §7）；响应 `Cache-Control: no-store`。`If-None-Match` 写一个强实体标签，照 RFC 9110 的写法（`"<etag>"`，去掉引号），或者不带引号的 etag 本身；弱标签（`W/"…"`）、列表、`*` 答 `invalid_argument`（`malformed`，`if_none_match`），求值只精确比较一个 etag | 请求体 | `saveslot.read` | 200 |
 | `GET /v1/artifacts/{id}/health` | `artifact.health` | — | `saveslot.read` | 200 |
 | `POST /v1/artifacts` | `artifact.create` | 请求体 | `saveslot.artifact` | 200 |
 | `PATCH /v1/artifacts/{id}` | `artifact.update` | 请求体 | `saveslot.artifact` | 200 |
