@@ -3735,11 +3735,12 @@ function ownNext(error: R): Part[] | undefined {
         return t`The data is being restored and cannot be reached for now; try again later.`;
       case "importing":
         return t`The data is being imported and cannot be reached for now; try again later.`;
-      // The provider of linked tables (02 «The provider of linked tables»): none configured and too
-      // old are the deployment's to fix, not retried; not reached may be. A draft naming a provider
-      // by a wrong name is link_provider_unknown, a detail of validation_failed.
+      // The provider of linked tables (02 «The provider of linked tables»): the one needed not
+      // configured (none at all, or a registered table's gone) and too old are the deployment's to
+      // fix, not retried; not reached may be. A draft naming a provider by a wrong name is
+      // link_provider_unknown, a detail of validation_failed.
       case "linked_not_configured":
-        return t`This saveslot has no provider of linked tables configured, so linked tables cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set up.`;
+        return t`The provider of linked tables this needs is not configured on this saveslot, so the linked table cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set it up.`;
       case "linked_unsupported":
         return t`The provider of linked tables does not support this call. Trying again does not help: tell the user it is for whoever runs this saveslot to update.`;
       case "linked_unreachable":

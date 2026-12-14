@@ -129,7 +129,7 @@
   - 按名字对上的字段保留原来的字段 ID；新出现的字段分配新 ID；
   - 依赖方照「依赖方」：派生规则读到的字段没了，编译报 `still_referenced`；类型或单位变了，依赖的规则在同一份草稿里重新编译；
   - 原有字段全都还在、类型和单位都没变，表的时间类型与时间字段也没变时，这一项归 `add_table` 类别；去掉或改了任何一个字段，或时间类型、时间字段变了（它改变每次读这张表怎样取时间范围），没有类别，要确认，不看策略。
-- **重新解析**（指向不变，改动码同样是 `change_link_target`）：源头的结构变了，表还指着同一个 `target` 时，在草稿里这张表的 `link` 写 `"refresh": true`，同一个 `target` 也会再问提供方一次，结果照「改指向」对字段（按名字保留字段 ID、全都还在且类型单位没变时自动，否则要确认）；提供方给回的与现在的定义完全一样时没有改动（`no_change`）。不写 `refresh` 时，`catalog` 给出的文档原样再交仍是 `no_change`、不问提供方：Agent 常把文档原样交回，不能每次都去问提供方。写了 `refresh` 而部署没配置提供方，照常报 `unavailable`（`linked_not_configured`）。`refresh` 只在这一份草稿里起作用，不进编译结果，`catalog` 也不给出它。
+- **重新解析**（指向不变，改动码同样是 `change_link_target`）：源头的结构变了，表还指着同一个 `target` 时，在草稿里这张表的 `link` 写 `"refresh": true`，同一个 `target` 也会再问提供方一次，结果照「改指向」对字段（按名字保留字段 ID、全都还在且类型单位没变时自动，否则要确认）；提供方给回的与现在的定义完全一样时没有改动（`no_change`）。不写 `refresh` 时，`catalog` 给出的文档原样再交仍是 `no_change`、不问提供方：Agent 常把文档原样交回，不能每次都去问提供方。写了 `refresh` 而部署没配置提供方，或这张表的提供方不再配置，照常报 `unavailable`（`linked_not_configured`）。`refresh` 只在这一份草稿里起作用，不进编译结果，`catalog` 也不给出它。
 - **改表的说明、别名**：照别的表（`change_description`、`change_aliases`，类别 `description`，自动生效）：它们是写草稿的一方加的元数据，不碰提供方，改了也不放宽任何访问。
 - **改名、改种类这一版没有**：按 `id` 给外部只读表改名，把别的表改成外部只读表或反过来，报 `not_in_this_version`，`param` 指到 `name` 或 `kind`；要换名字就删了重加。
 - **别的改动整份拒绝**：改它的 `time`、`fields`（含字段的说明与别名），或给它写 `external_key`、`entity_key`、`duplicate_keys`、`together`、`ref`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。`catalog` 给出的完整文档原样再提交，外部只读表上照抄的 `time`、`fields` 不算改动（`no_change`）；照抄时字段的说明或别名与 `catalog` 给出的不一样，同样报 `linked_structure`。别的表的 `ref` 字段不能指向它（`key_not_applicable`，`path` 指到 `ref/table`，与指向派生表相同）：它的行没有稳定的身份。
