@@ -125,4 +125,9 @@ export { premiseFanInLimitForTests } from "./write/premises.ts";
 export { BLOCKS_OF_EVENTS_SQL, rowEvents } from "./write/reads.ts";
 export { operationEvents } from "./write/receipt.ts";
 export { resolveInTx, revertEntriesOf } from "./write/resolve.ts";
+export {
+  type AsGivenCheck,
+  asGivenDiffers,
+  checkRowsAsGiven,
+} from "./write/row-as-given.fixture.ts";
 export { judgeAsWrittenForTests, rowRecords } from "./write/row-replay.ts";

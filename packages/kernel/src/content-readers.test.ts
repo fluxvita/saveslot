@@ -80,6 +80,9 @@ const PENDING_REPLAYS: readonly string[] = [
   // leaves, as `apply` stores it; the replay of the row as a deletion's plan replays it for the
   // state before it, every contribution, those pending deletions list included.
   "kernel/src/write/row-replay.ts rowRecords",
+  // Tests only: the rows deletion events list, read as the log last gave them, against storage;
+  // the open items' candidates as the write path's item layer reads them, listed blocks included.
+  "kernel/src/write/row-as-given.fixture.ts checkRowsAsGiven",
   // The case that the option reads what the write path does not.
   "store-pglite/src/pending-reads.test.ts the row's log as the write path reads it (rowEvents) has no pending value; a deletion's replay, asking, has it",
 ];

@@ -54,6 +54,7 @@ import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { expectAsGiven } from "./testing/as-given.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 600_000;
@@ -126,7 +127,10 @@ let lastTarget: string | undefined;
 const wr = (params: unknown, actor: string = U): Promise<Any> => {
   const op = (params as Any)?.ops?.[0];
   lastTarget = op?.entity ?? op?.row;
-  return write(cur, ctx(actor), params);
+  return write(cur, ctx(actor), params).then(async (r) => {
+    await expectAsGiven(cur, "after a write");
+    return r;
+  });
 };
 const rows = async (q: string, params: unknown[] = []) =>
   (await cur.read((tx: ReadTx) => tx.query(q, params as never))).rows as Record<string, unknown>[];
@@ -142,10 +146,15 @@ let handles = 0;
 const deleteSaid = async (text: string): Promise<Any> => {
   const { binding } = (await previewDeletion(cur, { sources: [await sourceId(text)] })) as Any;
   if (binding === undefined) throw Object.assign(new Error("no binding"), { code: "no_binding" });
-  return confirmDeletion(cur, anchor, ctx(), { binding, handle: `dc_${++handles}` });
+  const d = await confirmDeletion(cur, anchor, ctx(), { binding, handle: `dc_${++handles}` });
+  await expectAsGiven(cur, "after a confirmation");
+  return d;
 };
-const execute = (id: string) =>
-  executeDeletion(cur, anchor, { tenant: TENANT as never, id, now: now() });
+const execute = async (id: string) => {
+  const r = await executeDeletion(cur, anchor, { tenant: TENANT as never, id, now: now() });
+  await expectAsGiven(cur, "after an execution");
+  return r;
+};
 
 /** An empty storage with the slot. */
 async function fresh() {
