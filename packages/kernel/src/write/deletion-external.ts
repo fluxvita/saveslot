@@ -138,6 +138,7 @@ async function refuseMissed(tx: ReadTx, seq: number, param: string): Promise<nev
     "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
     {
       reason: "not_implemented",
+      kind: "executed_deletion_on_row",
       param: `${param}/ver`,
       ...(typeof deletion === "string" ? { deletions: [deletion] } : {}),
     },

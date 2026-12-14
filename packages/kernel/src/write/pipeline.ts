@@ -79,6 +79,7 @@ import {
   revertScope,
   scopeOf,
   seenOf,
+  stateCellsByGiver,
   stateFromRecord,
   syncOutcome,
   syncValues,
@@ -1431,22 +1432,21 @@ async function restatedByPending(
 }
 
 /**
- * An event or timeless row a carried-out deletion touched, read as written: each existence item's
- * status as the source table holds it. The deletion's replay may have judged a revoke again (put a
- * candidate in effect, or took one out of effect), which the row as written does not say; the write
- * meets the row as it is stored, so an ordinary write to a row so revoked is `revoked` (04-contract
+ * A row or entity a carried-out deletion touched, read as written: each existence item's status as
+ * the source table holds it. The deletion's replay may have judged a revoke again (put a candidate
+ * in effect, or took one out of effect), which the row as written does not say; the write meets
+ * the row as it is stored, so an ordinary write to a row so revoked is `revoked` (04-contract
  * `revoked`), and across an execution the answer does not become wider than it was while the
- * deletion was pending (07-scope-v1 §3.4). Statuses only, which no deletion lists; a state table's
- * existence is its intervals, which are not taken here.
+ * deletion was pending (07-scope-v1 §3.4). Statuses only, which no deletion lists. On a state
+ * table, what the statuses do not carry (an interval a deletion restated, a value another source
+ * still gives) is held to the version table by `asStored`.
  */
 async function existenceAsStored(
   tx: ReadTx,
-  ctx: RowContext,
   id: string,
   asWritten: readonly StoredEvent[],
   records: readonly OpRecord[],
 ): Promise<readonly OpRecord[]> {
-  if (ctx.shape.kind === "state") return records;
   if (
     !(await executedTouching(
       tx,
@@ -1476,6 +1476,95 @@ async function existenceAsStored(
     });
     return changed ? ({ ...r, items } as OpRecord) : r;
   });
+}
+
+/** A stored instant or date column as the event format writes it. */
+const columnText = (col: string, instant: boolean) =>
+  instant ? `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` : `${col}::text`;
+
+/** Cells as `[field, from, to, what]`, sorted, the adjacent ones holding the same joined. */
+function joinedCells(cells: readonly (readonly string[])[]): string[] {
+  const sorted = [...cells].sort((a, b) =>
+    a[0] !== b[0]
+      ? (a[0] as string) < (b[0] as string)
+        ? -1
+        : 1
+      : a[1] === b[1]
+        ? 0
+        : (a[1] as string) < (b[1] as string)
+          ? -1
+          : 1,
+  );
+  const out: string[][] = [];
+  for (const c of sorted) {
+    const last = out.at(-1);
+    if (last !== undefined && last[0] === c[0] && last[3] === c[3] && last[2] === c[1])
+      last[2] = c[2] as string;
+    else out.push([...c]);
+  }
+  return out.map((c) => JSON.stringify(c));
+}
+
+/**
+ * An entity of a state table a carried-out deletion touched, read as written (its existence items'
+ * statuses as stored): the cells its state gives, by field, stretch and giver, are those the
+ * version table holds open for it. Where they differ (a deletion restated an interval, or a value
+ * another source still gives the row as written no longer holds), the write is not judged:
+ * `not_implemented` (`executed_deletion_on_row`), read as written being what this version has, and
+ * across an execution an answer may only become more conservative (07-scope-v1 §3.4).
+ */
+async function asStored(
+  tx: ReadTx,
+  work: RowWork,
+  verTable: string,
+  instant: boolean,
+  param: string,
+): Promise<void> {
+  if (!work.state.isState || work.events.length === 0) return;
+  if (
+    !(await executedTouching(
+      tx,
+      work.events.map((e) => e.header.seq as number),
+    ))
+  )
+    return;
+  const id = ("row" in work.ctx.target ? work.ctx.target.row : work.ctx.target.entity) as string;
+  const stored = await tx.query<{
+    field_id: string;
+    valid_from: string | null;
+    valid_to: string | null;
+    src_event: unknown;
+    src_field: string | null;
+    src_k: number | null;
+    no_value: boolean | null;
+  }>(
+    `SELECT field_id, ${columnText("valid_from", instant)} AS valid_from,
+       ${columnText("valid_to", instant)} AS valid_to, src_event, src_field, src_k, no_value
+     FROM "${verTable}" WHERE row_id = $1 AND rec_to IS NULL`,
+    [id],
+  );
+  const held = joinedCells(
+    stored.rows.map((c) => {
+      const giver =
+        c.src_event === null ? undefined : `${Number(c.src_event)}/${c.src_field}/${c.src_k}`;
+      const what =
+        c.field_id === "existence"
+          ? `gap ${giver}`
+          : giver === undefined
+            ? "empty"
+            : c.no_value === true
+              ? `no_value ${giver}`
+              : `value ${giver}`;
+      return [c.field_id, c.valid_from ?? "", c.valid_to ?? "", what];
+    }),
+  );
+  const read = joinedCells(stateCellsByGiver(work.state));
+  if (JSON.stringify(held) === JSON.stringify(read)) return;
+  throw new WriteError(
+    "internal",
+    "a write to an entity a carried-out deletion touched, which read as written differs from its stored versions, is not implemented",
+    { reason: "not_implemented", kind: "executed_deletion_on_row", param },
+  );
 }
 
 export async function loadRow(tx: Tx, given: RowContext, param: string): Promise<RowWork> {
@@ -1572,7 +1661,7 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
       ctx.table,
       id,
       replayed?.records ??
-        (await existenceAsStored(tx, ctx, id, asWritten, decodeRecords(ctx, asWritten))),
+        (await existenceAsStored(tx, id, asWritten, decodeRecords(ctx, asWritten))),
     ),
   );
   // The replay's first creation and the register of first creations agree (03-deletion
@@ -2910,6 +2999,10 @@ async function writeIn(
     // row or entity. An undo does no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
     const judgesMissed =
       !isNew && !work.createdHere && external === undefined && o.kind !== "undo" && !seenCurrent;
+    // Once the version seen is settled (a request without a read still asked to read first), an
+    // entity a carried-out deletion touched is judged only where it reads as stored (`asStored`).
+    if (!isNew && !work.createdHere)
+      await asStored(tx, work, verTable, granularity === "instant", param);
     // A version seen before a deletion confirmation or cancellation that changed the row or entity,
     // one of whose deletions has been carried out: the state before such an event can no longer be
     // read where its record time was erased, and judging it as L after the execution is not in this
@@ -2933,6 +3026,7 @@ async function writeIn(
           "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
           {
             reason: "not_implemented",
+            kind: "executed_deletion_on_row",
             param: `${param}/ver`,
             deletions: ids,
           },
