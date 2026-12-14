@@ -3532,6 +3532,56 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  it.runIf(isState)(
+    "a deletion of the entity cancelled, a stale write of a field empty on both sides of it: applied, the round trip no change of the field (fixed sample)",
+    async () => {
+      // #10 f2 1 from 10-01; #20 f3 1 from 11-01; #30 undoes #20. Deleting #10's source takes the
+      // entity away (only its existence recorded); the cancellation brings it back, recording f3
+      // with no value over 10-01..11-01. A write of f3 over 10-01..11-01 with #10's version: before
+      // and after the cancellation f3 has no value there, the entity absent or the field empty,
+      // the same value of the field unit (09-references «Conflict criteria», "The interval of L":
+      // a change of existence is the existence unit's). Applied, as the reference evaluator has it.
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S6"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: { f3: { value: "1", sources: ["S4"], explicit: false } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "undo",
+            op: 30,
+            event: 31,
+            target: 20,
+            includeLater: false,
+            seen: 20,
+            acknowledge: ["overwrite"],
+          },
+        ] as unknown as Op[],
+        [] as never,
+        [1602619664],
+        0,
+        [{ ver: 0, fields: ["f3"], value: "1", from: "2026-10-01", to: "2026-11-01" }],
+      );
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 10, results: { f3: ["applied"] } },
+      ]);
+    },
+  );
+
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     const stats = () => {
       if (process.env["DELETE_LOG_STATS"])
