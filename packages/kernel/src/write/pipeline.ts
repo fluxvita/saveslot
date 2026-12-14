@@ -1528,6 +1528,19 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
       { reason: "inconsistent" },
     );
   }
+  // Gone now with its first creation still there (a revoke the replay puts in effect), and there
+  // with every pending deletion taken out: removed whole by them, refused as above, naming them
+  // (03-deletion «Cancelling a deletion and the grace period»; the reference evaluator refuses it
+  // alike).
+  if (replayed !== undefined && origin === ctx.table && !view(state).exists) {
+    const touched = (await readPendingTargets(tx)).on(ctx.table, id);
+    if (touched !== undefined && (await existsWithoutPending(tx, ctx)))
+      throw new WriteError("not_found", "no such row or entity", {
+        reason: "row" in ctx.target ? "row" : "entity",
+        param,
+        deletions: [...touched.deletions],
+      });
+  }
   const events = replayed?.own ?? asWritten;
   const open = await openItemsOn(tx, ctx.table, id);
   const items = withProposals(
