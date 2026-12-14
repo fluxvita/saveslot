@@ -3543,10 +3543,6 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     // The counts are of the random examples only: what the fixed samples above counted is cleared.
     for (const k of Object.keys(seen)) seen[k as keyof typeof seen] = 0;
     for (const k of Object.keys(refused)) delete refused[k];
-    // The counts are shared with the fixed samples of this table, which run first: the guards
-    // below count the property's own samples, from here.
-    const start = { ...seen };
-    const own = (k: keyof typeof seen) => (seen[k] as number) - (start[k] as number);
     try {
       await fc.assert(
         fc.asyncProperty(
@@ -3580,15 +3576,15 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       itemRefsMissing: 0,
       counts,
     });
-    expect({ compared: own("compared") >= Math.ceil(RUNS / 4), counts }).toEqual({
+    expect({ compared: seen.compared >= Math.ceil(RUNS / 4), counts }).toEqual({
       compared: true,
       counts,
     });
     // The comparison after a deletion carried out, on both tables: at the default 60 runs, 29 to 47
     // samples on five seeds, 7 to 18 of them with another deletion pending at the export.
     expect({
-      replayed: own("replayedAsLive") >= Math.ceil(RUNS / 4),
-      withPending: RUNS < 60 || own("replayedWithPending") >= Math.ceil(RUNS / 20),
+      replayed: seen.replayedAsLive >= Math.ceil(RUNS / 4),
+      withPending: RUNS < 60 || seen.replayedWithPending >= Math.ceil(RUNS / 20),
       counts,
     }).toEqual({ replayed: true, withPending: true, counts });
     // The stale writes reached, by what they came to (random examples only). Each guard is the least
@@ -3603,7 +3599,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         : { stale: 17, staleCandidate: 12, staleApplied: 4, staleRevoke: 7 };
       expect({
         short: Object.entries(least)
-          .filter(([k, n]) => own(k as keyof typeof seen) < n)
+          .filter(([k, n]) => seen[k as keyof typeof seen] < n)
           .map(([k]) => k),
         seed: SEED,
         counts,
