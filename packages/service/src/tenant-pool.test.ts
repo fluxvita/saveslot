@@ -1976,4 +1976,54 @@ describe("the clean-up of expired Artifact idempotency records (02-architecture 
     },
     T,
   );
+
+  it(
+    "a tenant closed while the hourly run waits for it is left closed: nothing opened, nothing run",
+    async () => {
+      const e = await tenantOf(owner());
+      const p = pool(60_000, { now: () => EARLY });
+      await p.use(e.id, (t) => put(t.store, [PAST]));
+      const openings = opened.get(databaseOf(e.id)) ?? 0;
+      // The run takes the tenant as open, then waits (reading the directory) while an exclusive
+      // closes it and holds it.
+      let release: (() => void) | undefined;
+      const run = p.cleanUpArtifactRequests(NOW);
+      const held = p.exclusive(e.id, () => new Promise<void>((r) => (release = r)));
+      await until(() => release !== undefined);
+      release?.();
+      await held;
+      await run;
+      expect(openCount(p)).toBe(0);
+      expect(opened.get(databaseOf(e.id)) ?? 0).toBe(openings);
+      // Not cleaned up then: the next opening does it (at EARLY nothing has expired yet).
+      expect(await p.use(e.id, (t) => left(t.store))).toEqual(["r:k0"]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "an import or a restore holding the tenant: skipped, not told as a failure",
+    async () => {
+      const e = await tenantOf(owner());
+      const told: unknown[] = [];
+      const p = pool(60_000, {
+        now: () => EARLY,
+        onRequestsCleanupFailed: (_t, err) => told.push(err),
+      });
+      await p.use(e.id, (t) => put(t.store, [PAST]));
+      let release: (() => void) | undefined;
+      const run = p.cleanUpArtifactRequests(NOW);
+      const held = p.exclusive(e.id, () => new Promise<void>((r) => (release = r)), {
+        refuse: "importing",
+      });
+      await run;
+      await until(() => release !== undefined);
+      release?.();
+      await held;
+      expect(told).toEqual([]);
+      await p.closeAll();
+    },
+    T,
+  );
 });

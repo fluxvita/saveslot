@@ -11,11 +11,13 @@ import { Agent, request } from "node:http";
 import { join } from "node:path";
 import {
   ACCOUNTS_FORMAT,
+  APP_SCHEMA,
   addLocalUser,
   CALL_RECORD_FIELDS,
   CLIENT_FETCH_BOUNDS,
   CONTROL_FORMAT,
   CursorKeys,
+  DEFAULT_APP_ROLE,
   type DiscardDatabase,
   databaseOf,
   HandleKeyFileError,
@@ -34,6 +36,7 @@ import {
   type TenantPoolOptions,
   tokenHash,
   type UserId,
+  withAppStorage,
   writeUserSession,
 } from "@fluxvita/saveslot-service";
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
@@ -6330,6 +6333,75 @@ describe("runServer: the scan for deletions that fell due", () => {
         ]);
         expect(await states()).toEqual(["pending"]);
         expect((await send(s, { path: "/health" })).status).toBe(200);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+});
+
+// The hourly clean-up of expired Artifact idempotency records in the tenants open (02-architecture
+// §8 «Application-layer storage»), its interval shortened: `testing.requestsCleanupMs`, the
+// server's clock deciding what has expired.
+describe("runServer: the clean-up of expired Artifact idempotency records", () => {
+  it(
+    "deletes a record once the server's clock passes its expiry, in a tenant open",
+    async () => {
+      const c = await controlDb();
+      const t = tenants();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+        control: c.cp as ServerControlPlane,
+        backend: t.backend,
+        name: "robin",
+        password: "correct horse battery",
+        cell: CELL,
+        cells: new Set([CELL]),
+        now: NOW,
+      });
+      const session = await sessionFor(c.store, user);
+      const clock = { at: NOW };
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: t.backend,
+        now: () => clock.at,
+        warn: () => {},
+        testing: { requestsCleanupMs: 50 },
+      });
+      try {
+        // A request opens the tenant; its storage is the one opened last.
+        const r = await httpDriver(() => s.address)(session, "schema_draft", { document: LEDGER });
+        if (!("result" in r)) throw new Error(JSON.stringify(r.error));
+        const store = t.opened.at(-1);
+        if (store === undefined) throw new Error("no tenant opened");
+        const EXPIRES = "2026-11-22T08:00:00.000Z";
+        await store.write((tx) =>
+          withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+            a.query(
+              `INSERT INTO ${APP_SCHEMA}.artifact_requests VALUES ($1, 'r:k', 'h', $2, $3, 1, '1.0', NULL)`,
+              [user, EXPIRES, `ar_${"A".repeat(16)}`],
+            ),
+          ),
+        );
+        const left = async () =>
+          (
+            await store.read((tx) =>
+              withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+                a.query(`SELECT 1 FROM ${APP_SCHEMA}.artifact_requests`),
+              ),
+            )
+          ).rows.length;
+        // Not yet expired: several runs leave it.
+        await new Promise((r) => setTimeout(r, 300));
+        expect(await left()).toBe(1);
+        clock.at = EXPIRES;
+        for (let i = 0; i < 100 && (await left()) > 0; i++)
+          await new Promise((r) => setTimeout(r, 50));
+        expect(await left()).toBe(0);
       } finally {
         await s.close();
       }

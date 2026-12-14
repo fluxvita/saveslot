@@ -797,11 +797,14 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // (12-artifacts/04-lifecycle §2: the database replaced by an earlier one unnoticed).
       onArtifactDeletedAgain: (tenant, artifact) =>
         warn("artifact_deleted_again", { tenant, artifact }),
-      onRequestsCleanupFailed: (tenant, e) =>
+      // The error's code, or its name when it has none (02-architecture §9), as local mode logs it.
+      onRequestsCleanupFailed: (tenant, e) => {
+        const code = (e as { code?: unknown } | null)?.code;
         warn("artifact_requests_cleanup_failed", {
           tenant,
-          error: (e as Error)?.name ?? "unknown",
-        }),
+          code: typeof code === "string" ? code : e instanceof Error ? e.name : "unknown",
+        });
+      },
       onAppStorage: (tenant, app) =>
         warn("app_storage_layer", {
           tenant,

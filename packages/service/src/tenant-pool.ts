@@ -975,7 +975,11 @@ export class TenantPool {
           { background: true },
         );
       } catch (e) {
-        if ((e as { code?: unknown } | null)?.code === "pool_closed") return;
+        const code = (e as { code?: unknown } | null)?.code;
+        if (code === "pool_closed") return;
+        // An import or a restore holding the tenant: its own opening after it cleans up.
+        if (e instanceof TenantPoolError && (code === "importing" || code === "restoring"))
+          continue;
         this.#requestsCleanupFailed(tenant, e);
       }
     }

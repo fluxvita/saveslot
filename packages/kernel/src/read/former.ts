@@ -47,7 +47,7 @@ export async function switchedVersionAt(
   const at = await tx.query<{ body: string | null }>(
     `SELECT c.body FROM schema_versions v
      JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     WHERE v.slot_id = $1 AND v.sv = $2 AND v.state IN ('current', 'retired')`,
+     WHERE v.slot_id = $1 AND v.sv = $2 AND v.state IN ('current', 'retired') AND c.body IS NOT NULL`,
     [slot, sv],
   );
   const body = at.rows[0]?.body;
@@ -55,12 +55,14 @@ export async function switchedVersionAt(
   const r = await tx.query<{ body: string | null }>(
     `SELECT c.body FROM schema_versions v
      JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     WHERE v.slot_id = $1 AND v.sv < $2 AND v.state = 'retired'
+     WHERE v.slot_id = $1 AND v.sv < $2 AND v.state = 'retired' AND c.body IS NOT NULL
      ORDER BY v.sv DESC LIMIT ${FORMER_VERSIONS}`,
     [slot, sv],
   );
   return {
     compiled: JSON.parse(body) as CompiledSchema,
+    // Bodies are not null here (the query leaves those out before it counts, as formerVersions
+    // skips them before it counts).
     former: r.rows.flatMap((x) => (x.body === null ? [] : [JSON.parse(x.body) as CompiledSchema])),
   };
 }
