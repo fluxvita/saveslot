@@ -515,11 +515,13 @@ describe("a later page pushed down", () => {
   );
 
   /** A stand-in event of the type, the latest operation (a head event: `op` = `seq`). */
+  // In the slot of the tables paged, as a deletion's events carry it (ops/deletion-execute.ts).
   const standIn = (type: string) =>
     s.store.write((tx) =>
       tx.query(
-        `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op)
-         SELECT max(seq) + 1, '{}', 'h', $1, 'system', '2026-11-15T03:59:00.000Z', max(seq) + 1
+        `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op, slot)
+         SELECT max(seq) + 1, '{}', 'h', $1, 'system', '2026-11-15T03:59:00.000Z', max(seq) + 1,
+           (SELECT slot FROM log_events WHERE type = 'schema.switched' ORDER BY seq LIMIT 1)
          FROM log_events`,
         [type],
       ),
