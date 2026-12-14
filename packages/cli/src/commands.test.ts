@@ -483,9 +483,17 @@ describe("the channels (06 §4.7)", () => {
               {
                 table: "activities",
                 target: "strava.activities",
+                link: { provider: "channels", target: "strava.activities" },
                 time: { type: "event", field: "start" },
                 structure_version: "3",
                 fields: [{ name: "distance", type: "quantity", unit: "km", description: "d" }],
+              },
+              // Without a ready-made link: the target alone.
+              {
+                table: "laps",
+                target: "strava.laps",
+                time: { type: "none" },
+                structure_version: "1",
               },
             ],
           })
@@ -500,8 +508,20 @@ describe("the channels (06 §4.7)", () => {
     expect(list.out).toContain("not connected");
     const tables = await cli(["channel", "tables", "strava"]);
     expect(tables.code).toBe(0);
-    expect(tables.out).toContain("1 table");
+    expect(tables.out).toContain("2 tables");
     expect(tables.out).toContain("structure version");
+    // The link ready made, as a draft's linked table copies it, as MCP channel_tables writes it
+    // (05 §6): the provider's name is the deployment's, outside the boundary; the target inside.
+    const u = (x: string) => `<untrusted-data-[0-9a-f]+>${x}</untrusted-data-[0-9a-f]+>`;
+    expect(tables.out).toMatch(
+      new RegExp(
+        `^${u("activities")} · link \\{"provider": "channels", "target": "${u("strava\\.activities")}"\\} · event table on `,
+        "m",
+      ),
+    );
+    expect(tables.out).toMatch(
+      new RegExp(`^${u("laps")} · target ${u("strava\\.laps")} · no time field`, "m"),
+    );
     expect(seen.map((x) => x.url)).toEqual(["/v1/channels", "/v1/channels/strava/tables"]);
     expect((await cli(["channel", "tables"])).code).toBe(2);
   });
