@@ -351,3 +351,72 @@ it(
   },
   T,
 );
+
+it(
+  "the same amount, the place never given: a write of the place, empty as stored and as read, is refused where only whether the amount has a value differs",
+  async () => {
+    const { w, del, execute } = await setup(BUDGETS);
+    const w2 = (ops: unknown[], text: string): Promise<Any> =>
+      write(
+        s.store,
+        createOpsContext({
+          tenant: TENANT,
+          actor: U2,
+          trigger: null,
+          task: "w",
+          visibility: { kind: "all" },
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now: `2026-11-10T08:${String(++minute).padStart(2, "0")}:00.000Z`,
+          confirmation: null,
+        }),
+        { sv: 1, evidence: [{ kind: "user_message", text }], ops },
+      );
+    const r0 = await w(
+      [{ intent: "insert", table: "budgets", valid_from: "2026-11-01", set: { amount: "12" } }],
+      "step 0: the first, 12",
+    );
+    const entity = r0.ops[0].target.entity as string;
+    await w2(
+      [
+        {
+          intent: "update",
+          table: "budgets",
+          entity,
+          ver: r0.ops[0].ver,
+          valid_from: "2026-11-01",
+          set: { amount: "12" },
+          evidence_by_field: { amount: [0] },
+        },
+      ],
+      "step 1: the amount is indeed 12",
+    );
+    const d = await del("step 0: the first, 12");
+    await execute(d);
+    const currentVerSync = await currentVer();
+    // The place is empty both as stored and as read as written; the amount, which decides whether
+    // the entity has a value, is stored from 11-01 and read as written has none there. The check of
+    // intervals without a value would read it wrong: not judged.
+    const e = await thrown(() =>
+      w(
+        [
+          {
+            intent: "update",
+            table: "budgets",
+            entity,
+            ver: currentVerSync,
+            valid_from: "2026-11-01",
+            set: { place: "probed" },
+          },
+        ],
+        "a probe",
+      ),
+    );
+    expect(answer(e)).toEqual({
+      code: "internal",
+      kind: "executed_deletion_on_row",
+      reason: "not_implemented",
+    });
+  },
+  T,
+);

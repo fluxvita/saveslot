@@ -1295,6 +1295,65 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
 
 describe("a counterexample, as a fixed case", () => {
   it(
+    "a state entity a carried-out deletion touched: a write is refused only where what it reads differs from the version table, else judged as before the execution",
+    async () => {
+      // Two histories whose entity, read as written after the execution, differs from its version
+      // table over the whole stretch from 11-01: in the first, in the value of the amount (stored
+      // "v3", the update the replay put in effect; read as written "12"); in the second, in whether
+      // the place has a value (stored, by a corroboration; read as written, none). A write at c,
+      // the confirmation, of the field that differs is refused `not_implemented`
+      // (`executed_deletion_on_row`): what it reads of the field is not what is stored. One of the
+      // other field is judged, the same answer as before the execution: the field it gives and
+      // whether the entity has a value read the same (07-scope-v1 §3.4).
+      const cases: [Step[], number, string, string][] = [
+        [
+          [
+            { k: "update", field: 1, stale: 1, by: 0 },
+            { k: "update", field: 0, stale: null, by: 0 },
+            { k: "update", field: 0, stale: 4, by: 0 },
+            { k: "update", field: 0, stale: 0, by: 0 },
+          ],
+          2,
+          "amount",
+          "place",
+        ],
+        [
+          [
+            { k: "update", field: 0, stale: null, by: 1 },
+            { k: "corroborate", field: 0, by: 1 },
+            { k: "corroborate", field: 1, by: 0 },
+            { k: "undo", by: 1 },
+          ],
+          0,
+          "place",
+          "amount",
+        ],
+      ];
+      for (const [steps, deleted, differs, same] of cases) {
+        const at = async (carry: boolean) => {
+          await fresh();
+          const a = await history("state", steps);
+          const d = await deleteSaid((a.done[deleted] as Done).text);
+          if (carry) await execute(d.deletion.id);
+          const c = `v${d.seq}.0`;
+          return { differs: await writeWith(a, c, differs), same: await writeWith(a, c, same) };
+        };
+        const before = await at(false);
+        const after = await at(true);
+        expect({
+          differs: [after.differs.error, after.differs.reason, after.differs.storedDiffers],
+          same: after.same,
+          judgedBefore: [before.differs.error, before.same.error],
+        }).toEqual({
+          differs: ["internal", "not_implemented", true],
+          same: before.same,
+          judgedBefore: [undefined, undefined],
+        });
+      }
+    },
+    T,
+  );
+  it(
     "a state entity with two overlapping stretches: both c a version before and after, another row's operation inside them not",
     async () => {
       // An entity inserted (step 0), then two updates (steps 1 and 2); a write to the other row; D1

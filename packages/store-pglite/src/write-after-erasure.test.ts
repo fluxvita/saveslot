@@ -1515,6 +1515,7 @@ describe("a write that missed a deletion carried out: what the refusal names, an
         code: "internal",
         detail: {
           reason: "not_implemented",
+          kind: "executed_deletion_on_row",
           param: "ops/1/ver",
           deletions: [d1.deletion.id, d2.deletion.id],
         },
