@@ -121,7 +121,13 @@ const ctx = (actor: string = U) =>
   });
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
-const wr = (params: unknown, actor: string = U): Promise<Any> => write(cur, ctx(actor), params);
+/** The row or entity the latest write sent names (`answer` reads its version table). */
+let lastTarget: string | undefined;
+const wr = (params: unknown, actor: string = U): Promise<Any> => {
+  const op = (params as Any)?.ops?.[0];
+  lastTarget = op?.entity ?? op?.row;
+  return write(cur, ctx(actor), params);
+};
 const rows = async (q: string, params: unknown[] = []) =>
   (await cur.read((tx: ReadTx) => tx.query(q, params as never))).rows as Record<string, unknown>[];
 const sourceId = async (text: string) =>
@@ -209,6 +215,10 @@ async function answer(p: () => Promise<Any>): Promise<Any> {
     // (not enumerable: left out of its JSON).
     if (x.detail?.kind === "executed_deletion_on_row")
       Object.defineProperty(out, "kind", { value: x.detail.kind });
+    // The refusal the execution adds on a state entity whose cells, read as written, differ from
+    // the version table's (01-objects «版本标记 `ver`», 07-scope-v1 §3.4).
+    if (String(x.message ?? "").includes("differs from its stored versions"))
+      Object.defineProperty(out, "storedDiffers", { value: true });
     if (
       x.detail?.reason === "not_implemented" &&
       String(x.detail?.param ?? "").endsWith("/ver") &&
@@ -217,8 +227,47 @@ async function answer(p: () => Promise<Any>): Promise<Any> {
       Object.defineProperty(out, "seenBefore", { value: x.detail.deletions as string[] });
     if (x.code === "not_found" && Array.isArray(x.detail?.deletions))
       Object.defineProperty(out, "goneWith", { value: x.detail.deletions as string[] });
+    // A required field refused for want of a value: whether the version table holds none there
+    // indeed, for the row the write named.
+    if (x.code === "validation_failed" && x.detail?.reason === "write")
+      Object.defineProperty(out, "storedGap", { value: await storedGap(x.detail.details ?? []) });
     return out;
   }
+}
+
+/**
+ * Whether the version table holds no value, for the row or entity the latest write named, of each
+ * field a write's `validation_failed` names over the stretch it names (the stored state, not the
+ * row as the kernel read it).
+ */
+async function storedGap(details: readonly Any[]): Promise<boolean> {
+  if (lastTarget === undefined || details.length === 0) return false;
+  const ver = (
+    await rows(
+      "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 't\\_%\\_\\_ver'",
+    )
+  ).map((r) => r["table_name"] as string);
+  if (ver.length !== 1) return false;
+  for (const d of details) {
+    const t = Object.values(TABLES).find((x) => String(d.table).endsWith(`.${x.name}`));
+    const i = t?.fields.findIndex((f) => f.name === d.field) ?? -1;
+    if (t === undefined || i < 0) return false;
+    const from = d.valid?.valid_from ?? null;
+    const to = d.valid?.valid_to ?? null;
+    const state = t.time.type === "state";
+    const held = await rows(
+      `SELECT 1 FROM "${ver[0]}" WHERE row_id = $1 AND rec_to IS NULL AND field_id = $2
+         AND src_event IS NOT NULL AND no_value IS NOT TRUE${
+           state
+             ? ` AND ($3::date IS NULL OR valid_to IS NULL OR valid_to > $3::date)
+                 AND ($4::date IS NULL OR valid_from < $4::date)`
+             : ""
+         }`,
+      state ? [lastTarget, `f${i + 1}`, from, to] : [lastTarget, `f${i + 1}`],
+    );
+    if (held.length > 0) return false;
+  }
+  return true;
 }
 
 // ---- histories ----
@@ -574,6 +623,8 @@ const seen = {
   refusedSeenBefore: 0,
   /** Judged before the execution, refused by the request's check after it (see there). */
   revalidatedAfterExecution: 0,
+  /** Answers judged before the execution and refused after it, the entity differing from its cells. */
+  storedDiffers: 0,
   /**
    * Writes `not_found` naming the pending deletions before the execution (the row gone with them,
    * there without them), judged after it: outside the property (see there).
@@ -632,6 +683,14 @@ const opOf = (v: string) => Number(/^v(\d+)\./.exec(v)?.[1]);
  * two answers differ by design. The run before the execution is a separate history, its deletion
  * IDs not the same: every deletion of the sample is carried out in the other (`executed`).
  */
+/**
+ * Judged before the execution, refused after it because the state entity read as written gives
+ * other cells than the version table holds (the third refusal the execution adds: 01-objects
+ * «版本标记 `ver`»; 07-scope-v1 §3.4): more conservative, and on a state table only.
+ */
+const storedDiffers = (kind: Kind, x: Any, y: Any) =>
+  kind === "state" && !isErr(x) && x?.thrown === undefined && y?.storedDiffers === true;
+
 const goneThenJudged = (x: Any, y: Any, executed: number) =>
   Array.isArray(x?.goneWith) &&
   (x.goneWith as string[]).length <= executed &&
@@ -885,14 +944,16 @@ async function check({ kind, steps, deleted, post }: Sample) {
     if (bothRead) seen.afterCCompared++;
     if (bothRead && goneThenJudged(postBefore, postAfter, executedIds.size))
       seen.goneWhilePendingElsewhere++;
+    else if (bothRead && storedDiffers(kind, postBefore, postAfter)) seen.storedDiffers++;
     // Judged before the execution on the state the pending deletions leave, read as written after
     // it, where the check on the request may refuse a write leaving a required field without a
     // value: more conservative, never less (as for the reads above).
     else if (
       bothRead &&
-      postBefore?.error === undefined &&
+      allFields(postBefore, "applied") &&
       postAfter?.error === "validation_failed" &&
-      isErr(postAfter, "write")
+      isErr(postAfter, "write") &&
+      postAfter.storedGap === true
     )
       seen.revalidatedAfterExecution++;
     else if (bothRead && JSON.stringify(postBefore) !== JSON.stringify(postAfter))
@@ -967,7 +1028,12 @@ async function check({ kind, steps, deleted, post }: Sample) {
       // replay does not read such a row), so the check on the request may refuse a write leaving a
       // required field without a value there (`validation_failed`). A refusal after a judged
       // write: more conservative, never less.
-      if (x?.error === undefined && y?.error === "validation_failed" && isErr(y, "write")) {
+      if (
+        allFields(x, "applied") &&
+        y?.error === "validation_failed" &&
+        isErr(y, "write") &&
+        y.storedGap === true
+      ) {
         seen.revalidatedAfterExecution++;
         continue;
       }
@@ -1013,6 +1079,10 @@ async function check({ kind, steps, deleted, post }: Sample) {
         allFields(y, "applied+merged");
       if (twoShape) {
         seen.exceptionTwo++;
+        continue;
+      }
+      if (storedDiffers(kind, x, y)) {
+        seen.storedDiffers++;
         continue;
       }
       // 01-objects «版本标记 `ver`»: "the execution adds no `not_implemented` to it".
@@ -1115,12 +1185,17 @@ async function check({ kind, steps, deleted, post }: Sample) {
       seen.refusedSeenBefore++;
       continue;
     }
+    if (storedDiffers(kind, x, y)) {
+      seen.storedDiffers++;
+      continue;
+    }
     differs({ ...ctxt0, why: "fallback (own write)", actor, before: x, after: y });
   }
   seen.fallbackRead++;
   if (goneThenJudged(fbBefore.fromRead, fbAfter.fromRead, executedIds.size))
     seen.goneWhilePendingElsewhere++;
   else if (refusedSeenBefore(fbAfter.fromRead, 0)) seen.refusedSeenBefore++;
+  else if (storedDiffers(kind, fbBefore.fromRead, fbAfter.fromRead)) seen.storedDiffers++;
   else if (JSON.stringify(fbBefore.fromRead) !== JSON.stringify(fbAfter.fromRead))
     differs({
       ...ctxt0,
