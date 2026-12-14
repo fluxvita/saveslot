@@ -25,7 +25,11 @@ export interface ArtifactRegisterState {
 export interface ArtifactRegister {
   /** A tenant never written reads as empty, its count 0. */
   read(tenant: string): Promise<ArtifactRegisterState>;
-  /** Adds the entry, or replaces the one of the same Artifact. */
+  /**
+   * Adds the entry, or replaces the one of the same Artifact unless that one is `deleted`: a
+   * deletion known committed is never taken back by a later write (04-lifecycle §2: the register
+   * never deletes less than a committed deletion).
+   */
   put(tenant: string, entry: ArtifactRegisterEntry): Promise<void>;
   /** Removes the Artifact's entry; nothing when there is none. */
   remove(tenant: string, artifact: string): Promise<void>;

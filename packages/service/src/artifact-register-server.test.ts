@@ -67,6 +67,22 @@ describe("the Artifact deletion register in the control database", () => {
   );
 
   it(
+    "a deleted entry stays: a later put of the same Artifact does not replace it; an intent is replaced",
+    async () => {
+      const r = (await initControlPlane(await database())).artifactRegister;
+      await r.put(T1, { artifact: A, at: AT, state: "deleted" });
+      await r.put(T1, { artifact: A, at: "2026-12-12T09:05:00.000Z", state: "intent" });
+      await r.put(T1, { artifact: B, at: AT, state: "intent" });
+      await r.put(T1, { artifact: B, at: "2026-12-12T09:05:00.000Z", state: "intent" });
+      expect((await r.read(T1)).entries).toEqual([
+        { artifact: A, at: AT, state: "deleted" },
+        { artifact: B, at: "2026-12-12T09:05:00.000Z", state: "intent" },
+      ]);
+    },
+    T,
+  );
+
+  it(
     "the step from control format 4 adds the two tables, empty, and nothing else",
     async () => {
       const db = await database();

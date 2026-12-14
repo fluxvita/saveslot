@@ -175,6 +175,8 @@ export class FileArtifactRegister implements ArtifactRegister {
   put(tenant: string, entry: ArtifactRegisterEntry): Promise<void> {
     return this.#change(tenant, (p) => {
       const i = p.entries.findIndex((e) => e.artifact === entry.artifact);
+      // A `deleted` entry stays (./artifact-register.ts `put`).
+      if (p.entries[i]?.state === "deleted") return undefined;
       const entries = [...p.entries];
       if (i < 0) entries.push({ ...entry });
       else entries[i] = { ...entry };

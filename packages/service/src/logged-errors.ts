@@ -39,6 +39,7 @@ export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "JcsError",
   "JudgeError",
   "KeyConversionError",
+  "KeyTaken",
   "LayoutError",
   "LinkedResolutionMalformed",
   "LinkedRowShape",

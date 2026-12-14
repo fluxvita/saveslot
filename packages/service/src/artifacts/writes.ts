@@ -101,8 +101,9 @@ function requestKeyOf(ctx: OpsContext, given: unknown, content: unknown): Reques
   if (given !== undefined) {
     if (typeof given !== "string" || given.length < 1 || given.length > 128)
       throw invalid("idempotency_key");
+    // The key's hash, not the key: a record holds no text the caller wrote (02-architecture §8).
     return {
-      key: `k:${given}`,
+      key: `k:${sha256(given)}`,
       hash,
       expiresAt: new Date(Date.parse(ctx.now) + ctx.idempotency_key_window).toISOString(),
     };
@@ -176,10 +177,22 @@ async function record(
   ]);
 }
 
-/** Whether `e` is the unique constraint on the request key: another process did it first. */
+/** The request key found recorded inside the write's transaction: another call did it first. */
+class KeyTaken extends Error {
+  override readonly name = "KeyTaken";
+}
+
+/**
+ * Whether `e` is the request key taken by another call: found recorded in the transaction, or the
+ * unique constraint of `artifact_requests` (not another table's: a revision number taken is a
+ * concurrent save, answered by the `base_rev` check, never replayed).
+ */
 const raced = (e: unknown): boolean => {
-  const x = e as { code?: unknown; sqlState?: unknown } | null;
-  return x?.sqlState === "23505" || x?.code === "23505";
+  if (e instanceof KeyTaken) return true;
+  const x = e as { code?: unknown; sqlState?: unknown; constraint?: unknown } | null;
+  return (
+    (x?.sqlState === "23505" || x?.code === "23505") && x?.constraint === "artifact_requests_pkey"
+  );
 };
 
 /**
@@ -251,7 +264,10 @@ interface Trial {
   /** The log's end when the trial run began: the position its baselines are computed at. */
   readonly seq: number;
   readonly warnings: SpecWarning[];
-  /** Keeps the trial's reads, their origin naming revision `rev` (0: none was made). */
+  /**
+   * Keeps the trial's reads, their origin naming revision `rev` (0: none was made); never throws
+   * (a read not kept is logged, `trial_read_not_kept`).
+   */
   keep(rev: number): Promise<void>;
 }
 
@@ -272,12 +288,19 @@ async function trial(
   },
 ): Promise<Trial> {
   const reads: ReadEntry[] = [];
+  // Never changes the operation's answer: a failure is logged, the rest kept all the same.
   const keep = async (rev: number) => {
     for (const e of reads.splice(0))
-      await keepRead(c.tenant.store, {
-        ...e,
-        ...(e.origin !== undefined ? { origin: { ...e.origin, rev } } : {}),
-      } as ReadEntry);
+      try {
+        await keepRead(c.tenant.store, {
+          ...e,
+          ...(e.origin !== undefined ? { origin: { ...e.origin, rev } } : {}),
+        } as ReadEntry);
+      } catch (x) {
+        c.warn?.("trial_read_not_kept", {
+          code: String((x as { code?: unknown } | null)?.code ?? (x as Error)?.name ?? "error"),
+        });
+      }
   };
   const params = resolveParams(o.spec, undefined, { timezone: o.slot.timezone, at: c.ctx.now });
   if (!params.ok) throw new Error("a Spec's defaults do not resolve");
@@ -409,13 +432,14 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
       });
     // The ID before the trial run: its reads carry it (01-spec-format §6 step 3).
     const id = `ar_${randomCrockford(16)}`;
-    const t = await trial(c, s, { artifact: id, rev: 1, slot, spec });
+    // Before the trial run: what fails after it keeps its reads (with 0) in the `catch` below.
     const restores = await restoresOf(c);
+    const t = await trial(c, s, { artifact: id, rev: 1, slot, spec });
     try {
       await c.tenant.store.write((tx) =>
         withAppStorage(tx, s.role, async (a) => {
           if ((await recordOf(a, c.ctx, k)) !== undefined)
-            throw Object.assign(new Error("replay"), { code: "23505" });
+            throw new KeyTaken("the request key is recorded");
           const n = Number(
             (await a.query<{ n: string }>(`SELECT count(*) AS n FROM ${S}.artifacts`)).rows[0]?.n ??
               0,
@@ -488,7 +512,7 @@ async function revise(
     await c.tenant.store.write((tx) =>
       withAppStorage(tx, s.role, async (a) => {
         if ((await recordOf(a, c.ctx, k)) !== undefined)
-          throw Object.assign(new Error("replay"), { code: "23505" });
+          throw new KeyTaken("the request key is recorded");
         const locked = await a.query<{ rev: number | string }>(
           `SELECT rev FROM ${S}.artifacts WHERE id = $1 FOR UPDATE`,
           [found.artifact.id],
@@ -608,10 +632,13 @@ export async function artifactRestore(c: ArtifactCall): Promise<unknown> {
 
 /**
  * Deletes the Artifact and its revisions (its idempotency records stay), by the order of the deletion
- * register (04-lifecycle §2): the register's `intent` on disk first, then the transaction (the
- * row's lock, `base_rev` checked, the rows deleted, this deletion's own record written), then
- * `deleted`, then the answer. When the transaction does not commit, the entry is taken back; a
- * failure to take it back is left to the reconciliation at the next opening.
+ * register (04-lifecycle §2 «The Artifact deletion register»), in the transaction: ① the row's lock,
+ * `base_rev` checked under it; ② the register's `intent`, on disk before anything is deleted;
+ * ③ the rows deleted and this deletion's own record written; then, committed, ④ `deleted`, then the
+ * answer. A second deletion of the same Artifact waits for the lock, finds the row gone (or
+ * changed) and writes no entry, so it never touches the first one's. When the transaction does not
+ * commit after ②, the entry is taken back (only while it is still this one); a failure to take it
+ * back is left to the reconciliation at the next opening, which deletes more, never less.
  */
 export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
   const s = settingOf(c.tenant);
@@ -633,14 +660,15 @@ export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
     if (revToken(found.artifact.rev, restores) !== base) throw outdated(found.artifact, restores);
     const summary = await summaryOf(c, s, found.artifact, restores);
     const entry = { artifact: found.artifact.id, at: c.ctx.now, state: "intent" as const };
-    // ② The intent, on disk before anything is deleted.
-    await register.put(c.tenant.tenant, entry);
+    let intent = false;
+    // The transaction's work done: a failure after it is its commit's, which may have committed.
+    let done = false;
     let revisions = 0;
     try {
       revisions = await c.tenant.store.write((tx) =>
         withAppStorage(tx, s.role, async (a) => {
           if ((await recordOf(a, c.ctx, k)) !== undefined)
-            throw Object.assign(new Error("replay"), { code: "23505" });
+            throw new KeyTaken("the request key is recorded");
           // ① The row's lock, base_rev checked under it.
           const locked = await a.query<{ rev: number | string }>(
             `SELECT rev FROM ${S}.artifacts WHERE id = $1 FOR UPDATE`,
@@ -652,6 +680,11 @@ export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
             const current = await readArtifact(a, found.artifact.id);
             throw outdated(current as StoredArtifact, restores);
           }
+          // ② The intent, on disk before anything is deleted, while the lock is held: a deletion
+          // in progress holds the lock, which the reconciliation of another process's opening
+          // takes before it judges an `intent`.
+          await register.put(c.tenant.tenant, entry);
+          intent = true;
           // ③ The Artifact and its revisions (by cascade); this deletion's own record. Its other records
           // stay until their window ends: a retry of its creation is replayed, not done again.
           const n = Number(
@@ -669,16 +702,22 @@ export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
             revToken: revToken(found.artifact.rev, restores),
             revisionsDeleted: n,
           });
+          done = true;
           return n;
         }),
       );
     } catch (e) {
-      // Not committed: the intent taken back (only while it is still ours).
-      await register.correct(c.tenant.tenant, entry, undefined).catch(() => undefined);
+      // Not committed: the intent this deletion wrote taken back (only while it is still this one).
+      // A commit whose outcome is not known keeps it: the next opening's reconciliation finds the
+      // row present or gone and corrects it, deleting more, never less.
+      if (intent && !done)
+        await register.correct(c.tenant.tenant, entry, undefined).catch(() => undefined);
       throw e;
     }
-    // ④ Deleted, then the answer.
-    await register.correct(c.tenant.tenant, entry, "deleted");
+    // ④ Deleted, then the answer. The entry may have been corrected already (another process's
+    // reconciliation found the row gone): whatever it is now, the register says `deleted`.
+    if (!(await register.correct(c.tenant.tenant, entry, "deleted")))
+      await register.put(c.tenant.tenant, { ...entry, state: "deleted" });
     return { artifact: summary, revisions };
   });
 }

@@ -34,7 +34,8 @@ export function serverArtifactRegister(db: RegisterDb): ArtifactRegister {
       db.write(async (tx) => {
         await tx.query(
           `INSERT INTO anchor_artifact_deletions (tenant, artifact, at, state) VALUES ($1, $2, $3, $4)
-           ON CONFLICT (tenant, artifact) DO UPDATE SET at = EXCLUDED.at, state = EXCLUDED.state`,
+           ON CONFLICT (tenant, artifact) DO UPDATE SET at = EXCLUDED.at, state = EXCLUDED.state
+           WHERE anchor_artifact_deletions.state <> 'deleted'`,
           [tenant, entry.artifact, entry.at, entry.state],
         );
       }),

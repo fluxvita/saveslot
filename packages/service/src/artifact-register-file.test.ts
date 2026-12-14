@@ -55,6 +55,18 @@ describe("FileArtifactRegister", () => {
     expect(await new FileArtifactRegister(file).read(T1)).toEqual(await r.read(T1));
   });
 
+  it("a deleted entry stays: a later put of the same Artifact does not replace it; an intent is replaced", async () => {
+    const r = new FileArtifactRegister(artifactRegisterFile(control()));
+    await r.put(T1, { artifact: A, at: AT, state: "deleted" });
+    await r.put(T1, { artifact: A, at: "2026-12-12T09:05:00.000Z", state: "intent" });
+    await r.put(T1, { artifact: B, at: AT, state: "intent" });
+    await r.put(T1, { artifact: B, at: "2026-12-12T09:05:00.000Z", state: "intent" });
+    expect((await r.read(T1)).entries).toEqual([
+      { artifact: A, at: AT, state: "deleted" },
+      { artifact: B, at: "2026-12-12T09:05:00.000Z", state: "intent" },
+    ]);
+  });
+
   it("a temporary file a crash left is removed when the register is opened, and never read", async () => {
     const dir = control();
     const file = artifactRegisterFile(dir);
