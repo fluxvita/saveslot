@@ -61,11 +61,13 @@ import {
   type GapEntry,
   givesVersion,
   type ItemRef,
+  type ItemStatus,
   JudgeError,
   type JudgeInput,
   type Judgement,
   judgeOp,
   type Limit,
+  type OpRecord,
   opsOf,
   proposalImpact,
   type RowState,
@@ -1428,6 +1430,54 @@ async function restatedByPending(
   return r.rows.map((x) => ({ seq: Number(x.seq), path: x.path }));
 }
 
+/**
+ * An event or timeless row a carried-out deletion touched, read as written: each existence item's
+ * status as the source table holds it. The deletion's replay may have judged a revoke again (put a
+ * candidate in effect, or took one out of effect), which the row as written does not say; the write
+ * meets the row as it is stored, so an ordinary write to a row so revoked is `revoked` (04-contract
+ * `revoked`), and across an execution the answer does not become wider than it was while the
+ * deletion was pending (07-scope-v1 §3.4). Statuses only, which no deletion lists; a state table's
+ * existence is its intervals, which are not taken here.
+ */
+async function existenceAsStored(
+  tx: ReadTx,
+  ctx: RowContext,
+  id: string,
+  asWritten: readonly StoredEvent[],
+  records: readonly OpRecord[],
+): Promise<readonly OpRecord[]> {
+  if (ctx.shape.kind === "state") return records;
+  if (
+    !(await executedTouching(
+      tx,
+      asWritten.map((e) => e.header.seq as number),
+    ))
+  )
+    return records;
+  const stored = new Map(
+    (
+      await tx.query<{ event_seq: unknown; k: number; status: string }>(
+        `SELECT event_seq, k, status FROM base_sources
+         WHERE row_id = $1 AND field_id = 'existence' AND n = 0`,
+        [id],
+      )
+    ).rows.map((x) => [`${Number(x.event_seq)}/${x.k}`, x.status as ItemStatus]),
+  );
+  if (stored.size === 0) return records;
+  return records.map((r) => {
+    if (!("items" in r)) return r;
+    let changed = false;
+    const items = r.items.map((x) => {
+      if (x.target !== "existence") return x;
+      const now = stored.get(`${r.event}/${x.k}`);
+      if (now === undefined || now === x.status) return x;
+      changed = true;
+      return { ...x, status: now };
+    });
+    return changed ? ({ ...r, items } as OpRecord) : r;
+  });
+}
+
 export async function loadRow(tx: Tx, given: RowContext, param: string): Promise<RowWork> {
   // A ver of an earlier restore count in the log reads at the restore point of its write
   // (`decodeRecords`): every caller's row read with the log's restores.
@@ -1517,7 +1567,13 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   // In the current version's shape, with the constants schema switches gave it.
   const state = stateFromRecord(
     ctx.shape,
-    await recordsInShape(tx, ctx.table, id, replayed?.records ?? decodeRecords(ctx, asWritten)),
+    await recordsInShape(
+      tx,
+      ctx.table,
+      id,
+      replayed?.records ??
+        (await existenceAsStored(tx, ctx, id, asWritten, decodeRecords(ctx, asWritten))),
+    ),
   );
   // The replay's first creation and the register of first creations agree (03-deletion
   // «First-creation mark (recomputed)»: the deletion records the change, `apply` registers it).
