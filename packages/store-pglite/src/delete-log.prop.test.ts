@@ -4870,6 +4870,92 @@ describe("fixed histories through the delete operation's entry", () => {
     );
   });
 
+  it("in the grace period, a write over the awaiting item a deletion opened: applied on the state it leaves, refreshing the item", async () => {
+    // #10 5000 from 10-01; #20 4000 over 11-10..11-20; #30 3000 over 09-01..12-01 without
+    // acknowledging, a candidate against #20. Deleting #20's source supersedes that conflict item
+    // and leaves #30 awaiting in an item the deletion opens. A write of 2000 over 11-12..11-14 at the current version, while the deletion is
+    // pending, is judged on the state it leaves (03-deletion «Cancelling a deletion and the grace
+    // period»): applied, refreshing the awaiting item it overwrites (`target_overwritten`), the
+    // item still open.
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "5000", "2026-10-01"),
+        sv(2, 1, "4000", "2026-11-10", "2026-11-20"),
+        sv(3, 1, "3000", "2026-09-01", "2026-12-01", { acknowledge: undefined } as Partial<Op>),
+      ],
+      deletions: [[2]],
+    });
+    const opened = await r.store.read(
+      async (tx) =>
+        (
+          await tx.query<{ id: string; type: string; state: string }>(
+            "SELECT id, type, state FROM pending_items WHERE state = 'open' ORDER BY id",
+          )
+        ).rows,
+    );
+    expect(opened.map((x) => [x.type, x.state])).toEqual([["awaiting_confirmation", "open"]]);
+    const current = await r.store.read(async (tx) =>
+      Number(
+        (
+          await tx.query<{ v: unknown }>(
+            "SELECT max(rec_from) AS v FROM t_t2_v1__ver WHERE row_id = $1",
+            [ENTITY],
+          )
+        ).rows[0]?.v,
+      ),
+    );
+    const at = (await r.store.read(readTail))?.seq ?? 0;
+    const out = (await r.store.write((tx) =>
+      writeInTx(tx, {
+        actor: USER as never,
+        task: "grace",
+        now: "2026-11-10T08:00:00.000Z",
+        windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+        visibility: { kind: "all" },
+        params: {
+          sv: 1,
+          idempotency_key: "grace-over-item",
+          ops: [
+            {
+              intent: "update",
+              table: "entities",
+              entity: ENTITY,
+              ver: `v${current}.0`,
+              valid_from: "2026-11-12",
+              valid_to: "2026-11-14",
+              set: { b: "2000" },
+            },
+          ],
+        } as never,
+        reads: readBufferOf(r.store),
+        newId: (kind) => (kind === "item" ? "pi_GRACE0000000001" : "s_9000000000000001"),
+      }),
+    )) as unknown as { ops: { fields: Record<string, { result: string }[]> }[] };
+    expect(out.ops[0]?.fields["b"]?.map((x) => x.result)).toEqual(["applied"]);
+    const after = await r.store.read(async (tx) => ({
+      refreshed: (
+        await tx.query<{ body: string }>(
+          `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+           WHERE e.type = 'item.refreshed' AND e.seq > $1`,
+          [at],
+        )
+      ).rows.map((x) => JSON.parse(x.body) as { item: string; cause: string }),
+      items: (
+        await tx.query<{ id: string; state: string }>(
+          "SELECT id, state FROM pending_items WHERE state = 'open' ORDER BY id",
+        )
+      ).rows,
+    }));
+    expect({
+      refreshed: after.refreshed.map((x) => [x.item, x.cause]),
+      items: after.items.map((x) => [x.id, x.state]),
+    }).toEqual({
+      refreshed: [[opened[0]?.id, "target_overwritten"]],
+      items: [[opened[0]?.id, "open"]],
+    });
+  });
+
   it("in the grace period, on the row the deletion affects: no decision, no undo; a write judged as usual", async () => {
     // As in "a deletion opening an awaiting item": the entity is affected by the pending deletion.
     const r = await runFixed({
