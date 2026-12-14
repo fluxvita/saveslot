@@ -136,8 +136,10 @@ export function sqlKeyType(f: CompiledBaseField): SqlKeyType {
 /**
  * A query's keys over its business table, as `keySpecs` / `rowKeys` (./rows.ts) give them: the
  * order asked for, then the default order (04-contract «`query`»): an event table's time
- * descending and its row ID; a state table's entity ID and `valid_from`. Not for timeless tables,
- * whose default order is by `ver`, not a column there.
+ * descending and its row ID; a state table's entity ID and `valid_from`; a timeless table's `ver`
+ * descending and its row ID, `ver` as its business table keeps it in `last_ver` (set by `apply`
+ * from the definition the rows' `ver` is read by, ../store/version-ops.ts `rowVer`;
+ * process/decisions/table-indexes-format-6.md §3), empty last as `cmpKeys` has it.
  */
 export function queryKeys(plan: QueryPlan, specs: readonly KeySpec[]): SqlKey[] {
   const t = plan.table;
@@ -155,7 +157,12 @@ export function queryKeys(plan: QueryPlan, specs: readonly KeySpec[]): SqlKey[] 
       { expr: column(f), type: sqlKeyType(f) },
       { expr: "row_id", type: "text" },
     ];
-  } else throw new TypeError(`no SQL keys for a ${plan.kind} table`);
+  } else if (plan.kind === "timeless" && t.time.type === "none")
+    defaults = [
+      { expr: "last_ver", type: "bigint" },
+      { expr: "row_id", type: "text" },
+    ];
+  else throw new TypeError(`no SQL keys for a ${plan.kind} table`);
   const all = [...asked, ...defaults];
   if (all.length !== specs.length) throw new TypeError("the keys and their specs disagree");
   return all.map((k, i) => ({ ...k, spec: specs[i] as KeySpec }));

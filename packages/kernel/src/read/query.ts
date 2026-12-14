@@ -141,9 +141,10 @@ async function queryRowsFull(
 /**
  * A first page of the latest state pushed down to SQL: the page's rows and one more (whether more
  * follow) in the order of the keys, the facts of the page's rows only, and the total counted
- * apart. Where each row selected is a row shown: event tables, and state tables at a point.
- * Undefined elsewhere: timeless tables (their order's first key, `ver`, is not a column of the
- * business table) and state tables over an interval (segments are merged before the page).
+ * apart. Where each row selected is a row shown: event tables, state tables at a point, and
+ * timeless tables (ordered by the business table's `last_ver`, their `ver`; ./order-sql.ts
+ * `queryKeys`). Undefined for state tables over an interval with an order asked for (segments are
+ * merged before the page).
  */
 async function queryRowsPushed(
   tx: ReadTx,
@@ -152,7 +153,6 @@ async function queryRowsPushed(
   restore: number,
   batches: QueryInput["batches"],
 ): Promise<PageRows | undefined> {
-  if (plan.kind === "timeless") return undefined;
   if (plan.kind === "state" && plan.time.kind === "during")
     return plan.order.length > 0 ? undefined : intervalPage(tx, plan, specs, restore, batches);
   const selected = await selectFirst(tx, plan, queryKeys(plan, specs), plan.limit + 1);
@@ -183,7 +183,10 @@ function shownOver(plan: QueryPlan, segments: readonly SelectedRow[]): SelectedR
   ).map((x) => x.r);
 }
 
-/** A selected row's keys: those of the row it is shown as (`rowKeys`; not timeless tables). */
+/**
+ * A selected row's keys: those of the row it is shown as (`rowKeys`). Not for timeless tables,
+ * whose `ver`, a key, a selected row does not carry: their rows are shown before they are ordered.
+ */
 const selectedKeys = (plan: QueryPlan, r: SelectedRow) => rowKeys(plan, { ...r, ver: 0 });
 
 /**
@@ -297,8 +300,10 @@ export const changedLimit = (limit: number): number => Math.max(1000, 20 * limit
  * the whole read gives them. The total is the first page's, from the position; a position without
  * one counts A and B.
  *
- * Undefined, for the whole read: timeless tables; state tables over an interval with an order
- * asked for; a schema switch or a deletion carried out since X (`switchedOrExecutedSince`);
+ * A timeless table's rows of B are shown before they are ordered (a selected row has no `ver`):
+ * all of them, at most `changedLimit`, with A's page and one more.
+ *
+ * Undefined, for the whole read: state tables over an interval with an order asked for; a schema switch or a deletion carried out since X (`switchedOrExecutedSince`);
  * more than `changedLimit` rows in C. A deletion confirmed or cancelled since X expired the position
  * already (`handle_expired`, `deletion_changed`).
  */
@@ -310,7 +315,6 @@ async function queryRowsLater(
   position: Position,
   batches: QueryInput["batches"],
 ): Promise<PageRows | undefined> {
-  if (plan.kind === "timeless") return undefined;
   const during = plan.kind === "state" && plan.time.kind === "during";
   if (during && plan.order.length > 0) return undefined;
   const x = position.seq;
@@ -333,7 +337,11 @@ async function queryRowsLater(
     const after =
       plan.kind === "state" && plan.order.length === 0 ? { after: k } : { afterKeys: k };
     const a = await selectFirst(tx, plan, keys, n + 1, { ...after, exclude: c });
-    chosen = [...a, ...bSelected.filter(afterK)].sort(byKeys).slice(0, n + 1);
+    // A timeless table's selected rows have no `ver`: all of B is shown, then ordered and cut.
+    chosen =
+      plan.kind === "timeless"
+        ? [...a, ...bSelected]
+        : [...a, ...bSelected.filter(afterK)].sort(byKeys).slice(0, n + 1);
     counted = async () => (await countRows(tx, plan, { exclude: c })) + bSelected.length;
   } else {
     // A, an entity at a time from K's entity; its rows after K, until they give the page and one.
