@@ -15,6 +15,8 @@ const plus = (now: string, seconds: number): string =>
 
 interface Code {
   readonly expiresAt: string;
+  /** The hash of the user session that asked for it. */
+  readonly session: string;
   /** The hash of the token its redemption gave; undefined while it is not redeemed. */
   token?: string;
 }
@@ -22,18 +24,23 @@ interface Code {
 /** A short-lived token as authentication finds it. */
 export interface LocalWebToken {
   readonly expiresAt: string;
+  /**
+   * The hash of the user session its code was issued to: it lasts no longer than that session
+   * (03-local-access §3).
+   */
+  readonly session: string;
 }
 
 export class LocalWebSessions {
   readonly #codes = new Map<string, Code>();
   readonly #tokens = new Map<string, LocalWebToken>();
 
-  /** A one-time code, shown this once; valid 60 seconds. */
-  issueCode(now: string): { readonly code: string; readonly expiresAt: string } {
+  /** A one-time code for the user session of hash `session`, shown this once; valid 60 seconds. */
+  issueCode(now: string, session: string): { readonly code: string; readonly expiresAt: string } {
     this.#sweep(now);
     const code = secret();
     const expiresAt = plus(now, WEB_CODE_SECONDS);
-    this.#codes.set(hash(code), { expiresAt });
+    this.#codes.set(hash(code), { expiresAt, session });
     return { code, expiresAt };
   }
 
@@ -54,8 +61,17 @@ export class LocalWebSessions {
     const token = secret();
     const expiresAt = plus(now, WEB_SESSION_SECONDS);
     c.token = hash(token);
-    this.#tokens.set(c.token, { expiresAt });
+    this.#tokens.set(c.token, { expiresAt, session: c.session });
     return { token, expiresAt };
+  }
+
+  /**
+   * Forgets every code and token, as a restart does: when an import has replaced the tenant's data
+   * (03-local-access §3).
+   */
+  clear(): void {
+    this.#codes.clear();
+    this.#tokens.clear();
   }
 
   /** Voids a token (local `POST /web/logout`, 03-local-access §3); unknown, nothing happens. */

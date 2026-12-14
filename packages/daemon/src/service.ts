@@ -767,7 +767,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       },
     );
     const v = await viewer;
-    const { code, expiresAt } = webSessions.issueCode(at);
+    // Only the user session gets here (./api.ts): the code is its, and lasts no longer.
+    const { code, expiresAt } = webSessions.issueCode(at, (credentials as Credentials).sessionHash);
     return { url: `${v.origin}${path}#code=${code}`, expires_at: expiresAt };
   };
   listener = await listenLocal({
@@ -876,6 +877,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
           : {}),
       });
     } finally {
+      // The tenant's data replaced: every code and token goes, as at a restart (03-local-access §3).
+      if (closed) webSessions.clear();
       if (closed) await reopenAfterImport();
     }
   };

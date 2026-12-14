@@ -16,7 +16,13 @@ import type {
 import { DEFAULT_APP_ROLE } from "./app-storage.ts";
 import { PROCESS_INTERVALS } from "./artifacts/interval.ts";
 import type { ArtifactSetting } from "./artifacts/setting.ts";
-import { type AuthFailure, authenticate, PRINCIPAL_SCOPES, type Principal } from "./auth.ts";
+import {
+  type AuthFailure,
+  authenticate,
+  type Principal,
+  principalFromRow,
+  principalRow,
+} from "./auth.ts";
 import type { CallerSource } from "./caller-source.ts";
 import type { Credentials } from "./credentials.ts";
 import { issueLocalConnection, revokeLocalConnection } from "./local-connections.ts";
@@ -183,13 +189,18 @@ export function localCallers(o: {
                 return { code: "unauthenticated", reason: "invalid" } as AuthFailure;
               if (t === "expired")
                 return { code: "unauthenticated", reason: "expired" } as AuthFailure;
+              // No longer than the user session it came from (03-local-access §3): one replaced
+              // since (`saveslot init --rotate-session`) ends it.
+              if (t.session !== o.credentials.sessionHash)
+                return { code: "unauthenticated", reason: "invalid" } as AuthFailure;
               const at = o.tenant();
-              const who: Principal = {
-                kind: "user",
-                actor: at.user,
-                scopes: PRINCIPAL_SCOPES,
-                visibility: { kind: "all" },
-              };
+              // The user as the user session authenticates: refused once disabled (02-sessions).
+              const who = principalFromRow(
+                "session",
+                at.user,
+                await principalRow(at.store, at.user),
+              );
+              if (!("kind" in who)) return who;
               const session: WebSessionRow = {
                 user: at.user,
                 login: "local",

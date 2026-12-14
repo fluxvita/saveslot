@@ -33,6 +33,10 @@ Local mode **uses no cookie**: web pages on different ports of 127.0.0.1 are the
 
 - Authentication is the short-lived token in the `X-Web-Session` request header; there is no cookie, no CSRF token and no `code_verifier`; `Origin` is checked against the loopback origin.
 - `WebSession.user.name` is the name of the system user the service runs as, or the user ID when it has none; `mode` is `local` and there is no `csrf`. Without a token, `GET /web/session` answers 401 with no `login`.
+- A short-lived token lasts no longer than what it came from:
+  - It is tied to the user session that asked for its code. When that session ends (replaced by `saveslot init --rotate-session`), every token from it is refused; replacing a key while the session stays the same does not end it.
+  - An import that replaced the tenant's data forgets every token and every code not yet redeemed, as a restart does.
+  - Each request with a token checks that the user is still there and not disabled, as the user session's authentication does; otherwise it is refused (401).
 - `POST /web/logout` voids this short-lived token and answers 204; it ends no other token and nothing else, and the user session is not touched.
 - There is no `Saveslot-Call` response header (local mode does not carry it, [`../05-surfaces.md`](../05-surfaces.md) section 13).
 - There is no login page: the user session is already on this machine.

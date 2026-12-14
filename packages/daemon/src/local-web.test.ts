@@ -555,6 +555,82 @@ describe("while an import holds the tenant", () => {
   );
 });
 
+describe("an import that replaced the tenant's data", () => {
+  it(
+    "every token and every code not yet redeemed is forgotten, as at a restart",
+    async () => {
+      // The export file: this file's service's log.
+      const exported = await http({ method: "GET", path: "/v1/export", token: session });
+      expect(exported.status).toBe(200);
+      const r3 = mkdtempSync(join(tmpdir(), "saveslot-local-web-imported-"));
+      const h3 = join(r3, "home");
+      await initLocalHome({
+        home: h3,
+        backend: testBackend(),
+        lock: osFileLock,
+        now: new Date().toISOString(),
+      });
+      const s3 = readFileSync(sessionFile(h3), "utf8").trim();
+      const svc = await runService({
+        home: h3,
+        version: "t",
+        signals: false,
+        webFiles: files,
+        log: (l) => lines.push(l),
+      });
+      try {
+        const codeOf = async () => {
+          const r = await httpRequest(h3, {
+            method: "POST",
+            path: "/v1/web/open",
+            token: s3,
+            body: "{}",
+          });
+          const url = new URL(body(r)["url"] as string);
+          const code = new URLSearchParams(url.hash.slice(1)).get("code") ?? "";
+          secrets.push(code);
+          return { port: Number(url.port), code };
+        };
+        const a = await codeOf();
+        const token = body(await redeem(a.port, a.code))["token"] as string;
+        secrets.push(token);
+        const b = await codeOf();
+        const me = () =>
+          loop(a.port, {
+            method: "GET",
+            path: "/web/session",
+            headers: { "x-web-session": token },
+          });
+        expect((await me()).status).toBe(200);
+        const imported = await httpRequest(h3, {
+          method: "POST",
+          path: "/v1/import",
+          token: s3,
+          headers: { "content-type": "application/x-ndjson" },
+          body: exported.body,
+        });
+        expect(imported.status).toBe(200);
+        // The user session still serves; what the viewer was given does not.
+        expect(
+          (await httpRequest(h3, { method: "GET", path: "/v1/slots", token: s3 })).status,
+        ).toBe(200);
+        const gone = await me();
+        expect([gone.status, err(gone)["code"]]).toEqual([401, "unauthenticated"]);
+        const late = await redeem(b.port, b.code);
+        expect([late.status, err(late)["code"], err(late)["reason"]]).toEqual([
+          400,
+          "code_invalid",
+          "unknown",
+        ]);
+      } finally {
+        await svc.stop();
+        rmSync(r3, { recursive: true, force: true });
+      }
+    },
+    T,
+  );
+});
+
 describe("without the viewer's files", () => {
   it(
     "POST /v1/web/open is not_found, and no listener is opened",
