@@ -76,8 +76,8 @@ import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
 import { namedAsWritten } from "./named-as-written.ts";
 import { tableShape } from "./plan.ts";
 import { actorsOf, eventsAt, rowEvents } from "./reads.ts";
-import { decodeRecords, type StoredEvent } from "./record.ts";
-import { rowRecords } from "./row-replay.ts";
+import type { StoredEvent } from "./record.ts";
+import { readRowRecords } from "./row-as-given.ts";
 import { recordsInShape } from "./switched.ts";
 
 export type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "noop";
@@ -750,10 +750,9 @@ async function valuedBeforeSeq(
     granularity,
     restores: await restoreHistory(tx),
   } as const;
-  // As the write judged the entity (./row-replay.ts): on the state pending deletions leave, where
-  // they or a cancellation touched it.
-  const replayed = await rowRecords(tx, ctx, entity, events, seq);
-  const records = replayed?.records ?? decodeRecords(ctx, events);
+  // As the write judged the entity (./row-as-given.ts): on the state pending deletions leave, or
+  // as the log last gave it.
+  const { records } = await readRowRecords(tx, ctx, entity, events, seq);
   // In the current version's shape, with the constants of the switches before `seq` (as `loadRow`).
   const shaped = (await recordsInShape(tx, table.id, entity, records)).filter((r) => r.event < seq);
   const state = stateFromRecord(shape, shaped);
