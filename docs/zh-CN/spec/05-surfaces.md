@@ -859,6 +859,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 
   **这两个头的值是 UTF-8 字节，不做百分号编码**：`task` 可以是任意良构的 Unicode（如"整理账单"），客户端把它按 UTF-8 编码后原样作为头的值发送。服务端按 UTF-8 解码，字节不是良构的 UTF-8 时报 `invalid_argument`（`malformed`）；长度、控制字符等契约的校验作用在解码后的文本上，幂等键也按解码后的文本比较。客户端不得发送首尾带空白的值：HTTP 会去掉首尾空白，值在路上就变了，而服务端看不到被去掉的部分。
 - **GET 端点的参数走查询字符串**，名字与契约参数相同；数组用逗号分隔（`tables=a,b`）；时间按 RFC 3339，`+` 要百分号编码。结构复杂的读操作（`query`、`sql`、`history`、删除预览）用 POST 传请求体。
+- **`GET /v1/artifacts/{id}` 里 Artifact 的参数**每个写成一个查询参数 `p.<名字>=<值>`；值先做百分号解码，再按 Spec 里这个参数的种类解释：choice 是选项的值（和选项比较前按 NFC 规范化，与 `artifact.evaluate` 一样），date_range 是预设名，或写成两端都是日期的 `<from>..<to>`。只在带 `evaluate=true` 时才能给，含义等同 `artifact.evaluate` 请求体里的 `params`：检查一样、拒绝也一样，`invalid_argument` 用 `p.<名字>` 指明是哪个参数（Spec 没声明的名字、没提供的值或预设、只写了一端或 `from` 晚于 `to` 的区间、超过 `max_days` 的天数）；同一个参数给两次，与任何参数给两次一样被拒。服务的日志从不记查询字符串，但服务前面的代理或负载均衡可能记下被请求的地址，参数也在里面。
 - 表名在路径里拆成两段：`/v1/slots/{slot}/tables/{table}`；在凭证的可见范围内不重名时可用 `/v1/tables/{table}`。单段路由收到带 slot 的名字（`slot.table`）时报 `invalid_argument`（`malformed`，`param: "table"`），两段都合名字的写法时 `example` 给出两段路径（`{"path": "/v1/slots/<slot>/tables/<table>"}`）。路径参数按 RFC 3986 百分号编码。
 - 不按结果预算截断，只按 `limit` 分页；`sql` 支持 `cursor`。第 2 节表里 MCP 收窄的字段在 HTTP 全部开放。
 - **脚本必须看回执的 `status`**：`pending` 是成功的状态码，但含义不是"已生效"。
@@ -890,7 +891,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/deletions` | `delete` | 请求体 `{confirm}` | `saveslot.delete` | 202（宽限期、物理删除、备份失效是后续状态） |
 | `GET /v1/artifacts/catalog` | `artifact.catalog` | `block_type` | `saveslot.read` | 200 |
 | `GET /v1/artifacts` | `artifact.list` | `slot`、`limit`、`cursor` | `saveslot.read` | 200 |
-| `GET /v1/artifacts/{id}` | `artifact.get` | `rev`、`evaluate`、参数、`check`、`limit`、`cursor`（修订列表） | `saveslot.read` | 200 |
+| `GET /v1/artifacts/{id}` | `artifact.get` | `rev`、`evaluate`、`p.<名字>`（Artifact 的参数，只在 `evaluate=true` 时给，见上文）、`check`、`limit`、`cursor`（修订列表） | `saveslot.read` | 200 |
 | `POST /v1/artifacts/{id}/evaluate` | `artifact.evaluate`；带 `If-None-Match` 而没有变化时回 200 与 `{"not_modified": true, "etag": …}`，不带结果、不用 `304`（12-artifacts/03-evaluation §7）；响应 `Cache-Control: no-store` | 请求体 | `saveslot.read` | 200 |
 | `GET /v1/artifacts/{id}/health` | `artifact.health` | — | `saveslot.read` | 200 |
 | `POST /v1/artifacts` | `artifact.create` | 请求体 | `saveslot.artifact` | 200 |

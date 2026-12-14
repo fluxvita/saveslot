@@ -12,6 +12,8 @@ import {
   atDefaults,
   catalog,
   checkBindings,
+  paramsFromQuery,
+  queryParamName,
   type ResolvedParam,
   resolveParams,
   validateSpec,
@@ -637,6 +639,55 @@ export async function artifactHealth(c: ArtifactCall): Promise<unknown> {
 
 // --- artifact.get ------------------------------------------------------------------------------
 
+/**
+ * The internal parameter a surface puts the parameters of its query string in, `p.<name>` as
+ * written and percent-decoded (05-surfaces «Endpoints», `GET /v1/artifacts/{id}`): not one of the
+ * contract's parameters.
+ */
+export const QUERY_PARAMS = "query_params";
+
+/**
+ * The parameters of `artifact.get`'s evaluation: the contract's `params`, or those of a query
+ * string (`QUERY_PARAMS`) read by each parameter's kind in the revision shown. Those of a query
+ * string only with `evaluate`, and never with `params` as well.
+ */
+function paramsGiven(c: ArtifactCall, specText: string): unknown {
+  const texts = c.params[QUERY_PARAMS] as Record<string, string> | undefined;
+  if (texts === undefined) return c.params["params"];
+  const first = Object.keys(texts)[0] ?? "";
+  if (c.params["evaluate"] !== true || c.params["params"] !== undefined)
+    throw new ContractError("invalid_argument", "parameters are given only with evaluate", {
+      reason: "malformed",
+      param: `p.${first}`,
+    });
+  const r = paramsFromQuery(specOf(specText).spec, texts);
+  if (!r.ok)
+    throw new ContractError("invalid_argument", "a parameter is not accepted", {
+      reason: "malformed",
+      param: r.refusal.param,
+    });
+  return r.params;
+}
+
+/** A refusal of a parameter given in a query string named as that names it (`p.<name>`). */
+async function asQueryParams<T>(c: ArtifactCall, f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    if (
+      c.params[QUERY_PARAMS] !== undefined &&
+      e instanceof ContractError &&
+      e.code === "invalid_argument" &&
+      typeof e.detail["param"] === "string"
+    )
+      throw new ContractError(e.code, e.message, {
+        ...e.detail,
+        param: queryParamName(e.detail["param"]),
+      });
+    throw e;
+  }
+}
+
 export async function artifactGet(c: ArtifactCall): Promise<unknown> {
   const s = settingOf(c.tenant);
   const found = await seen(c, s, c.params["artifact"]);
@@ -687,14 +738,17 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
     revisions,
     ...(page.length > limit && last !== undefined ? { next_position: `rev:${last.rev}` } : {}),
   };
+  const given = paramsGiven(c, shown.spec);
   if (c.params["evaluate"] === true) {
-    const e = await evaluation(
-      c,
-      s,
-      found,
-      { rev: shown.rev, spec: shown.spec, baselines: shown.baselines },
-      c.params["params"],
-      restores,
+    const e = await asQueryParams(c, () =>
+      evaluation(
+        c,
+        s,
+        found,
+        { rev: shown.rev, spec: shown.spec, baselines: shown.baselines },
+        given,
+        restores,
+      ),
     );
     if (e.health !== undefined) await saveHealth(c, s, found.artifact, e.health);
     out["evaluation"] = e.result;

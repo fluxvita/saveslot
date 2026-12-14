@@ -2,7 +2,15 @@
 // «Parameters»): checked, defaulted, date ranges in the slot's time zone, and positional args.
 
 import { describe, expect, it } from "vitest";
-import { atDefaults, localDate, presetRange, queryArgs, resolveParams } from "./params.ts";
+import {
+  atDefaults,
+  localDate,
+  paramsFromQuery,
+  presetRange,
+  queryArgs,
+  queryParamName,
+  resolveParams,
+} from "./params.ts";
 import type { ArtifactSpec, QueryDecl } from "./schema.ts";
 import { validateSpec } from "./validate.ts";
 
@@ -180,5 +188,117 @@ describe("queryArgs", () => {
       10,
       "x",
     ]);
+  });
+});
+
+describe("a choice's value is compared in NFC", () => {
+  const cafe = ((): ArtifactSpec => {
+    const r = validateSpec({
+      spec_version: 1,
+      title: "Cafés",
+      params: {
+        place: {
+          kind: "choice",
+          label: "Place",
+          value_type: "text",
+          options: [
+            { value: "café", label: "Café" },
+            { value: "bar", label: "Bar" },
+          ],
+          default: "bar",
+        },
+      },
+      queries: {
+        q: { sql: "SELECT 1 AS n FROM visits WHERE place = $1", args: [{ param: "place" }] },
+      },
+      blocks: [{ id: "n", type: "stats", query: "q", items: [{ label: "N", column: "n" }] }],
+    });
+    if (!r.ok) throw new Error(JSON.stringify(r.details));
+    return r.spec;
+  })();
+
+  it("a decomposed value given matches the option, and is taken as the option is", () => {
+    const decomposed = "café";
+    expect(decomposed).not.toBe("café");
+    const r = resolveParams(
+      cafe,
+      { place: decomposed },
+      { timezone: "UTC", at: "2026-12-14T00:00:00Z" },
+    );
+    expect(r).toEqual({ ok: true, params: { place: { kind: "choice", value: "café" } } });
+  });
+
+  it("a value not well-formed is malformed", () => {
+    const r = resolveParams(
+      cafe,
+      { place: "caf\ud800" },
+      { timezone: "UTC", at: "2026-12-14T00:00:00Z" },
+    );
+    expect(r).toEqual({ ok: false, refusal: { param: "params/place", reason: "malformed" } });
+  });
+});
+
+describe("paramsFromQuery: p.<name> read by each parameter's kind", () => {
+  const at = { timezone: "UTC", at: "2026-12-14T10:00:00Z" };
+  const both = (texts: Record<string, string>) => {
+    const q = paramsFromQuery(spec, texts);
+    if (!q.ok) return q;
+    const r = resolveParams(spec, q.params, at);
+    return r.ok
+      ? r
+      : { ok: false as const, refusal: { ...r.refusal, param: queryParamName(r.refusal.param) } };
+  };
+
+  it("a choice's text, a preset's name, a range of two dates: as the request body's values", () => {
+    expect(paramsFromQuery(spec, { size: "20", period: "this_week" })).toEqual({
+      ok: true,
+      params: { size: "20", period: { preset: "this_week" } },
+    });
+    expect(paramsFromQuery(spec, { period: "2026-12-01..2026-12-10" })).toEqual({
+      ok: true,
+      params: { period: { from: "2026-12-01", to: "2026-12-10" } },
+    });
+    expect(both({ period: "2026-12-01..2026-12-10" })).toMatchObject({
+      ok: true,
+      params: { period: { kind: "date_range", from: "2026-12-01", to: "2026-12-10" } },
+    });
+  });
+
+  it("a name the Spec does not declare: unknown, at p.<name>", () => {
+    expect(paramsFromQuery(spec, { colour: "red" })).toEqual({
+      ok: false,
+      refusal: { param: "p.colour", reason: "unknown" },
+    });
+  });
+
+  it.each([
+    ["one end only", "2026-12-01.."],
+    ["the other end only", "..2026-12-10"],
+    ["an end that is not a date", "2026-12-01..soon"],
+    ["a date that is not on the calendar", "2026-02-30..2026-03-01"],
+  ])("a range with %s: malformed, at p.<name>", (_n, text) => {
+    expect(paramsFromQuery(spec, { period: text })).toEqual({
+      ok: false,
+      refusal: { param: "p.period", reason: "malformed" },
+    });
+  });
+
+  it("the rest is the evaluation's: from after to, a preset or choice not offered, over max_days", () => {
+    expect(both({ period: "2026-12-10..2026-12-01" })).toEqual({
+      ok: false,
+      refusal: { param: "p.period", reason: "malformed" },
+    });
+    expect(both({ period: "last_month" })).toEqual({
+      ok: false,
+      refusal: { param: "p.period", reason: "not_offered" },
+    });
+    expect(both({ size: "30" })).toEqual({
+      ok: false,
+      refusal: { param: "p.size", reason: "not_offered" },
+    });
+    expect(both({ period: "2026-01-01..2026-03-01" })).toEqual({
+      ok: false,
+      refusal: { param: "p.period", reason: "too_long" },
+    });
   });
 });

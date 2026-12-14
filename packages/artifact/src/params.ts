@@ -99,9 +99,11 @@ function resolveOne(
   });
   if (decl.kind === "choice") {
     if (given === undefined) return { kind: "choice", value: decl.default };
-    if (typeof given !== "string") return refuse("malformed");
-    if (!decl.options.some((o) => o.value === given)) return refuse("not_offered");
-    return { kind: "choice", value: given };
+    if (typeof given !== "string" || !given.isWellFormed()) return refuse("malformed");
+    // Compared in NFC, as text written is (the Spec's own strings are NFC: 01-spec-format §6).
+    const value = given.normalize("NFC");
+    if (!decl.options.some((o) => o.value === value)) return refuse("not_offered");
+    return { kind: "choice", value };
   }
   const offered = new Set<DateRangePreset>([decl.default, ...(decl.presets ?? [])]);
   const preset = (p: DateRangePreset): ResolvedParam => ({
@@ -195,3 +197,52 @@ export function queryArgs(
     return p.value;
   });
 }
+
+/** Why a parameter written in a query string is refused: `invalid_argument`, at `param` (`p.<name>`). */
+export interface QueryParamRefusal {
+  param: string;
+  reason: "unknown" | "malformed";
+}
+
+/**
+ * The parameters written in a query string as `p.<name>` (05-surfaces «Endpoints», `GET
+ * /v1/artifacts/{id}`), already percent-decoded, as the values an evaluation's request body would
+ * give: read by each parameter's kind in the Spec. A choice's value is the text itself; a date
+ * range's is a preset's name, or `<from>..<to>` with a date at each end. A name the Spec does not
+ * declare is refused as an evaluation refuses it (`unknown`). Whatever else a value must be (a
+ * choice offered, a preset offered, `from` not after `to`, `max_days`) is `resolveParams`'s, with
+ * the same refusals; a refusal there at `params/<name>` is `p.<name>` here (`queryParamName`).
+ */
+export function paramsFromQuery(
+  spec: ArtifactSpec,
+  texts: Readonly<Record<string, string>>,
+): { ok: true; params: Record<string, unknown> } | { ok: false; refusal: QueryParamRefusal } {
+  const decls: Record<string, ParamDecl> = (spec.params ?? {}) as Record<string, ParamDecl>;
+  const params: Record<string, unknown> = {};
+  for (const [name, text] of Object.entries(texts)) {
+    const refuse = (reason: QueryParamRefusal["reason"]) => ({
+      ok: false as const,
+      refusal: { param: `p.${name}`, reason },
+    });
+    const decl = Object.hasOwn(decls, name) ? decls[name] : undefined;
+    if (decl === undefined) return refuse("unknown");
+    if (decl.kind === "choice") {
+      params[name] = text;
+      continue;
+    }
+    const at = text.indexOf("..");
+    if (at < 0) {
+      params[name] = { preset: text };
+      continue;
+    }
+    const from = text.slice(0, at);
+    const to = text.slice(at + 2);
+    if (dayOf(from) === undefined || dayOf(to) === undefined) return refuse("malformed");
+    params[name] = { from, to };
+  }
+  return { ok: true, params };
+}
+
+/** A refusal's parameter at `params/<name>` as the query string names it: `p.<name>`. */
+export const queryParamName = (param: string): string =>
+  param.startsWith("params/") ? `p.${param.slice("params/".length)}` : param;

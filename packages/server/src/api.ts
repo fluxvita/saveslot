@@ -41,6 +41,7 @@ import {
   type Operation,
   operationAllowed,
   type Principal,
+  QUERY_PARAMS,
   releaseWithResponse,
   requestIdFor,
   resolveScopeNeeded,
@@ -49,6 +50,7 @@ import {
   type ServedTenant,
   type TenantRateLimiter,
 } from "@fluxvita/saveslot-service";
+import { memberText } from "./spec-text.ts";
 import { HTTP_STATUS } from "./status.ts";
 
 /** What the adapter needs once the service is ready. */
@@ -196,6 +198,8 @@ interface Route {
   readonly operation?: Operation;
   /** Takes a JSON body. */
   readonly body?: true;
+  /** The body's `spec` is passed as written too (`WriteExtras.specText`, 01-spec-format §1). */
+  readonly specText?: true;
   /** The parameters from the path's parts, the query and the body. */
   readonly params?: (parts: readonly string[], query: Obj, body: Obj) => Obj;
 }
@@ -345,6 +349,50 @@ const ROUTES: readonly Route[] = [
   route("GET", "/v1/export", "export", { operation: "export" }),
   // Served when the context has `import` (the local mode, the server mode); not an operation.
   route("POST", "/v1/import", "import"),
+  // Artifacts (05-surfaces §14). The catalog before the routes of one Artifact, whose ID part it
+  // would match. An ID is not checked for its form here: one that names nothing visible is the
+  // service's `not_found` (`artifact`), naming nothing (04-contract §18 «Visibility»).
+  route("GET", "/v1/artifacts/catalog", "artifact_catalog", { operation: "artifact.catalog" }),
+  route("GET", "/v1/artifacts", "artifacts", { operation: "artifact.list" }),
+  route("GET", "/v1/artifacts/{}", "artifact", {
+    operation: "artifact.get",
+    parts: ["any"],
+    params: ([artifact], q) => artifactGetParams(artifact as string, q),
+  }),
+  route("POST", "/v1/artifacts/{}/evaluate", "artifact_evaluate", {
+    operation: "artifact.evaluate",
+    parts: ["any"],
+    body: true,
+    params: ([artifact], _, b) => withPath(b, "artifact", artifact as string),
+  }),
+  route("GET", "/v1/artifacts/{}/health", "artifact_health", {
+    operation: "artifact.health",
+    parts: ["any"],
+    params: ([artifact], q) => ({ ...q, artifact }),
+  }),
+  route("POST", "/v1/artifacts", "artifact_create", {
+    operation: "artifact.create",
+    body: true,
+    specText: true,
+  }),
+  route("PATCH", "/v1/artifacts/{}", "artifact_update", {
+    operation: "artifact.update",
+    parts: ["any"],
+    body: true,
+    specText: true,
+    params: ([artifact], _, b) => withPath(b, "artifact", artifact as string),
+  }),
+  route("POST", "/v1/artifacts/{}/restore", "artifact_restore", {
+    operation: "artifact.restore",
+    parts: ["any"],
+    body: true,
+    params: ([artifact], _, b) => withPath(b, "artifact", artifact as string),
+  }),
+  route("DELETE", "/v1/artifacts/{}", "artifact_delete", {
+    operation: "artifact.delete",
+    parts: ["any"],
+    params: ([artifact], q) => ({ ...q, artifact }),
+  }),
   // Later versions.
   route("POST", "/v1/deletions/preview", "deletion_preview", {
     operation: "deletion_preview",
@@ -357,6 +405,28 @@ const ROUTES: readonly Route[] = [
   route("GET", "/v1/jobs/{}", "job"),
   route("POST", "/v1/log/reconcile", "log_reconcile"),
 ];
+
+/**
+ * `artifact.get`'s parameters from its query string: `rev` a number, `evaluate` and `check`
+ * booleans, and the Artifact's parameters `p.<name>`, put as written (percent-decoded) in the
+ * service's `QUERY_PARAMS`, for it to read by each one's kind in the Spec (05-surfaces §14).
+ */
+function artifactGetParams(artifact: string, q: Obj): Obj {
+  const out: Obj = Object.create(null) as Obj;
+  const texts: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const [k, v] of Object.entries(q)) {
+    if (k.startsWith("p.")) texts[k.slice(2)] = v as string;
+    else
+      out[k] =
+        k === "rev" && typeof v === "string" && /^[1-9][0-9]{0,15}$/.test(v)
+          ? Number(v)
+          : (k === "evaluate" || k === "check") && (v === "true" || v === "false")
+            ? v === "true"
+            : v;
+  }
+  if (Object.keys(texts).length > 0) out[QUERY_PARAMS] = texts;
+  return withPath(out, "artifact", artifact);
+}
 
 /** The query string as parameters, by the contract's names. */
 function queryParams(search: URLSearchParams): Obj {
@@ -468,6 +538,11 @@ export function isJson(req: IncomingMessage): boolean {
 
 /** The body as a JSON object, read as it arrives, cut off past the limit. */
 async function readBody(req: IncomingMessage): Promise<Obj> {
+  return (await readBodyText(req)).body;
+}
+
+/** The body as a JSON object, and as the text it was. */
+async function readBodyText(req: IncomingMessage): Promise<{ body: Obj; text: string }> {
   if (!isJson(req)) {
     throw new ContractError(
       "invalid_argument",
@@ -475,10 +550,10 @@ async function readBody(req: IncomingMessage): Promise<Obj> {
       { reason: "malformed", param: "" },
     );
   }
-  const bytes = await readBytes(req);
+  const text = (await readBytes(req)).toString("utf8");
   let v: unknown;
   try {
-    v = JSON.parse(bytes.toString("utf8"));
+    v = JSON.parse(text);
   } catch {
     throw new ContractError("invalid_argument", "the body is not JSON", {
       reason: "malformed",
@@ -491,7 +566,7 @@ async function readBody(req: IncomingMessage): Promise<Obj> {
       param: "",
     });
   }
-  return v as Obj;
+  return { body: v as Obj, text };
 }
 
 /**
@@ -830,6 +905,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       });
       const query = queryParams(url.searchParams);
       let body: Obj = {};
+      let extras: { specText: string } | undefined;
       if (r.body) {
         if (url.search !== "") {
           throw new ContractError("invalid_argument", "parameters go in the body", {
@@ -837,9 +913,31 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             param: "",
           });
         }
-        body = await readBody(req);
+        const read = await readBodyText(req);
+        body = read.body;
+        if (r.specText) {
+          const spec = memberText(read.text, "spec");
+          if (spec !== undefined && "duplicate" in spec) {
+            throw new ContractError("invalid_argument", "spec given twice", {
+              reason: "malformed",
+              param: "spec",
+            });
+          }
+          if (spec !== undefined) extras = { specText: spec.text };
+        }
       }
-      const params = r.params !== undefined ? r.params(parts, query, body) : r.body ? body : query;
+      let params = r.params !== undefined ? r.params(parts, query, body) : r.body ? body : query;
+      // An evaluation's previous etag, in `If-None-Match` (05-surfaces §14), or in the body.
+      const etag = req.headers["if-none-match"];
+      if (r.name === "artifact_evaluate" && typeof etag === "string") {
+        if (Object.hasOwn(params, "if_none_match")) {
+          throw new ContractError("invalid_argument", "if_none_match is in If-None-Match", {
+            reason: "malformed",
+            param: "if_none_match",
+          });
+        }
+        params = { ...params, if_none_match: etag };
+      }
       const task = textHeader(req, "x-task-id", "task");
       const idempotencyKey = textHeader(req, "idempotency-key", "idempotency_key");
       const operation = r.operation;
@@ -883,6 +981,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           operation,
           call,
           warn: ctx.warn,
+          ...(extras !== undefined ? { extras } : {}),
           onEffect: (e) => {
             effect = e;
           },

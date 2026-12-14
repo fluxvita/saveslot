@@ -906,3 +906,5 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 **求值**
 
 见 [`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md)：只在服务端；每次求值都把可见范围收窄到引用的 slot；一个求值时刻；局部失败不让整页失败；读取记录带服务端填写的读取来源 `origin`；结果不缓存。带 `if_none_match` 而没有变化时，结果是 `{not_modified: true, etag}`，不带查询结果；这类请求按（调用方、Artifact、参数）至少间隔 30 秒，更密的报 `rate_limited`（`min_interval`）。
+
+**参数**：求值的参数（`artifact.evaluate` 的 `params`，以及带 `evaluate` 的 `artifact.get` 的 `params`）按 [`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) 对照 Spec 检查；choice 的值和选项比较前按 NFC 规范化，与写入的文字一样（[`01-spec-format.md`](12-artifacts/01-spec-format.md) §6）。经 HTTP 时，`artifact.get` 把它们写在查询字符串里，形如 `p.<名字>`（[`05-surfaces.md`](05-surfaces.md) §14），拒绝方式与请求体里给的相同，用 `p.<名字>` 指明参数。
