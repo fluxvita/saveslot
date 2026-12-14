@@ -96,6 +96,14 @@ export function poolContractError(e: unknown): unknown {
         reason: "busy",
       });
     }
+    // The tenant's own uses in flight at their bound in this process (02-architecture §5): this
+    // tenant's load, not the server's, so `rate_limited` and not `unavailable`.
+    if (e.code === "requests_max") {
+      return new ContractError("rate_limited", "too many requests of this tenant under way", {
+        reason: "busy",
+        retry_after: BUSY_RETRY_AFTER,
+      });
+    }
     if (e.code === "pool_full" || e.code === "open_failed") {
       return new ContractError("unavailable", "no connection for the tenant is free yet", {
         reason: "busy",

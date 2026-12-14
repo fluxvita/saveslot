@@ -29,6 +29,7 @@ import {
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { TenantAdmission } from "./admission.ts";
 import type { TenantEntry, TenantId } from "./control-plane.ts";
 import type { ImportHolders } from "./import-holders.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
@@ -144,6 +145,29 @@ function pool(idleMs = 60_000, more: Partial<TenantPoolOptions> = {}): TenantPoo
 const discarded: string[] = [];
 
 describe("TenantPool", () => {
+  it(
+    "a tenant's uses in flight past `admission`'s bound: refused at once, requests_max; an internal use not counted; let go when done",
+    async () => {
+      const e = await tenantOf(owner());
+      const p = pool(60_000, { admission: new TenantAdmission(2, { now: () => 0 }) });
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      const waiting = [1, 2].map(() => p.use(e.id, async () => held));
+      await expect(p.use(e.id, async () => "third")).rejects.toMatchObject({
+        code: "requests_max",
+      });
+      // The service's own use, said so, goes in all the same.
+      expect(await p.use(e.id, async () => "internal", { internal: true })).toBe("internal");
+      release();
+      await Promise.all(waiting);
+      expect(await p.use(e.id, async () => "again")).toBe("again");
+      await p.closeAll();
+    },
+    T,
+  );
+
   it(
     "lends one opening to uses at the same time",
     async () => {

@@ -113,6 +113,7 @@ import {
   type TenantStore,
   type Tx,
 } from "@fluxvita/saveslot-kernel";
+import type { TenantAdmission } from "./admission.ts";
 import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
 import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
@@ -133,6 +134,11 @@ export interface OpenTenant {
 export interface TenantPoolOptions {
   readonly control: ControlPlane;
   readonly backend: StorageBackend;
+  /**
+   * A tenant's uses in flight in this process, bounded (02-architecture §5 «限流与配额»;
+   * `SAVESLOT_TENANT_REQUESTS_MAX`): the server mode's; absent, none.
+   */
+  readonly admission?: TenantAdmission;
   /** How long a tenant stays open after its last use ends, in milliseconds. */
   readonly idleMs: number;
   /** At most this many tenants hold a connection at once; absent, no bound. */
@@ -272,6 +278,8 @@ export type TenantPoolFailure =
   | "pool_closed"
   /** The tenant's database could not be reached to open it: retry later. */
   | "open_failed"
+  /** The tenant has its bound of uses in flight in this process (`admission`): retry shortly. */
+  | "requests_max"
   /**
    * Every place is held and none came free within OPEN_WAIT_MS, or the database refused the
    * connection as too many: retry shortly.
@@ -520,13 +528,42 @@ export class TenantPool {
   async use<T>(
     tenant: TenantId,
     fn: (t: OpenTenant) => Promise<T>,
-    /**
-     * The tenant's row of the directory, when the caller has read it already (a request's
-     * authentication): compared with what is open, so that a request reads it once.
-     */
-    o: { readonly entry?: TenantEntry } = {},
+    o: {
+      /**
+       * The tenant's row of the directory, when the caller has read it already (a request's
+       * authentication): compared with what is open, so that a request reads it once.
+       */
+      readonly entry?: TenantEntry;
+      /**
+       * A use the service makes for itself, not for a request: not counted among the tenant's uses
+       * in flight (`admission`). Said where it is meant; every other use is counted.
+       */
+      readonly internal?: true;
+    } = {},
   ): Promise<T> {
     this.#refuseClosed();
+    // A tenant's uses in flight in this process, bounded (02-architecture §5 «限流与配额»): past
+    // the bound, refused at once (`rate_limited`, `busy`) rather than waiting behind the others,
+    // a request's authentication included, which reads the tenant before anything else.
+    let leave: (() => void) | undefined;
+    if (o.internal !== true && this.options.admission !== undefined) {
+      leave = this.options.admission.enter(tenant);
+      if (leave === undefined) {
+        throw new TenantPoolError("requests_max", "the tenant has its bound of uses in flight");
+      }
+    }
+    try {
+      return await this.#use(tenant, fn, o);
+    } finally {
+      leave?.();
+    }
+  }
+
+  async #use<T>(
+    tenant: TenantId,
+    fn: (t: OpenTenant) => Promise<T>,
+    o: { readonly entry?: TenantEntry },
+  ): Promise<T> {
     const slot = this.#slot(tenant);
     // What the directory names now: read here only when it was not given.
     let entry = o.entry ?? (await this.options.control.tenant(tenant));
