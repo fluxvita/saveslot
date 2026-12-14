@@ -36,18 +36,20 @@ describe("FileArtifactRegister", () => {
     const file = artifactRegisterFile(control());
     const r = new FileArtifactRegister(file);
     expect(await r.read(T1)).toEqual({ redeletedUpTo: 0, entries: [] });
-    await r.put(T1, { artifact: A, at: AT, state: "intent" });
-    await r.put(T1, { artifact: B, at: AT, state: "intent" });
-    await r.put(T1, { artifact: A, at: AT, state: "deleted" });
-    await r.put(T2, { artifact: A, at: AT, state: "deleted" });
+    await r.put(T1, { artifact: A, at: AT, attempt: "a1", state: "intent" });
+    await r.put(T1, { artifact: B, at: AT, attempt: "a1", state: "intent" });
+    await r.put(T1, { artifact: A, at: AT, attempt: "a1", state: "deleted" });
+    await r.put(T2, { artifact: A, at: AT, attempt: "a1", state: "deleted" });
     await r.remove(T1, B);
     await r.setRedeletedUpTo(T1, 2);
     await r.setRedeletedUpTo(T1, 1);
     expect(await r.read(T1)).toEqual({
       redeletedUpTo: 2,
-      entries: [{ artifact: A, at: AT, state: "deleted" }],
+      entries: [{ artifact: A, at: AT, attempt: "a1", state: "deleted" }],
     });
-    expect((await r.read(T2)).entries).toEqual([{ artifact: A, at: AT, state: "deleted" }]);
+    expect((await r.read(T2)).entries).toEqual([
+      { artifact: A, at: AT, attempt: "a1", state: "deleted" },
+    ]);
     // On disk, of its form, read back by another instance as written.
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
       format: ARTIFACT_REGISTER_FORMAT,
@@ -57,13 +59,23 @@ describe("FileArtifactRegister", () => {
 
   it("a deleted entry stays: a later put of the same Artifact does not replace it; an intent is replaced", async () => {
     const r = new FileArtifactRegister(artifactRegisterFile(control()));
-    await r.put(T1, { artifact: A, at: AT, state: "deleted" });
-    await r.put(T1, { artifact: A, at: "2026-12-12T09:05:00.000Z", state: "intent" });
-    await r.put(T1, { artifact: B, at: AT, state: "intent" });
-    await r.put(T1, { artifact: B, at: "2026-12-12T09:05:00.000Z", state: "intent" });
+    await r.put(T1, { artifact: A, at: AT, attempt: "a1", state: "deleted" });
+    await r.put(T1, {
+      artifact: A,
+      at: "2026-12-12T09:05:00.000Z",
+      attempt: "a1",
+      state: "intent",
+    });
+    await r.put(T1, { artifact: B, at: AT, attempt: "a1", state: "intent" });
+    await r.put(T1, {
+      artifact: B,
+      at: "2026-12-12T09:05:00.000Z",
+      attempt: "a1",
+      state: "intent",
+    });
     expect((await r.read(T1)).entries).toEqual([
-      { artifact: A, at: AT, state: "deleted" },
-      { artifact: B, at: "2026-12-12T09:05:00.000Z", state: "intent" },
+      { artifact: A, at: AT, attempt: "a1", state: "deleted" },
+      { artifact: B, at: "2026-12-12T09:05:00.000Z", attempt: "a1", state: "intent" },
     ]);
   });
 
@@ -86,7 +98,7 @@ describe("FileArtifactRegister", () => {
         tenants: {
           [T1]: {
             redeleted_up_to: 0,
-            entries: [{ artifact: A, at: AT, state: "deleted", title: "x" }],
+            entries: [{ artifact: A, at: AT, attempt: "a1", state: "deleted", title: "x" }],
           },
         },
       }),
@@ -100,8 +112,8 @@ describe("FileArtifactRegister", () => {
           [T1]: {
             redeleted_up_to: 0,
             entries: [
-              { artifact: A, at: AT, state: "deleted" },
-              { artifact: A, at: AT, state: "intent" },
+              { artifact: A, at: AT, attempt: "a1", state: "deleted" },
+              { artifact: A, at: AT, attempt: "a1", state: "intent" },
             ],
           },
         },
@@ -117,9 +129,9 @@ describe("FileArtifactRegister", () => {
       writeFileSync(file, text);
       const r = new FileArtifactRegister(file);
       await expect(r.read(T1)).rejects.toMatchObject({ code: "unavailable", reason });
-      await expect(r.put(T1, { artifact: B, at: AT, state: "intent" })).rejects.toBeInstanceOf(
-        ArtifactRegisterError,
-      );
+      await expect(
+        r.put(T1, { artifact: B, at: AT, attempt: "a1", state: "intent" }),
+      ).rejects.toBeInstanceOf(ArtifactRegisterError);
       expect(readFileSync(file, "utf8")).toBe(text);
       expect(artifactRegisterProblem(file)?.reason).toBe(reason);
     },
@@ -128,7 +140,12 @@ describe("FileArtifactRegister", () => {
   it("doctor's check: no file, or a good one, is no problem", async () => {
     const file = artifactRegisterFile(control());
     expect(artifactRegisterProblem(file)).toBeUndefined();
-    await new FileArtifactRegister(file).put(T1, { artifact: A, at: AT, state: "deleted" });
+    await new FileArtifactRegister(file).put(T1, {
+      artifact: A,
+      at: AT,
+      attempt: "a1",
+      state: "deleted",
+    });
     expect(artifactRegisterProblem(file)).toBeUndefined();
   });
 });

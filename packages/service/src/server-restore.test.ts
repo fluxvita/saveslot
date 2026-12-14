@@ -605,7 +605,7 @@ describe("the Artifact deletion register at a restore and at the next opening (1
         [X, 1],
         [Y, 3],
       ]);
-      await cp.artifactRegister.put(id, { artifact: X, at: NOW, state: "deleted" });
+      await cp.artifactRegister.put(id, { artifact: X, at: NOW, attempt: "a1", state: "deleted" });
       await putBack(id, 2);
       const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
       // The output: the one that came back, by ID and revision; how many deleted again.
@@ -627,7 +627,7 @@ describe("the Artifact deletion register at a restore and at the next opening (1
         [X, 1],
         [Y, 3],
       ]);
-      await cp.artifactRegister.put(id, { artifact: X, at: NOW, state: "deleted" });
+      await cp.artifactRegister.put(id, { artifact: X, at: NOW, attempt: "a1", state: "deleted" });
       await putBack(id, 2);
       // The kernel's restore alone, as a restore stopped before the service settled the register.
       const s = await backend.open(await refOf(id), { create: false });
@@ -650,7 +650,7 @@ describe("the Artifact deletion register at a restore and at the next opening (1
     async () => {
       const id = await tenant();
       await seedArtifacts(id, [[X, 1]]);
-      await cp.artifactRegister.put(id, { artifact: X, at: NOW, state: "deleted" });
+      await cp.artifactRegister.put(id, { artifact: X, at: NOW, attempt: "a1", state: "deleted" });
       expect(await openedForServing(id)).toEqual([X]);
       expect(await artifactsIn(id)).toEqual([]);
     },

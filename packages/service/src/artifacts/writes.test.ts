@@ -571,6 +571,7 @@ describe("artifact.delete", () => {
       expect((await register.read(t.tenant)).entries).toContainEqual({
         artifact: id,
         at: NOW,
+        attempt: expect.stringMatching(/^[0-9A-Z]{16}$/),
         state: "deleted",
       });
       expect(await artifactDelete(call(p, { task: "del" }))).toEqual({
@@ -658,6 +659,103 @@ describe("artifact.delete: the register and the row's lock", () => {
       ).rejects.toThrow("PROBE the disk is full");
       expect(await entryOf(id)).toBeUndefined();
       expect(await count("artifacts", "id = $1", [id])).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "a definite failure after the transaction's work (rolled back): the intent taken back first, then the error",
+    async () => {
+      const { id, token } = await created();
+      // The work done, then the transaction fails as a serialization failure at COMMIT would.
+      const rolledBack = new Proxy(t.store, {
+        get(target, k) {
+          if (k === "write")
+            return async <R>(fn: (tx: AppTxLike) => Promise<R>) =>
+              target.write(async (tx) => {
+                await fn(tx as unknown as AppTxLike);
+                throw Object.assign(new Error("PROBE rolled back"), { code: "transaction_failed" });
+              });
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      await expect(
+        artifactDelete(
+          call(
+            { artifact: id, base_rev: token },
+            { tenant: served({ store: rolledBack as never }) },
+          ),
+        ),
+      ).rejects.toThrow("PROBE rolled back");
+      expect(await entryOf(id)).toBeUndefined();
+      expect(await count("artifacts", "id = $1", [id])).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "two attempts in the same millisecond: the first's withdrawal leaves the second's intent alone",
+    async () => {
+      const { id, token } = await created();
+      const SAME = "2026-12-12T17:31:00.000Z";
+      // The second attempt stops between its commit and ④: its intent is all the register has.
+      const stops: ArtifactRegister = {
+        read: (x) => register.read(x),
+        put: (x, e) => register.put(x, e),
+        remove: (x, a) => register.remove(x, a),
+        setRedeletedUpTo: (x, n) => register.setRedeletedUpTo(x, n),
+        correct: async (x, w, to) => {
+          if (to === "deleted") throw new Error("PROBE stopped before ④");
+          return register.correct(x, w, to);
+        },
+      };
+      // The first fails after its intent; its withdrawal lands after the second wrote its own.
+      let second: Promise<unknown> | undefined;
+      const late: ArtifactRegister = {
+        read: (x) => register.read(x),
+        put: (x, e) => register.put(x, e),
+        remove: (x, a) => register.remove(x, a),
+        setRedeletedUpTo: (x, n) => register.setRedeletedUpTo(x, n),
+        correct: async (x, w, to) => {
+          if (to === undefined) {
+            second = artifactDelete(
+              call(
+                { artifact: id, base_rev: token },
+                { now: SAME, tenant: served({ register: stops }) },
+              ),
+            ).catch((e: Error) => e.message);
+            await second;
+          }
+          return register.correct(x, w, to);
+        },
+      };
+      const failing = new Proxy(t.store, {
+        get(target, k) {
+          if (k === "write")
+            return async <R>(fn: (tx: AppTxLike) => Promise<R>) =>
+              target.write(async (tx) => {
+                await fn(tx as unknown as AppTxLike);
+                throw Object.assign(new Error("PROBE first rolled back"), {
+                  code: "transaction_failed",
+                });
+              });
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      await expect(
+        artifactDelete(
+          call(
+            { artifact: id, base_rev: token },
+            { now: SAME, tenant: served({ store: failing as never, register: late }) },
+          ),
+        ),
+      ).rejects.toThrow("PROBE first rolled back");
+      expect(await second).toBe("PROBE stopped before ④");
+      // The second committed: no Artifact, and the register still holds its intent.
+      expect(await count("artifacts", "id = $1", [id])).toBe(0);
+      expect(await entryOf(id)).toMatchObject({ at: SAME, state: "intent" });
     },
     T,
   );

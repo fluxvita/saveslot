@@ -124,6 +124,7 @@ CREATE TABLE anchor_artifact_deletions (
   artifact text NOT NULL,
   position bigint GENERATED ALWAYS AS IDENTITY,
   at text NOT NULL,
+  attempt text NOT NULL,
   state text NOT NULL CHECK (state IN ('intent', 'deleted')),
   PRIMARY KEY (tenant, artifact)
 )`;

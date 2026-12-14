@@ -10,6 +10,8 @@ export interface ArtifactRegisterEntry {
   readonly artifact: string;
   /** The deletion's instant. */
   readonly at: string;
+  /** The deletion attempt that wrote it: random, unique to the attempt, no text. */
+  readonly attempt: string;
   /** `intent`: written, its deletion not known committed; `deleted`: deleted. */
   readonly state: "intent" | "deleted";
 }
@@ -35,7 +37,7 @@ export interface ArtifactRegister {
   remove(tenant: string, artifact: string): Promise<void>;
   /**
    * Corrects an entry read before: to `deleted`, or removed (`undefined`), only while it is still
-   * the one read (the same state and instant). Whether it was: a deletion retried since wrote an
+   * the one read (the same attempt, state and instant). Whether it was: a deletion retried since wrote an
    * entry of its own, which a correction from the earlier one must not touch.
    */
   correct(tenant: string, was: ArtifactRegisterEntry, to: "deleted" | undefined): Promise<boolean>;
@@ -64,21 +66,26 @@ export class ArtifactRegisterError extends Error {
   }
 }
 
-/** Whether `e` is still the entry `was`: the same Artifact, state and instant. */
+/** Whether `e` is still the entry `was`: the same Artifact, attempt, state and instant. */
 export const sameEntry = (
   e: ArtifactRegisterEntry | undefined,
   was: ArtifactRegisterEntry,
 ): boolean =>
-  e !== undefined && e.artifact === was.artifact && e.state === was.state && e.at === was.at;
+  e !== undefined &&
+  e.artifact === was.artifact &&
+  e.attempt === was.attempt &&
+  e.state === was.state &&
+  e.at === was.at;
 
 /** An entry as one of the register: its keys, its state. */
 export function isRegisterEntry(v: unknown): v is ArtifactRegisterEntry {
   if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
   const o = v as Record<string, unknown>;
   return (
-    Object.keys(o).sort().join(",") === "artifact,at,state" &&
+    Object.keys(o).sort().join(",") === "artifact,at,attempt,state" &&
     typeof o["artifact"] === "string" &&
     typeof o["at"] === "string" &&
+    typeof o["attempt"] === "string" &&
     (o["state"] === "intent" || o["state"] === "deleted")
   );
 }

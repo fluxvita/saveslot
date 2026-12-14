@@ -20,23 +20,33 @@ export function serverArtifactRegister(db: RegisterDb): ArtifactRegister {
           "SELECT redeleted_up_to AS n FROM anchor_artifacts WHERE tenant = $1",
           [tenant],
         );
-        const e = await tx.query<{ artifact: string; at: string; state: "intent" | "deleted" }>(
-          `SELECT artifact, at, state FROM anchor_artifact_deletions
+        const e = await tx.query<{
+          artifact: string;
+          at: string;
+          attempt: string;
+          state: "intent" | "deleted";
+        }>(
+          `SELECT artifact, at, attempt, state FROM anchor_artifact_deletions
             WHERE tenant = $1 ORDER BY position`,
           [tenant],
         );
         return {
           redeletedUpTo: Number(n.rows[0]?.n ?? 0),
-          entries: e.rows.map((r) => ({ artifact: r.artifact, at: r.at, state: r.state })),
+          entries: e.rows.map((r) => ({
+            artifact: r.artifact,
+            at: r.at,
+            attempt: r.attempt,
+            state: r.state,
+          })),
         };
       }),
     put: (tenant, entry) =>
       db.write(async (tx) => {
         await tx.query(
-          `INSERT INTO anchor_artifact_deletions (tenant, artifact, at, state) VALUES ($1, $2, $3, $4)
-           ON CONFLICT (tenant, artifact) DO UPDATE SET at = EXCLUDED.at, state = EXCLUDED.state
+          `INSERT INTO anchor_artifact_deletions (tenant, artifact, at, attempt, state) VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (tenant, artifact) DO UPDATE SET at = EXCLUDED.at, attempt = EXCLUDED.attempt, state = EXCLUDED.state
            WHERE anchor_artifact_deletions.state <> 'deleted'`,
-          [tenant, entry.artifact, entry.at, entry.state],
+          [tenant, entry.artifact, entry.at, entry.attempt, entry.state],
         );
       }),
     remove: (tenant, artifact) =>
@@ -52,13 +62,13 @@ export function serverArtifactRegister(db: RegisterDb): ArtifactRegister {
           to === undefined
             ? await tx.query(
                 `DELETE FROM anchor_artifact_deletions
-                  WHERE tenant = $1 AND artifact = $2 AND state = $3 AND at = $4 RETURNING artifact`,
-                [tenant, was.artifact, was.state, was.at],
+                  WHERE tenant = $1 AND artifact = $2 AND state = $3 AND at = $4 AND attempt = $5 RETURNING artifact`,
+                [tenant, was.artifact, was.state, was.at, was.attempt],
               )
             : await tx.query(
                 `UPDATE anchor_artifact_deletions SET state = $5
-                  WHERE tenant = $1 AND artifact = $2 AND state = $3 AND at = $4 RETURNING artifact`,
-                [tenant, was.artifact, was.state, was.at, to],
+                  WHERE tenant = $1 AND artifact = $2 AND state = $3 AND at = $4 AND attempt = $6 RETURNING artifact`,
+                [tenant, was.artifact, was.state, was.at, to, was.attempt],
               );
         return r.rows.length > 0;
       }),

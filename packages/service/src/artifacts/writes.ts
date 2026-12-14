@@ -34,7 +34,7 @@ import {
   visibleSlots,
 } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, type AppTx, withAppStorage } from "../app-storage.ts";
-import { ContractError } from "../contract-error.ts";
+import { ContractError, lostConnectionOf } from "../contract-error.ts";
 import { ARTIFACT_BUDGET_MS, type Evaluated, evaluateQueries } from "./evaluate.ts";
 import {
   BASELINE_PURPOSE,
@@ -659,10 +659,15 @@ export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
     const restores = await restoresOf(c);
     if (revToken(found.artifact.rev, restores) !== base) throw outdated(found.artifact, restores);
     const summary = await summaryOf(c, s, found.artifact, restores);
-    const entry = { artifact: found.artifact.id, at: c.ctx.now, state: "intent" as const };
+    // `attempt`: this attempt's own, so a withdrawal or a correction never takes another attempt's
+    // entry for its own, even one written in the same millisecond.
+    const entry = {
+      artifact: found.artifact.id,
+      at: c.ctx.now,
+      attempt: randomCrockford(16),
+      state: "intent" as const,
+    };
     let intent = false;
-    // The transaction's work done: a failure after it is its commit's, which may have committed.
-    let done = false;
     let revisions = 0;
     try {
       revisions = await c.tenant.store.write((tx) =>
@@ -702,15 +707,15 @@ export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
             revToken: revToken(found.artifact.rev, restores),
             revisionsDeleted: n,
           });
-          done = true;
           return n;
         }),
       );
     } catch (e) {
-      // Not committed: the intent this deletion wrote taken back (only while it is still this one).
-      // A commit whose outcome is not known keeps it: the next opening's reconciliation finds the
-      // row present or gone and corrects it, deleting more, never less.
-      if (intent && !done)
+      // Rolled back: the intent this attempt wrote taken back first (only while it is still this
+      // one), then the error. A commit whose outcome is not known (its COMMIT sent, no answer)
+      // keeps it, as a crash would: the next opening's reconciliation finds the row present or
+      // gone and corrects it, deleting more, never less.
+      if (intent && lostConnectionOf(e) !== "commit_unknown")
         await register.correct(c.tenant.tenant, entry, undefined).catch(() => undefined);
       throw e;
     }

@@ -46,21 +46,21 @@ describe("the Artifact deletion register in the control database", () => {
       const r = cp.artifactRegister;
       expect(CONTROL_FORMAT).toBe(5);
       expect(await r.read(T1)).toEqual({ redeletedUpTo: 0, entries: [] });
-      await r.put(T1, { artifact: B, at: AT, state: "intent" });
-      await r.put(T1, { artifact: A, at: AT, state: "intent" });
-      await r.put(T1, { artifact: B, at: AT, state: "deleted" });
-      await r.put(T2, { artifact: A, at: AT, state: "deleted" });
+      await r.put(T1, { artifact: B, at: AT, attempt: "a1", state: "intent" });
+      await r.put(T1, { artifact: A, at: AT, attempt: "a1", state: "intent" });
+      await r.put(T1, { artifact: B, at: AT, attempt: "a1", state: "deleted" });
+      await r.put(T2, { artifact: A, at: AT, attempt: "a1", state: "deleted" });
       await r.remove(T1, A);
       await r.remove(T1, A);
       await r.setRedeletedUpTo(T1, 3);
       await r.setRedeletedUpTo(T1, 2);
       expect(await r.read(T1)).toEqual({
         redeletedUpTo: 3,
-        entries: [{ artifact: B, at: AT, state: "deleted" }],
+        entries: [{ artifact: B, at: AT, attempt: "a1", state: "deleted" }],
       });
       expect(await r.read(T2)).toEqual({
         redeletedUpTo: 0,
-        entries: [{ artifact: A, at: AT, state: "deleted" }],
+        entries: [{ artifact: A, at: AT, attempt: "a1", state: "deleted" }],
       });
     },
     T,
@@ -70,13 +70,23 @@ describe("the Artifact deletion register in the control database", () => {
     "a deleted entry stays: a later put of the same Artifact does not replace it; an intent is replaced",
     async () => {
       const r = (await initControlPlane(await database())).artifactRegister;
-      await r.put(T1, { artifact: A, at: AT, state: "deleted" });
-      await r.put(T1, { artifact: A, at: "2026-12-12T09:05:00.000Z", state: "intent" });
-      await r.put(T1, { artifact: B, at: AT, state: "intent" });
-      await r.put(T1, { artifact: B, at: "2026-12-12T09:05:00.000Z", state: "intent" });
+      await r.put(T1, { artifact: A, at: AT, attempt: "a1", state: "deleted" });
+      await r.put(T1, {
+        artifact: A,
+        at: "2026-12-12T09:05:00.000Z",
+        attempt: "a1",
+        state: "intent",
+      });
+      await r.put(T1, { artifact: B, at: AT, attempt: "a1", state: "intent" });
+      await r.put(T1, {
+        artifact: B,
+        at: "2026-12-12T09:05:00.000Z",
+        attempt: "a1",
+        state: "intent",
+      });
       expect((await r.read(T1)).entries).toEqual([
-        { artifact: A, at: AT, state: "deleted" },
-        { artifact: B, at: "2026-12-12T09:05:00.000Z", state: "intent" },
+        { artifact: A, at: AT, attempt: "a1", state: "deleted" },
+        { artifact: B, at: "2026-12-12T09:05:00.000Z", attempt: "a1", state: "intent" },
       ]);
     },
     T,
@@ -96,7 +106,7 @@ describe("the Artifact deletion register in the control database", () => {
       await upgradeTableGroup(db, CONTROL_TABLES);
       const cp = await openControlPlane(db);
       expect(await cp.artifactRegister.read(T1)).toEqual({ redeletedUpTo: 0, entries: [] });
-      await cp.artifactRegister.put(T1, { artifact: A, at: AT, state: "deleted" });
+      await cp.artifactRegister.put(T1, { artifact: A, at: AT, attempt: "a1", state: "deleted" });
       expect((await cp.artifactRegister.read(T1)).entries).toHaveLength(1);
     },
     T,

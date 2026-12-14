@@ -93,10 +93,10 @@ describe("settling the Artifact deletion register", () => {
         await store(s, id("B"));
         await store(s, id("C"));
         await store(s, id("E"));
-        await register.put(TENANT, { artifact: id("A"), at: AT, state: "intent" });
-        await register.put(TENANT, { artifact: id("B"), at: AT, state: "intent" });
-        await register.put(TENANT, { artifact: id("C"), at: AT, state: "deleted" });
-        await register.put(TENANT, { artifact: id("D"), at: AT, state: "deleted" });
+        await register.put(TENANT, { artifact: id("A"), at: AT, attempt: "a1", state: "intent" });
+        await register.put(TENANT, { artifact: id("B"), at: AT, attempt: "a1", state: "intent" });
+        await register.put(TENANT, { artifact: id("C"), at: AT, attempt: "a1", state: "deleted" });
+        await register.put(TENANT, { artifact: id("D"), at: AT, attempt: "a1", state: "deleted" });
         const r = await settleArtifactRegister({
           store: s,
           register,
@@ -108,9 +108,9 @@ describe("settling the Artifact deletion register", () => {
         expect(await register.read(TENANT)).toEqual({
           redeletedUpTo: 0,
           entries: [
-            { artifact: id("A"), at: AT, state: "deleted" },
-            { artifact: id("C"), at: AT, state: "deleted" },
-            { artifact: id("D"), at: AT, state: "deleted" },
+            { artifact: id("A"), at: AT, attempt: "a1", state: "deleted" },
+            { artifact: id("C"), at: AT, attempt: "a1", state: "deleted" },
+            { artifact: id("D"), at: AT, attempt: "a1", state: "deleted" },
           ],
         });
         expect(await held(s)).toEqual({
@@ -142,9 +142,9 @@ describe("settling the Artifact deletion register", () => {
             ),
           ),
         );
-        await register.put(TENANT, { artifact: id("A"), at: AT, state: "deleted" });
-        await register.put(TENANT, { artifact: id("B"), at: AT, state: "intent" });
-        await register.put(TENANT, { artifact: id("D"), at: AT, state: "deleted" });
+        await register.put(TENANT, { artifact: id("A"), at: AT, attempt: "a1", state: "deleted" });
+        await register.put(TENANT, { artifact: id("B"), at: AT, attempt: "a1", state: "intent" });
+        await register.put(TENANT, { artifact: id("D"), at: AT, attempt: "a1", state: "deleted" });
         const r = await settleArtifactRegister({
           store: s,
           register,
@@ -166,9 +166,9 @@ describe("settling the Artifact deletion register", () => {
         expect(await register.read(TENANT)).toEqual({
           redeletedUpTo: 1,
           entries: [
-            { artifact: id("A"), at: AT, state: "deleted" },
-            { artifact: id("B"), at: AT, state: "deleted" },
-            { artifact: id("D"), at: AT, state: "deleted" },
+            { artifact: id("A"), at: AT, attempt: "a1", state: "deleted" },
+            { artifact: id("B"), at: AT, attempt: "a1", state: "deleted" },
+            { artifact: id("D"), at: AT, attempt: "a1", state: "deleted" },
           ],
         });
         // The next opening, the count now the same: reconciliation, nothing to do.
@@ -194,7 +194,7 @@ describe("settling the Artifact deletion register", () => {
       const { s, register } = await setup();
       try {
         for (const c of ["A", "C"]) await store(s, id(c));
-        await register.put(TENANT, { artifact: id("A"), at: AT, state: "deleted" });
+        await register.put(TENANT, { artifact: id("A"), at: AT, attempt: "a1", state: "deleted" });
         // The register's write of the count fails once: the deletions are committed, the count is not.
         const failing: ArtifactRegister = {
           ...register,
@@ -257,13 +257,14 @@ describe("settling the Artifact deletion register", () => {
         try {
           // The first attempt's intent, its transaction rolled back: the Artifact still there.
           await store(s, id("A"));
-          const first = { artifact: id("A"), at: AT, state: "intent" as const };
+          const first = { artifact: id("A"), at: AT, attempt: "a1", state: "intent" as const };
           await register.put(TENANT, first);
           // Another process retries the deletion and writes its own intent just before
           // reconciliation corrects the first one: the worst moment.
           const retry = {
             artifact: id("A"),
             at: "2026-12-12T09:00:01.000Z",
+            attempt: "a1",
             state: "intent" as const,
           };
           const racing: ArtifactRegister = {

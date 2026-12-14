@@ -115,7 +115,7 @@ describe("the Artifact deletion register at a local tenant's opening", () => {
           a.query(`DELETE FROM ${APP_SCHEMA}.artifacts WHERE id = $1`, [X]),
         ),
       );
-      await registerOf(h).put(t.tenant, { artifact: X, at: NOW, state: "deleted" });
+      await registerOf(h).put(t.tenant, { artifact: X, at: NOW, attempt: "a1", state: "deleted" });
       await closed(t);
       // The backup put back, unnoticed by the anchor.
       await rm(dataDir, { recursive: true, force: true });
@@ -151,7 +151,7 @@ describe("the Artifact deletion register at a local tenant's opening", () => {
       await closed(source);
       const h = await home();
       const t = await opened(h);
-      await registerOf(h).put(t.tenant, { artifact: X, at: NOW, state: "intent" });
+      await registerOf(h).put(t.tenant, { artifact: X, at: NOW, attempt: "a1", state: "intent" });
       const r = await importLocalTenant({
         backend,
         target: {
@@ -173,7 +173,7 @@ describe("the Artifact deletion register at a local tenant's opening", () => {
       expect((await after.anchor.read(after.tenant)).restoreCount).toBe(1);
       expect(await registerOf(h).read(after.tenant)).toEqual({
         redeletedUpTo: 1,
-        entries: [{ artifact: X, at: NOW, state: "deleted" }],
+        entries: [{ artifact: X, at: NOW, attempt: "a1", state: "deleted" }],
       });
     },
     T,
