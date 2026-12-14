@@ -871,7 +871,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     });
     const residuePool = pool;
     residue = new ResidueRunner({
-      open: (tenant, fn) => residuePool.use(tenant as TenantId, (t) => fn(t.store)),
+      // The service's own use: not counted against the tenant's bound (02-architecture §5).
+      open: (tenant, fn) =>
+        residuePool.use(tenant as TenantId, (t) => fn(t.store), { internal: true }),
       ctxFor: residueContext,
       now,
       warn: grantWhere(warn, config),

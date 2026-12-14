@@ -913,8 +913,12 @@ export class TenantPool {
     };
     for (const tenant of tenants) {
       try {
-        const r = await this.use(tenant, (t) =>
-          runDueDeletions(t.store, t.anchor, { tenant, now }),
+        // The service's own use, not a request's: not counted against the tenant's bound, so that
+        // due deletions are not put off while it is busy (02-architecture §5 «限流与配额»).
+        const r = await this.use(
+          tenant,
+          (t) => runDueDeletions(t.store, t.anchor, { tenant, now }),
+          { internal: true },
         );
         for (const f of r.failed) report(tenant, f.id, f.reason);
         if (r.executed.length > 0) void this.options.residue?.afterDue(tenant, r);
