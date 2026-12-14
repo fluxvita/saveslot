@@ -35,6 +35,7 @@
 //   a name without an account is checked against a fixed hash so that the time taken is the same.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { UserId } from "./control-plane.ts";
 import type { DerivedKeys } from "./cursor.ts";
 import { Counts } from "./expiring.ts";
@@ -221,6 +222,31 @@ export class LocalIdentity implements IdentityProvider {
         expiresAt: o.expiresAt,
         ...(o.grant === undefined ? {} : { grant: o.grant }),
       });
+    });
+  }
+
+  async inLogin<T>(
+    user: UserId,
+    login: string,
+    now: string,
+    fn: (tx: Tx, login: { readonly sid?: string }) => Promise<T>,
+  ): Promise<T> {
+    if (!isInstant(now)) throw new Error("the time is an instant as toISOString writes it");
+    return this.#db.write(async (tx) => {
+      const ended = new UserSessionError("login_ended", "the login has ended");
+      // As `issueUserSession` locks them: the account's row, then the login's, both shared.
+      const account = await lockAccountForSession(tx, user);
+      if (account === "inactive") {
+        throw new UserSessionError("account_inactive", "the account is not active");
+      }
+      if (account !== "active") throw ended;
+      const l = await tx.query(
+        "SELECT 1 FROM web_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3 FOR SHARE",
+        [login, user, now],
+      );
+      if (l.rows.length === 0) throw ended;
+      // A local login has no platform session.
+      return fn(tx, {});
     });
   }
 

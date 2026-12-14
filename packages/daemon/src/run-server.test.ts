@@ -24,6 +24,7 @@ import {
   initExternalLogin,
   initLocalAccounts,
   initOAuthTables,
+  initWebTables,
   OAUTH_FORMAT,
   openOAuthStore,
   type ServerControlPlane,
@@ -2772,15 +2773,29 @@ describe("runServer: POST /v1/import", () => {
 
 describe("runServer: closing", () => {
   it(
-    "the sweep runs while it is open, deleting what has expired, and close() stops it",
+    "the sweep runs while it is open, deleting what has expired (the web viewer's included), and close() stops it",
     async () => {
       const c = await controlDb();
       const cfg = config();
       await CursorKeys.createFile(cfg.handleKeyFile);
       await (await openOAuthStore(c.store)).putForm("expired", "s-1", "2000-01-01T00:00:00.000Z");
+      // The web viewer's too, in a deployment that has its tables (13-web-viewer/02-sessions §2.3).
+      await initWebTables(c.store);
+      await c.store.write((tx) =>
+        tx.exec(`INSERT INTO web_codes (code_hash, user_id, login, code_challenge, expires_at)
+            VALUES ('c-old', 'u_1', 'l-1', 'x', '2000-01-01T00:00:00.000Z');
+          INSERT INTO web_sessions
+              (token_hash, user_id, login, code_hash, established_at, expires_at)
+            VALUES ('t-old', 'u_1', 'l-1', 'c-0', '2000-01-01T00:00:00.000Z', '2000-01-01T12:00:00.000Z');`),
+      );
       const forms = async () =>
-        (await c.store.read((tx) => tx.query("SELECT hash FROM web_forms"))).rows.length;
-      expect(await forms()).toBe(1);
+        (
+          await c.store.read((tx) =>
+            tx.query(`SELECT hash FROM web_forms
+              UNION ALL SELECT code_hash FROM web_codes UNION ALL SELECT token_hash FROM web_sessions`),
+          )
+        ).rows.length;
+      expect(await forms()).toBe(3);
       let sweeps = 0;
       const s = await runServer({
         config: cfg,

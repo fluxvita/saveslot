@@ -654,6 +654,37 @@ export class ExternalIdentity implements IdentityProvider {
     return "ended";
   }
 
+  async inLogin<T>(
+    user: UserId,
+    login: string,
+    now: string,
+    fn: (tx: Tx, login: { readonly sid?: string }) => Promise<T>,
+  ): Promise<T> {
+    if (!isInstant(now)) throw new Error("the time is an instant as toISOString writes it");
+    return this.#db.write(async (tx) => {
+      const ended = new UserSessionError("login_ended", "the login has ended");
+      // As `issueUserSession` locks them from a login: the account's row, then the login's, shared.
+      const u = await tx.query<{ state: string }>(
+        "SELECT state FROM external_users WHERE user_id = $1 FOR SHARE",
+        [user],
+      );
+      const state = u.rows[0]?.state;
+      if (state === undefined) throw ended;
+      if (state !== "active") {
+        throw new UserSessionError("account_inactive", "the account is not active");
+      }
+      const l = await tx.query<{ sid: string }>(
+        `SELECT sid FROM external_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3
+           FOR SHARE`,
+        [login, user, now],
+      );
+      const row = l.rows[0];
+      if (row === undefined) throw ended;
+      // The platform session, from the row locked (not null since the format that requires it).
+      return fn(tx, { sid: row.sid });
+    });
+  }
+
   /**
    * The account's state as this server keeps it: one row of `external_users` in the control
    * database, no call to the platform. Nothing is synced from the platform; the state changes only

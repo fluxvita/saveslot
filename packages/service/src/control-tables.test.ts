@@ -1,4 +1,4 @@
-// The control database's four groups of tables, checked and upgraded the one way (02-architecture
+// The control database's groups of tables, checked and upgraded the one way (02-architecture
 // §8 «控制面库的升级»). No group but the control plane's has an earlier format in this version, so
 // each case puts a made-up next format and its step in place of a group's own, as a tenant
 // storage's injected format upgrade does: every step records itself in a table of the test's, so
@@ -33,6 +33,7 @@ import {
   initControlPlane,
   openControlPlane,
 } from "./server-control-plane.ts";
+import { initWebTables, WEB_FORMAT } from "./web-sessions.ts";
 
 const T = 120_000;
 const root = mkdtempSync(join(tmpdir(), "saveslot-control-tables-"));
@@ -50,9 +51,10 @@ const OWN: Record<TableGroup, { readonly format: number; readonly key: string }>
   oauth: { format: OAUTH_FORMAT, key: "oauth_format" },
   accounts: { format: ACCOUNTS_FORMAT, key: "accounts_format" },
   external: { format: EXTERNAL_FORMAT, key: "external_format" },
+  web: { format: WEB_FORMAT, key: "web_format" },
 };
 
-/** A control database with all four groups made, of this version's formats, and the steps' record. */
+/** A control database with every group made, of this version's formats, and the steps' record. */
 async function made(): Promise<{ db: TenantStore; dir: string }> {
   const dir = join(root, String(n++));
   const db = await testBackend().open({ kind: "pglite", dir }, { create: true });
@@ -61,6 +63,7 @@ async function made(): Promise<{ db: TenantStore; dir: string }> {
   await initOAuthTables(db);
   await initLocalAccounts(db);
   await initExternalLogin(db);
+  await initWebTables(db);
   await db.write((tx) =>
     tx.exec("CREATE TABLE steps_done (tables text NOT NULL, step text NOT NULL)"),
   );
@@ -153,6 +156,7 @@ describe("upgrading the control database's groups of tables", () => {
         `oauth ${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`,
         `accounts ${ACCOUNTS_FORMAT}->${ACCOUNTS_FORMAT + 1}`,
         `external ${EXTERNAL_FORMAT}->${EXTERNAL_FORMAT + 1}`,
+        `web ${WEB_FORMAT}->${WEB_FORMAT + 1}`,
       ]);
       const step = (g: TableGroup) => `${OWN[g].format}->${OWN[g].format + 1}`;
       expect(told).toEqual(
@@ -177,7 +181,7 @@ describe("upgrading the control database's groups of tables", () => {
       told.length = 0;
       await upgradeTables(db, inOrder(f), { onEvent: (e) => told.push(e) });
       expect(told).toEqual([]);
-      expect(await done(db)).toHaveLength(4);
+      expect(await done(db)).toHaveLength(TABLE_GROUPS.length);
     },
     T,
   );
@@ -216,6 +220,7 @@ describe("upgrading the control database's groups of tables", () => {
         `control ${CONTROL_FORMAT}->${CONTROL_FORMAT + 1}`,
         `oauth ${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`,
         `accounts ${ACCOUNTS_FORMAT}->${ACCOUNTS_FORMAT + 1}`,
+        `web ${WEB_FORMAT}->${WEB_FORMAT + 1}`,
       ]);
       expect(await formatOf(db, "external")).toBeUndefined();
       const states = await checkTableFormats(db, inOrder(f));
@@ -277,6 +282,7 @@ describe("upgrading the control database's groups of tables", () => {
         `accounts ${ACCOUNTS_FORMAT}->${ACCOUNTS_FORMAT + 1}`,
         `accounts ${second}`,
         `external ${EXTERNAL_FORMAT}->${EXTERNAL_FORMAT + 1}`,
+        `web ${WEB_FORMAT}->${WEB_FORMAT + 1}`,
       ]);
       await checkTableFormats(db, inOrder(f));
     },

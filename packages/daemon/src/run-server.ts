@@ -97,6 +97,7 @@ import {
   serverCallers,
   serverGeneration,
   stagingDiscarder,
+  sweepWebSessions,
   TableFormatError,
   type TableFormatOverrides,
   type TableGroup,
@@ -1139,6 +1140,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       o.testing?.onSweep?.();
       oauth.sweep(now()).catch((e: unknown) => {
         warn("oauth_sweep_failed", { error: (e as Error)?.name ?? "unknown" });
+      });
+      // The viewer's expired codes and sessions, when the web tables are there.
+      sweepWebSessions(db, now()).catch((e: unknown) => {
+        warn("web_sweep_failed", { error: (e as Error)?.name ?? "unknown" });
       });
     }, o.testing?.sweepMs ?? SWEEP_MS);
     sweep.unref();

@@ -1,8 +1,8 @@
-// The control database's four groups of tables, each with a format of its own in `control_meta`,
+// The control database's groups of tables, each with a format of its own in `control_meta`,
 // checked and upgraded the one way (02-architecture §8 «控制面库的升级»): the control plane's, the
-// authorization server's, the local accounts' and the external login's. A group a deployment has
-// not made (no format recorded) is left out; one of a format this version does not know refuses
-// everything before anything is changed.
+// authorization server's, the local accounts', the external login's and the web viewer's. A group
+// a deployment has not made (no format recorded) is left out; one of a format this version does not
+// know refuses everything before anything is changed.
 //
 // An upgrade runs only in a process that holds the server lock alone (the caller's to see to): a
 // group's steps in order, each one transaction under the group's own init lock, its format read
@@ -19,8 +19,14 @@ interface ControlDb {
 }
 
 /** A group of the control database's tables, in the order they are upgraded. */
-export type TableGroup = "control" | "oauth" | "accounts" | "external";
-export const TABLE_GROUPS: readonly TableGroup[] = ["control", "oauth", "accounts", "external"];
+export type TableGroup = "control" | "oauth" | "accounts" | "external" | "web";
+export const TABLE_GROUPS: readonly TableGroup[] = [
+  "control",
+  "oauth",
+  "accounts",
+  "external",
+  "web",
+];
 
 /**
  * A step of a group's upgrade, from format `from` to `from + 1`: SQL, or a function run in the

@@ -1,0 +1,421 @@
+// The web viewer's sessions in server mode (docs/spec/13-web-viewer/02-sessions.md §2, §4;
+// 02-architecture §5 `web_sessions`, `web_codes`, §12 «Signing out»): the "web" group of the
+// control database's tables, its format `web_format` in `control_meta`, made only in a deployment
+// that turns the viewer on. A one-time code is issued for a login and a `code_challenge`; redeemed
+// once with its verifier, it gives a web session of 12 hours. Both are voided with the login they
+// came from, by the authorization server's sign-out (`voidWebFor`, called by `voidLoginGrants`), by
+// a password change, and all at once by `server web revoke-all`. Codes and session tokens are
+// random, 256 bits; the tables keep their SHA-256 only.
+//
+// Whether the group is there is read in the transaction that voids, never kept in a process: a
+// deployment that turned the viewer on and off again still has sessions to void, and in a rolling
+// start another process may have just made the group (a voiding that missed it would leave a
+// session alive).
+
+import { createHash, randomBytes } from "node:crypto";
+import type { ReadTx, Tx } from "@fluxvita/saveslot-kernel";
+import type { UserId } from "./control-plane.ts";
+import { formatState, refusalOf, type TableFormat } from "./control-tables.ts";
+import type { IdentityProvider } from "./identity.ts";
+import { type ControlDb, ControlPlaneError, isInstant } from "./server-control-plane.ts";
+import { tokenHash } from "./tokens.ts";
+
+/** This version's format of the web group. */
+export const WEB_FORMAT = 1;
+
+/** The advisory lock the group's init and upgrade take: "SaveWeb1". */
+const INIT_LOCK = 0x5361_7665_5765_6231n;
+
+/** A one-time code's lifetime (02-sessions §2.1). */
+export const WEB_CODE_SECONDS = 60;
+/** A web session's lifetime, from its redemption; not renewed (02-sessions §2.3). */
+export const WEB_SESSION_SECONDS = 12 * 60 * 60;
+
+const DDL = `
+CREATE TABLE web_codes (
+  code_hash text PRIMARY KEY,
+  user_id text NOT NULL,
+  login text NOT NULL,
+  login_sid text,
+  code_challenge text NOT NULL,
+  expires_at text NOT NULL,
+  used boolean NOT NULL DEFAULT false
+);
+CREATE INDEX web_codes_user ON web_codes (user_id);
+CREATE INDEX web_codes_expires ON web_codes (expires_at);
+CREATE TABLE web_sessions (
+  token_hash text PRIMARY KEY,
+  user_id text NOT NULL,
+  login text NOT NULL,
+  login_sid text,
+  code_hash text NOT NULL UNIQUE,
+  established_at text NOT NULL,
+  expires_at text NOT NULL
+);
+CREATE INDEX web_sessions_user ON web_sessions (user_id);
+CREATE INDEX web_sessions_login ON web_sessions (login);
+CREATE INDEX web_sessions_login_sid ON web_sessions (login_sid);
+CREATE INDEX web_sessions_expires ON web_sessions (expires_at);
+`;
+
+/** The web tables as a group of the control database (02-architecture §8). */
+export const WEB_TABLES: TableFormat = {
+  tables: "web",
+  key: "web_format",
+  lock: INIT_LOCK.toString(),
+  current: WEB_FORMAT,
+  oldest: WEB_FORMAT,
+  steps: [],
+};
+
+/**
+ * Makes the web tables and records their format (a deployment turning the viewer on); on a database
+ * that has them, checks the format and changes nothing. `o.format`: another, for tests only.
+ */
+export async function initWebTables(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<void> {
+  const t = o.format ?? WEB_TABLES;
+  await db.write(async (tx) => {
+    await tx.query("SELECT pg_advisory_xact_lock($1)", [t.lock]);
+    const s = await formatState(tx, t);
+    if (s.state === "absent") {
+      await tx.exec(DDL);
+      await tx.query("INSERT INTO control_meta (key, value) VALUES ($1, $2)", [
+        t.key,
+        String(t.current),
+      ]);
+      return;
+    }
+    const refused = refusalOf(t, s);
+    if (refused !== undefined) throw refused;
+  });
+}
+
+/** Whether the web group is there, read in `tx` (never kept: see the head of this file). */
+export async function hasWebTables(tx: ReadTx): Promise<boolean> {
+  return (await formatState(tx, WEB_TABLES)).state !== "absent";
+}
+
+/** Which of a user's logins ended (the authorization server's `EndedLogins`). */
+export type EndedWebLogins =
+  | { readonly sid: string }
+  | { readonly login: string }
+  | { readonly all: true };
+
+const whichOf = (user: UserId, ended: EndedWebLogins): [string, string[]] =>
+  "sid" in ended
+    ? [" AND login_sid = $2", [user, ended.sid]]
+    : "login" in ended
+      ? [" AND login = $2", [user, ended.login]]
+      : ["", [user]];
+
+/**
+ * The first half of a sign-out's voiding, in its transaction (02-architecture «Signing out»): the
+ * one-time codes of the logins `ended`, deleted with the other codes, before any grant is voided.
+ * Nothing when the group is not there.
+ */
+export async function deleteWebCodes(tx: Tx, user: UserId, ended: EndedWebLogins): Promise<void> {
+  if (!(await hasWebTables(tx))) return;
+  const [which, params] = whichOf(user, ended);
+  await tx.query(`DELETE FROM web_codes WHERE user_id = $1${which}`, params);
+}
+
+/**
+ * The second half, after the grants are voided: the web sessions of the logins `ended`; how many.
+ * A web session records its login's platform session ID, so a platform's sign-out reaches it
+ * after the login itself has expired and gone.
+ */
+export async function deleteWebSessions(
+  tx: Tx,
+  user: UserId,
+  ended: EndedWebLogins,
+): Promise<number> {
+  if (!(await hasWebTables(tx))) return 0;
+  const [which, params] = whichOf(user, ended);
+  const r = await tx.query<{ n: number }>(
+    `WITH gone AS (DELETE FROM web_sessions WHERE user_id = $1${which} RETURNING 1)
+       SELECT count(*)::int AS n FROM gone`,
+    params,
+  );
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+/** A one-time code's or a session token's random part: 32 bytes, base64url, 43 characters. */
+const randomPart = (): string => randomBytes(32).toString("base64url");
+
+const s256 = (verifier: string): string =>
+  createHash("sha256").update(verifier, "utf8").digest("base64url");
+
+/** RFC 7636: a `code_challenge` is 43 base64url characters; a verifier 43 to 128 unreserved. */
+const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
+const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
+
+/** Every instant here as `toISOString` writes it: they are compared as text. */
+function checkNow(now: string): void {
+  if (!isInstant(now)) throw new Error("the time is an instant as toISOString writes it");
+}
+
+const plusSeconds = (now: string, seconds: number): string =>
+  new Date(Date.parse(now) + seconds * 1000).toISOString();
+
+/** Why a code was not redeemed (02-sessions §5): `code_invalid` with its reason, or `code_used`. */
+export class WebCodeError extends Error {
+  override readonly name = "WebCodeError";
+  readonly code: "code_invalid" | "code_used";
+  readonly reason: "unknown" | "expired" | "verifier_mismatch" | "login_ended" | undefined;
+  constructor(
+    code: "code_invalid" | "code_used",
+    reason?: "unknown" | "expired" | "verifier_mismatch" | "login_ended",
+  ) {
+    super(reason === undefined ? code : `${code}: ${reason}`);
+    this.code = code;
+    this.reason = reason;
+  }
+}
+
+/** A web session as authentication finds it. */
+export interface WebSessionRow {
+  readonly user: UserId;
+  readonly login: string;
+  readonly sid: string | undefined;
+  readonly establishedAt: string;
+  readonly expiresAt: string;
+}
+
+/** The web tables, their format checked: only `openWebSessions` makes one. */
+export class WebSessions {
+  readonly #db: ControlDb;
+
+  constructor(db: ControlDb, checked: typeof CHECKED) {
+    if (checked !== CHECKED) throw new Error("WebSessions: open it with openWebSessions");
+    this.#db = db;
+  }
+
+  /**
+   * A one-time code for `login` (with its platform session `sid`, external login, for a sign-out by
+   * `sid` to delete the code; the session takes its `sid` from the login's row when redeemed) and
+   * the page's
+   * `code_challenge` (02-sessions §2.1 step 2): shown this once, valid 60 seconds. The caller has
+   * checked that the login has more time left than that.
+   */
+  async issueCode(o: {
+    readonly user: UserId;
+    readonly login: string;
+    readonly sid?: string;
+    readonly challenge: string;
+    readonly now: string;
+  }): Promise<string> {
+    if (!CHALLENGE.test(o.challenge))
+      throw new Error("a code_challenge is 43 base64url characters");
+    checkNow(o.now);
+    const code = randomPart();
+    await this.#db.write((tx) =>
+      tx.query(
+        `INSERT INTO web_codes (code_hash, user_id, login, login_sid, code_challenge, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          tokenHash(code),
+          o.user,
+          o.login,
+          o.sid ?? null,
+          o.challenge,
+          plusSeconds(o.now, WEB_CODE_SECONDS),
+        ],
+      ),
+    );
+    return code;
+  }
+
+  /**
+   * Redeems a one-time code (02-sessions §2.1 step 3; 02-architecture «Lock order»): in one
+   * transaction, the provider locks the account's row and the login's, shared, and checks the login
+   * is still there (`identity.inLogin`); then the code's row, which must be unused, unexpired and
+   * of this verifier's digest; then the session is written. A code redeemed a second time is
+   * refused, and the session of its first redemption deleted (as RFC 6749 §4.1.2). The session's
+   * token is shown this once. `verifier`: absent in local mode only, which does not come here.
+   */
+  async redeem(
+    identity: Pick<IdentityProvider, "inLogin">,
+    o: { readonly code: string; readonly verifier: string; readonly now: string },
+  ): Promise<{ readonly token: string; readonly session: WebSessionRow }> {
+    const hash = tokenHash(o.code);
+    // Who and which login, to lock them in their order before the code's row.
+    const found = await this.#db.read((tx) =>
+      tx.query<{ user_id: string; login: string; used: boolean }>(
+        "SELECT user_id, login, used FROM web_codes WHERE code_hash = $1",
+        [hash],
+      ),
+    );
+    const row = found.rows[0];
+    if (row === undefined) throw new WebCodeError("code_invalid", "unknown");
+    // Redeemed already: refused, and the first redemption's session deleted, whether or not the
+    // login is still there (an external login's lasts 10 minutes, a session 12 hours). Takes no
+    // login's lock: it only deletes.
+    if (row.used) {
+      await this.#db.write((tx) =>
+        tx.query("DELETE FROM web_sessions WHERE code_hash = $1", [hash]),
+      );
+      throw new WebCodeError("code_used");
+    }
+    const user = row.user_id as UserId;
+    const outcome = await identity
+      .inLogin(user, row.login, o.now, async (tx, login) => {
+        const c = await tx.query<{
+          code_challenge: string;
+          expires_at: string;
+          used: boolean;
+        }>(
+          `SELECT code_challenge, expires_at, used FROM web_codes
+             WHERE code_hash = $1 FOR UPDATE`,
+          [hash],
+        );
+        const code = c.rows[0];
+        // Deleted meanwhile (a sign-out): as unknown.
+        if (code === undefined) return { refused: new WebCodeError("code_invalid", "unknown") };
+        if (code.used) {
+          await tx.query("DELETE FROM web_sessions WHERE code_hash = $1", [hash]);
+          return { refused: new WebCodeError("code_used") };
+        }
+        // Used once, whatever happens next: a code is redeemed once.
+        await tx.query("UPDATE web_codes SET used = true WHERE code_hash = $1", [hash]);
+        if (code.expires_at <= o.now)
+          return { refused: new WebCodeError("code_invalid", "expired") };
+        if (!VERIFIER.test(o.verifier) || s256(o.verifier) !== code.code_challenge)
+          return { refused: new WebCodeError("code_invalid", "verifier_mismatch") };
+        const token = randomPart();
+        const expiresAt = plusSeconds(o.now, WEB_SESSION_SECONDS);
+        await tx.query(
+          `INSERT INTO web_sessions
+             (token_hash, user_id, login, login_sid, code_hash, established_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [tokenHash(token), user, row.login, login.sid ?? null, hash, o.now, expiresAt],
+        );
+        return {
+          token,
+          session: {
+            user,
+            login: row.login,
+            sid: login.sid,
+            establishedAt: o.now,
+            expiresAt,
+          } satisfies WebSessionRow,
+        };
+      })
+      .catch((e: unknown) => {
+        // The login ended, or the account is not active: the code gives nothing.
+        if ((e as { name?: unknown } | null)?.name === "UserSessionError")
+          throw new WebCodeError("code_invalid", "login_ended");
+        throw e;
+      });
+    if ("refused" in outcome) {
+      // The code's use (and a second redemption's deletion) stands: committed with the refusal.
+      throw outcome.refused;
+    }
+    return outcome;
+  }
+
+  /**
+   * The web session of `token`, unexpired; undefined otherwise. The account's state is the
+   * caller's to check, as for a user session: a disabled account's sessions are kept and refused
+   * (02-sessions §2.3).
+   */
+  async authenticate(token: string, now: string): Promise<WebSessionRow | undefined> {
+    checkNow(now);
+    const r = await this.#db.read((tx) =>
+      tx.query<{
+        user_id: string;
+        login: string;
+        login_sid: string | null;
+        established_at: string;
+        expires_at: string;
+      }>(
+        `SELECT user_id, login, login_sid, established_at, expires_at FROM web_sessions
+           WHERE token_hash = $1 AND expires_at > $2`,
+        [tokenHash(token), now],
+      ),
+    );
+    const s = r.rows[0];
+    return s === undefined
+      ? undefined
+      : {
+          user: s.user_id as UserId,
+          login: s.login,
+          sid: s.login_sid ?? undefined,
+          establishedAt: s.established_at,
+          expiresAt: s.expires_at,
+        };
+  }
+
+  /** Expired codes and sessions deleted (the periodic sweep): how many of each. */
+  sweep(now: string): Promise<{ readonly codes: number; readonly sessions: number }> {
+    return sweepWebSessions(this.#db, now);
+  }
+}
+
+/**
+ * The periodic sweep (02-architecture §5 `web_codes`): codes and sessions past their expiry
+ * deleted; how many of each. Nothing when the group is not there (read in the transaction).
+ */
+export async function sweepWebSessions(
+  db: ControlDb,
+  now: string,
+): Promise<{ readonly codes: number; readonly sessions: number }> {
+  checkNow(now);
+  return db.write(async (tx) => {
+    if (!(await hasWebTables(tx))) return { codes: 0, sessions: 0 };
+    const c = await tx.query<{ n: number }>(
+      "WITH gone AS (DELETE FROM web_codes WHERE expires_at <= $1 RETURNING 1) SELECT count(*)::int AS n FROM gone",
+      [now],
+    );
+    const s = await tx.query<{ n: number }>(
+      "WITH gone AS (DELETE FROM web_sessions WHERE expires_at <= $1 RETURNING 1) SELECT count(*)::int AS n FROM gone",
+      [now],
+    );
+    return { codes: Number(c.rows[0]?.n ?? 0), sessions: Number(s.rows[0]?.n ?? 0) };
+  });
+}
+
+/**
+ * The web tables' store, their format checked; nothing is made: none there is
+ * `web_not_initialized`, another format refused. `o.format`: another, for tests only.
+ */
+export async function openWebSessions(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<WebSessions> {
+  const t = o.format ?? WEB_TABLES;
+  await db.read(async (tx) => {
+    const s = await formatState(tx, t);
+    if (s.state === "absent")
+      throw new ControlPlaneError("web_not_initialized", "the control database has no web tables");
+    const refused = refusalOf(t, s);
+    if (refused !== undefined) throw refused;
+  });
+  return new WebSessions(db, CHECKED);
+}
+
+/** What only `openWebSessions` holds. */
+const CHECKED = Symbol("web tables checked");
+
+/**
+ * `saveslot server web revoke-all` (06-cli 4.1): every web session and one-time code voided, after
+ * the control database is restored from a backup; how many of each. None when the group is not
+ * there.
+ */
+export async function revokeAllWebSessions(
+  db: ControlDb,
+): Promise<{ readonly sessions: number; readonly codes: number }> {
+  return db.write(async (tx) => {
+    if (!(await hasWebTables(tx))) return { sessions: 0, codes: 0 };
+    // The codes first, as a sign-out deletes them: none is redeemed into a session after.
+    const c = await tx.query<{ n: number }>(
+      "WITH gone AS (DELETE FROM web_codes RETURNING 1) SELECT count(*)::int AS n FROM gone",
+    );
+    const s = await tx.query<{ n: number }>(
+      "WITH gone AS (DELETE FROM web_sessions RETURNING 1) SELECT count(*)::int AS n FROM gone",
+    );
+    return { codes: Number(c.rows[0]?.n ?? 0), sessions: Number(s.rows[0]?.n ?? 0) };
+  });
+}

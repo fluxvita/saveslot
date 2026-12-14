@@ -60,6 +60,9 @@ const identity: IdentityProvider = {
   endLogin: async () => [],
   paths: new Set<string>(),
   handle: async () => undefined,
+  inLogin: async () => {
+    throw new Error("not used here");
+  },
   issueUserSession: async () => {
     throw new Error("the page issues no session");
   },

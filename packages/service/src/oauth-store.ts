@@ -14,6 +14,7 @@ import type { Scope } from "./auth.ts";
 import type { CredentialEntry, PrincipalId, TenantId, UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
 import { type ControlDb, ControlPlaneError } from "./server-control-plane.ts";
+import { deleteWebCodes, deleteWebSessions } from "./web-sessions.ts";
 
 /**
  * A write that inserts a row: a key already there is `already_exists`, a tenant not in the
@@ -422,9 +423,10 @@ export type EndedLogins =
 
 /**
  * What a sign-out voids, in the caller's transaction (02-architecture «退出登录»): of `user`'s, the
- * codes not yet redeemed and the device codes not yet taken that came from the logins `ended`, then
- * the user session grants not voided that came from them, with their credentials and refresh
- * tokens; how many grants were voided and how many credentials deleted. The codes go first: a code
+ * codes not yet redeemed, the device codes not yet taken and the viewer's one-time codes that came
+ * from the logins `ended`, then the user session grants not voided that came from them, with their
+ * credentials and refresh tokens, then the viewer's web sessions; how many grants were voided, how
+ * many credentials and web sessions deleted. The codes go first: a code
  * taken while this runs has its grant committed by the time their deletion is through, and the
  * voiding after it finds that grant; the other way round, a grant made between the two would be
  * left. A connection's grant is not voided: a connection is long-lived access the user gave an
@@ -435,7 +437,11 @@ export async function voidLoginGrants(
   user: UserId,
   ended: EndedLogins,
   at: string,
-): Promise<{ readonly grants: number; readonly credentials: number }> {
+): Promise<{
+  readonly grants: number;
+  readonly credentials: number;
+  readonly webSessions: number;
+}> {
   const [which, params]: [string, string[]] =
     "sid" in ended
       ? [" AND login_sid = $2", [user, ended.sid]]
@@ -444,13 +450,18 @@ export async function voidLoginGrants(
         : ["", [user]];
   await tx.query(`DELETE FROM oauth_codes WHERE user_id = $1${which}`, params);
   await tx.query(`DELETE FROM oauth_device_codes WHERE user_id = $1${which}`, params);
+  // The viewer's one-time codes with the other codes, before anything is voided (./web-sessions.ts).
+  await deleteWebCodes(tx, user, ended);
   const voided = await tx.query<{ id: string }>(
     `UPDATE oauth_grants SET voided_at = $${params.length + 1}
        WHERE principal = $1 AND kind = 'session' AND voided_at IS NULL${which}
        RETURNING id`,
     [...params, at],
   );
-  if (voided.rows.length === 0) return { grants: 0, credentials: 0 };
+  if (voided.rows.length === 0) {
+    // The web sessions after the grants, as the order «Signing out» gives, grants or not.
+    return { grants: 0, credentials: 0, webSessions: await deleteWebSessions(tx, user, ended) };
+  }
   // Two statements for all of them, however many (a parameter is not an array here: the IDs go as
   // a JSON array). After the marking, so that a credential whose write it waited for is seen.
   const ids = JSON.stringify(voided.rows.map((r) => r.id));
@@ -461,7 +472,8 @@ export async function voidLoginGrants(
        SELECT count(*)::int AS n FROM gone`,
     [ids],
   );
-  return { grants: voided.rows.length, credentials: Number(gone.rows[0]?.n ?? 0) };
+  const webSessions = await deleteWebSessions(tx, user, ended);
+  return { grants: voided.rows.length, credentials: Number(gone.rows[0]?.n ?? 0), webSessions };
 }
 
 /**

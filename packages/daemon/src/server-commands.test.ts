@@ -10,6 +10,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import {
   ACCOUNTS_FORMAT,
+  initWebTables,
   OAUTH_FORMAT,
   serverGeneration,
   type TableFormatOverrides,
@@ -190,6 +191,75 @@ describe("saveslot server init", () => {
   );
 });
 
+// `saveslot server web revoke-all` (06-cli 4.1; 13-web-viewer/02-sessions §2.3).
+describe("saveslot server web revoke-all", () => {
+  it(
+    "voids every web session and one-time code; a deployment without the viewer's tables has none",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
+      const none = await server(["web", "revoke-all"], { env: env(keyFile), openControl: db.open });
+      expect(none).toMatchObject({ code: 0, err: "", out: `${TEXTS.server.webRevoked(0, 0)}\n` });
+      await initWebTables(db.store);
+      const user = `u_${"1".repeat(26)}`;
+      await db.store.write((tx) =>
+        tx.exec(`INSERT INTO web_codes (code_hash, user_id, login, code_challenge, expires_at)
+            VALUES ('c1', '${user}', 'l1', 'x', '2099-01-01T00:00:00.000Z');
+          INSERT INTO web_sessions
+              (token_hash, user_id, login, code_hash, established_at, expires_at)
+            VALUES ('t1', '${user}', 'l1', 'c0', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z'),
+              ('t2', '${user}', 'l2', 'c2', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z');`),
+      );
+      const r = await server(["web", "revoke-all"], { env: env(keyFile), openControl: db.open });
+      expect(r).toMatchObject({ code: 0, err: "", out: `${TEXTS.server.webRevoked(2, 1)}\n` });
+      const left = await db.store.read(async (tx) => [
+        (await tx.query("SELECT count(*)::int AS n FROM web_sessions")).rows[0]?.["n"],
+        (await tx.query("SELECT count(*)::int AS n FROM web_codes")).rows[0]?.["n"],
+      ]);
+      expect(left).toEqual([0, 0]);
+    },
+    T,
+  );
+
+  it(
+    "anything after revoke-all, or another word: the usage, 2; the database unreachable: 7; a format unknown: 5",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
+      for (const argv of [
+        ["web"],
+        ["web", "revoke"],
+        ["web", "revoke-all", "--all"],
+        ["web", "revoke-all", "x"],
+      ]) {
+        const r = await server(argv, { env: env(keyFile), openControl: db.open });
+        expect(r, argv.join(" ")).toMatchObject({ code: 2, out: "", opened: 0 });
+        expect(r.err).toContain(TEXTS.server.webUsage);
+      }
+      const unreachable = await server(["web", "revoke-all"], {
+        env: env(keyFile),
+        openControl: async () => {
+          throw new Error("connection refused");
+        },
+      });
+      expect(unreachable).toMatchObject({ code: 7, out: "" });
+      expect(unreachable.err).toContain(TEXTS.server.controlUnreachable);
+      await initWebTables(db.store);
+      await db.store.write((tx) =>
+        tx.query("UPDATE control_meta SET value = '99' WHERE key = 'web_format'"),
+      );
+      const unknown = await server(["web", "revoke-all"], {
+        env: env(keyFile),
+        openControl: db.open,
+      });
+      expect(unknown).toMatchObject({ code: 5, out: "" });
+    },
+    T,
+  );
+});
+
 describe("saveslot server init: a control database of an older format (06-cli §4.1)", () => {
   const formatOf = async (store: TenantStore) =>
     (await store.read((tx) => tx.query("SELECT value FROM control_meta WHERE key = 'format'")))
@@ -321,7 +391,7 @@ describe("saveslot server init: the server generation", () => {
   );
 });
 
-// The control database's four groups of tables (02-architecture §8 «控制面库的升级»; 06-cli §4.1):
+// The control database's groups of tables (02-architecture §8 «控制面库的升级»; 06-cli §4.1):
 // no group but the control plane's has an earlier format in this version, so each case puts a
 // made-up next format and its step in place of a group's own.
 describe("saveslot server: the control database's groups of tables, an older or unknown format", () => {

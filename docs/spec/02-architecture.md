@@ -1115,6 +1115,7 @@ The service process's operational log for the deployer: request lines and call r
   | `oauth.register_failed` | The dynamic registration endpoint ended with an error not handled |
   | `oauth.register_refused` | A dynamic registration refused (its error code and reason), with the name the client gave itself (`client_name`), so that a host that cannot register shows in the log before a user reports it. The one exception to "no request body in the log": a client program's name, not the user's content; but wholly the outside's to choose, so its control characters (C0, C1, DEL, line breaks and the line and paragraph separators) are taken out before it is cut to 64 characters (counted as code points), and it is written only as a JSON string field, never into other text |
   | `oauth_sweep_failed` | The authorization server's periodic sweep failed; tried again at the next |
+  | `web_sweep_failed` | The periodic sweep of the web viewer's expired one-time codes and web sessions failed (the error's name, never its message); tried again at the next |
   | `server_request_failed` | A request ended with an error not handled, answered 500 |
   | `shutdown_connections_cut` | The connections still open, and cut, when step (2) of going down timed out |
   | `shutdown_tenants_left` | The tenants not closed when step (3) of going down timed out |

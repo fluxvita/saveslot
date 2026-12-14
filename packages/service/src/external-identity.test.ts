@@ -2092,3 +2092,66 @@ describe("beginLogin handoff parameters", () => {
     T,
   );
 });
+
+// The viewer's redemption of a one-time code runs in `inLogin` (13-web-viewer/02-sessions §2.1
+// step 3; 02-architecture «Lock order»): the account's row and the login's locked shared, the
+// login's platform session read from the row locked.
+describe("inLogin", () => {
+  const NOW = new Date(START).toISOString();
+  const later = new Date(START + 3600_000).toISOString();
+  async function userWithLogin(state: "active" | "disabled", expires: string) {
+    const user = `u_${randomCrockford(26)}` as UserId;
+    const login = `l-${randomCrockford(16)}`;
+    await db.write(async (tx) => {
+      await tx.query(
+        "INSERT INTO external_users (issuer, subject, user_id, state) VALUES ($1, $2, $3, $4)",
+        [TEST_ISSUER, account(), user, state],
+      );
+      await tx.query(
+        "INSERT INTO external_logins (id, cookie_hash, user_id, sid, expires_at) VALUES ($1, $2, $3, $4, $5)",
+        [login, `h-${login}`, user, `sid-${login}`, expires],
+      );
+    });
+    return { user, login };
+  }
+  const code = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      if (e instanceof UserSessionError) return e.code;
+      throw e;
+    }
+    return "ran";
+  };
+
+  it(
+    "runs with the login's platform session, read from its row",
+    async () => {
+      const u = await userWithLogin("active", later);
+      const got = await provider().inLogin(u.user, u.login, NOW, async (_tx, l) => l);
+      expect(got).toEqual({ sid: `sid-${u.login}` });
+    },
+    T,
+  );
+
+  it(
+    "a login expired or gone, an account unknown: login_ended; an account disabled: account_inactive",
+    async () => {
+      const expired = await userWithLogin("active", NOW);
+      expect(await code(provider().inLogin(expired.user, expired.login, NOW, async () => 1))).toBe(
+        "login_ended",
+      );
+      expect(await code(provider().inLogin(expired.user, "l-nothing", NOW, async () => 1))).toBe(
+        "login_ended",
+      );
+      expect(
+        await code(provider().inLogin(`u_${"9".repeat(26)}` as UserId, "l-x", NOW, async () => 1)),
+      ).toBe("login_ended");
+      const off = await userWithLogin("disabled", later);
+      expect(await code(provider().inLogin(off.user, off.login, NOW, async () => 1))).toBe(
+        "account_inactive",
+      );
+    },
+    T,
+  );
+});

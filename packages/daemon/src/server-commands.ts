@@ -83,9 +83,10 @@ import {
   type UserTarget,
   userTarget,
 } from "./server-user-command.ts";
+import { serverWeb, webTarget } from "./server-web-command.ts";
 import { TEXTS } from "./texts.ts";
 
-const SUBCOMMANDS = ["init", "start", "restore", "user"] as const;
+const SUBCOMMANDS = ["init", "start", "restore", "user", "web"] as const;
 
 /** `init`'s first account: its name, and the password file if one is given. */
 interface FirstUser {
@@ -155,7 +156,12 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
   let target: Exclude<ReturnType<typeof restoreTarget>, number> | undefined;
   let user: UserTarget | undefined;
   let first: FirstUser = {};
-  if (sub === "restore") {
+  let web: "revoke-all" | undefined;
+  if (sub === "web") {
+    const t = webTarget(rest, io);
+    if (typeof t === "number") return t;
+    web = t;
+  } else if (sub === "restore") {
     const t = restoreTarget(rest, io);
     if (typeof t === "number") return t;
     target = t;
@@ -187,6 +193,7 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
   try {
     if (target !== undefined) return await serverRestore(config, target, io);
     if (user !== undefined) return await serverUser(config, user, io);
+    if (web !== undefined) return await serverWeb(config, io);
     return sub === "start" ? await serverStart(config, io) : await serverInit(config, first, io);
   } catch (e) {
     // A tenant's storage format upgrade that failed (02-architecture §8): the step and the

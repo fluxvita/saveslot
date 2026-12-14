@@ -236,6 +236,21 @@ export interface IdentityProvider {
       readonly now: string;
     },
   ): Promise<string>;
+  /**
+   * Runs `fn` in one transaction of the control database once the account's row and then the
+   * login's are locked, shared, as `issueUserSession` locks them (02-architecture «Lock order»):
+   * the viewer's redemption of a one-time code (13-web-viewer/02-sessions §2.1 step 3). An account
+   * that exists but is not active is `account_inactive`; one the provider does not know, or a login
+   * that has ended or expired, `login_ended` (`UserSessionError`). `fn` is given the login's
+   * platform session ID (`sid`, external login only, always there), read from the row locked: a web
+   * session records it, so that the platform's sign-out by `sid` reaches it.
+   */
+  inLogin<T>(
+    user: UserId,
+    login: string,
+    now: string,
+    fn: (tx: Tx, login: { readonly sid?: string }) => Promise<T>,
+  ): Promise<T>;
 }
 
 /** Why a user session was not issued. */

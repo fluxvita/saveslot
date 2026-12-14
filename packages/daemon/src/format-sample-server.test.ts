@@ -18,6 +18,7 @@ import {
   initExternalLogin,
   initLocalAccounts,
   initOAuthTables,
+  initWebTables,
   inOrder,
   scratchDatabaseOf,
   TABLE_GROUPS,
@@ -128,8 +129,9 @@ function cell() {
 
 /**
  * Makes the sample: two local accounts, each with the sample's history in a tenant of its own. The
- * external login's tables are made too, as in a deployment that changed its identity provider, so
- * that the sample holds a format of each of the four groups (02-architecture §8 «控制面库的升级»).
+ * external login's tables are made too, as in a deployment that changed its identity provider, and
+ * the web viewer's, as in one that turned the viewer on, so that the sample holds a format of each
+ * group (02-architecture §8 «控制面库的升级»).
  */
 async function makeSample(out: string): Promise<ServerSampleExpected> {
   const d = deployment();
@@ -139,6 +141,7 @@ async function makeSample(out: string): Promise<ServerSampleExpected> {
   await initOAuthTables(store);
   const accounts = await initLocalAccounts(store);
   await initExternalLogin(store);
+  await initWebTables(store);
   const server = await serve(store, d.backend);
   const tenants: ServerSampleExpected["tenants"][number][] = [];
   for (const name of ["sample_one", "sample_two"]) {
@@ -404,6 +407,7 @@ describe.skipIf(!ON_POSTGRES || KEPT.length === 0)(
         await initOAuthTables(b);
         if (sample.table_formats.accounts !== undefined) await initLocalAccounts(b);
         if (sample.table_formats.external !== undefined) await initExternalLogin(b);
+        if (sample.table_formats.web !== undefined) await initWebTables(b);
         expect(await tablesOf(a)).toEqual(await tablesOf(b));
       },
       T,

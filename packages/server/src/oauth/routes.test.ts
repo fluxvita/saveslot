@@ -72,6 +72,9 @@ const deps = {
           }
         : undefined;
     },
+    inLogin: async () => {
+      throw new Error("not used here");
+    },
     issueUserSession: async () => SESSION_TOKEN,
   },
 } as unknown as OAuthDeps;
@@ -90,6 +93,9 @@ beforeAll(async () => {
         endLogin: async () => [],
         paths: new Set<string>(),
         handle: async () => undefined,
+        inLogin: async () => {
+          throw new Error("not used here");
+        },
         issueUserSession: async () => {
           throw new Error("the page issues no session");
         },

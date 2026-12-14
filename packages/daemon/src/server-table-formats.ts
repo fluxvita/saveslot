@@ -1,4 +1,4 @@
-// The control database's four groups of tables as the server commands check them (02-architecture
+// The control database's groups of tables as the server commands check them (02-architecture
 // §8 «控制面库的升级»; 06-cli §4.1): only `server start` and `server init`, holding the server lock
 // alone, upgrade an older format; every other command, and either of those without the lock alone,
 // refuses it with exit code 5 and changes nothing.
