@@ -309,8 +309,13 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "schema/changed-since.ts": { why: META, readers: { switchedVersions: 1 } },
     "write/detect-premises.ts": { why: META, readers: { scopeOf: 1 } },
     "write/pipeline.ts": {
-      why: `${META}; and a carried-out deletion's restatements of a row's items (existsWithoutPending): their identity and status (never a value), which a pending deletion may list and which decide whether the write is refused`,
-      readers: { definitionsAt: 1, replayBeforeResolving: 1, existsWithoutPending: 1 },
+      why: `${META}; and a carried-out deletion's restatements of a row's items (existsWithoutPending): their identity and status (never a value), which a pending deletion may list and which decide whether the write is refused; and the candidate indices an item's events gave (nextCandidates): the addresses of their \`candidates/<k>\` blocks only, never a body, those a deletion lists or cleared included, since a removed candidate keeps its index`,
+      readers: {
+        definitionsAt: 1,
+        replayBeforeResolving: 1,
+        existsWithoutPending: 1,
+        nextCandidates: 1,
+      },
     },
     "write/premise-affected.ts": { why: META, readers: { inForceAt: 3 } },
     "write/premises.ts": { why: META, readers: { reasonOf: 1 } },

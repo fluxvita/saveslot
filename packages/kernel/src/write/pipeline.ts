@@ -1515,9 +1515,44 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
       new Set(open.filter((x) => x.otherWriter).map((x) => x.id)),
     ),
   );
+  // The next candidate index of each item counts the candidates whose blocks a deletion lists or
+  // cleared too: the row as read here does not hold those blocks.
+  const next = await nextCandidates(tx, events);
+  for (const t of items) t.candidates = Math.max(t.candidates, next.get(t.item) ?? 0);
   if (state.isState) for (const t of items) t.scopeAtStart = scopeFor(state, t);
   await markRemoves(tx, state, items);
   return { ctx, events, state, createdHere: false, items };
+}
+
+/**
+ * The next candidate index of each item whose `item.created` or `item.merged` is among `events`:
+ * one past the highest `candidates/<k>` those events gave, the blocks a pending deletion lists and
+ * those a carried-out deletion cleared included (09-event-format §5.8: the index is the candidate
+ * number, and a candidate a deletion removed keeps its index). Block addresses only, never a body;
+ * each event's `target` (metadata, which no deletion lists) names its item.
+ */
+async function nextCandidates(
+  tx: ReadTx,
+  events: readonly StoredEvent[],
+): Promise<Map<ItemId, number>> {
+  const itemOf = new Map<number, ItemId>();
+  for (const e of events) {
+    if (e.header.type !== "item.created" && e.header.type !== "item.merged") continue;
+    const t = e.blocks["target"] as { item?: ItemId } | undefined;
+    if (t?.item !== undefined) itemOf.set(e.header.seq as number, t.item);
+  }
+  const next = new Map<ItemId, number>();
+  if (itemOf.size === 0) return next;
+  const r = await tx.query<{ seq: unknown; path: string }>(
+    `SELECT seq, path FROM ${rawContentOf("$1", "x.path ~ '^candidates/[0-9]+$'")} c`,
+    [[...itemOf.keys()]] as never,
+  );
+  for (const x of r.rows) {
+    const item = itemOf.get(Number(x.seq));
+    if (item === undefined) continue;
+    next.set(item, Math.max(next.get(item) ?? 0, Number(x.path.split("/")[1]) + 1));
+  }
+  return next;
 }
 
 /**
