@@ -182,3 +182,77 @@ it(
   },
   T,
 );
+
+it(
+  "an event row: two candidates, the second's source deleted, then a write with the first version: it joins the item as candidate 2, and once the deletion has run candidates 0 and 2 are offered",
+  async () => {
+    const { w, del, execute, shown } = await setup({
+      name: "rows",
+      kind: "base",
+      description: "rows",
+      time: { type: "event", field: "day" },
+      fields: [
+        { name: "day", type: "date", required: true, description: "the day" },
+        { name: "b", type: "text", description: "b" },
+      ],
+    });
+    const r1 = await w(
+      [{ table: "rows", intent: "insert", set: { day: "2026-11-01", b: "1" } }],
+      "K01 one",
+    );
+    const row = r1.ops[0].target.row as string;
+    const stale = (b: string, text: string) =>
+      w([{ table: "rows", intent: "correct", row, ver: r1.ops[0].ver, set: { b } }], text);
+    await stale("2", "K02 two");
+    await stale("3", "K03 three");
+    const c1 = await stale("4", "K04 four");
+    expect(await candidatesOf(c1.seq)).toEqual(["item.merged candidates/1"]);
+    // Candidate 1, the highest index, leaves the item with its source; candidate 0 stays.
+    const d = await del("K04 four");
+    expect((await shown()).map((x: Any) => x.values.b)).toEqual(["2"]);
+    const c2 = await stale("5", "K05 five");
+    expect(c2.ops[0].fields.b.result).toBe("candidate");
+    expect(await candidatesOf(c2.seq)).toEqual(["item.merged candidates/2"]);
+    await execute(d);
+    const item = c2.ops[0].fields.b.item as string;
+    const detail = (await pending(s.store, ctx(), { id: item })) as Any;
+    expect(detail.candidates.map((x: Any) => [x.index, x.values.b])).toEqual([
+      [0, "3"],
+      [2, "5"],
+    ]);
+  },
+  T,
+);
+
+it(
+  "an event row: two candidates, the second's source deleted and the deletion run, then a write with the first version: it joins the item as candidate 2",
+  async () => {
+    const { w, del, execute, shown } = await setup({
+      name: "rows",
+      kind: "base",
+      description: "rows",
+      time: { type: "event", field: "day" },
+      fields: [
+        { name: "day", type: "date", required: true, description: "the day" },
+        { name: "b", type: "text", description: "b" },
+      ],
+    });
+    const r1 = await w(
+      [{ table: "rows", intent: "insert", set: { day: "2026-11-01", b: "1" } }],
+      "K01 one",
+    );
+    const row = r1.ops[0].target.row as string;
+    const stale = (b: string, text: string) =>
+      w([{ table: "rows", intent: "correct", row, ver: r1.ops[0].ver, set: { b } }], text);
+    await stale("2", "K02 two");
+    await stale("3", "K03 three");
+    await stale("4", "K04 four");
+    // The deletion run clears candidate 1's block: the index stays taken.
+    await execute(await del("K04 four"));
+    expect((await shown()).map((x: Any) => x.values.b)).toEqual(["2"]);
+    const c2 = await stale("5", "K05 five");
+    expect(c2.ops[0].fields.b.result).toBe("candidate");
+    expect(await candidatesOf(c2.seq)).toEqual(["item.merged candidates/2"]);
+  },
+  T,
+);
