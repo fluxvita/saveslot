@@ -121,6 +121,7 @@ import {
   DEFAULT_APP_ROLE,
   openAppStorageOf,
 } from "./app-storage.ts";
+import { cleanUpArtifactRequests } from "./artifact-requests.ts";
 import { settleArtifactRegister } from "./artifact-settle.ts";
 import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
@@ -210,6 +211,13 @@ export interface TenantPoolOptions {
    * database was replaced by an earlier one unnoticed (02-architecture §9 `artifact_deleted_again`).
    */
   readonly onArtifactDeletedAgain?: (tenant: TenantId, artifact: string) => void;
+  /**
+   * The clean-up of a tenant's expired Artifact idempotency records failed (on opening, before a
+   * close, or on the hourly run, `cleanUpArtifactRequests`; 02-architecture §9
+   * `artifact_requests_cleanup_failed`): the tenant serves and closes all the same, and the next
+   * clean-up deletes them. Standard error otherwise.
+   */
+  readonly onRequestsCleanupFailed?: (tenant: TenantId, error: unknown) => void;
   /**
    * Told when a use is refused because the tenant's storage format upgrade failed and its back-off
    * has not passed: once a wait, at its first refusal. With the error the failure gave (refused with
@@ -404,6 +412,13 @@ const reportToStderr = (tenant: TenantId, what: CloseFailure, error: unknown): v
   console.error(`saveslot tenant pool: ${what} for ${tenant}: ${codeOf(error)}`);
 };
 
+/** The idempotency records' clean-up failed: the error's code or name only. */
+const reportRequestsToStderr = (tenant: TenantId, error: unknown): void => {
+  console.error(
+    `saveslot tenant pool: artifact_requests_cleanup_failed for ${tenant}: ${codeOf(error)}`,
+  );
+};
+
 /** A migration whose build failed on opening, with what failed: IDs and the kind, no value. */
 const reportMigrationFailedToStderr = (
   tenant: TenantId,
@@ -556,8 +571,10 @@ export class TenantPool {
     /**
      * The tenant's row of the directory, when the caller has read it already (a request's
      * authentication): compared with what is open, so that a request reads it once.
+     * `background`: the pool's own upkeep (`cleanUpArtifactRequests`), not a use the tenant's
+     * idleness counts: its last use and its idle time stay as they were.
      */
-    o: { readonly entry?: TenantEntry } = {},
+    o: { readonly entry?: TenantEntry; readonly background?: true } = {},
   ): Promise<T> {
     this.#refuseClosed();
     const slot = this.#slot(tenant);
@@ -656,7 +673,7 @@ export class TenantPool {
     } finally {
       slot.uses--;
       if (slot.uses === 0) {
-        slot.lastUsed = performance.now();
+        if (o.background === undefined) slot.lastUsed = performance.now();
         slot.drained?.();
         if (slot.holds === 0) this.#idleNow(tenant, slot);
       }
@@ -692,7 +709,9 @@ export class TenantPool {
   #idleNow(tenant: TenantId, slot: Slot): void {
     if (this.#closed || slot.opening === undefined || slot.gate !== undefined) return;
     if (slot.idle !== undefined) clearTimeout(slot.idle);
-    slot.idle = setTimeout(() => void this.#close(tenant), this.options.idleMs);
+    // What is left of its idle time since its last use (all of it, after a use just ended).
+    const left = Math.max(0, this.options.idleMs - (performance.now() - slot.lastUsed));
+    slot.idle = setTimeout(() => void this.#close(tenant), left);
     slot.idle.unref?.();
     // Idle now: one a use in line may have the place of.
     this.#pump();
@@ -923,6 +942,46 @@ export class TenantPool {
   }
 
   /**
+   * The hourly clean-up of expired Artifact idempotency records (./artifact-requests.ts) in each
+   * tenant open now, as a use; a closed tenant is not opened for it (its next opening cleans up).
+   * Never throws: a failure is reported (`onRequestsCleanupFailed`) and the rest go on; the pool
+   * closing ends the run.
+   */
+  async cleanUpArtifactRequests(now: string): Promise<void> {
+    const open = [...this.#slots].filter(([, slot]) => slot.open === true).map(([t]) => t);
+    for (const tenant of open) {
+      const slot = this.#slots.get(tenant);
+      if (slot?.open !== true || slot.closing !== undefined) continue;
+      try {
+        await this.use(
+          tenant,
+          async (t) => {
+            if (t.app === undefined || t.app instanceof AppStorageUnavailable) return;
+            await cleanUpArtifactRequests(
+              t.store,
+              this.options.appRole ?? DEFAULT_APP_ROLE,
+              now,
+              (e) => this.#requestsCleanupFailed(tenant, e),
+            );
+          },
+          { background: true },
+        );
+      } catch (e) {
+        if ((e as { code?: unknown } | null)?.code === "pool_closed") return;
+        this.#requestsCleanupFailed(tenant, e);
+      }
+    }
+  }
+
+  #requestsCleanupFailed(tenant: TenantId, error: unknown): void {
+    try {
+      (this.options.onRequestsCleanupFailed ?? reportRequestsToStderr)(tenant, error);
+    } catch {
+      // A report that fails is not the pool's failure.
+    }
+  }
+
+  /**
    * For stopping: refuses uses and exclusives from now on, waits for the ones in progress, and
    * closes every tenant (writing its reads and moving its high water first); returns when all are.
    */
@@ -1041,6 +1100,14 @@ export class TenantPool {
         const current = now === undefined || openedRef === undefined || sameRef(now.ref, openedRef);
         const r = await closeLocalTenant({ ...t, user: t.owner }, this.#now(), {
           advanceHighWater: current,
+          ...(t.app !== undefined && !(t.app instanceof AppStorageUnavailable)
+            ? {
+                requests: {
+                  role: this.options.appRole ?? DEFAULT_APP_ROLE,
+                  onFailed: (e: unknown) => this.#requestsCleanupFailed(tenant, e),
+                },
+              }
+            : {}),
         });
         if (r.readsError !== undefined) this.#report(tenant, "reads_not_flushed", r.readsError);
         if (r.highWaterError !== undefined) {
@@ -1421,6 +1488,14 @@ export class TenantPool {
             }
           }
       }
+      // The idempotency records that expired while the tenant was closed (./artifact-requests.ts).
+      if (!(app instanceof AppStorageUnavailable))
+        await cleanUpArtifactRequests(
+          store,
+          this.options.appRole ?? DEFAULT_APP_ROLE,
+          this.#now(),
+          (e) => this.#requestsCleanupFailed(tenant, e),
+        );
       const slot = this.#slot(tenant);
       // One storage object for as long as the tenant is open: what the kernel keeps by storage
       // (the read buffer, the restore count) stays with it.
