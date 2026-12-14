@@ -303,9 +303,10 @@ export const changedLimit = (limit: number): number => Math.max(1000, 20 * limit
  * A timeless table's rows of B are shown before they are ordered (a selected row has no `ver`):
  * all of them, at most `changedLimit`, with A's page and one more.
  *
- * Undefined, for the whole read: state tables over an interval with an order asked for; a schema switch or a deletion carried out since X (`switchedOrExecutedSince`);
- * more than `changedLimit` rows in C. A deletion confirmed or cancelled since X expired the position
- * already (`handle_expired`, `deletion_changed`).
+ * Undefined, for the whole read: state tables over an interval with an order asked for; a schema
+ * switch or a deletion carried out since X (`switchedOrExecutedSince`); more than `changedLimit`
+ * rows in C. A deletion confirmed or cancelled since X expired the position already
+ * (`handle_expired`, `deletion_changed`).
  */
 async function queryRowsLater(
   tx: ReadTx,
