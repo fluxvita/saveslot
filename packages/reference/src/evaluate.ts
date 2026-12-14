@@ -3081,7 +3081,18 @@ function shownTok(ev: Evaluation, f: FieldId, seg: Iv): string {
   return tok(hit.value);
 }
 
-/** Where each field's value differs between two states (a deletion event's L, conflict ②). */
+/** `shownTok` on a field unit: no value there (the row or entity not there) is an empty field. */
+const fieldTok = (ev: Evaluation, f: FieldId, seg: Iv): string => {
+  const t = shownTok(ev, f, seg);
+  return t === NO_VALUE ? "none" : t;
+};
+
+/**
+ * Where each field's value differs between two states (a deletion event's L, conflict ②). On a
+ * field unit, no value because the row or entity is not there and an empty field are the same
+ * value: a change of existence is the existence unit's (09-references «Conflict criteria», "The
+ * interval of L").
+ */
 function changedRegions(
   before: Evaluation,
   after: Evaluation,
@@ -3095,7 +3106,7 @@ function changedRegions(
   return new Map(
     fields.map((f) => [
       f,
-      normalize(segs.filter((g) => shownTok(before, f, g) !== shownTok(after, f, g))),
+      normalize(segs.filter((g) => fieldTok(before, f, g) !== fieldTok(after, f, g))),
     ]),
   );
 }
