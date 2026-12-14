@@ -50,7 +50,7 @@ import {
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, internalDetailOf } from "../apply/index.ts";
-import { decodeStored } from "../apply/rebuild.ts";
+import { constsOf, rowItems } from "../apply/row-items.ts";
 import { slotVersions, versionAt } from "../apply/shapes.ts";
 import { lastRead, type ReadBuffer } from "../audit/index.ts";
 import { sameValue } from "../delta/index.ts";
@@ -62,13 +62,11 @@ import {
   type GapEntry,
   givesVersion,
   type ItemRef,
-  type ItemStatus,
   JudgeError,
   type JudgeInput,
   type Judgement,
   judgeOp,
   type Limit,
-  type OpRecord,
   opsOf,
   proposalImpact,
   type RowState,
@@ -80,7 +78,6 @@ import {
   revertScope,
   scopeOf,
   seenOf,
-  stateCellsByGiver,
   stateFromRecord,
   syncOutcome,
   syncValues,
@@ -126,7 +123,7 @@ import type { ReadTx, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT, rawContentOf, readableContentOf } from "../store/readable-content.ts";
 import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/restore-point.ts";
 import type { ValueOut } from "../time/index.ts";
-import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
+import { canonical, type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
 import { deletionExternalChanges, rejudgedOnRow } from "./deletion-external.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
@@ -209,7 +206,7 @@ import {
 import { type Referrer, referrersOf } from "./referrers.ts";
 import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
-import { rowRecords } from "./row-replay.ts";
+import { readRowRecords } from "./row-as-given.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
 import { recordsInShape } from "./switched.ts";
 
@@ -397,6 +394,11 @@ export interface RowWork {
   lastBase?: Seq;
   /** Each `write.base` of this request on the row, by its op's index (./flagged.ts `by_event`). */
   bases?: { index: number; seq: Seq }[];
+  /**
+   * Read as the log last gave it: whether a restatement gave an item a status or an interval other
+   * than its own block's (07-scope-v1 §3.4 case (2)).
+   */
+  readonly rejudged?: boolean;
 }
 
 /** The entry groups of an item (09 §5.8), and those each kind of item event gives whole. */
@@ -1398,219 +1400,6 @@ async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolea
  * with what they hold (conflicts and proposals; a flagged item on it is judged again at the
  * request's end, ./flagged.ts).
  */
-/**
- * The blocks of the events `seqs` that a pending deletion lists and that belong to an item it
- * also restates (its `restated/<k>` names the same event, target and index, 09 §5.9): any block of
- * the item, its value, sources, literal or span, as rule 1 of §3.5 lists it. A write's read of the
- * row leaves them out although the item is still there, restated.
- */
-async function restatedByPending(
-  tx: ReadTx,
-  seqs: readonly number[],
-): Promise<{ seq: number; path: string }[]> {
-  if (seqs.length === 0) return [];
-  const r = await tx.query<{ seq: unknown; path: string }>(
-    // A listed block of an item: its value, sources, literal or span (`<kind>/<field>/<k>`), or the
-    // span of an existence item (`span/existence/<k>`); the restatement names the same item.
-    `SELECT p.seq, p.path FROM pending_blocks p
-       CROSS JOIN LATERAL (SELECT
-         CASE WHEN p.path ~ '^span/existence/[0-9]+$' THEN 'existence'
-              WHEN p.path ~ '^(fields|sources|literal|span)/f[0-9]+/[0-9]+$' THEN split_part(p.path, '/', 2)
-         END AS target,
-         (regexp_match(p.path, '/([0-9]+)$'))[1]::int AS k) i
-     WHERE p.seq = ANY($1) AND i.target IS NOT NULL
-       AND EXISTS (
-         SELECT 1 FROM ${readableContentOf("ARRAY[p.deletion_seq]", "x.path LIKE 'restated/%'")} r
-         WHERE r.body IS NOT NULL
-           AND (r.body::jsonb ->> 'event')::bigint = p.seq
-           AND CASE WHEN i.target = 'existence'
-             THEN (r.body::jsonb ->> 'existence')::int = i.k
-             ELSE r.body::jsonb ->> 'field' = i.target
-               AND COALESCE((r.body::jsonb ->> 'k')::int, 0) = i.k END)`,
-    [[...seqs]] as never,
-  );
-  return r.rows.map((x) => ({ seq: Number(x.seq), path: x.path }));
-}
-
-/**
- * A row or entity a carried-out deletion touched, read as written: each existence item's status as
- * the source table holds it. The deletion's replay may have judged a revoke again (put a candidate
- * in effect, or took one out of effect), which the row as written does not say; the write meets
- * the row as it is stored, so an ordinary write to a row so revoked is `revoked` (04-contract
- * `revoked`), and across an execution the answer does not become wider than it was while the
- * deletion was pending (07-scope-v1 §3.4). Statuses only, which no deletion lists. On a state
- * table, what the statuses do not carry (an interval a deletion restated, a value another source
- * still gives) is held to the version table by `asStored`.
- */
-async function existenceAsStored(
-  tx: ReadTx,
-  id: string,
-  asWritten: readonly StoredEvent[],
-  records: readonly OpRecord[],
-): Promise<readonly OpRecord[]> {
-  if (
-    !(await executedTouching(
-      tx,
-      asWritten.map((e) => e.header.seq as number),
-    ))
-  )
-    return records;
-  const stored = new Map(
-    (
-      await tx.query<{ event_seq: unknown; k: number; status: string }>(
-        `SELECT event_seq, k, status FROM base_sources
-         WHERE row_id = $1 AND field_id = 'existence' AND n = 0`,
-        [id],
-      )
-    ).rows.map((x) => [`${Number(x.event_seq)}/${x.k}`, x.status as ItemStatus]),
-  );
-  if (stored.size === 0) return records;
-  return records.map((r) => {
-    if (!("items" in r)) return r;
-    let changed = false;
-    const items = r.items.map((x) => {
-      if (x.target !== "existence") return x;
-      const now = stored.get(`${r.event}/${x.k}`);
-      if (now === undefined || now === x.status) return x;
-      changed = true;
-      return { ...x, status: now };
-    });
-    return changed ? ({ ...r, items } as OpRecord) : r;
-  });
-}
-
-/** A stored instant or date column as the event format writes it. */
-const columnText = (col: string, instant: boolean) =>
-  instant ? `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` : `${col}::text`;
-
-/** What of a write the stored check reads: its stretch (`""` an open end), and the fields it gives. */
-interface StoredScope {
-  readonly verTable: string;
-  readonly instant: boolean;
-  readonly param: string;
-  readonly from: string;
-  readonly to: string;
-  /** The fields the write gives; `all` for a revoke or an undo, which meet every unit. */
-  readonly fields: readonly string[] | "all";
-}
-
-/**
- * Of cells `[field, from, to, what, value]`, what a write with `scope` reads of them, cut to its
- * stretch: of a field it gives, where it has a value and which; of a field defining "has a value"
- * (`valued`), where it has one; of existence, its gaps; with no field defining it, where any field
- * has a value (`*any`). Overlapping and adjacent stretches holding the same, joined.
- */
-function readCells(
-  cells: readonly (readonly string[])[],
-  scope: StoredScope,
-  valued: readonly string[],
-): string[] {
-  const parts = new Map<string, [string, string][]>();
-  const add = (f: string, what: string, lo: string, hi: string) => {
-    const k = JSON.stringify([f, what]);
-    parts.set(k, [...(parts.get(k) ?? []), [lo, hi]]);
-  };
-  for (const [f, from, to, what, value] of cells as [string, string, string, string, string][]) {
-    const lo = scope.from === "" ? from : from === "" || from < scope.from ? scope.from : from;
-    const hi = scope.to === "" ? to : to === "" || to > scope.to ? scope.to : to;
-    if (lo !== "" && hi !== "" && lo >= hi) continue;
-    const has = what.startsWith("value ");
-    // A field without a value there, empty or with no cell at all, is left out alike: only where
-    // it has one counts.
-    if (f === "existence") add(f, "gap", lo, hi);
-    else if (!has) continue;
-    else if (scope.fields === "all" || scope.fields.includes(f)) add(f, `value ${value}`, lo, hi);
-    else if (valued.includes(f)) add(f, "value", lo, hi);
-    if (valued.length === 0 && has && f !== "existence") add("*any", "value", lo, hi);
-  }
-  // `""` is an open end: before every point as a start, after every point as an end.
-  const startsBefore = (a: string, b: string) => (a === "" ? b !== "" : b !== "" && a < b);
-  const endsBefore = (a: string, b: string) => (a === "" ? false : b === "" || a < b);
-  const out: string[] = [];
-  for (const [k, xs] of [...parts.entries()].sort()) {
-    xs.sort((a, b) => (a[0] === b[0] ? 0 : startsBefore(a[0], b[0]) ? -1 : 1));
-    const joined: [string, string][] = [];
-    for (const [lo, hi] of xs) {
-      const last = joined.at(-1);
-      if (last !== undefined && !endsBefore(last[1], lo)) {
-        if (endsBefore(last[1], hi)) last[1] = hi;
-      } else joined.push([lo, hi]);
-    }
-    const [f, what] = JSON.parse(k) as [string, string];
-    for (const [lo, hi] of joined) out.push(JSON.stringify([f, lo, hi, what]));
-  }
-  return out;
-}
-
-/**
- * An entity of a state table a carried-out deletion touched, read as written (its existence items'
- * statuses as stored): what the write reads of it, over its stretch, is what the version table
- * holds open for it. That is the value of each field the write gives (whether it is a no-op, what a
- * candidate's receipt says), whether each field defining "has a value" has one (the check of
- * intervals without a value, 05-time, and where `apply` gives a field a cell at all,
- * apply/settle.ts), and existence's gaps; a write with no end given reads to the end of time, its
- * default end resolved on the state. The conflict criterion reads the log after the version seen,
- * not the cells, and the version seen is read from the version table. Where what it reads differs
- * (the deletion's replay put another value in effect, or another source still gives a value the
- * erased words gave), the write is not judged: `not_implemented` (`executed_deletion_on_row`),
- * read as written being what this version has, and across an execution an answer may only become
- * more conservative (07-scope-v1 §3.4).
- */
-async function asStored(
-  tx: ReadTx,
-  work: RowWork,
-  table: CompiledBaseTable,
-  scope: StoredScope,
-): Promise<void> {
-  if (!work.state.isState || work.events.length === 0) return;
-  if (
-    !(await executedTouching(
-      tx,
-      work.events.map((e) => e.header.seq as number),
-    ))
-  )
-    return;
-  const id = ("row" in work.ctx.target ? work.ctx.target.row : work.ctx.target.entity) as string;
-  const stored = await tx.query<Record<string, unknown>>(
-    `SELECT *, ${columnText("valid_from", scope.instant)} AS valid_from_text,
-       ${columnText("valid_to", scope.instant)} AS valid_to_text
-     FROM "${scope.verTable}" WHERE row_id = $1 AND rec_to IS NULL`,
-    [id],
-  );
-  const fieldOf = new Map(table.fields.map((f) => [f.id as string, f]));
-  const held = stored.rows.map((c) => {
-    const field = c["field_id"] as string;
-    const f = fieldOf.get(field);
-    const valued = field !== "existence" && c["src_event"] !== null && c["no_value"] !== true;
-    return [
-      field,
-      (c["valid_from_text"] as string | null) ?? "",
-      (c["valid_to_text"] as string | null) ?? "",
-      valued ? "value " : "none",
-      valued && f !== undefined
-        ? JSON.stringify(decodeStored(f, [c[`f_${f.id}`], c[`f_${f.id}__zone`]]))
-        : "",
-    ];
-  });
-  const valued = work.state.table.valued as readonly string[];
-  const read = stateCellsByGiver(work.state).map(([f, from, to, what, value]) => [
-    f as string,
-    from as string,
-    to as string,
-    (what as string).startsWith("value ") ? "value " : "none",
-    value as string,
-  ]);
-  if (
-    JSON.stringify(readCells(held, scope, valued)) ===
-    JSON.stringify(readCells(read, scope, valued))
-  )
-    return;
-  throw new WriteError(
-    "internal",
-    "a write to an entity a carried-out deletion touched, which read as written differs from its stored versions where the write reads it, is not implemented",
-    { reason: "not_implemented", kind: "executed_deletion_on_row", param: scope.param },
-  );
-}
 
 export async function loadRow(tx: Tx, given: RowContext, param: string): Promise<RowWork> {
   // A ver of an earlier restore count in the log reads at the restore point of its write
@@ -1673,42 +1462,16 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     }
   }
   const asWritten = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
-  // A row pending deletions or a cancellation touched: judged on the state their replay leaves,
-  // as `apply` stores it (./row-replay.ts). Elsewhere, and where that replay cannot answer in this
-  // version, the row as written, as before.
-  const replayed = await rowRecords(tx, ctx, id, asWritten);
-  if (replayed === undefined) {
-    // An item of the row a pending deletion restates: the deletion lists the item's original
-    // blocks, so the row as written lacks it, while the stored state has its restatement. Where
-    // the replay above did not answer, judging the row would go by the wrong state: refused, as
-    // before (07-scope-v1 §7, the grace period row).
-    const restated = await restatedByPending(
-      tx,
-      asWritten.filter((e) => e.header.type === "write.base").map((e) => e.header.seq),
-    );
-    if (restated.length > 0) {
-      throw new WriteError(
-        "internal",
-        "judging a row whose items a pending deletion restates is not implemented",
-        {
-          reason: "not_implemented",
-          kind: "restated_by_pending_deletion",
-          param,
-        },
-      );
-    }
-  }
+  // A row pending deletions touched: judged on the state their replay leaves, as `apply` stores it
+  // (./row-replay.ts). Elsewhere (a deletion carried out, a cancellation, a row written again after
+  // a deletion, where that replay does not answer), the row as the log last gave it
+  // (./row-as-given.ts): the same judgements `apply` stored.
+  const read = await readRowRecords(tx, ctx, id, asWritten);
+  const replayed = read.replayed;
   // In the current version's shape, with the constants schema switches gave it.
-  const state = stateFromRecord(
-    ctx.shape,
-    await recordsInShape(
-      tx,
-      ctx.table,
-      id,
-      replayed?.records ??
-        (await existenceAsStored(tx, id, asWritten, decodeRecords(ctx, asWritten))),
-    ),
-  );
+  const state = stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, read.records));
+  if (replayed !== undefined || (read.given?.touchedBy.length ?? 0) > 0)
+    await heldToSource(tx, ctx, id, asWritten, state, param);
   // The replay's first creation and the register of first creations agree (03-deletion
   // «First-creation mark (recomputed)»: the deletion records the change, `apply` registers it).
   if (replayed !== undefined && (view(state).created !== undefined) !== (origin === ctx.table)) {
@@ -1747,7 +1510,59 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   for (const t of items) t.candidates = Math.max(t.candidates, next.get(t.item) ?? 0);
   if (state.isState) for (const t of items) t.scopeAtStart = scopeFor(state, t);
   await markRemoves(tx, state, items);
-  return { ctx, events, state, createdHere: false, items };
+  return {
+    ctx,
+    events,
+    state,
+    createdHere: false,
+    items,
+    ...(read.given !== undefined ? { rejudged: read.given.rejudged } : {}),
+  };
+}
+
+/**
+ * A row a deletion touched, as read (`state`, before the request's own operations): its items in
+ * effect (event, target, index, status, and on a state table the interval) are the ones the source
+ * table holds for it, as `apply` reads them (apply/row-items.ts). They are by construction; where
+ * they are not, the row is not judged: `not_implemented` (`executed_deletion_on_row` where a
+ * carried-out deletion touched it), which reading the row again does not lift. Every reading of
+ * values in effect (a value, the next segment, a value under another write, a gap) is a function of
+ * these items and their registrations.
+ */
+async function heldToSource(
+  tx: ReadTx,
+  ctx: RowContext,
+  id: string,
+  asWritten: readonly StoredEvent[],
+  state: RowState,
+  param: string,
+): Promise<void> {
+  const slot = (
+    await tx.query<{ slot: string | null }>("SELECT slot FROM log_events WHERE seq = $1", [
+      asWritten[0]?.header.seq as number,
+    ])
+  ).rows[0]?.slot;
+  if (slot === null || slot === undefined) return;
+  const isState = ctx.shape.kind === "state";
+  const key = (ref: string, status: string, valid: IntervalSet) =>
+    `${ref} ${status}${isState ? ` ${JSON.stringify(canonical([...valid]))}` : ""}`;
+  const stored = (await rowItems(tx, ctx.table, id, constsOf(tx, slot)))
+    .map((x) => key(`${x.event}/${x.target}/${x.k}`, x.status, x.valid as IntervalSet))
+    .sort();
+  const read = state.items
+    .filter((x) => x.status === "applied" || x.status === "corroborated")
+    .map((x) => key(`${x.event}/${x.target}/${x.k}`, x.status, x.valid))
+    .sort();
+  if (JSON.stringify(stored) === JSON.stringify(read)) return;
+  const executed = await executedTouching(
+    tx,
+    asWritten.map((e) => e.header.seq as number),
+  );
+  throw new WriteError(
+    "internal",
+    "the row as read differs from what the source table holds for it: judging it is not implemented, and reading it again does not change that",
+    { reason: "not_implemented", ...(executed ? { kind: "executed_deletion_on_row" } : {}), param },
+  );
 }
 
 /**
@@ -3082,7 +2897,10 @@ async function writeIn(
       const listed = [
         ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
       ];
-      if (listed.length > 0 && (await rejudgedOnRow(tx, id, work.state.records))) {
+      if (
+        listed.length > 0 &&
+        (work.rejudged ?? (await rejudgedOnRow(tx, id, work.state.records)))
+      ) {
         // Read as written because a deletion already carried out touched it: that kind.
         const executed = await executedTouching(
           tx,
@@ -3119,27 +2937,6 @@ async function writeIn(
           { reason: "not_implemented", param: `${param}/ver`, deletions: ids },
         );
       }
-    }
-    // Once the version seen is settled and the deletions missed are met (a request without a read
-    // still asked to read first, a missed deletion's own refusal first), an entity a carried-out
-    // deletion touched is judged only where what the write reads of it reads as stored.
-    if (!isNew && !work.createdHere) {
-      const v = o.valid;
-      const whole =
-        v === "corrected_span" || o.kind === "undo" || (v === undefined && o.kind === "revoke");
-      const nowPoint = String(granularity === "date" ? today : now);
-      await asStored(tx, work, table, {
-        verTable,
-        instant: granularity === "instant",
-        param,
-        from: whole
-          ? ""
-          : v === undefined || v.from.mode !== "given"
-            ? nowPoint
-            : String(v.from.value),
-        to: whole || v === undefined || v.to.mode !== "given" ? "" : String(v.to.value),
-        fields: o.kind === "write" ? Object.keys(o.fields ?? {}) : "all",
-      });
     }
     // What the op saw, as judging takes it (`seenOf`): with `ver` current, everything before it,
     // a corroboration that left the version as it was included. Its premises' covers are of this.

@@ -47,8 +47,7 @@ import { restoreHistory } from "../store/restore-point.ts";
 import { type DuplicateDep, duplicateKeysOf, matchesGroup, valuesOf } from "./duplicates.ts";
 import { tableShape } from "./plan.ts";
 import { rowEvents } from "./reads.ts";
-import { decodeRecords } from "./record.ts";
-import { rowRecords } from "./row-replay.ts";
+import { readRowRecords } from "./row-as-given.ts";
 import { recordsInShape } from "./switched.ts";
 
 /** A row the operation wrote, as the operation leaves it. */
@@ -170,18 +169,11 @@ export async function settleFlagged(
     if (known !== undefined) return known;
     const shape = tableShape(table);
     const ctx = { table: table.id, target: { row }, shape, granularity: "date", restores } as const;
-    // As a write judges a row (./row-replay.ts): on the state pending deletions leave.
+    // As a write judges a row (./row-as-given.ts): on the state pending deletions leave, or as
+    // the log last gave it.
     const events = await rowEvents(tx, table.id, row);
-    const replayed = await rowRecords(tx, ctx as never, row, events);
-    const state = stateFromRecord(
-      shape,
-      await recordsInShape(
-        tx,
-        table.id,
-        row,
-        replayed?.records ?? decodeRecords(ctx as never, events),
-      ),
-    );
+    const { records } = await readRowRecords(tx, ctx as never, row, events);
+    const state = stateFromRecord(shape, await recordsInShape(tx, table.id, row, records));
     logStates.set(row, state);
     return state;
   };
