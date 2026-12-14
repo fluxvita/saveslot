@@ -218,7 +218,7 @@ export async function readsListWholeInTx(
     latest,
     // The state the first page's last read record read: no later than the first page, so a
     // deletion changed since then only ever expires the position once too often, never misses.
-    opOf: (n) => all.find((x) => x.n === n)?.entry.pos as number | undefined,
+    opOf: async (n) => all.find((x) => x.n === n)?.entry.pos as number | undefined,
   });
   const upTo = position?.seq ?? latest;
   const listed = kept.filter((x) => x.n <= upTo);

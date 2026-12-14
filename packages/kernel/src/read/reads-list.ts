@@ -14,7 +14,6 @@ import {
   isObj,
   keysOf,
   nearest,
-  type Obj,
   parseDateTime,
 } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -69,23 +68,6 @@ interface Read {
   readonly entry: ReadEntry;
   /** How many rows with a target the read has: `entry.rows` holds the first ROWS_SHOWN only. */
   readonly rowsTotal: number;
-}
-
-/**
- * The read record number a position stands at (its `s`), read before the position is checked; the
- * check (`positionOf`) refuses whatever is not a position. Undefined: none, or not readable as one.
- */
-function pointOf(params: Obj): number | undefined {
-  if (!has(params, "position")) return undefined;
-  const v = get(params, "position");
-  if (typeof v !== "string" || !/^[A-Za-z0-9_-]{1,16384}$/.test(v)) return undefined;
-  try {
-    const o: unknown = JSON.parse(Buffer.from(v, "base64url").toString("utf8"));
-    const n = isObj(o) ? get(o, "s") : undefined;
-    return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** `reads.list` for a user session. */
@@ -215,17 +197,6 @@ export async function readsListInTx(
   });
   const specs: KeySpec[] = [{ type: "count", dir: "desc" }];
   const restore = await restoreCount(tx);
-  // The read record a position stands at, and the state it read: looked up by its number before the
-  // position is checked (the check asks for it), the position itself checked as before.
-  const point = pointOf(params);
-  const pointPos =
-    point === undefined
-      ? undefined
-      : (
-          await tx.query<{ pos: unknown }>("SELECT pos FROM read_log WHERE n = $1", [
-            point,
-          ] as never)
-        ).rows[0]?.pos;
   const position = await positionOf(tx, params, {
     identity,
     specs,
@@ -235,8 +206,14 @@ export async function readsListInTx(
     latest,
     // The state the first page's last read record read: no later than the first page, so a
     // deletion changed since then only ever expires the position once too often, never misses.
-    opOf: (n) =>
-      n === point && pointPos !== null && pointPos !== undefined ? Number(pointPos) : undefined,
+    // Looked up by its number, the point the position gives as it is checked (`readPosition`).
+    opOf: async (n) => {
+      const r = await tx.query<{ pos: unknown }>("SELECT pos FROM read_log WHERE n = $1", [
+        n,
+      ] as never);
+      const pos = r.rows[0]?.pos;
+      return pos === null || pos === undefined ? undefined : Number(pos);
+    },
   });
   const upTo = position?.seq ?? latest;
   const limit = limitOf(params);
