@@ -11,6 +11,8 @@ import {
   layoutDocument,
   newCore,
   nightOp,
+  revokeOp,
+  sleepTable,
   type TestDatabase,
   write,
 } from "./testing/core.fixture.ts";
@@ -150,6 +152,99 @@ describe("a credential", () => {
     );
     expect(JSON.stringify(rows)).not.toContain(token);
     expect(JSON.stringify(rows)).not.toContain(token.slice(3));
+  });
+});
+
+describe("the counts of a source account's records", () => {
+  /** Naps, whose time can be left out: a nap with none has no event time. */
+  const naps = {
+    ...sleepTable("naps"),
+    fields: sleepTable().fields.map((f) =>
+      f.name === "started_at" ? { ...f, required: false } : f,
+    ),
+  };
+
+  /** The counts kept, and the same counted from the records. */
+  async function counts(): Promise<{ kept: unknown[]; counted: unknown[] }> {
+    const kept = await pg.query(
+      `select slot, table_name, live::int as live, deleted::int as deleted, timed::int as timed
+       from connector_core.record_counts where live <> 0 or deleted <> 0 or timed <> 0 order by 1, 2`,
+    );
+    const counted = await pg.query(
+      `select slot, table_name, (count(*) filter (where not deleted))::int as live,
+              (count(*) filter (where deleted))::int as deleted,
+              (count(*) filter (where event_at is not null))::int as timed
+       from connector_core.records group by 1, 2 order by 1, 2`,
+    );
+    return { kept: kept.rows, counted: counted.rows };
+  }
+
+  it("follow every write: made, changed in time, deleted, made again, refused", async () => {
+    const { token } = await core.connect({
+      account: "acc_ada",
+      source: "health-connect",
+      installation: "inst_pixel",
+      label: "Pixel 9a",
+    });
+    const made = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: layoutDocument("health", [sleepTable(), naps]),
+    });
+    expect(made.status).toBe(200);
+    const nap = (id: string, set: Record<string, unknown>) => ({
+      intent: "update",
+      table: "health.naps",
+      external_key: { record_id: id },
+      set,
+    });
+    const steps: unknown[][] = [
+      [nightOp("n1"), nightOp("n2"), nap("p1", { minutes: 20 })],
+      // A time given, a value changed, the same record twice in one write.
+      [
+        nap("p1", { started_at: "2026-12-01T13:00:00+08:00[Asia/Shanghai]" }),
+        nightOp("n1", { minutes: 400 }),
+      ],
+      [nap("p2", { minutes: 10 }), nap("p2", { minutes: 15 })],
+      // A time taken away, deletions, a deletion of what is not there.
+      [
+        nap("p1", { started_at: null }),
+        revokeOp("n2"),
+        revokeOp("p2", "health.naps"),
+        revokeOp("n9"),
+      ],
+      // Made again after its deletion.
+      [nightOp("n2"), revokeOp("p1", "health.naps")],
+    ];
+    for (const ops of steps) {
+      await write(core, token, ops);
+      const { kept, counted } = await counts();
+      expect(kept).toEqual(counted);
+    }
+    const before = await counts();
+    // A write refused as a whole changes no count.
+    const refused = await call(core, "POST", "/v1/writes", {
+      token,
+      body: { ops: [nightOp("n3"), nightOp("n4", { minutes: "long" })] },
+    });
+    expect(refused.status).toBe(422);
+    expect(await counts()).toEqual(before);
+    expect(before.kept).toEqual([
+      { slot: "health", table_name: "naps", live: 0, deleted: 2, timed: 0 },
+      { slot: "health", table_name: "sleep", live: 2, deleted: 0, timed: 2 },
+    ]);
+    const [source] = await core.sources("acc_ada");
+    expect(source?.records).toBe(2);
+    expect(source?.layouts[0]?.counts).toEqual({
+      sleep: { records: 2, deleted: 0 },
+      naps: { records: 0, deleted: 2 },
+    });
+  });
+
+  it("go with the source account", async () => {
+    const { token, sourceAccount } = await connected(core);
+    await write(core, token, [nightOp("n1")]);
+    await core.forgetSourceAccount("acc_ada", sourceAccount);
+    expect((await counts()).kept).toEqual([]);
   });
 });
 

@@ -480,7 +480,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
     async sources(account) {
       const { rows } = await ctx.db.query<{ id: string; source: string; records: string }>(
         `select a.id, a.source,
-                (select count(*) from ${s}.records r where r.source_account_id = a.id and not r.deleted)::text as records
+                (select coalesce(sum(c.live), 0) from ${s}.record_counts c where c.source_account_id = a.id)::text as records
          from ${s}.source_accounts a where a.account = $1 order by a.created_at`,
         [account],
       );
@@ -496,9 +496,8 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           records: string;
           deleted: string;
         }>(
-          `select slot, table_name, count(*) filter (where not deleted)::text as records,
-                  count(*) filter (where deleted)::text as deleted
-           from ${s}.records where source_account_id = $1 group by slot, table_name`,
+          `select slot, table_name, live::text as records, deleted::text as deleted
+           from ${s}.record_counts where source_account_id = $1`,
           [r.id],
         );
         const counts = new Map(counted.map((c) => [`${c.slot}\n${c.table_name}`, c]));
