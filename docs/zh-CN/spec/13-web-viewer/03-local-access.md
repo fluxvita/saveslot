@@ -16,7 +16,7 @@
 本机模式**不用 Cookie**：127.0.0.1 上不同端口的网页同站，Cookie 不按端口隔离，`SameSite` 挡不住本机别的服务（开发服务器之类）。
 
 1. `saveslot open [<路径>]` 用用户会话经 unix socket 调 `POST /v1/web/open`（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节）：服务在需要时打开回环监听，签一个**一次性码**，返回 `{url, expires_at}`，`url` 是 `http://127.0.0.1:<端口><路径>#code=<一次性码>`。CLI 用系统命令在浏览器里打开它（码在片段里，不进访问日志与 `Referer`）。
-2. 页面用一次性码换一个**短期令牌**（`POST /web/session`，请求体 `{code}`）：一次性码只能用一次，60 秒内过期；兑换后页面立即用 `history.replaceState` 去掉片段。同一个码第二次兑换时，除了拒绝，还作废第一次用它换出的令牌；所以页面只兑换一次、不重试，失败就提示重新运行 `saveslot open`。
+2. 页面用一次性码换一个**短期令牌**（`POST /web/session`，请求体 `{code}`，答复 `{"session": WebSession, "token": "<短期令牌>"}`，02-sessions §5）：一次性码只能用一次，60 秒内过期；兑换后页面立即用 `history.replaceState` 去掉片段。同一个码第二次兑换时，除了拒绝，还作废第一次用它换出的令牌；所以页面只兑换一次、不重试，失败就提示重新运行 `saveslot open`。
 3. 短期令牌只放在页面内存里，经请求头 `X-Web-Session` 带上（不用 `Authorization`，与 [`02-sessions.md`](02-sessions.md) §3 一致）；非 GET 请求另校验 `Origin`。令牌 12 小时有效、不续期；刷新页面或新开标签页要重新运行 `saveslot open`。
 4. 码与令牌都至少 128 位随机数，只在服务进程的内存里，服务重启即失效。
 
@@ -32,6 +32,8 @@
 ## 3. 与服务器模式的不同
 
 - 认证是 `X-Web-Session` 请求头里的短期令牌，没有 Cookie，不用 CSRF 令牌，没有 `code_verifier`；`Origin` 按回环来源核对。
+- `WebSession.user.name` 是服务运行所用的系统用户名，取不到时用用户 ID；`mode` 为 `local`，没有 `csrf`。没有令牌时，`GET /web/session` 答 401，不带 `login`。
+- `POST /web/logout` 作废这个短期令牌，答 204；别的令牌和其他一切都不受影响，用户会话也不动。
 - 没有 `Saveslot-Call` 应答头（本机模式不带，[`../05-surfaces.md`](../05-surfaces.md) 第 13 节）。
 - 没有登录页：用户会话本来就在本机。
 - 没有对外地址：Artifact 的共享给别的账户、公开链接都不提供。

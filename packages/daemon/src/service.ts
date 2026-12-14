@@ -35,11 +35,13 @@
 
 import { closeSync, existsSync, fchmodSync, openSync, rmSync, writeSync } from "node:fs";
 import {
+  access,
   chmod,
   link,
   lstat,
   mkdir,
   readdir,
+  realpath,
   rename,
   rm,
   stat,
@@ -47,9 +49,18 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { connect } from "node:net";
-import { join, resolve } from "node:path";
-import type { HealthBody, LocalListener, ToolResultSeen } from "@fluxvita/saveslot-server";
-import { listenLocal } from "@fluxvita/saveslot-server";
+import { userInfo } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+  ApiContext,
+  HealthBody,
+  LocalListener,
+  LocalViewerListener,
+  NotReady,
+  ToolResultSeen,
+} from "@fluxvita/saveslot-server";
+import { hashedFiles, listenLocal, listenLocalViewer } from "@fluxvita/saveslot-server";
 import {
   ArtifactRegisterError,
   type BackupEvent,
@@ -71,6 +82,7 @@ import {
   type LocalBackupOptions,
   type LocalTenant,
   LocalTenantGate,
+  LocalWebSessions,
   localCallers,
   localLogEnd,
   openLocalTenant,
@@ -101,6 +113,11 @@ export type ServiceState = "starting" | "ready" | "stopping" | "stopped" | "fail
 export interface RunServiceOptions {
   /** The service's home (`~/.saveslot` by default in `main`). */
   readonly home: string;
+  /**
+   * The web viewer's built files (`web/` beside this module by default, as the package carries
+   * them). Without them `saveslot open` is `not_found` (05-surfaces §15).
+   */
+  readonly webFiles?: string;
   readonly version: string;
   /** Stop on SIGTERM and SIGINT (default true). */
   readonly signals?: boolean;
@@ -464,6 +481,11 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   const leftover = (_path: string, e: unknown) =>
     say("import_leftover_not_removed", { code: codeOf(e) });
   let listener: LocalListener | undefined;
+  // The web viewer's loopback listener (13-web-viewer/03-local-access §1): opened by the first
+  // `saveslot open`, closed when the service stops; one only, the same for every later call.
+  let viewer: Promise<LocalViewerListener> | undefined;
+  let viewerClosed = false;
+  const webSessions = new LocalWebSessions();
   let lock: DirLockHandle | undefined;
   let probe: NodeJS.Timeout | undefined;
   // The socket and pid files this process made, by device and inode. At its stop it removes them
@@ -552,6 +574,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       // An import still reading its body is refused and rolled back (before ④); one past it ends.
       importAbort?.abort();
       await listener?.close().catch(() => {});
+      viewerClosed = true;
+      await viewer?.then((v) => v.close()).catch(() => {});
       // A stop during opening waits for it: the storage is closed before the home's lock goes, so
       // the next process that takes the lock finds the data directory free too.
       await opening;
@@ -627,47 +651,123 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   // socket that appeared at the path meanwhile is never replaced.
   const bound = join(runDir(o.home), `${process.pid}.sock`);
   await rm(bound, { force: true });
+  // Stopping: it takes no new requests (04-contract «unavailable»). Failed: it stays so until it is
+  // stopped (02-architecture §7), takes no requests either, and has no time to try again.
+  const notReady = (): NotReady =>
+    state === "stopping" || state === "stopped"
+      ? { reason: "stopping", retryAfter: 1 }
+      : state === "failed"
+        ? { reason: "stopping" }
+        : { reason: "starting" };
+  /** The unix socket's context: every route, the user session's and the connections'. */
+  const socketContext = (): ApiContext | undefined =>
+    state === "ready" &&
+    (tenant !== undefined || gate.importing) &&
+    credentials !== undefined &&
+    cursors !== undefined
+      ? {
+          // The tenant as it is when a request is served, not as it was when it came in.
+          callers: localCallers({ tenant: currentTenant, credentials, gate }),
+          ...(webRoot !== undefined ? { webOpen } : {}),
+          importing: () => gate.importing,
+          import: (r) => importInto(r.body, r.now),
+          cursors,
+          windows: { requestKey: o.requestKeyWindowMs ?? 600_000, idempotencyKey: 86_400_000 },
+          now,
+          ...(evalStart !== undefined
+            ? {
+                evalClock: {
+                  advance: (ms: number) => {
+                    evalAhead += ms;
+                    const at = now();
+                    say("eval_clock_advanced", { ms, now: at });
+                    return at;
+                  },
+                },
+              }
+            : {}),
+          onToolResult,
+          ...(o.exportStallMs !== undefined ? { exportStallMs: o.exportStallMs } : {}),
+          warn: (event, fields) => say(event, fields),
+        }
+      : undefined;
+  // The web viewer's built files, when they are in (05-surfaces §15: `not_found` otherwise).
+  const webRoot = await realpath(o.webFiles ?? join(dirname(fileURLToPath(import.meta.url)), "web"))
+    .then(async (r) => await access(join(r, "index.html")).then(() => r))
+    .catch(() => undefined);
+  const webHashed = webRoot !== undefined ? await hashedFiles(webRoot) : new Set<string>();
+  /** The name the viewer shows for the user: the system user the service runs as (03 §3). */
+  const viewerName = (user: string): string => {
+    try {
+      return userInfo().username || user;
+    } catch {
+      return user;
+    }
+  };
+  /**
+   * The loopback listener's context (03-local-access §2, §3): `/web/…` only, with the short-lived
+   * token; none of the unix socket's own routes (the address, the clock, the import).
+   */
+  const viewerContext = (origins: readonly string[]): ApiContext | undefined => {
+    const c = socketContext();
+    if (c === undefined || credentials === undefined) return undefined;
+    const { webOpen: _o, evalClock: _c, import: _i, ...rest } = c;
+    const user = currentTenant().user;
+    const name = viewerName(user);
+    return {
+      ...rest,
+      callers: localCallers({
+        tenant: currentTenant,
+        credentials,
+        gate,
+        web: { sessions: webSessions, now, name },
+      }),
+      web: {
+        mode: "local",
+        origins,
+        sessions: webSessions,
+        user: { id: user, name },
+        // When, and how it ended; never the code (03 §2).
+        redeemed: (result) => say("web_code_redeemed", { result }),
+      },
+    };
+  };
+  /**
+   * `POST /v1/web/open` (03-local-access §2 step 1): the loopback listener opened when needed, a
+   * one-time code issued; the address carries it after `#`, so it reaches no log and no `Referer`.
+   */
+  const webOpen = async (path: string, at: string) => {
+    const root = webRoot;
+    if (root === undefined || viewerClosed) throw new Error("the web viewer is not available");
+    viewer ??= listenLocalViewer({
+      root,
+      hashed: webHashed,
+      api: (origins) => ({
+        notReady,
+        ready: () => viewerContext(origins),
+        log: (fields) => say("request", fields),
+      }),
+    }).then(
+      (v) => {
+        say("web_listening", { port: v.port });
+        return v;
+      },
+      (e: unknown) => {
+        viewer = undefined;
+        throw e;
+      },
+    );
+    const v = await viewer;
+    const { code, expiresAt } = webSessions.issueCode(at);
+    return { url: `${v.origin}${path}#code=${code}`, expires_at: expiresAt };
+  };
   listener = await listenLocal({
     socketPath: bound,
     api: {
       // Stopping: it takes no new requests (04-contract «unavailable»). Failed: it stays so until it
       // is stopped (02-architecture §7), takes no requests either, and has no time to try again.
-      notReady: () =>
-        state === "stopping" || state === "stopped"
-          ? { reason: "stopping", retryAfter: 1 }
-          : state === "failed"
-            ? { reason: "stopping" }
-            : { reason: "starting" },
-      ready: () =>
-        state === "ready" &&
-        (tenant !== undefined || gate.importing) &&
-        credentials !== undefined &&
-        cursors !== undefined
-          ? {
-              // The tenant as it is when a request is served, not as it was when it came in.
-              callers: localCallers({ tenant: currentTenant, credentials, gate }),
-              importing: () => gate.importing,
-              import: (r) => importInto(r.body, r.now),
-              cursors,
-              windows: { requestKey: o.requestKeyWindowMs ?? 600_000, idempotencyKey: 86_400_000 },
-              now,
-              ...(evalStart !== undefined
-                ? {
-                    evalClock: {
-                      advance: (ms: number) => {
-                        evalAhead += ms;
-                        const at = now();
-                        say("eval_clock_advanced", { ms, now: at });
-                        return at;
-                      },
-                    },
-                  }
-                : {}),
-              onToolResult,
-              ...(o.exportStallMs !== undefined ? { exportStallMs: o.exportStallMs } : {}),
-              warn: (event, fields) => say(event, fields),
-            }
-          : undefined,
+      notReady,
+      ready: socketContext,
       log: (fields) => say("request", fields),
     },
     health: (): HealthBody => ({

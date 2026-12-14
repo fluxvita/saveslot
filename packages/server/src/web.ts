@@ -1,5 +1,6 @@
 // The web viewer's `/web` in server mode (13-web-viewer/02-sessions §2.2, §3, §5): its session
 // endpoints, and what `/web/…` changes from `/v1/…` (./api.ts runs those as their `/v1` route).
+// Local mode's differ (03-local-access §2, §3), at the end of this file.
 //
 // - The credential is the cookie `__Host-saveslot-web` only: a request with `Authorization`, or
 //   with more than one cookie of that name, is refused (`unauthenticated`).
@@ -17,6 +18,7 @@ import {
   csrfOf,
   type DerivedKeys,
   type IdentityProvider,
+  type LocalWebSessions,
   type Operation,
   type SetCookie,
   setCookieHeader,
@@ -40,8 +42,12 @@ export interface WebSession {
 /** The web session's cookie on the viewer origin (02-sessions §2.2). */
 export const WEB_COOKIE = "__Host-saveslot-web";
 
-/** The web viewer's `/web`, when it is turned on. */
-export interface WebApi {
+/** The web viewer's `/web`, when it is turned on: server mode's, or local mode's. */
+export type WebApi = ServerWebApi | LocalWebApi;
+
+/** Server mode's `/web`: a cookie and a CSRF token, on the viewer origin. */
+export interface ServerWebApi {
+  readonly mode?: "server";
   /** The viewer origin, as a browser writes it in `Origin`. */
   readonly origin: string;
   /** The login entry a 401 names (`<service origin>/oauth/web`). */
@@ -90,28 +96,33 @@ export function sendWebUnauthenticated(
   req: IncomingMessage,
   res: ServerResponse,
   failure: AuthFailure,
-  web: Pick<WebApi, "login">,
+  web: Pick<ServerWebApi, "login"> | undefined,
 ): number {
   send(req, res, 401, {
     error: { code: failure.code, message: "there is no web session", reason: failure.reason },
-    login: web.login,
+    // Local mode has no login: `saveslot open` gives a new code (02-sessions §5).
+    ...(web !== undefined ? { login: web.login } : {}),
   });
   return 401;
 }
 
 /** Whether a non-GET request comes from the viewer origin (both modes, 02-sessions §5). */
-export function fromViewer(req: IncomingMessage, web: Pick<WebApi, "origin">): boolean {
+export function fromViewer(req: IncomingMessage, web: Pick<ServerWebApi, "origin">): boolean {
   return header(req, "origin") === web.origin;
 }
 
 /** Whether the request's `X-CSRF-Token` is the session `token`'s. */
-export function csrfGood(req: IncomingMessage, web: Pick<WebApi, "csrf">, token: string): boolean {
+export function csrfGood(
+  req: IncomingMessage,
+  web: Pick<ServerWebApi, "csrf">,
+  token: string,
+): boolean {
   return csrfMatches(web.csrf, token, header(req, "x-csrf-token"));
 }
 
 /** The session as the page is given it (02-sessions §5 `WebSession`). */
 export function webSessionOut(
-  web: Pick<WebApi, "csrf" | "helpUrl">,
+  web: Pick<ServerWebApi, "csrf" | "helpUrl">,
   token: string,
   s: WebSessionRow,
 ): WebSession {
@@ -142,7 +153,7 @@ const sessionCookie = (value: string, maxAgeSeconds: number): SetCookie => ({
 export async function redeemWebSession(
   req: IncomingMessage,
   res: ServerResponse,
-  web: WebApi,
+  web: ServerWebApi,
   now: string,
 ): Promise<number> {
   const body = await readBody(req);
@@ -179,7 +190,7 @@ export async function redeemWebSession(
 export function currentWebSession(
   req: IncomingMessage,
   res: ServerResponse,
-  web: WebApi,
+  web: ServerWebApi,
   token: string,
   s: WebSessionRow,
 ): number {
@@ -194,7 +205,7 @@ export function currentWebSession(
 export async function webLogout(
   req: IncomingMessage,
   res: ServerResponse,
-  web: WebApi,
+  web: ServerWebApi,
   s: WebSessionRow,
   now: string,
 ): Promise<number> {
@@ -205,4 +216,83 @@ export async function webLogout(
   });
   res.end();
   return 204;
+}
+
+/**
+ * Local mode's `/web` (13-web-viewer/03-local-access §1–§3), on the viewer's loopback listener only:
+ * a short-lived token in `X-Web-Session`, no cookie, no CSRF token; a non-GET request's `Origin`
+ * one of the listener's own three.
+ */
+export interface LocalWebApi {
+  readonly mode: "local";
+  /** The listener's origins (`http://127.0.0.1:<port>`, `http://[::1]:<port>`, `http://localhost:<port>`). */
+  readonly origins: readonly string[];
+  readonly sessions: Pick<LocalWebSessions, "redeem" | "void">;
+  /** The user, and the name the viewer shows for it (§3). */
+  readonly user: { readonly id: string; readonly name: string };
+  /** A redemption for the service log: when, and how it ended, never the code (§2). */
+  readonly redeemed: (result: "ok" | "code_invalid" | "code_used") => void;
+  /** Tests only: the operations a web session may call, in place of `WEB_OPERATIONS`. */
+  readonly operations?: ReadonlySet<Operation>;
+  /** `SAVESLOT_WEB_HELP_URL`, when given. */
+  readonly helpUrl?: string;
+}
+
+/** The request header of local mode's short-lived token (03-local-access §2 step 3). */
+export const WEB_TOKEN_HEADER = "x-web-session";
+
+/** Whether a non-GET request comes from the loopback listener's own origin. */
+export function fromLocalViewer(req: IncomingMessage, web: Pick<LocalWebApi, "origins">): boolean {
+  const origin = header(req, "origin");
+  return origin !== undefined && web.origins.includes(origin);
+}
+
+/** The session as the page is given it locally: no CSRF token. */
+export function localWebSessionOut(
+  web: Pick<LocalWebApi, "helpUrl">,
+  s: WebSessionRow,
+): WebSession {
+  return {
+    user: { id: s.user, name: s.name },
+    mode: "local",
+    expires_at: s.expiresAt,
+    features: [],
+    ...(web.helpUrl !== undefined ? { help_url: web.helpUrl } : {}),
+  };
+}
+
+/**
+ * Local `POST /web/session` (03-local-access §2 step 2): the one-time code redeemed once for a
+ * short-lived token, given in the body; `name` the name the viewer shows for the user.
+ */
+export async function redeemLocalWebSession(
+  req: IncomingMessage,
+  res: ServerResponse,
+  web: LocalWebApi,
+  now: string,
+): Promise<number> {
+  const code = (await readBody(req))["code"];
+  if (typeof code !== "string") {
+    web.redeemed("code_invalid");
+    return sendWebError(req, res, 400, "code_invalid", "a code", "unknown");
+  }
+  let r: ReturnType<LocalWebSessions["redeem"]>;
+  try {
+    r = web.sessions.redeem(code, now);
+  } catch (e) {
+    if (!(e instanceof WebCodeError)) throw e;
+    web.redeemed(e.code === "code_used" ? "code_used" : "code_invalid");
+    return sendWebError(req, res, 400, e.code, "the code gives no session", e.reason);
+  }
+  web.redeemed("ok");
+  const session: WebSessionRow = {
+    user: web.user.id as WebSessionRow["user"],
+    login: "local",
+    sid: undefined,
+    name: web.user.name,
+    establishedAt: now,
+    expiresAt: r.expiresAt,
+  };
+  send(req, res, 200, { session: localWebSessionOut(web, session), token: r.token });
+  return 200;
 }

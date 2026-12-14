@@ -57,10 +57,14 @@ import { HTTP_STATUS } from "./status.ts";
 import {
   csrfGood,
   currentWebSession,
+  fromLocalViewer,
   fromViewer,
+  localWebSessionOut,
+  redeemLocalWebSession,
   redeemWebSession,
   sendWebError,
   sendWebUnauthenticated,
+  WEB_TOKEN_HEADER,
   type WebApi,
   webCookie,
   webLogout,
@@ -137,6 +141,15 @@ export interface ApiContext {
    * as `/v1/…` under `/web`, with a web session as the credential (./web.ts).
    */
   readonly web?: WebApi;
+  /**
+   * `POST /v1/web/open` (05-surfaces §15): the viewer's address for a path on it, in local mode
+   * with a one-time code, its loopback listener opened when needed (13-web-viewer/03-local-access).
+   * Absent, the viewer is not turned on: `not_found`.
+   */
+  readonly webOpen?: (
+    path: string,
+    now: string,
+  ) => Promise<{ readonly url: string; readonly expires_at?: string }>;
 }
 
 /** One MCP tool call, as the service saw it end. */
@@ -167,6 +180,32 @@ export interface Api {
 
 /** An operation whose answer was streamed as it was made (`export`): nothing more to send. */
 const STREAMED: unique symbol = Symbol("streamed");
+
+/** The viewer's address (`saveslot open`), the user session's only (05-surfaces §15). */
+export const WEB_OPEN_PATH = "/v1/web/open";
+
+/**
+ * `POST /v1/web/open`'s `path`: a path on the viewer origin, which can name no other host or
+ * scheme (05-surfaces §15). Absent, `/`.
+ */
+export function webOpenPath(body: Readonly<Record<string, unknown>>): string {
+  const path = body["path"];
+  if (path === undefined) return "/";
+  if (
+    typeof path !== "string" ||
+    path.length > 2048 ||
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+    /[\\#\u0000-\u001f\u007f]/.test(path)
+  ) {
+    throw new ContractError("invalid_argument", "a path on the viewer origin", {
+      reason: "malformed",
+      param: "path",
+    });
+  }
+  return path;
+}
 
 /** The test clock's route: only when the service was started with one; otherwise no such route. */
 export const EVAL_CLOCK_PATH = "/v1/eval/clock";
@@ -747,7 +786,62 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           );
       };
       let webCaller: ResolvedCaller | undefined;
-      if (web && viewer !== undefined && resolveWeb !== undefined) {
+      if (web && viewer?.mode === "local" && resolveWeb !== undefined) {
+        // Local mode (13-web-viewer/03-local-access §2, §3): the short-lived token in
+        // `X-Web-Session`, never `Authorization`; no cookie, no CSRF token.
+        const now = ctx.now();
+        if (header(req, "authorization") !== undefined) {
+          name = "web";
+          finish(
+            sendWebUnauthenticated(
+              req,
+              res,
+              { code: "unauthenticated", reason: "invalid" },
+              undefined,
+            ),
+          );
+          return;
+        }
+        if (req.method !== "GET" && !fromLocalViewer(req, viewer)) {
+          name = "web";
+          finish(sendWebError(req, res, 403, "origin_mismatch", "not from the viewer origin"));
+          return;
+        }
+        if (url.pathname === "/web/session" && req.method === "POST") {
+          name = "web.session.redeem";
+          finish(await redeemLocalWebSession(req, res, viewer, now));
+          return;
+        }
+        const token = header(req, WEB_TOKEN_HEADER);
+        const found = await resolveWeb(token);
+        if (!("principal" in found)) {
+          name = url.pathname === "/web/session" ? "web.session" : "web";
+          finish(sendWebUnauthenticated(req, res, found, undefined));
+          return;
+        }
+        if (url.pathname === "/web/session" && req.method === "GET") {
+          found.release?.();
+          name = "web.session";
+          send(req, res, 200, localWebSessionOut(viewer, found.session));
+          finish(200);
+          return;
+        }
+        if (url.pathname === "/web/logout" && req.method === "POST") {
+          found.release?.();
+          name = "web.logout";
+          viewer.sessions.void(token as string);
+          res.writeHead(204, { "cache-control": "no-store" });
+          res.end();
+          finish(204);
+          return;
+        }
+        webCaller = found;
+      } else if (
+        web &&
+        viewer !== undefined &&
+        viewer.mode !== "local" &&
+        resolveWeb !== undefined
+      ) {
         const now = ctx.now();
         const sent = webCookie(req);
         // Never both: a request with `Authorization` is refused, and so is more than one cookie.
@@ -848,6 +942,24 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       }
       // Counted once a request has a tenant, before anything else is done for it.
       ctx.rateLimit?.take(caller.tenant);
+      if (!web && url.pathname === WEB_OPEN_PATH && req.method === "POST") {
+        name = "web_open";
+        // The user session's only: an app's token is refused, never a code made for it.
+        if (who.kind !== "user") {
+          throw new ContractError("insufficient_scope", "only the user session opens the viewer", {
+            required_scope: "user_session",
+          });
+        }
+        const path = webOpenPath(await readBody(req));
+        if (ctx.webOpen === undefined) {
+          throw new ContractError("not_found", "the web viewer is not turned on", {
+            reason: "route",
+          });
+        }
+        send(req, res, 200, await ctx.webOpen(path, ctx.now()));
+        finish(200);
+        return;
+      }
       if (
         ctx.evalClock !== undefined &&
         url.pathname === EVAL_CLOCK_PATH &&

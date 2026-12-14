@@ -34,6 +34,7 @@ export * from "./local-identity.ts";
 export * from "./local-import.ts";
 export * from "./local-init.ts";
 export * from "./local-tenant.ts";
+export * from "./local-web-sessions.ts";
 export * from "./oauth-assertion.ts";
 export * from "./oauth-audience.ts";
 export * from "./oauth-authorize.ts";

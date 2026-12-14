@@ -1058,6 +1058,11 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
                 ? { operations: o.testing.webOperations }
                 : {}),
             },
+            // `saveslot open` (05-surfaces §15): the viewer origin and the path, no code; the
+            // login is done in the browser.
+            webOpen: ((origin: string) => async (path: string) => ({ url: `${origin}${path}` }))(
+              config.web.origin,
+            ),
           }
         : {}),
       resourceMetadata: `${config.publicUrl}/.well-known/oauth-protected-resource`,
