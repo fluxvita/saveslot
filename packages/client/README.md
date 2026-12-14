@@ -17,7 +17,7 @@ The client paces itself, so that an app built on it needs no layer of its own fo
 | 429 without `Retry-After` | Sends it again after a short backoff: 0.5 s, then 1 s, then 2 s. |
 | 503 without `Retry-After` | Throws at once: the service gives `Retry-After` whenever trying again can succeed. |
 | A `Retry-After` longer than 30 s (`MAX_RETRY_WAIT_MS`) | Throws at once, without waiting: when to try again is the caller's. |
-| `unknown_table` or `unknown_field` | Throws, and remembers the request: the same request (method, path, query and body) is not sent again by this client, which throws the same error at once. It forgets what it remembers when it changes a schema itself (`schemaDraft`, `resolve`). A table or field created through another client is seen by a new client. |
+| `unknown_table` or `unknown_field` | Throws, and remembers the request: the same request (method, path, query and body) is not sent again by this client, which throws the same error at once. It forgets after a minute (`REFUSED_FOR_MS`), so a table or field made known another way (a draft confirmed elsewhere, a table created through another client, a wider slot range) is seen within it; and at once when it changes a schema itself (`schemaDraft`, `resolve`). |
 
 When the tries are used up, the last answer is thrown as a `ContractCallError`; its `retryAfterMs` is the
 answer's `Retry-After` in milliseconds. Nothing else is sent again: an error of another kind, or a connection that

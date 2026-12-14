@@ -22,8 +22,9 @@
 //   done the request. An import is never sent again: its body is read once, as it is sent.
 // - a request refused with `unknown_table` or `unknown_field` is answered the same as long as the
 //   schema is: this client does not send it again unchanged, it throws the same refusal at once.
-//   What it remembers is forgotten when this client changes a schema (`schemaDraft`, `resolve`);
-//   a change made through another client is seen by a new client.
+//   What it remembers is forgotten after REFUSED_FOR_MS, so that a name made known another way
+//   (a draft confirmed elsewhere, a table created through another client, a wider slot range) is
+//   seen within it; and at once when this client changes a schema (`schemaDraft`, `resolve`).
 
 import type { IncomingMessage } from "node:http";
 import type {
@@ -120,6 +121,8 @@ export type ClientOptions = Destination & {
   readonly retries?: number;
   /** How the client waits before sending again (tests). */
   readonly sleep?: (ms: number) => Promise<void>;
+  /** The time now, in milliseconds (tests). */
+  readonly now?: () => number;
 };
 
 /** Tries after the first, by default, for an answer that says to come back later. */
@@ -132,6 +135,8 @@ export const MAX_RETRY_WAIT_MS = 30_000;
 const BACKOFF_MS = 500;
 /** Refusals for an unknown name remembered at most; past it the oldest is forgotten. */
 const MAX_REFUSED = 256;
+/** How long a refusal for an unknown name is remembered. */
+export const REFUSED_FOR_MS = 60_000;
 const UNKNOWN_NAME = new Set(["unknown_table", "unknown_field"]);
 
 /** How long to wait before sending `e`'s request again (try `attempt`, from 0), or undefined. */
@@ -295,16 +300,22 @@ export function createClient(o: ClientOptions): Client {
         ...r,
       }),
     );
-  const refused = new Map<string, ContractCallError>();
+  const now = o.now ?? Date.now;
+  const refused = new Map<string, { readonly e: ContractCallError; readonly at: number }>();
   const send = async (r: Sent) => {
     const key = sameness(r);
     const known = key === undefined ? undefined : refused.get(key);
-    if (known !== undefined) throw new ContractCallError(known.status, known.body);
+    if (known !== undefined) {
+      if (now() - known.at < REFUSED_FOR_MS) {
+        throw new ContractCallError(known.e.status, known.e.body);
+      }
+      refused.delete(key as string);
+    }
     try {
       return await renewing(r);
     } catch (e) {
       if (key !== undefined && e instanceof ContractCallError && UNKNOWN_NAME.has(e.code)) {
-        refused.set(key, e);
+        refused.set(key, { e, at: now() });
         if (refused.size > MAX_REFUSED) refused.delete(refused.keys().next().value as string);
       }
       throw e;

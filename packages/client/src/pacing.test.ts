@@ -12,6 +12,7 @@ import {
   createClient,
   DEFAULT_RETRIES,
   MAX_RETRY_WAIT_MS,
+  REFUSED_FOR_MS,
   retryAfterMs,
   TransportError,
 } from "./index.ts";
@@ -273,6 +274,22 @@ describe("a request refused for an unknown name", () => {
     await client.schemaDraft({ slot: "fitness" } as never);
     await client.query({ table: "fitness.laps" });
     expect(seen.map((s) => s.url)).toEqual(["/v1/query", "/v1/drafts", "/v1/query"]);
+  });
+
+  it("sent again once REFUSED_FOR_MS has passed: the name may be known another way", async () => {
+    let t = 1_000;
+    const client = createClient({ socketPath, token: TOKEN, sleep, now: () => t });
+    answers = [unknownTable("fitness.laps")];
+    await thrown(client.query({ table: "fitness.laps" }));
+    t += REFUSED_FOR_MS - 1;
+    await thrown(client.query({ table: "fitness.laps" }));
+    expect(seen).toHaveLength(1);
+    t += 1;
+    await client.query({ table: "fitness.laps" });
+    expect(seen).toHaveLength(2);
+    // Answered this time, so nothing is remembered: sent again at once.
+    await client.query({ table: "fitness.laps" });
+    expect(seen).toHaveLength(3);
   });
 
   it("other refusals are sent again", async () => {
