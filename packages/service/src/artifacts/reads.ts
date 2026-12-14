@@ -12,6 +12,8 @@ import {
   atDefaults,
   catalog,
   checkBindings,
+  paramsFromQuery,
+  queryParamName,
   queryPartChanged,
   type ResolvedParam,
   resolveParams,
@@ -60,6 +62,7 @@ import {
   type StoredArtifact,
   type StoredHealth,
   type StoredRevision,
+  titleOf,
   writeHealth,
 } from "./storage.ts";
 
@@ -80,6 +83,12 @@ export interface ArtifactCall {
    * `update` and `restore` may change only the display part (04-contract §18).
    */
   readonly web?: true;
+  /**
+   * `artifact.get`: the Artifact's parameters as a query string gave them, `p.<name>` as written
+   * and percent-decoded (05-surfaces «Endpoints», `GET /v1/artifacts/{id}`). Given by the surface
+   * apart from the parameters, never by a caller: not one of the contract's parameters.
+   */
+  readonly queryParams?: Readonly<Record<string, string>>;
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
 }
 
@@ -111,15 +120,6 @@ export function specOf(text: string): { source: Record<string, unknown>; spec: A
   if (!r.ok) throw new Error("a stored Spec does not validate");
   return { source, spec: r.spec };
 }
-
-const titleOf = (text: string): string => {
-  try {
-    const t = (JSON.parse(text) as { title?: unknown }).title;
-    return typeof t === "string" ? t : "";
-  } catch {
-    return "";
-  }
-};
 
 /** Whether the caller's range holds `slot` (not whether the slot is there). */
 function inRange(ctx: OpsContext, slot: string): boolean {
@@ -643,6 +643,51 @@ export async function artifactHealth(c: ArtifactCall): Promise<unknown> {
 
 // --- artifact.get ------------------------------------------------------------------------------
 
+/**
+ * The parameters of `artifact.get`'s evaluation: the contract's `params`, or those of a query
+ * string (`ArtifactCall.queryParams`, given by the surface apart from the parameters) read by each
+ * parameter's kind in the revision shown. Those of a query string only with `evaluate`, and never
+ * with `params` as well; refused as a body's are, with the same reason.
+ */
+function paramsGiven(c: ArtifactCall, specText: string): unknown {
+  const texts = c.queryParams;
+  if (texts === undefined) return c.params["params"];
+  const first = Object.keys(texts)[0] ?? "";
+  if (c.params["evaluate"] !== true || c.params["params"] !== undefined)
+    throw new ContractError("invalid_argument", "parameters are given only with evaluate", {
+      reason: "malformed",
+      param: `p.${first}`,
+    });
+  const r = paramsFromQuery(specOf(specText).spec, texts);
+  if (!r.ok)
+    // As a body's refusal is answered (`resolveParams`): `malformed`, the contract having no
+    // reason of its own for a name the Spec does not declare.
+    throw new ContractError("invalid_argument", "a parameter is not accepted", {
+      reason: "malformed",
+      param: r.refusal.param,
+    });
+  return r.params;
+}
+
+/** A refusal of a parameter given in a query string named as that names it (`p.<name>`). */
+async function asQueryParams<T>(c: ArtifactCall, f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    if (
+      c.queryParams !== undefined &&
+      e instanceof ContractError &&
+      e.code === "invalid_argument" &&
+      typeof e.detail["param"] === "string"
+    )
+      throw new ContractError(e.code, e.message, {
+        ...e.detail,
+        param: queryParamName(e.detail["param"]),
+      });
+    throw e;
+  }
+}
+
 export async function artifactGet(c: ArtifactCall): Promise<unknown> {
   const s = settingOf(c.tenant);
   const found = await seen(c, s, c.params["artifact"]);
@@ -708,14 +753,17 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
     revisions,
     ...(page.length > limit && last !== undefined ? { next_position: `rev:${last.rev}` } : {}),
   };
+  const given = paramsGiven(c, shown.spec);
   if (c.params["evaluate"] === true) {
-    const e = await evaluation(
-      c,
-      s,
-      found,
-      { rev: shown.rev, spec: shown.spec, baselines: shown.baselines },
-      c.params["params"],
-      restores,
+    const e = await asQueryParams(c, () =>
+      evaluation(
+        c,
+        s,
+        found,
+        { rev: shown.rev, spec: shown.spec, baselines: shown.baselines },
+        given,
+        restores,
+      ),
     );
     if (e.health !== undefined) await saveHealth(c, s, found.artifact, e.health);
     out["evaluation"] = e.result;

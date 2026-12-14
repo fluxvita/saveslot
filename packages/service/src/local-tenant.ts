@@ -42,6 +42,7 @@ import {
 import { AppStorageUnavailable, DEFAULT_APP_ROLE, openAppStorageOf } from "./app-storage.ts";
 import type { ArtifactRegister } from "./artifact-register.ts";
 import { artifactRegisterFile, FileArtifactRegister } from "./artifact-register-file.ts";
+import { cleanUpArtifactRequests } from "./artifact-requests.ts";
 import { settleArtifactRegister } from "./artifact-settle.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
 import {
@@ -141,6 +142,13 @@ const reportArtifactDeletedAgainToStderr = (artifact: string): void => {
   console.error(`saveslot: artifact_deleted_again: ${artifact}`);
 };
 
+/** The idempotency records' clean-up failed: the error's code or name only. */
+const reportRequestsCleanupToStderr = (error: unknown): void => {
+  const code = (error as { code?: unknown } | null)?.code;
+  const name = typeof code === "string" ? code : error instanceof Error ? error.name : "error";
+  console.error(`saveslot: artifact_requests_cleanup_failed: ${name}`);
+};
+
 /** The deletion registry not reconciled on opening, for an error of its own: its code only. */
 const reportRegistryToStderr = (code: string): void => {
   console.error(`saveslot: deletion_registry_deferred: ${code}`);
@@ -199,6 +207,11 @@ export async function openLocalTenant(o: {
    * (the data directory replaced by an earlier one unnoticed): its ID. Standard error otherwise.
    */
   readonly onArtifactDeletedAgain?: (artifact: string) => void;
+  /**
+   * Told when the clean-up of expired Artifact idempotency records on opening failed
+   * (./artifact-requests.ts): the error. The tenant serves all the same. Standard error otherwise.
+   */
+  readonly onRequestsCleanupFailed?: (error: unknown) => void;
   /**
    * Told when reconciling the deletion registry on opening met an error of its own: its code. The
    * tenant serves all the same; the next opening reconciles again. Standard error otherwise.
@@ -367,6 +380,15 @@ export async function openLocalTenant(o: {
     if (settled?.kind === "reconciled")
       for (const a of settled.deletedAgain)
         (o.onArtifactDeletedAgain ?? reportArtifactDeletedAgainToStderr)(a);
+    // The idempotency records that expired while the service was not running: cleaned first
+    // (./artifact-requests.ts).
+    if (opened)
+      await cleanUpArtifactRequests(
+        store,
+        DEFAULT_APP_ROLE,
+        o.now?.() ?? new Date().toISOString(),
+        o.onRequestsCleanupFailed ?? reportRequestsCleanupToStderr,
+      );
     const point = await store.read((tx) => restorePoint(tx));
     return {
       ok: true,
@@ -472,8 +494,16 @@ export async function closeLocalTenant(
      * by it (02-architecture §8 «格式版本、导出、导入与恢复»).
      */
     readonly advanceHighWater?: boolean;
+    /**
+     * The expired Artifact idempotency records cleaned up first (./artifact-requests.ts), as the
+     * role given; a failure told to `onFailed`, and the close goes on. Absent: not (the tenant's
+     * application-layer storage could not be opened).
+     */
+    readonly requests?: { readonly role: string; readonly onFailed: (error: unknown) => void };
   } = {},
 ): Promise<{ readsError?: unknown; highWaterError?: unknown }> {
+  if (o.requests !== undefined)
+    await cleanUpArtifactRequests(t.store, o.requests.role, now, o.requests.onFailed);
   let readsError: unknown;
   try {
     await flushReads(t.store, systemContext(t, "closeTenant", now));

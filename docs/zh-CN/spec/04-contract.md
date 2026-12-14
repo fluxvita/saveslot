@@ -896,7 +896,7 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 - `get` 的 `rev` 与 `restore` 的 `to_rev` 是修订号：已删掉的修订或比当前大的号报 `not_found`（`revision`）。
 - 引用的 slot 不能改：要换 slot，新建一个 Artifact。
 - **网页会话不能改查询部分**（Spec 的 `queries` 与 `params`；其余是展示部分）：`update` 或 `restore` 的结果与 `base_rev` 的查询部分不同，报 `invalid_argument`（`queries_need_agent`）。改查询交给 Agent；人在查看界面里只调整版式（[`13-web-viewer/`](13-web-viewer/README.md)）。 比较时把 `queries` 与 `params`（含各参数的 `custom`、`max_days` 等全部键；没有 `params` 等于 `{}`）各按 RFC 8785（JCS）规范化后逐字节比较。
-- 幂等按第 14 节，在应用层存储里实现：没给 `idempotency_key` 时请求键 = 调用方 + `task` + 规范化后的请求内容，窗口 10 分钟；给了键 24 小时，同一个键配不同的内容报 `invalid_argument`；只对产生了结果的请求去重。请求键上有唯一约束：两个进程收到同一个请求，只有一个执行，另一个等它结束或读它的结果。幂等记录只存重放要用的 Artifact ID、修订号与修订标记（删除另记修订数；只有成功的请求留下记录），不存标题、Spec、修订说明这类用户文字；重放的回执按当前状态重建：`create`、`update`、`restore` 给 Artifact 当前的摘要，Artifact 已被删除时只给 ID、修订号与修订标记；`delete` 给不带标题的摘要（ID、修订号、修订标记）与删掉的修订数（types 第 10.3 节）。过了窗口的幂等记录在过期之后一天之内物理删除（architecture「应用层存储」）。
+- 幂等按第 14 节，在应用层存储里实现：没给 `idempotency_key` 时请求键 = 调用方 + `task` + 规范化后的请求内容，窗口 10 分钟；给了键 24 小时，同一个键配不同的内容报 `invalid_argument`；只对产生了结果的请求去重。请求键上有唯一约束：两个进程收到同一个请求，只有一个执行，另一个等它结束或读它的结果。幂等记录只存重放要用的 Artifact ID、修订号与修订标记（删除另记修订数；只有成功的请求留下记录），不存标题、Spec、修订说明这类用户文字；重放的回执按当前状态重建：`create`、`update`、`restore` 给 Artifact 当前的摘要，Artifact 已被删除时只给 ID、修订号与修订标记；`delete` 给不带标题的摘要（ID、修订号、修订标记）与删掉的修订数（types 第 10.3 节）。过了窗口的幂等记录物理删除：开着的租户在过期之后一天之内，关闭的租户在下次打开时先清（architecture「应用层存储」）。
 - `artifact.delete` 删除 Artifact 与它的修订，不动 slot 数据。它的幂等记录保留到窗口结束：之前对它的创建、修改或恢复的重试按重放作答（`ArtifactRef`），不再做一次。删掉的 Artifact 记进锚点存储的 Artifact 删除登记，租户从备份恢复之后再删一次，不随恢复回来（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2）。
 
 **健康检查**
@@ -908,3 +908,5 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 **求值**
 
 见 [`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md)：只在服务端；每次求值都把可见范围收窄到引用的 slot；一个求值时刻；局部失败不让整页失败；读取记录带服务端填写的读取来源 `origin`；结果不缓存。带 `if_none_match` 而没有变化时，结果是 `{not_modified: true, etag}`，不带查询结果；这类请求按（调用方、Artifact、参数）至少间隔 30 秒，更密的报 `rate_limited`（`min_interval`）。
+
+**参数**：求值的参数（`artifact.evaluate` 的 `params`，以及带 `evaluate` 的 `artifact.get` 的 `params`）按 [`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) 对照 Spec 检查；choice 的值和选项比较前按 NFC 规范化，与写入的文字一样（[`01-spec-format.md`](12-artifacts/01-spec-format.md) §6）。经 HTTP 时，`artifact.get` 把它们写在查询字符串里，形如 `p.<名字>`（[`05-surfaces.md`](05-surfaces.md) §14），拒绝方式与请求体里给的相同，用 `p.<名字>` 指明参数。

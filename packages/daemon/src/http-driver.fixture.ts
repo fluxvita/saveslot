@@ -108,7 +108,7 @@ export const httpDriver =
       schema_draft: { method: "POST", path: "/v1/drafts", body: true },
       "connections.issue": { method: "POST", path: "/v1/connections", body: true },
       "connections.list": { method: "GET", path: "/v1/connections" },
-      // The Artifact endpoints (05-surfaces §13); routed by the server once it serves them.
+      // The Artifact endpoints (05-surfaces §14).
       "artifact.catalog": { method: "GET", path: "/v1/artifacts/catalog" },
       "artifact.list": { method: "GET", path: "/v1/artifacts" },
       "artifact.get": { method: "GET", path: `/v1/artifacts/${String(rest["artifact"])}` },
@@ -154,16 +154,22 @@ export const httpDriver =
     // The sources' mode is the route's: a list, a search (by `q`), or one by its ID.
     const { mode: _mode, ...withoutMode } = rest;
     const { slot: _named, ...withoutSlotName } = rest;
+    // An Artifact's ID is in the path, never in the body or the query as well.
+    const { artifact: _artifact, ...withoutArtifact } = rest;
     const p =
-      operation === "slots.remove"
-        ? withoutSlot
-        : operation === "sources"
-          ? withoutMode
-          : operation === "policy.get" || operation === "policy.set"
-            ? withoutSlotName
-            : inPath
-              ? rest
-              : (params as Record<string, unknown>);
+      operation.startsWith("artifact.") && operation !== "artifact.list"
+        ? operation === "artifact.catalog" || operation === "artifact.create"
+          ? (params as Record<string, unknown>)
+          : withoutArtifact
+        : operation === "slots.remove"
+          ? withoutSlot
+          : operation === "sources"
+            ? withoutMode
+            : operation === "policy.get" || operation === "policy.set"
+              ? withoutSlotName
+              : inPath
+                ? rest
+                : (params as Record<string, unknown>);
     const reply = await httpRequest(home(), {
       method: r.method,
       path: r.body ? r.path : `${r.path}${query(p)}`,

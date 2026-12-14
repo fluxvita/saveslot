@@ -57,6 +57,11 @@ export function isJson(req: IncomingMessage): boolean {
 
 /** The body as a JSON object, read as it arrives, cut off past the limit. */
 export async function readBody(req: IncomingMessage): Promise<Obj> {
+  return (await readBodyText(req)).body;
+}
+
+/** The body as a JSON object, and as the text it was. */
+export async function readBodyText(req: IncomingMessage): Promise<{ body: Obj; text: string }> {
   if (!isJson(req)) {
     throw new ContractError(
       "invalid_argument",
@@ -64,10 +69,10 @@ export async function readBody(req: IncomingMessage): Promise<Obj> {
       { reason: "malformed", param: "" },
     );
   }
-  const bytes = await readBytes(req);
+  const text = (await readBytes(req)).toString("utf8");
   let v: unknown;
   try {
-    v = JSON.parse(bytes.toString("utf8"));
+    v = JSON.parse(text);
   } catch {
     throw new ContractError("invalid_argument", "the body is not JSON", {
       reason: "malformed",
@@ -80,7 +85,7 @@ export async function readBody(req: IncomingMessage): Promise<Obj> {
       param: "",
     });
   }
-  return v as Obj;
+  return { body: v as Obj, text };
 }
 
 /**

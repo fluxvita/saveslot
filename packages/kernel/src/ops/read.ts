@@ -893,15 +893,22 @@ export async function sql(
   return result;
 }
 
+export { type SqlNames, UnknownVersion } from "../read/index.ts";
+
 /**
  * SQL analysis (02-architecture §4, `analyzeSql`): the table and field IDs one restricted
  * statement resolves to, for what `ctx` sees; not executed, no read recorded. Refused as `sql`
- * refuses the statement. For the service only: it is no contract operation.
+ * refuses the statement. `at`: one slot bound at an earlier version (`analyzeSqlInTx`). For the
+ * service only: it is no contract operation.
  */
 export async function analyzeSql(
   store: TenantStore,
   ctx: OpsContext,
-  input: { readonly sql: string; readonly paramCount: number },
+  input: {
+    readonly sql: string;
+    readonly paramCount: number;
+    readonly at?: { readonly slot: SlotId; readonly sv: number };
+  },
 ): Promise<SqlNames> {
   return store.read((tx) => analyzeSqlInTx(tx, { ...input, visibility: ctx.visibility }));
 }

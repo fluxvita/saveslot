@@ -47,6 +47,8 @@ export const TESTED = [
   "packages/service/src/artifact-settle.test.ts",
   "packages/service/src/artifacts/reads.test.ts",
   "packages/service/src/artifacts/writes.test.ts",
+  "packages/service/src/artifacts/affected.test.ts",
+  "packages/service/src/artifact-requests.test.ts",
   "packages/service/src/tenant-pool.test.ts",
   "packages/service/src/server-auth.test.ts",
   // The server mode's connection tokens: a control plane and a tenant store, both PostgreSQL there.

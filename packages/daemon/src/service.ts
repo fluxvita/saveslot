@@ -61,8 +61,10 @@ import {
   CursorKeysCorrupt,
   checkLocalDataDir,
   checkLocalHome,
+  cleanUpArtifactRequests,
   closeLocalTenant,
   controlDir,
+  DEFAULT_APP_ROLE,
   flushLocalReads,
   importLocalTenant,
   LocalBackupError,
@@ -74,6 +76,7 @@ import {
   openLocalTenant,
   probeLocalTenant,
   pruneCredentials,
+  REQUESTS_CLEANUP_MS,
   type ResidueReport,
   ResidueRunner,
   removeStaleTemps,
@@ -110,6 +113,11 @@ export interface RunServiceOptions {
    * 02-architecture «后台任务»). A deletion that fails is tried again at the next one.
    */
   readonly dueDeletionsMs?: number;
+  /**
+   * Interval of cleaning up the expired Artifact idempotency records, in milliseconds (default
+   * REQUESTS_CLEANUP_MS, an hour; 02-architecture §8 «Application-layer storage»).
+   */
+  readonly requestsCleanupMs?: number;
   /** The server-computed request key's window, in milliseconds (default 10 minutes). */
   readonly requestKeyWindowMs?: number;
   /** The clock (tests). */
@@ -321,6 +329,13 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     ((line: string) => {
       process.stderr.write(`${line}\n`);
     });
+  const requestsCleanupFailed = (e: unknown) =>
+    say("artifact_requests_cleanup_failed", { code: codeOf(e) });
+  /** The idempotency records cleaned up before a close: only where the storage opened. */
+  const requestsOf = (t: { readonly appUnavailable?: unknown }) =>
+    t.appUnavailable === undefined
+      ? { requests: { role: DEFAULT_APP_ROLE, onFailed: requestsCleanupFailed } }
+      : {};
   const say = (event: string, fields: Record<string, string | number> = {}) => {
     const at = new Date().toISOString();
     log([at, event, ...Object.entries(fields).map(([k, v]) => `${k}=${v}`)].join(" "));
@@ -458,6 +473,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   let ownPid: FileId | undefined;
   let readsFlush: NodeJS.Timeout | undefined;
   let dueDeletions: NodeJS.Timeout | undefined;
+  let requestsCleanup: NodeJS.Timeout | undefined;
   /** The evaluation results' file, open while the service runs on the test clock. */
   let evalResults: number | undefined;
   const onToolResult = (seen: ToolResultSeen) => {
@@ -522,6 +538,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       if (probe !== undefined) clearInterval(probe);
       if (readsFlush !== undefined) clearInterval(readsFlush);
       if (dueDeletions !== undefined) clearInterval(dueDeletions);
+      if (requestsCleanup !== undefined) clearInterval(requestsCleanup);
       // The step of a clean-up running finishes; none starts and no retry waits.
       residue.stop();
       if (evalResults !== undefined) {
@@ -543,7 +560,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         const t = tenant;
         tenant = undefined;
         try {
-          const r = await closeLocalTenant(t, now());
+          const r = await closeLocalTenant(t, now(), requestsOf(t));
           if (r.readsError !== undefined) say("reads_not_flushed", { code: codeOf(r.readsError) });
           if (r.highWaterError !== undefined)
             say("high_water_not_advanced", { code: codeOf(r.highWaterError) });
@@ -764,6 +781,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         onLeftover: leftover,
         now,
         onDeletionDeferred: (deletion, reason) => say("deletion_overdue", { deletion, reason }),
+        onRequestsCleanupFailed: requestsCleanupFailed,
       });
       if (!r.ok) {
         state = "failed";
@@ -798,6 +816,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         onLeftover: leftover,
         now,
         onDeletionDeferred: (deletion, reason) => say("deletion_overdue", { deletion, reason }),
+        onRequestsCleanupFailed: requestsCleanupFailed,
       });
       if (stopping !== undefined) {
         // Stopped while opening: close what was opened; stop() waits for this.
@@ -1001,6 +1020,21 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
           },
         );
     }, o.dueDeletionsMs ?? 60_000);
+    let cleaning = false;
+    requestsCleanup = setInterval(() => {
+      const t = tenant;
+      // As the deletions' timer: one run at a time, a use of the tenant, none while an import
+      // holds it; a failure is told, and the next run deletes what this one did not.
+      if (t === undefined || state !== "ready" || cleaning || gate.importing) return;
+      if (t.appUnavailable !== undefined) return;
+      cleaning = true;
+      gate
+        .use(() => cleanUpArtifactRequests(t.store, DEFAULT_APP_ROLE, now(), requestsCleanupFailed))
+        .finally(() => {
+          cleaning = false;
+        })
+        .catch((e: unknown) => requestsCleanupFailed(e));
+    }, o.requestsCleanupMs ?? REQUESTS_CLEANUP_MS);
   })();
   await opening;
   return handle;

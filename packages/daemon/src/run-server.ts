@@ -91,6 +91,7 @@ import {
   openOAuthStore,
   openWebSessions,
   REQUEST_ID_HEADER,
+  REQUESTS_CLEANUP_MS,
   ResidueRunner,
   raiseServerGeneration,
   rememberRequestId,
@@ -345,6 +346,8 @@ export interface RunServerOptions {
     readonly sweepMs?: number;
     /** How often the due-time scan runs (DUE_SCAN_MS otherwise). */
     readonly dueScanMs?: number;
+    /** How often the tenants open are cleaned of expired idempotency records (REQUESTS_CLEANUP_MS otherwise). */
+    readonly requestsCleanupMs?: number;
     readonly onSweep?: () => void;
     readonly drainMs?: number;
     readonly timeoutMs?: number;
@@ -827,6 +830,14 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // (12-artifacts/04-lifecycle §2: the database replaced by an earlier one unnoticed).
       onArtifactDeletedAgain: (tenant, artifact) =>
         warn("artifact_deleted_again", { tenant, artifact }),
+      // The error's code, or its name when it has none (02-architecture §9), as local mode logs it.
+      onRequestsCleanupFailed: (tenant, e) => {
+        const code = (e as { code?: unknown } | null)?.code;
+        warn("artifact_requests_cleanup_failed", {
+          tenant,
+          code: typeof code === "string" ? code : e instanceof Error ? e.name : "unknown",
+        });
+      },
       onAppStorage: (tenant, app) =>
         warn("app_storage_layer", {
           tenant,
@@ -1218,6 +1229,17 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         });
     }, o.testing?.dueScanMs ?? DUE_SCAN_MS);
     dueScan.unref();
+    // The expired Artifact idempotency records of the tenants open (02-architecture §8
+    // «Application-layer storage»): a closed tenant is cleaned up when it is opened again.
+    let cleaningRequests = false;
+    const requestsCleanup = setInterval(() => {
+      if (cleaningRequests || !serving || pool === undefined) return;
+      cleaningRequests = true;
+      void pool.cleanUpArtifactRequests(now()).finally(() => {
+        cleaningRequests = false;
+      });
+    }, o.testing?.requestsCleanupMs ?? REQUESTS_CLEANUP_MS);
+    requestsCleanup.unref();
     const at = server.address() as AddressInfo;
     const lent = pool;
     if (!lost && !broken) {
@@ -1280,6 +1302,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       for (const a of imports) a.abort();
       clearInterval(sweep);
       clearInterval(dueScan);
+      clearInterval(requestsCleanup);
       // The step of a clean-up running finishes; none starts and no retry waits.
       residue?.stop();
       const ended = new Promise<void>((resolve, reject) => {

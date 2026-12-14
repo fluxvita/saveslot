@@ -1198,7 +1198,7 @@ describe("slot remove: the name resolved to its ID, the removal sent by ID", () 
     timezone: "UTC",
     tables: [],
   });
-  function slots(list: unknown[]) {
+  function slots(list: unknown[], more: object = {}) {
     answer = (req, res) => {
       if (req.method === "GET" && req.url?.startsWith("/v1/slots")) {
         return json(res, 200, { level: "list", slots: list });
@@ -1210,6 +1210,7 @@ describe("slot remove: the name resolved to its ID, the removal sent by ID", () 
           name: "spare",
           sv: 1,
           removed_at: "2026-11-19T10:00:00Z",
+          ...more,
         });
       }
       json(res, 404, { error: { code: "not_found", message: "no route" } });
@@ -1225,6 +1226,23 @@ describe("slot remove: the name resolved to its ID, the removal sent by ID", () 
     expect(removed()).toEqual([ID]);
     expect(r.out).toContain("spare");
     expect(r.out).toContain(ID);
+  });
+
+  it("the Artifacts that reference it are listed after it, kept (06 §4 `slot remove`)", async () => {
+    const A = `ar_${"A".repeat(16)}`;
+    slots([slot(ID, "spare")], {
+      affected_artifacts: [{ id: A, title: "Spending board" }],
+    });
+    const r = await cli(["slot", "remove", "spare", "--yes"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(TEXTS.slotRemovedArtifactsKept);
+    expect(r.out).toContain(A);
+    expect(r.out).toContain("Spending board");
+    // None: no such line.
+    slots([slot(ID, "spare")]);
+    expect((await cli(["slot", "remove", "spare", "--yes"])).out).not.toContain(
+      TEXTS.slotRemovedArtifactsKept,
+    );
   });
 
   it("by ID: that slot", async () => {

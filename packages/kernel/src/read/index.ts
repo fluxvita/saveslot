@@ -91,6 +91,7 @@ export {
   type SqlReadResult,
   sqlInTx,
   sqlLinkedRefs,
+  UnknownVersion,
 } from "./sql.ts";
 export { timelineInTx } from "./timeline.ts";
 export * from "./types.ts";

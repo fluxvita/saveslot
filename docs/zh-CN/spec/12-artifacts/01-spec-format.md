@@ -166,7 +166,7 @@ type QueryArg =
 | `query_empty` | 某条查询试跑返回 0 行 |
 | `scalar_missing` | 标量绑定的值试跑为 `null` |
 | `query_unused` | 某条查询没有被任何区块引用（只被正文里的 `{{查询名.列名}}` 引用也算被引用） |
-| `derived_candidate` | 查询里的聚合与 slot 里已有派生表的规则相同，或在引用同一个 slot 的其他 Artifact 里重复出现，建议改用或新建派生表 |
+| `derived_candidate` | 查询里的聚合与 slot 里已有派生表的规则相同，或在引用同一个 slot 的其他 Artifact 里重复出现，建议改用或新建派生表。**这一版还不发出**：两个聚合怎样算规则相同还待定义，定义之前保存不给这条警告 |
 | `insight_literal_number` | `insight` 正文里 `{{…}}` 之外出现了数字（[`02-blocks.md`](02-blocks.md) §5） |
 
 ## 7. 版本演进

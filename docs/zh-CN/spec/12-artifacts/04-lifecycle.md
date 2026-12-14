@@ -72,7 +72,8 @@
 ## 4. 隐私删除
 
 - **Artifact 的 Spec 不在级联范围内**：标题、说明、SQL 字面量、参数的选项、`insight` 正文都可能转述了被删的内容，saveslot 不知道。删除预览照「schema 文档本身」的写法如实说明，交给人决定是否修改或删除（[`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md)）。
-- **预览与回执列出引用了相关 slot 的 Artifact**（`affected_artifacts`），并写明：改 Spec 只生成新修订，旧修订保留原文；要去掉全部修订，唯一的办法是删除这个 Artifact（`artifact.delete`）。它在一个事务里删掉 Artifact 与全部修订（§2 第 ③ 步）；它的幂等记录保留到窗口结束，本来就不存标题、Spec 与修订说明，只有 ID、修订号与结果（[`../02-architecture.md`](../02-architecture.md) §8「应用层存储」）。过了窗口的幂等记录在过期之后一天之内被定期清理物理删除。这样删掉的 Artifact 记在 Artifact 删除登记里，之后恢复一份更早的备份，恢复流程会把它、全部修订与幂等记录再删一次，它不会随恢复回来（§2）。
+- **预览与回执列出引用了相关 slot 的 Artifact**（`affected_artifacts`），并写明：改 Spec 只生成新修订，旧修订保留原文；要去掉全部修订，唯一的办法是删除这个 Artifact（`artifact.delete`）。它在一个事务里删掉 Artifact 与全部修订（§2 第 ③ 步）；它的幂等记录保留到窗口结束，本来就不存标题、Spec 与修订说明，只有 ID、修订号与结果（[`../02-architecture.md`](../02-architecture.md) §8「应用层存储」）。过了窗口的幂等记录由定期清理物理删除：开着的租户在过期之后一天之内，关闭的租户在下次打开时先清（[`../02-architecture.md`](../02-architecture.md) §8「应用层存储」）。这样删掉的 Artifact 记在 Artifact 删除登记里，之后恢复一份更早的备份，恢复流程会把它、全部修订与幂等记录再删一次，它不会随恢复回来（§2）。
+- **这几份列表只是告知**（本节的，以及 §3、§5 的）：凡是读不到列表的情况（应用层存储用不了，或者读的时候失败，包括租户的连接断开），答复里都不带 `affected_artifacts`，并记日志（[`../02-architecture.md`](../02-architecture.md) §9 `affected_artifacts_unlisted`），答复的其余部分不变：预览照样给出，`preview_outdated` 照样带回新预览和新的 `dc_`，已经提交的删除、移除或草稿照样答回执，绝不答成一个表示「什么都没提交」的错误。确认、移除或草稿重发时，列表按重发那一刻重读，不沿用第一次的答复：它不在 [`../04-contract.md`](../04-contract.md) §14 所说「不按当前状态重算」的部分之列，其间新建或删掉的 Artifact 会出现或消失。
 - **`insight` 的比较基准在删除执行之后不再算数**：基准由 slot 数据算出（[`03-evaluation.md`](03-evaluation.md) §5），每个基准记着算出它的日志位置，即保存时试跑开始、第一条查询执行之前的租户日志末端（`seq`）。引用的 slot 上有隐私删除在这个位置之后执行了，这个基准**按没有处理**：不给 `stale`，同没有基准，直到下一次保存算出新的。判断时服务层向内核取这个 slot 上最近执行的删除的位置（那项删除的墓碑的 `seq`，`lastExecutedDeletion`，[`../02-architecture.md`](../02-architecture.md) §4「契约操作与内部操作」），比基准记着的位置大就按没有处理。删除执行时不写应用层存储，执行与清除之间没有要补的一步，进程在哪里停下都不会留下按删掉的数据算出、仍被当真的基准。试跑期间执行的删除，墓碑的位置在试跑开始之后，同样让这个基准按没有处理（宁可不给 `stale`）。复制进新修订的基准带着原来的位置，照样判断。恢复备份之后清掉全部基准（§2），与这一条无关。
 - 读取来源只记 Artifact ID 与修订号，不含用户内容，随读取记录按现有规则处理。
 
@@ -80,4 +81,7 @@
 
 - **查询按名字保存，每次求值重新绑定**（同 `sql` 的场合，[`../03-data-model/11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「三种场合」）。改名后，旧名在最近 10 个 schema 版本内仍能解析并给 `renamed` 提醒（[`../03-data-model/07-schema-evolution.md`](../03-data-model/07-schema-evolution.md)）；之后不再能解析，查询失败，健康状态变为 `broken`。
 - **schema 草稿的回执另列受影响的 Artifact**：草稿删表、删字段、改名时，服务层按各 Artifact 当前修订里查询引用的表与字段，算出会受影响的 Artifact，放进回执的 `affected_artifacts`。表与字段取自受限 SQL 的名字解析：服务层对每条查询调内核的 `analyzeSql`（[`../03-data-model/11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「处理步骤」第 1–6 步，像 `sql` 那样检查并绑定，不执行；[`../02-architecture.md`](../02-architecture.md) §4「契约操作与内部操作」），得到它解析到的表 ID 与字段 ID，与草稿改到的比较。这一步由服务层做：内核不依赖外层（[`../02-architecture.md`](../02-architecture.md) §11）。
+  - **按草稿的基础版本绑定**：每条查询绑定时，这个 slot 按草稿编译时所基于的版本，所以草稿当场生效还是待确认、请求是否重发，列出的都一样（Artifact 本身按当时的读：其间新建、改过或删掉的会让列表跟着变）。草稿改到了什么，按 ID 从它的编译结果读（`draftNameChanges`，[`../02-architecture.md`](../02-architecture.md) §4）。
+  - **在基础版本上就绑不上的查询不算**：它在这份草稿之前就已经坏了，不是这份草稿弄坏的，健康检查已经会报它。
+  - **slot 改名只算写了 slot 名的查询**：slot 改名后旧名不再解析（[`../03-data-model/07-schema-evolution.md`](../03-data-model/07-schema-evolution.md)「旧名字还认多久」），把表写成 `slot_name.table_name` 的查询立刻失败；只写表名的按表解析，不受影响。
 - 健康检查（[`../04-contract.md`](../04-contract.md) §18「健康检查」）给出失效的查询与区块，Agent 据此修。

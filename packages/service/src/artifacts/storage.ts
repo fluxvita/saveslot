@@ -35,6 +35,16 @@ export interface StoredRevision {
   readonly note: string | null;
 }
 
+/** The title a stored Spec has; empty when it has none. */
+export const titleOf = (text: string): string => {
+  try {
+    const t = (JSON.parse(text) as { title?: unknown }).title;
+    return typeof t === "string" ? t : "";
+  } catch {
+    return "";
+  }
+};
+
 /** The revision token of revision `rev` at restore count `restores`. */
 export const revToken = (rev: number, restores: number): string => `${rev}.${restores}`;
 
@@ -175,4 +185,34 @@ export async function writeHealth(
     [id, rev, health],
   );
   return r.rows.length > 0;
+}
+
+/** The Artifacts that reference `slot`, by ID: their ID and the title of their current revision. */
+export async function artifactsOfSlot(
+  a: AppTx,
+  slot: string,
+): Promise<{ id: string; title: string }[]> {
+  const r = await a.query<{ id: string; spec: string }>(
+    `SELECT a.id, r.spec FROM ${S}.artifacts a
+       JOIN ${S}.artifact_revisions r ON r.artifact_id = a.id AND r.rev = a.rev
+      WHERE a.slot_id = $1 ORDER BY a.id`,
+    [slot],
+  );
+  return r.rows.map((x) => ({ id: x.id, title: titleOf(x.spec) }));
+}
+
+/**
+ * The Artifacts that reference the removed slot `slot`, by ID, their health made `source_removed`
+ * (12-artifacts/04-lifecycle §3): their ID and the title of their current revision. Not a change:
+ * `updated_*` stay. Running it again gives the same.
+ */
+export async function markSourceRemoved(
+  a: AppTx,
+  slot: string,
+): Promise<{ id: string; title: string }[]> {
+  await a.query(
+    `UPDATE ${S}.artifacts SET health = 'source_removed' WHERE slot_id = $1 AND health <> 'source_removed'`,
+    [slot],
+  );
+  return artifactsOfSlot(a, slot);
 }

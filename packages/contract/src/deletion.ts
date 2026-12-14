@@ -20,6 +20,7 @@ import type {
   Sv,
   TableName,
   TargetRef,
+  UntrustedText,
   Value,
   Values,
   Ver,
@@ -122,6 +123,12 @@ export interface DeletionPreviewResult extends CommonResult, PageResult {
   orphaned_sources_total?: number;
   premise_affected?: PremiseAffected;
   local_deferred?: true;
+  /**
+   * The Artifacts that reference this slot (12-artifacts/04-lifecycle §4): their Specs are not in
+   * the cascade, and old revisions keep the original text. Absent when none. `id` is an
+   * `ArtifactId` (./artifacts.ts, a string), not imported: artifacts.ts reaches this module.
+   */
+  affected_artifacts?: Array<{ id: string; title: UntrustedText }>;
 }
 
 /** 04-contract-types §5.4 `DeleteParams`. */
@@ -164,6 +171,7 @@ export interface DeleteResult extends CommonResult {
   orphaned_sources_total?: number;
   premise_affected?: PremiseAffected;
   local_deferred?: true;
+  affected_artifacts?: DeletionPreviewResult["affected_artifacts"];
   derived: DerivedChange[];
   derived_total: number;
   states?: DeletionState[];

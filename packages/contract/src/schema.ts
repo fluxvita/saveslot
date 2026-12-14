@@ -29,6 +29,7 @@ import type {
   Sv,
   TableName,
   TargetRef,
+  UntrustedText,
   WriteCommonParams,
 } from "./common.ts";
 import type { ValidationDetailCode } from "./validation.ts";
@@ -166,6 +167,12 @@ export interface SchemaDraftResult extends CommonResult {
   item?: { id: ItemId; item_ver: ItemVer };
   /** The older draft this submission replaced. */
   superseded_draft?: DraftId;
+  /**
+   * The Artifacts whose current revision's queries refer to what this draft drops or renames
+   * (12-artifacts/04-lifecycle §5). `id` is an `ArtifactId` (./artifacts.ts, a string), not
+   * imported: artifacts.ts reaches this module through read.ts and errors.ts.
+   */
+  affected_artifacts?: Array<{ id: string; title: UntrustedText }>;
   replayed?: true;
   /** Parts cut at the surface's result budget. */
   omitted?: Array<"changes" | "document">;

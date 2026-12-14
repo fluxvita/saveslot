@@ -271,6 +271,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { compiledOf: 1, receiptOf: 1, draftChangeInTx: 2 },
     },
     "ops/schema-common.ts": { why: META, readers: { numbering: 1 } },
+    // A draft's `target` and its compile result's `changes`: IDs and change codes.
+    "ops/draft-name-changes.ts": { why: META, readers: { draftNameChanges: 1 } },
     "ops/migration-build.ts": {
       why: META,
       readers: { standing: 1, migrationOfItem: 1 },
@@ -287,7 +289,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "pending/index.ts": { why: META, readers: { writerHadRead: 1 } },
     "read/catalog.ts": { why: META, readers: { policyOf: 1 } },
     "read/documents.ts": { why: META, readers: { ruleTextsOf: 2, draftDocument: 3 } },
-    "read/former.ts": { why: META, readers: { formerVersions: 1 } },
+    "read/former.ts": { why: META, readers: { formerVersions: 1, switchedVersionAt: 2 } },
     "read/history.ts": { why: META, readers: { shownAs: 1 } },
     "read/notices.ts": { why: META, readers: { changedBetween: 2 } },
     "read/pending.ts": {

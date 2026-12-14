@@ -20,6 +20,7 @@ import type {
   Sv,
   TableName,
   TargetRef,
+  UntrustedText,
 } from "./common.ts";
 
 /** The scopes, in the order the event format lists them; the `task` of `saveslot connect`'s self-check (06-cli §3 step 7). */
@@ -117,6 +118,8 @@ export interface SlotsRemoveResult {
   name: SlotName;
   sv: Sv;
   removed_at: Instant;
+  /** The Artifacts that reference this slot: kept, their health `source_removed` (12-artifacts/04-lifecycle §3). Absent when none. */
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -43,6 +43,11 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import {
+  deletionArtifacts,
+  draftAffectedArtifacts,
+  slotRemovedArtifacts,
+} from "./artifacts/affected.ts";
+import {
   artifactCatalog,
   artifactEvaluate,
   artifactGet,
@@ -54,6 +59,7 @@ import {
   artifactDelete,
   artifactRestore,
   artifactUpdate,
+  type WriteExtras,
 } from "./artifacts/writes.ts";
 import type { Principal, PrincipalScope, Scope } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
@@ -372,14 +378,31 @@ export const APPENDING_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
  * preview with the handle that confirms it.
  */
 async function deletionPreview(
-  o: { readonly tenant: ServedTenant; readonly cursors: CursorKeys },
+  o: {
+    readonly tenant: ServedTenant;
+    readonly cursors: CursorKeys;
+    readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
+  },
   ctx: OpsContext,
   params: Obj,
 ): Promise<unknown> {
   const store = o.tenant.store;
-  const shown = (p: DeletionPreview, handle: string, expiresAt: string) => {
+  // With the Artifacts that reference the deletion's slot (12-artifacts/04-lifecycle §4).
+  const shown = async (
+    p: DeletionPreview,
+    binding: DeletionBinding,
+    handle: string,
+    expiresAt: string,
+  ) => {
     const { slot, ...rest } = p;
-    return { confirm: handle, confirm_expires_at: expiresAt, slot, ...rest };
+    const affected = await deletionArtifacts(o.tenant, binding.slot, "deletion_preview", o.warn);
+    return {
+      confirm: handle,
+      confirm_expires_at: expiresAt,
+      slot,
+      ...rest,
+      ...(affected.length > 0 ? { affected_artifacts: affected } : {}),
+    };
   };
   // Paging the rows is not in this version: the preview gives them all, by its sources or by its
   // handle (07-scope-v1 §7). Checked before the request's shape.
@@ -396,14 +419,19 @@ async function deletionPreview(
   if (params["confirm"] !== undefined) {
     keysOnly(params, ["confirm", "task"]);
     const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
-    const again = await outdatedSigned(o, ctx, () =>
+    const again = await outdatedSigned(o, ctx, "deletion_preview", () =>
       repreviewDeletion(store, {
         binding: v.binding as unknown as DeletionBinding,
         ...(v.expired ? { expired: true } : {}),
         visibility: ctx.visibility,
       }),
     );
-    return shown(again.preview, params["confirm"] as string, v.expiresAt);
+    return shown(
+      again.preview,
+      v.binding as unknown as DeletionBinding,
+      params["confirm"] as string,
+      v.expiresAt,
+    );
   }
   keysOnly(params, ["kind", "sources", "task"]);
   if (params["kind"] !== "privacy") {
@@ -432,7 +460,7 @@ async function deletionPreview(
     o.tenant.tenant,
     ctx.now,
   );
-  return shown(out.preview, signed.handle, signed.expiresAt);
+  return shown(out.preview, out.binding, signed.handle, signed.expiresAt);
 }
 
 /**
@@ -441,8 +469,13 @@ async function deletionPreview(
  * «delete»: the new preview and the new `dc_`).
  */
 async function outdatedSigned<T>(
-  o: { readonly tenant: ServedTenant; readonly cursors: CursorKeys },
+  o: {
+    readonly tenant: ServedTenant;
+    readonly cursors: CursorKeys;
+    readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
+  },
   ctx: OpsContext,
+  operation: "deletion_preview" | "delete",
   run: () => Promise<T>,
 ): Promise<T> {
   try {
@@ -458,8 +491,17 @@ async function outdatedSigned<T>(
       o.tenant.tenant,
       ctx.now,
     );
+    // The new preview is a preview: with the Artifacts that reference the slot, as `shown` gives.
+    const preview = rest["preview"];
+    const affected =
+      preview !== null && typeof preview === "object"
+        ? await deletionArtifacts(o.tenant, (binding as DeletionBinding).slot, operation, o.warn)
+        : [];
     throw new ContractError("preview_outdated", (e as Error).message, {
       ...rest,
+      ...(affected.length > 0
+        ? { preview: { ...(preview as Record<string, unknown>), affected_artifacts: affected } }
+        : {}),
       confirm: signed.handle,
       confirm_expires_at: signed.expiresAt,
     } as never);
@@ -513,6 +555,13 @@ export async function runOperation(o: {
    * Artifact writes kept to the display part (04-contract §18 `queries_need_agent`).
    */
   readonly web?: true;
+  /**
+   * What a surface gives an operation besides its parameters, which no caller can set: for
+   * `artifact.create` and `artifact.update`, the Spec's text as the request's body held it, stored
+   * as it is (01-spec-format §1); for `artifact.get`, the Artifact's parameters of its query string
+   * (`WriteExtras`).
+   */
+  readonly extras?: WriteExtras;
 }): Promise<unknown> {
   const { ctx, params } = o.call;
   const store = o.tenant.store;
@@ -526,9 +575,13 @@ export async function runOperation(o: {
   // Whether the operation itself is done (a write committed): what follows only reads for the answer.
   let done = false;
   // What it did to the log (log/effect.ts), told once it is answered: kept from the kernel's
-  // result before that is turned into the contract's.
+  // result before that is turned into the contract's. The kernel's write has returned, so it is
+  // committed: done from here, before anything read for the answer (the Artifacts a deletion
+  // affects, a connection's slot names), so that a connection lost on such a read is not answered
+  // as if nothing was committed.
   let effect: CallEffect | undefined;
   const noted = <T>(r: T): T => {
+    done = true;
     effect = effectOf(r);
     return r;
   };
@@ -587,9 +640,12 @@ export async function runOperation(o: {
             params,
             warn: o.warn,
             ...(o.web === true ? { web: true as const } : {}),
+            ...(o.operation === "artifact.get" && o.extras?.queryParams !== undefined
+              ? { queryParams: o.extras.queryParams }
+              : {}),
           };
-          if (o.operation === "artifact.create") return artifactCreate(call);
-          if (o.operation === "artifact.update") return artifactUpdate(call);
+          if (o.operation === "artifact.create") return artifactCreate(call, o.extras);
+          if (o.operation === "artifact.update") return artifactUpdate(call, o.extras);
           if (o.operation === "artifact.restore") return artifactRestore(call);
           if (o.operation === "artifact.delete") return artifactDelete(call);
           return o.operation === "artifact.list"
@@ -618,16 +674,20 @@ export async function runOperation(o: {
           const idempotencyKey = label(params, "idempotency_key");
           const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
           const withTask = task !== undefined ? { ...ctx, task } : ctx;
-          return noted(
-            await outdatedSigned(o, withTask, () =>
+          const binding = v.binding as unknown as DeletionBinding;
+          const receipt = noted(
+            await outdatedSigned(o, withTask, "delete", () =>
               confirmDeletion(store, o.tenant.anchor, withTask, {
-                binding: v.binding as unknown as DeletionBinding,
+                binding,
                 handle: params["confirm"] as string,
                 ...(v.expired ? { expired: true } : {}),
                 ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
               }),
             ),
           );
+          // Read again at the confirmation, as the rest of the receipt is (04-contract-types §4.7).
+          const affected = await deletionArtifacts(o.tenant, binding.slot, "delete", o.warn);
+          return affected.length > 0 ? { ...receipt, affected_artifacts: affected } : receipt;
         }
         case "write":
           return noted(await write(store, ctx, params));
@@ -640,8 +700,8 @@ export async function runOperation(o: {
               anchor: o.tenant.anchor,
             }),
           );
-        case "schema_draft":
-          return noted(
+        case "schema_draft": {
+          const receipt = noted(
             await schemaDraft(
               store,
               ctx,
@@ -649,6 +709,9 @@ export async function runOperation(o: {
               o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {},
             ),
           );
+          const affected = await draftAffectedArtifacts(o.tenant, ctx, receipt, o.warn);
+          return affected.length > 0 ? { ...receipt, affected_artifacts: affected } : receipt;
+        }
         case "reads.list":
           return readsList(store, ctx, params);
         case "log.verify":
@@ -758,9 +821,12 @@ export async function runOperation(o: {
           );
           return connectionOut(c, (await slotNames(o.tenant)).name);
         }
-        case "slots.remove":
+        case "slots.remove": {
           keysOnly(params, ["slot_id"]);
-          return noted(await removeSlot(store, ctx, params as never));
+          const removed = noted(await removeSlot(store, ctx, params as never));
+          const affected = await slotRemovedArtifacts(o.tenant, removed.slot_id, o.warn);
+          return affected.length > 0 ? { ...removed, affected_artifacts: affected } : removed;
+        }
         // The policy keys this version does not change pass on, for the kernel to answer
         // `not_in_this_version` (04-contract §17); anything else, such as an idempotency key, is
         // refused here as for `slots.remove`.
