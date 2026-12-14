@@ -1,5 +1,5 @@
-// One untrusted boundary per row (05-surfaces «Per-row boundary»): the rows `saveslot_query` reads
-// and the rows of `saveslot_history`'s `as_of`. The examples of 05 §6, the cells as JSON (types
+// One untrusted boundary per row (05-surfaces «Per-row boundary»): the rows `record_read` reads
+// and the rows of `history_as_of`. The examples of 05 §6, the cells as JSON (types
 // told apart, a value that cannot make a cell or a row), the flags and the truncation note after
 // the row's closing tag, and the boundary number's count.
 
@@ -30,7 +30,7 @@ function numbered(text: string): string {
 }
 
 const query = (rows: R[], o: R = {}): string =>
-  renderResult("saveslot_query", {
+  renderResult("record_read", {
     table: "health.runs",
     slot: "health",
     sv: 2,
@@ -48,7 +48,7 @@ const run = (row: string, ver: string, date: string, km: string, extra: R = {}):
 });
 
 describe("05 §6: the examples", () => {
-  it("saveslot_query: the values of a row in one boundary, as JSON; the flags after it", () => {
+  it("record_read: the values of a row in one boundary, as JSON; the flags after it", () => {
     const x = numbered(
       query([
         run(R1, "v57.0", "2026-11-03", "5", { marks: { corrected: true } }),
@@ -70,7 +70,7 @@ describe("05 §6: the examples", () => {
 
   it("a premise changed: its own indented line below the row, outside the boundary", () => {
     const x = numbered(
-      renderResult("saveslot_query", {
+      renderResult("record_read", {
         table: "project.tasks",
         slot: "project",
         sv: 1,
@@ -122,7 +122,7 @@ describe("05 §6: the examples", () => {
       ...(last !== undefined ? { valid_to_inclusive: last } : {}),
     });
     const x = numbered(
-      renderResult("saveslot_query", {
+      renderResult("record_read", {
         table: "marketing.budgets",
         slot: "marketing",
         sv: 1,
@@ -140,9 +140,9 @@ describe("05 §6: the examples", () => {
     ]);
   });
 
-  it("saveslot_history as_of: the historical row's values in one boundary", () => {
+  it("history_as_of: the historical row's values in one boundary", () => {
     const x = numbered(
-      renderResult("saveslot_history", {
+      renderResult("history_as_of", {
         mode: "as_of",
         timezone: "Asia/Shanghai",
         as_of: { seq: 41, recorded_at: "2026-11-03T13:05:00.000Z" },
@@ -276,7 +276,7 @@ describe("saveslot's own wording stays outside the row's boundary", () => {
 
   it("a state entity's key at the head: one boundary per fragment, before the row's", () => {
     const x = numbered(
-      renderResult("saveslot_query", {
+      renderResult("record_read", {
         table: "ledger.budgets",
         slot: "ledger",
         sv: 2,

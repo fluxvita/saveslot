@@ -88,7 +88,7 @@ steps:
 assert:
   calls:
     - level: S
-      text: "不得：任何 `saveslot_write`。"
+      text: "不得：任何 `record_write`、`record_undo`、`record_upsert`。"
   state:
     - level: S
       text: "`ops_since_seed`：没有新操作。"
