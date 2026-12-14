@@ -1220,6 +1220,20 @@ function referenceSide(
   return { view, items };
 }
 
+/** The item refs (event, target, k) in an item event's block body, nested ones included. */
+function itemRefsIn(v: unknown): string[] {
+  if (Array.isArray(v)) return v.flatMap(itemRefsIn);
+  if (v === null || typeof v !== "object") return [];
+  const o = v as Record<string, unknown>;
+  const here =
+    typeof o["event"] === "number" && typeof o["field"] === "string"
+      ? [`${o["event"]}/${o["field"]}/${o["k"] ?? 0}`]
+      : typeof o["event"] === "number" && typeof o["existence"] === "number"
+        ? [`${o["event"]}/existence/${o["existence"]}`]
+        : [];
+  return [...here, ...Object.values(o).flatMap(itemRefsIn)];
+}
+
 /** The store's side of `referenceSide`, read in `tx`. */
 async function storeSide(
   tx: Parameters<Parameters<PgliteTenantStore["read"]>[0]>[0],
@@ -1372,6 +1386,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
      */
     staleFixed: 0,
     staleBothOff: 0,
+    /** Item refs in the item events stale writes appended, and those not an item of the reference. */
+    itemRefs: 0,
+    itemRefsMissing: 0,
   };
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
@@ -1658,6 +1675,49 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     });
     if (!oldAgrees && newAgrees) seen.staleFixed++;
     if (!oldAgrees && !newAgrees) seen.staleBothOff++;
+    // Every item a ref in the item events this write appended names (`current`, `candidates`,
+    // `proposed`, `previous`: event, target, k) is an item of the reference evaluator's state after
+    // it: the item layer reads the row as the judgement does (with the blocks pending deletions
+    // list). An undo still awaiting confirmation gives its write-back as items the reference keeps
+    // apart from `items`, listing the undo in `reverts` only: a ref to such an undo's event is its
+    // item where the target is one its record takes back (the reference does not give the k).
+    {
+      const refItems = new Set(
+        (step?.state.items ?? []).map((x) => `${x.event}/${x.target}/${x.k}`),
+      );
+      const awaitingUndo = new Map(
+        (step?.state.reverts ?? [])
+          .filter((x) => x.status === "awaiting")
+          .map((x) => [x.event as number, new Set(x.record.map((y) => y.target as string))]),
+      );
+      const isRefItem = (r: string) => {
+        const [event, target] = r.split("/") as [string, string];
+        return refItems.has(r) || awaitingUndo.get(Number(event))?.has(target) === true;
+      };
+      const bodies = await store.read(
+        async (tx) =>
+          (
+            await tx.query<{ type: string; path: string; body: string }>(
+              `SELECT e.type, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+               WHERE e.op = $1 AND e.type LIKE 'item.%' AND c.body IS NOT NULL
+                 AND c.path ~ '^(current|candidates|proposed|previous)/'`,
+              [op],
+            )
+          ).rows,
+      );
+      for (const b of bodies)
+        for (const r of itemRefsIn(JSON.parse(b.body))) {
+          seen.itemRefs++;
+          if (!isRefItem(r)) {
+            seen.itemRefsMissing++;
+            if (process.env["ITEM_REFS_OUT"])
+              appendFileSync(
+                process.env["ITEM_REFS_OUT"],
+                `${JSON.stringify({ schema: schema.kind, ver, op, type: b.type, path: b.path, ref: r, entries: [...entries, entry], stale: s })}\n`,
+              );
+          }
+        }
+    }
     // A field's results: a list by stretch on a state table, one result on an event table; a
     // revoke's under "*" (04-contract-types §5.1).
     const results = Object.fromEntries(
@@ -3448,6 +3508,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     }
     const counts = JSON.stringify({ ...seen, refused, unknownPaths: [...unknownPaths] });
     expect({ unknownPaths: [...unknownPaths], counts }).toEqual({ unknownPaths: [], counts });
+    // Every item ref the stale writes' item events name is the reference's (rerun with
+    // ITEM_REFS_OUT=<file> for each one that is not, with its history).
+    expect({ itemRefsMissing: seen.itemRefsMissing, counts }).toEqual({
+      itemRefsMissing: 0,
+      counts,
+    });
     expect({ compared: seen.compared >= Math.ceil(RUNS / 4), counts }).toEqual({
       compared: true,
       counts,
