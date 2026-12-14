@@ -71,7 +71,7 @@
 | 限流 | 与 `/v1` 同样计入租户的限流，一个请求计一个 |
 | `Saveslot-Call` 应答头 | 给，同 `/v1` |
 | 跨源与 CSRF | 不进 `SAVESLOT_ALLOWED_ORIGINS`；一切非 GET 请求要求 `Origin` 等于查看界面的来源，并带 CSRF 令牌（`POST /web/session` 除外，§2.2） |
-| 调用记录 | 一个请求一条，`via` 为 `session`，`route` 是 `/web` 的路由名；调用记录的格式不改（[`../02-architecture.md`](../02-architecture.md) §9） |
+| 调用记录 | 一个请求一条，`via` 为 `session`，`route` 是 `/web` 的路由名，即 `web.` 加上它所对应 `/v1` 路由的名字（`web.artifact`）；会话端点的分别是 `web.session` 与 `web.logout`。兑换发生在还没有会话的时候，因 `Origin` 或 CSRF 令牌被拒的请求也还没有落到哪个租户的调用方：它们同未认证的请求一样，只写服务日志那一行（`web.session.redeem`、`web`），不写调用记录；调用记录的格式不改（[`../02-architecture.md`](../02-architecture.md) §9） |
 | Artifact 求值的 `304` | 网页会话算所有者（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7） |
 
 本机模式另有不同，见 [`03-local-access.md`](03-local-access.md)。
@@ -82,7 +82,7 @@
 
 | 表 | 内容 |
 |---|---|
-| `web_sessions` | 网页会话令牌的哈希 → 用户、派生它的那次登录（登录 ID，外部登录时另有平台会话 ID）、换出它的一次性码、建立与过期时刻。按用户、登录、平台会话 ID 建索引。CSRF 令牌不存（§2.2） |
+| `web_sessions` | 网页会话令牌的哈希 → 用户、派生它的那次登录（登录 ID，外部登录时另有平台会话 ID）、给用户显示的名字（`WebSession.user.name`：账户名，或外部登录给的显示名，没给时是账户 ID；兑换时从那次登录取）、换出它的一次性码、建立与过期时刻。按用户、登录、平台会话 ID 建索引。CSRF 令牌不存（§2.2）。名字只为这个会话存，随会话一起删掉（退出、改口令、过期、`revoke-all`），别处不留，也不写进日志；其间本地账户改了名，到会话结束前仍显示旧名。之所以要存，是因为外部登录只持续 10 分钟，会话却有 12 小时 |
 | `web_codes` | 一次性码的哈希 → 用户、那次登录（登录 ID 与平台会话 ID）、`code_challenge`、过期时刻、是否已用 |
 
 本机模式没有控制面库：网页会话与一次性码只在服务进程的内存里，服务重启即失效。
@@ -92,7 +92,7 @@
 | 端点 | 在哪 | 做什么 |
 |---|---|---|
 | `GET /oauth/web?code_challenge=…` | 服务来源 | 登录入口（§2.1） |
-| `POST /web/session` | 查看界面的来源 | 用一次性码换网页会话（请求体 `{code, code_verifier}`；本机模式见 [`03-local-access.md`](03-local-access.md)）；返回 `WebSession` |
+| `POST /web/session` | 查看界面的来源 | 用一次性码换网页会话（请求体 `{code, code_verifier}`；本机模式见 [`03-local-access.md`](03-local-access.md)）；返回 `{"session": WebSession}`，本机模式另带短期令牌（[`03-local-access.md`](03-local-access.md) §2） |
 | `GET /web/session` | 查看界面的来源 | 有网页会话时返回 `WebSession`（下面）；没有时回 401，响应体 `{"error": {"code": "unauthenticated", …}, "login": "<登录地址>"}`，本机模式没有 `login` |
 | `POST /web/logout` | 查看界面的来源 | 退出（§2.3） |
 | `/web/…` 其余 | 查看界面的来源 | §3 |

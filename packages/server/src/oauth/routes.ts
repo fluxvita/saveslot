@@ -53,6 +53,7 @@ import { handleAuthorize } from "./consent.ts";
 import { type DeviceTries, handleDeviceVerify } from "./device-page.ts";
 import type { KnownApps } from "./known-apps.ts";
 import { originGuard } from "./origin.ts";
+import { handleWebLogin, WEB_LOGIN_PATH, type WebLoginDeps } from "./web-page.ts";
 
 /** The device code's grant type (RFC 8628 §3.4). */
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
@@ -139,6 +140,8 @@ export interface OAuthRoutesContext {
   readonly registrations?: ClientFetchLimits;
   /** The apps the deployment knows (`SAVESLOT_KNOWN_APPS`), shown on the authorization page. */
   readonly knownApps?: KnownApps;
+  /** The web viewer, when it is turned on: its login entry (`/oauth/web`) is answered. */
+  readonly web?: WebLoginDeps;
 }
 
 /** The process's own bounds on registrations: the numbers of client document fetches. */
@@ -248,6 +251,15 @@ export async function handleOAuth(
         handleAuthorize(req, res, ctx),
       );
       break;
+    case WEB_LOGIN_PATH: {
+      const web = ctx.web;
+      if (web === undefined) return false;
+      name = "oauth.web";
+      status = await pageOrError(res, ctx, "oauth.web_failed", () =>
+        handleWebLogin(req, res, { ...ctx, web }),
+      );
+      break;
+    }
     case OAUTH_PATHS.deviceVerify:
       name = "oauth.device_verify";
       status = await pageOrError(res, ctx, "oauth.device_verify_failed", () =>

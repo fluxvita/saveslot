@@ -75,6 +75,12 @@ export interface ServerConfig {
   /** Absent: rate limiting is off. */
   readonly rateLimit?: { readonly perMinute: number; readonly burst: number };
   /**
+   * The web viewer turned on (13-web-viewer; 06-cli §4.1 `SAVESLOT_WEB`), served on `origin` (the
+   * viewer origin as a browser writes it in `Origin`, no trailing slash). Not read from the
+   * environment yet: the setting comes with the viewer's origin and its static files. Absent: off.
+   */
+  readonly web?: { readonly origin: string };
+  /**
    * Whether each call writes its record on the standard output (`SAVESLOT_CALL_RECORDS`, `on` or
    * `off`, off by default; 02-architecture §9 «调用记录»). Absent: off.
    */

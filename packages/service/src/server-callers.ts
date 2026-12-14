@@ -8,7 +8,7 @@ import type { LinkedProviders } from "@fluxvita/saveslot-kernel";
 import { AppStorageUnavailable, DEFAULT_APP_ROLE } from "./app-storage.ts";
 import { PROCESS_INTERVALS } from "./artifacts/interval.ts";
 import type { AuthFailure } from "./auth.ts";
-import type { CallerResolver, ServedTenant } from "./callers.ts";
+import type { CallerResolver, ResolvedCaller, ServedTenant } from "./callers.ts";
 import {
   ContractError,
   LostConnectionOf,
@@ -16,13 +16,19 @@ import {
   RetryOnLostConnection,
 } from "./contract-error.ts";
 import type { ControlPlane, TenantId, UserId } from "./control-plane.ts";
-import { authenticateServer, type Caller, type CheckCredential } from "./server-auth.ts";
+import {
+  authenticateServer,
+  authenticateWebSession,
+  type Caller,
+  type CheckCredential,
+} from "./server-auth.ts";
 import {
   issueServerConnection,
   type RevokedOAuth,
   revokeServerConnection,
 } from "./server-connections.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "./tenant-pool.ts";
+import type { WebSessions } from "./web-sessions.ts";
 
 /** What the callers need of the identity provider: an account's state. */
 export interface AccountStates {
@@ -141,6 +147,8 @@ export function serverCallers(o: {
   readonly linked?: LinkedProviders;
   /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`); the default when absent. */
   readonly appRole?: string;
+  /** The web viewer's sessions, when it is turned on: `resolveWeb` is given. */
+  readonly web?: Pick<WebSessions, "sessionState">;
 }): CallerResolver {
   const authenticate = o.authenticate ?? authenticateServer;
   const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };
@@ -179,7 +187,65 @@ export function serverCallers(o: {
         }),
     },
   });
+  /**
+   * Authenticated once, and once more on the tenant opened again when it met the tenant's
+   * connection gone: authentication only reads (the principal's row), as a read-only operation.
+   */
+  const twice = <C>(once: () => Promise<C>): Promise<C> =>
+    once().catch((e: unknown) => {
+      if (lostConnectionOf(e) !== "connection_lost") throw e;
+      // This try given up: logged here, whether or not the next one is answered.
+      o.warn?.("tenant_connection_lost", {
+        ...(e instanceof LostConnectionOf ? { tenant: e.tenant } : {}),
+        code: "connection_lost",
+      });
+      return once();
+    });
+  /** The caller found, its tenant lent for each use. */
+  const lent = (caller: Caller): ResolvedCaller => ({
+    principal: caller.principal,
+    tenant: caller.tenant,
+    ...(caller.source !== undefined ? { source: caller.source } : {}),
+    use: async (fn) => {
+      const lend = (retryOnLost: boolean) =>
+        serving(() =>
+          o.pool.use(caller.tenant, (t) => fn(served(caller.tenant, t, retryOnLost)), {
+            ...(caller.entry !== undefined ? { entry: caller.entry } : {}),
+          }),
+        );
+      try {
+        return await lend(true);
+      } catch (e) {
+        // A read met the tenant's connection gone, nothing given yet: lent once more, the pool
+        // opening it again (its store no longer usable), and run once more, no further.
+        if (!(e instanceof RetryOnLostConnection)) throw e;
+        return lend(false);
+      }
+    },
+    release: caller.release,
+  });
+  const web = o.web;
   return {
+    ...(web !== undefined
+      ? {
+          async resolveWeb(token: string | undefined) {
+            const caller = await twice(() =>
+              serving(() =>
+                authenticateWebSession({
+                  control: o.control,
+                  pool: o.pool,
+                  identity: o.identity,
+                  web,
+                  token,
+                  now: o.now(),
+                }),
+              ),
+            );
+            if (!("principal" in caller)) return caller;
+            return { ...lent(caller), session: caller.session };
+          },
+        }
+      : {}),
     async resolve(authorization) {
       const once = () =>
         serving(() =>
@@ -192,40 +258,9 @@ export function serverCallers(o: {
             ...(o.checkCredential !== undefined ? { checkCredential: o.checkCredential } : {}),
           }),
         );
-      // Authentication only reads (the principal's row): met with the tenant's connection gone,
-      // made once more on the tenant opened again, as a read-only operation is.
-      const caller = await once().catch((e: unknown) => {
-        if (lostConnectionOf(e) !== "connection_lost") throw e;
-        // This try given up: logged here, whether or not the next one is answered.
-        o.warn?.("tenant_connection_lost", {
-          ...(e instanceof LostConnectionOf ? { tenant: e.tenant } : {}),
-          code: "connection_lost",
-        });
-        return once();
-      });
+      const caller = await twice(once);
       if (!("principal" in caller)) return caller;
-      return {
-        principal: caller.principal,
-        tenant: caller.tenant,
-        ...(caller.source !== undefined ? { source: caller.source } : {}),
-        use: async (fn) => {
-          const lend = (retryOnLost: boolean) =>
-            serving(() =>
-              o.pool.use(caller.tenant, (t) => fn(served(caller.tenant, t, retryOnLost)), {
-                ...(caller.entry !== undefined ? { entry: caller.entry } : {}),
-              }),
-            );
-          try {
-            return await lend(true);
-          } catch (e) {
-            // A read met the tenant's connection gone, nothing given yet: lent once more, the
-            // pool opening it again (its store no longer usable), and run once more, no further.
-            if (!(e instanceof RetryOnLostConnection)) throw e;
-            return lend(false);
-          }
-        },
-        release: caller.release,
-      };
+      return lent(caller);
     },
   };
 }

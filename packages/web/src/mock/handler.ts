@@ -183,7 +183,13 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       spec: found.spec,
       revisions: Array.from({ length: found.summary.rev }, (_, i) => {
         const rev = found.summary.rev - i;
-        return { rev, rev_token: `${rev}.0`, at: found.summary.updated_at, actor: REVISION_ACTOR };
+        return {
+          rev,
+          rev_token: `${rev}.0`,
+          at: found.summary.updated_at,
+          actor: REVISION_ACTOR,
+          queries_same: true,
+        };
       }),
       total: found.summary.rev,
       ...(evaluate && found.evaluation !== undefined ? { evaluation: found.evaluation } : {}),

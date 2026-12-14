@@ -483,8 +483,8 @@ describe("authenticateWebSession", () => {
     const token = newToken("session");
     await control.write((tx) =>
       tx.query(
-        `INSERT INTO web_sessions (token_hash, user_id, login, code_hash, established_at, expires_at)
-           VALUES ($1, $2, 'wl_login', $3, $4, $5)`,
+        `INSERT INTO web_sessions (token_hash, user_id, login, name, code_hash, established_at, expires_at)
+           VALUES ($1, $2, 'wl_login', 'owner', $3, $4, $5)`,
         [tokenHash(token), tenant.owner, `c-${token.slice(-8)}`, NOW, LATER],
       ),
     );
@@ -520,7 +520,7 @@ describe("authenticateWebSession", () => {
   };
 
   it(
-    "no token: missing; an unknown one or one expired: invalid; a current one: the owner's user principal",
+    "no token: missing; an unknown one: invalid; one expired: expired, as a user session's; a current one: the owner's user principal",
     async () => {
       const s = await sessions();
       expect(await viaWeb(undefined)).toEqual({ code: "unauthenticated", reason: "missing" });
@@ -528,7 +528,7 @@ describe("authenticateWebSession", () => {
         code: "unauthenticated",
         reason: "invalid",
       });
-      expect(await viaWeb(s.web, LATER)).toEqual({ code: "unauthenticated", reason: "invalid" });
+      expect(await viaWeb(s.web, LATER)).toEqual({ code: "unauthenticated", reason: "expired" });
       await usable(s);
     },
     T,
@@ -573,8 +573,8 @@ describe("authenticateWebSession", () => {
       const token = newToken("session");
       await control.write((tx) =>
         tx.query(
-          `INSERT INTO web_sessions (token_hash, user_id, login, code_hash, established_at, expires_at)
-             VALUES ($1, $2, 'wl_second', 'c-second', $3, $4)`,
+          `INSERT INTO web_sessions (token_hash, user_id, login, name, code_hash, established_at, expires_at)
+             VALUES ($1, $2, 'wl_second', 'second', 'c-second', $3, $4)`,
           [tokenHash(token), owner, NOW, LATER],
         ),
       );

@@ -31,6 +31,7 @@ import {
   HandleKeyFileError,
   initControlPlane,
   initOAuthTables,
+  initWebTables,
   inOrder,
   LocalAccountsError,
   listLocalUsers,
@@ -186,6 +187,7 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
   let config: ServerConfig;
   try {
     config = readServerConfig(io.env);
+    if (io.web !== undefined) config = { ...config, web: io.web };
   } catch (e) {
     if (!(e instanceof ServerConfigInvalid)) throw e;
     for (const p of e.problems) io.err(TEXTS.server.configProblem(p));
@@ -376,6 +378,8 @@ async function initWith(
       await initControlPlane(db, { format: formats.control });
       await initOAuthTables(db, { format: formats.oauth });
       await initIdentityTables(db, external, formats);
+      // The web viewer's tables, in a deployment that turns it on (13-web-viewer/02-sessions §4).
+      if (config.web !== undefined) await initWebTables(db, { format: formats.web });
     } catch (e) {
       if (e instanceof TableFormatError) {
         if (e.code.endsWith("_format_old")) {

@@ -405,7 +405,7 @@
   | `oauth_codes` | 授权码的哈希 → 客户端、回调地址、`code_challenge`、对外地址、用户与租户、同意授权时的那次登录（`currentUser` 给出的 `session`）与它的平台会话 ID（外部登录才有）、请求里的 scope、用户在授权页上定下的名字与 scope、过期时刻。兑换时在同一个事务里删掉，所以一个码只能换一次 |
   | `oauth_refresh_tokens` | 刷新令牌的哈希 → 所属的授权、签发时刻、过期时刻（30 天未用即失效）、CLI 登录的总期限（换新时原样带到新令牌上；连接实例没有）、换成了哪一张（记新令牌的哈希；记了即用过，再出示是重放）。换新时只在它还没用过时才记，与新令牌的写入在同一个事务里，所以同时换两次只有一次换得成。授权作废、或它的连接实例被吊销时删掉；过期的定期清掉 |
   | `oauth_device_codes` | 设备码（RFC 8628，CLI 的 `--device` 登录）：设备码的哈希 → 用户码（唯一，大写、不带横线）、客户端（总是 `saveslot-cli`）、对外地址、状态（等待 / 已批准 / 已拒绝）、批准或拒绝的用户与租户、批准时的那次登录与它的平台会话 ID（外部登录才有）、过期时刻（10 分钟）、轮询间隔、上次轮询的时刻。兑换时在同一个事务里删掉并记下授权，所以只能换一次；过期的定期清掉 |
-  | `web_sessions`、`web_codes` | 只有打开了网页查看界面的部署才有，格式版本记作 `control_meta` 的 `web_format`。`web_sessions`：网页会话令牌的哈希 → 用户、派生它的那次登录（`web_logins` 或 `external_logins` 的登录 ID；外部登录时另记那次登录的平台会话 ID，`login_sid`，必有）、换出它的一次性码、建立与过期时刻（12 小时）；CSRF 令牌不存，由会话令牌派生（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §2.2）；按用户、登录 ID、`login_sid` 各建索引。`web_codes`：换网页会话的一次性码的哈希 → 用户、那次登录（登录 ID 与 `login_sid`）、`code_challenge`、过期时刻（60 秒）、是否已用。退出登录与改口令时由授权服务器「退出登录」的那个操作删掉（§12）；停用账户不删，认证时拒绝；过期的定期清掉（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)） |
+  | `web_sessions`、`web_codes` | 只有打开了网页查看界面的部署才有，格式版本记作 `control_meta` 的 `web_format`。`web_sessions`：网页会话令牌的哈希 → 用户、派生它的那次登录（`web_logins` 或 `external_logins` 的登录 ID；外部登录时另记那次登录的平台会话 ID，`login_sid`，必有）、给用户显示的名字（`name`，只随会话存，[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §4）、换出它的一次性码、建立与过期时刻（12 小时）；CSRF 令牌不存，由会话令牌派生（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §2.2）；按用户、登录 ID、`login_sid` 各建索引。`web_codes`：换网页会话的一次性码的哈希 → 用户、那次登录（登录 ID 与 `login_sid`）、`code_challenge`、过期时刻（60 秒）、是否已用。退出登录与改口令时由授权服务器「退出登录」的那个操作删掉（§12）；停用账户不删，认证时拒绝；过期的定期清掉（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)） |
   | `web_forms` | 授权页表单的一次性令牌的哈希 → 它所属的登录与显示这一页的那次请求（授权请求的查询串的哈希）、过期时刻。提交一次即删，对不上也删：别的登录、别的请求都用不了它 |
 
   远程授权的六张表（`oauth_clients`、`oauth_grants`、`oauth_codes`、`oauth_refresh_tokens`、`oauth_device_codes`、`web_forms`）另有自己的格式版本（`control_meta` 的 `oauth_format`），与控制面自己那几张表的格式各自核对，各自按 §8「控制面库的升级」升级。
@@ -1111,6 +1111,7 @@ interface AnchorStore {
   | `tool_result_observer_failed` | 观察工具结果的那一方出错（只在评测时有） |
   | `oauth.authorize_failed` | 授权页以没有处理的错误结束 |
   | `oauth.device_verify_failed` | 设备码验证页以没有处理的错误结束 |
+  | `oauth.web_failed` | 网页查看界面的登录入口（`GET /oauth/web`）以没有处理的错误结束 |
   | `oauth.token_failed` | 令牌端点以没有处理的错误结束 |
   | `oauth.revoke_failed` | 吊销端点以没有处理的错误结束 |
   | `oauth.device_failed` | 设备码端点以没有处理的错误结束 |
@@ -1319,6 +1320,7 @@ schema 里由 Agent 写的说明与别名、写入回执里列出的已有的键
 | `currentUser(请求)` | 按提供者自己的登录态，给出这个请求的用户、`session`（这次登录的 ID：登录持续期间不变、不透明，不是 cookie 本身；同意表单的一次性令牌绑在它上面）、显示用的名字、这次登录的过期时刻（`expiresAt`，`toISOString` 形式的时刻），以及这次登录的平台会话 ID（只有外部登录有：声明里的 `sid`）；没有登录就是没有。授权页与设备码验证页把 `session` 与平台会话 ID 记进授权码与设备码，建授权时抄过去（§5 `oauth_grants`） |
 | `beginLogin(请求, returnTo, 选项?)` | 把浏览器送去登录，登录后回到 `returnTo`。`选项` 可带 `client`（发起这次登录的授权请求的 OAuth 客户端 ID，没有就不给，见下「发起登录的客户端」：外部登录把它和 `state` 存在一起，本地账户不读）、`promptLogin`（请外部登录重新登录，不沿用平台现有会话）与 `loginHint`（授权请求里合规的 `login_hint`）。外部登录在 `promptLogin` 为真时在 `SAVESLOT_IDENTITY_LOGIN_URL` 上附带 `prompt=login`，`loginHint` 合规时附带 `login_hint`；本地账户忽略这两项 |
 | `endLogin(请求)` | 结束这个浏览器的这次登录，与网页上退出相同（下面「退出登录」）：一个事务里锁账户行、删这次登录、按（用户，这次登录的 ID）调授权服务器的作废操作；浏览器没有登录时什么都不做。给出从浏览器清掉登录 cookie 的 `Set-Cookie`。授权页与设备码验证页的"换一个账户登录"调它（[`05-surfaces.md`](05-surfaces.md) 第 15 节「换一个账户」） |
+| `endLoginById(用户, 登录)` | 按 ID 结束 `用户` 的登录 `登录`，与 `endLogin` 结束一个浏览器的登录相同：一个事务里锁账户行、删掉这次登录（还在的话）、按（用户，这次登录的 ID）调授权服务器的作废操作，这次登录的网页会话也随之删掉（下面「退出登录」）。网页查看界面的退出调它（`POST /web/logout`，[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §2.3）：这个请求来自查看界面来源，带不到登录 cookie，所以用户与登录都取自那次网页会话自己的行，绝不取自请求。两种提供者都有 |
 | `paths` | 提供者自己应答的路径（本地账户：`/account/login`、`/account/logout`；外部登录：`/oauth/identity/callback`、`/oauth/identity/logout`、`/oauth/identity/client`）。服务只对这些路径读请求的表单、交给 `handle`；请求体只能读一次，别的路径（如令牌端点）的请求体原样留给它们自己的处理 |
 | `handle(请求)` | 应答 `paths` 里的路径；不是它的路径就不接。应答是跳转、页面，或者一个状态码加响应头与可选的 JSON 体（退出端点与查客户端的端点用：`200` 空体或 JSON 体、`400` 的错误体、`405`、带 `Retry-After` 的 `503`） |
 | `userState(用户)` | 启用、停用或不认识。停用：这个租户的全部凭证在认证时被拒；不认识按凭证无效处理 |

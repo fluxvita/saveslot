@@ -45,6 +45,7 @@ import {
   type IdentityProvider,
   type IdentityRequest,
   type IdentityResponse,
+  type LoginLocked,
   PAGE_HEADERS,
   pageLanguage,
   type SetCookie,
@@ -229,7 +230,7 @@ export class LocalIdentity implements IdentityProvider {
     user: UserId,
     login: string,
     now: string,
-    fn: (tx: Tx, login: { readonly sid?: string }) => Promise<T>,
+    fn: (tx: Tx, login: LoginLocked) => Promise<T>,
   ): Promise<T> {
     if (!isInstant(now)) throw new Error("the time is an instant as toISOString writes it");
     return this.#db.write(async (tx) => {
@@ -245,8 +246,9 @@ export class LocalIdentity implements IdentityProvider {
         [login, user, now],
       );
       if (l.rows.length === 0) throw ended;
-      // A local login has no platform session.
-      return fn(tx, {});
+      // The account's name, from its row locked above. A local login has no platform session.
+      const a = await tx.query<{ name: string }>("SELECT name FROM accounts WHERE id = $1", [user]);
+      return fn(tx, { name: a.rows[0]?.name ?? user });
     });
   }
 
@@ -349,6 +351,16 @@ export class LocalIdentity implements IdentityProvider {
       });
     }
     return [this.#cookie("", 0)];
+  }
+
+  async endLoginById(user: UserId, login: string, now: string): Promise<void> {
+    if (!isInstant(now)) throw new Error("the time is an instant as toISOString writes it");
+    await this.#db.write(async (tx) => {
+      // The account's row before the login's, as a session's issuing locks them.
+      await tx.query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE", [user]);
+      await tx.query("DELETE FROM web_logins WHERE id = $1 AND user_id = $2", [login, user]);
+      await voidLoginGrants(tx, user, { login }, now);
+    });
   }
 
   async #logout(req: IdentityRequest): Promise<IdentityResponse> {

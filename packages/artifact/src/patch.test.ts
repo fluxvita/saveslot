@@ -2,7 +2,7 @@
 // replace and move; all or nothing; failures at `/patch/<n>`.
 
 import { describe, expect, it } from "vitest";
-import { applyPatch, PATCH_MAX } from "./patch.ts";
+import { applyPatch, PATCH_MAX, queryPartChanged } from "./patch.ts";
 
 const doc = () => ({
   title: "Spending",
@@ -146,5 +146,43 @@ describe("applyPatch", () => {
       ok: false,
       details: [{ path: "/patch/0", code: "malformed" }],
     });
+  });
+});
+
+describe("queryPartChanged", () => {
+  // As a Spec writes them: `params` a record by name (01-spec-format §4).
+  const spec = {
+    title: "Spend",
+    queries: { q: { sql: "SELECT 1 AS x", args: ["days"] } },
+    params: { days: { kind: "choice", options: ["7", "30"], default: "7" } },
+    blocks: [{ id: "b", type: "table", query: "q" }],
+  };
+  it("the display part changed, or the query part written in another key order: unchanged", () => {
+    expect(queryPartChanged(spec, { ...spec, title: "Other", blocks: [] })).toBe(false);
+    expect(
+      queryPartChanged(spec, { ...spec, queries: { q: { args: ["days"], sql: "SELECT 1 AS x" } } }),
+    ).toBe(false);
+  });
+  it("no params is {}", () => {
+    const { params: _, ...bare } = spec;
+    expect(queryPartChanged(bare, { ...bare, params: {} })).toBe(false);
+    expect(queryPartChanged({ ...bare, params: {} }, bare)).toBe(false);
+  });
+  it("a query, an argument, a parameter changed, added or gone: changed", () => {
+    expect(
+      queryPartChanged(spec, { ...spec, queries: { q: { sql: "SELECT 2 AS x", args: ["days"] } } }),
+    ).toBe(true);
+    expect(
+      queryPartChanged(spec, { ...spec, queries: { ...spec.queries, r: { sql: "SELECT 1" } } }),
+    ).toBe(true);
+    expect(queryPartChanged(spec, { ...spec, params: {} })).toBe(true);
+    expect(
+      queryPartChanged(spec, {
+        ...spec,
+        params: { days: { ...spec.params.days, default: "30" } },
+      }),
+    ).toBe(true);
+    const { params: _, ...noParams } = spec;
+    expect(queryPartChanged(spec, noParams)).toBe(true);
   });
 });

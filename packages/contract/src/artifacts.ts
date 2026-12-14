@@ -114,6 +114,11 @@ export interface ArtifactRevisionEntry {
   at: Instant;
   actor: Actor;
   note?: UntrustedText;
+  /**
+   * This revision's query part (`queries` and `params`) is the same as the current revision's: a web
+   * session can restore only to such a revision (04-contract §18).
+   */
+  queries_same: boolean;
 }
 export interface ArtifactGetResult extends CommonResult, PageResult {
   artifact: ArtifactSummary;

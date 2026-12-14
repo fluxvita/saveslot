@@ -153,7 +153,7 @@ export async function authenticateWebSession(o: {
   readonly control: ControlPlane;
   readonly pool: TenantPool;
   readonly identity: Pick<IdentityProvider, "userState">;
-  readonly web: Pick<WebSessions, "sessionOf">;
+  readonly web: Pick<WebSessions, "sessionState">;
   /** The session's token, as the cookie or the header carried it; undefined when none was sent. */
   readonly token: string | undefined;
   readonly now: string;
@@ -163,8 +163,9 @@ export async function authenticateWebSession(o: {
   }
   if (o.token === undefined || o.token === "")
     return { code: "unauthenticated", reason: "missing" };
-  const session = await o.web.sessionOf(o.token, o.now);
+  const session = await o.web.sessionState(o.token, o.now);
   if (session === undefined) return { code: "unauthenticated", reason: "invalid" };
+  if (session === "expired") return { code: "unauthenticated", reason: "expired" };
   const tenant = await o.control.tenantOf(session.user);
   if (tenant === undefined) return { code: "unauthenticated", reason: "invalid" };
   const c = await callerOf(o, { tenant: tenant.id, principal: session.user, kind: "session" });

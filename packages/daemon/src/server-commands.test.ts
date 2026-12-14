@@ -208,9 +208,9 @@ describe("saveslot server web revoke-all", () => {
         tx.exec(`INSERT INTO web_codes (code_hash, user_id, login, code_challenge, expires_at)
             VALUES ('c1', '${user}', 'l1', 'x', '2099-01-01T00:00:00.000Z');
           INSERT INTO web_sessions
-              (token_hash, user_id, login, code_hash, established_at, expires_at)
-            VALUES ('t1', '${user}', 'l1', 'c0', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z'),
-              ('t2', '${user}', 'l2', 'c2', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z');`),
+              (token_hash, user_id, login, name, code_hash, established_at, expires_at)
+            VALUES ('t1', '${user}', 'l1', 'robin', 'c0', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z'),
+              ('t2', '${user}', 'l2', 'robin', 'c2', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z');`),
       );
       const r = await server(["web", "revoke-all"], { env: env(keyFile), openControl: db.open });
       expect(r).toMatchObject({ code: 0, err: "", out: `${TEXTS.server.webRevoked(2, 1)}\n` });
@@ -256,6 +256,40 @@ describe("saveslot server web revoke-all", () => {
         openControl: db.open,
       });
       expect(unknown).toMatchObject({ code: 5, out: "" });
+    },
+    T,
+  );
+});
+
+// The web viewer's tables: made by `server init` only with the viewer turned on (06-cli §4.1;
+// 13-web-viewer/02-sessions §4); `server start` with it on and none made: 5, init first.
+describe("saveslot server: the web viewer's tables", () => {
+  const WEB = { origin: "https://view.saveslot.example.com" };
+  it(
+    "init makes them only with the viewer on, and records its format and version; start with it on and none made: 5",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
+      expect(await tables(db.store)).not.toContain("web_sessions");
+      const start = await server(["start"], { env: env(keyFile), openControl: db.open, web: WEB });
+      expect(start.code).toBe(5);
+      expect(start.err).toContain(TEXTS.server.startRefused("web", "not_initialized"));
+      const on = await server(["init"], { env: env(keyFile), openControl: db.open, web: WEB });
+      expect(on).toMatchObject({ code: 0, err: "" });
+      expect(await tables(db.store)).toEqual(expect.arrayContaining(["web_codes", "web_sessions"]));
+      const meta = await db.store.read(
+        async (tx) =>
+          (
+            await tx.query<{ key: string; value: string }>(
+              "SELECT key, value FROM control_meta WHERE key LIKE 'web\\_%' ESCAPE '\\' ORDER BY key",
+            )
+          ).rows,
+      );
+      expect(meta).toEqual([
+        { key: "web_format", value: "1" },
+        { key: "web_since", value: "0.5.0" },
+      ]);
     },
     T,
   );

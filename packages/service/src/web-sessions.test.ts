@@ -131,6 +131,7 @@ describe("a one-time code and its redemption", () => {
         user: s.user,
         login: s.login,
         sid: undefined,
+        name: s.name,
         establishedAt: at(5),
         expiresAt: at(5 + WEB_SESSION_SECONDS),
       });
@@ -320,7 +321,7 @@ describe("a one-time code and its redemption", () => {
       // As an external login's provider gives it (the "inLogin" cases of ./external-identity.test.ts).
       const external: Pick<IdentityProvider, "inLogin"> = {
         inLogin: (u, l, n, fn) =>
-          identity.inLogin(u, l, n, (tx) => fn(tx, { sid: "sid-from-row" })),
+          identity.inLogin(u, l, n, (tx, login) => fn(tx, { ...login, sid: "sid-from-row" })),
       };
       const p = pkce();
       const code = await web.issueCode(external, {
@@ -454,8 +455,8 @@ describe("voided with the login it came from", () => {
         await initWebTables(other);
         await other.write((tx) =>
           tx.query(
-            `INSERT INTO web_sessions (token_hash, user_id, login, login_sid, code_hash, established_at, expires_at)
-               VALUES ('t', $1, 'wl_x', NULL, 'c', $2, $3)`,
+            `INSERT INTO web_sessions (token_hash, user_id, login, login_sid, name, code_hash, established_at, expires_at)
+               VALUES ('t', $1, 'wl_x', NULL, 'robin', 'c', $2, $3)`,
             [user, NOW, at(3600)],
           ),
         );

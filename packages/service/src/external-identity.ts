@@ -79,6 +79,7 @@ import {
   type IdentityProvider,
   type IdentityRequest,
   type IdentityResponse,
+  type LoginLocked,
   PAGE_HEADERS,
   type SetCookie,
   safeReturnTo,
@@ -481,6 +482,15 @@ export class ExternalIdentity implements IdentityProvider {
     return [this.#cookie(this.#loginCookie, "", 0)];
   }
 
+  async endLoginById(user: UserId, login: string, now: string): Promise<void> {
+    if (!isInstant(now)) throw new Error("the time is an instant as toISOString writes it");
+    await this.#db.write(async (tx) => {
+      await tx.query("SELECT 1 FROM external_users WHERE user_id = $1 FOR UPDATE", [user]);
+      await tx.query("DELETE FROM external_logins WHERE id = $1 AND user_id = $2", [login, user]);
+      await voidLoginGrants(tx, user, { login }, now);
+    });
+  }
+
   async beginLogin(
     _req: IdentityRequest,
     returnTo: string,
@@ -658,14 +668,14 @@ export class ExternalIdentity implements IdentityProvider {
     user: UserId,
     login: string,
     now: string,
-    fn: (tx: Tx, login: { readonly sid?: string }) => Promise<T>,
+    fn: (tx: Tx, login: LoginLocked) => Promise<T>,
   ): Promise<T> {
     if (!isInstant(now)) throw new Error("the time is an instant as toISOString writes it");
     return this.#db.write(async (tx) => {
       const ended = new UserSessionError("login_ended", "the login has ended");
       // As `issueUserSession` locks them from a login: the account's row, then the login's, shared.
-      const u = await tx.query<{ state: string }>(
-        "SELECT state FROM external_users WHERE user_id = $1 FOR SHARE",
+      const u = await tx.query<{ state: string; subject: string }>(
+        "SELECT state, subject FROM external_users WHERE user_id = $1 FOR SHARE",
         [user],
       );
       const state = u.rows[0]?.state;
@@ -673,15 +683,16 @@ export class ExternalIdentity implements IdentityProvider {
       if (state !== "active") {
         throw new UserSessionError("account_inactive", "the account is not active");
       }
-      const l = await tx.query<{ sid: string }>(
-        `SELECT sid FROM external_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3
+      const l = await tx.query<{ sid: string; name: string | null }>(
+        `SELECT sid, name FROM external_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3
            FOR SHARE`,
         [login, user, now],
       );
       const row = l.rows[0];
       if (row === undefined) throw ended;
-      // The platform session, from the row locked (not null since the format that requires it).
-      return fn(tx, { sid: row.sid });
+      // The platform session, from the row locked (not null since the format that requires it);
+      // the name as `currentUser` gives it: the platform's display name, else the account ID.
+      return fn(tx, { sid: row.sid, name: row.name ?? (u.rows[0]?.subject as string) });
     });
   }
 

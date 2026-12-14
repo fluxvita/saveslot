@@ -72,6 +72,7 @@ const deps = {
           }
         : undefined;
     },
+    endLoginById: async () => {},
     inLogin: async () => {
       throw new Error("not used here");
     },
@@ -93,6 +94,7 @@ beforeAll(async () => {
         endLogin: async () => [],
         paths: new Set<string>(),
         handle: async () => undefined,
+        endLoginById: async () => {},
         inLogin: async () => {
           throw new Error("not used here");
         },

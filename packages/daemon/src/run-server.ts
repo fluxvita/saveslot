@@ -56,6 +56,7 @@ import {
   originGuard,
   PREFLIGHT_HEADERS,
   sendError,
+  WEB_LOGIN_PATH,
 } from "@fluxvita/saveslot-server";
 import {
   APP_SCHEMA,
@@ -85,8 +86,10 @@ import {
   normalizeAddress,
   type OAuthDeps,
   type OAuthStore,
+  type Operation,
   openControlPlane,
   openOAuthStore,
+  openWebSessions,
   REQUEST_ID_HEADER,
   ResidueRunner,
   raiseServerGeneration,
@@ -108,6 +111,8 @@ import {
   tableFormats,
   trustedProxies,
   upgradeTables,
+  WEB_CSRF_PURPOSE,
+  type WebSessions,
 } from "@fluxvita/saveslot-service";
 import {
   type ControlDatabase,
@@ -354,6 +359,8 @@ export interface RunServerOptions {
     readonly reconnectMs?: number;
     /** How long a start waits for the server lock (SHARED_WAIT_MS otherwise). */
     readonly sharedWaitMs?: number;
+    /** The operations a web session may call (`WEB_OPERATIONS` otherwise). */
+    readonly webOperations?: ReadonlySet<Operation>;
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
   readonly fetchClient?: OAuthDeps["fetchClient"];
@@ -706,6 +713,15 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         throw e;
       },
     );
+    // The web viewer's sessions, when it is turned on: its tables made by `server init`.
+    const web: WebSessions | undefined =
+      config.web === undefined
+        ? undefined
+        : await openWebSessions(db, { format: formats.web }).catch((e: unknown) => {
+            if ((e as { code?: unknown }).code === "web_not_initialized")
+              throw new ServerStartRefused("web", "not_initialized");
+            throw e;
+          });
     // A tenant's storage format upgraded when it is first opened (02-architecture §8): logged.
     const cellStorage = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
     // The residue clean-up's grants on the cell's instance, checked once at start on its
@@ -935,7 +951,24 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         warn,
         ...(linked !== undefined ? { linked } : {}),
         ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
+        ...(web !== undefined ? { web } : {}),
       }),
+      ...(web !== undefined && config.web !== undefined
+        ? {
+            // The web viewer's `/web/…` (13-web-viewer/02-sessions §3): the session's cookie and
+            // CSRF token, the login entry on this service's origin.
+            web: {
+              origin: config.web.origin,
+              login: `${config.publicUrl}${WEB_LOGIN_PATH}`,
+              sessions: web,
+              identity,
+              csrf: cursors.derive(WEB_CSRF_PURPOSE),
+              ...(o.testing?.webOperations !== undefined
+                ? { operations: o.testing.webOperations }
+                : {}),
+            },
+          }
+        : {}),
       resourceMetadata: `${config.publicUrl}/.well-known/oauth-protected-resource`,
       ...(callRecords !== undefined ? { callRecords } : {}),
       ...(config.rateLimit !== undefined
@@ -1123,6 +1156,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           warn,
           ...(config.setupUrl !== undefined ? { setupUrl: config.setupUrl } : {}),
           ...(knownApps !== undefined ? { knownApps } : {}),
+          ...(web !== undefined && config.web !== undefined
+            ? { web: { origin: config.web.origin, sessions: web } }
+            : {}),
         };
         if (await handleOAuth(req, res, oauthCtx)) return;
         if (path.startsWith("/v1/") || path === "/mcp") {

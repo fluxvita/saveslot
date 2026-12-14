@@ -71,7 +71,7 @@ The path of `/web/…` is `/web` followed by the same `/v1` path (for example `P
 | Rate limiting | Counted toward the tenant's rate limiting like `/v1`, one request counting one |
 | The `Saveslot-Call` response header | Given, as on `/v1` |
 | Cross-origin and CSRF | Not in `SAVESLOT_ALLOWED_ORIGINS`; every non-GET request needs an `Origin` equal to the viewer origin, and a CSRF token (except `POST /web/session`, §2.2) |
-| Call records | One per request, `via` is `session`, `route` is the `/web` route's name; the format of call records does not change ([`../02-architecture.md`](../02-architecture.md) §9) |
+| Call records | One per request, `via` is `session`, `route` is the `/web` route's name, `web.` and the name of the `/v1` route it runs as (`web.artifact`); the session endpoints' are `web.session` and `web.logout`. The redemption, which comes before there is a session, and a request refused by its `Origin` or its CSRF token have no tenant's caller yet: as a request not authenticated, they write the service log's line (`web.session.redeem`, `web`) and no call record; the format of call records does not change ([`../02-architecture.md`](../02-architecture.md) §9) |
 | Artifact evaluation's `304` | A web session counts as the owner ([`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7) |
 
 Local mode differs further; see [`03-local-access.md`](03-local-access.md).
@@ -82,7 +82,7 @@ The control database gets a new set of tables, "web", with a format version of i
 
 | Table | Content |
 |---|---|
-| `web_sessions` | The hash of the web session token → the user, the login it was derived from (the login ID; for external login, the platform session ID as well), the one-time code it was exchanged for, the instants it was established and expires. Indexed by user, by login and by platform session ID. The CSRF token is not stored (§2.2) |
+| `web_sessions` | The hash of the web session token → the user, the login it was derived from (the login ID; for external login, the platform session ID as well), the name shown for the user (`WebSession.user.name`: the account's name, or the display name the external login gave, its account ID when it gave none; taken from the login at the redemption), the one-time code it was exchanged for, the instants it was established and expires. Indexed by user, by login and by platform session ID. The CSRF token is not stored (§2.2). The name is kept for this session only and deleted with it (sign-out, password change, expiry, `revoke-all`), nowhere else and never logged; a local account renamed meanwhile is shown by its old name until the session ends. It is stored because an external login lasts 10 minutes and the session 12 hours |
 | `web_codes` | The hash of a one-time code → the user, that login (the login ID and the platform session ID), `code_challenge`, the expiry instant, whether it has been used |
 
 Local mode has no control database: web sessions and one-time codes are only in the service process's memory, and are lost when the service restarts.
@@ -92,7 +92,7 @@ Local mode has no control database: web sessions and one-time codes are only in 
 | Endpoint | Where | What it does |
 |---|---|---|
 | `GET /oauth/web?code_challenge=…` | The service origin | The login entry (§2.1) |
-| `POST /web/session` | The viewer origin | Exchanges a one-time code for a web session (request body `{code, code_verifier}`; for local mode see [`03-local-access.md`](03-local-access.md)); returns `WebSession` |
+| `POST /web/session` | The viewer origin | Exchanges a one-time code for a web session (request body `{code, code_verifier}`; for local mode see [`03-local-access.md`](03-local-access.md)); returns `{"session": WebSession}`, in local mode with the short-lived token as well ([`03-local-access.md`](03-local-access.md) §2) |
 | `GET /web/session` | The viewer origin | With a web session, returns `WebSession` (below); without one, answers 401 with the response body `{"error": {"code": "unauthenticated", …}, "login": "<login address>"}`, with no `login` in local mode |
 | `POST /web/logout` | The viewer origin | Signs out (§2.3) |
 | The rest of `/web/…` | The viewer origin | §3 |

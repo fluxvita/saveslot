@@ -12,6 +12,7 @@ import {
   atDefaults,
   catalog,
   checkBindings,
+  queryPartChanged,
   type ResolvedParam,
   resolveParams,
   validateSpec,
@@ -74,6 +75,11 @@ export interface ArtifactCall {
   readonly params: Readonly<Record<string, unknown>>;
   /** Milliseconds, for the budget and the check interval; `performance.now` by default. */
   readonly clock?: () => number;
+  /**
+   * The user session's narrowed form, the web viewer's session (13-web-viewer/02-sessions §1): its
+   * `update` and `restore` may change only the display part (04-contract §18).
+   */
+  readonly web?: true;
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
 }
 
@@ -673,13 +679,28 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
   if (revision === null) throw notFound("revision");
   const shown: StoredRevision | StoredArtifact = revision ?? found.artifact;
   const listed = page.slice(0, limit);
-  const revisions: ArtifactRevisionEntry[] = listed.map((r) => ({
-    rev: r.rev,
-    rev_token: revToken(r.rev, restores),
-    at: r.at,
-    actor: actors.get(r.principal) as Actor,
-    ...(r.note !== null ? { note: r.note } : {}),
-  }));
+  // Each revision's query part against the current revision's, as a web session's restore judges
+  // it (`queryPartChanged`, the one test of the two): a Spec that does not parse is not the same.
+  const parsed = (text: string): object | undefined => {
+    try {
+      const v: unknown = JSON.parse(text);
+      return v !== null && typeof v === "object" ? v : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const current = parsed(found.artifact.spec);
+  const revisions: ArtifactRevisionEntry[] = listed.map((r) => {
+    const spec = parsed(r.spec);
+    return {
+      rev: r.rev,
+      rev_token: revToken(r.rev, restores),
+      at: r.at,
+      actor: actors.get(r.principal) as Actor,
+      ...(r.note !== null ? { note: r.note } : {}),
+      queries_same: current !== undefined && spec !== undefined && !queryPartChanged(spec, current),
+    };
+  });
   const last = listed[listed.length - 1];
   const out: Record<string, unknown> = {
     artifact: await summaryOf(c, s, found.artifact, restores, actors),

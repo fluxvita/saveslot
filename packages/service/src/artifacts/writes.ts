@@ -18,6 +18,7 @@ import {
   applyPatch,
   checkBindings,
   parseSpecSource,
+  queryPartChanged,
   resolveParams,
   type SpecDetail,
   type SpecWarning,
@@ -567,6 +568,53 @@ async function revise(
   };
 }
 
+/**
+ * A web session's `update` or `restore` whose result differs from `base_rev`'s revision in the
+ * query part is refused, `invalid_argument` (`queries_need_agent`, 04-contract §18): checked before
+ * the idempotency record is looked up, so that a key a user session used, sent with the same
+ * content, never replays what a web session cannot do (13-web-viewer/02-sessions §3). `result`
+ * gives the Spec the request makes of the base revision's, undefined when it makes none (a patch
+ * that does not apply): those, and a `base_rev` of no revision, go on to the usual answers.
+ */
+async function displayPartOnly(
+  c: ArtifactCall,
+  s: ArtifactSetting,
+  base: string,
+  result: (baseSpec: string) => Promise<string | undefined> | string | undefined,
+): Promise<void> {
+  if (c.web !== true) return;
+  // Not found (deleted since, say): nothing to compare; the usual path answers, a replay included.
+  const found = await seen(c, s, c.params["artifact"]).catch((e: unknown) => {
+    if (e instanceof ContractError && e.code === "not_found") return undefined;
+    throw e;
+  });
+  if (found === undefined) return;
+  const rev = Number(base.split(".")[0]);
+  const at =
+    rev === found.artifact.rev
+      ? found.artifact.spec
+      : (
+          await c.tenant.store.read((tx) =>
+            withAppStorage(tx, s.role, (a) => readRevision(a, found.artifact.id, rev)),
+          )
+        )?.spec;
+  if (at === undefined) return;
+  const text = await result(at);
+  if (text === undefined) return;
+  let next: unknown;
+  try {
+    next = JSON.parse(text);
+  } catch {
+    return;
+  }
+  if (next === null || typeof next !== "object") return;
+  if (queryPartChanged(JSON.parse(at) as object, next as object)) {
+    throw new ContractError("invalid_argument", "a web session changes the display part only", {
+      reason: "queries_need_agent",
+    });
+  }
+}
+
 export async function artifactUpdate(c: ArtifactCall, x: WriteExtras = {}): Promise<unknown> {
   const s = settingOf(c.tenant);
   const hasSpec = c.params["spec"] !== undefined || x.specText !== undefined;
@@ -585,6 +633,11 @@ export async function artifactUpdate(c: ArtifactCall, x: WriteExtras = {}): Prom
     note: c.params["note"] ?? null,
   };
   const k = requestKeyOf(c.ctx, c.params["idempotency_key"], content);
+  await displayPartOnly(c, s, base, (at) => {
+    if (hasSpec) return (content as { spec: string }).spec;
+    const r = applyPatch(JSON.parse(at), c.params["patch"]);
+    return r.ok ? JSON.stringify(r.value) : undefined;
+  });
   return onceKeyed(async () => {
     const prior = await c.tenant.store.read((tx) =>
       withAppStorage(tx, s.role, (a) => recordOf(a, c.ctx, k)),
@@ -610,6 +663,14 @@ export async function artifactRestore(c: ArtifactCall): Promise<unknown> {
   if (typeof to !== "number" || !Number.isSafeInteger(to) || to < 1) throw invalid("to_rev");
   const content = { op: "restore", artifact: c.params["artifact"], base_rev: base, to_rev: to };
   const k = requestKeyOf(c.ctx, c.params["idempotency_key"], content);
+  await displayPartOnly(c, s, base, async () => {
+    const found = await seen(c, s, c.params["artifact"]).catch(() => undefined);
+    if (found === undefined) return undefined;
+    const old = await c.tenant.store.read((tx) =>
+      withAppStorage(tx, s.role, (a) => readRevision(a, found.artifact.id, to)),
+    );
+    return old?.spec;
+  });
   return onceKeyed(async () => {
     const prior = await c.tenant.store.read((tx) =>
       withAppStorage(tx, s.role, (a) => recordOf(a, c.ctx, k)),

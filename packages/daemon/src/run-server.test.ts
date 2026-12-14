@@ -2785,8 +2785,8 @@ describe("runServer: closing", () => {
         tx.exec(`INSERT INTO web_codes (code_hash, user_id, login, code_challenge, expires_at)
             VALUES ('c-old', 'u_1', 'l-1', 'x', '2000-01-01T00:00:00.000Z');
           INSERT INTO web_sessions
-              (token_hash, user_id, login, code_hash, established_at, expires_at)
-            VALUES ('t-old', 'u_1', 'l-1', 'c-0', '2000-01-01T00:00:00.000Z', '2000-01-01T12:00:00.000Z');`),
+              (token_hash, user_id, login, name, code_hash, established_at, expires_at)
+            VALUES ('t-old', 'u_1', 'l-1', 'robin', 'c-0', '2000-01-01T00:00:00.000Z', '2000-01-01T12:00:00.000Z');`),
       );
       const forms = async () =>
         (

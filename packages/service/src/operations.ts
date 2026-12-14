@@ -508,6 +508,11 @@ export async function runOperation(o: {
    * appends: appended, replayed or none, with the operation and restore count), for its record.
    */
   readonly onEffect?: (effect: CallEffect) => void;
+  /**
+   * The caller is the web viewer's session (13-web-viewer/02-sessions §1): the user principal, its
+   * Artifact writes kept to the display part (04-contract §18 `queries_need_agent`).
+   */
+  readonly web?: true;
 }): Promise<unknown> {
   const { ctx, params } = o.call;
   const store = o.tenant.store;
@@ -581,6 +586,7 @@ export async function runOperation(o: {
             cursors: o.cursors,
             params,
             warn: o.warn,
+            ...(o.web === true ? { web: true as const } : {}),
           };
           if (o.operation === "artifact.create") return artifactCreate(call);
           if (o.operation === "artifact.update") return artifactUpdate(call);

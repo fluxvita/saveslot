@@ -12,10 +12,11 @@
 // start another process may have just made the group (a voiding that missed it would leave a
 // session alive).
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ReadTx, Tx } from "@fluxvita/saveslot-kernel";
 import type { UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat } from "./control-tables.ts";
+import type { DerivedKeys } from "./cursor.ts";
 import type { IdentityProvider } from "./identity.ts";
 import { type ControlDb, ControlPlaneError, isInstant } from "./server-control-plane.ts";
 import { tokenHash } from "./tokens.ts";
@@ -48,6 +49,7 @@ CREATE TABLE web_sessions (
   user_id text NOT NULL,
   login text NOT NULL,
   login_sid text,
+  name text NOT NULL,
   code_hash text NOT NULL UNIQUE,
   established_at text NOT NULL,
   expires_at text NOT NULL
@@ -185,8 +187,39 @@ export interface WebSessionRow {
   readonly user: UserId;
   readonly login: string;
   readonly sid: string | undefined;
+  /**
+   * The name to show (the account's, or the external login's display name), as the login gave it
+   * at the redemption: kept with the session and deleted with it, never logged. A local account
+   * renamed meanwhile shows its old name until the session ends.
+   */
+  readonly name: string;
   readonly establishedAt: string;
   readonly expiresAt: string;
+}
+
+/** The purpose the CSRF key is derived from the handle key for (02-sessions §2.2 "web CSRF"). */
+export const WEB_CSRF_PURPOSE = "web-csrf";
+
+/**
+ * The CSRF token of the web session `token` (02-sessions §2.2): not stored, an HMAC-SHA256 of the
+ * session token under the key derived for "web CSRF", with the key's ID so that a token made under
+ * a key rotated out of being current still checks while the key file holds it.
+ */
+export function csrfOf(keys: DerivedKeys, token: string, id = keys.current): string {
+  const key = keys.byId.get(id);
+  if (key === undefined) throw new Error("csrfOf: no such key");
+  const mac = createHmac("sha256", key).update(`web-csrf.${token}`).digest();
+  return `${id}.${mac.toString("base64url")}`;
+}
+
+/** Whether `given` is the CSRF token of the session `token`, under a key the file still holds. */
+export function csrfMatches(keys: DerivedKeys, token: string, given: string | undefined): boolean {
+  if (given === undefined) return false;
+  const m = /^(k[0-9a-f]{16})\.[A-Za-z0-9_-]{43}$/.exec(given);
+  if (m === null || !keys.byId.has(m[1] as string)) return false;
+  const want = Buffer.from(csrfOf(keys, token, m[1]));
+  const got = Buffer.from(given);
+  return got.length === want.length && timingSafeEqual(got, want);
 }
 
 /** The web tables, their format checked: only `openWebSessions` makes one. */
@@ -245,7 +278,16 @@ export class WebSessions {
    */
   async redeem(
     identity: Pick<IdentityProvider, "inLogin">,
-    o: { readonly code: string; readonly verifier: string; readonly now: string },
+    o: {
+      readonly code: string;
+      readonly verifier: string;
+      readonly now: string;
+      /**
+       * The token of the session the browser had, voided in the same transaction as the new one is
+       * written (02-sessions §2.2): the browser is never left with both, or with neither.
+       */
+      readonly replaces?: string;
+    },
   ): Promise<{ readonly token: string; readonly session: WebSessionRow }> {
     const hash = tokenHash(o.code);
     // Who and which login, to lock them in their order before the code's row.
@@ -295,16 +337,29 @@ export class WebSessions {
         const expiresAt = plusSeconds(o.now, WEB_SESSION_SECONDS);
         await tx.query(
           `INSERT INTO web_sessions
-             (token_hash, user_id, login, login_sid, code_hash, established_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [tokenHash(token), user, row.login, login.sid ?? null, hash, o.now, expiresAt],
+             (token_hash, user_id, login, login_sid, name, code_hash, established_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [
+            tokenHash(token),
+            user,
+            row.login,
+            login.sid ?? null,
+            login.name,
+            hash,
+            o.now,
+            expiresAt,
+          ],
         );
+        if (o.replaces !== undefined) {
+          await tx.query("DELETE FROM web_sessions WHERE token_hash = $1", [tokenHash(o.replaces)]);
+        }
         return {
           token,
           session: {
             user,
             login: row.login,
             sid: login.sid,
+            name: login.name,
             establishedAt: o.now,
             expiresAt,
           } satisfies WebSessionRow,
@@ -330,30 +385,41 @@ export class WebSessions {
    * (02-sessions §1, §2.3).
    */
   async sessionOf(token: string, now: string): Promise<WebSessionRow | undefined> {
+    const s = await this.sessionState(token, now);
+    return s === "expired" ? undefined : s;
+  }
+
+  /**
+   * The web session of `token` as authentication tells it apart: the row, `expired` (refused as a
+   * user session's expired credential is, 02-sessions §5), or undefined when there is none.
+   */
+  async sessionState(token: string, now: string): Promise<WebSessionRow | "expired" | undefined> {
     checkNow(now);
     const r = await this.#db.read((tx) =>
       tx.query<{
         user_id: string;
         login: string;
         login_sid: string | null;
+        name: string;
         established_at: string;
         expires_at: string;
       }>(
-        `SELECT user_id, login, login_sid, established_at, expires_at FROM web_sessions
-           WHERE token_hash = $1 AND expires_at > $2`,
-        [tokenHash(token), now],
+        `SELECT user_id, login, login_sid, name, established_at, expires_at FROM web_sessions
+           WHERE token_hash = $1`,
+        [tokenHash(token)],
       ),
     );
     const s = r.rows[0];
-    return s === undefined
-      ? undefined
-      : {
-          user: s.user_id as UserId,
-          login: s.login,
-          sid: s.login_sid ?? undefined,
-          establishedAt: s.established_at,
-          expiresAt: s.expires_at,
-        };
+    if (s === undefined) return undefined;
+    if (s.expires_at <= now) return "expired";
+    return {
+      user: s.user_id as UserId,
+      login: s.login,
+      sid: s.login_sid ?? undefined,
+      name: s.name,
+      establishedAt: s.established_at,
+      expiresAt: s.expires_at,
+    };
   }
 
   /** Expired codes and sessions deleted (the periodic sweep): how many of each. */

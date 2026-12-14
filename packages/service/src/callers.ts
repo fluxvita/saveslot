@@ -22,6 +22,7 @@ import type { Credentials } from "./credentials.ts";
 import { issueLocalConnection, revokeLocalConnection } from "./local-connections.ts";
 import { importingError, type LocalTenantGate } from "./local-import.ts";
 import type { LocalTenant } from "./local-tenant.ts";
+import type { WebSessionRow } from "./web-sessions.ts";
 
 /** What the operations need of a tenant, in either mode: lent for one request. */
 export interface ServedTenant {
@@ -85,6 +86,13 @@ export function releaseWithResponse(
 export interface CallerResolver {
   /** The caller of a request with this `Authorization` header, or why it is not one. */
   resolve(authorization: string | undefined): Promise<ResolvedCaller | AuthFailure>;
+  /**
+   * The server mode with the web viewer on: the caller of a `/web` request with this web session's
+   * token (13-web-viewer/02-sessions §1), with the session's row, or why it is not one.
+   */
+  resolveWeb?(
+    token: string | undefined,
+  ): Promise<(ResolvedCaller & { readonly session: WebSessionRow }) | AuthFailure>;
 }
 
 /** The local mode's tenant as the operations are served it. */

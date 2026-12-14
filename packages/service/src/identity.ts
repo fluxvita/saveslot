@@ -103,6 +103,16 @@ export type IdentityResponse =
       readonly json?: unknown;
     };
 
+/**
+ * A login as `inLogin` read it from its row, locked: its platform session ID (external login only,
+ * always there) and the name to show for it (the local account's name, or the display name the
+ * external login gave, its account ID when it gave none), as `currentUser` gives them.
+ */
+export interface LoginLocked {
+  readonly sid?: string;
+  readonly name: string;
+}
+
 /** The person a browser's request is from. */
 export interface CurrentUser {
   readonly user: UserId;
@@ -180,6 +190,15 @@ export interface IdentityProvider {
    */
   endLogin(req: IdentityRequest): Promise<readonly SetCookie[]>;
   /**
+   * Ends the login `login` of `user` by its ID, as `endLogin` ends a browser's (02-architecture
+   * «Signing out»): in one transaction, the account's row locked («Lock order»), the login deleted
+   * when it is still there, the authorization server's voiding by (user, login), which deletes the
+   * login's web sessions too. For the web viewer's sign-out (13-web-viewer/02-sessions §2.3), whose
+   * request comes from the viewer origin and carries no login cookie: the caller gives the user and
+   * the login from the web session's own row, never from the request.
+   */
+  endLoginById(user: UserId, login: string, now: string): Promise<void>;
+  /**
    * The paths the provider answers. The server reads a request's form body only for these (a body
    * can be read once: another route's, such as the token endpoint's, is left alone) and calls
    * `handle` only with them.
@@ -249,7 +268,7 @@ export interface IdentityProvider {
     user: UserId,
     login: string,
     now: string,
-    fn: (tx: Tx, login: { readonly sid?: string }) => Promise<T>,
+    fn: (tx: Tx, login: LoginLocked) => Promise<T>,
   ): Promise<T>;
 }
 

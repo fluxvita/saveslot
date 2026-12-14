@@ -88,6 +88,7 @@ const identity: IdentityProvider = {
   paths: new Set<string>(),
   handle: async () => undefined,
   // Sessions are the token endpoint's (`bed.deps.identity`), never the page's.
+  endLoginById: async () => {},
   inLogin: async () => {
     throw new Error("not used here");
   },

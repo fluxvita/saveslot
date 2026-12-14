@@ -525,6 +525,86 @@ describe("artifact.update and restore", () => {
   );
 });
 
+// A web session's writes keep to the display part (04-contract §18; 13-web-viewer/02-sessions §3).
+describe("a web session's update and restore", () => {
+  const asWeb = (params: Record<string, unknown>, task?: string): ArtifactCall => ({
+    ...call(params, task !== undefined ? { task } : {}),
+    web: true,
+  });
+  const changedQuery = {
+    ...SPEND,
+    queries: { ...SPEND.queries, total: { sql: "SELECT max(amount) AS total FROM spend" } },
+  };
+
+  it(
+    "the display part changed: a new revision; the query part, by a Spec, a patch or a restore: queries_need_agent, nothing written",
+    async () => {
+      const { id, token } = await created();
+      const shown = (await artifactUpdate(
+        asWeb({ artifact: id, base_rev: token, spec: { ...SPEND, title: "Shown" } }),
+      )) as Loose;
+      expect(shown.rev).toBe(2);
+      const refused = { code: "invalid_argument", reason: "queries_need_agent" };
+      expect(
+        await refusal(artifactUpdate(asWeb({ artifact: id, base_rev: "2.0", spec: changedQuery }))),
+      ).toMatchObject(refused);
+      expect(
+        await refusal(
+          artifactUpdate(
+            asWeb({
+              artifact: id,
+              base_rev: "2.0",
+              patch: [{ op: "replace", path: "/queries/total/sql", value: "SELECT 1 AS total" }],
+            }),
+          ),
+        ),
+      ).toMatchObject(refused);
+      // A revision with another query part, made by the user session; the web session cannot go
+      // back to the first.
+      await artifactUpdate(call({ artifact: id, base_rev: "2.0", spec: changedQuery }));
+      expect(
+        await refusal(artifactRestore(asWeb({ artifact: id, base_rev: "3.0", to_rev: 1 }))),
+      ).toMatchObject(refused);
+      // To one with the same query part: done.
+      expect(
+        ((await artifactRestore(asWeb({ artifact: id, base_rev: "3.0", to_rev: 3 }))) as Loose).rev,
+      ).toBe(4);
+      const got = (await artifactGet(call({ artifact: id }))) as Loose;
+      expect(got.revisions.map((r: Loose) => [r.rev, r.queries_same])).toEqual([
+        [4, true],
+        [3, true],
+        [2, false],
+        [1, false],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "checked before the request key is looked up: a user session's update under a key, sent again by a web session, is refused, not replayed",
+    async () => {
+      const { id, token } = await created();
+      const params = {
+        artifact: id,
+        base_rev: token,
+        spec: changedQuery,
+        idempotency_key: "k-web",
+      };
+      const first = (await artifactUpdate(call(params, { task: "same-task" }))) as Loose;
+      expect(first.rev).toBe(2);
+      expect(await refusal(artifactUpdate(asWeb(params, "same-task")))).toMatchObject({
+        code: "invalid_argument",
+        reason: "queries_need_agent",
+      });
+      // The user session's own resend: replayed.
+      expect(((await artifactUpdate(call(params, { task: "same-task" }))) as Loose).replayed).toBe(
+        true,
+      );
+    },
+    T,
+  );
+});
+
 describe("the tenant's 200", () => {
   it(
     "a creation past the limit: invalid_argument, too_many_artifacts",
