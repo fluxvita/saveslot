@@ -1,6 +1,12 @@
 // The saveslot service layer (docs/zh-CN/spec/02-architecture.md §5).
 
-export { hasSlotIdShape, isJsonNumber, keepNumberText } from "@fluxvita/saveslot-kernel";
+export {
+  hasSlotIdShape,
+  isJsonNumber,
+  keepNumberText,
+  type LinkedProviders,
+  linkedProviders,
+} from "@fluxvita/saveslot-kernel";
 export * from "./admission.ts";
 export * from "./auth.ts";
 export * from "./call-records.ts";

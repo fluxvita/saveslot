@@ -15,6 +15,7 @@ import {
   type LinkedResolution,
   LinkedResolutionMalformed,
   type LinkedResolveAnswer,
+  linkedProviders,
   readTail,
   schemaDraft,
   write,
@@ -60,7 +61,7 @@ const provider: LinkedProvider = {
     return answers.get(target) ?? { outcome: "not_found" };
   },
 };
-const providers = (name: string) => (name === "channels" ? provider : undefined);
+const providers = linkedProviders({ channels: provider });
 
 let s: ReusableStore;
 let minute = 0;

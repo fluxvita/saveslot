@@ -19,6 +19,7 @@ import {
   initLocalHome,
   kernelCall,
   type LocalTenant,
+  linkedProviders,
   localCallers,
   localServedTenant,
   type Operation,
@@ -499,7 +500,7 @@ describe("a served tenant's provider of linked tables", () => {
     };
     const served = {
       ...localServedTenant(t, credentials),
-      linked: (name: string) => (name === "channels" ? provider : undefined),
+      linked: linkedProviders({ channels: provider }),
     };
     const run = async (operation: Operation, body: unknown) => {
       try {
@@ -573,7 +574,7 @@ describe("catalog with a provider at fault", () => {
       };
       const served = {
         ...localServedTenant(t, credentials),
-        linked: (name: string) => (name === "channels" ? provider : undefined),
+        linked: linkedProviders({ channels: provider }),
       };
       const seen: [string, Readonly<Record<string, string>>][] = [];
       const run = async (operation: Operation, body: unknown) =>
@@ -644,7 +645,7 @@ describe("a key the provider refuses", () => {
         });
         const served = {
           ...localServedTenant(t, credentials),
-          linked: (name: string) => (name === "channels" ? provider : undefined),
+          linked: linkedProviders({ channels: provider }),
         };
         const seen: [string, Readonly<Record<string, string>>][] = [];
         const run = async (operation: Operation, body: unknown) => {

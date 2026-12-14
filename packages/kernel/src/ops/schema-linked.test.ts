@@ -5,6 +5,7 @@
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import type { LinkedProvider, LinkedResolution, LinkedResolveAnswer } from "../linked/index.ts";
+import { linkedProviders, NO_LINKED_PROVIDERS } from "../linked/index.ts";
 import { unsupportedProvider } from "../linked/provider.fixture.ts";
 import { SchemaDraftError } from "./schema-common.ts";
 import { linksToResolve, resolveDraftLinks } from "./schema-linked.ts";
@@ -80,7 +81,7 @@ describe("resolveDraftLinks", () => {
     resolveDraftLinks({
       document,
       current,
-      providers: () => p,
+      providers: p === undefined ? NO_LINKED_PROVIDERS : linkedProviders({ channels: p }),
       tenant: TENANT,
       actor: USER,
       visibility: visibility as never,

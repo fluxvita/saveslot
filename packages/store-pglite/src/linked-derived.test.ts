@@ -14,7 +14,9 @@ import {
   type LinkedProvider,
   type LinkedReadAnswer,
   type LinkedResolution,
+  linkedProviders,
   loadRsql,
+  NO_LINKED_PROVIDERS,
   query,
   resolve,
   schemaDraft,
@@ -61,7 +63,7 @@ const provider: LinkedProvider = {
     return answer();
   },
 };
-const providers = (name: string) => (name === "channels" ? provider : undefined);
+const providers = linkedProviders({ channels: provider });
 
 let s: ReusableStore;
 const ctx = () =>
@@ -476,7 +478,9 @@ describe("a derived rule over a linked table", () => {
     async () => {
       expect(
         await refused(
-          query(s.store, ctx(), { table: "sleep_total" }, undefined, { linked: () => undefined }),
+          query(s.store, ctx(), { table: "sleep_total" }, undefined, {
+            linked: NO_LINKED_PROVIDERS,
+          }),
         ),
       ).toMatchObject({ code: "unavailable", detail: { reason: "linked_not_configured" } });
       expect(
