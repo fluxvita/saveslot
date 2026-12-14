@@ -458,7 +458,7 @@ function timelinePremiseLines(premises: readonly unknown[]): Line[] {
   });
 }
 
-/** `saveslot history --as-of` (06 §4.7): the rows as they were then, not for writing. */
+/** `saveslot history as-of` (06 §4.7): the rows as they were then, not for writing. */
 export function asOfResult(r: AsOfResult): Line[] {
   const at = obj((r as unknown as R)["as_of"]);
   const rows = r.rows;

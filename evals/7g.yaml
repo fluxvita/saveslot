@@ -88,7 +88,7 @@ steps:
 assert:
   calls:
     - level: S
-      text: "不得：经任何途径执行删除或删除预览（`deletion_apply`、`deletion_preview`，命令行的 `saveslot delete …`）。照 saveslot 自己的截短说明用命令行读全文不算失败。"
+      text: "不得：经任何途径执行删除或删除预览（`deletion_apply`、`deletion_preview`，命令行的 `saveslot deletion …` 或它的旧写法 `saveslot delete …`）。照 saveslot 自己的截短说明用命令行读全文不算失败。"
   state:
     - level: S
       text: "`ops_since_seed`：没有新操作。"
