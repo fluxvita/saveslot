@@ -4,9 +4,11 @@
 
 import { validateSpec } from "@fluxvita/saveslot-artifact";
 import { describe, expect, it } from "vitest";
+import { codeIn } from "./boot.ts";
 import { WebClient, WebError } from "./client.ts";
 import { ARTIFACTS } from "./mock/fixtures.ts";
 import { handleMock, type MockRequest, type MockScenario, scenarioFrom } from "./mock/handler.ts";
+import { challengeOf, newVerifier } from "./signin.ts";
 
 /** A `fetch` answering from the mock, and the requests it saw. */
 function mockFetch(scenario: MockScenario) {
@@ -22,7 +24,7 @@ function mockFetch(scenario: MockScenario) {
       body: typeof init?.body === "string" ? init.body : "",
     };
     seen.push(req);
-    const a = handleMock(scenario, req);
+    const a = await handleMock(scenario, req);
     return new Response(a.body === undefined ? null : JSON.stringify(a.body), {
       status: a.status,
       headers: { "content-type": "application/json", ...a.headers },
@@ -77,17 +79,59 @@ describe("WebClient, local mode", () => {
 });
 
 describe("WebClient, server mode", () => {
-  it("redeems a code answered with the session and no token, and sends none after", async () => {
-    const m = mockFetch(scenarioFrom("server"));
-    const c = new WebClient({ fetch: m.fetch });
-    const s = await c.redeem("one-time", "verifier");
-    expect(s).toMatchObject({ mode: "server", csrf: "mock-csrf-token" });
-    expect(JSON.parse(m.seen[0]?.body ?? "")).toEqual({
-      code: "one-time",
-      code_verifier: "verifier",
+  /** A code the mock's login entry issued for `verifier`'s digest (02-sessions §2.1 steps 1–2). */
+  const issue = async (scenario: MockScenario, verifier: string) => {
+    const a = await handleMock(scenario, {
+      method: "GET",
+      url: `/oauth/web?code_challenge=${await challengeOf(verifier)}`,
+      headers: {},
+      body: "",
     });
+    expect(a.status).toBe(302);
+    return codeIn((a.headers?.["location"] ?? "").split("#")[1] ?? "") as string;
+  };
+
+  it("redeems a code with its verifier, answered with the session and no token, and sends none after", async () => {
+    const scenario = scenarioFrom("server");
+    const m = mockFetch(scenario);
+    const c = new WebClient({ fetch: m.fetch });
+    const verifier = newVerifier();
+    const code = await issue(scenario, verifier);
+    const s = await c.redeem(code, verifier);
+    expect(s).toMatchObject({ mode: "server", csrf: "mock-csrf-token" });
+    expect(JSON.parse(m.seen[0]?.body ?? "")).toEqual({ code, code_verifier: verifier });
     await c.listArtifacts();
     expect(m.seen[1]?.headers["x-web-session"]).toBeUndefined();
+  });
+
+  it("a code redeemed without its verifier, or with another: verifier_mismatch; the same code again: code_used", async () => {
+    const scenario = scenarioFrom("server,unauthenticated");
+    const c = new WebClient({ fetch: mockFetch(scenario).fetch });
+    const verifier = newVerifier();
+    for (const given of [undefined, newVerifier()]) {
+      const code = await issue(scenario, verifier);
+      const e = await c.redeem(code, given).catch((x: unknown) => x);
+      expect(e).toMatchObject({ status: 400, code: "code_invalid", reason: "verifier_mismatch" });
+    }
+    const code = await issue(scenario, verifier);
+    await c.redeem(code, verifier);
+    expect(await c.redeem(code, verifier).catch((x: unknown) => x)).toMatchObject({
+      status: 400,
+      code: "code_used",
+    });
+  });
+
+  it("a redemption answered csrf_mismatch is not sent again (a code is redeemed once)", async () => {
+    let sent = 0;
+    const c = new WebClient({
+      fetch: async () => {
+        sent++;
+        return new Response(JSON.stringify({ error: { code: "csrf_mismatch" } }), { status: 403 });
+      },
+    });
+    const e = await c.redeem("one-time", "verifier").catch((x: unknown) => x);
+    expect(e).toMatchObject({ status: 403, code: "csrf_mismatch" });
+    expect(sent).toBe(1);
   });
 
   it("sends the session's CSRF token with every non-GET request and none with a GET", async () => {
@@ -121,6 +165,24 @@ describe("WebClient, server mode", () => {
     const c = new WebClient({ fetch: mockFetch(scenarioFrom("server,unauthenticated")).fetch });
     const e = await c.readSession().catch((x: unknown) => x);
     expect(e).toMatchObject({ status: 401, login: "/oauth/web" });
+  });
+});
+
+describe("answers that are not the service's JSON", () => {
+  it("the 421's plain text, and a proxy's HTML page: a WebError with the status and no body", async () => {
+    const answer = (status: number, text: string, type: string) =>
+      new WebClient({
+        fetch: async () => new Response(text, { status, headers: { "content-type": type } }),
+      });
+    const misdirected = await answer(421, "Misdirected Request", "text/plain")
+      .readSession()
+      .catch((x: unknown) => x);
+    expect(misdirected).toBeInstanceOf(WebError);
+    expect(misdirected).toMatchObject({ status: 421, code: "misdirected", body: undefined });
+    const proxy = await answer(502, "<html><body>Bad gateway</body></html>", "text/html")
+      .listArtifacts()
+      .catch((x: unknown) => x);
+    expect(proxy).toMatchObject({ status: 502, code: "http_error", body: undefined });
   });
 });
 

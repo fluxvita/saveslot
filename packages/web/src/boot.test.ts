@@ -1,0 +1,85 @@
+// What the page does once on loading (./boot.ts), against the mock: local mode's code redeemed
+// alone; server mode's whole sign-in (02-sessions §2.1: a verifier kept, the login entry, the
+// code back in the fragment, redeemed with that verifier, back to the path kept); a failed
+// redemption dropping what was kept; no session at all.
+
+import { describe, expect, it } from "vitest";
+import { type BootPlace, boot } from "./boot.ts";
+import { WebClient } from "./client.ts";
+import { handleMock, type MockScenario, scenarioFrom } from "./mock/handler.ts";
+import { beginSignIn, SIGN_IN_KEY } from "./signin.ts";
+
+const memory = () => {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+    removeItem: (k: string) => void m.delete(k),
+    m,
+  };
+};
+
+const clientOf = (scenario: MockScenario) =>
+  new WebClient({
+    fetch: async (input, init) => {
+      const a = await handleMock(scenario, {
+        method: init?.method ?? "GET",
+        url: String(input),
+        headers: Object.fromEntries(
+          Object.entries((init?.headers ?? {}) as Record<string, string>).map(([k, v]) => [
+            k.toLowerCase(),
+            v,
+          ]),
+        ),
+        body: typeof init?.body === "string" ? init.body : "",
+      });
+      return new Response(a.body === undefined ? null : JSON.stringify(a.body), {
+        status: a.status,
+      });
+    },
+  });
+
+const placeOf = (hash: string, store = memory()) => {
+  const replaced: (string | undefined)[] = [];
+  const place: BootPlace = { hash, replace: (p) => void replaced.push(p), store };
+  return { place, replaced, store };
+};
+
+describe("boot", () => {
+  it("local mode: the code redeemed alone, the fragment taken out", async () => {
+    const { place, replaced } = placeOf("code=from-saveslot-open");
+    const s = await boot(clientOf(scenarioFrom("local,unauthenticated")), place);
+    expect(s).toMatchObject({ kind: "ready", session: { mode: "local" } });
+    expect(replaced).toEqual([undefined]);
+  });
+
+  it("server mode: signed out, step 1, the login entry, the code redeemed with the verifier kept, back to the path", async () => {
+    const scenario = scenarioFrom("server,unauthenticated");
+    const store = memory();
+    const first = await boot(clientOf(scenario), placeOf("", store).place);
+    expect(first).toEqual({ kind: "signed_out", login: "/oauth/web" });
+    const to = await beginSignIn(store, "/oauth/web", "/artifacts/ar_A");
+    const entry = await handleMock(scenario, { method: "GET", url: to, headers: {}, body: "" });
+    const hash = (entry.headers?.["location"] ?? "").split("#")[1] ?? "";
+    const { place, replaced } = placeOf(hash, store);
+    const s = await boot(clientOf(scenario), place);
+    expect(s).toMatchObject({ kind: "ready", session: { mode: "server" } });
+    expect(replaced).toEqual([undefined, "/artifacts/ar_A"]);
+    expect(store.m.has(SIGN_IN_KEY)).toBe(false);
+  });
+
+  it("a redemption that fails: what was kept dropped, signed out with where to sign in again", async () => {
+    const scenario = scenarioFrom("server,unauthenticated");
+    const store = memory();
+    await beginSignIn(store, "/oauth/web", "/");
+    // A code the login entry never issued for this verifier.
+    const s = await boot(clientOf(scenario), placeOf("code=mock-code-9", store).place);
+    expect(s).toEqual({ kind: "signed_out", login: "/oauth/web", failed: "code_invalid" });
+    expect(store.m.has(SIGN_IN_KEY)).toBe(false);
+  });
+
+  it("no code and no session: signed out, with no login address in local mode", async () => {
+    const s = await boot(clientOf(scenarioFrom("local,unauthenticated")), placeOf("").place);
+    expect(s).toEqual({ kind: "signed_out", login: undefined });
+  });
+});

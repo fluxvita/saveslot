@@ -18,12 +18,13 @@ Then open the address Vite prints. The dev server answers `/web/…` from a mock
 | `SAVESLOT_WEB_MOCK` | What the page meets |
 |---|---|
 | (unset), `local` | Local mode, a session, three Artifacts: one that evaluates, one whose query fails (`broken`), one whose slot was removed (`source_removed`) |
-| `server` | Server mode: the session carries a CSRF token, and every non-GET request must send it |
-| `unauthenticated` | No session: `401`; in server mode with `login`, the address to sign in at |
+| `server` | Server mode, signed in: the session carries a CSRF token, and every non-GET request must send it |
+| `server,unauthenticated` | Server mode, signed out: `401` with `login`. "Sign in" goes through the whole sign-in (below): the mock plays the login entry `/oauth/web` and checks the `code_verifier` when the code is redeemed |
+| `unauthenticated` | Local mode, no session: `401` without `login`; open `/#code=anything` to redeem a code as `saveslot open` would |
 | `server,csrf_once` | The first non-GET request is refused with `csrf_mismatch`; the client reads the session again and sends it once more |
 | `code_used` | Redeeming a one-time code (`#code=…` in the address) answers `code_used` |
 
-For example `SAVESLOT_WEB_MOCK=server,csrf_once pnpm --filter @fluxvita/saveslot-web dev`. The mock's Artifacts are in `src/mock/fixtures.ts`, typed by the contract's types: when the contract changes, a fixture that no longer fits fails the type check. Asking for the same Artifact's evaluation again with its `etag` answers `not_modified`.
+For example `SAVESLOT_WEB_MOCK=server,csrf_once pnpm --filter @fluxvita/saveslot-web dev`. The mock keeps its state (codes issued, signed in or not) until the dev server restarts. The mock's Artifacts are in `src/mock/fixtures.ts`, typed by the contract's types: when the contract changes, a fixture that no longer fits fails the type check. Asking for the same Artifact's evaluation again with its `etag` answers `not_modified`.
 
 Once the service serves the viewer, the same pages run against it (`saveslot open` in local mode; `SAVESLOT_WEB` and `SAVESLOT_WEB_ORIGIN` in server mode).
 
@@ -51,6 +52,14 @@ The block renderer draws charts with ECharts, added with the renderer. Under the
 - tooltips: ECharts' default HTML tooltip builds an HTML string with inline `style` attributes, which the policy refuses and which would also interpret user content as HTML. Use `tooltip.renderMode: "richText"`, or a formatter that builds DOM nodes with `textContent`;
 - themes and colours go through ECharts' options or CSS files, not inline `<style>`;
 - import only the chart types and components used (`echarts/core`), to keep the bundle small.
+
+## Signing in
+
+`src/boot.ts` runs once when the page loads, before React (which may run an effect twice):
+
+- **Local mode** (03-local-access §2): `saveslot open` opens the page with `#code=…`; the code is redeemed alone, once, and the short-lived token kept in memory.
+- **Server mode** (02-sessions §2.1): on a `401`, "Sign in" makes a `code_verifier`, keeps it and the path in this tab's `sessionStorage`, and goes to the login entry with its S256 digest (`src/signin.ts`). Back with `#code=…`, the code is redeemed with that verifier, once, and the page returns to the path kept.
+- A redemption is never retried, not even on `csrf_mismatch`: a second redemption voids the session the first one gave. When it fails, what was kept is dropped and the page offers to sign in again.
 
 ## The calls
 

@@ -1,0 +1,73 @@
+// What the page does once when it loads, outside React (React may run an effect twice): takes the
+// one-time code out of the address, redeems it once (in server mode with the `code_verifier` this
+// tab kept, then back to the path it kept; 02-sessions §2.1 step 3, 03-local-access §2), or reads
+// the session it has; then the Artifacts.
+
+import type { ArtifactSummary } from "@fluxvita/saveslot-contract";
+import { type WebClient, WebError } from "./client.ts";
+import type { WebSession } from "./session.ts";
+import { takeSignIn } from "./signin.ts";
+
+export type BootState =
+  | { readonly kind: "signed_out"; readonly login: string | undefined; readonly failed?: string }
+  | { readonly kind: "failed"; readonly error: string }
+  | { readonly kind: "ready"; readonly session: WebSession; readonly artifacts: ArtifactSummary[] };
+
+/** The page's surroundings, given so the steps can be tested without a browser. */
+export interface BootPlace {
+  /** The address's fragment, without `#`. */
+  readonly hash: string;
+  /** Takes the fragment out of the address (or goes to `path`), not adding to the history. */
+  readonly replace: (path: string | undefined) => void;
+  readonly store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+}
+
+/** The one-time code in a fragment `code=…`. */
+export const codeIn = (hash: string): string | undefined => {
+  const m = /(?:^|&)code=([^&]+)/.exec(hash);
+  return m?.[1] === undefined ? undefined : decodeURIComponent(m[1]);
+};
+
+const failure = (e: unknown) => (e instanceof WebError ? e.code : String(e));
+
+/** Where to sign in when there is no session: the 401's `login` (server mode), or none (local). */
+async function signedOut(client: WebClient, failed?: string): Promise<BootState> {
+  try {
+    await client.readSession();
+    return { kind: "failed", error: failed ?? "unexpected" };
+  } catch (e) {
+    if (e instanceof WebError && e.status === 401)
+      return { kind: "signed_out", login: e.login, ...(failed !== undefined ? { failed } : {}) };
+    return { kind: "failed", error: failure(e) };
+  }
+}
+
+export async function boot(client: WebClient, place: BootPlace): Promise<BootState> {
+  const code = codeIn(place.hash);
+  // Kept once only: a failure drops it, and signing in again makes a new one (§2.1 step 3).
+  const pending = takeSignIn(place.store);
+  let session: WebSession;
+  if (code !== undefined) {
+    place.replace(undefined);
+    try {
+      // Redeemed once, never retried: a second redemption voids the first one's session.
+      session = await client.redeem(code, pending?.verifier);
+    } catch (e) {
+      return signedOut(client, failure(e));
+    }
+    if (pending !== undefined) place.replace(pending.path);
+  } else {
+    try {
+      session = await client.readSession();
+    } catch (e) {
+      if (e instanceof WebError && e.status === 401) return { kind: "signed_out", login: e.login };
+      return { kind: "failed", error: failure(e) };
+    }
+  }
+  try {
+    const list = await client.listArtifacts();
+    return { kind: "ready", session, artifacts: list.artifacts };
+  } catch (e) {
+    return { kind: "failed", error: failure(e) };
+  }
+}

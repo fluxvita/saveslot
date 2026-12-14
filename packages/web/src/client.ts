@@ -31,6 +31,8 @@ export class WebError extends Error {
   constructor(status: number, body: WebErrorBody | undefined) {
     super(body?.error.message ?? body?.error.code ?? `HTTP ${status}`);
     this.status = status;
+    // No error body of the service's: the 421 (plain text, 02-sessions §5), or something in front
+    // of the service answering.
     this.code = body?.error.code ?? (status === 421 ? "misdirected" : "http_error");
     this.reason = body?.error.reason;
     this.login = body?.login;
@@ -81,7 +83,13 @@ export class WebClient {
   async #call<T>(
     method: string,
     path: string,
-    o: { body?: unknown; headers?: Record<string, string>; retried?: boolean } = {},
+    o: {
+      body?: unknown;
+      headers?: Record<string, string>;
+      retried?: boolean;
+      /** Never sent twice: a code's redemption (02-sessions §2.1 step 3). */
+      once?: true;
+    } = {},
   ): Promise<T> {
     const headers: Record<string, string> = { accept: "application/json", ...o.headers };
     if (o.body !== undefined) headers["content-type"] = "application/json";
@@ -95,11 +103,25 @@ export class WebClient {
       ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
     });
     const text = await res.text();
-    const body: unknown = text === "" ? undefined : JSON.parse(text);
-    if (res.ok) return body as T;
-    const error = new WebError(res.status, body as WebErrorBody | undefined);
+    // A JSON answer, or none: anything else (the 421's plain text, a proxy's error page) is a
+    // refusal with no body of the service's.
+    let body: unknown;
+    let json = true;
+    try {
+      body = text === "" ? undefined : JSON.parse(text);
+    } catch {
+      json = false;
+    }
+    if (res.ok && json) return body as T;
+    const error = new WebError(res.status, json ? (body as WebErrorBody | undefined) : undefined);
     // Another tab replaced the session: its current token, then once more (02-sessions §5).
-    if (error.code === "csrf_mismatch" && o.retried !== true && method !== "GET") {
+    // Never a redemption: a code is redeemed once, never retried.
+    if (
+      error.code === "csrf_mismatch" &&
+      o.retried !== true &&
+      o.once !== true &&
+      method !== "GET"
+    ) {
       await this.readSession();
       return this.#call<T>(method, path, { ...o, retried: true });
     }
@@ -122,6 +144,7 @@ export class WebClient {
   async redeem(code: string, codeVerifier?: string): Promise<WebSession> {
     const r = await this.#call<RedeemAnswer>("POST", "/web/session", {
       body: codeVerifier === undefined ? { code } : { code, code_verifier: codeVerifier },
+      once: true,
     });
     if (r.token !== undefined) this.#token = r.token;
     this.#session = r.session;

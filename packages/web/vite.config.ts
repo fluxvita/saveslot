@@ -8,17 +8,21 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { handleMock, type MockRequest, scenarioFrom } from "./src/mock/handler.ts";
 
-/** Serves /web/… from the mock (`SAVESLOT_WEB_MOCK` picks the scenario, see README.md). */
+/**
+ * Serves /web/… from the mock, and the service origin's login entry /oauth/web that server mode
+ * signs in through (`SAVESLOT_WEB_MOCK` picks the scenario, see README.md).
+ */
 function mockWeb(): Plugin {
   const scenario = scenarioFrom(process.env["SAVESLOT_WEB_MOCK"]);
   return {
     name: "saveslot-web-mock",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        if (req.url === undefined || !req.url.startsWith("/web/")) return next();
+        const url = req.url ?? "";
+        if (!url.startsWith("/web/") && !url.startsWith("/oauth/web")) return next();
         const chunks: Buffer[] = [];
         req.on("data", (c: Buffer) => chunks.push(c));
-        req.on("end", () => {
+        req.on("end", async () => {
           const headers: Record<string, string> = {};
           for (const [k, v] of Object.entries(req.headers))
             if (typeof v === "string") headers[k.toLowerCase()] = v;
@@ -28,7 +32,7 @@ function mockWeb(): Plugin {
             headers,
             body: Buffer.concat(chunks).toString("utf8"),
           };
-          const answer = handleMock(scenario, request);
+          const answer = await handleMock(scenario, request);
           res.statusCode = answer.status;
           res.setHeader("content-type", "application/json");
           res.setHeader("cache-control", "no-store");

@@ -3,57 +3,59 @@
 // (docs/spec/13-web-viewer/01-origins.md §4): React escapes what it renders, and nothing here sets
 // HTML.
 
-import type { ArtifactGetResult, ArtifactSummary } from "@fluxvita/saveslot-contract";
+import type { ArtifactGetResult } from "@fluxvita/saveslot-contract";
 import { useEffect, useState } from "react";
-import { type WebClient, WebError } from "./client.ts";
-import type { WebSession } from "./session.ts";
+import type { BootState } from "./boot.ts";
+import type { WebClient } from "./client.ts";
+import { beginSignIn } from "./signin.ts";
 
-type State =
-  | { readonly kind: "loading" }
-  | { readonly kind: "signed_out"; readonly login: string | undefined }
-  | { readonly kind: "failed"; readonly error: string }
-  | { readonly kind: "ready"; readonly session: WebSession; readonly artifacts: ArtifactSummary[] };
-
-/** The one-time code in the address's fragment (local mode, 03-local-access §2), taken out once. */
-function takeCode(): string | undefined {
-  const m = /(?:^|&)code=([^&]+)/.exec(window.location.hash.slice(1));
-  if (m?.[1] === undefined) return undefined;
-  history.replaceState(null, "", window.location.pathname + window.location.search);
-  return decodeURIComponent(m[1]);
+/** Step 1 of signing in (02-sessions §2.1): a new verifier kept, then the login entry. */
+async function signIn(login: string): Promise<void> {
+  window.location.assign(await beginSignIn(window.sessionStorage, login, window.location.pathname));
 }
 
-export function App({ client }: { readonly client: WebClient }) {
-  const [state, setState] = useState<State>({ kind: "loading" });
+export function App({
+  client,
+  started,
+}: {
+  readonly client: WebClient;
+  readonly started: Promise<BootState>;
+}) {
+  const [state, setState] = useState<BootState | undefined>(undefined);
   const [opened, setOpened] = useState<ArtifactGetResult | undefined>(undefined);
 
   useEffect(() => {
-    const code = takeCode();
-    (async () => {
-      try {
-        // A code is redeemed once and never retried: a second redemption voids the first.
-        const session = code !== undefined ? await client.redeem(code) : await client.readSession();
-        const list = await client.listArtifacts();
-        setState({ kind: "ready", session, artifacts: list.artifacts });
-      } catch (e) {
-        if (e instanceof WebError && e.status === 401)
-          setState({ kind: "signed_out", login: e.login });
-        else setState({ kind: "failed", error: e instanceof WebError ? e.code : String(e) });
-      }
-    })();
-  }, [client]);
+    let ignore = false;
+    started.then((s) => {
+      if (!ignore) setState(s);
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [started]);
 
-  if (state.kind === "loading") return <p>Loading…</p>;
+  if (state === undefined) return <p>Loading…</p>;
   if (state.kind === "failed") return <p>Something went wrong: {state.error}</p>;
-  if (state.kind === "signed_out")
-    return state.login !== undefined ? (
-      <p>
-        You are signed out. <a href={state.login}>Sign in</a>
-      </p>
-    ) : (
-      <p>
-        You are signed out. Run <code>saveslot open</code> to open the viewer again.
-      </p>
+  if (state.kind === "signed_out") {
+    const login = state.login;
+    return (
+      <main>
+        {state.failed !== undefined && <p>Signing in did not work ({state.failed}).</p>}
+        {login !== undefined ? (
+          <p>
+            You are signed out.{" "}
+            <button type="button" className="link" onClick={() => void signIn(login)}>
+              Sign in
+            </button>
+          </p>
+        ) : (
+          <p>
+            You are signed out. Run <code>saveslot open</code> to open the viewer again.
+          </p>
+        )}
+      </main>
     );
+  }
 
   return (
     <main>

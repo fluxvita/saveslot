@@ -13,6 +13,7 @@ import type {
   ArtifactWriteResult,
 } from "@fluxvita/saveslot-contract";
 import type { WebErrorBody, WebSession } from "../session.ts";
+import { challengeOf } from "../signin.ts";
 import { ARTIFACTS, REVISION_ACTOR, USER } from "./fixtures.ts";
 
 /**
@@ -27,6 +28,10 @@ export interface MockScenario {
   readonly state: "ok" | "unauthenticated" | "csrf_once" | "code_used";
   /** For `csrf_once`: whether the mismatch was answered already. */
   csrfAnswered?: boolean;
+  /** Server mode: the codes the login entry issued, each with its `code_challenge`, and used ones. */
+  codes?: Map<string, { challenge: string; used: boolean }>;
+  /** Whether a session was obtained (`unauthenticated` until one is, in server mode). */
+  signedIn?: boolean;
 }
 
 const STATES = ["ok", "unauthenticated", "csrf_once", "code_used"] as const;
@@ -82,22 +87,60 @@ const unauthenticated = (mode: MockScenario["mode"]): MockAnswer => ({
   } satisfies WebErrorBody,
 });
 
+const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * A code's redemption (02-sessions §2.1 step 3, 03-local-access §2). Server mode as the service
+ * plays it: the code must be one the login entry issued, not used yet, and the verifier the one
+ * whose digest it was issued with; used once, whatever the outcome.
+ */
+async function redeem(scenario: MockScenario, req: MockRequest): Promise<MockAnswer> {
+  if (scenario.state === "code_used") return error(400, "code_used");
+  let given: { code?: unknown; code_verifier?: unknown };
+  try {
+    given = JSON.parse(req.body) as typeof given;
+  } catch {
+    return error(400, "invalid_argument", { reason: "malformed", param: "" });
+  }
+  const s = session(scenario.mode);
+  if (scenario.mode === "server") {
+    const issued = typeof given.code === "string" ? scenario.codes?.get(given.code) : undefined;
+    if (issued === undefined) return error(400, "code_invalid", { reason: "unknown" });
+    if (issued.used) return error(400, "code_used");
+    issued.used = true;
+    if (
+      typeof given.code_verifier !== "string" ||
+      (await challengeOf(given.code_verifier)) !== issued.challenge
+    )
+      return error(400, "code_invalid", { reason: "verifier_mismatch" });
+    scenario.signedIn = true;
+    return { status: 200, body: { session: s } };
+  }
+  // `{session, token?}`, the token in local mode only (README.md, "Settled, and what may change").
+  scenario.signedIn = true;
+  return { status: 200, body: { session: s, token: TOKEN } };
+}
+
 /** The answer of the mock to one request. */
-export function handleMock(scenario: MockScenario, req: MockRequest): MockAnswer {
+export async function handleMock(scenario: MockScenario, req: MockRequest): Promise<MockAnswer> {
   const url = new URL(req.url, "http://viewer.invalid");
   const path = url.pathname;
   const method = req.method.toUpperCase();
 
-  if (path === "/web/session" && method === "POST") {
-    if (scenario.state === "code_used") return error(400, "code_used");
-    const s = session(scenario.mode);
-    // `{session, token?}`, the token in local mode only (README.md, "Settled, and what may change").
-    return {
-      status: 200,
-      body: scenario.mode === "local" ? { session: s, token: TOKEN } : { session: s },
-    };
+  // The service origin's login entry, played on the dev server (02-sessions §2.1 step 2): a code
+  // bound to the `code_challenge`, and back to the viewer with it.
+  if (path === "/oauth/web" && method === "GET") {
+    const challenge = url.searchParams.get("code_challenge") ?? "";
+    if (!CHALLENGE.test(challenge))
+      return error(400, "invalid_argument", { reason: "malformed", param: "code_challenge" });
+    scenario.codes ??= new Map();
+    const code = `mock-code-${scenario.codes.size + 1}`;
+    scenario.codes.set(code, { challenge, used: false });
+    return { status: 302, headers: { location: `/#code=${code}` } };
   }
-  if (scenario.state === "unauthenticated") return unauthenticated(scenario.mode);
+  if (path === "/web/session" && method === "POST") return redeem(scenario, req);
+  if (scenario.state === "unauthenticated" && scenario.signedIn !== true)
+    return unauthenticated(scenario.mode);
   // A request with Authorization is refused on /web, always (02-sessions §3).
   if (req.headers["authorization"] !== undefined) return unauthenticated(scenario.mode);
   if (path === "/web/session" && method === "GET")
