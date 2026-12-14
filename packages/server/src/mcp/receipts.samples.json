@@ -170,7 +170,7 @@
     }
   },
   "write-local-time-shifted-ambiguous": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
