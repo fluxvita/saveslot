@@ -211,12 +211,15 @@ describe("refusals as text: what the samples do not show", () => {
     expect(x("reconciling")).toContain(
       "A consistency check is running and writes wait for it; try again shortly.",
     );
-    // The provider of linked tables: none configured (a misspelled name is link_provider_unknown,
-    // a detail of validation_failed) or too old is not retried; not reached is.
+    // The provider of linked tables: the one needed not configured (none at all, or a registered
+    // table's gone; a misspelled name in a draft is link_provider_unknown) or too old is not
+    // retried; not reached is.
     const none = x("linked_not_configured");
     expect(none).toContain(
-      "This saveslot has no provider of linked tables configured, so linked tables cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set up.",
+      "The provider of linked tables this needs is not configured on this saveslot, so the linked table cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set it up.",
     );
+    // True of a registered table's provider gone too: it does not say none is configured.
+    expect(none).not.toMatch(/no provider of linked tables configured/i);
     expect(none).not.toMatch(/try again (shortly|later|in)/);
     const old = x("linked_unsupported");
     expect(old).toContain(

@@ -7,7 +7,8 @@
 // the hash's cost. The real parameters are covered by service's local-accounts.test.ts.
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { Agent, request } from "node:http";
+import { Agent, createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import {
   ACCOUNTS_FORMAT,
@@ -6434,6 +6435,121 @@ describe("runServer: a tenant's requests in flight", () => {
       } finally {
         release();
         await s.close();
+      }
+    },
+    T,
+  );
+});
+
+// A draft naming a provider of linked tables the deployment does not configure, while it configures
+// one (02-architecture «The provider of linked tables»; the linked-tables decision §11): over the
+// HTTP surface and over MCP, the detail arrives as the kernel gives it, and the provider is never
+// asked to resolve it.
+describe("runServer: a linked table naming a provider the deployment does not configure", () => {
+  it(
+    "/v1/drafts: 422, link_provider_unknown at the provider with the names configured; /mcp slot_create: the same detail and the names in its text",
+    async () => {
+      const asked: string[] = [];
+      const provider = createServer((req, res) => {
+        asked.push(`${req.method} ${req.url}`);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            interface_versions: [1],
+            calls: ["resolve", "read", "catalog", "channels", "channel_tables"],
+          }),
+        );
+      });
+      await new Promise<void>((r) => provider.listen(0, "127.0.0.1", r));
+      const port = (provider.address() as AddressInfo).port;
+      const keyFile = join(root, `linked-key${n++}`);
+      writeFileSync(keyFile, "k-test\n", { mode: 0o600 });
+      const c = await controlDb();
+      const t = tenants();
+      const cfg = config({ linkedProvider: { url: `http://127.0.0.1:${port}`, keyFile } });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+        control: c.cp as ServerControlPlane,
+        backend: t.backend,
+        name: "sam",
+        password: "correct horse battery",
+        cell: CELL,
+        cells: new Set([CELL]),
+        now: NOW,
+      });
+      const auth = { authorization: `Bearer ${await sessionFor(c.store, user)}` };
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: t.backend,
+        now: () => NOW,
+      });
+      const document = {
+        slot: "nights",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "sleep",
+            kind: "linked",
+            description: "nights, from the watch",
+            link: { provider: "withings", target: "sleep-v1" },
+          },
+        ],
+      };
+      try {
+        const http = await send(s, {
+          method: "POST",
+          path: "/v1/drafts",
+          headers: { ...auth, "content-type": "application/json" },
+          body: JSON.stringify({ document }),
+        });
+        expect(http.status).toBe(422);
+        expect(JSON.parse(http.body)).toMatchObject({
+          error: {
+            code: "validation_failed",
+            reason: "schema",
+            details: [
+              {
+                path: "tables/0/link/provider",
+                code: "link_provider_unknown",
+                providers: ["channels"],
+              },
+            ],
+          },
+        });
+        const mcp = await send(s, {
+          method: "POST",
+          path: "/mcp",
+          headers: {
+            ...auth,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "mcp-protocol-version": "2025-11-25",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "slot_create", arguments: { document } },
+          }),
+        });
+        expect(mcp.status).toBe(200);
+        // An event stream of one message: its data line is the JSON-RPC answer.
+        const data = mcp.body.split("\n").find((l) => l.startsWith("data: ")) ?? mcp.body;
+        const result = JSON.parse(data.replace(/^data: /, "")).result;
+        expect(result.isError).toBe(true);
+        const text = result.content.map((x: { text: string }) => x.text).join("\n");
+        expect(text).toContain("Refused: validation_failed");
+        expect(text).toContain("tables/0/link/provider: link_provider_unknown");
+        expect(text).toContain("this saveslot's: channels.");
+        // The link with the name not configured is never sent to the provider.
+        expect(asked.filter((x) => !x.endsWith("/capabilities"))).toEqual([]);
+        expect((await send(s, { path: "/v1/slots", headers: auth })).body).not.toContain("nights");
+      } finally {
+        await s.close();
+        await new Promise<void>((r) => provider.close(() => r()));
       }
     },
     T,
