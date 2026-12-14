@@ -71,10 +71,10 @@ A refused call throws `WebError` with its status, `code` and `reason`; `csrf_mis
 
 Settled: the Artifact specification (`12-artifacts/`: the Spec, the blocks, evaluation, the lifecycle); the contract's Artifact types (04-contract-types §10, `packages/contract/src/artifacts.ts`); the `/v1` routes of the Artifact operations (05-surfaces); `@fluxvita/saveslot-artifact`.
 
-May still change, while `13-web-viewer/` is under review: `WebSession`'s fields, the `/web` endpoints and their error codes and what a page does with them (02-sessions §5), local access (03-local-access), and the rule that a web session cannot change an Artifact's query part (`queries_need_agent`, with `queries_same` on revisions). Two points are not in the spec yet:
+May still change, while `13-web-viewer/` is under review: `WebSession`'s fields, the `/web` endpoints and their error codes and what a page does with them (02-sessions §5), local access (03-local-access), and the rule that a web session cannot change an Artifact's query part (`queries_need_agent`, with `queries_same` on revisions). Two points are decided but not in the spec yet:
 
-- **Local mode's short-lived token**: `POST /web/session` answers `{session, token}` in local mode, the token apart from `WebSession` (a credential does not travel with the description of the session, which `GET /web/session` also gives); server mode has no token, the session being the cookie. To be settled in the spec with local access; the client and the mock follow it now.
-- **`artifact.get`'s parameter values in its query string**: to be settled with the HTTP surface of the Artifact operations. Until then the client passes parameters to `evaluateArtifact` only, in its request body.
+- **`POST /web/session` answers `{session, token?}`** in both modes: the session, and in local mode only the short-lived token, apart from `WebSession` (a credential does not travel with the description of the session; `GET /web/session` gives `WebSession` as it is). Settled; it goes into the spec with local access, and the client and the mock follow it now.
+- **`artifact.get`'s parameter values in its query string**: still open, to be settled with the HTTP surface of the Artifact operations. Until then the client passes parameters to `evaluateArtifact` only, in its request body.
 
 ## Layout
 

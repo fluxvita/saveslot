@@ -54,7 +54,7 @@ const queryOf = (q: Query = {}): string => {
   return text === "" ? "" : `?${text}`;
 };
 
-/** What `POST /web/session` answers in local mode: the session, and the short-lived token apart. */
+/** What `POST /web/session` answers: the session, and in local mode the short-lived token apart. */
 interface RedeemAnswer {
   session: WebSession;
   token?: string;
@@ -115,19 +115,16 @@ export class WebClient {
   /**
    * `POST /web/session`: redeems a one-time code, once, never retried (a second redemption voids
    * the first one's session). Server mode: `{code, code_verifier}`, the session then being the
-   * cookie. Local mode: `{code}`, answered `{session, token}`: the short-lived token apart from
-   * the session, which `GET /web/session` also gives and a credential must not travel with. That
-   * shape is settled with local access, not yet in the spec (README.md, "Settled, and what may
-   * change"); an answer that is the session itself (server mode as the spec has it) is taken too.
+   * cookie. Local mode: `{code}`. Both answer `{session, token?}`, the short-lived token present
+   * in local mode only: a credential apart from the session, which `GET /web/session` gives as it
+   * is (README.md, "Settled, and what may change").
    */
   async redeem(code: string, codeVerifier?: string): Promise<WebSession> {
-    const r = await this.#call<RedeemAnswer | WebSession>("POST", "/web/session", {
+    const r = await this.#call<RedeemAnswer>("POST", "/web/session", {
       body: codeVerifier === undefined ? { code } : { code, code_verifier: codeVerifier },
     });
-    if ("session" in r) {
-      if (r.token !== undefined) this.#token = r.token;
-      this.#session = r.session;
-    } else this.#session = r;
+    if (r.token !== undefined) this.#token = r.token;
+    this.#session = r.session;
     return this.#session;
   }
 

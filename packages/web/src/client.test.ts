@@ -77,7 +77,7 @@ describe("WebClient, local mode", () => {
 });
 
 describe("WebClient, server mode", () => {
-  it("redeems a code answered with the session itself, and keeps no token", async () => {
+  it("redeems a code answered with the session and no token, and sends none after", async () => {
     const m = mockFetch(scenarioFrom("server"));
     const c = new WebClient({ fetch: m.fetch });
     const s = await c.redeem("one-time", "verifier");

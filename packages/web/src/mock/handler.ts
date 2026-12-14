@@ -91,8 +91,11 @@ export function handleMock(scenario: MockScenario, req: MockRequest): MockAnswer
   if (path === "/web/session" && method === "POST") {
     if (scenario.state === "code_used") return error(400, "code_used");
     const s = session(scenario.mode);
-    // Local mode: the token apart from the session (README.md, "Settled, and what may change").
-    return { status: 200, body: scenario.mode === "local" ? { session: s, token: TOKEN } : s };
+    // `{session, token?}`, the token in local mode only (README.md, "Settled, and what may change").
+    return {
+      status: 200,
+      body: scenario.mode === "local" ? { session: s, token: TOKEN } : { session: s },
+    };
   }
   if (scenario.state === "unauthenticated") return unauthenticated(scenario.mode);
   // A request with Authorization is refused on /web, always (02-sessions §3).
