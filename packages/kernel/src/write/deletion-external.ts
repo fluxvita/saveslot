@@ -31,12 +31,14 @@ function shownAt(s: TargetState, field: FieldId, from: string): FieldValue | typ
   return (s.fields[field]?.value ?? null) as FieldValue;
 }
 /**
- * Whether a field's shown value is the same: an empty field and no value there (the row or entity
- * not there) are, for a field (09-references «Conflict criteria», "The interval of L": where the
- * event changed the value on the unit; a change of existence is the existence unit's, and makes
- * the entity changed, `changedEntity`).
+ * Whether the event left a field's piece unchanged (09-references «Conflict criteria», "The
+ * interval of L"): the field's value the same, an empty field and no value there (the row or entity
+ * not there) being the same value of the field; and existence the same, since where the event
+ * changed existence it counts against every unit over that stretch, as a revoke does ("Revoke and
+ * concurrent changes").
  */
 const same = (a: FieldValue | typeof GAP, b: FieldValue | typeof GAP): boolean => {
+  if ((a === GAP) !== (b === GAP)) return false;
   const x = a === GAP ? null : a;
   const y = b === GAP ? null : b;
   return sameValue(x, y);
