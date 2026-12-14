@@ -3179,18 +3179,17 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   }
 
   it.runIf(isState)(
-    "a write of a field the missed deletion did not change, where it left no value: not a candidate, refused for the required field it leaves without a value (fixed sample)",
+    "a write of a field where the missed deletion took existence away, the field empty before: a candidate, as after a revoke (fixed sample)",
     async () => {
       // The deletion property's counterexample (seed 20261127): 1 from 10-01 (#10); a revoke over
       // 11-01..11-07 (#20); 5 over 11-03..11-05 (#30), undone (#40); the revoke undone (#50); 6 over
       // 11-01..11-03 (#60); #50 undone (#70). Deleting S10 leaves nothing before 11-01. A write of
       // f3 over 09-01..11-01 with #10's version: f3 was empty there before the deletion and has no
-      // value after it; the deletion changed existence there, not f3's value (09-references
-      // «Conflict criteria», "The interval of L"): no conflict with it (the reference evaluator
-      // applies the write). Writing f3 alone where the entity has no value leaves f2, required,
-      // without one: refused (`validation_failed`), a check on the request the reference does not
-      // model; not a candidate.
-      const before = refused["stale validation_failed write"] ?? 0;
+      // value after it, the same value of the field; but the deletion changed existence there,
+      // which counts against every unit over that stretch, as a revoke's does (09-references
+      // «Conflict criteria», "The interval of L"; "Revoke and concurrent changes"): a candidate, as
+      // the reference evaluator has it. A candidate takes nothing into effect, so the required
+      // field it leaves without a value is not checked (05-time "Intervals without a value").
       const at = (from: string, to?: string) => ({
         valid: {
           from: { mode: "given", value: from },
@@ -3243,10 +3242,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 0, fields: ["f3"], value: "1", from: "2026-09-01", to: "2026-11-01" }],
       );
-      expect({ sent, refused: refused["stale validation_failed write"] ?? 0 }).toEqual({
-        sent: [],
-        refused: before + 1,
-      });
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 10, results: { f3: ["candidate"] } },
+      ]);
     },
   );
 
@@ -3533,14 +3531,15 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   );
 
   it.runIf(isState)(
-    "a deletion of the entity cancelled, a stale write of a field empty on both sides of it: applied, the round trip no change of the field (fixed sample)",
+    "a deletion of the entity cancelled, a stale write of a field empty on both sides of it: a candidate, existence having changed there (fixed sample)",
     async () => {
       // #10 f2 1 from 10-01; #20 f3 1 from 11-01; #30 undoes #20. Deleting #10's source takes the
       // entity away (only its existence recorded); the cancellation brings it back, recording f3
-      // with no value over 10-01..11-01. A write of f3 over 10-01..11-01 with #10's version: before
-      // and after the cancellation f3 has no value there, the entity absent or the field empty,
-      // the same value of the field unit (09-references «Conflict criteria», "The interval of L":
-      // a change of existence is the existence unit's). Applied, as the reference evaluator has it.
+      // with no value over 10-01..11-01. A write of f3 over 10-01..11-01 with #10's version: f3's
+      // value is the same on both sides (no value because the entity is not there and an empty
+      // field are the same value of the field), but existence changed there, which counts against
+      // every unit over that stretch, as a revoke's does (09-references «Conflict criteria», "The
+      // interval of L"; "Revoke and concurrent changes"): a candidate, as the reference has it.
       const sent = await checkSample(
         [
           {
@@ -3577,7 +3576,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         [{ ver: 0, fields: ["f3"], value: "1", from: "2026-10-01", to: "2026-11-01" }],
       );
       expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
-        { ver: 10, results: { f3: ["applied"] } },
+        { ver: 10, results: { f3: ["candidate"] } },
       ]);
     },
   );
