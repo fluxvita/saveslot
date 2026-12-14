@@ -53,6 +53,8 @@ export const TESTED = [
   "packages/service/src/server-connections.test.ts",
   // The server mode's import: its staging databases, the swap in the directory, the drop.
   "packages/service/src/server-import.test.ts",
+  // The web viewer's sessions: a redemption and a voiding on two connections at once.
+  "packages/service/src/web-sessions.test.ts",
   // Two processes' stores of one tenant reaching the same due deletion: carried out once.
   "packages/service/src/due-deletions-processes.test.ts",
   // The residue clean-up's lock across server processes: an advisory lock on the control database.
