@@ -39,6 +39,7 @@ import {
   applyEvents,
   cancelDeletion,
   createOpsContext,
+  importIntoStaging,
   JudgeError,
   planDeletionOf,
   type ReadTx,
@@ -50,6 +51,7 @@ import {
   restoreTenant,
   runDueDeletions,
   WriteError,
+  writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { type Decision, SLOT, scenario } from "@fluxvita/saveslot-kernel/testing";
@@ -80,6 +82,7 @@ import {
   WHOLE,
   writeHistory,
 } from "./testing/delete-log.fixture.ts";
+import { bodyOf } from "./testing/export-file.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 
 vi.setConfig({ testTimeout: 600_000 });
@@ -250,6 +253,11 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     mask: number,
     cutPick: number,
     runDue: boolean,
+    /**
+     * After the deletions due are carried out, the live tenant replayed from empty and exported
+     * then imported (the fixed samples that ask for it).
+     */
+    liveChecks = false,
   ) => {
     seen.samples++;
     const written = await writeHistory(schema, raw, decisions, mask, async () => {
@@ -414,6 +422,23 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           seen.executed++;
         }
         await agreesNow("due run");
+        if (liveChecks) {
+          // Replayed from empty, the log the deletions carried out cleared blocks of: the same
+          // tables as live (02-architecture K12).
+          await scratch.reset();
+          const rec = await reconcileLog({ live: store, scratch: scratch.store });
+          expect(rec.mismatches).toEqual([]);
+          // Exported, then imported into an empty storage: replayed the same way, not refused.
+          const lines: string[] = [];
+          await store.read((tx) =>
+            writeExport(tx, { exportedAt: AFTER_DUE as never }, async (l) => {
+              lines.push(l.replace(/\n$/, ""));
+            }),
+          );
+          await scratch.reset();
+          const staged = await importIntoStaging({ staging: scratch.store, body: bodyOf(lines) });
+          expect(staged.manifest.upto).toBe((await store.read((tx) => readTail(tx)))?.seq);
+        }
       }
       const liveEnd = (await store.read((tx) => readTail(tx)))?.seq ?? 0;
       // The reference given the live order agrees with the live store before anything else.
@@ -511,6 +536,85 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       rmSync(anchorDir, { recursive: true, force: true });
     }
   };
+
+  it.runIf(isState)(
+    "a deletion carried out that cleared the blocks of a take's write-back: replayed from empty and imported as live (fixed sample)",
+    async () => {
+      // Seed -59320826 of the property. #10 f2 1, f3 a from 11-01; #20 f2 7 from 11-09, its
+      // interval citing a source of its own; #30 f2 2 over 11-03..11-05; #40 a revoke from 11-11;
+      // #50, with #20's version, f2 5 and f3 b from 11-03 to the next change: candidates, in an f2
+      // item and an existence item; #60 a no-op. The existence item resolved by taking #50's
+      // candidate: its write-back gives f3 b from 11-03, the revoke's stretch included. Deleting
+      // #20's interval source lists the write-back's f2 blocks; the deletion carried out clears
+      // them. Replayed from empty, and imported, the log gives the tables live has.
+      await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            valid: { from: { mode: "given", value: "2026-11-09" }, to: { mode: "open" } },
+            fields: { f2: { value: "7", sources: ["S12"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 20,
+            valid: {
+              from: { mode: "given", value: "2026-11-03" },
+              to: { mode: "given", value: "2026-11-05" },
+            },
+            fields: { f2: { value: "2", sources: ["S20"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "revoke",
+            op: 40,
+            event: 41,
+            seen: 30,
+            valid: { from: { mode: "given", value: "2026-11-11" }, to: { mode: "open" } },
+            validSources: ["S30"],
+          },
+          {
+            kind: "write",
+            op: 50,
+            event: 51,
+            seen: 20,
+            valid: { from: { mode: "given", value: "2026-11-03" }, to: { mode: "next_change" } },
+            fields: { f2: { value: "5", sources: ["S40"] }, f3: { value: "b", sources: ["S40"] } },
+          },
+          {
+            kind: "write",
+            op: 60,
+            event: 61,
+            seen: 50,
+            valid: { from: { mode: "given", value: "2026-11-03" }, to: { mode: "next_change" } },
+            fields: {},
+            noop: ["f2"],
+            acknowledge: ["overwrite"],
+          },
+        ] as unknown as Op[],
+        [{ after: 1262716451, pick: 110359761, kind: "take", flag: 0, focus: false }] as never,
+        [713249793],
+        1647677932,
+        0,
+        true,
+        true,
+      );
+    },
+  );
 
   it("a restore that makes up the deletions agrees with the reference evaluator, on the restored log and in the live order, and replays the same", async () => {
     await fc.assert(
