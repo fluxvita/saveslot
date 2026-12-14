@@ -3582,6 +3582,49 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  it.runIf(!isState)(
+    "a stale revoke a deletion's replay puts in effect, the row gone only while it is pending: a stale write is not_found naming it, the reference refusing it too (fixed sample)",
+    async () => {
+      // Seed 505 of the property: #10, #20 and #30 write f2; a revoke with an earlier version is a
+      // candidate; deleting #20's source judges it again with nothing it conflicts with, in effect,
+      // and the row is gone while the deletion is pending, its first creation (#10) still there. A
+      // write with #10's version is refused not_found naming the deletion (03-deletion «Cancelling
+      // a deletion and the grace period»), the reference evaluator refusing it as well.
+      const before = seen.staleGoneByReplay;
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            fields: { f2: { value: "1", sources: ["S1"] } },
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            fields: { f2: { value: "3", sources: ["S1"], explicit: false } },
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 20,
+            fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+            acknowledge: ["overwrite"],
+          },
+        ] as unknown as Op[],
+        [{ after: 191816014, pick: 0, kind: "revoke", flag: 5, focus: false }] as never,
+        [10],
+        0,
+        [{ ver: 0, fields: ["f2"], value: "1", from: "2026-09-01", to: "2026-10-01" }],
+      );
+      expect({ sent, gone: seen.staleGoneByReplay - before }).toEqual({ sent: [], gone: 1 });
+    },
+  );
+
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     const stats = () => {
       if (process.env["DELETE_LOG_STATS"])
@@ -3637,6 +3680,24 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       withPending: RUNS < 60 || seen.replayedWithPending >= Math.ceil(RUNS / 20),
       counts,
     }).toEqual({ replayed: true, withPending: true, counts });
+    // The stale writes reached, by what they came to (random examples only). Each guard is the least
+    // count over 21 seeds (101, 202, ..., 1010, 1111, ..., 2020 and 20261127, at the default 60 runs),
+    // divided by 1.5 and rounded down: state table, at least 31 stale writes, 22 with a candidate,
+    // 8 applied, 13 revokes; event table, 26, 19, 6 and 11. The not_found of a row the replay leaves
+    // gone (staleGoneByReplay) is reached by about half the seeds only: the fixed sample above
+    // covers it.
+    if (RUNS >= 60) {
+      const least = isState
+        ? { stale: 20, staleCandidate: 14, staleApplied: 5, staleRevoke: 8 }
+        : { stale: 17, staleCandidate: 12, staleApplied: 4, staleRevoke: 7 };
+      expect({
+        short: Object.entries(least)
+          .filter(([k, n]) => seen[k as keyof typeof seen] < n)
+          .map(([k]) => k),
+        seed: SEED,
+        counts,
+      }).toEqual({ short: [], seed: SEED, counts });
+    }
     // An interval's own source deleted, a revoke's among them (state tables have intervals): at the
     // default 60 runs about a third of the deletions, eight a revoke's.
     if (isState && RUNS >= 60)
