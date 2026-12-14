@@ -10,8 +10,8 @@
   "category": "personal",
   "tags": ["health"],
   "opener": {
-    "en": "I want to look after my body and diet with SaveSlot. Set one up from this template guide and walk me through it: {skill_url}",
-    "zh-CN": "我想用 SaveSlot 管好自己的身体和饮食。照这份模板说明帮我建一个，一步步带我弄好：{skill_url}"
+    "en": "I want to look after my body and diet with SaveSlot. Set one up with this skill and walk me through it: {skill_url}",
+    "zh-CN": "我想用 SaveSlot 管好自己的身体和饮食。照这个技能帮我建一个，一步步带我弄好：{skill_url}"
   },
   "scenarios": [
     {
