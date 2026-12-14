@@ -542,7 +542,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **`channel_list`、`channel_tables`**
 
-列表：每个通道一行，写 ID、名字、连上没有；连上的写最近一次同步、失败了写明，没连上的写用户去哪里连；末尾列它能给的表。一个通道的表：每张表一行，写表名、`target`、时间字段、结构版本，下面每个字段一行（名字、类型、单位、说明、可选值）；本租户已有外部只读表指向它时写"已作为 slot.表 接入"，结构比登记时新的写明在草稿里给它的 `link` 写 `"refresh": true` 重新解析才用上（它已经指着这个 `target`，原样再交是 `no_change`）。通道 ID、名字、去哪里连、`target`、结构版本、单位、说明与可选值都是提供方给的，全部进不可信边界；字段类型是契约的取值，在边界外。
+列表：每个通道一行，写 ID、名字、连上没有；连上的写最近一次同步、失败了写明，没连上的写用户去哪里连；末尾列它能给的表。一个通道的表：每张表一行，写表名、照草稿里外部只读表的写法给出的 `link`（`link {"provider": "channels", "target": "…"}`；结果没有 `link` 时只写 `target`）、时间字段、结构版本，下面每个字段一行（名字、类型、单位、说明、可选值）；本租户已有外部只读表指向它时写"已作为 slot.表 接入"，结构比登记时新的写明在草稿里给它的 `link` 写 `"refresh": true` 重新解析才用上（它已经指着这个 `target`，原样再交是 `no_change`）。通道 ID、名字、去哪里连、`target`、结构版本、单位、说明与可选值都是提供方给的，全部进不可信边界；字段类型是契约的取值，`link` 里提供方的名字是部署自己的配置，都在边界外。
 
 ## 7. 报错的文本
 
@@ -571,7 +571,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `insufficient_scope` | 需要哪个 scope；需要用户会话的写"这项操作只能由用户本人在命令行里做"；`resolve` 的处理方式因 slot 策略 `undo_revoke_others` 要用户会话的（会去掉别的写入方写下的值），写明这一项要用户本人确认或处理：给命令（服务器模式下在登录了服务器的命令行上运行）；要说出是哪个事项，并写明 `reject`（冲突、已标记事项上不去掉东西的处理方式）这个连接照样能做；不建议重试；`all_slots`："这项操作需要能访问全部 slot 的连接；这个连接只能访问指定的几个 slot" |
 | `rate_limited` | 多久后重试 |
 | `not_in_this_version` | "这个版本不支持 …"（例：HTTP 上 `mode: "job"`，MCP 没有这个参数），有替代做法时写出（"请拆成多批提交"）；`table_written`："budgets 已有写入，改时间类型只在从未写入的表上支持"；写入因带 `deletions` 被拒（它所见的版本早于改了这一行的删除）：列出这些删除，说重新读这一行、用读到的 `ver` 再写，并说撤回一项仍在宽限期内的删除会带回它去掉的内容、只在用户要求时做 |
-| `unavailable` | 按 `reason`：`busy` → "saveslot 正忙，N 秒后重试"；`restoring` → "数据正在恢复，暂时不能访问"；`reconciling` → "正在做一致性检查，写入暂时排队，稍后重试"；`starting` → "saveslot 正在启动"；`importing` → "数据正在导入，暂时不能访问"；`stopping` → "saveslot 正在停止，N 秒后重试"；`outdated` → "这台 saveslot 服务器比数据的存储格式旧，正在被换下，N 秒后重试"。带 `retry_after` 时给出秒数，不带时写"稍后重试" |
+| `unavailable` | 按 `reason`：`busy` → "saveslot 正忙，N 秒后重试"；`restoring` → "数据正在恢复，暂时不能访问"；`reconciling` → "正在做一致性检查，写入暂时排队，稍后重试"；`starting` → "saveslot 正在启动"；`importing` → "数据正在导入，暂时不能访问"；`stopping` → "saveslot 正在停止，N 秒后重试"；`outdated` → "这台 saveslot 服务器比数据的存储格式旧，正在被换下，N 秒后重试"；`linked_unreachable` → "外部只读表的提供方暂时连不上，N 秒后重试"；`linked_not_configured` → "这个 saveslot 没有配置外部只读表的提供方"，`linked_unsupported` → "外部只读表的提供方不支持这次调用"，这两种写明重试没有用、要运行这个 saveslot 的人去配置或升级。带 `retry_after` 时给出秒数，不带时写"稍后重试"，不重试的那两种除外 |
 | `internal` | "saveslot 内部出错（编号 …），这次调用是否生效不确定；先读一下相关的状态，再决定要不要重发" |
 | `referenced`、`lease_expired`（后续） | 列出引用方与可改用的做法；按 `reason` 说明租约为什么失效 |
 

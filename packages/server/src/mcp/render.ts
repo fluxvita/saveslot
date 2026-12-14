@@ -42,6 +42,7 @@ import {
   type Warning,
   type WriteResult,
 } from "@fluxvita/saveslot-contract";
+import { CHANNELS_PROVIDER } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { BUDGET, SHORTENED } from "./result-budget.ts";
 import {
@@ -2748,6 +2749,9 @@ function schemaDraft(r: R, now: Date): Line[] {
  * names and moments too (they are not the service's), its field types excepted (the contract's
  * codes).
  */
+/** The names of providers of linked tables the service gives: its own, outside the boundary. */
+const PROVIDERS: ReadonlySet<string> = new Set([CHANNELS_PROVIDER]);
+
 function channels(r: R): Line[] {
   need(Array.isArray(r["channels"]) || Array.isArray(r["tables"]));
   const text = (x: unknown): Part => untrusted(String(x ?? ""));
@@ -2781,8 +2785,15 @@ function channels(r: R): Line[] {
     const time = obj(tb["time"]);
     const when =
       time["type"] === "event" ? t`event table on ${text(time["field"])}` : t`no time field`;
+    // The link ready made, as a draft's linked table copies it (05 §6 `channel_tables`): the
+    // provider's name is the deployment's, the target the provider's (inside the boundary).
+    const link = obj(tb["link"] ?? {});
+    const where =
+      link["provider"] !== undefined
+        ? t`link {"provider": "${codeIn(link["provider"], PROVIDERS)}", "target": "${text(link["target"] ?? tb["target"])}"}`
+        : t`target ${text(tb["target"])}`;
     out.push(
-      t`${text(tb["table"])} · target ${text(tb["target"])} · ${when} · structure version ${text(tb["structure_version"])}`,
+      t`${text(tb["table"])} · ${where} · ${when} · structure version ${text(tb["structure_version"])}`,
     );
     for (const f of arr(tb["fields"])) {
       const fd = obj(f);
@@ -3713,6 +3724,14 @@ function ownNext(error: R): Part[] | undefined {
         return t`The data is being restored and cannot be reached for now; try again later.`;
       case "importing":
         return t`The data is being imported and cannot be reached for now; try again later.`;
+      // The provider of linked tables (02 «The provider of linked tables»): not configured and too
+      // old are the deployment's to fix, not retried; not reached may be.
+      case "linked_not_configured":
+        return t`This saveslot has no provider of linked tables configured, so linked tables cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set up.`;
+      case "linked_unsupported":
+        return t`The provider of linked tables does not support this call. Trying again does not help: tell the user it is for whoever runs this saveslot to update.`;
+      case "linked_unreachable":
+        return t`The provider of linked tables cannot be reached now; ${when}.`;
       default:
         return t`saveslot is not ready; ${when}.`;
     }
