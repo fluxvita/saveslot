@@ -1,0 +1,28 @@
+{
+  "name": "@fluxvita/saveslot-web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The web viewer: a browser application built into static files, calling the service through /web/\u2026 (docs/spec/13-web-viewer).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "engines": {
+    "node": ">=24.22.1 <25 || >=26.12.1"
+  },
+  "dependencies": {
+    "@fluxvita/saveslot-contract": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@fluxvita/saveslot-artifact": "workspace:*",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "vite": "8.3.8"
+  }
+}

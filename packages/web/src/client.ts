@@ -1,0 +1,186 @@
+// The viewer's calls to the service, through /web/… (docs/spec/13-web-viewer/02-sessions.md §3,
+// §5; 03-local-access.md §2): each /web path is `/web` followed by the /v1 path of the same
+// operation (05-surfaces §14 «Endpoints»), with the contract's parameters and results.
+//
+// Server mode: the session is the cookie; every non-GET request carries `X-CSRF-Token` from the
+// session, and on `csrf_mismatch` (another tab got a new session) the session is read again and
+// the request sent once more. Local mode: the short-lived token, kept in memory only, goes in
+// `X-Web-Session`; there is no cookie and no CSRF token.
+
+import type {
+  ArtifactDeleteResult,
+  ArtifactEvaluateResult,
+  ArtifactGetResult,
+  ArtifactHealthResult,
+  ArtifactListResult,
+  ArtifactPatchOp,
+  ArtifactWriteResult,
+  ParamValue,
+} from "@fluxvita/saveslot-contract";
+import type { WebErrorBody, WebSession } from "./session.ts";
+
+/** A refused call: the HTTP status and the error body's code, reason and the rest. */
+export class WebError extends Error {
+  override readonly name = "WebError";
+  readonly status: number;
+  readonly code: string;
+  readonly reason: string | undefined;
+  /** Server mode, 401: where to log in. */
+  readonly login: string | undefined;
+  readonly body: WebErrorBody | undefined;
+  constructor(status: number, body: WebErrorBody | undefined) {
+    super(body?.error.message ?? body?.error.code ?? `HTTP ${status}`);
+    this.status = status;
+    this.code = body?.error.code ?? (status === 421 ? "misdirected" : "http_error");
+    this.reason = body?.error.reason;
+    this.login = body?.login;
+    this.body = body;
+  }
+}
+
+export interface WebClientOptions {
+  /** `fetch`, the global one by default (tests give their own). */
+  readonly fetch?: typeof fetch;
+  /** Prefixed to every path; empty (the viewer's own origin) by default. */
+  readonly base?: string;
+}
+
+type Query = Record<string, string | number | boolean | undefined>;
+
+const queryOf = (q: Query = {}): string => {
+  const s = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined) s.set(k, String(v));
+  const text = s.toString();
+  return text === "" ? "" : `?${text}`;
+};
+
+/** The calls of the Artifact pages, and the session's. */
+export class WebClient {
+  readonly #fetch: typeof fetch;
+  readonly #base: string;
+  #session: WebSession | undefined;
+  /** Local mode: the short-lived token, in memory only. */
+  #token: string | undefined;
+
+  constructor(o: WebClientOptions = {}) {
+    this.#fetch = o.fetch ?? ((input, init) => fetch(input, init));
+    this.#base = o.base ?? "";
+  }
+
+  /** The session last read or obtained, if any. */
+  get session(): WebSession | undefined {
+    return this.#session;
+  }
+
+  async #call<T>(
+    method: string,
+    path: string,
+    o: { body?: unknown; headers?: Record<string, string>; retried?: boolean } = {},
+  ): Promise<T> {
+    const headers: Record<string, string> = { accept: "application/json", ...o.headers };
+    if (o.body !== undefined) headers["content-type"] = "application/json";
+    if (this.#token !== undefined) headers["x-web-session"] = this.#token;
+    if (method !== "GET" && this.#session?.csrf !== undefined)
+      headers["x-csrf-token"] = this.#session.csrf;
+    const res = await this.#fetch(`${this.#base}${path}`, {
+      method,
+      headers,
+      credentials: "same-origin",
+      ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
+    });
+    const text = await res.text();
+    const body: unknown = text === "" ? undefined : JSON.parse(text);
+    if (res.ok) return body as T;
+    const error = new WebError(res.status, body as WebErrorBody | undefined);
+    // Another tab replaced the session: its current token, then once more (02-sessions §5).
+    if (error.code === "csrf_mismatch" && o.retried !== true && method !== "GET") {
+      await this.readSession();
+      return this.#call<T>(method, path, { ...o, retried: true });
+    }
+    throw error;
+  }
+
+  /** `GET /web/session`: the session, or a `WebError` 401 (`login` gives where to log in). */
+  async readSession(): Promise<WebSession> {
+    this.#session = await this.#call<WebSession>("GET", "/web/session");
+    return this.#session;
+  }
+
+  /**
+   * `POST /web/session`: redeems a one-time code, once, never retried (a second redemption voids
+   * the first one's session). Server mode: `{code, code_verifier}`, the session then being the
+   * cookie. Local mode: `{code}`; where the answer carries the short-lived token is not yet in the
+   * spec, and is taken from a `token` beside the session for now (README.md, "Settled, and what may change").
+   */
+  async redeem(code: string, codeVerifier?: string): Promise<WebSession> {
+    const r = await this.#call<WebSession & { token?: string }>("POST", "/web/session", {
+      body: codeVerifier === undefined ? { code } : { code, code_verifier: codeVerifier },
+    });
+    if (r.token !== undefined) this.#token = r.token;
+    const { token: _token, ...session } = r;
+    this.#session = session;
+    return this.#session;
+  }
+
+  /** `POST /web/logout` (server mode). */
+  async logout(): Promise<void> {
+    await this.#call<unknown>("POST", "/web/logout");
+    this.#session = undefined;
+    this.#token = undefined;
+  }
+
+  listArtifacts(q: { slot?: string; limit?: number; cursor?: string } = {}) {
+    return this.#call<ArtifactListResult>("GET", `/web/artifacts${queryOf(q)}`);
+  }
+
+  getArtifact(
+    id: string,
+    q: { rev?: number; evaluate?: boolean; check?: boolean; limit?: number; cursor?: string } = {},
+  ) {
+    return this.#call<ArtifactGetResult>(
+      "GET",
+      `/web/artifacts/${encodeURIComponent(id)}${queryOf(q)}`,
+    );
+  }
+
+  /** `POST …/evaluate`; with the previous `etag`, nothing changed gives `not_modified`. */
+  evaluateArtifact(id: string, o: { params?: Record<string, ParamValue>; etag?: string } = {}) {
+    return this.#call<ArtifactEvaluateResult>(
+      "POST",
+      `/web/artifacts/${encodeURIComponent(id)}/evaluate`,
+      {
+        body: o.params !== undefined ? { params: o.params } : {},
+        ...(o.etag !== undefined ? { headers: { "if-none-match": o.etag } } : {}),
+      },
+    );
+  }
+
+  artifactHealth(id: string) {
+    return this.#call<ArtifactHealthResult>(
+      "GET",
+      `/web/artifacts/${encodeURIComponent(id)}/health`,
+    );
+  }
+
+  /** `PATCH`: the display part only from a web session (the query part is `queries_need_agent`). */
+  updateArtifact(id: string, o: { base_rev: string; patch: ArtifactPatchOp[]; note?: string }) {
+    return this.#call<ArtifactWriteResult>("PATCH", `/web/artifacts/${encodeURIComponent(id)}`, {
+      body: o,
+    });
+  }
+
+  restoreArtifact(id: string, o: { base_rev: string; to_rev: number }) {
+    return this.#call<ArtifactWriteResult>(
+      "POST",
+      `/web/artifacts/${encodeURIComponent(id)}/restore`,
+      { body: o },
+    );
+  }
+
+  deleteArtifact(id: string, baseRev: string) {
+    return this.#call<ArtifactDeleteResult>(
+      "DELETE",
+      `/web/artifacts/${encodeURIComponent(id)}${queryOf({ base_rev: baseRev })}`,
+    );
+  }
+}
