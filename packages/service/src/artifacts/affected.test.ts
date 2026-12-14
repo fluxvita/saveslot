@@ -10,8 +10,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
 import { APP_FORMAT, APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
 import { artifactRegisterFile, FileArtifactRegister } from "../artifact-register-file.ts";
-import type { ServedTenant } from "../callers.ts";
+import { localServedTenant, type ServedTenant } from "../callers.ts";
 import { ContractError } from "../contract-error.ts";
+import { Credentials } from "../credentials.ts";
 import { CursorKeys } from "../cursor.ts";
 import { controlDir } from "../local-control-plane.ts";
 import { type HomeLock, initLocalHome } from "../local-init.ts";
@@ -42,19 +43,66 @@ let register: FileArtifactRegister;
 const slotIds = new Map<string, string>();
 const warned: { event: string; fields: Readonly<Record<string, string>> }[] = [];
 
-const served = (o: { unavailable?: "outdated" } = {}): ServedTenant => ({
+const served = (
+  o: {
+    unavailable?: "outdated" | "no_format" | "unopened";
+    /** No application-layer storage set up yet (`starting`). */
+    starting?: true;
+    store?: ServedTenant["store"];
+  } = {},
+): ServedTenant => ({
   tenant: t.tenant,
-  store: t.store,
+  store: o.store ?? t.store,
   anchor: t.anchor,
   connections: {} as never,
-  artifacts: {
-    mode: "local",
-    role: DEFAULT_APP_ROLE,
-    intervals: new CheckIntervals(),
-    register,
-    ...(o.unavailable !== undefined ? { unavailable: o.unavailable } : {}),
-  },
+  ...(o.starting
+    ? {}
+    : {
+        artifacts: {
+          mode: "local",
+          role: DEFAULT_APP_ROLE,
+          intervals: new CheckIntervals(),
+          register,
+          ...(o.unavailable !== undefined ? { unavailable: o.unavailable } : {}),
+        },
+      }),
 });
+
+/** An error a read meets: one of its own, or the tenant's connection gone. */
+const boom = () => Object.assign(new Error("a read that fails"), { code: "boom" });
+const lost = () => Object.assign(new Error("the connection is gone"), { code: "connection_lost" });
+/**
+ * The tenant's store, every statement `on` matches failing with `error` (by default those on the
+ * Artifacts' table: the reads of `affected_artifacts`), everything else as it is.
+ */
+function failing(
+  error: () => Error,
+  on: (sql: string) => boolean = (q) => q.includes(`${APP_SCHEMA}.artifacts `),
+): ServedTenant["store"] {
+  const wrap = (tx: object) =>
+    new Proxy(tx, {
+      get(x, k) {
+        const v = Reflect.get(x, k);
+        if (k === "query") {
+          return async (sql: string, params?: unknown) => {
+            if (on(sql)) throw error();
+            return (v as (q: string, p?: unknown) => unknown).call(x, sql, params);
+          };
+        }
+        return typeof v === "function" ? v.bind(x) : v;
+      },
+    });
+  return new Proxy(t.store, {
+    get(st, k) {
+      const v = Reflect.get(st, k);
+      if (k === "read" || k === "write") {
+        return (fn: (tx: object) => unknown, ...rest: unknown[]) =>
+          (v as (...a: unknown[]) => unknown).call(st, (tx: object) => fn(wrap(tx)), ...rest);
+      }
+      return typeof v === "function" ? v.bind(st) : v;
+    },
+  });
+}
 
 let tasks = 0;
 const ctx = (task?: string) => ({
@@ -242,6 +290,34 @@ describe("slots.remove", () => {
     },
     T,
   );
+
+  it(
+    "a read of the list that fails, the connection lost included: removed all the same, no list, logged",
+    async () => {
+      for (const [slot, error, code] of [
+        ["lawn", boom, "boom"],
+        ["pond", lost, "connection_lost"],
+      ] as const) {
+        const r0 = (await schemaDraft(t.store, ctx(), {
+          document: { slot, base_version: null, timezone: "UTC", tables: [PLANTS] },
+        } as never)) as unknown as { slot_id: string };
+        await artifact(slot, "Beds", { q: "SELECT kind AS x FROM plants" });
+        warned.length = 0;
+        const r = await op(
+          "slots.remove",
+          { slot_id: r0.slot_id },
+          { tenant: served({ store: failing(error) }) },
+        );
+        expect(r).toMatchObject({ name: slot });
+        expect(r).not.toHaveProperty("affected_artifacts");
+        expect(warned).toContainEqual({
+          event: "affected_artifacts_unlisted",
+          fields: { operation: "slots.remove", reason: "failed", code },
+        });
+      }
+    },
+    T,
+  );
 });
 
 describe("schema_draft", () => {
@@ -360,6 +436,34 @@ describe("schema_draft", () => {
       );
       expect(r).not.toHaveProperty("affected_artifacts");
       expect(warned.filter((w) => w.event === "affected_artifacts_unlisted")).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a read of the list that fails: the receipt all the same, no list, logged",
+    async () => {
+      await schemaDraft(t.store, ctx(), {
+        document: { slot: "receipts", base_version: null, timezone: "UTC", tables: [SPEND] },
+      } as never);
+      await artifact("receipts", "Days", { q: "SELECT day AS x FROM spend" });
+      const doc = await changing("receipts", "spend", (sp) => {
+        sp.fields = sp.fields.filter((f: Loose) => f.name !== "day");
+        sp.drop_fields = ["day"];
+        return sp;
+      });
+      warned.length = 0;
+      const r = await op(
+        "schema_draft",
+        { document: doc },
+        { task: "drop-note", tenant: served({ store: failing(boom) }) },
+      );
+      expect(r.outcome).toBeDefined();
+      expect(r).not.toHaveProperty("affected_artifacts");
+      expect(warned).toContainEqual({
+        event: "affected_artifacts_unlisted",
+        fields: { operation: "schema_draft", reason: "failed", code: "boom" },
+      });
     },
     T,
   );
@@ -535,6 +639,189 @@ describe("a privacy deletion's preview and receipt (12-artifacts/04-lifecycle §
       expect((e as ContractError).code).toBe("preview_outdated");
       expect(detail.confirm).toMatch(/^dc_/);
       expect((detail.preview.affected_artifacts as Loose[]).map((x) => x.id)).toEqual(n.ids);
+    },
+    T,
+  );
+
+  it(
+    "after the confirmation commits, a read of the list that fails or meets the connection gone: the receipt all the same, no list, logged; sent again, the list",
+    async () => {
+      for (const [name, error, code] of [
+        ["almanac", boom, "boom"],
+        ["logbook", lost, "connection_lost"],
+      ] as const) {
+        const n = await notebook(name);
+        const preview = await op("deletion_preview", { kind: "privacy", sources: [n.source] });
+        warned.length = 0;
+        const task = `forget-${name}`;
+        const r = await op(
+          "delete",
+          { confirm: preview.confirm },
+          { task, tenant: served({ store: failing(error) }) },
+        );
+        expect(r.replayed).not.toBe(true);
+        expect(r).not.toHaveProperty("affected_artifacts");
+        expect(warned).toContainEqual({
+          event: "affected_artifacts_unlisted",
+          fields: { operation: "delete", reason: "failed", code },
+        });
+        expect(warned.map((w) => w.event)).not.toContain("tenant_connection_lost");
+        // It was carried out: sent again, the receipt replayed, the list read at the resend.
+        const again = await op("delete", { confirm: preview.confirm }, { task });
+        expect(again.replayed).toBe(true);
+        expect(ids(again)).toEqual(n.ids);
+      }
+    },
+    T,
+  );
+
+  it(
+    "a preview, by its sources or by its handle, whose list fails to be read: the preview all the same, logged",
+    async () => {
+      const n = await notebook("scrapbook");
+      warned.length = 0;
+      const bySources = await op(
+        "deletion_preview",
+        { kind: "privacy", sources: [n.source] },
+        { tenant: served({ store: failing(lost) }) },
+      );
+      expect(bySources.confirm).toMatch(/^dc_/);
+      expect(bySources).not.toHaveProperty("affected_artifacts");
+      const byHandle = await op(
+        "deletion_preview",
+        { confirm: bySources.confirm },
+        { tenant: served({ store: failing(boom) }) },
+      );
+      expect(byHandle.confirm).toBe(bySources.confirm);
+      expect(byHandle).not.toHaveProperty("affected_artifacts");
+      expect(warned.filter((w) => w.event === "affected_artifacts_unlisted")).toEqual([
+        {
+          event: "affected_artifacts_unlisted",
+          fields: { operation: "deletion_preview", reason: "failed", code: "connection_lost" },
+        },
+        {
+          event: "affected_artifacts_unlisted",
+          fields: { operation: "deletion_preview", reason: "failed", code: "boom" },
+        },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "preview_outdated on a preview by its handle: the new preview lists the Artifacts; its list failing, the new handle kept",
+    async () => {
+      const n = await notebook("sketchbook");
+      const preview = await op("deletion_preview", { kind: "privacy", sources: [n.source] });
+      const rewrite = (text: string, ver: string) =>
+        op("write", {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "the page says something else now" }],
+          ops: [
+            {
+              table: `${n.name}.${n.name}_pages`,
+              intent: "update",
+              row: n.row,
+              ver,
+              set: { text },
+            },
+          ],
+        });
+      const w = await rewrite("plain", n.ver);
+      const e = await op("deletion_preview", { confirm: preview.confirm }).catch((x: unknown) => x);
+      expect((e as ContractError).code).toBe("preview_outdated");
+      const d = (e as ContractError).detail as Loose;
+      expect(d.confirm).toMatch(/^dc_/);
+      expect((d.preview.affected_artifacts as Loose[]).map((x) => x.id)).toEqual(n.ids);
+      // Outdated again, its list failing to be read: the new preview and handle all the same.
+      await rewrite("plainer", (w.ops[0] as { ver: string }).ver);
+      warned.length = 0;
+      const f = await op(
+        "deletion_preview",
+        { confirm: d.confirm },
+        { tenant: served({ store: failing(boom) }) },
+      ).catch((x: unknown) => x);
+      expect((f as ContractError).code).toBe("preview_outdated");
+      const fd = (f as ContractError).detail as Loose;
+      expect(fd.confirm).toMatch(/^dc_/);
+      expect(fd.confirm).not.toBe(d.confirm);
+      expect(fd.preview).toBeDefined();
+      expect(fd.preview).not.toHaveProperty("affected_artifacts");
+      expect(warned).toContainEqual({
+        event: "affected_artifacts_unlisted",
+        fields: { operation: "deletion_preview", reason: "failed", code: "boom" },
+      });
+    },
+    T,
+  );
+
+  it(
+    "the storage starting, of no format, not opened: the preview and the deletion without the list, the reason logged",
+    async () => {
+      for (const [name, o, reason] of [
+        ["daybook", { starting: true }, "starting"],
+        ["casebook", { unavailable: "no_format" }, "no_format"],
+        ["notepad", { unavailable: "unopened" }, "unopened"],
+      ] as const) {
+        const n = await notebook(name);
+        warned.length = 0;
+        const preview = await op(
+          "deletion_preview",
+          { kind: "privacy", sources: [n.source] },
+          { tenant: served(o) },
+        );
+        expect(preview).not.toHaveProperty("affected_artifacts");
+        const task = `forget-${name}`;
+        const r = await op("delete", { confirm: preview.confirm }, { task, tenant: served(o) });
+        expect(r).not.toHaveProperty("affected_artifacts");
+        expect(r.replayed).not.toBe(true);
+        expect(warned.filter((w) => w.event === "affected_artifacts_unlisted")).toEqual([
+          {
+            event: "affected_artifacts_unlisted",
+            fields: { operation: "deletion_preview", reason },
+          },
+          { event: "affected_artifacts_unlisted", fields: { operation: "delete", reason } },
+        ]);
+        // Carried out: sent again, replayed.
+        expect((await op("delete", { confirm: preview.confirm }, { task })).replayed).toBe(true);
+      }
+    },
+    T,
+  );
+});
+
+// What runOperation reads for the answer after the operation's write returned is read on a write
+// committed: a connection lost there is no `busy` ("certainly committed nothing", 04-contract §13).
+describe("a read for the answer after the write committed", () => {
+  it(
+    "the connection lost on it: internal (it may have taken effect), not unavailable; the write kept",
+    async () => {
+      const real = localServedTenant(t, await Credentials.load(join(root, "home")));
+      const issued = (await runOperation({
+        tenant: real,
+        cursors: keys,
+        operation: "connections.issue",
+        call: { ctx: ctx(), params: { name: "desk" }, scopes: [] },
+        warn: () => {},
+      })) as Loose;
+      warned.length = 0;
+      const e = await runOperation({
+        tenant: {
+          ...real,
+          store: failing(lost, (q) => q.includes("FROM slots WHERE frozen_by IS NULL")),
+        },
+        cursors: keys,
+        operation: "connections.update",
+        call: { ctx: ctx(), params: { id: issued.id, name: "desk-2" }, scopes: [] },
+        warn: (event, fields) => warned.push({ event, fields }),
+      }).catch((x: unknown) => x);
+      expect((e as ContractError).code).toBe("internal");
+      expect(warned).toContainEqual({
+        event: "tenant_connection_lost",
+        fields: { tenant: t.tenant, code: "connection_lost", after: "effect" },
+      });
+      const listed = (await op("connections.list", {})) as Loose;
+      expect(listed.connections.map((c: Loose) => c.name)).toContain("desk-2");
     },
     T,
   );

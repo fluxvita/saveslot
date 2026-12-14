@@ -562,9 +562,13 @@ export async function runOperation(o: {
   // Whether the operation itself is done (a write committed): what follows only reads for the answer.
   let done = false;
   // What it did to the log (log/effect.ts), told once it is answered: kept from the kernel's
-  // result before that is turned into the contract's.
+  // result before that is turned into the contract's. The kernel's write has returned, so it is
+  // committed: done from here, before anything read for the answer (the Artifacts a deletion
+  // affects, a connection's slot names), so that a connection lost on such a read is not answered
+  // as if nothing was committed.
   let effect: CallEffect | undefined;
   const noted = <T>(r: T): T => {
+    done = true;
     effect = effectOf(r);
     return r;
   };
