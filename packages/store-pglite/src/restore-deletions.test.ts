@@ -33,7 +33,9 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { queryInTx } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { rowVer, versionOps } from "../../kernel/src/store/version-ops.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -240,6 +242,68 @@ const lunches = async (store: TenantStore) =>
 async function replaysTheSame(store: TenantStore) {
   await scratch.reset();
   expect((await reconcileLog({ live: store, scratch: scratch.store })).mismatches).toEqual([]);
+  // The timeless tables' `last_ver`, by which `query` pages them in SQL, is each row's `ver` on
+  // the restored tenant and on the log replayed; and every page of `query` pushed down is the
+  // whole read's there.
+  await lastVerAgrees(store);
+  await lastVerAgrees(scratch.store);
+  for (const table of ["lunches", "people"]) await pagesAgree(store, table);
+}
+
+/** `last_ver` against `rowVer` on every row of the business tables that have it. */
+async function lastVerAgrees(store: TenantStore) {
+  const tables = await store.read(async (tx) =>
+    (
+      await tx.query<{ t: string }>(
+        `SELECT table_name AS t FROM information_schema.columns
+           WHERE table_schema = 'public' AND column_name = 'last_ver' AND table_name LIKE 't\\_%'
+           ORDER BY 1`,
+      )
+    ).rows.map((x) => x.t),
+  );
+  expect(tables.length).toBeGreaterThan(0);
+  for (const t of tables) {
+    const r = await store.read((tx) =>
+      tx.query<{ row_id: string; last_ver: string | null; ver: string | null }>(
+        `SELECT b.row_id, b.last_ver::text AS last_ver,
+           (SELECT ${rowVer("v", t, "b.row_id")} FROM "${t}__ver" v
+             WHERE v.row_id = b.row_id AND ${versionOps("v", t).where})::text AS ver
+         FROM "${t}" b ORDER BY b.row_id`,
+      ),
+    );
+    for (const x of r.rows)
+      expect({ t, row: x.row_id, last_ver: x.last_ver }).toEqual({
+        t,
+        row: x.row_id,
+        last_ver: x.ver,
+      });
+  }
+}
+
+/** Every page of `query` on `table`, pushed down and whole, the same, a row at a time. */
+async function pagesAgree(store: TenantStore, table: string) {
+  let position: string | undefined;
+  for (let i = 0; i < 50; i++) {
+    const input = (full: boolean) => ({
+      actor: USER as never,
+      task: null,
+      now: LATER,
+      visibility: { kind: "all" } as const,
+      params: {
+        table,
+        include_revoked: true,
+        limit: 1,
+        ...(position !== undefined ? { position } : {}),
+      },
+      read: "rd_0000000000000000" as never,
+      ...(full ? { full: true as const } : {}),
+    });
+    const pushed = await store.read((tx) => queryInTx(tx, input(false)));
+    const full = await store.read((tx) => queryInTx(tx, input(true)));
+    expect({ table, page: i, ...pushed }).toEqual({ table, page: i, ...full });
+    position = pushed.result.next_position;
+    if (position === undefined) break;
+  }
 }
 
 /** The next opening of the restored tenant reconciles quietly: nothing corrected, no restore. */

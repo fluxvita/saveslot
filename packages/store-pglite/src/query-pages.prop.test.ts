@@ -1121,13 +1121,12 @@ describe("query's two paths and its pages", () => {
             });
             const table = params["table"] as string;
             const during = params["valid_during"] !== undefined;
-            // Pushed down, by the statements sent: every later page but those of timeless tables
-            // (`notes`) and of state tables over an interval with an order asked for (an event
-            // table's interval is a condition like any other); never here a schema switch or a
-            // deletion, nor more rows changed than the limit.
+            // Pushed down, by the statements sent: every later page but those of state tables over
+            // an interval with an order asked for (an event table's interval is a condition like
+            // any other; a timeless table's, `notes`, is ordered by its `last_ver`); never here a
+            // schema switch or a deletion, nor more rows changed than the limit.
             const state = table === "budgets" || table === "marks";
-            const pushable =
-              table !== "notes" && !(state && during && params["order"] !== undefined);
+            const pushable = !(state && during && params["order"] !== undefined);
             expect({ params, page: pages.length, path }).toEqual({
               params,
               page: pages.length,
