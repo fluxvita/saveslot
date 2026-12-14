@@ -2882,10 +2882,12 @@ async function writeIn(
           },
         );
       }
-      // So is one, a write or a revoke, on a row an operation of which a deletion's replay judged
-      // again, whatever the outcome of the deletions it missed: judging reads the state it saw, the
-      // current one where it finds no-ops, and the operations after its version from the records as
-      // written, not as re-judged. The deletions named are every one whose events list the row.
+      // So is one, a write or a revoke, on a row read as written an operation of which a deletion's
+      // replay judged again, whatever the outcome of the deletions it missed: judging reads the
+      // state it saw, the current one where it finds no-ops, and the operations after its version
+      // from the records as written, not as re-judged. On a row judged on the pending deletions'
+      // replay the records are the replay's, and none stands otherwise. The deletions named are
+      // every one whose events list the row.
       const listed = [
         ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
       ];
