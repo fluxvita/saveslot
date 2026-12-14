@@ -3370,6 +3370,17 @@ function detailGuide(x: R): Line[] {
   if (x["code"] === "ref_wrong_table") {
     lines.push(t`    it names a row of another table than the one the field refers to`);
   }
+  // A provider's name the deployment does not configure (02 «The provider of linked tables»): the
+  // names it does, the service's own outside the boundary.
+  if (x["code"] === "link_provider_unknown") {
+    const names = arr(x["providers"]);
+    lines.push(
+      t`    no provider of linked tables by this name here; this saveslot's: ${join(
+        names.map((n) => [codeIn(n, PROVIDERS)]),
+        t`, `,
+      )}. Copy each table's link exactly as channel_tables gives it.`,
+    );
+  }
   const path = String(x["path"] ?? "");
   if (x["code"] === "key_not_applicable" && /^tables\/[0-9]+\/fields\/[0-9]+\/type$/.test(path)) {
     lines.push(t`    a derived table's fields take their types from the rule: leave type out`);
@@ -3724,11 +3735,11 @@ function ownNext(error: R): Part[] | undefined {
         return t`The data is being restored and cannot be reached for now; try again later.`;
       case "importing":
         return t`The data is being imported and cannot be reached for now; try again later.`;
-      // The provider of linked tables (02 «The provider of linked tables»): not configured and too
-      // old are not retried; not reached may be. Not configured is also what a draft naming a
-      // provider by a wrong name gets, so its text holds for both.
+      // The provider of linked tables (02 «The provider of linked tables»): none configured and too
+      // old are the deployment's to fix, not retried; not reached may be. A draft naming a provider
+      // by a wrong name is link_provider_unknown, a detail of validation_failed.
       case "linked_not_configured":
-        return t`No provider of linked tables by the name given is configured on this saveslot. In a draft, copy each table's link exactly as channel_tables gives it; trying again unchanged does not help.`;
+        return t`This saveslot has no provider of linked tables configured, so linked tables cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set up.`;
       case "linked_unsupported":
         return t`The provider of linked tables does not support this call. Trying again does not help: tell the user it is for whoever runs this saveslot to update.`;
       case "linked_unreachable":
