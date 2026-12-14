@@ -151,11 +151,25 @@ writeFileSync(join(VIEWER_FILES, "assets", "index-Ab12Cd34.js"), "export {};\n")
 writeFileSync(join(VIEWER_FILES, ".hidden"), "never served");
 // A file of the build not named with a hash, though its name looks like one: never cached for long.
 writeFileSync(join(VIEWER_FILES, "assets", "chart-renderer.js"), "export {};\n");
+writeFileSync(join(VIEWER_FILES, "assets", "index-Cc11Dd22.css"), "body{}\n");
+writeFileSync(
+  join(VIEWER_FILES, "assets", "logo-Ee33Ff44.svg"),
+  "<svg xmlns='http://www.w3.org/2000/svg'/>\n",
+);
 // The build's manifest: only what it lists is hashed.
 mkdirSync(join(VIEWER_FILES, ".vite"), { recursive: true });
 writeFileSync(
   join(VIEWER_FILES, ".vite", "manifest.json"),
-  JSON.stringify({ "index.html": { file: "assets/index-Ab12Cd34.js", isEntry: true } }),
+  JSON.stringify({
+    "index.html": {
+      file: "assets/index-Ab12Cd34.js",
+      isEntry: true,
+      css: ["assets/index-Cc11Dd22.css"],
+      assets: ["assets/logo-Ee33Ff44.svg"],
+    },
+    // The entry page named as a chunk's file: never cached for long all the same.
+    "page.html": { file: "index.html" },
+  }),
 );
 // A link out of the files, to a file beside them.
 writeFileSync(join(root, "outside.js"), "a secret\n");
@@ -597,7 +611,7 @@ describe("the web viewer's routes, server mode", () => {
           })
         ).status,
       ).toBe(421);
-      // Two Host headers, either order: 400.
+      // Two Host headers, either order, their names in any case: 400; not on the probes.
       for (const [a, b] of [
         [VIEWER_HOST, SERVICE_HOST],
         [SERVICE_HOST, VIEWER_HOST],
@@ -608,7 +622,42 @@ describe("the web viewer's routes, server mode", () => {
             `GET /web/session HTTP/1.1\r\nHost: ${a}\r\nHost: ${b}\r\nConnection: close\r\n\r\n`,
           ),
         ).toBe(400);
+        expect(
+          await raw(
+            s,
+            `GET /web/session HTTP/1.1\r\nHost: ${a}\r\nhOST: ${b}\r\nConnection: close\r\n\r\n`,
+          ),
+        ).toBe(400);
       }
+      for (const path of ["/health", "/ready"]) {
+        expect(
+          await raw(
+            s,
+            `GET ${path} HTTP/1.1\r\nHost: ${VIEWER_HOST}\r\nHost: ${SERVICE_HOST}\r\nConnection: close\r\n\r\n`,
+          ),
+          path,
+        ).toBe(200);
+      }
+      // By another method: not a probe (they answer GET only), yet never refused for two Hosts.
+      for (const path of ["/health", "/ready"]) {
+        expect(
+          await raw(
+            s,
+            `HEAD ${path} HTTP/1.1\r\nHost: ${VIEWER_HOST}\r\nHost: ${SERVICE_HOST}\r\nConnection: close\r\n\r\n`,
+          ),
+          path,
+        ).toBe(404);
+      }
+      // A Host with a trailing dot is neither origin, as written.
+      expect(
+        (
+          await send(s, {
+            path: "/web/session",
+            host: `${VIEWER_HOST}.`,
+            headers: { cookie: w.cookie },
+          })
+        ).status,
+      ).toBe(421);
       for (const path of ["/health", "/ready"])
         expect((await send(s, { path, host: "elsewhere.example" })).status, path).toBe(200);
       // X-Forwarded-Host names the other origin: not read.
@@ -694,6 +743,18 @@ describe("the web viewer's routes, server mode", () => {
         "text/javascript; charset=utf-8",
         "public, max-age=31536000, immutable",
       ]);
+      // The manifest's css and assets: hashed too.
+      for (const [path, type] of [
+        ["/assets/index-Cc11Dd22.css", "text/css; charset=utf-8"],
+        ["/assets/logo-Ee33Ff44.svg", "image/svg+xml"],
+      ] as const) {
+        const r = await viewer(path);
+        expect([r.status, r.headers["content-type"], r.headers["cache-control"]], path).toEqual([
+          200,
+          type,
+          "public, max-age=31536000, immutable",
+        ]);
+      }
       // A name that only looks hashed: not in the manifest, so not cached for long.
       const plain = await viewer("/assets/chart-renderer.js");
       expect([plain.status, plain.headers["cache-control"]]).toEqual([200, "no-cache"]);
@@ -900,7 +961,8 @@ describe("the web viewer off", () => {
       await initControlPlane(store);
       await initOAuthTables(store);
       await initLocalAccounts(store);
-      const cfg = config();
+      // Its own Artifact address: the deployment's front end, the viewer off.
+      const cfg = config({ artifactUrl: "https://app.saveslot.example/a/{id}" });
       await CursorKeys.createFile(cfg.handleKeyFile);
       const s = tmp.track(
         "a server",
@@ -927,6 +989,34 @@ describe("the web viewer off", () => {
         expect(
           (await send(s, { path: `/oauth/web?code_challenge=${pkce().challenge}` })).status,
         ).toBe(404);
+        // Two Host headers: not looked at either, as before.
+        expect(
+          await raw(
+            s,
+            `GET /health HTTP/1.1\r\nHost: ${SERVICE_HOST}\r\nHost: ${VIEWER_HOST}\r\nConnection: close\r\n\r\n`,
+          ),
+        ).toBe(200);
+        expect(
+          await raw(
+            s,
+            `GET /v1/slots HTTP/1.1\r\nHost: ${SERVICE_HOST}\r\nHost: ${VIEWER_HOST}\r\nConnection: close\r\n\r\n`,
+          ),
+        ).toBe(401);
+        // The Artifact address is one of the settings every process shares, the viewer off too.
+        const recorded = await store.read(
+          async (tx) =>
+            (
+              await tx.query<{ value: string }>(
+                "SELECT value FROM control_meta WHERE key = 'config_fingerprint'",
+              )
+            ).rows[0]?.value,
+        );
+        const items = (JSON.parse(recorded as string) as { items: Record<string, string> }).items;
+        const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+        expect([items["artifact_url"], items["web"]]).toEqual([
+          sha("https://app.saveslot.example/a/{id}"),
+          sha("off"),
+        ]);
       } finally {
         await s.close();
       }
