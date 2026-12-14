@@ -83,13 +83,14 @@ export interface DeletionRow {
    */
   readonly clearedLater?: boolean;
   /**
-   * A restatement an earlier deletion confirmation or cancellation gave on this row was cleared by
-   * a tombstone later in the log than this event, on a row with a contribution block cleared ahead
-   * (./apply.ts `clearedLater`, `stale`): only in a replay from empty storage. The judgement that
-   * restatement gave is missing until this event restates the item, so the row before this event
-   * is not the row the event first met, and what compares the row before with the row after is not
-   * looked at: a row touched and not listed may change, and a piece outside the stretches listed
-   * may. The stretches its result lists, its gaps and its outcome are held as ever.
+   * A contribution block of this row's writes is cleared ahead, by a tombstone later in the log
+   * than this event or as an import's placeholder, and no deletion confirmed after this event
+   * touches the row (./apply.ts `clearedLater`, `stale`): only in a replay from empty storage or an
+   * import. That item is absent before this event, and so is what the row rested on it for, which
+   * after this event another item may take over, so the row before this event is not the row the
+   * event first met, and what compares the row before with the row after is not looked at: a row
+   * touched and not listed may change, and a piece outside the stretches listed may. The stretches
+   * its result lists, its gaps and its outcome are held as ever.
    */
   readonly staleBefore?: boolean;
   /**

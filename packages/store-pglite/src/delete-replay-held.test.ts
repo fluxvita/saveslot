@@ -3,7 +3,9 @@
 // result block a deletion event gives a row is changed in the live log (a value it gives with its
 // sources; on a state table, its gaps; else its outcome, said deleted), and the replay must stop at
 // that event where the row is held, and must not where it is relaxed (a later deletion settles it
-// again). Without the change, every case replays to the live tables. Fictional names.
+// again; or the result was dropped on a row with a contribution block cleared ahead, which is not
+// held to staying as it is, case (2)). Without the change, every case replays to the live tables.
+// Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -269,11 +271,14 @@ const cases: Record<string, Case> = {
     },
     deletes: [["V1"]],
     exec: [0],
-    // The first level, though blocks of the row are cleared ahead (all in the deletion's own
-    // positions): without its result the row is touched and not listed, and does change.
+    // Blocks of the row are cleared ahead (all in the deletion's own positions): case (2), held to
+    // the stretches its result lists, its gaps and its outcome, so a value changed there stops the
+    // replay; not to the row touched and not listed staying as it is, so a result dropped does not
+    // (the row before the confirmation is not the one it first met). The tables compared after a
+    // replay are what catches the dropped result.
     tampers: [
       [0, A, "held"],
-      [0, A, "held", "drop"],
+      [0, A, "relaxed", "drop"],
     ],
   },
   "a write-back's blocks in the deletion's own positions": {
@@ -282,9 +287,10 @@ const cases: Record<string, Case> = {
     },
     deletes: [["U0"]],
     exec: [0],
+    // As above: case (2), the dropped result not seen at the event.
     tampers: [
       [0, L, "held"],
-      [0, L, "held", "drop"],
+      [0, L, "relaxed", "drop"],
     ],
   },
   // The second level: at the later deletion, the earlier one's restatement on the row is cleared
