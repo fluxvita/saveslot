@@ -139,11 +139,11 @@ function rowCells(state: RowState): Cells {
 }
 
 /**
- * A state table's cells as `stateCells` gives them, each as `[field, from, to, what]`, `what`
+ * A state table's cells as `stateCells` gives them, each as `[field, from, to, what, value]`, `what`
  * saying what the cell holds by its giver only: `value <giver>`, `no_value <giver>` (empty, given so
  * by a no-value item), `empty` (no giver), `gap <revoke>` (the `existence` cell). The form the
- * version table's open cells are read in (`src_*`, `no_value`), to tell whether a state read from
- * the records gives the cells stored.
+ * version table's open cells are read in (`src_*`, `no_value`), and `value` a value cell's value as
+ * JSON, to tell whether a state read from the records gives the cells stored.
  */
 export function stateCellsByGiver(state: RowState): string[][] {
   const out: string[][] = [];
@@ -158,7 +158,13 @@ export function stateCellsByGiver(state: RowState): string[][] {
           : giver === undefined
             ? "empty"
             : `no_value ${giver}`;
-      out.push([f, from ?? "", to ?? "", what]);
+      out.push([
+        f,
+        from ?? "",
+        to ?? "",
+        what,
+        kind === "value" ? words.slice(1, -1).join(" ") : "",
+      ]);
     }
   }
   return out;

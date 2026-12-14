@@ -50,6 +50,7 @@ import {
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, internalDetailOf } from "../apply/index.ts";
+import { decodeStored } from "../apply/rebuild.ts";
 import { slotVersions, versionAt } from "../apply/shapes.ts";
 import { lastRead, type ReadBuffer } from "../audit/index.ts";
 import { sameValue } from "../delta/index.ts";
@@ -1482,43 +1483,84 @@ async function existenceAsStored(
 const columnText = (col: string, instant: boolean) =>
   instant ? `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` : `${col}::text`;
 
-/** Cells as `[field, from, to, what]`, sorted, the adjacent ones holding the same joined. */
-function joinedCells(cells: readonly (readonly string[])[]): string[] {
-  const sorted = [...cells].sort((a, b) =>
-    a[0] !== b[0]
-      ? (a[0] as string) < (b[0] as string)
-        ? -1
-        : 1
-      : a[1] === b[1]
-        ? 0
-        : (a[1] as string) < (b[1] as string)
-          ? -1
-          : 1,
-  );
-  const out: string[][] = [];
-  for (const c of sorted) {
-    const last = out.at(-1);
-    if (last !== undefined && last[0] === c[0] && last[3] === c[3] && last[2] === c[1])
-      last[2] = c[2] as string;
-    else out.push([...c]);
+/** What of a write the stored check reads: its stretch (`""` an open end), and the fields it gives. */
+interface StoredScope {
+  readonly verTable: string;
+  readonly instant: boolean;
+  readonly param: string;
+  readonly from: string;
+  readonly to: string;
+  /** The fields the write gives; `all` for a revoke or an undo, which meet every unit. */
+  readonly fields: readonly string[] | "all";
+}
+
+/**
+ * Of cells `[field, from, to, what, value]`, what a write with `scope` reads of them, cut to its
+ * stretch: of a field it gives, where it has a value and which; of a field defining "has a value"
+ * (`valued`), where it has one; of existence, its gaps; with no field defining it, where any field
+ * has a value (`*any`). Overlapping and adjacent stretches holding the same, joined.
+ */
+function readCells(
+  cells: readonly (readonly string[])[],
+  scope: StoredScope,
+  valued: readonly string[],
+): string[] {
+  const parts = new Map<string, [string, string][]>();
+  const add = (f: string, what: string, lo: string, hi: string) => {
+    const k = JSON.stringify([f, what]);
+    parts.set(k, [...(parts.get(k) ?? []), [lo, hi]]);
+  };
+  for (const [f, from, to, what, value] of cells as [string, string, string, string, string][]) {
+    const lo = scope.from === "" ? from : from === "" || from < scope.from ? scope.from : from;
+    const hi = scope.to === "" ? to : to === "" || to > scope.to ? scope.to : to;
+    if (lo !== "" && hi !== "" && lo >= hi) continue;
+    const has = what.startsWith("value ");
+    // A field without a value there, empty or with no cell at all, is left out alike: only where
+    // it has one counts.
+    if (f === "existence") add(f, "gap", lo, hi);
+    else if (!has) continue;
+    else if (scope.fields === "all" || scope.fields.includes(f)) add(f, `value ${value}`, lo, hi);
+    else if (valued.includes(f)) add(f, "value", lo, hi);
+    if (valued.length === 0 && has && f !== "existence") add("*any", "value", lo, hi);
   }
-  return out.map((c) => JSON.stringify(c));
+  // `""` is an open end: before every point as a start, after every point as an end.
+  const startsBefore = (a: string, b: string) => (a === "" ? b !== "" : b !== "" && a < b);
+  const endsBefore = (a: string, b: string) => (a === "" ? false : b === "" || a < b);
+  const out: string[] = [];
+  for (const [k, xs] of [...parts.entries()].sort()) {
+    xs.sort((a, b) => (a[0] === b[0] ? 0 : startsBefore(a[0], b[0]) ? -1 : 1));
+    const joined: [string, string][] = [];
+    for (const [lo, hi] of xs) {
+      const last = joined.at(-1);
+      if (last !== undefined && !endsBefore(last[1], lo)) {
+        if (endsBefore(last[1], hi)) last[1] = hi;
+      } else joined.push([lo, hi]);
+    }
+    const [f, what] = JSON.parse(k) as [string, string];
+    for (const [lo, hi] of joined) out.push(JSON.stringify([f, lo, hi, what]));
+  }
+  return out;
 }
 
 /**
  * An entity of a state table a carried-out deletion touched, read as written (its existence items'
- * statuses as stored): the cells its state gives, by field, stretch and giver, are those the
- * version table holds open for it. Where they differ (a deletion restated an interval, or a value
- * another source still gives the row as written no longer holds), the write is not judged:
- * `not_implemented` (`executed_deletion_on_row`), read as written being what this version has, and
- * across an execution an answer may only become more conservative (07-scope-v1 §3.4).
+ * statuses as stored): what the write reads of it, over its stretch, is what the version table
+ * holds open for it. That is the value of each field the write gives (whether it is a no-op, what a
+ * candidate's receipt says), whether each field defining "has a value" has one (the check of
+ * intervals without a value, 05-time, and where `apply` gives a field a cell at all,
+ * apply/settle.ts), and existence's gaps; a write with no end given reads to the end of time, its
+ * default end resolved on the state. The conflict criterion reads the log after the version seen,
+ * not the cells, and the version seen is read from the version table. Where what it reads differs
+ * (the deletion's replay put another value in effect, or another source still gives a value the
+ * erased words gave), the write is not judged: `not_implemented` (`executed_deletion_on_row`),
+ * read as written being what this version has, and across an execution an answer may only become
+ * more conservative (07-scope-v1 §3.4).
  */
 async function asStored(
   tx: ReadTx,
   work: RowWork,
-  verTable: string,
-  instant: boolean,
-  param: string,
+  table: CompiledBaseTable,
+  scope: StoredScope,
 ): Promise<void> {
   if (!work.state.isState || work.events.length === 0) return;
   if (
@@ -1529,41 +1571,44 @@ async function asStored(
   )
     return;
   const id = ("row" in work.ctx.target ? work.ctx.target.row : work.ctx.target.entity) as string;
-  const stored = await tx.query<{
-    field_id: string;
-    valid_from: string | null;
-    valid_to: string | null;
-    src_event: unknown;
-    src_field: string | null;
-    src_k: number | null;
-    no_value: boolean | null;
-  }>(
-    `SELECT field_id, ${columnText("valid_from", instant)} AS valid_from,
-       ${columnText("valid_to", instant)} AS valid_to, src_event, src_field, src_k, no_value
-     FROM "${verTable}" WHERE row_id = $1 AND rec_to IS NULL`,
+  const stored = await tx.query<Record<string, unknown>>(
+    `SELECT *, ${columnText("valid_from", scope.instant)} AS valid_from_text,
+       ${columnText("valid_to", scope.instant)} AS valid_to_text
+     FROM "${scope.verTable}" WHERE row_id = $1 AND rec_to IS NULL`,
     [id],
   );
-  const held = joinedCells(
-    stored.rows.map((c) => {
-      const giver =
-        c.src_event === null ? undefined : `${Number(c.src_event)}/${c.src_field}/${c.src_k}`;
-      const what =
-        c.field_id === "existence"
-          ? `gap ${giver}`
-          : giver === undefined
-            ? "empty"
-            : c.no_value === true
-              ? `no_value ${giver}`
-              : `value ${giver}`;
-      return [c.field_id, c.valid_from ?? "", c.valid_to ?? "", what];
-    }),
-  );
-  const read = joinedCells(stateCellsByGiver(work.state));
-  if (JSON.stringify(held) === JSON.stringify(read)) return;
+  const fieldOf = new Map(table.fields.map((f) => [f.id as string, f]));
+  const held = stored.rows.map((c) => {
+    const field = c["field_id"] as string;
+    const f = fieldOf.get(field);
+    const valued = field !== "existence" && c["src_event"] !== null && c["no_value"] !== true;
+    return [
+      field,
+      (c["valid_from_text"] as string | null) ?? "",
+      (c["valid_to_text"] as string | null) ?? "",
+      valued ? "value " : "none",
+      valued && f !== undefined
+        ? JSON.stringify(decodeStored(f, [c[`f_${f.id}`], c[`f_${f.id}__zone`]]))
+        : "",
+    ];
+  });
+  const valued = work.state.table.valued as readonly string[];
+  const read = stateCellsByGiver(work.state).map(([f, from, to, what, value]) => [
+    f as string,
+    from as string,
+    to as string,
+    (what as string).startsWith("value ") ? "value " : "none",
+    value as string,
+  ]);
+  if (
+    JSON.stringify(readCells(held, scope, valued)) ===
+    JSON.stringify(readCells(read, scope, valued))
+  )
+    return;
   throw new WriteError(
     "internal",
-    "a write to an entity a carried-out deletion touched, which read as written differs from its stored versions, is not implemented",
-    { reason: "not_implemented", kind: "executed_deletion_on_row", param },
+    "a write to an entity a carried-out deletion touched, which read as written differs from its stored versions where the write reads it, is not implemented",
+    { reason: "not_implemented", kind: "executed_deletion_on_row", param: scope.param },
   );
 }
 
@@ -2999,10 +3044,6 @@ async function writeIn(
     // row or entity. An undo does no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
     const judgesMissed =
       !isNew && !work.createdHere && external === undefined && o.kind !== "undo" && !seenCurrent;
-    // Once the version seen is settled (a request without a read still asked to read first), an
-    // entity a carried-out deletion touched is judged only where it reads as stored (`asStored`).
-    if (!isNew && !work.createdHere)
-      await asStored(tx, work, verTable, granularity === "instant", param);
     // A version seen before a deletion confirmation or cancellation that changed the row or entity,
     // one of whose deletions has been carried out: the state before such an event can no longer be
     // read where its record time was erased, and judging it as L after the execution is not in this
@@ -3042,10 +3083,20 @@ async function writeIn(
         ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
       ];
       if (listed.length > 0 && (await rejudgedOnRow(tx, id, work.state.records))) {
+        // Read as written because a deletion already carried out touched it: that kind.
+        const executed = await executedTouching(
+          tx,
+          work.events.map((e) => e.header.seq as number),
+        );
         throw new WriteError(
           "internal",
           "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
-          { reason: "not_implemented", param: `${param}/ver`, deletions: listed },
+          {
+            reason: "not_implemented",
+            ...(executed ? { kind: "executed_deletion_on_row" } : {}),
+            param: `${param}/ver`,
+            deletions: listed,
+          },
         );
       }
     }
@@ -3068,6 +3119,27 @@ async function writeIn(
           { reason: "not_implemented", param: `${param}/ver`, deletions: ids },
         );
       }
+    }
+    // Once the version seen is settled and the deletions missed are met (a request without a read
+    // still asked to read first, a missed deletion's own refusal first), an entity a carried-out
+    // deletion touched is judged only where what the write reads of it reads as stored.
+    if (!isNew && !work.createdHere) {
+      const v = o.valid;
+      const whole =
+        v === "corrected_span" || o.kind === "undo" || (v === undefined && o.kind === "revoke");
+      const nowPoint = String(granularity === "date" ? today : now);
+      await asStored(tx, work, table, {
+        verTable,
+        instant: granularity === "instant",
+        param,
+        from: whole
+          ? ""
+          : v === undefined || v.from.mode !== "given"
+            ? nowPoint
+            : String(v.from.value),
+        to: whole || v === undefined || v.to.mode !== "given" ? "" : String(v.to.value),
+        fields: o.kind === "write" ? Object.keys(o.fields ?? {}) : "all",
+      });
     }
     // What the op saw, as judging takes it (`seenOf`): with `ver` current, everything before it,
     // a corroboration that left the version as it was included. Its premises' covers are of this.
