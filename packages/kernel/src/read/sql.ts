@@ -23,6 +23,7 @@
 import type {
   CompiledBaseTable,
   CompiledLinkedTable,
+  CompiledSchema,
   FieldId,
   Instant,
   ItemId,
@@ -32,6 +33,7 @@ import type {
 import type { ReadEntry, ReadOrigin, ReadRow, ReadValid } from "../audit/index.ts";
 import {
   canonical,
+  FieldVisibilityNotImplemented,
   get,
   has,
   instantText,
@@ -39,6 +41,7 @@ import {
   keysOf,
   parseDateTime,
   rationalOf,
+  visibleTables,
 } from "../request/index.ts";
 import {
   checkSql,
@@ -58,7 +61,7 @@ import {
 } from "../rules/index.ts";
 import { type ReadTx, type SqlValue, sqlStateOf } from "../store/ports.ts";
 import { startOfDay, zonedText } from "../time/index.ts";
-import { formerVersions } from "./former.ts";
+import { formerVersions, switchedVersionAt } from "./former.ts";
 import { byDay, linkedWindow } from "./linked.ts";
 import { digest } from "./page.ts";
 import { checkRange, rangeOf } from "./rows.ts";
@@ -390,26 +393,39 @@ async function formerNamesOf(
     slots.map((s) => s.slot),
   );
   for (const s of slots) {
-    const tables: { name: string; table: TableId }[] = [];
-    const fields: { table: TableId; name: string; field: FieldId }[] = [];
-    const recent = per.get(s.slot) ?? [];
-    for (const old of recent) {
-      for (const ot of old.tables) {
-        const now = s.tables.find((t) => t.id === ot.id);
-        if (now === undefined) continue;
-        if (ot.name !== now.name) tables.push({ name: ot.name, table: now.id as TableId });
-        for (const of of ot.fields) {
-          const nf = (now.fields as readonly { id: string; name: string }[]).find(
-            (f) => f.id === of.id,
-          );
-          if (nf !== undefined && nf.name !== of.name)
-            fields.push({ table: now.id as TableId, name: of.name, field: of.id as FieldId });
-        }
-      }
-    }
-    if (tables.length > 0 || fields.length > 0) out.set(s.slot, { tables, fields });
+    const f = formerNamesFrom(s.tables, per.get(s.slot) ?? []);
+    if (f !== undefined) out.set(s.slot, f);
   }
   return out;
+}
+
+/**
+ * The names `tables` (a slot's tables at one version) had in `recent` (the versions before it, the
+ * latest first) and no longer have: undefined when none.
+ */
+function formerNamesFrom(
+  tables: SqlSlot["tables"],
+  recent: readonly CompiledSchema[],
+): NonNullable<SqlSlot["formerNames"]> | undefined {
+  const formerTables: { name: string; table: TableId }[] = [];
+  const fields: { table: TableId; name: string; field: FieldId }[] = [];
+  for (const old of recent) {
+    for (const ot of old.tables) {
+      const now = tables.find((t) => t.id === ot.id);
+      if (now === undefined) continue;
+      if (ot.name !== now.name) formerTables.push({ name: ot.name, table: now.id as TableId });
+      for (const of of ot.fields) {
+        const nf = (now.fields as readonly { id: string; name: string }[]).find(
+          (f) => f.id === of.id,
+        );
+        if (nf !== undefined && nf.name !== of.name)
+          fields.push({ table: now.id as TableId, name: of.name, field: of.id as FieldId });
+      }
+    }
+  }
+  return formerTables.length > 0 || fields.length > 0
+    ? { tables: formerTables, fields }
+    : undefined;
 }
 
 // --- the cells of a row -------------------------------------------------------------------------
@@ -943,6 +959,20 @@ export interface SqlNames {
     readonly table: TableId;
     readonly field: FieldId;
   }[];
+  /**
+   * The slots a table is named with by the slot's name (`slot_name.table_name`), each once, in
+   * order: such a name stops resolving once the slot is renamed (07-schema-evolution «How long an
+   * old name is still recognized»), where a bare table name does not.
+   */
+  readonly qualifiedSlots: readonly SlotId[];
+}
+
+/**
+ * The version `analyzeSqlInTx` was asked to bind a slot at is not one the slot was ever switched
+ * to (none of that number, a version above the current one, or a draft's that never took effect).
+ */
+export class UnknownVersion extends Error {
+  override readonly name = "UnknownVersion";
 }
 
 /**
@@ -955,21 +985,63 @@ export interface SqlNames {
  * The check is `sql`'s whole front end: names are resolved in the same pass that infers types, so
  * a statement whose types no longer agree is refused here too, as `sql` refuses it.
  * `paramCount`: how many positional parameters the caller will give, as `sql`'s `params`.
+ *
+ * `at`: the slot `at.slot` bound at its version `at.sv` instead of the current one (the base version
+ * of a schema draft, 12-artifacts/04-lifecycle §5): its tables, and the names they had in the last
+ * 10 versions retired before `at.sv`, counted as `sql` counts them back from the current version.
+ * The other visible slots are bound at their current version. A version the slot was never switched
+ * to: `UnknownVersion`. A slot not visible (removed, or out of range) is not bound at all, as `sql`.
  */
 export async function analyzeSqlInTx(
   tx: ReadTx,
-  input: { readonly sql: string; readonly paramCount: number; readonly visibility: Visibility },
+  input: {
+    readonly sql: string;
+    readonly paramCount: number;
+    readonly visibility: Visibility;
+    readonly at?: { readonly slot: SlotId; readonly sv: number };
+  },
 ): Promise<SqlNames> {
   const visible = await visibleSlots(tx, input.visibility);
-  const former = await formerNamesOf(tx, visible);
-  const slots: SqlSlot[] = visible.map((s) => ({
-    slot: s.slot,
-    name: s.name,
-    timezone: s.timezone,
-    sv: s.sv,
-    tables: s.tables,
-    ...(former.has(s.slot) ? { formerNames: former.get(s.slot) as FormerNames } : {}),
-  }));
+  const at = input.at;
+  const atSlot = at === undefined ? undefined : visible.find((s) => s.slot === at.slot);
+  let atVersion: { tables: SqlSlot["tables"]; formerNames?: FormerNames } | undefined;
+  if (at !== undefined && atSlot !== undefined) {
+    const version = await switchedVersionAt(tx, at.slot, at.sv);
+    if (version === undefined)
+      throw new UnknownVersion(`${at.slot} was never switched to version ${at.sv}`);
+    let tables: SqlSlot["tables"] | undefined;
+    try {
+      tables = visibleTables(input.visibility, at.slot, version.compiled.tables);
+    } catch (e) {
+      if (e instanceof FieldVisibilityNotImplemented) throw new ReadError("internal", e.message);
+      throw e;
+    }
+    const names = formerNamesFrom(tables ?? [], version.former);
+    atVersion = { tables: tables ?? [], ...(names !== undefined ? { formerNames: names } : {}) };
+  }
+  const former = await formerNamesOf(
+    tx,
+    visible.filter((s) => s !== atSlot),
+  );
+  const slots: SqlSlot[] = visible.map((s) =>
+    s === atSlot && at !== undefined && atVersion !== undefined
+      ? {
+          slot: s.slot,
+          name: s.name,
+          timezone: s.timezone,
+          sv: at.sv,
+          tables: atVersion.tables,
+          ...(atVersion.formerNames !== undefined ? { formerNames: atVersion.formerNames } : {}),
+        }
+      : {
+          slot: s.slot,
+          name: s.name,
+          timezone: s.timezone,
+          sv: s.sv,
+          tables: s.tables,
+          ...(former.has(s.slot) ? { formerNames: former.get(s.slot) as FormerNames } : {}),
+        },
+  );
   const checked = checkSql({
     sql: input.sql,
     // Only their number: `checkSql` types a parameter by where it is used, never by its value
@@ -982,8 +1054,11 @@ export async function analyzeSqlInTx(
   if (!checked.ok) throw refused(checked.error);
   const { analysis } = checked;
   const tables = new Map<string, { slot: SlotId; table: TableId }>();
-  for (const t of analysis.tables.values())
+  const qualified = new Set<SlotId>();
+  for (const t of analysis.tables.values()) {
     tables.set(`${t.slot}\u0000${t.table}`, { slot: t.slot as SlotId, table: t.table });
+    if (t.qualified === true) qualified.add(t.slot as SlotId);
+  }
   const fields = new Map<string, { slot: SlotId; table: TableId; field: FieldId }>();
   for (const c of analysis.resolved.values())
     if (c.kind === "field")
@@ -994,5 +1069,10 @@ export async function analyzeSqlInTx(
       });
   const ordered = <T>(m: Map<string, T>): T[] =>
     [...m.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v);
-  return { tables: ordered(tables), fields: ordered(fields), usesNow: analysis.usesNow };
+  return {
+    tables: ordered(tables),
+    fields: ordered(fields),
+    usesNow: analysis.usesNow,
+    qualifiedSlots: [...qualified].sort(),
+  };
 }

@@ -63,6 +63,8 @@ export interface ResolvedTable {
   /** A derived table: its rule is expanded in its place (step 7). */
   readonly derived: boolean;
   readonly source: number;
+  /** Written with the slot's name (`slot_name.table_name`), not bare. */
+  readonly qualified?: true;
 }
 
 /** A column of a source, as the analysis keeps it. */

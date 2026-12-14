@@ -32,3 +32,35 @@ export async function formerVersions(
   }
   return out;
 }
+
+/**
+ * The definition of version `sv` of `slot` when the slot was ever switched to it (current or
+ * retired), and the last 10 retired versions before it, the latest first, as `formerVersions`
+ * counts them; undefined when the slot has no such version (none of that number, or one never
+ * switched to: pending, rejected, superseded, failed).
+ */
+export async function switchedVersionAt(
+  tx: ReadTx,
+  slot: string,
+  sv: number,
+): Promise<{ compiled: CompiledSchema; former: CompiledSchema[] } | undefined> {
+  const at = await tx.query<{ body: string | null }>(
+    `SELECT c.body FROM schema_versions v
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     WHERE v.slot_id = $1 AND v.sv = $2 AND v.state IN ('current', 'retired')`,
+    [slot, sv],
+  );
+  const body = at.rows[0]?.body;
+  if (body == null) return undefined;
+  const r = await tx.query<{ body: string | null }>(
+    `SELECT c.body FROM schema_versions v
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     WHERE v.slot_id = $1 AND v.sv < $2 AND v.state = 'retired'
+     ORDER BY v.sv DESC LIMIT ${FORMER_VERSIONS}`,
+    [slot, sv],
+  );
+  return {
+    compiled: JSON.parse(body) as CompiledSchema,
+    former: r.rows.flatMap((x) => (x.body === null ? [] : [JSON.parse(x.body) as CompiledSchema])),
+  };
+}

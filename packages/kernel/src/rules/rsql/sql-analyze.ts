@@ -1230,6 +1230,7 @@ class SqlAnalyzer extends ExprTyper {
           table: table.id,
           derived: table.kind === "derived",
           source: src.id,
+          ...(item.slot !== undefined ? { qualified: true as const } : {}),
         });
         if (item.time !== undefined) this.#timeClause(item.time, table, item);
         else if (table.kind === "base" && table.time.type === "state") this.#usesNow = true;

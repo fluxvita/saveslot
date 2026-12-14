@@ -60,6 +60,7 @@ describe("analyzeSql", () => {
         { slot: LEDGER, table: "t1", field: "f4" },
       ],
       usesNow: false,
+      qualifiedSlots: [],
     });
   });
 

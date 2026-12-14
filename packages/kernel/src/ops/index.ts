@@ -11,6 +11,7 @@ export * from "./deletion-cancel.ts";
 export * from "./deletion-execute.ts";
 export * from "./deletion-plan.ts";
 export * from "./deletion-registry.ts";
+export * from "./draft-name-changes.ts";
 export * from "./errors.ts";
 export * from "./flush-reads.ts";
 export { newConnectionId, newReadId, randomCrockford } from "./ids.ts";
