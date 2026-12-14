@@ -1389,6 +1389,14 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     /** Item refs in the item events stale writes appended, and those not an item of the reference. */
     itemRefs: 0,
     itemRefsMissing: 0,
+    /** Candidate indices the stale writes' item events gave, each checked to be new in its item. */
+    candidateIndices: 0,
+    /**
+     * Stale writes refused not_found naming the pending deletions, and of those, ones whose row's
+     * first creation is still there (gone only by the replay, a revoke it puts in effect).
+     */
+    staleGonePending: 0,
+    staleGoneByReplay: 0,
   };
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
@@ -1612,6 +1620,14 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           );
         if (revoked) return { refused: "stale revoked" };
       }
+      if (e.code === "not_found" && (e.detail as { deletions?: unknown }).deletions !== undefined) {
+        seen.staleGonePending++;
+        const created = await store.read(
+          async (tx) =>
+            (await tx.query("SELECT 1 FROM row_origins WHERE row_id = $1", [id])).rows.length > 0,
+        );
+        if (created) seen.staleGoneByReplay++;
+      }
       const step = refStep(entryOf(tail + 1, tail + 3, tail + 2));
       expect({ ver, refused: `${e.code} ${reason}`, reference: step?.refused }).toEqual({
         ver,
@@ -1675,6 +1691,49 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     });
     if (!oldAgrees && newAgrees) seen.staleFixed++;
     if (!oldAgrees && !newAgrees) seen.staleBothOff++;
+    // Each candidate index the item events this write appended give is new in its item: past every
+    // index the item's events gave before, the blocks a deletion lists or cleared included
+    // (09-event-format §5.8: the index is the candidate number; a candidate a deletion removed
+    // keeps its index).
+    {
+      const given = await store.read(async (tx) =>
+        (
+          await tx.query<{ seq: unknown; item: string; path: string }>(
+            `SELECT e.seq, (t.body::jsonb ->> 'item') AS item, c.path FROM log_events e
+               JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+               JOIN log_content c ON c.seq = e.seq AND c.path ~ '^candidates/[0-9]+$'
+               WHERE e.type IN ('item.created', 'item.merged') ORDER BY e.seq`,
+          )
+        ).rows.map((x) => ({
+          seq: Number(x.seq),
+          item: x.item,
+          k: Number(x.path.split("/")[1]),
+          mine: false,
+        })),
+      );
+      const ownSeqs = new Set(
+        await store.read(async (tx) =>
+          (
+            await tx.query<{ seq: unknown }>(
+              "SELECT seq FROM log_events WHERE op = $1 AND type IN ('item.created', 'item.merged')",
+              [op],
+            )
+          ).rows.map((x) => Number(x.seq)),
+        ),
+      );
+      for (const g of given) {
+        if (!ownSeqs.has(g.seq)) continue;
+        seen.candidateIndices++;
+        const before = given.filter((x) => x.item === g.item && x.seq < g.seq).map((x) => x.k);
+        expect({ ver, op, item: g.item, k: g.k, before }).toEqual({
+          ver,
+          op,
+          item: g.item,
+          k: Math.max(-1, ...before) + 1,
+          before,
+        });
+      }
+    }
     // Every item a ref in the item events this write appended names (`current`, `candidates`,
     // `proposed`, `previous`: event, target, k) is an item of the reference evaluator's state after
     // it: the item layer reads the row as the judgement does (with the blocks pending deletions
@@ -3481,6 +3540,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           `${schema.kind} ${JSON.stringify({ ...seen, refused, unknownPaths: [...unknownPaths] })}\n`,
         );
     };
+    // The counts are of the random examples only: what the fixed samples above counted is cleared.
+    for (const k of Object.keys(seen)) seen[k as keyof typeof seen] = 0;
+    for (const k of Object.keys(refused)) delete refused[k];
     try {
       await fc.assert(
         fc.asyncProperty(
