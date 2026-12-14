@@ -590,6 +590,7 @@ export const SAMPLES: Readonly<
         {
           table: "sleep",
           target: "watch/sleep",
+          link: { provider: "channels", target: "watch/sleep" },
           fields: [
             { name: "start_at", type: "zoned_datetime", description: "when the night began" },
             { name: "minutes", type: "quantity", unit: "min", description: "how long" },

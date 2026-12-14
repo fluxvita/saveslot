@@ -610,7 +610,20 @@ describe("what 05 §6 asks for", () => {
     const tables = text("channels_tables");
     expect(tables).toMatch(
       new RegExp(
-        `^${B}sleep${E} · target ${B}watch/sleep${E} · event table on ${B}start_at${E} · structure version ${B}2${E}$`,
+        `^${B}sleep${E} · link {"provider": "channels", "target": "${B}watch/sleep${E}"} · event table on ${B}start_at${E} · structure version ${B}2${E}$`,
+        "m",
+      ),
+    );
+    // Without a ready-made link (none given), the target alone.
+    const bare = renderResult("channel_tables", {
+      channel: "ch_watch",
+      tables: [
+        { table: "sleep", target: "watch/sleep", time: { type: "none" }, structure_version: "2" },
+      ],
+    });
+    expect(bare).toMatch(
+      new RegExp(
+        `^${B}sleep${E} · target ${B}watch/sleep${E} · no time field · structure version ${B}2${E}$`,
         "m",
       ),
     );

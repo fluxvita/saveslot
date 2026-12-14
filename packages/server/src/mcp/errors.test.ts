@@ -188,6 +188,23 @@ describe("refusals as text: what the samples do not show", () => {
     expect(x("reconciling")).toContain(
       "A consistency check is running and writes wait for it; try again shortly.",
     );
+    // The provider of linked tables: not configured or too old is not retried; not reached is.
+    const none = x("linked_not_configured");
+    expect(none).toContain(
+      "This saveslot has no provider of linked tables configured, so linked tables cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set up.",
+    );
+    expect(none).not.toMatch(/try again (shortly|later|in)/);
+    const old = x("linked_unsupported");
+    expect(old).toContain(
+      "The provider of linked tables does not support this call. Trying again does not help: tell the user it is for whoever runs this saveslot to update.",
+    );
+    expect(old).not.toMatch(/try again (shortly|later|in)/);
+    expect(x("linked_unreachable", { retry_after: 3 })).toContain(
+      "The provider of linked tables cannot be reached now; try again in 3 s.",
+    );
+    expect(x("linked_unreachable")).toContain(
+      "The provider of linked tables cannot be reached now; try again shortly.",
+    );
     // No reason, or one this version does not give: the general step.
     expect(text({ code: "unavailable" })).toContain("saveslot is not ready; try again shortly.");
     const y = x("later", { retry_after: 5 });
