@@ -137,7 +137,7 @@ export function localCallers(o: {
   readonly web?: {
     readonly sessions: LocalWebSessions;
     readonly now: () => string;
-    readonly name: string;
+    readonly name: (user: LocalTenant["user"]) => string;
   };
 }): CallerResolver {
   const asUse = <T>(fn: () => Promise<T>): Promise<T> =>
@@ -194,7 +194,7 @@ export function localCallers(o: {
                 user: at.user,
                 login: "local",
                 sid: undefined,
-                name: web.name,
+                name: web.name(at.user),
                 establishedAt: now,
                 expiresAt: t.expiresAt,
               };

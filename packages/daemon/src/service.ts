@@ -65,6 +65,7 @@ import {
   ArtifactRegisterError,
   type BackupEvent,
   type BackupFound,
+  ContractError,
   ControlFileError,
   Credentials,
   CredentialsCorrupt,
@@ -712,21 +713,22 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     const c = socketContext();
     if (c === undefined || credentials === undefined) return undefined;
     const { webOpen: _o, evalClock: _c, import: _i, ...rest } = c;
-    const user = currentTenant().user;
-    const name = viewerName(user);
     return {
       ...rest,
       callers: localCallers({
         tenant: currentTenant,
         credentials,
         gate,
-        web: { sessions: webSessions, now, name },
+        web: { sessions: webSessions, now, name: viewerName },
       }),
       web: {
         mode: "local",
         origins,
         sessions: webSessions,
-        user: { id: user, name },
+        user: () => {
+          const user = currentTenant().user;
+          return { id: user, name: viewerName(user) };
+        },
         // When, and how it ended; never the code (03 §2).
         redeemed: (result) => say("web_code_redeemed", { result }),
       },
@@ -738,7 +740,14 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
    */
   const webOpen = async (path: string, at: string) => {
     const root = webRoot;
-    if (root === undefined || viewerClosed) throw new Error("the web viewer is not available");
+    if (root === undefined) throw new Error("the web viewer has no files");
+    // Stopping: no listener is opened any more (04-contract «unavailable»).
+    if (viewerClosed) {
+      throw new ContractError("unavailable", "the service is stopping", {
+        reason: "stopping",
+        retry_after: 1,
+      });
+    }
     viewer ??= listenLocalViewer({
       root,
       hashed: webHashed,

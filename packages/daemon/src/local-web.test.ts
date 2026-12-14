@@ -5,6 +5,7 @@
 // which has when and how a redemption ended, never a code or a token.
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import { httpRequest, type Reply } from "./http-driver.fixture.ts";
-import { type RunningService, runService } from "./service.ts";
+import { type RunningService, runService, socketFile } from "./service.ts";
 
 const T = 60_000;
 const root = mkdtempSync(join(tmpdir(), "saveslot-local-web-"));
@@ -455,6 +456,103 @@ describe("the one-time code and the short-lived token (03-local-access §2)", ()
     expect(secrets.length).toBeGreaterThan(5);
     for (const s of secrets) expect(all).not.toContain(s);
   });
+});
+
+describe("while an import holds the tenant", () => {
+  it(
+    "/web/… is unavailable (importing), the code still good after; the service goes on",
+    async () => {
+      // Its own service: an import holds only an empty tenant for long.
+      const r2 = mkdtempSync(join(tmpdir(), "saveslot-local-web-import-"));
+      const h2 = join(r2, "home");
+      await initLocalHome({
+        home: h2,
+        backend: testBackend(),
+        lock: osFileLock,
+        now: new Date().toISOString(),
+      });
+      const s2 = readFileSync(sessionFile(h2), "utf8").trim();
+      const svc = await runService({
+        home: h2,
+        version: "t",
+        signals: false,
+        webFiles: files,
+        log: (l) => lines.push(l),
+      });
+      try {
+        const opened = await httpRequest(h2, {
+          method: "POST",
+          path: "/v1/web/open",
+          token: s2,
+          body: "{}",
+        });
+        const url = new URL(body(opened)["url"] as string);
+        const port = Number(url.port);
+        const code = new URLSearchParams(url.hash.slice(1)).get("code") ?? "";
+        secrets.push(code);
+        // An import whose body stops before its first line ends: it holds the tenant meanwhile.
+        const upload = request({
+          socketPath: socketFile(h2),
+          method: "POST",
+          path: "/v1/import",
+          headers: {
+            authorization: `Bearer ${s2}`,
+            "content-type": "application/x-ndjson",
+          },
+        });
+        const ended = new Promise<void>((resolve) => {
+          upload.on("response", (r) => {
+            r.resume();
+            r.on("end", resolve);
+          });
+          upload.on("error", () => resolve());
+          upload.on("close", () => resolve());
+        });
+        upload.write('{"format"');
+        let during: Reply | undefined;
+        for (const until = Date.now() + 30_000; Date.now() < until; ) {
+          during = await httpRequest(h2, { method: "GET", path: "/v1/log/end", token: s2 });
+          if (during.status === 503) break;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        expect(during?.status).toBe(503);
+        for (const [method, path] of [
+          ["GET", "/web/session"],
+          ["POST", "/web/session"],
+          ["GET", "/web/artifacts"],
+        ] as const) {
+          const r = await loop(port, {
+            method,
+            path,
+            headers: { origin: `http://127.0.0.1:${port}` },
+            ...(method === "POST" ? { body: JSON.stringify({ code }) } : {}),
+          });
+          expect([path, r.status, err(r)["code"], err(r)["reason"]]).toEqual([
+            path,
+            503,
+            "unavailable",
+            "importing",
+          ]);
+        }
+        upload.destroy();
+        await ended;
+        let after: Reply | undefined;
+        for (const until = Date.now() + 60_000; Date.now() < until; ) {
+          after = await httpRequest(h2, { method: "GET", path: "/v1/log/end", token: s2 });
+          if (after.status === 200) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        expect(after?.status).toBe(200);
+        const r = await redeem(port, code);
+        expect(r.status).toBe(200);
+        secrets.push(body(r)["token"] as string);
+      } finally {
+        await svc.stop();
+        rmSync(r2, { recursive: true, force: true });
+      }
+    },
+    T,
+  );
 });
 
 describe("without the viewer's files", () => {

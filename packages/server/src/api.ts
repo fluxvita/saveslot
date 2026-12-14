@@ -1147,7 +1147,12 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       finish(sendError(req, res, c, web ? { challenge: false } : {}));
       record?.({ ok: false, error: c });
     }
-  })();
+  })().catch(() => {
+    // What threw before the request's own handling (its context not to be had): a bare 500, never
+    // a rejection nothing waits for, which would end the process.
+    if (!res.headersSent) res.writeHead(500, { "content-length": 0 });
+    res.end();
+  });
   return true;
 }
 

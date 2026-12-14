@@ -228,8 +228,11 @@ export interface LocalWebApi {
   /** The listener's origins (`http://127.0.0.1:<port>`, `http://[::1]:<port>`, `http://localhost:<port>`). */
   readonly origins: readonly string[];
   readonly sessions: Pick<LocalWebSessions, "redeem" | "void">;
-  /** The user, and the name the viewer shows for it (§3). */
-  readonly user: { readonly id: string; readonly name: string };
+  /**
+   * The user, and the name the viewer shows for it (§3): read at a redemption, when the tenant is
+   * open, never before (an import holding it is answered `unavailable` first).
+   */
+  readonly user: () => { readonly id: string; readonly name: string };
   /** A redemption for the service log: when, and how it ended, never the code (§2). */
   readonly redeemed: (result: "ok" | "code_invalid" | "code_used") => void;
   /** Tests only: the operations a web session may call, in place of `WEB_OPERATIONS`. */
@@ -285,11 +288,12 @@ export async function redeemLocalWebSession(
     return sendWebError(req, res, 400, e.code, "the code gives no session", e.reason);
   }
   web.redeemed("ok");
+  const user = web.user();
   const session: WebSessionRow = {
-    user: web.user.id as WebSessionRow["user"],
+    user: user.id as WebSessionRow["user"],
     login: "local",
     sid: undefined,
-    name: web.user.name,
+    name: user.name,
     establishedAt: now,
     expiresAt: r.expiresAt,
   };
