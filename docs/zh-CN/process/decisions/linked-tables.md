@@ -2,7 +2,7 @@
 
 > 已批准（#563，2026-12-07 合入）。改事件格式（`schema.compiled` 用到新取值时 `v` 升到 3，第 6 节）；改操作契约（加一种表、几个错误原因的取值、几个读取标记、一组通道管理操作，第 7 节）；**不改 K1–K14 的定义，收窄其中四条的适用范围**（第 5 节），这是对内核不变量适用方式的说明，审过才落进规格。本机模式与服务器模式都做；没有配置提供方的部署里，这一切不出现。
 
-> 2026-12-14 补充（第 11 节）：草稿里 `link.provider` 写了部署没有配置的名字、而部署配了别的提供方时，改报 `validation_failed`，新明细码 `link_provider_unknown`，附部署配了的提供方名字；一个都没配时照旧报 `unavailable` `linked_not_configured`。第 3 节「解析与读取都经提供方」的表与第 7 节随之各补一行。改操作契约：只加一个明细码和它的一个附带字段，不改已有取值的含义。
+> 2026-12-14 补充（第 11 节）：草稿里 `link.provider` 写了部署没有配置的名字、而部署配了别的提供方时，改报 `validation_failed`，新明细码 `link_provider_unknown`，附部署配了的提供方名字；一个都没配时照旧报 `unavailable` `linked_not_configured`。第 3 节「解析与读取都经提供方」的表补一行，第 7 节「错误原因」一行随之加上这个明细码。改操作契约：只加一个明细码和它的一个附带字段，不改已有取值的含义。
 
 ## 要解决什么
 
@@ -254,7 +254,7 @@ Agent 要加外部只读表，先得知道有哪些通道、每条通道有哪�
 
 - `providers` 只列部署配了的提供方的名字，按码点排序，不带地址、接口版本或别的配置。名字是部署自己的配置，不是外部文字，不放进不可信边界。在这一版里它就是 `["channels"]`（06-cli 的 `SAVESLOT_LINKED_PROVIDER_URL`：一个部署最多配一个，名字是 `channels`）。
 - 与 `link_target_not_found`、`link_refused` 一样，这个明细与同一份草稿里其余指向的明细一起给出：名字不认识的那个指向不再去问提供方，其余的照常解析；遇到 `unavailable` 照旧整份草稿停下。
-- 读一张已经登记了的外部只读表时，它的提供方后来不再配置了：不变，仍报 `unavailable` `linked_not_configured`。那张表已在日志里，读的人改不了它的提供方，这是部署的事。
+- `link_provider_unknown` 只给草稿自己写的指向：新加的外部只读表，或改指向时写了另一个提供方名字的。已经登记的外部只读表，它的提供方后来不再配置了：读它，或草稿对它写 `"refresh": true`（提供方名字照登记的不变），都仍报 `unavailable` `linked_not_configured`。那张表已在日志里，调用方改写一个名字修不好它，这是部署的事。
 - `channels.list`、`channels.tables` 不受影响：它们只问名为 `channels` 的提供方，没有调用方写的名字。
 
 **契约。** `ValidationDetailCode` 加 `link_provider_unknown`，明细加附带字段 `providers`。只加不改，契约升次版本号（02-architecture §6），调用方要容忍不认识的明细码。对同一个输入，调用方拿到的错误由 `unavailable` 变成 `validation_failed`：外部只读表从 0.4.0 才有，原来那个答法本身就是错的分类，按缺陷修。
@@ -263,12 +263,13 @@ Agent 要加外部只读表，先得知道有哪些通道、每条通道有哪�
 
 | 内容 | 位置 |
 |---|---|
-| 解析失败的表加一行 | `02-architecture.md`「外部只读表的提供方」 |
+| 解析失败的表加一行；原来第一行「没有配置这个名字的提供方」改成「一个提供方都没配」，否则写错名字的情况两行都命中；表下「两个明细码对所有指向一起给出」改成三个 | `02-architecture.md`「外部只读表的提供方」，两个版本 |
+| `unavailable` 原因表里 `linked_not_configured` 的说明「没有配置这个名字的外部只读表提供方」改成「一个提供方都没配」 | `04-contract-types.md`，两个版本 |
 | 明细码与 `providers` | `04-contract-types.md`（`ValidationDetailCode`）、`04-contract.md` |
 | MCP 的提示：指出字段，给出配了的名字 | `05-surfaces.md` 第 7 节 |
 | 提供方的接口给内核配了的名字；解析时区分两种情况 | `packages/kernel` 的 `linked` 模块与草稿解析；`packages/contract` 的明细码 |
 
-**怎么验。** 内核的解析测试：配了 `channels`、草稿写别的名字，得到这个明细，`providers` 为 `["channels"]`，那个指向没有问过提供方；一个都没配，仍是 `unavailable` `linked_not_configured`；同一份草稿里一个名字写错、另一个 `target` 不存在，两个明细一起给出。MCP 与 HTTP 各一个端到端用例。
+**怎么验。** 内核的解析测试：配了 `channels`、草稿写别的名字，得到这个明细，`providers` 为 `["channels"]`，那个指向没有问过提供方；一个都没配，仍是 `unavailable` `linked_not_configured`；已登记的表的提供方不再配置时，对它写 `"refresh": true` 仍是 `unavailable` `linked_not_configured`；同一份草稿里一个名字写错、另一个 `target` 不存在，两个明细一起给出。MCP 与 HTTP 各一个端到端用例。
 
 **不选的做法。**
 
