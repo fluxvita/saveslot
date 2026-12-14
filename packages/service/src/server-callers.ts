@@ -147,6 +147,11 @@ export function serverCallers(o: {
   readonly linked?: LinkedProviders;
   /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`); the default when absent. */
   readonly appRole?: string;
+  /**
+   * An Artifact's viewing address from its ID (13-web-viewer/01-origins §2): `SAVESLOT_ARTIFACT_URL`,
+   * else the viewer origin's `/artifacts/{id}`; absent: no `link`.
+   */
+  readonly artifactLink?: (id: string) => string;
   /** The web viewer's sessions, when it is turned on: `resolveWeb` is given. */
   readonly web?: Pick<WebSessions, "sessionState">;
 }): CallerResolver {
@@ -164,6 +169,7 @@ export function serverCallers(o: {
       intervals: PROCESS_INTERVALS,
       ...(t.app instanceof AppStorageUnavailable ? { unavailable: t.app.reason } : {}),
       ...(o.control.artifactRegister !== undefined ? { register: o.control.artifactRegister } : {}),
+      ...(o.artifactLink !== undefined ? { link: o.artifactLink } : {}),
     },
     connections: {
       issue: (ctx, params) =>

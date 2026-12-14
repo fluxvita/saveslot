@@ -24,6 +24,10 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_LISTEN",
   "SAVESLOT_TRUSTED_PROXIES",
   "SAVESLOT_ALLOWED_ORIGINS",
+  "SAVESLOT_WEB",
+  "SAVESLOT_WEB_ORIGIN",
+  "SAVESLOT_ARTIFACT_URL",
+  "SAVESLOT_WEB_HELP_URL",
   "SAVESLOT_RATE_LIMIT",
   "SAVESLOT_RATE_BURST",
   "SAVESLOT_IDENTITY_ISSUER",
@@ -75,11 +79,17 @@ export interface ServerConfig {
   /** Absent: rate limiting is off. */
   readonly rateLimit?: { readonly perMinute: number; readonly burst: number };
   /**
-   * The web viewer turned on (13-web-viewer; 06-cli §4.1 `SAVESLOT_WEB`), served on `origin` (the
-   * viewer origin as a browser writes it in `Origin`, no trailing slash). Not read from the
-   * environment yet: the setting comes with the viewer's origin and its static files. Absent: off.
+   * The web viewer turned on (13-web-viewer; 06-cli §4.1 `SAVESLOT_WEB=on`), served on `origin`
+   * (`SAVESLOT_WEB_ORIGIN`, as a browser writes it in `Origin`), its help link
+   * (`SAVESLOT_WEB_HELP_URL`) when given. Absent: off, and `Host` is not looked at.
    */
-  readonly web?: { readonly origin: string };
+  readonly web?: { readonly origin: string; readonly helpUrl?: string };
+  /**
+   * An Artifact's viewing address, `{id}` in it replaced by the Artifact's ID
+   * (`SAVESLOT_ARTIFACT_URL`; 13-web-viewer/01-origins §2). Absent: the viewer origin's
+   * `/artifacts/{id}` when the viewer is on, no link when it is off.
+   */
+  readonly artifactUrl?: string;
   /**
    * Whether each call writes its record on the standard output (`SAVESLOT_CALL_RECORDS`, `on` or
    * `off`, off by default; 02-architecture §9 «调用记录»). Absent: off.
@@ -277,6 +287,17 @@ function publicUrl(text: string): string {
   return u.origin;
 }
 
+/**
+ * An Artifact's address: an https:// address (http:// on a loopback host) holding `{id}` exactly
+ * once (06-cli §4.1), kept as written; a fragment is taken, for a front end that routes by it.
+ */
+function artifactUrl(text: string): string {
+  if (text.split("{id}").length !== 2) throw new Bad("does not hold {id} exactly once");
+  const hash = text.indexOf("#");
+  pageUrl((hash < 0 ? text : text.slice(0, hash)).replace("{id}", "ar_0000000000000000"));
+  return text;
+}
+
 /** An https:// address of a page (http:// on a loopback host, for a local trial), as written. */
 function pageUrl(text: string): string {
   let u: URL;
@@ -453,6 +474,39 @@ export function readServerConfig(
   const at = take("SAVESLOT_LISTEN", false, listen) ?? listen(DEFAULT_LISTEN);
   const trusted = take("SAVESLOT_TRUSTED_PROXIES", false, proxies) ?? [];
   const allowed = take("SAVESLOT_ALLOWED_ORIGINS", false, origins) ?? [];
+  // The web viewer (13-web-viewer/01-origins §1, §2): on needs its origin, on a host of its own.
+  const webOn =
+    take("SAVESLOT_WEB", false, (s) => {
+      if (s === "on") return true;
+      if (s === "off") return false;
+      throw new Bad("on or off");
+    }) ?? false;
+  const webOrigin = webOn
+    ? take("SAVESLOT_WEB_ORIGIN", true, (s) => {
+        // Named without its value: only the two lists' entries are (06-cli §4.1).
+        let one: string[];
+        try {
+          one = origins(s);
+        } catch (e) {
+          if (!(e instanceof Bad)) throw e;
+          throw new Bad(
+            "not an origin as a browser sends it: https://host[:port] in lower case, no default port, no path or trailing / (http:// on a loopback host only)",
+          );
+        }
+        if (one.length !== 1) throw new Bad("one origin");
+        const o = one[0] as string;
+        // One host name, however written: a trailing dot is the same name to DNS.
+        const name = (u: string) => new URL(u).hostname.replace(/\.$/, "");
+        if (pub !== undefined && name(o) === name(pub)) {
+          throw new Bad(
+            "its host is SAVESLOT_PUBLIC_URL's: the viewer origin is a host of its own",
+          );
+        }
+        return o;
+      })
+    : undefined;
+  const artifactLink = take("SAVESLOT_ARTIFACT_URL", false, artifactUrl);
+  const helpUrl = take("SAVESLOT_WEB_HELP_URL", false, pageUrl);
   const perMinute = take("SAVESLOT_RATE_LIMIT", false, (s) => count(s, 0)) ?? 0;
   const burst = take("SAVESLOT_RATE_BURST", false, (s) => count(s, 1));
   // The external login takes all three or none: some set and not the others is a mistake, refused
@@ -535,6 +589,10 @@ export function readServerConfig(
     listen: at,
     trustedProxies: trusted,
     allowedOrigins: allowed,
+    ...(webOrigin !== undefined
+      ? { web: { origin: webOrigin, ...(helpUrl !== undefined ? { helpUrl } : {}) } }
+      : {}),
+    ...(artifactLink !== undefined ? { artifactUrl: artifactLink } : {}),
     // The burst means nothing while the limit is off (06-cli §4.1).
     ...(perMinute > 0 ? { rateLimit: { perMinute, burst: burst ?? perMinute } } : {}),
     ...(identity !== undefined

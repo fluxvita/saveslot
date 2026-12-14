@@ -39,8 +39,11 @@
 // (health `failed`, every other request 503) and `failed` resolves: its host exits for the process
 // manager to start it again, which takes the lock anew.
 
+import { access, realpath } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type Api,
   type ApiContext,
@@ -53,9 +56,13 @@ import {
   handleApi,
   handleMcp,
   handleOAuth,
+  hashedFiles,
   originGuard,
   PREFLIGHT_HEADERS,
   sendError,
+  serveWebFile,
+  VIEWER_API_HEADERS,
+  VIEWER_HEADERS,
   WEB_LOGIN_PATH,
 } from "@fluxvita/saveslot-server";
 import {
@@ -206,6 +213,36 @@ export class ServerStartRefused extends Error {
  * The control database has a group of tables this version does not know (02-architecture §8): the
  * group, and the version that added it when the group recorded one.
  */
+/**
+ * The service origin's paths (13-web-viewer/01-origins §1): never served on the viewer origin, and
+ * never taken there for a client-side route.
+ */
+const SERVICE_ONLY = /^\/(?:v1|mcp|oauth|account|\.well-known)(?:\/|$)/;
+
+/** The web viewer is on, and its built files are not where they are looked for. */
+export class WebFilesMissing extends Error {
+  override readonly name = "WebFilesMissing";
+  readonly dir: string;
+  constructor(dir: string) {
+    super(`the web viewer's files are not in ${dir}`);
+    this.dir = dir;
+  }
+}
+
+/**
+ * Whether a request's `Host`, as it came (01-origins §1: `X-Forwarded-Host` is never read), is
+ * the host of `origin`, its scheme's default port left out as a browser leaves it.
+ */
+function hostIs(host: string | undefined, origin: string): boolean {
+  if (host === undefined || host === "" || /[/\\@?#\s]/.test(host)) return false;
+  try {
+    const want = new URL(origin);
+    return new URL(`${want.protocol}//${host}`).host === want.host;
+  } catch {
+    return false;
+  }
+}
+
 export class UnknownTableGroup extends Error {
   override readonly name = "UnknownTableGroup";
   readonly group: string;
@@ -368,6 +405,11 @@ export interface RunServerOptions {
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
   readonly fetchClient?: OAuthDeps["fetchClient"];
+  /**
+   * The web viewer's built files (13-web-viewer/01-origins §2): a directory holding `index.html`.
+   * Absent: the `web` directory beside this module, where the release puts them.
+   */
+  readonly webFiles?: string;
 }
 
 /**
@@ -503,6 +545,20 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   const knownApps = await readKnownApps(config);
   // The provider of linked tables, its key read before anything is opened.
   const linked = await readLinkedProvider(config);
+  // The viewer's built files, when it is on: looked for before anything is opened or written, so
+  // that a build without them is refused with nothing changed.
+  let webRoot: string | undefined;
+  if (config.web !== undefined) {
+    const dir = o.webFiles ?? join(dirname(fileURLToPath(import.meta.url)), "web");
+    try {
+      webRoot = await realpath(dir);
+      await access(join(webRoot, "index.html"));
+    } catch {
+      throw new WebFilesMissing(dir);
+    }
+  }
+  const webHashed: ReadonlySet<string> =
+    webRoot === undefined ? new Set() : await hashedFiles(webRoot);
   const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
   // One object every part holds, over whichever connection is current (02-architecture §7
   // «控制面库断开»).
@@ -727,6 +783,14 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         throw e;
       },
     );
+    // An Artifact's `link` (13-web-viewer/01-origins §2): the deployment's own template, else the
+    // viewer origin's address when the viewer is on; neither, none.
+    const artifactLink: ((id: string) => string) | undefined =
+      config.artifactUrl !== undefined
+        ? (id) => (config.artifactUrl as string).replace("{id}", id)
+        : config.web !== undefined
+          ? (id) => `${(config.web as { origin: string }).origin}/artifacts/${id}`
+          : undefined;
     // The web viewer's sessions, when it is turned on: its tables made by `server init`.
     const web: WebSessions | undefined =
       config.web === undefined
@@ -787,6 +851,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       handleKeyIds: cursors.keyIds(),
       cell,
       appRole: config.appRole ?? DEFAULT_APP_ROLE,
+      ...(config.web !== undefined ? { webOrigin: config.web.origin } : {}),
+      ...(config.artifactUrl !== undefined ? { artifactUrl: config.artifactUrl } : {}),
+      ...(config.web?.helpUrl !== undefined ? { webHelpUrl: config.web.helpUrl } : {}),
     });
     // Alone, they are recorded, a change logged (every other process was stopped for it); shared,
     // a change is refused, and so is a deployment with none recorded.
@@ -974,6 +1041,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         ...(linked !== undefined ? { linked } : {}),
         ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
         ...(web !== undefined ? { web } : {}),
+        ...(artifactLink !== undefined ? { artifactLink } : {}),
       }),
       ...(web !== undefined && config.web !== undefined
         ? {
@@ -985,6 +1053,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
               sessions: web,
               identity,
               csrf: cursors.derive(WEB_CSRF_PURPOSE),
+              ...(config.web.helpUrl !== undefined ? { helpUrl: config.web.helpUrl } : {}),
               ...(o.testing?.webOperations !== undefined
                 ? { operations: o.testing.webOperations }
                 : {}),
@@ -1088,6 +1157,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       res.on("close", () => inFlight.delete(res));
       void (async () => {
         const path = new URL(req.url ?? "/", "http://local").pathname;
+        const webPath = path === "/web" || path.startsWith("/web/");
         if (req.method === "GET" && (path === "/health" || path === "/ready")) {
           const body = JSON.stringify({
             state,
@@ -1104,8 +1174,43 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           res.end(body);
           return;
         }
+        // With the viewer on, the two origins told apart by `Host` as the request has it, never by
+        // `X-Forwarded-Host` (13-web-viewer/01-origins §1); a request for neither is misdirected
+        // (421). With it off, `Host` is not looked at, as before.
+        // The probes answer whatever the host, whatever the method that reached them.
+        const probe = path === "/health" || path === "/ready";
+        const side =
+          config.web === undefined || probe
+            ? undefined
+            : hostIs(req.headers.host, config.web.origin)
+              ? "viewer"
+              : hostIs(req.headers.host, config.publicUrl)
+                ? "service"
+                : "neither";
+        // Two `Host` headers: which one names the origin is not for this service to guess, nor a
+        // proxy in front of it to decide otherwise (RFC 9112 §3.2): refused, the viewer on.
+        if (
+          config.web !== undefined &&
+          !probe &&
+          req.rawHeaders.filter((h, i) => i % 2 === 0 && h.toLowerCase() === "host").length > 1
+        ) {
+          res.writeHead(400, { "content-length": 0 });
+          res.end();
+          return;
+        }
+        if (side === "neither") {
+          const text = "Misdirected Request\n";
+          res.writeHead(421, {
+            "content-type": "text/plain; charset=utf-8",
+            "content-length": Buffer.byteLength(text),
+            "cache-control": "no-store",
+          });
+          res.end(text);
+          return;
+        }
         // Set first, so that every response on the path has them: writeHead adds its own to these.
-        const cors = crossOriginPath(path) ? corsHeaders(req, allowed) : {};
+        // Never on the viewer origin: it serves no cross-origin path (01-origins §1).
+        const cors = side !== "viewer" && crossOriginPath(path) ? corsHeaders(req, allowed) : {};
         for (const [k, v] of Object.entries(cors)) res.setHeader(k, v);
         const remote = requestSource({
           connection: req.socket.remoteAddress,
@@ -1126,7 +1231,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           // On /v1/ the contract's error (05-surfaces §13): starting, or stopping (closing, past
           // its drain, or the control database lost, after which the server stops); elsewhere a
           // bare 503.
-          if (path.startsWith("/v1/")) {
+          if (path.startsWith("/v1/") && side !== "viewer") {
             sendError(
               req,
               res,
@@ -1142,6 +1247,41 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             return;
           }
           res.writeHead(503, { "content-length": 0, "retry-after": "1" });
+          res.end();
+          return;
+        }
+        // The viewer origin serves its files and `/web/…` only (01-origins §1, §3); the service
+        // origin serves no `/web/…`.
+        if (side === "viewer" && webRoot !== undefined) {
+          if (webPath) {
+            for (const [k, v] of Object.entries({ ...VIEWER_HEADERS, ...VIEWER_API_HEADERS }))
+              res.setHeader(k, v);
+            if (handleApi(api, req, res)) return;
+          }
+          // The service origin's own paths are not the viewer's routes: 404, never its entry page.
+          if (SERVICE_ONLY.test(path) || identity.paths.has(path)) {
+            for (const [k, v] of Object.entries(VIEWER_HEADERS)) res.setHeader(k, v);
+            res.writeHead(404, { "content-length": 0 });
+            res.end();
+            return;
+          }
+          await serveWebFile(req, res, webRoot, path, webHashed);
+          return;
+        }
+        // `/web/…` on the service origin: not the viewer origin, so misdirected (02-sessions §5).
+        // With the viewer off, there is no `/web/…` at all: 404, as before it existed.
+        if (webPath) {
+          if (side === "service") {
+            const text = "Misdirected Request\n";
+            res.writeHead(421, {
+              "content-type": "text/plain; charset=utf-8",
+              "content-length": Buffer.byteLength(text),
+              "cache-control": "no-store",
+            });
+            res.end(text);
+            return;
+          }
+          res.writeHead(404, { "content-length": 0 });
           res.end();
           return;
         }

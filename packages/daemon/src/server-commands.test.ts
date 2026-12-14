@@ -264,7 +264,7 @@ describe("saveslot server web revoke-all", () => {
 // The web viewer's tables: made by `server init` only with the viewer turned on (06-cli §4.1;
 // 13-web-viewer/02-sessions §4); `server start` with it on and none made: 5, init first.
 describe("saveslot server: the web viewer's tables", () => {
-  const WEB = { origin: "https://view.saveslot.example.com" };
+  const WEB = { SAVESLOT_WEB: "on", SAVESLOT_WEB_ORIGIN: "https://view.saveslot.example.com" };
   it(
     "init makes them only with the viewer on, and records its format and version; start with it on and none made: 5",
     async () => {
@@ -272,10 +272,14 @@ describe("saveslot server: the web viewer's tables", () => {
       const keyFile = join(keyDir(), "handle-key");
       expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
       expect(await tables(db.store)).not.toContain("web_sessions");
-      const start = await server(["start"], { env: env(keyFile), openControl: db.open, web: WEB });
+      // Started with it on, by a build that carries no viewer files (this one): refused, 5.
+      const start = await server(["start"], {
+        env: { ...env(keyFile), ...WEB },
+        openControl: db.open,
+      });
       expect(start.code).toBe(5);
-      expect(start.err).toContain(TEXTS.server.startRefused("web", "not_initialized"));
-      const on = await server(["init"], { env: env(keyFile), openControl: db.open, web: WEB });
+      expect(start.err).toContain("the web viewer's files are not in");
+      const on = await server(["init"], { env: { ...env(keyFile), ...WEB }, openControl: db.open });
       expect(on).toMatchObject({ code: 0, err: "" });
       expect(await tables(db.store)).toEqual(expect.arrayContaining(["web_codes", "web_sessions"]));
       const meta = await db.store.read(

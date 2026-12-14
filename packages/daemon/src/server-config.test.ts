@@ -122,6 +122,27 @@ describe("the server mode's configuration", () => {
       "http:// is taken on a loopback host only; give https://",
     ],
     ["SAVESLOT_SETUP_URL", "https://saveslot.example.com/setup#top", "has a fragment"],
+    ["SAVESLOT_WEB", "yes", "on or off"],
+    [
+      "SAVESLOT_ARTIFACT_URL",
+      "https://app.example.com/artifacts/",
+      "does not hold {id} exactly once",
+    ],
+    [
+      "SAVESLOT_ARTIFACT_URL",
+      "https://app.example.com/{id}/{id}",
+      "does not hold {id} exactly once",
+    ],
+    [
+      "SAVESLOT_ARTIFACT_URL",
+      "http://app.example.com/{id}",
+      "http:// is taken on a loopback host only; give https://",
+    ],
+    [
+      "SAVESLOT_WEB_HELP_URL",
+      "http://help.example.com/",
+      "http:// is taken on a loopback host only; give https://",
+    ],
     ["SAVESLOT_OAUTH_DCR", "yes", "on or off"],
     ["SAVESLOT_KNOWN_APPS", "apps.json", "not an absolute path"],
     ["SAVESLOT_OAUTH_DCR", "OFF", "on or off"],
@@ -472,5 +493,78 @@ describe("the server mode's configuration", () => {
     "http://localhost:8080",
   ])("%s: http:// on a loopback host is taken, for a local trial", (url) => {
     expect(readServerConfig({ ...GOOD, SAVESLOT_PUBLIC_URL: url }).publicUrl).toBe(url);
+  });
+
+  it("the web viewer: off by default, with nothing of it read; on, its origin required, on a host of its own", () => {
+    const off = readServerConfig({ ...GOOD, SAVESLOT_WEB_ORIGIN: "not an origin" });
+    expect(off.web).toBeUndefined();
+    expect(problems({ ...GOOD, SAVESLOT_WEB: "on" })).toEqual([
+      { kind: "missing", variable: "SAVESLOT_WEB_ORIGIN" },
+    ]);
+    const host = new URL(GOOD.SAVESLOT_PUBLIC_URL).host;
+    expect(
+      problems({ ...GOOD, SAVESLOT_WEB: "on", SAVESLOT_WEB_ORIGIN: `https://${host}` }),
+    ).toEqual([
+      {
+        kind: "malformed",
+        variable: "SAVESLOT_WEB_ORIGIN",
+        what: "its host is SAVESLOT_PUBLIC_URL's: the viewer origin is a host of its own",
+      },
+    ]);
+    expect(
+      problems({
+        ...GOOD,
+        SAVESLOT_WEB: "on",
+        SAVESLOT_WEB_ORIGIN: "https://view.example.com,https://other.example.com",
+      }),
+    ).toEqual([{ kind: "malformed", variable: "SAVESLOT_WEB_ORIGIN", what: "one origin" }]);
+    // The same host on another port, or written with a trailing dot: the same host name.
+    for (const [pub, origin] of [
+      ["https://saveslot.example.com", "https://saveslot.example.com:8443"],
+      ["https://saveslot.example.com.", "https://saveslot.example.com"],
+    ]) {
+      expect(
+        problems({
+          ...GOOD,
+          SAVESLOT_PUBLIC_URL: pub,
+          SAVESLOT_WEB: "on",
+          SAVESLOT_WEB_ORIGIN: origin,
+        }),
+        `${pub} ${origin}`,
+      ).toEqual([
+        {
+          kind: "malformed",
+          variable: "SAVESLOT_WEB_ORIGIN",
+          what: "its host is SAVESLOT_PUBLIC_URL's: the viewer origin is a host of its own",
+        },
+      ]);
+    }
+    // Not an origin: said without its value.
+    const bad = problems({
+      ...GOOD,
+      SAVESLOT_WEB: "on",
+      SAVESLOT_WEB_ORIGIN: "https://view.example.com/secret-path",
+    });
+    expect(bad).toHaveLength(1);
+    expect(JSON.stringify(bad)).not.toContain("secret-path");
+    const on = readServerConfig({
+      ...GOOD,
+      SAVESLOT_WEB: "on",
+      SAVESLOT_WEB_ORIGIN: "https://view.example.com",
+      SAVESLOT_WEB_HELP_URL: "https://help.example.com/viewer",
+      SAVESLOT_ARTIFACT_URL: "https://app.example.com/artifacts/{id}",
+    });
+    expect(on.web).toEqual({
+      origin: "https://view.example.com",
+      helpUrl: "https://help.example.com/viewer",
+    });
+    expect(on.artifactUrl).toBe("https://app.example.com/artifacts/{id}");
+    // A front end that routes by the fragment.
+    expect(
+      readServerConfig({
+        ...GOOD,
+        SAVESLOT_ARTIFACT_URL: "https://app.example.com/#/artifacts/{id}",
+      }).artifactUrl,
+    ).toBe("https://app.example.com/#/artifacts/{id}");
   });
 });

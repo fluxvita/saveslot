@@ -5,8 +5,9 @@
 // so that a read with no Artifact is let through too. Fictional names.
 
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { join } from "node:path";
 import {
   addLocalUser,
@@ -83,10 +84,23 @@ interface Reply {
   readonly body: string;
 }
 
+/** The host a browser names for each origin: `/web/…` and the viewer's files on the viewer's. */
+const SERVICE_HOST = new URL(PUBLIC).host;
+const VIEWER_HOST = new URL(VIEWER).host;
+
 function send(
   s: RunningServer,
-  o: { method?: string; path: string; headers?: Record<string, string>; body?: string },
+  o: {
+    method?: string;
+    path: string;
+    headers?: Record<string, string>;
+    body?: string;
+    /** The `Host` named; by default the origin the path is on. */
+    host?: string;
+  },
 ): Promise<Reply> {
+  const host =
+    o.host ?? (o.path === "/web" || o.path.startsWith("/web/") ? VIEWER_HOST : SERVICE_HOST);
   return new Promise((resolve, reject) => {
     const req = request(
       {
@@ -94,7 +108,7 @@ function send(
         port: s.address.port,
         method: o.method ?? "GET",
         path: o.path,
-        headers: o.headers ?? {},
+        headers: { host, ...(o.headers ?? {}) },
       },
       (res) => {
         let body = "";
@@ -111,6 +125,41 @@ function send(
 }
 
 const json = (r: Reply) => JSON.parse(r.body);
+
+/** A request written as it is on the socket (two `Host` headers, say): the status line's code. */
+function raw(s: RunningServer, text: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const sock = connect(s.address.port, s.address.host);
+    let got = "";
+    sock.setEncoding("latin1");
+    sock.on("data", (c: string) => {
+      got += c;
+    });
+    sock.on("error", reject);
+    sock.on("close", () => resolve(Number(got.slice(9, 12))));
+    sock.write(text);
+  });
+}
+
+/** The viewer's built files, as the build lays them out: an entry page and a hashed script. */
+const VIEWER_FILES = join(root, "viewer");
+const ENTRY =
+  '<!doctype html><title>saveslot</title><script type="module" src="/assets/index-Ab12Cd34.js"></script>';
+mkdirSync(join(VIEWER_FILES, "assets"), { recursive: true });
+writeFileSync(join(VIEWER_FILES, "index.html"), ENTRY);
+writeFileSync(join(VIEWER_FILES, "assets", "index-Ab12Cd34.js"), "export {};\n");
+writeFileSync(join(VIEWER_FILES, ".hidden"), "never served");
+// A file of the build not named with a hash, though its name looks like one: never cached for long.
+writeFileSync(join(VIEWER_FILES, "assets", "chart-renderer.js"), "export {};\n");
+// The build's manifest: only what it lists is hashed.
+mkdirSync(join(VIEWER_FILES, ".vite"), { recursive: true });
+writeFileSync(
+  join(VIEWER_FILES, ".vite", "manifest.json"),
+  JSON.stringify({ "index.html": { file: "assets/index-Ab12Cd34.js", isEntry: true } }),
+);
+// A link out of the files, to a file beside them.
+writeFileSync(join(root, "outside.js"), "a secret\n");
+symlinkSync(join(root, "outside.js"), join(VIEWER_FILES, "assets", "out-Zz99Yy88.js"));
 const pkce = () => {
   const verifier = randomBytes(32).toString("base64url");
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
@@ -179,7 +228,8 @@ describe("the web viewer's routes, server mode", () => {
     await initWebTables(store);
     const t = tenants();
     const cfg = config({
-      web: { origin: VIEWER },
+      web: { origin: VIEWER, helpUrl: "https://help.saveslot.example/viewer" },
+      allowedOrigins: ["https://console.saveslot.example"],
       callRecords: true,
       rateLimit: { perMinute: 600, burst: 600 },
     });
@@ -208,6 +258,7 @@ describe("the web viewer's routes, server mode", () => {
           onLost: () => {},
         }),
         backend: t.backend as never,
+        webFiles: VIEWER_FILES,
         now: () => NOW,
         callRecordSink: async (line) => {
           records.push(JSON.parse(line));
@@ -261,6 +312,7 @@ describe("the web viewer's routes, server mode", () => {
         expires_at: "2026-12-14T21:00:00.000Z",
         csrf: expect.stringMatching(/^k[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$/),
         features: [],
+        help_url: "https://help.saveslot.example/viewer",
       });
       const again = await redeem(c2);
       expect([again.status, json(again).error.code]).toEqual([400, "code_used"]);
@@ -467,6 +519,8 @@ describe("the web viewer's routes, server mode", () => {
       const made = await v1("POST", "/v1/artifacts", { slot: "orchard", spec });
       expect(made.status).toBe(200);
       const id = json(made).artifact.id as string;
+      // Its link: the viewer origin's address of it (13-web-viewer/01-origins §2).
+      expect(json(made).artifact.link).toBe(`${VIEWER}/artifacts/${id}`);
       const listed = await web("GET", "/web/artifacts");
       expect(listed.status).toBe(200);
       expect(json(listed).artifacts.map((a: { id: string }) => a.id)).toContain(id);
@@ -516,6 +570,180 @@ describe("the web viewer's routes, server mode", () => {
       expect(mine.status).toBe(200);
       expect(json(mine).replayed).not.toBe(true);
       expect(await count()).toBe(before + 1);
+    },
+    T,
+  );
+
+  it(
+    "two origins by Host as the request names it: the viewer's files and /web/… on one, the service on the other, 421 for neither; X-Forwarded-Host never read",
+    async () => {
+      const w = await signedIn();
+      // Neither origin: misdirected, whatever the path; the probes answer whatever the host.
+      for (const path of ["/v1/slots", "/web/session", "/", "/oauth/web"]) {
+        const r = await send(s, { path, host: "elsewhere.example", headers: { cookie: w.cookie } });
+        expect([r.status, r.headers["content-type"], r.body], path).toEqual([
+          421,
+          "text/plain; charset=utf-8",
+          "Misdirected Request\n",
+        ]);
+      }
+      // The viewer's host on another port is not the viewer origin.
+      expect(
+        (
+          await send(s, {
+            path: "/web/session",
+            host: `${VIEWER_HOST}:8443`,
+            headers: { cookie: w.cookie },
+          })
+        ).status,
+      ).toBe(421);
+      // Two Host headers, either order: 400.
+      for (const [a, b] of [
+        [VIEWER_HOST, SERVICE_HOST],
+        [SERVICE_HOST, VIEWER_HOST],
+      ]) {
+        expect(
+          await raw(
+            s,
+            `GET /web/session HTTP/1.1\r\nHost: ${a}\r\nHost: ${b}\r\nConnection: close\r\n\r\n`,
+          ),
+        ).toBe(400);
+      }
+      for (const path of ["/health", "/ready"])
+        expect((await send(s, { path, host: "elsewhere.example" })).status, path).toBe(200);
+      // X-Forwarded-Host names the other origin: not read.
+      const forged = await send(s, {
+        path: "/web/session",
+        host: SERVICE_HOST,
+        headers: { cookie: w.cookie, "x-forwarded-host": VIEWER_HOST },
+      });
+      expect(forged.status).toBe(421);
+      const forgedNeither = await send(s, {
+        path: "/v1/slots",
+        host: "elsewhere.example",
+        headers: { authorization: `Bearer ${session}`, "x-forwarded-host": SERVICE_HOST },
+      });
+      expect(forgedNeither.status).toBe(421);
+      // `/web/…` on the service origin: not the viewer origin, so misdirected (02-sessions §5).
+      expect(
+        (await send(s, { path: "/web/session", host: SERVICE_HOST, headers: { cookie: w.cookie } }))
+          .status,
+      ).toBe(421);
+      // A probe by any method, on any host: never 421.
+      expect(
+        (await send(s, { method: "HEAD", path: "/health", host: "elsewhere.example" })).status,
+      ).not.toBe(421);
+      // A preflight the service answers for a listed origin: never on the viewer origin.
+      const preflight = (host: string) =>
+        send(s, {
+          method: "OPTIONS",
+          path: "/v1/slots",
+          host,
+          headers: {
+            origin: "https://console.saveslot.example",
+            "access-control-request-method": "GET",
+          },
+        });
+      const onService = await preflight(SERVICE_HOST);
+      expect([onService.status, onService.headers["access-control-allow-origin"]]).toEqual([
+        204,
+        "https://console.saveslot.example",
+      ]);
+      const onViewer = await preflight(VIEWER_HOST);
+      expect(onViewer.status).not.toBe(204);
+      expect(onViewer.headers["access-control-allow-origin"]).toBeUndefined();
+      // The viewer origin: none of the service's paths, not even as a client-side route.
+      for (const path of [
+        "/v1/slots",
+        "/mcp",
+        "/oauth/web",
+        "/account/login",
+        "/.well-known/oauth-protected-resource",
+      ]) {
+        const r = await send(s, {
+          path,
+          host: VIEWER_HOST,
+          headers: { authorization: `Bearer ${session}` },
+        });
+        expect([r.status, r.body], path).toEqual([404, ""]);
+      }
+    },
+    T,
+  );
+
+  it(
+    "the viewer's files: the entry page for / and a client-side route, a hashed file for a year, nothing outside the files, its headers",
+    async () => {
+      const viewer = (path: string, method = "GET") => send(s, { method, path, host: VIEWER_HOST });
+      const policy =
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'";
+      for (const path of ["/", "/artifacts/ar_0123456789abcdef"]) {
+        const r = await viewer(path);
+        expect(
+          [r.status, r.body, r.headers["content-type"], r.headers["cache-control"]],
+          path,
+        ).toEqual([200, ENTRY, "text/html; charset=utf-8", "no-cache"]);
+        expect(r.headers["content-security-policy"]).toBe(policy);
+        expect(r.headers["x-content-type-options"]).toBe("nosniff");
+        expect(r.headers["referrer-policy"]).toBe("same-origin");
+        expect(r.headers["cross-origin-opener-policy"]).toBe("same-origin");
+      }
+      const js = await viewer("/assets/index-Ab12Cd34.js");
+      expect([js.status, js.headers["content-type"], js.headers["cache-control"]]).toEqual([
+        200,
+        "text/javascript; charset=utf-8",
+        "public, max-age=31536000, immutable",
+      ]);
+      // A name that only looks hashed: not in the manifest, so not cached for long.
+      const plain = await viewer("/assets/chart-renderer.js");
+      expect([plain.status, plain.headers["cache-control"]]).toEqual([200, "no-cache"]);
+      for (const path of [
+        "/.vite/manifest.json",
+        "/assets/out-Zz99Yy88.js",
+        "/.hidden",
+        "/assets/missing.js",
+        "/assets/..%2findex.html",
+        "/assets%5cindex-Ab12Cd34.js",
+      ]) {
+        expect((await viewer(path)).status, path).toBe(404);
+      }
+      // Dot segments, encoded or not, are taken off as the URL is read: no way out of the files,
+      // only the entry page for what is left.
+      for (const path of ["/%2e%2e/control", "/assets/../../control"]) {
+        const r = await viewer(path);
+        expect([r.status, r.body], path).toEqual([200, ENTRY]);
+      }
+      expect((await viewer("/", "POST")).status).toBe(405);
+      const head = await viewer("/", "HEAD");
+      expect([head.status, head.body]).toEqual([200, ""]);
+      // /web/…'s answers on the viewer origin: never cached, kept to the origin.
+      const w = await signedIn();
+      const api = await send(s, { path: "/web/session", headers: { cookie: w.cookie } });
+      expect([api.headers["cache-control"], api.headers["cross-origin-resource-policy"]]).toEqual([
+        "no-store",
+        "same-origin",
+      ]);
+      expect(api.headers["content-security-policy"]).toBe(policy);
+    },
+    T,
+  );
+
+  it(
+    "the viewer's origin and help link are in the deployment's recorded settings",
+    async () => {
+      const recorded = await store.read(
+        async (tx) =>
+          (
+            await tx.query<{ value: string }>(
+              "SELECT value FROM control_meta WHERE key = 'config_fingerprint'",
+            )
+          ).rows[0]?.value,
+      );
+      const items = (JSON.parse(recorded as string) as { items: Record<string, string> }).items;
+      const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+      expect(items["web"]).toBe(sha(["on", VIEWER]));
+      expect(items["web_help_url"]).toBe(sha("https://help.saveslot.example/viewer"));
+      expect(items["artifact_url"]).toBe(sha(null));
     },
     T,
   );
@@ -579,6 +807,88 @@ describe("the web viewer's routes, server mode", () => {
   );
 });
 
+describe("the web viewer on, without its files", () => {
+  it(
+    "the start is refused before anything is served",
+    async () => {
+      const store = tmp.track(
+        "a control database",
+        await testBackend().open({ kind: "pglite", dir: join(root, "nofiles") }, { create: true }),
+      );
+      await initControlPlane(store);
+      await initOAuthTables(store);
+      await initLocalAccounts(store);
+      await initWebTables(store);
+      const cfg = config({ web: { origin: VIEWER } });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      let opened = 0;
+      // No directory, and a directory without the entry page.
+      const empty = join(root, "empty-viewer");
+      mkdirSync(empty, { recursive: true });
+      for (const missing of [join(root, "no-such-viewer"), empty]) {
+        await expect(
+          startServer({
+            config: cfg,
+            version: "0.0.0-test",
+            openControl: async () => {
+              opened++;
+              return {
+                read: store.read.bind(store),
+                write: store.write.bind(store),
+                close: async () => {},
+                onLost: () => {},
+              };
+            },
+            backend: tenants().backend as never,
+            now: () => NOW,
+            webFiles: missing,
+          }),
+        ).rejects.toMatchObject({ name: "WebFilesMissing", dir: missing });
+      }
+      // Refused before the control database was opened: nothing of it read or written.
+      expect(opened).toBe(0);
+    },
+    T,
+  );
+});
+
+describe("the web viewer on, its files there, its tables not made", () => {
+  it(
+    "the start is refused: run server init first",
+    async () => {
+      const store = tmp.track(
+        "a control database",
+        await testBackend().open({ kind: "pglite", dir: join(root, "notables") }, { create: true }),
+      );
+      await initControlPlane(store);
+      await initOAuthTables(store);
+      await initLocalAccounts(store);
+      const cfg = config({ web: { origin: VIEWER } });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      await expect(
+        startServer({
+          config: cfg,
+          version: "0.0.0-test",
+          openControl: async () => ({
+            read: store.read.bind(store),
+            write: store.write.bind(store),
+            close: async () => {},
+            onLost: () => {},
+          }),
+          backend: tenants().backend as never,
+          now: () => NOW,
+          webFiles: VIEWER_FILES,
+        }),
+      ).rejects.toMatchObject({
+        name: "ServerStartRefused",
+        set: "web",
+        reason: "not_initialized",
+      });
+    },
+    T,
+  );
+});
+
 describe("the web viewer off", () => {
   it(
     "neither /web/… nor the login entry is answered",
@@ -608,7 +918,12 @@ describe("the web viewer off", () => {
         }),
       );
       try {
-        expect((await send(s, { path: "/web/session" })).status).toBe(404);
+        // Off, as before: Host is not looked at, never 421, and /web/… is 404 on any host.
+        for (const host of [SERVICE_HOST, VIEWER_HOST, "elsewhere.example"]) {
+          expect((await send(s, { path: "/web/session", host })).status, host).toBe(404);
+          expect((await send(s, { path: "/health", host })).status, host).toBe(200);
+          expect((await send(s, { path: "/v1/slots", host })).status, host).toBe(401);
+        }
         expect(
           (await send(s, { path: `/oauth/web?code_challenge=${pkce().challenge}` })).status,
         ).toBe(404);

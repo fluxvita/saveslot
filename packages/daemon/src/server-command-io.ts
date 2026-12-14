@@ -10,11 +10,6 @@ import type { PasswordTerminal } from "./server-password.ts";
 export interface ServerCommandIO extends CommandIO {
   /** The process's environment: where the configuration is read from. */
   readonly env: Readonly<Record<string, string | undefined>>;
-  /**
-   * Tests only, until the setting is read from the environment: the web viewer turned on, as
-   * `ServerConfig.web`.
-   */
-  readonly web?: { readonly origin: string };
   /** Opens the control database (a test gives one of its own backend's). */
   readonly openControl?: (at: DatabaseAt) => Promise<ControlDatabase>;
   /** `server start`: resolves when the server is to stop (default: SIGTERM or SIGINT). */

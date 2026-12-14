@@ -26,6 +26,9 @@ const FINGERPRINT_SETTING = {
     "the login (SAVESLOT_IDENTITY_*: set or not, the issuer, the login address, the key IDs)",
   handle_keys: "the key IDs in SAVESLOT_HANDLE_KEY_FILE",
   cell: "the database server of SAVESLOT_CELL_DATABASE_URL",
+  web: "SAVESLOT_WEB and SAVESLOT_WEB_ORIGIN",
+  artifact_url: "SAVESLOT_ARTIFACT_URL",
+  web_help_url: "SAVESLOT_WEB_HELP_URL",
 } as const;
 
 /** The keys `config set` takes (`used` in `KEYS`), in `KEYS` order, as `config --help` and its refusal name them. */
@@ -510,6 +513,9 @@ export const TEXTS = {
       "error: a saveslot server is running on this control database; stop it first, then run saveslot server restore again. Nothing was done",
     restoreControlNotReady:
       "error: the control database has no tables of this saveslot, or tables of a format it does not know; nothing was done",
+    /** SAVESLOT_WEB=on, and this build carries no viewer (13-web-viewer/01-origins §2). */
+    webFilesMissing: (dir: string) =>
+      `error: SAVESLOT_WEB is on, but the web viewer's files are not in ${dir}: this build of saveslot does not carry the viewer. Turn SAVESLOT_WEB off, or use a release that carries it. Nothing was changed`,
     /** A group of the control database's tables this saveslot does not know (02-architecture §8). */
     unknownTableGroup: (group: string, since: string | undefined) =>
       `error: the control database has the ${JSON.stringify(group)} tables, which this saveslot does not know: a later saveslot made them${since !== undefined ? ` (saveslot ${since} or later)` : ""}. Run that version or a later one on this database. Nothing was changed`,

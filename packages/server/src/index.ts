@@ -14,3 +14,4 @@ export * from "./oauth/web-page.ts";
 export * from "./security-headers.ts";
 export * from "./status.ts";
 export * from "./web.ts";
+export * from "./web-files.ts";

@@ -61,6 +61,7 @@ import {
   ServerStartRefused,
   ServerStartStopped,
   UnknownTableGroup,
+  WebFilesMissing,
 } from "./run-server.ts";
 import type { ServerCommandIO } from "./server-command-io.ts";
 import { readServerConfig, type ServerConfig, ServerConfigInvalid } from "./server-config.ts";
@@ -188,7 +189,6 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
   let config: ServerConfig;
   try {
     config = readServerConfig(io.env);
-    if (io.web !== undefined) config = { ...config, web: io.web };
   } catch (e) {
     if (!(e instanceof ServerConfigInvalid)) throw e;
     for (const p of e.problems) io.err(TEXTS.server.configProblem(p));
@@ -536,6 +536,10 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     }
     if (e instanceof ServerStartRefused || e instanceof IdentityTablesRefused) {
       io.err(TEXTS.server.startRefused(e.set, e.reason));
+      return 5;
+    }
+    if (e instanceof WebFilesMissing) {
+      io.err(TEXTS.server.webFilesMissing(e.dir));
       return 5;
     }
     if (e instanceof UnknownTableGroup) {

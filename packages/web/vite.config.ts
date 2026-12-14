@@ -57,5 +57,8 @@ export default defineConfig({
     assetsInlineLimit: 0,
     // No module preload polyfill: it is the one inline script Vite can add to the entry page.
     modulePreload: { polyfill: false },
+    // The list of the files Vite named with their content's hash (`.vite/manifest.json`): the
+    // service caches those for a year, and nothing else (13-web-viewer/01-origins §3).
+    manifest: true,
   },
 });
