@@ -8,9 +8,10 @@ import { join } from "node:path";
 import { resolve, type StorageBackend, schemaDraft } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
-import { APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
+import { APP_FORMAT, APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
 import { artifactRegisterFile, FileArtifactRegister } from "../artifact-register-file.ts";
 import type { ServedTenant } from "../callers.ts";
+import { ContractError } from "../contract-error.ts";
 import { CursorKeys } from "../cursor.ts";
 import { controlDir } from "../local-control-plane.ts";
 import { type HomeLock, initLocalHome } from "../local-init.ts";
@@ -359,6 +360,181 @@ describe("schema_draft", () => {
       );
       expect(r).not.toHaveProperty("affected_artifacts");
       expect(warned.filter((w) => w.event === "affected_artifacts_unlisted")).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("a privacy deletion's preview and receipt (12-artifacts/04-lifecycle §4)", () => {
+  /** A slot of its own with one record written, its source, and two Artifacts on it. */
+  async function notebook(name: string) {
+    const created = (await schemaDraft(t.store, ctx(), {
+      document: {
+        slot: name,
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: `${name}_pages`,
+            kind: "base",
+            description: "one row per page",
+            time: { type: "none" },
+            fields: [{ name: "text", type: "text", description: "what is on it" }],
+          },
+        ],
+      },
+    } as never)) as unknown as { slot_id: string };
+    const written = await op("write", {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "a page the user wants forgotten" }],
+      ops: [{ table: `${name}.${name}_pages`, intent: "insert", set: { text: "a secret" } }],
+    });
+    const source = ((await op("sources", { slot: name })).sources as Loose[])[0]?.id as string;
+    const a = await artifact(name, "Pages", { q: `SELECT text AS x FROM ${name}_pages` });
+    const b = await artifact(name, "Count", { q: `SELECT count(*) AS x FROM ${name}_pages` });
+    const op0 = written.ops[0] as { target: { row: string }; ver: string };
+    return {
+      slot: created.slot_id,
+      source,
+      ids: [a, b].sort(),
+      row: op0.target.row,
+      ver: op0.ver,
+      name,
+    };
+  }
+
+  it(
+    "the preview and the receipt list the Artifacts that reference the slot; the receipt as at the confirmation",
+    async () => {
+      const n = await notebook("notebook");
+      const preview = await op("deletion_preview", { kind: "privacy", sources: [n.source] });
+      expect(ids(preview)).toEqual(n.ids);
+      expect(preview.affected_artifacts.map((x: Loose) => x.title).sort()).toEqual([
+        "Count",
+        "Pages",
+      ]);
+      // One of them deleted between the preview and the confirmation: the receipt has the other.
+      const gone = n.ids[0] as string;
+      const got = await op("artifact.get", { artifact: gone });
+      await op("artifact.delete", { artifact: gone, base_rev: got.artifact.rev_token });
+      const again = await op("deletion_preview", { confirm: preview.confirm });
+      expect(ids(again)).toEqual([n.ids[1]]);
+      const receipt = await op("delete", { confirm: again.confirm });
+      expect(ids(receipt)).toEqual([n.ids[1]]);
+    },
+    T,
+  );
+
+  it(
+    "no key when no Artifact references the slot; the storage unusable: no list, the reason logged",
+    async () => {
+      await schemaDraft(t.store, ctx(), {
+        document: {
+          slot: "scratch",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "scratch_notes",
+              kind: "base",
+              description: "one row per note",
+              time: { type: "none" },
+              fields: [{ name: "text", type: "text", description: "the note" }],
+            },
+          ],
+        },
+      } as never);
+      await op("write", {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "a scratch note" }],
+        ops: [{ table: "scratch.scratch_notes", intent: "insert", set: { text: "x" } }],
+      });
+      const source = ((await op("sources", { slot: "scratch" })).sources as Loose[])[0]
+        ?.id as string;
+      const none = await op("deletion_preview", { kind: "privacy", sources: [source] });
+      expect(none).not.toHaveProperty("affected_artifacts");
+      const n = await notebook("journal");
+      warned.length = 0;
+      const unusable = await op(
+        "deletion_preview",
+        { kind: "privacy", sources: [n.source] },
+        { tenant: served({ unavailable: "outdated" }) },
+      );
+      expect(unusable).not.toHaveProperty("affected_artifacts");
+      expect(warned).toContainEqual({
+        event: "affected_artifacts_unlisted",
+        fields: { operation: "deletion_preview", reason: "outdated" },
+      });
+      // Found so only when read: a format not this version's, on the storage itself.
+      const format = (v: string) =>
+        t.store.write((tx) =>
+          tx.query(`UPDATE ${APP_SCHEMA}.app_meta SET value = $1 WHERE key = 'format'`, [v]),
+        );
+      warned.length = 0;
+      await format("99");
+      try {
+        const read = await op("deletion_preview", { kind: "privacy", sources: [n.source] });
+        expect(read).not.toHaveProperty("affected_artifacts");
+        expect(warned).toContainEqual({
+          event: "affected_artifacts_unlisted",
+          fields: { operation: "deletion_preview", reason: "outdated" },
+        });
+      } finally {
+        await format(String(APP_FORMAT));
+      }
+    },
+    T,
+  );
+
+  it(
+    "a delete: the list in its receipt, and again when it is sent again; the storage unusable: none, logged as delete",
+    async () => {
+      const n = await notebook("diary");
+      const preview = await op("deletion_preview", { kind: "privacy", sources: [n.source] });
+      warned.length = 0;
+      const unusable = await op(
+        "delete",
+        { confirm: preview.confirm },
+        { tenant: served({ unavailable: "outdated" }), task: "forget-diary" },
+      );
+      expect(unusable).not.toHaveProperty("affected_artifacts");
+      expect(warned).toContainEqual({
+        event: "affected_artifacts_unlisted",
+        fields: { operation: "delete", reason: "outdated" },
+      });
+      // Sent again (the same handle, the same task): replayed, and the list read again.
+      const again = await op("delete", { confirm: preview.confirm }, { task: "forget-diary" });
+      expect(again.replayed).toBe(true);
+      expect(ids(again)).toEqual(n.ids);
+    },
+    T,
+  );
+
+  it(
+    "preview_outdated: the new preview it gives lists the Artifacts too",
+    async () => {
+      const n = await notebook("ledgerbook");
+      const preview = await op("deletion_preview", { kind: "privacy", sources: [n.source] });
+      // A row the preview lists, written since by another source.
+      await op("write", {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "the page says something else now" }],
+        ops: [
+          {
+            table: `${n.name}.${n.name}_pages`,
+            intent: "update",
+            row: n.row,
+            ver: n.ver,
+            set: { text: "plain" },
+          },
+        ],
+      });
+      const e = await op("delete", { confirm: preview.confirm }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(ContractError);
+      const detail = (e as ContractError).detail as Loose;
+      expect((e as ContractError).code).toBe("preview_outdated");
+      expect(detail.confirm).toMatch(/^dc_/);
+      expect((detail.preview.affected_artifacts as Loose[]).map((x) => x.id)).toEqual(n.ids);
     },
     T,
   );

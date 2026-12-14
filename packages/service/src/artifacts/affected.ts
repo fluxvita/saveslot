@@ -1,9 +1,10 @@
-// The Artifacts a slot's removal or a schema draft affects (`affected_artifacts`,
-// 12-artifacts/04-lifecycle §3, §5): worked out by the service from application-layer storage,
-// after the kernel's operation, so that the kernel depends on no outer layer (02-architecture §11).
-// What the kernel did stands whatever happens here. When the storage cannot be used (its format not
-// this version's, or it could not be opened), the receipt goes without the list and the reason is
-// logged; any other failure fails the call, and sending it again (it is idempotent) gives the list.
+// The Artifacts a slot's removal, a schema draft or a privacy deletion affects
+// (`affected_artifacts`, 12-artifacts/04-lifecycle §3, §4, §5): worked out by the service from
+// application-layer storage, after the kernel's operation, so that the kernel depends on no outer
+// layer (02-architecture §11). What the kernel did stands whatever happens here. When the storage
+// cannot be used (its format not this version's, or it could not be opened), the answer goes
+// without the list and the reason is logged; any other failure fails the call, and asking again
+// gives the list (the writes are idempotent; a preview only reads).
 
 import {
   analyzeSql,
@@ -14,7 +15,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, AppStorageUnavailable, withAppStorage } from "../app-storage.ts";
 import type { ServedTenant } from "../callers.ts";
-import { markSourceRemoved, titleOf } from "./storage.ts";
+import { artifactsOfSlot, markSourceRemoved, titleOf } from "./storage.ts";
 
 type SlotId = `sl_${string}`;
 
@@ -31,6 +32,32 @@ function unusable(t: ServedTenant): string | undefined {
   const s = t.artifacts;
   if (s === undefined) return "starting";
   return s.unavailable;
+}
+
+/**
+ * The Artifacts that reference the slot of a privacy deletion (12-artifacts/04-lifecycle §4), for
+ * its preview and its receipt: their Specs are not in the cascade, and old revisions keep the
+ * original text. Read only; at the receipt, read again at the confirmation, as the rest of it is.
+ */
+export async function deletionArtifacts(
+  t: ServedTenant,
+  slot: string,
+  operation: "deletion_preview" | "delete",
+  warn: Warn,
+): Promise<readonly AffectedArtifact[]> {
+  const why = unusable(t);
+  const s = t.artifacts;
+  if (why !== undefined || s === undefined) {
+    warn("affected_artifacts_unlisted", { operation, reason: why ?? "starting" });
+    return [];
+  }
+  try {
+    return await t.store.read((tx) => withAppStorage(tx, s.role, (a) => artifactsOfSlot(a, slot)));
+  } catch (e) {
+    if (!(e instanceof AppStorageUnavailable)) throw e;
+    warn("affected_artifacts_unlisted", { operation, reason: e.reason });
+    return [];
+  }
 }
 
 /**

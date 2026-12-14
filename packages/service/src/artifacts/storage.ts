@@ -187,6 +187,20 @@ export async function writeHealth(
   return r.rows.length > 0;
 }
 
+/** The Artifacts that reference `slot`, by ID: their ID and the title of their current revision. */
+export async function artifactsOfSlot(
+  a: AppTx,
+  slot: string,
+): Promise<{ id: string; title: string }[]> {
+  const r = await a.query<{ id: string; spec: string }>(
+    `SELECT a.id, r.spec FROM ${S}.artifacts a
+       JOIN ${S}.artifact_revisions r ON r.artifact_id = a.id AND r.rev = a.rev
+      WHERE a.slot_id = $1 ORDER BY a.id`,
+    [slot],
+  );
+  return r.rows.map((x) => ({ id: x.id, title: titleOf(x.spec) }));
+}
+
 /**
  * The Artifacts that reference the removed slot `slot`, by ID, their health made `source_removed`
  * (12-artifacts/04-lifecycle §3): their ID and the title of their current revision. Not a change:
@@ -200,11 +214,5 @@ export async function markSourceRemoved(
     `UPDATE ${S}.artifacts SET health = 'source_removed' WHERE slot_id = $1 AND health <> 'source_removed'`,
     [slot],
   );
-  const r = await a.query<{ id: string; spec: string }>(
-    `SELECT a.id, r.spec FROM ${S}.artifacts a
-       JOIN ${S}.artifact_revisions r ON r.artifact_id = a.id AND r.rev = a.rev
-      WHERE a.slot_id = $1 ORDER BY a.id`,
-    [slot],
-  );
-  return r.rows.map((x) => ({ id: x.id, title: titleOf(x.spec) }));
+  return artifactsOfSlot(a, slot);
 }
