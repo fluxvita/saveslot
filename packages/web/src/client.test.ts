@@ -48,6 +48,7 @@ describe("WebClient, local mode", () => {
     const s = await c.redeem("one-time");
     expect(s).toMatchObject({ mode: "local", features: [] });
     expect(s).not.toHaveProperty("token");
+    expect(c.session).toEqual(s);
     await c.listArtifacts();
     await c.evaluateArtifact(SPENDING);
     expect(m.seen[0]).toMatchObject({ method: "POST", url: "/web/session" });
@@ -76,6 +77,19 @@ describe("WebClient, local mode", () => {
 });
 
 describe("WebClient, server mode", () => {
+  it("redeems a code answered with the session itself, and keeps no token", async () => {
+    const m = mockFetch(scenarioFrom("server"));
+    const c = new WebClient({ fetch: m.fetch });
+    const s = await c.redeem("one-time", "verifier");
+    expect(s).toMatchObject({ mode: "server", csrf: "mock-csrf-token" });
+    expect(JSON.parse(m.seen[0]?.body ?? "")).toEqual({
+      code: "one-time",
+      code_verifier: "verifier",
+    });
+    await c.listArtifacts();
+    expect(m.seen[1]?.headers["x-web-session"]).toBeUndefined();
+  });
+
   it("sends the session's CSRF token with every non-GET request and none with a GET", async () => {
     const m = mockFetch(scenarioFrom("server"));
     const c = new WebClient({ fetch: m.fetch });
