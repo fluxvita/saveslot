@@ -885,6 +885,16 @@ async function check({ kind, steps, deleted, post }: Sample) {
     if (bothRead) seen.afterCCompared++;
     if (bothRead && goneThenJudged(postBefore, postAfter, executedIds.size))
       seen.goneWhilePendingElsewhere++;
+    // Judged before the execution on the state the pending deletions leave, read as written after
+    // it, where the check on the request may refuse a write leaving a required field without a
+    // value: more conservative, never less (as for the reads above).
+    else if (
+      bothRead &&
+      postBefore?.error === undefined &&
+      postAfter?.error === "validation_failed" &&
+      isErr(postAfter, "write")
+    )
+      seen.revalidatedAfterExecution++;
     else if (bothRead && JSON.stringify(postBefore) !== JSON.stringify(postAfter))
       differs({
         kind,
