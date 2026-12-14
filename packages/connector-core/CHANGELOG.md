@@ -8,6 +8,10 @@
   
   `migrate()` moves the database to layout version 8, which counts the records there are once and indexes a table's changes by table (what a sync reads after its position) in place of by source account; it rewrites no record. It took 8.7 s for the 4 million records above, while writes wait. This is one way: after it, the `migrate()` of a 0.4 build refuses the database, so going back to 0.4 means putting back a backup taken before the upgrade. Stop every process of an earlier build before the upgrade: one left running writes records without changing the counts, and the counts of the tables it wrote to stay wrong.
 
+### Patch Changes
+
+- 240f579: The copy of the shared date-time reading now also says whether a local time without an offset fell in a gap or an overlap of its zone. connector-core does not use it: values are written as before.
+
 ## 0.4.0
 
 ### Minor Changes
