@@ -6330,3 +6330,107 @@ describe("runServer: the scan for deletions that fell due", () => {
     T,
   );
 });
+
+// A tenant's requests in flight in a process, bounded (02-architecture §5 «Rate limiting and
+// quotas»): past the bound a request is answered at once, 429 `rate_limited` (`busy`) with
+// `Retry-After`, rather than waiting behind the others; another tenant's are not counted. The
+// refusals are logged as `tenant_busy`, at most once a tenant a minute.
+describe("runServer: a tenant's requests in flight", () => {
+  it(
+    "past SAVESLOT_TENANT_REQUESTS_MAX: 429 busy at once, Retry-After 1, logged once; another tenant answered; the ones let in answered once the tenant opens",
+    async () => {
+      const c = await controlDb();
+      const t = tenants();
+      // The first tenant opened waits until released: its requests stay in flight meanwhile.
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      // From when the server runs (the users are added with their tenants first), the first read of
+      // a tenant's storage is held until released, as a long read holds the tenant's queue.
+      let gating = false;
+      let opens = 0;
+      const backend: TenantPoolOptions["backend"] = {
+        open: async (ref, opts) => {
+          const store = await t.backend.open(ref, opts);
+          let first = true;
+          return Object.assign(Object.create(store) as typeof store, {
+            read: async (fn: Parameters<typeof store.read>[0]) => {
+              if (gating && first && opens++ === 0) {
+                first = false;
+                await held;
+              }
+              return store.read(fn);
+            },
+            write: store.write.bind(store),
+            close: store.close.bind(store),
+          });
+        },
+      };
+      const cfg = config({ tenantRequestsMax: 2 });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const add = (name: string) =>
+        addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+          control: c.cp as ServerControlPlane,
+          backend,
+          name,
+          password: "correct horse battery",
+          cell: CELL,
+          cells: new Set([CELL]),
+          now: NOW,
+        });
+      const a = await add("ana");
+      const b = await add("ben");
+      gating = true;
+      const authA = { authorization: `Bearer ${await sessionFor(c.store, a.user)}` };
+      const authB = { authorization: `Bearer ${await sessionFor(c.store, b.user)}` };
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend,
+        now: () => NOW,
+        warn: (event, fields) => warned.push([event, fields]),
+      });
+      try {
+        const first = [
+          send(s, { path: "/v1/slots", headers: authA }),
+          send(s, { path: "/v1/slots", headers: authA }),
+        ];
+        // The two let in are waiting on the tenant's opening: the next ones are past the bound.
+        while (opens === 0) await new Promise((r) => setTimeout(r, 5));
+        // Answered at once, not held with the others: within 10 s, while the tenant stays held.
+        const past = await Promise.race([
+          Promise.all([1, 2, 3].map(() => send(s, { path: "/v1/slots", headers: authA }))),
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () => reject(new Error("requests past the bound were held, not answered")),
+              10_000,
+            ),
+          ),
+        ]);
+        for (const r of past) {
+          expect(r.status).toBe(429);
+          expect(r.headers["retry-after"]).toBe("1");
+          expect(JSON.parse(r.body)).toMatchObject({
+            error: { code: "rate_limited", reason: "busy", retry_after: 1 },
+          });
+        }
+        expect(warned.filter(([e]) => e === "tenant_busy")).toEqual([
+          ["tenant_busy", { tenant: expect.any(String), limit: "2" }],
+        ]);
+        // Another tenant's request is not counted with them.
+        expect((await send(s, { path: "/v1/slots", headers: authB })).status).toBe(200);
+        release();
+        for (const r of await Promise.all(first)) expect(r.status).toBe(200);
+        // Answered, they leave the count: the tenant takes requests again.
+        expect((await send(s, { path: "/v1/slots", headers: authA })).status).toBe(200);
+      } finally {
+        release();
+        await s.close();
+      }
+    },
+    T,
+  );
+});
