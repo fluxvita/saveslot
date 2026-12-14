@@ -257,3 +257,66 @@ it(
   },
   T,
 );
+
+it(
+  "a state entity, both fields required: a write of both whose f3 is a candidate, f2 falling where the entity has no value, is refused for f3",
+  async () => {
+    // The judge's reference property's counterexample: the required-field check counts only the
+    // fields taking effect (05-time "Intervals without a value"): f2 alone over 11-01..11-05, where
+    // the entity has no value, leaves f3, required, without one there.
+    const { w, shown } = await setup({
+      name: "plans",
+      kind: "base",
+      description: "plans",
+      time: { type: "state", granularity: "date" },
+      fields: [
+        { name: "a", type: "text", required: true, description: "a" },
+        { name: "c", type: "text", required: true, description: "c" },
+      ],
+    });
+    const r1 = await w(
+      [{ table: "plans", intent: "insert", set: { a: "1", c: "x" }, valid_from: "2026-11-05" }],
+      "R01 one",
+    );
+    const entity = r1.ops[0].target.entity as string;
+    await w(
+      [
+        {
+          table: "plans",
+          intent: "update",
+          entity,
+          ver: r1.ops[0].ver,
+          set: { c: "y" },
+          valid_from: "2026-11-05",
+          valid_to: "2026-11-09",
+          acknowledge: ["overwrite"],
+        },
+      ],
+      "R02 why",
+    );
+    const r = await thrown(() =>
+      w(
+        [
+          {
+            table: "plans",
+            intent: "update",
+            entity,
+            ver: r1.ops[0].ver,
+            set: { a: "2", c: "z" },
+            valid_from: "2026-11-01",
+            valid_to: "2026-11-07",
+          },
+        ],
+        "R03 two",
+      ),
+    );
+    expect({ code: r.code, reason: r.detail?.reason }).toEqual({
+      code: "validation_failed",
+      reason: "write",
+    });
+    expect(
+      (await shown({ valid_during: ["2026-10-01", "2027-01-01"] })).map((x: Any) => x.valid_from),
+    ).toEqual(["2026-11-05", "2026-11-09"]);
+  },
+  T,
+);
