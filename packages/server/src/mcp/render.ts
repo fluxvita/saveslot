@@ -2742,6 +2742,9 @@ function schemaDraft(r: R, now: Date): Line[] {
   return [...out, ...remindersOf(r, now), ...shortened];
 }
 
+/** The names of providers of linked tables the service gives: its own, outside the boundary. */
+const PROVIDERS: ReadonlySet<string> = new Set([CHANNELS_PROVIDER]);
+
 /**
  * The channels of linked tables (05 §6 `channel_list`): the list, one channel a line; or a
  * channel's tables, each with its target, time, structure version, its fields, and the linked
@@ -2749,9 +2752,6 @@ function schemaDraft(r: R, now: Date): Line[] {
  * names and moments too (they are not the service's), its field types excepted (the contract's
  * codes).
  */
-/** The names of providers of linked tables the service gives: its own, outside the boundary. */
-const PROVIDERS: ReadonlySet<string> = new Set([CHANNELS_PROVIDER]);
-
 function channels(r: R): Line[] {
   need(Array.isArray(r["channels"]) || Array.isArray(r["tables"]));
   const text = (x: unknown): Part => untrusted(String(x ?? ""));
@@ -3725,9 +3725,10 @@ function ownNext(error: R): Part[] | undefined {
       case "importing":
         return t`The data is being imported and cannot be reached for now; try again later.`;
       // The provider of linked tables (02 «The provider of linked tables»): not configured and too
-      // old are the deployment's to fix, not retried; not reached may be.
+      // old are not retried; not reached may be. Not configured is also what a draft naming a
+      // provider by a wrong name gets, so its text holds for both.
       case "linked_not_configured":
-        return t`This saveslot has no provider of linked tables configured, so linked tables cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set up.`;
+        return t`No provider of linked tables by the name given is configured on this saveslot. In a draft, copy each table's link exactly as channel_tables gives it; trying again unchanged does not help.`;
       case "linked_unsupported":
         return t`The provider of linked tables does not support this call. Trying again does not help: tell the user it is for whoever runs this saveslot to update.`;
       case "linked_unreachable":
