@@ -94,6 +94,7 @@ import {
   WHOLE,
   writeHistory,
 } from "./testing/delete-log.fixture.ts";
+import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 import { seenAsVersions } from "./testing/version.fixture.ts";
 
@@ -332,13 +333,17 @@ async function listedOf(
 
 let main: ReusableStore;
 let scratch: ReusableStore;
+/** A second empty storage, for an import's log replayed from empty (`replaysAsLive`). */
+let spare: ReusableStore;
 beforeAll(async () => {
   main = await openReusable("saveslot-delete-log-prop-");
   scratch = await openReusable("saveslot-delete-log-prop-scratch-");
+  spare = await openReusable("saveslot-delete-log-prop-spare-");
 }, 120_000);
 afterAll(async () => {
   await main?.close();
   await scratch?.close();
+  await spare?.close();
 }, 120_000);
 
 const both = [
@@ -1605,6 +1610,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         if (executed) {
           seen.executedWithPending++;
           await changesDaysInAsOf(store, seen);
+          // Replayed from empty and exported then imported, the other deletion still pending (its
+          // blocks held as placeholders): the same tables (02-architecture K12).
+          await replaysAsLive(store, scratch, spare, { exportedAt: NOW_DELETE });
         }
       }
     } finally {

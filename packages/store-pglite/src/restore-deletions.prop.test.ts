@@ -39,7 +39,6 @@ import {
   applyEvents,
   cancelDeletion,
   createOpsContext,
-  importIntoStaging,
   JudgeError,
   planDeletionOf,
   type ReadTx,
@@ -51,7 +50,6 @@ import {
   restoreTenant,
   runDueDeletions,
   WriteError,
-  writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { type Decision, SLOT, scenario } from "@fluxvita/saveslot-kernel/testing";
@@ -82,7 +80,7 @@ import {
   WHOLE,
   writeHistory,
 } from "./testing/delete-log.fixture.ts";
-import { bodyOf } from "./testing/export-file.fixture.ts";
+import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 
 vi.setConfig({ testTimeout: 600_000 });
@@ -117,6 +115,53 @@ afterAll(async () => {
   await put?.close();
   await scratch?.close();
 }, 120_000);
+
+/** A state table's write for #870's fixed samples: `from`/`to` as `MM-DD`, `"next"`, or open. */
+const write870 = (
+  op: number,
+  seen: number,
+  from: string,
+  to: string | null,
+  fields: Record<string, string>,
+  o: { readonly sources?: string } = {},
+) => ({
+  kind: "write",
+  op,
+  event: op + 1,
+  seen,
+  valid: {
+    from: { mode: "given", value: `2026-${from}` },
+    to:
+      to === null
+        ? { mode: "open" }
+        : to === "next"
+          ? { mode: "next_change" }
+          : { mode: "given", value: `2026-${to}` },
+  },
+  fields: Object.fromEntries(
+    Object.entries(fields).map(([f, v]) => [f, { value: v, sources: [o.sources ?? `S${op}`] }]),
+  ),
+  acknowledge: ["overwrite"],
+});
+const revoke870 = (op: number, seen: number, from: string) => ({
+  kind: "revoke",
+  op,
+  event: op + 1,
+  seen,
+  valid: { from: { mode: "given", value: `2026-${from}` }, to: { mode: "open" } },
+  validSources: [`S${op}`],
+});
+/** An event table's write for #870's fixed samples. */
+const write870e = (op: number, seen: number, fields: Record<string, string>) => ({
+  kind: "write",
+  op,
+  event: op + 1,
+  seen,
+  fields: Object.fromEntries(
+    Object.entries(fields).map(([f, v]) => [f, { value: v, sources: [`S${op}`] }]),
+  ),
+  acknowledge: ["overwrite"],
+});
 
 const both = [
   ["state", STATE, true],
@@ -197,6 +242,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     /** Entries left `intent`, and those a restore carried through confirmed again. */
     intent: 0,
     intentConfirmedAgain: 0,
+    /** Samples whose live tenant was replayed from empty and exported then imported (`replaysAsLive`). */
+    replayedLive: 0,
   };
   const refused: Record<string, number> = {};
   const id = isState ? ENTITY : ROW;
@@ -253,11 +300,6 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     mask: number,
     cutPick: number,
     runDue: boolean,
-    /**
-     * After the deletions due are carried out, the live tenant replayed from empty and exported
-     * then imported (the fixed samples that ask for it).
-     */
-    liveChecks = false,
   ) => {
     seen.samples++;
     const written = await writeHistory(schema, raw, decisions, mask, async () => {
@@ -422,24 +464,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           seen.executed++;
         }
         await agreesNow("due run");
-        if (liveChecks) {
-          // Replayed from empty, the log the deletions carried out cleared blocks of: the same
-          // tables as live (02-architecture K12).
-          await scratch.reset();
-          const rec = await reconcileLog({ live: store, scratch: scratch.store });
-          expect(rec.mismatches).toEqual([]);
-          // Exported, then imported into an empty storage: replayed the same way, not refused.
-          const lines: string[] = [];
-          await store.read((tx) =>
-            writeExport(tx, { exportedAt: AFTER_DUE as never }, async (l) => {
-              lines.push(l.replace(/\n$/, ""));
-            }),
-          );
-          await scratch.reset();
-          const staged = await importIntoStaging({ staging: scratch.store, body: bodyOf(lines) });
-          expect(staged.manifest.upto).toBe((await store.read((tx) => readTail(tx)))?.seq);
-        }
       }
+      // The live tenant, the deletions carried out or still pending, replayed from empty and
+      // exported then imported: the same tables (02-architecture K12; a file holding placeholders
+      // imports with their tombstones), the `sources` rows put in by hand above apart.
+      await replaysAsLive(store, scratch, put, { outsideLog: missing, exportedAt: AFTER_DUE });
+      seen.replayedLive++;
       const liveEnd = (await store.read((tx) => readTail(tx)))?.seq ?? 0;
       // The reference given the live order agrees with the live store before anything else.
       expect({ ...(await read(store)), open: undefined }).toEqual({
@@ -611,7 +641,236 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         1647677932,
         0,
         true,
-        true,
+      );
+    },
+  );
+
+  /** What `scripted` does in turn after the history is written. */
+  type Act =
+    /** Delete the source `S<del>` (its seq): confirmed, the entry `pending`. */
+    | { readonly del: number; readonly due?: string }
+    /** Cancel the `cancel`th deletion confirmed. */
+    | { readonly cancel: number }
+    /** Carry out the deletions due at `run`. */
+    | { readonly run: string }
+    /** The live tenant replayed from empty and exported at `check`, then imported (`replaysAsLive`). */
+    | { readonly check: string };
+  /**
+   * Fixed histories for #870's shapes: `raw` and `decisions` written as the property writes them,
+   * then `acts` in turn; a deletion, cancellation, run or write refused fails the case.
+   */
+  const scripted = async (
+    raw: readonly Op[],
+    decisions: readonly Decision[],
+    mask: number,
+    acts: readonly Act[],
+  ) => {
+    const written = await writeHistory(schema, raw, decisions, mask, async () => {
+      await live.reset();
+      return live.store;
+    });
+    expect(written.kind).toBe("written");
+    if (written.kind !== "written") return;
+    const { store } = written;
+    const recorded = await store.read(async (tx) =>
+      (await tx.query<{ seq: unknown }>("SELECT seq FROM sources")).rows.map((x) => Number(x.seq)),
+    );
+    const missing = (await citedOf(store, isState)).filter((x) => !recorded.includes(x));
+    await store.write((tx) => insertRows(tx, "sources", sourceRows(missing)));
+    const anchorDir = mkdtempSync(join(tmpdir(), "saveslot-restore-deletions-scripted-"));
+    const anchor: AnchorStore = openFileAnchorStore(join(anchorDir, "anchor.json"));
+    const cancelCtx = createOpsContext({
+      tenant: TENANT,
+      actor: USER,
+      trigger: null,
+      task: null,
+      visibility: { kind: "all" },
+      idempotency_key_window: 86_400_000,
+      idempotency_window: 86_400_000,
+      now: NOW_DELETE,
+      confirmation: null,
+    });
+    const confirmed: string[] = [];
+    try {
+      for (const a of acts) {
+        if ("del" in a) {
+          const id = `pi_${String(confirmed.length + 1).repeat(16)}`;
+          const out = await store.write(async (tx) => {
+            const plan = await planDeletionOf(tx, { slot: SLOT, sources: [a.del as never] });
+            const { seq } = await appendDeletion(tx, plan, {
+              id,
+              dueAt: (a.due ?? DUE) as never,
+              newId: () => `pi_YY${String(++newItems).padStart(14, "0")}`,
+              actor: USER as never,
+              now: NOW_DELETE as never,
+            });
+            return { plan, seq: seq as number };
+          });
+          await anchor.putDeletion(TENANT as never, {
+            deletion: id as never,
+            kind: "privacy",
+            state: "pending",
+            dueAt: (a.due ?? DUE) as never,
+            confirmedSeq: out.seq as never,
+            sources: [...out.plan.sources],
+            positions: out.plan.positions.map((x) => ({ seq: x.seq, path: x.path })) as never,
+          });
+          confirmed.push(id);
+        } else if ("cancel" in a) {
+          const id = confirmed[a.cancel] as string;
+          await cancelDeletion(store, anchor, cancelCtx as never, {
+            id,
+            request: { content: JSON.stringify({ id, decision: "cancel" }) },
+          });
+        } else if ("run" in a) {
+          await reconcileDeletionRegistry({ store, anchor, tenant: TENANT as never });
+          const due = await runDueDeletions(store, anchor, {
+            tenant: TENANT as never,
+            now: a.run as never,
+          });
+          expect(due.failed).toEqual([]);
+        } else {
+          await replaysAsLive(store, scratch, put, { outsideLog: missing, exportedAt: a.check });
+        }
+      }
+    } finally {
+      rmSync(anchorDir, { recursive: true, force: true });
+    }
+  };
+  /** #870's history: an existence item resolved by `take_candidate` (seed -59320826). */
+  const TAKEN = [
+    write870(10, 0, "11-01", null, { f2: "1", f3: "a" }, { sources: "S10" }),
+    write870(20, 10, "11-09", null, { f2: "7" }, { sources: "S12" }),
+    write870(30, 20, "11-03", "11-05", { f2: "2" }, { sources: "S20" }),
+    {
+      kind: "revoke",
+      op: 40,
+      event: 41,
+      seen: 30,
+      valid: { from: { mode: "given", value: "2026-11-11" }, to: { mode: "open" } },
+      validSources: ["S30"],
+    },
+    {
+      ...write870(50, 20, "11-03", "next", { f2: "5", f3: "b" }, { sources: "S40" }),
+      acknowledge: undefined,
+    },
+    {
+      ...write870(60, 50, "11-03", "next", {}, { sources: "S60" }),
+      noop: ["f2"],
+    },
+  ] as unknown as Op[];
+  const TAKE = [
+    { after: 1262716451, pick: 110359761, kind: "take", flag: 0, focus: false },
+  ] as unknown as Decision[];
+  /** An item taken away whose place a candidate the deletion puts in effect takes (state table). */
+  const TAKEN_OVER = [
+    write870(10, 0, "11-01", null, { f2: "1", f3: "a" }),
+    revoke870(20, 10, "11-09"),
+    write870(30, 20, "11-09", null, { f2: "7" }),
+    write870(40, 30, "11-09", null, { f3: "b" }),
+    { ...write870(50, 20, "11-09", null, { f2: "5" }), acknowledge: undefined },
+  ] as unknown as Op[];
+  /** The same, a corroboration taking the place (state table). */
+  const CORROBORATED = [
+    write870(10, 0, "11-01", null, { f2: "1", f3: "a" }),
+    revoke870(20, 10, "11-09"),
+    write870(30, 20, "11-09", null, { f2: "7" }),
+    write870(40, 30, "11-09", null, { f3: "b" }),
+    write870(50, 40, "11-09", null, { f2: "7" }),
+  ] as unknown as Op[];
+  /** An item restated unchanged on its own field (`sources_changed`; state table). */
+  const UNCHANGED = [
+    write870(10, 0, "11-01", null, { f2: "1", f3: "a" }),
+    write870(20, 10, "11-09", null, { f2: "7" }),
+    write870(30, 20, "11-09", null, { f2: "8" }),
+    write870(40, 30, "11-03", "next", { f3: "b" }),
+  ] as unknown as Op[];
+
+  it.runIf(isState)(
+    "#870 shapes: an item a deletion restates bears on another field through existence, the deletion carried out (fixed samples)",
+    async () => {
+      await scripted(TAKEN, TAKE, 1647677932, [
+        { del: 19 },
+        { run: AFTER_DUE },
+        { check: AFTER_DUE },
+      ]);
+      // Exported while the deletion is pending: its blocks held as placeholders.
+      await scripted(TAKEN, TAKE, 1647677932, [{ del: 19 }, { check: NOW_DELETE }]);
+    },
+  );
+  it.runIf(isState)(
+    "#870 shapes: an item taken away whose place a candidate or a corroboration the deletion puts in effect takes (fixed samples)",
+    async () => {
+      await scripted(TAKEN_OVER, [], 0, [{ del: 30 }, { run: AFTER_DUE }, { check: AFTER_DUE }]);
+      await scripted(TAKEN_OVER, [], 0, [{ del: 30 }, { check: NOW_DELETE }]);
+      await scripted(CORROBORATED, [], 0, [{ del: 30 }, { run: AFTER_DUE }, { check: AFTER_DUE }]);
+      await scripted(UNCHANGED, [], 0, [{ del: 20 }, { run: AFTER_DUE }, { check: AFTER_DUE }]);
+    },
+  );
+  it.runIf(isState)(
+    "#870 shapes: two deletions on the row in three orders, and a cancellation between (fixed samples)",
+    async () => {
+      // Both carried out together; the first cancelled after the second; the second carried out first.
+      await scripted(TAKEN, TAKE, 1647677932, [
+        { del: 19 },
+        { del: 20 },
+        { run: AFTER_DUE },
+        { check: AFTER_DUE },
+      ]);
+      await scripted(TAKEN, TAKE, 1647677932, [
+        { del: 19 },
+        { del: 20 },
+        { cancel: 0 },
+        { run: AFTER_DUE },
+        { check: AFTER_DUE },
+      ]);
+      await scripted(TAKEN, TAKE, 1647677932, [
+        { del: 19, due: "2026-11-12T06:00:00.000Z" },
+        { del: 20 },
+        { run: AFTER_DUE },
+        { run: "2026-11-12T07:00:00.000Z" },
+        { check: "2026-11-12T08:00:00.000Z" },
+      ]);
+      // Deleted, cancelled, deleted again, carried out.
+      await scripted(TAKEN, TAKE, 1647677932, [
+        { del: 19 },
+        { cancel: 0 },
+        { del: 19 },
+        { run: AFTER_DUE },
+        { check: AFTER_DUE },
+      ]);
+    },
+  );
+  it.runIf(isState)(
+    "#870 shapes: exported after an earlier deletion pending at the confirmation is cancelled, a later one listing the block: imported as live (fixed sample)",
+    async () => {
+      // D1 (S19) pending at E (S20); D1 cancelled after E; D2 (S19 again), confirmed after E, is
+      // the one the export holds the block for. At E the block is listed by D1, a deletion pending
+      // there, so the row is case (2), held to E's result only, as a replay from empty takes it
+      // when D2's tombstone clears the block. That is right as well as (3): were E's result to
+      // rest on the block, D2 would list E's result blocks too, which is (3) by its third sign;
+      // as it does not, holding the row to E's result and settling it as the replay gives agree.
+      await scripted(TAKEN, TAKE, 1647677932, [
+        { del: 19 },
+        { del: 20 },
+        { cancel: 0 },
+        { del: 19 },
+        { check: NOW_DELETE },
+      ]);
+    },
+  );
+  it.runIf(!isState)(
+    "#870 shapes: an item taken away whose place a candidate the deletion puts in effect takes, on an event table (fixed sample)",
+    async () => {
+      await scripted(
+        [
+          write870e(10, 0, { f2: "1" }),
+          write870e(20, 10, { f3: "b" }),
+          { ...write870e(30, 0, { f2: "5" }), acknowledge: undefined },
+        ] as unknown as Op[],
+        [],
+        0,
+        [{ del: 10 }, { run: AFTER_DUE }, { check: AFTER_DUE }],
       );
     },
   );
