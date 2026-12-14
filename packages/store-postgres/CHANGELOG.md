@@ -1,5 +1,13 @@
 # @fluxvita/saveslot-store-postgres
 
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [8c54995]
+- Updated dependencies [2220c25]
+  - @fluxvita/saveslot-kernel@0.4.2
+
 ## 0.4.1
 
 ### Patch Changes
