@@ -1,8 +1,8 @@
 // The web viewer's routes in server mode, end to end through `runServer` (13-web-viewer/02-sessions
 // §2, §3, §5): the login entry on the service origin, the redemption, the session's cookie and
 // CSRF token, `/web/…` run as its `/v1` route with only the web session's operations, and the
-// sign-out. The base has no Artifact routes yet: the operations let through are given for the test
-// (`testing.webOperations`), the refusal of the others is the real set's. Fictional names.
+// sign-out. The operations let through are the real set's and `catalog` (`testing.webOperations`),
+// so that a read with no Artifact is let through too. Fictional names.
 
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -17,6 +17,7 @@ import {
   initWebTables,
   type ServerControlPlane,
   type UserId,
+  WEB_OPERATIONS,
   writeUserSession,
 } from "@fluxvita/saveslot-service";
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
@@ -211,7 +212,7 @@ describe("the web viewer's routes, server mode", () => {
         callRecordSink: async (line) => {
           records.push(JSON.parse(line));
         },
-        testing: { webOperations: new Set(["catalog"]) },
+        testing: { webOperations: new Set(["catalog", ...WEB_OPERATIONS]) },
       }),
     );
   }, T);
@@ -412,6 +413,80 @@ describe("the web viewer's routes, server mode", () => {
         ["web.slots", "session", slots.headers["saveslot-call"]],
         ["web.logout", "session", out.headers["saveslot-call"]],
       ]);
+    },
+    T,
+  );
+
+  it(
+    "an Artifact operation through /web: listed, its display part changed, its query part refused as queries_need_agent",
+    async () => {
+      const w = await signedIn();
+      const v1 = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const web = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: {
+            cookie: w.cookie,
+            "content-type": "application/json",
+            ...(method !== "GET" ? { origin: VIEWER, "x-csrf-token": w.csrf } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const drafted = await v1("POST", "/v1/drafts", {
+        document: {
+          slot: "orchard",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "trees",
+              kind: "base",
+              description: "one row per tree",
+              time: { type: "none" },
+              fields: [{ name: "kind", type: "text", description: "the species" }],
+            },
+          ],
+        },
+      });
+      expect(drafted.status).toBe(200);
+      const spec = {
+        spec_version: 1,
+        title: "Trees",
+        queries: { total: { sql: "SELECT count(*) AS n FROM trees" } },
+        blocks: [
+          { id: "kpis", type: "stats", query: "total", items: [{ label: "Trees", column: "n" }] },
+        ],
+      };
+      const made = await v1("POST", "/v1/artifacts", { slot: "orchard", spec });
+      expect(made.status).toBe(200);
+      const id = json(made).artifact.id as string;
+      const listed = await web("GET", "/web/artifacts");
+      expect(listed.status).toBe(200);
+      expect(json(listed).artifacts.map((a: { id: string }) => a.id)).toContain(id);
+      const shown = await web("PATCH", `/web/artifacts/${id}`, {
+        base_rev: json(made).artifact.rev_token,
+        spec: { ...spec, title: "Orchard" },
+      });
+      expect([shown.status, json(shown).artifact.title]).toEqual([200, "Orchard"]);
+      const changed = await web("PATCH", `/web/artifacts/${id}`, {
+        base_rev: json(shown).artifact.rev_token,
+        spec: { ...spec, queries: { total: { sql: "SELECT count(*) + 1 AS n FROM trees" } } },
+      });
+      expect([changed.status, json(changed).error.code, json(changed).error.reason]).toEqual([
+        400,
+        "invalid_argument",
+        "queries_need_agent",
+      ]);
+      // create is not a web session's.
+      const create = await web("POST", "/web/artifacts", { slot: "orchard", spec });
+      expect([create.status, json(create).error.required_scope]).toEqual([403, "user_session"]);
     },
     T,
   );
