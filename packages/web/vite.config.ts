@@ -1,19 +1,18 @@
-// The web viewer's build and development server (docs/spec/13-web-viewer/01-origins.md §2, §3).
-// `vite build` writes static files with a build hash to dist/, the entry page without one; no
-// inline script or style is emitted (the page's Content-Security-Policy has no 'unsafe-inline',
-// checked by src/dist.test.ts). `vite` serves the pages with a mock of /web/… (src/mock/), so the
-// pages can be worked on before the service serves them.
+// Build and dev server for the web viewer (docs/spec/13-web-viewer).
+// The built dist/ is served by the service in both modes; every asset under assets/ gets a content
+// hash so the service can send immutable cache headers (01-origins.md §3). No inline script or
+// style is emitted into index.html (CSP `script-src 'self'; style-src 'self'`).
 
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { handleMock, type MockRequest, scenarioFrom } from "./src/mock/handler.ts";
+import { createMockStore, handleMock, type MockRequest, scenarioFrom } from "./src/mock/handler.ts";
 
 /**
  * Serves /web/… from the mock, and the service origin's login entry /oauth/web that server mode
  * signs in through (`SAVESLOT_WEB_MOCK` picks the scenario, see README.md).
  */
 function mockWeb(): Plugin {
-  const scenario = scenarioFrom(process.env["SAVESLOT_WEB_MOCK"]);
+  const scenario = { ...scenarioFrom(process.env["SAVESLOT_WEB_MOCK"]), store: createMockStore() };
   return {
     name: "saveslot-web-mock",
     configureServer(server) {
@@ -28,7 +27,7 @@ function mockWeb(): Plugin {
             if (typeof v === "string") headers[k.toLowerCase()] = v;
           const request: MockRequest = {
             method: req.method ?? "GET",
-            url: req.url ?? "/",
+            url,
             headers,
             body: Buffer.concat(chunks).toString("utf8"),
           };
@@ -47,13 +46,11 @@ function mockWeb(): Plugin {
 export default defineConfig({
   plugins: [react(), mockWeb()],
   resolve: {
-    // Workspace packages from their TypeScript sources, as the tests resolve them.
     conditions: ["source"],
   },
   build: {
     outDir: "dist",
     emptyOutDir: true,
-    // Every asset a file of its own: none inlined as a data: URL into the CSS or the scripts.
     assetsInlineLimit: 0,
     // No module preload polyfill: it is the one inline script Vite can add to the entry page.
     modulePreload: { polyfill: false },

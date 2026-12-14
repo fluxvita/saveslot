@@ -1,0 +1,224 @@
+// Artifact list page (`/`) — calm editorial index (Editorial) or soft consumer cards (Copilot).
+
+import type { ArtifactHealth, ArtifactSummary } from "@fluxvita/saveslot-contract";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { type WebClient, WebError } from "../client.ts";
+import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  PageDocIcon,
+  RefreshIcon,
+  SearchIcon,
+} from "./Icons.tsx";
+
+function healthLabel(health: ArtifactHealth, locale: ViewerLocale): string {
+  const s = getStrings(locale);
+  if (health === "ok") return s.healthOk;
+  if (health === "broken") return s.healthBroken;
+  return s.healthSourceRemoved;
+}
+
+function healthLampClass(health: ArtifactHealth): string {
+  if (health === "ok") return "ok";
+  if (health === "broken") return "warn";
+  return "bad";
+}
+
+function formatSlotShort(slot: string, index: number, locale: ViewerLocale): string {
+  const s = getStrings(locale);
+  const tail = slot.length > 4 ? slot.slice(-4) : slot;
+  return s.slotShort(index + 1, tail);
+}
+
+export function ArtifactListPage({
+  client,
+  locale,
+  onOpenArtifact,
+  onUnauthorized,
+}: {
+  readonly client: WebClient;
+  readonly locale: ViewerLocale;
+  readonly onOpenArtifact: (id: string) => void;
+  readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
+}) {
+  const s = getStrings(locale);
+  const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [selectedSlot, setSelectedSlot] = useState<string>("all");
+
+  const loadList = useCallback(
+    async (cursor?: string) => {
+      const append = cursor !== undefined;
+      if (append) setLoadingMore(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const res = await client.listArtifacts(cursor !== undefined ? { cursor } : {});
+        setArtifacts((prev) => (append ? [...prev, ...res.artifacts] : res.artifacts));
+        setNextCursor(res.next_cursor);
+      } catch (err) {
+        if (err instanceof WebError && err.status === 401) {
+          onUnauthorized(err.login, err.reason);
+          return;
+        }
+        setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [client, onUnauthorized],
+  );
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  const slots = useMemo(() => {
+    const uniq = new Set<string>();
+    for (const a of artifacts) uniq.add(a.slot);
+    return [...uniq];
+  }, [artifacts]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return artifacts.filter((a) => {
+      if (selectedSlot !== "all" && a.slot !== selectedSlot) return false;
+      if (q !== "" && !a.title.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [artifacts, search, selectedSlot]);
+
+  return (
+    <div className="wv-list-page">
+      <div className="wv-list-head">
+        <div>
+          <h1>{s.listHeading}</h1>
+          <p className="wv-list-sub">{s.listSubtitle}</p>
+        </div>
+        <button
+          type="button"
+          className="wv-icon-btn"
+          aria-label={s.refreshNow}
+          title={s.refreshNow}
+          onClick={() => void loadList()}
+        >
+          <RefreshIcon className={loading ? "wv-spin" : undefined} />
+        </button>
+      </div>
+
+      {error !== null && (
+        <div className="wv-banner wv-banner-bad" role="alert">
+          <span>{error}</span>
+          <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadList()}>
+            {s.retry}
+          </button>
+        </div>
+      )}
+
+      {!loading && artifacts.length > 0 && (
+        <div className="wv-filter-bar">
+          <div className="wv-search-wrap">
+            <SearchIcon className="wv-search-icon" />
+            <input
+              type="search"
+              className="wv-input wv-search-input"
+              placeholder={s.searchPlaceholder}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label={s.searchPlaceholder}
+            />
+          </div>
+
+          {slots.length > 1 && (
+            <div className="wv-select-wrap">
+              <select
+                className="wv-select wv-slot-select"
+                aria-label={s.allSlots}
+                value={selectedSlot}
+                onChange={(e) => setSelectedSlot(e.target.value)}
+              >
+                <option value="all">{s.allSlots}</option>
+                {slots.map((slot, idx) => (
+                  <option key={slot} value={slot} title={slot}>
+                    {formatSlotShort(slot, idx, locale)}
+                  </option>
+                ))}
+              </select>
+              <ChevronDownIcon className="wv-select-chevron" />
+            </div>
+          )}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="ss-empty-compact">{s.loading}</div>
+      ) : artifacts.length === 0 && error === null ? (
+        <section className="wv-center-stage">
+          <h2>{s.emptyListTitle}</h2>
+          <p>{s.emptyListDesc}</p>
+        </section>
+      ) : filtered.length === 0 ? (
+        <section className="wv-center-stage">
+          <h2>{s.emptySearchTitle}</h2>
+          <p>{s.emptySearchDesc}</p>
+        </section>
+      ) : (
+        <>
+          <div className="wv-artifact-grid">
+            {filtered.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                className={`wv-artifact-card is-health-${a.health}`}
+                onClick={() => onOpenArtifact(a.id)}
+              >
+                <span className="wv-artifact-icon" aria-hidden="true">
+                  <PageDocIcon />
+                </span>
+
+                <div className="wv-artifact-body">
+                  <div className="wv-artifact-card-top">
+                    <h2 className="wv-artifact-card-title">{a.title}</h2>
+                    {a.health !== "ok" && (
+                      <span className={`wv-health-pill is-${a.health}`}>
+                        <span className={`ss-lamp ${healthLampClass(a.health)}`} />
+                        <span>{healthLabel(a.health, locale)}</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="wv-artifact-card-meta">
+                    <span>
+                      {s.updatedByAt(a.updated_by.name, formatInstantShort(a.updated_at, locale))}
+                    </span>
+                    <span className="wv-artifact-rev num">{s.revBadge(a.rev)}</span>
+                  </div>
+                </div>
+
+                <ChevronRightIcon className="wv-artifact-arrow" />
+              </button>
+            ))}
+          </div>
+
+          {nextCursor !== undefined && (
+            <div className="wv-load-more">
+              <button
+                type="button"
+                className="wv-btn"
+                disabled={loadingMore}
+                onClick={() => void loadList(nextCursor)}
+              >
+                {loadingMore ? s.loading : s.loadMoreRevisions}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
