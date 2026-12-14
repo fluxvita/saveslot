@@ -258,3 +258,82 @@ describe("query on a table of no time type, pushed down", () => {
     await lastVerAgrees(s.store);
   });
 });
+
+/** The path a later page took, by the statements it sent (as query-pages.prop reads them). */
+function pathOf(sent: readonly string[]): "pushed" | "whole" {
+  const whole = sent.some(
+    (x) => /FROM "t_[^"]*__ver"/.test(x) && x.includes("rec_from <= $1") && !x.includes("ANY("),
+  );
+  const pushed = sent.some(
+    (x) => /FROM "t_[^"]*"/.test(x) && !x.includes("__ver") && x.includes(" LIMIT "),
+  );
+  if (whole === pushed) throw new Error(`no single path: ${JSON.stringify(sent)}`);
+  return whole ? "whole" : "pushed";
+}
+
+describe("a later page and changedLimit, on a table of no time type", () => {
+  it(
+    "C at changedLimit (1,000 rows at limit 1): pushed down; one more: the whole read; both as the whole read gives it",
+    async () => {
+      // A slot of its own, made before the first page (a schema switch since it would be read
+      // whole whatever C is).
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "bulk",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "items",
+              kind: "base",
+              description: "many rows",
+              time: { type: "none" },
+              fields: [{ name: "k", type: "integer", required: true, description: "a number" }],
+            },
+          ],
+        },
+      });
+      let k = 0;
+      /** `n` rows inserted, 250 to a write. */
+      const insert = async (n: number) => {
+        for (let left = n; left > 0; left -= 250)
+          await write(s.store, ctx(), {
+            sv: 1,
+            idempotency_key: `bulk-${++key}`,
+            ops: Array.from({ length: Math.min(250, left) }, () => ({
+              intent: "insert",
+              table: "items",
+              set: { k: ++k },
+            })),
+          });
+      };
+      await insert(2);
+      const first = await both({ table: "items", limit: 1 });
+      const position = first.pushed.result.next_position as string;
+      expect(position).toBeDefined();
+      const later = async () => {
+        const sent: string[] = [];
+        const input = (full: boolean) => ({
+          actor: USER as never,
+          task: null,
+          now: NOW as never,
+          visibility: { kind: "all" } as const,
+          params: { table: "items", limit: 1, position },
+          read: "rd_0000000000000000" as never,
+          ...(full ? { full: true as const } : {}),
+        });
+        const pushed = await s.store.read((tx) => queryInTx(recording(tx, sent), input(false)));
+        const full = await s.store.read((tx) => queryInTx(tx, input(true)));
+        expect(pushed).toEqual(full);
+        return pathOf(sent);
+      };
+      // 1,000 rows changed since the first page: as many as changedLimit(1) takes.
+      await insert(1000);
+      expect(await later()).toBe("pushed");
+      // One more: past it.
+      await insert(1);
+      expect(await later()).toBe("whole");
+    },
+    T,
+  );
+});
