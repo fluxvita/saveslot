@@ -51,7 +51,8 @@ export default defineConfig({
     conditions: ["source"],
   },
   build: {
-    outDir: "dist",
+    // dist/app, apart from dist/types (tsc's declarations), which emptying dist would take away.
+    outDir: "dist/app",
     emptyOutDir: true,
     // Every asset a file of its own: none inlined as a data: URL into the CSS or the scripts.
     assetsInlineLimit: 0,

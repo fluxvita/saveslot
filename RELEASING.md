@@ -20,6 +20,7 @@ version line").
 | `connector-ts` | Yes, on its own line | The connector SDK, which connector authors install; nothing the entry needs. |
 | `skills` | Yes, on its own line | The official skills, Agent Skill packages for kinds of records, which hosts install and serve; nothing the entry needs. |
 | `reference`, `test-backend` | No | Test-only: the reference evaluator and the tests' storage backend. |
+| `web` | No: its build goes in `daemon` | The web viewer, built into static files. `pnpm build` builds it and copies the files, with Vite's manifest of the hashed ones (`.vite/manifest.json`), into `daemon`'s `dist/web` (`scripts/copy-web.ts`, the target emptied first), where the server looks for them. |
 
 The server mode is also published as a container image, `ghcr.io/fluxvita/saveslot:<version>` (see
 "Container image").
@@ -28,7 +29,8 @@ Every package but the entry is internal: its README opens by saying so, and its 
 any release. Each package ships only `dist`, without test fixtures and build caches. Dependencies
 between them are `workspace:*` in the repository and the exact version when published.
 `pnpm check` checks all of this (`releaseProblems` in `scripts/smoke-install.ts`): the fixed group, the
-`files`, public access, `repository`, `homepage`, `bugs`, the Node range and the READMEs.
+`files`, public access, `repository`, `homepage`, `bugs`, the Node range and the READMEs, and that the
+build copies the viewer's files into `daemon`.
 
 ## Versions
 
@@ -93,7 +95,9 @@ between them are `workspace:*` in the repository and the exact version when publ
    release of a minor version it also leaves Changesets pre mode (`changeset pre exit`). This commit is the one made on
    the release branch itself: until the release there is nothing in it for `main`.
 4. On that push to the release branch, the release workflow builds, runs `pnpm smoke:install` (a
-   throwaway local registry, an install from it, the installed `saveslot` run), and publishes the
+   throwaway local registry, an install from it, the installed `saveslot` run, and the web viewer's
+   files checked in the installed `daemon`: the entry page free of inline code, the assets, and the
+   manifest, without which every file would be served `no-cache`), and publishes the
    versions that are not on npm yet with `changeset publish`, as `latest`, with provenance, through
    npm trusted publishing (see "Credentials"). The packages on their own line are left out: the
    workflow marks them private in its working tree first (`pnpm release:line hide`). Then it
@@ -181,8 +185,9 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
 The server mode's image is built from `deploy/Dockerfile` with the repository root as the context
 (as `deploy/build-image.sh` does) and published to the GitHub container registry:
 `ghcr.io/fluxvita/saveslot:<version>`, one tag for `linux/amd64` and `linux/arm64`, with a provenance
-attestation. `<version>` is the entry package's version at the commit built. The image workflow
-(`.github/workflows/image.yml`) does it:
+attestation. `<version>` is the entry package's version at the commit built. The image carries the
+web viewer's files with `daemon` (its `dist/web`), and its build fails when they or their manifest are
+not there. The image workflow (`.github/workflows/image.yml`) does it:
 
 - On pull requests and on pushes to `main` and release branches it builds both platforms and pushes
   nothing.

@@ -19,6 +19,7 @@ import {
   OWN_LINES,
   REPOSITORY,
   releaseProblems,
+  viewerProblems,
 } from "./smoke-install.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
@@ -292,3 +293,64 @@ function OWN(over: Partial<Spec> = {}): Spec {
     extra: { LICENSE: "The license.\n", NOTICE: "The notice.\n", ...over.extra },
   };
 }
+
+describe("releaseProblems: the viewer's files", () => {
+  it("the workspace with the viewer: its files copied by the build into a package that publishes dist", () => {
+    const DAEMON = "@fluxvita/saveslot-daemon";
+    const WEB = "@fluxvita/saveslot-web";
+    const root = repo(
+      [
+        { name: ENTRY, deps: { [DAEMON]: "workspace:*" } },
+        { name: DAEMON },
+        { name: WEB, private: true },
+      ],
+      [[ENTRY, DAEMON]],
+    );
+    expect(releaseProblems(root, {})).toEqual([
+      "package.json: the build does not copy the viewer's files (scripts/copy-web.ts)",
+    ]);
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({
+        engines: { node: NODE },
+        scripts: { build: "tsc -b && node scripts/copy-web.ts" },
+      }),
+    );
+    expect(releaseProblems(root, {})).toEqual([]);
+  });
+});
+
+describe("viewerProblems", () => {
+  const installed = (o: { page?: string; manifest?: boolean; asset?: boolean }) => {
+    const dir = mkdtempSync(join(tmpdir(), "saveslot-viewer-"));
+    dirs.push(dir);
+    const web = join(dir, "dist", "web");
+    mkdirSync(join(web, "assets"), { recursive: true });
+    if (o.page !== undefined) writeFileSync(join(web, "index.html"), o.page);
+    if (o.manifest !== false) {
+      mkdirSync(join(web, ".vite"));
+      writeFileSync(join(web, ".vite", "manifest.json"), "{}");
+    }
+    if (o.asset !== false) writeFileSync(join(web, "assets", "index-Ab12Cd34.js"), "");
+    return dir;
+  };
+  const PAGE = '<!doctype html><script type="module" src="/assets/index-Ab12Cd34.js"></script>';
+
+  it("the entry page, the manifest and an asset, the page clean: none", () => {
+    expect(viewerProblems(installed({ page: PAGE }))).toEqual([]);
+  });
+
+  it("each missing, or the page with inline code: named", () => {
+    expect(viewerProblems(installed({}))).toEqual(["dist/web/index.html is missing"]);
+    expect(viewerProblems(installed({ page: PAGE, manifest: false }))).toEqual([
+      "dist/web/.vite/manifest.json is missing: every file would be served no-cache",
+    ]);
+    expect(viewerProblems(installed({ page: PAGE, asset: false }))).toEqual([
+      "dist/web/assets is missing or empty",
+    ]);
+    expect(viewerProblems(installed({ page: `${PAGE}<script>alert(1)</script>` }))).toEqual([
+      "dist/web/index.html: an inline <script>",
+      "dist/web/index.html: a <script> with content",
+    ]);
+  });
+});
