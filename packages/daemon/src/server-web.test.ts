@@ -638,7 +638,7 @@ describe("the web viewer's routes, server mode", () => {
           path,
         ).toBe(200);
       }
-      // By another method too: the probes are never refused for their Host.
+      // By another method: not a probe (they answer GET only), yet never refused for two Hosts.
       for (const path of ["/health", "/ready"]) {
         expect(
           await raw(
@@ -646,7 +646,7 @@ describe("the web viewer's routes, server mode", () => {
             `HEAD ${path} HTTP/1.1\r\nHost: ${VIEWER_HOST}\r\nHost: ${SERVICE_HOST}\r\nConnection: close\r\n\r\n`,
           ),
           path,
-        ).not.toBe(400);
+        ).toBe(404);
       }
       // A Host with a trailing dot is neither origin, as written.
       expect(
