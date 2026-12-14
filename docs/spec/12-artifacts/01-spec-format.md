@@ -166,7 +166,7 @@ A successful save may carry them; they do not stop the save. They are added to t
 | `query_empty` | A query returns 0 rows in the trial run |
 | `scalar_missing` | The value of a scalar binding is `null` in the trial run |
 | `query_unused` | A query is not referred to by any block (being referred to only by a `{{query_name.column_name}}` in a body counts as referred to) |
-| `derived_candidate` | An aggregate in a query has the same rule as an existing derived table in the slot, or recurs in other Artifacts that reference the same slot; using or creating a derived table is suggested |
+| `derived_candidate` | An aggregate in a query has the same rule as an existing derived table in the slot, or recurs in other Artifacts that reference the same slot; using or creating a derived table is suggested. **Not given in this version yet**: when two aggregates count as the same rule is still to be defined, and a save does not give this warning until it is |
 | `insight_literal_number` | A number appears in the body of an `insight` outside `{{…}}` ([`02-blocks.md`](02-blocks.md) §5) |
 
 ## 7. Version evolution

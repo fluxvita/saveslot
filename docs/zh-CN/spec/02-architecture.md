@@ -276,7 +276,8 @@
 - **契约操作**：操作契约里的每个操作，由服务层调用。
 - **内部操作**：后台任务的任务体。上下文里 `actor = system`，`now` 由调用者给，另带 `trigger`（哪个后台任务）。由**内核之外的调度器**调用——调度器持有定时器、读时钟；saveslot 服务里它在 `daemon`，SDK 嵌入时由内核附带的一个薄驱动或宿主驱动。例外是 `revokeOnRefreshReplay`：它不是定时任务，由服务层在刷新令牌被重放时调用。
 - **建租户入口**（`createTenant`）：在一份新的空存储上追加并落账创世事件（09-event-format §5.2）。由 `saveslot init` 或服务器模式的开通流程调用。上下文里 `actor` 是它要登记的用户主体，`trigger` 为空；不查"`actor` 已登记"（此时还没有任何主体）。它既不是契约操作也不是内部操作，不在下表里。
-- **SQL 分析**（`analyzeSql`）：在一个读事务里像 `sql` 那样检查并绑定一句受限 SQL（data-model「受限 SQL」处理步骤的第 1–6 步：名字解析与类型推断在同一遍里完成），返回它解析到的表 ID 与字段 ID；不执行、不记读取。由服务层调用，用来算 Artifact 的 `affected_artifacts`（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §5）。同样不在下表里。
+- **SQL 分析**（`analyzeSql`）：在一个读事务里像 `sql` 那样检查并绑定一句受限 SQL（data-model「受限 SQL」处理步骤的第 1–6 步：名字解析与类型推断在同一遍里完成），返回它解析到的表 ID 与字段 ID，以及在表名前写了名字的 slot（`slot_name.table_name`）；不执行、不记读取。可以要求把某一个 slot 按它更早的一个版本绑定、而不是当前版本：这个 slot 的表按那一版，旧名字按那时还能解析的（那一版之前退役的最近 10 个版本）；可见范围里的其他 slot 仍按当前版本。这个 slot 从没切换到过的版本会被拒绝。由服务层调用，按 schema 草案的基础版本绑定这个 slot，用来算 Artifact 的 `affected_artifacts`（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §5）。同样不在下表里。
+- **schema 草案的名字改动**（`draftNameChanges(draft)`）：在一个读事务里从这个草案的 `schema.compiled` 返回它编译时所基于的版本、它删除或改名的表的 ID（`drop_table`、`rename_table`）、删除或改名的字段的 ID（`drop_field`、`rename_field`），以及它是否给 slot 改名（`rename_slot`）；新建 slot 的草案为空。不写任何东西、不记读取，草案已生效、待确认还是重放都给出同样的结果。由服务层和 SQL 分析一起调用，用来算 `affected_artifacts`（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §5）。同样不在下表里。
 - **最近执行的删除**（`lastExecutedDeletion(slot)`）：在一个读事务里返回这个 slot 上最近执行的一项隐私删除的位置，即它的墓碑（`deletion.executed`，09-event-format §5.9；一次删除只针对一个 slot）的 `seq`；这个 slot 上没有执行过的删除时为空。不写任何东西、不产生事件、不记读取。由服务层调用，用来判断 `insight` 的比较基准还算不算数（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §4）；结果只在服务层内部使用，不经契约给调用方。同样不在下表里。
 
 | 内部操作 | 谁触发 | 产生事件吗 |
@@ -649,7 +650,7 @@ PostgreSQL 上租户的 database 建库时编码为 `UTF8`，排序规则用内�
 - **格式**：应用层 schema 有自己的格式版本（它的 `app_meta` 表，从 1 起），按租户存储同样的规则原地升级：逐级、可重入，每个发布过的格式留一份样本。**每个用到它的事务开始时核对这个格式号**，同内核的「锁与格式核对」（§7）；升级在与租户存储升级相同的独占锁下做（服务器模式是租户的锁，本机模式是数据目录的锁）。比进程认得的新时，只拒绝用到它的操作（`unavailable`，`reason: "outdated"`），内核照常服务。
 - **生命周期**：建租户时一并建好（具备条件时连同角色的所有权与授权）；随租户库删除；导入（把导出装进空租户）不带应用层数据，暂存库里的应用层 schema 是空的；恢复随租户库一起还原，然后恢复流程按锚点存储里的 Artifact 删除登记，把备份之后删掉的 Artifact 与它们的修订、幂等记录再删一次，并清掉这个租户全部 Artifact 的 `insight` 比较基准，做完才对外服务；恢复流程的输出只列出真正回来的 Artifact（下面「锚点存储」与「格式版本、导出、导入与恢复」，[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2）。
 - **表**（这一版）：`app_meta`；`artifacts`（ID、引用的 `slot_id`、当前修订号、创建与最后修改的主体与时刻、最近的健康状态）；`artifact_revisions`（修订号、Spec、各 `insight` 的比较基准与算出它的日志位置、主体、时刻、说明；只追加，每个 Artifact 保留最近 100 个）；`artifact_requests`（幂等记录：调用方、请求键（唯一约束；显式幂等键存它的 SHA-256，不存调用方给的原文）、请求内容的哈希、过期时刻，以及重放要用的结果：Artifact ID、修订号、修订标记，删除另记删掉的修订数；只有成功的请求留下记录）。
-- **幂等记录不存文字**：`artifact_requests` 不存标题、Spec、修订说明或回执里任何别的用户文字，重放的回执按当前状态重建（[`04-contract-types.md`](04-contract-types.md) §10.3）。`artifact.delete` 保留这个 Artifact 的幂等记录到窗口结束：删除之后才到的创建、修改或恢复的重试，按记录里的内容（ID、修订号与修订标记）作答，不再做一次——幂等的意思就是重试不做第二次。恢复之后的补删删掉随备份还原回来的记录（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2）。过了窗口的记录（显式幂等键 24 小时，服务端算出的请求键 10 分钟）由服务层的定期清理在过期之后一天之内物理删除；本机模式服务没在运行时，下次启动时先清。内核的请求键过了窗口不主动删、随证据删除（data-model「撤回与宽限期」），那一条管的是记在日志里的请求键；这些记录不在日志里，不适用。
+- **幂等记录不存文字**：`artifact_requests` 不存标题、Spec、修订说明或回执里任何别的用户文字，重放的回执按当前状态重建（[`04-contract-types.md`](04-contract-types.md) §10.3）。`artifact.delete` 保留这个 Artifact 的幂等记录到窗口结束：删除之后才到的创建、修改或恢复的重试，按记录里的内容（ID、修订号与修订标记）作答，不再做一次——幂等的意思就是重试不做第二次。恢复之后的补删删掉随备份还原回来的记录（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2）。过了窗口的记录（显式幂等键 24 小时，服务端算出的请求键 10 分钟）由服务层的定期清理物理删除：开着的租户在过期之后一天之内（每小时清一次，打开租户时和关闭之前也各清一次）；关闭的租户（服务器模式闲置后关闭的，本机模式服务没在运行的）在下次打开时先清。内核的请求键过了窗口不主动删、随证据删除（data-model「撤回与宽限期」），那一条管的是记在日志里的请求键；这些记录不在日志里，不适用。
 - **Spec 存为文本**：存 [`12-artifacts/01-spec-format.md`](12-artifacts/01-spec-format.md) §1 说的那段文本（经 HTTP 是收到的 JSON 原文，其余由服务端序列化一次），列是 `text`，不是 `jsonb`（`jsonb` 不保留键的次序），`artifact.get` 原样返回（[`12-artifacts/01-spec-format.md`](12-artifacts/01-spec-format.md) §1）。
 - **`insight` 的比较基准**是带密钥的结果哈希（[`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §5）。密钥由句柄签名密钥派生（§5「控制面存储」），不在租户库里。它由 slot 数据算出，所以随基准记下算出它的日志位置：引用的 slot 上在这个位置之后执行过隐私删除的，基准按没有处理，服务层经内核的 `lastExecutedDeletion` 判断（§4「契约操作与内部操作」）；删除执行时不写应用层存储。规则在 [`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §4。
 
@@ -1079,6 +1080,8 @@ interface AnchorStore {
   | `app_storage_unavailable` | 一个租户的应用层存储打不开（§8「应用层存储」）；租户照常提供内核的服务，用到这份存储的操作被拒（`unavailable`）：`tenant`、`reason`（`outdated`、`no_format`、`unopened`），为 `unopened` 时有 `sqlstate` 就附上 |
   | `artifact_health_not_written` | 求值或健康检查之后写 Artifact 的 `health` 失败（04-contract §18「健康检查」）；调用照常应答，下一次按默认参数的求值再写：`code` |
   | `artifact_deleted_again` | 打开租户时，删除登记记为 `deleted` 的 Artifact 却在应用层存储里，再删一次：租户库被换成了更早的、恢复流程没察觉（12-artifacts/04-lifecycle §2）：`tenant`、`artifact` |
+  | `affected_artifacts_unlisted` | `slots.remove` 或 `schema_draft` 成功了，但回执没带 `affected_artifacts`：应用层存储用不了（`operation`，以及 `reason`：`starting`、`outdated`、`no_format`、`unopened`；[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §3、§5） |
+  | `artifact_requests_cleanup_failed` | 清理一个租户过期的 Artifact 幂等记录失败了（租户、错误的代码或名字，不写错误消息）；租户照常服务、照常关闭，下一次清理会删掉它们（§8「应用层存储」） |
   | `trial_read_not_kept` | Artifact 试跑的一次读取没能记下（它的代码或错误的名字，不写错误消息）；保存的答复照常（§7「read_log 的持久性」） |
   | `tenant_format_too_new` | 租户的存储比这个进程认得的新（§7「锁与格式核对」） |
   | `upgrading` | 打开租户时开始升级它的存储格式（§8） |
