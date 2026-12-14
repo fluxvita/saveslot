@@ -150,6 +150,8 @@ $ saveslot connect http --name "Wristband · Connector" --slots health
 
 A collection program on a phone or another device can work only with server mode: local mode is for local access only, and other devices cannot connect. A script or connector that cannot go through OAuth and connects to server mode uses `saveslot connect http --profile cloud` to have a static token issued from the user session, likewise limited by permission and slot range and revocable.
 
+An app that shows a person their data, and runs again and again while they look at it, has rules of its own to keep it cheap for the service: chapter 14.
+
 One thing to note when writing scripts: a write returning success does not mean "in effect". The `status` in the receipt may be `saved` (saved), or `pending` (recorded but not in effect, for example because it became a conflict candidate). A script must look at this field.
 
 Specification: [`../spec/05-surfaces.md`](../spec/05-surfaces.md) (`instructions` and the tool descriptions are in section 9, prompts in 10.1, remote authorization in section 15); for credentials and the slot range, see [`../spec/04-contract.md`](../spec/04-contract.md) section 12.

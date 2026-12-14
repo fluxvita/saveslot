@@ -150,6 +150,8 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 
 手机或别的设备上的采集程序只能配合服务器模式：本机模式只供本机访问，别的设备连不上。走不了 OAuth 的脚本和连接器连服务器模式时，用 `saveslot connect http --profile cloud` 由用户会话签发一个静态令牌，同样按权限和 slot 范围限定、可吊销。
 
+把数据展示给人看、在他看着时一遍遍运行的应用，另有几条让服务省事的规矩：见第 14 章。
+
 写脚本时要注意一点：写入返回成功，不等于"已生效"。回执里的 `status` 可能是 `saved`（已保存），也可能是 `pending`（已记下但未生效，比如成了冲突候选）。脚本必须看这个字段。
 
 规格：[`../spec/05-surfaces.md`](../spec/05-surfaces.md)（`instructions` 与工具描述在第 9 节，prompts 在 10.1，远程授权在第 15 节）；凭证与 slot 范围见 [`../spec/04-contract.md`](../spec/04-contract.md) 第 12 节。
