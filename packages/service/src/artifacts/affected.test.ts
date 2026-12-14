@@ -324,16 +324,20 @@ describe("schema_draft", () => {
       const both = await artifact("money", "Both", {
         q: `SELECT count(*) AS x FROM ${doc.slot}.spend s, spend t`,
       });
-      const r = await op("schema_draft", {
-        document: {
-          slot: doc.slot,
-          base_version: doc.base_version,
-          timezone: doc.timezone,
-          rename_to: "wallet",
-        },
-      });
+      const renameDoc = {
+        slot: doc.slot,
+        base_version: doc.base_version,
+        timezone: doc.timezone,
+        rename_to: "wallet",
+      };
+      const r = await op("schema_draft", { document: renameDoc }, { task: "rename-slot" });
       expect(ids(r)).toEqual([qualified, both].sort());
       expect(ids(r)).not.toContain(bare);
+      // Confirmed, the slot has its new name; the draft sent again lists the same.
+      await confirm(r);
+      const again = await op("schema_draft", { document: renameDoc }, { task: "rename-slot" });
+      expect(again.replayed).toBe(true);
+      expect(ids(again)).toEqual(ids(r));
     },
     T,
   );
@@ -341,11 +345,12 @@ describe("schema_draft", () => {
   it(
     "no name change: no key, and the storage is not asked",
     async () => {
+      // The ledger is called wallet since the test before.
       warned.length = 0;
       const r = await op(
         "schema_draft",
         {
-          document: await changing("money", "spend", (s) => {
+          document: await changing("wallet", "spend", (s) => {
             s.fields.push({ name: "shop", type: "text", description: "where" });
             return s;
           }),

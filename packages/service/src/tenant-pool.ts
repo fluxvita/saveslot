@@ -572,7 +572,8 @@ export class TenantPool {
      * The tenant's row of the directory, when the caller has read it already (a request's
      * authentication): compared with what is open, so that a request reads it once.
      * `background`: the pool's own upkeep (`cleanUpArtifactRequests`), not a use the tenant's
-     * idleness counts: its last use and its idle time stay as they were.
+     * idleness counts: its last use and its idle time stay as they were; on a tenant not open once
+     * it may go on, nothing is opened and `fn` is not run (the answer is undefined).
      */
     o: { readonly entry?: TenantEntry; readonly background?: true } = {},
   ): Promise<T> {
@@ -613,12 +614,17 @@ export class TenantPool {
       } else {
         const why = this.#stale(slot, entry);
         if (why === undefined) break;
+        // The upkeep does not reopen it either: the next real use does.
+        if (o.background !== undefined) return undefined as T;
         // Closed as an exclusive closes it (the uses on it first done), then opened below.
         this.#reportReopen(tenant, why);
         await this.exclusive(tenant, async () => {});
       }
     }
     this.#refuseClosed();
+    // The pool's own upkeep opens nothing: a tenant that closed while this waited stays closed,
+    // and `fn` is not run.
+    if (o.background !== undefined && slot.open !== true) return undefined as T;
     if (slot.idle !== undefined) {
       clearTimeout(slot.idle);
       slot.idle = undefined;
@@ -672,8 +678,10 @@ export class TenantPool {
       return await fn(await slot.opening);
     } finally {
       slot.uses--;
+      // Every use but the pool's own upkeep moves the last use, also one that ends while another
+      // is still under way: the upkeep ending last must not leave an earlier last use behind.
+      if (o.background === undefined) slot.lastUsed = performance.now();
       if (slot.uses === 0) {
-        if (o.background === undefined) slot.lastUsed = performance.now();
         slot.drained?.();
         if (slot.holds === 0) this.#idleNow(tenant, slot);
       }

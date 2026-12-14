@@ -265,6 +265,28 @@ describe("analyzeSql bound at an earlier version (`at`)", () => {
   );
 });
 
+describe("the slot's name at that version", () => {
+  it(
+    "after the slot is renamed, the old name qualifies a table at the old version, and only there",
+    async () => {
+      await change({
+        slot: "ledger",
+        base_version: 1,
+        timezone: "Asia/Shanghai",
+        rename_to: "books",
+      });
+      const old = "SELECT label FROM ledger.expenses";
+      expect(await refusal(analyze(old))).toBe("sql_rejected");
+      expect((await analyze(old, { at: at(LEDGER, 1) })).qualifiedSlots).toEqual([LEDGER]);
+      expect(
+        await refusal(analyze("SELECT label FROM books.expenses", { at: at(LEDGER, 1) })),
+      ).toBe("sql_rejected");
+      expect((await analyze("SELECT label FROM books.expenses")).qualifiedSlots).toEqual([LEDGER]);
+    },
+    T,
+  );
+});
+
 describe("qualifiedSlots", () => {
   it(
     "names the slots a table is written with by the slot's name, not those of bare names",

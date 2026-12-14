@@ -987,7 +987,7 @@ export class UnknownVersion extends Error {
  * `paramCount`: how many positional parameters the caller will give, as `sql`'s `params`.
  *
  * `at`: the slot `at.slot` bound at its version `at.sv` instead of the current one (the base version
- * of a schema draft, 12-artifacts/04-lifecycle §5): its tables, and the names they had in the last
+ * of a schema draft, 12-artifacts/04-lifecycle §5): its name and tables then, and the names they had in the last
  * 10 versions retired before `at.sv`, counted as `sql` counts them back from the current version.
  * The other visible slots are bound at their current version. A version the slot was never switched
  * to: `UnknownVersion`. A slot not visible (removed, or out of range) is not bound at all, as `sql`.
@@ -1004,7 +1004,7 @@ export async function analyzeSqlInTx(
   const visible = await visibleSlots(tx, input.visibility);
   const at = input.at;
   const atSlot = at === undefined ? undefined : visible.find((s) => s.slot === at.slot);
-  let atVersion: { tables: SqlSlot["tables"]; formerNames?: FormerNames } | undefined;
+  let atVersion: { name: string; tables: SqlSlot["tables"]; formerNames?: FormerNames } | undefined;
   if (at !== undefined && atSlot !== undefined) {
     const version = await switchedVersionAt(tx, at.slot, at.sv);
     if (version === undefined)
@@ -1017,7 +1017,11 @@ export async function analyzeSqlInTx(
       throw e;
     }
     const names = formerNamesFrom(tables ?? [], version.former);
-    atVersion = { tables: tables ?? [], ...(names !== undefined ? { formerNames: names } : {}) };
+    atVersion = {
+      name: version.compiled.name,
+      tables: tables ?? [],
+      ...(names !== undefined ? { formerNames: names } : {}),
+    };
   }
   const former = await formerNamesOf(
     tx,
@@ -1027,7 +1031,9 @@ export async function analyzeSqlInTx(
     s === atSlot && at !== undefined && atVersion !== undefined
       ? {
           slot: s.slot,
-          name: s.name,
+          // The name the slot had then: after a rename, a qualified name written with the old one
+          // binds at the old version as it did.
+          name: atVersion.name,
           timezone: s.timezone,
           sv: at.sv,
           tables: atVersion.tables,
