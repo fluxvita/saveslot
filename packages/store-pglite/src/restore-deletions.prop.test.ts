@@ -654,7 +654,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     /** Carry out the deletions due at `run`. */
     | { readonly run: string }
     /** The live tenant replayed from empty and exported at `check`, then imported (`replaysAsLive`). */
-    | { readonly check: string };
+    | { readonly check: string }
+    /**
+     * The same with a `sources` row put into the live tenant by hand that the fixture did not put
+     * there: the check fails on it (its filter leaves out only the fixture's rows).
+     */
+    | { readonly checkSees: string };
   /**
    * Fixed histories for #870's shapes: `raw` and `decisions` written as the property writes them,
    * then `acts` in turn; a deletion, cancellation, run or write refused fails the case.
@@ -729,6 +734,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
             now: a.run as never,
           });
           expect(due.failed).toEqual([]);
+        } else if ("checkSees" in a) {
+          const stray = 999_999;
+          await store.write((tx) => insertRows(tx, "sources", sourceRows([stray])));
+          await expect(
+            replaysAsLive(store, scratch, put, { outsideLog: missing, exportedAt: a.checkSees }),
+          ).rejects.toThrow();
+          await store.write((tx) => tx.query("DELETE FROM sources WHERE seq = $1", [stray]));
         } else {
           await replaysAsLive(store, scratch, put, { outsideLog: missing, exportedAt: a.check });
         }
@@ -844,18 +856,45 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   it.runIf(isState)(
     "#870 shapes: exported after an earlier deletion pending at the confirmation is cancelled, a later one listing the block: imported as live (fixed sample)",
     async () => {
-      // D1 (S19) pending at E (S20); D1 cancelled after E; D2 (S19 again), confirmed after E, is
-      // the one the export holds the block for. At E the block is listed by D1, a deletion pending
-      // there, so the row is case (2), held to E's result only, as a replay from empty takes it
-      // when D2's tombstone clears the block. That is right as well as (3): were E's result to
-      // rest on the block, D2 would list E's result blocks too, which is (3) by its third sign;
-      // as it does not, holding the row to E's result and settling it as the replay gives agree.
+      // D1 (S10) pending at E (S20); D1 cancelled after E; D2 (S10 again), confirmed after E and
+      // pending at the export. E does not list S10's contribution blocks on the row (f2's and f3's
+      // values, sources and stretches); the export holds them as placeholders of D2. In the
+      // import's replay, at E they are cleared ahead and listed by D1, a deletion pending there,
+      // and not by E: the row is case (2) by the placeholders naming the later deletion, read as
+      // its tombstone would clear them, and held to E's result only. Blocks E does not list leave
+      // its before/after comparisons as they are, so this passes with placeholders read as present
+      // too: it holds the order, the sample below holds the change.
+      await scripted(TAKEN_OVER, [], 0, [
+        { del: 10 },
+        { del: 20 },
+        { cancel: 0 },
+        { del: 10 },
+        { check: NOW_DELETE },
+      ]);
+      // E itself listing the block (S19 deleted at D1 and D2, S20 at E): E's own result blocks are
+      // placeholders, of E, still pending at the export, so the row is case (3) by its third sign.
+      // Without placeholders read as cleared ahead, the import's replay stops at E.
       await scripted(TAKEN, TAKE, 1647677932, [
         { del: 19 },
         { del: 20 },
         { cancel: 0 },
         { del: 19 },
         { check: NOW_DELETE },
+      ]);
+    },
+  );
+  it.runIf(isState)(
+    "the replayed and imported tables' check leaves out only the sources rows the fixture put in by hand (fixed sample)",
+    async () => {
+      // While the deletion is pending the export holds placeholders, so the import is compared
+      // with its own replay: the replay from empty alone sees the row. After the execution the
+      // import is compared with the live tables, which see it too.
+      await scripted(TAKEN_OVER, [], 0, [
+        { del: 30 },
+        { checkSees: NOW_DELETE },
+        { run: AFTER_DUE },
+        { checkSees: AFTER_DUE },
+        { check: AFTER_DUE },
       ]);
     },
   );
