@@ -16,6 +16,18 @@ It holds:
 - A builder that checks every package and writes the catalog and the Skill files into a folder the
   caller names.
 
+## Which saveslot version
+
+The skills name the MCP tools of the saveslot version they go with, and only those: a skill never
+names two tools for one job. Install the skills that match the saveslot the agent is connected to:
+
+| skills | saveslot | Tools named |
+|---|---|---|
+| 0.1.x | 0.4 | `saveslot_channels`, `saveslot_schema_draft` and the other `saveslot_*` tools |
+| 0.2 and later | 0.5 and later | `channel_list`, `channel_tables`, `slot_create`, `slot_change` and the other `group_action` tools |
+
+A host that upgrades its saveslot server to 0.5 upgrades this package with it.
+
 What a host decides on its own is not here: which skills it lists and in what order, which of the
 recommended data sources it offers, and any older addresses it keeps serving.
 
