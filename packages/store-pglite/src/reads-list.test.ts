@@ -97,7 +97,11 @@ beforeAll(async () => {
       slot: "ledger",
       base_version: null,
       timezone: "UTC",
-      tables: [table("expenses", { type: "event", field: "date" })],
+      // `receipts`: only ever in table-level records below, never a read's own table or a row's.
+      tables: [
+        table("expenses", { type: "event", field: "date" }),
+        table("receipts", { type: "none" }),
+      ],
     },
   });
   const listed = (await catalog(s.store, ctx(), { level: "schema", slot: "health" })) as Any;
@@ -134,9 +138,19 @@ beforeAll(async () => {
       operation: "query",
       ...(i % 6 === 0 ? {} : { slot, table: tid, sv: 1 }),
       ...(i % 9 === 0 ? { valid: { at: "2026-12-01" } as never } : {}),
+      // A linked table's read, with the rows its provider gave; a source read in full.
+      ...(i % 11 === 7 ? { fetchedRows: 40 + (i % 5) } : {}),
+      ...(i % 13 === 4 ? { source: `s_${String(i).padStart(26, "0")}` as never } : {}),
       rows,
       // Table-level records: a table read past the threshold, with or without rows of another.
-      coarse: i % 8 === 3 ? [tid] : i % 8 === 5 ? [ids.get("ledger.expenses") as never] : [],
+      coarse:
+        i % 8 === 3
+          ? [tid]
+          : i % 8 === 5
+            ? [ids.get("ledger.expenses") as never]
+            : i % 8 === 7
+              ? [ids.get("ledger.receipts") as never]
+              : [],
       lastRead: [],
     });
   }
@@ -158,6 +172,7 @@ describe("reads.list a page at a time", () => {
     ["a table by its bare name", () => ({ table: "weights" })],
     ["a table by its qualified name", () => ({ table: "ledger.expenses" })],
     ["a connection and a table", () => ({ connection: "phone", table: "weights" })],
+    ["a table only in table-level records", () => ({ table: "receipts" })],
   ];
 
   it.each(filters)(
@@ -194,6 +209,19 @@ describe("reads.list a page at a time", () => {
     },
     T,
   );
+
+  it("the records compared include linked reads, source reads and a table only in table-level records", async () => {
+    const all = (await whole({ limit: 200 })).reads as Any[];
+    expect(all.some((r) => r.fetched_rows !== undefined)).toBe(true);
+    expect(all.some((r) => r.source !== undefined)).toBe(true);
+    const receipts = (await whole({ limit: 200, table: "receipts" })).reads as Any[];
+    expect(receipts.length).toBeGreaterThan(0);
+    for (const r of receipts) {
+      expect(r.table).not.toBe("ledger.receipts");
+      expect((r.rows ?? []).some((x: Any) => x.target.table === "ledger.receipts")).toBe(false);
+      expect((r.coarse as Any[]).some((x) => x.table === "ledger.receipts")).toBe(true);
+    }
+  });
 
   it("a read of 1,200 rows: 50 shown, rows_total 1,200; the rest not read", async () => {
     const all = await whole({ limit: 200, connection: "phone" });
