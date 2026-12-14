@@ -40,7 +40,7 @@ A request naming a table or a field the slot does not have is refused with `unkn
 - or correct the name, with `nearest` as a hint;
 - or stop asking for it: the person may not track that table, and the view shows nothing there.
 
-saveslot's own HTTP client (`packages/client`) does this by itself: it remembers such a refusal and does not send the same request again, until it changes a schema itself.
+saveslot's own HTTP client (`packages/client`) does this by itself: it remembers such a refusal and does not send the same request again for a minute, or until it changes a schema itself, whichever comes first; a name made known another way (a draft confirmed elsewhere, a table created through another client) is seen within that minute.
 
 ## 5. Respect `Retry-After`
 
