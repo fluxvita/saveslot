@@ -26,3 +26,18 @@ export async function expectAsGiven(store: TenantStore, where: string): Promise<
       `the rows as the log last gave them differ from storage (${where}, ${mode}): ${JSON.stringify(bad.slice(0, 3))}`,
     );
 }
+
+/**
+ * The kernel's guard on a row a deletion touched (its items in effect against the source table,
+ * before a request's operations): by construction it never refuses; a refusal of it fails here.
+ */
+export function expectNoGuard(e: unknown): void {
+  if (
+    String((e as { message?: unknown })?.message ?? "").includes(
+      "differs from what the source table holds",
+    )
+  )
+    throw new Error(
+      `the guard on a row a deletion touched refused a request: ${String((e as Error).message)}`,
+    );
+}

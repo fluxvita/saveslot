@@ -74,7 +74,7 @@ import { DAYS, EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testi
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
-import { expectAsGiven } from "./testing/as-given.fixture.ts";
+import { expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import {
   bySourceOfOp,
   CHANGES,
@@ -1592,6 +1592,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       );
       await expectAsGiven(store, "after a stale write");
     } catch (e) {
+      expectNoGuard(e);
       if (!(e instanceof WriteError)) throw e;
       const reason = String((e.detail as { reason?: unknown }).reason);
       if (reason === "not_implemented") {

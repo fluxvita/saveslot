@@ -54,7 +54,7 @@ import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { expectAsGiven } from "./testing/as-given.fixture.ts";
+import { expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 600_000;
@@ -217,6 +217,7 @@ async function answer(p: () => Promise<Any>): Promise<Any> {
       })),
     };
   } catch (e) {
+    expectNoGuard(e);
     const x = e as Any;
     if (x.code === undefined) return { thrown: String(e) };
     const out = { error: x.code, reason: x.detail?.reason };

@@ -32,7 +32,7 @@ import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { expectAsGiven } from "./testing/as-given.fixture.ts";
+import { expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 vi.setConfig({ testTimeout: 1_800_000 });
@@ -365,6 +365,7 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
       said.push(...texts);
       return r;
     } catch (e) {
+      expectNoGuard(e);
       if (refused(e)) {
         seen.refused++;
         return undefined;
