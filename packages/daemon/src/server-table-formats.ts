@@ -19,6 +19,8 @@ import { TEXTS } from "./texts.ts";
 export function sayFormatRefused(e: TableFormatError, io: Pick<ServerCommandIO, "err">): 5 {
   if (e.code === "control_upgrade_failed") {
     io.err(TEXTS.server.controlUpgradeFailed(e.tables, e.step ?? "", e.sqlState));
+  } else if (e.code === "unknown_table_group") {
+    io.err(TEXTS.server.unknownTableGroup(e.group ?? "", e.since));
   } else if (e.code.endsWith("_format_old")) {
     io.err(TEXTS.server.controlTablesOld(e.tables));
   } else {

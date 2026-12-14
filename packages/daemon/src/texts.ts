@@ -510,6 +510,9 @@ export const TEXTS = {
       "error: a saveslot server is running on this control database; stop it first, then run saveslot server restore again. Nothing was done",
     restoreControlNotReady:
       "error: the control database has no tables of this saveslot, or tables of a format it does not know; nothing was done",
+    /** A group of the control database's tables this saveslot does not know (02-architecture §8). */
+    unknownTableGroup: (group: string, since: string | undefined) =>
+      `error: the control database has the ${JSON.stringify(group)} tables, which this saveslot does not know: a later saveslot made them${since !== undefined ? ` (saveslot ${since} or later)` : ""}. Run that version or a later one on this database. Nothing was changed`,
     controlTablesOld: (tables: keyof typeof TABLES) =>
       `error: the control database's ${TABLES[tables]} tables are of an older format: run saveslot server start or saveslot server init first, with no other server running, which upgrade them. Nothing was done`,
     /** A tenant's creation that waited past its turn (02-architecture §7 «连接»). */

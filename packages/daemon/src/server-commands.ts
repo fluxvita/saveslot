@@ -58,6 +58,7 @@ import {
   ServerConfigRefused,
   ServerStartRefused,
   ServerStartStopped,
+  UnknownTableGroup,
 } from "./run-server.ts";
 import type { ServerCommandIO } from "./server-command-io.ts";
 import { readServerConfig, type ServerConfig, ServerConfigInvalid } from "./server-config.ts";
@@ -521,6 +522,10 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     }
     if (e instanceof ServerStartRefused || e instanceof IdentityTablesRefused) {
       io.err(TEXTS.server.startRefused(e.set, e.reason));
+      return 5;
+    }
+    if (e instanceof UnknownTableGroup) {
+      io.err(TEXTS.server.unknownTableGroup(e.group, e.since));
       return 5;
     }
     if (e instanceof ServerIdentityRefused) {

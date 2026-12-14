@@ -2,7 +2,10 @@
 // checked and upgraded the one way (02-architecture §8 «控制面库的升级»): the control plane's, the
 // authorization server's, the local accounts', the external login's and the web viewer's. A group
 // a deployment has not made (no format recorded) is left out; one of a format this version does not
-// know refuses everything before anything is changed.
+// know refuses everything before anything is changed, and so does a group this version does not
+// know at all (a `<group>_format` row of a later version's group): its rows would be left as they
+// are by what this version voids. A group added from 0.5.0 on records the version that added it
+// (`<group>_since`), for the refusal to say which version to use.
 //
 // An upgrade runs only in a process that holds the server lock alone (the caller's to see to): a
 // group's steps in order, each one transaction under the group's own init lock, its format read
@@ -27,6 +30,10 @@ export const TABLE_GROUPS: readonly TableGroup[] = [
   "external",
   "web",
 ];
+
+/** A group's format key in `control_meta`: the control plane's is `format`, the others' `<group>_format`. */
+const formatKey = (g: TableGroup): string => (g === "control" ? "format" : `${g}_format`);
+const KNOWN_FORMAT_KEYS: ReadonlySet<string> = new Set(TABLE_GROUPS.map(formatKey));
 
 /**
  * A step of a group's upgrade, from format `from` to `from + 1`: SQL, or a function run in the
@@ -54,6 +61,11 @@ export interface TableFormat {
   readonly oldest: number;
   /** The steps, in order: the `n`th takes format `oldest + n` to the next. */
   readonly steps: readonly UpgradeStep[];
+  /**
+   * The saveslot version that added the group, recorded as `<group>_since` when the group is made,
+   * for a version that does not know the group to say which to use. Groups added from 0.5.0 on.
+   */
+  readonly since?: string;
 }
 
 /**
@@ -64,12 +76,15 @@ export interface TableFormat {
  * - `<group>_format_mismatch`: one this version does not take: newer than its, older than it
  *   upgrades, or not a format;
  * - `control_upgrade_failed`: a step failed (the group, the step as `3->4`, the database's
- *   SQLSTATE when it gave one; never its message).
+ *   SQLSTATE when it gave one; never its message);
+ * - `unknown_table_group`: the control database has a group this version does not know (`group`,
+ *   and `since`, the version that added it, when the group recorded one); `tables` is `control`.
  */
 export type TableFormatCode =
   | `${TableGroup}_format_old`
   | `${TableGroup}_format_mismatch`
-  | "control_upgrade_failed";
+  | "control_upgrade_failed"
+  | "unknown_table_group";
 
 export class TableFormatError extends Error {
   override readonly name = "TableFormatError";
@@ -78,17 +93,27 @@ export class TableFormatError extends Error {
   /** `control_upgrade_failed`: the step (`1->2`) and the database's SQLSTATE, when it gave one. */
   readonly step?: string;
   readonly sqlState?: string;
+  /** `unknown_table_group`: the group's name as its rows give it, and the version that added it. */
+  readonly group?: string;
+  readonly since?: string;
   constructor(
     code: TableFormatCode,
     tables: TableGroup,
     message: string,
-    o: { readonly step?: string; readonly sqlState?: string } = {},
+    o: {
+      readonly step?: string;
+      readonly sqlState?: string;
+      readonly group?: string;
+      readonly since?: string;
+    } = {},
   ) {
     super(message);
     this.code = code;
     this.tables = tables;
     if (o.step !== undefined) this.step = o.step;
     if (o.sqlState !== undefined) this.sqlState = o.sqlState;
+    if (o.group !== undefined) this.group = o.group;
+    if (o.since !== undefined) this.since = o.since;
   }
 }
 
@@ -154,6 +179,36 @@ export async function formatState(tx: ReadTx, t: TableFormat): Promise<FormatSta
   return { state: "unknown", recorded: v };
 }
 
+/** Group names are words; anything else read as a `<group>_format` key is no group's. */
+const GROUP_NAME = /^[a-z][a-z0-9_]{0,62}$/;
+
+/**
+ * The refusal of a group this version does not know, the first by name: a `<group>_format` row
+ * that is none of `TABLE_GROUPS`' (with its `<group>_since`, when there is one). None otherwise.
+ */
+export async function unknownGroupRefusal(tx: ReadTx): Promise<TableFormatError | undefined> {
+  if (!(await hasControlMeta(tx))) return undefined;
+  const r = await tx.query<{ key: string }>(
+    "SELECT key FROM control_meta WHERE key LIKE '%\\_format' ESCAPE '\\' ORDER BY key",
+  );
+  for (const { key } of r.rows) {
+    if (KNOWN_FORMAT_KEYS.has(key)) continue;
+    const group = key.slice(0, -"_format".length);
+    if (!GROUP_NAME.test(group)) continue;
+    const s = await tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = $1", [
+      `${group}_since`,
+    ]);
+    const since = s.rows[0]?.value;
+    return new TableFormatError(
+      "unknown_table_group",
+      "control",
+      `the control database has the ${group} tables, which this version does not know (made by ${since !== undefined ? `saveslot ${since} or later` : "a later saveslot"})`,
+      { group, ...(since !== undefined ? { since } : {}) },
+    );
+  }
+  return undefined;
+}
+
 /** The refusal of a group whose format is old or unknown; none for absent or current. */
 export function refusalOf(t: TableFormat, s: FormatState): TableFormatError | undefined {
   if (s.state === "old") {
@@ -182,11 +237,13 @@ export async function checkTableFormats(
   db: ControlDb,
   formats: readonly TableFormat[],
 ): Promise<ReadonlyMap<TableGroup, FormatState>> {
-  const states = await db.read(async (tx) => {
+  const { states, unknown } = await db.read(async (tx) => {
     const m = new Map<TableGroup, FormatState>();
     for (const t of ordered(formats)) m.set(t.tables, await formatState(tx, t));
-    return m;
+    return { states: m, unknown: await unknownGroupRefusal(tx) };
   });
+  // A group this version does not know: refused first, nothing changed.
+  if (unknown !== undefined) throw unknown;
   for (const want of ["unknown", "old"] as const) {
     for (const t of ordered(formats)) {
       const s = states.get(t.tables);
@@ -207,11 +264,13 @@ export async function upgradeTables(
   formats: readonly TableFormat[],
   o: { readonly now?: string; readonly onEvent?: (e: ControlUpgradeEvent) => void } = {},
 ): Promise<void> {
-  const states = await db.read(async (tx) => {
+  const { states, unknown } = await db.read(async (tx) => {
     const m = new Map<TableGroup, FormatState>();
     for (const t of ordered(formats)) m.set(t.tables, await formatState(tx, t));
-    return m;
+    return { states: m, unknown: await unknownGroupRefusal(tx) };
   });
+  // A group this version does not know: refused first, nothing changed.
+  if (unknown !== undefined) throw unknown;
   for (const t of ordered(formats)) {
     const s = states.get(t.tables);
     if (s?.state === "unknown") throw refusalOf(t, s);

@@ -10,6 +10,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import {
   ACCOUNTS_FORMAT,
+  CONTROL_FORMAT,
   initWebTables,
   OAUTH_FORMAT,
   serverGeneration,
@@ -498,6 +499,54 @@ describe("saveslot server: the control database's groups of tables, an older or 
         expect(await meta(db.store, "accounts_format")).toBe(String(ACCOUNTS_FORMAT));
       }
       // Of this version's format, the same command goes on.
+      expect((await server(["user", "list"], io)).code).toBe(0);
+    },
+    T,
+  );
+
+  it(
+    "a group of tables this saveslot does not know (a later version's): every command that opens the control database is 5, naming it and the version, nothing changed",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      const io = { env: env(keyFile), openControl: db.open };
+      expect((await server(["init"], io)).code).toBe(0);
+      const later = (since?: string) =>
+        db.store.write(async (tx) => {
+          await tx.query("DELETE FROM control_meta WHERE key LIKE 'sharing\\_%' ESCAPE '\\'");
+          await tx.query("INSERT INTO control_meta (key, value) VALUES ('sharing_format', '1')");
+          if (since !== undefined) {
+            await tx.query("INSERT INTO control_meta (key, value) VALUES ('sharing_since', $1)", [
+              since,
+            ]);
+          }
+        });
+      await later("0.6.0");
+      const before = await tables(db.store);
+      for (const argv of [
+        ["start"],
+        ["init"],
+        ["restore", "--tenant", "tn_99999999999999999999999999"],
+        ["user", "list"],
+        ["web", "revoke-all"],
+      ]) {
+        const r = await server(argv, io);
+        expect(r.code, argv.join(" ")).toBe(5);
+        expect(r.err, argv.join(" ")).toContain(TEXTS.server.unknownTableGroup("sharing", "0.6.0"));
+        expect(r.err).toContain("saveslot 0.6.0 or later");
+      }
+      expect(await tables(db.store)).toEqual(before);
+      expect(await meta(db.store, "format")).toBe(String(CONTROL_FORMAT));
+      // A group that recorded no version: said to be a later saveslot's.
+      await later();
+      const r = await server(["user", "list"], io);
+      expect(r.code).toBe(5);
+      expect(r.err).toContain(TEXTS.server.unknownTableGroup("sharing", undefined));
+      expect(r.err).not.toContain("or later)");
+      // Gone, the commands go on.
+      await db.store.write((tx) =>
+        tx.query("DELETE FROM control_meta WHERE key LIKE 'sharing\\_%' ESCAPE '\\'"),
+      );
       expect((await server(["user", "list"], io)).code).toBe(0);
     },
     T,

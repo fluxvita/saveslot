@@ -66,6 +66,7 @@ export const WEB_TABLES: TableFormat = {
   current: WEB_FORMAT,
   oldest: WEB_FORMAT,
   steps: [],
+  since: "0.5.0",
 };
 
 /**
@@ -86,6 +87,10 @@ export async function initWebTables(
         t.key,
         String(t.current),
       ]);
+      // The version that added the group, for one that does not know it (./control-tables.ts).
+      if (t.since !== undefined) {
+        await tx.query("INSERT INTO control_meta (key, value) VALUES ('web_since', $1)", [t.since]);
+      }
       return;
     }
     const refused = refusalOf(t, s);

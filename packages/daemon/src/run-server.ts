@@ -195,6 +195,21 @@ export class ServerStartRefused extends Error {
   }
 }
 
+/**
+ * The control database has a group of tables this version does not know (02-architecture §8): the
+ * group, and the version that added it when the group recorded one.
+ */
+export class UnknownTableGroup extends Error {
+  override readonly name = "UnknownTableGroup";
+  readonly group: string;
+  readonly since: string | undefined;
+  constructor(group: string, since: string | undefined) {
+    super(`the control database has the ${group} tables, which this version does not know`);
+    this.group = group;
+    this.since = since;
+  }
+}
+
 /** A step of the control database's upgrade failed: the step and the SQLSTATE, no database text. */
 export class ControlUpgradeFailed extends Error {
   override readonly name = "ControlUpgradeFailed";
@@ -674,6 +689,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         });
         throw new ControlUpgradeFailed(e.tables, e.step ?? "", e.sqlState);
       }
+      if (e.code === "unknown_table_group") throw new UnknownTableGroup(e.group ?? "", e.since);
       // Older, and other processes run: upgraded only with every process stopped.
       if (e.code.endsWith("_format_old")) throw new ControlUpgradeNeedsAlone(e.tables);
       throw new ServerStartRefused(e.tables, "format");

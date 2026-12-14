@@ -313,6 +313,62 @@ describe("upgrading the control database's groups of tables", () => {
   );
 });
 
+describe("a group of tables this version does not know", () => {
+  it(
+    "a later version's group: checking and upgrading both refuse it, naming it and its version, nothing changed; the web group records its own",
+    async () => {
+      const { db } = await made();
+      expect(
+        (
+          await db.read((tx) =>
+            tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'web_since'"),
+          )
+        ).rows,
+      ).toEqual([{ value: "0.5.0" }]);
+      const f = tableFormats({
+        oauth: {
+          current: OAUTH_FORMAT + 1,
+          steps: [{ from: OAUTH_FORMAT, run: "CREATE TABLE oauth_extra (id text PRIMARY KEY)" }],
+        },
+      });
+      await db.write((tx) =>
+        tx.exec(`UPDATE control_meta SET value = '${OAUTH_FORMAT - 1}' WHERE key = 'oauth_format';
+          INSERT INTO control_meta (key, value) VALUES ('sharing_format', '1'), ('sharing_since', '0.6.0');`),
+      );
+      const refused = (p: Promise<unknown>) =>
+        p.then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      for (const e of [
+        await refused(checkTableFormats(db, inOrder(f))),
+        await refused(upgradeTables(db, inOrder(f))),
+      ]) {
+        expect(e).toBeInstanceOf(TableFormatError);
+        expect(e).toMatchObject({ code: "unknown_table_group", group: "sharing", since: "0.6.0" });
+      }
+      // Nothing upgraded: the older group as it was.
+      expect(await formatOf(db, "oauth")).toBe(String(OAUTH_FORMAT - 1));
+      // A key that only ends like one, of no group's shape, is not a group.
+      await db.write((tx) =>
+        tx.exec(`DELETE FROM control_meta WHERE key LIKE 'sharing%';
+          UPDATE control_meta SET value = '${OAUTH_FORMAT}' WHERE key = 'oauth_format';
+          INSERT INTO control_meta (key, value) VALUES ('Not A Group_format', '1');`),
+      );
+      await expect(checkTableFormats(db, inOrder(tableFormats()))).resolves.toBeDefined();
+      // Without its version: none given.
+      await db.write((tx) =>
+        tx.exec(`DELETE FROM control_meta WHERE key = 'Not A Group_format';
+          INSERT INTO control_meta (key, value) VALUES ('sharing_format', '1');`),
+      );
+      const bare = await refused(checkTableFormats(db, inOrder(tableFormats())));
+      expect(bare).toMatchObject({ code: "unknown_table_group", group: "sharing" });
+      expect((bare as TableFormatError).since).toBeUndefined();
+    },
+    T,
+  );
+});
+
 describe("steps another process did meanwhile", () => {
   /** `db`, with `before` run as another process would, ahead of its first write. */
   const otherFirst = (db: TenantStore, before: string) => {
