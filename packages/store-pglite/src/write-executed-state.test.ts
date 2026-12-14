@@ -1,9 +1,7 @@
-// A write to an entity of a state table a carried-out deletion touched, read as written: its
-// existence items take their status as the source table holds it (as on the other tables), and
-// where the row so read still differs from what the version table holds for it, the write reports
-// `not_implemented` (`executed_deletion_on_row`): across an execution an answer may only become
-// more conservative (07-scope-v1 §3.4), never one judged on a state that is not stored. Fictional
-// names and values.
+// A write to an entity of a state table a carried-out deletion touched, judged on the entity as the
+// log last gave it (09-event-format §5.7), as `apply` stored it: no answer wider than while the
+// deletion was pending, and none refused only because the erased words gave a value another source
+// still gives (07-scope-v1 §3.4). Fictional names and values.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -254,7 +252,7 @@ const BUDGETS = {
 const U2 = `u_${"2".repeat(26)}`;
 
 it(
-  "an amount another principal confirmed with its own words, the first words deleted and carried out: a write the version table can take is not refused as falling where there is no value",
+  "an amount another principal confirmed with its own words, the first words deleted and carried out: a write of the place is applied; one that missed the deletion is refused",
   async () => {
     const { w, del, execute } = await setup(BUDGETS);
     const w2 = (ops: unknown[], text: string): Promise<Any> =>
@@ -335,13 +333,8 @@ it(
         ),
       );
     await execute(d);
-    // The amount is still stored from 11-01 (step 1's words); read as written, the entity has none
-    // there. The two readings differ: not judged in this version.
-    expect(answer(await probe(await currentVer()))).toEqual({
-      code: "internal",
-      kind: "executed_deletion_on_row",
-      reason: "not_implemented",
-    });
+    // The amount is still given from 11-01 by step 1's words, as stored: the place is applied.
+    expect(answer(await probe(await currentVer()))).toEqual({ code: "applied" });
     // A write that missed the carried-out deletion names its kind as well.
     expect(answer(await probe(r0.ops[0].ver))).toEqual({
       code: "internal",
@@ -353,7 +346,7 @@ it(
 );
 
 it(
-  "the same amount, the place never given: a write of the place, empty as stored and as read, is refused where only whether the amount has a value differs",
+  "the same amount, the place never given: a write of the place is applied, the amount still given by the other words",
   async () => {
     const { w, del, execute } = await setup(BUDGETS);
     const w2 = (ops: unknown[], text: string): Promise<Any> =>
@@ -394,9 +387,8 @@ it(
     const d = await del("step 0: the first, 12");
     await execute(d);
     const currentVerSync = await currentVer();
-    // The place is empty both as stored and as read as written; the amount, which decides whether
-    // the entity has a value, is stored from 11-01 and read as written has none there. The check of
-    // intervals without a value would read it wrong: not judged.
+    // The amount, which decides whether the entity has a value, is given from 11-01 by step 1's
+    // words: the place is applied there.
     const e = await thrown(() =>
       w(
         [
@@ -412,11 +404,7 @@ it(
         "a probe",
       ),
     );
-    expect(answer(e)).toEqual({
-      code: "internal",
-      kind: "executed_deletion_on_row",
-      reason: "not_implemented",
-    });
+    expect(answer(e)).toEqual({ code: "applied" });
   },
   T,
 );
