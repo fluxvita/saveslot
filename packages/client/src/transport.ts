@@ -114,6 +114,42 @@ export type RequestOptions = Destination & {
   readonly timeoutMs?: number;
 };
 
+/**
+ * A JSON text to go into a request body as it is written, not parsed and written again: an
+ * Artifact's Spec, which the service stores as the text it receives (12-artifacts/01-spec-format
+ * §1). Only as a value of the body's top level; the text must be one JSON value.
+ */
+export class JsonText {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+/** The body as JSON text, its top-level `JsonText` values spliced in as written. */
+function bodyText(body: unknown): string {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return JSON.stringify(body);
+  }
+  const entries = Object.entries(body);
+  if (!entries.some(([, v]) => v instanceof JsonText)) return JSON.stringify(body);
+  const parts: string[] = [];
+  for (const [k, v] of entries) {
+    if (v === undefined) continue;
+    if (v instanceof JsonText) {
+      try {
+        JSON.parse(v.text);
+      } catch {
+        throw new ClientUsageError(`${k} is not one JSON value`);
+      }
+      parts.push(`${JSON.stringify(k)}:${v.text}`);
+    } else {
+      parts.push(`${JSON.stringify(k)}:${JSON.stringify(v)}`);
+    }
+  }
+  return `{${parts.join(",")}}`;
+}
+
 /** Answers past this many bytes are not read (the contract's results stay far below it). */
 export const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
 
@@ -249,8 +285,9 @@ function prepare(o: RequestOptions): {
   if (o.body !== undefined) {
     let text: string;
     try {
-      text = JSON.stringify(o.body);
-    } catch {
+      text = bodyText(o.body);
+    } catch (e) {
+      if (e instanceof ClientUsageError) throw e;
       // A BigInt or a cycle: TypeError.
       throw new ClientUsageError("the parameters cannot be written as JSON");
     }

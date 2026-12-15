@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CatalogParams } from "@fluxvita/saveslot-contract";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Client, ClientUsageError, createClient } from "./index.ts";
+import { type Client, ClientUsageError, createClient, JsonText } from "./index.ts";
 
 const TOKEN = `sls_${"a".repeat(43)}`;
 const PI = "pi_0123456789ABCDEF" as const;
@@ -18,6 +18,8 @@ interface Seen {
   url: string;
   headers: IncomingHttpHeaders;
   body: unknown;
+  /** The body as it came, not parsed. */
+  raw: string;
 }
 
 let dir: string;
@@ -41,6 +43,7 @@ beforeAll(async () => {
         url: req.url ?? "",
         headers: req.headers,
         body: text === "" ? undefined : JSON.parse(text),
+        raw: text,
       });
       res.writeHead(200, { "content-type": "application/json" });
       res.end("{}");
@@ -574,6 +577,19 @@ describe("artifacts", () => {
   it("delete sends the base_rev it is given, and none of its own", async () => {
     const s = await sent(() => client.artifacts.delete({ artifact: AR, base_rev: "7.2" }));
     expect(new URL(s.url, "http://x").searchParams.getAll("base_rev")).toEqual(["7.2"]);
+  });
+
+  it("a Spec as JsonText goes into the body as it is written; one that is no JSON value is refused, nothing sent", async () => {
+    const text = '{ "title" : "a\\u0062c",\n  "spec_version": 1 }';
+    const s = await sent(() =>
+      client.artifacts.create({ slot: "health", spec: new JsonText(text), note: "n" }),
+    );
+    expect(s.raw).toBe(`{"slot":"health","spec":${text},"note":"n"}`);
+    seen = [];
+    await expect(
+      client.artifacts.update({ artifact: AR, base_rev: "1.0", spec: new JsonText("{nope") }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
   });
 
   it("an ID with a / or a ? in it stays one path segment", async () => {

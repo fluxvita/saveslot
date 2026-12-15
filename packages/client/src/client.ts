@@ -105,6 +105,7 @@ import {
   ContractCallError,
   type Destination,
   encode,
+  type JsonText,
   type RequestOptions,
   request,
   requestStream,
@@ -236,6 +237,10 @@ function qualified(name: string): { slot: string; table: string } | undefined {
   return i < 0 ? undefined : { slot: name.slice(0, i), table: name.slice(i + 1) };
 }
 
+/** Parameters whose `spec` may also be a `JsonText`, sent as it is written. */
+export type WithSpecText<P extends { spec?: unknown }> = Omit<P, "spec"> &
+  (undefined extends P["spec"] ? { spec?: P["spec"] | JsonText } : { spec: P["spec"] | JsonText });
+
 export interface Client {
   catalog(p: CatalogParams & { level?: "list" }): Promise<CatalogList>;
   catalog(p: CatalogParams & { level: "table" }): Promise<CatalogTables>;
@@ -270,8 +275,9 @@ export interface Client {
     get(p: ArtifactGetParams): Promise<ArtifactGetResult>;
     evaluate(p: ArtifactEvaluateParams): Promise<ArtifactEvaluateResult>;
     health(p: ArtifactHealthParams): Promise<ArtifactHealthResult>;
-    create(p: ArtifactCreateParams): Promise<ArtifactWriteResult>;
-    update(p: ArtifactUpdateParams): Promise<ArtifactWriteResult>;
+    /** `spec` as a `JsonText` goes as written: the service stores that text (01-spec-format §1). */
+    create(p: WithSpecText<ArtifactCreateParams>): Promise<ArtifactWriteResult>;
+    update(p: WithSpecText<ArtifactUpdateParams>): Promise<ArtifactWriteResult>;
     restore(p: ArtifactRestoreParams): Promise<ArtifactWriteResult>;
     delete(p: ArtifactDeleteParams): Promise<ArtifactDeleteResult>;
   };

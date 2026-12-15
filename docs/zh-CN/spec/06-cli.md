@@ -634,11 +634,11 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot artifact get <ar_…>` | `artifact.get` | `--rev <修订号>`、`--eval`（附带一次求值；`--param <名>=<值>` 可重复）、`--json` | 摘要（含修订标记）、修订列表与 Spec 原文；`--eval` 时每条查询的结果，写法同 `saveslot record sql`。`--json` 给契约的结果，其中的 `spec` 是存下的原文 |
 | `saveslot artifact create <slot> <文件>` | `artifact.create` | `--note` | 新修订号、修订标记与链接（本机模式不给链接）；校验失败时逐条列出 `path` 与明细码 |
 | `saveslot artifact update --id <ar_…> --base-rev <修订标记> <文件>`；`… --patch <文件>` | `artifact.update`（整份替换；`--patch`：文件是 JSON Patch 数组） | `--note` | 新修订号、修订标记与提醒 |
-| `saveslot artifact delete --id <ar_…> --base-rev <修订标记>` | `artifact.delete` | `--yes` | 先显示要删的内容（Artifact 与修订数）再确认；写明 slot 数据不动 |
+| `saveslot artifact delete --id <ar_…> --base-rev <修订标记>` | `artifact.delete` | `--yes` | 先显示要删的内容（Artifact 与修订数）再确认；写明 slot 数据不动。确认方式同 slot remove（y/N）；删除连同所有修订一起删、撤不回，槽里的数据不受影响 |
 | `saveslot artifact restore --id <ar_…> --base-rev <修订标记> --to <修订号>` | `artifact.restore` | — | 新修订号与修订标记 |
 | `saveslot artifact health <ar_…>` | `artifact.health` | — | 总的状态；每个问题的 `path`、错误码、受影响的区块 |
 
-前六个与 MCP 的 Artifact 工具一一对应（`saveslot <组> <动作>`）。`restore` 与 `health` 是给人用的命令，没有对应的 MCP 工具：恢复旧修订是人做的决定，健康检查在 MCP 上由 `artifact_get` 带 `check` 做（05-surfaces 第 1 节）。`create`、`update` 的文件是 Spec 的 JSON；也收 `saveslot artifact get --json` 的输出，取其中的 `spec`。所以把一个 Artifact 带到另一个 slot 或另一个租户，就是 `get --json` 存成文件、再 `create`（导出与导入不带 Artifact，契约第 17 节）。
+前六个与 MCP 的 Artifact 工具一一对应（`saveslot <组> <动作>`）。`restore` 与 `health` 是给人用的命令，没有对应的 MCP 工具：恢复旧修订是人做的决定，健康检查在 MCP 上由 `artifact_get` 带 `check` 做（05-surfaces 第 1 节）。`create`、`update` 的文件是 Spec 的 JSON，按写的原样发出（开头的字节顺序标记去掉），存下的就是文件里的文本（[`12-artifacts/01-spec-format.md`](12-artifacts/01-spec-format.md) §1）；也收 `saveslot artifact get --json` 的输出，取其中的 `spec`，那时会重新写一遍。`--base-rev` 按给的原样发出，从不拿 Artifact 当前的修订来补。所以把一个 Artifact 带到另一个 slot 或另一个租户，就是 `get --json` 存成文件、再 `create`（导出与导入不带 Artifact，契约第 17 节）。
 
 凭证照本章的规则：默认用户会话；设了 `SAVESLOT_TOKEN` 时用连接实例令牌，按它的 scope（写操作要 `saveslot.artifact`）与 slot 范围。用连接实例令牌时，引用的 slot 已被移除的 Artifact 一律看不到（`list` 不列，其余命令报 `not_found`），不论它的 slot 范围；读它、删它要用用户会话（[`04-contract.md`](04-contract.md) §18「可见性」）。
 

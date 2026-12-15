@@ -14,9 +14,11 @@ import {
   RETAINED_METADATA,
   type ResolveResult,
 } from "@fluxvita/saveslot-client";
+import { TEXTS } from "../texts.ts";
+import { artifactsReferencing } from "./artifacts.ts";
 import { impactOf, premiseAffectedLines } from "./pending.ts";
 import { warningsAndNotices } from "./results.ts";
-import { code, confirmHandle, join, type Line, num, type Part, t, time } from "./text.ts";
+import { code, confirmHandle, join, type Line, num, type Part, t, time, words } from "./text.ts";
 import {
   arr,
   count,
@@ -326,7 +328,11 @@ export function deletionPreview(p: DeletionPreviewResult, o: { handle: boolean }
   for (const row of arr(r["rows"])) out.push(...rowLines(obj(row)));
   const more = moreOf(r, "rows", "total");
   if (more.length > 0) out.push(t`Rows${more}`);
-  out.push(...sections(r, false), ...warningsAndNotices(p));
+  out.push(
+    ...sections(r, false),
+    ...artifactsReferencing([words(TEXTS.deletionArtifacts)], arr(r["affected_artifacts"])),
+    ...warningsAndNotices(p),
+  );
   if (o.handle) {
     out.push(
       t`To delete: saveslot deletion apply ${confirmHandle(String(r["confirm"] ?? ""))} (valid until ${time(String(r["confirm_expires_at"] ?? ""))})`,
@@ -400,6 +406,7 @@ export function deleteReceipt(d: DeleteResult): Line[] {
     (k) => RETAINED_WORDS.get(String(k)) ?? [code(String(k), RETAINED)],
   );
   if (kept.length > 0) out.push(t`Kept after the deletion: ${join(kept, t`; `)}`);
+  out.push(...artifactsReferencing([words(TEXTS.deletionArtifacts)], arr(r["affected_artifacts"])));
   return [...out, ...warningsAndNotices(d)];
 }
 

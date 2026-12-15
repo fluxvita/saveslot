@@ -17,6 +17,8 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   ALL_TOOLS,
+  type ArtifactPatchOp,
+  type ArtifactSpec,
   type AsOfResult,
   AUTO_APPLY_CLASSES,
   addProfile,
@@ -30,6 +32,7 @@ import {
   createClient,
   ITEM_STATUSES,
   ITEM_TYPES,
+  JsonText,
   type PendingDetailResult,
   PROFILE_NAME,
   profileServer,
@@ -161,6 +164,9 @@ const OWN_OPTIONS = {
   param: { type: "string", multiple: true },
   rev: { type: "string" },
   eval: { type: "boolean" },
+  id: { type: "string" },
+  "base-rev": { type: "string" },
+  patch: { type: "string" },
   "max-rows": { type: "string" },
   at: { type: "string" },
   output: { type: "string", short: "o" },
@@ -210,7 +216,16 @@ import {
 } from "./login.ts";
 import { signOut } from "./logout.ts";
 import { allConnections, allSlots, everyPage } from "./pages.ts";
-import { artifactBlocks, artifactGot, artifactHealth, artifactList } from "./render/artifacts.ts";
+import {
+  artifactBlocks,
+  artifactDeleted,
+  artifactDeletePreview,
+  artifactGot,
+  artifactHealth,
+  artifactList,
+  artifactsReferencing,
+  artifactWritten,
+} from "./render/artifacts.ts";
 import { type SetupServices, STOP_SIGNALS, type StopSignal, setup } from "./setup.ts";
 import { jsonText } from "./untrusted.ts";
 import { Failed, NotDone, UsageError } from "./usage.ts";
@@ -927,8 +942,19 @@ async function slotRemoveCommand(
   if (!ownFlag(o, "yes")) {
     if (io.stdinIsTTY !== true || io.ask === undefined)
       throw new NotDone(TEXTS.slotRemoveNoTerminal);
+    // The Artifacts that reference it, shown before the question (06 §4 `slot remove`): they are
+    // kept, their health becoming source_removed.
+    const refs = await everyPage(async (cursor) => {
+      const r = await c.artifacts.list({
+        slot: found.slot_id,
+        limit: 100,
+        ...(cursor !== undefined ? { cursor } : {}),
+      });
+      return { items: r.artifacts, next: r.next_cursor };
+    });
     const prompt = render(
       [
+        ...artifactsReferencing([words(TEXTS.slotRemoveArtifactsWillKeep)], refs),
         t`${words(TEXTS.slotRemoveAsk)} ${untrusted(String(found.slot))} (${id(found.slot_id)})? [y/N] `,
       ],
       boundaryFor(io.stderrIsTTY, o.tags, env),
@@ -1191,6 +1217,151 @@ async function loginCommand(
     json: { profile: p.profile, server: p.server, mode: r.mode, credentials: file },
     lines,
   };
+}
+
+/**
+ * The Spec in `file` for `artifact create` and `update` (06 §4): a Spec's JSON goes as it is
+ * written, the service storing that text (12-artifacts/01-spec-format §1), a byte-order mark at its
+ * start left out; the output of `artifact get --json` is taken too, its `spec` then written again.
+ */
+async function specFile(file: string): Promise<ArtifactSpec | JsonText> {
+  let text: string;
+  try {
+    text = await readFile(resolve(file), "utf8");
+  } catch {
+    throw new UsageError(TEXTS.artifactFileUnreadable);
+  }
+  if (text.startsWith("\uFEFF")) text = text.slice(1);
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new UsageError(TEXTS.artifactFileUnreadable);
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw new UsageError(TEXTS.artifactFileUnreadable);
+  const o = v as Record<string, unknown>;
+  // A Spec has no `artifact` key (unknown keys are refused): this is `get --json`'s output.
+  if (Object.hasOwn(o, "artifact") && Object.hasOwn(o, "spec")) {
+    const spec = o["spec"];
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec))
+      throw new UsageError(TEXTS.artifactFileUnreadable);
+    return spec as ArtifactSpec;
+  }
+  return new JsonText(text);
+}
+
+/**
+ * The `--base-rev` of a change, as given: never filled in from the Artifact as it is now, which
+ * would take away what it guards (12-artifacts/04-lifecycle §1: a change made on another's).
+ */
+function baseRevOf(o: Options): string {
+  const given = ownString(o, "base-rev");
+  if (given === undefined || given === "") throw new UsageError(TEXTS.artifactBaseRevMissing);
+  return given;
+}
+
+function artifactIdOf(o: Options): string {
+  const given = ownString(o, "id");
+  if (given === undefined || given === "") throw new UsageError(TEXTS.artifactIdMissing);
+  return given;
+}
+
+/** `saveslot artifact create <slot> <file> [--note]` (06 §4). */
+async function artifactCreateCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
+  const [slot, file, ...extra] = o.args;
+  if (slot === undefined || file === undefined || extra.length > 0)
+    throw new UsageError(TEXTS.artifactCreateArgs);
+  const spec = await specFile(file);
+  const note = ownString(o, "note");
+  const r = await (await client()).artifacts.create({
+    slot,
+    spec,
+    ...(note !== undefined ? { note } : {}),
+  });
+  return { json: r, lines: artifactWritten(r) };
+}
+
+/** `saveslot artifact update --id <ar_…> --base-rev <token> <file> | --patch <file> [--note]`. */
+async function artifactUpdateCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
+  const artifact = artifactIdOf(o);
+  const base = baseRevOf(o);
+  const patchFile = ownString(o, "patch");
+  const [file, ...extra] = o.args;
+  if (extra.length > 0 || (file === undefined) === (patchFile === undefined))
+    throw new UsageError(TEXTS.artifactUpdateArgs);
+  let change: { spec: ArtifactSpec | JsonText } | { patch: ArtifactPatchOp[] };
+  if (patchFile !== undefined) {
+    let v: unknown;
+    try {
+      v = JSON.parse(await readFile(resolve(patchFile), "utf8"));
+    } catch {
+      throw new UsageError(TEXTS.artifactPatchUnreadable);
+    }
+    if (!Array.isArray(v)) throw new UsageError(TEXTS.artifactPatchUnreadable);
+    change = { patch: v as ArtifactPatchOp[] };
+  } else {
+    change = { spec: await specFile(file as string) };
+  }
+  const note = ownString(o, "note");
+  const r = await (await client()).artifacts.update({
+    artifact,
+    base_rev: base,
+    ...change,
+    ...(note !== undefined ? { note } : {}),
+  });
+  return { json: r, lines: artifactWritten(r) };
+}
+
+/** `saveslot artifact restore --id <ar_…> --base-rev <token> --to <revision number>`. */
+async function artifactRestoreCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
+  if (o.args.length > 0) throw new UsageError(TEXTS.artifactRestoreArgs);
+  const artifact = artifactIdOf(o);
+  const base = baseRevOf(o);
+  const to = ownString(o, "to");
+  if (to === undefined || !/^[1-9][0-9]{0,15}$/.test(to))
+    throw new UsageError(TEXTS.artifactRestoreTo);
+  const r = await (await client()).artifacts.restore({
+    artifact,
+    base_rev: base,
+    to_rev: Number(to),
+  });
+  return { json: r, lines: artifactWritten(r) };
+}
+
+/**
+ * `saveslot artifact delete --id <ar_…> --base-rev <token> [--yes]` (06 §4): what is to be deleted
+ * shown (the Artifact, its revisions, the slot untouched) and confirmed y/N, as `slot remove` is;
+ * with no terminal and no `--yes`, not run. `--base-rev` goes as given: one that is not the current
+ * revision's is the service's `artifact_outdated`.
+ */
+async function artifactDeleteCommand(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  if (o.args.length > 0) throw new UsageError(TEXTS.artifactDeleteArgs);
+  const artifact = artifactIdOf(o);
+  const base = baseRevOf(o);
+  const c = await client();
+  if (!ownFlag(o, "yes")) {
+    if (io.stdinIsTTY !== true || io.ask === undefined)
+      throw new NotDone(TEXTS.artifactDeleteNoTerminal);
+    const got = await c.artifacts.get({ artifact, limit: 1 });
+    const shown = artifactDeletePreview(
+      got.artifact as unknown as Record<string, unknown>,
+      got.total,
+    );
+    const prompt = render(
+      [...shown, [words(TEXTS.artifactDeleteAsk)]],
+      boundaryFor(io.stderrIsTTY, o.tags, env),
+    );
+    const answer = await io.ask(prompt);
+    if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
+  }
+  const r = await c.artifacts.delete({ artifact, base_rev: base });
+  return { json: r, lines: artifactDeleted(r) };
 }
 
 /** `saveslot logout` (06 §2, §4.2): ./logout.ts. */
@@ -1776,6 +1947,10 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
       return { json: r, lines: artifactGot(r) };
     }),
   ],
+  ["artifact create", command(["note"], artifactCreateCommand)],
+  ["artifact update", command(["id", "base-rev", "patch", "note"], artifactUpdateCommand)],
+  ["artifact restore", command(["id", "base-rev", "to"], artifactRestoreCommand)],
+  ["artifact delete", command(["id", "base-rev", "yes"], artifactDeleteCommand)],
   [
     "artifact health",
     command([], async (o, client) => {

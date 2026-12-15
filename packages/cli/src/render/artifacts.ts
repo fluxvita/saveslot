@@ -8,9 +8,11 @@
 import {
   ARTIFACT_HEALTH,
   type ArtifactCatalogResult,
+  type ArtifactDeleteResult,
   type ArtifactGetResult,
   type ArtifactHealthResult,
   type ArtifactListResult,
+  type ArtifactWriteResult,
   BLOCK_SHAPES,
   ERROR_CODES,
   VALIDATION_DETAIL_CODES,
@@ -179,5 +181,60 @@ export function artifactHealth(r: ArtifactHealthResult): Line[] {
     t`health ${healthOf(r.health)}${problems.length > 0 ? t` · ${num(problems.length)} problems` : []}`,
     ...problems.map(problemLine),
     ...warningsAndNotices(r),
+  ];
+}
+
+/**
+ * The receipt of `artifact create`, `update` and `restore`: the revision this request made and its
+ * token (the next change's `--base-rev`), the link when there is one, the warnings. A replay of an
+ * Artifact deleted since has its ID and revision only.
+ */
+export function artifactWritten(r: ArtifactWriteResult): Line[] {
+  const a = obj(r.artifact);
+  const link = str(a["link"]);
+  const title = str(a["title"]);
+  return [
+    ...(r.replayed === true
+      ? [t`This request was made already: its receipt again; nothing new was saved`]
+      : []),
+    t`Saved ${idOf(a["id"])}${title !== undefined ? t` ${untrusted(title)}` : []}, revision ${count(r.rev)} (revision token ${tokenOf(a["rev_token"])})`,
+    ...(link !== undefined ? [t`link ${untrusted(link)}`] : []),
+    ...warningsAndNotices(r),
+  ];
+}
+
+/** What `artifact delete` shows before it asks (06 §4): the Artifact, its revisions, the slot untouched. */
+export function artifactDeletePreview(a: R, revisions: number): Line[] {
+  return [
+    t`Will delete ${idOf(a["id"])} ${untrusted(String(a["title"] ?? ""))} (current revision ${count(a["rev"])}, token ${tokenOf(a["rev_token"])}) and all its ${num(revisions)} revisions; this cannot be undone`,
+    t`The data in slot ${idOf(a["slot"])} is not touched`,
+  ];
+}
+
+/** The receipt of `artifact delete`: what was deleted, the slot untouched; a replay has no title. */
+export function artifactDeleted(r: ArtifactDeleteResult): Line[] {
+  const a = obj(r.artifact);
+  const title = str(a["title"]);
+  return [
+    ...(r.replayed === true
+      ? [t`This deletion was made already: its receipt again; nothing new was deleted`]
+      : []),
+    t`Deleted ${idOf(a["id"])}${title !== undefined ? t` ${untrusted(title)}` : []} and its ${count(r.revisions)} revisions; the data in its slot was not touched`,
+    ...warningsAndNotices(r),
+  ];
+}
+
+/**
+ * The Artifacts that reference a slot, where a removal or a deletion touches it (06 §4 `slot
+ * remove`, §5.3): ID and title, each on a line, after `lead`.
+ */
+export function artifactsReferencing(lead: Line, all: readonly unknown[]): Line[] {
+  if (all.length === 0) return [];
+  return [
+    lead,
+    ...all.map((x) => {
+      const a = obj(x);
+      return t`  ${idOf(a["id"])} ${untrusted(String(a["title"] ?? ""))}`;
+    }),
   ];
 }
