@@ -1016,7 +1016,9 @@ export class TenantPool {
               (e) => this.#requestsCleanupFailed(tenant, e),
             );
           },
-          { background: true },
+          // The service's own upkeep, not a request's: not counted against the tenant's bound, so
+          // a busy tenant does not keep its expired records (02-architecture §5 «限流与配额»).
+          { background: true, internal: true },
         );
       } catch (e) {
         const code = (e as { code?: unknown } | null)?.code;
