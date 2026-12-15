@@ -790,6 +790,39 @@ describe("saveslot delete --source", () => {
     expect(r.out.split("\n").filter((l) => /^ {4}store:/.test(l))).toEqual([
       "    store: logically_deleted since 2026-11-10T08:00:00.000Z · next state due 2026-11-11T08:00:00.000Z · overdue",
     ]);
+    // Past its expiry it can no longer be cancelled: said so, not "until" a moment gone.
+    expect(r.out).not.toContain("can be cancelled until");
+    expect(r.out).not.toContain("can be undone until");
+    expect(r.out).toContain("its grace period ended 2026-11-11T08:00:00.000Z; not carried out yet");
+    // In its grace period, for a credential that may not cancel (no decisions given to it): it can
+    // still be undone until its expiry.
+    answers = [[200, { ...detail, overdue: undefined, states: [], decisions: [] }]];
+    const grace = await cli(["deletion", "status", DELETION]);
+    expect(grace.out).toContain("can be undone until 2026-11-11T08:00:00.000Z");
+    // Carried out: its grace period ended, nothing more to cancel.
+    answers = [
+      [
+        200,
+        {
+          ...detail,
+          status: "resolved",
+          overdue: undefined,
+          resolution: {
+            executed: true,
+            seq: 90,
+            at: "2026-11-11T09:00:00.000Z",
+            reason: "expired",
+          },
+          states: [
+            { place: "store", state: "physically_deleted", since: "2026-11-11T09:00:00.000Z" },
+          ],
+        },
+      ],
+    ];
+    const done = await cli(["deletion", "status", DELETION]);
+    expect(done.out).not.toContain("can be undone until");
+    expect(done.out).toContain("its grace period ended 2026-11-11T08:00:00.000Z");
+    expect(done.out).not.toContain("not carried out yet");
   });
 
   it("deletion status: an item that is no deletion is not found (4); a bad ID a usage error, nothing sent", async () => {
