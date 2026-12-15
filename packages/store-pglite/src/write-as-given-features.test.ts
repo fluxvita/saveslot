@@ -38,6 +38,7 @@ import { expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { bodyOf } from "./testing/export-file.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+import { testBackend } from "./testing/test-backend.fixture.ts";
 
 const T = 240_000;
 const TENANT = `tn_${"7".repeat(26)}`;
@@ -56,8 +57,19 @@ type Any = any;
 
 let live: ReusableStore;
 let put: ReusableStore;
-let staging: ReusableStore;
-let target: ReusableStore;
+/** Storages opened for one import each (`openFresh`), closed and removed at the end. */
+const freshStores: TenantStore[] = [];
+const freshRoots: string[] = [];
+async function openFresh(name: string): Promise<TenantStore> {
+  const root = mkdtempSync(join(tmpdir(), `saveslot-write-as-given-features-${name}-`));
+  freshRoots.push(root);
+  const store = await testBackend().open(
+    { kind: "pglite", dir: join(root, "tenant") },
+    { create: true },
+  );
+  freshStores.push(store);
+  return store;
+}
 /** The store and tenant the helpers act on: the live one, or the one a restore or import made. */
 let cur: TenantStore;
 let tenant = TENANT;
@@ -86,14 +98,12 @@ const ctx = (actor = U1) => {
 beforeAll(async () => {
   live = await openReusable("saveslot-write-as-given-features-");
   put = await openReusable("saveslot-write-as-given-features-put-");
-  staging = await openReusable("saveslot-write-as-given-features-staging-");
-  target = await openReusable("saveslot-write-as-given-features-target-");
 }, T);
 afterAll(async () => {
   await live?.close();
   await put?.close();
-  await staging?.close();
-  await target?.close();
+  await Promise.allSettled(freshStores.map((x) => x.close()));
+  for (const root of freshRoots) rmSync(root, { recursive: true, force: true });
 }, T);
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "saveslot-write-as-given-features-anchor-"));
@@ -311,7 +321,7 @@ type Mode = "control" | "executed";
 const run = async (c: Case) => {
   const out = {} as Record<Mode, { answer: Any; after: Any }>;
   for (const mode of ["control", "executed"] as Mode[]) {
-    await Promise.all([live.reset(), put.reset(), staging.reset(), target.reset()]);
+    await Promise.all([live.reset(), put.reset()]);
     cur = live.store;
     tenant = TENANT;
     minute = 0;
@@ -391,11 +401,15 @@ async function imported() {
     }),
   );
   tenant = TARGET;
-  await createTenant(target.store, ctx());
+  // A fresh target and staging storage for each import, as import-deletions.test.ts opens them: an
+  // import seals its target (PostgreSQL), which a storage reused across cases would keep.
+  const targetStore = await openFresh("target");
+  const stagingStore = await openFresh("staging");
+  await createTenant(targetStore, ctx());
   const anchor = openFileAnchorStore(join(dir, "target-anchor.json"));
   await anchor.advanceHighWater(TARGET as never, 1);
-  const staged = await importIntoStaging({ staging: staging.store, body: bodyOf(lines, 999) });
-  const ev = await appendImportEvent(staging.store, {
+  const staged = await importIntoStaging({ staging: stagingStore, body: bodyOf(lines, 999) });
+  const ev = await appendImportEvent(stagingStore, {
     user: U1 as never,
     tenant: TARGET as never,
     manifest: staged.manifest,
@@ -403,17 +417,17 @@ async function imported() {
     now: "2026-11-12T10:30:00.000Z" as never,
   });
   const r = await runImport({
-    target: target.store,
+    target: targetStore,
     anchor,
     tenant: TARGET as never,
     importId: newImportId(),
-    staging: staging.store,
+    staging: stagingStore,
     importSeq: ev.seq,
     importedUpto: ev.importedUpto,
-    swap: async () => staging.store,
+    swap: async () => stagingStore,
   });
   expect(r).toMatchObject({ finished: true });
-  cur = staging.store;
+  cur = stagingStore;
 }
 
 // --- The histories. ---
@@ -731,7 +745,7 @@ it(
 it(
   "external key: a deletion of words written on a keyed table is refused whole, nothing recorded",
   async () => {
-    await Promise.all([live.reset(), put.reset(), staging.reset(), target.reset()]);
+    await Promise.all([live.reset(), put.reset()]);
     cur = live.store;
     tenant = TENANT;
     rmSync(join(dir, "anchor.json"), { force: true });
