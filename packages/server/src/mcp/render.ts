@@ -42,7 +42,7 @@ import {
   type Warning,
   type WriteResult,
 } from "@fluxvita/saveslot-contract";
-import { CHANNELS_PROVIDER } from "@fluxvita/saveslot-service";
+import { blockCatalog, CHANNELS_PROVIDER } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { BUDGET, SHORTENED } from "./result-budget.ts";
 import {
@@ -53,16 +53,19 @@ import {
   cursorHandle,
   id,
   join,
+  jsonBlock,
   type Line,
   localTime,
   name,
   num,
+  ownWords,
   type Part,
   render,
   renderJson,
   renderTable,
   SHOWN_CHARS,
   t,
+  tableBlock,
   time,
   untrusted,
 } from "./text.ts";
@@ -722,7 +725,8 @@ function remindersOf(r: R, now: Date): Line[] {
           ? [w["line"] ?? null, w["from"] ?? null, w["to"] ?? null]
           : w["code"] === "local_time_shifted" || w["code"] === "local_time_ambiguous"
             ? [w["field"] ?? w["param"] ?? null, w["from"] ?? null, w["to"] ?? null]
-            : (w["field"] ?? null);
+            : // An Artifact's warning is about one place in its Spec (05 §6): each its own line.
+              (w["field"] ?? w["path"] ?? null);
     const k = JSON.stringify([String(w["code"]), about]);
     groups.set(k, [...(groups.get(k) ?? []), w]);
   }
@@ -738,7 +742,7 @@ function remindersOf(r: R, now: Date): Line[] {
       const at = int(first["op"]);
       const text = warningDetail(first) ?? (said(WARNINGS, c) as Part[]);
       out.push(
-        t`Note (${codeIn(c, keysOf(WARNINGS))}${at !== undefined ? t`, op ${num(at)}` : []}): ${text}`,
+        t`Note (${codeIn(c, keysOf(WARNINGS))}${at !== undefined ? t`, op ${num(at)}` : []}${typeof first["path"] === "string" ? t`, at ${untrusted(first["path"])}` : []}): ${text}`,
       );
       continue;
     }
@@ -2748,6 +2752,7 @@ function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[])
       t`Not in effect; the slot stays as it is until the draft is confirmed. Tell the user the changes above in this reply and ask them; what they said before this draft is not agreement to it. Once they agree: pending_resolve ${idOf(obj(r["item"])["id"])} confirm (or reject).`,
     );
   }
+  out.push(...affectedArtifacts(r["affected_artifacts"], AFFECTED_BY_DRAFT));
   const shortened =
     omitted.length > 0
       ? [t`The receipt was shortened to fit; the draft was submitted all the same.`]
@@ -3141,9 +3146,31 @@ function deletionSections(r: R, receipt: boolean): Line[] {
         : t`Free-text group keys that will be cleared with it: ${join(groupKeys, t`; `)}`,
     );
   }
+  out.push(...affectedArtifacts(r["affected_artifacts"], AFFECTED_BY_DELETION));
   out.push(...notDeletedLine(r));
   return out;
 }
+
+/**
+ * The Artifacts a deletion or a schema change touches (04-contract-types `affected_artifacts`;
+ * 05 §6 "Artifacts in `deletion_preview` and `deletion_apply`"): a paragraph of their own, each
+ * with its ID and its title inside the boundary.
+ */
+function affectedArtifacts(x: unknown, lead: () => Part[]): Line[] {
+  const list = arr(x).map(obj);
+  if (list.length === 0) return [];
+  return [
+    t`${lead()}: ${join(
+      list.map((a) => t`${idOf(a["id"])} (${untrusted(String(a["title"] ?? ""))})`),
+      t`, `,
+    )}`,
+  ];
+}
+
+const AFFECTED_BY_DELETION = () =>
+  t`These boards reference this slot; their content will not be deleted, and old revisions keep the original text; removing all revisions can only be done by deleting the board`;
+const AFFECTED_BY_DRAFT = () =>
+  t`The current revisions of these boards query the tables or fields this change drops or renames; check each with artifact_get (check: true) and change it`;
 
 /** The preview of a deletion (05 §6 `source_find` `deletion_preview`). */
 function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
@@ -3235,6 +3262,225 @@ const RETAINED = textsBy({
   actors_and_intents: () => t`who did what with which intent`,
 });
 
+// --- Artifacts (05 §6) --------------------------------------------------------------------------
+
+/** An Artifact's health (04-contract-types `ArtifactSummary.health`). */
+const HEALTH: ReadonlySet<string> = new Set(["ok", "broken", "source_removed"]);
+/** The shape of data a kind of block takes (04-contract-types `ArtifactCatalogResult`). */
+const BLOCK_SHAPES: ReadonlySet<string> = new Set(["scalar", "series", "rows", "none"]);
+
+/** A revision token, `<rev>.<restore count>`, outside the boundary; untrusted when not one. */
+function revTokenOf(x: unknown): Part[] {
+  const m = /^([1-9][0-9]{0,15})\.(0|[1-9][0-9]{0,8})$/.exec(String(x ?? ""));
+  return m !== null ? t`${num(Number(m[1]))}.${num(Number(m[2]))}` : [untrusted(String(x ?? ""))];
+}
+
+/**
+ * An Artifact's line (05 §6 `artifact_list`): its ID, title (inside the boundary), slot, revision
+ * with its token, health and link. A summary without text (`ArtifactRef`, a replay's) has only
+ * its ID, revision and token.
+ */
+function artifactLine(x: unknown): Line {
+  const a = obj(x);
+  need(typeof a["id"] === "string");
+  const head = t`${idOf(a["id"])}`;
+  const rev = t`revision ${count(a["rev"])} (token ${revTokenOf(a["rev_token"])})`;
+  if (a["title"] === undefined) return t`${head} · ${rev}`;
+  return t`${head} ${untrusted(String(a["title"]))} · slot ${idOf(a["slot"])} · ${rev} · ${codeIn(a["health"], HEALTH)}${a["link"] !== undefined ? t` · ${untrusted(String(a["link"]))}` : []}`;
+}
+
+/** The Artifacts (05 §6 `artifact_list`): one a line, then the next page. */
+function artifactList(r: R): Line[] {
+  need(Array.isArray(r["artifacts"]));
+  const list = arr(r["artifacts"]);
+  if (list.length === 0 && r["next_cursor"] === undefined) return [t`No Artifacts.`];
+  const next = str(r["next_cursor"]);
+  return [
+    list.length === 1 ? t`1 Artifact` : t`${num(list.length)} Artifacts`,
+    ...list.map(artifactLine),
+    ...(next !== undefined ? [t`Next page: cursor=${as(next, cursorHandle)}`] : []),
+  ];
+}
+
+/**
+ * The block catalog (05 §6 `artifact_blocks`): saveslot's own text, outside the boundary, as long
+ * as it is the catalog this service gives; anything else from the result inside it.
+ */
+function artifactCatalog(r: R): Line[] {
+  need(Array.isArray(r["blocks"]));
+  const known = blockCatalog();
+  need(known !== undefined);
+  const all = known as NonNullable<typeof known>;
+  const words: ReadonlySet<string> = new Set([
+    ...all.blocks.map((b) => b.summary),
+    ...all.patterns.map((p) => p.summary),
+    ...all.guidance,
+  ]);
+  const types: ReadonlySet<string> = new Set(all.blocks.map((b) => b.type));
+  const patternNames: ReadonlySet<string> = new Set(all.patterns.map((p) => p.name));
+  const said = (x: unknown): Part =>
+    typeof x === "string" && words.has(x) ? ownWords(x, words) : untrusted(String(x ?? ""));
+  const out: Line[] = [t`Blocks (Spec version ${count(r["spec_version"])}):`];
+  for (const b of arr(r["blocks"]).map(obj)) {
+    out.push(
+      t`${codeIn(b["type"], types)} (${codeIn(b["shape"], BLOCK_SHAPES)}): ${said(b["summary"])}`,
+    );
+    // One kind's JSON Schema and example: the service's own when they are this service's.
+    const own = typeof b["type"] === "string" ? blockCatalog(b["type"])?.blocks[0] : undefined;
+    for (const [k, label] of [
+      ["schema", () => t`  JSON Schema:`],
+      ["example", () => t`  Example:`],
+    ] as const) {
+      if (b[k] === undefined) continue;
+      const text = JSON.stringify(b[k]);
+      const mine = own !== undefined && JSON.stringify(own[k]) === text;
+      out.push(
+        mine ? t`${label()} ${ownWords(text, new Set([text]))}` : [...label(), jsonBlock(b[k])],
+      );
+    }
+  }
+  for (const p of arr(r["patterns"]).map(obj)) {
+    out.push(
+      t`Page pattern ${codeIn(p["name"], patternNames)}: ${said(p["summary"])} Blocks: ${join(
+        arr(p["blocks"]).map((x) => [codeIn(x, types)]),
+        t`, `,
+      )}`,
+    );
+  }
+  const guidance = arr(r["guidance"]);
+  if (guidance.length > 0) {
+    out.push(t`Writing guidance:`, ...guidance.map((g) => t`- ${said(g)}`));
+  }
+  return out;
+}
+
+/** A query's outcome of an evaluation (04-contract-types `QueryOutcome`), as record_sql gives one. */
+function queryOutcome(name: string, x: unknown): Line[] {
+  const q = obj(x);
+  // The Spec's author named it: inside the boundary.
+  const head = t`Query ${untrusted(name)}`;
+  if (q["status"] === "failed") {
+    const e = obj(q["error"]);
+    return [
+      t`${head}: failed, ${codeIn(e["code"], CODES)}${e["reason"] !== undefined ? t` (${codeIn(e["reason"], REASONS)})` : []}`,
+    ];
+  }
+  need(q["status"] === "ok" && Array.isArray(q["columns"]) && Array.isArray(q["rows"]));
+  const columns = arr(q["columns"]).map(obj);
+  const rows = arr(q["rows"]);
+  need(rows.every((r) => Array.isArray(r) && r.length === columns.length));
+  need(columns.every((c) => typeof c["name"] === "string"));
+  const cut = obj(q["budget_cut"]);
+  const total = int(cut["total"]);
+  const shown =
+    total !== undefined
+      ? t`the first ${num(rows.length)} of ${num(total)} rows (cut at the result limit of ${num(BUDGET)} bytes; add conditions in the query, or read page by page with record_sql)`
+      : q["truncated"] === true
+        ? t`the first ${rowCount(rows.length)}; there are more${q["truncated_by"] === "response_size" ? t` (cut at the evaluation's size limit)` : t` (cut at its max_rows)`}`
+        : rowCount(rows.length);
+  return [
+    t`${head}: ${shown}`,
+    ...sqlMarksOf(q["marks_summary"]),
+    [
+      tableBlock(
+        columns.map((c) => {
+          const unit = str(c["unit"]);
+          return unit !== undefined ? `${String(c["name"])} (${unit})` : String(c["name"]);
+        }),
+        rows as readonly (readonly unknown[])[],
+      ),
+    ],
+  ];
+}
+
+/**
+ * An Artifact read (05 §6 `artifact_get`): the summary, the revisions, the Spec as JSON as
+ * written in one boundary; with `check`, its health and problems; with an evaluation, each query
+ * as record_sql gives it.
+ */
+function artifactGet(r: R): Line[] {
+  need(isObj(r["artifact"]) && isObj(r["spec"]) && Array.isArray(r["revisions"]));
+  const out: Line[] = [artifactLine(r["artifact"]), t`Revisions, newest first:`];
+  for (const v of arr(r["revisions"]).map(obj)) {
+    out.push(
+      t`  revision ${count(v["rev"])} (token ${revTokenOf(v["rev_token"])}) · ${timeOf(v["at"])} · by ${actorOf(v["actor"])}${v["note"] !== undefined ? t` · ${untrusted(String(v["note"]))}` : []}`,
+    );
+  }
+  const next = str(r["next_cursor"]);
+  out.push(
+    next !== undefined
+      ? t`Earlier revisions: cursor=${as(next, cursorHandle)}`
+      : t`No earlier revisions on another page.`,
+  );
+  out.push(t`The Spec, as stored (base_rev for a change: its token above):`, [
+    jsonBlock(r["spec"]),
+  ]);
+  if (r["health"] !== undefined) {
+    out.push(t`Health: ${codeIn(r["health"], HEALTH)}`);
+    for (const p of arr(r["problems"]).map(obj)) {
+      const blocks = arr(p["blocks"]);
+      out.push(
+        // A place in the Spec, which may name the author's queries: inside the boundary.
+        t`  ${untrusted(String(p["path"] ?? ""))}: ${codeIn(p["code"], PROBLEM_CODES)}${p["sql_reason"] !== undefined ? t` (${codeIn(p["sql_reason"], SQL_REASON)})` : []}${
+          blocks.length > 0
+            ? t` · blocks ${join(
+                blocks.map((b) => [untrusted(String(b))]),
+                t`, `,
+              )}`
+            : []
+        }`,
+      );
+    }
+  }
+  if (isObj(r["evaluation"])) {
+    const e = r["evaluation"];
+    out.push(t`Evaluated at ${timeOf(e["at"])}, revision ${count(e["rev"])}:`);
+    if (isObj(e["params"]) && Object.keys(e["params"]).length > 0) {
+      out.push(t`Parameters used:`, [jsonBlock(e["params"])]);
+    }
+    for (const [k, q] of Object.entries(obj(e["queries"]))) out.push(...queryOutcome(k, q));
+  }
+  return out;
+}
+
+/** The codes of an Artifact's problems: a validation's details and the contract's errors. */
+const PROBLEM_CODES: ReadonlySet<string> = new Set<string>([
+  ...VALIDATION_DETAIL_CODES,
+  ...Object.keys(ERROR_REASONS),
+]);
+
+/**
+ * The receipt of artifact_create and artifact_update (05 §6): the result, the revision and its
+ * token (the next change's base_rev), and the link; then the warnings.
+ */
+function artifactWrite(r: R, now: Date): Line[] {
+  need(isObj(r["artifact"]));
+  const a = obj(r["artifact"]);
+  const out: Line[] = [];
+  if (r["replayed"] === true) {
+    out.push(t`This is the receipt of an earlier identical request; nothing new was recorded.`);
+  }
+  out.push(
+    t`Saved, revision ${count(r["rev"])} (revision token ${revTokenOf(a["rev_token"])}; the next change's base_rev)${a["link"] !== undefined ? t` · ${untrusted(String(a["link"]))}` : []}`,
+    artifactLine(a),
+    ...remindersOf(r, now),
+  );
+  return out;
+}
+
+/** The receipt of artifact_delete (05 §6): what went, that the slot's data stayed, no undo. */
+function artifactDelete(r: R): Line[] {
+  need(isObj(r["artifact"]));
+  const out: Line[] = [];
+  if (r["replayed"] === true) {
+    out.push(t`This is the receipt of an earlier identical request; nothing new was recorded.`);
+  }
+  out.push(
+    t`Deleted ${artifactLine(r["artifact"])} and its ${count(r["revisions"])} revisions. The data in the slot was not touched. This cannot be undone: to make it again, hand its Spec to artifact_create.`,
+  );
+  return out;
+}
+
 /** A table of stored data, inside one boundary between its lead and tail (`renderTable`). */
 interface Table {
   readonly table: true;
@@ -3257,6 +3503,11 @@ const RENDER: ReadonlyMap<ResultKind, Renderer> = new Map<ResultKind, Renderer>(
   ["schema_draft", schemaDraft],
   ["channels", channels],
   ["delete", deleteReceipt],
+  ["artifact_catalog", artifactCatalog],
+  ["artifact_list", artifactList],
+  ["artifact_get", artifactGet],
+  ["artifact_write", artifactWrite],
+  ["artifact_delete", artifactDelete],
 ]);
 
 /** A value as plain JSON for a fallback, which must not fail: what JSON cannot hold is dropped. */
@@ -3321,6 +3572,8 @@ const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
       t`This connection may not do this; the user can use a connection that may.`,
     not_in_this_version: () => t`This is not in this version of saveslot.`,
     too_large: () => t`Ask for less.`,
+    artifact_outdated: () =>
+      t`It changed after you read it: read it again with artifact_get, and make the change on its current revision.`,
     sql_rejected: () =>
       t`Rewrite the statement where it says (slot_list and slot_describe have the tables and fields), and send it again.`,
     sql_timeout: () =>
@@ -3370,6 +3623,8 @@ const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
   ["level", () => t`slot_describe for the tables you need, instead of the whole document`],
   ["sql", () => t`select fewer or shorter columns, or aggregate (sql)`],
   ["sources", () => t`preview fewer sources at a time (sources)`],
+  ["block_type", () => t`one kind of block at a time (block_type)`],
+  ["evaluate", () => t`read it without the evaluation, or add conditions in its queries`],
 ]);
 
 /**
@@ -3698,7 +3953,15 @@ function errorLines(error: R, now: Date): Line[] {
   // Tags left in a description or an alias, as a schema document read back holds them (05 §5).
   if (details.some((d) => obj(d)["code"] === "untrusted_marker")) {
     lines.push(
-      t`The document still holds the tags a result puts around stored data (in a description or an alias): remove them and submit the document again.`,
+      error["reason"] === "artifact"
+        ? t`The Spec or the note still holds the tags a result puts around stored data: remove them and send it again.`
+        : t`The document still holds the tags a result puts around stored data (in a description or an alias): remove them and submit the document again.`,
+    );
+  }
+  // artifact_outdated: the revision it is at now (04-contract-types §10.3), for the next base_rev.
+  if (c === "artifact_outdated" && error["current_rev"] !== undefined) {
+    lines.push(
+      t`Its current revision is ${count(error["current_rev"])} (revision token ${revTokenOf(error["current_rev_token"])}).`,
     );
   }
   if (error["required_scope"] === "all_slots") {

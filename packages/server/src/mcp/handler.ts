@@ -330,6 +330,7 @@ async function call(
           effect = e;
         },
         ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
+        ...(contract.extras !== undefined ? { extras: contract.extras } : {}),
       })) as Record<string, unknown>;
     outcome = { result: budget.finish(plain(await run(params))) };
   } catch (e) {

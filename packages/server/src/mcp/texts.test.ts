@@ -31,9 +31,13 @@ const TEXTS: [string, Text][] = [
     ),
   ]),
   ...Object.entries(WRITE_OP_FIELDS).map(([p, t]) => [`fields.${p}`, t] as [string, Text]),
-  ...[INSTRUCTIONS.opening, INSTRUCTIONS.glossary, ...INSTRUCTIONS.rules, ...INSTRUCTIONS.more].map(
-    (l, k) => [`INSTRUCTIONS[${k}]`, l] as [string, Text],
-  ),
+  ...[
+    INSTRUCTIONS.opening,
+    INSTRUCTIONS.glossary,
+    ...INSTRUCTIONS.rules,
+    ...INSTRUCTIONS.more,
+    INSTRUCTIONS.boards,
+  ].map((l, k) => [`INSTRUCTIONS[${k}]`, l] as [string, Text]),
 ];
 
 const later = (p: Piece): p is Extract<Piece, { later: string }> =>

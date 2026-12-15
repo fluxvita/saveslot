@@ -95,7 +95,8 @@ export function instructionsHead(
   const of = (ls: readonly Text[]) =>
     ls.map((l) => compose(l, tools, { range })).filter((l) => l !== "" && l !== ".");
   const before = of([I.opening, I.glossary]);
-  const after = of([...I.rules, ...I.more]);
+  const rules = of([...I.rules, ...I.more]);
+  const boards = of([I.boards]);
   const entries = I.routing.entries.filter((e) => shown(e, tools)).length;
   // The routing table as the contract package writes it (06-cli §3.4 item 3), its first k entries.
   const routing = (k: number) => {
@@ -103,8 +104,11 @@ export function instructionsHead(
     return p === undefined ? [] : [p];
   };
   const size = (ls: readonly string[]) => length(ls.join("\n")) + 1;
+  const fits = (ls: readonly string[]) => size(ls) <= INSTRUCTIONS_MAX - listAtLeast;
   let k = entries;
-  while (k > 0 && size([...before, ...routing(k), ...after]) > INSTRUCTIONS_MAX - listAtLeast) k--;
+  while (k > 0 && !fits([...before, ...routing(k), ...rules, ...boards])) k--;
+  // With no routing table it still does not fit: Live boards goes, never a rule (05 §9).
+  const after = k === 0 && !fits([...before, ...rules, ...boards]) ? rules : [...rules, ...boards];
   return [...before, ...routing(k), ...after];
 }
 

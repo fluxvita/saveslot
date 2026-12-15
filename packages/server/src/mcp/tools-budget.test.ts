@@ -1,7 +1,8 @@
 // The length of the tool list (05-surfaces «Tool descriptions»: "Budget"): counted as the compact
 // JSON of `{name, description, input_schema}` with o200k_base, at most 6,570 tokens for the scopes
 // the command line issues by default (read, write, schema) and 7,700 for every scope (the OAuth
-// default when authorization asks for none), and each tool within its own cap: its size once its
+// default when authorization asks for none) but the six Artifact tools, which have a budget of
+// their own, 1,000, counted with every scope; and each tool within its own cap: its size once its
 // text was settled, plus 10%. A tool's size is the largest any credential is given, and the list's
 // the largest with a provider of linked tables configured or not. When what must be said goes
 // over, something else is compressed: the caps are not raised (05 §9).
@@ -16,6 +17,8 @@ const DEFAULT_MAX = 6_570;
 /** The default scopes where a provider of linked tables adds its two channel tools. */
 const DEFAULT_LINKED_MAX = 6_870;
 const EVERY_MAX = 7_700;
+/** The six Artifact tools together, with every scope (05 §9 «Budget» of the Artifact tools). */
+const ARTIFACT_MAX = 1_000;
 
 /** Each tool's size when its text was settled, in tokens; its cap is 10% more. */
 const SETTLED: Record<ToolName, number> = {
@@ -41,6 +44,12 @@ const SETTLED: Record<ToolName, number> = {
   deletion_apply: 254,
   channel_list: 87,
   channel_tables: 135,
+  artifact_blocks: 100,
+  artifact_list: 128,
+  artifact_get: 210,
+  artifact_create: 192,
+  artifact_update: 208,
+  artifact_delete: 162,
 };
 
 const principal = (scopes: readonly Scope[], scoped: boolean): Principal => ({
@@ -68,7 +77,9 @@ function measured(scopes: readonly Scope[], o: { linked: boolean; scoped?: boole
 const total = (xs: readonly { tokens: number }[]) => xs.reduce((n, x) => n + x.tokens, 0);
 
 const DEFAULT: readonly Scope[] = ["saveslot.read", "saveslot.write", "saveslot.schema"];
+/** Every scope but saveslot.artifact, whose six tools are counted apart. */
 const EVERY: readonly Scope[] = [...DEFAULT, "saveslot.delete"];
+const ALL: readonly Scope[] = [...EVERY, "saveslot.artifact"];
 
 group("the tool list's length in tokens (05 §9 Budget)", () => {
   it("counts what it is meant to: a longer text is more tokens", () => {
@@ -88,9 +99,9 @@ group("the tool list's length in tokens (05 §9 Budget)", () => {
     expect({ tokens: m, over: m > DEFAULT_LINKED_MAX }).toEqual({ tokens: m, over: false });
   });
 
-  it(`every scope: at most ${EVERY_MAX} tokens, with a provider of linked tables or not`, () => {
+  it(`every scope: at most ${EVERY_MAX} tokens but the Artifact tools, with a provider of linked tables or not`, () => {
     for (const linked of [false, true]) {
-      const n = total(measured(EVERY, { linked }));
+      const n = total(measured(ALL, { linked }).filter((x) => !x.name.startsWith("artifact_")));
       expect({ linked, tokens: n, over: n > EVERY_MAX }).toEqual({
         linked,
         tokens: n,
@@ -99,8 +110,25 @@ group("the tool list's length in tokens (05 §9 Budget)", () => {
     }
   });
 
+  it(`the six Artifact tools: at most ${ARTIFACT_MAX} tokens together, with every scope`, () => {
+    for (const linked of [false, true]) {
+      const artifact = measured(ALL, { linked }).filter((x) => x.name.startsWith("artifact_"));
+      expect(artifact.map((x) => x.name)).toHaveLength(6);
+      const n = total(artifact);
+      expect({ linked, tokens: n, over: n > ARTIFACT_MAX }).toEqual({
+        linked,
+        tokens: n,
+        over: false,
+      });
+    }
+    // Not one of them without saveslot.artifact: they take nothing of the other budgets.
+    expect(measured(EVERY, { linked: true }).some((x) => x.name.startsWith("artifact_"))).toBe(
+      false,
+    );
+  });
+
   it("each tool within its own cap, for every set of scopes and either range", () => {
-    const scopes: readonly Scope[] = EVERY;
+    const scopes: readonly Scope[] = ALL;
     const over: { tool: string; tokens: number; cap: number }[] = [];
     const seen = new Set<string>();
     for (let mask = 0; mask < 1 << scopes.length; mask++) {

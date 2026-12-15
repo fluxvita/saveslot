@@ -16,6 +16,7 @@ import {
   type MarkKey,
   type SqlResult,
 } from "@fluxvita/saveslot-contract";
+import { blockCatalog } from "@fluxvita/saveslot-service";
 import { describe, expect, it } from "vitest";
 import { budgetFor } from "./budget.ts";
 import { renderError, renderResult, renderStrict } from "./render.ts";
@@ -287,6 +288,110 @@ const DELETION_SAMPLES: Record<string, Sample> = {
   },
 };
 
+/** The Artifact results (05 §6), with every optional part, as the service gives them. */
+const AR = "ar_8VEZWJ3J7BMKMXTV";
+const SUMMARY = {
+  id: AR,
+  slot: "sl_8VEZWJ3J7BMKMXTV",
+  title: "Spending by day",
+  rev: 2,
+  rev_token: "2.0",
+  updated_at: "2026-12-01T10:00:00.000Z",
+  updated_by: {
+    kind: "user",
+    id: "u_MR82KF91XP1TVCV5WQK6DD983K",
+    name: "u_MR82KF91XP1TVCV5WQK6DD983K",
+  },
+  health: "broken",
+  link: "https://saveslot.example/a/ar_8VEZWJ3J7BMKMXTV",
+};
+const ARTIFACT_SAMPLES: Record<string, Sample> = {
+  "artifact-catalog": { tool: "artifact_blocks", result: blockCatalog() as unknown as R },
+  "artifact-catalog-one": {
+    tool: "artifact_blocks",
+    result: blockCatalog("stats") as unknown as R,
+  },
+  "artifact-list": {
+    tool: "artifact_list",
+    result: { artifacts: [SUMMARY], next_cursor: `cur_abc.${"A".repeat(43)}` },
+  },
+  "artifact-get": {
+    tool: "artifact_get",
+    result: {
+      artifact: SUMMARY,
+      spec: {
+        spec_version: 1,
+        title: "Spending by day",
+        queries: { daily: { sql: "SELECT date AS day, count(*) AS n FROM expenses GROUP BY 1" } },
+        blocks: [{ id: "trend", type: "chart", query: "daily", kind: "line", x: "day", y: ["n"] }],
+      },
+      revisions: [
+        {
+          rev: 2,
+          rev_token: "2.0",
+          at: "2026-12-01T10:00:00.000Z",
+          actor: SUMMARY.updated_by,
+          note: "weekly instead",
+        },
+      ],
+      next_cursor: `cur_abc.${"A".repeat(43)}`,
+      health: "broken",
+      problems: [{ path: "/queries/daily", code: "unknown_table", blocks: ["trend"] }],
+      evaluation: {
+        artifact: AR,
+        rev: 2,
+        at: "2026-12-01T10:00:01.000Z",
+        params: {
+          period: {
+            kind: "date_range",
+            preset: "last_7_days",
+            from: "2026-11-25",
+            to: "2026-12-01",
+          },
+        },
+        sv: 1,
+        etag: "e1",
+        queries: {
+          daily: {
+            status: "ok",
+            columns: [
+              { name: "day", type: "date" },
+              { name: "n", type: "number", unit: "count" },
+            ],
+            rows: [["2026-12-01", 2]],
+            truncated: true,
+          },
+          gone: { status: "failed", error: { code: "unknown_table" } },
+        },
+      },
+    },
+  },
+  "artifact-create": {
+    tool: "artifact_create",
+    result: {
+      artifact: SUMMARY,
+      rev: 2,
+      warnings: [
+        { code: "query_empty", path: "/queries/daily" },
+        { code: "query_unused", path: "/queries/spare" },
+      ],
+    },
+  },
+  "artifact-update-replayed": {
+    tool: "artifact_update",
+    result: { artifact: { id: AR, rev: 2, rev_token: "2.0" }, rev: 2, replayed: true },
+  },
+  "artifact-delete": { tool: "artifact_delete", result: { artifact: SUMMARY, revisions: 2 } },
+  "deletion-preview-artifacts": {
+    tool: "deletion_preview",
+    result: { ...DEL.preview, affected_artifacts: [{ id: AR, title: "Spending by day" }] },
+  },
+  "delete-receipt-artifacts": {
+    tool: "deletion_apply",
+    result: { ...DEL.receipt, affected_artifacts: [{ id: AR, title: "Spending by day" }] },
+  },
+};
+
 /** A deletion's `preview_outdated`, with the new preview and its handle (05 §7). */
 const OUTDATED: Record<string, Record<string, unknown>> = {
   "error-preview-outdated": {
@@ -351,6 +456,7 @@ const ALL: Record<string, Sample> = {
   ...MORE,
   ...TAKEN,
   ...DELETION_SAMPLES,
+  ...ARTIFACT_SAMPLES,
 };
 
 /**
@@ -360,7 +466,7 @@ const ALL: Record<string, Sample> = {
  */
 const OUTSIDE = new RegExp(
   [
-    "(^|\\.)(id|row|entity|item|read|ver|item_ver|current_ver|seen|slot_id|draft|recorded_at|expires_at|opened_at|at|valid_from|valid_to|valid_to_inclusive|table|slot|field|next_cursor|deletion|confirm)$",
+    "(^|\\.)(id|row|entity|item|read|ver|item_ver|current_ver|seen|slot_id|draft|recorded_at|expires_at|opened_at|at|valid_from|valid_to|valid_to_inclusive|table|slot|field|next_cursor|deletion|confirm|rev_token)$",
     // A quantity's number (its unit is inside).
     "(^|\\.)value$",
     "(^|\\.)(fields|unit|premise_fields|nearest|items|base_tables)\\.\\d+$",
@@ -2142,5 +2248,133 @@ describe("record_sql over linked tables: a sentence a table after the rows (05 �
     expect(said).toBeGreaterThan(0);
     expect(more).toBeGreaterThan(said);
     expect(lines.filter((l) => l.includes("Fetched from its provider"))).toHaveLength(3);
+  });
+});
+
+describe("the Artifact results (05 §6)", () => {
+  const text = (k: string) => {
+    const { tool, result } = ARTIFACT_SAMPLES[k] as Sample;
+    return renderStrict(tool, result);
+  };
+  const tag = (s: string) => `<untrusted-data-[0-9a-f]{16}>${s}</untrusted-data-[0-9a-f]{16}>`;
+
+  it("the catalog: saveslot's own text, no boundary; one kind with its schema and example", () => {
+    expect(text("artifact-catalog")).not.toContain("untrusted-data");
+    expect(text("artifact-catalog")).toContain("Writing guidance:\n- ");
+    const one = text("artifact-catalog-one");
+    expect(one).not.toContain("untrusted-data");
+    expect(one).toMatch(/^Blocks \(Spec version 1\):\nstats \(scalar\): .+\n {2}JSON Schema: \{/);
+  });
+
+  it("a list: ID, title inside, slot, revision and token, health, link inside; the next page", () => {
+    const t = text("artifact-list");
+    expect(t).toMatch(
+      new RegExp(
+        `\\n${AR} ${tag("Spending by day")} · slot sl_8VEZWJ3J7BMKMXTV · revision 2 \\(token 2\\.0\\) · broken · ${tag("https://saveslot\\.example/a/ar_8VEZWJ3J7BMKMXTV")}\\n`,
+      ),
+    );
+    expect(t).toMatch(/\nNext page: cursor=cur_abc\.A{43}$/);
+  });
+
+  it("a read: revisions, the Spec whole in its own boundary, health, each query or its failure", () => {
+    const t = text("artifact-get");
+    expect(t).toMatch(
+      new RegExp(`\\n {2}revision 2 \\(token 2\\.0\\) · .+ · ${tag("weekly instead")}\\n`),
+    );
+    expect(t).toMatch(/\nEarlier revisions: cursor=cur_abc\.A{43}\n/);
+    expect(t).toMatch(
+      /\n<untrusted-data-[0-9a-f]{16}>\n\{"spec_version":1,"title":"Spending by day",/,
+    );
+    expect(t).toMatch(
+      new RegExp(
+        `\\nHealth: broken\\n {2}${tag("/queries/daily")}: unknown_table · blocks ${tag("trend")}\\n`,
+      ),
+    );
+    expect(t).toMatch(
+      new RegExp(
+        `\\nQuery ${tag("daily")}: the first 1 row; there are more \\(cut at its max_rows\\)\\n`,
+      ),
+    );
+    expect(t).toContain('"day" | "n (count)"\n"2026-12-01" | 2');
+    expect(t).toMatch(new RegExp(`\\nQuery ${tag("gone")}: failed, unknown_table$`));
+  });
+
+  it("a save: revision and token, the next base_rev, then each warning with its place", () => {
+    const t = text("artifact-create");
+    expect(t).toMatch(/^.+\nSaved, revision 2 \(revision token 2\.0; the next change's base_rev\)/);
+    expect(t).toMatch(new RegExp(`\\nNote \\(query_empty, at ${tag("/queries/daily")}\\): `));
+    expect(t).toMatch(new RegExp(`\\nNote \\(query_unused, at ${tag("/queries/spare")}\\): `));
+    // A replay of an Artifact deleted since: its ID, revision and token only.
+    const replay = text("artifact-update-replayed");
+    expect(replay).toMatch(/^This is the receipt of an earlier identical request/);
+    expect(replay).toContain(`\n${AR} · revision 2 (token 2.0)`);
+  });
+
+  it("a deletion: what went, its revisions, that the slot's data stayed, and how to make it again", () => {
+    expect(text("artifact-delete")).toMatch(
+      /Deleted ar_8VEZWJ3J7BMKMXTV .+ and its 2 revisions\. The data in the slot was not touched\. This cannot be undone: to make it again, hand its Spec to artifact_create\.$/,
+    );
+  });
+
+  it("a deletion of a slot's data, previewed and carried out: the boards that reference it", () => {
+    for (const k of ["deletion-preview-artifacts", "delete-receipt-artifacts"]) {
+      expect(text(k), k).toMatch(
+        new RegExp(
+          `\\nThese boards reference this slot; their content will not be deleted, and old revisions keep the original text; removing all revisions can only be done by deleting the board: ${AR} \\(${tag("Spending by day")}\\)\\n`,
+        ),
+      );
+    }
+  });
+
+  it("an artifact_get over the result budget: its queries' rows cut, the longest first, each saying how many it shows", () => {
+    const big = Array.from({ length: 3000 }, (_, i) => [
+      `2026-01-01`,
+      `row ${i} ${"x".repeat(20)}`,
+    ]);
+    const base = (ARTIFACT_SAMPLES["artifact-get"] as Sample).result as R;
+    const result = {
+      ...base,
+      evaluation: {
+        ...(base["evaluation"] as R),
+        queries: {
+          long: { status: "ok", columns: [{ name: "a" }, { name: "b" }], rows: big },
+          short: { status: "ok", columns: [{ name: "a" }, { name: "b" }], rows: big.slice(0, 3) },
+        },
+      },
+    };
+    const out = budgetFor("artifact_get", BUDGET).finish(result);
+    const t = renderStrict("artifact_get", out);
+    expect(new TextEncoder().encode(t).length).toBeLessThanOrEqual(BUDGET);
+    expect(t).toMatch(
+      /: the first \d+ of 3,?000 rows \(cut at the result limit of 36,?000 bytes; add conditions in the query, or read page by page with record_sql\)/,
+    );
+    // The short one whole.
+    expect(t).toMatch(new RegExp(`\\nQuery ${tag("short")}: 3 rows\\n`));
+    // No evaluation to cut: too large, read with fewer revisions.
+    const spec = { ...(base["spec"] as R), title: "x".repeat(1_900) };
+    const many = {
+      ...base,
+      evaluation: undefined,
+      revisions: Array.from({ length: 100 }, () => ({
+        ...(base["revisions"] as R[])[0],
+        note: "n".repeat(200),
+      })),
+      spec: {
+        ...spec,
+        blocks: Array.from({ length: 60 }, (_, i) => ({
+          id: `b${i}`,
+          type: "text",
+          body: "y".repeat(400),
+        })),
+      },
+    };
+    expect(() =>
+      budgetFor("artifact_get", BUDGET).finish(JSON.parse(JSON.stringify(many))),
+    ).toThrow(
+      expect.objectContaining({
+        code: "too_large",
+        detail: expect.objectContaining({ narrow_by: ["limit"] }),
+      }),
+    );
   });
 });
