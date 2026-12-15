@@ -366,13 +366,16 @@ export async function schemaDraft(
 
   const out = await store.write(inTx);
   if (out !== AGAIN) return out;
-  // The key found outside the transaction was gone inside it: a deletion carried out drops it with
-  // the operation's evidence (04-contract §14), and so does a slot's deletion. The request is then
+  // The key found outside the transaction was gone inside it: only a slot's deletion carried out
+  // drops a schema draft's key, with the slot's operations (09 §5.9; 03-deletion «State truthfully
+  // what will not be deleted» keeps a draft out of a source's cascade). The request is then
   // a new one (03-deletion «Resending during the grace period»: only a key still listed as pending
   // deletion hits): its linked tables resolved with their providers, the transaction run once
   // more, which compiles whether or not it finds the key.
   linkedResolutions = await resolve();
   const again = await store.write(inTx);
+  // Not reached: with `linkedResolutions` given, `inTx` compiles whether or not it finds the key.
+  // An assertion, so that a change making it reachable fails rather than loops.
   if (again === AGAIN) throw new Error("schemaDraft: asked again with its linked tables resolved");
   return again;
 }

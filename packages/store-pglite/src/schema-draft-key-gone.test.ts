@@ -4,7 +4,10 @@
 // the request is a new one (04-contract §14: the request key is deleted with its operation's
 // evidence; 03-deletion «Resending during the grace period»: only a key still listed as pending
 // deletion hits): its linked table resolved with its provider, the draft compiled, never
-// `internal`. Fictional names and values.
+// `internal`. The race is constructed: the tombstone comes before the deletion's `due_at`. A slot
+// is carried out at the earliest 24 hours after its confirmation, so in practice only an explicit
+// key at the edge of its 24-hour window can meet it, never one the server computes. Fictional
+// names and values.
 
 import {
   appendOperation,
@@ -21,7 +24,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
 const TENANT = `tn_${"6".repeat(26)}`;
@@ -168,9 +171,12 @@ const tombstone = (slot: string, c: { seq: number; upto: number; ids: object }) 
     "system",
   );
 
+/** The storage before and after the first write transaction through `afterFirstRead`'s store. */
+let firstWrite: { before: unknown; after: unknown } | undefined;
 /** `store` with `after` run once, right after its first `read` returns. */
 const afterFirstRead = (store: TenantStore, after: () => Promise<unknown>): TenantStore => {
   let done = false;
+  firstWrite = undefined;
   return new Proxy(store, {
     get(target, p) {
       if (p === "read")
@@ -180,6 +186,14 @@ const afterFirstRead = (store: TenantStore, after: () => Promise<unknown>): Tena
             done = true;
             await after();
           }
+          return r;
+        };
+      if (p === "write")
+        return async (f: Any) => {
+          if (firstWrite !== undefined) return target.write(f);
+          const before = await target.read(snapshot);
+          const r = await target.write(f);
+          firstWrite = { before, after: await target.read(snapshot) };
           return r;
         };
       const v = Reflect.get(target, p, target);
@@ -202,6 +216,8 @@ it(
       return { code: e.code, reason: e.detail?.reason, message: String(e.message) };
     });
     expect(again.code).toBeUndefined();
+    // The transaction that found the key gone wrote nothing: the request ran again in another.
+    expect(firstWrite?.after).toEqual(firstWrite?.before);
     // Asked once more: the transaction found no key, and the request was compiled as a new one,
     // with its resolutions, in a second transaction that found no key either.
     expect(asked).toBe(2);
@@ -220,6 +236,51 @@ it(
     const again = await draft(s.store);
     expect(asked).toBe(1);
     expect([again.draft, again.slot_id]).toEqual([first.draft, first.slot_id]);
+  },
+  T,
+);
+
+it(
+  "a change of the slot sent again, the key purged between the two lookups: the slot is gone, not found",
+  async () => {
+    await draft(s.store);
+    const change = (store: TenantStore): Promise<Any> =>
+      schemaDraft(
+        store,
+        ctx(),
+        {
+          document: {
+            ...DOCUMENT,
+            base_version: 1,
+            tables: [
+              {
+                ...DOCUMENT.tables[0],
+                fields: [
+                  { name: "km", type: "decimal", description: "how far" },
+                  { name: "note", type: "text", description: "a note" },
+                ],
+              },
+              DOCUMENT.tables[1],
+            ],
+          },
+          idempotency_key: "health-2",
+        },
+        { linked: providers },
+      );
+    const first = await change(s.store);
+    const slot = (await rows<{ id: string }>("SELECT id FROM slots WHERE name = 'health'"))[0]
+      ?.id as string;
+    const c = await confirmSlot(slot);
+    const again = await change(afterFirstRead(s.store, () => tombstone(slot, c))).catch(
+      (e: Any) => {
+        if (e.code === undefined) throw e;
+        return { code: e.code, reason: e.detail?.reason };
+      },
+    );
+    expect(first.outcome).toBe("applied");
+    // A new request (its key gone with the slot's operations) to change a slot no longer there.
+    expect(again).toEqual({ code: "not_found", reason: "slot" });
+    expect(firstWrite?.after).toEqual(firstWrite?.before);
   },
   T,
 );
