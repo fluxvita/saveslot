@@ -1,13 +1,13 @@
 ---
 name: fitness-log
 description: >-
-  Records a person's sleep, activity, workouts, weight, vitals, meals and how they feel, around
-  goals they name. Use when the user wants to track or improve their health, diet, weight, sleep or
-  exercise, logs a meal, workout or measurement, or asks how they are doing.
+  Tracks a person's health goals and records, including meals, sleep, activity, workouts, weight,
+  vital signs and how they feel. Use when the user wants to track or improve their health, diet,
+  weight, sleep or exercise, logs a meal, workout or measurement, or asks how they are doing.
 license: Apache-2.0
 ---
 
-# Fitness Log
+# Health Log
 
 Read this when you make or change this Slot's tables. You do not need it to read or write
 records: the Slot's tables say what they hold.
