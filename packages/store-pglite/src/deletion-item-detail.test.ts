@@ -532,7 +532,7 @@ describe("a deletion item's detail: its own deletion only, who closed it, and wh
   );
 
   it(
-    "with recordReads (the server mode, PostgreSQL's default): an open one's detail is written to last_read at once; a closed one's leaves it",
+    "with recordReads (the server mode, PostgreSQL's default): each detail written to read_log at once; an open one's to last_read, a closed one's leaving it",
     async () => {
       // The store as the server mode's: a read's record written through `recordReads`, none kept
       // in a buffer. On PostgreSQL its own `recordReads`, counted; on PGlite, which has none, the
@@ -554,16 +554,32 @@ describe("a deletion item's detail: its own deletion only, who closed it, and wh
             ),
           )
         ).rows.map((x) => ({ op: Number(x.op), restoreCount: x.restore_count }));
+      // The reads of the item written to read_log: each detail is one, open or closed.
+      const readsOf = async (id: string) =>
+        (
+          await s.store.read((tx: ReadTx) =>
+            tx.query<{ operation: string; task: string | null }>(
+              "SELECT operation, task FROM read_log WHERE actor = $1 AND shape LIKE $2 ORDER BY n",
+              [USER, `%${id}%`],
+            ),
+          )
+        ).rows.map((x) => [x.operation, x.task]);
       const { binding } = await previewed();
       const receipt = await confirm(binding);
       expect(await lastRead(receipt.deletion.id)).toEqual([]);
+      expect(await readsOf(receipt.deletion.id)).toEqual([]);
       await pending(server, ctx(), { id: receipt.deletion.id });
       expect(written).toHaveLength(1);
+      expect(await readsOf(receipt.deletion.id)).toEqual([["pending", "w"]]);
       expect(readBufferOf(server).size).toBe(0);
       expect(await lastRead(receipt.deletion.id)).toEqual([{ op: receipt.seq, restoreCount: 0 }]);
       await resolve(s.store, ctx(), { id: receipt.deletion.id, decision: "cancel" }, { anchor });
       await pending(server, ctx(), { id: receipt.deletion.id });
       expect(written).toHaveLength(2);
+      expect(await readsOf(receipt.deletion.id)).toEqual([
+        ["pending", "w"],
+        ["pending", "w"],
+      ]);
       expect(await lastRead(receipt.deletion.id)).toEqual([{ op: receipt.seq, restoreCount: 0 }]);
     },
     T,
