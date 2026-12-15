@@ -103,9 +103,7 @@ export interface ToolTexts {
 // --- parameters shared by several tools (05-surfaces «Parameter descriptions») ---------------------
 
 /** `task`, on every tool that takes it: a privacy rule, so it is said on each. */
-export const TASK: Text = [
-  "Task label, the same across its calls; never the user's words or data.",
-];
+export const TASK: Text = ["Task label, same across its calls; never the user's words or data."];
 
 export const CURSOR: Text = ["The last page's `next_cursor`, as given, same request."];
 
@@ -417,7 +415,7 @@ export const TOOL_TEXTS = {
       effect: "read",
       returns: [
         "conflicts, writes awaiting confirmation",
-        { text: ", flagged records", later: "P2" },
+        ", flagged records",
         ", schema changes",
         { text: ", deletions that can still be cancelled", later: "P3" },
         "; longest waiting first. Open ones only by default; a resolved one is still read by its ID.",
@@ -586,7 +584,7 @@ export const TOOL_TEXTS = {
       facts: [
         [
           "Only ways the detail lists for this connection: conflicts and awaiting need saveslot.write",
-          { text: ", flagged too", later: "P2" },
+          ", flagged too",
           ", schema changes saveslot.schema",
           { text: ", cancelling a deletion saveslot.delete", later: "P3" },
           "; others are refused (`insufficient_scope`). One marked the user's own is not for you; `reject` is.",
@@ -600,8 +598,7 @@ export const TOOL_TEXTS = {
     params: {
       id: ["The item (`pi_…`)."],
       decision: [
-        "One the detail lists: conflict `keep_effective`, `take_candidate`, `take_previous`; awaiting or schema change `confirm`, `reject`; deletion `cancel`.",
-        { text: "A flagged record `keep`, `revoke`.", later: "P2" },
+        "One the detail lists: conflict `keep_effective`, `take_candidate`, `take_previous`; awaiting or schema change `confirm`, `reject`; flagged `keep`, `revoke`; deletion `cancel`.",
       ],
       item_ver: [
         "The detail's or receipt's `iv_…`, unchanged; if the item changed since: refused, with its latest content. Not for `cancel`.",

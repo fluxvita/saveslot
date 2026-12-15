@@ -728,8 +728,8 @@ export const TOOLS: readonly Tool[] = [
       id: { schema: str, text: p("pending_resolve", "id"), required: true },
       decision: {
         schema: {
-          // This version's items are conflicts, changes awaiting confirmation, schema changes and
-          // deletions (`cancel`); flagged items' decisions come with P2.
+          // The items are conflicts, changes awaiting confirmation, flagged records (`keep`,
+          // `revoke`), schema changes and deletions (`cancel`).
           type: "string",
           enum: [
             "keep_effective",
@@ -737,6 +737,8 @@ export const TOOLS: readonly Tool[] = [
             "take_previous",
             "confirm",
             "reject",
+            "keep",
+            "revoke",
             "cancel",
           ],
         },
