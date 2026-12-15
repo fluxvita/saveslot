@@ -19,7 +19,9 @@ export function copyWeb(from: string, to: string): void {
   cpSync(from, to, { recursive: true });
 }
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as the script (as scripts/mark-bins.ts is), however its path was spelled or linked; imported
+// by its test, nothing is copied.
+if (import.meta.main) {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   copyWeb(join(root, "packages/web/dist/app"), join(root, "packages/daemon/dist/web"));
 }

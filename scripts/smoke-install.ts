@@ -92,17 +92,6 @@ export function workspacePackages(root: string): Pkg[] {
   return out;
 }
 
-/**
- * What is wrong with the release set under `root`, one line each: the published packages (those
- * not private) must be the Changesets fixed group, be closed under their workspace dependencies,
- * carry the same `files`, public access, repository (with their own directory), home page, issues
- * link and Node range as the root, and have a README whose opening says what they are. npm checks
- * a provenance statement against `repository`.
- *
- * Packages on a line of their own (`ownLines`) are published too, but not in the fixed group: they
- * depend on no package of the workspace (none is published on their line), ship the root's LICENSE
- * and NOTICE, and their README does not call them internal.
- */
 /** Where the service's package keeps the viewer's built files (13-web-viewer/01-origins §2). */
 export const VIEWER_FILES = "dist/web";
 
@@ -150,6 +139,17 @@ function installedPackage(prefix: string, name: string): string | undefined {
   return walk(join(prefix, "lib"), 0) ?? walk(prefix, 0);
 }
 
+/**
+ * What is wrong with the release set under `root`, one line each: the published packages (those
+ * not private) must be the Changesets fixed group, be closed under their workspace dependencies,
+ * carry the same `files`, public access, repository (with their own directory), home page, issues
+ * link and Node range as the root, and have a README whose opening says what they are. npm checks
+ * a provenance statement against `repository`.
+ *
+ * Packages on a line of their own (`ownLines`) are published too, but not in the fixed group: they
+ * depend on no package of the workspace (none is published on their line), ship the root's LICENSE
+ * and NOTICE, and their README does not call them internal.
+ */
 export function releaseProblems(
   root: string,
   ownLines: Readonly<Record<string, string>> = OWN_LINES,
