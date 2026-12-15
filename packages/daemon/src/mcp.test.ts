@@ -1431,7 +1431,7 @@ describe("evidence_by_field and as over MCP, an op's own evidence by evidence_re
     r.ops.map((o) => Object.fromEntries(Object.entries(o.fields).map(([f, x]) => [f, x.result])));
 
   it(
-    "record_write lists and takes them, and pending_resolve evidence_by_field; the receipts are HTTP's",
+    "record_write lists and takes them (pending_resolve not evidence_by_field); the receipts are HTTP's",
     async () => {
       const http = httpDriver(() => s.home);
       // Expenses that may name the trip they were part of.
@@ -1481,7 +1481,9 @@ describe("evidence_by_field and as over MCP, an op's own evidence by evidence_re
       const resolve = tools.find((t) => t.name === "pending_resolve")?.inputSchema as unknown as {
         properties: Props;
       };
-      expect(resolve.properties["evidence_by_field"]?.description).toBeTruthy();
+      // By field evidence for what a decision writes is not taken in the first version (04-contract
+      // §5.2): the kernel refuses it, so the tool does not list it.
+      expect(resolve.properties["evidence_by_field"]).toBeUndefined();
 
       const viaMcp = async (args: Record<string, unknown>) => {
         const r = await c.callTool({ name: "record_write", arguments: args });
