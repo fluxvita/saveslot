@@ -16,8 +16,9 @@ import {
   type MarkKey,
   type SqlResult,
 } from "@fluxvita/saveslot-contract";
-import { blockCatalog } from "@fluxvita/saveslot-service";
+import { blockCatalog, type ContractError } from "@fluxvita/saveslot-service";
 import { describe, expect, it } from "vitest";
+import { errorBody } from "../api.ts";
 import { budgetFor } from "./budget.ts";
 import { renderError, renderResult, renderStrict } from "./render.ts";
 import { BUDGET } from "./result-budget.ts";
@@ -2442,6 +2443,11 @@ describe("the Artifact results: what the first review found", () => {
       expect.unreachable();
     } catch (e) {
       expect((e as { detail: R }).detail["narrow_by"]).toEqual([]);
+      // Where it can be read whole (05 §3), and no way of reading less.
+      const text = renderError(errorBody(e as ContractError));
+      expect(text).toContain("on the command line (saveslot artifact get --json) or over HTTP");
+      expect(text).not.toContain("To read less");
+      expect(text).not.toContain("Ask for less");
     }
     try {
       budgetFor("artifact_get", BUDGET).finish({ ...big, evaluation: base["evaluation"] });

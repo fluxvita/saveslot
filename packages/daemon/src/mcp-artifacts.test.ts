@@ -19,6 +19,7 @@ const home = join(root, "home");
 let service: RunningService;
 let session = "";
 const driver = httpDriver(() => home);
+type Loose = ReturnType<typeof JSON.parse>;
 
 /** A Spec: a date range, one query that uses it, one block. */
 const SPEC = {
@@ -278,6 +279,78 @@ describe("the Artifact tools over MCP", () => {
         expect(r.isError, name).toBe(true);
         expect(r.text, name).toMatch(/\nRefused: invalid_argument \(malformed\) · parameter/);
       }
+    },
+    T,
+  );
+  it(
+    "a Spec string shown cut is not taken back cut: partially_shown, in any place; a patch that does not touch it is (05 §3)",
+    async () => {
+      // A query longer than the 2,000 characters MCP shows of a string (a sql may have 8,000).
+      const conds = Array.from({ length: 300 }, (_, k) => `note <> 'n${k}'`).join(" AND ");
+      const sql = `SELECT count(*) AS n FROM expenses WHERE ${conds}`;
+      expect(sql.length).toBeGreaterThan(5_000);
+      const long = {
+        ...SPEC,
+        params: {},
+        queries: { daily: { sql } },
+        blocks: [
+          { id: "count", type: "stats", query: "daily", items: [{ label: "Notes", column: "n" }] },
+          { id: "note", type: "text", body: "Notes other than these." },
+        ],
+      };
+      const made = await call(session, "artifact_create", {
+        slot: "ledger",
+        spec: JSON.stringify(long),
+      });
+      expect(made.isError, made.text).toBe(false);
+      const id = /\b(ar_[0-9A-HJKMNP-TV-Z]{16})\b/.exec(made.text)?.[1] as string;
+      const cut = [...sql].slice(0, 2_000).join("");
+      // Handed back whole as it was shown: the query cut, though still a valid statement.
+      const back = { ...long, title: "Notes, counted", queries: { daily: { sql: cut } } };
+      const whole = await call(session, "artifact_update", {
+        artifact: id,
+        base_rev: "1.0",
+        spec: JSON.stringify(back),
+      });
+      expect(whole.isError, whole.text).toBe(true);
+      expect(whole.text).toMatch(/\nRefused: partially_shown/);
+      expect(whole.text).toContain(
+        `is ${sql.length.toLocaleString("en-US")} characters and you were shown the first 2,000`,
+      );
+      // In another place: the cut text moved to another query, the blocks in another order.
+      const moved = {
+        ...long,
+        queries: { other: { sql: cut } },
+        blocks: [{ ...long.blocks[1] }, { ...long.blocks[0], query: "other" }],
+      };
+      const elsewhere = await call(session, "artifact_update", {
+        artifact: id,
+        base_rev: "1.0",
+        spec: JSON.stringify(moved),
+      });
+      expect(elsewhere.text).toMatch(/\nRefused: partially_shown/);
+      // By a patch putting the cut text back: refused too.
+      const patchedBack = await call(session, "artifact_update", {
+        artifact: id,
+        base_rev: "1.0",
+        patch: JSON.stringify([{ op: "replace", path: "/queries/daily/sql", value: cut }]),
+      });
+      expect(patchedBack.text).toMatch(/\nRefused: partially_shown/);
+      // A patch that does not touch it: taken, and the query kept whole.
+      const ok = await call(session, "artifact_update", {
+        artifact: id,
+        base_rev: "1.0",
+        patch: JSON.stringify([{ op: "replace", path: "/title", value: "Notes, counted" }]),
+      });
+      expect(ok.isError, ok.text).toBe(false);
+      const read = await driver(session, "artifact.get", { artifact: id });
+      if (!("result" in read)) throw new Error(JSON.stringify(read.error));
+      expect(((read.result as Loose).spec as Loose).queries.daily.sql).toBe(sql);
+      // Read: the query shown in part, and said so after the Spec.
+      const got = await call(session, "artifact_get", { artifact: id });
+      expect(got.text).toContain(
+        "Some strings of this Spec are shown in part: do not hand it back whole; change it with a JSON Patch that does not touch them",
+      );
     },
     T,
   );
