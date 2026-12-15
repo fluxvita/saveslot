@@ -1187,7 +1187,11 @@ export function decodeRecords(
           target: f,
           k,
           status: block.status,
-          valid: !isState ? [WHOLE] : span === undefined ? [] : spanIn(span.valid ?? span.seen_valid),
+          valid: !isState
+            ? [WHOLE]
+            : span === undefined
+              ? []
+              : spanIn(span.valid ?? span.seen_valid),
           content,
           ...(carried.length > 0 ? { carried } : {}),
           deps: (span?.deps ?? []).map(refIn),
