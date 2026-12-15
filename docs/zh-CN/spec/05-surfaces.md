@@ -432,7 +432,7 @@ pi_9B… 待确认 · budgets 推广 · 抹掉已记录的变化点 · 已挂 3 
   未生效，当前值不变。可选：confirm / reject
 ```
 
-已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。到期未物理删除的 `deletion` 事项写"已到期，尚未物理删除，将重试"。
+已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项只给一行，说明它的详情经 `saveslot deletion status <id>` 或 `GET /v1/deletions/{id}` 读（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。
 
 **`record_write`、`record_undo`、`record_upsert` 的回执**
 
