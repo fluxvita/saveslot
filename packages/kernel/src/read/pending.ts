@@ -483,7 +483,7 @@ async function listOf(
   // on that rule.
   if (type === undefined || type === "deletion") {
     const d = await tx.query<{ id: string; state: string; at: string; slot: string }>(
-      `SELECT d.id, d.state, e.at, e.slot FROM deletions d JOIN events e ON e.seq = d.confirmed_seq
+      `SELECT d.id, d.state, e.at, e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
          WHERE d.kind = 'privacy' AND e.op <= $1`,
       [upTo],
     );

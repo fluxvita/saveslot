@@ -236,7 +236,7 @@ describe("a deletion item's detail", () => {
       const slot = await s.store.read(
         async (tx: ReadTx) =>
           (
-            await tx.query<{ slot: string }>("SELECT slot FROM events WHERE seq = $1", [
+            await tx.query<{ slot: string }>("SELECT slot FROM log_events WHERE seq = $1", [
               receipt.seq,
             ])
           ).rows[0]?.slot as string,
@@ -376,7 +376,7 @@ describe("deletion items in the list", () => {
       const slot = await s.store.read(
         async (tx: ReadTx) =>
           (
-            await tx.query<{ slot: string }>("SELECT slot FROM events WHERE seq = $1", [
+            await tx.query<{ slot: string }>("SELECT slot FROM log_events WHERE seq = $1", [
               receipt.seq,
             ])
           ).rows[0]?.slot as string,
@@ -410,7 +410,7 @@ describe("a deletion item's detail: its own deletion only, who closed it, and wh
       async (tx: ReadTx) =>
         (
           await tx.query<{ source_id: string }>(
-            `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+            `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
              WHERE c.path = 'text' AND c.body LIKE $1`,
             [`%${said}%`],
           )
@@ -472,7 +472,6 @@ describe("a deletion item's detail: its own deletion only, who closed it, and wh
         anchor,
         tenant: TENANT as never,
         now: "2026-11-10T09:00:00.000Z" as never,
-        backfill: async () => {},
       });
       expect(restoreCount).toBe(1);
       const d = await detail(receipt.deletion.id);

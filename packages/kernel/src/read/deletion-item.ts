@@ -67,8 +67,8 @@ export interface DeletionItemOut {
  */
 export async function derivedWritesOf(tx: ReadTx, seq: number): Promise<number> {
   const r = await tx.query<{ n: unknown }>(
-    `SELECT count(*) AS n FROM events
-       WHERE type = 'write.derived' AND op = (SELECT op FROM events WHERE seq = $1)`,
+    `SELECT count(*) AS n FROM log_events
+       WHERE type = 'write.derived' AND op = (SELECT op FROM log_events WHERE seq = $1)`,
     [seq],
   );
   return Number(r.rows[0]?.n ?? 0);
@@ -96,7 +96,7 @@ export async function deletionItemOf(
     slot: string;
   }>(
     `SELECT d.state, d.due_at, d.confirmed_seq, e.at, e.actor, e.slot FROM deletions d
-       JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1 AND d.kind = 'privacy'`,
+       JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1 AND d.kind = 'privacy'`,
     [o.id],
   );
   const d = r.rows[0];
@@ -107,7 +107,7 @@ export async function deletionItemOf(
   // Its confirmation's metadata blocks (`target`: the sources; `results/<k>/target`: each row),
   // and what closed it, by its `target` naming the deletion.
   const blocks = await tx.query<{ path: string; body: string }>(
-    `SELECT path, body FROM content WHERE seq = $1 AND body IS NOT NULL
+    `SELECT path, body FROM log_content WHERE seq = $1 AND body IS NOT NULL
        AND (path = 'target' OR path LIKE 'results/%/target')`,
     [confirmed],
   );
@@ -125,8 +125,8 @@ export async function deletionItemOf(
     actor: string;
     body: string;
   }>(
-    `SELECT e.seq, e.type, e.at, e.actor, c.body FROM events e
-       JOIN content c ON c.seq = e.seq AND c.path = 'target' AND c.body IS NOT NULL
+    `SELECT e.seq, e.type, e.at, e.actor, c.body FROM log_events e
+       JOIN log_content c ON c.seq = e.seq AND c.path = 'target' AND c.body IS NOT NULL
        WHERE e.type IN ('deletion.cancelled', 'deletion.executed') AND e.seq > $1
          AND (c.body::jsonb ->> 'deletion') = $2
        ORDER BY e.seq LIMIT 1`,

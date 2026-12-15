@@ -44,7 +44,7 @@ export async function deletionStatesOf(
 ): Promise<PlaceState[]> {
   const r = await tx.query<{ state: string; due_at: string; confirmed_seq: unknown; at: string }>(
     `SELECT d.state, d.due_at, d.confirmed_seq, e.at FROM deletions d
-       JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
+       JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
     [o.id],
   );
   const d = r.rows[0];
@@ -82,8 +82,8 @@ async function tombstoneOf(
   confirmed: number,
 ): Promise<{ readonly seq: number; readonly at: Instant } | null> {
   const r = await tx.query<{ seq: unknown; at: string; body: string }>(
-    `SELECT e.seq, e.at, c.body FROM events e
-       JOIN content c ON c.seq = e.seq AND c.path = 'target'
+    `SELECT e.seq, e.at, c.body FROM log_events e
+       JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
        WHERE e.type = 'deletion.executed' AND e.seq > $1 ORDER BY e.seq`,
     [confirmed],
   );
