@@ -479,16 +479,6 @@ function inputOf(
   } as WriteInput;
 }
 
-/**
- * The records of a row's or entity's operations, judged again as if the contributions in
- * `deleted` (by `contributionKey`) had never been. Returns the state after the replay, each
- * operation's record as judged in it (an operation nothing of which is left has no record), its
- * items numbered against the blocks the log last gave (03-deletion «回掉的权威定义» step 6), and the
- * restatements (09 §5.9 `restated/<k>`, rules 1 and 2). `external`: the deletion and
- * cancellation events in the log as L of the conflict criterion (`ExternalChange`): a write or
- * revoke after one (in a grace period) is judged with those after its version seen among its L.
- * `latest`: the blocks the log last gave (see `LatestGiven`); by default the records as written.
- */
 /** An awaiting revoke a replay would put in effect, on a table that may be referred to. */
 interface Blocked {
   readonly op: number;
@@ -509,10 +499,19 @@ const refusedRevokes = (blocked: readonly Blocked[]) =>
   );
 
 /**
- * The replay (`replayIn`). Awaiting revokes it would put in effect on a table that may be referred
- * to are refused together: every one of the row named (`events`), the first as the refusal's
- * `op` and `event`. Where another shape stops the replay after one, that one stands: the first
- * refusal is the earliest.
+ * The records of a row's or entity's operations, judged again as if the contributions in
+ * `deleted` (by `contributionKey`) had never been. Returns the state after the replay, each
+ * operation's record as judged in it (an operation nothing of which is left has no record), its
+ * items numbered against the blocks the log last gave (03-deletion «回掉的权威定义» step 6), and the
+ * restatements (09 §5.9 `restated/<k>`, rules 1 and 2). `external`: the deletion and
+ * cancellation events in the log as L of the conflict criterion (`ExternalChange`): a write or
+ * revoke after one (in a grace period) is judged with those after its version seen among its L.
+ * `latest`: the blocks the log last gave (see `LatestGiven`); by default the records as written.
+ *
+ * Awaiting revokes the replay (`replayIn`) would put in effect on a table that may be referred to
+ * are refused together: every one of the row named (`events`), the first as the refusal's `op` and
+ * `event`. Where another shape stops the replay before one, that one stands: the first refusal is
+ * the earliest; after one, the revokes' refusal stands.
  */
 export function replayDeletion(
   ...args: Parameters<typeof replayIn> extends [unknown, ...infer R] ? R : never
@@ -522,7 +521,9 @@ export function replayDeletion(
   try {
     out = replayIn(blocked, ...args);
   } catch (e) {
-    if (blocked.length > 0 && e instanceof JudgeError) throw refusedRevokes(blocked);
+    // Once a revoke is refused, whatever stops the replay after it gives way to that refusal, an
+    // internal error included: the deletion is refused for it already, and its reason is known.
+    if (blocked.length > 0) throw refusedRevokes(blocked);
     throw e;
   }
   if (blocked.length > 0) throw refusedRevokes(blocked);
