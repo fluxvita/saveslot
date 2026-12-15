@@ -173,9 +173,16 @@ export function writeOf(args: Args): WriteToolCall {
           ...others,
           ops: (others["ops"] as unknown[]).map((o, i) => {
             const own = ownOf.byOp.get(i);
-            return own === undefined || o === null || typeof o !== "object" || Array.isArray(o)
-              ? o
-              : { ...o, evidence: own };
+            if (own === undefined || o === null || typeof o !== "object" || Array.isArray(o))
+              return o;
+            // An op's evidence nested in it as well: refused, not overwritten.
+            if ("evidence" in o) {
+              throw invalid("an op's own evidence is in op_evidence or in the op, not both", {
+                reason: "mutually_exclusive",
+                param: `ops/${i}/evidence`,
+              });
+            }
+            return { ...o, evidence: own };
           }),
         };
   const call = premisesOf(withOwn);
@@ -185,9 +192,10 @@ export function writeOf(args: Args): WriteToolCall {
     params: call.params,
     paramOf: (p) => {
       const m = /^ops\/(\d+)\/evidence(?:\/(\d+)(\/.*)?)?$/.exec(p);
-      if (m === null) return inner !== undefined ? inner(p) : p;
-      const top = ownOf.from.get(Number(m[1]));
-      const k = m[2] === undefined || top === undefined ? undefined : top[Number(m[2])];
+      // Only an op given its own in op_evidence: another op's evidence is named as sent.
+      const top = m === null ? undefined : ownOf.from.get(Number(m[1]));
+      if (m === null || top === undefined) return inner !== undefined ? inner(p) : p;
+      const k = m[2] === undefined ? undefined : top[Number(m[2])];
       return k === undefined ? "op_evidence" : `op_evidence/${k}${m[3] ?? ""}`;
     },
   };
