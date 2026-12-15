@@ -61,6 +61,9 @@ const SHAPES = {
   profile: /^[a-z0-9][a-z0-9-]{0,31}$/,
   // A device sign-in's user code as `saveslot login` takes it: XXXX-XXXX of capitals.
   userCode: /^[A-Z]{4}-[A-Z]{4}$/,
+  // An Artifact's revision token as the service makes it: `<rev>.<restore count>` (04-contract-types
+  // §10.1), passed back as `--base-rev`.
+  revToken: /^[1-9][0-9]{0,15}\.(?:0|[1-9][0-9]{0,15})$/,
   // A qualified table name.
   table: /^[A-Za-z][A-Za-z0-9_]{0,62}(?:\.[A-Za-z][A-Za-z0-9_]{0,62})?$/,
   // Canonical decimal text.
@@ -81,6 +84,7 @@ export const name = (v: string): Part => shaped(SHAPES.name.test(v), v);
 export const table = (v: string): Part => shaped(SHAPES.table.test(v), v);
 export const profile = (v: string): Part => shaped(SHAPES.profile.test(v), v);
 export const userCode = (v: string): Part => shaped(SHAPES.userCode.test(v), v);
+export const revToken = (v: string): Part => shaped(SHAPES.revToken.test(v), v);
 export const time = (v: string): Part =>
   shaped(SHAPES.time.test(v) && !Number.isNaN(Date.parse(v)), v);
 /** A moment as a wall clock shows it, `YYYY-MM-DD HH:mm`: made from a recorded moment here. */

@@ -104,6 +104,11 @@ export const TEXTS = {
       "  connections slots <name or ci_…> <slot>,… | --add <slot>,… --remove <slot>,… | --all [--yes]",
       "                            change the slots a connection instance reaches",
       "  snippet [<host>] [--lang en|zh-CN]   reminder text and connecting message for a host",
+      "  artifact blocks [<block type>]   the kinds of block; with a type, its JSON Schema and an example",
+      "  artifact list [--slot s]  the Artifacts: ID, title, slot, revision, health",
+      "  artifact get <ar_…> [--rev n] [--eval [--param name=value]…]",
+      "                            its revisions and Spec; --eval: also its queries' results",
+      "  artifact health <ar_…>    its health and each problem",
       "  schema templates          the schema templates this saveslot ships",
       "",
       "  login [--profile <name> [--server <URL>]] [--device]   sign in to a server profile",
@@ -496,6 +501,18 @@ export const TEXTS = {
 
   // query and history (06 §4.7)
   queryTableMissing: s("give the table: saveslot query <table> [--where 'field>value']…"),
+  artifactBlocksArgs: s("saveslot artifact blocks takes at most one block type"),
+  artifactListArgs: s(
+    "saveslot artifact list takes no arguments: saveslot artifact list [--slot s]",
+  ),
+  artifactGetArgs: s(
+    "give one Artifact: saveslot artifact get <ar_…> [--rev n] [--eval [--param name=value]…]",
+  ),
+  artifactHealthArgs: s("give one Artifact: saveslot artifact health <ar_…>"),
+  artifactRevInvalid: s("--rev takes a revision number: 1, 2, …"),
+  artifactParamNeedsEval: s("--param goes with --eval: the parameters of that evaluation"),
+  artifactParamForm: s("--param takes name=value, such as --param period=last_30_days"),
+  artifactParamTwice: s("--param names each parameter once"),
   sqlMissing: s("give one SELECT, quoted: saveslot sql '<SELECT …>' [--param <value>]…"),
   maxRowsInvalid: s("--max-rows takes a whole number from 1"),
   sqlNoLimit: s("sql takes --max-rows, not --limit"),

@@ -145,6 +145,8 @@ const OWN_OPTIONS = {
   lang: { type: "string" },
   host: { type: "string", multiple: true },
   param: { type: "string", multiple: true },
+  rev: { type: "string" },
+  eval: { type: "boolean" },
   "max-rows": { type: "string" },
   at: { type: "string" },
   output: { type: "string", short: "o" },
@@ -193,6 +195,7 @@ import {
 } from "./login.ts";
 import { signOut } from "./logout.ts";
 import { allConnections, allSlots, everyPage } from "./pages.ts";
+import { artifactBlocks, artifactGot, artifactHealth, artifactList } from "./render/artifacts.ts";
 import { type SetupServices, STOP_SIGNALS, type StopSignal, setup } from "./setup.ts";
 import { jsonText } from "./untrusted.ts";
 import { Failed, NotDone, UsageError } from "./usage.ts";
@@ -1269,6 +1272,71 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
   [
     "connect",
     command(["name", "scope", "slots", "apply"], connectCommand, undefined, TEXTS.connectUnknown),
+  ],
+  [
+    "artifact blocks",
+    command([], async (o, client) => {
+      if (o.args.length > 1) throw new UsageError(TEXTS.artifactBlocksArgs);
+      const type = o.args[0];
+      const r = await (await client()).artifacts.catalog(
+        type !== undefined ? { block_type: type } : {},
+      );
+      return { json: r, lines: artifactBlocks(r, type !== undefined) };
+    }),
+  ],
+  [
+    "artifact list",
+    command(["slot"], async (o, client) => {
+      if (o.args.length > 0) throw new UsageError(TEXTS.artifactListArgs);
+      const slot = ownString(o, "slot");
+      const r = await (await client()).artifacts.list({
+        ...(slot !== undefined ? { slot } : {}),
+        ...(o.limit !== undefined ? { limit: o.limit } : {}),
+        ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+      });
+      return { json: r, lines: artifactList(r) };
+    }),
+  ],
+  [
+    "artifact get",
+    command(["rev", "eval", "param"], async (o, client) => {
+      const [artifact, ...extra] = o.args;
+      if (artifact === undefined || extra.length > 0) throw new UsageError(TEXTS.artifactGetArgs);
+      const rev = ownString(o, "rev");
+      if (rev !== undefined && !/^[1-9][0-9]{0,15}$/.test(rev))
+        throw new UsageError(TEXTS.artifactRevInvalid);
+      const evaluate = ownFlag(o, "eval");
+      // Each --param name=value, as the Spec's parameter reads it (05-surfaces §14): with --eval.
+      const given = ownList(o, "param");
+      if (given.length > 0 && !evaluate) throw new UsageError(TEXTS.artifactParamNeedsEval);
+      const params: Record<string, string> = {};
+      for (const p of given) {
+        const i = p.indexOf("=");
+        if (i <= 0) throw new UsageError(TEXTS.artifactParamForm);
+        const k = p.slice(0, i);
+        if (Object.hasOwn(params, k)) throw new UsageError(TEXTS.artifactParamTwice);
+        params[k] = p.slice(i + 1);
+      }
+      const r = await (await client()).artifacts.get({
+        artifact,
+        ...(rev !== undefined ? { rev: Number(rev) } : {}),
+        ...(evaluate ? { evaluate: true } : {}),
+        ...(given.length > 0 ? { params } : {}),
+        ...(o.limit !== undefined ? { limit: o.limit } : {}),
+        ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+      });
+      return { json: r, lines: artifactGot(r) };
+    }),
+  ],
+  [
+    "artifact health",
+    command([], async (o, client) => {
+      const [artifact, ...extra] = o.args;
+      if (artifact === undefined || extra.length > 0)
+        throw new UsageError(TEXTS.artifactHealthArgs);
+      const r = await (await client()).artifacts.health({ artifact });
+      return { json: r, lines: artifactHealth(r) };
+    }),
   ],
   [
     "connections list",
