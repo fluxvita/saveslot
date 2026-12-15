@@ -62,6 +62,9 @@
   margin-bottom: 16px;
   flex-wrap: wrap;
 }
+.ss-card-head-end {
+  justify-content: flex-end;
+}
 .ss-card-title {
   margin: 0;
   font-size: 15px;
@@ -110,6 +113,12 @@
 
 /* Hero */
 .ss-hero {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.ss-hero-top {
+  display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
@@ -131,6 +140,9 @@
 }
 
 /* Frameless KPI Metric Strip */
+.ss-stats-head {
+  margin-bottom: 12px;
+}
 .ss-stats-grid {
   display: grid;
   grid-template-columns: repeat(var(--ss-stat-cols, 4), minmax(0, 1fr));
@@ -159,15 +171,14 @@
 .ss-kpi-card:last-child {
   border-right: 0;
 }
-.ss-kpi-card.is-plain {
-  padding: 22px 28px 6px;
+.ss-kpi-card.is-plain,
+.ss-kpi-card.has-foot {
+  padding: 20px 26px 6px;
   justify-content: flex-start;
 }
-.ss-kpi-card:first-child.is-plain {
+.ss-kpi-card:first-child.is-plain,
+.ss-kpi-card:first-child.has-foot {
   padding-left: 0;
-}
-.ss-kpi-card.has-foot {
-  padding: 18px 24px 6px;
 }
 .ss-kpi-inner {
   background: transparent;
@@ -218,17 +229,6 @@
   font-size: 19px;
   letter-spacing: -0.02em;
 }
-.ss-kpi-card.has-foot .ss-kpi-val {
-  margin-top: 6px;
-  font-size: 28px;
-}
-.ss-kpi-card.has-foot .ss-kpi-val.is-long {
-  font-size: 21px;
-}
-.ss-kpi-card.has-foot .ss-kpi-val.is-xlong {
-  font-size: 17px;
-  letter-spacing: -0.02em;
-}
 .ss-kpi-unit {
   font-size: 0.56em;
   font-weight: 500;
@@ -259,7 +259,8 @@
   }
   .ss-kpi-card.is-plain,
   .ss-kpi-card:first-child.is-plain,
-  .ss-kpi-card.has-foot {
+  .ss-kpi-card.has-foot,
+  .ss-kpi-card:first-child.has-foot {
     padding: 16px 12px;
   }
   .ss-kpi-card:nth-child(odd):not(:last-child) {
@@ -502,6 +503,14 @@
 .ss-mark-more {
   font-size: 11px;
   color: var(--ss-ink-4);
+}
+.ss-trunc-size-note {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ss-ink-3);
 }
 .ss-empty-compact {
   display: flex;
@@ -1248,6 +1257,10 @@
   color: var(--ss-ink-3);
 }
 .ss-board-more {
+  text-align: center;
+}
+.ss-board-more-btn {
+  width: 100%;
   text-align: center;
 }
 @media (max-width: 640px) {

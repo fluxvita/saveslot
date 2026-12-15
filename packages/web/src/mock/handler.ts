@@ -173,6 +173,34 @@ async function redeem(scenario: MockScenario, req: MockRequest): Promise<MockAns
   return { status: 200, body: { session: s, token: TOKEN } };
 }
 
+function deepJsonEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length && a.every((v, i) => deepJsonEqual(v, b[i]));
+  }
+  if (typeof a === "object" && a !== null && typeof b === "object" && b !== null) {
+    if (Array.isArray(b)) return false;
+    const ao = a as Record<string, unknown>;
+    const bo = b as Record<string, unknown>;
+    const ka = Object.keys(ao);
+    return (
+      ka.length === Object.keys(bo).length &&
+      ka.every((k) => Object.hasOwn(bo, k) && deepJsonEqual(ao[k], bo[k]))
+    );
+  }
+  return false;
+}
+
+function specQueryPartChanged(
+  current: ArtifactGetResult["spec"],
+  next: Record<string, unknown>,
+): boolean {
+  return (
+    !deepJsonEqual(current["queries"], next["queries"]) ||
+    !deepJsonEqual(current["params"], next["params"])
+  );
+}
+
 function touchesQueryOrParams(patch: unknown): boolean {
   if (!Array.isArray(patch)) return false;
   for (const op of patch) {
@@ -395,8 +423,19 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     (tail === undefined && (method === "PATCH" || method === "DELETE")) ||
     (tail === "/restore" && method === "POST")
   ) {
-    if (method === "PATCH" && touchesQueryOrParams(parsedBody["patch"])) {
-      return error(400, "invalid_argument", { reason: "queries_need_agent" });
+    if (method === "PATCH") {
+      if (touchesQueryOrParams(parsedBody["patch"])) {
+        return error(400, "invalid_argument", { reason: "queries_need_agent" });
+      }
+      const nextSpecCandidate = parsedBody["spec"];
+      if (
+        typeof nextSpecCandidate === "object" &&
+        nextSpecCandidate !== null &&
+        !Array.isArray(nextSpecCandidate) &&
+        specQueryPartChanged(found.spec, nextSpecCandidate as Record<string, unknown>)
+      ) {
+        return error(400, "invalid_argument", { reason: "queries_need_agent" });
+      }
     }
     if (baseRev !== found.summary.rev_token) {
       return error(409, "artifact_outdated", {
@@ -456,19 +495,27 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       return { status: 200, body };
     }
 
-    // PATCH
-    if (
-      scenario.store !== undefined &&
-      "revisions" in found &&
-      Array.isArray(parsedBody["patch"])
-    ) {
-      const patched = applyPatch(found.spec, parsedBody["patch"]);
-      if (!patched.ok)
-        return error(400, "validation_failed", { reason: "artifact", details: patched.details });
-      const checked = validateSpec(patched.value);
+    // PATCH (supports both `patch` and whole-`spec` display-only updates)
+    const hasPatch = Array.isArray(parsedBody["patch"]);
+    const hasWholeSpec =
+      typeof parsedBody["spec"] === "object" &&
+      parsedBody["spec"] !== null &&
+      !Array.isArray(parsedBody["spec"]);
+
+    if (scenario.store !== undefined && "revisions" in found && (hasPatch || hasWholeSpec)) {
+      let candidateSpec: unknown;
+      if (hasPatch) {
+        const patched = applyPatch(found.spec, parsedBody["patch"]);
+        if (!patched.ok)
+          return error(400, "validation_failed", { reason: "artifact", details: patched.details });
+        candidateSpec = patched.value;
+      } else {
+        candidateSpec = structuredClone(parsedBody["spec"]);
+      }
+      const checked = validateSpec(candidateSpec);
       if (!checked.ok)
         return error(400, "validation_failed", { reason: "artifact", details: checked.details });
-      const nextSpec = patched.value as ArtifactGetResult["spec"];
+      const nextSpec = candidateSpec as ArtifactGetResult["spec"];
       const nextRev = found.summary.rev + 1;
       const nextToken = `${nextRev}.0`;
       const nextTitle =

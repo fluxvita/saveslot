@@ -3,10 +3,16 @@
 
 import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn } from "@fluxvita/saveslot-contract";
-import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
-import { formatValue, getStrings, type ViewerLocale } from "../i18n.ts";
-import { paletteColor, type ThemeMode } from "./echarts-setup.ts";
-import { type QueryRow, rowKey } from "./StateParts.tsx";
+import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  formatValue,
+  getStrings,
+  hasCrossYearDates,
+  toLocalDateKey,
+  type ViewerLocale,
+} from "../i18n.ts";
+import { paletteColor, type ThemeMode } from "./chart-theme.ts";
+import { type QueryRow, rowKey, sortTimelineRows } from "./StateParts.tsx";
 
 type TableBlock = Extract<Block, { type: "table" }>;
 type CardsBlock = Extract<Block, { type: "cards" }>;
@@ -40,10 +46,9 @@ export function TableBlockView({
 }) {
   const s = getStrings(locale);
   const [expanded, setExpanded] = useState(false);
-  const capped = rows.slice(0, 50);
   const defaultLimit = 10;
-  const visibleRows = expanded ? capped : capped.slice(0, defaultLimit);
-  const hiddenCount = Math.max(0, capped.length - visibleRows.length);
+  const visibleRows = expanded ? rows : rows.slice(0, defaultLimit);
+  const hiddenCount = Math.max(0, rows.length - visibleRows.length);
 
   const barCol = block.bar_column;
   const hasBarCol = barCol !== undefined;
@@ -51,7 +56,7 @@ export function TableBlockView({
     barCol !== undefined
       ? Math.max(
           0,
-          ...capped.map((r) => {
+          ...rows.map((r) => {
             const v = Number(r[barCol]);
             return Number.isFinite(v) && v > 0 ? v : 0;
           }),
@@ -144,14 +149,12 @@ export function TableBlockView({
 
       <div className="ss-tbl-foot">
         <span className="ss-note-foot ss-note-foot-flush">
-          {truncated || rows.length > 50
-            ? s.showingFirstTruncated(capped.length)
-            : s.totalItems(rows.length)}
+          {truncated ? s.showingFirstTruncated(rows.length) : s.totalItems(rows.length)}
           {isWide && (
             <span className="ss-mobile-hint">{s.swipeColsHint(block.columns.length)}</span>
           )}
         </span>
-        {capped.length > defaultLimit && (
+        {rows.length > defaultLimit && (
           <button type="button" className="ss-fold-btn" onClick={() => setExpanded((e) => !e)}>
             {expanded ? s.collapseRows(defaultLimit) : s.expandRows(hiddenCount)}
           </button>
@@ -231,23 +234,39 @@ export function ListBlockView({
   readonly colMap: ReadonlyMap<string, ArtifactColumn>;
   readonly locale: ViewerLocale;
 }) {
+  const s = getStrings(locale);
+  const [expanded, setExpanded] = useState(false);
+  const defaultLimit = 20;
+  const visible = expanded ? rows : rows.slice(0, defaultLimit);
+  const hiddenCount = Math.max(0, rows.length - visible.length);
+
   return (
-    <div className="ss-list">
-      {rows.slice(0, 20).map((row) => (
-        <div key={rowKey(row)} className="ss-list-row">
-          <span className="ss-trunc">
-            {formatValue(row[block.column], colMap.get(block.column), { locale })}
-          </span>
-          {block.secondary_column !== undefined && (
-            <span className="ss-list-sec num">
-              {formatValue(row[block.secondary_column], colMap.get(block.secondary_column), {
-                locale,
-              })}
+    <>
+      <div className="ss-list">
+        {visible.map((row) => (
+          <div key={rowKey(row)} className="ss-list-row">
+            <span className="ss-trunc">
+              {formatValue(row[block.column], colMap.get(block.column), { locale })}
             </span>
-          )}
+            {block.secondary_column !== undefined && (
+              <span className="ss-list-sec num">
+                {formatValue(row[block.secondary_column], colMap.get(block.secondary_column), {
+                  locale,
+                })}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+      {rows.length > defaultLimit && (
+        <div className="ss-tbl-foot">
+          <span className="ss-note-foot ss-note-foot-flush">{s.totalItems(rows.length)}</span>
+          <button type="button" className="ss-fold-btn" onClick={() => setExpanded((e) => !e)}>
+            {expanded ? s.collapseCards(defaultLimit) : s.expandCards(hiddenCount)}
+          </button>
         </div>
-      ))}
-    </div>
+      )}
+    </>
   );
 }
 
@@ -267,15 +286,35 @@ export function TimelineBlockView({
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
-  const capped = rows.slice(0, 30);
+  const [expanded, setExpanded] = useState(false);
+  const defaultLimit = 30;
+  const timeMeta = colMap.get(block.time_column);
+
+  const sortedRows = useMemo(
+    () => sortTimelineRows(rows, block.time_column),
+    [rows, block.time_column],
+  );
+  const includeYear = useMemo(
+    () =>
+      hasCrossYearDates(
+        sortedRows.map((r) => r[block.time_column]),
+        timeMeta?.type,
+      ),
+    [sortedRows, block.time_column, timeMeta?.type],
+  );
+
+  const visible = expanded ? sortedRows : sortedRows.slice(0, defaultLimit);
+  const hiddenCount = Math.max(0, sortedRows.length - visible.length);
+
   const grouped = new Map<string, QueryRow[]>();
-  for (const r of capped) {
-    const day = String(r[block.time_column] ?? s.unknownDate).slice(0, 10);
+  for (const r of visible) {
+    const day = toLocalDateKey(r[block.time_column], timeMeta?.type) ?? s.unknownDate;
     const list = grouped.get(day);
     if (list !== undefined) list.push(r);
     else grouped.set(day, [r]);
   }
-  const useTwoCol = isFullWidth && capped.length >= 6;
+  const useTwoCol = isFullWidth && visible.length >= 6;
+
   return (
     <div>
       <div className={useTwoCol ? "ss-tl-two-col" : undefined}>
@@ -283,7 +322,16 @@ export function TimelineBlockView({
           <div key={day} className="ss-tl-group">
             <div className="ss-tl-day num">
               {s.timelineCount(
-                formatValue(day, { name: block.time_column, type: "date" }, { locale }),
+                day === s.unknownDate
+                  ? day
+                  : formatValue(
+                      day,
+                      { name: block.time_column, type: "date" },
+                      {
+                        locale,
+                        includeYear,
+                      },
+                    ),
                 items.length,
               )}
             </div>
@@ -308,8 +356,19 @@ export function TimelineBlockView({
           </div>
         ))}
       </div>
-      {(truncated || rows.length > 30) && (
-        <div className="ss-note-foot">{s.showingLatestTimeline(30)}</div>
+      {(truncated || sortedRows.length > defaultLimit) && (
+        <div className="ss-tbl-foot">
+          <span className="ss-note-foot ss-note-foot-flush">
+            {truncated
+              ? s.showingFirstTruncated(sortedRows.length)
+              : s.totalItems(sortedRows.length)}
+          </span>
+          {sortedRows.length > defaultLimit && (
+            <button type="button" className="ss-fold-btn" onClick={() => setExpanded((e) => !e)}>
+              {expanded ? s.collapseCards(defaultLimit) : s.expandCards(hiddenCount)}
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -334,30 +393,31 @@ export function GoalsBlockView({
     <div className="ss-goals">
       {rows.map((r) => {
         const cur = r[block.current_column];
-        const rawTgt = Number(r[block.target_column] ?? 1);
-        const tgt = Number.isFinite(rawTgt) && rawTgt !== 0 ? rawTgt : 1;
-        const isNull = cur === null || cur === undefined;
+        const rawTgtVal = r[block.target_column];
+        const isCurNull = cur === null || cur === undefined;
+        const isTgtNull = rawTgtVal === null || rawTgtVal === undefined;
+        const curNum = !isCurNull && cur !== "" ? Number(cur) : Number.NaN;
+        const tgtNum = !isTgtNull && rawTgtVal !== "" ? Number(rawTgtVal) : Number.NaN;
+        const hasRatio =
+          !isCurNull &&
+          !isTgtNull &&
+          Number.isFinite(curNum) &&
+          Number.isFinite(tgtNum) &&
+          tgtNum > 0;
+
         const rawPol = block.polarity_column !== undefined ? r[block.polarity_column] : "up_good";
         const polarity =
           rawPol === "up_good" || rawPol === "down_good" || rawPol === "neutral"
             ? rawPol
             : "neutral";
-        const pct = isNull ? 0 : Math.round((Number(cur) / tgt) * 100);
-        const over = !isNull && pct > 100;
-        const isBad = over && polarity === "down_good";
+
+        const pct = hasRatio ? Math.round((curNum / tgtNum) * 100) : 0;
+        const over = hasRatio && curNum > tgtNum;
+        const isBad = hasRatio && over && polarity === "down_good";
         const isGood =
-          !isNull && ((over && polarity === "up_good") || (!over && polarity === "down_good"));
-        const isCny = curMeta?.unit === "CNY" || tgtMeta?.unit === "CNY";
-        const gapVal = isNull ? 0 : Math.abs(Number(cur) - tgt);
-        const statusLabel = isBad
-          ? isCny
-            ? s.goalOver(pct)
-            : s.goalGap(formatValue(Number(gapVal.toFixed(2)), curMeta, { locale }))
-          : polarity === "down_good"
-            ? isCny
-              ? s.goalMetPct(pct)
-              : s.goalMet
-            : `${pct}%`;
+          hasRatio &&
+          ((curNum >= tgtNum && polarity === "up_good") || (!over && polarity === "down_good"));
+        const statusLabel = isBad ? s.goalOver(pct) : `${pct}%`;
         const statusCls = isBad
           ? "ss-goal-status-bad"
           : isGood
@@ -368,22 +428,25 @@ export function GoalsBlockView({
           <div key={rowKey(r)} className="ss-goal-item">
             <div className="ss-goal-top">
               <span className="ss-goal-name">{String(r[block.label_column] ?? "")}</span>
-              {!isNull && <span className={`num ${statusCls}`}>{statusLabel}</span>}
+              {hasRatio && <span className={`num ${statusCls}`}>{statusLabel}</span>}
             </div>
             <div className="ss-goal-track">
               <div
                 className={`ss-goal-fill ${isBad ? "is-over" : isGood ? "is-mint" : ""}`}
-                style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                style={{ width: `${hasRatio ? Math.min(100, Math.max(0, pct)) : 0}%` }}
               />
             </div>
             <div className="ss-goal-sub num">
-              {isNull ? (
+              {isCurNull ? (
                 <span className="td-null">{s.noRecords}</span>
               ) : (
-                <>
-                  <strong>{formatValue(cur, curMeta, { locale })}</strong>
-                  <span> / {formatValue(tgt, tgtMeta ?? curMeta, { locale })}</span>
-                </>
+                <strong>{formatValue(cur, curMeta, { locale })}</strong>
+              )}
+              <span> / </span>
+              {isTgtNull ? (
+                <span className="td-null">{s.noRecords}</span>
+              ) : (
+                <span>{formatValue(rawTgtVal, tgtMeta ?? curMeta, { locale })}</span>
               )}
             </div>
           </div>
@@ -432,11 +495,12 @@ export function CalendarBlockView({
   const q50 = vals[Math.floor(vals.length * 0.5)] ?? 2;
   const q80 = vals[Math.floor(vals.length * 0.8)] ?? 3;
 
+  const dateMeta = colMap.get(block.date_column);
   const byDate = new Map<string, QueryRow>();
   const parsedDates: Date[] = [];
   for (const r of rows) {
-    const ds = String(r[block.date_column] ?? "").slice(0, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(ds)) {
+    const ds = toLocalDateKey(r[block.date_column], dateMeta?.type);
+    if (ds !== null) {
       byDate.set(ds, r);
       parsedDates.push(new Date(`${ds}T00:00:00`));
     }
@@ -448,9 +512,7 @@ export function CalendarBlockView({
     const last = parsedDates[parsedDates.length - 1];
     const earliest = parsedDates[0];
     if (last !== undefined && earliest !== undefined) {
-      const minAllowed = new Date(last);
-      minAllowed.setDate(minAllowed.getDate() - 370);
-      const first = earliest < minAllowed ? minAllowed : earliest;
+      const first = earliest;
 
       const start = new Date(first);
       const firstDow = (start.getDay() + 6) % 7;
@@ -462,7 +524,7 @@ export function CalendarBlockView({
 
       let prevMonth = -1;
       for (const cur = new Date(start); cur <= end; cur.setDate(cur.getDate() + 7)) {
-        const weekKey = cur.toISOString().slice(0, 10);
+        const weekKey = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}-${String(cur.getDate()).padStart(2, "0")}`;
         const days: CalendarDayCell[] = [];
         let monthLabel = "";
         for (let d = 0; d < 7; d++) {
@@ -481,9 +543,13 @@ export function CalendarBlockView({
             }
             const row = byDate.get(dateStr);
             const rawVal = row !== undefined ? row[block.value_column] : null;
-            const vNum = rawVal !== null && rawVal !== undefined ? Number(rawVal) : Number.NaN;
+            const hasVal =
+              rawVal !== null &&
+              rawVal !== undefined &&
+              (typeof rawVal === "number" || (typeof rawVal === "string" && rawVal.trim() !== ""));
+            const vNum = hasVal ? Number(rawVal) : Number.NaN;
             let lv = "lv-miss";
-            if (rawVal === 0 || rawVal === "0") lv = "lv-0";
+            if (Number.isFinite(vNum) && vNum === 0) lv = "lv-0";
             else if (Number.isFinite(vNum) && vNum > 0) {
               lv = allEqualPos
                 ? "lv-3"
@@ -616,7 +682,9 @@ export function BoardBlockView({
     }
   }
   const [activeGroup, setActiveGroup] = useState(groups[0] ?? "");
+  const [expandedCols, setExpandedCols] = useState<Record<string, boolean>>({});
   const effectiveActive = groups.includes(activeGroup) ? activeGroup : (groups[0] ?? "");
+  const defaultPerCol = 3;
 
   return (
     <div>
@@ -645,6 +713,8 @@ export function BoardBlockView({
       >
         {groups.map((g) => {
           const list = rows.filter((r) => String(r[block.group_column] ?? s.ungrouped) === g);
+          const isExpanded = expandedCols[g] === true;
+          const visible = isExpanded ? list : list.slice(0, defaultPerCol);
           return (
             <div key={g} className={`ss-board-col ${effectiveActive !== g ? "m-hidden" : ""}`}>
               <div className="ss-board-col-head">
@@ -654,7 +724,7 @@ export function BoardBlockView({
               {list.length === 0 ? (
                 <div className="ss-empty-compact is-centered">{s.noRecords}</div>
               ) : (
-                list.slice(0, 3).map((r) => (
+                visible.map((r) => (
                   <div key={rowKey(r)} className="ss-board-card">
                     <div
                       className="ss-board-card-title"
@@ -677,8 +747,16 @@ export function BoardBlockView({
                   </div>
                 ))
               )}
-              {list.length > 3 && (
-                <div className="ss-note-foot ss-board-more">{s.moreItems(list.length - 3)}</div>
+              {list.length > defaultPerCol && (
+                <button
+                  type="button"
+                  className="ss-fold-btn ss-board-more-btn"
+                  onClick={() => setExpandedCols((prev) => ({ ...prev, [g]: !isExpanded }))}
+                >
+                  {isExpanded
+                    ? s.collapseCards(defaultPerCol)
+                    : s.expandCards(list.length - defaultPerCol)}
+                </button>
               )}
             </div>
           );
@@ -718,9 +796,10 @@ export function SpansBlockView({
     return () => ro.disconnect();
   }, []);
 
-  const fallbackDate = evaluationAt
-    ? evaluationAt.slice(0, 10)
-    : new Date().toISOString().slice(0, 10);
+  const fallbackDate =
+    (evaluationAt !== "" ? toLocalDateKey(evaluationAt, "zoned_datetime") : null) ??
+    toLocalDateKey(new Date().toISOString(), "zoned_datetime") ??
+    "";
   const parseTs = (raw: unknown, fallback?: string): number => {
     const str = raw !== null && raw !== undefined ? String(raw).slice(0, 10) : (fallback ?? "");
     const ts = new Date(`${str}T00:00:00Z`).getTime();

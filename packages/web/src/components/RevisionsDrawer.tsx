@@ -7,10 +7,6 @@ import { useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 
-type RevisionWithOptionalFlag = ArtifactRevisionEntry & {
-  readonly queries_same?: boolean;
-};
-
 export function RevisionsDrawer({
   client,
   artifactId,
@@ -37,7 +33,7 @@ export function RevisionsDrawer({
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
-  const [revisions, setRevisions] = useState<readonly RevisionWithOptionalFlag[]>(initialRevisions);
+  const [revisions, setRevisions] = useState<readonly ArtifactRevisionEntry[]>(initialRevisions);
   const [nextCursor, setNextCursor] = useState<string | undefined>(initialNextCursor);
   const [loadingMore, setLoadingMore] = useState(false);
   const [confirmRev, setConfirmRev] = useState<number | null>(null);

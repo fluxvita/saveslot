@@ -50,16 +50,33 @@ export function ArtifactListPage({
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [selectedSlot, setSelectedSlot] = useState<string>("all");
+  const [knownSlots, setKnownSlots] = useState<string[]>([]);
 
   const loadList = useCallback(
-    async (cursor?: string) => {
+    async (opts?: { cursor?: string; slot?: string }) => {
+      const cursor = opts?.cursor;
+      const slot = opts?.slot ?? selectedSlot;
       const append = cursor !== undefined;
       if (append) setLoadingMore(true);
       else setLoading(true);
       setError(null);
       try {
-        const res = await client.listArtifacts(cursor !== undefined ? { cursor } : {});
+        const res = await client.listArtifacts({
+          ...(slot !== "all" ? { slot } : {}),
+          ...(cursor !== undefined ? { cursor } : {}),
+        });
         setArtifacts((prev) => (append ? [...prev, ...res.artifacts] : res.artifacts));
+        setKnownSlots((prev) => {
+          const uniq = new Set(prev);
+          let changed = false;
+          for (const a of res.artifacts) {
+            if (!uniq.has(a.slot)) {
+              uniq.add(a.slot);
+              changed = true;
+            }
+          }
+          return changed ? [...uniq] : prev;
+        });
         setNextCursor(res.next_cursor);
       } catch (err) {
         if (err instanceof WebError && err.status === 401) {
@@ -72,18 +89,14 @@ export function ArtifactListPage({
         setLoadingMore(false);
       }
     },
-    [client, onUnauthorized],
+    [client, onUnauthorized, selectedSlot],
   );
 
   useEffect(() => {
-    void loadList();
-  }, [loadList]);
+    void loadList({ slot: selectedSlot });
+  }, [loadList, selectedSlot]);
 
-  const slots = useMemo(() => {
-    const uniq = new Set<string>();
-    for (const a of artifacts) uniq.add(a.slot);
-    return [...uniq];
-  }, [artifacts]);
+  const slots = knownSlots;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -121,7 +134,7 @@ export function ArtifactListPage({
         </div>
       )}
 
-      {!loading && artifacts.length > 0 && (
+      {!loading && (artifacts.length > 0 || selectedSlot !== "all") && (
         <div className="wv-filter-bar">
           <div className="wv-search-wrap">
             <SearchIcon className="wv-search-icon" />
@@ -211,7 +224,7 @@ export function ArtifactListPage({
                 type="button"
                 className="wv-btn"
                 disabled={loadingMore}
-                onClick={() => void loadList(nextCursor)}
+                onClick={() => void loadList({ cursor: nextCursor })}
               >
                 {loadingMore ? s.loading : s.loadMoreRevisions}
               </button>

@@ -14,7 +14,7 @@ import type {
 } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArtifactBlocks } from "../blocks/ArtifactBlocks.tsx";
-import type { ThemeMode } from "../blocks/echarts-setup.ts";
+import type { ThemeMode } from "../blocks/chart-theme.ts";
 import { isParamDecl } from "../blocks/spec-guards.ts";
 import { type WebClient, WebError } from "../client.ts";
 import {
@@ -131,6 +131,8 @@ export function ArtifactDetailPage({
   activeParamsRef.current = activeParams;
   const etagRef = useRef<string | undefined>(evaluation?.etag);
   etagRef.current = evaluation?.etag;
+  /** Earliest timestamp (ms) at which another `If-None-Match` check may be sent after a 429 `min_interval`. */
+  const nextAllowedCheckAtRef = useRef<number>(0);
 
   // Close overflow menu on outside click or Escape.
   useEffect(() => {
@@ -157,9 +159,10 @@ export function ArtifactDetailPage({
       setError(null);
       setNotFound(false);
       try {
-        const res = await client.getArtifact(artifactId, { evaluate: true });
+        const keepParams = preserveParams && activeParamsRef.current !== undefined;
+        const res = await client.getArtifact(artifactId, keepParams ? {} : { evaluate: true });
         setData(res);
-        if (preserveParams && activeParamsRef.current !== undefined) {
+        if (keepParams && activeParamsRef.current !== undefined) {
           const ev = await client.evaluateArtifact(artifactId, { params: activeParamsRef.current });
           if (!("not_modified" in ev)) setEvaluation(ev);
         } else {
@@ -172,6 +175,7 @@ export function ArtifactDetailPage({
             if (!("not_modified" in ev)) setEvaluation(ev);
           }
         }
+        nextAllowedCheckAtRef.current = 0;
         setLastCheckedAt(new Date());
         setWasUnchanged(false);
       } catch (err) {
@@ -214,6 +218,12 @@ export function ArtifactDetailPage({
 
   const evaluateNow = useCallback(
     async (overrideParams?: Record<string, ParamValue>, useEtag = true) => {
+      if (useEtag && Date.now() < nextAllowedCheckAtRef.current) {
+        setLastCheckedAt(new Date());
+        setWasUnchanged(true);
+        setError(null);
+        return;
+      }
       setRefreshing(true);
       setError(null);
       try {
@@ -223,6 +233,7 @@ export function ArtifactDetailPage({
           ...(paramsToSend !== undefined ? { params: paramsToSend } : {}),
           ...(etagToSend !== undefined ? { etag: etagToSend } : {}),
         });
+        nextAllowedCheckAtRef.current = 0;
         setLastCheckedAt(new Date());
         if ("not_modified" in res) {
           setWasUnchanged(true);
@@ -235,6 +246,23 @@ export function ArtifactDetailPage({
           onUnauthorized(err.login, err.reason);
           return;
         }
+        if (err instanceof WebError && err.status === 404) {
+          setNotFound(true);
+          setError(null);
+          return;
+        }
+        if (
+          err instanceof WebError &&
+          (err.status === 429 || err.code === "rate_limited") &&
+          (err.reason === "min_interval" || useEtag)
+        ) {
+          const waitSec = err.retryAfter ?? 30;
+          nextAllowedCheckAtRef.current = Date.now() + waitSec * 1000;
+          setLastCheckedAt(new Date());
+          setWasUnchanged(true);
+          setError(null);
+          return;
+        }
         setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
       } finally {
         setRefreshing(false);
@@ -243,11 +271,12 @@ export function ArtifactDetailPage({
     [client, artifactId, onUnauthorized],
   );
 
-  // Automatic refresh timer: pauses while tab is hidden or a drawer/modal is open.
+  // Automatic refresh timer: pauses while tab is hidden, a drawer/modal is open, or within `retry_after`.
   useEffect(() => {
     if (refreshSeconds <= 0 || data === null) return;
     const id = window.setInterval(() => {
       if (document.visibilityState === "hidden" || drawer !== "none") return;
+      if (Date.now() < nextAllowedCheckAtRef.current) return;
       void evaluateNow(undefined, true);
     }, refreshSeconds * 1000);
     return () => window.clearInterval(id);
@@ -283,6 +312,7 @@ export function ArtifactDetailPage({
 
   const handleParamUpdate = (key: string, value: ParamValue) => {
     const next: Record<string, ParamValue> = { ...currentParamMap, [key]: value };
+    nextAllowedCheckAtRef.current = 0;
     setActiveParams(next);
     void evaluateNow(next, false);
   };
@@ -438,6 +468,7 @@ export function ArtifactDetailPage({
                       <option value={30}>{s.autoRefreshSeconds(30)}</option>
                       <option value={60}>{s.autoRefreshMinutes(1)}</option>
                       <option value={300}>{s.autoRefreshMinutes(5)}</option>
+                      <option value={900}>{s.autoRefreshMinutes(15)}</option>
                     </select>
                     <ChevronDownIcon className="wv-select-chevron" />
                   </div>

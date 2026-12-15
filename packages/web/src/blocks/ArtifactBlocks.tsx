@@ -1,10 +1,11 @@
 // Artifact block renderer entry component (docs/spec/12-artifacts/02-blocks.md).
-// Renders all 16 block types + graceful fallback for unknown future block types, using
-// `@fluxvita/saveslot-artifact` schemas and `@fluxvita/saveslot-contract` evaluation types.
+// Renders all 16 block types + graceful fallback for unknown future block types.
+// ECharts 6 (`ChartBlocks.tsx`) is loaded lazily via dynamic `import()` so the Artifact list
+// and chart-free Artifacts keep a small initial bundle.
 
 import type { Block as KnownBlock } from "@fluxvita/saveslot-artifact";
 import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
-import type { CSSProperties } from "react";
+import { type CSSProperties, lazy, Suspense } from "react";
 import { SparkleIcon } from "../components/Icons.tsx";
 import {
   formatInstantShort,
@@ -13,7 +14,7 @@ import {
   getStrings,
   type ViewerLocale,
 } from "../i18n.ts";
-import { ChartBlockView, FunnelBlockView } from "./ChartBlocks.tsx";
+import type { ThemeMode } from "./chart-theme.ts";
 import {
   BoardBlockView,
   CalendarBlockView,
@@ -24,10 +25,21 @@ import {
   TableBlockView,
   TimelineBlockView,
 } from "./DataBlocks.tsx";
-import type { ThemeMode } from "./echarts-setup.ts";
 import { KpiValue } from "./KpiValue.tsx";
-import { interpolateText, MarksBanner, outcomeToObjects, StateBox } from "./StateParts.tsx";
+import { FunnelBlockView, HbarBlockView } from "./NativeChartBlocks.tsx";
+import {
+  extractReferencedQueries,
+  hasResponseSizeTruncation,
+  interpolateText,
+  MarksBanner,
+  mergeQueryMarks,
+  outcomeToObjects,
+  ResponseSizeNotice,
+  StateBox,
+} from "./StateParts.tsx";
 import { isKnownBlock } from "./spec-guards.ts";
+
+const LazyEChartsBlockView = lazy(() => import("./ChartBlocks.tsx"));
 
 interface UnknownBlockShape {
   readonly id: string;
@@ -111,12 +123,12 @@ export function ArtifactBlocks({
         const wCls = widthClass(b.width);
 
         if (b.type === "section") {
+          const hasTitle = b.title !== undefined && b.title !== "";
+          const hasNote = b.note !== undefined && b.note !== "";
           return (
             <div key={b.id} className={`ss-section-head ${wCls}`}>
-              <h2>{b.title || s.sectionDefault}</h2>
-              {b.note !== undefined && b.note !== "" && (
-                <span className="ss-note-foot ss-note-foot-flush">{b.note}</span>
-              )}
+              {hasTitle && <h2>{b.title}</h2>}
+              {hasNote && <span className="ss-note-foot ss-note-foot-flush">{b.note}</span>}
             </div>
           );
         }
@@ -126,49 +138,79 @@ export function ArtifactBlocks({
             b.query !== undefined ? outcomeToObjects(evaluation.queries[b.query]) : undefined;
           const row0 = res?.rows[0];
           const valCol = b.value?.column;
-          const hasHeroVal =
-            b.value !== undefined &&
-            res !== undefined &&
-            res.status === "ok" &&
-            res.rows.length === 1;
-          const heroRaw =
-            hasHeroVal && row0 !== undefined && valCol !== undefined ? row0[valCol] : null;
-          const heroParts =
-            hasHeroVal && valCol !== undefined
-              ? formatValueParts(heroRaw, res.colMap.get(valCol), locale)
-              : null;
+
+          const renderHeroValue = () => {
+            if (b.value === undefined) return null;
+            if (res === undefined || res.status !== "ok") {
+              return (
+                <StateBox status={res?.status ?? "missing"} error={res?.error} locale={locale} />
+              );
+            }
+            if (res.rows.length > 1) {
+              return (
+                <StateBox
+                  status="failed"
+                  error={{ code: "binding_shape", reason: s.scalarMultiRowReason }}
+                  locale={locale}
+                />
+              );
+            }
+            if (res.rows.length === 0 || row0 === undefined) {
+              return <StateBox status="empty" locale={locale} />;
+            }
+            const heroRaw = valCol !== undefined ? row0[valCol] : null;
+            const isNull = heroRaw === null || heroRaw === undefined;
+            const heroParts =
+              valCol !== undefined
+                ? formatValueParts(heroRaw, res.colMap.get(valCol), locale)
+                : { main: s.noRecords };
+            return (
+              <div className={`ss-kpi-val num ${isNull ? "is-null" : ""}`}>
+                {heroParts.main}
+                {heroParts.unit !== undefined && (
+                  <span className="ss-kpi-unit">{heroParts.unit}</span>
+                )}
+              </div>
+            );
+          };
+
           return (
             <div key={b.id} className={`ss-card ss-hero ${wCls}`}>
-              <div>
-                <h2 className="ss-hero-title">{b.title ?? ""}</h2>
-                {b.note !== undefined && b.note !== "" && <p className="ss-hero-note">{b.note}</p>}
-              </div>
-              {b.value !== undefined && (
-                <div className="ss-hero-val">
-                  <div className="ss-kpi-lbl">{b.value.label}</div>
-                  {heroParts !== null ? (
-                    <div className="ss-kpi-val num">
-                      {heroParts.main}
-                      {heroParts.unit !== undefined && (
-                        <span className="ss-kpi-unit">{heroParts.unit}</span>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="ss-kpi-val is-null">{s.noRecords}</div>
+              <div className="ss-hero-top">
+                <div>
+                  {b.title !== undefined && b.title !== "" && (
+                    <h2 className="ss-hero-title">{b.title}</h2>
+                  )}
+                  {b.note !== undefined && b.note !== "" && (
+                    <p className="ss-hero-note">{b.note}</p>
                   )}
                 </div>
-              )}
+                {b.value !== undefined && (
+                  <div className="ss-hero-val">
+                    <div className="ss-kpi-lbl">{b.value.label}</div>
+                    {renderHeroValue()}
+                  </div>
+                )}
+              </div>
+              <MarksBanner marks={res?.marks} locale={locale} />
+              <ResponseSizeNotice show={res?.truncatedBy === "response_size"} locale={locale} />
             </div>
           );
         }
 
         if (b.type === "callout") {
+          const refQueries = extractReferencedQueries(b.body);
           return (
             <div key={b.id} className={`ss-callout tone-${b.tone} ${wCls}`}>
               {b.title !== undefined && b.title !== "" && (
                 <div className="ss-callout-title">{b.title}</div>
               )}
               <div className="ss-text-body">{interpolateText(b.body, evaluation, locale)}</div>
+              <MarksBanner marks={mergeQueryMarks(refQueries, evaluation)} locale={locale} />
+              <ResponseSizeNotice
+                show={hasResponseSizeTruncation(refQueries, evaluation)}
+                locale={locale}
+              />
               {b.note !== undefined && b.note !== "" && (
                 <div className="ss-note-foot">{b.note}</div>
               )}
@@ -179,6 +221,10 @@ export function ArtifactBlocks({
         if (b.type === "text" || b.type === "insight") {
           const meta = evaluation.blocks_meta?.[b.id];
           const isInsight = b.type === "insight";
+          const bodyQueries = extractReferencedQueries(b.body);
+          const refQueries = isInsight
+            ? [...new Set([...b.based_on, ...bodyQueries])]
+            : bodyQueries;
           return (
             <section
               key={b.id}
@@ -206,6 +252,11 @@ export function ArtifactBlocks({
                   {b.based_on.length > 0 && <span>· {s.basedOn(b.based_on)}</span>}
                 </div>
               )}
+              <MarksBanner marks={mergeQueryMarks(refQueries, evaluation)} locale={locale} />
+              <ResponseSizeNotice
+                show={hasResponseSizeTruncation(refQueries, evaluation)}
+                locale={locale}
+              />
               {b.note !== undefined && b.note !== "" && (
                 <div className="ss-note-foot">{b.note}</div>
               )}
@@ -219,32 +270,39 @@ export function ArtifactBlocks({
 
         if (b.type === "stats") {
           const row0 = res.rows[0];
+          const hasTitle = b.title !== undefined && b.title !== "";
+          const hasNote = b.note !== undefined && b.note !== "";
           return (
             <div key={b.id} className={wCls}>
               {res.status !== "ok" ? (
                 <div className="ss-card">
-                  {b.title !== undefined && b.title !== "" && (
-                    <h3 className="ss-card-title ss-card-title-gap">{b.title}</h3>
-                  )}
+                  {hasTitle && <h3 className="ss-card-title ss-card-title-gap">{b.title}</h3>}
                   <StateBox status={res.status} error={res.error} locale={locale} />
+                  {hasNote && <div className="ss-note-foot">{b.note}</div>}
                 </div>
               ) : res.rows.length > 1 ? (
                 <div className="ss-card">
+                  {hasTitle && <h3 className="ss-card-title ss-card-title-gap">{b.title}</h3>}
                   <StateBox
                     status="failed"
                     error={{ code: "binding_shape", reason: s.scalarMultiRowReason }}
                     locale={locale}
                   />
+                  {hasNote && <div className="ss-note-foot">{b.note}</div>}
                 </div>
               ) : res.rows.length === 0 || row0 === undefined ? (
                 <div className="ss-card">
-                  {b.title !== undefined && b.title !== "" && (
-                    <h3 className="ss-card-title ss-card-title-gap">{b.title}</h3>
-                  )}
+                  {hasTitle && <h3 className="ss-card-title ss-card-title-gap">{b.title}</h3>}
                   <StateBox status="empty" locale={locale} />
+                  {hasNote && <div className="ss-note-foot">{b.note}</div>}
                 </div>
               ) : (
                 <>
+                  {hasTitle && (
+                    <div className="ss-stats-head">
+                      <h3 className="ss-card-title">{b.title}</h3>
+                    </div>
+                  )}
                   <div
                     className="ss-stats-grid"
                     style={
@@ -339,6 +397,8 @@ export function ArtifactBlocks({
                     })}
                   </div>
                   <MarksBanner marks={res.marks} locale={locale} />
+                  <ResponseSizeNotice show={res.truncatedBy === "response_size"} locale={locale} />
+                  {hasNote && <div className="ss-note-foot">{b.note}</div>}
                 </>
               )}
             </div>
@@ -353,15 +413,28 @@ export function ArtifactBlocks({
             return <StateBox status="empty" locale={locale} />;
           }
           if (b.type === "chart") {
+            if (b.kind === "hbar") {
+              return (
+                <HbarBlockView
+                  block={b}
+                  rows={res.rows}
+                  colMap={res.colMap}
+                  mode={mode}
+                  locale={locale}
+                />
+              );
+            }
             return (
-              <ChartBlockView
-                block={b}
-                rows={res.rows}
-                colMap={res.colMap}
-                truncated={res.truncated}
-                mode={mode}
-                locale={locale}
-              />
+              <Suspense fallback={<div className="ss-empty-compact">{s.loading}</div>}>
+                <LazyEChartsBlockView
+                  block={b}
+                  rows={res.rows}
+                  colMap={res.colMap}
+                  truncated={res.truncated}
+                  mode={mode}
+                  locale={locale}
+                />
+              </Suspense>
             );
           }
           if (b.type === "funnel") {
@@ -426,16 +499,18 @@ export function ArtifactBlocks({
           );
         };
 
+        const hasTitle = b.title !== undefined && b.title !== "";
         return (
           <section key={b.id} className={`ss-card ${wCls}`}>
-            {((b.title !== undefined && b.title !== "") || res.truncated) && (
-              <div className="ss-card-head">
-                <h3 className="ss-card-title">{b.title || b.id}</h3>
+            {(hasTitle || res.truncated) && (
+              <div className={`ss-card-head ${!hasTitle ? "ss-card-head-end" : ""}`}>
+                {hasTitle && <h3 className="ss-card-title">{b.title}</h3>}
                 {res.truncated && <span className="ss-badge neutral">{s.truncatedBadge}</span>}
               </div>
             )}
             <div className="ss-card-body">{renderCardBody()}</div>
             <MarksBanner marks={res.marks} locale={locale} />
+            <ResponseSizeNotice show={res.truncatedBy === "response_size"} locale={locale} />
             {b.note !== undefined && b.note !== "" && <div className="ss-note-foot">{b.note}</div>}
           </section>
         );

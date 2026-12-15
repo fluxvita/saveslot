@@ -1,10 +1,12 @@
-// Zero-eval runtime type guards for Spec blocks and parameter declarations.
+// Lightweight runtime type guards for Spec blocks and parameter declarations.
 // Keeps `@fluxvita/saveslot-artifact` as compile-time types (`import type`) in browser code so
-// Zod's `Function("")` JIT probe is never bundled and strict `script-src 'self'` CSP stays clean.
+// Zod schemas stay out of the viewer bundle (Zod 4 probes `new Function("")` once inside try/catch
+// unless `z.config({ jitless: true })` is set, and keeping schemas out avoids bundling them at all).
+// Drift against `BLOCK_TYPES` / `DATE_RANGE_PRESETS` is guarded by `src/spec-guards.test.ts`.
 
 import type { Block, DateRangePreset, ParamDecl } from "@fluxvita/saveslot-artifact";
 
-const KNOWN_BLOCK_TYPES = new Set<string>([
+export const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set<string>([
   "hero",
   "section",
   "stats",
@@ -23,7 +25,7 @@ const KNOWN_BLOCK_TYPES = new Set<string>([
   "funnel",
 ]);
 
-const KNOWN_PRESETS = new Set<string>([
+export const KNOWN_PRESETS: ReadonlySet<string> = new Set<string>([
   "today",
   "yesterday",
   "last_7_days",

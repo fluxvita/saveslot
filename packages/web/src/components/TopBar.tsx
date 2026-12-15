@@ -1,6 +1,6 @@
 // Quiet single-row top bar with breadcrumb navigation and compact theme/language toggles.
 
-import type { ThemeMode } from "../blocks/echarts-setup.ts";
+import type { ThemeMode } from "../blocks/chart-theme.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import type { WebSession } from "../session.ts";
 import { BrandMarkIcon, MoonIcon, SunIcon } from "./Icons.tsx";

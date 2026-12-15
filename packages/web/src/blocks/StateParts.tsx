@@ -4,11 +4,15 @@ import { getStrings, type MarksSummaryInput, normalizeMarks, type ViewerLocale }
 
 export {
   type CellValue,
+  extractReferencedQueries,
+  hasResponseSizeTruncation,
   interpolateText,
+  mergeQueryMarks,
   outcomeToObjects,
   type ParsedOutcome,
   type QueryRow,
   rowKey,
+  sortTimelineRows,
 } from "./outcome.ts";
 
 export function MarksBanner({
@@ -51,6 +55,23 @@ export function MarksBanner({
           {extraCount > 0 && <span className="ss-mark-more num">+{extraCount}</span>}
         </span>
       )}
+    </div>
+  );
+}
+
+export function ResponseSizeNotice({
+  show,
+  locale,
+}: {
+  readonly show: boolean;
+  readonly locale: ViewerLocale;
+}) {
+  if (!show) return null;
+  const s = getStrings(locale);
+  return (
+    <div className="ss-trunc-size-note">
+      <span className="ss-lamp warn" />
+      <span>{s.truncatedResponseSize}</span>
     </div>
   );
 }

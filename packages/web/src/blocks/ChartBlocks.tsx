@@ -1,34 +1,60 @@
-// Chart & Funnel block views:
-// - `bar`, `stacked_bar`, `line`, `area`, `scatter`, `donut` powered by tree-shaken ECharts 6 Canvas + richText tooltips
-// - `hbar` & `funnel` rendered as crisp native editorial rows (zero label clipping at 390px)
-// Strictly honors CSP (`style-src 'self'`, CSSOM styles only, no HTML tooltip strings).
+// Lazy-loaded ECharts 6 Canvas chart blocks: `bar`, `stacked_bar`, `line`, `area`, `scatter`, `donut`.
+// Strictly honors CSP (`style-src 'self'`, Canvas + richText tooltips, zero HTML tooltip strings)
+// and escapes `{`, `}`, `|` before any user/data string reaches ECharts richText.
 
 import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn } from "@fluxvita/saveslot-contract";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { formatValue, getStrings, makeAxisFormatter, type ViewerLocale } from "../i18n.ts";
+import {
+  formatAxisDate,
+  formatAxisTimestamp,
+  formatValue,
+  getStrings,
+  hasCrossYearDates,
+  makeValueAxisFormatter,
+  type ViewerLocale,
+} from "../i18n.ts";
 import {
   buildEChartsTheme,
   computeNiceYAxis,
   echarts,
+  escapeRichText,
   highlightColor,
   makeAreaGradient,
   otherColor,
   paletteColor,
-  rankedBarColor,
+  resolveBand,
   surfaceBgColor,
   type ThemeMode,
 } from "./echarts-setup.ts";
-import { type QueryRow, rowKey } from "./StateParts.tsx";
+import type { CellValue, QueryRow } from "./outcome.ts";
 
 type ChartBlockType = Extract<Block, { type: "chart" }>;
-type FunnelBlockType = Extract<Block, { type: "funnel" }>;
 type ChartYItem = ChartBlockType["y"][number];
 
 function normalizeYSpec(y: ChartYItem): { column: string; label: string } {
   return typeof y === "string"
     ? { column: y, label: y }
     : { column: y.column, label: y.label || y.column };
+}
+
+function isTimeColumnType(t: ArtifactColumn["type"] | undefined): boolean {
+  return t === "date" || t === "zoned_datetime";
+}
+
+function parseTimeMs(raw: CellValue | undefined, colType?: ArtifactColumn["type"]): number {
+  if (typeof raw !== "string") return Number.NaN;
+  const trimmed = raw.trim();
+  if (trimmed === "") return Number.NaN;
+  if (colType === "date" || /^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const dt = new Date(`${trimmed.slice(0, 10)}T00:00:00`);
+    return dt.getTime();
+  }
+  return Date.parse(trimmed);
+}
+
+function hasInlineUnit(col: ArtifactColumn | undefined): boolean {
+  return col?.unit === "CNY" || col?.unit === "%" || col?.unit === "min";
 }
 
 function DonutBlockView({
@@ -55,24 +81,27 @@ function DonutBlockView({
   const sep = locale === "en" ? ": " : "：";
 
   const { items, total } = useMemo(() => {
-    const sorted = [...rows]
-      .map((r) => ({
-        name: String(r[block.x] ?? s.untitled),
-        value: Math.max(0, Number(r[ySpec.column] ?? 0)),
-      }))
-      .filter((x) => Number.isFinite(x.value))
-      .sort((a, b) => b.value - a.value);
+    const valid: Array<{ name: string; value: number }> = [];
+    for (const r of rows) {
+      const raw = r[ySpec.column];
+      if (raw === null || raw === undefined) continue;
+      if (typeof raw === "string" && raw.trim() === "") continue;
+      const num = Number(raw);
+      if (!Number.isFinite(num) || num < 0) continue;
+      valid.push({ name: String(r[block.x] ?? s.untitled), value: num });
+    }
+    valid.sort((a, b) => b.value - a.value);
 
-    const top = sorted.slice(0, 6).map((x, idx) => ({
+    const top = valid.slice(0, 6).map((x, idx) => ({
       ...x,
       key: `${x.name}:${idx}`,
       color: paletteColor(mode, idx),
     }));
-    if (sorted.length > 6) {
+    if (valid.length > 6) {
       top.push({
         key: "__other__",
-        name: s.otherN(sorted.length - 6),
-        value: sorted.slice(6).reduce((sum, x) => sum + x.value, 0),
+        name: s.otherN(valid.length - 6),
+        value: valid.slice(6).reduce((sum, x) => sum + x.value, 0),
         color: otherColor(mode),
       });
     }
@@ -80,7 +109,7 @@ function DonutBlockView({
   }, [rows, block.x, ySpec.column, mode, s]);
 
   useLayoutEffect(() => {
-    if (truncated) return;
+    if (truncated || items.length === 0) return;
     const el = ref.current;
     if (el === null) return;
     const themeName = `ss-editorial-${mode}`;
@@ -94,10 +123,10 @@ function DonutBlockView({
       if (chartRef.current === chart) chartRef.current = null;
       chart.dispose();
     };
-  }, [mode, truncated]);
+  }, [mode, truncated, items.length]);
 
   useLayoutEffect(() => {
-    if (truncated) return;
+    if (truncated || items.length === 0) return;
     const chart = chartRef.current;
     if (chart === null) return;
     chart.setOption(
@@ -109,7 +138,8 @@ function DonutBlockView({
           formatter: (p: { name?: string; value?: unknown; percent?: number }) => {
             const pct = Math.round(p.percent ?? 0);
             const numVal = typeof p.value === "number" || typeof p.value === "string" ? p.value : 0;
-            return `${p.name ?? ""}${sep}${formatValue(numVal, valMeta, { compact: false, locale })} (${pct}%)`;
+            const formatted = formatValue(numVal, valMeta, { compact: false, locale });
+            return escapeRichText(`${p.name ?? ""}${sep}${formatted} (${pct}%)`);
           },
         },
         series: [
@@ -135,6 +165,10 @@ function DonutBlockView({
 
   if (truncated) {
     return <div className="ss-empty-compact">{s.donutTruncated}</div>;
+  }
+
+  if (items.length === 0) {
+    return <div className="ss-empty-compact">{s.noRecords}</div>;
   }
 
   return (
@@ -166,191 +200,6 @@ function DonutBlockView({
         })}
       </div>
     </div>
-  );
-}
-
-interface HbarEntry {
-  readonly key: string;
-  readonly label: string;
-  readonly value: number;
-  readonly highlighted: boolean;
-  readonly isOther: boolean;
-}
-
-function HbarBlockView({
-  block,
-  rows,
-  colMap,
-  mode,
-  locale,
-}: {
-  readonly block: ChartBlockType;
-  readonly rows: readonly QueryRow[];
-  readonly colMap: ReadonlyMap<string, ArtifactColumn>;
-  readonly mode: ThemeMode;
-  readonly locale: ViewerLocale;
-}) {
-  const s = getStrings(locale);
-  const firstY = block.y[0];
-  const ySpec = firstY !== undefined ? normalizeYSpec(firstY) : { column: "", label: "" };
-  const yKey = ySpec.column;
-  const valMeta = colMap.get(yKey);
-  const highlightCol = block.highlight_column;
-  const sep = locale === "en" ? ": " : "：";
-
-  const entries = useMemo(() => {
-    const sorted = [...rows].sort((a, b) => Number(b[yKey] ?? 0) - Number(a[yKey] ?? 0));
-    const seen = new Map<string, number>();
-    const makeKey = (label: string, suffix: string) => {
-      const base = `${label}:${suffix}`;
-      const n = (seen.get(base) ?? 0) + 1;
-      seen.set(base, n);
-      return `${base}:${n}`;
-    };
-    const capped: HbarEntry[] = sorted.slice(0, 6).map((r) => {
-      const label = String(r[block.x] ?? s.untitled);
-      return {
-        key: makeKey(label, "row"),
-        label,
-        value: Math.max(0, Number(r[yKey] ?? 0)),
-        highlighted: highlightCol !== undefined && Boolean(r[highlightCol]),
-        isOther: false,
-      };
-    });
-    if (sorted.length > 6) {
-      const label = s.otherN(sorted.length - 6);
-      capped.push({
-        key: makeKey(label, "other"),
-        label,
-        value: sorted.slice(6).reduce((sum, r) => sum + Math.max(0, Number(r[yKey] ?? 0)), 0),
-        highlighted: false,
-        isOther: true,
-      });
-    }
-    return capped;
-  }, [rows, block.x, yKey, highlightCol, s]);
-
-  const maxVal = Math.max(1, ...entries.map((e) => (Number.isFinite(e.value) ? e.value : 0)));
-  const hlColor = highlightColor(mode);
-  const mutedOther = otherColor(mode);
-
-  return (
-    <div className="ss-hbar-list">
-      {entries.map((entry, idx) => {
-        const pct = Math.max(3, Math.min(100, Math.round((entry.value / maxVal) * 100)));
-        const fillColor = entry.highlighted
-          ? hlColor
-          : entry.isOther
-            ? mutedOther
-            : rankedBarColor(mode, idx);
-        const valText = formatValue(entry.value, valMeta, { compact: false, locale });
-        return (
-          <div key={entry.key} className="ss-hbar-row" title={`${entry.label}${sep}${valText}`}>
-            <div className="ss-hbar-meta">
-              <span className="ss-hbar-name">{entry.label}</span>
-              <span
-                className={`ss-hbar-val num ${entry.highlighted ? "is-highlight" : ""} ${entry.isOther ? "is-other" : ""}`}
-              >
-                {valText}
-              </span>
-            </div>
-            <div className="ss-hbar-track">
-              <div className="ss-hbar-fill" style={{ width: `${pct}%`, background: fillColor }} />
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-export function FunnelBlockView({
-  block,
-  rows,
-  colMap,
-  mode,
-  locale,
-}: {
-  readonly block: FunnelBlockType;
-  readonly rows: readonly QueryRow[];
-  readonly colMap: ReadonlyMap<string, ArtifactColumn>;
-  readonly mode: ThemeMode;
-  readonly locale: ViewerLocale;
-}) {
-  const valMeta = colMap.get(block.value_column);
-  const nums = rows.map((r) => Number(r[block.value_column] ?? 0));
-  const maxVal = Math.max(1, ...nums.filter((n) => Number.isFinite(n) && n > 0));
-  const sep = locale === "en" ? ": " : "：";
-
-  return (
-    <div className="ss-funnel">
-      {rows.map((r, i) => {
-        const name = String(r[block.stage_column] ?? "");
-        const realVal = Number(r[block.value_column] ?? 0);
-        const isZero = !Number.isFinite(realVal) || realVal <= 0;
-        const valText = formatValue(realVal, valMeta, { compact: false, locale });
-
-        if (isZero) {
-          return (
-            <div key={rowKey(r)} className="ss-funnel-zero-wrap" title={`${name}${sep}${valText}`}>
-              <span className="ss-funnel-zero-bar" />
-              <span className="ss-funnel-zero-lbl num">
-                {name} · {valText}
-              </span>
-              <span className="ss-funnel-zero-bar" />
-            </div>
-          );
-        }
-
-        const pct = Math.max(28, Math.round((realVal / maxVal) * 100));
-        const color = paletteColor(mode, i);
-        return (
-          <div key={rowKey(r)} className="ss-funnel-row" title={`${name}${sep}${valText}`}>
-            <div className="ss-funnel-bar num" style={{ width: `${pct}%`, background: color }}>
-              <span>{name}</span>
-              <span className="ss-funnel-val">{valText}</span>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-export function ChartBlockView({
-  block,
-  rows,
-  colMap,
-  truncated,
-  mode,
-  locale,
-}: {
-  readonly block: ChartBlockType;
-  readonly rows: readonly QueryRow[];
-  readonly colMap: ReadonlyMap<string, ArtifactColumn>;
-  readonly truncated: boolean;
-  readonly mode: ThemeMode;
-  readonly locale: ViewerLocale;
-}) {
-  if (block.kind === "donut") {
-    return (
-      <DonutBlockView
-        block={block}
-        rows={rows}
-        colMap={colMap}
-        truncated={truncated}
-        mode={mode}
-        locale={locale}
-      />
-    );
-  }
-
-  if (block.kind === "hbar") {
-    return <HbarBlockView block={block} rows={rows} colMap={colMap} mode={mode} locale={locale} />;
-  }
-
-  return (
-    <CartesianChartBox block={block} rows={rows} colMap={colMap} mode={mode} locale={locale} />
   );
 }
 
@@ -417,61 +266,278 @@ function CartesianChartBox({
     const kind = block.kind;
     const ySpecs = block.y.map(normalizeYSpec);
     const primaryCol = ySpecs[0]?.column ?? "";
-    const primaryUnit = primaryCol !== "" ? (colMap.get(primaryCol)?.unit ?? "") : "";
+    const primaryColMeta = primaryCol !== "" ? colMap.get(primaryCol) : undefined;
+    const primaryUnit = primaryColMeta?.unit ?? "";
+    const xMeta = colMap.get(block.x);
     const highlightCol = block.highlight_column;
+    const sep = locale === "en" ? ": " : "：";
+
+    const bandFill = mode === "dark" ? "rgba(111,183,157,0.12)" : "rgba(82,139,119,0.10)";
+    const bandStroke = mode === "dark" ? "rgba(111,183,157,0.52)" : "rgba(82,139,119,0.48)";
+    const bandLabelColor = mode === "dark" ? "#8E8D88" : "#6B6A66";
+    const resolvedBand = resolveBand(block.band, rows);
+
+    const constantMarkArea =
+      resolvedBand.kind === "constant"
+        ? {
+            silent: true,
+            itemStyle: { color: bandFill },
+            label: {
+              show: resolvedBand.label !== "",
+              position: "insideTopRight",
+              fontSize: 10.5,
+              color: bandLabelColor,
+              formatter: () => escapeRichText(resolvedBand.label),
+            },
+            data: [
+              [
+                {
+                  ...(resolvedBand.from !== undefined ? { yAxis: resolvedBand.from } : {}),
+                  name: escapeRichText(resolvedBand.label),
+                },
+                {
+                  ...(resolvedBand.to !== undefined ? { yAxis: resolvedBand.to } : {}),
+                },
+              ],
+            ],
+          }
+        : undefined;
+
+    const hasLegend = ySpecs.length > 1;
+    const legendConfig = hasLegend
+      ? {
+          show: true,
+          type: "plain",
+          top: 0,
+          ...(narrow ? { left: 0, itemGap: 10 } : { right: 0 }),
+          data: ySpecs.map((ys) => ys.label),
+          formatter: (name: string) => escapeRichText(name),
+        }
+      : { show: false };
 
     let option: Record<string, unknown> = {};
 
     if (kind === "scatter") {
-      const maxY = Math.max(
-        0,
-        ...rows.map((r) => Math.abs(Number(r[primaryCol] ?? 0))).filter((n) => Number.isFinite(n)),
-      );
+      const isTimeX =
+        isTimeColumnType(xMeta?.type) ||
+        (xMeta === undefined &&
+          rows.some((r) => {
+            const rawX = r[block.x];
+            return typeof rawX === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawX);
+          }));
+      const includeYear =
+        isTimeX &&
+        hasCrossYearDates(
+          rows.map((r) => r[block.x]),
+          xMeta?.type,
+        );
+
+      const allYNums: number[] = [...resolvedBand.rangeNums];
+      const allXNums: number[] = [];
+      for (const r of rows) {
+        const rawX = r[block.x];
+        if (!isTimeX && rawX !== null && rawX !== undefined) {
+          const xn = Number(rawX);
+          if (Number.isFinite(xn)) allXNums.push(Math.abs(xn));
+        }
+        for (const ys of ySpecs) {
+          const rawY = r[ys.column];
+          if (rawY !== null && rawY !== undefined && rawY !== "") {
+            const yn = Number(rawY);
+            if (Number.isFinite(yn)) allYNums.push(Math.abs(yn));
+          }
+        }
+      }
+
+      const maxY = Math.max(0, ...allYNums);
+      const maxX = Math.max(0, ...allXNums);
+      const yAxisFmt = makeValueAxisFormatter(maxY, primaryColMeta, locale);
+      const xAxisNumFmt = makeValueAxisFormatter(maxX, xMeta, locale);
+
+      const scatterSeries: Record<string, unknown>[] = ySpecs.map((ys, idx) => {
+        const color = paletteColor(mode, idx);
+        const points: Record<string, unknown>[] = [];
+        for (const r of rows) {
+          const rawX = r[block.x] ?? null;
+          const rawY = r[ys.column] ?? null;
+          if (rawX === null || rawY === null) continue;
+          const xCoord = isTimeX ? parseTimeMs(rawX, xMeta?.type) : Number(rawX);
+          const yNum = Number(rawY);
+          if (!Number.isFinite(xCoord) || !Number.isFinite(yNum)) continue;
+          points.push({
+            value: [xCoord, yNum],
+            rawX,
+            rawY,
+            ...(highlightCol !== undefined && idx === 0 && r[highlightCol]
+              ? { itemStyle: { color: hlColor } }
+              : {}),
+          });
+        }
+        return {
+          name: ys.label,
+          type: "scatter",
+          symbolSize: 8,
+          itemStyle: { color },
+          ...(idx === 0 && constantMarkArea !== undefined ? { markArea: constantMarkArea } : {}),
+          data: points,
+        };
+      });
+
+      // Per-row varying column band on scatter (boundary line + one-sided area fill when applicable).
+      if (resolvedBand.kind === "varying") {
+        const buildScatterBandLine = (
+          name: string,
+          vals: ReadonlyArray<number | null>,
+          origin?: "start" | "end",
+          showLabel = false,
+        ) => {
+          const pts: Array<[number, number] | null> = [];
+          for (let i = 0; i < rows.length; i++) {
+            const r = rows[i];
+            const yVal = vals[i];
+            if (r === undefined || yVal === null || yVal === undefined) {
+              pts.push(null);
+              continue;
+            }
+            const rawX = r[block.x] ?? null;
+            const xCoord = isTimeX ? parseTimeMs(rawX, xMeta?.type) : Number(rawX);
+            if (!Number.isFinite(xCoord)) {
+              pts.push(null);
+              continue;
+            }
+            pts.push([xCoord, yVal]);
+          }
+          return {
+            name,
+            type: "line",
+            silent: true,
+            symbol: "none",
+            connectNulls: false,
+            tooltip: { show: false },
+            lineStyle: { width: 1, type: "dashed", color: bandStroke },
+            ...(origin !== undefined ? { areaStyle: { color: bandFill, origin } } : {}),
+            ...(showLabel && resolvedBand.label !== ""
+              ? {
+                  endLabel: {
+                    show: true,
+                    color: bandLabelColor,
+                    fontSize: 10.5,
+                    formatter: () => escapeRichText(resolvedBand.label),
+                  },
+                }
+              : {}),
+            data: pts,
+          };
+        };
+
+        if (resolvedBand.hasFrom && !resolvedBand.hasTo) {
+          scatterSeries.push(
+            buildScatterBandLine("__ss_band_from__", resolvedBand.fromValues, "end", true),
+          );
+        } else if (!resolvedBand.hasFrom && resolvedBand.hasTo) {
+          scatterSeries.push(
+            buildScatterBandLine("__ss_band_to__", resolvedBand.toValues, "start", true),
+          );
+        } else {
+          scatterSeries.push(
+            buildScatterBandLine("__ss_band_from__", resolvedBand.fromValues, undefined, false),
+          );
+          scatterSeries.push(
+            buildScatterBandLine("__ss_band_to__", resolvedBand.toValues, undefined, true),
+          );
+        }
+      }
+
       option = {
         animation: false,
-        tooltip: { trigger: "item", renderMode: "richText" },
-        xAxis: { type: "value", scale: true, name: colMap.get(block.x)?.unit ?? "" },
+        legend: legendConfig,
+        grid: {
+          top: hasLegend ? (narrow ? 54 : 38) : 28,
+          right: 14,
+          bottom: 24,
+          left: 6,
+          containLabel: true,
+        },
+        tooltip: {
+          trigger: "item",
+          renderMode: "richText",
+          formatter: (p: unknown) => {
+            const item = p as {
+              seriesIndex?: number;
+              data?: { rawX?: CellValue; rawY?: CellValue };
+            };
+            const ys = ySpecs[item.seriesIndex ?? 0];
+            if (ys === undefined || item.data === undefined) return "";
+            const yMeta = colMap.get(ys.column);
+            const xText = formatValue(item.data.rawX ?? null, xMeta, {
+              compact: false,
+              locale,
+              includeYear,
+            });
+            const yText = formatValue(item.data.rawY ?? null, yMeta, {
+              compact: false,
+              locale,
+            });
+            const labelPrefix = ySpecs.length > 1 ? `${ys.label}${sep}` : "";
+            return escapeRichText(`${xText}\n${labelPrefix}${yText}`);
+          },
+        },
+        xAxis: isTimeX
+          ? {
+              type: "time",
+              scale: true,
+              axisLabel: {
+                hideOverlap: true,
+                margin: 10,
+                formatter: (v: number) =>
+                  escapeRichText(
+                    formatAxisTimestamp(v, xMeta?.type ?? "date", locale, includeYear),
+                  ),
+              },
+            }
+          : {
+              type: "value",
+              scale: true,
+              name: hasInlineUnit(xMeta) ? "" : escapeRichText(xMeta?.unit ?? ""),
+              axisLabel: {
+                hideOverlap: true,
+                margin: 10,
+                formatter: (v: number) => escapeRichText(xAxisNumFmt(v)),
+              },
+            },
         yAxis: {
           type: "value",
           scale: true,
-          name: primaryUnit,
-          axisLabel: { formatter: makeAxisFormatter(maxY, locale) },
+          name: hasInlineUnit(primaryColMeta) ? "" : escapeRichText(primaryUnit),
+          nameTextStyle: { align: "left", padding: [0, 0, 6, 0] },
+          axisLabel: { formatter: (v: number) => escapeRichText(yAxisFmt(v)) },
         },
-        series: [
-          {
-            type: "scatter",
-            symbolSize: 8,
-            data: rows
-              .filter((r) => r[block.x] !== null && r[primaryCol] !== null)
-              .map((r) => ({
-                value: [Number(r[block.x]), Number(r[primaryCol])],
-                ...(highlightCol !== undefined && r[highlightCol]
-                  ? { itemStyle: { color: hlColor } }
-                  : {}),
-              })),
-          },
-        ],
+        series: scatterSeries,
       };
     } else {
       const isLineOrArea = kind === "line" || kind === "area";
+      const isTimeX =
+        isTimeColumnType(xMeta?.type) ||
+        (xMeta === undefined &&
+          rows.length > 0 &&
+          rows.every((r) => {
+            const rawX = r[block.x];
+            return typeof rawX === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawX);
+          }));
+      const includeYear =
+        isTimeX &&
+        hasCrossYearDates(
+          rows.map((r) => r[block.x]),
+          xMeta?.type,
+        );
+
       const xLabels = rows.map((r) => {
         const raw = r[block.x];
-        if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw.slice(5);
-        return String(raw ?? "");
+        if (isTimeX) {
+          return formatAxisDate(raw, xMeta?.type, locale, includeYear);
+        }
+        return formatValue(raw, xMeta, { compact: true, locale, includeYear });
       });
-
-      const bandFrom =
-        block.band?.from_value !== undefined
-          ? Number(block.band.from_value)
-          : block.band?.from_column !== undefined && rows[0]?.[block.band.from_column] != null
-            ? Number(rows[0][block.band.from_column])
-            : undefined;
-      const bandTo =
-        block.band?.to_value !== undefined
-          ? Number(block.band.to_value)
-          : block.band?.to_column !== undefined && rows[0]?.[block.band.to_column] != null
-            ? Number(rows[0][block.band.to_column])
-            : undefined;
 
       const allNums: number[] = [];
       let maxStackedOrSingle = 0;
@@ -479,7 +545,7 @@ function CartesianChartBox({
         let stackSum = 0;
         for (const ys of ySpecs) {
           const v = r[ys.column];
-          if (v !== null && v !== undefined && !Number.isNaN(Number(v))) {
+          if (v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v))) {
             const num = Number(v);
             allNums.push(num);
             if (kind === "stacked_bar") stackSum += Math.max(0, num);
@@ -488,12 +554,13 @@ function CartesianChartBox({
         }
         if (kind === "stacked_bar") maxStackedOrSingle = Math.max(maxStackedOrSingle, stackSum);
       }
+      for (const bn of resolvedBand.rangeNums) {
+        maxStackedOrSingle = Math.max(maxStackedOrSingle, Math.abs(bn));
+      }
 
       let niceY: { min: number; max: number; interval: number } | null = null;
       if (isLineOrArea) {
-        const rangeNums = [...allNums];
-        if (bandFrom !== undefined && !Number.isNaN(bandFrom)) rangeNums.push(bandFrom);
-        if (bandTo !== undefined && !Number.isNaN(bandTo)) rangeNums.push(bandTo);
+        const rangeNums = [...allNums, ...resolvedBand.rangeNums];
         if (rangeNums.length > 0) {
           niceY = computeNiceYAxis(Math.min(...rangeNums), Math.max(...rangeNums));
         }
@@ -503,42 +570,217 @@ function CartesianChartBox({
         maxStackedOrSingle,
         niceY !== null ? Math.max(Math.abs(niceY.max), Math.abs(niceY.min)) : 0,
       );
-      const axisFormatter = makeAxisFormatter(axisMax, locale);
+      const yAxisFmt = makeValueAxisFormatter(axisMax, primaryColMeta, locale);
 
-      const markArea =
-        bandFrom !== undefined &&
-        bandTo !== undefined &&
-        !Number.isNaN(bandFrom) &&
-        !Number.isNaN(bandTo)
-          ? {
-              silent: true,
-              itemStyle: {
-                color: mode === "dark" ? "rgba(111,183,157,0.12)" : "rgba(82,139,119,0.10)",
-              },
-              label: {
-                show: Boolean(block.band?.label),
-                position: "insideTopRight",
-                fontSize: 10.5,
-              },
-              data: [[{ yAxis: bandFrom, name: block.band?.label ?? "" }, { yAxis: bandTo }]],
-            }
-          : undefined;
-
-      const hasLegend = ySpecs.length > 1;
-      const isDateSeries =
-        xLabels.length > 0 &&
-        xLabels.every((lbl) => /^\d{2}-\d{2}/.test(lbl) || /^\d{4}-\d{2}/.test(lbl));
-      const forceAllCats = !isDateSeries && xLabels.length > 0 && xLabels.length <= 7;
+      const forceAllCats = !isTimeX && xLabels.length > 0 && xLabels.length <= 7;
       const showDots = isLineOrArea && rows.length <= 60;
+
+      const dataSeries: Record<string, unknown>[] = ySpecs.map((ys, idx) => {
+        const seriesColor = paletteColor(mode, idx);
+        return {
+          name: ys.label,
+          type: isLineOrArea ? "line" : "bar",
+          ...(kind === "stacked_bar" ? { stack: "total" } : {}),
+          connectNulls: false,
+          ...(isLineOrArea
+            ? {
+                smooth: 0.18,
+                symbol: "circle",
+                showSymbol: showDots,
+                showAllSymbol: showDots,
+                symbolSize: 5,
+                lineStyle: { width: 2, color: seriesColor },
+              }
+            : { barMaxWidth: 28 }),
+          // Only `area` draws a gradient fill; single-series `line` stays a crisp unshaded line.
+          ...(kind === "area" ? { areaStyle: { color: makeAreaGradient(seriesColor, mode) } } : {}),
+          itemStyle: !isLineOrArea
+            ? {
+                borderRadius: kind === "stacked_bar" ? [2, 2, 0, 0] : [4, 4, 0, 0],
+                color: seriesColor,
+              }
+            : {
+                color: surfaceBg,
+                borderColor: seriesColor,
+                borderWidth: 1.8,
+              },
+          ...(idx === 0 && constantMarkArea !== undefined ? { markArea: constantMarkArea } : {}),
+          data: rows.map((r) => {
+            const raw = r[ys.column];
+            if (raw === null || raw === undefined || raw === "") return null;
+            const val = Number(raw);
+            if (!Number.isFinite(val)) return null;
+            if (highlightCol !== undefined && idx === 0 && r[highlightCol]) {
+              return {
+                value: val,
+                ...(isLineOrArea ? { symbol: "circle", symbolSize: 8 } : {}),
+                itemStyle: isLineOrArea
+                  ? { color: hlColor, borderColor: surfaceBg, borderWidth: 1.5 }
+                  : { color: hlColor },
+              };
+            }
+            return val;
+          }),
+        };
+      });
+
+      // Per-row varying column-based reference band.
+      const bandSeries: Record<string, unknown>[] = [];
+      if (resolvedBand.kind === "varying") {
+        const bandEndLabel =
+          resolvedBand.label !== ""
+            ? {
+                endLabel: {
+                  show: true,
+                  color: bandLabelColor,
+                  fontSize: 10.5,
+                  formatter: () => escapeRichText(resolvedBand.label),
+                },
+              }
+            : {};
+
+        if (resolvedBand.hasFrom && !resolvedBand.hasTo) {
+          bandSeries.push({
+            name: "__ss_band_from__",
+            type: "line",
+            silent: true,
+            symbol: "none",
+            connectNulls: false,
+            z: 1,
+            tooltip: { show: false },
+            lineStyle: { width: 1, type: "dashed", color: bandStroke },
+            areaStyle: { color: bandFill, origin: "end" },
+            ...bandEndLabel,
+            data: resolvedBand.fromValues,
+          });
+        } else if (!resolvedBand.hasFrom && resolvedBand.hasTo) {
+          bandSeries.push({
+            name: "__ss_band_to__",
+            type: "line",
+            silent: true,
+            symbol: "none",
+            connectNulls: false,
+            z: 1,
+            tooltip: { show: false },
+            lineStyle: { width: 1, type: "dashed", color: bandStroke },
+            areaStyle: { color: bandFill, origin: "start" },
+            ...bandEndLabel,
+            data: resolvedBand.toValues,
+          });
+        } else {
+          // Both `from` and `to` vary across rows.
+          let canStack = true;
+          const baseData: (number | null)[] = [];
+          const spanData: (number | null)[] = [];
+          for (let i = 0; i < rows.length; i++) {
+            const f = resolvedBand.fromValues[i] ?? null;
+            const t = resolvedBand.toValues[i] ?? null;
+            if (f === null || t === null) {
+              baseData.push(null);
+              spanData.push(null);
+              continue;
+            }
+            const lo = Math.min(f, t);
+            const hi = Math.max(f, t);
+            if (lo < 0) canStack = false;
+            baseData.push(lo);
+            spanData.push(hi - lo);
+          }
+
+          if (canStack) {
+            bandSeries.push(
+              {
+                name: "__ss_band_base__",
+                type: "line",
+                stack: "__ss_band__",
+                silent: true,
+                symbol: "none",
+                connectNulls: false,
+                z: 1,
+                tooltip: { show: false },
+                lineStyle: { width: 1, type: "dashed", color: bandStroke },
+                data: baseData,
+              },
+              {
+                name: "__ss_band_span__",
+                type: "line",
+                stack: "__ss_band__",
+                silent: true,
+                symbol: "none",
+                connectNulls: false,
+                z: 1,
+                tooltip: { show: false },
+                lineStyle: { width: 1, type: "dashed", color: bandStroke },
+                areaStyle: { color: bandFill },
+                ...bandEndLabel,
+                data: spanData,
+              },
+            );
+          } else {
+            bandSeries.push(
+              {
+                name: "__ss_band_from__",
+                type: "line",
+                silent: true,
+                symbol: "none",
+                connectNulls: false,
+                z: 1,
+                tooltip: { show: false },
+                lineStyle: { width: 1, type: "dashed", color: bandStroke },
+                data: resolvedBand.fromValues,
+              },
+              {
+                name: "__ss_band_to__",
+                type: "line",
+                silent: true,
+                symbol: "none",
+                connectNulls: false,
+                z: 1,
+                tooltip: { show: false },
+                lineStyle: { width: 1, type: "dashed", color: bandStroke },
+                ...bandEndLabel,
+                data: resolvedBand.toValues,
+              },
+            );
+          }
+        }
+      }
 
       option = {
         animation: false,
-        tooltip: { trigger: "axis", renderMode: "richText" },
-        legend: hasLegend
-          ? narrow
-            ? { show: true, type: "plain", top: 0, left: 0, itemGap: 10 }
-            : { show: true, type: "plain", top: 0, right: 0 }
-          : { show: false },
+        tooltip: {
+          trigger: "axis",
+          renderMode: "richText",
+          formatter: (params: unknown) => {
+            const list = Array.isArray(params) ? params : [params];
+            const first = list.find(
+              (it) =>
+                typeof it === "object" &&
+                it !== null &&
+                typeof (it as { seriesName?: unknown }).seriesName === "string" &&
+                !(it as { seriesName: string }).seriesName.startsWith("__ss_band_"),
+            ) as { dataIndex?: number } | undefined;
+            const idx = first?.dataIndex;
+            if (idx === undefined) return "";
+            const row = rows[idx];
+            if (row === undefined) return "";
+            const header = formatValue(row[block.x], xMeta, {
+              compact: false,
+              locale,
+              includeYear,
+            });
+            const lines: string[] = [escapeRichText(header)];
+            for (const ys of ySpecs) {
+              const valText = formatValue(row[ys.column], colMap.get(ys.column), {
+                compact: false,
+                locale,
+              });
+              lines.push(escapeRichText(`${ys.label}${sep}${valText}`));
+            }
+            return lines.join("\n");
+          },
+        },
+        legend: legendConfig,
         grid: {
           top: hasLegend ? (narrow ? 54 : 38) : 28,
           right: 12,
@@ -556,9 +798,13 @@ function CartesianChartBox({
                 margin: 10,
                 lineHeight: 14,
                 formatter: (v: string) =>
-                  narrow && v.length > 3 ? `${v.slice(0, 3)}\n${v.slice(3)}` : v,
+                  escapeRichText(narrow && v.length > 3 ? `${v.slice(0, 3)}\n${v.slice(3)}` : v),
               }
-            : { hideOverlap: true, margin: 10 },
+            : {
+                hideOverlap: true,
+                margin: 10,
+                formatter: (v: string) => escapeRichText(v),
+              },
         },
         yAxis: {
           type: "value",
@@ -566,58 +812,11 @@ function CartesianChartBox({
           ...(niceY !== null
             ? { min: niceY.min, max: niceY.max, interval: niceY.interval }
             : { splitNumber: 4 }),
-          name: primaryUnit,
+          name: hasInlineUnit(primaryColMeta) ? "" : escapeRichText(primaryUnit),
           nameTextStyle: { align: "left", padding: [0, 0, 6, 0] },
-          axisLabel: { formatter: axisFormatter },
+          axisLabel: { formatter: (v: number) => escapeRichText(yAxisFmt(v)) },
         },
-        series: ySpecs.map((ys, idx) => {
-          const seriesColor = paletteColor(mode, idx);
-          return {
-            name: ys.label,
-            type: isLineOrArea ? "line" : "bar",
-            ...(kind === "stacked_bar" ? { stack: "total" } : {}),
-            connectNulls: false,
-            ...(isLineOrArea
-              ? {
-                  smooth: 0.18,
-                  symbol: "circle",
-                  showSymbol: showDots,
-                  showAllSymbol: showDots,
-                  symbolSize: 5,
-                  lineStyle: { width: 2, color: seriesColor },
-                }
-              : { barMaxWidth: 28 }),
-            ...(kind === "area" || (kind === "line" && ySpecs.length === 1)
-              ? { areaStyle: { color: makeAreaGradient(seriesColor, mode) } }
-              : {}),
-            itemStyle: !isLineOrArea
-              ? {
-                  borderRadius: kind === "stacked_bar" ? [2, 2, 0, 0] : [4, 4, 0, 0],
-                  color: seriesColor,
-                }
-              : {
-                  color: surfaceBg,
-                  borderColor: seriesColor,
-                  borderWidth: 1.8,
-                },
-            ...(idx === 0 && markArea !== undefined ? { markArea } : {}),
-            data: rows.map((r) => {
-              const raw = r[ys.column];
-              if (raw === null || raw === undefined) return null;
-              const val = Number(raw);
-              if (highlightCol !== undefined && idx === 0 && r[highlightCol]) {
-                return {
-                  value: val,
-                  ...(isLineOrArea ? { symbol: "circle", symbolSize: 8 } : {}),
-                  itemStyle: isLineOrArea
-                    ? { color: hlColor, borderColor: surfaceBg, borderWidth: 1.5 }
-                    : { color: hlColor },
-                };
-              }
-              return val;
-            }),
-          };
-        }),
+        series: [...bandSeries, ...dataSeries],
       };
     }
 
@@ -626,4 +825,36 @@ function CartesianChartBox({
 
   const minHeight = isNarrow && block.y.length > 1 ? 255 : 228;
   return <div ref={ref} className="ss-chart-box" style={{ minHeight }} />;
+}
+
+export default function EChartsBlockView({
+  block,
+  rows,
+  colMap,
+  truncated,
+  mode,
+  locale,
+}: {
+  readonly block: ChartBlockType;
+  readonly rows: readonly QueryRow[];
+  readonly colMap: ReadonlyMap<string, ArtifactColumn>;
+  readonly truncated: boolean;
+  readonly mode: ThemeMode;
+  readonly locale: ViewerLocale;
+}) {
+  if (block.kind === "donut") {
+    return (
+      <DonutBlockView
+        block={block}
+        rows={rows}
+        colMap={colMap}
+        truncated={truncated}
+        mode={mode}
+        locale={locale}
+      />
+    );
+  }
+  return (
+    <CartesianChartBox block={block} rows={rows} colMap={colMap} mode={mode} locale={locale} />
+  );
 }

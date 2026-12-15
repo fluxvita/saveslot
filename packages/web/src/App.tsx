@@ -6,7 +6,7 @@
 // in local and server PKCE modes, and manages session expiry, logout, theme, and locale.
 
 import { useCallback, useEffect, useState } from "react";
-import type { ThemeMode } from "./blocks/echarts-setup.ts";
+import type { ThemeMode } from "./blocks/chart-theme.ts";
 import { type BootState, boot } from "./boot.ts";
 import { type WebClient, WebError } from "./client.ts";
 import { ArtifactDetailPage } from "./components/ArtifactDetailPage.tsx";
@@ -99,6 +99,7 @@ export function App({
   const [locale, setLocale] = useState<ViewerLocale>(loadInitialLocale);
   const [breadcrumbTitle, setBreadcrumbTitle] = useState<string | undefined>(undefined);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -169,6 +170,7 @@ export function App({
   const handleSignOut = useCallback(async () => {
     if (signingOut) return;
     setSigningOut(true);
+    setSignOutError(null);
     try {
       await client.logout();
       const outcome = await boot(client, browserBootPlace());
@@ -177,7 +179,8 @@ export function App({
       if (err instanceof WebError && err.status === 401) {
         setState({ kind: "signed_out", login: err.login });
       } else {
-        setState({ kind: "signed_out", login: "/oauth/web" });
+        // Keep the current active session intact and surface the error instead of faking signed_out.
+        setSignOutError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
       }
     } finally {
       setSigningOut(false);
@@ -204,6 +207,19 @@ export function App({
       />
 
       <main className="wv-main">
+        {signOutError !== null && (
+          <div className="wv-banner wv-banner-bad" role="alert">
+            <span>{signOutError}</span>
+            <button
+              type="button"
+              className="wv-btn wv-btn-sm"
+              onClick={() => setSignOutError(null)}
+            >
+              {s.close}
+            </button>
+          </div>
+        )}
+
         {state === undefined && <div className="ss-empty-compact">{s.loading}</div>}
 
         {state?.kind === "signed_out" && isCodeFailure(state.failed) && (

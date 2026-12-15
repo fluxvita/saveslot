@@ -1,36 +1,20 @@
 // Display-only layout editor drawer (`PATCH /web/artifacts/{id}`).
 // Only edits title, description, block order, width, block title/note, and hidden flag.
-// Never sends patch operations on `/queries` or `/params`.
+// Never sends patch operations on `/queries` or `/params`, and falls back to whole-Spec
+// (display part only) if a layout edit would exceed the 50-op JSON Patch limit.
 
-import type { Block as KnownBlock } from "@fluxvita/saveslot-artifact";
 import { useMemo, useState } from "react";
-import { isKnownBlock } from "../blocks/spec-guards.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import {
   type BlockWidth,
-  buildDisplayPatch,
+  buildLayoutUpdate,
   draftFromSpec,
+  extractEditableSpec,
   type SpecLayoutDraft,
 } from "../layout-patch.ts";
 
 const WIDTH_OPTIONS: readonly BlockWidth[] = ["full", "two_thirds", "half", "third"];
-
-function extractEditableSpec(rawSpec: Record<string, unknown>): {
-  title: string;
-  description?: string | undefined;
-  blocks: KnownBlock[];
-} {
-  const title = typeof rawSpec["title"] === "string" ? rawSpec["title"] : "";
-  const description =
-    typeof rawSpec["description"] === "string" ? rawSpec["description"] : undefined;
-  const rawBlocks = Array.isArray(rawSpec["blocks"]) ? rawSpec["blocks"] : [];
-  const blocks: KnownBlock[] = [];
-  for (const b of rawBlocks) {
-    if (isKnownBlock(b)) blocks.push(b);
-  }
-  return { title, description, blocks };
-}
 
 export function LayoutEditorDrawer({
   client,
@@ -61,7 +45,11 @@ export function LayoutEditorDrawer({
   const [error, setError] = useState<string | null>(null);
   const [outdated, setOutdated] = useState(false);
 
-  const patchOps = useMemo(() => buildDisplayPatch(original, draft), [original, draft]);
+  const updatePayload = useMemo(
+    () => buildLayoutUpdate(rawSpec, original, draft),
+    [rawSpec, original, draft],
+  );
+  const hasChanges = updatePayload.kind !== "none";
 
   const moveBlock = (index: number, delta: -1 | 1) => {
     const target = index + delta;
@@ -85,17 +73,26 @@ export function LayoutEditorDrawer({
   };
 
   const handleSave = async () => {
-    if (patchOps.length === 0) return;
+    if (updatePayload.kind === "none") return;
     setSaving(true);
     setError(null);
     setOutdated(false);
     try {
       const trimmedNote = note.trim();
-      const res = await client.updateArtifact(artifactId, {
-        base_rev: baseRev,
-        patch: patchOps,
-        ...(trimmedNote !== "" ? { note: trimmedNote } : {}),
-      });
+      const res = await client.updateArtifact(
+        artifactId,
+        updatePayload.kind === "patch"
+          ? {
+              base_rev: baseRev,
+              patch: updatePayload.patch,
+              ...(trimmedNote !== "" ? { note: trimmedNote } : {}),
+            }
+          : {
+              base_rev: baseRev,
+              spec: updatePayload.spec,
+              ...(trimmedNote !== "" ? { note: trimmedNote } : {}),
+            },
+      );
       onSaved(res.rev);
     } catch (err) {
       if (err instanceof WebError && err.status === 401) {
@@ -273,14 +270,14 @@ export function LayoutEditorDrawer({
         </div>
 
         <div className="wv-drawer-foot">
-          {patchOps.length === 0 && <span className="wv-rev-meta">{s.noLayoutChanges}</span>}
+          {!hasChanges && <span className="wv-rev-meta">{s.noLayoutChanges}</span>}
           <button type="button" className="wv-btn" disabled={saving} onClick={onClose}>
             {s.cancel}
           </button>
           <button
             type="button"
             className="wv-btn wv-btn-primary"
-            disabled={saving || patchOps.length === 0 || draft.title.trim() === ""}
+            disabled={saving || !hasChanges || draft.title.trim() === ""}
             onClick={() => void handleSave()}
           >
             {saving ? s.saving : s.save}

@@ -199,6 +199,7 @@ export interface ViewerStrings {
   staleShort: string;
   basedOn: (qs: string[]) => string;
   truncatedBadge: string;
+  truncatedResponseSize: string;
   donutTruncated: string;
   totalLabel: string;
   untitled: string;
@@ -388,12 +389,13 @@ const STRINGS: Record<ViewerLocale, ViewerStrings> = {
     staleShort: "数据已更新",
     basedOn: (qs) => `依据查询：${qs.join("、")}`,
     truncatedBadge: "已截断",
+    truncatedResponseSize: "结果过大，仅展示部分数据",
     donutTruncated: "数据过多，无法完整显示占比",
     totalLabel: "总计",
     untitled: "未命名",
     otherN: (n) => `其他（${n} 项）`,
     targetPrefix: (val) => `目标 ${val}`,
-    goalOver: (pct) => `超支 ${pct}%`,
+    goalOver: (pct) => `超出 ${pct}%`,
     goalMetPct: (pct) => `达标 ${pct}%`,
     goalMet: "已达标",
     goalGap: (gap) => `还差 ${gap}`,
@@ -576,7 +578,7 @@ const STRINGS: Record<ViewerLocale, ViewerStrings> = {
     deleteConfirmBtn: "Delete permanently",
     deleting: "Deleting…",
 
-    noRecords: "No records",
+    noRecords: "No record yet",
     yes: "Yes",
     no: "No",
     sourceRemoved: "Source removed",
@@ -592,6 +594,7 @@ const STRINGS: Record<ViewerLocale, ViewerStrings> = {
     staleShort: "Data updated",
     basedOn: (qs) => `Based on: ${qs.join(", ")}`,
     truncatedBadge: "Truncated",
+    truncatedResponseSize: "The result is too large; only part of it is shown",
     donutTruncated: "Too many records to show proportions accurately",
     totalLabel: "Total",
     untitled: "Untitled",
@@ -684,16 +687,141 @@ function isSafeFloatString(s: string): boolean {
   return digits.length <= 15;
 }
 
+/**
+ * Converts a date, datetime, or zoned_datetime value into a canonical `YYYY-MM-DD` key
+ * in the local/slot time zone (never blindly slicing a UTC ISO string across midnight).
+ */
+export function toLocalDateKey(
+  raw: string | number | boolean | null | undefined,
+  colType?: ArtifactColumn["type"],
+  timeZone?: string,
+): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  // Zoned datetime with explicit numeric offset and no explicit target time zone keeps its zone date.
+  if (
+    timeZone === undefined &&
+    colType === "zoned_datetime" &&
+    /^(\d{4}-\d{2}-\d{2})T.*[+-]\d{2}:?\d{2}$/.test(trimmed)
+  ) {
+    return trimmed.slice(0, 10);
+  }
+  const dt = new Date(trimmed);
+  if (Number.isNaN(dt.getTime())) {
+    const m = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+    return m?.[1] ?? null;
+  }
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      ...(timeZone !== undefined ? { timeZone } : {}),
+    }).formatToParts(dt);
+    const y = parts.find((p) => p.type === "year")?.value;
+    const mo = parts.find((p) => p.type === "month")?.value;
+    const d = parts.find((p) => p.type === "day")?.value;
+    if (y !== undefined && mo !== undefined && d !== undefined) {
+      return `${y}-${mo}-${d}`;
+    }
+  } catch {
+    // Fallback to local Date getters below.
+  }
+  const y = dt.getFullYear();
+  const mo = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${mo}-${d}`;
+}
+
+/** Returns true when a sequence of date/datetime values spans more than one calendar year. */
+export function hasCrossYearDates(
+  values: ReadonlyArray<string | number | boolean | null | undefined>,
+  colType?: ArtifactColumn["type"],
+  timeZone?: string,
+): boolean {
+  const years = new Set<string>();
+  for (const v of values) {
+    const key = toLocalDateKey(v, colType, timeZone);
+    if (key !== null) {
+      years.add(key.slice(0, 4));
+      if (years.size > 1) return true;
+    }
+  }
+  return false;
+}
+
+/** Formats a compact date/datetime label for chart axes, keeping the year when a series crosses years. */
+export function formatAxisDate(
+  raw: string | number | boolean | null | undefined,
+  colType: ArtifactColumn["type"] | undefined,
+  locale: ViewerLocale,
+  includeYear: boolean,
+  timeZone?: string,
+): string {
+  if (raw === null || raw === undefined) return "";
+  const str = String(raw).trim();
+  if (colType === "zoned_datetime" || /^\d{4}-\d{2}-\d{2}T/.test(str)) {
+    const dt = new Date(str);
+    if (!Number.isNaN(dt.getTime())) {
+      try {
+        return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "zh-CN", {
+          ...(includeYear ? { year: "numeric" } : {}),
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+          ...(timeZone !== undefined ? { timeZone } : {}),
+        }).format(dt);
+      } catch {
+        // Fallback below.
+      }
+    }
+  }
+  const dateKey = toLocalDateKey(str, colType, timeZone);
+  if (dateKey !== null) {
+    return includeYear ? dateKey : dateKey.slice(5);
+  }
+  return str;
+}
+
+/** Formats an epoch-ms tick on a time axis (e.g. scatter with date/datetime X). */
+export function formatAxisTimestamp(
+  ms: number,
+  colType: ArtifactColumn["type"] | undefined,
+  locale: ViewerLocale,
+  includeYear: boolean,
+  timeZone?: string,
+): string {
+  if (!Number.isFinite(ms)) return "";
+  const dt = new Date(ms);
+  const isInstant = colType === "zoned_datetime";
+  try {
+    return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "zh-CN", {
+      ...(includeYear ? { year: "numeric" } : {}),
+      month: "short",
+      day: "numeric",
+      ...(isInstant ? { hour: "2-digit", minute: "2-digit", hour12: false } : {}),
+      ...(timeZone !== undefined ? { timeZone } : {}),
+    }).format(dt);
+  } catch {
+    return dt.toISOString().slice(0, 10);
+  }
+}
+
 export function formatValue(
   val: string | number | boolean | null | undefined,
   col?: ArtifactColumn,
-  opts?: { compact?: boolean; locale?: ViewerLocale },
+  opts?: { compact?: boolean; locale?: ViewerLocale; includeYear?: boolean; timeZone?: string },
 ): string {
   const loc = opts?.locale ?? "en";
   const s = STRINGS[loc];
   if (val === null || val === undefined) return s.noRecords;
   if (typeof val === "boolean") return val ? s.yes : s.no;
   const compact = opts?.compact ?? true;
+  const includeYear = opts?.includeYear ?? false;
   const unit = col?.unit;
   const isNumericType =
     col !== undefined &&
@@ -731,11 +859,23 @@ export function formatValue(
 
   if (col?.type === "date" && typeof val === "string" && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
     const parts = val.split("-");
+    const yearStr = parts[0] ?? "";
     const monthNum = Number(parts[1]);
     const dayNum = Number(parts[2]);
-    if (loc === "en") return `${MONTHS_EN[monthNum - 1] ?? parts[1]} ${dayNum}`;
-    return `${monthNum}月${dayNum}日`;
+    if (loc === "en") {
+      const md = `${MONTHS_EN[monthNum - 1] ?? parts[1]} ${dayNum}`;
+      return includeYear ? `${md}, ${yearStr}` : md;
+    }
+    return includeYear ? `${yearStr}年${monthNum}月${dayNum}日` : `${monthNum}月${dayNum}日`;
   }
+
+  if (col?.type === "zoned_datetime" && typeof val === "string" && val.trim() !== "") {
+    return formatInstantShort(val, loc, {
+      includeYear,
+      ...(opts?.timeZone !== undefined ? { timeZone: opts.timeZone } : {}),
+    });
+  }
+
   return String(val);
 }
 
@@ -793,17 +933,24 @@ export function formatValueParts(
   return { main: formatValue(val, col, { locale }) };
 }
 
-export function formatInstantShort(iso: string, locale: ViewerLocale): string {
+export function formatInstantShort(
+  iso: string,
+  locale: ViewerLocale,
+  opts?: { includeYear?: boolean; timeZone?: string },
+): string {
   if (!iso) return "";
+  const includeYear = opts?.includeYear ?? false;
   const dt = new Date(iso);
   if (!Number.isNaN(dt.getTime())) {
     try {
       return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "zh-CN", {
+        ...(includeYear ? { year: "numeric" } : {}),
         month: "short",
         day: "numeric",
         hour: "2-digit",
         minute: "2-digit",
         hour12: false,
+        ...(opts?.timeZone !== undefined ? { timeZone: opts.timeZone } : {}),
       }).format(dt);
     } catch {
       // Fallback below.
@@ -811,10 +958,16 @@ export function formatInstantShort(iso: string, locale: ViewerLocale): string {
   }
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(iso);
   if (m) {
+    const yearStr = m[1] ?? "";
     const monthNum = Number(m[2]);
     const dayNum = Number(m[3]);
-    if (locale === "en") return `${MONTHS_EN[monthNum - 1] ?? m[2]} ${dayNum}, ${m[4]}`;
-    return `${monthNum}月${dayNum}日 ${m[4]}`;
+    if (locale === "en") {
+      const md = `${MONTHS_EN[monthNum - 1] ?? m[2]} ${dayNum}`;
+      return includeYear ? `${md}, ${yearStr}, ${m[4]}` : `${md}, ${m[4]}`;
+    }
+    return includeYear
+      ? `${yearStr}年${monthNum}月${dayNum}日 ${m[4]}`
+      : `${monthNum}月${dayNum}日 ${m[4]}`;
   }
   return iso;
 }
@@ -855,6 +1008,30 @@ export function makeAxisFormatter(maxAbs: number, locale: ViewerLocale): (v: num
     if (Number.isInteger(v)) return `${v}`;
     return trimDecimal(v, 1);
   };
+}
+
+/** Formats numeric axis ticks carrying well-known inline units (CNY, %, min) or compact scaled numbers. */
+export function makeValueAxisFormatter(
+  maxAbs: number,
+  col: ArtifactColumn | undefined,
+  locale: ViewerLocale,
+): (v: number) => string {
+  const unit = col?.unit;
+  const base = makeAxisFormatter(maxAbs, locale);
+  if (unit === "CNY") {
+    return (v) => {
+      if (v === 0) return "¥0";
+      const s = base(Math.abs(v));
+      return v < 0 ? `-¥${s}` : `¥${s}`;
+    };
+  }
+  if (unit === "%") {
+    return (v) => `${base(v)}%`;
+  }
+  if (unit === "min") {
+    return (v) => formatDurationMinutes(v, locale);
+  }
+  return base;
 }
 
 export type MarksSummaryInput = SqlResult["marks_summary"];
