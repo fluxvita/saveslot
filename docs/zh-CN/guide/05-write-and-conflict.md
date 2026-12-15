@@ -10,7 +10,7 @@
 
 > 本章讲完整设计，第一版不做的地方当场标出。操作名与参数名以 [`../spec/04-contract.md`](../spec/04-contract.md) 和 [`../spec/04-contract-types.md`](../spec/04-contract-types.md) 为准。
 >
-> 这一版经 MCP 接入时不收 op 自己的证据段、`evidence_by_field`、`source_ref` 和新建行的临时名 `as`，也不能处理"已标记"事项；这几样经 HTTP 和 CLI 可用。
+> 这一版经 MCP 接入时不收 op 自己的证据段、`evidence_by_field`、`source_ref` 和新建行的临时名 `as`；这几样经 HTTP 和 CLI 可用。
 
 ## 1. 一次写入：Agent 填什么，saveslot 补什么
 

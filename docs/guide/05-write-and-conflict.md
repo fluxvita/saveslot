@@ -10,7 +10,7 @@ The first four sections are the main line, and reading them is enough to underst
 
 > This chapter describes the full design and marks on the spot what the first version does not do. Operation names and parameter names follow [`../spec/04-contract.md`](../spec/04-contract.md) and [`../spec/04-contract-types.md`](../spec/04-contract-types.md).
 >
-> Through MCP this version does not take an op's own evidence segments, `evidence_by_field`, `source_ref`, or `as`, the temporary name of a new row, and cannot decide a flagged item; these are available over HTTP and the CLI.
+> Through MCP this version does not take an op's own evidence segments, `evidence_by_field`, `source_ref`, or `as`, the temporary name of a new row; these are available over HTTP and the CLI.
 
 ## 1. One write: what the agent fills in, what saveslot adds
 
