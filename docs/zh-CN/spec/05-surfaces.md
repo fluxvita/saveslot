@@ -603,7 +603,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `slot_create` | 开始记录一类新事情 | Start keeping records of a new kind of thing |
 | `slot_change` | 调整用户一类记录的结构 | Change how one kind of this user's records is structured |
 | `deletion_apply` | 预览之后删除用户的原话 | Delete what this user said, after a preview |
-| `channel_list` | 查看用户接入了哪些数据来源 | See the data sources this user has connected |
+| `channel_list` | Find connectable and connected data sources | Discover connectable data sources and list connected sources |
 | `channel_tables` | 查看一个数据来源能提供哪些表 | See the tables a connected data source offers |
 
 每个工具都显式给出 `readOnlyHint`、`destructiveHint`、`openWorldHint` 三个值，读工具的 `destructiveHint: false` 也写出来：有的宿主要求每个值都显式。注解照 MCP 的定义填：`destructiveHint: false` 的意思是只做增量的修改，所以会覆盖、更正、撤销或回退当前值的工具一律标 true；saveslot 保留的历史与回退是另一层保护，不靠这个注解表达。注解只是给宿主的提示，不是征得用户同意的开关：什么时候先问用户由 `Effect:` 与 `Precondition:`（第 9 节）和 `instructions` 的规则约束。
@@ -720,7 +720,7 @@ Returns: <要点>
 | `slot_create` | 用户想开始记录一类现有 slot 都不合适的事情时。Not for：给已有的 slot 加表 → `slot_change` | no-confirm；Precondition：用户看过表、字段与单位并同意，或自己挑了模板并在挑的地方看到了它的表，或明说要一个空 slot；Agent 拟的草稿、它自己挑的或推断出的模板、用户只说了名字的模板都不算（4.3「例外」） | 只有范围为全部 slot 的连接能新建；写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot；带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`；返回编译后的各表与 schema 版本，〔有 `record_write`〕写入时带上这个 `sv` |
 | `slot_change` | 新增表或字段、改名、改说明或别名、删表或删字段。Not for：一类新事情 → `slot_create` | no-confirm-or-waits；Precondition：用户看过这次改动并同意 | 交 `slot_definition` 给出的文档，ID 与 `base_version` 原样保留；表还没写过数据时，可以在文档里直接改它的时间类型、键与引用；改一个 slot 要它的每张表都在范围内；等确认的改动作为 `schema_change` 事项，用 `pending_resolve` 确认或拒绝；返回逐项改动，已生效还是在等确认，以及新的 schema 版本；〔P4 起〕每项改动的类别与影响预览，新提交的草稿取代尚未确认的旧草稿 |
 | `deletion_apply` | 执行用户在 `deletion_preview` 里看过的那次删除。Not for：一条记录不再算数 → `record_write` 的 `revoke` | for-good；Precondition：用户看过预览并同意 | 删除去掉这些原话和由它们得出的一切值，其余记录按剩下的来源重算；预览与回执列出仍保留、但不再支撑任何数据的源数据，要一并忘掉就把它们也列入删除；回执给出 24 小时内的撤回方法 |
-| `channel_list` | 用户问接入了哪些数据来源时。Not for：一个来源的表 → `channel_tables` | read | 每个通道连上没有、最近一次同步与是否失败、没连上的去哪里连；不读任何记录 |
+| `channel_list` | Find connectable sources or check which are connected. For the tables of one source, use `channel_tables`. | read | Connection status, last sync and failures when available, and `connect_at` when an unconnected source has a link. Reads no records. |
 | `channel_tables` | 要找一张表加成外部只读表的 `target` 时。Not for：读外部只读表的行 → `record_read` | read | 字段、时间字段、结构版本、`target`、已经指向它的外部只读表（通道的结构比它们新时标出）；〔有 `slot_change`〕每张表带现成的 `target` 与 `link`：一份 `slot_change`、每张表一项，就把整个通道加进一个 slot |
 
 **两道闸要保持比别的句子重**：新建 slot、自动生效的改动与删除，生效之后没有确认这一步，或撤不回。`instructions` 的 R3 是收到 `instructions` 的宿主上的闸；这三个工具描述里的 `Precondition:` 是不交出 `instructions` 的宿主上的闸（对照配置下 5c、5e 把它换成只写事实时多数运行提前提交，保留行为要求时没有，10-evals 第 15.2 节）。改措辞时两处都不能删、不能弱化；`Precondition:` 不换成只陈述事实。他明说要的空 slot 与他自己选了并看到了表的模板，同意已经在他的话或他的选择里，这两处闸都不再另问，其余照旧。
