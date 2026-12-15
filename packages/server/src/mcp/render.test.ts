@@ -2378,3 +2378,110 @@ describe("the Artifact results (05 §6)", () => {
     );
   });
 });
+
+describe("the Artifact results: what the first review found", () => {
+  const base = (ARTIFACT_SAMPLES["artifact-get"] as Sample).result as R;
+  const withQueries = (queries: R): R => ({
+    ...base,
+    evaluation: { ...(base["evaluation"] as R), queries },
+  });
+
+  it("a query skipped by the time budget, or whose slot was removed: said, the rest as usual (04-contract-types §10.4)", () => {
+    const t = renderStrict(
+      "artifact_get",
+      withQueries({
+        daily: { status: "skipped" },
+        gone: { status: "source_removed" },
+      }),
+    );
+    expect(t).toMatch(
+      /\nQuery <untrusted-data-[0-9a-f]{16}>daily<\/untrusted-data-[0-9a-f]{16}>: not run: the evaluation's time ran out/,
+    );
+    expect(t).toMatch(
+      /\nQuery <untrusted-data-[0-9a-f]{16}>gone<\/untrusted-data-[0-9a-f]{16}>: not run: the slot it reads was removed/,
+    );
+    expect(t).toContain("Revisions, newest first:");
+  });
+
+  it("over the budget, a query keeps the most rows that fit, not half of them (05 §3)", () => {
+    const rows = Array.from({ length: 3000 }, (_, i) => [
+      "2026-01-01",
+      `row ${i} ${"x".repeat(20)}`,
+    ]);
+    const r = withQueries({
+      long: { status: "ok", columns: [{ name: "a" }, { name: "b" }], rows },
+    });
+    const out = budgetFor("artifact_get", BUDGET).finish(r);
+    const kept = (((out["evaluation"] as R)["queries"] as R)["long"] as R)["rows"] as unknown[];
+    // One more row does not fit.
+    const more = withQueries({
+      long: {
+        status: "ok",
+        columns: [{ name: "a" }, { name: "b" }],
+        rows: rows.slice(0, kept.length + 1),
+        budget_cut: { shown: kept.length + 1, total: rows.length },
+      },
+    });
+    expect(new TextEncoder().encode(renderStrict("artifact_get", more)).length).toBeGreaterThan(
+      BUDGET,
+    );
+  });
+
+  it("too large with nothing to cut: no way of narrowing MCP does not take (05 §2: no limit)", () => {
+    const spec = {
+      ...(base["spec"] as R),
+      blocks: Array.from({ length: 40 }, (_, i) => ({
+        id: `b${i}`,
+        type: "text",
+        body: "y".repeat(1_990),
+      })),
+    };
+    const big = JSON.parse(JSON.stringify({ ...base, evaluation: undefined, spec }));
+    try {
+      budgetFor("artifact_get", BUDGET).finish(big);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as { detail: R }).detail["narrow_by"]).toEqual([]);
+    }
+    try {
+      budgetFor("artifact_get", BUDGET).finish({ ...big, evaluation: base["evaluation"] });
+      expect.unreachable();
+    } catch (e) {
+      expect((e as { detail: R }).detail["narrow_by"]).toEqual(["evaluate"]);
+    }
+  });
+
+  it("a save's receipt gives its link once", () => {
+    const t = renderStrict(
+      "artifact_create",
+      (ARTIFACT_SAMPLES["artifact-create"] as Sample).result,
+    );
+    expect(t.split("https://saveslot.example/a/").length - 1).toBe(1);
+  });
+
+  it("a schema change's boards: artifact_get named only to a credential that has it", () => {
+    const drafts = JSON.parse(
+      readFileSync(new URL("./schema-drafts.samples.json", import.meta.url), "utf8"),
+    ) as Record<string, { result: R }>;
+    const result = {
+      ...(drafts["schema-draft-change-applied"] as { result: R }).result,
+      affected_artifacts: [{ id: AR, title: "Spending by day" }],
+    };
+    const at = new Date("2026-12-01T10:00:00Z");
+    const without = renderStrict("slot_change", result, at, {
+      scoped: false,
+      schema: true,
+      artifact: false,
+    });
+    const withIt = renderStrict("slot_change", result, at, {
+      scoped: false,
+      schema: true,
+      artifact: true,
+    });
+    expect(without).toMatch(
+      /\nThe current revisions of these boards query the tables or fields this change drops or renames: /,
+    );
+    expect(without).not.toContain("artifact_get");
+    expect(withIt).toContain("artifact_get (check: true)");
+  });
+});
