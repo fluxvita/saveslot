@@ -66,10 +66,10 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | 证据段上的 `level` | **不暴露**，级别只由证据 `kind` 推出 | 级别只在字面命中时参与裁决，覆盖它在 MCP 侧几乎没有作用 |
 | `catalog` 的档，`history`、`sources` 的模式，`pending` 的列表与详情 | **拆成各自的工具**（第 1 节），没有 `level` 与 `mode` 参数：每个工具只收它那个档或模式用得上的参数 | 模式与参数配错是最常见的参数错误。拆开之后，一个参数在它所在的工具里总有意义，`mode_mismatch` 这类错误不再出现 |
 | `catalog`（`list`）的 `include_profiles` | **不暴露**：`slot_list` 不收它；这是上一行"每个工具只收它那一档用得上的参数"的例外 | 它是给客户端首页一次取全各表行数用的；这一版 MCP 工具不加参数，免得每个宿主的工具清单都变长。要不要给 agent，随目录工具下一次的设计再定 |
-| `inputSchema` 的写法 | 所有工具、所有配置用同一种严格的方言：不用 `additionalProperties`、`prefixItems`、类型列表（可空的写成唯一的非空类型，空值在说明里写明）、`oneOf`、`anyOf`、`allOf`、`if`、`not`；对象数组的元素里不再有对象数组；元素可以是任何 JSON 标量的数组（`record_sql` 的 `params`）写成 `items: {}`，字段由工具说明列出的对象数组元素（`where`、`order`、`evidence`、`premises`、`records`）可以只写 `{type: "object"}`，以守住下面的预算。服务端照契约校验参数，不因 schema 写得宽而放松（成对的值仍按对校验） | 有的宿主只接受这样一个子集，收到别的构造就整份拒绝；嵌套的对象数组也会被评为过深。顶层的多选一还有一个问题：有的宿主在调用前按 schema 裁剪参数，把每个分支的 `properties` 当作封闭的，删掉分支里没列的参数 |
+| `inputSchema` 的写法 | 所有工具、所有配置用同一种严格的方言：不用 `additionalProperties`、`prefixItems`、类型列表（可空的写成唯一的非空类型，空值在说明里写明）、`oneOf`、`anyOf`、`allOf`、`if`、`not`；对象数组的元素里不再有对象数组；元素可以是任何 JSON 标量的数组（`record_sql` 的 `params`）写成 `items: {}`，字段由工具说明列出的对象数组元素（`where`、`order`、`evidence`、`op_evidence`、`premises`、`records`）可以只写 `{type: "object"}`，以守住下面的预算。服务端照契约校验参数，不因 schema 写得宽而放松（成对的值仍按对校验） | 有的宿主只接受这样一个子集，收到别的构造就整份拒绝；嵌套的对象数组也会被评为过深。顶层的多选一还有一个问题：有的宿主在调用前按 schema 裁剪参数，把每个分支的 `properties` 当作封闭的，删掉分支里没列的参数 |
 | 区间参数 `valid_during`（`query`；前提的业务时间） | 写成两个参数 `valid_from`（含）与 `valid_to`（不含，不给就是开放） | 元组要 `prefixItems`，严格的方言不收 |
 | `history` 的 `as_of`、`since`、`until` | 各写成一个字符串：操作号写 `#n`，时刻照契约的写法，`as_of` 另收 `read:rd_…`（那次读取看到的）与 `task:<标识>`；`since` 另收 `my_last_read`。服务端按契约解析 | 契约里是几种形状之一，严格的方言不收 `oneOf` |
-| `write` 的 op 自己的证据 | `record_write` 在请求顶层收 `op_evidence`，每段带 `op`（它所属的 op 的下标），其余字段同 `evidence` 的一段；它们就是契约里那个 op 自己的 `evidence`，`evidence` 仍是整个请求的 | 契约里 op 自己的证据是 op 里的对象数组，再嵌进 `ops` 就是对象数组套对象数组 |
+| `write` 的 op 自己的证据 | `record_write` 在请求顶层收 `op_evidence`，每段带 `op`（它所属的 op 的下标），其余字段同 `evidence` 的一段；它们就是契约里那个 op 自己的 `evidence`，`evidence` 仍是整个请求的；`op_evidence` 点到的 op 若在 `ops` 里也带了自己的 `evidence`，拒绝（`mutually_exclusive`） | 契约里 op 自己的证据是 op 里的对象数组，再嵌进 `ops` 就是对象数组套对象数组 |
 | `write` 的 op 里的前提 | `record_write` 在请求顶层收 `premises`，每条带 `op`（它所属的 op 的下标），其余字段同契约；一个 op 的 `premises: []`（清除）写成顶层一条 `{op, clear: true}` | 契约里前提是 op 里的对象数组，再嵌进 `ops` 就是对象数组套对象数组 |
 | `write` 的 `revert` | `record_undo` 撤回一次写入在一行或一个实体上的改动：参数 `table` 加 `row`、`entity`、`entity_key` 之一（同 `record_write`），`undo`（操作号）、`include_later`，证据与幂等键同 `record_write`。一次写入改了几行时，每行各调一次；要撤回的行与实体可以从那次写入的回执或 `history_changes`（`since` 取那次写入之前）看到 | 契约里 `revert` 是一个 op 的形状，按行或实体定位；撤回按操作号找到要撤的那次写入，与按行写值是两件事（第 1 节） |
 | 按来源键的 op | `record_upsert`：`table` 加 `records: [{key, set, intent, evidence_refs, acknowledge}]`（`acknowledge` 只有 `["discard_unseen"]`，按来源键的 op 上不带 `ver` 也有效）；`key` 是契约里的 `external_key`，`intent` 取 `update`（默认）或 `correct`（契约里按来源键的 op 只收这两种） | 按来源键写入不带 `ver`、不带 `row`，与按行写值定位方式不同 |
@@ -769,7 +769,7 @@ Returns: <要点>
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
 
-**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。
+**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。`record_write` 自己的文本连同 `op_evidence` 一起定稿（实测 1,165 token）：它必须写在 schema 里，因为模型只能通过它给某个 op 它自己的证据；这个工具的 10% 已被 `as` 与 `evidence_by_field` 用掉。
 
 ## 10. 增强（缺了流程照样走通）
 
