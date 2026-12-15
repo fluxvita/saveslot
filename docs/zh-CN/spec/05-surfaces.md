@@ -570,7 +570,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **`artifact_create`、`artifact_update` 回执**：第一行写结果（"已保存，修订 3（修订标记 3.0）"）与链接（规则同 `artifact_list`）；修订标记是下一次修改要带的 `base_rev`。`artifact_outdated` 时写当前的修订号与修订标记；之后逐条写提醒（`path` 与码）。校验失败时逐条列出 `path` 与明细码，不带试跑的行。Spec 里含残留的边界标记时报 `untrusted_marker`，同 `slot_create`、`slot_change`。
 
-**`artifact_delete` 回执**：写删掉了什么（Artifact 与修订数），并写明 slot 里的数据没有动。
+**`artifact_delete` 回执**：写删掉了什么（Artifact 与修订数），写明 slot 里的数据没有动，并写明这撤不回：要重建，把它的 Spec 交给 `artifact_create`。
 
 **`deletion_preview` 与 `deletion_apply` 里的 Artifact**：有 `affected_artifacts` 时单列一段：`以下看板引用了这个 slot，它们的内容不会被删除，旧修订保留原文；要去掉全部修订只能删除看板：ar_…（标题）`，标题放在边界里。
 
@@ -765,8 +765,8 @@ Returns: <要点>
 | `artifact_list` | 列出给用户做的看板与报告（Artifact：数据始终最新的视图，每次查看时现查）。Use for：用户问有哪些看板，或要打开、修改某一个。Effect：read。Returns：ID、标题、slot、修订号、健康状态、链接（本机模式没有链接） |
 | `artifact_get` | 读一个 Artifact 的 Spec 与修订。Use for：修改之前取当前的 Spec 与修订标记；找出哪条查询、哪个区块失效。Effect：read。Returns：摘要、修订列表、Spec 的 JSON 原文（可原样改后交给 `artifact_update`）；`evaluate: true` 时附一次求值；`check: true` 时附失效的查询与区块及它们的 `path` |
 | `artifact_create` | 新建一个 Artifact，保存前按引用的 slot 校验并试跑每条查询。Use for：用户要一个会随数据更新的看板或报告。Not for：一次性的图或回答 → 直接回答。Effect：view-save（#667 第 4 节）。Returns：修订号与链接；不合格时每处错误的 `path` 与明细码。`{{查询.列}}` 显示时带单位 |
-| `artifact_update` | 修改一个 Artifact：整份替换或 JSON Patch，带 `base_rev`（修订标记）。Use for：用户要改已有的看板。Not for：另做一个 → `artifact_create`。Effect：view-save。Returns：新修订号与提醒。patch 可带 `test` 核对区块的 `id` |
-| `artifact_delete` | 删除一个 Artifact 及其全部修订，不动 slot 里的数据。Use for：用户要删掉一个看板。Effect：view-delete。Precondition：用户要求删除这个视图，或看过它的名字并同意。Returns：删掉的 Artifact 与修订数 |
+| `artifact_update` | 修改一个 Artifact：整份替换或 JSON Patch，带 `base_rev`（修订标记）。Use for：用户要改已有的看板。Not for：另做一个 → `artifact_create`。Effect：view-save。修订都保留：用户在查看界面里或用 `saveslot artifact restore` 恢复旧修订，没有工具做这件事。Returns：新修订号与提醒。patch 可带 `test` 核对区块的 `id` |
+| `artifact_delete` | 删除一个 Artifact 及其全部修订，不动 slot 里的数据。Use for：用户要删掉一个看板。Effect：view-delete。Precondition：用户要求删除这个视图，或看过它的名字并同意。删了撤不回，slot 里的数据不受影响；要能重建，先用 `artifact_get` 取它的 Spec，之后交给 `artifact_create`。Returns：删掉的 Artifact 与修订数 |
 
 **预算**：Artifact 六个工具的名字、描述与输入 schema 合计不超过 1,000 token（按 #404 的算法），计入 OAuth 默认（全部 scope）的口径，由测试守住（#667 第 8 节）。
 
