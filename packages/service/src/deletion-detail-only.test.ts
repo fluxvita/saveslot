@@ -175,4 +175,22 @@ describe("a deletion's detail by the ID of another kind of item", () => {
       T,
     );
   }
+
+  it(
+    "a closed conflict and an unknown ID: not found, and nothing recorded as read",
+    async () => {
+      const id = await aConflict();
+      await run(conn(A), "resolve", { id, decision: "keep_effective" });
+      const unknown = `pi_${"7".repeat(16)}`;
+      const before = await readsRecorded(store, TENANT, A, at());
+      for (const x of [id, unknown])
+        expect(await failure(run(conn(A), "pending", { id: x }, { onlyType: "deletion" }))).toEqual(
+          { code: "not_found" },
+        );
+      expect(await readsRecorded(store, TENANT, A, at())).toBe(before);
+      expect(await lastReadOf(id)).toBe(0);
+      expect((await run(conn(A), "pending", { id })).status).toBe("resolved");
+    },
+    T,
+  );
 });
