@@ -241,7 +241,7 @@ describe("polling", () => {
         access_token: expect.stringMatching(/^sls_[A-Za-z0-9_-]{43}$/),
         token_type: "Bearer",
         expires_in: ACCESS_TOKEN_SECONDS,
-        scope: "saveslot.read saveslot.write saveslot.schema saveslot.delete",
+        scope: "saveslot.read saveslot.write saveslot.schema saveslot.delete saveslot.artifact",
         refresh_token: expect.stringMatching(/^slr_[A-Za-z0-9_-]{43}$/),
       });
       const cred = await bed.cp.credential(tokenHash(r.access_token));
