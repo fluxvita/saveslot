@@ -574,6 +574,49 @@ it(
 );
 
 it(
+  "a cancellation's restatement after a standing deletion's of the same item is read, the latest in log order",
+  async () => {
+    // R03, written after R02 (10-10) and R04 (10-20), ends by default at R02's start. D0 deletes
+    // R02: R03 is restated to end at R04's start. D1 deletes R04: R03 is restated open. Cancelling
+    // D0 restates R03 to end at R02's start again, while D1's restatement stands and stays
+    // readable: a cancellation lists no `positions`, so nothing hides the earlier restatement, and
+    // only log order puts the cancellation's last. Stored, R03 ends at 10-10; the first readable
+    // restatement would leave it open. D1 carried out, a write answers as in the history without R04.
+    const run = async (deleted: boolean) => {
+      await s.reset();
+      minute = 0;
+      hour = 8;
+      const h = await setup();
+      const r = await h.w(
+        [{ intent: "insert", set: { a: "1" }, valid_from: "2026-10-01" }],
+        "R01 a",
+      );
+      const entity = r.ops[0].target.entity as string;
+      await h.w([up(entity, r.ops[0].ver, { c: "3" }, "2026-10-10")], "R02 three");
+      if (deleted)
+        await h.w([up(entity, await h.ver(entity), { c: "5" }, "2026-10-20")], "R04 five");
+      await h.w([up(entity, await h.ver(entity), { c: "1" }, "2026-10-05")], "R03 one");
+      if (deleted) {
+        const d0 = await h.del("R02 three");
+        const d1 = await h.del("R04 five");
+        await cancel(h, d0);
+        await h.execute(d1);
+      }
+      const after = await h.shown(entity);
+      expect(after.find((x: Any) => x[0] === "2026-10-05")?.[1]).toBe("2026-10-10");
+      const at = await h.ver(entity);
+      const answer = await attempt(() =>
+        h.w([up(entity, at, { c: "7" }, "2026-10-25", "2026-10-28")], "P seven"),
+      );
+      await expectAsGiven(s.store, "after the probe");
+      return { answer, after: await h.shown(entity) };
+    };
+    expect(await run(true)).toEqual(await run(false));
+  },
+  T,
+);
+
+it(
   "the guard: the source table edited by hand under a row a deletion touched, the next write is refused and reading again does not lift it",
   async () => {
     const h = await setup();
