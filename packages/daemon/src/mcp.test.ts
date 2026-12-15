@@ -1420,3 +1420,153 @@ describe("a flagged item over MCP: keep and revoke (04-contract §6)", () => {
     T,
   );
 });
+
+describe("evidence_by_field and as over MCP, an op's own evidence by evidence_refs (04-contract §2, §5.1; 05 §2; 10-evals 8a, 8c)", () => {
+  const s = serviceFixture("saveslot-mcp-op-evidence-");
+  type Receipt = {
+    ops: { target: { row: string }; ver?: string; fields: Record<string, { result: string }> }[];
+  };
+  /** Each op's field results, the rows left out: what MCP and HTTP must agree on. */
+  const results = (r: Receipt) =>
+    r.ops.map((o) => Object.fromEntries(Object.entries(o.fields).map(([f, x]) => [f, x.result])));
+
+  it(
+    "record_write lists and takes them, and pending_resolve evidence_by_field; the receipts are HTTP's",
+    async () => {
+      const http = httpDriver(() => s.home);
+      // Expenses that may name the trip they were part of.
+      const TRIPS = {
+        ...LEDGER,
+        slot: "travel",
+        tables: [
+          {
+            name: "trips",
+            kind: "base",
+            description: "one row per trip",
+            time: { type: "none" },
+            fields: [{ name: "name", type: "text", required: true, description: "the trip" }],
+          },
+          {
+            ...LEDGER.tables[0],
+            name: "spends",
+            description: "one row per expense",
+            fields: [
+              ...LEDGER.tables[0].fields,
+              {
+                name: "trip",
+                type: "ref",
+                description: "the trip it was part of",
+                ref: { table: "trips", target: "row" },
+              },
+            ],
+          },
+        ],
+      };
+      expect(await http(s.session, "schema_draft", { document: TRIPS })).toMatchObject({
+        result: { outcome: "applied" },
+      });
+      const c = await mcpClient(s.home, s.session, "legacy");
+      const { tools } = await c.listTools();
+      type Props = Record<string, { description?: string }>;
+      const write = tools.find((t) => t.name === "record_write")?.inputSchema as unknown as {
+        properties: { ops: { items: { properties: Props } } };
+      };
+      const op = write.properties.ops.items.properties;
+      // An op's own evidence would be an array of objects inside one (05 §2): over MCP it is the
+      // request's, named by the op's evidence_refs.
+      expect(op["evidence"]).toBeUndefined();
+      for (const f of ["evidence_by_field", "as", "evidence_refs"]) {
+        expect(op[f]?.description, f).toBeTruthy();
+      }
+      const resolve = tools.find((t) => t.name === "pending_resolve")?.inputSchema as unknown as {
+        properties: Props;
+      };
+      expect(resolve.properties["evidence_by_field"]?.description).toBeTruthy();
+
+      const viaMcp = async (args: Record<string, unknown>) => {
+        const r = await c.callTool({ name: "record_write", arguments: args });
+        expect({ error: r.isError === true, text: textOnly(r) }).toMatchObject({ error: false });
+        return s.obs.last() as Receipt;
+      };
+      const viaHttp = async (args: Record<string, unknown>) =>
+        ((await http(s.session, "write", args)) as { result: Receipt }).result;
+
+      let fromMcp: unknown;
+      for (const [date, send] of [
+        ["2026-11-20", viaMcp],
+        ["2026-11-21", viaHttp],
+      ] as const) {
+        // `as`: a trip inserted here, named, and an expense of the same request referring to it;
+        // each op with its own of the request's evidence.
+        const made = await send({
+          sv: 1,
+          evidence: [
+            { kind: "user_message", text: `a trip on ${date}` },
+            { kind: "user_message", text: "tea on it" },
+          ],
+          ops: [
+            {
+              intent: "insert",
+              table: "travel.trips",
+              as: "t1",
+              evidence_refs: [0],
+              set: { name: `trip ${date}` },
+            },
+            {
+              intent: "insert",
+              table: "travel.spends",
+              evidence_refs: [1],
+              set: { date, note: "tea", trip: "@t1" },
+            },
+          ],
+        });
+        const trip = made.ops[0]?.target.row as string;
+        const row = made.ops[1]?.target.row as string;
+        const spent = (
+          (await http(s.session, "query", { table: "travel.spends" })) as {
+            result: { rows: { row: string; values: Record<string, unknown> }[] };
+          }
+        ).result.rows.find((r) => r.row === row);
+        expect(spent?.values["trip"]).toBe(trip);
+        // 8c: the same note said again, its words pointed to: corroborated, no new version.
+        const again = await send({
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "yes, tea" }],
+          ops: [
+            {
+              intent: "update",
+              table: "travel.spends",
+              row,
+              set: { note: "tea" },
+              evidence_by_field: { note: [0] },
+            },
+          ],
+        });
+        // 8a: two pieces of evidence, each for one field.
+        const split = await send({
+          sv: 1,
+          evidence: [
+            { kind: "user_message", text: "it was on the 19th" },
+            { kind: "user_message", text: "and it was jasmine" },
+          ],
+          ops: [
+            {
+              intent: "correct",
+              table: "travel.spends",
+              row,
+              set: { date: "2026-11-19", note: "jasmine" },
+              evidence_by_field: { date: [0], note: [1] },
+            },
+          ],
+        });
+        const seen = [results(made), results(again), results(split)];
+        expect(seen[1]).toEqual([{ note: "corroborated" }]);
+        expect(seen[2]).toEqual([{ date: "applied", note: "applied" }]);
+        if (send === viaMcp) fromMcp = seen;
+        else expect(seen).toEqual(fromMcp);
+      }
+      await c.close();
+    },
+    T,
+  );
+});
