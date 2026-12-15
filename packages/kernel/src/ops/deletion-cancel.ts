@@ -36,7 +36,6 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { encodeCancellation } from "../delete/index.ts";
-import { readCitations } from "../delete/taken.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { Restatement } from "../judge/index.ts";
@@ -51,6 +50,8 @@ import type { AnchorStore, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount, restoreHistory } from "../store/restore-point.ts";
+import { readCitations } from "../write/citations.ts";
+import { compiledVersions, othersOf, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, readSlots, rowEvents } from "../write/reads.ts";
@@ -66,8 +67,7 @@ import {
   cancellationItemEventsOf,
   itemsFromLog,
 } from "./deletion-items.ts";
-import { compiledVersions, othersOf, refuseRowShapes } from "./deletion-plan.ts";
-import { priorDeletions, rowInputs } from "./deletion-row.ts";
+import { refuseRowShapes } from "./deletion-plan.ts";
 import { randomCrockford } from "./ids.ts";
 
 /** The receipt's `cancelled` (04-contract-types `ResolveReceipt.cancelled`). */

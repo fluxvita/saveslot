@@ -75,8 +75,9 @@ import { WriteError } from "./errors.ts";
 import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
 import { namedAsWritten } from "./named-as-written.ts";
 import { tableShape } from "./plan.ts";
-import { eventsAt, rowEvents } from "./reads.ts";
-import { decodeRecords, type StoredEvent } from "./record.ts";
+import { actorsOf, eventsAt, rowEvents } from "./reads.ts";
+import type { StoredEvent } from "./record.ts";
+import { readRowRecords } from "./row-as-given.ts";
 import { recordsInShape } from "./switched.ts";
 
 export type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "noop";
@@ -558,17 +559,8 @@ export function intervalOut(v: Span, byDate: boolean): Interval {
 }
 
 /** The item version as callers see it (04-contract `item_ver`); the pending details write the same. */
-export { itemVer };
-
-/** The actors of operations. */
-export async function actorsOf(tx: ReadTx, ops: readonly number[]): Promise<Map<number, string>> {
-  if (ops.length === 0) return new Map();
-  const r = await tx.query<{ seq: unknown; actor: string }>(
-    "SELECT seq, actor FROM log_events WHERE seq = ANY($1)",
-    [ops] as never,
-  );
-  return new Map(r.rows.map((x) => [Number(x.seq), x.actor]));
-}
+/** The actors of operations (./reads.ts). */
+export { actorsOf, itemVer };
 
 /**
  * The events of operation `op`, with their blocks: the blocks by the events' sequence numbers
@@ -751,16 +743,16 @@ async function valuedBeforeSeq(
   const events = (await rowEvents(tx, table.id, entity)).filter((e) => e.header.seq < seq);
   const granularity = table.time.type === "state" ? table.time.granularity : "date";
   const shape = tableShape(table);
-  const records = decodeRecords(
-    {
-      table: table.id,
-      target: { entity: entity as EntityId },
-      shape,
-      granularity,
-      restores: await restoreHistory(tx),
-    },
-    events,
-  );
+  const ctx = {
+    table: table.id,
+    target: { entity: entity as EntityId },
+    shape,
+    granularity,
+    restores: await restoreHistory(tx),
+  } as const;
+  // As the write judged the entity (./row-as-given.ts): on the state pending deletions leave, or
+  // as the log last gave it.
+  const { records } = await readRowRecords(tx, ctx, entity, events, seq);
   // In the current version's shape, with the constants of the switches before `seq` (as `loadRow`).
   const shaped = (await recordsInShape(tx, table.id, entity, records)).filter((r) => r.event < seq);
   const state = stateFromRecord(shape, shaped);

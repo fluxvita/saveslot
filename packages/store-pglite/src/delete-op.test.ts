@@ -1419,14 +1419,16 @@ describe("the shapes this version refuses, before anything is appended", () => {
       expect(list.items.map((x: Any) => [x.id, x.blocked])).toEqual(
         expect.arrayContaining([[opened.id, true]]),
       );
-      // A write on the entity: judging it would read the deletion's event, not in this version.
+      // A write on the entity outside the item, at its current version: judged on the state the
+      // deletion leaves, applied (as the reference evaluator has it); the item stays open.
       const [row]: Any = (await query(s.store, ctx(), { table: "budget" })).rows;
       const at = await tail();
-      const e = await thrown(() =>
-        w([{ ...span("2026-12-05", "2026-12-10", "1"), ver: row?.ver }], "one in december"),
+      const r: Any = await w(
+        [{ ...span("2026-12-05", "2026-12-10", "1"), ver: row?.ver }],
+        "one in december",
       );
-      expect([e?.code, e?.detail?.reason]).toEqual(["internal", "not_implemented"]);
-      expect(await tail()).toBe(at);
+      expect(r.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["applied"]);
+      expect(await tail()).toBeGreaterThan(at);
       expect(await openItems()).toEqual([opened.id]);
       await replaysTheSame();
     },
@@ -2544,7 +2546,7 @@ describe("writes while a deletion is pending (03-deletion «撤回与宽限期»
   );
 
   it(
-    "a write to an entity whose span block a pending deletion lists: refused as not implemented, nothing appended",
+    "a write to an entity whose span block a pending deletion lists: judged on the state after the deletion, applied",
     async () => {
       // #3 has no end: it ends at the next change, #2's start, so its span rests on #2. Deleting
       // #2's words lists that span block, left out of the entity's read; #3's value block stays.
@@ -2592,23 +2594,22 @@ describe("writes while a deletion is pending (03-deletion «撤回与宽限期»
       await confirm(binding);
       const [cur] = (await query(s.store, ctx(), { table: "budget" })).rows as Any[];
       const at = await tail();
-      const e = await thrown(() =>
-        w(
-          [
-            {
-              intent: "update",
-              table: "budget",
-              entity,
-              ver: cur.ver,
-              valid_from: "2026-12-01",
-              set: { amount: "2000" },
-            },
-          ],
-          "2000 from december",
-        ),
+      const r: Any = await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver: cur.ver,
+            valid_from: "2026-12-01",
+            set: { amount: "2000" },
+          },
+        ],
+        "2000 from december",
       );
-      expect([e?.code, e?.detail?.reason]).toEqual(["internal", "not_implemented"]);
-      expect(await tail()).toBe(at);
+      // At the current version, nothing missed: applied, as the reference evaluator has it.
+      expect(r.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["applied"]);
+      expect(await tail()).toBeGreaterThan(at);
     },
     T,
   );
@@ -2792,14 +2793,15 @@ describe("existence without the pending deletions, resting on what a carried-out
 
 describe("a write to a row revoked whole, its creating write pending deletion, items of it left", () => {
   it(
-    "state table: two whole revokes, the insert's words deleted, a write at the insert's version: refused, an operation of the entity judged again",
+    "state table: two whole revokes, the insert's words deleted, a write at the insert's version: judged on the state after the deletion, applied",
     async () => {
       // An insert from 10-01 (#10), two revokes of the whole entity at its version (#20, #30); a
       // deletion of #10's words, pending. The entity is revoked with and without the deletion, and
       // the revokes remain: not gone (03-deletion «撤回与宽限期»). The replay judges an operation of
-      // the entity again, so a write at #10's version over 09-01..10-01, which missed the deletion,
-      // is refused in this version (07-scope-v1 §3.4, case (2)), nothing written, whatever the
-      // deletion's outcome; read again, it is judged as usual.
+      // the entity again; a write at #10's version over 09-01..10-01, which missed the deletion and
+      // the revokes, is judged on the state the deletion leaves: nothing there changed after its
+      // version over September (the entity had no existence there before or after), so applied,
+      // as the reference evaluator has it.
       const a = await w(
         [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
         "5000 from october",
@@ -2828,18 +2830,13 @@ describe("a write to a row revoked whole, its creating write pending deletion, i
           ],
           "1 in september",
         );
-      const e = await thrown(() => fill(ver));
-      expect([e?.code, e?.detail?.reason, e?.detail?.param]).toEqual([
-        "internal",
-        "not_implemented",
-        "ops/0/ver",
-      ]);
-      expect(await tail()).toBe(at);
-      // With the deletion's own version (it lists the entity: one of its versions), nothing is
-      // missed, and the write is judged as usual.
-      const now = `v${d.seq}.0`;
-      await fill(now);
+      const r: Any = await fill(ver);
+      expect(r.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["applied"]);
       expect(await tail()).toBeGreaterThan(at);
+      // With the deletion's own version (it lists the entity: one of its versions), nothing is
+      // missed either, and the write is judged as usual.
+      const again: Any = await fill(`v${d.seq}.0`);
+      expect(again.ops[0].fields.amount).toBeDefined();
       const [row] = (await query(s.store, ctx(), { table: "budget", valid_at: "2026-09-15" }))
         .rows as Any[];
       expect(row?.values?.amount).toBe("1");
@@ -2883,7 +2880,7 @@ describe("a write to a row revoked whole, its creating write pending deletion, i
 
 describe("writes while a deletion is pending: entities, withheld revocations, undo", () => {
   it(
-    "a write to an entity whose interval revocation's span block a pending deletion lists: refused as not implemented, nothing appended",
+    "a write to an entity whose interval revocation's span block a pending deletion lists: judged on the state after the deletion, applied",
     async () => {
       const a = await w(
         [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
@@ -2914,23 +2911,22 @@ describe("writes while a deletion is pending: entities, withheld revocations, un
       );
       const [cur] = (await query(s.store, ctx(), { table: "budget" })).rows as Any[];
       const at = await tail();
-      const e = await thrown(() =>
-        w(
-          [
-            {
-              intent: "update",
-              table: "budget",
-              entity,
-              ver: cur.ver,
-              valid_from: "2026-12-01",
-              set: { amount: "2000" },
-            },
-          ],
-          "2000 from december",
-        ),
+      const r: Any = await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver: cur.ver,
+            valid_from: "2026-12-01",
+            set: { amount: "2000" },
+          },
+        ],
+        "2000 from december",
       );
-      expect([e?.code, e?.detail?.reason]).toEqual(["internal", "not_implemented"]);
-      expect(await tail()).toBe(at);
+      // At the current version, nothing missed: applied, as the reference evaluator has it.
+      expect(r.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["applied"]);
+      expect(await tail()).toBeGreaterThan(at);
     },
     T,
   );

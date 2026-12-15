@@ -824,10 +824,12 @@ function graceWrite(
   for (const f of fields) {
     const c = (isState ? cuts : [{ from: null, to: null }]).filter(
       // On a state table a gap is a token of its own: where the entity gained or lost a value is
-      // where it changed. An event or timeless table's row coming or going changes its existence
-      // unit, not a field's: a field unit changed only where its own value did (09-references
-      // «冲突判据», L's interval).
-      (s) => tokenAt(before, f, s) !== tokenAt(after, f, s),
+      // where it changed. An event or timeless table's row coming or going is a change of
+      // existence, which counts on every unit, as a revoke's does (09-references «Conflict
+      // criteria», "The interval of L"; "Revoke and concurrent changes").
+      (s) =>
+        (!isState && before.exists !== after.exists) ||
+        tokenAt(before, f, s) !== tokenAt(after, f, s),
     );
     if (c.length > 0) changed.set(f as FieldId, canonical(c as never));
   }
@@ -1862,9 +1864,9 @@ describe("a write in a deletion's grace period, the deletion bringing back a rev
   // Event table, seed 1818648954 of the reverts property. #10 and #30 give f2 from S3, #20 from
   // S1; #40 undoes #20; the row is then revoked and the revoke confirmed. Deleting S3 leaves #20
   // undone and the revoke a candidate: the row is back, f2 with no value, as it had none before.
-  // The deletion changed the row's existence, not f2's value, so a write of f2 in its grace period
-  // does not meet it on f2 and takes effect, as the reference evaluator gives it (09-references
-  // «冲突判据», L's interval).
+  // The deletion changed the row's existence, which counts on every unit, as a revoke's does: a
+  // write of f2 in its grace period meets it, a candidate, as the reference evaluator gives it
+  // (09-references «Conflict criteria», "The interval of L"; "Revoke and concurrent changes").
   it("the write's judgement as the reference evaluator gives it", () => {
     const ops = [
       {

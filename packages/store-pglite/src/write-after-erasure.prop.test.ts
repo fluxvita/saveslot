@@ -54,6 +54,7 @@ import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { asGivenSeen, expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 600_000;
@@ -121,7 +122,16 @@ const ctx = (actor: string = U) =>
   });
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
-const wr = (params: unknown, actor: string = U): Promise<Any> => write(cur, ctx(actor), params);
+/** The row or entity the latest write sent names (`answer` reads its version table). */
+let lastTarget: string | undefined;
+const wr = (params: unknown, actor: string = U): Promise<Any> => {
+  const op = (params as Any)?.ops?.[0];
+  lastTarget = op?.entity ?? op?.row;
+  return write(cur, ctx(actor), params).then(async (r) => {
+    await expectAsGiven(cur, "after a write");
+    return r;
+  });
+};
 const rows = async (q: string, params: unknown[] = []) =>
   (await cur.read((tx: ReadTx) => tx.query(q, params as never))).rows as Record<string, unknown>[];
 const sourceId = async (text: string) =>
@@ -136,10 +146,15 @@ let handles = 0;
 const deleteSaid = async (text: string): Promise<Any> => {
   const { binding } = (await previewDeletion(cur, { sources: [await sourceId(text)] })) as Any;
   if (binding === undefined) throw Object.assign(new Error("no binding"), { code: "no_binding" });
-  return confirmDeletion(cur, anchor, ctx(), { binding, handle: `dc_${++handles}` });
+  const d = await confirmDeletion(cur, anchor, ctx(), { binding, handle: `dc_${++handles}` });
+  await expectAsGiven(cur, "after a confirmation");
+  return d;
 };
-const execute = (id: string) =>
-  executeDeletion(cur, anchor, { tenant: TENANT as never, id, now: now() });
+const execute = async (id: string) => {
+  const r = await executeDeletion(cur, anchor, { tenant: TENANT as never, id, now: now() });
+  await expectAsGiven(cur, "after an execution");
+  return r;
+};
 
 /** An empty storage with the slot. */
 async function fresh() {
@@ -202,6 +217,7 @@ async function answer(p: () => Promise<Any>): Promise<Any> {
       })),
     };
   } catch (e) {
+    expectNoGuard(e);
     const x = e as Any;
     if (x.code === undefined) return { thrown: String(e) };
     const out = { error: x.code, reason: x.detail?.reason };
@@ -217,8 +233,47 @@ async function answer(p: () => Promise<Any>): Promise<Any> {
       Object.defineProperty(out, "seenBefore", { value: x.detail.deletions as string[] });
     if (x.code === "not_found" && Array.isArray(x.detail?.deletions))
       Object.defineProperty(out, "goneWith", { value: x.detail.deletions as string[] });
+    // A required field refused for want of a value: whether the version table holds none there
+    // indeed, for the row the write named.
+    if (x.code === "validation_failed" && x.detail?.reason === "write")
+      Object.defineProperty(out, "storedGap", { value: await storedGap(x.detail.details ?? []) });
     return out;
   }
+}
+
+/**
+ * Whether the version table holds no value, for the row or entity the latest write named, of each
+ * field a write's `validation_failed` names over the stretch it names (the stored state, not the
+ * row as the kernel read it).
+ */
+async function storedGap(details: readonly Any[]): Promise<boolean> {
+  if (lastTarget === undefined || details.length === 0) return false;
+  const ver = (
+    await rows(
+      "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 't\\_%\\_\\_ver'",
+    )
+  ).map((r) => r["table_name"] as string);
+  if (ver.length !== 1) return false;
+  for (const d of details) {
+    const t = Object.values(TABLES).find((x) => String(d.table).endsWith(`.${x.name}`));
+    const i = t?.fields.findIndex((f) => f.name === d.field) ?? -1;
+    if (t === undefined || i < 0) return false;
+    const from = d.valid?.valid_from ?? null;
+    const to = d.valid?.valid_to ?? null;
+    const state = t.time.type === "state";
+    const held = await rows(
+      `SELECT 1 FROM "${ver[0]}" WHERE row_id = $1 AND rec_to IS NULL AND field_id = $2
+         AND src_event IS NOT NULL AND no_value IS NOT TRUE${
+           state
+             ? ` AND ($3::date IS NULL OR valid_to IS NULL OR valid_to > $3::date)
+                 AND ($4::date IS NULL OR valid_from < $4::date)`
+             : ""
+         }`,
+      state ? [lastTarget, `f${i + 1}`, from, to] : [lastTarget, `f${i + 1}`],
+    );
+    if (held.length > 0) return false;
+  }
+  return true;
 }
 
 // ---- histories ----
@@ -572,6 +627,8 @@ const seen = {
    * §3.4): the most conservative answer, taken one way.
    */
   refusedSeenBefore: 0,
+  /** Judged before the execution, refused by the request's check after it (see there). */
+  revalidatedAfterExecution: 0,
   /**
    * Writes `not_found` naming the pending deletions before the execution (the row gone with them,
    * there without them), judged after it: outside the property (see there).
@@ -883,6 +940,17 @@ async function check({ kind, steps, deleted, post }: Sample) {
     if (bothRead) seen.afterCCompared++;
     if (bothRead && goneThenJudged(postBefore, postAfter, executedIds.size))
       seen.goneWhilePendingElsewhere++;
+    // Judged before the execution on the state the pending deletions leave, read as written after
+    // it, where the check on the request may refuse a write leaving a required field without a
+    // value: more conservative, never less (as for the reads above).
+    else if (
+      bothRead &&
+      allFields(postBefore, "applied") &&
+      postAfter?.error === "validation_failed" &&
+      isErr(postAfter, "write") &&
+      postAfter.storedGap === true
+    )
+      seen.revalidatedAfterExecution++;
     else if (bothRead && JSON.stringify(postBefore) !== JSON.stringify(postAfter))
       differs({
         kind,
@@ -948,6 +1016,20 @@ async function check({ kind, steps, deleted, post }: Sample) {
         clearedRow
       ) {
         seen.refusedAfterExecution++;
+        continue;
+      }
+      // Judged before the execution on the state the pending deletions leave; after it, a row a
+      // carried-out deletion touched is read as written in this version (write/row-replay.ts: the
+      // replay does not read such a row), so the check on the request may refuse a write leaving a
+      // required field without a value there (`validation_failed`). A refusal after a judged
+      // write: more conservative, never less.
+      if (
+        allFields(x, "applied") &&
+        y?.error === "validation_failed" &&
+        isErr(y, "write") &&
+        y.storedGap === true
+      ) {
+        seen.revalidatedAfterExecution++;
         continue;
       }
       // The same, any other answer after the execution: judged as usual (a receipt, or a refusal
@@ -1198,6 +1280,57 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
 });
 
 describe("a counterexample, as a fixed case", () => {
+  it(
+    "a state entity a carried-out deletion touched: a write at the confirmation is judged as before the execution",
+    async () => {
+      // Two histories whose entity, read as written after the execution, is not what is stored over
+      // the whole stretch from 11-01: in the first, the amount (stored "v3", the update the replay
+      // put in effect; as written "12"); in the second, whether the place has a value (stored, by a
+      // corroboration; as written, none). Read as the log last gave it (09-event-format §5.7), as
+      // stored: a write at c, the confirmation, of either field answers as before the execution.
+      const cases: [Step[], number, string, string][] = [
+        [
+          [
+            { k: "update", field: 1, stale: 1, by: 0 },
+            { k: "update", field: 0, stale: null, by: 0 },
+            { k: "update", field: 0, stale: 4, by: 0 },
+            { k: "update", field: 0, stale: 0, by: 0 },
+          ],
+          2,
+          "amount",
+          "place",
+        ],
+        [
+          [
+            { k: "update", field: 0, stale: null, by: 1 },
+            { k: "corroborate", field: 0, by: 1 },
+            { k: "corroborate", field: 1, by: 0 },
+            { k: "undo", by: 1 },
+          ],
+          0,
+          "place",
+          "amount",
+        ],
+      ];
+      for (const [steps, deleted, differs, same] of cases) {
+        const at = async (carry: boolean) => {
+          await fresh();
+          const a = await history("state", steps);
+          const d = await deleteSaid((a.done[deleted] as Done).text);
+          if (carry) await execute(d.deletion.id);
+          const c = `v${d.seq}.0`;
+          return { differs: await writeWith(a, c, differs), same: await writeWith(a, c, same) };
+        };
+        const before = await at(false);
+        const after = await at(true);
+        expect({ after, judged: [before.differs.error, before.same.error] }).toEqual({
+          after: before,
+          judged: [undefined, undefined],
+        });
+      }
+    },
+    T,
+  );
   it(
     "a state entity with two overlapping stretches: both c a version before and after, another row's operation inside them not",
     async () => {
@@ -1525,13 +1658,15 @@ describe("a counterexample, as a fixed case", () => {
     T,
   );
   it(
-    "a write that missed a deletion whose replay judged again an item it saw: refused, pending or carried out",
+    "a write that missed a deletion whose replay judged again an item it saw: judged while pending, refused once carried out",
     async () => {
       // Seed 20261206 of the property: a lunch added (#10); the amount corroborated (#13); the
       // amount updated with #10's version (#16). #10's words deleted (c 19): the replay judges #13
-      // again (it now gives the amount). A write with #16's version missed the confirmation, and
-      // #13, before its version, stands otherwise than written: refused, the deletion pending or
-      // carried out (07-scope-v1 §3.4).
+      // again (it now gives the amount). A write with #16's version missed the confirmation. While
+      // the deletion is pending it is judged on the state the deletion leaves: the deletion changed
+      // the place, not the amount, after its version, so applied (as the reference evaluator has
+      // it). Once it is carried out, this version reads the row as written and refuses a write that
+      // missed it (07-scope-v1 §3.4): more conservative, never less.
       const steps: Step[] = [
         { k: "corroborate", field: 0, by: 0 },
         { k: "update", field: 0, stale: 0, by: 0 },
@@ -1544,7 +1679,7 @@ describe("a counterexample, as a fixed case", () => {
         if (carry) await execute(d.deletion.id);
         return writeWith(a, "v16.0", "amount");
       };
-      expect(await run(false)).toEqual({ error: "internal", reason: "not_implemented" });
+      expect(await run(false)).toEqual({ ops: [{ fields: { amount: "applied+merged" } }] });
       expect(await run(true)).toEqual({ error: "internal", reason: "not_implemented" });
     },
     T,
@@ -1580,13 +1715,15 @@ describe("a counterexample, as a fixed case", () => {
   );
 
   it(
-    "a write leaving a required field without a value: refused so before the execution, refused after it, never a candidate",
+    "a write after a deletion that made corroborations give the values: judged before the execution, refused after it, never a candidate",
     async () => {
       // Seed 10 of the property (state table): a budget entry added (#10); its amount corroborated
       // (#13); its note corroborated (#16). #10's words deleted (c 19): the replay judges #13 and
-      // #16 again. A write of the place with #10's version: before the execution the version is
-      // current and the write is refused for leaving the amount without a value
-      // (`validation_failed`); after it, the version is not current and the write missed the
+      // #16 again, and they give the amount and the note now. A write of the place with #10's
+      // version: before the execution the version is current, and on the state the deletion
+      // leaves the amount has a value: applied (as the reference evaluator has it; on the records
+      // as written, without #13's restatement, it was refused for leaving the amount without a
+      // value). After it, the version is not current and the write missed the
       // deletion and the re-judged writes, which this version does not judge as L once a deletion
       // is carried out: refused (07-scope-v1 §3.4), not taken as a candidate.
       const steps: Step[] = [
@@ -1601,7 +1738,7 @@ describe("a counterexample, as a fixed case", () => {
         if (carry) await execute(d.deletion.id);
         return writeWith(a, "v10.0", "place");
       };
-      expect(await run(false)).toEqual({ error: "validation_failed", reason: "write" });
+      expect(await run(false)).toMatchObject({ ops: [{ fields: { place: "applied" } }] });
       expect(await run(true)).toEqual({ error: "internal", reason: "not_implemented" });
     },
     T,
@@ -1824,4 +1961,11 @@ describe("a deletion that touched a revoked row without listing it, inside a lat
     },
     T,
   );
+});
+
+// Last in the file, after every case: the comparison of the rows as the log last gave them with
+// storage ran on rows, not on none (a check of zero rows passes as well). The floor is about a
+// quarter of what the default seed compares, for other seeds and run counts.
+it("the rows as given were compared with storage on enough rows", () => {
+  expect(asGivenSeen.rows).toBeGreaterThanOrEqual(400);
 });

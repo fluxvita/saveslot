@@ -1,6 +1,7 @@
 // The deletion module (docs/zh-CN/spec/02-architecture.md §4, L5 `delete`): what a privacy deletion
 // takes away and lists, and its events' blocks. The `delete` operation itself comes later (D3).
 
+export { type BaseCitations, cites, takenAway } from "../judge/taken.ts";
 export {
   type CancellationContent,
   type DeletionContent,
@@ -24,4 +25,3 @@ export {
   readDeletionPositions,
   readPositionIndex,
 } from "./positions.ts";
-export { type BaseCitations, cites, readCitations, takenAway } from "./taken.ts";

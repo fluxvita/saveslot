@@ -109,7 +109,7 @@ export function itemsFromLog(
    */
   written?: RowState,
   /**
-   * The slot's deletion events (./deletion-row.ts `PriorLog.events`): a `deletion.cancelled` puts
+   * The slot's deletion events (../write/deletion-row.ts `PriorLog.events`): a `deletion.cancelled` puts
    * the items of its `restored_items` back undecided (09 §5.9), which no `item.*` event of the row
    * says; its operation is their version, as apply records it.
    */

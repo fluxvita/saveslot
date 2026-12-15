@@ -23,8 +23,8 @@ import { describe, expect, it } from "vitest";
 import { replay } from "../judge/judge.ts";
 import type { JudgeInput, TableShape } from "../judge/model.ts";
 import { onlyCancelledGave } from "../judge/restate.ts";
-import { encodeOp, type RowContext, type StoredEvent } from "../write/record.ts";
 import { type PriorLog, rowInputs } from "./deletion-row.ts";
+import { encodeOp, type RowContext, type StoredEvent } from "./record.ts";
 
 const HASH = "a".repeat(64);
 const ENTITY = `e_${"7".repeat(26)}` as EntityId;

@@ -1401,14 +1401,17 @@ describe("same value and conflicts read the log, not the cells", () => {
 
 describe("a write that missed a deletion carried out: what the refusal names, and what it is not", () => {
   it(
-    "a deletion that only swapped a value's giver and made a corroboration give it: refused, pending or carried out",
+    "a deletion that only swapped a value's giver and made a corroboration give it: a candidate while pending, refused once carried out",
     async () => {
       // #7 a lunch, 12 (S0); #10 the amount 15 (S1); #13 the amount 15 again, its evidence pointed
       // at (S2): a corroboration; #16 the place, the park. Deleting S1 leaves the amount 15, given by
       // #13: the row's outcome is `sources_changed`, no value changed (09-event-format §5.9). A
       // write with #10's version (not current: #16 follows) sets the amount to 20: with S1 deleted
-      // it saw 12, and #13 was judged again into giving 15: on a row with a re-judged operation, the
-      // write is refused (07-scope-v1 §3.4), the deletion pending or carried out.
+      // it saw 12, and #13 was judged again into giving 15. While the deletion is pending the write
+      // is judged on the state it leaves: the deletion is L, and the write meets it (a candidate,
+      // as the reference evaluator has it). Once it is carried out, this version reads the row as
+      // written and refuses a write that missed it (07-scope-v1 §3.4): more conservative, never
+      // less.
       const build = async () => {
         const r7 = await w(
           [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
@@ -1463,8 +1466,8 @@ describe("a write that missed a deletion carried out: what the refusal names, an
           ),
         );
       const [before, after] = await twice(build, probe);
-      expect(before).toEqual({ error: "internal", reason: "not_implemented" });
-      expect(after).toEqual(before);
+      expect(before).toEqual({ ops: [{ fields: { amount: "candidate" } }] });
+      expect(after).toEqual({ error: "internal", reason: "not_implemented" });
     },
     T,
   );
@@ -1512,6 +1515,7 @@ describe("a write that missed a deletion carried out: what the refusal names, an
         code: "internal",
         detail: {
           reason: "not_implemented",
+          kind: "executed_deletion_on_row",
           param: "ops/1/ver",
           deletions: [d1.deletion.id, d2.deletion.id],
         },

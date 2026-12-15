@@ -465,7 +465,7 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
   }
 
   // Checks that depend on the current state, on the part taking effect only (step 5).
-  if (state.isState && replay === undefined) checkGaps(state, w, applied, curAt);
+  if (state.isState && replay === undefined) checkGaps(state, applied, curAt);
 
   // High impact ① (step 6).
   let erased: { field: FieldId; at: BizPoint[] }[] = [];
@@ -726,10 +726,14 @@ function conflictingOps(
 
 /**
  * The part taking effect that falls where the entity has no value must carry every required
- * field (05-time «无值区间»).
+ * field (05-time «无值区间»): the check runs after the conflict judgement and only on the part about
+ * to take effect, so a field the write gives that is a candidate or awaiting gives nothing there.
  */
-function checkGaps(state: RowState, w: WriteInput, applied: readonly Draft[], curAt: Limit): void {
-  checkGapsOf(state, Object.keys(w.fields) as FieldId[], applied, curAt);
+function checkGaps(state: RowState, applied: readonly Draft[], curAt: Limit): void {
+  const taking = [
+    ...new Set(applied.flatMap((d) => (d.target === "existence" ? [] : [d.target as FieldId]))),
+  ];
+  checkGapsOf(state, taking, applied, curAt);
 }
 
 /**
