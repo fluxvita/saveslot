@@ -1688,4 +1688,121 @@ describe("a constant backfill on an entity a deletion touched", () => {
       T,
     );
   }
+
+  it(
+    "on an entity a deletion gave candidates again: the build fails, the earlier version current, and its detail says where, why and what instead",
+    async () => {
+      // A state table with a field group; a conflict whose one candidate spans both fields, half of
+      // its words deleted and the deletion carried out: the deletion gave the item its candidates
+      // again (`item.refreshed`), which this version does not read (07-scope-v1 §3.4). The build
+      // fails, as it did before the entity was read as the write path reads it; the operator's log
+      // gets the table, the entity, the cause and a way out.
+      const PLAN = {
+        name: "plan",
+        kind: "base",
+        description: "two fields over time",
+        time: { type: "state", granularity: "date" },
+        together: [["a", "b"]],
+        fields: [
+          { name: "a", type: "text", required: true, description: "one" },
+          { name: "b", type: "text", description: "the other" },
+        ],
+      };
+      await schemaDraft(s.store, ctx(), {
+        document: { slot: "pairs", base_version: null, timezone: "UTC", tables: [PLAN] },
+      });
+      const wp = (op: Record<string, unknown>, texts: string[], by?: Record<string, number[]>) =>
+        write(s.store, ctx(), {
+          sv: 1,
+          evidence: texts.map((text) => ({ kind: "user_message", text })),
+          idempotency_key: `kp-${++n}`,
+          ops: [
+            {
+              table: "pairs.plan",
+              ...op,
+              ...(by !== undefined ? { evidence_by_field: by } : {}),
+            },
+          ],
+        } as never) as Promise<Any>;
+      const r1 = await wp({ intent: "insert", valid_from: "2026-10-01", set: { a: "1", b: "1" } }, [
+        "pair 1",
+      ]);
+      const entity = r1.ops[0].target.entity as string;
+      const ver = r1.ops[0].ver;
+      await wp({ intent: "correct", entity, ver, set: { a: "2", b: "2" } }, ["pair 2"]);
+      const r3 = await wp(
+        { intent: "correct", entity, ver, set: { a: "3", b: "3" } },
+        ["a is 3", "b is 3"],
+        { a: [0], b: [1] },
+      );
+      expect(r3.pending?.[0]?.type).toBe("conflict");
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-schema-migrate-anchor-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        const [src] = await one<{ source_id: string }>(
+          `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+           WHERE c.path = 'text' AND c.body LIKE '%b is 3%'`,
+        );
+        const { binding } = (await previewDeletion(s.store, {
+          sources: [(src as { source_id: string }).source_id],
+        })) as Any;
+        const d = (await confirmDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: "dc_b",
+        })) as Any;
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT as never,
+          id: d.deletion.id,
+          now: "2026-11-12T09:00:00.000Z" as never,
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+      expect(
+        await one("SELECT count(*)::int AS n FROM log_events WHERE type = 'item.refreshed'"),
+      ).toEqual([{ n: 1 }]);
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "pairs",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [
+            {
+              ...PLAN,
+              fields: [
+                ...PLAN.fields,
+                {
+                  name: "owner",
+                  type: "text",
+                  required: true,
+                  description: "whose",
+                  backfill: { const: "me" },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const [pairs] = await one<{ slot_id: string }>(
+        "SELECT slot_id FROM schema_versions WHERE sv = 2 AND state = 'pending'",
+      );
+      const id = `m_${"5".repeat(16)}`;
+      await confirmOnly((pairs as { slot_id: string }).slot_id, id);
+      const r: Any = await migrationStep(s.store, { id, now: now() });
+      expect([r.outcome, r.reason]).toEqual(["failed", "build_failed"]);
+      expect(r.detail).toContain(`table plan, entity ${entity}: a deletion left this entity`);
+      expect(r.detail).toContain("the earlier schema version stays current");
+      expect(r.detail).toContain("Add the field as optional instead");
+      expect(
+        await one("SELECT sv, state FROM schema_versions WHERE slot_id = $1 ORDER BY sv", [
+          (pairs as { slot_id: string }).slot_id,
+        ]),
+      ).toEqual([
+        { sv: 1, state: "current" },
+        { sv: 2, state: "failed" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
 });
