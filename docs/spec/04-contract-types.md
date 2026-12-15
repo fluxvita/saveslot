@@ -1241,6 +1241,8 @@ interface DeletionState {
    *  On a deployment that cleans up in place: listed after this deletion was executed (its tombstone written) and before the residue cleanup is done, since being the execution; with the cleanup not done and being retried, overdue, due being the next try;
    *  refused for want of a grant at a cleanup after the execution, no due, and missing. On a deployment that cannot clean up in place: listed from the confirmation, since being the confirmation, no due, and missing, so the confirmation receipt shows it, staying until it is supplied.
    *  On a deployment that cleans up in place, a deletion not executed does not list it; once cleaned up, none does: no residue place in states means there is no residue left.
+   *  The local backend (PGlite) is a deployment that cleans up in place: it does the same steps without the two waits, and nothing it needs can be missing.
+   *  "The cleanup not done and being retried" is known only to the process that ran it: it is kept in that process's memory, not in the tenant's storage. After a restart, until the next try, and in a process other than the one that runs the cleanup (several processes serving one tenant in server mode), an executed deletion whose residue is not cleaned up is listed retained since the execution, with no due and no overdue.
    *  backups: saveslot does not know the retention period of backups, so only retained and managed: false are given, with no due (no expiry date); the copies in backups disappear only once the deployer's or the host's retention period has passed.
    *  A cancelled deletion deleted nothing and lists no place (states is empty). */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";

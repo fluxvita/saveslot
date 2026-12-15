@@ -1243,6 +1243,8 @@ interface DeletionState {
    *  能原地清理的部署：这项删除执行（写下墓碑）之后、残留清理做完之前列出，since 是执行的时刻；清理没成、在重试的，带 overdue，due 是下一次尝试的时刻；
    *  执行之后清理才因缺授权被拒的，不带 due，带 missing。做不了原地清理的部署：从确认起就列出，since 是确认的时刻，不带 due，带 missing，确认回执里就看得到，一直留到补齐。
    *  能原地清理的部署上，没执行的删除不列它；清完之后都不再列：states 里没有 residue 这一处，就是没有残留了。
+   *  本地后端（PGlite）算能原地清理的部署：步骤相同，只是没有那两次等待，也不会缺什么。
+   *  「清理没成、在重试」只有跑清理的那个进程知道：它记在那个进程的内存里，不在租户的存储里。重启之后、下一次尝试之前，以及不跑清理的进程（服务端模式下多个进程服务同一租户时），已执行而残留没清掉的删除列为 retained，since 是执行的时刻，不带 due，也不带 overdue。
    *  backups：saveslot 不知道备份的保留期，所以只给 retained、managed: false，不给 due（不报失效日期）；备份里的副本要等部署方或托管方的保留期过了才消失。
    *  已撤回的删除什么都没删，哪一处都不列（states 为空）。 */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
