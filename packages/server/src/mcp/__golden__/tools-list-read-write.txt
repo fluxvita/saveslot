@@ -606,6 +606,13 @@
           },
           "description": "For all ops. User's words `{kind: \"user_message\", text}` verbatim, not rewritten or summarized; `tool_result`, your inference `agent_note`, with `text`; a file `file_ref`: `name`, `mime`, `size`, `sha256`, `origin`?, `excerpt`? (files only). `stated_at` only if the words give that time or you know it."
         },
+        "op_evidence": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "One op's, its own: `op` (its index), the rest as in `evidence`."
+        },
         "ops": {
           "type": "array",
           "minItems": 1,
@@ -668,11 +675,11 @@
                   "type": "integer",
                   "minimum": 0
                 },
-                "description": "Indexes into `evidence`; none: all. A value you inferred: its own `agent_note`."
+                "description": "Indexes into `evidence`; none: all. Inferred: its own `agent_note`."
               },
               "evidence_by_field": {
                 "type": "object",
-                "description": "Field → indexes into `evidence`: an unchanged value said again counts only if named here."
+                "description": "Field → indexes, its own first: an unchanged value said again counts only if named here."
               },
               "acknowledge": {
                 "type": "array",
