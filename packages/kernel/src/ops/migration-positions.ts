@@ -32,7 +32,7 @@ import type { ReadTx } from "../store/ports.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { tableShape } from "../write/plan.ts";
 import { rowEvents } from "../write/reads.ts";
-import { decodeRecords } from "../write/record.ts";
+import { readRowRecords } from "../write/row-as-given.ts";
 import { recordsInShape } from "../write/switched.ts";
 
 /** How many row IDs one `backfill_rows/<t>/<f>/<n>` block holds at most (09 §5.5). */
@@ -163,7 +163,13 @@ export async function backfillBlocks(
   return out;
 }
 
-/** An entity's state as judge reads it, in the version switched from. */
+/**
+ * An entity's state as judge reads it, in the version switched from: its records as the write path
+ * reads them (`readRowRecords`), where a deletion touched it the row as the log last gave it
+ * (09-event-format §5.7, the latest `restated/<k>`) or the pending deletions' replay, so that the
+ * contributions resolving a fill's ends are the ones in effect, as `apply` stored them, not those
+ * the records as written name.
+ */
 async function entityState(
   tx: ReadTx,
   t: CompiledBaseTable,
@@ -178,8 +184,6 @@ async function entityState(
     granularity: t.time.type === "state" ? t.time.granularity : "date",
     restores,
   } as const;
-  return stateFromRecord(
-    shape,
-    await recordsInShape(tx, t.id, entity, decodeRecords(ctx, await rowEvents(tx, t.id, entity))),
-  );
+  const { records } = await readRowRecords(tx, ctx, entity, await rowEvents(tx, t.id, entity));
+  return stateFromRecord(shape, await recordsInShape(tx, t.id, entity, records));
 }
