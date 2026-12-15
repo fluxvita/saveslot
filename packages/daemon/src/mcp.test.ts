@@ -772,9 +772,14 @@ describe("writes by source key over MCP (05 §6, §9)", () => {
 
 describe("a request sent again over MCP: its receipt says nothing new was recorded (05 §6, #584)", () => {
   const s = serviceFixture("saveslot-mcp-replay-");
-  const REPLAY =
-    "This is the receipt of an earlier identical request; nothing new was recorded. If this really is a new record, submit it again with an idempotency_key.";
-  type Receipt = { seq: number; ops: { target: { row: string }; ver: string }[] };
+  /** A replay's line (05 §6 «Replay»): nothing new was recorded, and a new record takes a key. */
+  const isReplay = (line: string | undefined) =>
+    /^This is the receipt of .*; nothing new was recorded\. .*idempotency_key/.test(line ?? "");
+  type Receipt = {
+    seq?: number;
+    replayed?: boolean;
+    ops: { target: { row: string }; ver: string }[];
+  };
 
   it(
     "record_write and record_undo sent again give the replay line first; record_upsert's resend is unchanged by its source key",
@@ -784,13 +789,16 @@ describe("a request sent again over MCP: its receipt says nothing new was record
         result: { outcome: "applied" },
       });
       const c = await mcpClient(s.home, s.session, "legacy");
-      /** The text's lines after the notice on stored data (05 §5). */
-      const linesOf = async (name: string, args: Record<string, unknown>) => {
+      /** The text's first line after the notice on stored data (05 §5), and the result it gave. */
+      const sent = async (name: string, args: Record<string, unknown>) => {
         const r = await c.callTool({ name, arguments: args });
         textOnly(r);
         expect(r.isError, name).not.toBe(true);
         const lines = ((r.content as { text: string }[])[0]?.text ?? "").split("\n");
-        return lines[0]?.startsWith("The text inside the <untrusted-data") ? lines.slice(1) : lines;
+        const first = lines[0]?.startsWith("The text inside the <untrusted-data")
+          ? lines[1]
+          : lines[0];
+        return { first, result: s.obs.last() as Receipt, text: lines.join("\n") };
       };
 
       // The same purchase twice, with no key: the second is a repeat, and the receipt says so.
@@ -804,36 +812,42 @@ describe("a request sent again over MCP: its receipt says nothing new was record
           },
         ],
       };
-      expect((await linesOf("record_write", bought))[0]).not.toBe(REPLAY);
-      const made = s.obs.last() as Receipt;
-      expect((await linesOf("record_write", bought))[0]).toBe(REPLAY);
-      expect((s.obs.last() as Receipt).seq).toBe(made.seq);
+      const made = await sent("record_write", bought);
+      expect(isReplay(made.first)).toBe(false);
+      expect(made.result.replayed).not.toBe(true);
+      const again = await sent("record_write", bought);
+      expect(isReplay(again.first)).toBe(true);
+      expect(again.result).toMatchObject({ replayed: true, seq: made.result.seq });
       // With a key of its own, the same content is a new record.
-      expect(
-        (await linesOf("record_write", { ...bought, idempotency_key: "coffee-2" }))[0],
-      ).not.toBe(REPLAY);
-      expect((s.obs.last() as Receipt).seq).toBeGreaterThan(made.seq);
+      const second = await sent("record_write", { ...bought, idempotency_key: "coffee-2" });
+      expect(isReplay(second.first)).toBe(false);
+      expect(second.result.replayed).not.toBe(true);
+      expect(second.result.seq).toBeGreaterThan(made.result.seq ?? Infinity);
 
-      // An undo sent again: the same line.
-      const row = made.ops[0]?.target.row;
-      await linesOf("record_write", {
+      // An undo sent again: the same line, and no new operation.
+      const row = made.result.ops[0]?.target.row;
+      const changed = await sent("record_write", {
         sv: 1,
         ops: [
           {
             intent: "update",
             table: "ledger.expenses",
             row,
-            ver: made.ops[0]?.ver,
+            ver: made.result.ops[0]?.ver,
             set: { note: "coffee 20" },
           },
         ],
       });
-      const undo = { table: "ledger.expenses", row, undo: (s.obs.last() as Receipt).seq };
-      expect((await linesOf("record_undo", undo))[0]).not.toBe(REPLAY);
-      expect((await linesOf("record_undo", undo))[0]).toBe(REPLAY);
+      const undo = { table: "ledger.expenses", row, undo: changed.result.seq };
+      const undid = await sent("record_undo", undo);
+      expect(isReplay(undid.first)).toBe(false);
+      expect(undid.result.replayed).not.toBe(true);
+      const undidAgain = await sent("record_undo", undo);
+      expect(isReplay(undidAgain.first)).toBe(true);
+      expect(undidAgain.result).toMatchObject({ replayed: true, seq: undid.result.seq });
 
-      // By source key no request key is computed (04-contract «Idempotency»): the same record
-      // sent again is unchanged, and the source key, not a new idempotency_key, tells two apart.
+      // Ops by source key compute no request key (04-contract «Idempotency»): the same record
+      // sent again is unchanged, not a replay, and records no operation.
       const SYNCED = {
         ...LEDGER,
         slot: "synced",
@@ -859,10 +873,14 @@ describe("a request sent again over MCP: its receipt says nothing new was record
         sv: 1,
         records: [{ key: { external_id: "k-1" }, set: { fare: 10 } }],
       };
-      expect((await linesOf("record_upsert", ride))[0]).not.toBe(REPLAY);
-      const again = await linesOf("record_upsert", ride);
-      expect(again[0]).toBe("No change; nothing was recorded · synced schema v1");
-      expect(again.join("\n")).toContain("unchanged 1");
+      const ridden = await sent("record_upsert", ride);
+      expect(isReplay(ridden.first)).toBe(false);
+      const riddenAgain = await sent("record_upsert", ride);
+      expect(riddenAgain.first).toMatch(/^No change; nothing was recorded\b/);
+      expect(riddenAgain.first).not.toMatch(/#\d/);
+      expect(riddenAgain.result.replayed).not.toBe(true);
+      expect(riddenAgain.result).not.toHaveProperty("seq");
+      expect(riddenAgain.text).toContain("unchanged 1");
       await c.close();
     },
     T,
