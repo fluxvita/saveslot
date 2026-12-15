@@ -244,8 +244,7 @@
           "description": "`e_…`."
         },
         "entity_key": {
-          "type": "object",
-          "description": "Such as `{\"category\": \"food\"}`."
+          "type": "object"
         },
         "expand_sources": {
           "type": "boolean",
@@ -297,8 +296,7 @@
           "description": "`e_…`."
         },
         "entity_key": {
-          "type": "object",
-          "description": "Such as `{\"category\": \"food\"}`."
+          "type": "object"
         },
         "as_of": {
           "type": "string",
@@ -355,8 +353,7 @@
           "description": "`e_…`."
         },
         "entity_key": {
-          "type": "object",
-          "description": "Such as `{\"category\": \"food\"}`."
+          "type": "object"
         },
         "since": {
           "type": "string",
@@ -635,9 +632,13 @@
           },
           "description": "The user's words as `{kind: \"user_message\", text}`, as said."
         },
+        "evidence_by_field": {
+          "type": "object",
+          "description": "Field → indexes into `evidence`, for what the decision writes."
+        },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again; reused with other content: refused."
+          "description": "Normally not given (same content, same write); a new one for a record that really happened again."
         },
         "task": {
           "type": "string",

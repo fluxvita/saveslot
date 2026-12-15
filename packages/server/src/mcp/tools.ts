@@ -169,6 +169,7 @@ const WRITE_OP: JsonSchema = objectOf(
   {
     intent: { type: "string", enum: ["insert", "update", "correct", "revoke"] },
     table: str,
+    as: str,
     row: str,
     entity: str,
     entity_key: obj,
@@ -178,6 +179,7 @@ const WRITE_OP: JsonSchema = objectOf(
     valid_from: str,
     valid_to: str,
     evidence_refs: { type: "array", items: int(0) },
+    evidence_by_field: obj,
     acknowledge: { type: "array", items: { type: "string", enum: ["discard_unseen"] } },
   },
   ["table"],
@@ -749,11 +751,11 @@ export const TOOLS: readonly Tool[] = [
       candidate: { schema: int(0), text: p("pending_resolve", "candidate") },
       note: { schema: str, text: p("pending_resolve", "note") },
       evidence: { schema: objects, text: p("pending_resolve", "evidence") },
+      evidence_by_field: { schema: obj, text: p("pending_resolve", "evidence_by_field") },
       idempotency_key: { schema: str, text: p("pending_resolve", "idempotency_key") },
       task: { schema: str, text: p("pending_resolve", "task") },
     },
     withheld: {
-      evidence_by_field: "not taken in this version (07-scope-v1 P2)",
       diff_upto: "migration differences are not in this version (04-contract-types §0.2)",
       rows: "migration differences are not in this version (04-contract-types §0.2)",
     },
@@ -932,9 +934,11 @@ export function describe(tool: Tool, listed: ReadonlySet<ToolName>) {
   const properties: Record<string, JsonSchema> = {};
   const required: string[] = [];
   for (const [name, param] of Object.entries(tool.params)) {
+    // A parameter another one's description already explains has none of its own.
+    const said = compose(param.text, listed);
     properties[name] = {
       ...withFields(param.schema, param.fields, listed),
-      description: compose(param.text, listed),
+      ...(said !== "" ? { description: said } : {}),
     };
     if (param.required) required.push(name);
   }

@@ -244,8 +244,7 @@
           "description": "`e_…`."
         },
         "entity_key": {
-          "type": "object",
-          "description": "Such as `{\"category\": \"food\"}`."
+          "type": "object"
         },
         "expand_sources": {
           "type": "boolean",
@@ -297,8 +296,7 @@
           "description": "`e_…`."
         },
         "entity_key": {
-          "type": "object",
-          "description": "Such as `{\"category\": \"food\"}`."
+          "type": "object"
         },
         "as_of": {
           "type": "string",
@@ -355,8 +353,7 @@
           "description": "`e_…`."
         },
         "entity_key": {
-          "type": "object",
-          "description": "Such as `{\"category\": \"food\"}`."
+          "type": "object"
         },
         "since": {
           "type": "string",
