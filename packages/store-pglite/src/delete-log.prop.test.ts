@@ -445,6 +445,8 @@ interface EndCellRow {
   src_k: number | null;
   revoked: boolean | null;
   rec_from: unknown;
+  /** The operation the state is read at (`cellsAt`): restatements up to it give the cell's ends. */
+  read_at: unknown;
   vf: string | null;
   vt: string | null;
   at_to: boolean;
@@ -598,7 +600,11 @@ function giversOf(tx: ReadTx, day: string | null) {
   /**
    * A cell a contribution gave: its interval block is found as the version table's giver is (the
    * latest restatement of its item, `restated/<k>` on a deletion or a cancellation, up to the
-   * cell, else the item's own `span/<target>/<k>`). It gives the day when that block states it
+   * operation read, else the item's own `span/<target>/<k>`). Up to the read, not up to the cell:
+   * a deletion may restate the item's interval with the cell's bounds, opening no cell, and that
+   * restatement is then what records the end (03-deletion «版本表», "Who gave an end decides": a
+   * resolved end "when the interval block recording it is listed"); not past the read, where a
+   * later restatement would give an end the state read does not have. It gives the day when that block states it
    * (and is not `dropped`); kept when the block is listed by no deletion still pending, or the day
    * is an end the write stated and its contribution is not taken away (`statedKept`). The
    * pending test leaves out "confirmed after the cell" (stricter than the rule: more refused)
@@ -630,7 +636,7 @@ function giversOf(tx: ReadTx, day: string | null) {
            (SELECT seq, path, body, 2 AS o FROM log_content
             WHERE seq = $2 AND path = 'span/' || $3 || '/' || $4::text)
          ) g ORDER BY g.o LIMIT 1`,
-      [Number(c.rec_from), Number(c.src_event), c.src_field, c.src_k ?? 0],
+      [Number(c.read_at ?? c.rec_from), Number(c.src_event), c.src_field, c.src_k ?? 0],
     );
     const g = b.rows[0];
     const body =
@@ -814,7 +820,7 @@ function giversOf(tx: ReadTx, day: string | null) {
   const cellsAt = async (at: number): Promise<EndCellRow[]> => [
     ...(
       await tx.query<EndCellRow>(
-        `SELECT field_id, src_event, src_field, src_k, revoked, rec_from,
+        `SELECT field_id, src_event, src_field, src_k, revoked, rec_from, $2::bigint AS read_at,
                   valid_from::text AS vf, valid_to::text AS vt,
                   ${day === null ? "valid_to IS NULL" : "valid_to::text = $3"} AS at_to
            FROM t_t2_v1__ver
