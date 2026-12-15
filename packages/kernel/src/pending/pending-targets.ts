@@ -30,8 +30,34 @@ export interface PendingTargets {
 const NONE: PendingTargets = { on: () => undefined };
 const key = (table: string, row: string) => `${table}\u0000${row}`;
 
+/**
+ * Transactions that read the pending deletions once (`pinPendingTargets`), and what they read. Only
+ * for a transaction that confirms, cancels and carries out no deletion: the answer cannot change in
+ * it.
+ */
+const pinned = new WeakMap<ReadTx, Promise<PendingTargets> | undefined>();
+
+/**
+ * Has `tx` read the pending deletions once and keep the answer, for a transaction that reads many
+ * rows and writes no deletion event (a schema migration's build): each row's read otherwise reads
+ * and parses every pending deletion's blocks again.
+ */
+export function pinPendingTargets(tx: ReadTx): void {
+  if (!pinned.has(tx)) pinned.set(tx, undefined);
+}
+
 /** Reads the pending deletions and what each affects. */
 export async function readPendingTargets(tx: ReadTx): Promise<PendingTargets> {
+  if (!pinned.has(tx)) return readPendingTargetsNow(tx);
+  let p = pinned.get(tx);
+  if (p === undefined) {
+    p = readPendingTargetsNow(tx);
+    pinned.set(tx, p);
+  }
+  return p;
+}
+
+async function readPendingTargetsNow(tx: ReadTx): Promise<PendingTargets> {
   const pending = await tx.query<{ id: string; due_at: string; confirmed_seq: unknown }>(
     "SELECT id, due_at, confirmed_seq FROM deletions WHERE state = 'pending' ORDER BY confirmed_seq",
   );

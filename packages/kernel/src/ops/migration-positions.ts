@@ -26,6 +26,7 @@ import type {
 import { convertFieldValue, type TableMap } from "../apply/convert.ts";
 import { decodeStored } from "../apply/rebuild.ts";
 import { EVERYTHING, type ItemRef, stateFromRecord } from "../judge/index.ts";
+import { pinPendingTargets } from "../pending/pending-targets.ts";
 import { compareDecimal } from "../schema/index.ts";
 import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -89,6 +90,8 @@ export async function backfillBlocks(
   const fields = filledFields(to, map);
   if (fields.length === 0) return {};
   const state = from.time.type === "state";
+  // The build writes no deletion event: the pending deletions are read once, not per entity.
+  pinPendingTargets(tx);
   /** The restore history, read once and only when a stretch needs its givers. */
   let restores: Awaited<ReturnType<typeof restoreHistory>> | undefined;
   const { business } = physical(from);

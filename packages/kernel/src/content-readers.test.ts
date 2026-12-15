@@ -221,7 +221,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "pending/pending-targets.ts": {
       why: "the rows pending deletions affect: their own deletion.confirmed blocks (positions, restated/*'s event, results/*/target), read as stored, which a later deletion may list",
-      readers: { readPendingTargets: 1 },
+      readers: { readPendingTargetsNow: 1 },
     },
     "derive/refresh.ts": {
       why: "whether a partition's mapping is held by a `key` block a pending deletion lists (keysPending): the block's address and state only, never its body",
