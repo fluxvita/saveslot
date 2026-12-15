@@ -36,6 +36,7 @@ import {
   type NamedTable,
   type PendingReadResult,
   pendingInTx,
+  pendingItemNowInTx,
   pendingItemTypeInTx,
   policyGetInTx,
   providerRange,
@@ -694,6 +695,18 @@ export async function sources(
 }
 
 /** Reads `params` (a `PendingParams`) as `ctx.actor`: the pending items, or one item's detail. */
+/**
+ * The pending item `id` as `ctx`'s caller sees it now: its type, state and `item_ver`, or
+ * undefined when it does not see one (or it is a deletion). Not a read: nothing is recorded.
+ */
+export async function pendingItemNow(
+  store: TenantStore,
+  ctx: OpsContext,
+  id: string,
+): Promise<{ type: string; status: string; item_ver: string } | undefined> {
+  return store.read((tx) => pendingItemNowInTx(tx, ctx.visibility, id));
+}
+
 /**
  * The type of the pending item `id` as `ctx`'s caller sees it, or undefined when it does not see
  * one (no such item, or out of range): for the service layer to check a decision's scope before

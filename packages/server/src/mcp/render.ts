@@ -49,6 +49,7 @@ import {
   cells,
   code,
   confirmHandle,
+  confirmUrl,
   cursorHandle,
   id,
   join,
@@ -1759,12 +1760,61 @@ function choicesOf(r: R): Line[] {
           t`  This connection cannot decide on it: deciding a ${codeIn(r["type"], ITEM_TYPES)} item needs ${codeIn(need, SCOPES)}. Tell the user; they decide with a connection or session that has it.`,
         ];
   }
-  if (r["type"] === "conflict") return [t`  Choices:`, ...conflictChoices(r)];
+  const choices =
+    r["type"] === "conflict"
+      ? [t`  Choices:`, ...conflictChoices(r)]
+      : [
+          t`  Choices: ${join(
+            decisions.map((d) => [codeIn(d, DECISIONS)]),
+            t` / `,
+          )}`,
+        ];
+  return [...choices, ...inPersonLines(r)];
+}
+
+/** What this connection can still do on an item only the user may confirm: what removes nothing. */
+function stillYours(item: unknown, type: unknown): Part[] {
+  if (type === "conflict")
+    return t`keep what is in effect (pending_resolve ${idOf(item)} keep_effective)`;
+  if (type === "flagged") return t`keep it (pending_resolve ${idOf(item)} keep)`;
+  return t`reject it (pending_resolve ${idOf(item)} reject)`;
+}
+
+/**
+ * A decision refused because only the user in person may take it (05 §7 `insufficient_scope`):
+ * the item, that the user does it themselves (the command locally, the confirmation page's address
+ * in server mode), what this connection can still do, and no retry.
+ */
+function inPersonNext(x: R): Part[] {
+  const item = x["item"];
+  const decision = codeIn(x["decision"], DECISIONS);
+  const way =
+    typeof x["confirm_url"] === "string"
+      ? t`hand them this address to do it in their browser, signed in as themselves (valid 10 minutes, once): ${confirmUrl(x["confirm_url"])}`
+      : x["local"] === true
+        ? t`hand them the command: saveslot pending resolve ${idOf(item)} ${decision}`
+        : t`hand them its confirmation page's address, which pending_show ${idOf(item)} gives`;
+  return t`Only the user in person can take ${decision} on ${idOf(item)}: it would remove values another writer wrote. Tell them, and ${way}. Do not send it again, nor do it with their user session. This connection can still ${stillYours(item, x["type"])}.`;
+}
+
+/**
+ * The decisions only the user in person may take, and the address of the page where they take
+ * them (05-surfaces «Confirmation page for the user in person»; R8): given in server mode only.
+ */
+function inPersonLines(r: R): Line[] {
+  const url = r["confirm_url"];
+  const only = arr(r["user_session_only"]);
+  if (only.length === 0) return [];
+  const taken = join(
+    only.map((d) => [codeIn(d, DECISIONS)]),
+    t` / `,
+  );
+  const way =
+    typeof url === "string"
+      ? t`hand them this address to do it in their browser, signed in as themselves (valid 10 minutes, once): ${confirmUrl(url)}`
+      : t`hand them the command: saveslot pending resolve ${idOf(r["id"])} ${codeIn(only[0], DECISIONS)}`;
   return [
-    t`  Choices: ${join(
-      decisions.map((d) => [codeIn(d, DECISIONS)]),
-      t` / `,
-    )}`,
+    t`  Only the user in person can take ${taken}: it would remove values another writer wrote. Tell them whose (above), and ${way}. Do not do it on their behalf; this connection can still ${stillYours(r["id"], r["type"])}.`,
   ];
 }
 
@@ -2009,6 +2059,21 @@ function awaitingLines(parts: readonly { f: string; c: R }[], r: R, isUndo: bool
     t`; `,
   );
   const lines = impactLines(first.c["impact"], "    ");
+  // Only the user in person may confirm it (05 §6 "Items only the user in person can confirm"):
+  // in a write receipt, every item of cause other_writer.
+  if (ref?.["reason"] === "other_writer") {
+    const url = ref["confirm_url"];
+    const way =
+      typeof url === "string"
+        ? t`hand them this address to confirm it in their browser, signed in as themselves (valid 10 minutes, once): ${confirmUrl(url)}`
+        : t`hand them the command: saveslot pending resolve ${idOf(item)} confirm`;
+    return [
+      t`  ${what}: awaits confirmation in ${idOf(item)}${version}; it would remove values another writer wrote${lines.length > 0 ? t`:` : t`.`}`,
+      ...lines,
+      ...revertedTell(first.c["impact"]),
+      t`  Not in effect; the value in effect is unchanged. This time the user has to confirm it themselves: tell them in this reply whose values it would remove (above, who wrote them and in which write), and ${way}. A confirm by you is refused; do not do it with their user session either. You can reject it yourself (pending_resolve ${idOf(item)} reject), and the other writer's values then stay as they are.`,
+    ];
+  }
   const head =
     lines.length > 0
       ? [
@@ -3683,6 +3748,8 @@ const NOT_TAKEN_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 function ownNext(error: R): Part[] | undefined {
   const c = error["code"];
   const reason = error["reason"];
+  if (c === "insufficient_scope" && isObj(error["in_person"]))
+    return inPersonNext(error["in_person"]);
   // A write whose version seen is before deletions that changed its row (04-contract-types
   // `not_in_this_version` `deletions`): which, as HTTP names them, and how to go on.
   if (c === "not_in_this_version" && reason === "not_implemented") {
