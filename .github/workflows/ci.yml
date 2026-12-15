@@ -231,11 +231,13 @@ jobs:
   # test:prop in two shards, as test:unit, for the same reason: on a slower runner the whole of it
   # came to its 25 minutes. Vitest's `--shard` splits the files by the hash of their path, so which
   # shard a file is in does not change from run to run; one file can still take most of a shard
-  # (delete-log.prop.test.ts, the longest, takes most of its shard's time on its own).
+  # (delete-log.prop.test.ts, the longest, takes most of its shard's time on its own). The timeout
+  # is the shard's wall clock, not the tests' budget: the slower shard took 20 minutes on a slow
+  # runner, its longest property cut short there, about 21 had it finished; 30 leaves about 40%.
   check-prop-shard:
     name: check-prop (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
