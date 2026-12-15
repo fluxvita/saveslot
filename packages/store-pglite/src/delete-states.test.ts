@@ -15,10 +15,14 @@ import {
   createOpsContext,
   createTenant,
   executeDeletion,
+  type PurgeOutcome,
+  PurgePermissionError,
+  pending,
   previewDeletion,
   type ReadTx,
   repreviewDeletion,
   resolve,
+  runResidueCleanUp,
   schemaDraft,
   type TenantStore,
   write,
@@ -173,6 +177,76 @@ describe("a deletion's states in its receipt", () => {
         { place: "backups", state: "retained", since: CONFIRMED, managed: false },
         { place: "residue", state: "retained", since: executedAt },
       ]);
+    },
+    T,
+  );
+
+  it(
+    "the clean-up after the execution not done, in the process that ran it: the residue overdue, due at its next try; refused for want of a grant, what is missing and no due",
+    async () => {
+      const { binding } = await previewed();
+      const first = await confirm(binding);
+      const executedAt = "2026-11-11T09:30:00.000Z";
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: first.deletion.id,
+        now: executedAt,
+      });
+      // The same store, its in-place clean-up answering as told; the clean-up run on it, as the
+      // service's runner runs it after the execution.
+      let purge: () => Promise<PurgeOutcome> = async () => ({
+        ok: false,
+        why: "snapshot_timeout",
+        holders: [],
+      });
+      const store: TenantStore = Object.assign(Object.create(s.store) as TenantStore, {
+        purgeResidue: () => purge(),
+      });
+      const system = (now: string) =>
+        createOpsContext({
+          tenant: TENANT,
+          actor: "system",
+          trigger: "purgeResidue",
+          task: null,
+          visibility: { kind: "all" },
+          idempotency_window: 0,
+          idempotency_key_window: 0,
+          now,
+          confirmation: null,
+        });
+      const run = (await runResidueCleanUp(store, system("2026-11-11T09:31:00.000Z"))) as Any;
+      expect(run).toMatchObject({ outcome: "not_done", why: "snapshot_timeout" });
+      clock = "2026-11-11T09:32:00.000Z";
+      const overdue = {
+        place: "residue",
+        state: "retained",
+        since: executedAt,
+        due: run.nextAt,
+        overdue: true,
+      };
+      expect((await confirm(binding, { store })).states[2]).toEqual(overdue);
+      expect(((await pending(store, ctx(), { id: first.deletion.id })) as Any).states[2]).toEqual(
+        overdue,
+      );
+      // Another process (another store object) knows nothing of it: retained, no due.
+      expect((await confirm(binding)).states[2]).toEqual({
+        place: "residue",
+        state: "retained",
+        since: executedAt,
+      });
+      purge = async () => {
+        throw new PurgePermissionError("refused", "grants", { missing: ["pg_maintain"] });
+      };
+      expect(await runResidueCleanUp(store, system("2026-11-11T10:00:00.000Z"))).toMatchObject({
+        outcome: "not_done",
+        why: "purge_permission",
+      });
+      expect((await confirm(binding, { store })).states[2]).toEqual({
+        place: "residue",
+        state: "retained",
+        since: executedAt,
+        missing: ["pg_maintain"],
+      });
     },
     T,
   );
