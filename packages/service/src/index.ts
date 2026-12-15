@@ -1,6 +1,13 @@
 // The saveslot service layer (docs/zh-CN/spec/02-architecture.md §5).
 
-export { hasSlotIdShape } from "@fluxvita/saveslot-kernel";
+export {
+  hasSlotIdShape,
+  isJsonNumber,
+  keepNumberText,
+  type LinkedProviders,
+  linkedProviders,
+} from "@fluxvita/saveslot-kernel";
+export * from "./admission.ts";
 export * from "./app-storage.ts";
 export * from "./artifact-register.ts";
 export * from "./artifact-register-file.ts";
@@ -15,6 +22,7 @@ export * from "./callers.ts";
 export * from "./calls.ts";
 export { CHANNELS_PROVIDER } from "./channels.ts";
 export * from "./config-fingerprint.ts";
+export * from "./confirmations.ts";
 export * from "./contract-error.ts";
 export * from "./control-files.ts";
 export * from "./control-plane.ts";

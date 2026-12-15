@@ -10,6 +10,7 @@ import {
   issueConnection,
   type LinkedProvider,
   type LinkedReadAnswer,
+  linkedProviders,
   removeSlot,
   type StorageBackend,
   schemaDraft,
@@ -70,7 +71,7 @@ const watch: LinkedProvider = {
   }),
   read: async (): Promise<LinkedReadAnswer> => ({ outcome: "rows", rows: steps, filtered: [] }),
 };
-const providers = (name: string) => (name === "channels" ? watch : undefined);
+const providers = linkedProviders({ channels: watch });
 
 let t: LocalTenant;
 let keys: CursorKeys;

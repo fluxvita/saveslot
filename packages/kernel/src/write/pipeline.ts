@@ -100,6 +100,7 @@ import {
 import {
   checkSvCompatibility,
   get,
+  isJsonNumber,
   isObj,
   type NormalizedField,
   type NormalizedOp,
@@ -149,6 +150,7 @@ import {
   literalKey,
 } from "./literal.ts";
 import { namedAsWritten } from "./named-as-written.ts";
+import { partlyShown } from "./partially-shown.ts";
 import { tableShape, todayIn, verOfRow } from "./plan.ts";
 import {
   alignedTo,
@@ -226,6 +228,11 @@ export interface WriteInput {
   readonly reads: ReadBuffer;
   /** Where a resolution hands its effect back to the operation's entry (log/effect.ts). */
   readonly effect?: EffectSlot;
+  /**
+   * How many characters of a long text value the calling surface shows (the context's
+   * `shown_chars`); absent: values are shown whole, and nothing is refused for it.
+   */
+  readonly shownChars?: number;
 }
 
 export const RULESET = 1;
@@ -1514,9 +1521,44 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
       new Set(open.filter((x) => x.otherWriter).map((x) => x.id)),
     ),
   );
+  // The next candidate index of each item counts the candidates whose blocks a deletion lists or
+  // cleared too: the row as read here does not hold those blocks.
+  const next = await nextCandidates(tx, events);
+  for (const t of items) t.candidates = Math.max(t.candidates, next.get(t.item) ?? 0);
   if (state.isState) for (const t of items) t.scopeAtStart = scopeFor(state, t);
   await markRemoves(tx, state, items);
   return { ctx, events, state, createdHere: false, items };
+}
+
+/**
+ * The next candidate index of each item whose `item.created` or `item.merged` is among `events`:
+ * one past the highest `candidates/<k>` those events gave, the blocks a pending deletion lists and
+ * those a carried-out deletion cleared included (09-event-format §5.8: the index is the candidate
+ * number, and a candidate a deletion removed keeps its index). Block addresses only, never a body;
+ * each event's `target` (metadata, which no deletion lists) names its item.
+ */
+async function nextCandidates(
+  tx: ReadTx,
+  events: readonly StoredEvent[],
+): Promise<Map<ItemId, number>> {
+  const itemOf = new Map<number, ItemId>();
+  for (const e of events) {
+    if (e.header.type !== "item.created" && e.header.type !== "item.merged") continue;
+    const t = e.blocks["target"] as { item?: ItemId } | undefined;
+    if (t?.item !== undefined) itemOf.set(e.header.seq as number, t.item);
+  }
+  const next = new Map<ItemId, number>();
+  if (itemOf.size === 0) return next;
+  const r = await tx.query<{ seq: unknown; path: string }>(
+    `SELECT seq, path FROM ${rawContentOf("$1", "x.path ~ '^candidates/[0-9]+$'")} c`,
+    [[...itemOf.keys()]] as never,
+  );
+  for (const x of r.rows) {
+    const item = itemOf.get(Number(x.seq));
+    if (item === undefined) continue;
+    next.set(item, Math.max(next.get(item) ?? 0, Number(x.path.split("/")[1]) + 1));
+  }
+  return next;
 }
 
 /**
@@ -3013,6 +3055,57 @@ async function writeIn(
       continue;
     }
 
+    // A text value the caller was shown only in part, replaced by one from the call (04-contract
+    // «Replacing a text value the caller was shown only in part»): refused whole, after `ver` and
+    // the op's other checks of the state, before judging (and so before high impact), unless the
+    // op acknowledges dropping the rest with the explicit current `ver` (an op by external key
+    // carries none: without it). Not an undo (it carries no text of the caller's), not a row or
+    // entity created here (it replaces nothing).
+    if (
+      input.shownChars !== undefined &&
+      o.kind === "write" &&
+      !isNew &&
+      !work.createdHere &&
+      !(
+        o.acknowledge.includes("discard_unseen") &&
+        (external !== undefined || (seenExplicit && seenCurrent))
+      )
+    ) {
+      let cut: ReturnType<typeof partlyShown>;
+      try {
+        cut = partlyShown(
+          work.state,
+          { fields: o.fields, valid: o.valid },
+          new Set(table.fields.filter((f) => f.type === "text").map((f) => f.id)),
+          { op, seenAt, now: (granularity === "date" ? today : now) as never },
+          input.shownChars,
+        );
+      } catch (e) {
+        if (e instanceof JudgeError)
+          throw judgeFailure(e, { index: o.index, slot: slot.name, table, id });
+        throw e;
+      }
+      if (cut !== undefined) {
+        const at = o.named.find(
+          (n) => n.field === cut.field && n.param.startsWith(`${param}/set/`),
+        );
+        throw new WriteError(
+          "partially_shown",
+          "the value replaced is longer than the surface showed of it",
+          {
+            param: at?.param ?? `${param}/set`,
+            field: at?.name ?? table.fields.find((f) => f.id === cut.field)?.name ?? cut.field,
+            target: {
+              table: qualifiedTable(slot.name, table),
+              [isState ? "entity" : "row"]: id,
+            },
+            length: cut.length,
+            shown: input.shownChars,
+          },
+        );
+      }
+    }
+
     const intent =
       o.intent ?? (o.undo !== undefined ? undoneIntent(work.events, o.undo.target) : "update");
     const ack = o.acknowledge.includes("overwrite");
@@ -3567,7 +3660,7 @@ async function writeIn(
   const sources: NewEvent[] = [
     ...evidence.fresh.map((ev) => evidenceSource(ev, slot.slot, input.newId("source"))),
     ...apiCallOps.map((o): NewEvent => {
-      const raw = rawOps[o.index] as Record<string, JsonValue>;
+      const raw = numberTexts(rawOps[o.index]) as Record<string, JsonValue>;
       const noop = noopNames.get(o.index) ?? [];
       const set = raw["set"] as Record<string, JsonValue> | undefined;
       const request: Record<string, JsonValue> = { ...raw };
@@ -3964,4 +4057,18 @@ async function replayBeforeResolving(
     replayed: true,
     visible: sees,
   });
+}
+
+/**
+ * An op's request as its `api_call` source's `request` block holds it (09 §5.6): a JSON number the
+ * surface kept with its text (HTTP, 04-contract §1) written as that text, a string, as every decimal
+ * in an event is (09 §1); nothing of it lost, and nothing a canonical encoding would rewrite.
+ */
+function numberTexts(v: unknown): unknown {
+  if (isJsonNumber(v)) return v.text;
+  if (Array.isArray(v)) return v.map(numberTexts);
+  if (v !== null && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, numberTexts(x)]));
+  }
+  return v;
 }

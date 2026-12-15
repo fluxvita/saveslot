@@ -29,13 +29,16 @@ import {
   type CallEnd,
   type CallerResolver,
   type CallRecorder,
+  type ConfirmUrlOf,
   ContractError,
   type CursorKeys,
   callRecord,
   contractError,
   EXPORT_STALL_MS,
   IMPORT_BUSY_RETRY_AFTER,
+  isJsonNumber,
   type KernelCall,
+  keepNumberText,
   kernelCall,
   newCallId,
   type Operation,
@@ -108,6 +111,12 @@ export interface ApiContext {
    * (`unavailable`, `importing`), another import with `rate_limited` (`busy`).
    */
   readonly importing?: () => boolean;
+  /**
+   * The server mode: the address of the confirmation page for an item only the user in person may
+   * confirm, given in its detail and in a write receipt (05-surfaces «Confirmation page for the
+   * user in person»). Absent (the local mode): none.
+   */
+  readonly confirmUrl?: ConfirmUrlOf;
 }
 
 /** One MCP tool call, as the service saw it end. */
@@ -560,13 +569,21 @@ export function isJson(req: IncomingMessage): boolean {
   return type === "application/json";
 }
 
-/** The body as a JSON object, read as it arrives, cut off past the limit. */
-async function readBody(req: IncomingMessage): Promise<Obj> {
-  return (await readBodyText(req)).body;
+/**
+ * The body as a JSON object, read as it arrives, cut off past the limit. With `writeValues`, a JSON
+ * number among a write's values is kept with the text it has in the body (04-contract §1 «值的编码»:
+ * on HTTP it is parsed from its original text, not through a double; `writeNumbers`); every other
+ * number is a plain one, as without it.
+ */
+async function readBody(req: IncomingMessage, writeValues = false): Promise<Obj> {
+  return (await readBodyText(req, writeValues)).body;
 }
 
-/** The body as a JSON object, and as the text it was. */
-async function readBodyText(req: IncomingMessage): Promise<{ body: Obj; text: string }> {
+/** The body as a JSON object, and as the text it was (`writeValues` as for `readBody`). */
+async function readBodyText(
+  req: IncomingMessage,
+  writeValues = false,
+): Promise<{ body: Obj; text: string }> {
   if (!isJson(req)) {
     throw new ContractError(
       "invalid_argument",
@@ -577,7 +594,7 @@ async function readBodyText(req: IncomingMessage): Promise<{ body: Obj; text: st
   const text = (await readBytes(req)).toString("utf8");
   let v: unknown;
   try {
-    v = JSON.parse(text);
+    v = writeValues ? JSON.parse(text, keepNumberText) : JSON.parse(text);
   } catch {
     throw new ContractError("invalid_argument", "the body is not JSON", {
       reason: "malformed",
@@ -590,7 +607,49 @@ async function readBodyText(req: IncomingMessage): Promise<{ body: Obj; text: st
       param: "",
     });
   }
-  return { body: v as Obj, text };
+  return { body: writeValues ? writeNumbers(v as Obj) : (v as Obj), text };
+}
+
+/** The keys of a write's op, and of a premise in it, that hold field values (04-contract-types §5.1). */
+const VALUE_KEYS: ReadonlySet<string> = new Set(["set", "entity_key", "external_key"]);
+
+/** A number kept with its text (`keep`), or made a plain one, everywhere in `v`. */
+function numbers(v: unknown, keep: boolean): unknown {
+  if (isJsonNumber(v)) return keep ? v : v.valueOf();
+  if (Array.isArray(v)) return v.map((x) => numbers(x, keep));
+  if (v !== null && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, numbers(x, keep)]));
+  }
+  return v;
+}
+
+/**
+ * A write's body read with every number's text kept: the text stays only in the field values, those
+ * of each op's `set`, `entity_key` and `external_key` and of each of its premises' `entity_key`
+ * (a quantity's `value` among them), where the kernel reads a decimal or an integer from it; every
+ * other number (`sv`, a premise's position, …) is made a plain one, as the rest of the service
+ * expects.
+ */
+export function writeNumbers(body: Obj): Obj {
+  const valuesIn = (o: unknown): unknown =>
+    o !== null && typeof o === "object" && !Array.isArray(o)
+      ? Object.fromEntries(
+          Object.entries(o).map(([k, x]) => [
+            k,
+            VALUE_KEYS.has(k)
+              ? numbers(x, true)
+              : k === "premises" && Array.isArray(x)
+                ? x.map(valuesIn)
+                : numbers(x, false),
+          ]),
+        )
+      : numbers(o, false);
+  return Object.fromEntries(
+    Object.entries(body).map(([k, x]) => [
+      k,
+      k === "ops" && Array.isArray(x) ? x.map(valuesIn) : numbers(x, false),
+    ]),
+  );
 }
 
 /**
@@ -937,7 +996,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             param: "",
           });
         }
-        const read = await readBodyText(req);
+        const read = await readBodyText(req, r.operation === "write");
         body = read.body;
         if (r.specText) {
           const spec = memberText(read.text, "spec");
@@ -1013,6 +1072,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           onEffect: (e) => {
             effect = e;
           },
+          ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
         });
       });
       if (result === STREAMED) return;

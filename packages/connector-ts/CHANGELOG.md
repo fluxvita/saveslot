@@ -1,5 +1,11 @@
 # @fluxvita/saveslot-connector-ts
 
+## 0.2.1
+
+### Patch Changes
+
+- a46dec4: `write` refuses a record holding `NaN`, `Infinity` or `-Infinity` with `invalid_argument` before anything is sent, as it refuses a BigInt. `JSON.stringify` turned such a number into `null`, so the record was sent with the field empty, and for a table with a source key the value synced before was cleared.
+
 ## 0.2.0
 
 ### Minor Changes

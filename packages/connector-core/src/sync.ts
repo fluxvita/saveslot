@@ -220,6 +220,26 @@ interface Refused {
 }
 
 /**
+ * Error codes of the service's `v1/history` that are the row's, when they name the request's `row`:
+ * it is not there for this connection (`not_found`), or not a row id (`invalid_argument`). The same
+ * codes naming anything else (the table, the slot, a cursor) are the sync's, as are an unknown
+ * table, a refused connection and a service that cannot be reached: every deletion would be
+ * refused alike, and one set aside is not tried again, so the sync stops as any write's would.
+ */
+const ROW_HISTORY_ERRORS = new Set(["not_found", "invalid_argument"]);
+
+/** The reason a deletion's record is set aside when the row's history cannot be read; undefined when it is not the row's. */
+export function historyRefusal(err: unknown): { code: string; message: string } | undefined {
+  if (!(err instanceof CoreError)) return undefined;
+  const status = err.extra["upstream_status"];
+  if (typeof status !== "number" || status < 400 || status > 499) return undefined;
+  if (!ROW_HISTORY_ERRORS.has(err.code)) return undefined;
+  const upstream = isObject(err.extra["upstream"]) ? err.extra["upstream"] : {};
+  if (upstream["param"] !== "row") return undefined;
+  return { code: err.code, message: err.message };
+}
+
+/**
  * Sends `ops` (one per record of `keys`) in one write; a refusal that is a record's sets that
  * record aside and sends the rest, one at a time when the refusal names no op. Gives each taken
  * record's result, and the records set aside.
@@ -378,6 +398,10 @@ async function revokeVersion(
     }
     cursor = page["next_cursor"];
   } while (cursor !== undefined && cursor !== null);
+  // The first such change (the versions are newest first), not the latest. Before the first,
+  // every sync's write was taken. After it, a sync's write can be held as a candidate for the
+  // user, which is not a version of the row: a revoke at it is refused, and the deletion is set
+  // aside instead of reaching the user.
   const first = versions.findLastIndex((v) => v.other);
   if (first === -1) return m.ver;
   // The version before it; the row's first one when someone else made the row.
@@ -465,6 +489,8 @@ export async function syncSubscription(
     const keys: string[] = [];
     /** Records whose row this batch revokes for a deletion: the row stands for no record after. */
     const revoked = new Set<string>();
+    /** Deletions whose row's history the service would not give: set aside, as a refused record. */
+    const unread: Refused[] = [];
     for (const r of rows) {
       const m = map.get(r.record_key);
       // A row of a record deleted since: by a deletion seen as one, or by the record made again
@@ -476,7 +502,16 @@ export async function syncSubscription(
         // Never synced, or already taken back: nothing to take back.
         if (!m || m.made_seq === null) continue;
         syncs ??= await syncConnections(ctx, sub);
-        const ver = await revokeVersion(endpoint, token, syncs, target, m);
+        let ver: string;
+        try {
+          ver = await revokeVersion(endpoint, token, syncs, target, m);
+        } catch (err) {
+          // Not at the version the sync holds: that could take a corrected row away.
+          const reason = historyRefusal(err);
+          if (reason === undefined) throw err;
+          unread.push({ key: r.record_key, ...reason });
+          continue;
+        }
         ops.push({ intent: "revoke", table: target, row: m.row_id, ver });
         keys.push(r.record_key);
         revoked.add(r.record_key);
@@ -506,7 +541,7 @@ export async function syncSubscription(
         { "idempotency-key": `${sub.id}.${from}.${digest(canonical({ sv, ops: batch }))}` },
       );
     const first = ops.length > 0 ? await sendOps(send, ops, keys) : { taken: [], refused: [] };
-    const { taken, refused } = await askForRows(first, ops, keys, (batch) =>
+    const { taken, refused: refusedOps } = await askForRows(first, ops, keys, (batch) =>
       callService(
         endpoint,
         token,
@@ -517,6 +552,7 @@ export async function syncSubscription(
         { "idempotency-key": `${sub.id}.${from}.row.${newId("k")}` },
       ),
     );
+    const refused = [...unread, ...refusedOps];
     const refusedKeys = new Set(refused.map((r) => r.key));
     const now = ctx.now();
     await ctx.db.transaction(async (tx) => {

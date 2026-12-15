@@ -34,6 +34,12 @@ export type ParsedDateTime =
       readonly zone: string | undefined;
       /** The zone as written in brackets, if any. */
       readonly zoneText: string | undefined;
+      /**
+       * Without an offset, how the zone's wall clock reads the time (./zone.ts `localToInstant`):
+       * `gap`, a time it skips (taken later by the gap); `overlap`, one it reads twice (the earlier
+       * taken). `exact` otherwise, and whenever an offset is written.
+       */
+      readonly local: "exact" | "gap" | "overlap";
     }
   /** `out_of_range`: a valid date-time whose instant lies outside 0001–9999 in UTC. */
   | { readonly ok: false; readonly why: "malformed" | "out_of_range" };
@@ -65,8 +71,11 @@ export function parseDateTime(s: string, defaultZone: string, allowZone: boolean
   t.setUTCHours(Number(h), Number(mi), Number(se), ms);
   const local = t.getTime();
   let epochMs: number;
+  let resolved: "exact" | "gap" | "overlap" = "exact";
   if (off === undefined) {
-    epochMs = localToInstant(local, zone ?? defaultZone).epochMs;
+    const r = localToInstant(local, zone ?? defaultZone);
+    epochMs = r.epochMs;
+    resolved = r.kind;
   } else {
     let offsetMs = 0;
     if (off !== "Z" && off !== "z") {
@@ -94,5 +103,12 @@ export function parseDateTime(s: string, defaultZone: string, allowZone: boolean
     }
   }
   if (!instantInRange(epochMs)) return { ok: false, why: "out_of_range" };
-  return { ok: true, epochMs, assumed: off === undefined && zone === undefined, zone, zoneText };
+  return {
+    ok: true,
+    epochMs,
+    assumed: off === undefined && zone === undefined,
+    zone,
+    zoneText,
+    local: resolved,
+  };
 }

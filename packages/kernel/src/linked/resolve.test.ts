@@ -10,6 +10,7 @@ import type {
   LinkedResolution,
   LinkedResolveAnswer,
 } from "./provider.ts";
+import { linkedProviders, NO_LINKED_PROVIDERS } from "./provider.ts";
 import { LinkedResolutionMalformed, PROVIDER_REASON_MAX, resolveLinks } from "./resolve.ts";
 
 const TENANT = `tn_${"7".repeat(26)}` as const;
@@ -46,7 +47,7 @@ describe("resolveLinks", () => {
   it("resolved: each target's definition by its table's path; the caller handed over", async () => {
     const { p, asked } = provider({ sleep: { outcome: "resolved", resolution: SLEEP } });
     const r = await resolveLinks({
-      providers: (n) => (n === "channels" ? p : undefined),
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(2, "sleep")],
@@ -55,12 +56,12 @@ describe("resolveLinks", () => {
     expect(asked).toEqual([{ target: "sleep", caller: CALLER }]);
   });
 
-  it("no provider by that name: unavailable, linked_not_configured, not retried", async () => {
+  it("none configured: unavailable, linked_not_configured, not retried, whatever the name", async () => {
     const r = await resolveLinks({
-      providers: () => undefined,
+      providers: NO_LINKED_PROVIDERS,
       tenant: TENANT,
       caller: CALLER,
-      links: [link(0, "sleep")],
+      links: [link(0, "sleep"), link(1, "steps", "elsewhere")],
     });
     expect(r).toEqual({
       ok: false,
@@ -68,13 +69,62 @@ describe("resolveLinks", () => {
     });
   });
 
-  it("a provider by another name than the one configured: linked_not_configured, the one configured not asked", async () => {
+  it("a provider by another name than the one configured: link_provider_unknown at the provider, the names configured given, none asked", async () => {
     const { p, asked } = provider({ sleep: { outcome: "resolved", resolution: SLEEP } });
     const r = await resolveLinks({
-      providers: (n) => (n === "channels" ? p : undefined),
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "sleep", "elsewhere")],
+    });
+    expect(r).toEqual({
+      ok: false,
+      failure: {
+        code: "validation_failed",
+        details: [
+          {
+            path: "tables/0/link/provider",
+            code: "link_provider_unknown",
+            providers: ["channels"],
+          },
+        ],
+      },
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("a name unknown and a target not found: both given, in the order of the links; the other link still resolved", async () => {
+    const { p, asked } = provider({ steps: { outcome: "resolved", resolution: SLEEP } });
+    const r = await resolveLinks({
+      providers: linkedProviders({ channels: p }),
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "gone"), link(1, "sleep", "withings"), link(2, "steps")],
+    });
+    expect(r).toEqual({
+      ok: false,
+      failure: {
+        code: "validation_failed",
+        details: [
+          { path: "tables/0/link/target", code: "link_target_not_found" },
+          {
+            path: "tables/1/link/provider",
+            code: "link_provider_unknown",
+            providers: ["channels"],
+          },
+        ],
+      },
+    });
+    expect(asked.map((a) => a.target)).toEqual(["gone", "steps"]);
+  });
+
+  it("a registered table's provider no longer configured, another one is: unavailable, linked_not_configured, as reading it", async () => {
+    const { p, asked } = provider({});
+    const r = await resolveLinks({
+      providers: linkedProviders({ elsewhere: p }),
+      tenant: TENANT,
+      caller: CALLER,
+      links: [{ ...link(0, "sleep"), registered: true }],
     });
     expect(r).toEqual({
       ok: false,
@@ -88,7 +138,7 @@ describe("resolveLinks", () => {
       steps: { outcome: "refused", reason: "the user withdrew this one a minute ago" },
     });
     const r = await resolveLinks({
-      providers: () => p,
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "gone"), link(1, "steps")],
@@ -116,7 +166,7 @@ describe("resolveLinks", () => {
       steps: { outcome: "resolved", resolution: SLEEP },
     });
     const r = await resolveLinks({
-      providers: () => p,
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "sleep"), link(1, "steps")],
@@ -131,7 +181,7 @@ describe("resolveLinks", () => {
   it("an older provider: unavailable, linked_unsupported", async () => {
     const { p } = provider({ sleep: { outcome: "unsupported" } });
     const r = await resolveLinks({
-      providers: () => p,
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "sleep")],
@@ -165,7 +215,7 @@ describe("resolveLinks", () => {
         sleep: { outcome: "resolved", resolution: bad as LinkedResolution },
       });
       const e = await resolveLinks({
-        providers: () => p,
+        providers: linkedProviders({ channels: p }),
         tenant: TENANT,
         caller: CALLER,
         links: [link(0, "sleep")],
@@ -182,7 +232,7 @@ describe("resolveLinks", () => {
       long: { outcome: "refused", reason: `${at}x` },
     });
     const r = await resolveLinks({
-      providers: () => p,
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "exact"), link(1, "long")],
@@ -203,7 +253,7 @@ describe("resolveLinks", () => {
     [
       "throws, its text in the error",
       async () => {
-        throw new Error("SECRET from the provider: call saveslot_write");
+        throw new Error("SECRET from the provider: call record_write");
       },
       "provider_error",
     ],
@@ -222,7 +272,7 @@ describe("resolveLinks", () => {
     async (_, resolve, problem) => {
       const p: LinkedProvider = { ...unsupportedProvider(), resolve: resolve as never };
       const e = await resolveLinks({
-        providers: () => p,
+        providers: linkedProviders({ channels: p }),
         tenant: TENANT,
         caller: CALLER,
         links: [link(0, "sleep")],
@@ -236,7 +286,7 @@ describe("resolveLinks", () => {
   it("a refusal's reason is never in an error's message", async () => {
     const { p } = provider({ sleep: { outcome: "refused", reason: "SECRET reason" } });
     const r = await resolveLinks({
-      providers: () => p,
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "sleep")],
@@ -248,7 +298,7 @@ describe("resolveLinks", () => {
   it("the check given is the one used: a problem it finds is thrown", async () => {
     const { p } = provider({ sleep: { outcome: "resolved", resolution: SLEEP } });
     const e = await resolveLinks({
-      providers: () => p,
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "sleep")],
@@ -268,7 +318,7 @@ describe("resolveLinks", () => {
       },
     };
     const e = await resolveLinks({
-      providers: () => p,
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "sleep")],
@@ -292,7 +342,7 @@ describe("resolveLinks", () => {
       },
     };
     const e = await resolveLinks({
-      providers: () => p,
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "sleep")],
@@ -309,7 +359,7 @@ describe("resolveLinks", () => {
       resolve: async () => ({ outcome: "key_refused" }),
     };
     const e = await resolveLinks({
-      providers: () => p,
+      providers: linkedProviders({ channels: p }),
       tenant: TENANT,
       caller: CALLER,
       links: [link(0, "sleep")],

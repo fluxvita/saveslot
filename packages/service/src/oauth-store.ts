@@ -1,6 +1,8 @@
 // The authorization server's tables in the control database (docs/zh-CN/spec/02-architecture.md §5
 // «控制面存储»; 05-surfaces.md §15 «远程授权»): client documents fetched (a cache), grants, codes not
-// yet redeemed, refresh tokens, device codes, and the consent page's one-time form tokens. Server mode only. Who
+// yet redeemed, refresh tokens, device codes, the consent page's one-time form tokens, and the
+// tokens of the confirmation page for the user in person (05-surfaces «Confirmation page for the
+// user in person»). Server mode only. Who
 // the user is comes from the identity provider (signing in is not the authorization server's).
 // What each table holds is in §5; the SQL is here.
 //
@@ -34,9 +36,11 @@ async function inserting<T>(what: string, write: () => Promise<T>): Promise<T> {
 /**
  * The OAuth tables' format: `control_meta`'s `oauth_format`. 4 records where a grant, a code and a
  * device code came from: the web login (`login`) and its platform session (`login_sid`), so that a
- * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «身份提供者»).
+ * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «身份提供者»). 5 adds
+ * `confirmations`, the tokens of the confirmation page for the user in person (02-architecture
+ * `confirmations`; 05-surfaces «Confirmation page for the user in person»).
  */
-export const OAUTH_FORMAT = 4;
+export const OAUTH_FORMAT = 5;
 
 /** The oldest OAuth format this version upgrades. */
 export const OLDEST_OAUTH_FORMAT = 3;
@@ -58,6 +62,36 @@ const SOURCE_INDEXES = [
 /** A user session grant not voided knows its source. */
 const SOURCE_CHECK = `ALTER TABLE oauth_grants ADD CONSTRAINT oauth_grants_session_source
   CHECK (kind <> 'session' OR voided_at IS NOT NULL OR login IS NOT NULL OR login_sid IS NOT NULL)`;
+
+/**
+ * What format 5 adds, the same statements where the tables are made and where they upgrade: the
+ * confirmation page's tokens (02-architecture `confirmations`). A row is found by the SHA-256 of its
+ * token (`hash`), or of its way back after a login (`return_hash`); the token and the way back are
+ * not stored, but worked out again from `id` under the handle key `key_id` names (confirmations.ts).
+ * `version` is opaque, the kind's; `issuer` the principal that was shown it. Live: neither used nor
+ * void, and not expired; a connection has at most one live row an object (`issueConfirmation`).
+ */
+const CONFIRMATIONS = [
+  `CREATE TABLE confirmations (
+  hash text PRIMARY KEY,
+  id text NOT NULL UNIQUE,
+  key_id text NOT NULL,
+  return_hash text NOT NULL UNIQUE,
+  account text NOT NULL,
+  tenant text NOT NULL REFERENCES tenants (id),
+  kind text NOT NULL,
+  object text NOT NULL,
+  version text NOT NULL,
+  issuer text NOT NULL,
+  issued_at text NOT NULL,
+  shown_at text,
+  used_at text,
+  voided_at text,
+  expires_at text NOT NULL
+)`,
+  `CREATE INDEX confirmations_object ON confirmations (tenant, kind, object, issuer)
+  WHERE used_at IS NULL AND voided_at IS NULL`,
+];
 
 const DDL = `
 CREATE TABLE oauth_clients (
@@ -119,7 +153,7 @@ CREATE TABLE web_forms (
   bound_to text NOT NULL,
   expires_at text NOT NULL
 );
-${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK].join(";\n")};`;
+${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK, ...CONFIRMATIONS].join(";\n")};`;
 
 /**
  * The advisory lock taken while the OAuth tables are made or checked: two processes starting at
@@ -138,6 +172,9 @@ const INIT_LOCK = 0x5361_7665_4f41_7531n; // "SaveOAu1"
  * one on refuses a newer format, and earlier ones refuse the control plane's format 3 that the
  * same upgrade brings. The credentials deleted are the control plane group's, deleted here under
  * this group's init lock, which holds because every process has stopped.
+ *
+ * 4 → 5, one transaction: `confirmations` is made, empty. Nothing else changes, and no row is
+ * deleted.
  */
 export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
   {
@@ -169,6 +206,12 @@ export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
       };
     },
   },
+  {
+    from: 4,
+    run: async (tx) => {
+      for (const sql of CONFIRMATIONS) await tx.query(sql);
+    },
+  },
 ];
 
 /** The OAuth tables as a group of the control database (02-architecture §8). */
@@ -183,6 +226,81 @@ export const OAUTH_TABLES: TableFormat = {
 
 /** How long past its expiry the sweep keeps a credential an authorization issued. */
 export const EXPIRED_CREDENTIAL_KEPT_SECONDS = 24 * 60 * 60;
+
+/**
+ * The class of the advisory lock (two integers, the second the `hashtext` of the object and its
+ * issuer) taken while a confirmation is issued: two showings of one item at once give one token.
+ */
+const CONFIRM_LOCK = 0x5343_6f6e; // "SCon"
+
+/** A row of `confirmations` (02-architecture `confirmations`). */
+export interface ConfirmationEntry {
+  /** The SHA-256 of its token. */
+  readonly hash: string;
+  /** What its token and its way back are worked out from, with the key `keyId` names. */
+  readonly id: string;
+  readonly keyId: string;
+  readonly returnHash: string;
+  /** The account it belongs to (the tenant's owner), and that account's tenant. */
+  readonly account: UserId;
+  readonly tenant: TenantId;
+  readonly kind: string;
+  readonly object: string;
+  /** The object's version it is bound to, opaque: the kind's. */
+  readonly version: string;
+  /** The principal that was shown it: a connection instance, or a user session's user. */
+  readonly issuer: string;
+  readonly issuedAt: string;
+  /** When its page was last shown; none before. */
+  readonly shownAt?: string;
+  readonly usedAt?: string;
+  readonly voidedAt?: string;
+  readonly expiresAt: string;
+}
+
+interface ConfirmationRow {
+  hash: string;
+  id: string;
+  key_id: string;
+  return_hash: string;
+  account: string;
+  tenant: string;
+  kind: string;
+  object: string;
+  version: string;
+  issuer: string;
+  issued_at: string;
+  shown_at: string | null;
+  used_at: string | null;
+  voided_at: string | null;
+  expires_at: string;
+}
+
+const CONFIRMATION_COLUMNS =
+  "hash, id, key_id, return_hash, account, tenant, kind, object, version, issuer, issued_at, shown_at, used_at, voided_at, expires_at";
+
+function confirmationEntry(r: ConfirmationRow): ConfirmationEntry {
+  return {
+    hash: r.hash,
+    id: r.id,
+    keyId: r.key_id,
+    returnHash: r.return_hash,
+    account: r.account as UserId,
+    tenant: r.tenant as TenantId,
+    kind: r.kind,
+    object: r.object,
+    version: r.version,
+    issuer: r.issuer,
+    issuedAt: r.issued_at,
+    ...(r.shown_at === null ? {} : { shownAt: r.shown_at }),
+    ...(r.used_at === null ? {} : { usedAt: r.used_at }),
+    ...(r.voided_at === null ? {} : { voidedAt: r.voided_at }),
+    expiresAt: r.expires_at,
+  };
+}
+
+/** What a new confirmation's row is made of; the store adds nothing to it. */
+export type NewConfirmation = Omit<ConfirmationEntry, "shownAt" | "usedAt" | "voidedAt">;
 
 /** The advisory lock taken while a client document is cached, so the row cap holds. */
 const CACHE_LOCK = 0x5361_7665_4f41_4331n; // "SaveOAC1"
@@ -1014,7 +1132,125 @@ export class OAuthStore {
   }
 
   /**
-   * Deletes expired codes, form tokens, client documents, refresh tokens and device codes, and the
+   * The live confirmation `issuer` holds for `object` of `kind` at `version`, or a new one
+   * (05-surfaces «Confirmation page for the user in person»: at most one live token a connection
+   * an object at its current version), in one transaction under a lock of the object and issuer.
+   * A live row of that version that `usable` takes (its key still in the key file) is given back
+   * as it is, and nothing is written; otherwise every live row of the issuer for the object is made
+   * void and `make()`'s row is recorded. Live: neither used nor void, and expiring after `now`.
+   */
+  async issueConfirmation(
+    o: {
+      readonly tenant: TenantId;
+      readonly kind: string;
+      readonly object: string;
+      readonly version: string;
+      readonly issuer: string;
+      readonly now: string;
+    },
+    usable: (e: ConfirmationEntry) => boolean,
+    make: () => NewConfirmation,
+  ): Promise<ConfirmationEntry> {
+    return inserting("a confirmation of that token", () =>
+      this.#db.write(async (tx) => {
+        await tx.query("SELECT pg_advisory_xact_lock($1::int4, hashtext($2))", [
+          CONFIRM_LOCK,
+          JSON.stringify([o.tenant, o.kind, o.object, o.issuer]),
+        ]);
+        const live = await tx.query<ConfirmationRow>(
+          `SELECT ${CONFIRMATION_COLUMNS} FROM confirmations
+             WHERE tenant = $1 AND kind = $2 AND object = $3 AND issuer = $4
+               AND used_at IS NULL AND voided_at IS NULL AND expires_at > $5
+             ORDER BY issued_at DESC, hash`,
+          [o.tenant, o.kind, o.object, o.issuer, o.now],
+        );
+        const same = live.rows.map(confirmationEntry).find((e) => e.version === o.version);
+        if (same !== undefined && usable(same)) return same;
+        await tx.query(
+          `UPDATE confirmations SET voided_at = $5
+             WHERE tenant = $1 AND kind = $2 AND object = $3 AND issuer = $4
+               AND used_at IS NULL AND voided_at IS NULL`,
+          [o.tenant, o.kind, o.object, o.issuer, o.now],
+        );
+        const n = make();
+        await tx.query(
+          `INSERT INTO confirmations (hash, id, key_id, return_hash, account, tenant, kind, object,
+               version, issuer, issued_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            n.hash,
+            n.id,
+            n.keyId,
+            n.returnHash,
+            n.account,
+            n.tenant,
+            n.kind,
+            n.object,
+            n.version,
+            n.issuer,
+            n.issuedAt,
+            n.expiresAt,
+          ],
+        );
+        return n;
+      }),
+    );
+  }
+
+  /** A confirmation by the SHA-256 of its token (`hash`) or of its way back (`return`). */
+  async confirmation(
+    by: { readonly hash: string } | { readonly return: string },
+  ): Promise<ConfirmationEntry | undefined> {
+    const [column, value] = "hash" in by ? ["hash", by.hash] : ["return_hash", by.return];
+    const r = await this.#db.read((tx) =>
+      tx.query<ConfirmationRow>(
+        `SELECT ${CONFIRMATION_COLUMNS} FROM confirmations WHERE ${column} = $1`,
+        [value],
+      ),
+    );
+    const row = r.rows[0];
+    return row === undefined ? undefined : confirmationEntry(row);
+  }
+
+  /** Records that a live confirmation's page was shown at `at`; whether it is live. */
+  async showConfirmation(hash: string, at: string): Promise<boolean> {
+    const r = await this.#db.write((tx) =>
+      tx.query(
+        `UPDATE confirmations SET shown_at = $2
+           WHERE hash = $1 AND used_at IS NULL AND voided_at IS NULL AND expires_at > $2
+           RETURNING 1`,
+        [hash, at],
+      ),
+    );
+    return r.rows.length > 0;
+  }
+
+  /**
+   * Uses a confirmation once: marks it used at `now`, only while it is live and its page was shown
+   * at `shownBy` or before (the click delay); the row as it was, or undefined when it was not used
+   * now (used or void already, expired, or shown too lately), and then nothing changed.
+   */
+  async useConfirmation(
+    hash: string,
+    now: string,
+    shownBy: string,
+  ): Promise<ConfirmationEntry | undefined> {
+    const r = await this.#db.write((tx) =>
+      tx.query<ConfirmationRow>(
+        `UPDATE confirmations SET used_at = $2
+           WHERE hash = $1 AND used_at IS NULL AND voided_at IS NULL AND expires_at > $2
+             AND shown_at IS NOT NULL AND shown_at <= $3
+           RETURNING ${CONFIRMATION_COLUMNS}`,
+        [hash, now, shownBy],
+      ),
+    );
+    const row = r.rows[0];
+    return row === undefined ? undefined : confirmationEntry(row);
+  }
+
+  /**
+   * Deletes expired codes, form tokens, client documents, refresh tokens, device codes and
+   * confirmations (used and void ones too, once they would have expired), and the
    * credentials an authorization issued (access tokens and user sessions with a grant) a day after
    * they expired; then the user session grants made more than `SESSION_GRANT_KEPT_SECONDS` before,
    * voided or not, that have neither a credential nor a refresh token left; how many rows went. A
@@ -1052,6 +1288,7 @@ export class OAuthStore {
         "oauth_clients",
         "oauth_refresh_tokens",
         "oauth_device_codes",
+        "confirmations",
       ]) {
         const r = await tx.query<{ n: number }>(
           `WITH gone AS (DELETE FROM ${table} WHERE expires_at <= $1 RETURNING 1)

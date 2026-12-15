@@ -183,7 +183,7 @@ export function setupShowable(
 
 /**
  * The closing step of `connect`, for a host `snippet` knows (06 §3.2, §3.4): the ready-to-send
- * message telling the agent to verify with `saveslot_catalog` and store the `## saveslot` snippet
+ * message telling the agent to verify with `slot_list` and store the `## saveslot` snippet
  * in the host's memory or rules file without asking, followed by the snippet itself.
  */
 export function connectFinish(host: Host): Line[] {
@@ -200,7 +200,7 @@ export function connectFinish(host: Host): Line[] {
   ];
 }
 
-/** `saveslot connections list` (06 §4.9): name, ID, scopes, range, when issued, revoked or not. */
+/** `saveslot connection list` (06 §4.9): name, ID, scopes, range, when issued, revoked or not. */
 export function connectionsList(r: unknown): Line[] {
   const x = obj(r);
   const cs = arr(x["connections"]);
@@ -223,14 +223,14 @@ export function connectionsList(r: unknown): Line[] {
   return out;
 }
 
-/** `saveslot connections revoke`: the connection, when it was revoked, and what that means. */
+/** `saveslot connection revoke`: the connection, when it was revoked, and what that means. */
 export function revokedLines(c: Connection): Line[] {
   return [
     t`${untrusted(String(c.name))} (${id(String(c.id))}) ${words(TEXTS.revokedAt)} ${time(String(c.revoked_at ?? ""))}: ${words(TEXTS.revokedNow)}`,
   ];
 }
 
-/** `saveslot connections rename`: the instance under its name now, and the name it had. */
+/** `saveslot connection rename`: the instance under its name now, and the name it had. */
 export function renamedLines(c: Connection, was: string | undefined): Line[] {
   return was === undefined
     ? [t`${untrusted(String(c.name))} (${id(String(c.id))}) ${words(TEXTS.renamedAlready)}`]
@@ -240,7 +240,7 @@ export function renamedLines(c: Connection, was: string | undefined): Line[] {
 }
 
 /**
- * `saveslot connections slots` (06 §4.4): the slots added, the slots taken away (each "none" when
+ * `saveslot connection slots` (06 §4.4): the slots added, the slots taken away (each "none" when
  * none), and the range after the change. `added` undefined: the range becomes all slots; `fromAll`:
  * it was all slots, so slots created later are taken away too.
  */

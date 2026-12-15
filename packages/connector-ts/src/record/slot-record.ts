@@ -12,7 +12,7 @@ export abstract class SlotRecord {
   abstract table(): string;
   /**
    * Field name → value, written as the operation contract writes values: text for `text` and
-   * `enum`, `"5 km"` for a `quantity`, RFC 3339 text for a time.
+   * `enum`, `{ value: "5", unit: "km" }` for a `quantity`, RFC 3339 text for a time.
    */
   abstract fields(): Readonly<Record<string, unknown>>;
 }

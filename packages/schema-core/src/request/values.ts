@@ -231,6 +231,17 @@ export function normalizeValue(f: CompiledBaseField, v: unknown, c: ValueContext
         p.zone === undefined
           ? [{ code: "timezone_assumed", op: c.op, field: c.name, timezone: c.zone }]
           : [];
+      // A local time the zone's clock skips or reads twice is taken by the rule of 04-contract-types
+      // §1.3; the caller is told which instant was taken, as the value reads back.
+      if (p.local !== "exact") {
+        warnings.push({
+          code: p.local === "gap" ? "local_time_shifted" : "local_time_ambiguous",
+          op: c.op,
+          field: c.name,
+          from: v,
+          to: zonedText(instant, p.zone ?? c.zone),
+        });
+      }
       // The value names the zone as normalized (same-value judgement compares it); the raw value as
       // the caller wrote it. Without a zone, both are the slot's.
       return ok(

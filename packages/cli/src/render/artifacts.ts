@@ -106,7 +106,7 @@ function problemLine(x: unknown): Line {
   }${blocks.length > 0 ? t` · blocks ${join(blocks, t`, `)}` : []}`;
 }
 
-/** An evaluation's queries, each as `saveslot sql` writes its rows, or why it has none. */
+/** An evaluation's queries, each as `saveslot record sql` writes its rows, or why it has none. */
 function evaluationLines(x: unknown): Line[] {
   const e = obj(x);
   const params = Object.entries(obj(e["params"])).map(([k, v]) => {

@@ -48,23 +48,30 @@ const write = (value: string): NewEvent => ({
   },
 });
 const POSITIONS = (seq: number) => [{ seq, path: "ops/0/set/f2" }];
-const confirmed = (seq: number): NewEvent => ({
+const D5 = `pi_${"5".repeat(26)}`;
+const D7 = `pi_${"7".repeat(26)}`;
+const confirmed = (seq: number, deletion = D5): NewEvent => ({
   type: "deletion.confirmed",
   slot: SLOT,
   blocks: {
     ctx: CTX,
-    target: { deletion: `pi_${"5".repeat(26)}`, sources: [], due_at: NOW },
+    target: { deletion, sources: [], due_at: NOW },
     positions: POSITIONS(seq),
   },
 });
-const executed = (seq: number): NewEvent => ({
+const executed = (seq: number, deletion = D5): NewEvent => ({
   type: "deletion.executed",
   slot: SLOT,
   trigger: "deletion_expiry",
   blocks: {
-    target: { deletion: `pi_${"5".repeat(26)}`, reason: "expiry" },
+    target: { deletion, reason: "expiry" },
     positions: POSITIONS(seq),
   },
+});
+const cancelled = (deletion = D5): NewEvent => ({
+  type: "deletion.cancelled",
+  slot: SLOT,
+  blocks: { ctx: CTX, target: { deletion } },
 });
 
 /** The events of a log, one operation each, chained as the log chains them. */
@@ -199,7 +206,8 @@ describe("a file that is right", () => {
   });
 
   it("with a block removed by the tombstone after it, and a placeholder of the deletion after it", () => {
-    const log = logOf([genesis, write("a"), write("b"), confirmed(3), executed(2)]);
+    // Two deletions: the tombstone at 5 is another one's than the confirmation at 4.
+    const log = logOf([genesis, write("a"), write("b"), confirmed(3), executed(2, D7)]);
     const lines = log.map(lineOf);
     const c = (k: number) => lines[k]?.c as Record<string, JsonValue>;
     c(1)["ops/0/set/f2"] = { removed_by: 5 };
@@ -623,5 +631,55 @@ describe("refused without echoing the file (04-contract-types §9: positions onl
       file[2] = bad;
       expect(refusal(file, "\r")).toMatchObject({ reason: "unsupported_format" });
     }
+  });
+});
+
+describe("which deletions need a tombstone the import adds (09 §5.2, a deletion by source)", () => {
+  /** A placeholder at 3 of the confirmation at 4 (D5, listing 3), cut after it; then `later`. */
+  const grace = (later: readonly NewEvent[]) => {
+    const log = logOf([genesis, write("a"), write("b"), confirmed(3), ...later]);
+    const lines = log.map(lineOf);
+    (lines[2]?.c as Record<string, JsonValue>)["ops/0/set/f2"] = { pending_deletion: 4 };
+    const first = lines.slice(0, 4);
+    const second = lines.slice(4);
+    return [...fileOf(first), ...fileOf(second, { after: 4, pending_deletions: "included" })];
+  };
+
+  it("one pending at the end of the file: needs one", () => {
+    const r = read(grace([write("c")]));
+    expect(r.ok && r.summary.placeholders).toEqual([4]);
+  });
+
+  it("one whose tombstone a later segment holds: needs none (it would have two)", () => {
+    const r = read(grace([executed(3)]));
+    expect(r.ok && r.summary.placeholders).toEqual([]);
+  });
+
+  it("one cancelled later: refused at its confirmation, its content never coming", () => {
+    expect(read(grace([cancelled()]))).toEqual({
+      ok: false,
+      reason: "replay_failed",
+      seq: 4,
+      path: undefined,
+      kind: "pending_deletion_placeholder",
+    });
+  });
+
+  it("one cancelled later whose placeholders another deletion leaving a tombstone lists: not refused, that one needs one", () => {
+    // D7, confirmed at 5 and pending at the end, lists the block at 3 too: the import adds its
+    // tombstone, which removes that block; D5's cancellation would bring nothing back.
+    const r = read(grace([confirmed(3, D7), cancelled()]));
+    expect(r.ok && r.summary.placeholders).toEqual([5]);
+  });
+
+  it("one cancelled later whose placeholders a deletion executed in the file lists: not refused", () => {
+    const r = read(grace([confirmed(3, D7), cancelled(), executed(3, D7)]));
+    expect(r.ok && r.summary.placeholders).toEqual([]);
+  });
+
+  it("one whose listed block is a placeholder naming another deletion: needs one too, judged by block", () => {
+    // The block at 3 names D5 (confirmed at 4); D7, confirmed at 5, lists it as well.
+    const r = read(grace([confirmed(3, D7)]));
+    expect(r.ok && r.summary.placeholders).toEqual([4, 5]);
   });
 });

@@ -14,6 +14,8 @@ import {
   type LinkedReadAnswer,
   type LinkedResolution,
   LinkedResolutionMalformed,
+  linkedProviders,
+  NO_LINKED_PROVIDERS,
   query,
   readsList,
   schemaDraft,
@@ -82,7 +84,7 @@ const provider: LinkedProvider = {
 };
 /** What the provider answers a catalog with. */
 let facts: () => Promise<Awaited<ReturnType<LinkedProvider["catalog"]>>>;
-const providers = (name: string) => (name === "channels" ? provider : undefined);
+const providers = linkedProviders({ channels: provider });
 
 let s: ReusableStore;
 const ctx = () =>
@@ -228,7 +230,7 @@ describe("query of a linked table", () => {
   it(
     "the provider's answers that are not rows: the contract's errors",
     async () => {
-      expect(await refused(read({ table: "sleep" }, () => undefined))).toMatchObject({
+      expect(await refused(read({ table: "sleep" }, NO_LINKED_PROVIDERS))).toMatchObject({
         code: "unavailable",
         detail: { reason: "linked_not_configured" },
       });
@@ -603,7 +605,7 @@ describe("catalog of linked tables", () => {
     async () => {
       facts = async () => ({ outcome: "catalog", entries: [{ target: "watch/sleep", rows: 3 }] });
       expect(factsOf(await tables(), "steps")).toEqual({ unavailable: true });
-      const ts = await tables({ linked: () => undefined });
+      const ts = await tables({ linked: NO_LINKED_PROVIDERS });
       expect([factsOf(ts, "sleep"), factsOf(ts, "steps")]).toEqual([
         { unavailable: true },
         { unavailable: true },

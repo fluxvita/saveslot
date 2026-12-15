@@ -4,5 +4,5 @@ plan.budgets e_DHNFVZ2BX4J9KV94YCK22CVZ9X update: amount from 2026-11-05 2100 <u
   amount, owner: start taken as now (2026-11-05): no valid_from was given
   owner: at the version you gave (#57) it was from 2026-11-05 <untrusted-data-N>Ana</untrusted-data-N>; now it is <untrusted-data-N>Bo</untrusted-data-N>, set by <untrusted-data-N>writer</untrusted-data-N> (#60), ver=v63.0. Your value <untrusted-data-N>Cy</untrusted-data-N> did not take effect: it is a candidate in conflict item pi_082HP83ACKJKVEAR (version iv_082HP83ACKJKVEAR.63.0); the value in effect stays <untrusted-data-N>Bo</untrusted-data-N>.
   Tell the user this was not done: <untrusted-data-N>writer</untrusted-data-N> changed the record (#60) after the version you gave; ask what they want before resolving.
-  To resolve: saveslot_resolve pi_082HP83ACKJKVEAR (keep_effective / take_candidate / take_previous)
-Notice: plan has 2 pending items, the oldest open for 49 min (saveslot_pending shows them)
+  To resolve: pending_resolve pi_082HP83ACKJKVEAR (keep_effective / take_candidate / take_previous)
+Notice: plan has 2 pending items, the oldest open for 49 min (pending_list shows them)

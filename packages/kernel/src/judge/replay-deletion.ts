@@ -479,6 +479,25 @@ function inputOf(
   } as WriteInput;
 }
 
+/** An awaiting revoke a replay would put in effect, on a table that may be referred to. */
+interface Blocked {
+  readonly op: number;
+  readonly event: number;
+}
+
+/** `revoke_awaiting_now_effective`, the first revoke named, every one in `events`. */
+const refusedRevokes = (blocked: readonly Blocked[]) =>
+  new JudgeError(
+    "not_implemented",
+    "a deletion's replay of an awaiting revoke that would take effect, on a table referred to",
+    {
+      kind: "revoke_awaiting_now_effective",
+      op: blocked[0]?.op,
+      event: blocked[0]?.event,
+      events: blocked.map((b) => b.event),
+    },
+  );
+
 /**
  * The records of a row's or entity's operations, judged again as if the contributions in
  * `deleted` (by `contributionKey`) had never been. Returns the state after the replay, each
@@ -488,8 +507,32 @@ function inputOf(
  * cancellation events in the log as L of the conflict criterion (`ExternalChange`): a write or
  * revoke after one (in a grace period) is judged with those after its version seen among its L.
  * `latest`: the blocks the log last gave (see `LatestGiven`); by default the records as written.
+ *
+ * Awaiting revokes the replay (`replayIn`) would put in effect on a table that may be referred to
+ * are refused together: every one of the row named (`events`), the first as the refusal's `op` and
+ * `event`. Where another shape stops the replay before one, that one stands: the first refusal is
+ * the earliest; after one, the revokes' refusal stands.
  */
 export function replayDeletion(
+  ...args: Parameters<typeof replayIn> extends [unknown, ...infer R] ? R : never
+): ReturnType<typeof replayIn> {
+  const blocked: Blocked[] = [];
+  let out: ReturnType<typeof replayIn>;
+  try {
+    out = replayIn(blocked, ...args);
+  } catch (e) {
+    // Once a revoke is refused, whatever stops the replay after it gives way to that refusal, an
+    // internal error included: the deletion is refused for it already, and its reason is known.
+    if (blocked.length > 0) throw refusedRevokes(blocked);
+    throw e;
+  }
+  if (blocked.length > 0) throw refusedRevokes(blocked);
+  return out;
+}
+
+function replayIn(
+  /** Filled with the awaiting revokes refused (`replayDeletion`). */
+  blocked: Blocked[],
   table: TableShape,
   records: readonly OpRecord[],
   deleted: ReadonlySet<string>,
@@ -835,11 +878,10 @@ export function replayDeletion(
           );
         }
         if (table.referable === true) {
-          throw new JudgeError(
-            "not_implemented",
-            "a deletion's replay of an awaiting revoke that would take effect, on a table referred to",
-            { kind: "revoke_awaiting_now_effective", op: r.op, event: r.event },
-          );
+          // Refused (`replayDeletion`), every such revoke of the row named: this one kept awaiting
+          // as written, the replay goes on to find the others.
+          blocked.push({ op: r.op, event: r.event });
+          judged = judgeRevoke(state, { ...input, hold: true }, options);
         }
       }
     }

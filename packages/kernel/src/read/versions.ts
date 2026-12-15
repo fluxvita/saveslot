@@ -113,15 +113,18 @@ export async function changedSince(
 }
 
 /**
- * Whether, after operation `x`, a schema switch or the carrying out of a deletion happened, in any
- * slot: the business and version tables may then hold what the cells after `x` alone do not say,
- * and a later page is the whole read. Wider than the slot read, on purpose: one statement, no slot
- * to resolve; a page it sends to the whole read is the same page.
+ * Whether, after operation `x`, a schema switch or the carrying out of a deletion happened in
+ * `slot`, the slot of the table read: its business and version tables may then hold what the cells
+ * after `x` alone do not say, and a later page is the whole read. Another slot's cannot change this
+ * table (process/decisions/table-indexes-format-6.md §3): a schema switch rebuilds the tables of
+ * its own slot only, a new slot's first version included; a deletion is of the sources of one slot
+ * (a preview across slots is refused, `cross_slot`) and carried out there; a `ref` (`cross_slot_ref`)
+ * and a derived rule (one base table of its slot) do not reach another slot. Read on the index
+ * `(slot, seq)`: an event of an operation after `x` has a `seq` after `x`.
  *
  * A deletion carried out closes cells without opening others, which C cannot see; it does not
  * change what a reader can read (the content was not given from the confirmation on), so it does
- * not expire a position. This version never logs a deletion carried out: this branch is held by
- * the case that appends one as a stand-in.
+ * not expire a position.
  *
  * Not here: a deletion confirmed or cancelled, and a restore or an import. Each of them expires
  * the position, which is refused when decoded (`handle_expired`: `deletion_changed`, `restored`),
@@ -131,11 +134,15 @@ export async function changedSince(
  * premises of a page are read the same way on both paths. A change that lets one of them change a
  * business table otherwise has to add it here.
  */
-export async function switchedOrExecutedSince(tx: ReadTx, x: number): Promise<boolean> {
+export async function switchedOrExecutedSince(
+  tx: ReadTx,
+  x: number,
+  slot: string,
+): Promise<boolean> {
   const r = await tx.query<{ one: unknown }>(
-    `SELECT 1 AS one FROM log_events WHERE op > $1
+    `SELECT 1 AS one FROM log_events WHERE slot = $2 AND seq > $1 AND op > $1
        AND type IN ('schema.switched', 'deletion.executed') LIMIT 1`,
-    [x],
+    [x, slot],
   );
   return r.rows.length > 0;
 }

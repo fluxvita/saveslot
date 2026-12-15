@@ -885,37 +885,31 @@ export function encodePosition(identity: string, p: Position, version = 1): stri
   ).toString("base64url");
 }
 
-/** A position, checked against the query, the restore count and the key types. */
-export function decodePosition(
-  text: string,
-  param: string,
-  check: {
-    readonly identity: string;
-    readonly specs: readonly KeySpec[];
-    readonly restoreCount: number;
-    readonly latest: number;
-    /** The caller's range now (`rangeOf`). */
-    readonly range: string;
-    /** Whether the call carries a business time condition (`as_of` only). */
-    readonly condition?: true;
-    /** Whether the call carries a resolved `since` (`changes` only). */
-    readonly since?: true;
-    /** Whether the call may carry the first page's total (`query` only). */
-    readonly total?: true;
-    /** The position format the call reads (`encodePosition`); 1 when not given. */
-    readonly version?: number;
-    /**
-     * The latest operation that confirmed or cancelled a deletion, in any slot (`deletionChangedAt`
-     * in ./select.ts); 0 when none has. A position from before it is expired.
-     */
-    readonly deletionChangedAt: number;
-    /**
-     * The operation the position's point stands for, where the point is not one (`reads.list`:
-     * a read record's number, its read's `pos`); undefined: the point is an operation already.
-     */
-    readonly opOf?: (seq: number) => number | undefined;
-  },
-): Position {
+/** What a position is checked against (`readPosition`, `decodePosition`). */
+export interface PositionCheck {
+  readonly identity: string;
+  readonly specs: readonly KeySpec[];
+  readonly restoreCount: number;
+  readonly latest: number;
+  /** The caller's range now (`rangeOf`). */
+  readonly range: string;
+  /** Whether the call carries a business time condition (`as_of` only). */
+  readonly condition?: true;
+  /** Whether the call carries a resolved `since` (`changes` only). */
+  readonly since?: true;
+  /** Whether the call may carry the first page's total (`query` only). */
+  readonly total?: true;
+  /** The position format the call reads (`encodePosition`); 1 when not given. */
+  readonly version?: number;
+}
+
+/**
+ * A position, checked against the query, the restore count and the key types, its point (`seq`)
+ * given back: everything but whether a deletion changed since it (`expireIfDeletionChanged`),
+ * which needs the operation the point stands for, and that a read may look up (`reads.list`: a
+ * read record's number, its read's `pos`).
+ */
+export function readPosition(text: string, param: string, check: PositionCheck): Position {
   const bad = () => invalid("malformed", param);
   if (!/^[A-Za-z0-9_-]+$/.test(text) || text.length > 16_384) throw bad();
   let o: unknown;
@@ -970,23 +964,14 @@ export function decodePosition(
     });
   }
   checkRange(get(o, "w"), check.range, param);
-  // A deletion confirmed or cancelled since the first page, in any slot (04-contract §15): what a
-  // read leaves out changed between the pages, so a later one could give a stretch twice or miss
-  // one. Wider than needed on purpose: one rule for every position, and a deletion is rare.
+  // The log's end when the first page was read, where its point is another one: what a deletion
+  // since it is judged by (`expireIfDeletionChanged`).
   let logAt: number | undefined;
   if (has(o, "l")) {
     const l = get(o, "l");
     if (typeof l !== "number" || !Number.isSafeInteger(l) || l < seq || l > check.latest)
       throw bad();
     logAt = l;
-  }
-  const seen = check.opOf !== undefined ? check.opOf(seq) : (logAt ?? seq);
-  if (seen === undefined || check.deletionChangedAt > seen) {
-    throw new ReadError(
-      "handle_expired",
-      "a deletion was confirmed or cancelled since the first page",
-      { reason: "deletion_changed", param },
-    );
   }
   let total: number | undefined;
   if (has(o, "n")) {
@@ -1059,4 +1044,44 @@ export function decodePosition(
     ...(total !== undefined ? { total } : {}),
     ...(logAt !== undefined ? { logAt } : {}),
   };
+}
+
+/**
+ * Expired when a deletion was confirmed or cancelled since `seen`, the operation the position's
+ * point stands for (undefined: none, also expired), in any slot (04-contract §15): what a read
+ * leaves out changed between the pages, so a later one could give a stretch twice or miss one.
+ * Wider than needed on purpose: one rule for every position, and a deletion is rare.
+ */
+export function expireIfDeletionChanged(
+  seen: number | undefined,
+  deletionChangedAt: number,
+  param: string,
+): void {
+  if (seen === undefined || deletionChangedAt > seen) {
+    throw new ReadError(
+      "handle_expired",
+      "a deletion was confirmed or cancelled since the first page",
+      { reason: "deletion_changed", param },
+    );
+  }
+}
+
+/**
+ * A position, checked (`readPosition`), and expired when a deletion changed since its point, an
+ * operation (or the log's end it carries, `logAt`).
+ */
+export function decodePosition(
+  text: string,
+  param: string,
+  check: PositionCheck & {
+    /**
+     * The latest operation that confirmed or cancelled a deletion, in any slot (`deletionChangedAt`
+     * in ./select.ts); 0 when none has. A position from before it is expired.
+     */
+    readonly deletionChangedAt: number;
+  },
+): Position {
+  const p = readPosition(text, param, check);
+  expireIfDeletionChanged(p.logAt ?? p.seq, check.deletionChangedAt, param);
+  return p;
 }

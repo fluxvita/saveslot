@@ -11,6 +11,7 @@ import {
   createOpsContext,
   createTenant,
   type LinkedProvider,
+  linkedProviders,
   schemaDraft,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
@@ -86,9 +87,7 @@ const served = (linked?: LinkedProvider): ServedTenant =>
   ({
     tenant: TENANT,
     store,
-    ...(linked !== undefined
-      ? { linked: (n: string) => (n === "channels" ? linked : undefined) }
-      : {}),
+    ...(linked !== undefined ? { linked: linkedProviders({ channels: linked }) } : {}),
   }) as unknown as ServedTenant;
 const refusal = (p: Promise<unknown>) =>
   p.then(
@@ -223,7 +222,7 @@ describe("channels.list, channels.tables", () => {
             ],
           },
         },
-        { linked: (n) => (n === "channels" ? provider : undefined) },
+        { linked: linkedProviders({ channels: provider }) },
       );
       expect(await channelsTables(served(provider), ctx(), { channel: "ch_watch" })).toEqual({
         channel: "ch_watch",
@@ -287,7 +286,7 @@ describe("channels.list, channels.tables", () => {
             })),
           },
         },
-        { linked: (n: string) => (n === "channels" ? whole : undefined) },
+        { linked: linkedProviders({ channels: whole }) },
       )) as unknown as { outcome: string; document: { tables: { name: string; kind: string }[] } };
       expect(receipt.outcome).toBe("applied");
       expect(receipt.document.tables.map((x) => [x.name, x.kind])).toEqual([

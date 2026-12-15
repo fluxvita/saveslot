@@ -174,6 +174,6 @@ export function readFiles(): Record<(typeof FILES)[number], string> {
   >;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   writeFileSync(OUT, render(build(readFiles())));
 }

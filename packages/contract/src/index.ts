@@ -13,6 +13,7 @@
 // is the same as the event format's are re-exported from contract-core.
 
 export * from "./admin.ts";
+export * from "./agent-rules.ts";
 export * from "./artifacts.ts";
 export * from "./common.ts";
 export * from "./deletion.ts";
@@ -23,3 +24,4 @@ export * from "./read.ts";
 export * from "./schema.ts";
 export * from "./validation.ts";
 export * from "./write.ts";
+export * from "./write-tools.ts";

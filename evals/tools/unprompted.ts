@@ -37,6 +37,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type ApiProvider, createModelClient, type ModelClient } from "./unprompted-api.ts";
 import { ProfileHarness } from "./unprompted-harness.ts";
 import {
@@ -59,7 +60,7 @@ import {
 } from "./unprompted-presentations.ts";
 import { loadProfiles, type UnpromptedProfile } from "./unprompted-schema.ts";
 
-const REPO = resolve(new URL("../..", import.meta.url).pathname);
+const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const DEFAULT_CASES_DIR = join(REPO, "evals", "unprompted");
 
 export interface UnpromptedCliArgs {

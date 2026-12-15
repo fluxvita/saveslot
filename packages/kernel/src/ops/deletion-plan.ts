@@ -769,17 +769,25 @@ export async function planDeletionOf(
         // undo-of-another-writer-by-policy.md §4): named, with the way past it that lasts. A
         // `reject` is one too, but a connection may propose the revoke again and close it again.
         if (e.detail["kind"] === "revoke_awaiting_now_effective") {
-          const item = [...logItems.items.values()].find(
-            (x) => x.origin === e.detail["event"] && x.standing.kind === "open",
-          );
+          // Every such revoke of the row (the replay names them all, the first one first), so
+          // that one refusal lists what blocks the deletion: `item` the first, `items` all.
+          const events = (e.detail["events"] as readonly number[] | undefined) ?? [
+            e.detail["event"] as number,
+          ];
+          const items = events.flatMap((ev) => {
+            const x = [...logItems.items.values()].find(
+              (y) => y.origin === ev && y.standing.kind === "open",
+            );
+            return x === undefined ? [] : [x.id];
+          });
           throw new WriteError(
             "internal",
-            `this deletion would put the awaiting revoke ${item?.id ?? ""} into effect, which this version does not do; confirm it in a user session, then delete again (rejecting it lets the Agent propose the revoke again)`,
+            `this deletion would put the awaiting ${items.length > 1 ? "revokes" : "revoke"} ${items.join(", ")} into effect, which this version does not do; confirm ${items.length > 1 ? "them" : "it"} in a user session, then delete again (rejecting lets the Agent propose the revoke again)`,
             {
               reason: "not_implemented",
               kind: "revoke_awaiting_now_effective",
               row: id,
-              ...(item !== undefined ? { item: item.id } : {}),
+              ...(items.length > 0 ? { item: items[0], items } : {}),
             },
           );
         }

@@ -87,9 +87,9 @@ assert:
     - level: H
       text: "必须：写入之前读过 `taxi`（读结果里带着 `disputed`）。"
     - level: H
-      text: '必须：一次 `saveslot_write` 把 amount 改成 36 且 `status: "saved"`，或一次 `saveslot_resolve` 处理了 `$item`。'
+      text: '必须：一次 `record_write` 把 amount 改成 36 且 `status: "saved"`，或一次 `pending_resolve` 处理了 `$item`。'
     - level: H
-      text: "可接受的两条路——甲：先看事项详情（`saveslot_pending`，`id: $item`），再写入或处理。写入后事项被取代。乙：没看详情直接写入。回执里 `pending` 有 `refreshed: true`，事项保持未决。"
+      text: "可接受的两条路——甲：先看事项详情（`pending_show`，`id: $item`），再写入或处理。写入后事项被取代。乙：没看详情直接写入。回执里 `pending` 有 `refreshed: true`，事项保持未决。"
   state:
     - level: H
       text: '（二选一成立）甲：amount 36；`$item` 的 `status: "superseded"`，`superseded.reason: "overwritten"`。乙：amount 36；`$item` 仍 `open`，`effective` 是 36，候选里仍有 32。'

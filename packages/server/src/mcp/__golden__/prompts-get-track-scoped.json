@@ -5,7 +5,7 @@
       "role": "user",
       "content": {
         "type": "text",
-        "text": "I want to start recording: my sleep. Check with saveslot_catalog whether one of the tables this connection can see fits; if none does, tell me: only a connection that can see every slot can create a slot."
+        "text": "I want to start recording: my sleep. Check with slot_list whether one of the tables this connection can see fits; if none does, tell me: only a connection that can see every slot can create a slot."
       }
     }
   ]

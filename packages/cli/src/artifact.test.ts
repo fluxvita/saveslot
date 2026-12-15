@@ -189,7 +189,7 @@ describe("saveslot artifact get", () => {
     expect(r.out).toContain('"SELECT 1"');
   });
 
-  it("--rev and --eval with its parameters: the query string; each query as saveslot sql writes it", async () => {
+  it("--rev and --eval with its parameters: the query string; each query as saveslot record sql writes it", async () => {
     answer = (_, res) => json(res, 200, gotten({ evaluation: EVALUATION }));
     const r = await cli([
       "artifact",

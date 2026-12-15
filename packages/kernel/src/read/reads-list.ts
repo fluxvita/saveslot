@@ -82,6 +82,8 @@ function originOf(v: unknown): ReadOrigin {
 interface Read {
   readonly n: number;
   readonly entry: ReadEntry;
+  /** How many rows with a target the read has: `entry.rows` holds the first ROWS_SHOWN only. */
+  readonly rowsTotal: number;
 }
 
 /** `reads.list` for a user session. */
@@ -178,18 +180,114 @@ export async function readsListInTx(
     });
   }
 
-  // Every read written, by its number.
-  const written = await tx.query<Record<string, unknown>>("SELECT * FROM read_log ORDER BY n");
+  // The filters as SQL over `read_log l` (04-contract §17): a record is kept as the whole read kept
+  // it. `at` is the entry's "now", an instant in one form (`toISOString`, as `isInstant` checks it)
+  // in a `COLLATE "C"` column, so comparing its text is comparing the instants, as `since` and
+  // `until` are written in the same form. A table: the record's own, or one any of its rows or
+  // table-level records is of.
+  const p: unknown[] = [];
+  const arg = (v: unknown, cast = "") => {
+    p.push(v);
+    return `$${p.length}${cast}`;
+  };
+  const kept: string[] = [];
+  if (actorFilter !== undefined) kept.push(`l.actor = ${arg(actorFilter)}`);
+  if (ofTask !== undefined) kept.push(`l.task = ${arg(ofTask)}`);
+  // The Artifact a read was made for (04-contract §17 `origin_artifact`): the stored read origin's.
+  if (originArtifact !== undefined) kept.push(`l.origin->>'artifact' = ${arg(originArtifact)}`);
+  if (since !== undefined) kept.push(`l.at >= ${arg(since)}`);
+  if (until !== undefined) kept.push(`l.at < ${arg(until)}`);
+  if (slotId !== undefined) kept.push(`l.slot_id = ${arg(slotId)}`);
+  if (tableIds !== undefined) {
+    const t = arg([...tableIds], "::text[]");
+    kept.push(
+      `(l.table_id = ANY(${t}) OR EXISTS (SELECT 1 FROM read_log_rows r WHERE r.read_id = l.read_id AND r.table_id = ANY(${t})))`,
+    );
+  }
+
+  // A later page lists the reads recorded up to the first page's last one (04-contract §15).
+  const latestRow = await tx.query<{ n: unknown }>("SELECT max(n) AS n FROM read_log");
+  const latestN = latestRow.rows[0]?.n;
+  const latest = latestN === null || latestN === undefined ? 0 : Number(latestN);
+  const identity = digest({
+    connection: actorFilter ?? null,
+    slot: slotId ?? null,
+    table: tableIds === undefined ? null : [...tableIds].sort(),
+    of_task: ofTask ?? null,
+    // Only when given: a cursor made before this filter existed stays good.
+    ...(originArtifact !== undefined ? { origin_artifact: originArtifact } : {}),
+    since: since ?? null,
+    until: until ?? null,
+  });
+  const specs: KeySpec[] = [{ type: "count", dir: "desc" }];
+  const restore = await restoreCount(tx);
+  const position = await positionOf(tx, params, {
+    identity,
+    specs,
+    restoreCount: restore,
+    // For user sessions only: the range is all slots.
+    range: rangeOf({ kind: "all" }),
+    latest,
+    // The state the first page's last read record read: no later than the first page, so a
+    // deletion changed since then only ever expires the position once too often, never misses.
+    // Looked up by its number, the point the position gives as it is checked (`readPosition`).
+    opOf: async (n) => {
+      const r = await tx.query<{ pos: unknown }>("SELECT pos FROM read_log WHERE n = $1", [
+        n,
+      ] as never);
+      const pos = r.rows[0]?.pos;
+      return pos === null || pos === undefined ? undefined : Number(pos);
+    },
+  });
+  const upTo = position?.seq ?? latest;
+  const limit = limitOf(params);
+  const listed = [...kept, `l.n <= ${arg(upTo, "::bigint")}`];
+  const counted = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM read_log l WHERE ${listed.join(" AND ")}`,
+    p as never,
+  );
+  const total = Number(counted.rows[0]?.n ?? 0);
+  // The page and one more (whether more follow), newest first, after the position's number.
+  const after = position?.keys[0];
+  const pageWhere = [
+    ...listed,
+    ...(typeof after === "number" ? [`l.n < ${arg(after, "::bigint")}`] : []),
+  ];
+  const written = await tx.query<Record<string, unknown>>(
+    `SELECT l.* FROM read_log l WHERE ${pageWhere.join(" AND ")} ORDER BY l.n DESC LIMIT ${arg(limit + 1, "::bigint")}`,
+    p as never,
+  );
+  // Of the page's reads (not the one more, which only says more follow): the first ROWS_SHOWN rows
+  // with a target (in their order), the table-level records, and how many rows with a target each
+  // has.
+  const readIds = written.rows.slice(0, limit).map((x) => String(x["read_id"]));
   const rows = await tx.query<{
     read_id: string;
     k: number;
     table_id: string;
     target: string | null;
     ver_op: unknown;
-  }>("SELECT read_id, k, table_id, target, ver_op FROM read_log_rows ORDER BY read_id, k");
-  const rowsOf = new Map<string, typeof rows.rows>();
-  for (const r of rows.rows) rowsOf.set(r.read_id, [...(rowsOf.get(r.read_id) ?? []), r]);
-  const all: Read[] = written.rows.map((x) => {
+  }>(
+    `SELECT read_id, k, table_id, target, ver_op FROM (
+       SELECT r.read_id, r.k, r.table_id, r.target, r.ver_op,
+         row_number() OVER (PARTITION BY r.read_id, r.target IS NULL ORDER BY r.k) AS i
+       FROM read_log_rows r WHERE r.read_id = ANY($1::text[])) x
+     WHERE target IS NULL OR i <= $2 ORDER BY read_id, k`,
+    [readIds, ROWS_SHOWN] as never,
+  );
+  const totals = await tx.query<{ read_id: string; n: string }>(
+    `SELECT read_id, count(*)::text AS n FROM read_log_rows
+     WHERE read_id = ANY($1::text[]) AND target IS NOT NULL GROUP BY read_id`,
+    [readIds] as never,
+  );
+  const rowsTotal = new Map(totals.rows.map((x) => [x.read_id, Number(x.n)]));
+  const rowsOf = new Map<string, (typeof rows.rows)[number][]>();
+  for (const r of rows.rows) {
+    const mine = rowsOf.get(r.read_id);
+    if (mine === undefined) rowsOf.set(r.read_id, [r]);
+    else mine.push(r);
+  }
+  const items: Read[] = written.rows.map((x) => {
     const id = String(x["read_id"]);
     const mine = rowsOf.get(id) ?? [];
     const entry: ReadEntry = {
@@ -223,59 +321,10 @@ export async function readsListInTx(
       coarse: mine.filter((r) => r.target === null).map((r) => r.table_id as never),
       lastRead: [],
     };
-    return { n: Number(x["n"]), entry };
+    return { n: Number(x["n"]), entry, rowsTotal: rowsTotal.get(id) ?? 0 };
   });
-
-  const kept = all
-    .filter(({ entry: e }) => {
-      if (actorFilter !== undefined && e.actor !== actorFilter) return false;
-      if (ofTask !== undefined && e.task !== ofTask) return false;
-      if (originArtifact !== undefined && e.origin?.artifact !== originArtifact) return false;
-      if (since !== undefined && e.at < since) return false;
-      if (until !== undefined && e.at >= until) return false;
-      if (slotId !== undefined && e.slot !== slotId) return false;
-      if (
-        tableIds !== undefined &&
-        !(
-          (e.table !== undefined && tableIds.has(e.table)) ||
-          e.rows.some((r) => tableIds.has(r.table)) ||
-          e.coarse.some((t) => tableIds.has(t))
-        )
-      )
-        return false;
-      return true;
-    })
-    .sort((a, b) => b.n - a.n);
-
-  // A later page lists the reads recorded up to the first page's last one (04-contract §15).
-  const latest = all.length === 0 ? 0 : Math.max(...all.map((x) => x.n));
-  const identity = digest({
-    connection: actorFilter ?? null,
-    slot: slotId ?? null,
-    table: tableIds === undefined ? null : [...tableIds].sort(),
-    of_task: ofTask ?? null,
-    // Only when given: a cursor made before this filter existed stays good.
-    ...(originArtifact !== undefined ? { origin_artifact: originArtifact } : {}),
-    since: since ?? null,
-    until: until ?? null,
-  });
-  const specs: KeySpec[] = [{ type: "count", dir: "desc" }];
-  const restore = await restoreCount(tx);
-  const position = await positionOf(tx, params, {
-    identity,
-    specs,
-    restoreCount: restore,
-    // For user sessions only: the range is all slots.
-    range: rangeOf({ kind: "all" }),
-    latest,
-    // The state the first page's last read record read: no later than the first page, so a
-    // deletion changed since then only ever expires the position once too often, never misses.
-    opOf: (n) => all.find((x) => x.n === n)?.entry.pos as number | undefined,
-  });
-  const upTo = position?.seq ?? latest;
-  const listed = kept.filter((x) => x.n <= upTo);
   const { page: pageItems, next } = pageAfter(
-    listed.map((item) => ({ item, keys: [item.n] })),
+    items.map((item) => ({ item, keys: [item.n] })),
     {
       specs,
       identity,
@@ -284,7 +333,7 @@ export async function readsListInTx(
       at: position?.at ?? input.now,
       restoreCount: restore,
       range: rangeOf({ kind: "all" }),
-      limit: limitOf(params),
+      limit,
     },
   );
   const page = pageItems;
@@ -295,10 +344,10 @@ export async function readsListInTx(
   // Reads are kept from the tenant's creation (no pruning yet).
   const created = await tx.query<{ at: string }>("SELECT at FROM log_events WHERE seq = 1");
   return {
-    total: listed.length,
+    total,
     ...(next !== undefined ? { next_position: next } : {}),
     covered_since: created.rows[0]?.at ?? input.now,
-    reads: page.map(({ entry: e }) => {
+    reads: page.map(({ entry: e, rowsTotal: rowsCount }) => {
       const tn = (id: string) => tableName.get(id) ?? id;
       const shown = e.rows.slice(0, ROWS_SHOWN);
       return {
@@ -322,7 +371,7 @@ export async function readsListInTx(
                 },
                 seq: Number(r.ver?.op ?? 0),
               })),
-              rows_total: e.rows.length,
+              rows_total: rowsCount,
             }
           : {}),
         ...(e.coarse.length > 0

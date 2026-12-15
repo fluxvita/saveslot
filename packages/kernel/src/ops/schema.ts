@@ -26,7 +26,7 @@ import {
   DEFAULT_SLOT_POLICY,
   filledDocument,
 } from "../schema/index.ts";
-import type { ReadTx, TenantStore } from "../store/ports.ts";
+import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { todayIn } from "../write/index.ts";
 import type { OpsContext, Visibility } from "./context.ts";
 import { draftChangeInTx, replayChange, type SchemaChangeReceipt } from "./schema-change.ts";
@@ -128,6 +128,9 @@ async function replay(tx: ReadTx, op: number): Promise<SchemaDraftReceipt> {
   return receiptOf(target.draft_id, document, compiled, changes, true);
 }
 
+/** A draft's write transaction asking to be run again with its linked tables resolved. */
+const AGAIN: unique symbol = Symbol("again");
+
 export async function schemaDraft(
   store: TenantStore,
   ctx: OpsContext,
@@ -179,9 +182,8 @@ export async function schemaDraft(
   // as they are. The compiler takes the resolutions, by each table's path. A request sent again
   // (its key recorded) is answered with the first result below: its provider is not asked again.
   const linked = tables.some((t) => isObject(t) && t["kind"] === "linked");
-  const sentBefore = linked && (await store.read(async (tx) => (await keyed(tx)).rows.length > 0));
-  const linkedResolutions =
-    linked && !sentBefore
+  const resolve = async () =>
+    linked
       ? await resolveDraftLinks({
           document,
           current:
@@ -199,9 +201,15 @@ export async function schemaDraft(
           visibility: ctx.visibility,
         })
       : new Map();
+  const sentBefore = linked && (await store.read(async (tx) => (await keyed(tx)).rows.length > 0));
+  // Not asked for a request sent before: its first result is the answer.
+  let linkedResolutions = sentBefore ? undefined : await resolve();
 
-  return store.write(async (tx) => {
+  // The write transaction. Without the resolutions (the key was found outside it) and the key gone
+  // inside it: `AGAIN`, nothing written.
+  const inTx = async (tx: Tx): Promise<SchemaDraftReceipt | SchemaChangeReceipt | typeof AGAIN> => {
     const hit = (await keyed(tx)).rows[0];
+    if (hit === undefined && linkedResolutions === undefined) return AGAIN;
     if (hit !== undefined) {
       if (explicit !== undefined && hit.fingerprint !== fingerprint)
         throw new SchemaDraftError(
@@ -231,7 +239,7 @@ export async function schemaDraft(
       const slot: EffectSlot = {};
       const changed = await draftChangeInTx(tx, ctx, {
         effect: slot,
-        linked: linkedResolutions,
+        linked: linkedResolutions ?? new Map(),
         document: document as Record<string, unknown>,
         task: task ?? null,
         key:
@@ -249,7 +257,7 @@ export async function schemaDraft(
       document,
       slotId: slotId as never,
       ...(await numbering(tx)),
-      linked: linkedResolutions,
+      linked: linkedResolutions ?? new Map(),
     });
     if (!result.ok) {
       const e = result.error;
@@ -354,5 +362,20 @@ export async function schemaDraft(
       seq: op.op,
       restores: await restoresOf(store, tx),
     });
-  });
+  };
+
+  const out = await store.write(inTx);
+  if (out !== AGAIN) return out;
+  // The key found outside the transaction was gone inside it: only a slot's deletion carried out
+  // drops a schema draft's key, with the slot's operations (09 §5.9; 03-deletion «State truthfully
+  // what will not be deleted» keeps a draft out of a source's cascade). The request is then
+  // a new one (03-deletion «Resending during the grace period»: only a key still listed as pending
+  // deletion hits): its linked tables resolved with their providers, the transaction run once
+  // more, which compiles whether or not it finds the key.
+  linkedResolutions = await resolve();
+  const again = await store.write(inTx);
+  // Not reached: with `linkedResolutions` given, `inTx` compiles whether or not it finds the key.
+  // An assertion, so that a change making it reachable fails rather than loops.
+  if (again === AGAIN) throw new Error("schemaDraft: asked again with its linked tables resolved");
+  return again;
 }

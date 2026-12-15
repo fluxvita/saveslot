@@ -68,6 +68,12 @@ const deps = {
             if (assertion === "pool_importing") throw new TenantPoolError("importing", "held");
             if (assertion === "pool_full") throw new TenantPoolError("pool_full", "full");
             if (assertion === "pool_restoring") throw new TenantPoolError("restoring", "held");
+            // Or the tenant has its bound of uses in flight in this process (02-architecture §5).
+            if (assertion === "pool_requests_max")
+              throw new TenantPoolError(
+                "requests_max",
+                "the tenant has its bound of uses in flight",
+              );
             return assertion === "good" ? { user: USER, session: "s1" } : undefined;
           }
         : undefined;
@@ -365,6 +371,7 @@ describe("token endpoint", () => {
     ["pool_importing", "1"],
     ["pool_restoring", "1"],
     ["pool_full", "1"],
+    ["pool_requests_max", "1"],
   ])(
     "a use the pool refuses (%s): 503 temporarily_unavailable with Retry-After, not 500",
     async (assertion, after) => {

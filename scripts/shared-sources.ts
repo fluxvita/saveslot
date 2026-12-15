@@ -16,6 +16,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const SHARED_DIR = "shared/contract-values";
 
@@ -126,7 +127,7 @@ export function checkCopies(root: string): string[] {
 }
 
 if (import.meta.main) {
-  const root = new URL("..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("..", import.meta.url));
   if (process.argv.includes("--write")) {
     for (const p of writeCopies(root)) console.log(`wrote ${p}`);
   } else {

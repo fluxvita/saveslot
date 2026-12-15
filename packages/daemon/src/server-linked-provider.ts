@@ -6,6 +6,8 @@
 import {
   CHANNELS_PROVIDER,
   HttpLinkedProvider,
+  type LinkedProviders,
+  linkedProviders,
   readSecretFile,
   SecretFileError,
 } from "@fluxvita/saveslot-service";
@@ -26,7 +28,7 @@ export class LinkedKeyRefused extends Error {
 export async function readLinkedProvider(
   config: ServerConfig,
   o: { readonly fetch?: typeof fetch } = {},
-): Promise<((name: string) => HttpLinkedProvider | undefined) | undefined> {
+): Promise<LinkedProviders | undefined> {
   const at = config.linkedProvider;
   if (at === undefined) return undefined;
   let key: string;
@@ -56,5 +58,5 @@ export async function readLinkedProvider(
     key,
     ...(o.fetch !== undefined ? { fetch: o.fetch } : {}),
   });
-  return (name: string) => (name === LINKED_PROVIDER_NAME ? provider : undefined);
+  return linkedProviders({ [LINKED_PROVIDER_NAME]: provider });
 }

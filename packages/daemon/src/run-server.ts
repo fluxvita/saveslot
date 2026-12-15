@@ -62,8 +62,10 @@ import {
   CallRecorder,
   type CellIdentity,
   CLIENT_PATH,
+  CONFIRM_KEY_PURPOSE,
   ConfigFingerprintMismatch,
   ConfigFingerprintNotRecorded,
+  Confirmations,
   ContractError,
   type ControlUpgradeEvent,
   CursorKeys,
@@ -97,16 +99,19 @@ import {
   residueContext,
   serverCallers,
   serverGeneration,
+  serverUserCaller,
   stagingDiscarder,
   TableFormatError,
   type TableFormatOverrides,
   type TableGroup,
+  TenantAdmission,
   type TenantId,
   TenantPool,
   type TenantPoolOptions,
   TenantRateLimiter,
   tableFormats,
   trustedProxies,
+  type UserId,
   upgradeTables,
 } from "@fluxvita/saveslot-service";
 import {
@@ -118,7 +123,7 @@ import {
 } from "@fluxvita/saveslot-store-postgres";
 import { identityRequest, readForm, sendIdentityResponse } from "./identity-http.ts";
 import { ReconnectingControlDatabase } from "./reconnecting-control.ts";
-import type { DatabaseAt, ServerConfig } from "./server-config.ts";
+import { type DatabaseAt, type ServerConfig, TENANT_REQUESTS_MAX } from "./server-config.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { readKnownApps } from "./server-known-apps.ts";
 import { readLinkedProvider } from "./server-linked-provider.ts";
@@ -776,6 +781,12 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     });
     pool = new TenantPool({
       holders,
+      // Always on in server mode: one tenant's uses must not queue without bound in a process
+      // (02-architecture §5 «限流与配额»).
+      admission: new TenantAdmission(config.tenantRequestsMax ?? TENANT_REQUESTS_MAX, {
+        now: () => performance.now(),
+        onBusy: (tenant, limit) => warn("tenant_busy", { tenant, limit: String(limit) }),
+      }),
       residue: {
         afterDue: async (tenant, due) => residue?.afterDue(tenant, due),
         opened: async (tenant, due) => residue?.opened(tenant, due),
@@ -905,7 +916,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     });
     const residuePool = pool;
     residue = new ResidueRunner({
-      open: (tenant, fn) => residuePool.use(tenant as TenantId, (t) => fn(t.store)),
+      // The service's own use: not counted against the tenant's bound (02-architecture §5).
+      open: (tenant, fn) =>
+        residuePool.use(tenant as TenantId, (t) => fn(t.store), { internal: true }),
       ctxFor: residueContext,
       now,
       warn: grantWhere(warn, config),
@@ -918,6 +931,14 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // The imports in progress, each with what abandons its body: a stop does not wait on a client
     // that stalled (`import_rejected`, `incomplete`, before ④; an import past its body ends).
     const imports = new Set<AbortController>();
+    // The confirmation page's tokens (05-surfaces «Confirmation page for the user in person»), their
+    // key derived from the handle key file as the login form's is: a token one process issued is
+    // worked out again by another.
+    const confirmations = new Confirmations({
+      store: oauth,
+      keys: cursors.derive(CONFIRM_KEY_PURPOSE),
+      external: config.publicUrl,
+    });
     const ctx: ApiContext = {
       callers: serverCallers({
         control,
@@ -946,6 +967,23 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       now,
       ...(o.onToolResult !== undefined ? { onToolResult: o.onToolResult } : {}),
       warn,
+      // An item only the user in person may confirm: the address of its page, bound to the
+      // tenant's owner.
+      confirmUrl: async (c) => {
+        const owner = (await control.tenant(c.tenant))?.owner;
+        if (owner === undefined) throw new Error("the tenant has no owner");
+        return confirmations.issue(
+          {
+            tenant: c.tenant,
+            account: owner,
+            kind: "pending_item",
+            object: c.item,
+            version: c.itemVer,
+            issuer: c.issuer,
+          },
+          c.now,
+        );
+      },
       import: async (r) => {
         // The route lets only the user's session import; its actor is the user.
         if (r.principal.kind !== "user") {
@@ -1117,6 +1155,19 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           warn,
           ...(config.setupUrl !== undefined ? { setupUrl: config.setupUrl } : {}),
           ...(knownApps !== undefined ? { knownApps } : {}),
+          confirmations,
+          userCaller: (tenant: TenantId, user: UserId) =>
+            serverUserCaller({
+              control,
+              pool: tenantPool,
+              oauth,
+              tenant,
+              user,
+              ...(linked !== undefined ? { linked } : {}),
+              ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
+            }),
+          cursors,
+          windows,
         };
         if (await handleOAuth(req, res, oauthCtx)) return;
         if (path.startsWith("/v1/") || path === "/mcp") {

@@ -254,12 +254,12 @@ export class ConnectorClient {
    * Writes records grouped by table, at most `RECORDS_PER_WRITE` to a write. Before sending
    * anything, rejects with `unknown_table` for a table `defineSchema` did not declare, or
    * `invalid_argument` for a key, task or record that cannot be sent (a record with a value JSON
-   * cannot carry, such as a BigInt or a cycle; a record of a table with a source key that lacks a
-   * key field or has it null, or has no field besides its key fields; two records of one table
-   * with the same source key). Once sending has started, an error carries `written`: what this
-   * call had applied before it (`key_reused` when the service refused a part because its key was
-   * used with other records), and, when the service's refusal names ops of the part it refused,
-   * `records`: the indexes in `records` of the records those ops were made from.
+   * cannot carry, such as NaN, an infinity, a BigInt or a cycle; a record of a table with a source
+   * key that lacks a key field or has it null, or has no field besides its key fields; two records
+   * of one table with the same source key). Once sending has started, an error carries `written`:
+   * what this call had applied before it (`key_reused` when the service refused a part because its
+   * key was used with other records), and, when the service's refusal names ops of the part it
+   * refused, `records`: the indexes in `records` of the records those ops were made from.
    *
    * A record of a table without a source key is a new row: writing it again adds it again, unless
    * the call is repeated with the same `key` within 24 hours. A record of a table with a source key
@@ -634,11 +634,16 @@ function checkSerializable(
   index: number,
 ): void {
   try {
-    JSON.stringify(fields);
+    JSON.stringify(fields, (_key, value) => {
+      if (typeof value === "number" && !Number.isFinite(value)) {
+        throw new TypeError(`${value} is not a JSON number`);
+      }
+      return value;
+    });
   } catch (cause) {
     throw new SaveslotError(
       "invalid_argument",
-      `record ${index} (table ${table}) has a value JSON cannot carry (a BigInt, a cycle, …)`,
+      `record ${index} (table ${table}) has a value JSON cannot carry (NaN, an infinity, a BigInt, a cycle, …)`,
       { details: { table, record: index }, cause },
     );
   }

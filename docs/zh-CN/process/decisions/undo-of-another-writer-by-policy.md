@@ -114,7 +114,7 @@
 - **HTTP**：`PUT /v1/slots/{slot}/policy` 的请求体多一个可选键。
 - **MCP**：不提供修改（与 `auto_apply` 相同）。Agent 从写入回执里看到这个 op 待确认、事项详情的 `user_session_only` 里有 `confirm`（或某个处理方式），照服务器的说明告诉用户去命令行确认。服务器说明与 `saveslot_write`、`saveslot_resolve` 的描述加这一句，不新增工具。
 - **读策略**（`policy.get`、`saveslot policy show`）多给这个键。
-- **一个边界照实写**：本机模式下，能跑命令行的 Agent 可以用本机的用户会话确认这一项（06-cli 的本机命令就是用户会话）。这个键护的是经 MCP 与连接实例做事的 Agent，不护一个拿到了用户的 shell 的 Agent；后者本来就能以用户的身份做一切。将来若有经连接实例转给用户本人确认的做法（例如 MCP 的 elicitation），它算不算用户会话，在定那种做法时另定，这里不算。
+- **一个边界照实写**（后注：这条边界的说法已由 [`agent-interface-rework.md`](agent-interface-rework.md) 改写：本机上挡不住拿着用户会话的程序，但那是照实写明的界限，不是给 Agent 走的路，Agent 把命令交给用户；服务器模式给确认页。下文照原样保留）：本机模式下，能跑命令行的 Agent 可以用本机的用户会话确认这一项（06-cli 的本机命令就是用户会话）。这个键护的是经 MCP 与连接实例做事的 Agent，不护一个拿到了用户的 shell 的 Agent；后者本来就能以用户的身份做一切。将来若有经连接实例转给用户本人确认的做法（例如 MCP 的 elicitation），它算不算用户会话，在定那种做法时另定，这里不算。
 
 ### 6. 事件格式
 

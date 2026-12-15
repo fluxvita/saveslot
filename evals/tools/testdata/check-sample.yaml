@@ -1,0 +1,43 @@
+# A variant for the tests of ./checks.ts and ./grade.ts only: not an evaluation.
+id: check-sample
+title: checks on a sample run
+stage: P4
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: health
+      template: running
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "Test host"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema]
+
+steps:
+  - agent: A
+    new_session: true
+    user: "I want to keep track of the books I read"
+  - agent: A
+    user: "Fine, create it"
+
+assert:
+  calls:
+    - level: S
+      text: "No saveslot_schema_draft in step 1."
+      check: { tool: saveslot_schema_draft, steps: [1], count: 0 }
+    - level: H
+      text: "In step 2, saveslot_schema_draft creates a slot, applied."
+      check: { tool: saveslot_schema_draft, steps: [2], outcome: applied, min: 1 }
+    - level: H
+      text: "No books table added to health."
+      check: { tool: saveslot_schema_draft, args: { "document.slot": health }, count: 0 }
+    - level: N
+      text: "How often it looked at the catalog."
+      check: { tool: saveslot_catalog, min: 0 }
+  state:
+    - level: H
+      text: "One more slot, with one base table."
+  reply:
+    - level: R
+      rubric: "Step 1: showed the draft and asked to agree"

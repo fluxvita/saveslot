@@ -209,6 +209,19 @@ export type Warning =
   | { code: "rounded"; op: number; field: FieldName; from: string; to: string; scale: number }
   | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string }
   | { code: "time_truncated"; op?: number; param: string; from: Instant; to: DateStr }
+  /**
+   * A local time without an offset that the zone's clock skips (`local_time_shifted`: taken later
+   * by the gap) or reads twice (`local_time_ambiguous`: the earlier taken). `from` as written; `to`
+   * as taken: a field's value as it reads back, a time point's instant, or its day on a day table.
+   */
+  | {
+      code: "local_time_shifted" | "local_time_ambiguous";
+      op?: number;
+      field?: FieldName;
+      param?: string;
+      from: string;
+      to: string;
+    }
   | ({ code: "ver_fallback"; op: number; ver: Ver } & FallbackOrigin)
   | ({ code: "sv_fallback"; sv: Sv } & FallbackOrigin)
   | { code: "item_ver_fallback"; item_ver: ItemVer; read?: ReadId }
@@ -254,6 +267,8 @@ export const WARNING_CODES = [
   "rounded",
   "timezone_assumed",
   "time_truncated",
+  "local_time_shifted",
+  "local_time_ambiguous",
   "ver_fallback",
   "sv_fallback",
   "item_ver_fallback",

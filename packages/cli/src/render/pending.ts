@@ -70,7 +70,7 @@ const itemTarget = (target: unknown, slot: unknown): Part[] =>
 /**
  * A target deletions still pending affect (06 §5.1, §5.3; 04-contract «目标受一项仍待执行的删除影响的
  * 事项»): which deletions, when the last of them is due, and that a decision waits until they have
- * run, or cancelling them with `saveslot delete cancel`.
+ * run, or cancelling them with `saveslot deletion cancel`.
  */
 export function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Part[] {
   const ids = arr(deletions);
@@ -78,7 +78,7 @@ export function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknow
     return t`${subject} is affected by a deletion still pending: decide after it has run`;
   const one = ids.length === 1;
   const cancel = t`; cancelling ${one ? t`it` : t`them`} (${join(
-    ids.map((x) => t`saveslot delete cancel ${idOf(x)}`),
+    ids.map((x) => t`saveslot deletion cancel ${idOf(x)}`),
     t`, `,
   )}) brings back what ${one ? t`it` : t`they`} removed`;
   return t`${subject} is affected by ${one ? t`a deletion` : t`deletions`} still pending (${join(

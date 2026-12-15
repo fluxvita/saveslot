@@ -176,6 +176,14 @@ async function readings(
      from g returning 1 as n`,
     [sourceAccount, end, Math.floor(seconds / stepSeconds), stepSeconds, prefix],
   );
+  // And their table's counts, as the gateway keeps them with what it writes.
+  await pg.query(
+    `insert into connector_core.record_counts as c (source_account_id, slot, table_name, live, deleted, timed)
+     values ($1, 'body', 'heart_rate', $2, 0, $2)
+     on conflict (source_account_id, slot, table_name) do update set
+       live = c.live + excluded.live, timed = c.timed + excluded.timed`,
+    [sourceAccount, rows.length],
+  );
   return rows.length;
 }
 

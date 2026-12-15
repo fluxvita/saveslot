@@ -83,13 +83,14 @@ export interface DeletionRow {
    */
   readonly clearedLater?: boolean;
   /**
-   * A restatement an earlier deletion confirmation or cancellation gave on this row was cleared by
-   * a tombstone later in the log than this event, on a row with a contribution block cleared ahead
-   * (./apply.ts `clearedLater`, `stale`): only in a replay from empty storage. The judgement that
-   * restatement gave is missing until this event restates the item, so the row before this event
-   * is not the row the event first met, and what compares the row before with the row after is not
-   * looked at: a row touched and not listed may change, and a piece outside the stretches listed
-   * may. The stretches its result lists, its gaps and its outcome are held as ever.
+   * A contribution block of this row's writes is cleared ahead, by a tombstone later in the log
+   * than this event or as an import's placeholder, and no deletion confirmed after this event
+   * touches the row (./apply.ts `clearedLater`, `stale`): only in a replay from empty storage or an
+   * import. That item is absent before this event, and so is what the row rested on it for, which
+   * after this event another item may take over, so the row before this event is not the row the
+   * event first met, and what compares the row before with the row after is not looked at: a row
+   * touched and not listed may change, and a piece outside the stretches listed may. The stretches
+   * its result lists, its gaps and its outcome are held as ever.
    */
   readonly staleBefore?: boolean;
   /**
@@ -280,10 +281,11 @@ function itemsAfter(
         status = st;
         valid = isState ? intervalIn(r.block["valid"]) : [WHOLE];
         if (target === "existence") {
-          content =
-            r.block["restored"] === true || own?.["restored"] === true
-              ? { kind: "restore" }
-              : { kind: "revoke" };
+          // The restatement's own: a restore exactly when it says so, as the replay reads it
+          // (judge/restate.ts `contentOf`). A replay may turn a revert's write-back that restored
+          // existence when written into a revoke (the state before the reverted operation has no
+          // existence there any more): the block as written does not say what it is now.
+          content = r.block["restored"] === true ? { kind: "restore" } : { kind: "revoke" };
           if (!isState || own?.["scope"] !== "interval") valid = [WHOLE];
         } else if (givesContent(r.block)) {
           content = fieldContent(r.block);
@@ -341,9 +343,13 @@ function itemsAfter(
           if (noContent()) continue;
           throw inconsistent(seq, "unreachable");
         }
+        // An existence item an earlier deletion restated: what it is now is that restatement's (a
+        // replay may have turned a write-back that restored existence into a revoke), not the
+        // block as written.
+        const existenceLast = row.lastRestated?.get(k)?.block ?? own;
         content =
           target === "existence"
-            ? (own as Obj)["restored"] === true
+            ? (existenceLast as Obj)["restored"] === true
               ? { kind: "restore" }
               : { kind: "revoke" }
             : fieldContent(last);

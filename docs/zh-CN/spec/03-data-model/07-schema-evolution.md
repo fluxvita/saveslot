@@ -105,6 +105,7 @@
   - **带旧 `sv` 的写入**：经 `restructure_unused` 生效的任何改动（不只是改时间类型、`entity_key`、`granularity`、`base` 改 `derived` 这些表一级的改动，也包括删字段、改类型、来源键的增删换等），之后带旧 `sv` 写这张表的写入一律被拒（`schema_incompatible`），`changed_fields` 里给一项 `{field: "*", change: <改动码>}`。表的结构是整体换过的，写入里的字段不按旧定义逐个解释；一种情形一个码，调用方只需重读。
   - 与"删表再建同名表"相比，就地改结构只要一份草稿（同名的表按名字匹配成同一张表，一份草稿里表达不了"删掉再建一张同名的"），没人在用时不用确认，表 ID、字段 ID、说明、别名与其他约束都留着，依赖它的派生规则与 `ref` 按新定义重新编译，不必先删掉。
 - **删除有依赖的对象编译失败**（`validation_failed`，明细码 `still_referenced`，附依赖方的位置）：被 `ref` 指着的表；被派生规则、`entity_key`、`external_key`、`time.field`、`duplicate_keys`、`together` 用到的字段。同一份草稿里把依赖方也一并改掉或删掉时可以（如删键字段时一并去掉 `external_key`）。
+- **谁来确认删表**：删表（`drop_table`）不论谁提交都要确认，这一版的确认交给调用方（[`../04-contract.md`](../04-contract.md)「确认委托给调用方」）：任何带 `saveslot.schema` 的凭证都能确认这个 `schema_change` 事项，提出删表的那个连接自己也能。所以「需要确认」拦不住 Agent 自己删表：它可以两次调用就提出并确认删表，宿主不要指望靠这一步确认把这个决定留给用户。删表不丢数据：这张表的事件留在日志里，它的行留在退役表里，按切换之前的时刻读仍会查到（[`08-schema-migration.md`](08-schema-migration.md)「物理做法：按版本命名的表 + 指针切换」）。但没有把已删的表恢复成当前表的操作。
 - **第一版不支持的改动与键**（上表"不支持"的各行；"表从未被写入时做"的各行用在写入过的表上；以及 `extends`、`compatibility`、沙箱函数规则、最外层不是聚合的派生规则、字段上的 `migrate`、表达式形式的 `backfill`）：草稿里出现时整份草稿报 `not_in_this_version`，指到那个键，不产生任何事件。`reextract` 不会被悄悄当成"只加一个可选字段"——那样 Agent 会以为旧行将被补抽。
 - **来源键**（`external_key`）：
   - **写入过的表上，键只能加在同一份草稿新增的字段上**（因此现有的行在这些字段上都没有值，键索引从空开始）；键字段是已有字段时编译报 `validation_failed`（`external_key_existing_field`）。键字段若有历史，一次隐私删除可能让它落回更早的值，而那个值此时可能已被另一行占用；这与"键不可改"是同一个原因（见「时间 · 按 `entity_key` 写入」）。从未被写入的表上没有行，键索引是空的，键可以加在已有字段上，也可以直接换一组字段。
@@ -128,7 +129,7 @@
   - 按名字对上的字段保留原来的字段 ID；新出现的字段分配新 ID；
   - 依赖方照「依赖方」：派生规则读到的字段没了，编译报 `still_referenced`；类型或单位变了，依赖的规则在同一份草稿里重新编译；
   - 原有字段全都还在、类型和单位都没变，表的时间类型与时间字段也没变时，这一项归 `add_table` 类别；去掉或改了任何一个字段，或时间类型、时间字段变了（它改变每次读这张表怎样取时间范围），没有类别，要确认，不看策略。
-- **重新解析**（指向不变，改动码同样是 `change_link_target`）：源头的结构变了，表还指着同一个 `target` 时，在草稿里这张表的 `link` 写 `"refresh": true`，同一个 `target` 也会再问提供方一次，结果照「改指向」对字段（按名字保留字段 ID、全都还在且类型单位没变时自动，否则要确认）；提供方给回的与现在的定义完全一样时没有改动（`no_change`）。不写 `refresh` 时，`catalog` 给出的文档原样再交仍是 `no_change`、不问提供方：Agent 常把文档原样交回，不能每次都去问提供方。写了 `refresh` 而部署没配置提供方，照常报 `unavailable`（`linked_not_configured`）。`refresh` 只在这一份草稿里起作用，不进编译结果，`catalog` 也不给出它。
+- **重新解析**（指向不变，改动码同样是 `change_link_target`）：源头的结构变了，表还指着同一个 `target` 时，在草稿里这张表的 `link` 写 `"refresh": true`，同一个 `target` 也会再问提供方一次，结果照「改指向」对字段（按名字保留字段 ID、全都还在且类型单位没变时自动，否则要确认）；提供方给回的与现在的定义完全一样时没有改动（`no_change`）。不写 `refresh` 时，`catalog` 给出的文档原样再交仍是 `no_change`、不问提供方：Agent 常把文档原样交回，不能每次都去问提供方。写了 `refresh` 而部署没配置提供方，或这张表的提供方不再配置，照常报 `unavailable`（`linked_not_configured`）。`refresh` 只在这一份草稿里起作用，不进编译结果，`catalog` 也不给出它。
 - **改表的说明、别名**：照别的表（`change_description`、`change_aliases`，类别 `description`，自动生效）：它们是写草稿的一方加的元数据，不碰提供方，改了也不放宽任何访问。
 - **改名、改种类这一版没有**：按 `id` 给外部只读表改名，把别的表改成外部只读表或反过来，报 `not_in_this_version`，`param` 指到 `name` 或 `kind`；要换名字就删了重加。
 - **别的改动整份拒绝**：改它的 `time`、`fields`（含字段的说明与别名），或给它写 `external_key`、`entity_key`、`duplicate_keys`、`together`、`ref`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。`catalog` 给出的完整文档原样再提交，外部只读表上照抄的 `time`、`fields` 不算改动（`no_change`）；照抄时字段的说明或别名与 `catalog` 给出的不一样，同样报 `linked_structure`。别的表的 `ref` 字段不能指向它（`key_not_applicable`，`path` 指到 `ref/table`，与指向派生表相同）：它的行没有稳定的身份。

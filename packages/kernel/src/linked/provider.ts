@@ -222,8 +222,31 @@ export interface LinkedProvider {
   >;
 }
 
-/** The providers a deployment configures, by the name a table's `link.provider` gives. */
-export type LinkedProviders = (name: string) => LinkedProvider | undefined;
+/**
+ * The providers a deployment configures, by the name a table's `link.provider` gives, and their
+ * names, in code point order: a draft naming another is told them (linked-tables decision §11).
+ */
+export type LinkedProviders = ((name: string) => LinkedProvider | undefined) & {
+  readonly names: readonly string[];
+};
+
+/** Two names by their code points (not UTF-16 units, which `<` compares). */
+function byCodePoint(a: string, b: string): number {
+  const x = [...a];
+  const y = [...b];
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = (x[i]?.codePointAt(0) ?? 0) - (y[i]?.codePointAt(0) ?? 0);
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+}
+
+/** The providers configured, by name. */
+export function linkedProviders(byName: Readonly<Record<string, LinkedProvider>>): LinkedProviders {
+  const map = new Map(Object.entries(byName));
+  const names = [...map.keys()].sort(byCodePoint);
+  return Object.assign((name: string) => map.get(name), { names: Object.freeze(names) });
+}
 
 /** A deployment with no provider configured. */
-export const NO_LINKED_PROVIDERS: LinkedProviders = () => undefined;
+export const NO_LINKED_PROVIDERS: LinkedProviders = linkedProviders({});

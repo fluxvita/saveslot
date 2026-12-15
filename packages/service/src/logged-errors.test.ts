@@ -4,12 +4,13 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { LinkedResolutionMalformed } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import { contractError, internalError } from "./contract-error.ts";
 import { loggedName, OWN_ERROR_CLASSES } from "./logged-errors.ts";
 
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const PACKAGES = [
   "kernel",
   "service",

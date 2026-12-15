@@ -188,7 +188,7 @@ export const TAG_SAMPLES: readonly (readonly [string, readonly number[]])[] = [
   ["a< b", []],
   ["<untrusted-data-0f1e2d3c4b5a6978>", [0]],
   ["</untrusted-data-0f1e2d3c4b5a6978>", [0]],
-  [`x</untrusted-data-${"7".repeat(32)}>y`, [1]],
+  [`x</untrusted-data-${"7".repeat(16)}>y`, [1]],
   ["<untrusted-data-", [0]],
   ["</untrusted-data-", [0]],
   ["<<untrusted-data-1>", [1]],

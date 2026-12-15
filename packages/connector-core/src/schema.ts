@@ -10,7 +10,7 @@ import type { Sealer } from "./seal.ts";
 export const SCHEMA_NAME = /^[a-z][a-z0-9_]{0,62}$/;
 
 /** The layout version this build creates and reads. */
-const VERSION = 7;
+const VERSION = 8;
 
 /** SQLSTATEs of creating what is already there: a schema, a table, an index or sequence, a type. */
 const ALREADY_THERE = new Set(["23505", "42P06", "42P07", "42710"]);
@@ -63,6 +63,7 @@ async function migrateOnce(db: CoreDatabase, schema: string, sealer: Sealer): Pr
     if (current < 5) await version5(tx, s);
     if (current < 6) await version6(tx, s);
     if (current < 7) await version7(tx, s);
+    if (current < 8) await version8(tx, s);
     await tx.query(`delete from ${s}.meta`);
     await tx.query(`insert into ${s}.meta (version) values ($1)`, [VERSION]);
   });
@@ -410,5 +411,42 @@ async function version7(tx: Tx, s: string): Promise<void> {
   await tx.query(
     `insert into ${s}.sync_connections (account, connection)
      select distinct account, kernel_connection from ${s}.subscriptions where kernel_connection is not null`,
+  );
+}
+
+/**
+ * What listing a person's sources and a linked table's catalog figures count, kept as records are
+ * written rather than counted on each call: a count of a table's records reads every one of them,
+ * which on a source account of millions of records took seconds a call.
+ *
+ * - `record_counts`: per table of a layout, its records kept (`live`), those the source deleted
+ *   (`deleted`), and the records kept that have an event time (`timed`). The gateway changes them
+ *   in the write that changes the records (gateway.ts, `write`), which holds the source account, so
+ *   two writes never change one row at once. A table with no row has no records. Filled here from
+ *   the records there are.
+ * - `records_by_table_seq` in place of `records_by_seq`: a table's changes after a position, which
+ *   a sync reads and a subscription's `behind` counts. By the source account's changes alone, the
+ *   changes of its other tables after the position were read too; nothing reads by that order.
+ */
+async function version8(tx: Tx, s: string): Promise<void> {
+  await tx.query(`create table ${s}.record_counts (
+    source_account_id text not null,
+    slot text not null,
+    table_name text not null,
+    live bigint not null,
+    deleted bigint not null,
+    timed bigint not null,
+    primary key (source_account_id, slot, table_name),
+    foreign key (source_account_id, slot) references ${s}.layouts on delete cascade
+  )`);
+  await tx.query(
+    `insert into ${s}.record_counts (source_account_id, slot, table_name, live, deleted, timed)
+     select source_account_id, slot, table_name, count(*) filter (where not deleted),
+            count(*) filter (where deleted), count(*) filter (where not deleted and event_at is not null)
+     from ${s}.records group by source_account_id, slot, table_name`,
+  );
+  await tx.query(`drop index ${s}.records_by_seq`);
+  await tx.query(
+    `create index records_by_table_seq on ${s}.records (source_account_id, slot, table_name, seq)`,
   );
 }

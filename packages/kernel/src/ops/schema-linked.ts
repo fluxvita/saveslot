@@ -54,7 +54,13 @@ export function linksToResolve(
       t["link"]["refresh"] !== true
     )
       return;
-    out.push({ path: `tables/${i}`, provider, target });
+    // Its provider the one registered (a refresh, a re-point under it): not the draft's own name.
+    out.push({
+      path: `tables/${i}`,
+      provider,
+      target,
+      ...(was?.kind === "linked" && was.link.provider === provider ? { registered: true } : {}),
+    });
   });
   return out;
 }
@@ -142,7 +148,7 @@ export async function resolveDraftLinks(o: {
       reason: f.reason,
       ...(f.reason === "linked_unreachable" ? { retry_after: f.retry_after } : {}),
     });
-  throw new SchemaDraftError("validation_failed", "a linked table's target does not resolve", {
+  throw new SchemaDraftError("validation_failed", "a linked table's link does not resolve", {
     reason: "schema",
     details: f.details.map((d) =>
       d.code === "link_refused"
@@ -152,7 +158,9 @@ export async function resolveDraftLinks(o: {
             provider_reason: d.reason,
             ...(d.truncated ? { provider_reason_truncated: true } : {}),
           }
-        : { path: d.path, code: d.code },
+        : d.code === "link_provider_unknown"
+          ? { path: d.path, code: d.code, providers: [...d.providers] }
+          : { path: d.path, code: d.code },
     ),
   });
 }

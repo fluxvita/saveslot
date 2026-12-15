@@ -26,8 +26,10 @@ import {
   num,
   type Part,
   t,
+  taggedOnly,
   time,
   untrusted,
+  cells as valueCells,
 } from "./text.ts";
 import {
   actorOf,
@@ -191,7 +193,11 @@ export function inputMarksOf(x: unknown, among: () => Part[] = () => t`its input
   return counts.length > 0 ? t`! among ${among()}: ${join(counts, t`, `)}${listed}` : [];
 }
 
-/** One row of a read: its ID and ver, its period, its values, its marks. */
+/**
+ * One row of a read: its ID and ver, its period, its values, its marks. Tagged, the values share
+ * one boundary, written as JSON (06 §6.4, as 05-surfaces «Per-row boundary»); the marks after it,
+ * an untrusted fragment in one in a boundary of its own.
+ */
 function rowLine(row: R, historical: boolean, first: boolean): Line[] {
   const m = marksOf(row["marks"]);
   const head: Part[] = [];
@@ -205,8 +211,8 @@ function rowLine(row: R, historical: boolean, first: boolean): Line[] {
   const cells: Part[][] = [];
   // A state row has a stretch, even with an end left out.
   if (Object.hasOwn(row, "entity") && !Object.hasOwn(row, "key")) cells.push(rowPeriodOf(row));
-  const values = namedValues(row["values"]);
-  if (values.length > 0) cells.push(values);
+  const values = Object.values(obj(row["values"]));
+  if (values.length > 0) cells.push([valueCells(values, namedValues(row["values"]))]);
   const tail = [...m.inline, inputMarksOf(row["input_marks"])].filter((x) => x.length > 0);
   const line = join([head.length > 0 ? head : t` `, ...cells, ...tail], t` | `);
   return [line, ...m.below, ...detailOf(row["detail"])];
@@ -262,6 +268,22 @@ function detailOf(d: unknown): Line[] {
   return out;
 }
 
+/**
+ * The names of a read's columns, after a row's head (its ID and ver, a derived row's group key):
+ * its period on a state table, then its fields in the order the rows give them. Only the tagged
+ * output has it, where a row's values are written without their fields; none with no rows.
+ */
+function columnsOf(rows: readonly unknown[]): Line[] {
+  if (rows.length === 0) return [];
+  const first = obj(rows[0]);
+  const names: Part[][] = [];
+  if (Object.hasOwn(first, "entity") && !Object.hasOwn(first, "key")) names.push(t`period`);
+  for (const f of Object.keys(obj(first["values"]))) names.push(fieldOf(f));
+  return names.length > 0
+    ? [taggedOnly(t`columns after the row's ID and ver: ${join(names, t` | `)}`)]
+    : [];
+}
+
 /** The rows of a read: an entity's segments together, its ID and ver on the first only. */
 function rowsOf(rows: readonly unknown[], historical = false): Line[] {
   const out: Line[] = [];
@@ -287,11 +309,12 @@ export function pageOf(r: R, shown: number, unit: () => Part[]): Line[] {
   return out;
 }
 
-/** `saveslot query` (06 §4.7): the table, its rows with their marks, the page. */
+/** `saveslot record read` (06 §4.7): the table, its rows with their marks, the page. */
 export function queryResult(r: QueryResult): Line[] {
   const rows = r.rows;
   return [
     t`${tableOf(r.table)} · ${name(r.slot)} schema v${count(r.sv)} · ${num(rows.length)} rows`,
+    ...columnsOf(rows),
     ...rowsOf(rows),
     ...pageOf(r as unknown as R, rows.length, () => t`rows`),
     ...warningsAndNotices(r),
@@ -301,7 +324,7 @@ export function queryResult(r: QueryResult): Line[] {
 const NUMERIC: ReadonlySet<string> = new Set(["integer", "decimal", "quantity"]);
 
 /**
- * `saveslot sql` (06 §4.7): a compact table. The slots read and their schema versions, the marks
+ * `saveslot record sql` (06 §4.7): a compact table. The slots read and their schema versions, the marks
  * over the rows read, the columns (a quantity's with its unit), a line per row, the page. A
  * number column's decimal text is shown as a number when it is one; every other cell is a value,
  * inside.
@@ -318,7 +341,7 @@ export function sqlResult(r: SqlResult): Line[] {
 }
 
 /**
- * Rows as `saveslot sql` writes them: the marks over the rows read, the columns (a quantity's with
+ * Rows as `saveslot record sql` writes them: the marks over the rows read, the columns (a quantity's with
  * its unit), a line per row. A number column's decimal text is shown as a number when it is one;
  * every other cell is a value, inside. Shared with an Artifact's evaluated queries.
  */
@@ -447,14 +470,14 @@ function timelinePremiseLines(premises: readonly unknown[]): Line[] {
   });
 }
 
-/** `saveslot history --as-of` (06 §4.7): the rows as they were then, not for writing. */
+/** `saveslot history as-of` (06 §4.7): the rows as they were then, not for writing. */
 export function asOfResult(r: AsOfResult): Line[] {
   const at = obj((r as unknown as R)["as_of"]);
   const rows = r.rows;
   return [
     t`as of ${op(at["seq"])}${at["recorded_at"] !== undefined ? t` (${inZone(at["recorded_at"], r.timezone)})` : []} · schema v${count(r.sv)}`,
     ...(rows.length > 0
-      ? rowsOf(rows, true)
+      ? [...columnsOf(rows), ...rowsOf(rows, true)]
       : r.partially_deleted === true
         ? []
         : [t`it did not exist yet`]),

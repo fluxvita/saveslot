@@ -39,6 +39,9 @@ export const TESTED = [
   "packages/service/src/oauth-device.test.ts",
   "packages/server/src/oauth/consent.test.ts",
   "packages/server/src/oauth/device-page.test.ts",
+  // The confirmation page's tokens in remote authorization's tables, and the page over them.
+  "packages/service/src/confirmations.test.ts",
+  "packages/server/src/oauth/confirm-page.test.ts",
   "packages/service/src/server-tenant.test.ts",
   // Application-layer storage: its two layers of isolation are roles, a PostgreSQL server's.
   "packages/service/src/app-storage.test.ts",

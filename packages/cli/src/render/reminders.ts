@@ -60,6 +60,13 @@ function behindBy(x: unknown): Part[] {
   return t`${num(Math.round(s / 3600))} h`;
 }
 
+/** Where a local-time warning is: its field, or the parameter it was given in. */
+function localWhere(w: R): Part[] {
+  if (w["field"] !== undefined) return t`${fieldOf(w["field"])}: `;
+  if (w["param"] !== undefined) return t`${untrusted(String(w["param"]))}: `;
+  return [];
+}
+
 /**
  * Each warning's sentence, by its code. Written `satisfies Record<code, …>`: a code the contract
  * adds fails to compile here until it has one.
@@ -80,6 +87,12 @@ const WARNINGS = {
   },
   time_truncated: (w) =>
     t`${opPrefix(w)}${untrusted(String(w["param"] ?? ""))}: the table records by day; ${time(String(w["from"] ?? ""))} was taken as ${untrusted(String(w["to"] ?? ""))}`,
+  // A local time its zone skips or shows twice (04-contract-types §1.3): the caller's
+  // text and what it was taken as, both inside the boundary.
+  local_time_shifted: (w) =>
+    t`${opPrefix(w)}${localWhere(w)}${untrusted(String(w["from"] ?? ""))} does not exist in its time zone (the clock skips it); taken as ${untrusted(String(w["to"] ?? ""))}`,
+  local_time_ambiguous: (w) =>
+    t`${opPrefix(w)}${localWhere(w)}${untrusted(String(w["from"] ?? ""))} occurs twice in its time zone (the clock goes back); the earlier was taken: ${untrusted(String(w["to"] ?? ""))}`,
   ver_fallback: (w) =>
     t`${opPrefix(w)}no ver was given; ${idOf(w["ver"])} was used, ${originOf(w)}`,
   sv_fallback: (w) => t`no sv was given; schema v${count(w["sv"])} was used, ${originOf(w)}`,
@@ -150,7 +163,7 @@ const NOTICES = {
     const changed = arr(n["changed"]);
     const what =
       changed.length > 0 ? t`; changed: ${named(changed, (c) => [untrusted(String(c))])}` : [];
-    return t`the schema of ${slotOf(n["slot"])} was updated from v${count(n["from"])} to v${count(n["to"])}${what}: saveslot slot show ${slotOf(n["slot"])}`;
+    return t`the schema of ${slotOf(n["slot"])} was updated from v${count(n["from"])} to v${count(n["to"])}${what}: saveslot slot describe ${slotOf(n["slot"])}`;
   },
   migration_progress: (n) =>
     t`${slotOf(n["slot"])} is moving to schema v${count(n["target_sv"])}: ${count(n["done"])} of ${count(n["total"])} done: ${n["item"] !== undefined ? t`saveslot pending show ${idOf(n["item"])}` : t`saveslot pending list --slot ${slotOf(n["slot"])}`}`,
@@ -167,6 +180,8 @@ const NEEDS: Readonly<Record<Warning["code"] | Notice["code"], readonly string[]
   rounded: ["op", "field", "from", "to", "scale"],
   timezone_assumed: ["timezone"],
   time_truncated: ["param", "from", "to"],
+  local_time_shifted: ["from", "to"],
+  local_time_ambiguous: ["from", "to"],
   ver_fallback: ["op", "ver"],
   sv_fallback: ["sv"],
   item_ver_fallback: ["item_ver"],

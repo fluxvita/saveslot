@@ -1,6 +1,6 @@
 {
   "pending-list": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "total": 4,
       "items": [
@@ -86,7 +86,7 @@
     }
   },
   "pending-awaiting-current": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_SANGZFYX0QFX6QV0",
       "type": "awaiting_confirmation",
@@ -198,7 +198,7 @@
     }
   },
   "pending-conflict-open": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_47G7WJXFA1PQC58N",
       "type": "conflict",
@@ -267,7 +267,7 @@
     }
   },
   "pending-conflict-no-row": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_SAFF6RBB802V71BZ",
       "type": "conflict",
@@ -333,7 +333,7 @@
     }
   },
   "pending-conflict-resolved": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_47G7WJXFA1PQC58N",
       "type": "conflict",
@@ -413,7 +413,7 @@
     }
   },
   "pending-conflict-superseded": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_SYCGGKE1CVJXGB7D",
       "type": "conflict",
@@ -487,7 +487,7 @@
     }
   },
   "history-timeline-via": {
-    "tool": "saveslot_history",
+    "tool": "history_show",
     "result": {
       "mode": "timeline",
       "target": {
@@ -673,7 +673,7 @@
     }
   },
   "history-timeline-state": {
-    "tool": "saveslot_history",
+    "tool": "history_show",
     "result": {
       "mode": "timeline",
       "target": {
@@ -840,7 +840,7 @@
     }
   },
   "query-state": {
-    "tool": "saveslot_query",
+    "tool": "record_read",
     "result": {
       "table": "plan.budgets",
       "slot": "plan",
@@ -916,7 +916,7 @@
     }
   },
   "query-event": {
-    "tool": "saveslot_query",
+    "tool": "record_read",
     "result": {
       "table": "plan.expenses",
       "slot": "plan",
@@ -956,7 +956,7 @@
     }
   },
   "query-premise-hidden": {
-    "tool": "saveslot_query",
+    "tool": "record_read",
     "result": {
       "table": "plan.expenses",
       "slot": "plan",
@@ -1017,7 +1017,7 @@
     }
   },
   "catalog-list": {
-    "tool": "saveslot_catalog",
+    "tool": "slot_list",
     "result": {
       "level": "list",
       "total": 4,
@@ -1063,7 +1063,7 @@
     }
   },
   "catalog-table-state-event": {
-    "tool": "saveslot_catalog",
+    "tool": "slot_list",
     "result": {
       "level": "table",
       "tables": [
@@ -1176,7 +1176,7 @@
     }
   },
   "catalog-table-derived": {
-    "tool": "saveslot_catalog",
+    "tool": "slot_list",
     "result": {
       "level": "table",
       "tables": [
@@ -1297,7 +1297,7 @@
     }
   },
   "query-notices": {
-    "tool": "saveslot_query",
+    "tool": "record_read",
     "result": {
       "table": "plan.budgets",
       "slot": "plan",
@@ -1411,7 +1411,7 @@
     }
   },
   "history-changes-event": {
-    "tool": "saveslot_history",
+    "tool": "history_show",
     "result": {
       "mode": "changes",
       "target": {
@@ -1564,7 +1564,7 @@
     }
   },
   "history-changes-state": {
-    "tool": "saveslot_history",
+    "tool": "history_show",
     "result": {
       "mode": "changes",
       "target": {
@@ -1693,7 +1693,7 @@
     }
   },
   "history-changes-empty": {
-    "tool": "saveslot_history",
+    "tool": "history_show",
     "result": {
       "mode": "changes",
       "target": {
@@ -1708,7 +1708,7 @@
     }
   },
   "sql": {
-    "tool": "saveslot_sql",
+    "tool": "record_sql",
     "result": {
       "sv": {
         "ledger": 1
@@ -1751,7 +1751,7 @@
     }
   },
   "pending-schema-change-open": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_JN2N3HV0YD29R6ZB",
       "item_ver": "iv_JN2N3HV0YD29R6ZB.10.0",
@@ -1788,7 +1788,7 @@
     }
   },
   "pending-schema-change-rename-slot": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_JN2N3HV0YD29R6ZB",
       "item_ver": "iv_JN2N3HV0YD29R6ZB.10.0",
@@ -1825,7 +1825,7 @@
     }
   },
   "pending-schema-change-superseded": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_PYY41QJMHG2N3515",
       "item_ver": "iv_PYY41QJMHG2N3515.10.0",
@@ -1877,7 +1877,7 @@
     }
   },
   "history-timeline-premises": {
-    "tool": "saveslot_history",
+    "tool": "history_show",
     "result": {
       "mode": "timeline",
       "target": {
@@ -1988,7 +1988,7 @@
     }
   },
   "history-timeline-premises-hidden": {
-    "tool": "saveslot_history",
+    "tool": "history_show",
     "result": {
       "mode": "timeline",
       "target": {
@@ -2096,7 +2096,7 @@
     }
   },
   "history-timeline-premises-cleared": {
-    "tool": "saveslot_history",
+    "tool": "history_show",
     "result": {
       "mode": "timeline",
       "target": {
@@ -2160,7 +2160,7 @@
     }
   },
   "pending-schema-change-no-scope": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_JN2N3HV0YD29R6ZB",
       "item_ver": "iv_JN2N3HV0YD29R6ZB.10.0",
@@ -2197,7 +2197,7 @@
     }
   },
   "pending-conflict-no-scope": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_47G7WJXFA1PQC58N",
       "type": "conflict",
@@ -2266,7 +2266,7 @@
     }
   },
   "sources-list": {
-    "tool": "saveslot_sources",
+    "tool": "source_find",
     "result": {
       "mode": "list",
       "sources": [
@@ -2316,7 +2316,7 @@
     }
   },
   "sources-get": {
-    "tool": "saveslot_sources",
+    "tool": "source_find",
     "result": {
       "mode": "get",
       "id": "s_2KJ7M3Q9R5T1V8W4",
@@ -2354,7 +2354,7 @@
     }
   },
   "pending-list-blocked": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "total": 4,
       "items": [
@@ -2441,7 +2441,7 @@
     }
   },
   "pending-conflict-blocked": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_47G7WJXFA1PQC58N",
       "type": "conflict",
@@ -2515,7 +2515,7 @@
     }
   },
   "pending-awaiting-blocked-two": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_SANGZFYX0QFX6QV0",
       "type": "awaiting_confirmation",
@@ -2632,7 +2632,7 @@
     }
   },
   "history-changes-partly-deleted": {
-    "tool": "saveslot_history",
+    "tool": "history_show",
     "result": {
       "mode": "changes",
       "target": {
@@ -2709,7 +2709,7 @@
     }
   },
   "sources-deletion-preview": {
-    "tool": "saveslot_sources",
+    "tool": "source_find",
     "result": {
       "confirm": "dc_eyJ2IjoxLCJrIjoiazE0MTY5MGE1Y2M5NDNiNGYiLCJ0IjoidG5fRjlCVzJKM1I4SlhRTlNWRU1RVE4wMTk3V1MiLCJiIjp7ImRlbGV0aW9uIjoicGlfRjM4WUU1TTdSOUdOQlBOUSIsInNsb3QiOiJzbF8yS1FYSENaOUZaNVdWNDJQIiwic291cmNlcyI6WyJzX0RTTTRLQ0NROUM2TUs5TTUiLCJzX0ZIMTJWWlBDS1dQMjE4WDYiXSwiaGFzaCI6ImQ4NmJmMzdhNjM0ZDk1ZTZlZTc4ZTM5OWIzMDJiOTcwNGM5MTJjZWMzYmFkYTAzOWZmMmM0OTQxYTE0YjQxMDkiLCJzZXEiOjE1LCJyZXN0b3JlQ291bnQiOjB9LCJ4IjoiMjAyNi0xMi0wM1QxNDowNToyOS4yMzZaIn0.-RPw4T_ejbd1WwjgLTUBxpjuCbXF0xieJ5rj0Dc-vSE",
       "confirm_expires_at": "2026-12-03T14:05:29.236Z",

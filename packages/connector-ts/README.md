@@ -214,7 +214,7 @@ class MailMessage extends SlotRecord {
 }
 ```
 
-Values are written as the operation contract writes them: text for `text` and `enum`, `"5 km"` for a `quantity`, RFC 3339 / RFC 9557 text for times.
+Values are written as the operation contract writes them: text for `text` and `enum`, `{ value: "5", unit: "km" }` for a `quantity`, RFC 3339 / RFC 9557 text for times.
 
 ### 4. Set up the SDK and write
 
@@ -393,7 +393,7 @@ Everything throws or rejects with `SaveslotError`. `code` is the service's error
 | `already_built` | `build()` a second time; call `ConnectorClient.reset()` first to change settings |
 | `not_initialized` | `init` has not succeeded |
 | `unknown_table` | A record for a table not declared |
-| `invalid_argument` | Without a `status`: a `task`, `key`, header value or record the SDK cannot send (a BigInt, a cycle; a key field missing or null; only key fields; two records with the same source key); nothing was sent. With a `status`, the service refused the request |
+| `invalid_argument` | Without a `status`: a `task`, `key`, header value or record the SDK cannot send (`NaN`, an infinity, a BigInt, a cycle; a key field missing or null; only key fields; two records with the same source key); nothing was sent. With a `status`, the service refused the request |
 | `key_reused` | `write` with a `key` already used with other records; `written` says what this call had applied before |
 | `unreachable`, `bad_reply` | No answer, or an answer that is not the service's |
 

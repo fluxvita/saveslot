@@ -1,6 +1,6 @@
 // The three templates of 06-cli §3.1 end to end, on a real service: `saveslot slot create
 // --template` makes the slot, a row is written to its base table, and the derived table (or the
-// state of the entity, for the budget) reads back what the row says. `saveslot slot show` shows
+// state of the entity, for the budget) reads back what the row says. `saveslot slot describe` shows
 // the tables, `saveslot policy show` the slot's policy, and a template with no --timezone takes
 // this computer's time zone and says so.
 
@@ -166,7 +166,7 @@ describe("the templates, end to end", () => {
   });
 
   it("slot show: the tables of a slot, the derived one with its rule", async () => {
-    const r = await saveslot("slot", "show", "health");
+    const r = await saveslot("slot", "describe", "health");
     expect(r.code).toBe(0);
     const lines = r.out.split("\n");
     expect(lines).toContain("runs (base · event, by date)  「每次跑步一行」");

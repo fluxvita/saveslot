@@ -26,7 +26,8 @@ import { decryptStream } from "./export-crypto.ts";
 import { run } from "./run.ts";
 import { TEXTS } from "./texts.ts";
 
-const TOKEN = `slt_${"A".repeat(43)}`;
+// Export and import run as the user session only (06-cli §8.3).
+const TOKEN = `sls_${"A".repeat(43)}`;
 const root = mkdtempSync(join(tmpdir(), "saveslot-cli-export-"));
 const home = join(root, "home");
 const seen: string[] = [];
@@ -47,6 +48,8 @@ const BODY = `${MANIFEST}\n{"h":{"seq":1}}\n{"h":{"seq":2}}\n`;
 
 beforeAll(async () => {
   mkdirSync(join(home, "run"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(home, "credentials"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, "credentials", "session"), TOKEN, { mode: 0o600 });
   server = createServer((req, res) => {
     seen.push(req.url ?? "");
     answer(req, res);
@@ -75,7 +78,7 @@ async function cli(
   const asked: string[] = [];
   const code = await run(
     ["--home", home, ...argv],
-    { SAVESLOT_TOKEN: TOKEN },
+    {},
     {
       out: () => {
         throw new Error("text on stdout: the data goes as bytes");

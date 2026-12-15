@@ -115,6 +115,7 @@ import {
   type TenantStore,
   type Tx,
 } from "@fluxvita/saveslot-kernel";
+import type { TenantAdmission } from "./admission.ts";
 import {
   type AppStorageOpened,
   AppStorageUnavailable,
@@ -145,6 +146,11 @@ export interface OpenTenant {
 export interface TenantPoolOptions {
   readonly control: ControlPlane;
   readonly backend: StorageBackend;
+  /**
+   * A tenant's uses in flight in this process, bounded (02-architecture §5 «限流与配额»;
+   * `SAVESLOT_TENANT_REQUESTS_MAX`): the server mode's; absent, none.
+   */
+  readonly admission?: TenantAdmission;
   /** How long a tenant stays open after its last use ends, in milliseconds. */
   readonly idleMs: number;
   /** At most this many tenants hold a connection at once; absent, no bound. */
@@ -311,6 +317,8 @@ export type TenantPoolFailure =
   | "pool_closed"
   /** The tenant's database could not be reached to open it: retry later. */
   | "open_failed"
+  /** The tenant has its bound of uses in flight in this process (`admission`): retry shortly. */
+  | "requests_max"
   /**
    * Every place is held and none came free within OPEN_WAIT_MS, or the database refused the
    * connection as too many: retry shortly.
@@ -568,16 +576,48 @@ export class TenantPool {
   async use<T>(
     tenant: TenantId,
     fn: (t: OpenTenant) => Promise<T>,
-    /**
-     * The tenant's row of the directory, when the caller has read it already (a request's
-     * authentication): compared with what is open, so that a request reads it once.
-     * `background`: the pool's own upkeep (`cleanUpArtifactRequests`), not a use the tenant's
-     * idleness counts: its last use and its idle time stay as they were; on a tenant not open once
-     * it may go on, nothing is opened and `fn` is not run (the answer is undefined).
-     */
-    o: { readonly entry?: TenantEntry; readonly background?: true } = {},
+    o: {
+      /**
+       * The tenant's row of the directory, when the caller has read it already (a request's
+       * authentication): compared with what is open, so that a request reads it once.
+       */
+      readonly entry?: TenantEntry;
+      /**
+       * A use the service makes for itself, not for a request: not counted among the tenant's uses
+       * in flight (`admission`). Said where it is meant; every other use is counted.
+       */
+      readonly internal?: true;
+      /**
+       * The pool's own upkeep (`cleanUpArtifactRequests`), not a use the tenant's idleness counts:
+       * its last use and its idle time stay as they were; on a tenant not open once it may go on,
+       * nothing is opened and `fn` is not run (the answer is undefined).
+       */
+      readonly background?: true;
+    } = {},
   ): Promise<T> {
     this.#refuseClosed();
+    // A tenant's uses in flight in this process, bounded (02-architecture §5 «限流与配额»): past
+    // the bound, refused at once (`rate_limited`, `busy`) rather than waiting behind the others,
+    // a request's authentication included, which reads the tenant before anything else.
+    let leave: (() => void) | undefined;
+    if (o.internal !== true && this.options.admission !== undefined) {
+      leave = this.options.admission.enter(tenant);
+      if (leave === undefined) {
+        throw new TenantPoolError("requests_max", "the tenant has its bound of uses in flight");
+      }
+    }
+    try {
+      return await this.#use(tenant, fn, o);
+    } finally {
+      leave?.();
+    }
+  }
+
+  async #use<T>(
+    tenant: TenantId,
+    fn: (t: OpenTenant) => Promise<T>,
+    o: { readonly entry?: TenantEntry; readonly background?: true },
+  ): Promise<T> {
     const slot = this.#slot(tenant);
     // What the directory names now: read here only when it was not given.
     let entry = o.entry ?? (await this.options.control.tenant(tenant));
@@ -936,8 +976,12 @@ export class TenantPool {
     };
     for (const tenant of tenants) {
       try {
-        const r = await this.use(tenant, (t) =>
-          runDueDeletions(t.store, t.anchor, { tenant, now }),
+        // The service's own use, not a request's: not counted against the tenant's bound, so that
+        // due deletions are not put off while it is busy (02-architecture §5 «限流与配额»).
+        const r = await this.use(
+          tenant,
+          (t) => runDueDeletions(t.store, t.anchor, { tenant, now }),
+          { internal: true },
         );
         for (const f of r.failed) report(tenant, f.id, f.reason);
         if (r.executed.length > 0) void this.options.residue?.afterDue(tenant, r);

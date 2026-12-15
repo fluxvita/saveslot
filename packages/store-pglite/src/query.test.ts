@@ -1170,6 +1170,49 @@ describe("condition warnings, refusals, names echoed, edges", () => {
     }
   });
 
+  it("says when a condition's local time is one its zone skips or reads twice", async () => {
+    // Europe/Paris: 2026-03-29 02:30 does not exist (taken at 03:30+02:00); 2026-10-25 02:30
+    // occurs twice (the earlier, +02:00, taken).
+    const gap = await q({
+      table: "spend",
+      where: [{ field: "at", op: ">", value: "2026-03-29T02:30:00[Europe/Paris]" }],
+    });
+    expect(gap.warnings).toEqual([
+      {
+        code: "local_time_shifted",
+        param: "where/0/value",
+        from: "2026-03-29T02:30:00[Europe/Paris]",
+        to: "2026-03-29T03:30:00+02:00[Europe/Paris]",
+      },
+    ]);
+    const overlap = await q({
+      table: "spend",
+      where: [{ field: "at", op: ">", value: "2026-10-25T02:30:00[Europe/Paris]" }],
+    });
+    expect(overlap.warnings).toEqual([
+      {
+        code: "local_time_ambiguous",
+        param: "where/0/value",
+        from: "2026-10-25T02:30:00[Europe/Paris]",
+        to: "2026-10-25T02:30:00+02:00[Europe/Paris]",
+      },
+    ]);
+    // With neither a zone nor an offset: the slot's zone (Asia/Shanghai has no change of time).
+    const plain = await q({
+      table: "spend",
+      where: [{ field: "at", op: ">", value: "2026-10-25T02:30:00" }],
+    });
+    expect(plain.warnings).toEqual([
+      { code: "timezone_assumed", param: "where/0/value", timezone: "Asia/Shanghai" },
+    ]);
+    // With an offset the instant is the one written.
+    const x = await q({
+      table: "spend",
+      where: [{ field: "at", op: ">", value: "2026-10-25T02:30:00+01:00[Europe/Paris]" }],
+    });
+    expect(x).not.toHaveProperty("warnings");
+  });
+
   it("applies valid_from / valid_to conditions after merging, an open end later than any point, before clip", async () => {
     const ge = await q({
       table: "budgets",

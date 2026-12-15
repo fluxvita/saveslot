@@ -120,7 +120,7 @@ export function catalogList(r: CatalogList): Line[] {
   return out;
 }
 
-/** `saveslot schema templates` (06 §4.3): each template's name and what it holds. */
+/** `saveslot slot templates` (06 §4.3): each template's name and what it holds. */
 export function schemaTemplates(): Line[] {
   return [...TEMPLATES.keys()].map(
     (n) => t`${name(n)}${words(gap(10 - n.length))}${words(TEXTS.templates.get(n) ?? gap(0))}`,
@@ -150,7 +150,7 @@ function rangeOf(tb: CatalogTables["tables"][number], r: { from: string; to?: st
 }
 
 /**
- * `saveslot slot show` (06 §4.3, the text of MCP's `saveslot_catalog` at table level, with the
+ * `saveslot slot describe` (06 §4.3, the text of MCP's `slot_describe`, with the
  * rule's text and the data profile): each table with its kind and time; each field with its type,
  * unit, precision, whether required, and description.
  */
@@ -220,6 +220,40 @@ export function slotCreated(r: SchemaDraftResult, chosenTimezone: string | undef
   if (chosenTimezone !== undefined) {
     out.push(t`${words(TEXTS.timezoneChosen)} ${untrusted(chosenTimezone)}`);
   }
+  if (r.outcome === "pending" && r.item !== undefined) {
+    out.push(t`${words(TEXTS.awaitingConfirmation)} ${id(r.item.id)}`);
+  }
+  out.push(...warningsAndNotices(r));
+  return out;
+}
+
+/** What a change of a schema targets: the slot, a table, a field of one, or a table's rule. */
+function changeTarget(x: unknown): Part[] {
+  const g = (x ?? {}) as Record<string, unknown>;
+  if (g["slot"] === true) return t`slot ${untrusted(String(g["name"] ?? ""))}`;
+  const tb = untrusted(String(g["table"] ?? ""));
+  if (g["field"] !== undefined) return t`${tb}.${untrusted(String(g["field"]))}`;
+  return g["rule"] === true ? t`${tb} rule` : [tb];
+}
+
+/**
+ * `saveslot slot change` (06 §4.3): the slot and the version it goes to, each change with its
+ * kind and whether it takes effect without confirmation, the rows it affects; `applied` with the
+ * new version, `pending` with the item to confirm.
+ */
+export function slotChanged(r: SchemaDraftResult): Line[] {
+  const out: Line[] = [
+    r.outcome === "applied"
+      ? t`${words(TEXTS.changedSlot)} ${name(r.slot)} · ${words(TEXTS.schemaVersion)}${num(r.sv ?? r.target_sv)}`
+      : t`${words(TEXTS.changeSubmitted)} ${name(r.slot)} · ${words(TEXTS.schemaVersion)}${num(r.target_sv)}`,
+  ];
+  for (const c of r.changes ?? []) {
+    const x = c as unknown as Record<string, unknown>;
+    out.push(
+      t`  ${untrusted(String(x["change"] ?? ""))} ${changeTarget(x["target"])} · ${words(x["auto"] === true ? TEXTS.changeAuto : TEXTS.changeAwaits)}`,
+    );
+  }
+  out.push(t`${words(TEXTS.rowsAffected)} ${num(r.impact?.rows_affected ?? 0)}`);
   if (r.outcome === "pending" && r.item !== undefined) {
     out.push(t`${words(TEXTS.awaitingConfirmation)} ${id(r.item.id)}`);
   }

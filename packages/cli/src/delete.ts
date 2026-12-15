@@ -54,7 +54,7 @@ function sourcesOf(given: readonly string[]): `s_${string}`[] {
   return [...new Set(given)] as `s_${string}`[];
 }
 
-/** `saveslot delete preview --source <s_…>…`: the preview and its handle. */
+/** `saveslot deletion preview --source <s_…>…`: the preview and its handle. */
 export async function deletePreview(
   args: readonly string[],
   given: readonly string[],
@@ -90,7 +90,7 @@ export async function deleteBySources(
   return confirmed(ask, await preview(), client, io, preview);
 }
 
-/** `saveslot delete apply <dc_…>` (06 §5.3, §5.4). */
+/** `saveslot deletion apply <dc_…>` (06 §5.3, §5.4). */
 export async function deleteApply(
   args: readonly string[],
   yes: boolean,
@@ -122,7 +122,7 @@ export async function deleteApply(
 }
 
 /**
- * `saveslot delete cancel <pi_…>` (06 §5.3, §5.4): asked `y/N` on a terminal, as the cancellation
+ * `saveslot deletion cancel <pi_…>` (06 §5.3, §5.4): asked `y/N` on a terminal, as the cancellation
  * judges again the writes made on what the deletion changed; `--yes` asks nothing. The contract
  * binds no item version to it, so nothing is read first.
  */

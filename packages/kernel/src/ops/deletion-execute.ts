@@ -5,7 +5,8 @@
 // tombstone cleared already (§5.9: "块已被更早的墓碑清空的跳过，不重复列"); `apply` clears them and
 // what the materialized state derived from them (../apply/deletion.ts `planDeletionExecuted`). It
 // is appended by `system`, with the trigger its caller gives: `deletion_expiry` when the grace
-// period is over (the due-time scan's), `restore_backfill` in the restore flow. The tenant's
+// period is over (the due-time scan's), `restore_backfill` in the restore flow, `import` for a
+// deletion an export held as placeholders (09-event-format §5.2). The tenant's
 // transaction commits first, then the registry entry becomes `executed`; normal opening's
 // reconciliation covers a crash between the two (registry `pending` × log `executed`).
 //
@@ -24,7 +25,8 @@ import { WriteError } from "../write/errors.ts";
 /** Why a tombstone is written (09 §5.9 `target.reason`), with the trigger of its operation. */
 export type ExecutionReason =
   | { readonly reason: "expiry"; readonly trigger: "deletion_expiry" }
-  | { readonly reason: "restore_backfill"; readonly trigger: "restore_backfill" };
+  | { readonly reason: "restore_backfill"; readonly trigger: "restore_backfill" }
+  | { readonly reason: "import_placeholder"; readonly trigger: "import" };
 
 /** The tombstone's positions: the confirmation's, less those already cleared. */
 async function positionsToClear(tx: ReadTx, confirmed: Seq): Promise<{ seq: Seq; path: string }[]> {

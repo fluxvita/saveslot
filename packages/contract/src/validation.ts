@@ -50,6 +50,7 @@ export const VALIDATION_DETAIL_CODES = [
   "link_target_not_found",
   "link_refused",
   "linked_structure",
+  "link_provider_unknown",
   // saving an Artifact (section 10; path is a JSON pointer into the Spec)
   "unknown_key",
   "spec_version",
@@ -139,4 +140,9 @@ export interface ValidationDetail {
   provider_reason?: string;
   /** `link_refused`: the provider's reason was longer and is cut. */
   provider_reason_truncated?: true;
+  /**
+   * `link_provider_unknown` only: the names of the providers the deployment configures, in code
+   * point order; its configuration, not outside text.
+   */
+  providers?: string[];
 }
