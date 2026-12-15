@@ -301,7 +301,20 @@ export function olderThan(a: string, b: string): boolean {
   if (x.pre === y.pre) return false;
   if (x.pre === undefined) return false;
   if (y.pre === undefined) return true;
-  return x.pre < y.pre;
+  // Pre-release identifiers compare one by one, numbers as numbers (semver §11).
+  const xs = x.pre.split(".");
+  const ys = y.pre.split(".");
+  for (let k = 0; k < Math.min(xs.length, ys.length); k++) {
+    const p = xs[k] as string;
+    const q = ys[k] as string;
+    if (p === q) continue;
+    const pn = /^\d+$/.test(p);
+    const qn = /^\d+$/.test(q);
+    if (pn && qn) return Number(p) < Number(q);
+    if (pn !== qn) return pn;
+    return p < q;
+  }
+  return xs.length < ys.length;
 }
 
 /** Each host's installed skill older than `version`: the host, its directory, its version. */

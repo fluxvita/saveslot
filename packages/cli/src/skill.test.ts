@@ -220,12 +220,14 @@ describe("uninstalling", () => {
 
 describe("the version", () => {
   it("compares as x.y.z, a pre-release before its release", () => {
-    expect(olderThan("0.4.3", "0.5.0")).toBe(true);
+    expect(olderThan("1.2.9", "1.3.0")).toBe(true);
     expect(olderThan("0.5.0", "0.5.0")).toBe(false);
     expect(olderThan("0.5.1", "0.5.0")).toBe(false);
     expect(olderThan("0.10.0", "0.9.9")).toBe(false);
     expect(olderThan("0.5.0-rc.1", "0.5.0")).toBe(true);
     expect(olderThan("0.5.0", "0.5.0-rc.1")).toBe(false);
+    expect(olderThan("0.5.0-rc.9", "0.5.0-rc.10")).toBe(true);
+    expect(olderThan("0.5.0-rc.10", "0.5.0-rc.9")).toBe(false);
   });
 
   it("an installed skill older than this saveslot is found for the hint", async () => {
