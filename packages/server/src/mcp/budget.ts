@@ -262,11 +262,15 @@ function shortenGet(tool: ToolName, r: R, budget: number): R {
 /** A deletion preview (04-contract-types `DeletionPreviewResult`): its handle and totals. */
 const isPreview = (r: R) => typeof r["confirm"] === "string" && typeof r["totals"] === "object";
 
-const tooLarge = (tool: ToolName, r: R, page: boolean) =>
-  new ContractError("too_large", "the result is larger than a result may be", {
+const tooLarge = (tool: ToolName, r: R, page: boolean) => {
+  const narrow = narrowBy(tool, r, page);
+  return new ContractError("too_large", "the result is larger than a result may be", {
     reason: "result_budget",
-    narrow_by: narrowBy(tool, r, page),
-  });
+    narrow_by: narrow,
+    // An Artifact with nothing to leave out: read whole through the CLI or HTTP (05 §3).
+    ...(narrow.length === 0 && kindOf(tool) === "artifact_get" ? { read_whole: "artifact" } : {}),
+  } as never);
+};
 
 /** A result as plain JSON: what is measured and written is what JSON would give. */
 export const plain = (r: unknown): R => JSON.parse(JSON.stringify(r)) as R;

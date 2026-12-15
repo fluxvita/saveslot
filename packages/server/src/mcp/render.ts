@@ -45,6 +45,7 @@ import {
 import { blockCatalog, CHANNELS_PROVIDER } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { BUDGET, SHORTENED } from "./result-budget.ts";
+import { shownInPart } from "./spec-shown.ts";
 import {
   cells,
   code,
@@ -3436,6 +3437,12 @@ function artifactGet(r: R): Line[] {
   out.push(t`The Spec, as stored (base_rev for a change: its token above):`, [
     jsonBlock(r["spec"]),
   ]);
+  // A string shown in part is not to be handed back whole (05 §3 «Writing such a value back»).
+  if (shownInPart(r["spec"]).size > 0) {
+    out.push(
+      t`Some strings of this Spec are shown in part: do not hand it back whole; change it with a JSON Patch that does not touch them (artifact_update refuses them cut).`,
+    );
+  }
   if (r["health"] !== undefined) {
     out.push(t`Health: ${codeIn(r["health"], HEALTH)}`);
     for (const p of arr(r["problems"]).map(obj)) {
@@ -3852,6 +3859,12 @@ function errorLines(error: R, now: Date): Line[] {
       t`Revoked: ${tableOf(tg["table"])}${which !== undefined ? t` ${as(String(which), id)}` : []}`,
     );
   }
+  // partially_shown of a Spec (MCP's own): which string, how long, how much was shown (05 §3).
+  if (c === "partially_shown" && error["path"] !== undefined) {
+    lines.push(
+      t`The string at ${untrusted(String(error["path"]))} of the Spec is ${count(error["length"])} characters and you were shown the first ${count(error["shown"])}; handed back cut, the rest would be lost (it was found at ${untrusted(String(error["param"] ?? ""))}).`,
+    );
+  }
   // partially_shown: the value, how long it is and how much of it was shown (05 §7).
   if (c === "partially_shown" && isObj(error["target"])) {
     const tg = obj(error["target"]);
@@ -4039,6 +4052,14 @@ const NOT_TAKEN_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 function ownNext(error: R): Part[] | undefined {
   const c = error["code"];
   const reason = error["reason"];
+  // A Spec string handed back as MCP showed it in part (05 §3 «Writing such a value back»).
+  if (c === "partially_shown" && error["path"] !== undefined) {
+    return t`Nothing was saved. Change the Spec with a JSON Patch that does not touch that string, or read it whole on the command line (saveslot artifact get --json) and change it there with saveslot artifact update, or over HTTP.`;
+  }
+  // An Artifact too large to show over MCP, with nothing to leave out (05 §3).
+  if (c === "too_large" && error["read_whole"] === "artifact") {
+    return t`Read it whole on the command line (saveslot artifact get --json) or over HTTP.`;
+  }
   if (c === "insufficient_scope" && isObj(error["in_person"]))
     return inPersonNext(error["in_person"]);
   // A write whose version seen is before deletions that changed its row (04-contract-types

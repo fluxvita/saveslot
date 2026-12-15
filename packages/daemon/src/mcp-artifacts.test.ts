@@ -314,9 +314,7 @@ describe("the Artifact tools over MCP", () => {
       });
       expect(whole.isError, whole.text).toBe(true);
       expect(whole.text).toMatch(/\nRefused: partially_shown/);
-      expect(whole.text).toContain(
-        `is ${sql.length.toLocaleString("en-US")} characters and you were shown the first 2,000`,
-      );
+      expect(whole.text).toContain(`is ${sql.length} characters and you were shown the first 2000`);
       // In another place: the cut text moved to another query, the blocks in another order.
       const moved = {
         ...long,

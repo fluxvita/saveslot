@@ -27,6 +27,7 @@ import {
   itemNow,
   kernelCall,
   newCallId,
+  type Operation,
   type Principal,
   RetryOnLostConnection,
   releaseWithResponse,
@@ -60,6 +61,7 @@ import { BUDGET, budgetFor, plain } from "./budget.ts";
 import { instructionsFor } from "./instructions.ts";
 import { promptGet, promptList } from "./prompts.ts";
 import { renderError, renderResult } from "./render.ts";
+import { handedBackCut } from "./spec-shown.ts";
 import { SHOWN_CHARS } from "./text.ts";
 import { describe, mayCall, notTaken, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
 
@@ -304,15 +306,15 @@ async function call(
     called = params;
     // Within the result budget (05 §3): a read is kept to what fits, and recorded so.
     const budget = budgetFor(tool.name, BUDGET, operation);
-    const run = async (body: Record<string, unknown>) =>
+    const run = async (body: Record<string, unknown>, op: Operation = operation) =>
       (await runOperation({
         tenant,
         cursors: ctx.cursors,
-        operation,
+        operation: op,
         call: kernelCall({
           principal,
           tenant,
-          operation,
+          operation: op,
           body,
           ...(typeof task === "string" ? { task } : {}),
           ...(typeof idempotencyKey === "string" ? { idempotencyKey } : {}),
@@ -330,8 +332,23 @@ async function call(
           effect = e;
         },
         ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
-        ...(contract.extras !== undefined ? { extras: contract.extras } : {}),
+        ...(op === operation && contract.extras !== undefined ? { extras: contract.extras } : {}),
       })) as Record<string, unknown>;
+    // A Spec string shown in part over MCP is not taken back cut (05 §3 «Writing such a value
+    // back»): the change is held to the Spec of the revision it is made on.
+    if (tool.name === "artifact_update") {
+      const cut = await cutBack(params, (rev) =>
+        run({ artifact: params["artifact"], rev }, "artifact.get"),
+      );
+      if (cut !== undefined) {
+        throw new ContractError("partially_shown", "a string of the Spec was shown in part", {
+          param: cut.param,
+          path: cut.path,
+          length: cut.length,
+          shown: SHOWN_CHARS,
+        } as never);
+      }
+    }
     outcome = { result: budget.finish(plain(await run(params))) };
   } catch (e) {
     // Made once more by the use, when this call is the request's only one (no other call of it
@@ -393,6 +410,33 @@ async function call(
       },
     ],
   };
+}
+
+/**
+ * Whether an artifact_update hands back a string of the Spec as MCP showed it in part: the Spec of
+ * its `base_rev`'s revision read (`get`); none told when that cannot be read, which the update
+ * itself then answers (not_found, artifact_outdated, invalid_argument).
+ */
+async function cutBack(
+  params: Readonly<Record<string, unknown>>,
+  get: (rev: number) => Promise<Record<string, unknown>>,
+): Promise<ReturnType<typeof handedBackCut>> {
+  const m = /^([1-9][0-9]{0,15})\.(0|[1-9][0-9]{0,8})$/.exec(String(params["base_rev"] ?? ""));
+  if (m === null) return undefined;
+  const change = Array.isArray(params["patch"])
+    ? { patch: params["patch"] as readonly unknown[] }
+    : params["spec"] !== undefined
+      ? { spec: params["spec"] }
+      : undefined;
+  if (change === undefined) return undefined;
+  let base: unknown;
+  try {
+    base = (await get(Number(m[1])))["spec"];
+  } catch (e) {
+    if (e instanceof ContractError) return undefined;
+    throw e;
+  }
+  return handedBackCut(base, change);
 }
 
 /** An error's parameter as the tool names it, when the operation named it by its own. */
