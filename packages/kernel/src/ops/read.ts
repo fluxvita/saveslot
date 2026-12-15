@@ -65,6 +65,7 @@ import { createOpsContext, type OpsContext } from "./context.ts";
 import { deletionStatesOf } from "./deletion-states.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
 import { newReadId } from "./ids.ts";
+import { residueStatus } from "./purge-residue.ts";
 import { callerOf } from "./schema-linked.ts";
 
 /**
@@ -749,6 +750,7 @@ export async function pending(
             now: ctx.now,
             ...(o.local !== undefined ? { local: o.local } : {}),
             ...(store.residueMode !== undefined ? { residueMode: store.residueMode } : {}),
+            notDone: residueStatus(store),
           }),
       }),
     // The list is a page of items; an item's detail is no page.

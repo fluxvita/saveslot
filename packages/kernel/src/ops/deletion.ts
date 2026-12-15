@@ -85,6 +85,7 @@ import {
 } from "./deletion-plan.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { randomCrockford } from "./ids.ts";
+import { residueStatus } from "./purge-residue.ts";
 
 /** The grace period of a privacy deletion (03-deletion «撤回与宽限期»: 24 hours). */
 export const GRACE_MS = 24 * 60 * 60 * 1000;
@@ -880,6 +881,7 @@ export async function confirmDeletion(
     now: ctx.now,
     ...(input.local !== undefined ? { local: input.local } : {}),
     ...(store.residueMode !== undefined ? { residueMode: store.residueMode } : {}),
+    notDone: residueStatus(store),
   };
   const content = JSON.stringify({ confirm: input.handle });
   const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, {

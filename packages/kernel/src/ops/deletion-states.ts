@@ -11,7 +11,12 @@
 
 import type { Instant } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx, ResidueMode } from "../store/ports.ts";
-import { type ResiduePlaceState, residueProgressOf, residueStateOf } from "./purge-residue.ts";
+import {
+  type ResidueNotDone,
+  type ResiduePlaceState,
+  residueProgressOf,
+  residueStateOf,
+} from "./purge-residue.ts";
 
 export interface StorePlaceState {
   readonly place: "store";
@@ -40,6 +45,11 @@ export async function deletionStatesOf(
     /** Local mode: the erasure falls to the next start when the service is not running at expiry. */
     readonly local?: boolean;
     readonly residueMode?: ResidueMode;
+    /**
+     * The last clean-up on this store not done (`residueStatus`), known only to the process that
+     * ran it (04-contract-types, "DeletionState"): the residue overdue, or refused for a grant.
+     */
+    readonly notDone?: ResidueNotDone | undefined;
   },
 ): Promise<PlaceState[]> {
   const r = await tx.query<{ state: string; due_at: string; confirmed_seq: unknown; at: string }>(
@@ -67,6 +77,7 @@ export async function deletionStatesOf(
     executed,
     progress: await residueProgressOf(tx),
     ...(o.residueMode !== undefined ? { residueMode: o.residueMode } : {}),
+    ...(o.notDone !== undefined ? { notDone: o.notDone } : {}),
   });
   return [
     store,
