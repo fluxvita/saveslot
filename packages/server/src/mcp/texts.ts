@@ -606,7 +606,6 @@ export const TOOL_TEXTS = {
       candidate: ["With several candidates: the index taken."],
       note: ["Why; stored as a source, deletable later."],
       evidence: EVIDENCE_SAME,
-      evidence_by_field: ["Field → indexes into `evidence`, for what the decision writes."],
       idempotency_key: IDEMPOTENCY_KEY,
       task: TASK,
     },
@@ -771,7 +770,9 @@ export const WRITE_OP_FIELDS = {
   as: [
     'Names a row inserted here (such as `t1`): a `ref` or premise later in this request writes `"@t1"`.',
   ],
-  evidence_refs: ["Indexes into `evidence`; none: all."],
+  evidence_refs: [
+    "Indexes into `evidence`; none: all. A value you inferred: its own `agent_note`.",
+  ],
   evidence_by_field: [
     "Field → indexes into `evidence`: an unchanged value said again counts only if named here.",
   ],

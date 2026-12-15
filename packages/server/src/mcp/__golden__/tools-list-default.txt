@@ -668,7 +668,7 @@
                   "type": "integer",
                   "minimum": 0
                 },
-                "description": "Indexes into `evidence`; none: all."
+                "description": "Indexes into `evidence`; none: all. A value you inferred: its own `agent_note`."
               },
               "evidence_by_field": {
                 "type": "object",
@@ -876,10 +876,6 @@
             "type": "object"
           },
           "description": "As `evidence` of record_write."
-        },
-        "evidence_by_field": {
-          "type": "object",
-          "description": "Field → indexes into `evidence`, for what the decision writes."
         },
         "idempotency_key": {
           "type": "string",

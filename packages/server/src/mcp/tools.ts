@@ -751,11 +751,11 @@ export const TOOLS: readonly Tool[] = [
       candidate: { schema: int(0), text: p("pending_resolve", "candidate") },
       note: { schema: str, text: p("pending_resolve", "note") },
       evidence: { schema: objects, text: p("pending_resolve", "evidence") },
-      evidence_by_field: { schema: obj, text: p("pending_resolve", "evidence_by_field") },
       idempotency_key: { schema: str, text: p("pending_resolve", "idempotency_key") },
       task: { schema: str, text: p("pending_resolve", "task") },
     },
     withheld: {
+      evidence_by_field: "not taken in the first version (04-contract-types §5.2)",
       diff_upto: "migration differences are not in this version (04-contract-types §0.2)",
       rows: "migration differences are not in this version (04-contract-types §0.2)",
     },
