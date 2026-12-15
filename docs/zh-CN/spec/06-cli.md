@@ -599,7 +599,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot deletion preview --source <s_…>…` | `deletion_preview` | `--json` | 预览全文与 `dc_…`（10 分钟内有效） | P3 |
 | `saveslot deletion apply <dc_…>` | `deletion_preview`（`{confirm}`：按这个 `dc_` 重出预览）→ 人确认 → `delete` | `--yes`（跳过展示与提问） | 预览全文、确认提示、删除回执 | P3 |
 | `saveslot deletion cancel <pi_…>` | `resolve`（`deletion` · `cancel`） | `--yes` | 撤回结果：退回原状态的写入、恢复的事项、新 `ver`；（后续：被重新判定的候选及各自的结果，`rejudged`） | P3 |
-| `saveslot deletion status <pi_…>` | `pending`（详情，`deletion`） | — | 宽限期到期时刻、每处的状态（逻辑删除 → 物理删除 → 残留清理 → 备份失效日期）；到期后仍可查 | P3 |
+| `saveslot deletion status <pi_…>` | `pending`（详情，`deletion`） | — | 宽限期到期时刻、每处的状态（逻辑删除 → 物理删除 → 残留清理；备份保留，没有日期，saveslot 不管理备份）；到期后仍可查 | P3 |
 
 撤销一行不是删除，是一次业务写入，由 Agent 用 `revoke` 做。
 

@@ -537,7 +537,7 @@
 
 ### 物理删除按时执行
 
-下面三节（物理删除按时执行、残留清理的做法、残留清理在 PostgreSQL 上需要的权限）里这一版尚未提供的，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节：`deletion` 事项的 `overdue`，以及 `saveslot status` 与 `saveslot doctor` 里逾期删除的那一行。
+下面三节（物理删除按时执行、残留清理的做法、残留清理在 PostgreSQL 上需要的权限）里这一版尚未提供的，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节：`saveslot status` 与 `saveslot doctor` 里逾期删除的那一行。
 
 - 云服务：调度器到期时**主动打开租户**执行物理删除，不等用户下次访问。
 - 本机：saveslot 服务在运行就按时执行；没在运行时，下次启动时先执行再对外服务。删除回执如实写明这一点。

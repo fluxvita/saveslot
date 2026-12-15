@@ -599,7 +599,7 @@ When a required variable is missing or its value is malformed, the command does 
 | `saveslot deletion preview --source <s_…>…` | `deletion_preview` | `--json` | The full preview and the `dc_…` (valid for 10 minutes) | P3 |
 | `saveslot deletion apply <dc_…>` | `deletion_preview` (`{confirm}`: the preview is produced again from this `dc_`) → person confirms → `delete` | `--yes` (skips showing and asking) | The full preview, the confirmation prompt, the deletion receipt | P3 |
 | `saveslot deletion cancel <pi_…>` | `resolve` (`deletion` · `cancel`) | `--yes` | The result of the cancellation: the writes returned to their original state, the items restored, the new `ver`; (later: the candidates that were judged again and the result of each, `rejudged`) | P3 |
-| `saveslot deletion status <pi_…>` | `pending` (details, `deletion`) | — | When the grace period ends, the state of each place (logical deletion → physical erasure → residue cleanup → the date the backups expire); it can still be queried after it ends | P3 |
+| `saveslot deletion status <pi_…>` | `pending` (details, `deletion`) | — | When the grace period ends, the state of each place (logical deletion → physical erasure → residue cleanup; the backups retained, with no date, as saveslot does not manage them); it can still be queried after it ends | P3 |
 
 Revoking a row is not a deletion; it is an ordinary business write, done by the Agent with `revoke`.
 

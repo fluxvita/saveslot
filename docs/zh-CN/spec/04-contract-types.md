@@ -50,7 +50,7 @@
 
 | 哪一块 | 包括什么 | 类型在哪里 |
 |---|---|---|
-| 隐私删除的其余部分 | 回执里的 `states`；预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources`；`deletion` 事项的详情与它的 `overdue` | 4.7、5.4 |
+| 隐私删除的其余部分 | 预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources` | 4.7、5.4 |
 | 部分结构改动 | 改时区（`change_timezone`）与改时间字段（`change_time_field`） | 5.3 |
 | 对拍 | `log.reconcile`（内核里有实现，还没有接入接口） | 8.4 里 `log.reconcile` 的部分 |
 
