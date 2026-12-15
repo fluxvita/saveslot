@@ -6,11 +6,17 @@
 // build that fails, recorded, the earlier version still current and no table left. Each checked
 // by replaying the log from empty. Fictional names.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  confirmDeletion,
   createOpsContext,
   createTenant,
+  executeDeletion,
   migrationStep,
   pending,
+  previewDeletion,
   query,
   reconcileLog,
   resolve,
@@ -18,6 +24,7 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
@@ -1577,3 +1584,108 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
     );
   },
 );
+
+describe("a constant backfill on an entity a deletion touched", () => {
+  for (const executed of [true, false]) {
+    it(
+      `${executed ? "carried out" : "pending"}: its deps name the item that resolves the stretch as the log last gave it, not the deleted write's`,
+      async () => {
+        // An entity from 10-01 by one statement, corroborated by another principal's; the first
+        // statement deleted (carried out, or still in its grace period): only the corroboration
+        // gives the amount and the entity's start now (03-deletion, the replay; 09-event-format
+        // §5.9 `restated/<k>`). A switch adding a required field with a constant then records the
+        // stretch it fills with the contributions giving its ends (09-event-format §5.5), read as
+        // `apply` stored the entity: the corroboration's item of the amount.
+        const OTHER = `u_${"2".repeat(26)}`;
+        const first = await w({
+          table: "budget",
+          intent: "insert",
+          valid_from: "2026-10-01",
+          set: { amount: "100.25" },
+        });
+        const entity = first.ops[0].target.entity as string;
+        const again: Any = await write(s.store, { ...ctx(), actor: OTHER } as never, {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "the budget is 100.25 from october" }],
+          idempotency_key: "k-corroboration",
+          ops: [
+            {
+              table: "budget",
+              intent: "update",
+              entity,
+              ver: first.ops[0].ver,
+              valid_from: "2026-10-01",
+              set: { amount: "100.25" },
+              evidence_by_field: { amount: [0] },
+            },
+          ],
+        });
+        const dir = mkdtempSync(join(tmpdir(), "saveslot-schema-migrate-anchor-"));
+        try {
+          const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+          // The first statement's source, by its operation.
+          const [src] = await one<{ source_id: string }>(
+            "SELECT s.source_id FROM sources s JOIN log_events e ON e.seq = s.seq WHERE e.op = $1",
+            [first.seq],
+          );
+          const { binding } = (await previewDeletion(s.store, {
+            sources: [(src as { source_id: string }).source_id],
+          })) as Any;
+          const d = (await confirmDeletion(s.store, anchor, ctx(), {
+            binding,
+            handle: "dc_first",
+          })) as Any;
+          if (executed)
+            await executeDeletion(s.store, anchor, {
+              tenant: TENANT as never,
+              id: d.deletion.id,
+              now: "2026-11-12T09:00:00.000Z" as never,
+            });
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+        const r = await confirmed([
+          {
+            ...BUDGET,
+            fields: [
+              ...BUDGET.fields,
+              {
+                name: "owner",
+                type: "text",
+                required: true,
+                description: "whose",
+                backfill: { const: "me" },
+              },
+            ],
+          },
+        ]);
+        expect(r.schema).toEqual({ switched: true, sv: 2 });
+        const blocks = await one<{ path: string; body: string }>(
+          `SELECT c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE e.type = 'schema.switched' AND c.path LIKE 'backfill/%' ORDER BY c.path`,
+        );
+        expect(blocks).toHaveLength(1);
+        const fill = JSON.parse((blocks[0] as { body: string }).body) as Any;
+        // The corroboration's `write.base`, and the amount's field ID in the version switched from.
+        const [base] = await one<{ seq: string }>(
+          "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
+          [again.seq],
+        );
+        const [compiled] = await one<{ body: string }>(
+          `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+           WHERE v.sv = 1`,
+        );
+        const amount = (JSON.parse((compiled as { body: string }).body) as Any).tables
+          .find((t: Any) => t.name === "budget")
+          .fields.find((f: Any) => f.name === "amount").id as string;
+        expect(fill).toEqual({
+          entity,
+          valid: { from: "2026-10-01" },
+          deps: [{ event: Number((base as { seq: string }).seq), field: amount, k: 0 }],
+        });
+        await replaysTheSame();
+      },
+      T,
+    );
+  }
+});
