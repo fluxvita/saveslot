@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { opener } from "./browser.ts";
+import { opener, runOpener } from "./browser.ts";
 import { run, viewerPath } from "./run.ts";
 import { TEXTS } from "./texts.ts";
 
@@ -21,6 +21,8 @@ const home = join(root, "home");
 const seen: IncomingMessage[] = [];
 const bodies: unknown[] = [];
 let answer: (req: IncomingMessage, res: ServerResponse) => void;
+/** Whether the stand-in browser opens. */
+let browserOpens = true;
 let server: Server;
 beforeAll(async () => {
   mkdirSync(join(home, "run"), { recursive: true, mode: 0o700 });
@@ -63,7 +65,10 @@ async function cli(argv: string[], env: Record<string, string | undefined> = {})
     },
     stdoutIsTTY: false,
     stderrIsTTY: false,
-    openBrowser: (url) => opened.push(url),
+    openBrowser: async (url) => {
+      opened.push(url);
+      return browserOpens;
+    },
   });
   return { code, out, err, opened };
 }
@@ -103,6 +108,22 @@ describe("saveslot open", () => {
     const r = await cli(["open", "--json"]);
     expect(JSON.parse(r.out)).toEqual({ opened: true, expires_at: "2026-12-15T10:01:00.000Z" });
     expect(r.out).not.toContain(CODE);
+  });
+
+  it("the browser could not be opened: said, with --print to use instead; exit 1; still no address", async () => {
+    answer = (_, res) => json(res, 200, { url: ADDRESS });
+    browserOpens = false;
+    try {
+      const r = await cli(["open"]);
+      expect([r.code, r.opened]).toEqual([1, [ADDRESS]]);
+      expect(r.err).toContain(TEXTS.openNotOpened);
+      expect(r.err).not.toContain(TEXTS.openOpened);
+      expect(r.err).not.toContain(CODE);
+      const j = await cli(["open", "--json"]);
+      expect([j.code, JSON.parse(j.out)]).toEqual([1, { opened: false }]);
+    } finally {
+      browserOpens = true;
+    }
   });
 
   it("SAVESLOT_TOKEN set: refused, exit 6, before anything is asked", async () => {
@@ -172,5 +193,27 @@ describe("the browser's opener", () => {
     ["win32", ["rundll32", ["url.dll,FileProtocolHandler", ADDRESS]]],
   ] as const)("%s: the address one argument, as given; no shell in between", (platform, want) => {
     expect(opener(ADDRESS, platform)).toEqual(want);
+  });
+});
+
+describe("runOpener", () => {
+  const node = process.execPath;
+  it.each([
+    ["exits 0", [node, ["-e", ""]], 5000, true],
+    ["exits non-zero", [node, ["-e", "process.exit(3)"]], 5000, false],
+    ["cannot be started", ["saveslot-no-such-opener", []], 5000, false],
+    ["still running past the wait", [node, ["-e", "setTimeout(() => {}, 3000)"]], 200, true],
+  ] as const)("an opener that %s: %s", async (_, [cmd, args], wait, want) => {
+    expect(await runOpener(cmd, args, wait)).toBe(want);
+  });
+
+  it("its argument is given as it is, no shell reading it", async () => {
+    const odd = "http://127.0.0.1:1/a&b;c|d$(e)`f`'g\"h#code=i";
+    const said = await runOpener(node, [
+      "-e",
+      `process.exit(process.argv[1] === ${JSON.stringify(odd)} ? 0 : 1)`,
+      odd,
+    ]);
+    expect(said).toBe(true);
   });
 });

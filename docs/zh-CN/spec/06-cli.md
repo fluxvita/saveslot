@@ -625,7 +625,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 | 命令 | 做什么 |
 |---|---|
-| `saveslot open [<路径>]` | 经 `POST /v1/web/open` 取得查看界面的地址并在浏览器里打开（`<路径>` 如 `/artifacts/ar_…`）。本机模式：服务在需要时打开查看界面的回环监听，地址带一次性码。服务器模式（`--profile`）：地址是 `SAVESLOT_WEB_ORIGIN` 加路径，不带码，登录在浏览器里做；部署没打开查看界面时退出码 4。只能用用户会话，设了 `SAVESLOT_TOKEN` 时拒绝。`--print` 只打印地址、不打开浏览器：多用户的机器上用它，地址不进任何进程参数。`<路径>` 以 `/` 开头且不以 `//` 开头（否则退出码 2）；URL 路径里不能原样放的字符发出前先做百分号编码，已经跟着两位十六进制数的 `%` 保留。浏览器用系统的打开程序打开，地址作为它的一个参数，中间不经 shell（macOS 用 `open`，Linux 用 `xdg-open`，Windows 用 `rundll32 url.dll,FileProtocolHandler`）；地址带着码，所以这时不打印。服务给的地址不是 `http` 或 `https`，或含空格、控制字符的，不打开（退出码 1）。`--json`：`{opened, expires_at?}`；带 `--print` 时 `{url, expires_at?}`。规则见 [`13-web-viewer/03-local-access.md`](13-web-viewer/03-local-access.md) |
+| `saveslot open [<路径>]` | 经 `POST /v1/web/open` 取得查看界面的地址并在浏览器里打开（`<路径>` 如 `/artifacts/ar_…`）。本机模式：服务在需要时打开查看界面的回环监听，地址带一次性码。服务器模式（`--profile`）：地址是 `SAVESLOT_WEB_ORIGIN` 加路径，不带码，登录在浏览器里做；部署没打开查看界面时退出码 4。只能用用户会话，设了 `SAVESLOT_TOKEN` 时拒绝。`--print` 只打印地址、不打开浏览器：多用户的机器上用它，地址不进任何进程参数。`<路径>` 以 `/` 开头且不以 `//` 开头（否则退出码 2）；URL 路径里不能原样放的字符发出前先做百分号编码，已经跟着两位十六进制数的 `%` 保留。浏览器用系统的打开程序打开，地址作为它的一个参数，中间不经 shell（macOS 用 `open`，Linux 用 `xdg-open`，Windows 用 `rundll32 url.dll,FileProtocolHandler`）；地址带着码，所以这时不打印。打开程序启动不了或以非 0 退出码结束时，命令说明打不开、提示改用 `--print`（退出码 1），不会静默结束。服务给的地址不是 `http` 或 `https`，或含空格、控制字符的，不打开（退出码 1）。`--json`：`{opened, expires_at?}`（打不开时 `{opened: false}`）；带 `--print` 时 `{url, expires_at?}`。规则见 [`13-web-viewer/03-local-access.md`](13-web-viewer/03-local-access.md) |
 
 ### 4.8 审计、导出、导入、校验
 

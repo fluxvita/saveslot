@@ -233,6 +233,9 @@ export const TEXTS = {
     "error: saveslot open runs as the user session: unset SAVESLOT_TOKEN and run it again",
   ),
   openBadAddress: s("error: the service gave an address that is not an http or https URL"),
+  openNotOpened: s(
+    "error: the browser could not be opened here. Run saveslot open --print and paste the address into a browser.",
+  ),
   openOpened: s(
     "Opening the viewer in your browser. If it does not open, run saveslot open --print and paste the address.",
   ),

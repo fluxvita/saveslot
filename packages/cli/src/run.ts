@@ -232,7 +232,7 @@ export interface CliIO {
   /** Tests only: how `setup` hears of SIGINT and SIGTERM (the process's own otherwise). */
   readonly watchSignals?: (on: (signal: StopSignal) => void) => () => void;
   /** Tests only: stands in for the browser `open` shows the viewer in (./browser.ts otherwise). */
-  readonly openBrowser?: (url: string) => void;
+  readonly openBrowser?: (url: string) => Promise<boolean>;
   /** Tests only: `login`'s stand-ins for the browser, the clock and the waits (./login.ts). */
   readonly signInTesting?: SignInTesting;
 }
@@ -1206,13 +1206,12 @@ async function openCommand(
     await io.out(o.json ? `${jsonText({ url, ...expires })}\n` : `${url}\n`);
     return { json: undefined, lines: [], raw: true };
   }
-  (io.openBrowser ?? openWithPlatform)(url);
+  const opened = await (io.openBrowser ?? openWithPlatform)(url);
   // The address is not written: in local mode it carries the code.
-  return {
-    json: { opened: true, ...expires },
-    lines: [],
-    errLines: [[words(TEXTS.openOpened)]],
-  };
+  return opened
+    ? { json: { opened: true, ...expires }, lines: [], errLines: [[words(TEXTS.openOpened)]] }
+    : // Not opened: said, with the way that needs no browser here, never a silent end.
+      { json: { opened: false }, lines: [], errLines: [[words(TEXTS.openNotOpened)]], exit: 1 };
 }
 
 /** `saveslot logout` (06 §2, §4.2): ./logout.ts. */
