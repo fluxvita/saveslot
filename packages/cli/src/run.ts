@@ -512,7 +512,13 @@ async function resolveCommand(
       say([...pendingDetail(detail, new Date()), [words(TEXTS.closed)]]);
       return { json: detail, lines: [], exit: 3 };
     }
-    if (d["type"] !== DECISIONS_NOW.get(decision)) throw new UsageError(TEXTS.itemTypeNotYet);
+    if (d["type"] !== DECISIONS_NOW.get(decision)) {
+      // An item this version resolves: the decisions that fit it; another kind: not here yet.
+      const fit = [...DECISIONS_NOW].filter(([, kind]) => kind === d["type"]).map(([x]) => x);
+      throw new UsageError(
+        fit.length > 0 ? TEXTS.decisionNotFor(String(d["type"]), fit) : TEXTS.itemTypeNotYet,
+      );
+    }
     say(pendingDetail(detail, new Date()));
     // Blocked by a deletion still pending (06 §5.2): nothing asked, nothing done; the detail said
     // which deletion and the two ways on. 5, as the refusal `resolve` would give.
