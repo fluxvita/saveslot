@@ -1679,6 +1679,96 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     );
 
   it.runIf(isState)(
+    "an end a later deletion's restatement records with the cell's bounds, the cell recorded before it (fixed sample)",
+    async () => {
+      // Seed 123457 of the days check. #60 gives 3 from 11-01 with a default end, open when
+      // written; #70 gives 1 from 11-09 (both S6), so #60's cell from #70 on is [11-01, 11-09),
+      // its end 11-09 then #70's start. Deletion D1 of S10 restates #60's interval as ending
+      // 11-09 (its deps #31 and #51, kept): the bounds unchanged, no cell opened. Deletion D2 of
+      // S6's #70 words closes [11-09, ∞). Read at D2, [11-01, 11-09) ends at 11-09 by D1's
+      // restatement, which no pending deletion lists: given (03-deletion «版本表», "Who gave an
+      // end decides"). The restatement read is the latest up to the read: up to the cell (#70)
+      // misses D1's and fails at D2; with no bound, D1's is read at the reads before D1 too, and
+      // fails at #69.
+      const ops = [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S10"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 20,
+          event: 21,
+          seen: 10,
+          valid: {
+            from: { mode: "given", value: "2026-11-01" },
+            to: { mode: "given", value: "2026-11-03" },
+          },
+          fields: { f2: { value: "2", sources: ["S20"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 30,
+          event: 31,
+          seen: 20,
+          valid: {
+            from: { mode: "given", value: "2026-11-07" },
+            to: { mode: "given", value: "2026-11-09" },
+          },
+          fields: { f2: { value: "2", sources: ["S30"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 40,
+          event: 41,
+          seen: 10,
+          valid: {
+            from: { mode: "given", value: "2026-11-01" },
+            to: { mode: "given", value: "2026-11-09" },
+          },
+          fields: { f2: { value: "1", sources: ["S40"], explicit: true } },
+        },
+        {
+          kind: "resolve",
+          op: 50,
+          event: 51,
+          decision: "take_candidate",
+          candidates: [41],
+          take: 41,
+          unit: "f2",
+        },
+        {
+          kind: "write",
+          op: 60,
+          event: 61,
+          seen: 50,
+          valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
+          fields: { f2: { value: "3", sources: ["S6"], explicit: false } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 70,
+          event: 71,
+          seen: 60,
+          valid: { from: { mode: "given", value: "2026-11-09" }, to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S6"], explicit: false } },
+          acknowledge: ["overwrite"],
+        },
+      ] as unknown as Op[];
+      const before = seen.daysChecked + seen.asOfEndsChecked;
+      await checkSample(ops, [], [0, 89780563], 769464002);
+      expect(seen.daysChecked + seen.asOfEndsChecked).toBeGreaterThan(before);
+    },
+  );
+  it.runIf(isState)(
     "a cancelled deletion's restatement gives no cell its cancellation recorded (fixed sample)",
     async () => {
       // Seed 20261127 of the days check: B from 10-01 (#1, S10); a write over 11-01..11-03 seen
