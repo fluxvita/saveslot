@@ -193,12 +193,16 @@ describe("MCP's own", () => {
       "slot_create",
       "slot_change",
       "deletion_apply",
+      "artifact_create",
+      "artifact_update",
+      "artifact_delete",
     ];
     for (const t of tools) {
       expect(t.annotations).toMatchObject({
         readOnlyHint: !writes.includes(t.name),
-        // Creating a slot only adds one (05 §8): the one changing tool that destroys nothing.
-        destructiveHint: writes.includes(t.name) && t.name !== "slot_create",
+        // Creating a slot or a view only adds one (05 §8): the changing tools that destroy nothing.
+        destructiveHint:
+          writes.includes(t.name) && t.name !== "slot_create" && t.name !== "artifact_create",
         openWorldHint: false,
         ...(writes.includes(t.name) ? { idempotentHint: true } : {}),
       });
