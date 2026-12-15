@@ -688,7 +688,7 @@ Returns: <要点>
   | 代号 | 要说清的 | 用在 |
   |---|---|---|
   | read | 只读 | 读工具与 `channel_` 工具 |
-  | write | 当场生效，回执说要等用户决定的除外；`record_undo` 能撤回 | `record_write`、`record_undo`、`record_upsert` |
+  | write | 当场生效，除非回执说它要等；`record_undo` 能撤回 | `record_write`、`record_undo`、`record_upsert` |
   | decision | 照用户的决定处理一个待处理事项；确认可能覆盖已记的值，或让改名、删表生效 | `pending_resolve` |
   | no-confirm | 当场生效，之后没有确认这一步 | `slot_create` |
   | no-confirm-or-waits | 有的改动当场生效、之后没有确认（新增表与字段、说明、别名、放宽约束），其余（改名、删表）等用户决定，以回执为准 | `slot_change` |
