@@ -286,6 +286,37 @@ describe("the web viewer's routes, server mode", () => {
   }, T);
 
   it(
+    "POST /v1/web/open: the viewer origin and the path, with no code; the user session's only; not on the viewer origin",
+    async () => {
+      const open = (headers: Record<string, string>, host?: string) =>
+        send(s, {
+          method: "POST",
+          path: "/v1/web/open",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify({ path: "/artifacts/ar_1" }),
+          ...(host !== undefined ? { host } : {}),
+        });
+      const r = await open({ authorization: `Bearer ${session}` });
+      expect([r.status, json(r)]).toEqual([200, { url: `${VIEWER}/artifacts/ar_1` }]);
+      const bad = await send(s, {
+        method: "POST",
+        path: "/v1/web/open",
+        headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+        body: JSON.stringify({ path: "//elsewhere.example" }),
+      });
+      expect([bad.status, json(bad).error.code, json(bad).error.param]).toEqual([
+        400,
+        "invalid_argument",
+        "path",
+      ]);
+      expect((await open({})).status).toBe(401);
+      // The viewer origin serves no /v1 (01-origins §1).
+      expect((await open({ authorization: `Bearer ${session}` }, VIEWER_HOST)).status).toBe(404);
+    },
+    T,
+  );
+
+  it(
     "the login entry: not signed in, to the login with this request as the way back; a challenge not of its form, 400",
     async () => {
       const p = pkce();

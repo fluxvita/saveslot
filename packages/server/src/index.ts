@@ -2,6 +2,7 @@
 
 export * from "./api.ts";
 export * from "./local.ts";
+export * from "./local-web.ts";
 export { createMcpAdapter, handleMcp, type McpAdapter } from "./mcp/handler.ts";
 export { TOOLS, type Tool, type ToolName } from "./mcp/tools.ts";
 export * from "./oauth/consent.ts";
