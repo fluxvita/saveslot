@@ -1,7 +1,7 @@
 {
   "name": "candidates",
   "kind": "base",
-  "description": "Candidates. One row per candidate. A stage change corrects this row; interviews are in their own table. One row per item; correct a row in place.",
+  "description": "Candidates. One row per candidate-role application. A stage change updates this row; if the same person applies to a second role or re-applies later, add a new row linked to the new role.",
   "time": {
     "type": "none"
   },
@@ -9,13 +9,13 @@
     {
       "name": "name",
       "type": "text",
-      "description": "Name",
+      "description": "Candidate full name",
       "required": true
     },
     {
       "name": "role",
       "type": "ref",
-      "description": "Role",
+      "description": "Linked open role",
       "ref": {
         "table": "open_roles",
         "target": "row"
@@ -24,53 +24,96 @@
     {
       "name": "stage",
       "type": "enum",
-      "description": "Stage",
+      "description": "Current pipeline stage",
       "values": ["applied", "screening", "interviewing", "offer", "hired", "rejected", "withdrawn"]
     },
     {
       "name": "source_channel",
-      "type": "text",
-      "description": "Source channel"
+      "type": "enum",
+      "description": "Acquisition channel",
+      "values": [
+        "referral",
+        "inbound",
+        "outbound",
+        "job_board",
+        "agency",
+        "community",
+        "internal",
+        "other"
+      ]
     },
     {
       "name": "date_added",
       "type": "date",
-      "description": "Date added"
+      "description": "Date added to pipeline"
     },
     {
       "name": "next_step",
       "type": "text",
-      "description": "Next step"
+      "description": "Next action required"
     },
     {
       "name": "next_action_date",
       "type": "date",
-      "description": "Next action date"
+      "description": "Target date for next action"
+    },
+    {
+      "name": "offer_deadline",
+      "type": "date",
+      "description": "Hard offer or competing-offer deadline"
     },
     {
       "name": "owner",
       "type": "text",
-      "description": "Owner"
+      "description": "Team member responsible for next step"
     },
     {
-      "name": "resume",
+      "name": "work_auth",
+      "type": "enum",
+      "description": "Work authorization status",
+      "values": ["authorized", "needs_sponsorship", "unknown"]
+    },
+    {
+      "name": "notice_period",
       "type": "text",
-      "description": "Resume or portfolio"
+      "description": "Notice period or earliest start availability"
     },
     {
       "name": "expected_pay",
       "type": "text",
-      "description": "Expected pay"
+      "description": "Expected compensation (salary & equity)"
+    },
+    {
+      "name": "resume",
+      "type": "text",
+      "description": "Resume or portfolio link"
+    },
+    {
+      "name": "rejection_reason",
+      "type": "enum",
+      "description": "Standardized company rejection or candidate withdrawal reason",
+      "values": [
+        "skills_gap",
+        "role_fit",
+        "comp_mismatch",
+        "location_visa",
+        "role_closed",
+        "withdrew_comp",
+        "withdrew_other_offer",
+        "withdrew_timing",
+        "ghosted",
+        "other"
+      ]
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Job-related notes only (no protected-class or personal details)"
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Evidence, referrer name or message context"
     }
   ]
 }

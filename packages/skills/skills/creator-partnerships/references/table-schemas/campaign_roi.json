@@ -1,0 +1,27 @@
+{
+  "name": "campaign_roi",
+  "kind": "derived",
+  "description": "Campaign spend (creator fees plus product and shipping costs including ghosted boxes), views, attributed revenue, effective CPM, ROAS, and missing-metrics count by campaign, comp model, and currency.",
+  "rule": {
+    "sql": "SELECT campaign, comp_model, currency, count(*) AS committed_collabs, count(*) FILTER (WHERE status IN ('posted', 'completed')) AS posted_count, count(*) FILTER (WHERE status = 'ghosted') AS ghosted_count, count(*) FILTER (WHERE status IN ('posted', 'completed') AND views IS NULL) AS missing_metrics_count, sum(coalesce(fee, 0)) AS cash_fees, sum(coalesce(product_cost, 0) + coalesce(shipping_cost, 0)) AS seeding_cost, sum(coalesce(fee, 0) + coalesce(product_cost, 0) + coalesce(shipping_cost, 0)) AS total_spend, sum(coalesce(views, 0)) AS total_views, sum(coalesce(engagements, 0)) AS total_engagements, sum(coalesce(clicks, 0)) AS total_clicks, sum(coalesce(attributed_revenue, 0)) AS attributed_revenue, (sum(coalesce(fee, 0) + coalesce(product_cost, 0) + coalesce(shipping_cost, 0)) * 1000) / nullif(sum(coalesce(views, 0)), 0) AS effective_cpm, sum(coalesce(attributed_revenue, 0)) / nullif(sum(coalesce(fee, 0) + coalesce(product_cost, 0) + coalesce(shipping_cost, 0)), 0) AS roas FROM collaborations WHERE status IN ('agreed', 'in_production', 'posted', 'completed', 'paused', 'ghosted') GROUP BY 1, 2, 3",
+    "time_dependency": "none"
+  },
+  "fields": [
+    { "name": "campaign", "description": "Campaign" },
+    { "name": "comp_model", "description": "Comp model" },
+    { "name": "currency", "description": "Currency" },
+    { "name": "committed_collabs", "description": "Committed collaborations" },
+    { "name": "posted_count", "description": "Posted or completed count" },
+    { "name": "ghosted_count", "description": "Ghosted collaborations" },
+    { "name": "missing_metrics_count", "description": "Posted collabs missing views" },
+    { "name": "cash_fees", "description": "Creator cash fees" },
+    { "name": "seeding_cost", "description": "Product and shipping cost" },
+    { "name": "total_spend", "description": "True total spend" },
+    { "name": "total_views", "description": "Total verified views" },
+    { "name": "total_engagements", "description": "Total engagements" },
+    { "name": "total_clicks", "description": "Total link clicks" },
+    { "name": "attributed_revenue", "description": "Attributed revenue" },
+    { "name": "effective_cpm", "description": "Effective CPM" },
+    { "name": "roas", "description": "Blended ROAS" }
+  ]
+}

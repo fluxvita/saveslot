@@ -1,92 +1,95 @@
 ---
 name: content-studio
 description: >-
-  Records content ideas, each piece from draft to publishing, where it was posted with its numbers,
-  and brand deals. Use when the user has a content idea, drafts or schedules a post, shares how a
-  post performed, or mentions a brand deal, its deliverables or payment.
+  Tracks a creator's own inspirations, drafts, multi-platform posts, performance stats, and inbound
+  brand deals with invoices, usage rights and exclusivity. Use when logging your content or
+  sponsorships; skip brand-side creator outreach, one-off copywriting or general freelance CRM.
 license: Apache-2.0
 ---
 
 # Creator Hub
 
-One workspace for a social creator: an inspiration library, every piece of content from idea to
-delivery, each post per platform with its results, and the brand deals behind them. Any Agent can
-pick up a piece where the last conversation left off.
+One workspace for an individual social or UGC creator (YouTube, TikTok, Instagram, X, LinkedIn,
+Xiaohongshu, newsletters, podcasts): tracks inspirations, drafts, multi-platform posts with honest
+snapshots, and inbound brand deals with invoices, Net terms, usage rights, and exclusivity locks
+(use a brand partnerships template for brand-side outreach).
 
-Who it is for: Social creators, influencers and UGC creators who post on X, LinkedIn, Instagram,
-TikTok, YouTube or Xiaohongshu and take brand deals.
+## Conversation style (read first)
+
+- **Silent compliance**: Apply deal-accounting, stats-hygiene, and rights rules quietly in the
+  database. Never lecture the creator about table mechanics, field names, or edge cases they did not
+  hit.
+- **Zero-friction capture**: If a message has enough to write (idea, draft, post, or brand deal),
+  write it immediately and share the `open` link. Ask only when a required fact is genuinely
+  ambiguous — never interrogate for optional columns.
+- **Conditional caveats only**: Mention a summary exclusion (full-fee `deposit` receivables,
+  excluded barter/prospect deals, separate currencies, or manual snapshot stats) only when actual
+  data contains it.
 
 ## Start with the first useful record
 
-1. Look for an existing Slot made from this template before you create one: its `memory` table's
-   description names this Skill. A Slot made earlier may already hold the tables below; use them when
-   they fit, and ask which Slot only if more than one could be meant.
-2. If no Slot fits, create one with only the `memory` table from
-   [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
-   the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
-   it the person's time zone when you know it; ask where they are only when you do not.
-3. When the person already said something to record, make the table it needs from the references
-   below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
-   they want to record first.
+1. Reuse an existing Slot whose `memory` description names this Skill; ask only if multiple fit.
+2. Otherwise create a Slot with only [memory.json](references/table-schemas/memory.json). Replace
+   `<Skill URL>` with this `SKILL.md` address (or `content-studio` if loaded locally without a URL).
+   Set time zone when known (ask only if unknown); note gross vs. net agency fee convention in
+   `memory` once established.
+3. Create only the single table needed right now and write the record in the same turn.
 
-## Tables
+## Tables (create progressively)
 
-Make a table when the person first needs it, not all at once. Take each one as written: its name,
-field names, types, units and time. Leave out fields the person does not need, and add a table or
-field only when they ask for one. Describe tables and fields in the person's language.
+Keep exact table names, field names, types, enums, and `together` groups; describe them in the
+creator's language.
 
-- [Inspirations](references/table-schemas/inspirations.json): One row per idea worth keeping.
-- [Content](references/table-schemas/content.json): One row per piece of content, from idea to
-  published.
-- [Publications](references/table-schemas/publications.json): One row per post on one platform,
-  planned or published. A planned post has no published time yet.
-- [Brand deals](references/table-schemas/brand_deals.json): One row per brand deal. A status change
-  corrects this row.
+- **Phase 1 (Day 1 — zero-blocker start)**:
+  - [content.json](references/table-schemas/content.json) (one row per piece; omit optional
+    `brand_deal` ref if `brand_deals` doesn't exist yet).
+  - [inspirations.json](references/table-schemas/inspirations.json) (event log, `found: date`; omit
+    optional `became` ref if `content` doesn't exist yet).
+- **Phase 2 (first multi-platform post or brand deal)**:
+  - [publications.json](references/table-schemas/publications.json) (one row per platform post,
+    `content -> content`).
+  - [brand_deals.json](references/table-schemas/brand_deals.json) (inbound brand/agency deal; if
+    `content` already exists, append optional `content.brand_deal` in one schema draft `auto`).
+- **Phase 3 (3+ active pieces or 2+ deals / overview)**: Add read-only derived
+  [content_pipeline.json](references/table-schemas/content_pipeline.json) and
+  [deal_receivables.json](references/table-schemas/deal_receivables.json). Never write directly.
 
-## How to keep it
+## Core rules
 
-### Inspiration is not a plan
+### Content, posts, deals, invoices, and rights
 
-Inspirations hold what was found; Content holds what the creator decided to make. When scanning for
-ideas, add at most five a day that fit the creator, keep the source link, and merge reports of the
-same event into one row. Create a Content row only when the creator adopts an idea, then link it and
-set the inspiration to Adopted.
+| Situation | Write rule |
+| :--- | :--- |
+| **Inspirations vs. adopting** | Keep spotted ideas in `inspirations` (cap scans at 5 fitting rows/day, keep `inspirations.source_link`, merge duplicate event reports). Create a `content` row only when adopted, link `became`, and set `inspirations.status = 'used'` (never `"adopted"`). |
+| **Cross-posts, clips & bundles** | One `content` → N `publications` (one per platform); distinct clips with separate workflows get separate `content` rows. One `brand_deals` → N `content` rows (never duplicate `brand_deals` per deliverable). Off-channel `format = 'ugc_asset'` deliverables get **no** `publications` row. |
+| **Planned vs. live stats** | Set `published` and `post_link` only after confirmed live. Leave `views`, `engagement`, and `stats_as_of` blank (`NULL`) when unposted or unreported — never `0`. Update numbers in place and stamp `stats_as_of` on each refresh. |
+| **Agency cut & barter** | Put featured advertiser in `brand` (for exclusivity) and billing agency/manager in `agency_payer` (blank if direct). Store creator's **net receivable** in `fee` (or gross consistently if invoicing gross; note in `memory`) and log gross + commission % in `source`. Leave `fee` blank (or confirmed `0`) for gifted/barter/affiliate deals and log terms in `source`. |
+| **Deposits & Net terms** | Keep full fee in `fee`; on partial deposit set `payment = 'deposit'` and log deposit amount, date, and balance in `source`. Never write `"overdue"` in `payment` — log `unpaid`/`invoiced`/`deposit`/`paid`/`refunded` + `invoice_sent`/`payment_due` so `deal_receivables` computes overdue dynamically. |
+| **Usage rights & exclusivity** | Leave `usage_rights_until` blank for `organic_only`/`perpetual` (never fake dates). For `paid_ads`/`whitelisting`, set exact `usage_rights_until`, note start trigger (live date vs. first ad spend) in `source`, and flag `usage_expiring_14d` to pitch extensions. Record both `exclusivity_until` and `exclusivity_scope`. |
 
-### One piece, many posts
+### Draft handoff, conflict checks, and summary accuracy
 
-A piece of content is written once and gets one Publications row per platform, with that platform’s
-copy. Clips cut from a long video are separate content rows. When continuing a piece, read its
-draft, hook and next step first; keep the creator’s stance and voice, and update the next step after
-each session.
+- **Brand review & handoff**: Move client-review pieces to `status = 'in_review'`. Before continuing
+  any piece, read `hook`, `draft`, `assets`, `next_step` (plus `brand_deals.deliverables` and
+  `source` for mandatory points/revision caps), preserve creator voice, and update `next_step`.
+  Never mark an Agent-written draft `ready` until confirmed.
+- **Invoicing & exclusivity checks**: Re-read `brand_deals.source` on `deposit` deals before
+  invoicing a balance or quoting `unpaid_delivered_value` to subtract collected deposits. Check
+  active locks (`exclusivity_until >= saveslot_today()`) and `source` before quoting competing pitches.
+- **Summary accuracy**: `deal_receivables.paid_value` counts fully `paid` deals only (partial
+  deposits excluded until settled); on `deposit` deals, `unpaid_delivered_value` and
+  `overdue_payment_value` sum full `fee` (check `source` for remaining balance). `contracted_value`
+  includes `signed`/`delivering`/`delivered` only (excludes `prospect`/`negotiating`/`cancelled`/
+  blank-`fee` barter) per currency. `content_pipeline` excludes `published`/`archived`; reach in
+  `publications` is manual snapshots excluding `NULL`-view posts and `ugc_asset` deliverables.
+  Surface a caveat only if relevant rows exist.
 
-### Planned is not posted
+## Optional dashboard
 
-Fill Published and Post link only after the creator says it went out. Leave metrics blank when
-unknown, never 0, and set Stats as of whenever numbers change. A draft the Agent wrote is not final
-until the creator confirms it.
-
-### Deals link to deliverables
-
-One brand deal links to every content row it needs. Deliverables handed to the brand need no
-Publications row. Track payment separately from delivery, and flag delivered deals that are still
-unpaid. Add a Deliverables or Payments table only when the creator asks.
-
-## Guiding the person
-
-Speak the person's language, plainly, and keep each message short. These are the steps they take; do
-the obvious parts without asking.
-
-1. **Connect your Agent.** Add SaveSlot to the Agent you use, and give it access to this Slot.
-2. **Save ideas as they come.** Tell your Agent an idea, paste a link or a brand email. Ideas you
-   are not sure about go to Inspirations; what you decide to make becomes Content with a next step.
-   Agents that browse on a schedule can add a few fitting ideas each day.
-3. **Continue, post and get paid.** Next time, ask any Agent to continue a piece: it reads the draft
-   and next step first. Say where it went out and add the link; for brand work, say when it is
-   delivered and when the money arrives.
+When the creator asks for a visual dashboard or overview page, read
+[artifact-blueprint.md](references/artifact-blueprint.md).
 
 ## What this template does not do
 
-- SaveSlot does not post, schedule or pull analytics from any platform. Posting stays in your apps
-  or scheduler.
-- Daily inspiration needs an Agent that can browse and run on a schedule; otherwise add ideas when
-  you chat.
+- Does not publish, schedule posts, or pull live platform analytics; daily inspiration capture needs
+  a scheduled browsing Agent. Add `deliverables` or `payments` sub-tables only if asked.

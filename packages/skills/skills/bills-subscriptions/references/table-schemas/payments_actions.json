@@ -1,59 +1,51 @@
 {
   "name": "payments_actions",
   "kind": "base",
-  "description": "Payments & actions. What happened to a bill: one row per payment, cancellation or other action. The latest is the row with the latest time.",
+  "description": "Immutable event log of charges, price changes, cancel requests, confirmations and refunds.\n账单上发生过的事：每次扣款、涨价、取消或退款一行。",
   "time": {
     "type": "event",
     "field": "date"
   },
-  "together": [["amount", "currency"]],
+  "together": [["previous_amount", "amount", "currency"]],
   "fields": [
-    {
-      "name": "date",
-      "type": "date",
-      "description": "Date",
-      "required": true
-    },
+    { "name": "date", "type": "date", "required": true, "description": "Date · 发生日期" },
     {
       "name": "item",
       "type": "ref",
-      "description": "Item",
-      "ref": {
-        "table": "bills_renewals",
-        "target": "row"
-      }
+      "ref": { "table": "bills_renewals", "target": "row" },
+      "description": "Item · 关联事项"
     },
     {
       "name": "event",
-      "type": "text",
-      "description": "Event"
+      "type": "enum",
+      "values": [
+        "charge",
+        "price_change",
+        "cancel_request",
+        "cancelled",
+        "refund",
+        "pause",
+        "resume",
+        "other"
+      ],
+      "description": "Event · 事件"
     },
     {
-      "name": "amount",
+      "name": "previous_amount",
       "type": "decimal",
-      "description": "Amount",
       "scale": 4,
-      "min": 0
+      "min": 0,
+      "description": "Previous amount · 变更前金额"
     },
-    {
-      "name": "currency",
-      "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
-    },
+    { "name": "amount", "type": "decimal", "scale": 4, "min": 0, "description": "Amount · 金额" },
+    { "name": "currency", "type": "text", "description": "Currency (ISO 4217) · 币种" },
     {
       "name": "result",
-      "type": "text",
-      "description": "Result"
+      "type": "enum",
+      "values": ["confirmed", "pending_verification", "failed", "disputed"],
+      "description": "Result · 结果"
     },
-    {
-      "name": "evidence",
-      "type": "text",
-      "description": "Evidence"
-    },
-    {
-      "name": "notes",
-      "type": "text",
-      "description": "Notes"
-    }
+    { "name": "evidence", "type": "text", "description": "Evidence · 凭据" },
+    { "name": "notes", "type": "text", "description": "Notes · 备注" }
   ]
 }

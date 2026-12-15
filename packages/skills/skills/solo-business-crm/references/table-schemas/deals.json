@@ -1,7 +1,7 @@
 {
   "name": "deals",
   "kind": "base",
-  "description": "Deals. Each piece of potential business, one row each. A stage change corrects this row; what happened on which day is in interactions. One row per item; correct a row in place.",
+  "description": "Deals. Each piece of potential business, one row each. Correct this row when stage, billing, value or ball ownership changes; dated events live in interactions.\n商机：每笔潜在合作一行，阶段、报价或球权变化时原地更新；具体沟通留痕放 interactions。",
   "time": {
     "type": "none"
   },
@@ -10,64 +10,73 @@
     {
       "name": "name",
       "type": "text",
-      "description": "Deal",
-      "required": true
+      "required": true,
+      "description": "Deal · 商机名称"
     },
     {
       "name": "contact",
       "type": "ref",
-      "description": "Contact",
+      "description": "Contact · 联系人",
       "ref": {
         "table": "contacts",
         "target": "row"
       }
     },
     {
-      "name": "company",
-      "type": "ref",
-      "description": "Company",
-      "ref": {
-        "table": "companies",
-        "target": "row"
-      }
-    },
-    {
       "name": "stage",
       "type": "enum",
-      "description": "Stage",
-      "values": ["lead", "qualified", "proposal", "negotiation", "won", "lost"]
+      "values": ["lead", "qualified", "proposal", "negotiation", "won", "lost", "paused"],
+      "description": "Stage · 阶段"
+    },
+    {
+      "name": "billing_type",
+      "type": "enum",
+      "values": ["one_time", "monthly_retainer", "hourly", "other"],
+      "description": "Billing type · 计费方式"
     },
     {
       "name": "value",
       "type": "decimal",
-      "description": "Value",
       "scale": 4,
-      "min": 0
+      "min": 0,
+      "description": "Value · 预计金额"
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217) · 币种"
+    },
+    {
+      "name": "waiting_on",
+      "type": "enum",
+      "values": ["me", "them", "none"],
+      "description": "Waiting on · 当前卡在谁"
     },
     {
       "name": "expected_close",
       "type": "date",
-      "description": "Expected close"
+      "description": "Expected close · 预计成交"
     },
     {
       "name": "next_action",
       "type": "text",
-      "description": "Next action"
+      "description": "Next action · 下一步动作"
     },
     {
       "name": "next_action_date",
       "type": "date",
-      "description": "Next action date"
+      "description": "Next action date · 下一步日期"
+    },
+    {
+      "name": "lost_reason",
+      "type": "enum",
+      "values": ["budget", "timing", "scope", "competitor", "ghosted", "no_need", "other"],
+      "description": "Lost or pause reason · 丢单或暂停原因"
     },
     {
       "name": "basis",
       "type": "text",
-      "description": "Basis"
+      "description": "Basis & terms · 报价依据与条款"
     }
   ]
 }

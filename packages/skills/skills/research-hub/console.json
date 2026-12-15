@@ -4,8 +4,8 @@
     "zh-CN": "研究资料库"
   },
   "summary": {
-    "en": "The questions you are researching, every source you read and the conclusions you drew from them, kept apart. Months later any Agent can tell you what you found, why you believe it and what is still unproven.",
-    "zh-CN": "正在研究的问题、看过的每份资料、由资料得出的结论分开保存；几个月后任何一个 Agent 都能说清你发现了什么、为什么这么认为、还有什么没验证"
+    "en": "Research questions, deduplicated sources with citations, and atomic findings with quotes, locators and counter-evidence kept apart. Months later any Agent can trace what is proven, what is disputed and what still needs primary verification.",
+    "zh-CN": "研究问题、去重资料与引文、带原话摘录/页码定位和反面证据的原子结论分开保存；几个月后任何 Agent 都能说清哪些有原始证据支撑、哪些存在争议、哪些仍待核实"
   },
   "category": "work",
   "tags": ["work"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "Independent researchers, consultants, product managers and writers who research several questions over weeks or months.",
-      "zh-CN": "需要在几周到几个月里反复研究多个问题的独立研究者、顾问、产品经理和内容研究者"
+      "en": "Independent researchers, consultants, product managers, analysts and writers synthesizing evidence across sources over weeks or months.",
+      "zh-CN": "需要在几周到几个月里跨多份资料沉淀证据、核对争议与产出研究结论的独立研究者、顾问、产品经理、分析师和写作者"
     }
   ],
   "examples": [
     {
-      "en": "Research the AI memory market: the main companies, what they do and how they charge. Save sources and findings to SaveSlot.",
-      "zh-CN": "帮我研究 AI Memory 市场：主要公司、产品能力和商业模式，把资料和结论存进 SaveSlot"
+      "en": "Start a research topic on AI agent memory architectures: how production systems handle long-term recall, latency and cost.",
+      "zh-CN": "新建一个「AI Agent 记忆架构」研究主题：生产系统如何平衡长期召回、延迟与成本。"
     },
     {
-      "en": "Add this article to my AI memory research. Pull out the key facts and check whether I already have it.",
-      "zh-CN": "把这篇文章加入我对 AI Memory 的研究，提取关键信息，看看是不是已经收录过"
+      "en": "Save this paper to my AI memory topic, check if I already have it, and pull out key data and any verbatim quotes with page locators.",
+      "zh-CN": "把这篇论文收录到 AI 记忆研究主题，检查是否重复，并提取关键数据和带页码定位的原话摘录。"
     },
     {
-      "en": "Which of my findings on this topic are still hypotheses, and what would prove or disprove them?",
-      "zh-CN": "这个主题里哪些结论还是假设？要什么证据才能证实或推翻？"
+      "en": "Audit my research findings: which supported claims rely on secondary citations or unread sources, and what counter-evidence is still unresolved?",
+      "zh-CN": "审计我的研究结论：哪些已支持结论还只靠二手转引或未读资料，还有哪些反面证据未解决？"
     }
   ]
 }

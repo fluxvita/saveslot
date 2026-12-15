@@ -4,8 +4,8 @@
     "zh-CN": "账单与订阅管家"
   },
   "summary": {
-    "en": "Subscriptions, free trials, bills and card payments in one list, each with the next charge, the last day to act and what you need to do. Your Agent reminds you before money leaves, not after.",
-    "zh-CN": "订阅、免费试用、账单和信用卡还款放在一张表里，每项都有下次扣款、最晚处理日期和要做的事；Agent 在扣钱之前提醒你，而不是之后"
+    "en": "Subscriptions, free trials, shared plans, bills and card payments in one ledger, with act-by deadlines, proof-backed cancellations, price-hike history and deterministic monthly burn.",
+    "zh-CN": "订阅、免费试用、拼车分摊、账单与信用卡还款统一台账，支持操作截止提醒、取消凭据闭环、涨价留痕与确定性月度烧钱计算"
   },
   "category": "personal",
   "tags": ["finance", "family"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "Anyone who keeps paying for things they meant to cancel, or keeps one eye on card due dates, rent and yearly renewals. No budgeting or bank connection needed.",
-      "zh-CN": "总忘了取消订阅、担心漏还信用卡、房租和年费续期的人；不用记账，也不用连接银行"
+      "en": "Anyone who keeps paying for trials they meant to cancel, splits family plans, or tracks 6-month insurance, variable bills and card due dates without connecting a bank.",
+      "zh-CN": "总忘了取消免费试用、有家庭拼车分摊、或要盯半年车险、变动水电和信用卡还款日的人；不用记流水，也不用连银行"
     }
   ],
   "examples": [
     {
-      "en": "Go through my email and list every subscription, trial and bill you can find. Let me confirm before saving.",
-      "zh-CN": "翻一下我的邮件，把能找到的订阅、试用和账单列出来，我确认后再保存"
+      "en": "Start a subscription tracker: ChatGPT Plus is $20/mo, renews on the 15th.",
+      "zh-CN": "帮我记一下订阅：ChatGPT Plus 每月 20 美元，15 号续费。"
     },
     {
-      "en": "What do I need to cancel, pay or decide in the next two weeks?",
-      "zh-CN": "接下来两周我有哪些要取消、要付款或要决定的？"
+      "en": "What trials, cancellations or bills need a decision in the next two weeks?",
+      "zh-CN": "接下来两周有哪些试用、取消或账单需要我处理？"
     },
     {
-      "en": "How much do my subscriptions cost per year, and which ones went up?",
-      "zh-CN": "我的订阅一年一共多少钱？哪些涨价了？"
+      "en": "What is my real monthly personal burn after splits, and which plans went up this year?",
+      "zh-CN": "扣除拼车分摊后我每月真实净烧钱是多少？今年哪些订阅涨价了？"
     }
   ]
 }

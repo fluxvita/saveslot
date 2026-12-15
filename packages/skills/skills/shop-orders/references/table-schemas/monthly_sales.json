@@ -1,0 +1,20 @@
+{
+  "name": "monthly_sales",
+  "kind": "derived",
+  "description": "Monthly active lines, units ordered, gross booked revenue, cash collected, uncollected balance, and cancellations/returns by order month, channel, and currency.",
+  "rule": {
+    "sql": "SELECT date_trunc('month', order_date::timestamp)::date AS month, channel, currency, count(*) FILTER (WHERE shipping IS NULL OR shipping NOT IN ('cancelled', 'returned')) AS active_lines, sum(coalesce(qty, 0)) FILTER (WHERE shipping IS NULL OR shipping NOT IN ('cancelled', 'returned')) AS units_sold, sum(coalesce(amount, 0)) FILTER (WHERE shipping IS NULL OR shipping NOT IN ('cancelled', 'returned')) AS gross_booked, sum(CASE WHEN payment = 'refunded' THEN 0 WHEN payment = 'paid' THEN coalesce(amount_paid, amount, 0) ELSE coalesce(amount_paid, 0) END) FILTER (WHERE shipping IS NULL OR shipping NOT IN ('cancelled', 'returned')) AS cash_collected, sum(CASE WHEN shipping IN ('cancelled', 'returned') OR payment IN ('paid', 'refunded') THEN 0 ELSE greatest(coalesce(amount, 0) - coalesce(amount_paid, 0), 0) END) AS balance_due, count(*) FILTER (WHERE shipping IN ('cancelled', 'returned')) AS cancelled_or_returned FROM orders GROUP BY 1, 2, 3",
+    "time_dependency": "bucketed"
+  },
+  "fields": [
+    { "name": "month", "description": "Order month (first day)" },
+    { "name": "channel", "description": "Sales channel" },
+    { "name": "currency", "description": "Currency" },
+    { "name": "active_lines", "description": "Active order lines" },
+    { "name": "units_sold", "description": "Units ordered" },
+    { "name": "gross_booked", "description": "Gross booked amount" },
+    { "name": "cash_collected", "description": "Cash collected" },
+    { "name": "balance_due", "description": "Uncollected balance" },
+    { "name": "cancelled_or_returned", "description": "Cancelled or returned lines" }
+  ]
+}

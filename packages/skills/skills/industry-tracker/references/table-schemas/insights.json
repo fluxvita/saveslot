@@ -1,7 +1,7 @@
 {
   "name": "insights",
   "kind": "base",
-  "description": "Insights. One row per judgment drawn from the signals. One row per item; correct a row in place.",
+  "description": "Insights. One row per strategic judgment drawn from signals; update in place when counter-evidence revises or retires the thesis.",
   "time": {
     "type": "none"
   },

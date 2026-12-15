@@ -1,0 +1,19 @@
+{
+  "name": "task_brief",
+  "kind": "derived",
+  "description": "Open, active, blocked, needs-review, high-priority, and completed task counts grouped by project and area.",
+  "rule": {
+    "sql": "SELECT project, area, count(*) FILTER (WHERE state IN ('todo', 'doing', 'blocked', 'needs_review')) AS open_tasks, count(*) FILTER (WHERE state = 'doing') AS doing_count, count(*) FILTER (WHERE state = 'blocked') AS blocked_count, count(*) FILTER (WHERE state = 'needs_review') AS needs_review_count, count(*) FILTER (WHERE priority IN ('urgent', 'high') AND state IN ('todo', 'doing', 'blocked', 'needs_review')) AS high_priority_open, count(*) FILTER (WHERE state = 'done') AS done_count FROM tasks GROUP BY project, area",
+    "time_dependency": "none"
+  },
+  "fields": [
+    { "name": "project", "description": "Project" },
+    { "name": "area", "description": "Area" },
+    { "name": "open_tasks", "description": "Open tasks" },
+    { "name": "doing_count", "description": "In progress" },
+    { "name": "blocked_count", "description": "Blocked tasks" },
+    { "name": "needs_review_count", "description": "Needs review" },
+    { "name": "high_priority_open", "description": "Urgent or high open" },
+    { "name": "done_count", "description": "Done tasks" }
+  ]
+}

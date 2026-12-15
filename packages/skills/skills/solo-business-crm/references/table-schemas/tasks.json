@@ -1,7 +1,7 @@
 {
   "name": "tasks",
   "kind": "base",
-  "description": "Tasks. What happens next: follow-ups you owe and replies you are waiting for. One row per item; correct a row in place.",
+  "description": "Tasks. What happens next: follow-ups you owe (open) and external replies you are waiting for (waiting). One row per item; correct a row in place.\n跟进待办：我方需执行的动作（open）与等待对方回复的事项（waiting），原地更新状态。",
   "time": {
     "type": "none"
   },
@@ -9,13 +9,13 @@
     {
       "name": "task",
       "type": "text",
-      "description": "Task",
-      "required": true
+      "required": true,
+      "description": "Task · 待办事项"
     },
     {
       "name": "contact",
       "type": "ref",
-      "description": "Contact",
+      "description": "Contact · 联系人",
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -24,7 +24,7 @@
     {
       "name": "deal",
       "type": "ref",
-      "description": "Deal",
+      "description": "Deal · 关联商机",
       "ref": {
         "table": "deals",
         "target": "row"
@@ -33,24 +33,24 @@
     {
       "name": "due",
       "type": "date",
-      "description": "Due"
+      "description": "Due · 截止日期"
     },
     {
       "name": "status",
       "type": "enum",
-      "description": "Status",
-      "values": ["open", "waiting", "done", "cancelled"]
+      "values": ["open", "waiting", "done", "cancelled"],
+      "description": "Status · 状态"
     },
     {
       "name": "priority",
       "type": "enum",
-      "description": "Priority",
-      "values": ["high", "medium", "low"]
+      "values": ["high", "medium", "low"],
+      "description": "Priority · 优先级"
     },
     {
       "name": "basis",
       "type": "text",
-      "description": "Basis"
+      "description": "Basis · 依据"
     }
   ]
 }

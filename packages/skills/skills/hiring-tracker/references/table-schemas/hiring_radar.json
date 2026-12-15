@@ -1,0 +1,35 @@
+{
+  "name": "hiring_radar",
+  "kind": "derived",
+  "description": "Live action radar by candidate stage: overdue next steps, actions due within 7 days, active candidates missing a next action date, and offer deadlines within 7 days. Computed at read time.",
+  "rule": {
+    "sql": "SELECT stage, count(*) AS total_candidates, count(*) FILTER (WHERE stage IN ('applied', 'screening', 'interviewing', 'offer') AND next_action_date IS NOT NULL AND next_action_date < saveslot_today()) AS overdue_actions, count(*) FILTER (WHERE stage IN ('applied', 'screening', 'interviewing', 'offer') AND next_action_date IS NOT NULL AND next_action_date >= saveslot_today() AND next_action_date <= saveslot_today() + 7) AS due_7d_actions, count(*) FILTER (WHERE stage IN ('applied', 'screening', 'interviewing', 'offer') AND next_action_date IS NULL) AS missing_next_date, count(*) FILTER (WHERE stage IN ('applied', 'screening', 'interviewing', 'offer') AND offer_deadline IS NOT NULL AND offer_deadline <= saveslot_today() + 7) AS urgent_offer_deadlines FROM candidates GROUP BY 1",
+    "time_dependency": "now"
+  },
+  "fields": [
+    {
+      "name": "stage",
+      "description": "Current stage"
+    },
+    {
+      "name": "total_candidates",
+      "description": "Total candidates in stage"
+    },
+    {
+      "name": "overdue_actions",
+      "description": "Active candidates past next action date"
+    },
+    {
+      "name": "due_7d_actions",
+      "description": "Active candidates due within 7 days"
+    },
+    {
+      "name": "missing_next_date",
+      "description": "Active candidates with no next action date"
+    },
+    {
+      "name": "urgent_offer_deadlines",
+      "description": "Active candidates with offer deadline within 7 days"
+    }
+  ]
+}

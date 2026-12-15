@@ -1,0 +1,18 @@
+{
+  "name": "search_radar",
+  "kind": "derived",
+  "description": "Active job search radar by stage, counting hard deadlines within 7 days, overdue actions, actions due within 7 days, roles quiet over 14 days (excluding saved), and roles missing a next action date. Excludes terminal stages (accepted, rejected, withdrawn, ghosted, closed).",
+  "rule": {
+    "sql": "SELECT status, count(*) AS active_roles, count(*) FILTER (WHERE deadline IS NOT NULL AND deadline <= saveslot_today() + 7) AS urgent_deadlines_7d, count(*) FILTER (WHERE next_action_date < saveslot_today()) AS overdue_actions, count(*) FILTER (WHERE next_action_date >= saveslot_today() AND next_action_date <= saveslot_today() + 7) AS due_within_7d, count(*) FILTER (WHERE coalesce(last_activity_date, date_applied) <= saveslot_today() - 14 AND status <> 'saved') AS quiet_over_14d, count(*) FILTER (WHERE next_action_date IS NULL) AS missing_next_action FROM job_applications WHERE status <> 'accepted' AND status <> 'rejected' AND status <> 'withdrawn' AND status <> 'ghosted' AND status <> 'closed' GROUP BY status",
+    "time_dependency": "now"
+  },
+  "fields": [
+    { "name": "status", "description": "Active stage" },
+    { "name": "active_roles", "description": "Active roles" },
+    { "name": "urgent_deadlines_7d", "description": "Hard deadlines within 7 days" },
+    { "name": "overdue_actions", "description": "Overdue next actions" },
+    { "name": "due_within_7d", "description": "Due within 7 days" },
+    { "name": "quiet_over_14d", "description": "Quiet over 14 days" },
+    { "name": "missing_next_action", "description": "Missing next action date" }
+  ]
+}

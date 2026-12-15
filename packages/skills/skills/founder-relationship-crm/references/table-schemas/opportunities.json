@@ -1,7 +1,7 @@
 {
   "name": "opportunities",
   "kind": "base",
-  "description": "Opportunities. Fundraising, partnerships, hires and customers, one row each. A stage change corrects this row. One row per item; correct a row in place.",
+  "description": "Opportunities. One row per fundraising check/SPV, strategic partnership, key hire or design partner. Stage, ball ownership and data room updates correct this row in place.",
   "time": {
     "type": "none"
   },
@@ -15,24 +15,16 @@
     },
     {
       "name": "type",
-      "type": "text",
-      "description": "Type"
+      "type": "enum",
+      "description": "Type",
+      "values": ["fundraising", "partnership", "hire", "customer", "other"]
     },
     {
       "name": "contact",
       "type": "ref",
-      "description": "Contact",
+      "description": "Lead contact",
       "ref": {
         "table": "contacts",
-        "target": "row"
-      }
-    },
-    {
-      "name": "company",
-      "type": "ref",
-      "description": "Company",
-      "ref": {
-        "table": "companies",
         "target": "row"
       }
     },
@@ -40,12 +32,20 @@
       "name": "stage",
       "type": "enum",
       "description": "Stage",
-      "values": ["exploring", "in_talks", "committed", "closed", "dropped"]
+      "values": [
+        "exploring",
+        "in_talks",
+        "committed",
+        "closed",
+        "dropped",
+        "soft_circled",
+        "passed"
+      ]
     },
     {
       "name": "amount",
       "type": "decimal",
-      "description": "Amount",
+      "description": "Stated check or deal amount (never probability-weighted)",
       "scale": 4,
       "min": 0
     },
@@ -53,6 +53,34 @@
       "name": "currency",
       "type": "text",
       "description": "Currency (ISO 4217 code, such as USD)"
+    },
+    {
+      "name": "waiting_on",
+      "type": "enum",
+      "description": "Waiting on",
+      "values": ["me", "them", "none"]
+    },
+    {
+      "name": "data_room_status",
+      "type": "enum",
+      "description": "Data room status",
+      "values": ["not_sent", "sent", "viewed"]
+    },
+    {
+      "name": "pass_reason",
+      "type": "enum",
+      "description": "Pass reason",
+      "values": [
+        "stage_fit",
+        "check_size",
+        "thesis_fit",
+        "traction",
+        "valuation",
+        "conflict",
+        "timing",
+        "ghosted",
+        "other"
+      ]
     },
     {
       "name": "next_action",
@@ -67,7 +95,7 @@
     {
       "name": "basis",
       "type": "text",
-      "description": "Basis"
+      "description": "Soft-circle conditions, SAFE terms, syndicate members, co-partners and source"
     }
   ]
 }

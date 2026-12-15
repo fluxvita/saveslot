@@ -1,7 +1,7 @@
 {
   "name": "introductions",
   "kind": "base",
-  "description": "Introductions. Who introduced whom and what came of it, one row per introduction asked for or made. The latest is the row with the latest time.",
+  "description": "Double opt-in warm introductions. One row per requested or made intro, updated in place as status progresses. For received intros leave person blank; for given intros leave introducer blank.",
   "time": {
     "type": "event",
     "field": "date"
@@ -16,7 +16,7 @@
     {
       "name": "person",
       "type": "ref",
-      "description": "Person",
+      "description": "Person introduced (leave blank when direction is received)",
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -34,7 +34,7 @@
     {
       "name": "introducer",
       "type": "ref",
-      "description": "Introducer",
+      "description": "Introducer (leave blank when direction is given)",
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -55,7 +55,7 @@
       "name": "status",
       "type": "enum",
       "description": "Status",
-      "values": ["asked", "made", "declined", "done"]
+      "values": ["asked", "made", "declined", "done", "opt_in_pending"]
     },
     {
       "name": "outcome",

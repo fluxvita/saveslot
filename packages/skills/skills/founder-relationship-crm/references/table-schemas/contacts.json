@@ -1,7 +1,7 @@
 {
   "name": "contacts",
   "kind": "base",
-  "description": "Contacts. The people in your network, one row per person. One row per item; correct a row in place.",
+  "description": "Contacts. People in your founder network, one row per person (never create a row for yourself). Correct a row in place.",
   "time": {
     "type": "none"
   },
@@ -14,12 +14,8 @@
     },
     {
       "name": "company",
-      "type": "ref",
-      "description": "Company",
-      "ref": {
-        "table": "companies",
-        "target": "row"
-      }
+      "type": "text",
+      "description": "Company or fund"
     },
     {
       "name": "role",
@@ -33,14 +29,35 @@
     },
     {
       "name": "relationship_type",
-      "type": "text",
-      "description": "Relationship type"
+      "type": "enum",
+      "description": "Relationship type",
+      "values": [
+        "investor",
+        "angel",
+        "partner",
+        "founder",
+        "advisor",
+        "customer",
+        "candidate",
+        "other"
+      ]
     },
     {
       "name": "closeness",
       "type": "enum",
       "description": "Closeness",
       "values": ["close", "familiar", "acquainted", "new"]
+    },
+    {
+      "name": "stage_focus",
+      "type": "enum",
+      "description": "Stage focus",
+      "values": ["pre_seed", "seed", "series_a", "series_b_plus", "multi_stage", "other"]
+    },
+    {
+      "name": "check_size",
+      "type": "text",
+      "description": "Typical check size range (text, e.g. $250k-$500k)"
     },
     {
       "name": "how_met",
@@ -55,7 +72,7 @@
     {
       "name": "background",
       "type": "text",
-      "description": "Background"
+      "description": "Background and thesis notes"
     }
   ]
 }

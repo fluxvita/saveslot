@@ -4,33 +4,33 @@
     "zh-CN": "二手转卖利润本"
   },
   "summary": {
-    "en": "One row per item: what you paid, what it sold for and the fees. See what every flip actually earned.",
-    "zh-CN": "一物一行，记下进价、卖价和费用，看清每笔买卖赚了多少"
+    "en": "One row per item: COGS, list price, buyer shipping, fees, actual postage, refunds, lots and stale stock. See true per-flip profit and tied-up capital.",
+    "zh-CN": "一物一行，记清进价、挂牌价、买家运费、平台费、实付面单、退款与整包批次，算准每笔净利并盯紧滞销压货"
   },
   "category": "work",
-  "tags": ["work"],
+  "tags": ["work", "finance"],
   "opener": {
     "en": "I want to use SaveSlot for Resale Profit Book. Set it up from this skill and walk me through it: {skill_url}",
     "zh-CN": "我想用 SaveSlot 做「二手转卖利润本」。照这个技能帮我建好，一步步带我弄：{skill_url}"
   },
   "scenarios": [
     {
-      "en": "Individual resellers on eBay, Xianyu, Facebook Marketplace and similar platforms.",
-      "zh-CN": "在 eBay、闲鱼、Facebook Marketplace 等平台转卖的个人卖家"
+      "en": "Individual resellers on eBay, Poshmark, Mercari, Xianyu and Facebook Marketplace tracking per-flip net profit, bundle breakeven, returns and 30-day stale stock.",
+      "zh-CN": "在 eBay、Poshmark、闲鱼、Facebook Marketplace 等平台转卖的个人卖家，用于核算单件净利、整包回本、退货沉没运费与 30 天滞销压货"
     }
   ],
   "examples": [
     {
-      "en": "I paid 900 for a Switch and 150 for three games. Log them separately.",
-      "zh-CN": "900 收了台 Switch，另外三张游戏卡一共 150，分开记"
+      "en": "I paid $60 for a bundle of 3 Switch games at a yard sale. Split them equally into one lot.",
+      "zh-CN": "900 收了台 Switch，另外三张游戏卡一共 150，按同一批次分开记"
     },
     {
-      "en": "How much did I make this month, and what has been unsold for over 30 days?",
-      "zh-CN": "这个月赚了多少？哪些压了 30 天还没卖？"
+      "en": "The jacket sold on eBay for $80 plus $12 buyer shipping. Fee was $12.50 and label cost $8.40.",
+      "zh-CN": "外套在闲鱼卖了 680，买家另付运费 12，平台费 20，我实付快递 8 块，帮我更新"
     },
     {
-      "en": "The camera sold for 680. Platform fee 6%, shipping 15. Update it.",
-      "zh-CN": "相机卖了 680，平台抽 6%，运费 15，帮我更新"
+      "en": "How much did I net this month, which listed items have sat over 30 days, and are any sold items missing cost?",
+      "zh-CN": "这个月真实净赚多少？哪些上架超 30 天没动销？有没有漏填进价的已售单？"
     }
   ]
 }

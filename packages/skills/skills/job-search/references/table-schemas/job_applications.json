@@ -1,26 +1,26 @@
 {
   "name": "job_applications",
   "kind": "base",
-  "description": "Job applications. One row per role you are pursuing. A stage change corrects this row; interviews are in their own table. One row per item; correct a row in place.",
+  "description": "Job applications. One row per role you are pursuing (keep separate rows for multiple roles at the same company). Correct this row as status, activity, deadlines or offer terms change; interview rounds live in interviews.\n求职投递：每个目标岗位一行（同公司多岗位分列），阶段、动态、死线或 Offer 变化时原地更新；面试轮次放 interviews。",
   "time": {
     "type": "none"
   },
+  "together": [["offer_base", "currency"]],
   "fields": [
     {
       "name": "company",
       "type": "text",
-      "description": "Company",
-      "required": true
+      "required": true,
+      "description": "Company · 公司"
     },
     {
       "name": "role",
       "type": "text",
-      "description": "Role"
+      "description": "Role · 岗位"
     },
     {
       "name": "status",
       "type": "enum",
-      "description": "Status",
       "values": [
         "saved",
         "applied",
@@ -29,69 +29,130 @@
         "offer",
         "accepted",
         "rejected",
-        "withdrawn"
-      ]
+        "withdrawn",
+        "ghosted",
+        "closed"
+      ],
+      "description": "Status · 状态"
     },
     {
       "name": "priority",
       "type": "enum",
-      "description": "Priority",
-      "values": ["high", "medium", "low"]
+      "values": ["high", "medium", "low"],
+      "description": "Priority · 优先级"
     },
     {
       "name": "date_applied",
       "type": "date",
-      "description": "Date applied"
+      "description": "Date applied · 投递日期"
+    },
+    {
+      "name": "last_activity_date",
+      "type": "date",
+      "description": "Last activity · 最近动态日期"
+    },
+    {
+      "name": "deadline",
+      "type": "date",
+      "description": "Hard deadline · 硬性截止日"
     },
     {
       "name": "next_step",
       "type": "text",
-      "description": "Next step"
+      "description": "Next step · 下一步"
     },
     {
       "name": "next_action_date",
       "type": "date",
-      "description": "Next action date"
+      "description": "Next action date · 下一步日期"
     },
     {
       "name": "job_link",
       "type": "text",
-      "description": "Job link"
+      "description": "Job link · 岗位链接"
+    },
+    {
+      "name": "work_mode",
+      "type": "enum",
+      "values": ["remote", "hybrid", "onsite", "flexible"],
+      "description": "Work mode · 办公方式"
     },
     {
       "name": "location",
       "type": "text",
-      "description": "Location & work type"
+      "description": "Location · 工作地点"
     },
     {
       "name": "salary_range",
       "type": "text",
-      "description": "Salary range"
+      "description": "Salary range · 招聘薪资区间"
+    },
+    {
+      "name": "comp_stated",
+      "type": "text",
+      "description": "Comp stated · 已报期望薪资"
     },
     {
       "name": "found_via",
+      "type": "enum",
+      "values": [
+        "referral",
+        "inbound_recruiter",
+        "company_site",
+        "linkedin",
+        "job_board",
+        "networking",
+        "agency",
+        "other"
+      ],
+      "description": "Found via · 投递渠道"
+    },
+    {
+      "name": "referrer",
       "type": "text",
-      "description": "Found via"
+      "description": "Referrer · 内推人"
     },
     {
       "name": "resume_used",
       "type": "text",
-      "description": "Resume used"
+      "description": "Resume version (e.g. pm-v2-ai) · 简历版本"
     },
     {
       "name": "contact",
       "type": "text",
-      "description": "Recruiter or contact"
+      "description": "Recruiter or contact · 招聘对接人"
+    },
+    {
+      "name": "offer_base",
+      "type": "decimal",
+      "scale": 4,
+      "min": 0,
+      "description": "Offer base (annual cash) · Offer 底薪"
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217) · 币种"
+    },
+    {
+      "name": "offer_details",
+      "type": "text",
+      "description": "Offer details (equity, bonus) · 期权与奖金条款"
+    },
+    {
+      "name": "jd_snapshot",
+      "type": "text",
+      "description": "JD snapshot · 职位描述存档"
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes & job description"
+      "description": "Notes & red flags · 备注与判断"
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source · 来源依据"
     }
   ]
 }

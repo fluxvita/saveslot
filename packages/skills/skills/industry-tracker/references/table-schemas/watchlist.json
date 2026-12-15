@@ -1,7 +1,7 @@
 {
   "name": "watchlist",
   "kind": "base",
-  "description": "Watchlist. One row per company, topic or source you are watching. One row per item; correct a row in place.",
+  "description": "Watchlist. One row per company, technology, regulation, market segment or source feed you monitor; update in place and mark paused or retired when no longer checked.",
   "time": {
     "type": "none"
   },
@@ -14,8 +14,17 @@
     },
     {
       "name": "type",
-      "type": "text",
-      "description": "Type"
+      "type": "enum",
+      "description": "Type",
+      "values": [
+        "company",
+        "technology",
+        "regulation",
+        "market_segment",
+        "ecosystem_player",
+        "source_feed",
+        "other"
+      ]
     },
     {
       "name": "why_it_matters",
@@ -40,8 +49,15 @@
     },
     {
       "name": "check_every",
-      "type": "text",
-      "description": "Check every"
+      "type": "enum",
+      "description": "Check every",
+      "values": ["daily", "weekly", "biweekly", "monthly", "quarterly", "on_demand"]
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Status",
+      "values": ["active", "paused", "retired"]
     },
     {
       "name": "last_check",
@@ -50,13 +66,19 @@
     },
     {
       "name": "last_check_result",
-      "type": "text",
-      "description": "Last check result"
+      "type": "enum",
+      "description": "Last check result",
+      "values": ["changed", "no_change", "failed"]
     },
     {
       "name": "next_check",
       "type": "date",
       "description": "Next check"
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes or check failure reason"
     }
   ]
 }

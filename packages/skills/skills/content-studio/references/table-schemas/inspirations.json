@@ -1,68 +1,36 @@
 {
   "name": "inspirations",
   "kind": "base",
-  "description": "Inspirations. One row per idea worth keeping. One row per item; correct a row in place.",
+  "description": "Event log of content inspirations spotted, with source link, angle, fit score and adoption status.\n值得留下的创作灵感，按发现日期记录来源、切入角度、契合度与采纳状态。",
   "time": {
-    "type": "none"
+    "type": "event",
+    "field": "found"
   },
   "fields": [
+    { "name": "found", "type": "date", "required": true, "description": "Found · 发现日期" },
     {
       "name": "inspiration",
       "type": "text",
-      "description": "Inspiration",
-      "required": true
+      "required": true,
+      "description": "Inspiration · 灵感"
     },
-    {
-      "name": "what_happened",
-      "type": "text",
-      "description": "What happened"
-    },
-    {
-      "name": "source",
-      "type": "text",
-      "description": "Source"
-    },
-    {
-      "name": "source_link",
-      "type": "text",
-      "description": "Source link"
-    },
-    {
-      "name": "suggested_angle",
-      "type": "text",
-      "description": "Suggested angle"
-    },
-    {
-      "name": "topics",
-      "type": "text",
-      "description": "Topics"
-    },
-    {
-      "name": "fit",
-      "type": "integer",
-      "description": "Fit (1–5)",
-      "min": 1,
-      "max": 5
-    },
-    {
-      "name": "found",
-      "type": "zoned_datetime",
-      "description": "Found"
-    },
+    { "name": "what_happened", "type": "text", "description": "What happened · 发生了什么" },
+    { "name": "source", "type": "text", "description": "Source · 来源" },
+    { "name": "source_link", "type": "text", "description": "Source link · 来源链接" },
+    { "name": "suggested_angle", "type": "text", "description": "Suggested angle · 建议角度" },
+    { "name": "topics", "type": "text", "description": "Topics · 主题" },
+    { "name": "fit", "type": "integer", "min": 1, "max": 5, "description": "Fit (1–5) · 契合度" },
     {
       "name": "status",
       "type": "enum",
-      "description": "Status",
-      "values": ["new", "shortlisted", "used", "dropped"]
+      "values": ["new", "shortlisted", "used", "dropped"],
+      "description": "Status · 状态"
     },
     {
       "name": "became",
       "type": "ref",
-      "description": "Became",
-      "ref": {
-        "table": "content",
-        "target": "row"
-      }
+      "ref": { "table": "content", "target": "row" },
+      "description": "Became · 转为内容"
     }
   ]
 }

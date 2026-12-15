@@ -1,7 +1,7 @@
 {
   "name": "sources",
   "kind": "base",
-  "description": "Sources. One row per article, report or file you collected. One row per item; correct a row in place.",
+  "description": "Sources. One row per canonical paper, report, article, interview or file collected. Deduplicate by link, cite_key or title; update in place as reading progresses.",
   "time": {
     "type": "none"
   },
@@ -13,9 +13,19 @@
       "required": true
     },
     {
+      "name": "author",
+      "type": "text",
+      "description": "Author"
+    },
+    {
+      "name": "cite_key",
+      "type": "text",
+      "description": "Cite key"
+    },
+    {
       "name": "link",
       "type": "text",
-      "description": "Link or file"
+      "description": "Link or DOI"
     },
     {
       "name": "publisher",
@@ -24,8 +34,19 @@
     },
     {
       "name": "source_type",
-      "type": "text",
-      "description": "Source type"
+      "type": "enum",
+      "description": "Source type",
+      "values": [
+        "paper",
+        "report",
+        "article",
+        "book",
+        "interview",
+        "dataset",
+        "transcript",
+        "docs",
+        "other"
+      ]
     },
     {
       "name": "topic",
@@ -60,7 +81,7 @@
       "name": "credibility",
       "type": "enum",
       "description": "Credibility",
-      "values": ["high", "medium", "low", "unknown"]
+      "values": ["high", "medium", "low", "retracted", "unknown"]
     },
     {
       "name": "reading",

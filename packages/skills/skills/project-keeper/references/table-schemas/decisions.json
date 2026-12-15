@@ -1,7 +1,7 @@
 {
   "name": "decisions",
   "kind": "base",
-  "description": "Decisions. One row per decision and why it was made. One row per item; correct a row in place.",
+  "description": "Decisions. One row per architecture decision or temporary session hack, with module area, rationale and supersedes link; correct a row in place.",
   "time": {
     "type": "none"
   },
@@ -10,6 +10,11 @@
       "name": "project",
       "type": "text",
       "description": "Project"
+    },
+    {
+      "name": "area",
+      "type": "text",
+      "description": "Area (module, e.g. auth)"
     },
     {
       "name": "decision",
@@ -26,7 +31,22 @@
       "name": "status",
       "type": "enum",
       "description": "Status",
-      "values": ["proposed", "decided", "superseded"]
+      "values": ["proposed", "decided", "superseded", "deprecated"]
+    },
+    {
+      "name": "scope",
+      "type": "enum",
+      "description": "Scope (project or session hack)",
+      "values": ["project", "session"]
+    },
+    {
+      "name": "replaces",
+      "type": "ref",
+      "ref": {
+        "table": "decisions",
+        "target": "row"
+      },
+      "description": "Replaces"
     }
   ]
 }

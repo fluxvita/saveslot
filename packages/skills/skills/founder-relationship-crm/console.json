@@ -1,11 +1,11 @@
 {
   "name": {
     "en": "Founder Relationship CRM",
-    "zh-CN": "创业者人脉 CRM"
+    "zh-CN": "创业者人脉与融资 CRM"
   },
   "summary": {
-    "en": "Investors, partners and industry contacts in one place, with every opportunity, promise and introduction you have in play.",
-    "zh-CN": "投资人、合作伙伴和行业人脉放在一处，记住每个合作机会、答应过的事和引荐"
+    "en": "Investors, angels, partners and key hires in one desk: double opt-in warm intros, verbal soft circles separated from signed SAFEs and wired cash, data room signals and promised follow-ups.",
+    "zh-CN": "投资人、天使、战略伙伴与关键招聘一站式工作台：双同意暖引荐闭环、口头软承诺与已签字 SAFE/到账资金硬隔离、资料室审阅信号与承诺待办"
   },
   "category": "work",
   "tags": ["work"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "Founders, indie developers and solo business developers keeping up with investors, partners and peers.",
-      "zh-CN": "要同时维护投资人、合作伙伴和行业人脉的创业者、独立开发者与个人 BD"
+      "en": "Startup founders, indie builders and solo business developers raising a round and managing investors, warm intros, partners and key hires.",
+      "zh-CN": "正在推进融资、管理双同意暖引荐，并同步跟进投资人、战略伙伴与关键招聘的创业者和独立开发者"
     }
   ],
   "examples": [
     {
-      "en": "Met Amy from Northwind Ventures at the AI meetup. She invests in dev tools; I promised to send our deck by Friday.",
-      "zh-CN": "在 AI 聚会上认识了北风资本的 Amy，她投开发者工具，我答应周五前把 BP 发她"
+      "en": "Met Amy Lin from Northwind Ventures at the AI meetup. She leads Seed dev-tools ($500k-$1.5M); I promised to send our deck by Friday.",
+      "zh-CN": "在 AI 聚会认识了北风资本的 Amy Lin，她领投 Seed 开发者工具（单笔 50 万-150 万美金），我答应周五前发 BP。"
     },
     {
-      "en": "Who in my network could introduce me to someone at a payments company? Only use people I have recorded.",
-      "zh-CN": "我认识的人里，谁能帮我接触支付公司的人？只用我记过的关系"
+      "en": "How much is signed or wired versus verbally soft-circled, which double opt-in warm intros are stuck, and what overdue follow-ups are waiting on me?",
+      "zh-CN": "目前真正签字/到账多少钱、口头软承诺多少钱？哪些双同意暖引荐卡住了？有哪些超期跟进在我手里？"
     },
     {
-      "en": "Prepare my meeting with Ken this afternoon: what we discussed, what I owe him and what is still open.",
-      "zh-CN": "下午要见 Ken，帮我回顾之前谈过的事、我答应他的和还没解决的"
+      "en": "Who in my recorded network could introduce me to a Seed dev-tools fund, and which passed investors should stay on this month's investor update?",
+      "zh-CN": "我记录过的人脉里谁能帮我引荐 Seed 开发者工具基金？哪些曾 Pass 的投资人应该留在月度更新名单里？"
     }
   ]
 }

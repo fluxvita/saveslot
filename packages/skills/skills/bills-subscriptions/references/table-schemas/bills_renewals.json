@@ -1,87 +1,85 @@
 {
   "name": "bills_renewals",
   "kind": "base",
-  "description": "Bills & renewals. One row per subscription, trial, bill or card payment, with the next charge and the last day to act. One row per item; correct a row in place.",
+  "description": "One row per subscription, trial, bill or card payment, with next charge, personal share and last day to act.\n每项订阅、试用、账单或还款一行，带下次扣款、个人分摊与最晚处理日期。",
   "time": {
     "type": "none"
   },
-  "together": [["amount", "currency"]],
+  "together": [["amount", "my_share", "currency"]],
   "fields": [
-    {
-      "name": "name",
-      "type": "text",
-      "description": "Name",
-      "required": true
-    },
+    { "name": "name", "type": "text", "required": true, "description": "Name · 名称" },
     {
       "name": "type",
       "type": "enum",
-      "description": "Type",
-      "values": ["subscription", "trial", "bill", "card_payment", "insurance", "other"]
+      "values": ["subscription", "trial", "bill", "card_payment", "insurance", "other"],
+      "description": "Type · 类型"
     },
     {
       "name": "category",
-      "type": "text",
-      "description": "Category"
+      "type": "enum",
+      "values": [
+        "ai_tools",
+        "software",
+        "cloud_dev",
+        "streaming",
+        "music_reading",
+        "housing_utilities",
+        "telecom",
+        "insurance",
+        "finance_card",
+        "fitness_health",
+        "shopping",
+        "other"
+      ],
+      "description": "Category · 类别"
     },
     {
       "name": "amount",
       "type": "decimal",
-      "description": "Amount",
       "scale": 4,
-      "min": 0
+      "min": 0,
+      "description": "Amount (gross billed) · 账单金额"
     },
     {
-      "name": "currency",
-      "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "name": "my_share",
+      "type": "decimal",
+      "scale": 4,
+      "min": 0,
+      "description": "My share (if split) · 个人分摊"
     },
+    { "name": "currency", "type": "text", "description": "Currency (ISO 4217) · 币种" },
     {
       "name": "frequency",
       "type": "enum",
-      "description": "Frequency",
-      "values": ["weekly", "monthly", "quarterly", "yearly", "one_time", "other"]
+      "values": [
+        "weekly",
+        "biweekly",
+        "monthly",
+        "quarterly",
+        "semiannual",
+        "yearly",
+        "one_time",
+        "other"
+      ],
+      "description": "Frequency · 周期"
     },
-    {
-      "name": "next_payment",
-      "type": "date",
-      "description": "Next payment"
-    },
-    {
-      "name": "act_by",
-      "type": "date",
-      "description": "Act by"
-    },
-    {
-      "name": "auto_pay",
-      "type": "boolean",
-      "description": "Auto-pay"
-    },
+    { "name": "next_payment", "type": "date", "description": "Next payment · 下次付款" },
+    { "name": "act_by", "type": "date", "description": "Act by · 操作截止" },
+    { "name": "auto_pay", "type": "boolean", "description": "Auto-pay · 自动扣费" },
     {
       "name": "status",
       "type": "enum",
-      "description": "Status",
-      "values": ["active", "trial", "paused", "cancelled", "ended"]
+      "values": ["active", "trial", "paused", "cancelled", "ended"],
+      "description": "Status · 状态"
     },
     {
       "name": "to_do",
-      "type": "text",
-      "description": "To do"
+      "type": "enum",
+      "values": ["none", "cancel", "verify", "pay", "review"],
+      "description": "To do · 待办操作"
     },
-    {
-      "name": "payment_method",
-      "type": "text",
-      "description": "Payment method"
-    },
-    {
-      "name": "manage_link",
-      "type": "text",
-      "description": "Manage or cancel"
-    },
-    {
-      "name": "source",
-      "type": "text",
-      "description": "Source"
-    }
+    { "name": "payment_method", "type": "text", "description": "Payment method · 支付方式" },
+    { "name": "manage_link", "type": "text", "description": "Manage or cancel · 管理/取消入口" },
+    { "name": "source", "type": "text", "description": "Source · 依据" }
   ]
 }

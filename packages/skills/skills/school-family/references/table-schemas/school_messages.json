@@ -1,7 +1,7 @@
 {
   "name": "school_messages",
   "kind": "base",
-  "description": "School Messages. One row per notice received, with its original text. The latest is the row with the latest time.",
+  "description": "School Messages. One row per notice received, with original text and triage status. Zero foreign-key dependencies.",
   "time": {
     "type": "event",
     "field": "received"
@@ -21,12 +21,8 @@
     },
     {
       "name": "child",
-      "type": "ref",
-      "description": "Child",
-      "ref": {
-        "table": "children",
-        "target": "row"
-      }
+      "type": "text",
+      "description": "Child (name or All)"
     },
     {
       "name": "sender",
@@ -42,7 +38,7 @@
       "name": "review_status",
       "type": "enum",
       "description": "Review status",
-      "values": ["new", "sorted", "needs_review"]
+      "values": ["new", "sorted", "needs_review", "ignored_fluff"]
     },
     {
       "name": "source_link",
@@ -50,37 +46,9 @@
       "description": "Source link or file"
     },
     {
-      "name": "linked_plan",
-      "type": "ref",
-      "description": "Linked plan",
-      "ref": {
-        "table": "school_events",
-        "target": "row"
-      }
-    },
-    {
-      "name": "school",
-      "type": "ref",
-      "description": "School",
-      "ref": {
-        "table": "schools",
-        "target": "row"
-      }
-    },
-    {
-      "name": "source_channel",
-      "type": "text",
-      "description": "Source channel"
-    },
-    {
       "name": "summary",
       "type": "text",
       "description": "Summary"
-    },
-    {
-      "name": "attachment",
-      "type": "text",
-      "description": "Attachment reference"
     }
   ]
 }

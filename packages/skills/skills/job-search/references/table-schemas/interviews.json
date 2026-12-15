@@ -1,7 +1,7 @@
 {
   "name": "interviews",
   "kind": "base",
-  "description": "Interviews. One row per interview round. The latest is the row with the latest time.",
+  "description": "Interviews. Immutable event log with one row per interview round or take-home. Mark rescheduled rounds and insert a new row for the updated time; the latest is the row with the latest at timestamp.\n面试轮次：每轮面试或笔试一行，改期时保留原行标 rescheduled 并新建一行。",
   "time": {
     "type": "event",
     "field": "at"
@@ -10,13 +10,13 @@
     {
       "name": "at",
       "type": "zoned_datetime",
-      "description": "Date & time (00:00 if day only)",
-      "required": true
+      "required": true,
+      "description": "Date & time (00:00 if day only) · 时间"
     },
     {
       "name": "role",
       "type": "ref",
-      "description": "Role",
+      "description": "Role · 关联岗位",
       "ref": {
         "table": "job_applications",
         "target": "row"
@@ -25,38 +25,62 @@
     {
       "name": "round",
       "type": "text",
-      "description": "Round"
+      "description": "Round · 轮次名称"
+    },
+    {
+      "name": "round_type",
+      "type": "enum",
+      "values": [
+        "recruiter_screen",
+        "hiring_manager",
+        "technical",
+        "case_study",
+        "system_design",
+        "behavioral",
+        "take_home",
+        "panel_final",
+        "executive",
+        "other"
+      ],
+      "description": "Round type · 考察类型"
     },
     {
       "name": "format",
-      "type": "text",
-      "description": "Format"
+      "type": "enum",
+      "values": ["phone", "video", "onsite", "take_home", "async_video", "other"],
+      "description": "Format · 面试形式"
     },
     {
       "name": "interviewer",
       "type": "text",
-      "description": "Interviewer"
+      "description": "Interviewer · 面试官"
     },
     {
       "name": "status",
       "type": "enum",
-      "description": "Status",
-      "values": ["scheduled", "done", "cancelled", "no_show"]
+      "values": ["scheduled", "done", "cancelled", "no_show", "rescheduled"],
+      "description": "Status · 状态"
+    },
+    {
+      "name": "outcome",
+      "type": "enum",
+      "values": ["pending", "passed", "rejected", "mixed", "cancelled"],
+      "description": "Outcome · 本轮结果"
     },
     {
       "name": "questions",
       "type": "text",
-      "description": "Questions & notes"
+      "description": "Questions & notes · 考题与笔记"
     },
     {
       "name": "feedback",
       "type": "text",
-      "description": "Feedback"
+      "description": "Feedback · 复盘与反馈"
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source · 来源依据"
     }
   ]
 }

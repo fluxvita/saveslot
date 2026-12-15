@@ -1,87 +1,92 @@
 ---
 name: competitor-tracker
 description: >-
-  Records competitors, each change they make with the before and after and its source, and the
-  conclusions drawn from those changes. Use when the user mentions a competitor's launch, price or
-  positioning change, shares a competitor's page or announcement, or asks how competitors compare.
+  Tracks named competing products, battlecards (tier, pricing model, landmines, win/loss notes),
+  before-and-after changes with evidence, and strategic insights. Use to log or compare direct
+  rivals; skip macro industry trends, general topic research, or one-off product lookups.
 license: Apache-2.0
 ---
 
 # Competitor Tracker
 
-Three tables for keeping up with competitors: Competitors for what each product is today, Competitor
-changes for every launch, price change or repositioning with the before and after, and Competitive
-insights for what it means for you. Old prices and positions stay on record.
+Tracks competing products, live battlecards (tier, pricing model, landmines, win/loss notes),
+evidence-backed before-and-after changes, and strategic insights across three lean base tables
+plus an automatic radar. Built for PMs, founders, and product marketers monitoring direct rivals
+over months (skip macro industry trends or one-off product lookups).
 
-Who it is for: Product managers, founders and marketers who keep an eye on a handful of competing
-products.
+## Conversation style (read first)
+
+- **Silent compliance**: Apply verification, evidence, and archival rules quietly in the database.
+  Never lecture the user about table mechanics, field names, or edge cases they did not hit.
+- **Zero-friction capture**: If a message names a rival or move with enough to write, write it
+  immediately and share the `open` link. Ask only when a required fact is genuinely ambiguous —
+  never interrogate for optional columns.
+- **Conditional caveats only**: Mention scope boundaries (unverified rumors vs confirmed moves,
+  archived rivals in `changes_summary`, `draft`/`retired` insights, stale cards) only when the
+  user's actual data hits them.
 
 ## Start with the first useful record
 
-1. Look for an existing Slot made from this template before you create one: its `memory` table's
-   description names this Skill. A Slot made earlier may already hold the tables below; use them when
-   they fit, and ask which Slot only if more than one could be meant.
-2. If no Slot fits, create one with only the `memory` table from
-   [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
-   the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
-   it the person's time zone when you know it; ask where they are only when you do not.
-3. When the person already said something to record, make the table it needs from the references
-   below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
-   they want to record first.
+1. Reuse an existing Slot whose `memory` description names this Skill; ask only if multiple fit.
+2. Otherwise create a Slot with only [memory.json](references/table-schemas/memory.json). Replace
+   `<Skill URL>` with this `SKILL.md` address (or `competitor-tracker` if loaded locally without a
+   URL). Set the time zone when known (ask only if unknown).
+3. Create only the table needed right now (`competitors` first) and write the record in the same turn.
 
-## Tables
+## Tables (create progressively)
 
-Make a table when the person first needs it, not all at once. Take each one as written: its name,
-field names, types, units and time. Leave out fields the person does not need, and add a table or
-field only when they ask for one. Describe tables and fields in the person's language.
+Keep exact table names, field names, types, and enums; describe them in the user's language.
 
-- [Competitors](references/table-schemas/competitors.json): One row per competitor.
-- [Competitor changes](references/table-schemas/competitor_changes.json): One row per change, on the
-  day you found it; the day it happened may be unknown.
-- [Competitive insights](references/table-schemas/competitive_insights.json): One row per question
-  you analysed.
+- **Phase 1 (Day 1)**: [competitors.json](references/table-schemas/competitors.json) — one row per
+  competing product (live battlecard with `tier`, `status`, `pricing_model`, `landmine_questions`,
+  `win_loss_notes`, `last_verified`). Standalone with zero foreign-key dependencies.
+- **Phase 2 (first launch, price shift, rumor, or M&A)**:
+  [competitor_changes.json](references/table-schemas/competitor_changes.json) — immutable event log
+  on `found` date with `type`, `before`, `after`, `evidence`, and `verification`.
+- **Phase 2/3 (first strategic question or synthesis)**:
+  [competitive_insights.json](references/table-schemas/competitive_insights.json) — one row per
+  strategic thesis (`status`: `draft`, `holding`, `revised`, `retired`).
+- **Phase 3 (5+ changes or first radar summary)**: Read-only derived
+  [changes_summary.json](references/table-schemas/changes_summary.json) (`total_changes`,
+  `high_impact_changes`, `latest_found` by `type` and `verification`). Never write to it directly;
+  SaveSlot backfills existing rows automatically.
 
-## How to keep it
+## Core rules
 
-### Profile now, changes over time
+### Evidence, verification, and lifecycle
 
-Competitors holds what each product is now; Competitor changes holds what changed. When a price,
-plan or position changes, first add a change row with Before, After and the date, then update the
-profile. Never overwrite the old value without a change row.
+| Situation | Write rule |
+| :--- | :--- |
+| **Unverified rumor or disputed chatter** | Log in `competitor_changes` (`verification = 'unverified'` or `'disputed'`) with the thread/tip in `evidence`. **Never overwrite** `competitors.pricing`, `main_features`, `core_value`, or `status`, and do not advance `last_verified`. |
+| **Primary-confirmed change** | Log `competitor_changes` (`verification = 'confirmed'`, `before`, `after`, primary `evidence` such as official pricing page, changelog, release post, or dated screenshot) **first**, then update `competitors` and set `last_verified` to today. |
+| **Private buyer-call intel / discount** | Log unadvertised discounts, bundles, or roadmap promises in `competitor_changes` (`verification = 'single_source'`) and append the tactic to `competitors.win_loss_notes` rather than overwriting public list `pricing`. Merge duplicate reports of the same move into one row. |
+| **Acquired, pivoted, or shut-down rival** | Never delete the row (breaks `competitor_changes` refs and erases win/loss history). Log a `funding_ma` or `positioning` change row with `before`, `after`, and `evidence`, set `competitors.status` to `acquired`, `pivoted`, or `shut_down`, and refresh `last_verified`. |
+| **Blocked, paywalled, or failed check** | A 403, paywall, or failed page check is **not** "no change" — report the failure and leave `last_verified` untouched. |
+| **Deep feature matrix requested** | Add a separate `feature_comparison` table (one row per competitor and feature) instead of adding feature columns onto `competitors`. |
 
-### Every change has evidence
+### Freshness, pre-call checks, and summary scope
 
-Every change links to its evidence: the official page, changelog, pricing page, announcement or a
-dated screenshot. Rumors and second-hand reports stay Unverified until a primary source confirms
-them. Merge reports of the same change into one row.
+- **Freshness alerts**: Advance `last_verified` only on primary-source checks. Flag `active` rivals
+  with blank or >90-day `last_verified` as stale (recommend 30-day checks for `primary` deal rivals)
+  instead of presenting old pricing or feature gaps as current truth.
+- **Before buyer calls, comparisons, or reviews**: Re-read `competitors.pricing`,
+  `landmine_questions`, and `win_loss_notes` for relevant active rivals to surface hidden upgrade
+  gates (SSO tiers, seat minimums) and buyer objections; re-read `competitive_insights.evidence`
+  after confirmed high-impact moves so outdated `holding` theses are promptly `revised` or `retired`.
+- **Summary accuracy**: Keep `unverified`/`disputed` rumors separate from `confirmed` moves in
+  `changes_summary` (archived rivals' historical moves also remain unless filtered by
+  `competitors.status`); stale checks cover `status = 'active'` only (excluding `watching`,
+  `acquired`, `pivoted`, `shut_down`); active theses cover `holding`/`revised` only (excluding
+  `draft`/`retired`). Surface a caveat only when relevant rows exist.
 
-### Verify before you compare
+## Optional dashboard
 
-Set Last verified whenever a profile is checked against the product itself. A failed check is not
-“no change”. In comparisons, flag profiles not verified in the last 30 days instead of presenting
-them as current.
-
-### Add a feature matrix when needed
-
-Write insights from changes and profiles, with the evidence named, and keep facts apart from your
-judgment. When the user compares many features, add a Feature comparison table with one row per
-competitor and feature instead of adding columns to Competitors.
-
-## Guiding the person
-
-Speak the person's language, plainly, and keep each message short. These are the steps they take; do
-the obvious parts without asking.
-
-1. **Connect your Agent.** Add SaveSlot to the Agent you use, and give it access to this Slot.
-2. **Build the profiles.** Name the products you compete with. Your Agent fills each profile from
-   their website and pricing page, notes where every fact came from, and sets the date it was verified.
-3. **Record changes, then compare.** When a competitor launches something or changes its price, the
-   Agent adds a change with evidence before updating the profile. The Competitor radar shows recent
-   changes, stale profiles and open questions.
+When the user asks for a visual dashboard or overview page, read
+[artifact-blueprint.md](references/artifact-blueprint.md).
 
 ## What this template does not do
 
-- SaveSlot does not watch competitor websites by itself. Ongoing checks need an Agent that can
-  browse and run on a schedule.
-- Private plans, sales quotes and internal numbers are recorded only when you supply them, and stay
-  in this Slot.
+- Does not monitor competitor websites automatically; scheduled checks require an Agent with web
+  browsing and scheduling (otherwise ask for a check in chat).
+- Private quotes, sales call notes, and internal win/loss lessons are recorded only when shared and
+  stay in this Slot.

@@ -1,0 +1,22 @@
+{
+  "name": "monthly_shop_summary",
+  "kind": "derived",
+  "description": "Monthly active orders, units, custom requests, gross sales (items + buyer shipping), cash collected, platform fees, actual shipping cost, and net after fees & shipping by order month, channel, and currency. Excludes cancelled orders and before-material costs.",
+  "rule": {
+    "sql": "SELECT date_trunc('month', order_date::timestamp)::date AS month, channel, currency, count(*) FILTER (WHERE progress IS NULL OR progress <> 'cancelled') AS active_orders, sum(coalesce(qty, 1)) FILTER (WHERE progress IS NULL OR progress <> 'cancelled') AS units_ordered, count(*) FILTER (WHERE (progress IS NULL OR progress <> 'cancelled') AND custom_request IS NOT NULL) AS custom_orders, sum(coalesce(amount, 0) + coalesce(shipping_charged, 0)) FILTER (WHERE progress IS NULL OR progress <> 'cancelled') AS gross_sales, sum(CASE WHEN payment = 'refunded' THEN 0 WHEN payment = 'paid' THEN coalesce(amount_paid, coalesce(amount, 0) + coalesce(shipping_charged, 0)) ELSE coalesce(amount_paid, 0) END) FILTER (WHERE progress IS NULL OR progress <> 'cancelled') AS cash_collected, sum(coalesce(fees, 0)) FILTER (WHERE progress IS NULL OR progress <> 'cancelled') AS platform_fees, sum(coalesce(shipping_cost, 0)) FILTER (WHERE progress IS NULL OR progress <> 'cancelled') AS shipping_cost, sum(coalesce(amount, 0) + coalesce(shipping_charged, 0) - coalesce(fees, 0) - coalesce(shipping_cost, 0)) FILTER (WHERE progress IS NULL OR progress <> 'cancelled') AS net_after_fees FROM orders_and_custom_requests GROUP BY 1, 2, 3",
+    "time_dependency": "bucketed"
+  },
+  "fields": [
+    { "name": "month", "description": "Order month (first day)" },
+    { "name": "channel", "description": "Sales channel" },
+    { "name": "currency", "description": "Currency" },
+    { "name": "active_orders", "description": "Active orders" },
+    { "name": "units_ordered", "description": "Units ordered" },
+    { "name": "custom_orders", "description": "Custom orders" },
+    { "name": "gross_sales", "description": "Gross sales (items + buyer shipping)" },
+    { "name": "cash_collected", "description": "Cash collected" },
+    { "name": "platform_fees", "description": "Platform & payment fees" },
+    { "name": "shipping_cost", "description": "Actual shipping label cost" },
+    { "name": "net_after_fees", "description": "Net revenue after fees & shipping" }
+  ]
+}

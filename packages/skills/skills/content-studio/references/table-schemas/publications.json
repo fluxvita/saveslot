@@ -1,7 +1,7 @@
 {
   "name": "publications",
   "kind": "base",
-  "description": "Publications. One row per post on one platform, planned or published. A planned post has no published time yet. One row per item; correct a row in place.",
+  "description": "One row per post on one platform, planned or published. Planned posts leave published and metrics blank.\n每条内容在单个平台的一次发布一行；计划帖不填发布时间与播放数据。",
   "time": {
     "type": "none"
   },
@@ -9,54 +9,32 @@
     {
       "name": "content",
       "type": "ref",
-      "description": "Content",
-      "ref": {
-        "table": "content",
-        "target": "row"
-      }
+      "ref": { "table": "content", "target": "row" },
+      "description": "Content · 关联内容"
     },
     {
       "name": "platform",
-      "type": "text",
-      "description": "Platform",
-      "required": true
+      "type": "enum",
+      "required": true,
+      "values": [
+        "youtube",
+        "tiktok",
+        "instagram",
+        "x",
+        "linkedin",
+        "xiaohongshu",
+        "newsletter",
+        "podcast",
+        "other"
+      ],
+      "description": "Platform · 平台"
     },
-    {
-      "name": "platform_copy",
-      "type": "text",
-      "description": "Platform copy"
-    },
-    {
-      "name": "planned",
-      "type": "zoned_datetime",
-      "description": "Planned"
-    },
-    {
-      "name": "published",
-      "type": "zoned_datetime",
-      "description": "Published"
-    },
-    {
-      "name": "post_link",
-      "type": "text",
-      "description": "Post link"
-    },
-    {
-      "name": "views",
-      "type": "integer",
-      "description": "Views",
-      "min": 0
-    },
-    {
-      "name": "engagement",
-      "type": "integer",
-      "description": "Engagement",
-      "min": 0
-    },
-    {
-      "name": "stats_as_of",
-      "type": "date",
-      "description": "Stats as of"
-    }
+    { "name": "platform_copy", "type": "text", "description": "Platform copy · 平台文案" },
+    { "name": "planned", "type": "zoned_datetime", "description": "Planned · 计划发布" },
+    { "name": "published", "type": "zoned_datetime", "description": "Published · 实际发布" },
+    { "name": "post_link", "type": "text", "description": "Post link · 帖子链接" },
+    { "name": "views", "type": "integer", "min": 0, "description": "Views · 播放/阅读" },
+    { "name": "engagement", "type": "integer", "min": 0, "description": "Engagement · 互动" },
+    { "name": "stats_as_of", "type": "date", "description": "Stats as of · 数据截至" }
   ]
 }

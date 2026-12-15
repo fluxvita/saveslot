@@ -4,8 +4,8 @@
     "zh-CN": "项目记事"
   },
   "summary": {
-    "en": "Decisions, tasks and handoffs that every coding agent on the project reads before it starts.",
-    "zh-CN": "决定、任务、交接，项目上每个 Coding Agent 开工前都会先读。"
+    "en": "Shared memory across your coding agents: module-scoped architecture decisions, isolated session hacks, conflict-flagged tasks, structured handoffs and deploy/migration milestones.",
+    "zh-CN": "多 Coding Agent 共享外部记忆：按模块切片的架构决策、隔离临时 Hack、决策冲突自动标红任务、结构化分支交接与生产迁移里程碑"
   },
   "category": "work",
   "tags": ["work"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "Solo developers who switch between Claude Code, Codex and other local agents on the same project.",
-      "zh-CN": "在同一个项目上来回用 Claude Code、Codex 等本地 Agent 的独立开发者。"
+      "en": "Solo developers switching between Claude Code, Codex, Cursor and parallel worktrees on the same codebase without context rot or silent overwrites.",
+      "zh-CN": "在同一个代码库上来回切换 Claude Code、Codex、Cursor 或多 Worktree 的独立开发者，避免上下文腐化与交接踩旧坑"
     }
   ],
   "examples": [
     {
-      "en": "We decided to keep SQLite for now instead of moving to Postgres, because the data fits on one machine.",
-      "zh-CN": "先继续用 SQLite，不换 Postgres，数据一台机器放得下"
+      "en": "We decided to keep SQLite for now instead of moving to Postgres, because single-node latency is under 1ms.",
+      "zh-CN": "先继续用 SQLite，不换 Postgres，因为单节点延迟不到 1ms 且数据一台机器放得下"
     },
     {
-      "en": "Before you start: what is decided, what is open, and where did the last session stop?",
-      "zh-CN": "开工前看一下：哪些定了、还有哪些没做、上次做到哪"
+      "en": "Before you start on billing: show the module brief, active decisions, any uncleaned session hacks, and the latest billing handoff.",
+      "zh-CN": "开工 billing 模块前先看一下：模块概览、有效决策、有没有没清的临时 Hack，以及上次 billing 交接"
     },
     {
-      "en": "Write a handoff: the login fix is done, the export test still fails on CI.",
-      "zh-CN": "写个交接：登录的问题修好了，导出的测试在 CI 上还挂着"
+      "en": "Write a handoff on feat/billing-v2 @ a84c91f: invoice parser split is done, CSV export test still fails, and don't revert to regex.",
+      "zh-CN": "写个交接（分支 feat/billing-v2 @ a84c91f）：账单解析拆完了，CSV 导出测试还挂着，别改回正则解析"
     }
   ]
 }

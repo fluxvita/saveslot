@@ -1,0 +1,20 @@
+{
+  "name": "inventory_health",
+  "kind": "derived",
+  "description": "Live inventory count, capital tied up, listed value, sunk shipping/fees, and stale stock (>30d / >60d listed, >30d holding) by status and currency. Computed at read time.",
+  "rule": {
+    "sql": "SELECT status, currency, count(*) AS item_count, sum(coalesce(purchase_price, 0)) AS cost_tied_up, sum(coalesce(list_price, 0)) AS listed_value, sum(coalesce(fees, 0) + coalesce(shipping_cost, 0)) AS sunk_costs, count(*) FILTER (WHERE status = 'listed' AND coalesce(listed_on, bought_on) <= saveslot_today() - 30) AS stale_listed_30d, count(*) FILTER (WHERE status = 'listed' AND coalesce(listed_on, bought_on) <= saveslot_today() - 60) AS stale_listed_60d, count(*) FILTER (WHERE status = 'holding' AND bought_on <= saveslot_today() - 30) AS death_pile_30d FROM items GROUP BY 1, 2",
+    "time_dependency": "now"
+  },
+  "fields": [
+    { "name": "status", "description": "Item status" },
+    { "name": "currency", "description": "Currency" },
+    { "name": "item_count", "description": "Item count" },
+    { "name": "cost_tied_up", "description": "Purchase cost in this status" },
+    { "name": "listed_value", "description": "Total asking price" },
+    { "name": "sunk_costs", "description": "Fees and shipping spent" },
+    { "name": "stale_listed_30d", "description": "Listed items sitting >= 30 days" },
+    { "name": "stale_listed_60d", "description": "Listed items sitting >= 60 days" },
+    { "name": "death_pile_30d", "description": "Holding items unlisted >= 30 days" }
+  ]
+}

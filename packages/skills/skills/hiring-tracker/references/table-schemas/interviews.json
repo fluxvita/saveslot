@@ -1,7 +1,7 @@
 {
   "name": "interviews",
   "kind": "base",
-  "description": "Interviews. One row per interview round. The latest is the row with the latest time.",
+  "description": "Interviews. One row per interview round (or per panelist when scores are submitted separately). Never overwrite a rescheduled round: mark the original row rescheduled and add a new scheduled row.",
   "time": {
     "type": "event",
     "field": "at"
@@ -10,13 +10,13 @@
     {
       "name": "at",
       "type": "zoned_datetime",
-      "description": "Date & time (00:00 if day only)",
+      "description": "Interview date & time (00:00 if day only)",
       "required": true
     },
     {
       "name": "candidate",
       "type": "ref",
-      "description": "Candidate",
+      "description": "Candidate application",
       "ref": {
         "table": "candidates",
         "target": "row"
@@ -25,39 +25,47 @@
     {
       "name": "round",
       "type": "text",
-      "description": "Round"
+      "description": "Interview round name"
     },
     {
       "name": "format",
-      "type": "text",
-      "description": "Format"
+      "type": "enum",
+      "description": "Interview format",
+      "values": ["phone", "video", "onsite", "take_home", "work_trial", "reference", "other"]
     },
     {
       "name": "interviewer",
       "type": "text",
-      "description": "Interviewer"
+      "description": "Interviewer who led the round and authored feedback"
     },
     {
       "name": "status",
       "type": "enum",
-      "description": "Status",
-      "values": ["scheduled", "done", "cancelled", "no_show"]
+      "description": "Round status",
+      "values": ["scheduled", "done", "rescheduled", "cancelled", "no_show"]
+    },
+    {
+      "name": "scorecard_rating",
+      "type": "integer",
+      "description": "4-point forced-choice rating (1=Strong No, 2=No, 3=Yes, 4=Strong Yes)",
+      "min": 1,
+      "max": 4
     },
     {
       "name": "feedback",
       "type": "text",
-      "description": "Feedback"
+      "description": "Evidence-based, job-related interview feedback"
     },
     {
       "name": "decision",
       "type": "enum",
-      "description": "Decision",
+      "description": "Round recommendation",
       "values": ["advance", "hold", "reject", "hire"]
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Calendar note, debrief thread or reschedule reason"
     }
   ]
 }
