@@ -7,18 +7,23 @@
 //      descriptions or parameter descriptions);
 //   4. `slot_list_only` (baseline): static guidance of `instructions` removed, per-user slot list
 //      kept in the system prompt + full tool descriptions. Comparing (1) with (4) isolates the
-//      static guidance wording; comparing (4) with (2) isolates the slot list.
+//      static guidance wording; comparing (4) with (2) isolates the slot list;
+//   5. `tool_search`: no `instructions`, and no tools up front: the model searches the saveslot
+//      tools among common host tools by keywords and calls what it found
+//      (`unprompted-tool-search.ts`), as hosts that load tools on demand do.
 // Each of the four is run without and with `saveslot snippet` in the system prompt.
 
 import { TEXTS as CLI_TEXTS } from "../../packages/cli/src/texts.ts";
 import { INSTRUCTIONS } from "../../packages/server/src/mcp/texts.ts";
 import type { ProfileLanguage } from "./unprompted-schema.ts";
+import { DEFERRED_TOOLS } from "./unprompted-tool-search.ts";
 
 export const BASE_PRESENTATIONS = [
   "instructions_descriptions",
   "descriptions_only",
   "names_and_titles",
   "slot_list_only",
+  "tool_search",
 ] as const;
 
 export const SLOT_LIST_PLACEHOLDER = "{{SLOT_LIST}}";
@@ -119,6 +124,7 @@ export function stripSchemaDescriptions(schema: unknown): unknown {
 
 /** Formats the MCP tool list according to the presentation. */
 export function presentTools(tools: readonly McpToolDef[], base: BasePresentation): ModelToolDef[] {
+  if (base === "tool_search") return [...DEFERRED_TOOLS];
   if (base === "names_and_titles") {
     return tools.map((t) => ({
       name: t.name,
@@ -243,7 +249,7 @@ export function buildSystemPrompt(o: {
       parts.push(`## MCP server instructions (saveslot)\n${slotList}`);
     }
   }
-  // For `descriptions_only` and `names_and_titles`, no server instructions text is added to the
+  // For `descriptions_only`, `names_and_titles` and `tool_search`, no server instructions text is added to the
   // system prompt (not even a heading naming saveslot).
 
   return parts.join("\n\n");

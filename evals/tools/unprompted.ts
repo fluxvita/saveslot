@@ -18,7 +18,7 @@
 //                                  holdout only to accept a change (10-evals §14.5)
 //   --presentations <list>       Comma-separated subset of:
 //                                  instructions_descriptions, descriptions_only,
-//                                  names_and_titles, slot_list_only
+//                                  names_and_titles, slot_list_only, tool_search
 //   --snippet both|with|without  Run with and/or without saveslot snippet (default: both)
 //   --snippet-lang en|zh-CN|case Snippet language (default: en, matching 10-evals §2.2)
 //   --instructions-file <path>   Override static guidance in server instructions for A/B
@@ -59,6 +59,7 @@ import {
   type SnippetLangMode,
 } from "./unprompted-presentations.ts";
 import { loadProfiles, type UnpromptedProfile } from "./unprompted-schema.ts";
+import { deferredExecutor } from "./unprompted-tool-search.ts";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const DEFAULT_CASES_DIR = join(REPO, "evals", "unprompted");
@@ -347,7 +348,10 @@ export async function runUnpromptedEval(o: RunEvalOptions): Promise<RunEvalOutpu
               system,
               user: job.testCase.user,
               tools,
-              executor,
+              executor:
+                job.presentation.base === "tool_search"
+                  ? deferredExecutor(harness.serverInfo.tools, executor)
+                  : executor,
               maxTurns: o.maxTurns,
             }),
           );

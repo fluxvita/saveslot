@@ -200,9 +200,9 @@ describe("unprompted eval cases and schema validation", () => {
 });
 
 describe("presentations and system prompts", () => {
-  it("generates all 8 presentations (4 server presentations x with/without snippet)", () => {
+  it("generates all 10 presentations (5 server presentations x with/without snippet)", () => {
     const list = allPresentations();
-    expect(list).toHaveLength(8);
+    expect(list).toHaveLength(10);
     expect(list.map((p) => p.id)).toEqual([
       "instructions_descriptions+no_snippet",
       "instructions_descriptions+snippet",
@@ -212,6 +212,8 @@ describe("presentations and system prompts", () => {
       "names_and_titles+snippet",
       "slot_list_only+no_snippet",
       "slot_list_only+snippet",
+      "tool_search+no_snippet",
+      "tool_search+snippet",
     ]);
   });
 
