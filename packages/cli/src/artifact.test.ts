@@ -168,7 +168,7 @@ describe("saveslot artifact list", () => {
     expect(r.out).toContain("source_removed");
     expect(r.out).toContain("--cursor cur_abc.");
     // The title is the caller's: inside.
-    expect(r.out).toMatch(/<untrusted-data-[0-9a-f]{32}>[^\n]*Weekly weight/);
+    expect(r.out).toMatch(/<untrusted-data-[0-9a-f]{16}>[^\n]*Weekly weight/);
   });
 
   it("--json: the contract's result as it is", async () => {
