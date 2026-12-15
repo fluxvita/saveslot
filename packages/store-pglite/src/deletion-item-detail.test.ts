@@ -534,13 +534,15 @@ describe("a deletion item's detail: its own deletion only, who closed it, and wh
   it(
     "with recordReads (the server mode, PostgreSQL's default): an open one's detail is written to last_read at once; a closed one's leaves it",
     async () => {
-      // The store as the server mode's: a read's record written through `recordReads` (here the
-      // store's own write transaction), none kept in a buffer.
+      // The store as the server mode's: a read's record written through `recordReads`, none kept
+      // in a buffer. On PostgreSQL its own `recordReads`, counted; on PGlite, which has none, the
+      // store's write transaction in its place.
       const written: number[] = [];
+      const own = (s.store as TenantStore).recordReads?.bind(s.store);
       const server: TenantStore = Object.assign(Object.create(s.store) as TenantStore, {
         recordReads: <R>(fn: (tx: never) => Promise<R>) => {
           written.push(1);
-          return s.store.write(fn as never) as Promise<R>;
+          return (own !== undefined ? own(fn as never) : s.store.write(fn as never)) as Promise<R>;
         },
       });
       const lastRead = async (id: string) =>
