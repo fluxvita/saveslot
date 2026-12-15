@@ -758,6 +758,40 @@ describe("saveslot delete --source", () => {
     expect(JSON.parse(json.out)).toEqual(detail);
   });
 
+  it("deletion status: a place past its time says overdue, after when its next state was due", async () => {
+    const detail = {
+      id: DELETION,
+      type: "deletion",
+      status: "open",
+      slot: "health",
+      target: { slot: "health" },
+      opened_at: "2026-11-10T08:00:00.000Z",
+      opened_by: "u_1",
+      reason: "request",
+      item_ver: "iv_4KWKRM296X61WJ8V.50.0",
+      expires_at: "2026-11-11T08:00:00.000Z",
+      overdue: true,
+      totals: { sources: 1, rows: 2, derived: 0 },
+      states: [
+        {
+          place: "store",
+          state: "logically_deleted",
+          since: "2026-11-10T08:00:00.000Z",
+          due: "2026-11-11T08:00:00.000Z",
+          overdue: true,
+        },
+        { place: "backups", state: "retained", since: "2026-11-10T08:00:00.000Z", managed: false },
+      ],
+      decisions: [],
+    };
+    answers = [[200, detail]];
+    const r = await cli(["deletion", "status", DELETION]);
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(r.out.split("\n").filter((l) => /^ {4}store:/.test(l))).toEqual([
+      "    store: logically_deleted since 2026-11-10T08:00:00.000Z · next state due 2026-11-11T08:00:00.000Z · overdue",
+    ]);
+  });
+
   it("deletion status: an item that is no deletion is not found (4); a bad ID a usage error, nothing sent", async () => {
     answers = [[200, { id: DELETION, type: "conflict", status: "open" }]];
     const r = await cli(["deletion", "status", DELETION]);
