@@ -2,13 +2,14 @@
 # platform. See docs/zh-CN/spec/02-architecture.md §11.
 #
 #   pull request:      title, dco, forbidden-terms, secrets; `pnpm check` as three jobs on the
-#                      pinned Node (test:unit's run in two shards, see below); age-interop when the
+#                      pinned Node (test:unit's and test:prop's runs in two shards each, see below);
+#                      age-interop when the
 #                      request changes packages/cli/src/export-crypto*, pnpm-lock.yaml or this file;
 #                      test-postgres-connector-core when it changes packages/connector-core/,
 #                      packages/connector-ts/, the fixtures and config its run on PostgreSQL uses,
 #                      scripts/test-postgres.ts, package.json, pnpm-lock.yaml or this file.
-#                      All of them are the required checks of main (of test:unit, the job that
-#                      stands for both shards). Also changesets, not required yet: it
+#                      All of them are the required checks of main (of test:unit and test:prop, the
+#                      job that stands for both shards). Also changesets, not required yet: it
 #                      reads the description, and an edited description does not re-run it
 #                      (the jobs run on opened, synchronize and reopened), so it waits for that
 #                      to be settled before it is required.
@@ -28,10 +29,12 @@
 #
 # `pnpm check` runs as three jobs of the same scripts (check:static, test:unit, test:prop), each
 # with a timeout of its own, so one part running out of time does not take the others' results
-# with it. test:unit runs in two shards on runners of their own, and one job under its name passes
-# only when both did (`check-unit` below). Locally it stays one command. test:prop also runs the
-# few slow tests that are not property tests (`*.slow.test.ts`), so that test:unit, which every
-# pull request waits for, stays quick; the scheduled soak runs property tests only.
+# with it. test:unit and test:prop each run in two shards on runners of their own, and one job under
+# each name passes only when both of its shards did (`check-unit`, `check-prop` below). Locally each
+# stays one command. test:prop also runs the few slow tests that are not property tests
+# (`*.slow.test.ts`), so that test:unit, which every pull request waits for, stays quick; the
+# scheduled soak runs property tests only, each file in a process of its own within its time budget,
+# so it has no shards.
 #
 # A newer push to the same pull request, or to the same main line, cancels the run before it. A
 # nightly or by-hand run is never cancelled. Each job has a runner of its own, so the heavy jobs run
@@ -180,13 +183,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [static, prop]
+        part: [static]
         node: ${{ fromJSON(github.event_name == 'pull_request' && '["24.22.3"]' || '["24.22.3", "26.13.1"]') }}
         include:
           # check:static dates each translated document by its last commit (docs:translations),
           # which needs the whole history: a shallow clone dates every file to its one commit.
           - { part: static, script: "check:static", timeout: 15, depth: 0 }
-          - { part: prop, script: "test:prop", timeout: 25, depth: 1 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -225,6 +227,50 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
       - run: pnpm test:unit --shard=${{ matrix.shard }}/2
+
+  # test:prop in two shards, as test:unit, for the same reason: on a slower runner the whole of it
+  # came to its 25 minutes. Vitest's `--shard` splits the files by the hash of their path, so which
+  # shard a file is in does not change from run to run; one file can still take most of a shard
+  # (delete-log.prop.test.ts, the longest, takes most of its shard's time on its own).
+  check-prop-shard:
+    name: check-prop (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ${{ fromJSON(github.event_name == 'pull_request' && '["24.22.3"]' || '["24.22.3", "26.13.1"]') }}
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --silent ci:resources
+      - run: pnpm test:prop --shard=${{ matrix.shard }}/2
+
+  # The required check `check-prop (Node …)`, as `check-unit` below: it passes only when every
+  # shard of test:prop passed, a shard failed, cancelled (as at its timeout) or skipped failing it.
+  check-prop:
+    name: check-prop (Node ${{ matrix.node }})
+    needs: check-prop-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        node: ${{ fromJSON(github.event_name == 'pull_request' && '["24.22.3"]' || '["24.22.3", "26.13.1"]') }}
+    steps:
+      - env:
+          SHARDS: ${{ needs.check-prop-shard.result }}
+        run: |
+          echo "the shards of test:prop: $SHARDS"
+          [ "$SHARDS" = success ]
 
   # The required check `check-unit (Node …)`, under the name it had before the shards: it passes
   # only when every shard passed. It runs whatever the shards' outcome (`always()`), since a job
