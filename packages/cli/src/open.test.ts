@@ -149,6 +149,9 @@ describe("saveslot open", () => {
     ["a space in it", "http://127.0.0.1:1/a b"],
     ["a control character", "http://127.0.0.1:1/\u0007"],
     ["not a string", 7],
+    ["a scheme in capitals", "HTTP://127.0.0.1:1/a"],
+    ["a dot segment", "http://127.0.0.1:1/a/../b"],
+    ["a host the parser rewrites", "http://127.0.0.1.:1/a"],
   ])("an address that is not http or https (%s): nothing opened, exit 1", async (_, url) => {
     answer = (_, res) => json(res, 200, { url });
     const r = await cli(["open"]);
@@ -160,6 +163,7 @@ describe("saveslot open", () => {
     ["no leading slash", ["artifacts"]],
     ["another host", ["//evil.example/x"]],
     ["two paths", ["/a", "/b"]],
+    ["a lone surrogate", ["/a\uD800b"]],
   ])("usage (%s): exit 2, nothing asked", async (_, args) => {
     answer = (_, res) => json(res, 200, { url: ADDRESS });
     const r = await cli(["open", ...args]);

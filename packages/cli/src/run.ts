@@ -1166,17 +1166,25 @@ async function loginCommand(
  */
 export function viewerPath(given: string): string {
   if (!given.startsWith("/") || given.startsWith("//")) throw new UsageError(TEXTS.openPath);
-  return given.replace(/%(?![0-9A-Fa-f]{2})|[^A-Za-z0-9\-._~!$&'()*+,;=:@/%?]/gu, (c) =>
-    encodeURIComponent(c),
-  );
+  try {
+    return given.replace(/%(?![0-9A-Fa-f]{2})|[^A-Za-z0-9\-._~!$&'()*+,;=:@/%?]/gu, (c) =>
+      encodeURIComponent(c),
+    );
+  } catch {
+    // A lone surrogate (a Windows argument can hold one) has no UTF-8 to encode: URIError.
+    throw new UsageError(TEXTS.openPath);
+  }
 }
 
-/** The viewer's address as the service gave it: http or https, printable, nothing else. */
+/**
+ * The viewer's address as the service gave it: http or https, printable, and written as the URL
+ * parser writes it back (nothing it would rewrite, such as a scheme in capitals or a `..`).
+ */
 function viewerAddress(url: unknown): string {
   if (typeof url === "string" && /^[\x21-\x7e]+$/.test(url)) {
     try {
       const u = new URL(url);
-      if (u.protocol === "http:" || u.protocol === "https:") return url;
+      if ((u.protocol === "http:" || u.protocol === "https:") && u.href === url) return url;
     } catch {
       // Not a URL: refused below.
     }
