@@ -592,6 +592,44 @@ describe("artifacts", () => {
     expect(seen).toEqual([]);
   });
 
+  it.each([
+    ["a value with something after it", '{"a":1} x'],
+    ["two values", '{"a":1} {"b":2}'],
+    ["a comment", '{"a":1} // note'],
+    ["a block comment", '/* note */ {"a":1}'],
+    ["a cut value", '{"a":'],
+    ["nothing", ""],
+    ["a key and a value of the body's own", '1, "slot": "other"'],
+  ])("JsonText that is not exactly one JSON value (%s): refused, nothing sent", async (_, text) => {
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: new JsonText(text) }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
+  it("the body spliced is one JSON object, whatever space the text has around it", async () => {
+    const s = await sent(() =>
+      client.artifacts.create({ slot: "health", spec: new JsonText('\n  {"a": [1, 2]}  \n') }),
+    );
+    expect(JSON.parse(s.raw)).toEqual({ slot: "health", spec: { a: [1, 2] } });
+  });
+
+  it("a JsonText anywhere but the body's top level: refused, never written as {text: …}", async () => {
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: { inner: new JsonText("{}") } as never }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    await expect(
+      client.artifacts.create({
+        slot: "health",
+        spec: new JsonText("{}"),
+        note: [new JsonText("1")] as never,
+      }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
   it("an ID with a / or a ? in it stays one path segment", async () => {
     const s = await sent(() => client.artifacts.get({ artifact: "../slots?x=1" }));
     expect(s.url).toBe("/v1/artifacts/..%2Fslots%3Fx%3D1");

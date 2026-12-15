@@ -126,13 +126,28 @@ export class JsonText {
   }
 }
 
-/** The body as JSON text, its top-level `JsonText` values spliced in as written. */
+/** `v` as JSON, refusing a `JsonText` anywhere in it: only the body's top level takes one. */
+function plainJson(v: unknown): string {
+  return JSON.stringify(v, (_, x: unknown) => {
+    if (x instanceof JsonText) {
+      throw new ClientUsageError("a JsonText goes only as a value of the body's top level");
+    }
+    return x;
+  });
+}
+
+/**
+ * The body as JSON text, its top-level `JsonText` values spliced in as written. Each must be
+ * exactly one JSON value (`JSON.parse` takes it whole: nothing after it, no second value, no
+ * comment), so the body spliced is one JSON object as well.
+ */
 function bodyText(body: unknown): string {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    return JSON.stringify(body);
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return plainJson(body);
+  if (body instanceof JsonText) {
+    throw new ClientUsageError("a JsonText goes only as a value of the body's top level");
   }
   const entries = Object.entries(body);
-  if (!entries.some(([, v]) => v instanceof JsonText)) return JSON.stringify(body);
+  if (!entries.some(([, v]) => v instanceof JsonText)) return plainJson(body);
   const parts: string[] = [];
   for (const [k, v] of entries) {
     if (v === undefined) continue;
@@ -144,7 +159,7 @@ function bodyText(body: unknown): string {
       }
       parts.push(`${JSON.stringify(k)}:${v.text}`);
     } else {
-      parts.push(`${JSON.stringify(k)}:${JSON.stringify(v)}`);
+      parts.push(`${JSON.stringify(k)}:${plainJson(v)}`);
     }
   }
   return `{${parts.join(",")}}`;
