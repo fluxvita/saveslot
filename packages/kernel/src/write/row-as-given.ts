@@ -14,6 +14,7 @@ import type { OpRecord, RecordedItem } from "../judge/index.ts";
 import { givenByRecords, overlay } from "../judge/restate.ts";
 import { executedTouching } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { rawContentOf } from "../store/readable-content.ts";
 import { canonical } from "../time/index.ts";
 import { type PriorLog, priorDeletions } from "./deletion-row.ts";
 import { WriteError } from "./errors.ts";
@@ -177,21 +178,37 @@ async function listedByDeletion(
   own: readonly StoredEvent[],
   before: number | undefined,
 ): Promise<boolean> {
+  // The deletion events before the read first, by `log_events`' index on the type; then, by
+  // `log_content`'s key (`rawContentOf`), their blocks that list the row, filtered in the query (as
+  // `deletionChanges` reads them): one join of the two tables leaves the planner free to scan the
+  // whole content table where its statistics are stale. The bound is left out when there is none,
+  // and kept off the events' primary key when there is (`seq + 0`): with stale statistics the
+  // planner otherwise intersects the type's index with a scan of every event before the bound. No
+  // filter by slot: no index on the events holds it.
+  const deletions =
+    before === undefined
+      ? await tx.query<{ seq: unknown }>(
+          `SELECT seq FROM log_events WHERE type IN ('deletion.confirmed', 'deletion.cancelled')`,
+        )
+      : await tx.query<{ seq: unknown }>(
+          `SELECT seq FROM log_events WHERE type IN ('deletion.confirmed', 'deletion.cancelled') AND seq + 0 < $1`,
+          [before],
+        );
+  if (deletions.rows.length === 0) return false;
   const seqs = own.map((e) => e.header.seq as number);
   const r = await tx.query(
-    `SELECT 1 FROM log_events e JOIN log_content c ON c.seq = e.seq
-     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $3
-       AND c.body IS NOT NULL
-       AND (
-         (c.path = 'positions' AND EXISTS (
-           SELECT 1 FROM jsonb_array_elements(c.body::jsonb) q
-           WHERE (q ->> 'seq')::bigint = ANY($1)))
-         OR (c.path LIKE 'results/%/target'
-           AND COALESCE(c.body::jsonb ->> 'row', c.body::jsonb ->> 'entity') = $2)
-         OR (c.path LIKE 'restated/%' AND (c.body::jsonb ->> 'event')::bigint = ANY($1))
-       )
-     LIMIT 1`,
-    [seqs, id, before ?? Number.MAX_SAFE_INTEGER] as never,
+    `SELECT 1 FROM ${rawContentOf(
+      "$1",
+      `x.body IS NOT NULL AND (
+         (x.path = 'positions' AND EXISTS (
+           SELECT 1 FROM jsonb_array_elements(x.body::jsonb) q
+           WHERE (q ->> 'seq')::bigint = ANY($2)))
+         OR (x.path LIKE 'results/%/target'
+           AND COALESCE(x.body::jsonb ->> 'row', x.body::jsonb ->> 'entity') = $3)
+         OR (x.path LIKE 'restated/%' AND (x.body::jsonb ->> 'event')::bigint = ANY($2))
+       )`,
+    )} c LIMIT 1`,
+    [deletions.rows.map((x) => Number(x.seq)), seqs, id] as never,
   );
   return r.rows.length > 0;
 }

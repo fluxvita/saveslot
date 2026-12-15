@@ -139,7 +139,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       },
     },
     "write/row-as-given.ts": {
-      why: "whether any deletion's confirmation or cancellation before the read lists the row, to skip decoding the slot's deletions when none does (listedByDeletion): their `positions` (the `seq` of each entry), `results/<k>/target` (the row named) and the `event` of `restated/<k>`, never a value; a block a later deletion lists may be read, which only lets more rows through to the reading that hides it",
+      why: "whether any deletion's confirmation or cancellation before the read lists the row, to skip decoding the slot's deletions when none does (listedByDeletion): their `positions` (the `seq` of each entry), `results/<k>/target` (the row named) and the `event` of `restated/<k>`, never a value; looked up by `log_content`'s key for the deletion events `log_events` gives by type (rawContentOf), as deletionChanges reads them; a block a later deletion lists may be read, which only lets more rows through to the reading that hides it",
       readers: { listedByDeletion: 1 },
     },
     "apply/apply.ts": {
