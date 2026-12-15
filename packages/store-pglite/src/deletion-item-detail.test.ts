@@ -106,7 +106,9 @@ beforeEach(async () => {
     document: { slot: "home", base_version: null, timezone: "UTC", tables: [LUNCH, SNACK] },
   });
 }, T);
+// The case that looks into the read buffer keeps its reads in it; the others run as the backend does.
 afterEach(() => {
+  s.buffered(false);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -514,6 +516,7 @@ describe("a deletion item's detail: its own deletion only, who closed it, and wh
   it(
     "an open one's detail counts as reading its version; a closed one's does not",
     async () => {
+      s.buffered(true);
       const { binding } = await previewed();
       const receipt = await confirm(binding);
       readBufferOf(s.store).take();
@@ -524,6 +527,42 @@ describe("a deletion item's detail: its own deletion only, who closed it, and wh
       await resolve(s.store, ctx(), { id: receipt.deletion.id, decision: "cancel" }, { anchor });
       await detail(receipt.deletion.id);
       expect(readBufferOf(s.store).entries().at(-1)?.lastRead).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "with recordReads (the server mode, PostgreSQL's default): an open one's detail is written to last_read at once; a closed one's leaves it",
+    async () => {
+      // The store as the server mode's: a read's record written through `recordReads` (here the
+      // store's own write transaction), none kept in a buffer.
+      const written: number[] = [];
+      const server: TenantStore = Object.assign(Object.create(s.store) as TenantStore, {
+        recordReads: <R>(fn: (tx: never) => Promise<R>) => {
+          written.push(1);
+          return s.store.write(fn as never) as Promise<R>;
+        },
+      });
+      const lastRead = async (id: string) =>
+        (
+          await s.store.read((tx: ReadTx) =>
+            tx.query<{ op: string; restore_count: number }>(
+              "SELECT op, restore_count FROM last_read WHERE actor = $1 AND task = 'w' AND kind = 'item' AND target = $2",
+              [USER, id],
+            ),
+          )
+        ).rows.map((x) => ({ op: Number(x.op), restoreCount: x.restore_count }));
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      expect(await lastRead(receipt.deletion.id)).toEqual([]);
+      await pending(server, ctx(), { id: receipt.deletion.id });
+      expect(written).toHaveLength(1);
+      expect(readBufferOf(server).size).toBe(0);
+      expect(await lastRead(receipt.deletion.id)).toEqual([{ op: receipt.seq, restoreCount: 0 }]);
+      await resolve(s.store, ctx(), { id: receipt.deletion.id, decision: "cancel" }, { anchor });
+      await pending(server, ctx(), { id: receipt.deletion.id });
+      expect(written).toHaveLength(2);
+      expect(await lastRead(receipt.deletion.id)).toEqual([{ op: receipt.seq, restoreCount: 0 }]);
     },
     T,
   );
