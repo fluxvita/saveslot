@@ -192,10 +192,11 @@ function narrowBy(tool: ToolName, r: R, page: boolean): string[] {
           : ["slot", "kind", "from", "to", "limit"];
     case "artifact_catalog":
       return ["block_type"];
+    // Not limit: MCP does not take it for these two (05 §2).
     case "artifact_list":
-      return ["limit", "slot"];
+      return ["slot"];
     case "artifact_get":
-      return isObj(r["evaluation"]) ? ["evaluate", "limit"] : ["limit"];
+      return isObj(r["evaluation"]) ? ["evaluate"] : [];
     default:
       return [];
   }
@@ -236,16 +237,25 @@ function shortenGet(tool: ToolName, r: R, budget: number): R {
       ),
     },
   });
-  // The longest kept first, by halves, then one row at a time, until it fits.
+  // The query with the most rows kept is cut first, to the most of its first rows that fit with
+  // the others as they are (05 §3: "the first rows that fit"); none fit, it keeps none, and the
+  // next is cut.
   for (;;) {
-    const out = build();
-    if (within(tool, out, budget)) return out;
+    if (within(tool, build(), budget)) return build();
     const longest = queries.reduce<(typeof queries)[number] | undefined>(
       (m, x) => (x.keep > (m?.keep ?? 0) ? x : m),
       undefined,
     );
     if (longest === undefined) throw tooLarge(tool, r, false);
-    longest.keep = longest.keep > 8 ? Math.floor(longest.keep / 2) : longest.keep - 1;
+    let lo = 0;
+    let hi = longest.keep - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      longest.keep = mid;
+      if (within(tool, build(), budget)) lo = mid;
+      else hi = mid - 1;
+    }
+    longest.keep = lo;
   }
 }
 

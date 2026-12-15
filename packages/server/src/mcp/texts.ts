@@ -849,7 +849,7 @@ export const TOOL_TEXTS = {
       facts: [
         [
           {
-            text: "To redo it: artifact_get its Spec, then artifact_create.",
+            text: "To redo: artifact_get its Spec first, then artifact_create.",
             needs: ["artifact_get", "artifact_create"],
           },
         ],

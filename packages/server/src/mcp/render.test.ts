@@ -2373,7 +2373,7 @@ describe("the Artifact results (05 §6)", () => {
     ).toThrow(
       expect.objectContaining({
         code: "too_large",
-        detail: expect.objectContaining({ narrow_by: ["limit"] }),
+        detail: expect.objectContaining({ narrow_by: [] }),
       }),
     );
   });
@@ -2479,7 +2479,7 @@ describe("the Artifact results: what the first review found", () => {
       artifact: true,
     });
     expect(without).toMatch(
-      /\nThe current revisions of these boards query the tables or fields this change drops or renames: /,
+      /\nThe current revisions of these boards query the tables or fields this change drops or renames; tell the user they may need changing: /,
     );
     expect(without).not.toContain("artifact_get");
     expect(withIt).toContain("artifact_get (check: true)");

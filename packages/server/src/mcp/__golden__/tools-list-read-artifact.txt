@@ -768,7 +768,7 @@
   {
     "name": "artifact_delete",
     "title": "Delete a board or report made for this user",
-    "description": "Deletes an Artifact and all its revisions.\nUse for: deleting a board.\nEffect: Deletes the view and all its revisions at once; cannot be undone; the slot's data is untouched.\nPrecondition: the user has seen its name and agreed, or asked to delete it.\nReturns: what went, how many revisions.\nTo redo it: artifact_get its Spec, then artifact_create.",
+    "description": "Deletes an Artifact and all its revisions.\nUse for: deleting a board.\nEffect: Deletes the view and all its revisions at once; cannot be undone; the slot's data is untouched.\nPrecondition: the user has seen its name and agreed, or asked to delete it.\nReturns: what went, how many revisions.\nTo redo: artifact_get its Spec first, then artifact_create.",
     "inputSchema": {
       "type": "object",
       "properties": {

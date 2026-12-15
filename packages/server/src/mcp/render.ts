@@ -903,6 +903,8 @@ export interface RenderFor {
   readonly schema: boolean;
   /** It has `saveslot.delete` (`deletion_apply` is among its tools); unknown when not given. */
   readonly delete?: boolean;
+  /** It has `saveslot.artifact` (`artifact_get` is among its tools); unknown when not given. */
+  readonly artifact?: boolean;
 }
 
 /**
@@ -2732,7 +2734,13 @@ function schemaChangeItem(r: R, now: Date): Line[] {
  * whether writes in the earlier version are still taken and whether it loses data; then the
  * impact. This version computes no usage (`consumers`) and runs no trial.
  */
-function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[]): Line[] {
+function schemaChange(
+  r: R,
+  now: Date,
+  out: Line[],
+  omitted: readonly unknown[],
+  who?: RenderFor,
+): Line[] {
   const applied = r["outcome"] === "applied";
   const base = obj(r["document"])["base_version"];
   const from = int(base) !== undefined ? t`v${count(base)} → ` : [];
@@ -2752,7 +2760,12 @@ function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[])
       t`Not in effect; the slot stays as it is until the draft is confirmed. Tell the user the changes above in this reply and ask them; what they said before this draft is not agreement to it. Once they agree: pending_resolve ${idOf(obj(r["item"])["id"])} confirm (or reject).`,
     );
   }
-  out.push(...affectedArtifacts(r["affected_artifacts"], AFFECTED_BY_DRAFT));
+  out.push(
+    ...affectedArtifacts(
+      r["affected_artifacts"],
+      who?.artifact === false ? AFFECTED_BY_DRAFT_NO_TOOL : AFFECTED_BY_DRAFT,
+    ),
+  );
   const shortened =
     omitted.length > 0
       ? [t`The receipt was shortened to fit; the draft was submitted all the same.`]
@@ -2767,7 +2780,7 @@ function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[])
  * caller's own and are not repeated; a change of a kind this version does not make is shown as
  * written, inside the boundary. A draft changing an existing slot: `schemaChange`.
  */
-function schemaDraft(r: R, now: Date): Line[] {
+function schemaDraft(r: R, now: Date, who?: RenderFor): Line[] {
   const omitted = arr(r["omitted"]);
   const outcome = r["outcome"];
   // A new slot is version 1; a change to an existing slot compiles to a later one. Not told by its
@@ -2782,7 +2795,7 @@ function schemaDraft(r: R, now: Date): Line[] {
   if (r["replayed"] === true) {
     out.push(t`This is the receipt of an earlier identical request; nothing new was recorded.`);
   }
-  if (isChange) return schemaChange(r, now, out, omitted);
+  if (isChange) return schemaChange(r, now, out, omitted, who);
   out.push(
     t`Created · slot ${tableOf(r["slot"])} · schema v${count(r["sv"])} · draft ${idOf(r["draft"])}`,
   );
@@ -3171,6 +3184,9 @@ const AFFECTED_BY_DELETION = () =>
   t`These boards reference this slot; their content will not be deleted, and old revisions keep the original text; removing all revisions can only be done by deleting the board`;
 const AFFECTED_BY_DRAFT = () =>
   t`The current revisions of these boards query the tables or fields this change drops or renames; check each with artifact_get (check: true) and change it`;
+/** The same, for a credential without the Artifact tools: it names none of them. */
+const AFFECTED_BY_DRAFT_NO_TOOL = () =>
+  t`The current revisions of these boards query the tables or fields this change drops or renames; tell the user they may need changing`;
 
 /** The preview of a deletion (05 §6 `source_find` `deletion_preview`). */
 function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
@@ -3359,6 +3375,11 @@ function queryOutcome(name: string, x: unknown): Line[] {
   const q = obj(x);
   // The Spec's author named it: inside the boundary.
   const head = t`Query ${untrusted(name)}`;
+  // Not reached within the evaluation's time, or its slot gone (04-contract-types §10.4).
+  if (q["status"] === "skipped") return [t`${head}: not run: the evaluation's time ran out`];
+  if (q["status"] === "source_removed") {
+    return [t`${head}: not run: the slot it reads was removed`];
+  }
   if (q["status"] === "failed") {
     const e = obj(q["error"]);
     return [
@@ -3461,7 +3482,7 @@ function artifactWrite(r: R, now: Date): Line[] {
     out.push(t`This is the receipt of an earlier identical request; nothing new was recorded.`);
   }
   out.push(
-    t`Saved, revision ${count(r["rev"])} (revision token ${revTokenOf(a["rev_token"])}; the next change's base_rev)${a["link"] !== undefined ? t` · ${untrusted(String(a["link"]))}` : []}`,
+    t`Saved, revision ${count(r["rev"])} (revision token ${revTokenOf(a["rev_token"])}; the next change's base_rev)`,
     artifactLine(a),
     ...remindersOf(r, now),
   );
