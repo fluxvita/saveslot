@@ -2015,6 +2015,33 @@ describe("the clean-up of expired Artifact idempotency records (02-architecture 
   );
 
   it(
+    "the service's own use: it runs while the tenant has its bound of uses in flight",
+    async () => {
+      const e = await tenantOf(owner());
+      const failed: unknown[] = [];
+      const p = pool(60_000, {
+        now: () => EARLY,
+        admission: new TenantAdmission(1, { now: () => 0 }),
+        onRequestsCleanupFailed: (_t, err) => failed.push(err),
+      });
+      await p.use(e.id, (t) => put(t.store, [PAST]));
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      const busy = p.use(e.id, async () => held);
+      await p.cleanUpArtifactRequests(NOW);
+      release();
+      await busy;
+      // Not refused for the bound (requests_max would be reported): the expired record is gone.
+      expect(failed).toEqual([]);
+      expect(await p.use(e.id, (t) => left(t.store))).toEqual([]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
     "every hour in the tenants open, without opening a closed one or holding an idle one open",
     async () => {
       const open = await tenantOf(owner());
