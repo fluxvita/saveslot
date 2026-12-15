@@ -1,7 +1,7 @@
 // Direct-API runner for measuring unprompted saveslot reads and writes (docs/zh-CN/spec/10-evals.md).
 //
 // Calls a model API directly (no agent host in between) against the repository's real saveslot
-// MCP server and tool texts, across four server presentations (each with and without
+// MCP server and tool texts, across five server presentations (each with and without
 // `saveslot snippet`), and prints read and write measures per presentation.
 //
 // Usage:

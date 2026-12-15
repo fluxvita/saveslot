@@ -11,7 +11,8 @@
 //   5. `tool_search`: no `instructions`, and no tools up front: the model searches the saveslot
 //      tools among common host tools by keywords and calls what it found
 //      (`unprompted-tool-search.ts`), as hosts that load tools on demand do.
-// Each of the four is run without and with `saveslot snippet` in the system prompt.
+// Each of the five is run without and with `saveslot snippet` in the system prompt; the runner
+// runs the first four unless `tool_search` is named (10-evals §14.5).
 
 import { TEXTS as CLI_TEXTS } from "../../packages/cli/src/texts.ts";
 import { INSTRUCTIONS } from "../../packages/server/src/mcp/texts.ts";

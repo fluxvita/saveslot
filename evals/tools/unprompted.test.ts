@@ -251,7 +251,7 @@ describe("presentations and system prompts", () => {
     expect(JSON.stringify(fullTool.inputSchema)).toContain("Detail level");
   });
 
-  it("builds distinct requests across all four presentations and isolates static guidance vs slot list", () => {
+  it("builds distinct requests across all five presentations and isolates static guidance vs slot list", () => {
     const serverInstructions = [
       "saveslot is this user's long-term record.",
       "When to read: check saveslot.",
@@ -927,6 +927,17 @@ describe("CLI argument parsing", () => {
     const plain = parseCliArgs(["--model", "x"]);
     expect("error" in plain ? [] : plain.bases).not.toContain("tool_search");
     expect("error" in parseCliArgs(["--model", "x", "--presentations", "tool_search"])).toBe(true);
+    const sixTurns = parseCliArgs([
+      "--model",
+      "x",
+      "--presentations",
+      "tool_search",
+      "--max-turns",
+      "6",
+    ]);
+    expect("error" in sixTurns ? sixTurns.error : "").toMatch(
+      /^tool_search needs --max-turns 12 or more/,
+    );
     const searching = parseCliArgs([
       "--model",
       "x",
