@@ -247,3 +247,75 @@ describe("a deletion's replay of a revoke that was a no-op when written and take
     expect(caught).toMatchObject({ reason: "invalid" });
   });
 });
+
+describe("a deletion's replay of awaiting revokes it would put in effect, on a table referred to", () => {
+  // #10 (A) f2=a; #12 (B) f2=b; A's revokes after it await for `other_writer` (B's value). Deleting
+  // #12's f2 leaves A's own value only: each such revoke would take effect. Refused together.
+  const A = "ci_a";
+  const B = "ci_b";
+  const R: TableShape = { ...T, referable: true };
+  const gone = new Set([contributionKey(13, "f2")]);
+  const others = (confirms: number[]) => ({
+    confirms: new Set(confirms),
+    actorOf: new Map([
+      [10, A],
+      [12, B],
+      [20, A],
+      [30, A],
+    ]),
+    referenced: new Set<number>(),
+  });
+  const replayed = (records: readonly unknown[], confirms: number[]) => {
+    try {
+      replayDeletion(
+        R,
+        records as never,
+        gone,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        others(confirms) as never,
+      );
+    } catch (e) {
+      return e;
+    }
+    return undefined;
+  };
+
+  it("two on the row: both named, the second still awaiting after the first is held", () => {
+    // Were the first not held, the row would be revoked at #20 and #30 a no-op, not named.
+    const records = run(R, [
+      write(10, 9, { f2: "a" }),
+      write(12, 11, { f2: "b" }),
+      revoke(20, 13, { hold: true }),
+      revoke(30, 13, { hold: true }),
+    ]).state.records;
+    expect(records.map((r) => existence({ record: r } as never))).toEqual([
+      [],
+      [],
+      ["awaiting"],
+      ["awaiting"],
+    ]);
+    expect(replayed(records, [21, 31])).toMatchObject({
+      reason: "not_implemented",
+      detail: { kind: "revoke_awaiting_now_effective", op: 20, event: 21, events: [21, 31] },
+    });
+  });
+
+  it("one, then a revoke awaiting for its referrers: the revoke refusal stands, naming the first", () => {
+    // The later revoke's own refusal (`referenced_revoke_awaiting`) gives way to the earlier one.
+    const records = run(R, [
+      write(10, 9, { f2: "a" }),
+      write(12, 11, { f2: "b" }),
+      revoke(20, 13, { hold: true }),
+      revoke(30, 13, { referenced: true }),
+    ]).state.records;
+    expect(replayed(records, [21])).toMatchObject({
+      reason: "not_implemented",
+      detail: { kind: "revoke_awaiting_now_effective", op: 20, events: [21] },
+    });
+  });
+});
