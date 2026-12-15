@@ -530,7 +530,7 @@ The receipt also contains:
 
 When this content is handed to the agent through MCP it is a piece of text; step 1 and step 3 of chapter 2 each have one.
 
-A **suspected duplicate** is a special case: a schema can declare `duplicate_keys` for a table (in this ledger, "same day, same category, same amount"). It is judged only on **insert**, and compared only with rows that are not currently revoked; on a hit the write takes effect as usual and the status is still `saved`, and a "flagged" item is generated at the same time, listing the rows it collides with, so that a person can judge whether it was recorded twice. (In this version such an item is decided, `keep` or `revoke`, over HTTP and the CLI, not over MCP.)
+A **suspected duplicate** is a special case: a schema can declare `duplicate_keys` for a table (in this ledger, "same day, same category, same amount"). It is judged only on **insert**, and compared only with rows that are not currently revoked; on a hit the write takes effect as usual and the status is still `saved`, and a "flagged" item is generated at the same time, listing the rows it collides with, so that a person can judge whether it was recorded twice. Such an item is decided with `keep` or `revoke`.
 
 **Calling a feature the first version has not implemented** (a parameter, a value, an operation) always reports `not_in_this_version` and names the item. It is never quietly ignored.
 
