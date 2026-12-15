@@ -462,3 +462,122 @@ describe("options of the client", () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 });
+
+describe("artifacts", () => {
+  const AR = "ar_0123456789ABCDEF";
+  it("each operation's route, query string and body (05-surfaces §14)", async () => {
+    const r = async (call: () => Promise<unknown>) => {
+      const s = await sent(call);
+      return { method: s.method, url: s.url, body: s.body, key: s.headers["idempotency-key"] };
+    };
+    expect(await r(() => client.artifacts.catalog())).toEqual({
+      method: "GET",
+      url: "/v1/artifacts/catalog",
+      body: undefined,
+      key: undefined,
+    });
+    expect(await r(() => client.artifacts.catalog({ block_type: "kpi" }))).toMatchObject({
+      url: "/v1/artifacts/catalog?block_type=kpi",
+    });
+    expect(await r(() => client.artifacts.list({ slot: "health", limit: 5 }))).toMatchObject({
+      method: "GET",
+      url: "/v1/artifacts?slot=health&limit=5",
+    });
+    // Its parameters as `p.<name>`: a choice or a preset as it is, a range as from..to.
+    const got = await r(() =>
+      client.artifacts.get({
+        artifact: AR,
+        rev: 2,
+        evaluate: true,
+        params: {
+          unit: "kg & lb",
+          period: { preset: "last_30_days" },
+          range: { from: "2026-01-01", to: "2026-02-01" },
+        },
+      }),
+    );
+    expect(got.method).toBe("GET");
+    const url = new URL(got.url, "http://x");
+    expect(url.pathname).toBe(`/v1/artifacts/${AR}`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      rev: "2",
+      evaluate: "true",
+      "p.unit": "kg & lb",
+      "p.period": "last_30_days",
+      "p.range": "2026-01-01..2026-02-01",
+    });
+    expect(await r(() => client.artifacts.health({ artifact: AR }))).toMatchObject({
+      method: "GET",
+      url: `/v1/artifacts/${AR}/health`,
+    });
+    expect(
+      await r(() => client.artifacts.evaluate({ artifact: AR, if_none_match: "e1" })),
+    ).toMatchObject({
+      method: "POST",
+      url: `/v1/artifacts/${AR}/evaluate`,
+      body: { if_none_match: "e1" },
+    });
+    expect(
+      await r(() =>
+        client.artifacts.create({
+          slot: "health",
+          spec: { title: "t" },
+          note: "n",
+          idempotency_key: "k1",
+        }),
+      ),
+    ).toEqual({
+      method: "POST",
+      url: "/v1/artifacts",
+      body: { slot: "health", spec: { title: "t" }, note: "n" },
+      key: "k1",
+    });
+    expect(
+      await r(() => client.artifacts.update({ artifact: AR, base_rev: "3.0", spec: {} })),
+    ).toMatchObject({
+      method: "PATCH",
+      url: `/v1/artifacts/${AR}`,
+      body: { base_rev: "3.0", spec: {} },
+    });
+    expect(
+      await r(() => client.artifacts.restore({ artifact: AR, base_rev: "3.0", to_rev: 1 })),
+    ).toMatchObject({
+      method: "POST",
+      url: `/v1/artifacts/${AR}/restore`,
+      body: { base_rev: "3.0", to_rev: 1 },
+    });
+    expect(
+      await r(() =>
+        client.artifacts.delete({ artifact: AR, base_rev: "3.0", idempotency_key: "k2" }),
+      ),
+    ).toEqual({
+      method: "DELETE",
+      url: `/v1/artifacts/${AR}?base_rev=3.0`,
+      body: undefined,
+      key: "k2",
+    });
+  });
+
+  it("update, restore and delete take base_rev as given: required by their types, no default", () => {
+    // Type checks only (never called): leaving base_rev out does not compile.
+    const typed = (c: Client) => {
+      // @ts-expect-error base_rev is required
+      void c.artifacts.update({ artifact: AR, spec: {} });
+      // @ts-expect-error base_rev is required
+      void c.artifacts.restore({ artifact: AR, to_rev: 1 });
+      // @ts-expect-error base_rev is required
+      void c.artifacts.delete({ artifact: AR });
+    };
+    expect(typeof typed).toBe("function");
+  });
+
+  it("delete sends the base_rev it is given, and none of its own", async () => {
+    const s = await sent(() => client.artifacts.delete({ artifact: AR, base_rev: "7.2" }));
+    expect(new URL(s.url, "http://x").searchParams.getAll("base_rev")).toEqual(["7.2"]);
+  });
+
+  it("an ID with a / or a ? in it stays one path segment", async () => {
+    const s = await sent(() => client.artifacts.get({ artifact: "../slots?x=1" }));
+    expect(s.url).toBe("/v1/artifacts/..%2Fslots%3Fx%3D1");
+  });
+});
