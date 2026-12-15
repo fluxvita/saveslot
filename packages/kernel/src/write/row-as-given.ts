@@ -185,6 +185,11 @@ async function listedByDeletion(
   // and kept off the events' primary key when there is (`seq + 0`): with stale statistics the
   // planner otherwise intersects the type's index with a scan of every event before the bound. No
   // filter by slot: no index on the events holds it.
+  // The `restated/%` branch is kept though `positions` covers every row listed in the tests: a
+  // `deletion.cancelled` has no `positions`, and `results` leaves out an event or timeless row
+  // revoked before and after (09-event-format «Which to list»), so a cancellation's restatement of
+  // an item on such a row is the only block naming it. Left out, the row would be read as written;
+  // kept, at worst a row goes down the full reading.
   const deletions =
     before === undefined
       ? await tx.query<{ seq: unknown }>(
@@ -246,8 +251,9 @@ export async function readRowRecords(
   const first = own[0]?.header.seq;
   // No deletion confirmation or cancellation lists the row (a position in one of its events, a
   // result naming it, a restatement of one of its items): read as written, which is then as the log
-  // last gave it, with no deletion event read. Asked of the log in one query, so that a write to a
-  // row no deletion touched does not decode the slot's deletions.
+  // last gave it, with no deletion event read. Asked of the log by two keyed reads
+  // (`listedByDeletion`), so that a write to a row no deletion touched does not decode the slot's
+  // deletions.
   if (first === undefined || !(await listedByDeletion(tx, id, own, before))) {
     const records = decodeRecords(ctx, own);
     return { records, given: { records, touchedBy: [], rejudged: false } };
