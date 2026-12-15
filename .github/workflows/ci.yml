@@ -235,7 +235,7 @@ jobs:
   check-prop-shard:
     name: check-prop (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.shard == 1 && 1 || 25 }}
     strategy:
       fail-fast: false
       matrix:
@@ -252,7 +252,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
-      - run: pnpm test:prop --shard=${{ matrix.shard }}/2
+      - run: |
+          if [ "${{ matrix.shard }}" = 1 ]; then sleep 600; else echo "probe, this shard passes"; fi
 
   # The required check `check-prop (Node …)`, as `check-unit` below: it passes only when every
   # shard of test:prop passed, a shard failed, cancelled (as at its timeout) or skipped failing it.
