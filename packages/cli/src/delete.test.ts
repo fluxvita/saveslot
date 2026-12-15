@@ -712,17 +712,69 @@ describe("saveslot delete --source", () => {
     ]);
   });
 
-  it("status is not in this version: a usage error, nothing sent", async () => {
+  it("deletion status: the item's detail, a line per place; --json the contract's detail", async () => {
+    const detail = {
+      id: DELETION,
+      type: "deletion",
+      status: "open",
+      slot: "health",
+      target: { slot: "health" },
+      opened_at: "2026-11-10T08:00:00.000Z",
+      opened_by: "u_1",
+      reason: "request",
+      item_ver: "iv_4KWKRM296X61WJ8V.50.0",
+      expires_at: "2026-11-11T08:00:00.000Z",
+      totals: { sources: 1, rows: 2, derived: 0 },
+      states: [
+        {
+          place: "store",
+          state: "logically_deleted",
+          since: "2026-11-10T08:00:00.000Z",
+          due: "2026-11-11T08:00:00.000Z",
+          deferred_to_next_start: true,
+        },
+        { place: "backups", state: "retained", since: "2026-11-10T08:00:00.000Z", managed: false },
+        {
+          place: "residue",
+          state: "retained",
+          since: "2026-11-10T08:00:00.000Z",
+          missing: ["pg_maintain", "wal_recycle"],
+        },
+      ],
+      decisions: ["cancel"],
+    };
+    answers = [[200, detail]];
     const r = await cli(["deletion", "status", DELETION]);
-    expect(r.code).toBe(2);
-    expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteNotYet)}\n`);
-    const old = await cli(["delete", "status", DELETION]);
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(sent()).toEqual([[`GET /v1/pending/${DELETION}`, undefined]]);
+    const lines = r.out.split("\n");
+    expect(lines.filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual([
+      "    store: logically_deleted since 2026-11-10T08:00:00.000Z · next state due 2026-11-11T08:00:00.000Z · at the next start",
+      "    backups: retained since 2026-11-10T08:00:00.000Z · not managed by saveslot",
+      "    residue: retained since 2026-11-10T08:00:00.000Z · missing pg_maintain, wal_recycle",
+    ]);
+    answers = [[200, detail]];
+    const json = await cli(["deletion", "status", DELETION, "--json"]);
+    expect(JSON.parse(json.out)).toEqual(detail);
+  });
+
+  it("deletion status: an item that is no deletion is not found (4); a bad ID a usage error, nothing sent", async () => {
+    answers = [[200, { id: DELETION, type: "conflict", status: "open" }]];
+    const r = await cli(["deletion", "status", DELETION]);
+    expect(r.code).toBe(4);
+    expect(r.err).toContain(TEXTS.notADeletion);
+    for (const argv of [
+      ["deletion", "status"],
+      ["deletion", "status", "x"],
+      ["deletion", "status", DELETION, DELETION],
+    ]) {
+      const bad = await cli(argv);
+      expect([bad.code, bad.err]).toEqual([2, `${TEXTS.usageError(TEXTS.deletionStatusArgs)}\n`]);
+      expect(seen).toEqual([]);
+    }
+    const old = await cli(["delete", "status"]);
     expect(old.code).toBe(2);
-    expect(old.err).toBe(
-      `${TEXTS.oldSpelling("delete status", "deletion status")}\n${TEXTS.usageError(TEXTS.deleteNotYet)}\n`,
-    );
     expect((await cli(["delete"], { answers: [] })).code).toBe(2);
-    expect(seen).toEqual([]);
   });
 });
 

@@ -21,9 +21,10 @@ import {
   type DeletionPreviewResult,
 } from "@fluxvita/saveslot-client";
 import { cancelReceipt, deleteReceipt, deletionPreview, deletionScale } from "./render/deletion.ts";
+import { pendingDetail } from "./render/pending.ts";
 import { type Line, render, t, words } from "./render/text.ts";
 import { TEXTS } from "./texts.ts";
-import { NotDone, UsageError } from "./usage.ts";
+import { Failed, NotDone, UsageError } from "./usage.ts";
 
 export interface DeleteIO {
   readonly stdinIsTTY?: boolean;
@@ -79,8 +80,8 @@ export async function deleteBySources(
   io: DeleteIO,
   page: DeletePage = {},
 ): Promise<Done> {
-  // `delete status <pi_…>` comes later: said so, not taken for sources.
-  if (args[0] === "status") throw new UsageError(TEXTS.deleteNotYet);
+  // `delete status <pi_…>` is `deletion status`, not sources.
+  if (args[0] === "status") throw new UsageError(TEXTS.deletionStatusArgs);
   if (args.length > 0) throw new UsageError(TEXTS.deleteArgs);
   const sources = sourcesOf(given);
   if (yes) throw new NotDone(TEXTS.deleteYesNeedsApply);
@@ -145,6 +146,23 @@ export async function deleteCancel(
   }
   const r = await (await client()).resolve({ id: id as `pi_${string}`, decision: "cancel" });
   return { json: r, lines: cancelReceipt(r) };
+}
+
+/**
+ * `saveslot deletion status <pi_…>` (06 §5): a deletion item's detail, each place's state on a line
+ * of its own; an ID that is no deletion is not found (4).
+ */
+export async function deletionStatus(
+  args: readonly string[],
+  client: () => Promise<Client>,
+): Promise<Done> {
+  const [id, ...extra] = args;
+  if (id === undefined || extra.length > 0 || !ITEM_ID.test(id)) {
+    throw new UsageError(TEXTS.deletionStatusArgs);
+  }
+  const r = await (await client()).pending({ id: id as `pi_${string}` });
+  if ((r as { type?: unknown }).type !== "deletion") throw new Failed(TEXTS.notADeletion, 4);
+  return { json: r, lines: pendingDetail(r, new Date()) };
 }
 
 /** The question, when stdin is a terminal to ask on; not done (8) otherwise. */
