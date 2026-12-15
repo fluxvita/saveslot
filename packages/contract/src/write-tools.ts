@@ -18,7 +18,7 @@ export type WriteToolName = "record_write" | "record_undo" | "record_upsert";
  * to», 9.1); `task` and `idempotency_key` go with the call, not in the operation's parameters.
  */
 export const WRITE_TOOL_PARAMS: Readonly<Record<WriteToolName, readonly string[]>> = {
-  record_write: ["sv", "evidence", "ops", "premises", "idempotency_key", "task"],
+  record_write: ["sv", "evidence", "op_evidence", "ops", "premises", "idempotency_key", "task"],
   record_undo: [
     "table",
     "row",
@@ -93,6 +93,9 @@ export function refuseInOps(list: "ops", withheld: readonly string[]) {
       const at = levelIn((x as { evidence?: unknown }).evidence);
       if (at !== undefined) return `${list}/${i}/evidence/${at}/level`;
     }
+    // An op's own segments at the top (`op_evidence`): their `level` is not exposed either.
+    const own = levelIn(args["op_evidence"]);
+    if (own !== undefined) return `op_evidence/${own}/level`;
     return refuseLevel(args);
   };
 }
@@ -154,9 +157,72 @@ export function under(path: string, from: string, to: string): string | undefine
 
 /**
  * record_write's arguments as `write` takes them: each premise, at the top with the index of its
- * op, into that op's `premises`; `{op, clear: true}` as the op's `premises: []`.
+ * op, into that op's `premises`; `{op, clear: true}` as the op's `premises: []`. Each segment of
+ * `op_evidence`, at the top with the index of its op, into that op's own `evidence`, in order
+ * (05 §2: nested in `ops` it would be an array of objects within one).
  */
 export function writeOf(args: Args): WriteToolCall {
+  // Without op_evidence: the arguments as sent, to the premises.
+  if (args["op_evidence"] === undefined) return premisesOf(args);
+  const { op_evidence, ...others } = args;
+  const ownOf = op_evidence === undefined ? undefined : ownEvidenceOf(op_evidence, others["ops"]);
+  const withOwn =
+    ownOf === undefined || !Array.isArray(others["ops"])
+      ? others
+      : {
+          ...others,
+          ops: (others["ops"] as unknown[]).map((o, i) => {
+            const own = ownOf.byOp.get(i);
+            return own === undefined || o === null || typeof o !== "object" || Array.isArray(o)
+              ? o
+              : { ...o, evidence: own };
+          }),
+        };
+  const call = premisesOf(withOwn);
+  if (ownOf === undefined) return call;
+  const inner = call.paramOf;
+  return {
+    params: call.params,
+    paramOf: (p) => {
+      const m = /^ops\/(\d+)\/evidence(?:\/(\d+)(\/.*)?)?$/.exec(p);
+      if (m === null) return inner !== undefined ? inner(p) : p;
+      const top = ownOf.from.get(Number(m[1]));
+      const k = m[2] === undefined || top === undefined ? undefined : top[Number(m[2])];
+      return k === undefined ? "op_evidence" : `op_evidence/${k}${m[3] ?? ""}`;
+    },
+  };
+}
+
+/** `op_evidence` by op: each op's segments, and where each came from at the top. */
+function ownEvidenceOf(
+  list: unknown,
+  ops: unknown,
+): { byOp: Map<number, Record<string, unknown>[]>; from: Map<number, number[]> } {
+  if (!Array.isArray(list)) {
+    throw invalid("op_evidence is a list", { reason: "malformed", param: "op_evidence" });
+  }
+  const count = Array.isArray(ops) ? ops.length : 0;
+  const byOp = new Map<number, Record<string, unknown>[]>();
+  const from = new Map<number, number[]>();
+  for (const [k, x] of list.entries()) {
+    if (x === null || typeof x !== "object" || Array.isArray(x)) {
+      throw invalid("a segment is an object", { reason: "malformed", param: `op_evidence/${k}` });
+    }
+    const { op, ...segment } = x as Record<string, unknown>;
+    if (typeof op !== "number" || !Number.isInteger(op) || op < 0 || op >= count) {
+      throw invalid("op is the index of an op of this request", {
+        reason: "malformed",
+        param: `op_evidence/${k}/op`,
+      });
+    }
+    byOp.set(op, [...(byOp.get(op) ?? []), segment]);
+    from.set(op, [...(from.get(op) ?? []), k]);
+  }
+  return { byOp, from };
+}
+
+/** The premises of record_write's arguments, into their ops (`writeOf`). */
+function premisesOf(args: Args): WriteToolCall {
   const { premises, ops, ...rest } = args;
   if (premises === undefined || !Array.isArray(ops)) return { params: args };
   if (!Array.isArray(premises)) {

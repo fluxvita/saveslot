@@ -10,7 +10,7 @@
 
 > 本章讲完整设计，第一版不做的地方当场标出。操作名与参数名以 [`../spec/04-contract.md`](../spec/04-contract.md) 和 [`../spec/04-contract-types.md`](../spec/04-contract-types.md) 为准。
 >
-> 这一版经 MCP 接入时不收 `source_ref` 证据段，它经 HTTP 和 CLI 可用；op 自己的证据段写进请求的 `evidence`，由 op 的 `evidence_refs` 指明。
+> 这一版经 MCP 接入时不收 `source_ref` 证据段，它经 HTTP 和 CLI 可用；op 自己的证据段写在请求顶层的 `op_evidence` 里，每段带它所属 op 的下标。
 
 ## 1. 一次写入：Agent 填什么，saveslot 补什么
 

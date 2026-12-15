@@ -10,7 +10,7 @@ The first four sections are the main line, and reading them is enough to underst
 
 > This chapter describes the full design and marks on the spot what the first version does not do. Operation names and parameter names follow [`../spec/04-contract.md`](../spec/04-contract.md) and [`../spec/04-contract-types.md`](../spec/04-contract-types.md).
 >
-> Through MCP this version does not take `source_ref` evidence segments, which are available over HTTP and the CLI; an op's own evidence segments go in the request's `evidence`, named by the op's `evidence_refs`.
+> Through MCP this version does not take `source_ref` evidence segments, which are available over HTTP and the CLI; an op's own evidence segments go in `op_evidence` at the top of the request, each with the index of its op.
 
 ## 1. One write: what the agent fills in, what saveslot adds
 
