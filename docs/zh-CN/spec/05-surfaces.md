@@ -224,7 +224,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 - 工具描述讲这个工具本身，按第 9 节的固定几行：做什么、用于什么与不用于什么（`Use for` / `Not for`）、效果（`Effect:` 的固定措辞，如"当场生效，之后没有确认"）、返回什么。读工具之间"什么问题由哪个工具答"写成这个工具是做什么用的、邻近的工具接手什么，留在描述里：它是关于工具的事实；不给模型 `instructions` 的宿主也要靠它在几个读工具之间选。
 - 判别：说工具的句子（"……确认之前不生效"）放描述；叫模型怎么做的句子（"他同意后才提交"）放 `instructions`。两处不重复同一句话。
 - 不交出 `instructions` 的宿主，靠宿主文案（06-cli 3.4）与 skill 补上这些规矩：它们由同一处来源生成，带同样的编号规则。
-- **例外：生效后没有确认、或撤不回的工具，描述里带一行 `Precondition:`**（`slot_create`、`slot_change`、`deletion_apply`，写法见第 9 节）。对 `slot_create`，什么算用户同意，分两种情形：他明说要一个空 slot（没有表）时，这句话就是同意；他自己在界面里选了一个模板、并在选的地方看到了它的表时，这次选择就是同意。这两种直接建，建完告诉他建了什么。Agent 自己拟的草稿，自己挑的或从他的话里推断出的模板，只听他说了模板名而没给过他表的，都不在这两种里，仍然先给他看；改已有 slot（`slot_change`）照旧；模板的表被改过，就是草稿。理由：别的写工具漏了征求同意，改动还会作为事项等着；这几个漏了就直接生效（新 slot 编译通过即生效，自动生效的改动当场生效），或删掉之后 24 小时撤不回。不交出 `instructions`、也没有宿主文案的宿主上，它是唯一的闸。只写事实不够：对照配置下 5c、5e 只写事实时多数运行在用户同意前就提交了，保留行为要求时没有（各宿主的次数见 10-evals 第 15.2 节）。所以改措辞时它不能删、不能弱化，也不能换成只陈述事实；上面收窄的只是什么算他同意，要求本身还在。别的工具不照此例外办，除非同样满足：生效后没有确认这一步，或者生效后撤不回。它与 `instructions` 的 R3 有意重复，不受上面「两处不重复」约束。
+- **例外：生效后没有确认、或撤不回的工具，描述里带一行 `Precondition:`**（`slot_create`、`slot_change`、`deletion_apply`、`artifact_delete`，写法见第 9 节）。对 `slot_create`，什么算用户同意，分两种情形：他明说要一个空 slot（没有表）时，这句话就是同意；他自己在界面里选了一个模板、并在选的地方看到了它的表时，这次选择就是同意。这两种直接建，建完告诉他建了什么。Agent 自己拟的草稿，自己挑的或从他的话里推断出的模板，只听他说了模板名而没给过他表的，都不在这两种里，仍然先给他看；改已有 slot（`slot_change`）照旧；模板的表被改过，就是草稿。理由：别的写工具漏了征求同意，改动还会作为事项等着；这几个漏了就直接生效（新 slot 编译通过即生效，自动生效的改动当场生效），或删掉之后 24 小时撤不回。不交出 `instructions`、也没有宿主文案的宿主上，它是唯一的闸。只写事实不够：对照配置下 5c、5e 只写事实时多数运行在用户同意前就提交了，保留行为要求时没有（各宿主的次数见 10-evals 第 15.2 节）。所以改措辞时它不能删、不能弱化，也不能换成只陈述事实；上面收窄的只是什么算他同意，要求本身还在。别的工具不照此例外办，除非同样满足：生效后没有确认这一步，或者生效后撤不回。它与 `instructions` 的 R3 有意重复，不受上面「两处不重复」约束。
 
 残余风险是多调、误写，不是被劫持：适用条件写得太宽，Agent 会把用户随口一句话记下来。兜底是已有的机制（每次写入有源数据与留痕、可撤销、高影响写入进待确认）；过度写入有多少，由 eval 11 的误写率与负例触发率量出。
 
@@ -652,7 +652,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `deletion_apply` | false | true | true（同一 `dc_` 重发返回原回执） | false |
 | `artifact_blocks`、`artifact_list`、`artifact_get` | true | false | — | false |
 | `artifact_create` | false | false（只新增一个视图，不改任何已有的东西） | true（服务端幂等） | false |
-| `artifact_update` | false | true（换掉用户看到的视图；修订都保留、可以恢复） | true（服务端幂等） | false |
+| `artifact_update` | false | true（换掉用户看到的视图；之前的修订保留最近 100 个，可以恢复） | true（服务端幂等） | false |
 | `artifact_delete` | false | true | true | false |
 | `extraction_claim`、`extraction_submit`（后续） | false | true | true | false |
 
@@ -732,8 +732,10 @@ Returns: <要点>
   | no-confirm | 当场生效，之后没有确认这一步 | `slot_create` |
   | no-confirm-or-waits | 有的改动当场生效、之后没有确认（新增表与字段、说明、别名、放宽约束），其余（改名、删表）等用户决定，以回执为准 | `slot_change` |
   | for-good | 24 小时后永久删除；在那之前能用 `pending_resolve` 取消 | `deletion_apply` |
+  | view-save | 当场保存；不动 slot 里的数据；保留之前的修订（最近 100 个），用户可以恢复其中一个 | `artifact_create`、`artifact_update` |
+  | view-delete | 当场删除这个视图和它的全部修订；撤不回；不动 slot 里的数据 | `artifact_delete` |
 
-- **`Precondition:` 行**只在当场生效且之后没有确认、或撤不回的工具上出现，给不交出 `instructions` 的宿主留一道闸（下面「两道闸」）：`slot_create`、`slot_change`、`deletion_apply`。它写的是调用之前要成立的事，不改写成只陈述事实，也不能删、不能放宽。
+- **`Precondition:` 行**只在当场生效且之后没有确认、或撤不回的工具上出现，给不交出 `instructions` 的宿主留一道闸（下面「两道闸」）：`slot_create`、`slot_change`、`deletion_apply`、`artifact_delete`（当场删除，全部修订一并删掉，12-artifacts/04-lifecycle）。它写的是调用之前要成立的事，不改写成只陈述事实，也不能删、不能放宽。
 - **每个工具都带、计入预算的**：`task` 的隐私提示写在它的参数说明里（第 1 节）；读工具各用一句写明结果上限（第 3 节「结果预算」）。
 - **共用的形状只写全一处**：`evidence` 的各字段写在 `record_write` 的参数说明里，其他收证据的工具写"与 `record_write` 的 `evidence` 同形"。
 
@@ -765,7 +767,7 @@ Returns: <要点>
 | `artifact_list` | 列出给用户做的看板与报告（Artifact：数据始终最新的视图，每次查看时现查）。Use for：用户问有哪些看板，或要打开、修改某一个。Effect：read。Returns：ID、标题、slot、修订号、健康状态、链接（本机模式没有链接） |
 | `artifact_get` | 读一个 Artifact 的 Spec 与修订。Use for：修改之前取当前的 Spec 与修订标记；找出哪条查询、哪个区块失效。Effect：read。Returns：摘要、修订列表、Spec 的 JSON 原文（可原样改后交给 `artifact_update`）；`evaluate: true` 时附一次求值；`check: true` 时附失效的查询与区块及它们的 `path` |
 | `artifact_create` | 新建一个 Artifact，保存前按引用的 slot 校验并试跑每条查询。Use for：用户要一个会随数据更新的看板或报告。Not for：一次性的图或回答 → 直接回答。Effect：view-save（#667 第 4 节）。Returns：修订号与链接；不合格时每处错误的 `path` 与明细码。`{{查询.列}}` 显示时带单位 |
-| `artifact_update` | 修改一个 Artifact：整份替换或 JSON Patch，带 `base_rev`（修订标记）。Use for：用户要改已有的看板。Not for：另做一个 → `artifact_create`。Effect：view-save。修订都保留：用户在查看界面里或用 `saveslot artifact restore` 恢复旧修订，没有工具做这件事。Returns：新修订号与提醒。patch 可带 `test` 核对区块的 `id` |
+| `artifact_update` | 修改一个 Artifact：整份替换或 JSON Patch，带 `base_rev`（修订标记）。Use for：用户要改已有的看板。Not for：另做一个 → `artifact_create`。Effect：view-save。之前的修订保留最近 100 个：用户在查看界面里或用 `saveslot artifact restore` 恢复旧修订，没有工具做这件事。Returns：新修订号与提醒。patch 可带 `test` 核对区块的 `id` |
 | `artifact_delete` | 删除一个 Artifact 及其全部修订，不动 slot 里的数据。Use for：用户要删掉一个看板。Effect：view-delete。Precondition：用户要求删除这个视图，或看过它的名字并同意。删了撤不回，slot 里的数据不受影响；要能重建，先用 `artifact_get` 取它的 Spec，之后交给 `artifact_create`。Returns：删掉的 Artifact 与修订数 |
 
 **预算**：Artifact 六个工具的名字、描述与输入 schema 合计不超过 1,000 token（按 #404 的算法），计入 OAuth 默认（全部 scope）的口径，由测试守住（#667 第 8 节）。
