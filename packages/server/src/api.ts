@@ -471,7 +471,7 @@ export function isJson(req: IncomingMessage): boolean {
 /**
  * The body as a JSON object, read as it arrives, cut off past the limit. Its bytes are UTF-8: bytes
  * that are not well-formed UTF-8 are refused (`invalid_argument`, `malformed`), as a text header's
- * are, never turned into U+FFFD, so that what is stored is what was sent (05-surfaces §14). With
+ * are, never turned into U+FFFD, so that what is stored is what was sent (05-surfaces §13). With
  * `writeValues`, a JSON number among a write's values is kept with the text it has in the body
  * (04-contract §1 «值的编码»: on HTTP it is parsed from its original text, not through a double;
  * `writeNumbers`); every other number is a plain one, as without it.
