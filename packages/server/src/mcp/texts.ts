@@ -708,14 +708,14 @@ export const TOOL_TEXTS = {
     },
   },
   channel_list: {
-    title: "See the data sources this user has connected",
+    title: "Discover connectable data sources and list connected sources",
     description: {
-      what: ["Lists the data sources (channels) of the user's account."],
-      useFor: ["the user asks what sources they have connected"],
+      what: ["Lists this account's data sources."],
+      useFor: ["finding connectable sources or checking which are connected"],
       notFor: [{ when: "one source's tables", use: "channel_tables" }],
       effect: "read",
       returns: [
-        "each channel, whether connected, its last sync and if it failed, where to connect it; no records.",
+        "connection status, last sync and failures when available, and `connect_at` when an unconnected source has a link. Reads no records.",
       ],
     },
     params: {},
