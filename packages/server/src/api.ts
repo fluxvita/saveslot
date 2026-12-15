@@ -476,10 +476,12 @@ export function isJson(req: IncomingMessage): boolean {
 }
 
 /**
- * The body as a JSON object, read as it arrives, cut off past the limit. With `writeValues`, a JSON
- * number among a write's values is kept with the text it has in the body (04-contract §1 «值的编码»:
- * on HTTP it is parsed from its original text, not through a double; `writeNumbers`); every other
- * number is a plain one, as without it.
+ * The body as a JSON object, read as it arrives, cut off past the limit. Its bytes are UTF-8: bytes
+ * that are not well-formed UTF-8 are refused (`invalid_argument`, `malformed`), as a text header's
+ * are, never turned into U+FFFD, so that what is stored is what was sent (05-surfaces §13). With
+ * `writeValues`, a JSON number among a write's values is kept with the text it has in the body
+ * (04-contract §1 «值的编码»: on HTTP it is parsed from its original text, not through a double;
+ * `writeNumbers`); every other number is a plain one, as without it.
  */
 async function readBody(req: IncomingMessage, writeValues = false): Promise<Obj> {
   if (!isJson(req)) {
@@ -490,11 +492,18 @@ async function readBody(req: IncomingMessage, writeValues = false): Promise<Obj>
     );
   }
   const bytes = await readBytes(req);
+  let text: string;
+  try {
+    text = UTF8.decode(bytes);
+  } catch {
+    throw new ContractError("invalid_argument", "the body is not UTF-8", {
+      reason: "malformed",
+      param: "",
+    });
+  }
   let v: unknown;
   try {
-    v = writeValues
-      ? JSON.parse(bytes.toString("utf8"), keepNumberText)
-      : JSON.parse(bytes.toString("utf8"));
+    v = writeValues ? JSON.parse(text, keepNumberText) : JSON.parse(text);
   } catch {
     throw new ContractError("invalid_argument", "the body is not JSON", {
       reason: "malformed",

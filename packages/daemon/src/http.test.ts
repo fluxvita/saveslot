@@ -683,6 +683,37 @@ describe("HTTP's own", () => {
     expect(reads.reads.map((x) => x.task)).toContain(task);
   });
 
+  it("a body whose bytes are not well-formed UTF-8: invalid_argument (malformed), never taken as U+FFFD", async () => {
+    const valid = Buffer.from(
+      JSON.stringify({
+        sv: 1,
+        ops: [
+          { intent: "insert", table: "ledger.expenses", set: { date: "2026-11-18", note: "café" } },
+        ],
+      }),
+    );
+    const e = valid.indexOf(Buffer.from("é"));
+    const swap = (bytes: number[], drop: number) =>
+      Buffer.concat([valid.subarray(0, e), Buffer.from(bytes), valid.subarray(e + drop)]);
+    for (const bad of [
+      swap([0xc3], 2), // é cut in half: its first byte alone
+      swap([0xff], 2), // a byte that is never UTF-8
+      swap([0xc0, 0xa9], 2), // an overlong encoding
+    ]) {
+      const r = await http({ method: "POST", path: "/v1/writes", token: session, body: bad });
+      expect([r.status, err(r)["code"], err(r)["reason"], err(r)["message"]]).toEqual([
+        400,
+        "invalid_argument",
+        "malformed",
+        "the body is not UTF-8",
+      ]);
+    }
+    // The same body well formed: taken, its text as sent.
+    expect(
+      (await http({ method: "POST", path: "/v1/writes", token: session, body: valid })).status,
+    ).toBe(200);
+  });
+
   it("an idempotency key in Chinese: the same key again is a replay", async () => {
     const write = () =>
       http({

@@ -884,7 +884,7 @@ Iterate on the number of calls, parameter errors and token usage.
 
 ## 13. Basic conventions
 
-- The base path is `/v1`; request bodies and receipts are the contract's JSON shapes (contract-types), and errors are an `{error}` object plus a status code. `Content-Type: application/json`.
+- The base path is `/v1`; request bodies and receipts are the contract's JSON shapes (contract-types), and errors are an `{error}` object plus a status code. `Content-Type: application/json`. A request body's bytes are UTF-8: a body that is not well-formed UTF-8 (a byte that is never UTF-8, a sequence cut short, an overlong encoding) is refused with `invalid_argument` (`malformed`, `param` empty), never read with its bytes replaced by U+FFFD, so that what is kept, a Spec's text for one, is what was sent; the same as the two text headers below.
 - **The typical caller is a program with no Agent**: scripts, and connectors, which are programs that periodically move the data of an external system into saveslot. A connector is not part of saveslot; it writes through here as a connection and is bound by scope and slot range (the positioning document, "What saveslot handles, and what it does not"); when the same batch of records is synchronized repeatedly, it writes by external key (the contract 5.1).
 - **Request headers**:
 

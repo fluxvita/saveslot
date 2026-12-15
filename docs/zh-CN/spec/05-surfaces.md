@@ -883,7 +883,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 
 ## 13. 基本约定
 
-- 基础路径 `/v1`；请求体与回执是契约的 JSON 形状（contract-types），报错是 `{error}` 对象加状态码。`Content-Type: application/json`。
+- 基础路径 `/v1`；请求体与回执是契约的 JSON 形状（contract-types），报错是 `{error}` 对象加状态码。`Content-Type: application/json`。请求体的字节是 UTF-8：不是良构 UTF-8 的请求体（出现绝不会是 UTF-8 的字节、序列被截断、过长编码）报 `invalid_argument`（`malformed`，`param` 为空），绝不把这些字节替换成 U+FFFD 再读，这样存下的东西（比如 Spec 的原文）就是发来的那份；与下面两个文本请求头的做法相同。
 - **典型调用方是没有 Agent 的程序**：脚本，以及连接器——定时把某个外部系统的数据搬进 saveslot 的程序。连接器不是 saveslot 的一部分，以一个连接实例的身份经这里写入，受 scope 与 slot 范围约束（positioning「saveslot 管什么，不管什么」）；反复同步同一批记录时按来源键写入（contract 5.1）。
 - **请求头**：
 

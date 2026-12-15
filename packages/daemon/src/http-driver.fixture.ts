@@ -27,7 +27,8 @@ export function httpRequest(
     path: string;
     token?: string;
     headers?: Record<string, string>;
-    body?: string;
+    /** Text, sent as UTF-8; or bytes, sent as they are. */
+    body?: string | Uint8Array;
     socket?: string;
   },
 ): Promise<Reply> {
