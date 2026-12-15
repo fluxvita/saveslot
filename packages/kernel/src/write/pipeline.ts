@@ -1525,9 +1525,9 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
  * effect (event, target, index, status, and on a state table the interval) are the ones the source
  * table holds for it, as `apply` reads them (apply/row-items.ts). They are by construction; where
  * they are not, the row is not judged: `not_implemented` (`executed_deletion_on_row` where a
- * carried-out deletion touched it), which reading the row again does not lift. Every reading of
- * values in effect (a value, the next segment, a value under another write, a gap) is a function of
- * these items and their registrations.
+ * carried-out deletion touched it), which reading the row again does not lift. What is compared is
+ * that much: neither the items' content nor the "reverted" registrations, which the reading gives
+ * from the same blocks `apply` stored them from.
  */
 async function heldToSource(
   tx: ReadTx,
@@ -2888,12 +2888,13 @@ async function writeIn(
           },
         );
       }
-      // So is one, a write or a revoke, on a row read as written an operation of which a deletion's
-      // replay judged again, whatever the outcome of the deletions it missed: judging reads the
-      // state it saw, the current one where it finds no-ops, and the operations after its version
-      // from the records as written, not as re-judged. On a row judged on the pending deletions'
-      // replay the records are the replay's, and none stands otherwise. The deletions named are
-      // every one whose events list the row.
+      // So is one, a write or a revoke, on a row read as the log last gave it an operation of
+      // which a deletion's replay judged again (a status or an interval other than its own
+      // block's), whatever the outcome of the deletions it missed (07-scope-v1 §3.4, case (2)):
+      // judging reads the state it saw, the current one where it finds no-ops, and could answer
+      // otherwise than on the state it missed. On a row judged on the pending deletions' replay the
+      // records are the replay's, and none stands otherwise. The deletions named are every one
+      // whose events list the row.
       const listed = [
         ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
       ];
@@ -2901,7 +2902,7 @@ async function writeIn(
         listed.length > 0 &&
         (work.rejudged ?? (await rejudgedOnRow(tx, id, work.state.records)))
       ) {
-        // Read as written because a deletion already carried out touched it: that kind.
+        // Read as given because a deletion already carried out touched it: that kind.
         const executed = await executedTouching(
           tx,
           work.events.map((e) => e.header.seq as number),

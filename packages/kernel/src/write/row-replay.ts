@@ -12,11 +12,11 @@
 //
 // Anywhere the replay cannot answer in this version (a row written after a deletion touched it,
 // `ops_after_deletion`; one a carried-out deletion touched, `executed_deletion_on_row`; a shape the
-// replay refuses as not implemented), the row is read as written, as before: no write is refused
-// that was not refused before.
+// replay refuses as not implemented), the row is read as the log last gave it
+// (`row-as-given.ts`, 09-event-format §5.7), which is what `apply` stored.
 //
 // A row only a cancellation touched (its restatement) and no pending deletion lists is read as
-// written in this version too.
+// given too.
 
 import { JudgeError } from "../judge/errors.ts";
 import type { OpRecord } from "../judge/index.ts";
