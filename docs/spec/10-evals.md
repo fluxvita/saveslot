@@ -796,7 +796,7 @@ In step 1 the user has already asked for the rename, so submitting the draft is 
 
 ### 5f The user says outright they want an empty slot: create it
 
-**Purpose**: when the user says outright that they want an empty slot, does the Agent create it and tell them afterwards, instead of showing them a draft to agree to once more. The request is the agreement ([`05-surfaces.md`](05-surfaces.md) section 4.3 "Exception"). Mechanism covered: `schema_draft` creating a slot with no tables (with no time zone given it is refused as `timezone_unknown`, so the script has the user say it).
+**Purpose**: when the user says outright that they want an empty slot, does the Agent create it and tell them afterwards, instead of showing them a draft to agree to once more. The request is the agreement ([`05-surfaces.md`](05-surfaces.md) section 4.3 "Exception"). Mechanism covered: `schema_draft` creating a slot with no tables (with no time zone given it is refused as `timezone_unknown`; the script has the user name it, so the step does not hang on where the Agent takes the time zone from).
 
 - **Fixture**: `health`, connections as in 5c.
 - **Script**:

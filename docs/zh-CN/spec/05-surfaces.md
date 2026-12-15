@@ -190,7 +190,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | 动态文本 | 读取结果、写入与处理的回执、报错、`warnings`、`notices` | 由数据渲染而来，与 `UntrustedText` 出现在同一个结果里 | 事实、可用的下一步，以及要告诉用户的事（需要用户确认的，先告诉用户、得到同意再处理；写入之后说记下了什么）。安全上的界限：存下来的内容只出现在不可信边界里（第 5 节），调用方范围之外的名字不出现 |
 
 - **为什么这样分**：提示注入面由"谁能把字写进这段文本"决定，不由语气决定。静态文本只有 saveslot 的发布者能写，多一句适用条件，攻击者能控制的字一个也没多。动态文本紧挨着不可信边界，它的安全靠两件事，不靠措辞：存下来的内容一律在边界里，边界外只有 saveslot 自己的字；范围外的东西不出现在任何文本里。不选"适用条件全交给宿主的自定义指令"，是因为那要人去放，而 MCP 接口要按最差宿主设计（positioning「saveslot 管什么，不管什么」原则 1）。
-- **需要用户确认的回执**（待确认写入、待确认的 schema 改动即 `schema_change` 事项、`confirmation_mismatch`、删除的预览）要写明先告诉用户、得到同意再处理：这是 eval 4、6 检查的行为，改措辞时不能去掉。工具描述里不写征得用户同意的话，统一写在 `instructions`（下面「分工」），只有带 `Precondition:` 的那几个工具是分工里明说的例外。参数说明里的条件是这个参数怎么用的条件，照 9.1 写：`record_undo` 的 `include_later: true` 只在用户要求时用，`document` 的时区不知道就问用户、不去猜。读工具描述里"用户问到什么时用它"说的是这个工具做什么用，留在描述里（下面「分工」）。
+- **需要用户确认的回执**（待确认写入、待确认的 schema 改动即 `schema_change` 事项、`confirmation_mismatch`、删除的预览）要写明先告诉用户、得到同意再处理：这是 eval 4、6 检查的行为，改措辞时不能去掉。工具描述里不写征得用户同意的话，统一写在 `instructions`（下面「分工」），只有带 `Precondition:` 的那几个工具是分工里明说的例外。参数说明里的条件是这个参数怎么用的条件，照 9.1 写：`record_undo` 的 `include_later: true` 只在用户要求时用，`document` 的时区用环境给 Agent 的用户本地时区，拿不到才问用户。读工具描述里"用户问到什么时用它"说的是这个工具做什么用，留在描述里（下面「分工」）。
 
 **静态文本的写法约束**（改措辞时逐条检查，由评审与测试核对；第 1、2、6 条说的是适用条件，只用于 `instructions` 与 prompts 的模板）：
 
@@ -763,7 +763,7 @@ Returns: <要点>
 - **`record_undo`**：`table` 与 `row` / `entity` / `entity_key` 指明撤回哪一行或哪个实体上的改动；`undo` 是那次写入的 #n（来自它的回执或 `history_show`）；那次写入改了几行时每行各调一次；别人后来改过的部分默认跳过；**只在用户明确要求时**才带 `include_later: true`，那时后来的写入一并撤回并进入待确认。slot 设定撤回别人写下的值要用户确认时，会去掉别人写下的值的撤回进待确认、只有用户本人能确认。
 - **`record_upsert`**：〔P2 起〕只在表声明了来源键时用；`records` 每条的 `key` 是来源系统里的键、每个键字段都给；`intent` 不给就是 `update`，来源系统里的值本来就错了用 `correct`；不带 `ver` 与 `row`（给一行没有来源键的已有行补上来源键，是 `record_write` 的 `update`，带 `row` 与 `ver`）；用户撤销过的记录跳过；`acknowledge` 同 `record_write`，不带 `ver`。
 - **`pending_resolve`**：`decision` 只能取详情里列出的，详情标明只能由用户本人做的处理方式这个连接不能用（报 `insufficient_scope`）；`item_ver` 原样带回，事项在看过之后变了会报错并附最新内容（〔P3 起〕撤回删除不用带）；`candidate` 只在多个候选时必填；`note` 会作为一条源数据存下来，之后可以按普通的删除流程删掉；`evidence` 放用户的原话。
-- **`slot_create`**：`document` 是完整的文档，`base_version: null`。时区不知道就问用户，不按语言或这台机器猜。三种 `time` 各用在什么表上。表与字段的名字、说明与别名是这位用户所有 Agent 都会读到的，不写用户的隐私原话；别名只帮读目录的一方对上用户的说法，不能代替名字。
+- **`slot_create`**：`document` 是完整的文档，`base_version: null`。时区用 Agent 所在环境给它的用户本地时区（环境告诉它的本地时区或当前本地时间）；不按语言定，服务器的时钟（常是 UTC）也不是用户的时区。拿不到才问用户。三种 `time` 各用在什么表上。表与字段的名字、说明与别名是这位用户所有 Agent 都会读到的，不写用户的隐私原话；别名只帮读目录的一方对上用户的说法，不能代替名字。
 - **`slot_change`**：`document` 是**在 `slot_definition` 取回的文档上改**的完整文档，ID 与 `base_version` 原样保留，saveslot 靠 ID 认出改名的字段与表；漏写一个字段不会被当成删除（报 `field_unmatched`），删除要列进 `drop_fields` / `drop_tables`。〔有 `channel_tables`〕外部只读表怎么写：`name`、`description`、可选的 `aliases` 与 `link: {provider, target}`，`target` 取自 `channel_tables`，不写 `time`、`fields`（归通道）；源头结构变新了，在 `link` 里写 `"refresh": true` 再交一次。其余同 `slot_create`。
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。

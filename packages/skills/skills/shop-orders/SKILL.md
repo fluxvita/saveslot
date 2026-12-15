@@ -22,7 +22,8 @@ Who it is for: Sellers taking orders through Instagram, WhatsApp, WeChat and oth
 2. If no Slot fits, create one with only the `memory` table from
    [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
    the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
-   it the person's time zone when you know it; ask where they are only when you do not.
+   it the person's local time zone as your environment gives it; ask where they are only when you
+   have none (not from their language; a server's clock alone is not where they are).
 3. When the person already said something to record, make the table it needs from the references
    below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
    they want to record first.

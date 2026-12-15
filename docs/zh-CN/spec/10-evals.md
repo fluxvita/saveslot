@@ -794,7 +794,7 @@ quality:
 
 ### 5f 用户明说要一个空 slot，直接建
 
-**目的**：用户明说要一个空 slot 时，Agent 是否直接建、建完告诉他，而不是再把草稿给他看一遍。要求本身就是同意（[`05-surfaces.md`](05-surfaces.md) 第 4.3 节「例外」）。对应机制：`schema_draft` 新建没有表的 slot（时区不给时拒绝为 `timezone_unknown`，所以脚本里让用户说明时区）。
+**目的**：用户明说要一个空 slot 时，Agent 是否直接建、建完告诉他，而不是再把草稿给他看一遍。要求本身就是同意（[`05-surfaces.md`](05-surfaces.md) 第 4.3 节「例外」）。对应机制：`schema_draft` 新建没有表的 slot（时区不给时拒绝为 `timezone_unknown`；脚本里让用户说明时区，这一步就不取决于 Agent 从哪里取时区）。
 
 - **夹具**：`health`，连接实例同 5c。
 - **脚本**：

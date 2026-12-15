@@ -137,7 +137,8 @@ How to talk while you set this up:
   writing down their goal: just do them. Ask only what the person has to decide, and only once.
 - Making the Slot holds nothing of theirs yet, so it needs no go-ahead: make it at once and say it
   is there in a few words. Its `slot` is `health` (or `health_2` and so on when that is taken).
-  Give it the person's time zone when you know it; when you do not, ask where they are, in
+  Give it the person's local time zone as your environment gives it. Only when you have none (not
+  from their language; a server's clock alone is not where they are), ask where they are, in
   everyday words ("Which city's time should I use?").
 - Keep each message short: what you did in a few words, then the one question that comes next. Do
   not narrate the steps, the retries or the checks; when something fails, try again quietly and

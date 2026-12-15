@@ -20,8 +20,9 @@ caregiver's language, use everyday words, and keep each reply short.
 2. If no Slot fits, create one with only the `memory` table from
    [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
    the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Use `baby_care` as the Slot's
-   identifier when available. Give it the caregiver's time zone when you know it; ask where they
-   are only when you do not.
+   identifier when available. Give it the caregiver's local time zone as your environment gives it; ask
+   where they are only when you have none (not from their language; a server's clock alone is not
+   where they are).
 3. When the caregiver already described an event, make the table it needs and record it in this
    turn. For example, “刚喝了 120 mL 奶” is a feeding of 120 mL at the time of the message.
    Milk type and the feeding method can stay empty unless the caregiver said them. Give the
