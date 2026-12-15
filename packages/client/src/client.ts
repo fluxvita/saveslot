@@ -167,6 +167,16 @@ export interface Client {
   deletionPreview(p: DeletionPreviewParams): Promise<DeletionPreviewResult>;
   /** Confirms what a `dc_` handle binds (04-contract «delete»): its receipt (202). */
   delete(p: DeleteParams): Promise<DeleteResult>;
+  /** The web viewer (13-web-viewer): its address, for `saveslot open` (05-surfaces §15). */
+  readonly web: {
+    /**
+     * `POST /v1/web/open`: the viewer's address for `path`; in local mode with a one-time code
+     * after `#`, valid until `expires_at`. The user session's only.
+     */
+    open(p?: {
+      readonly path?: string;
+    }): Promise<{ readonly url: string; readonly expires_at?: string }>;
+  };
   readonly connections: {
     issue(p: ConnectionsIssueParams): Promise<ConnectionsIssueResult>;
     list(p?: ConnectionsListParams): Promise<ConnectionsListResult>;
@@ -329,6 +339,13 @@ export function createClient(o: ClientOptions): Client {
     deletionPreview: async (p) =>
       withBody("POST", "/v1/deletions/preview", p) as Promise<DeletionPreviewResult>,
     delete: async (p) => withBody("POST", "/v1/deletions", p) as Promise<DeleteResult>,
+    web: {
+      open: async (p = {}) =>
+        withBody("POST", "/v1/web/open", p) as Promise<{
+          readonly url: string;
+          readonly expires_at?: string;
+        }>,
+    },
     connections: {
       issue: async (p) => withBody("POST", "/v1/connections", p) as Promise<ConnectionsIssueResult>,
       list: async (p = {}) => get("/v1/connections", p) as Promise<ConnectionsListResult>,

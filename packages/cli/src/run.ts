@@ -39,6 +39,7 @@ import {
   TransportError,
   useProfile,
 } from "@fluxvita/saveslot-client";
+import { openWithPlatform } from "./browser.ts";
 import {
   APPLIES,
   addCommand,
@@ -108,6 +109,7 @@ import { type Static, TEXTS } from "./texts.ts";
 
 /** The options some commands have; any other command given one is a usage error. */
 const OWN_OPTIONS = {
+  print: { type: "boolean" },
   template: { type: "string", multiple: true },
   file: { type: "string" },
   timezone: { type: "string" },
@@ -229,6 +231,8 @@ export interface CliIO {
   readonly hostname?: string;
   /** Tests only: how `setup` hears of SIGINT and SIGTERM (the process's own otherwise). */
   readonly watchSignals?: (on: (signal: StopSignal) => void) => () => void;
+  /** Tests only: stands in for the browser `open` shows the viewer in (./browser.ts otherwise). */
+  readonly openBrowser?: (url: string) => Promise<boolean>;
   /** Tests only: `login`'s stand-ins for the browser, the clock and the waits (./login.ts). */
   readonly signInTesting?: SignInTesting;
 }
@@ -1155,6 +1159,69 @@ async function loginCommand(
   };
 }
 
+/**
+ * The path `saveslot open` asks for, percent-encoded where a URL path may not hold the character
+ * as it is (a `%` already followed by two hex digits is kept), so that it stays a path on the
+ * viewer origin: the service refuses one that could name another host or scheme (05-surfaces §15).
+ */
+export function viewerPath(given: string): string {
+  if (!given.startsWith("/") || given.startsWith("//")) throw new UsageError(TEXTS.openPath);
+  try {
+    return given.replace(/%(?![0-9A-Fa-f]{2})|[^A-Za-z0-9\-._~!$&'()*+,;=:@/%?]/gu, (c) =>
+      encodeURIComponent(c),
+    );
+  } catch {
+    // A lone surrogate (a Windows argument can hold one) has no UTF-8 to encode: URIError.
+    throw new UsageError(TEXTS.openPath);
+  }
+}
+
+/**
+ * The viewer's address as the service gave it: http or https, printable, and written as the URL
+ * parser writes it back (nothing it would rewrite, such as a scheme in capitals or a `..`).
+ */
+function viewerAddress(url: unknown): string {
+  if (typeof url === "string" && /^[\x21-\x7e]+$/.test(url)) {
+    try {
+      const u = new URL(url);
+      if ((u.protocol === "http:" || u.protocol === "https:") && u.href === url) return url;
+    } catch {
+      // Not a URL: refused below.
+    }
+  }
+  throw new Failed(TEXTS.openBadAddress, 1);
+}
+
+/**
+ * `saveslot open [<path>] [--print]` (06 §4, 13-web-viewer/03-local-access §2): the viewer's
+ * address from the service, opened in the browser, or with `--print` only written to stdout, so
+ * that it is in no process's arguments (a multi-user machine). The user session's only.
+ */
+async function openCommand(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  // A connection's token is never given a code: refused here, before anything is asked.
+  if (env["SAVESLOT_TOKEN"] !== undefined) throw new Failed(TEXTS.openNeedsSession, 6);
+  if (o.args.length > 1) throw new UsageError(TEXTS.openArgs);
+  const path = o.args[0] !== undefined ? viewerPath(o.args[0]) : undefined;
+  const r = await (await client()).web.open(path !== undefined ? { path } : {});
+  const url = viewerAddress(r.url);
+  const expires = typeof r.expires_at === "string" ? { expires_at: r.expires_at } : {};
+  if (ownFlag(o, "print")) {
+    await io.out(o.json ? `${jsonText({ url, ...expires })}\n` : `${url}\n`);
+    return { json: undefined, lines: [], raw: true };
+  }
+  const opened = await (io.openBrowser ?? openWithPlatform)(url);
+  // The address is not written: in local mode it carries the code.
+  return opened
+    ? { json: { opened: true, ...expires }, lines: [], errLines: [[words(TEXTS.openOpened)]] }
+    : // Not opened: said, with the way that needs no browser here, never a silent end.
+      { json: { opened: false }, lines: [], errLines: [[words(TEXTS.openNotOpened)]], exit: 1 };
+}
+
 /** `saveslot logout` (06 §2, §4.2): ./logout.ts. */
 async function logoutCommand(o: Options): Promise<Output> {
   if (o.args.length > 0) throw new UsageError(TEXTS.logoutArgs);
@@ -1232,6 +1299,7 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
   ["setup", command(["template", "timezone", "host", "scope", "yes", "device"], setupCommand)],
   ["login", command(["server", "device"], loginCommand)],
   ["logout", command([], logoutCommand)],
+  ["open", command(["print"], openCommand)],
   [
     "profile list",
     command([], async (o) => {

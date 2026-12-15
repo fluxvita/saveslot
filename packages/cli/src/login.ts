@@ -16,7 +16,6 @@
 //   sign-in it replaces has its refresh token revoked, best effort, at the same server only.
 // - No token in a message, on stdout or on the page the browser is shown.
 
-import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -41,6 +40,7 @@ import {
   withProfileLock,
   writeProfileCredentials,
 } from "@fluxvita/saveslot-client";
+import { openWithPlatform } from "./browser.ts";
 import { BUSY_STATUSES } from "./errors.ts";
 import {
   type Boundary,
@@ -190,23 +190,6 @@ function settle<T>(
 /** Waits `ms`, or until `stop`; stopped: Ended 130. */
 const pause = (ms: number, stop: AbortSignal | undefined): Promise<void> =>
   settle(new Promise<never>(() => {}), ms, stop).then(() => {});
-
-/** The default way to show the user a page: the platform's opener, detached; failures ignored. */
-function openWithPlatform(url: string): void {
-  const [cmd, args] =
-    process.platform === "darwin"
-      ? ["open", [url]]
-      : process.platform === "win32"
-        ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
-        : ["xdg-open", [url]];
-  try {
-    const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
-    child.on("error", () => {});
-    child.unref();
-  } catch {
-    // The address is printed: opening it by hand works as well.
-  }
-}
 
 /**
  * A transport or an OAuth error of a request the sign-in made, as an end. Busy or limited (a

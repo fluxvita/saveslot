@@ -110,6 +110,8 @@ export const TEXTS = {
       "        --server: a self-hosted server's address, registered as profile <name>",
       "        --device: a code to enter on another device, when this one has no browser",
       "  logout [--profile <name>]  sign out: revoke the sign-in and remove its tokens",
+      "  open [<path>] [--print] [--profile <name>]   the web viewer in the browser (a user session)",
+      "        --print: only write its address, to paste into a browser (a machine others use)",
       "  profile list | use <name>   the profiles (local, cloud, the servers signed in to); use: the default",
       "",
       "  init | start | stop | status | config get | config set | mcp   the local service",
@@ -222,6 +224,20 @@ export const TEXTS = {
   // login, logout
   loginArgs: s(
     "saveslot login takes no arguments: saveslot login [--profile <name> [--server <URL>]] [--device]",
+  ),
+  openArgs: s("saveslot open takes at most one path: saveslot open [<path>] [--print]"),
+  openPath: s(
+    "saveslot open takes a path on the viewer that starts with /, such as /artifacts/ar_…",
+  ),
+  openNeedsSession: s(
+    "error: saveslot open runs as the user session: unset SAVESLOT_TOKEN and run it again",
+  ),
+  openBadAddress: s("error: the service gave an address that is not an http or https URL"),
+  openNotOpened: s(
+    "error: the browser could not be opened here. Run saveslot open --print and paste the address into a browser.",
+  ),
+  openOpened: s(
+    "Opening the viewer in your browser. If it does not open, run saveslot open --print and paste the address.",
   ),
   logoutArgs: s("saveslot logout takes no arguments: saveslot logout [--profile <name>]"),
   loginServerNeedsProfile: s(
