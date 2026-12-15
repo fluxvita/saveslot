@@ -14,9 +14,10 @@
 // one-time form tokens (`web_forms`), bound here to the sign-in and to this token. A `POST`:
 // `Origin` checked as the login page's (present and not this service's, or `null`: 403); signed in
 // as a user of the token's account (another: 403); the click delay (within
-// `CONFIRM_CLICK_DELAY_MS` of the page being shown: refused, the token not used); the form token;
-// then the token is used, once, whatever follows: Decline executes nothing, a choice runs what the
-// kind executes. The pages carry the login page's headers (02-architecture; no script, no style,
+// `CONFIRM_CLICK_DELAY_MS` of the page being shown: refused, the token not used); the form token,
+// bound to the choices the page offered, and the choice one of them or Decline; then the token is
+// used, once, whatever follows: Decline executes nothing, a choice runs what the kind executes.
+// Whether a token is used or expired is said only to a user of its account, after the login. The pages carry the login page's headers (02-architecture; no script, no style,
 // nothing loaded), with `Cross-Origin-Opener-Policy: same-origin`. The token is only in the path:
 // the routes are logged by name, never by path.
 
@@ -103,8 +104,12 @@ ${body}
 const say = (t: ConfirmTexts, res: ServerResponse, status: number, message: string) =>
   send(res, status, page(t, `<p role="alert">${escapeHtml(message)}</p>`));
 
-/** What a page's one-time form token is bound to: the sign-in, and this token's record. */
-const formBinding = (session: string, e: ConfirmationEntry) => `${session} confirm ${e.hash}`;
+/**
+ * What a page's one-time form token is bound to: the sign-in, this token's record, and the choices
+ * the page offered (`offered`, the values in its order), so that the form's list cannot be changed.
+ */
+const formBinding = (session: string, e: ConfirmationEntry, offered: string) =>
+  `${session} confirm ${e.hash} ${offered}`;
 
 /** The kinds this version has, by name. */
 export const CONFIRMATION_KIND_HANDLERS: ReadonlyMap<string, ConfirmationKindHandler> = new Map([
@@ -162,7 +167,7 @@ export async function handleConfirm(
   if (who === undefined) {
     // Not signed in: to the same login as the authorization page, back by the handle only.
     if (req.method === "POST") return say(t, res, 403, t.form);
-    if (!confirmationLive(entry, now)) return say(t, res, 410, stateOf(t, entry));
+    // Whether it was used or has expired is said after the login, to its account's user only.
     const back = confirmations.returnOf(entry);
     if (back === undefined) return say(t, res, 410, t.expired);
     return identityResponse(
@@ -232,14 +237,16 @@ export async function handleConfirm(
       return say(t, res, 410, t.expired);
     }
     const formToken = randomBytes(32).toString("base64url");
+    const offered = view.choices.map((c) => c.value).join(" ");
     await ctx.deps.store.putForm(
       tokenHash(formToken),
-      formBinding(who.session, e),
+      formBinding(who.session, e, offered),
       new Date(Date.parse(now) + FORM_SECONDS * 1000).toISOString(),
     );
     parts.push(
       `<form method="post" action="${CONFIRM_PATH}${escapeHtml(token)}" autocomplete="off">`,
       `<input type="hidden" name="form_token" value="${escapeHtml(formToken)}">`,
+      `<input type="hidden" name="offered" value="${escapeHtml(offered)}">`,
       `<p>${escapeHtml(t.signedInAs(who.name))}</p>`,
       ...view.choices.map(
         (c) =>
@@ -264,25 +271,36 @@ export async function handleConfirm(
   if (form === undefined || formTokens === undefined || formTokens.length !== 1) {
     return say(t, res, 403, t.form);
   }
+  const offeredFields = form.getAll("offered");
+  const offered = offeredFields.length === 1 ? (offeredFields[0] as string) : undefined;
   if (
+    offered === undefined ||
     !(await ctx.deps.store.useForm(
       tokenHash(formTokens[0] as string),
-      formBinding(who.session, entry),
+      formBinding(who.session, entry, offered),
       now,
     ))
   ) {
-    // Expired, sent already, or of another sign-in or token: nothing is done, the page again.
+    // Expired, sent already, of another sign-in or token, or its choices changed: nothing is done,
+    // the page again.
     return show(entry, 400, t.formAgain);
   }
   const choices = form.getAll("choice");
   if (choices.length !== 1) return say(t, res, 400, t.form);
   const choice = choices[0] as string;
+  // Only a choice the page offered, or Decline: a kind never executes what it did not show.
+  if (choice !== DECLINE && !offered.split(" ").includes(choice)) return say(t, res, 400, t.form);
   // The token is used now, once, whatever follows (05-surfaces: "`POST` always consumes the
   // token").
   const used = await confirmations.use(entry, now);
   if (used === undefined) {
     const again = await confirmations.byToken(confirmations.tokenOf(entry) ?? "");
-    return say(t, res, 410, again === undefined ? t.expired : stateOf(t, again));
+    if (again === undefined) return say(t, res, 410, t.expired);
+    // Still live: the page was shown again meanwhile (another tab, a reload), which starts the
+    // click delay again. The page again, with a new form, rather than sending the user back for a
+    // new link.
+    if (confirmationLive(again, now)) return show(again, 400, t.shownAgain);
+    return say(t, res, 410, stateOf(t, again));
   }
   if (choice === DECLINE) return say(t, res, 200, t.declined);
   let outcome: KindOutcome;

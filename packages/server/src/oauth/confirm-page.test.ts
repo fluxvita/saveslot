@@ -590,9 +590,9 @@ describe("the page, pending_item", () => {
       const u = await anItem();
       const id = u.pending[0].id;
       const token = tokenOf(u.pending[0].confirm_url);
-      const { form } = await formOf(await get(`/confirm/${token}`, "s-0"));
+      const page0 = await formOf(await get(`/confirm/${token}`, "s-0"));
       tick(999);
-      const soon = await post(`/confirm/${token}`, "s-0", { form_token: form, choice: "confirm" });
+      const soon = await post(`/confirm/${token}`, "s-0", answer(page0, "confirm"));
       expect(soon.status).toBe(400);
       expect(await soon.text()).toContain("too quick");
       expect((await row(token))?.used_at).toBeNull();
@@ -601,10 +601,7 @@ describe("the page, pending_item", () => {
       tick(1000);
       const page = await formOf(await get(`/confirm/${token}`, "s-0"));
       tick(1000);
-      const done = await post(`/confirm/${token}`, "s-0", {
-        form_token: page.form,
-        choice: "confirm",
-      });
+      const done = await post(`/confirm/${token}`, "s-0", answer(page, "confirm"));
       expect(done.status).toBe(200);
       expect(done.headers.get("cache-control")).toBe("no-store");
       expect(await done.text()).toContain("Done: Confirm.");
@@ -613,10 +610,7 @@ describe("the page, pending_item", () => {
       expect(d.status).toBe("resolved");
       expect(d.resolution).toMatchObject({ decision: "confirm", actor: { id: USER } });
       // Used: told so, nothing more done.
-      const twice = await post(`/confirm/${token}`, "s-0", {
-        form_token: page.form,
-        choice: "confirm",
-      });
+      const twice = await post(`/confirm/${token}`, "s-0", answer(page, "confirm"));
       expect(twice.status).toBe(410);
       expect(await twice.text()).toContain("This link has been used.");
     },
@@ -628,24 +622,14 @@ describe("the page, pending_item", () => {
     async () => {
       const u = await anItem();
       const token = tokenOf(u.pending[0].confirm_url);
-      const { form } = await formOf(await get(`/confirm/${token}`, "s-0"));
+      const page0 = await formOf(await get(`/confirm/${token}`, "s-0"));
       tick(2000);
       for (const origin of ["https://evil.example", "null"]) {
-        const r = await post(
-          `/confirm/${token}`,
-          "s-0",
-          { form_token: form, choice: "confirm" },
-          { origin },
-        );
+        const r = await post(`/confirm/${token}`, "s-0", answer(page0, "confirm"), { origin });
         expect(r.status).toBe(403);
       }
       expect((await row(token))?.used_at).toBeNull();
-      const ok = await post(
-        `/confirm/${token}`,
-        "s-0",
-        { form_token: form, choice: "reject" },
-        { origin: EXT },
-      );
+      const ok = await post(`/confirm/${token}`, "s-0", answer(page0, "reject"), { origin: EXT });
       expect(ok.status).toBe(200);
       expect((await run(conn(A), "pending", { id: u.pending[0].id })).resolution).toMatchObject({
         decision: "reject",
@@ -659,15 +643,12 @@ describe("the page, pending_item", () => {
     async () => {
       const u = await anItem();
       const token = tokenOf(u.pending[0].confirm_url);
-      const { form } = await formOf(await get(`/confirm/${token}`, "s-0"));
+      const page0 = await formOf(await get(`/confirm/${token}`, "s-0"));
       tick(2000);
-      const other = await post(`/confirm/${token}`, "s-9", { form_token: form, choice: "confirm" });
+      const other = await post(`/confirm/${token}`, "s-9", answer(page0, "confirm"));
       expect(other.status).toBe(403);
       expect((await row(token))?.used_at).toBeNull();
-      const declined = await post(`/confirm/${token}`, "s-0", {
-        form_token: form,
-        choice: "decline",
-      });
+      const declined = await post(`/confirm/${token}`, "s-0", answer(page0, "decline"));
       expect(declined.status).toBe(200);
       expect(await declined.text()).toContain("Declined. Nothing was done.");
       expect((await row(token))?.used_at).toBe(clock);
@@ -685,15 +666,13 @@ describe("the page, pending_item", () => {
       const u = await anItem();
       const v = await anItem();
       const token = tokenOf(u.pending[0].confirm_url);
-      const otherForm = (
-        await formOf(await get(`/confirm/${tokenOf(v.pending[0].confirm_url)}`, "s-0"))
-      ).form;
+      // The other page offers the same choices: only its token differs.
+      const otherPage = await formOf(
+        await get(`/confirm/${tokenOf(v.pending[0].confirm_url)}`, "s-0"),
+      );
       await get(`/confirm/${token}`, "s-0");
       tick(2000);
-      const wrong = await post(`/confirm/${token}`, "s-0", {
-        form_token: otherForm,
-        choice: "confirm",
-      });
+      const wrong = await post(`/confirm/${token}`, "s-0", answer(otherPage, "confirm"));
       expect(wrong.status).toBe(400);
       expect(await wrong.text()).toContain("The page expired.");
       expect((await row(token))?.used_at).toBeNull();
@@ -822,9 +801,9 @@ describe("the page's framework, with a stand-in kind", () => {
     async () => {
       kinds = stand({ versionNow: () => "v2" });
       const token = await issued("v1");
-      const { form } = await formOf(await get(`/confirm/${token}`, "s-0"));
+      const page0 = await formOf(await get(`/confirm/${token}`, "s-0"));
       tick(2000);
-      const r = await post(`/confirm/${token}`, "s-0", { form_token: form, choice: "go" });
+      const r = await post(`/confirm/${token}`, "s-0", answer(page0, "go"));
       expect(r.status).toBe(409);
       const next = await formOf(r);
       expect(next.html).toContain("The item changed since this page was shown");

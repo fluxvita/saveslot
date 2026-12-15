@@ -16,6 +16,7 @@ export interface ConfirmTexts {
   readonly used: string;
   readonly tooSoon: string;
   readonly formAgain: string;
+  readonly shownAgain: string;
   readonly form: string;
   readonly user: string;
   readonly tenant: string;
@@ -67,6 +68,7 @@ const EN: ConfirmTexts = {
   used: "This link has been used. Nothing more was done.",
   tooSoon: "That was too quick after the page opened. Read it, then choose again.",
   formAgain: "The page expired. Read it again, then choose.",
+  shownAgain: "The page was opened again elsewhere. Read it here, then choose.",
   form: "The answer could not be read. Nothing was done.",
   user: "This account is not active.",
   tenant: "Your saveslot is not ready yet. Try again later.",
@@ -128,6 +130,7 @@ const ZH: ConfirmTexts = {
   used: "这个链接已经用过。没有再做什么。",
   tooSoon: "页面打开后点得太快了。请先看清内容，再选一次。",
   formAgain: "页面已过期。请再看一遍，然后选择。",
+  shownAgain: "这个页面在别处又打开了一次。请在这里看清内容，再选择。",
   form: "读不懂这次提交。什么也没做。",
   user: "这个账户未启用。",
   tenant: "你的 saveslot 还没准备好，请稍后再试。",
