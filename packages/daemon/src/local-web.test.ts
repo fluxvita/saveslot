@@ -5,10 +5,11 @@
 // which has when and how a redemption ended, never a code or a token.
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { VIEWER_CONTENT_SECURITY_POLICY } from "@fluxvita/saveslot-server";
 import { initLocalHome, sessionFile } from "@fluxvita/saveslot-service";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -204,13 +205,28 @@ describe("the loopback listener (03-local-access §1)", () => {
       const r = await loop(port, { method: "GET", path: "/", headers: { host: host(port) } });
       expect(r.status).toBe(200);
       expect(r.body).toContain("<title>viewer</title>");
-      expect(r.headers["content-security-policy"]).toContain("default-src");
+      expect(r.headers["content-security-policy"]).toBe(VIEWER_CONTENT_SECURITY_POLICY);
       expect(r.headers["x-content-type-options"]).toBe("nosniff");
       expect(r.headers["referrer-policy"]).toBe("same-origin");
       expect(r.headers["cross-origin-opener-policy"]).toBe("same-origin");
       expect(r.headers["access-control-allow-origin"]).toBeUndefined();
     },
   );
+
+  it("listens on ::1 at the same port too, where this machine has it", async () => {
+    const { port } = await open();
+    const has6 = await new Promise<boolean>((resolve) => {
+      const probe = createServer();
+      probe.once("error", () => resolve(false));
+      probe.listen(0, "::1", () => probe.close(() => resolve(true)));
+    });
+    if (!has6) return;
+    const r = await httpRequest(
+      { host: "::1", port },
+      { method: "GET", path: "/", headers: { host: `[::1]:${port}` } },
+    );
+    expect(r.status).toBe(200);
+  });
 
   it("a file the manifest names is immutable", async () => {
     const { port } = await open();
@@ -316,7 +332,7 @@ describe("the one-time code and the short-lived token (03-local-access §2)", ()
       });
       expect([me.status, body(me)["mode"]]).toEqual([200, "local"]);
       // `/web/…` answers carry the viewer's headers, and its own (01-origins §3).
-      expect(me.headers["content-security-policy"]).toContain("default-src");
+      expect(me.headers["content-security-policy"]).toBe(VIEWER_CONTENT_SECURITY_POLICY);
       expect(me.headers["x-content-type-options"]).toBe("nosniff");
       expect(me.headers["cross-origin-opener-policy"]).toBe("same-origin");
       expect(me.headers["cache-control"]).toBe("no-store");
@@ -508,6 +524,34 @@ describe("while an import holds the tenant", () => {
           upload.on("error", () => resolve());
           upload.on("close", () => resolve());
         });
+        // A redemption whose headers came before the import began, its body still to come.
+        const slow = request({
+          host: "127.0.0.1",
+          port,
+          method: "POST",
+          path: "/web/session",
+          headers: {
+            host: `127.0.0.1:${port}`,
+            origin: `http://127.0.0.1:${port}`,
+            "content-type": "application/json",
+            "transfer-encoding": "chunked",
+          },
+        });
+        const slowReply = new Promise<Reply>((resolve, reject) => {
+          slow.on("response", (r) => {
+            let text = "";
+            r.setEncoding("utf8").on("data", (c: string) => {
+              text += c;
+            });
+            r.on("end", () =>
+              resolve({ status: r.statusCode ?? 0, headers: r.headers, body: text }),
+            );
+          });
+          slow.on("error", reject);
+        });
+        slow.write('{"code":');
+        slow.flushHeaders();
+        await new Promise((r) => setTimeout(r, 200));
         upload.write('{"format"');
         let during: Reply | undefined;
         for (const until = Date.now() + 30_000; Date.now() < until; ) {
@@ -516,6 +560,14 @@ describe("while an import holds the tenant", () => {
           await new Promise((r) => setTimeout(r, 20));
         }
         expect(during?.status).toBe(503);
+        // Its body lands during the import: unavailable, the code not consumed.
+        slow.end(`${JSON.stringify(code)}}`);
+        const raced = await slowReply;
+        expect([raced.status, err(raced)["code"], err(raced)["reason"]]).toEqual([
+          503,
+          "unavailable",
+          "importing",
+        ]);
         for (const [method, path] of [
           ["GET", "/web/session"],
           ["POST", "/web/session"],
@@ -626,6 +678,138 @@ describe("an import that replaced the tenant's data", () => {
         await svc.stop();
         rmSync(r3, { recursive: true, force: true });
       }
+    },
+    T,
+  );
+});
+
+/** A service of its own in a fresh home, its files the viewer's, stopped and removed after. */
+async function ownService<R>(
+  o: { clock?: () => string },
+  f: (x: { home: string; session: string; svc: RunningService; log: string[] }) => Promise<R>,
+): Promise<R> {
+  const r = mkdtempSync(join(tmpdir(), "saveslot-local-web-own-"));
+  const h = join(r, "home");
+  const log: string[] = [];
+  await initLocalHome({
+    home: h,
+    backend: testBackend(),
+    lock: osFileLock,
+    now: new Date().toISOString(),
+  });
+  const s = readFileSync(sessionFile(h), "utf8").trim();
+  const svc = await runService({
+    home: h,
+    version: "t",
+    signals: false,
+    webFiles: files,
+    log: (l) => {
+      log.push(l);
+      lines.push(l);
+    },
+    ...(o.clock !== undefined ? { clock: o.clock } : {}),
+  });
+  try {
+    return await f({ home: h, session: s, svc, log });
+  } finally {
+    await svc.stop();
+    rmSync(r, { recursive: true, force: true });
+  }
+}
+
+/** `POST /v1/web/open` on the service in `h`: its port and its code. */
+async function openOn(h: string, s: string): Promise<{ port: number; code: string }> {
+  const r = await httpRequest(h, { method: "POST", path: "/v1/web/open", token: s, body: "{}" });
+  expect(r.status).toBe(200);
+  const url = new URL(body(r)["url"] as string);
+  const code = new URLSearchParams(url.hash.slice(1)).get("code") ?? "";
+  secrets.push(code);
+  return { port: Number(url.port), code };
+}
+
+describe("a code past its 60 seconds (02-sessions §5, 03-local-access §2)", () => {
+  it(
+    "expired is told apart from used, after its record would have been swept too; 12 hours on, unknown",
+    async () => {
+      let at = Date.parse("2026-12-01T09:00:00.000Z");
+      await ownService(
+        { clock: () => new Date(at).toISOString() },
+        async ({ home: h, session: s }) => {
+          const late = await openOn(h, s);
+          const used = await openOn(h, s);
+          const token = body(await redeem(used.port, used.code))["token"] as string;
+          secrets.push(token);
+          const out = await loop(used.port, {
+            method: "POST",
+            path: "/web/logout",
+            headers: { origin: `http://127.0.0.1:${used.port}`, "x-web-session": token },
+          });
+          expect(out.status).toBe(204);
+          at += 61_000;
+          // A new code sweeps what has expired.
+          await openOn(h, s);
+          const a = await redeem(late.port, late.code);
+          expect([a.status, err(a)["code"], err(a)["reason"]]).toEqual([
+            400,
+            "code_invalid",
+            "expired",
+          ]);
+          const b = await redeem(used.port, used.code);
+          expect([b.status, err(b)["code"]]).toEqual([400, "code_used"]);
+          at += 12 * 3600_000;
+          await openOn(h, s);
+          const c = await redeem(late.port, late.code);
+          expect([c.status, err(c)["reason"]]).toEqual([400, "unknown"]);
+        },
+      );
+    },
+    T,
+  );
+});
+
+describe("a web/open in flight when the service stops", () => {
+  it(
+    "is unavailable (stopping), and no listener is opened",
+    async () => {
+      await ownService({}, async ({ home: h, session: s, svc, log }) => {
+        // Its headers in before the stop, its body after: it is past the ready check.
+        const req = request({
+          socketPath: socketFile(h),
+          method: "POST",
+          path: "/v1/web/open",
+          headers: {
+            authorization: `Bearer ${s}`,
+            "content-type": "application/json",
+            "transfer-encoding": "chunked",
+          },
+        });
+        const reply = new Promise<Reply>((resolve, reject) => {
+          req.on("response", (r) => {
+            let text = "";
+            r.setEncoding("utf8").on("data", (c: string) => {
+              text += c;
+            });
+            r.on("end", () =>
+              resolve({ status: r.statusCode ?? 0, headers: r.headers, body: text }),
+            );
+          });
+          req.on("error", reject);
+        });
+        req.write("{");
+        req.flushHeaders();
+        await new Promise((r) => setTimeout(r, 200));
+        const stopped = svc.stop();
+        await new Promise((r) => setTimeout(r, 100));
+        req.end("}");
+        const r = await reply;
+        await stopped;
+        expect([r.status, err(r)["code"], err(r)["reason"]]).toEqual([
+          503,
+          "unavailable",
+          "stopping",
+        ]);
+        expect(log.some((l) => l.split(" ")[1] === "web_listening")).toBe(false);
+      });
     },
     T,
   );

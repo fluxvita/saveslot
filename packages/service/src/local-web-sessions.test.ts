@@ -82,6 +82,22 @@ describe("LocalWebSessions", () => {
     expect(refusal(() => s.redeem(code, T0))).toEqual(["code_invalid", "unknown"]);
   });
 
+  it("an expired code is still told expired, and a used one used, for 12 hours past expiry; then unknown", () => {
+    const s = new LocalWebSessions();
+    const late = s.issueCode(T0, S).code;
+    const used = s.issueCode(T0, S).code;
+    s.void(s.redeem(used, T0).token);
+    // Swept by a new code, past their 60 seconds: their hashes stay.
+    s.issueCode(at(61_000), S);
+    expect(refusal(() => s.redeem(late, at(61_000)))).toEqual(["code_invalid", "expired"]);
+    expect(refusal(() => s.redeem(used, at(61_000)))).toEqual(["code_used", undefined]);
+    s.issueCode(at(60_000 + 12 * 3600_000), S);
+    expect(refusal(() => s.redeem(late, at(60_000 + 12 * 3600_000)))).toEqual([
+      "code_invalid",
+      "unknown",
+    ]);
+  });
+
   it("void: that token only", () => {
     const s = new LocalWebSessions();
     const a = s.redeem(s.issueCode(T0, S).code, T0).token;

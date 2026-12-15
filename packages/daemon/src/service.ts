@@ -557,6 +557,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     stopped.abort();
     stopping ??= (async () => {
       if (state !== "failed") state = "stopping";
+      // From here no loopback listener is opened: a `web/open` still in flight is `unavailable`.
+      viewerClosed = true;
       say("stopping");
       if (probe !== undefined) clearInterval(probe);
       if (readsFlush !== undefined) clearInterval(readsFlush);
@@ -575,7 +577,6 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       // An import still reading its body is refused and rolled back (before ④); one past it ends.
       importAbort?.abort();
       await listener?.close().catch(() => {});
-      viewerClosed = true;
       await viewer?.then((v) => v.close()).catch(() => {});
       // A stop during opening waits for it: the storage is closed before the home's lock goes, so
       // the next process that takes the lock finds the data directory free too.
@@ -725,8 +726,15 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         mode: "local",
         origins,
         sessions: webSessions,
+        // An import holds the tenant, or has it closed between its swap and its reopening.
+        importing: () => gate.importing || tenant === undefined,
         user: () => {
-          const user = currentTenant().user;
+          if (tenant === undefined) {
+            throw new ContractError("unavailable", "the tenant is being imported into", {
+              reason: "importing",
+            });
+          }
+          const user = tenant.user;
           return { id: user, name: viewerName(user) };
         },
         // When, and how it ended; never the code (03 §2).

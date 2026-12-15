@@ -18,7 +18,7 @@ Local mode **uses no cookie**: web pages on different ports of 127.0.0.1 are the
 1. `saveslot open [<path>]` calls `POST /v1/web/open` over the unix socket with the user session ([`../05-surfaces.md`](../05-surfaces.md) section 15): the service opens the loopback listener when needed, issues a **one-time code**, and returns `{url, expires_at}`, where `url` is `http://127.0.0.1:<port><path>#code=<one-time code>`. The CLI opens it in the browser with a system command (the code is in the fragment, so it does not reach the access log or `Referer`).
 2. The page exchanges the one-time code for a **short-lived token** (`POST /web/session`, request body `{code}`, answered `{"session": WebSession, "token": "<short-lived token>"}`, 02-sessions §5): a one-time code can be used only once and expires within 60 seconds; once it is redeemed, the page removes the fragment at once with `history.replaceState`. When the same code is redeemed a second time, besides refusing, the token obtained with it the first time is voided; so the page redeems once and never retries, and on failure asks the person to run `saveslot open` again.
 3. The short-lived token is kept only in the page's memory and is sent in the `X-Web-Session` request header (not `Authorization`, consistent with [`02-sessions.md`](02-sessions.md) §3); non-GET requests are also checked for `Origin`. The token is valid for 12 hours and is not renewed; reloading the page or opening a new tab needs `saveslot open` to be run again.
-4. Codes and tokens are all random numbers of at least 128 bits, only in the service process's memory, and are lost when the service restarts.
+4. Codes and tokens are all random numbers of at least 128 bits, only in the service process's memory, and are lost when the service restarts. A code's hash, and nothing else, is kept for 12 hours past its expiry, redeemed or not: a late redemption is answered `code_invalid` (`expired`), or `code_used` once redeemed, rather than `unknown`.
 
 `saveslot open` can only use the user session; it refuses when `SAVESLOT_TOKEN` is set, as `connect` does ([`../06-cli.md`](../06-cli.md) 8.2).
 
@@ -34,8 +34,8 @@ Local mode **uses no cookie**: web pages on different ports of 127.0.0.1 are the
 - Authentication is the short-lived token in the `X-Web-Session` request header; there is no cookie, no CSRF token and no `code_verifier`; `Origin` is checked against the loopback origin.
 - `WebSession.user.name` is the name of the system user the service runs as, or the user ID when it has none; `mode` is `local` and there is no `csrf`. Without a token, `GET /web/session` answers 401 with no `login`.
 - A short-lived token lasts no longer than what it came from:
-  - It is tied to the user session that asked for its code. Once that session is replaced (`saveslot init --rotate-session`), every token from it is refused.
-  - An import that replaced the tenant's data forgets every token and every code not yet redeemed, as a restart does.
+  - It is tied to the user session that asked for its code. Once that session is replaced (`saveslot init --rotate-session`), every token from it is refused. The session can be replaced only while the service is stopped, and tokens live only in its memory, so this does not trigger today; it guards what may change later.
+  - An import that replaced the tenant's data forgets every token and every code, redeemed or not, as a restart does; a code redeemed after it is answered `code_invalid` (`unknown`).
   - Each request with a token checks that the user is still there and not disabled, as the user session's authentication does; otherwise it is refused (401).
 - `POST /web/logout` voids this short-lived token and answers 204; it ends no other token and nothing else, and the user session is not touched.
 - There is no `Saveslot-Call` response header (local mode does not carry it, [`../05-surfaces.md`](../05-surfaces.md) section 13).

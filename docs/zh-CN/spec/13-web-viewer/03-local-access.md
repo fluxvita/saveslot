@@ -18,7 +18,7 @@
 1. `saveslot open [<路径>]` 用用户会话经 unix socket 调 `POST /v1/web/open`（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节）：服务在需要时打开回环监听，签一个**一次性码**，返回 `{url, expires_at}`，`url` 是 `http://127.0.0.1:<端口><路径>#code=<一次性码>`。CLI 用系统命令在浏览器里打开它（码在片段里，不进访问日志与 `Referer`）。
 2. 页面用一次性码换一个**短期令牌**（`POST /web/session`，请求体 `{code}`，答复 `{"session": WebSession, "token": "<短期令牌>"}`，02-sessions §5）：一次性码只能用一次，60 秒内过期；兑换后页面立即用 `history.replaceState` 去掉片段。同一个码第二次兑换时，除了拒绝，还作废第一次用它换出的令牌；所以页面只兑换一次、不重试，失败就提示重新运行 `saveslot open`。
 3. 短期令牌只放在页面内存里，经请求头 `X-Web-Session` 带上（不用 `Authorization`，与 [`02-sessions.md`](02-sessions.md) §3 一致）；非 GET 请求另校验 `Origin`。令牌 12 小时有效、不续期；刷新页面或新开标签页要重新运行 `saveslot open`。
-4. 码与令牌都至少 128 位随机数，只在服务进程的内存里，服务重启即失效。
+4. 码与令牌都至少 128 位随机数，只在服务进程的内存里，服务重启即失效。码过期后，无论兑换过没有，它的哈希（只有哈希）再留 12 小时：这期间迟到的兑换答 `code_invalid`（`expired`），兑换过的答 `code_used`，而不是 `unknown`。
 
 `saveslot open` 只能用用户会话；设了 `SAVESLOT_TOKEN` 时拒绝，同 `connect`（[`../06-cli.md`](../06-cli.md) 8.2）。
 
@@ -34,8 +34,8 @@
 - 认证是 `X-Web-Session` 请求头里的短期令牌，没有 Cookie，不用 CSRF 令牌，没有 `code_verifier`；`Origin` 按回环来源核对。
 - `WebSession.user.name` 是服务运行所用的系统用户名，取不到时用用户 ID；`mode` 为 `local`，没有 `csrf`。没有令牌时，`GET /web/session` 答 401，不带 `login`。
 - 短期令牌不比签发它的东西活得久：
-  - 它绑定请求其一次性码的用户会话。签发它的用户会话被换掉（`saveslot init --rotate-session`）后，它签出的令牌一律拒绝。
-  - 导入换了租户的数据之后，所有短期令牌和尚未兑换的一次性码全部清空，和服务重启一样。
+  - 它绑定请求其一次性码的用户会话。签发它的用户会话被换掉（`saveslot init --rotate-session`）后，它签出的令牌一律拒绝。用户会话只能在服务停着时换，而令牌只在服务内存里，所以这条现在不会触发，是防将来的。
+  - 导入换了租户的数据之后，所有短期令牌和一次性码（兑换过的也算）全部清空，和服务重启一样；之后再兑换答 `code_invalid`（`unknown`）。
   - 每个带令牌的请求都检查用户仍在、没被停用，与用户会话认证时一样；否则拒绝（401）。
 - `POST /web/logout` 作废这个短期令牌，答 204；别的令牌和其他一切都不受影响，用户会话也不动。
 - 没有 `Saveslot-Call` 应答头（本机模式不带，[`../05-surfaces.md`](../05-surfaces.md) 第 13 节）。

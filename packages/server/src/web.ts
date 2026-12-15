@@ -14,6 +14,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type AuthFailure,
+  ContractError,
   csrfMatches,
   csrfOf,
   type DerivedKeys,
@@ -229,8 +230,13 @@ export interface LocalWebApi {
   readonly origins: readonly string[];
   readonly sessions: Pick<LocalWebSessions, "redeem" | "void">;
   /**
-   * The user, and the name the viewer shows for it (§3): read at a redemption, when the tenant is
-   * open, never before (an import holding it is answered `unavailable` first).
+   * Whether an import holds the tenant now: a redemption whose body arrives meanwhile is
+   * `unavailable` (`importing`), its code not consumed.
+   */
+  readonly importing: () => boolean;
+  /**
+   * The user, and the name the viewer shows for it (§3): read at a redemption, before its code is
+   * consumed; `unavailable` (`importing`) while the tenant is closed.
    */
   readonly user: () => { readonly id: string; readonly name: string };
   /** A redemption for the service log: when, and how it ended, never the code (§2). */
@@ -279,6 +285,14 @@ export async function redeemLocalWebSession(
     web.redeemed("code_invalid");
     return sendWebError(req, res, 400, "code_invalid", "a code", "unknown");
   }
+  // Checked again once the body is in, before the code is consumed: an import that began while it
+  // came answers `unavailable`, and the code stays good for after.
+  if (web.importing()) {
+    throw new ContractError("unavailable", "the tenant is being imported into", {
+      reason: "importing",
+    });
+  }
+  const user = web.user();
   let r: ReturnType<LocalWebSessions["redeem"]>;
   try {
     r = web.sessions.redeem(code, now);
@@ -287,8 +301,6 @@ export async function redeemLocalWebSession(
     web.redeemed(e.code === "code_used" ? "code_used" : "code_invalid");
     return sendWebError(req, res, 400, e.code, "the code gives no session", e.reason);
   }
-  web.redeemed("ok");
-  const user = web.user();
   const session: WebSessionRow = {
     user: user.id as WebSessionRow["user"],
     login: "local",
@@ -298,5 +310,6 @@ export async function redeemLocalWebSession(
     expiresAt: r.expiresAt,
   };
   send(req, res, 200, { session: localWebSessionOut(web, session), token: r.token });
+  web.redeemed("ok");
   return 200;
 }

@@ -66,8 +66,8 @@ export class LocalWebSessions {
   }
 
   /**
-   * Forgets every code and token, as a restart does: when an import has replaced the tenant's data
-   * (03-local-access §3).
+   * Forgets every code, redeemed or not, and every token, as a restart does: when an import has
+   * replaced the tenant's data (03-local-access §3). A code redeemed after it is `unknown`.
    */
   clear(): void {
     this.#codes.clear();
@@ -87,15 +87,14 @@ export class LocalWebSessions {
   }
 
   /**
-   * What has expired is forgotten: tokens past their 12 hours, and codes past their 60 seconds
-   * unless redeemed (a redeemed code is kept while its token lasts, for a second redemption to void
-   * it).
+   * What has expired is forgotten: tokens past their 12 hours; codes 12 hours past their own 60
+   * seconds. Until then a code's hash is kept, redeemed or not, so that a late redemption is told
+   * `expired` or `code_used` (the warning about other users on this machine), never `unknown`.
    */
   #sweep(now: string): void {
     for (const [k, t] of this.#tokens) if (t.expiresAt <= now) this.#tokens.delete(k);
     for (const [k, c] of this.#codes) {
-      const kept = c.token !== undefined && this.#tokens.has(c.token);
-      if (c.expiresAt <= now && !kept) this.#codes.delete(k);
+      if (plus(c.expiresAt, WEB_SESSION_SECONDS) <= now) this.#codes.delete(k);
     }
   }
 }
