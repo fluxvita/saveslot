@@ -138,7 +138,7 @@ async function setup() {
     ).rows
       .filter((x: Any) => x.entity === entity)
       .map((x: Any) => [x.valid_from, x.valid_to ?? null, x.values]);
-  return { w, del, execute, ver, shown };
+  return { w, del, execute, ver, shown, anchor };
 }
 
 /** A write's answer without what differs between histories by construction (IDs, versions). */
@@ -482,6 +482,122 @@ it(
       "2026-10-20",
       expect.objectContaining({ a: "4" }),
     ]);
+  },
+  T,
+);
+
+/** A deletion cancelled (`resolve`, `deletion` · `cancel`), the anchor store serving it. */
+const cancel = async (h: { anchor: unknown }, id: string) => {
+  await resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor: h.anchor } as never);
+  await expectAsGiven(s.store, "after a cancellation");
+};
+
+it(
+  "a cancelled deletion's restatements are not read: a candidate taken back to the previous value, that value's words deleted, the deletion cancelled",
+  async () => {
+    // The cancellation gives back what the deletion took (03-deletion «Cancelling a deletion»): the
+    // row as the log last gave it leaves the cancelled deletion's restatements out, and is what
+    // `apply` stored. A write after it answers as in the history never deleted.
+    const run = async (deleted: boolean) => {
+      await s.reset();
+      minute = 0;
+      hour = 8;
+      const h = await setup();
+      const r = await h.w(
+        [{ intent: "insert", set: { a: "1" }, valid_from: "2026-10-01" }],
+        "C01 one",
+      );
+      const entity = r.ops[0].target.entity as string;
+      const v0 = r.ops[0].ver as string;
+      await h.w([up(entity, v0, { a: "2" }, "2026-10-05")], "C02 two");
+      const c = await h.w([up(entity, v0, { a: "3" }, "2026-10-05")], "C03 three", U2);
+      const item = c.pending?.[0];
+      expect(item?.type).toBe("conflict");
+      await resolve(s.store, ctx(), {
+        id: item.id,
+        decision: "take_previous",
+        item_ver: item.item_ver,
+      } as never);
+      if (deleted) await cancel(h, await h.del("C02 two"));
+      const at = await h.ver(entity);
+      const answer = await attempt(() =>
+        h.w([up(entity, at, { a: "9" }, "2026-10-12", "2026-10-14")], "P nine"),
+      );
+      await expectAsGiven(s.store, "after the probe");
+      return { answer, after: await h.shown(entity) };
+    };
+    expect(await run(true)).toEqual(await run(false));
+  },
+  T,
+);
+
+it(
+  "of two standing deletions restating one item, the latest restatement is read",
+  async () => {
+    // R03, written after R02 (10-10) and R04 (10-20), ends by default at R02's start. D1 deletes
+    // R02: R03 is restated to end at R04's start. D2 deletes R04: R03 is restated again, open.
+    // Both carried out, the row reads R03 open, as stored, and a write answers as in the history
+    // without R02 and R04.
+    const run = async (deleted: boolean) => {
+      await s.reset();
+      minute = 0;
+      hour = 8;
+      const h = await setup();
+      const r = await h.w(
+        [{ intent: "insert", set: { a: "1" }, valid_from: "2026-10-01" }],
+        "R01 a",
+      );
+      const entity = r.ops[0].target.entity as string;
+      if (deleted) {
+        await h.w([up(entity, r.ops[0].ver, { c: "3" }, "2026-10-10")], "R02 three");
+        await h.w([up(entity, await h.ver(entity), { c: "5" }, "2026-10-20")], "R04 five");
+      }
+      await h.w([up(entity, await h.ver(entity), { c: "1" }, "2026-10-05")], "R03 one");
+      if (deleted) {
+        // Both confirmed before either is carried out: a deletion on a row a carried-out deletion
+        // touched is refused in this version (07-scope-v1 §7).
+        const d1 = await h.del("R02 three");
+        const d2 = await h.del("R04 five");
+        await h.execute(d1);
+        await h.execute(d2);
+      }
+      const at = await h.ver(entity);
+      const answer = await attempt(() =>
+        h.w([up(entity, at, { c: "7" }, "2026-10-25", "2026-10-28")], "P seven"),
+      );
+      await expectAsGiven(s.store, "after the probe");
+      return { answer, after: await h.shown(entity) };
+    };
+    expect(await run(true)).toEqual(await run(false));
+  },
+  T,
+);
+
+it(
+  "the guard: the source table edited by hand under a row a deletion touched, the next write is refused and reading again does not lift it",
+  async () => {
+    const h = await setup();
+    const r = await h.w(
+      [{ intent: "insert", set: { a: "1" }, valid_from: "2026-10-01" }],
+      "G01 one",
+    );
+    const entity = r.ops[0].target.entity as string;
+    await h.w([up(entity, r.ops[0].ver, { a: "2" }, "2026-10-10")], "G02 two");
+    await h.execute(await h.del("G02 two"));
+    // What `apply` stored, changed behind its back: the insert's item no longer in effect.
+    await s.store.write((tx) =>
+      tx.query("UPDATE base_sources SET status = 'corroborated' WHERE row_id = $1", [entity]),
+    );
+    const probe = async () =>
+      attempt(async () =>
+        h.w([up(entity, await h.ver(entity), { a: "9" }, "2026-10-12", "2026-10-14")], "P nine"),
+      );
+    for (const answer of [await probe(), await probe()])
+      expect(answer).toEqual({
+        code: "internal",
+        kind: "executed_deletion_on_row",
+        reason: "not_implemented",
+      });
   },
   T,
 );

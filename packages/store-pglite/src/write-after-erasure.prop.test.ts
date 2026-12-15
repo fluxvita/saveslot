@@ -54,7 +54,7 @@ import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
+import { asGivenSeen, expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 600_000;
@@ -1961,4 +1961,11 @@ describe("a deletion that touched a revoked row without listing it, inside a lat
     },
     T,
   );
+});
+
+// Last in the file, after every case: the comparison of the rows as the log last gave them with
+// storage ran on rows, not on none (a check of zero rows passes as well). The floor is about a
+// quarter of what the default seed compares, for other seeds and run counts.
+it("the rows as given were compared with storage on enough rows", () => {
+  expect(asGivenSeen.rows).toBeGreaterThanOrEqual(400);
 });
