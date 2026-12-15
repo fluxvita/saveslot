@@ -1,14 +1,18 @@
 // The text of `saveslot channel list` and `saveslot channel tables` (06-cli §4.7: the same text as
 // MCP `channel_list` and `channel_tables`, 05-surfaces §6): the list, one channel a line; or a
-// channel's tables, each with its target, time, structure version, its fields, and the linked
-// tables that already point to it. Everything the provider gives is untrusted, its names and
-// moments too, its field types excepted (the contract's codes).
+// channel's tables, each with its link ready made (or its target, when the service gives no link),
+// time, structure version, its fields, and the linked tables that already point to it. Everything
+// the provider gives is untrusted, its names and moments too, its field types excepted (the
+// contract's codes), and so is a provider's name other than the deployment's own.
 
 import { FIELD_TYPES } from "@fluxvita/saveslot-client";
 import { code, join, type Line, num, type Part, t, untrusted } from "./text.ts";
 import { arr, obj, type R, tableOf } from "./values.ts";
 
 const TYPES: ReadonlySet<string> = new Set<string>(FIELD_TYPES);
+
+/** The provider of linked tables the service gives its channels by (05 §6 `channel_tables`). */
+const PROVIDERS: ReadonlySet<string> = new Set(["channels"]);
 
 const text = (x: unknown): Part => untrusted(String(x ?? ""));
 
@@ -44,8 +48,14 @@ export function channelsText(r: R): Line[] {
     const time = obj(tb["time"]);
     const when =
       time["type"] === "event" ? t`event table on ${text(time["field"])}` : t`no time field`;
+    // The link ready made, as a draft's linked table copies it, as MCP `channel_tables` writes it.
+    const link = obj(tb["link"] ?? {});
+    const where =
+      link["provider"] !== undefined
+        ? t`link {"provider": "${code(String(link["provider"]), PROVIDERS)}", "target": "${text(link["target"] ?? tb["target"])}"}`
+        : t`target ${text(tb["target"])}`;
     out.push(
-      t`${text(tb["table"])} · target ${text(tb["target"])} · ${when} · structure version ${text(tb["structure_version"])}`,
+      t`${text(tb["table"])} · ${where} · ${when} · structure version ${text(tb["structure_version"])}`,
     );
     for (const f of arr(tb["fields"])) {
       const fd = obj(f);
