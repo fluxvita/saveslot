@@ -712,17 +712,149 @@ describe("saveslot delete --source", () => {
     ]);
   });
 
-  it("status is not in this version: a usage error, nothing sent", async () => {
+  it("deletion status: the item's detail, a line per place; --json the contract's detail", async () => {
+    const detail = {
+      id: DELETION,
+      type: "deletion",
+      status: "open",
+      slot: "health",
+      target: { slot: "health" },
+      opened_at: "2026-11-10T08:00:00.000Z",
+      opened_by: "u_1",
+      reason: "request",
+      item_ver: "iv_4KWKRM296X61WJ8V.50.0",
+      expires_at: "2026-11-11T08:00:00.000Z",
+      totals: { sources: 1, rows: 2, derived: 0 },
+      states: [
+        {
+          place: "store",
+          state: "logically_deleted",
+          since: "2026-11-10T08:00:00.000Z",
+          due: "2026-11-11T08:00:00.000Z",
+          deferred_to_next_start: true,
+        },
+        { place: "backups", state: "retained", since: "2026-11-10T08:00:00.000Z", managed: false },
+        {
+          place: "residue",
+          state: "retained",
+          since: "2026-11-10T08:00:00.000Z",
+          missing: ["pg_maintain", "wal_recycle"],
+        },
+      ],
+      decisions: ["cancel"],
+    };
+    answers = [[200, detail]];
     const r = await cli(["deletion", "status", DELETION]);
-    expect(r.code).toBe(2);
-    expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteNotYet)}\n`);
-    const old = await cli(["delete", "status", DELETION]);
-    expect(old.code).toBe(2);
-    expect(old.err).toBe(
-      `${TEXTS.oldSpelling("delete status", "deletion status")}\n${TEXTS.usageError(TEXTS.deleteNotYet)}\n`,
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(sent()).toEqual([[`GET /v1/deletions/${DELETION}`, undefined]]);
+    const lines = r.out.split("\n");
+    expect(lines.filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual([
+      "    store: logically_deleted since 2026-11-10T08:00:00.000Z · next state due 2026-11-11T08:00:00.000Z · at the next start",
+      "    backups: retained since 2026-11-10T08:00:00.000Z · not managed by saveslot",
+      "    residue: retained since 2026-11-10T08:00:00.000Z · missing pg_maintain, wal_recycle",
+    ]);
+    answers = [[200, detail]];
+    const json = await cli(["deletion", "status", DELETION, "--json"]);
+    expect(JSON.parse(json.out)).toEqual(detail);
+  });
+
+  it("deletion status: a place past its time says overdue, after when its next state was due", async () => {
+    const detail = {
+      id: DELETION,
+      type: "deletion",
+      status: "open",
+      slot: "health",
+      target: { slot: "health" },
+      opened_at: "2026-11-10T08:00:00.000Z",
+      opened_by: "u_1",
+      reason: "request",
+      item_ver: "iv_4KWKRM296X61WJ8V.50.0",
+      expires_at: "2026-11-11T08:00:00.000Z",
+      overdue: true,
+      totals: { sources: 1, rows: 2, derived: 0 },
+      states: [
+        {
+          place: "store",
+          state: "logically_deleted",
+          since: "2026-11-10T08:00:00.000Z",
+          due: "2026-11-11T08:00:00.000Z",
+          overdue: true,
+        },
+        { place: "backups", state: "retained", since: "2026-11-10T08:00:00.000Z", managed: false },
+      ],
+      decisions: [],
+    };
+    answers = [[200, detail]];
+    const r = await cli(["deletion", "status", DELETION]);
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(r.out.split("\n").filter((l) => /^ {4}store:/.test(l))).toEqual([
+      "    store: logically_deleted since 2026-11-10T08:00:00.000Z · next state due 2026-11-11T08:00:00.000Z · overdue",
+    ]);
+    // Past its expiry it can no longer be cancelled: said so, not "until" a moment gone.
+    expect(r.out).not.toContain("can be cancelled until");
+    expect(r.out).not.toContain("can be undone until");
+    expect(r.out).toContain("its grace period ended 2026-11-11T08:00:00.000Z; not carried out yet");
+    // In its grace period with no decisions in the detail, as the service gives it to a credential
+    // without saveslot.delete (it keeps only the decisions the credential may take): it can still
+    // be undone until its expiry. And from a service that gives no states (an older one): the
+    // detail without its places' lines.
+    const { states: _, ...noStates } = detail;
+    answers = [[200, { ...noStates, overdue: undefined, decisions: [] }]];
+    const grace = await cli(["deletion", "status", DELETION]);
+    expect([grace.code, grace.err]).toEqual([0, ""]);
+    expect(grace.out).toContain("can be undone until 2026-11-11T08:00:00.000Z");
+    expect(grace.out.split("\n").filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual(
+      [],
     );
+    // Carried out: its grace period ended, nothing more to cancel.
+    answers = [
+      [
+        200,
+        {
+          ...detail,
+          status: "resolved",
+          overdue: undefined,
+          resolution: {
+            executed: true,
+            seq: 90,
+            at: "2026-11-11T09:00:00.000Z",
+            reason: "expired",
+          },
+          states: [
+            { place: "store", state: "physically_deleted", since: "2026-11-11T09:00:00.000Z" },
+          ],
+        },
+      ],
+    ];
+    const done = await cli(["deletion", "status", DELETION]);
+    expect(done.out).not.toContain("can be undone until");
+    expect(done.out).toContain("its grace period ended 2026-11-11T08:00:00.000Z");
+    expect(done.out).not.toContain("not carried out yet");
+  });
+
+  it("deletion status: an item that is no deletion is not found (4); a bad ID a usage error, nothing sent", async () => {
+    // The service answers another kind of item not found, by the deletions' own route.
+    answers = [[404, { error: { code: "not_found", message: "no such deletion item" } }]];
+    const r = await cli(["deletion", "status", DELETION]);
+    expect(r.code).toBe(4);
+    expect(sent()).toEqual([[`GET /v1/deletions/${DELETION}`, undefined]]);
+    // And should a service give another kind of item anyway, it is not shown as a deletion.
+    answers = [[200, { id: DELETION, type: "conflict", status: "open" }]];
+    const other = await cli(["deletion", "status", DELETION]);
+    expect(other.code).toBe(4);
+    expect(other.err).toContain(TEXTS.notADeletion);
+    for (const argv of [
+      ["deletion", "status"],
+      ["deletion", "status", "x"],
+      ["deletion", "status", DELETION, DELETION],
+    ]) {
+      const bad = await cli(argv);
+      expect([bad.code, bad.err]).toEqual([2, `${TEXTS.usageError(TEXTS.deletionStatusArgs)}\n`]);
+      expect(seen).toEqual([]);
+    }
+    const old = await cli(["delete", "status"]);
+    expect(old.code).toBe(2);
     expect((await cli(["delete"], { answers: [] })).code).toBe(2);
-    expect(seen).toEqual([]);
   });
 });
 

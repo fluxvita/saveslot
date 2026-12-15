@@ -432,7 +432,7 @@ pi_9B… awaiting confirmation · budgets promo · erases a recorded change poin
   Not in effect; the value in effect is unchanged. Choices: confirm / reject
 ```
 
-A confirmed `schema_change` item writes its progress during migration: "Migrating to schema v2: 120 / 2300 done" (the first version has no progress, and writes only the version it migrates to). A `deletion` item that is past its deadline without having been physically erased writes "Past due, not yet physically erased, will be retried".
+A confirmed `schema_change` item writes its progress during migration: "Migrating to schema v2: 120 / 2300 done" (the first version has no progress, and writes only the version it migrates to). A `deletion` item is given in one line, which says that its detail is read with `saveslot deletion status <id>` or `GET /v1/deletions/{id}` ([`07-scope-v1.md`](07-scope-v1.md) section 7).
 
 **The receipt of `record_write`, `record_undo` and `record_upsert`**
 
@@ -923,7 +923,7 @@ Iterate on the number of calls, parameter errors and token usage.
 | `POST /v1/deletions/preview` | `deletion_preview` | Request body: `{kind, sources}` or `{confirm}`; `limit` and `cursor` are in the request body | `saveslot.read` | 200 |
 | `GET /v1/pending` | `pending` (list) | `slot`, `type`, `status`, `limit`, `cursor` | `saveslot.read` | 200 |
 | `GET /v1/pending/{id}` | `pending` (details) | — | `saveslot.read` | 200 |
-| `GET /v1/deletions/{id}` | Same as `GET /v1/pending/{id}`: the `id` is the `pi_…` in the deletion receipt | — | `saveslot.read` | 200 |
+| `GET /v1/deletions/{id}` | Same as `GET /v1/pending/{id}` for a `deletion` item: the `id` is the `pi_…` in the deletion receipt. The ID of an item of another type answers `not_found`, and that item is not recorded as read | — | `saveslot.read` | 200 |
 | `GET /v1/drafts/{id}` | `catalog` (`schema`, with `draft`: the document of the whole slot after switching to this draft, whatever state the draft is in). A draft that does not exist, does not belong to this slot or is not visible reports `not_found` (`draft`); when not all the slot's tables are in the visible range, it is the same as the slot not existing. When the draft is awaiting confirmation, the details of its `schema_change` item are viewed through `GET /v1/pending/{id}` | `slot` (required) | `saveslot.read` | 200 |
 | `POST /v1/writes` | `write` | Request body | `saveslot.write` | 200 |
 | `POST /v1/pending/{id}/resolution` | `resolve` (the `id` is in the path and is not repeated in the request body) | Request body | By resolution; when the slot policy's `undo_revoke_others` is `user_confirms`, a confirmation or resolution that would remove values another writer wrote needs a user session (contract section 6) | 200 |

@@ -194,6 +194,7 @@ import {
   deleteBySources,
   deleteCancel,
   deletePreview,
+  deletionStatus,
   ITEM_ID,
 } from "./delete.ts";
 import { exportCommand } from "./export.ts";
@@ -1780,13 +1781,7 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
       return { json: r, lines: pendingDetail(r, new Date()) };
     }),
   ],
-  [
-    "deletion status",
-    command([], async () => {
-      // Not in this version (07-scope-v1 §7): a usage error, 2 (06 §6.2).
-      throw new UsageError(TEXTS.deleteNotYet);
-    }),
-  ],
+  ["deletion status", command([], async (o, client) => deletionStatus(o.args, client))],
   [
     "deletion preview",
     command(["source"], async (o, client) =>

@@ -50,7 +50,7 @@ This document writes out the complete design. Parameters, values and operations 
 
 | Which part | What it includes | Where the types are |
 |---|---|---|
-| The rest of privacy deletion | `states` in the receipt; paging the preview's `rows[]`; `dangling_refs` and `orphaned_sources` in the preview and the receipt; the detail of a `deletion` item and its `overdue` | 4.7, 5.4 |
+| The rest of privacy deletion | paging the preview's `rows[]`; `dangling_refs` and `orphaned_sources` in the preview and the receipt | 4.7, 5.4 |
 | Some structural changes | changing the time zone (`change_timezone`) and the time field (`change_time_field`) | 5.3 |
 | Comparison | `log.reconcile` (implemented in the kernel, not yet wired to an interface) | the `log.reconcile` part of 8.4 |
 
@@ -1227,6 +1227,9 @@ interface DeletionDetail extends ItemBase {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
+  overdue?: true;                // past its expiry but not yet physically erased (still open, decisions empty)
+  /** derived is the number of derived writes of the confirmation (one for each derived partition), as in the receipt of a resent confirmation; not the number of
+   *  derived values changed that the first receipt gives, and the two are not directly comparable (the log does not record derived values before and after; data-model "Deletion · What the preview and the receipt must state", the totals). */
   totals: { sources: number; rows: number; derived: number };
   states: DeletionState[];
 }
@@ -1237,10 +1240,14 @@ interface DeletionState {
    *  residue (copies left in the database's files after the physical erasure, architecture §7 "How residue is cleaned up"): listed only while there are some, or they cannot be cleaned up; state is retained.
    *  On a deployment that cleans up in place: listed after this deletion was executed (its tombstone written) and before the residue cleanup is done, since being the execution; with the cleanup not done and being retried, overdue, due being the next try;
    *  refused for want of a grant at a cleanup after the execution, no due, and missing. On a deployment that cannot clean up in place: listed from the confirmation, since being the confirmation, no due, and missing, so the confirmation receipt shows it, staying until it is supplied.
-   *  On a deployment that cleans up in place, a deletion not executed does not list it; once cleaned up, none does: no residue place in states means there is no residue left. */
+   *  On a deployment that cleans up in place, a deletion not executed does not list it; once cleaned up, none does: no residue place in states means there is no residue left.
+   *  The local backend (PGlite) is a deployment that cleans up in place: it does the same steps without the two waits, and nothing it needs can be missing.
+   *  "The cleanup not done and being retried" is known only to the process that ran it: it is kept in that process's memory, not in the tenant's storage. After a restart, until the next try, and in a process other than the one that runs the cleanup (several processes serving one tenant in server mode), an executed deletion whose residue is not cleaned up is listed retained since the execution, with no due and no overdue.
+   *  backups: saveslot does not know the retention period of backups, so only retained and managed: false are given, with no due (no expiry date); the copies in backups disappear only once the deployer's or the host's retention period has passed.
+   *  A cancelled deletion deleted nothing and lists no place (states is empty). */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
   since: Instant;
-  due?: Instant;                       // the expected time of the next state; not given for backups when there are no managed backups; residue: the next try of a cleanup not done
+  due?: Instant;                       // the expected time of the next state; not given for backups; residue: the next try of a cleanup not done
   overdue?: true;                      // past its expiry but not yet physically erased; residue: the residue cleanup not done, being retried
   deferred_to_next_start?: true;       // local mode: postponed to the next start when the service was not running
   managed?: boolean;                   // backups: false = not managed by saveslot (for example system-level backups)
@@ -1873,14 +1880,17 @@ interface DeleteResult extends CommonResult {
   premise_affected?: PremiseAffected;   // dependent rows whose premise value the deletion changed: premise_changed (reason: deleted) is already attached
   local_deferred?: true;
   derived: DerivedChange[];
+  /** First receipt: the number of derived values affected. A resent confirmation (replayed): derived is empty, and this and totals.derived are both the number of derived writes
+   *  of the confirmation (one for each partition), with derived_values in omitted when there are any; counted differently from the first receipt, as in a WriteResult replay. */
   derived_total: number;
   states: DeletionState[];
   /** Metadata retained after the deletion. */
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the deletion has taken effect, no error is raised, and the receipt is truncated with the truncation listed: rows (the per-row result details), derived (the last entries of the derived values),
-   *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target and new ver: the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated. */
-  omitted?: Array<"rows" | "derived" | "lists" | "premise_affected">;
+   *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target and new ver: the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated.
+   *  replayed: what cannot be rebuilt from the log, derived_values (the derived values before and after; see derived_total). */
+  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
 }

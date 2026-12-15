@@ -207,6 +207,8 @@ interface Route {
   readonly body?: true;
   /** The parameters from the path's parts, the query and the body. */
   readonly params?: (parts: readonly string[], query: Obj, body: Obj) => Obj;
+  /** `pending`'s detail of this type of item only: another is not found, and not read. */
+  readonly onlyType?: string;
 }
 
 const SEG = "([^/]+)";
@@ -301,11 +303,13 @@ const ROUTES: readonly Route[] = [
     parts: ["id"],
     params: ([id], q) => ({ ...q, id }),
   }),
-  // A deletion's ID is its item's (`pi_…`): the same detail as /v1/pending/{id}.
+  // A deletion's ID is its item's (`pi_…`): the same detail as /v1/pending/{id}, of a deletion
+  // item only (05-surfaces §14).
   route("GET", "/v1/deletions/{}", "deletion", {
     operation: "pending",
     parts: ["id"],
     params: ([id], q) => ({ ...q, id }),
+    onlyType: "deletion",
   }),
   route("POST", "/v1/writes", "writes", { operation: "write", body: true }),
   route("POST", "/v1/pending/{}/resolution", "resolution", {
@@ -954,6 +958,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             effect = e;
           },
           ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
+          ...(r.onlyType !== undefined ? { onlyType: r.onlyType } : {}),
         });
       });
       if (result === STREAMED) return;

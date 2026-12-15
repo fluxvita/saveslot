@@ -485,8 +485,9 @@ export const TEXTS = {
     "give the sources: saveslot deletion preview --source <s_…>… (repeatable), then saveslot deletion apply <dc_…>",
   ),
   deleteApplyArgs: s("give one confirmation handle: saveslot deletion apply <dc_…>"),
-  deleteNotYet: s(
-    "saveslot deletion status is not in this version: a deletion's grace period shows on its receipt",
+  deletionStatusArgs: s("give one deletion's ID: saveslot deletion status <pi_…>"),
+  notADeletion: s(
+    "not found: that ID is no deletion (saveslot pending show <pi_…> shows any item)",
   ),
   deleteCancelArgs: s("give one deletion's ID: saveslot deletion cancel <pi_…>"),
   deleteCancelAsk: s("Cancel the deletion, putting back what it deleted:"),

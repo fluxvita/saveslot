@@ -486,6 +486,7 @@ async function deletionPreview(
         binding: v.binding as unknown as DeletionBinding,
         ...(v.expired ? { expired: true } : {}),
         visibility: ctx.visibility,
+        ...(o.tenant.local === true ? { local: true } : {}),
       }),
     );
     return shown(again.preview, params["confirm"] as string, v.expiresAt);
@@ -510,7 +511,7 @@ async function deletionPreview(
   const out = await previewDeletion(
     store,
     { sources: ids as string[] },
-    { visibility: ctx.visibility },
+    { visibility: ctx.visibility, ...(o.tenant.local === true ? { local: true } : {}) },
   );
   const signed = o.cursors.signConfirm(
     out.binding as unknown as Record<string, unknown>,
@@ -595,6 +596,12 @@ export async function runOperation(o: {
   readonly onEffect?: (effect: CallEffect) => void;
   /** The server mode: the confirmation page's address, given where the contract gives it. */
   readonly confirmUrl?: ConfirmUrlOf;
+  /**
+   * `pending`'s detail of this type of item only (`GET /v1/deletions/{id}`, 05-surfaces §14): an
+   * item of another type is not found, its type looked up without a read, so that it is not
+   * recorded as read (its version would answer a later `item_ver` fallback).
+   */
+  readonly onlyType?: string;
 }): Promise<unknown> {
   const { ctx, params } = o.call;
   const store = o.tenant.store;
@@ -672,7 +679,17 @@ export async function runOperation(o: {
             ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
           });
         case "pending":
-          return decisionsFor(o.call.scopes, await pending(store, ctx, params, fit));
+          if (o.onlyType !== undefined && typeof params["id"] === "string") {
+            if ((await pendingItemType(store, ctx, params["id"])) !== o.onlyType)
+              throw new ContractError("not_found", `no such ${o.onlyType} item`, {
+                reason: "item",
+                param: "id",
+              });
+          }
+          return decisionsFor(
+            o.call.scopes,
+            await pending(store, ctx, params, fit, o.tenant.local === true ? { local: true } : {}),
+          );
         case "policy.get":
           return policyGet(store, ctx, params);
         case "channels.list":
@@ -698,6 +715,7 @@ export async function runOperation(o: {
                 handle: params["confirm"] as string,
                 ...(v.expired ? { expired: true } : {}),
                 ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+                ...(o.tenant.local === true ? { local: true } : {}),
               }),
             ),
           );

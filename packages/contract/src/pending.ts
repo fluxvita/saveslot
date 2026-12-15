@@ -326,6 +326,8 @@ export interface DeletionDetail extends ItemBase {
   /** A whole slot's deletion gives no `deletion` item (09-event-format «整个 slot 的删除»). */
   kind: Exclude<DeletionKind, "slot">;
   expires_at: Instant;
+  /** Past its expiry and not yet physically erased (open, no decision). */
+  overdue?: true;
   totals: { sources: number; rows: number; derived: number };
   states: DeletionState[];
 }

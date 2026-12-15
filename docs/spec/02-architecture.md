@@ -537,7 +537,7 @@ The loss window: a process crash, or ownership lost before the flush (the old pr
 
 ### Physical erasure on time
 
-What of the three sections below (physical erasure on time, how residue is cleaned up, privileges residue cleanup needs on PostgreSQL) this version does not provide yet is in [`07-scope-v1.md`](07-scope-v1.md) section 7: the `overdue` of a `deletion` item, and the line of `saveslot status` and `saveslot doctor` for a deletion overdue.
+What of the three sections below (physical erasure on time, how residue is cleaned up, privileges residue cleanup needs on PostgreSQL) this version does not provide yet is in [`07-scope-v1.md`](07-scope-v1.md) section 7: the line of `saveslot status` and `saveslot doctor` for a deletion overdue.
 
 - Cloud service: when due, the scheduler **actively opens the tenant** and executes the physical erasure, without waiting for the user's next access.
 - Local: if the saveslot service is running, it is executed on time; when it is not running, it is executed at the next startup before serving externally. The deletion receipt states this truthfully.

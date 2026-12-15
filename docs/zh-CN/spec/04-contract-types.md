@@ -50,7 +50,7 @@
 
 | 哪一块 | 包括什么 | 类型在哪里 |
 |---|---|---|
-| 隐私删除的其余部分 | 回执里的 `states`；预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources`；`deletion` 事项的详情与它的 `overdue` | 4.7、5.4 |
+| 隐私删除的其余部分 | 预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources` | 4.7、5.4 |
 | 部分结构改动 | 改时区（`change_timezone`）与改时间字段（`change_time_field`） | 5.3 |
 | 对拍 | `log.reconcile`（内核里有实现，还没有接入接口） | 8.4 里 `log.reconcile` 的部分 |
 
@@ -1229,6 +1229,9 @@ interface DeletionDetail extends ItemBase {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
+  overdue?: true;                // 已到期但尚未物理删除（仍是 open，decisions 为空）
+  /** derived 是确认那次的派生写入条数（每个派生分区一条），与确认重发时的回执相同；不是首次回执的派生值改动条数，两者不能直接比较
+   *  （日志不记派生值的改前改后值，data-model「删除 · 预览与回执要写明的内容」的总量）。 */
   totals: { sources: number; rows: number; derived: number };
   states: DeletionState[];
 }
@@ -1239,10 +1242,14 @@ interface DeletionState {
    *  residue（物理删除之后留在库文件里的副本，architecture §7「残留清理的做法」）：只在有残留、或清不掉残留时列出，state 为 retained。
    *  能原地清理的部署：这项删除执行（写下墓碑）之后、残留清理做完之前列出，since 是执行的时刻；清理没成、在重试的，带 overdue，due 是下一次尝试的时刻；
    *  执行之后清理才因缺授权被拒的，不带 due，带 missing。做不了原地清理的部署：从确认起就列出，since 是确认的时刻，不带 due，带 missing，确认回执里就看得到，一直留到补齐。
-   *  能原地清理的部署上，没执行的删除不列它；清完之后都不再列：states 里没有 residue 这一处，就是没有残留了。 */
+   *  能原地清理的部署上，没执行的删除不列它；清完之后都不再列：states 里没有 residue 这一处，就是没有残留了。
+   *  本地后端（PGlite）算能原地清理的部署：步骤相同，只是没有那两次等待，也不会缺什么。
+   *  「清理没成、在重试」只有跑清理的那个进程知道：它记在那个进程的内存里，不在租户的存储里。重启之后、下一次尝试之前，以及不跑清理的进程（服务端模式下多个进程服务同一租户时），已执行而残留没清掉的删除列为 retained，since 是执行的时刻，不带 due，也不带 overdue。
+   *  backups：saveslot 不知道备份的保留期，所以只给 retained、managed: false，不给 due（不报失效日期）；备份里的副本要等部署方或托管方的保留期过了才消失。
+   *  已撤回的删除什么都没删，哪一处都不列（states 为空）。 */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
   since: Instant;
-  due?: Instant;                       // 下一状态预计的时刻；backups 没有托管备份时不给；residue：清理没成时下一次尝试的时刻
+  due?: Instant;                       // 下一状态预计的时刻；backups 不给；residue：清理没成时下一次尝试的时刻
   overdue?: true;                      // 已到期但尚未物理删除；residue：残留清理没成、在重试
   deferred_to_next_start?: true;       // 本机模式：服务没在运行时推迟到下次启动
   managed?: boolean;                   // backups：false = 不由 saveslot 管理（如系统级备份）
@@ -1877,14 +1884,17 @@ interface DeleteResult extends CommonResult {
   premise_affected?: PremiseAffected;   // 删除让前提的值变了的依赖行：已带上 premise_changed（reason: deleted）
   local_deferred?: true;
   derived: DerivedChange[];
+  /** 首次回执：受影响的派生值改动条数。确认重发（replayed）：derived 为空，这里与 totals.derived 都是这次确认的派生写入条数（每个分区一条），
+   *  有派生写入时 omitted 含 derived_values；口径与首次回执不同，同 WriteResult 的重放。 */
   derived_total: number;
   states: DeletionState[];
   /** 删除后仍保留的元数据。 */
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
   /** 回执超出外化面的结果预算：删除已生效，不报错，截短并列明——rows（逐行结果的明细）、derived（派生值的后几条）、
-   *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标与新 ver：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。 */
-  omitted?: Array<"rows" | "derived" | "lists" | "premise_affected">;
+   *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标与新 ver：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。
+   *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）。 */
+  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
 }
