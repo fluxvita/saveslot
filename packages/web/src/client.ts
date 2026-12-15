@@ -14,6 +14,7 @@ import type {
   ArtifactHealthResult,
   ArtifactListResult,
   ArtifactPatchOp,
+  ArtifactSpec,
   ArtifactWriteResult,
   ParamValue,
 } from "@fluxvita/saveslot-contract";
@@ -32,6 +33,33 @@ function serviceError(body: unknown): WebErrorBody | undefined {
   return body as WebErrorBody;
 }
 
+/**
+ * Parses `retry_after` from the service error body or HTTP `Retry-After` response header (in seconds).
+ */
+function parseRetryAfter(
+  header: string | null,
+  body: WebErrorBody | undefined,
+): number | undefined {
+  const fromBody = body?.error["retry_after"];
+  if (typeof fromBody === "number" && Number.isFinite(fromBody) && fromBody > 0) {
+    return Math.ceil(fromBody);
+  }
+  if (header !== null) {
+    const trimmed = header.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const secs = Number(trimmed);
+      if (Number.isFinite(secs) && secs > 0) return secs;
+    } else {
+      const dateMs = Date.parse(trimmed);
+      if (Number.isFinite(dateMs)) {
+        const diff = Math.ceil((dateMs - Date.now()) / 1000);
+        if (diff > 0) return diff;
+      }
+    }
+  }
+  return undefined;
+}
+
 /** A refused call: the HTTP status and the error body's code, reason and the rest. */
 export class WebError extends Error {
   override readonly name = "WebError";
@@ -40,8 +68,10 @@ export class WebError extends Error {
   readonly reason: string | undefined;
   /** Server mode, 401: where to log in. */
   readonly login: string | undefined;
+  /** 429 `rate_limited`: seconds to wait before retrying. */
+  readonly retryAfter: number | undefined;
   readonly body: WebErrorBody | undefined;
-  constructor(status: number, body: WebErrorBody | undefined) {
+  constructor(status: number, body: WebErrorBody | undefined, retryAfter?: number) {
     super(body?.error.message ?? body?.error.code ?? `HTTP ${status}`);
     this.status = status;
     // No error body of the service's: the 421 (plain text, 02-sessions §5), or something in front
@@ -49,6 +79,7 @@ export class WebError extends Error {
     this.code = body?.error.code ?? (status === 421 ? "misdirected" : "http_error");
     this.reason = body?.error.reason;
     this.login = body?.login;
+    this.retryAfter = retryAfter ?? parseRetryAfter(null, body);
     this.body = body;
   }
 }
@@ -126,7 +157,12 @@ export class WebClient {
       json = false;
     }
     if (res.ok && json) return body as T;
-    const error = new WebError(res.status, serviceError(json ? body : undefined));
+    const errBody = serviceError(json ? body : undefined);
+    const error = new WebError(
+      res.status,
+      errBody,
+      parseRetryAfter(res.headers.get("retry-after"), errBody),
+    );
     // Another tab replaced the session: its current token, then once more (02-sessions §5).
     // Never a redemption: a code is redeemed once, never retried.
     if (
@@ -205,7 +241,12 @@ export class WebClient {
   }
 
   /** `PATCH`: the display part only from a web session (the query part is `queries_need_agent`). */
-  updateArtifact(id: string, o: { base_rev: string; patch: ArtifactPatchOp[]; note?: string }) {
+  updateArtifact(
+    id: string,
+    o:
+      | { base_rev: string; patch: ArtifactPatchOp[]; note?: string }
+      | { base_rev: string; spec: ArtifactSpec; note?: string },
+  ) {
     return this.#call<ArtifactWriteResult>("PATCH", `/web/artifacts/${encodeURIComponent(id)}`, {
       body: o,
     });

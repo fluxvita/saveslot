@@ -7,7 +7,13 @@ import { describe, expect, it } from "vitest";
 import { codeIn } from "./boot.ts";
 import { WebClient, WebError } from "./client.ts";
 import { ARTIFACTS } from "./mock/fixtures.ts";
-import { handleMock, type MockRequest, type MockScenario, scenarioFrom } from "./mock/handler.ts";
+import {
+  createMockStore,
+  handleMock,
+  type MockRequest,
+  type MockScenario,
+  scenarioFrom,
+} from "./mock/handler.ts";
 import { challengeOf, newVerifier } from "./signin.ts";
 
 /** A `fetch` answering from the mock, and the requests it saw. */
@@ -231,6 +237,65 @@ describe("the Artifact operations through the client and the mock", () => {
     expect(await c.deleteArtifact(SPENDING, "3.0")).toMatchObject({ revisions: 3 });
     const missing = await c.getArtifact(`ar_${"Z".repeat(16)}`).catch((x: unknown) => x);
     expect(missing).toMatchObject({ status: 404, code: "not_found", reason: "artifact" });
+  });
+
+  it("parses retryAfter from 429 rate_limited body or Retry-After header", async () => {
+    const fromHeader = new WebClient({
+      fetch: async () =>
+        new Response(JSON.stringify({ error: { code: "rate_limited", reason: "min_interval" } }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "24" },
+        }),
+    });
+    const e1 = await fromHeader.evaluateArtifact(SPENDING, { etag: "e1" }).catch((x: unknown) => x);
+    expect(e1).toBeInstanceOf(WebError);
+    expect(e1).toMatchObject({
+      status: 429,
+      code: "rate_limited",
+      reason: "min_interval",
+      retryAfter: 24,
+    });
+
+    const fromBody = new WebClient({
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "rate_limited", reason: "min_interval", retry_after: 17 },
+          }),
+          { status: 429, headers: { "content-type": "application/json" } },
+        ),
+    });
+    const e2 = await fromBody.evaluateArtifact(SPENDING, { etag: "e1" }).catch((x: unknown) => x);
+    expect(e2).toMatchObject({ status: 429, code: "rate_limited", retryAfter: 17 });
+  });
+
+  it("supports display-only whole-Spec update and refuses query changes with queries_need_agent", async () => {
+    const scenario = { ...scenarioFrom("server"), store: createMockStore() };
+    const c = new WebClient({ fetch: mockFetch(scenario).fetch });
+    await c.readSession();
+    const got = await c.getArtifact(SPENDING);
+    const updatedSpec = structuredClone(got.spec);
+    updatedSpec["title"] = "Updated via whole spec";
+    const ok = await c.updateArtifact(SPENDING, {
+      base_rev: got.artifact.rev_token,
+      spec: updatedSpec,
+      note: "Bulk reorder",
+    });
+    expect(ok).toMatchObject({ rev: 4 });
+
+    const badSpec = structuredClone(updatedSpec);
+    badSpec["queries"] = { hacked: { sql: "SELECT 1" } };
+    const refused = await c
+      .updateArtifact(SPENDING, {
+        base_rev: "4.0",
+        spec: badSpec,
+      })
+      .catch((x: unknown) => x);
+    expect(refused).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "queries_need_agent",
+    });
   });
 
   it("every fixture's Spec is one the service accepts", () => {
