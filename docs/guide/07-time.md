@@ -329,7 +329,7 @@ Both orders arrive at `[10-01, 11-02) 5000`, `[11-02, 11-20) 3000`, `[11-20, ∞
 
 This shows that on a state table, a field in one write can get different results by period: the stretch that still equals the current value is corroboration, and the stretch that someone else has already changed is an ordinary write (which may take effect or may become a candidate). The receipt lists them stretch by stretch.
 
-**So for a restated value to count, the agent has to point to evidence.** In this version `evidence_by_field` is taken over HTTP and the CLI, not over MCP, so an agent connected through MCP cannot restate this way yet. Why not treat every same-value write as a stop point: agents often pass back a value they read unchanged, and if every unchanged pass-back left a boundary, writes with the default end would be blocked everywhere. A user would see a flat stretch of 3000, say "2000 from some day in the middle", and the result would only reach as far as an invisible boundary.
+**So for a restated value to count, the agent has to point to evidence.** Why not treat every same-value write as a stop point: agents often pass back a value they read unchanged, and if every unchanged pass-back left a boundary, writes with the default end would be blocked everywhere. A user would see a flat stretch of 3000, say "2000 from some day in the middle", and the result would only reach as far as an invisible boundary.
 
 When a write covers a stretch that someone else corroborated without erasing a value change, it is not high-impact, and the receipt carries a reminder.
 

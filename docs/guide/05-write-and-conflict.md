@@ -10,7 +10,7 @@ The first four sections are the main line, and reading them is enough to underst
 
 > This chapter describes the full design and marks on the spot what the first version does not do. Operation names and parameter names follow [`../spec/04-contract.md`](../spec/04-contract.md) and [`../spec/04-contract-types.md`](../spec/04-contract-types.md).
 >
-> Through MCP this version does not take an op's own evidence segments, `evidence_by_field`, `source_ref`, or `as`, the temporary name of a new row; these are available over HTTP and the CLI.
+> Through MCP this version does not take `source_ref` evidence segments, which are available over HTTP and the CLI; an op's own evidence segments go in the request's `evidence`, named by the op's `evidence_refs`.
 
 ## 1. One write: what the agent fills in, what saveslot adds
 
@@ -343,7 +343,7 @@ A few notes:
 
 By default, an op references all the evidence segments the request carries, and every field it changes has these segments as its value source.
 
-When a distinction is needed, use `evidence_by_field` to point per field (in this version it is taken over HTTP and the CLI, not over MCP; the same goes for corroboration below). For example, the user said a sentence and the agent also looked up a payment record:
+When a distinction is needed, use `evidence_by_field` to point per field (the corroboration by `source_ref` below is taken over HTTP and the CLI in this version, not over MCP). For example, the user said a sentence and the agent also looked up a payment record:
 
 ```json
 {
@@ -454,7 +454,7 @@ The conclusion first: when writing, an agent can declare that "this row was writ
 - Without `fields`, the whole row is meant: a change to any field, or the row being revoked, counts.
 - `ver` should be passed back like the `ver` of the write target, and there is the same fallback when it is forgotten (section 3).
 - The values of a premise are not recorded, only which row, which fields and which version. A value is a copy of something elsewhere, and storing one more copy means one more place to clear in privacy deletion.
-- A premise can point to a row of a base table in the same slot, including a row just created in the same request ("create a milestone, then three tasks that take it as their premise" in one go; the new row is named by its temporary name `as`, which in this version is taken over HTTP and the CLI, not over MCP). It cannot point to the row itself, to a table of another slot, or to a row of a derived table: the first version does not do these, and when taking a total such as "budget remaining" as the premise, declare the rows it summarizes.
+- A premise can point to a row of a base table in the same slot, including a row just created in the same request ("create a milestone, then three tasks that take it as their premise" in one go; the new row is named by its temporary name `as`). It cannot point to the row itself, to a table of another slot, or to a row of a derived table: the first version does not do these, and when taking a total such as "budget remaining" as the premise, declare the rows it summarizes.
 - A revoke, a revert and a write by external key cannot carry premises; `resolve` has no such parameter, and a candidate that has been taken carries the premises it had originally.
 
 **What counts as changed.** If, on the declared fields (and on a state table also the valid time), the current value differs from the value on the version that was read, it counts as changed; if the target is revoked, it always counts as changed. There is only one difference from the criterion of the impact query (chapter 6, section 9): an ordinary change (`update`) on an event table does not trigger the impact query but does count as a premise change. When the release date moves from December 1 to November 20, whether it was recorded wrongly or changed by decision, the tasks should be looked at again. If the value later returns to what it was (for example the change is undone), the flag is removed automatically.

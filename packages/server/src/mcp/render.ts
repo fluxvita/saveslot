@@ -515,7 +515,7 @@ function pageOf(
 const WARNINGS = textsBy<Warning["code"]>({
   // What to do the next time (05 §4.3): over MCP an op cannot say which segment backs which field.
   multi_segment_unmapped: () =>
-    t`this op cites several evidence segments, so each field takes them all as its source; next time, give each op only the segments its values come from (evidence_refs)`,
+    t`this op cites several evidence segments, so each field takes them all as its source; next time, give each op only the segments its values come from (evidence_refs), or name each field's (evidence_by_field)`,
   unit_converted: () => t`converted to the field's unit`,
   rounded: () => t`rounded to the field's precision`,
   timezone_assumed: () => t`a moment without a zone was taken in the slot's time zone`,

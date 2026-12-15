@@ -43,8 +43,7 @@ export const UNTRUSTED_NOTICE =
  */
 export const EFFECT = {
   read: "Read-only.",
-  write:
-    "Takes effect at once, except what the receipt says waits for the user to decide; record_undo can take it back.",
+  write: "Takes effect at once unless the receipt says it waits; record_undo can take it back.",
   decision:
     "Handles a pending item as the user decided; confirming can overwrite recorded values, or put a rename or a dropped table into effect.",
   "no-confirm": "Takes effect at once, with no confirmation step after it.",
@@ -118,7 +117,7 @@ export const DETAIL: Text = [
 ];
 
 export const IDEMPOTENCY_KEY: Text = [
-  "Normally not given (same content, same write); a new one for a record that really happened again; reused with other content: refused.",
+  "Normally not given (same content, same write); a new one for a record that really happened again.",
 ];
 
 /** `idempotency_key` of `slot_create` and `slot_change`: what a repeat of a draft gives. */
@@ -142,7 +141,8 @@ const longResult = (then: string): Text => [`A result is ≤${BUDGET_TEXT} bytes
 const TARGET = {
   row: ["A row (`r_…`), or a state table's `entity` or `entity_key`."],
   entity: ["`e_…`."],
-  entity_key: ['Such as `{"category": "food"}`.'],
+  // Said by `row`; the example is record_write's.
+  entity_key: [],
 } as const satisfies Record<string, Text>;
 
 /** A table name, as the read tools take it. */
@@ -759,15 +759,23 @@ export const WRITE_OP_FIELDS = {
   external_key: [
     "Only to give a row (with `row`, `ver`) its source key; by source key: record_upsert.",
   ],
-  ver: ["As read, so others' later changes show; if left out, your last read's under this task."],
+  ver: ["As read, so others' later changes show; left out: as `sv`."],
   set: [
     "Only the fields changing; a unit as `{value, unit}`; `null` clears. A moment with zone `…+08:00[Asia/Shanghai]` as given; offset only: the slot's zone, warned; an object is refused.",
   ],
   valid_from: ["State tables: from (included); give it when the user says when."],
   valid_to: [
-    'Until (excluded: "until 11-20 included" is `2026-11-21`); default the next recorded change; `open`: no end, waiting for the user if it overwrites later changes.',
+    'Until (excluded: "until 11-20 included" is `2026-11-21`); default the next recorded change; `open`: no end.',
   ],
-  evidence_refs: ["Indexes into `evidence`; none: all."],
+  as: [
+    'Names a row inserted here (such as `t1`): a `ref` or premise later in this request writes `"@t1"`.',
+  ],
+  evidence_refs: [
+    "Indexes into `evidence`; none: all. A value you inferred: its own `agent_note`.",
+  ],
+  evidence_by_field: [
+    "Field → indexes into `evidence`: an unchanged value said again counts only if named here.",
+  ],
   acknowledge: [
     "After `partially_shown`, only if the user agrees the unseen rest goes: with `ver`.",
   ],

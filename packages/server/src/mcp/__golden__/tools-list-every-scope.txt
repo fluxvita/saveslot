@@ -244,8 +244,7 @@
           "description": "`e_…`."
         },
         "entity_key": {
-          "type": "object",
-          "description": "Such as `{\"category\": \"food\"}`."
+          "type": "object"
         },
         "expand_sources": {
           "type": "boolean",
@@ -297,8 +296,7 @@
           "description": "`e_…`."
         },
         "entity_key": {
-          "type": "object",
-          "description": "Such as `{\"category\": \"food\"}`."
+          "type": "object"
         },
         "as_of": {
           "type": "string",
@@ -355,8 +353,7 @@
           "description": "`e_…`."
         },
         "entity_key": {
-          "type": "object",
-          "description": "Such as `{\"category\": \"food\"}`."
+          "type": "object"
         },
         "since": {
           "type": "string",
@@ -593,7 +590,7 @@
   {
     "name": "record_write",
     "title": "Save, update, correct or revoke this user's records",
-    "description": "Writes records to base tables of one slot.\nUse for: the user states a new fact or change, says something was recorded wrong, or names a record that should not exist. Not for: undoing a write → record_undo; another system's records by their key → record_upsert.\nEffect: Takes effect at once, except what the receipt says waits for the user to decide; record_undo can take it back.\nReturns: saved or pending, each field's result (`applied`, `candidate`, `awaiting`…), the derived values affected.\nIntents: `insert`; `update`, it changed or more is known; `correct`, recorded wrong; `revoke`, it should not exist (history kept).\nNot all or nothing: an error refuses all, but a part that becomes a candidate or awaits confirmation is held back, the rest applies; act on each field's result, never resend. Overwriting recorded changes waits, listed; revoking another writer's values may need the user in person.\nDerived tables are read-only: write their sources. Writing deletes no words (that is deletion_preview, then deletion_apply).",
+    "description": "Writes records to base tables of one slot.\nUse for: the user states a new fact or change, says something was recorded wrong, or names a record that should not exist. Not for: undoing a write → record_undo; another system's records by their key → record_upsert.\nEffect: Takes effect at once unless the receipt says it waits; record_undo can take it back.\nReturns: saved or pending, each field's result (`applied`, `candidate`, `awaiting`…), the derived values affected.\nIntents: `insert`; `update`, it changed or more is known; `correct`, recorded wrong; `revoke`, it should not exist (history kept).\nNot all or nothing: an error refuses all, but a part that becomes a candidate or awaits confirmation is held back, the rest applies; act on each field's result, never resend. Overwriting recorded changes waits, listed; revoking another writer's values may need the user in person.\nDerived tables are read-only: write their sources. Writing deletes no words (that is deletion_preview, then deletion_apply).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -629,6 +626,10 @@
                 "type": "string",
                 "description": "As slot_describe names it, not an alias."
               },
+              "as": {
+                "type": "string",
+                "description": "Names a row inserted here (such as `t1`): a `ref` or premise later in this request writes `\"@t1\"`."
+              },
               "row": {
                 "type": "string",
                 "description": "`r_…`, read."
@@ -647,7 +648,7 @@
               },
               "ver": {
                 "type": "string",
-                "description": "As read, so others' later changes show; if left out, your last read's under this task."
+                "description": "As read, so others' later changes show; left out: as `sv`."
               },
               "set": {
                 "type": "object",
@@ -659,7 +660,7 @@
               },
               "valid_to": {
                 "type": "string",
-                "description": "Until (excluded: \"until 11-20 included\" is `2026-11-21`); default the next recorded change; `open`: no end, waiting for the user if it overwrites later changes."
+                "description": "Until (excluded: \"until 11-20 included\" is `2026-11-21`); default the next recorded change; `open`: no end."
               },
               "evidence_refs": {
                 "type": "array",
@@ -667,7 +668,11 @@
                   "type": "integer",
                   "minimum": 0
                 },
-                "description": "Indexes into `evidence`; none: all."
+                "description": "Indexes into `evidence`; none: all. A value you inferred: its own `agent_note`."
+              },
+              "evidence_by_field": {
+                "type": "object",
+                "description": "Field → indexes into `evidence`: an unchanged value said again counts only if named here."
               },
               "acknowledge": {
                 "type": "array",
@@ -695,7 +700,7 @@
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again; reused with other content: refused. `replayed: true`: a repeat, nothing written."
+          "description": "Normally not given (same content, same write); a new one for a record that really happened again. `replayed: true`: a repeat, nothing written."
         },
         "task": {
           "type": "string",
@@ -717,7 +722,7 @@
   {
     "name": "record_undo",
     "title": "Undo a change to this user's records",
-    "description": "Undoes what one write changed on one row or entity.\nUse for: \"undo that change\", \"put it back as it was\". Not for: a new correction → record_write.\nEffect: Takes effect at once, except what the receipt says waits for the user to decide; record_undo can take it back.\nReturns: what was undone, what others changed since and was skipped, items made.\nOne call per row it changed (listed by its receipt or history_changes). Only what is still in effect is undone; others' later changes stay unless `include_later`. Undoing another writer's values may need the user in person. The write's open items stay.",
+    "description": "Undoes what one write changed on one row or entity.\nUse for: \"undo that change\", \"put it back as it was\". Not for: a new correction → record_write.\nEffect: Takes effect at once unless the receipt says it waits; record_undo can take it back.\nReturns: what was undone, what others changed since and was skipped, items made.\nOne call per row it changed (listed by its receipt or history_changes). Only what is still in effect is undone; others' later changes stay unless `include_later`. Undoing another writer's values may need the user in person. The write's open items stay.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -734,8 +739,7 @@
           "description": "`e_…`."
         },
         "entity_key": {
-          "type": "object",
-          "description": "Such as `{\"category\": \"food\"}`."
+          "type": "object"
         },
         "undo": {
           "type": "integer",
@@ -755,7 +759,7 @@
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again; reused with other content: refused."
+          "description": "Normally not given (same content, same write); a new one for a record that really happened again."
         },
         "task": {
           "type": "string",
@@ -778,7 +782,7 @@
   {
     "name": "record_upsert",
     "title": "Bring records from another system into this user's records",
-    "description": "Writes records fetched elsewhere into a table with a source key, by that key.\nUse for: a batch of records you fetched with another tool or service. Not for: what the user said → record_write.\nEffect: Takes effect at once, except what the receipt says waits for the user to decide; record_undo can take it back.\nReturns: each record added, updated, unchanged, pending or skipped.\nA record there is compared with what was last handed over: unchanged, nothing; changed, updated; changed here too, a candidate. New ones are added; ones the user revoked, skipped.",
+    "description": "Writes records fetched elsewhere into a table with a source key, by that key.\nUse for: a batch of records you fetched with another tool or service. Not for: what the user said → record_write.\nEffect: Takes effect at once unless the receipt says it waits; record_undo can take it back.\nReturns: each record added, updated, unchanged, pending or skipped.\nA record there is compared with what was last handed over: unchanged, nothing; changed, updated; changed here too, a candidate. New ones are added; ones the user revoked, skipped.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -808,7 +812,7 @@
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again; reused with other content: refused."
+          "description": "Normally not given (same content, same write); a new one for a record that really happened again."
         },
         "task": {
           "type": "string",
@@ -875,7 +879,7 @@
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again; reused with other content: refused."
+          "description": "Normally not given (same content, same write); a new one for a record that really happened again."
         },
         "task": {
           "type": "string",
