@@ -633,7 +633,9 @@ describe("redeeming a code", () => {
         NOW,
       );
       expect(r.access_token).toMatch(/^sls_/);
-      expect(r.scope).toBe("saveslot.read saveslot.write saveslot.schema saveslot.delete");
+      expect(r.scope).toBe(
+        "saveslot.read saveslot.write saveslot.schema saveslot.delete saveslot.artifact",
+      );
       const cred = await cp().credential(tokenHash(r.access_token));
       expect(cred).toMatchObject({ kind: "session", principal: USER, tenant: TENANT });
       expect(await store().grant(cred?.grant as string)).toMatchObject({

@@ -341,12 +341,11 @@ export const SCOPES = [
 export type Scope = (typeof SCOPES)[number];
 
 /**
- * The scopes a connection is issued with in this version: `SCOPES` but `saveslot.artifact`. The
- * event format knows that scope (§5.3 «Versions») and a log holding it is read, replayed and
- * exported as any other; it is not issued until the operations it grants are there, so that no
- * log gets a shape of event format version 3 before the release that settles that version (§1.7).
+ * The scopes a connection is issued with in this version: every one. `saveslot.artifact` is issued
+ * now that the operations it grants are served (the MCP Artifact tools, 05-surfaces §1); a
+ * connection holding it is written at event format version 3 (09-event-format §5.3 «Versions»).
  */
-export const ISSUABLE_SCOPES: readonly Scope[] = SCOPES.filter((s) => s !== "saveslot.artifact");
+export const ISSUABLE_SCOPES: readonly Scope[] = SCOPES;
 
 /** Schema change codes (`schema.compiled` `changes[].change`). Contract `SchemaChangeCode` without `reextract`. */
 export const SCHEMA_CHANGE_CODES = [

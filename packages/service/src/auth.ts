@@ -13,19 +13,17 @@ import type { Credentials } from "./credentials.ts";
 import type { LocalTenant } from "./local-tenant.ts";
 import { bearerToken, sameHash, tokenHash } from "./tokens.ts";
 
-/**
- * The scopes a connection may be issued and the OAuth surfaces offer (04-contract §12):
- * `saveslot.artifact` not yet, until a surface serves the Artifact writes.
- */
+/** The scopes a connection may be issued and the OAuth surfaces offer (04-contract §12). */
 export const SCOPES = [
   "saveslot.read",
   "saveslot.write",
   "saveslot.schema",
   "saveslot.delete",
+  "saveslot.artifact",
 ] as const;
 export type Scope = (typeof SCOPES)[number];
-/** Every scope a principal can hold; a user session holds them all, `saveslot.artifact` too. */
-export const PRINCIPAL_SCOPES = [...SCOPES, "saveslot.artifact"] as const;
+/** Every scope a principal can hold: those a connection may be issued; a user session holds all. */
+export const PRINCIPAL_SCOPES = SCOPES;
 export type PrincipalScope = (typeof PRINCIPAL_SCOPES)[number];
 type SlotId = `sl_${string}`;
 

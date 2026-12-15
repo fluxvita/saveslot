@@ -836,9 +836,20 @@ describe("parseScopes and shellWord", () => {
     expect(parseScopes(["saveslot.read,saveslot.read"])).toEqual(["saveslot.read"]);
   });
 
-  it("parseScopes: saveslot.artifact is no scope this version issues, in any form", () => {
-    for (const given of [["artifact"], ["read,artifact"], ["+artifact"], ["saveslot.artifact"]])
-      expect(() => parseScopes(given), given.join(" ")).toThrow(TEXTS.scopeUnknown);
+  it("parseScopes: saveslot.artifact is issued when asked for, never by default", () => {
+    expect(parseScopes(["+artifact"])).toEqual([
+      "saveslot.read",
+      "saveslot.write",
+      "saveslot.schema",
+      "saveslot.artifact",
+    ]);
+    expect(parseScopes(["read,artifact"])).toEqual(["saveslot.read", "saveslot.artifact"]);
+    expect(parseScopes(["saveslot.read,saveslot.artifact"])).toEqual([
+      "saveslot.read",
+      "saveslot.artifact",
+    ]);
+    // Not in the default: added only by asking for it.
+    expect(parseScopes(["-write"])).toEqual(["saveslot.read", "saveslot.schema"]);
   });
 
   it("shellWord: a shell reads back exactly what was quoted", () => {
