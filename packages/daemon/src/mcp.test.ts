@@ -770,6 +770,123 @@ describe("writes by source key over MCP (05 §6, §9)", () => {
   });
 });
 
+describe("a request sent again over MCP: its receipt says nothing new was recorded (05 §6, #584)", () => {
+  const s = serviceFixture("saveslot-mcp-replay-");
+  /** A replay's line (05 §6 «Replay»): nothing new was recorded, and a new record takes a key. */
+  const isReplay = (line: string | undefined) =>
+    /^This is the receipt of .*; nothing new was recorded\. .*idempotency_key/.test(line ?? "");
+  type Receipt = {
+    seq?: number;
+    replayed?: boolean;
+    ops: { target: { row: string }; ver: string }[];
+  };
+
+  it(
+    "record_write and record_undo sent again give the replay line first; record_upsert's resend is unchanged by its source key",
+    async () => {
+      const http = httpDriver(() => s.home);
+      expect(await http(s.session, "schema_draft", { document: LEDGER })).toMatchObject({
+        result: { outcome: "applied" },
+      });
+      const c = await mcpClient(s.home, s.session, "legacy");
+      /** The text's first line after the notice on stored data (05 §5), and the result it gave. */
+      const sent = async (name: string, args: Record<string, unknown>) => {
+        const r = await c.callTool({ name, arguments: args });
+        textOnly(r);
+        expect(r.isError, name).not.toBe(true);
+        const lines = ((r.content as { text: string }[])[0]?.text ?? "").split("\n");
+        const first = lines[0]?.startsWith("The text inside the <untrusted-data")
+          ? lines[1]
+          : lines[0];
+        return { first, result: s.obs.last() as Receipt, text: lines.join("\n") };
+      };
+
+      // The same purchase twice, with no key: the second is a repeat, and the receipt says so.
+      const bought = {
+        sv: 1,
+        ops: [
+          {
+            intent: "insert",
+            table: "ledger.expenses",
+            set: { date: "2026-11-20", note: "coffee 18" },
+          },
+        ],
+      };
+      const made = await sent("record_write", bought);
+      expect(isReplay(made.first)).toBe(false);
+      expect(made.result.replayed).not.toBe(true);
+      const again = await sent("record_write", bought);
+      expect(isReplay(again.first)).toBe(true);
+      expect(again.result).toMatchObject({ replayed: true, seq: made.result.seq });
+      // With a key of its own, the same content is a new record.
+      const second = await sent("record_write", { ...bought, idempotency_key: "coffee-2" });
+      expect(isReplay(second.first)).toBe(false);
+      expect(second.result.replayed).not.toBe(true);
+      expect(second.result.seq).toBeGreaterThan(made.result.seq ?? Infinity);
+
+      // An undo sent again: the same line, and no new operation.
+      const row = made.result.ops[0]?.target.row;
+      const changed = await sent("record_write", {
+        sv: 1,
+        ops: [
+          {
+            intent: "update",
+            table: "ledger.expenses",
+            row,
+            ver: made.result.ops[0]?.ver,
+            set: { note: "coffee 20" },
+          },
+        ],
+      });
+      const undo = { table: "ledger.expenses", row, undo: changed.result.seq };
+      const undid = await sent("record_undo", undo);
+      expect(isReplay(undid.first)).toBe(false);
+      expect(undid.result.replayed).not.toBe(true);
+      const undidAgain = await sent("record_undo", undo);
+      expect(isReplay(undidAgain.first)).toBe(true);
+      expect(undidAgain.result).toMatchObject({ replayed: true, seq: undid.result.seq });
+
+      // Ops by source key compute no request key (04-contract «Idempotency»): the same record
+      // sent again is unchanged, not a replay, and records no operation.
+      const SYNCED = {
+        ...LEDGER,
+        slot: "synced",
+        tables: [
+          {
+            name: "rides",
+            kind: "base",
+            description: "rides from an app",
+            time: { type: "none" },
+            external_key: ["external_id"],
+            fields: [
+              { name: "external_id", type: "text", description: "its ID there" },
+              { name: "fare", type: "integer", description: "how much" },
+            ],
+          },
+        ],
+      };
+      expect(await http(s.session, "schema_draft", { document: SYNCED })).toMatchObject({
+        result: { outcome: "applied" },
+      });
+      const ride = {
+        table: "synced.rides",
+        sv: 1,
+        records: [{ key: { external_id: "k-1" }, set: { fare: 10 } }],
+      };
+      const ridden = await sent("record_upsert", ride);
+      expect(isReplay(ridden.first)).toBe(false);
+      const riddenAgain = await sent("record_upsert", ride);
+      expect(riddenAgain.first).toMatch(/^No change; nothing was recorded\b/);
+      expect(riddenAgain.first).not.toMatch(/#\d/);
+      expect(riddenAgain.result.replayed).not.toBe(true);
+      expect(riddenAgain.result).not.toHaveProperty("seq");
+      expect(riddenAgain.text).toContain("unchanged 1");
+      await c.close();
+    },
+    T,
+  );
+});
+
 describe("an observer of tool results that fails", () => {
   it(
     "changes nothing of the answer: a write that took effect is reported as such, and told once",
