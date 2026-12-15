@@ -558,6 +558,24 @@ describe("artifacts", () => {
     });
   });
 
+  it("update, restore and delete take base_rev as given: required by their types, no default", () => {
+    // Type checks only (never called): leaving base_rev out does not compile.
+    const typed = (c: Client) => {
+      // @ts-expect-error base_rev is required
+      void c.artifacts.update({ artifact: AR, spec: {} });
+      // @ts-expect-error base_rev is required
+      void c.artifacts.restore({ artifact: AR, to_rev: 1 });
+      // @ts-expect-error base_rev is required
+      void c.artifacts.delete({ artifact: AR });
+    };
+    expect(typeof typed).toBe("function");
+  });
+
+  it("delete sends the base_rev it is given, and none of its own", async () => {
+    const s = await sent(() => client.artifacts.delete({ artifact: AR, base_rev: "7.2" }));
+    expect(new URL(s.url, "http://x").searchParams.getAll("base_rev")).toEqual(["7.2"]);
+  });
+
   it("an ID with a / or a ? in it stays one path segment", async () => {
     const s = await sent(() => client.artifacts.get({ artifact: "../slots?x=1" }));
     expect(s.url).toBe("/v1/artifacts/..%2Fslots%3Fx%3D1");
