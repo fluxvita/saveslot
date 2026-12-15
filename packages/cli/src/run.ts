@@ -2465,6 +2465,8 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "snippet",
   "help agent",
   "pending",
+  "artifact restore",
+  "artifact health",
 ]);
 
 /** The commands that take `--yes` (06 §4, global options): any other given it is a usage error. */
@@ -2480,6 +2482,7 @@ export const TAKES_YES: ReadonlySet<string> = new Set([
   "deletion cancel",
   "export",
   "import",
+  "artifact delete",
 ]);
 
 /** The commands' names (`slot list`, `query`): for the tests of each one's `--help`. */
