@@ -87,6 +87,9 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | `deletion_preview` 的 `{confirm}`（按已有的 `dc_` 重出预览） | **不暴露** | 它是给"拿到别人生成的 `dc_`"的调用方用的；Agent 的 `dc_` 是自己预览得到的，要再看一遍就重新预览 |
 | 写操作的 `idempotency_key` | **暴露**，可选 | 重放文本让模型"确实是新的一条就带 idempotency_key 重新提交"，需要这个参数 |
 | `artifact_create`、`artifact_update` 的 `spec`；`artifact_update` 的 `patch`；`artifact_get` 的 `params` | 都是 **JSON 字符串**：`spec` 是 Spec 的 JSON 文本，`patch` 是 JSON Patch 数组的 JSON 文本，`params` 是参数对象的 JSON 文本。服务器解析后照契约原样校验（解析不了报 `invalid_argument`（`malformed`），`param` 指到这个参数）；Spec 的结构由 `artifact_blocks` 给出，不在输入 schema 里 | 输入 schema 只用一种方言（#667 第 8 节：不用 `additionalProperties`、`oneOf`、类型列表，对象数组里不嵌对象数组），而 Spec 的区块是十几种形状的联合，写不进这种方言；把它展开写进 schema 也放不进 Artifact 一组 ≤ 1,000 token 的预算 |
+| `artifact_list`、`artifact_get` 的 `limit` | **不暴露**；`cursor` 暴露 | MCP 上一页显示多少由结果预算决定（第 3 节），下一页靠 `cursor` 接着读；不暴露它，Artifact 工具才在自己的预算之内（第 9 节） |
+| `artifact_update`、`artifact_delete` 的 `idempotency_key` | **不暴露**：上一行的例外 | 两者都带 `base_rev`：第一次请求成功后，它的修订标记就不是当前的了，同样的请求再发只能是重试，得到第一次的回执；换一个新的 key 改变不了什么。`artifact_create` 不带 `base_rev`，保留这个参数，给用户真要第二个内容相同的看板时用 |
+| `artifact_create`、`artifact_update` 的 `note` | **不暴露** | 修订备注是给人看的，人在命令行或查看界面里写 |
 
 另有一处是工具的列出，不是字段：**Artifact 的六个工具只在凭证有 `saveslot.artifact` 时列出，读的三个也一样**；契约上 Artifact 的读操作只要 `saveslot.read`，HTTP 与 CLI 照契约。没有这个 scope 的 Agent 用不到 Artifact，不该为它的工具描述付 token（#667 第 8 节）。
 
@@ -688,7 +691,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | 持续更新的看板 | 有 `saveslot.artifact` | 用户要一个会随数据更新的看板或报告时，用 Artifact：先用 `artifact_blocks` 看区块目录，再写 Spec 交给 `artifact_create`；只要一次性的图或回答时不用 |
 | slot 清单 | 始终 | 见下面「slot 清单」 |
 
-开头的定位与何时读（4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符，自成一体。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；规则每条一段、不写成长段落，腾出的地方给术语表与选用表；放不下时照下面「slot 清单」第 3 条：清单的上限按剩下的算，不低于 400 个字符，再不够就精简选用表，不删规则。R3 里取消删除那一句随规则出现（〔P3 起，且有 `pending_resolve`〕）；Agent 另从 `deletion_apply` 的描述、删除回执的第一行（`cancel_with`）与被待执行删除挡住的事项的文字里得知怎么取消。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。
+开头的定位与何时读（4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符，自成一体。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；规则每条一段、不写成长段落，腾出的地方给术语表与选用表；放不下时照下面「slot 清单」第 3 条：清单的上限按剩下的算，不低于 400 个字符，再不够就精简选用表，不删规则；选用表整段去掉后仍放不下，就去掉「持续更新的看板」那一段：Artifact 工具的描述里仍写明何时用，以及 Spec 的结构从 `artifact_blocks` 看。R3 里取消删除那一句随规则出现（〔P3 起，且有 `pending_resolve`〕）；Agent 另从 `deletion_apply` 的描述、删除回执的第一行（`cancel_with`）与被待执行删除挡住的事项的文字里得知怎么取消。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。
 
 **slot 清单**（最后一段）：
 
@@ -817,7 +820,7 @@ Returns: <要点>
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
 
-**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。
+**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700，六个 Artifact 工具另计（它们自己的预算，不超过 1,000）。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。
 
 ## 10. 增强（缺了流程照样走通）
 
