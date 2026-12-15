@@ -228,6 +228,11 @@ export interface Client {
   deletionPreview(p: DeletionPreviewParams): Promise<DeletionPreviewResult>;
   /** Confirms what a `dc_` handle binds (04-contract «delete»): its receipt (202). */
   delete(p: DeleteParams): Promise<DeleteResult>;
+  /**
+   * A deletion's detail by its item's ID (`GET /v1/deletions/{id}`); the ID of another kind of
+   * item is not found, and not read.
+   */
+  deletion(p: { id: string }): Promise<PendingDetailResult>;
   readonly connections: {
     issue(p: ConnectionsIssueParams): Promise<ConnectionsIssueResult>;
     list(p?: ConnectionsListParams): Promise<ConnectionsListResult>;
@@ -445,6 +450,7 @@ export function createClient(o: ClientOptions): Client {
     deletionPreview: async (p) =>
       withBody("POST", "/v1/deletions/preview", p) as Promise<DeletionPreviewResult>,
     delete: async (p) => withBody("POST", "/v1/deletions", p) as Promise<DeleteResult>,
+    deletion: async (p) => get(`/v1/deletions/${seg(p.id)}`, {}) as Promise<PendingDetailResult>,
     connections: {
       issue: async (p) => withBody("POST", "/v1/connections", p) as Promise<ConnectionsIssueResult>,
       list: async (p = {}) => get("/v1/connections", p) as Promise<ConnectionsListResult>,

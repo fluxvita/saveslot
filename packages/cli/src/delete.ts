@@ -160,7 +160,8 @@ export async function deletionStatus(
   if (id === undefined || extra.length > 0 || !ITEM_ID.test(id)) {
     throw new UsageError(TEXTS.deletionStatusArgs);
   }
-  const r = await (await client()).pending({ id: id as `pi_${string}` });
+  // Asked for as a deletion: another kind of item is not found (4), and not read.
+  const r = await (await client()).deletion({ id });
   if ((r as { type?: unknown }).type !== "deletion") throw new Failed(TEXTS.notADeletion, 4);
   return { json: r, lines: pendingDetail(r, new Date()) };
 }

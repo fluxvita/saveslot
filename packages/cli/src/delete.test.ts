@@ -746,7 +746,7 @@ describe("saveslot delete --source", () => {
     answers = [[200, detail]];
     const r = await cli(["deletion", "status", DELETION]);
     expect([r.code, r.err]).toEqual([0, ""]);
-    expect(sent()).toEqual([[`GET /v1/pending/${DELETION}`, undefined]]);
+    expect(sent()).toEqual([[`GET /v1/deletions/${DELETION}`, undefined]]);
     const lines = r.out.split("\n");
     expect(lines.filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual([
       "    store: logically_deleted since 2026-11-10T08:00:00.000Z · next state due 2026-11-11T08:00:00.000Z · at the next start",
@@ -793,10 +793,16 @@ describe("saveslot delete --source", () => {
   });
 
   it("deletion status: an item that is no deletion is not found (4); a bad ID a usage error, nothing sent", async () => {
-    answers = [[200, { id: DELETION, type: "conflict", status: "open" }]];
+    // The service answers another kind of item not found, by the deletions' own route.
+    answers = [[404, { error: { code: "not_found", message: "no such deletion item" } }]];
     const r = await cli(["deletion", "status", DELETION]);
     expect(r.code).toBe(4);
-    expect(r.err).toContain(TEXTS.notADeletion);
+    expect(sent()).toEqual([[`GET /v1/deletions/${DELETION}`, undefined]]);
+    // And should a service give another kind of item anyway, it is not shown as a deletion.
+    answers = [[200, { id: DELETION, type: "conflict", status: "open" }]];
+    const other = await cli(["deletion", "status", DELETION]);
+    expect(other.code).toBe(4);
+    expect(other.err).toContain(TEXTS.notADeletion);
     for (const argv of [
       ["deletion", "status"],
       ["deletion", "status", "x"],
