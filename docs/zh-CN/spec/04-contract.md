@@ -6,7 +6,7 @@
 > **本文写规则与说明；参数、结果、错误的结构与全部枚举在 [`04-contract-types.md`](04-contract-types.md)，字段名与取值以它为准。**
 > 两份文档写的都是完整设计。第一版不实现的部分在类型文件里标 `@later`，清单见它的 0.2 节；范围以 [`07-scope-v1.md`](07-scope-v1.md) 为准。待定项统一记在 [`08-open-questions.md`](08-open-questions.md)。
 >
-> **"第一版"与这一版**：本文的"第一版"指第一版的设计范围；这一版只提供其中一部分。这一版尚未提供：隐私删除的部分内容（预览的分页、预览与回执里的几个字段、`deletion` 事项的详情）；`log.reconcile`；`change_timezone` 与 `change_time_field`。字段上的 `migrate` 与表达式形式的 `backfill` 在第一版之后。尚未提供的操作与参数报 `not_in_this_version`。这一版提供什么见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节；本文与类型文件里讲这些的各节写的是设计。
+> **"第一版"与这一版**：本文的"第一版"指第一版的设计范围；这一版只提供其中一部分。这一版尚未提供：隐私删除的部分内容（预览的分页、预览与回执里的几个字段）；`log.reconcile`；`change_timezone` 与 `change_time_field`。字段上的 `migrate` 与表达式形式的 `backfill` 在第一版之后。尚未提供的操作与参数报 `not_in_this_version`。这一版提供什么见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节；本文与类型文件里讲这些的各节写的是设计。
 
 ## 本文是什么
 
