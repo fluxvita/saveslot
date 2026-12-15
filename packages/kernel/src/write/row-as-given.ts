@@ -166,6 +166,36 @@ export function recordsAsGiven(
   return { records: out, touchedBy, rejudged, ...(unknown !== undefined ? { unknown } : {}) };
 }
 
+/**
+ * Whether a deletion confirmation or cancellation before `before` lists the row `id` whose own
+ * events are `own`: its `positions` hold a block of one of them, a `results/<k>/target` names the
+ * row, or a `restated/<k>` restates one of its items (`recordsAsGiven`'s `mayList`).
+ */
+async function listedByDeletion(
+  tx: ReadTx,
+  id: string,
+  own: readonly StoredEvent[],
+  before: number | undefined,
+): Promise<boolean> {
+  const seqs = own.map((e) => e.header.seq as number);
+  const r = await tx.query(
+    `SELECT 1 FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $3
+       AND c.body IS NOT NULL
+       AND (
+         (c.path = 'positions' AND EXISTS (
+           SELECT 1 FROM jsonb_array_elements(c.body::jsonb) q
+           WHERE (q ->> 'seq')::bigint = ANY($1)))
+         OR (c.path LIKE 'results/%/target'
+           AND COALESCE(c.body::jsonb ->> 'row', c.body::jsonb ->> 'entity') = $2)
+         OR (c.path LIKE 'restated/%' AND (c.body::jsonb ->> 'event')::bigint = ANY($1))
+       )
+     LIMIT 1`,
+    [seqs, id, before ?? Number.MAX_SAFE_INTEGER] as never,
+  );
+  return r.rows.length > 0;
+}
+
 /** The slot's deletions, read once per transaction (as `rowRecords` does for the replay). */
 const priorPerTx = new WeakMap<ReadTx, Map<string, PriorLog>>();
 
@@ -197,29 +227,35 @@ export async function readRowRecords(
   if (replayed !== undefined) return { records: replayed.records, replayed };
   const own = events.filter((e) => before === undefined || (e.header.seq as number) < before);
   const first = own[0]?.header.seq;
+  // No deletion confirmation or cancellation lists the row (a position in one of its events, a
+  // result naming it, a restatement of one of its items): read as written, which is then as the log
+  // last gave it, with no deletion event read. Asked of the log in one query, so that a write to a
+  // row no deletion touched does not decode the slot's deletions.
+  if (first === undefined || !(await listedByDeletion(tx, id, own, before))) {
+    const records = decodeRecords(ctx, own);
+    return { records, given: { records, touchedBy: [], rejudged: false } };
+  }
   let prior: PriorLog = { deletions: [], events: [] };
-  if (first !== undefined) {
-    const slot = (
-      await tx.query<{ slot: string | null }>("SELECT slot FROM log_events WHERE seq = $1", [
-        first as number,
-      ])
-    ).rows[0]?.slot;
-    if (slot !== null && slot !== undefined) {
-      let bySlot = priorPerTx.get(tx);
-      if (bySlot === undefined) {
-        bySlot = new Map();
-        priorPerTx.set(tx, bySlot);
-      }
-      let p = bySlot.get(slot);
-      if (p === undefined) {
-        p = await priorDeletions(tx, slot);
-        bySlot.set(slot, p);
-      }
-      prior =
-        before === undefined
-          ? p
-          : { ...p, events: p.events.filter((e) => (e.header.seq as number) < before) };
+  const slot = (
+    await tx.query<{ slot: string | null }>("SELECT slot FROM log_events WHERE seq = $1", [
+      first as number,
+    ])
+  ).rows[0]?.slot;
+  if (slot !== null && slot !== undefined) {
+    let bySlot = priorPerTx.get(tx);
+    if (bySlot === undefined) {
+      bySlot = new Map();
+      priorPerTx.set(tx, bySlot);
     }
+    let p = bySlot.get(slot);
+    if (p === undefined) {
+      p = await priorDeletions(tx, slot);
+      bySlot.set(slot, p);
+    }
+    prior =
+      before === undefined
+        ? p
+        : { ...p, events: p.events.filter((e) => (e.header.seq as number) < before) };
   }
   const refuse = async (message: string, detail: Record<string, unknown> = {}): Promise<never> => {
     const executed = await executedTouching(
