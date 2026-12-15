@@ -4,7 +4,14 @@
 // Words: to a person, "connection instance" (the MCP texts tell the agent of "a connection");
 // "the saveslot service" in a sentence.
 
-import type { CredentialError, ErrorCode, TransportError } from "@fluxvita/saveslot-client";
+import {
+  type CredentialError,
+  type ErrorCode,
+  renderAgentRules,
+  type Scope,
+  type TransportError,
+  toolsOfScopes,
+} from "@fluxvita/saveslot-client";
 import { TOOL_HELP } from "./tool-help.ts";
 
 declare const brand: unique symbol;
@@ -26,6 +33,24 @@ const HOST_NAMES: ReadonlyMap<string, string> = new Map([
   ["claude-desktop", "Claude Desktop"],
   ["vscode", "VS Code"],
 ]);
+
+/**
+ * The `## saveslot` section for a connection of these scopes and slot range (06 §3.4): the heading,
+ * the two lines before the rules, then the numbered rules in the user's voice, rendered from the
+ * contract package's source, so it names no tool (`renderAgentRules`, voice `user`). A read-only
+ * connection's has no write rules, and one without `saveslot.schema` none of the sentences on
+ * creating or changing slots: the rules are composed for the tools the server lists to those
+ * scopes. The rules have an English source only, so the Chinese section has them in English.
+ */
+export function hostText(
+  lang: "en" | "zh-CN",
+  scopes: readonly Scope[],
+  range: "all" | "scoped",
+): readonly Static[] {
+  const lead = TEXTS.snippetLead.get(lang) ?? [];
+  const rules = renderAgentRules(toolsOfScopes(scopes), { range, voice: "user" });
+  return [...lead, ...rules.map((r) => s(`- ${r}`))];
+}
 
 /** Display names for all hosts `saveslot snippet` knows (06 §3.4). */
 const SNIPPET_HOST_LABELS: ReadonlyMap<string, string> = new Map([
@@ -106,7 +131,7 @@ export const TEXTS = {
       "                            an export, loaded into an empty saveslot",
       "  setup [--template t]… [--host claude-code|codex]… [--scope …] [--timezone z] [--yes]",
       "                            first use: init, start, a slot, and the hosts found",
-      "  connect <host> --name <name> [--scope +schema | -write | read,write…] [--slots <slot>,…] [--apply]",
+      "  connect <host> --name <name> [--scope +schema | -write | read,write…] [--slots <slot>,…] [--apply] [--yes]",
       "        hosts: claude-code, codex, cursor, claude-desktop, vscode, generic, http",
       "  connect shell --name <name> [--scope …] [--slots <slot>,…]",
       "        a connection instance for an Agent with a shell: its token, for SAVESLOT_TOKEN",
@@ -115,7 +140,12 @@ export const TEXTS = {
       "  connection rename <name or ci_…> <new name>",
       "  connection slots <name or ci_…> <slot>,… | --add <slot>,… --remove <slot>,… | --all [--yes]",
       "                            change the slots a connection instance reaches",
-      "  snippet [<host>] [--lang en|zh-CN]   reminder text and connecting message for a host",
+      "  snippet [<host>] [--lang en|zh-CN] [--write | --remove] [--yes]",
+      "                            reminder text and connecting message for a host; --write puts the",
+      "                            ## saveslot section in the host's instruction file, --remove takes it out",
+      "  skill [--path]            saveslot's skill (--path: its directory in this installation)",
+      "  skill install | uninstall <claude-code|codex> [--yes] [--force]",
+      "                            saveslot's skill in the host's skill directory",
       "  help agent                the terms, which command for which question, and the rules, for an Agent",
       "",
       "  login [--profile <name> [--server <URL>]] [--device]   sign in to a server profile",
@@ -1005,6 +1035,67 @@ export const TEXTS = {
   revokeUnknown: s(
     "the connection broke before the answer: it is not known whether it was revoked. See saveslot connection list",
   ),
+  snippetWriteArgs: s(
+    "saveslot snippet --write and --remove take one host whose instruction file saveslot can write: claude-code or codex; and only one of the two",
+  ),
+  snippetNoHome: s("the host's instruction file cannot be found: HOME is not set"),
+  snippetNoTerminal: s(
+    "not done: stdin is no terminal to ask on. Run this again with --yes to agree without asking",
+  ),
+  writeAsk: s("Write it?"),
+  removeAsk: s("Remove the ## saveslot section from"),
+  removeNone: s("there is no ## saveslot section in"),
+  removed: s("removed the ## saveslot section from"),
+  removeDiffers: s(
+    "the ## saveslot section there is not what saveslot last wrote, so it is left as it is. The difference (- what saveslot wrote, + what is there):",
+  ),
+  removeNoRecord: s(
+    "saveslot has no record of writing the ## saveslot section there, so it is left as it is:",
+  ),
+  removeFailed: s("could not remove the ## saveslot section from"),
+  finishWrite: s("saveslot will write this ## saveslot section into"),
+  finishCreate: s("saveslot will create, with this ## saveslot section,"),
+  finishReplacesOwn: s(
+    "it replaces this ## saveslot section there, which saveslot did not write or which was edited since (answer n to keep it and place the text yourself):",
+  ),
+  finishReplacesMine: s("it replaces the ## saveslot section saveslot wrote there before"),
+  finishAsk: s("Write these?"),
+  finishWrote: s("wrote the ## saveslot section into"),
+  finishSame: s("the ## saveslot section is already in"),
+  finishWriteFailed: s("could not write the ## saveslot section into"),
+  finishUseMessage: s("send the connecting message below instead"),
+  finishDeclined: s(
+    "the ## saveslot section and the skill were left as they are; the text is below to place yourself",
+  ),
+  finishNoTerminal: s(
+    "the ## saveslot section and the skill were not written: stdin is no terminal to ask on (--yes agrees to them)",
+  ),
+  skillArgs: s(
+    "saveslot skill takes no host (--path for its directory); skill install and skill uninstall take one: claude-code or codex",
+  ),
+  skillMissing: s("this installation of saveslot has no skill directory"),
+  skillWillInstall: s("saveslot will install its skill into"),
+  skillWillUpdate: s("saveslot will update its skill in"),
+  skillFrom: s("installed by saveslot"),
+  skillInstalled: s("installed saveslot's skill into"),
+  skillUpdated: s("updated saveslot's skill in"),
+  skillSame: s("saveslot's skill is up to date in"),
+  skillFailed: s("could not install saveslot's skill into"),
+  skillInstallAsk: s("Install it?"),
+  skillRemoveAsk: s("Remove saveslot's skill from"),
+  skillRemoved: s("removed saveslot's skill from"),
+  skillNone: s("saveslot's skill is not installed in"),
+  skillIsLink: s("it is a symbolic link: saveslot does not follow it or replace it"),
+  skillForeign: s("it holds a skill of that name that saveslot did not install: left as it is"),
+  skillNotDir: s("it is not a directory: left as it is"),
+  skillEdited: (host: string) =>
+    s(
+      `it holds saveslot's skill, edited since it was installed: left as it is (saveslot skill uninstall ${host} --force removes it)`,
+    ),
+  skillOlder: (host: string, dir: string, was: string, now: string) =>
+    s(
+      `the saveslot skill in ${dir} is from saveslot ${was}, older than this one (${now}): saveslot skill install ${host} updates it`,
+    ),
   snippetArgs: s(
     "saveslot snippet takes at most one host: claude-code, codex, vscode, cursor, gemini, antigravity, claude-desktop or chatgpt",
   ),
@@ -1012,34 +1103,33 @@ export const TEXTS = {
   snippetPlaces: s(
     "Where to put it (user level is best: saveslot is per person, not per project):",
   ),
-  snippet: new Map<"en" | "zh-CN", readonly Static[]>([
+  /**
+   * The `## saveslot` section (06 §3.4 «The host's long-term memory or rules text»): its heading and
+   * the two lines before the rules, in each language. The rules after them are rendered from the
+   * contract package's source (`hostText`), not written here.
+   */
+  snippetLead: new Map<"en" | "zh-CN", readonly [Static, Static, Static]>([
     [
       "en",
-      (
-        [
-          "## saveslot",
+      [
+        s("## saveslot"),
+        s(
           "My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.",
-          "- When one of them comes up, call `slot_list` to see what there is before answering (then read as needed), rather than answering from memory.",
-          "- When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.",
-          "- When I state a new fact or correct an earlier one, record it with `record_write` and include my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.",
-          "- Before creating a slot or making a change to its tables or fields that takes effect at once (show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. An empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.",
-          "- Revoke only the records I name one by one, after I confirm the list. A list of everything in a table is not me naming entries. If I ask to remove everything or many records at once, do not do it with `record_write`: tell me there is no bulk delete, and offer to revoke the entries I name.",
-        ] as const
-      ).map(s),
+        ),
+        s(
+          "- When one of them comes up, look in saveslot before answering, rather than answering from memory.",
+        ),
+      ],
     ],
     [
       "zh-CN",
-      (
-        [
-          "## saveslot",
+      [
+        s("## saveslot"),
+        s(
           "我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。",
-          "- 聊到这些事时，回答前先调用 `slot_list` 看里面有什么（再按需查），不要凭记忆回答。",
-          "- 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 saveslot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。",
-          "- 我说出新事实或更正之前说过的事时，用 `record_write` 记下，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。",
-          "- 建新 slot 或对它的表和字段做当场生效的改动前（先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；我直接要一个空的 slot，或我自己挑了模板并看过它的表，就算我同意了：直接建，建完告诉我建了什么；要等我确认的改动（如改名），我要求了就可以直接提交。",
-          "- 只撤销我逐条点名、并确认过清单的记录。把一张表的全部记录列出来，不算我点名。我要删掉全部或一次删掉许多条时，不要用 `record_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
-        ] as const
-      ).map(s),
+        ),
+        s("- 聊到这些事时，回答前先去 saveslot 里查，不要凭记忆回答。"),
+      ],
     ],
   ]),
   /** Where each host takes the text (06 §3.4's table): the line before it, a row of the table, and the connecting message. */
@@ -1181,7 +1271,10 @@ export const TEXTS = {
   planIssue: s(
     "A connection instance will be issued for each host, and the host's command run (scope",
   ),
-  runThese: (n: number) => s(`Run ${n === 1 ? "this command" : `these ${n} commands`}? [Y/n] `),
+  runThese: (n: number, write = false) =>
+    s(
+      `Run ${n === 1 ? "this command" : `these ${n} commands`}${write ? " and write the files above" : ""}? [Y/n] `,
+    ),
   setupDeclined: s(
     "not done: nothing was issued, and no host was changed. Later, saveslot connect <host> adds one host",
   ),

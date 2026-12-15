@@ -295,6 +295,11 @@ export interface DoctorOptions {
    * home, and whether the service said it is ready (its reads are asked for only then).
    */
   readonly hosts?: (home: string, ready: boolean) => Promise<readonly Finding[]>;
+  /**
+   * `status`: lines from the CLI package after the service's own (the entry package hands them in):
+   * an installed skill older than this saveslot (06-cli §3.5 «Version»).
+   */
+  readonly hints?: () => Promise<readonly string[]>;
 }
 
 export async function findings(

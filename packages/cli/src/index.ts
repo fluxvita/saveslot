@@ -4,3 +4,4 @@
 export { doctorHosts, type HostFinding, localSession } from "./doctor-hosts.ts";
 export { type CliIO, run } from "./run.ts";
 export type { LineIO, SetupServices } from "./setup.ts";
+export { skillHints } from "./skill.ts";
