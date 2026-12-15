@@ -30,6 +30,7 @@ import { compareDecimal } from "../schema/index.ts";
 import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { restoreHistory } from "../store/restore-point.ts";
+import { WriteError } from "../write/errors.ts";
 import { tableShape } from "../write/plan.ts";
 import { rowEvents } from "../write/reads.ts";
 import { readRowRecords } from "../write/row-as-given.ts";
@@ -184,6 +185,20 @@ async function entityState(
     granularity: t.time.type === "state" ? t.time.granularity : "date",
     restores,
   } as const;
-  const { records } = await readRowRecords(tx, ctx, entity, await rowEvents(tx, t.id, entity));
+  let records: Awaited<ReturnType<typeof readRowRecords>>["records"];
+  try {
+    ({ records } = await readRowRecords(tx, ctx, entity, await rowEvents(tx, t.id, entity)));
+  } catch (e) {
+    // An entity this version does not read after a deletion (a deletion gave an item on it its
+    // candidates again, or left an interval neither readable nor given again): the build fails
+    // (`build_failed`, the earlier version current), and the operator's log says where, why and
+    // what can be done instead. Recorded nowhere else: the failure event holds the reason only.
+    if (e instanceof WriteError && e.detail["reason"] === "not_implemented")
+      throw new Error(
+        `table ${t.name}, entity ${entity}: a deletion left this entity in a state this version cannot read (${e.message}), so the stretches a constant fills cannot be worked out; the earlier schema version stays current. Add the field as optional instead, or switch after upgrading to a version that reads it.`,
+        { cause: e },
+      );
+    throw e;
+  }
   return stateFromRecord(shape, await recordsInShape(tx, t.id, entity, records));
 }
