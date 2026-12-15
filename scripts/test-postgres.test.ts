@@ -4,7 +4,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CONNECTOR_CORE, EXCLUDED, outsideTheList, TESTED, testFilesOf } from "./test-postgres.ts";
+import {
+  CONNECTOR_CORE,
+  EXCLUDED,
+  outsideTheList,
+  TESTED,
+  testFilesOf,
+  vitestArgs,
+} from "./test-postgres.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
 
@@ -123,6 +130,38 @@ describe("the run on PostgreSQL: file filters outside its list", () => {
     ]);
     expect(outside(["upgrade"])).toEqual([
       { filter: "upgrade", files: ["packages/daemon/src/upgrade.test.ts"] },
+    ]);
+  });
+});
+
+describe("the run on PostgreSQL: what it gives Vitest", () => {
+  const tested = ["packages/store-pglite/src", "packages/daemon/src/server-commands.test.ts"];
+  const excluded = ["packages/store-pglite/src/upgrade.test.ts"];
+
+  it("without a file filter, the whole list, less what it leaves out", () => {
+    expect(vitestArgs(["-t", "commands"], tested, excluded)).toEqual([
+      ...tested,
+      "--exclude",
+      "packages/store-pglite/src/upgrade.test.ts",
+      "-t",
+      "commands",
+    ]);
+  });
+
+  it("with a file filter, that filter alone: Vitest runs a file any filter matches", () => {
+    // Given beside the list's directories, a file would run with all of them.
+    expect(
+      vitestArgs(
+        ["packages/store-pglite/src/delete-op.test.ts", "--reporter", "default"],
+        tested,
+        excluded,
+      ),
+    ).toEqual([
+      "--exclude",
+      "packages/store-pglite/src/upgrade.test.ts",
+      "packages/store-pglite/src/delete-op.test.ts",
+      "--reporter",
+      "default",
     ]);
   });
 });
