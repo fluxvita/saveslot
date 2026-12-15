@@ -14,6 +14,8 @@ import { run } from "./run.ts";
 import { TEXTS } from "./texts.ts";
 
 const TOKEN = `slt_${"A".repeat(43)}`;
+/** The user session of the home: `slot remove` is the user's own (06-cli §4), run without `SAVESLOT_TOKEN`. */
+const SESSION = `sls_${"S".repeat(43)}`;
 const AR = "ar_0123456789ABCDEF";
 const SL = "sl_8VEZWJ3J7BMKMXTV";
 const terminal: Boundary = { kind: "terminal", color: false };
@@ -30,6 +32,8 @@ let answer: (req: IncomingMessage, res: ServerResponse) => void;
 let server: Server;
 beforeAll(async () => {
   mkdirSync(join(home, "run"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(home, "credentials"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, "credentials", "session"), SESSION, { mode: 0o600 });
   server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -53,14 +57,14 @@ afterAll(async () => {
 const json = (res: ServerResponse, status: number, v: unknown) =>
   res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(v));
 
-async function cli(argv: string[], o: { answers?: string[] } = {}) {
+async function cli(argv: string[], o: { answers?: string[]; session?: true } = {}) {
   let out = "";
   let err = "";
   const asked: string[] = [];
   seen.length = 0;
   const code = await run(
     ["--home", home, ...argv],
-    { SAVESLOT_TOKEN: TOKEN, NO_COLOR: "1" },
+    o.session ? { NO_COLOR: "1" } : { SAVESLOT_TOKEN: TOKEN, NO_COLOR: "1" },
     {
       out: (s) => {
         out += s;
@@ -400,7 +404,7 @@ describe("slot remove: the Artifacts that reference it shown before it asks", ()
 
   it("every page of them listed with the question; removed by its ID; the result lists them", async () => {
     stand();
-    const r = await cli(["slot", "remove", "spare"], { answers: ["y"] });
+    const r = await cli(["slot", "remove", "spare"], { answers: ["y"], session: true });
     expect(r.code).toBe(0);
     const listed = seen.filter((x) => x.url.startsWith("/v1/artifacts")).map((x) => x.url);
     expect(listed[0]).toBe(`/v1/artifacts?slot=${ID}&limit=100`);
@@ -425,7 +429,7 @@ describe("slot remove: the Artifacts that reference it shown before it asks", ()
       if (url.startsWith("/v1/artifacts")) return json(res, 200, { artifacts: [], total: 0 });
       json(res, 200, { slot_id: ID, name: "spare", sv: 1, removed_at: "2026-12-01T10:00:00Z" });
     };
-    const r = await cli(["slot", "remove", "spare"], { answers: ["n"] });
+    const r = await cli(["slot", "remove", "spare"], { answers: ["n"], session: true });
     expect(r.code).toBe(8);
     expect(r.asked[0]).not.toContain(TEXTS.slotRemoveArtifactsWillKeep);
   });
@@ -507,7 +511,8 @@ describe("a caller's title is written inside the boundary, escaped", () => {
             });
           json(res, 200, { artifacts: [summary({ title: NASTY })], total: 1 });
         };
-        return (await cli(["slot", "remove", "spare"], { answers: ["n"] })).asked[0] as string;
+        return (await cli(["slot", "remove", "spare"], { answers: ["n"], session: true }))
+          .asked[0] as string;
       },
     ],
     [
