@@ -201,6 +201,6 @@ export const TOOL_HELP: Readonly<Record<string, readonly string[]>> = {
     "Effect: Deletes the view and all its revisions at once; cannot be undone; the slot's data is untouched.",
     "Precondition: the user has seen its name and agreed, or asked to delete it.",
     "Returns: what went, how many revisions.",
-    "To redo it: saveslot artifact get --json, then saveslot artifact create.",
+    "To redo: saveslot artifact get --json first, then saveslot artifact create.",
   ],
 };
