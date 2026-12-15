@@ -1312,3 +1312,111 @@ describe("a text value shown in part over MCP, written back (04-contract 5.1; 10
     await c.close();
   });
 });
+
+describe("a flagged item over MCP: keep and revoke (04-contract §6)", () => {
+  const s = serviceFixture("saveslot-mcp-flagged-");
+  /** A table whose rows of one day and one note are suspected duplicates. */
+  const VISITS = {
+    ...LEDGER,
+    slot: "visits",
+    tables: [
+      {
+        ...LEDGER.tables[0],
+        name: "cafes",
+        description: "one row per visit",
+        duplicate_keys: [["date", "note"]],
+      },
+    ],
+  };
+
+  it(
+    "pending_resolve takes keep and revoke for a flagged item, with the same outcome as over HTTP",
+    async () => {
+      const http = httpDriver(() => s.home);
+      expect(await http(s.session, "schema_draft", { document: VISITS })).toMatchObject({
+        result: { outcome: "applied" },
+      });
+      type Written = {
+        result: {
+          ops: { target: { row: string } }[];
+          pending: { id: string; type: string; item_ver: string }[];
+        };
+      };
+      /** Two visits of one day and note: the second's flagged item, and its row. */
+      const pair = async (date: string) => {
+        // Two visits that really happened: each its own write, not the same one sent again.
+        const insert = (n: number) =>
+          http(
+            s.session,
+            "write",
+            {
+              sv: 1,
+              ops: [{ intent: "insert", table: "visits.cafes", set: { date, note: "tea" } }],
+            },
+            { idempotencyKey: `${date}-${n}` },
+          ) as Promise<Written>;
+        await insert(1);
+        const second = await insert(2);
+        const item = second.result.pending.find((p) => p.type === "flagged");
+        expect(item).toBeDefined();
+        return {
+          item: item as { id: string; item_ver: string },
+          row: second.result.ops[0]?.target.row as string,
+        };
+      };
+      const rows = async () =>
+        (
+          (await http(s.session, "query", { table: "visits.cafes" })) as {
+            result: { rows: { row: string }[] };
+          }
+        ).result.rows.map((r) => r.row);
+      const detail = async (id: string) =>
+        (
+          (await http(s.session, "pending", { id })) as {
+            result: { status: string; resolution?: { decision: string } };
+          }
+        ).result;
+
+      const c = await mcpClient(s.home, s.session, "legacy");
+      // The schema lists the two decisions, and the text says what they are for.
+      const { tools } = await c.listTools();
+      const resolve = tools.find((t) => t.name === "pending_resolve");
+      const decision = (
+        (resolve?.inputSchema ?? {}) as unknown as {
+          properties: { decision: { enum: string[]; description?: string } };
+        }
+      ).properties.decision;
+      expect(decision.enum).toEqual(expect.arrayContaining(["keep", "revoke"]));
+      expect(decision.description).toContain("flagged");
+
+      for (const choice of ["keep", "revoke"] as const) {
+        // Over MCP.
+        const m = await pair(choice === "keep" ? "2026-11-20" : "2026-11-21");
+        const r = await c.callTool({
+          name: "pending_resolve",
+          arguments: { id: m.item.id, decision: choice, item_ver: m.item.item_ver },
+        });
+        expect({ error: r.isError === true, text: textOnly(r) }).toMatchObject({ error: false });
+        // Over HTTP, on a pair of its own.
+        const h = await pair(choice === "keep" ? "2026-11-22" : "2026-11-23");
+        await http(s.session, "resolve", {
+          id: h.item.id,
+          decision: choice,
+          item_ver: h.item.item_ver,
+        });
+        const [dm, dh] = [await detail(m.item.id), await detail(h.item.id)];
+        expect(dm).toMatchObject({ status: "resolved", resolution: { decision: choice } });
+        expect({ status: dh.status, decision: dh.resolution?.decision }).toEqual({
+          status: dm.status,
+          decision: dm.resolution?.decision,
+        });
+        const now = await rows();
+        expect([now.includes(m.row), now.includes(h.row)]).toEqual(
+          choice === "keep" ? [true, true] : [false, false],
+        );
+      }
+      await c.close();
+    },
+    T,
+  );
+});
