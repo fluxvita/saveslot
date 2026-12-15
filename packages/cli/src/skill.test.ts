@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ALL_TOOLS, renderAgentRules } from "@fluxvita/saveslot-client";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -37,7 +38,7 @@ import {
   withVersion,
 } from "./skill.ts";
 
-const SOURCE = new URL("../../../skills/saveslot/", import.meta.url).pathname.replace(/\/$/, "");
+const SOURCE = fileURLToPath(new URL("../../../skills/saveslot", import.meta.url));
 const dirs: string[] = [];
 const temp = () => {
   const d = mkdtempSync(join(tmpdir(), "saveslot-skill-"));

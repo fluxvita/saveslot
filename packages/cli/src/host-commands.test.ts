@@ -13,12 +13,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { run } from "./run.ts";
 import { MANIFEST } from "./skill.ts";
 import { hostText, TEXTS } from "./texts.ts";
 
-const SOURCE = new URL("../../../skills/saveslot/", import.meta.url).pathname.replace(/\/$/, "");
+const SOURCE = fileURLToPath(new URL("../../../skills/saveslot", import.meta.url));
 const dirs: string[] = [];
 const temp = () => {
   const d = mkdtempSync(join(tmpdir(), "saveslot-hostcmd-"));
