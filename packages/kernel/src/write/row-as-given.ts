@@ -185,11 +185,14 @@ async function listedByDeletion(
   // and kept off the events' primary key when there is (`seq + 0`): with stale statistics the
   // planner otherwise intersects the type's index with a scan of every event before the bound. No
   // filter by slot: no index on the events holds it.
-  // The `restated/%` branch is kept though `positions` covers every row listed in the tests: a
-  // `deletion.cancelled` has no `positions`, and `results` leaves out an event or timeless row
-  // revoked before and after (09-event-format «Which to list»), so a cancellation's restatement of
-  // an item on such a row is the only block naming it. Left out, the row would be read as written;
-  // kept, at worst a row goes down the full reading.
+  // By the spec, the `restated/%` branch lists no row the other two miss. `results` lists every
+  // row with an item restated (09-event-format «Which to list»), and every row whose "existence"
+  // item is restated, on every kind of table. The one row it leaves out, an event or timeless row
+  // revoked before and after, has a field item restated only where the deletion changed the row's
+  // own writes: the replay judges the row's writes (03-deletion «Which writes»), and such an item
+  // has no `deps` of its own. That deletion's `positions` list those writes' blocks, and a
+  // cancelled confirmation is read here as well. The branch is kept as a safeguard in the safe
+  // direction: a row it alone listed would only go down the full reading.
   const deletions =
     before === undefined
       ? await tx.query<{ seq: unknown }>(
