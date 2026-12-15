@@ -262,13 +262,22 @@ const post = (path: string, sid: string, fields: Record<string, string>, more = 
     body: new URLSearchParams(fields).toString(),
     redirect: "manual",
   });
-async function formOf(r: Response): Promise<{ html: string; form: string; action: string }> {
+async function formOf(
+  r: Response,
+): Promise<{ html: string; form: string; action: string; offered?: string }> {
   const html = await r.text();
   const form = /name="form_token" value="([^"]+)"/.exec(html)?.[1];
   const action = /<form method="post" action="([^"]+)"/.exec(html)?.[1];
   if (form === undefined || action === undefined) throw new Error(`no form on the page: ${html}`);
-  return { html, form, action };
+  const offered = /name="offered" value="([^"]*)"/.exec(html)?.[1];
+  return { html, form, action, ...(offered !== undefined ? { offered } : {}) };
 }
+/** A page's form as a browser posts it, with `choice` pressed. */
+const answer = (page: { form: string; offered?: string }, choice: string) => ({
+  form_token: page.form,
+  ...(page.offered !== undefined ? { offered: page.offered } : {}),
+  choice,
+});
 const row = async (token: string) =>
   (
     await bed.control.read((tx) =>
@@ -697,6 +706,71 @@ describe("the page, pending_item", () => {
   );
 
   it(
+    "the page shown again elsewhere between a POST's read of the token and its use: the page again, not expired; the token not used",
+    async () => {
+      const u = await anItem();
+      const id = u.pending[0].id;
+      const token = tokenOf(u.pending[0].confirm_url);
+      const page = await formOf(await get(`/confirm/${token}`, "s-0"));
+      tick(2000);
+      // Another tab shows the page while this POST is between reading the token and using it.
+      const realUse = confirmations.use.bind(confirmations);
+      confirmations.use = async (e, at) => {
+        await confirmations.show(e, at);
+        return realUse(e, at);
+      };
+      let r: Response;
+      try {
+        r = await post(`/confirm/${token}`, "s-0", answer(page, "confirm"));
+      } finally {
+        confirmations.use = realUse;
+      }
+      expect(r.status).toBe(400);
+      const again = await formOf(r);
+      expect(again.html).toContain("The page was opened again");
+      expect(again.html).not.toContain("This link has expired");
+      expect((await row(token))?.used_at).toBeNull();
+      expect((await run(conn(A), "pending", { id })).status).toBe("open");
+      // Its new form, a second later: confirmed.
+      tick(2000);
+      const done = await post(`/confirm/${token}`, "s-0", answer(again, "confirm"));
+      expect(done.status).toBe(200);
+      expect((await run(conn(A), "pending", { id })).status).toBe("resolved");
+    },
+    T,
+  );
+
+  it(
+    "no login: nothing of whether the link was used or has expired; after the login, the account's user is told",
+    async () => {
+      const u = await anItem();
+      const token = tokenOf(u.pending[0].confirm_url);
+      const page = await formOf(await get(`/confirm/${token}`, "s-0"));
+      tick(2000);
+      expect((await post(`/confirm/${token}`, "s-0", answer(page, "decline"))).status).toBe(200);
+      // Used: whoever holds the address, not signed in, is sent to the login, told nothing.
+      const used = await get(`/confirm/${token}`);
+      expect(used.status).toBe(302);
+      expect(await used.text()).not.toMatch(/used|expired/);
+      const back = loginsBegun.at(-1) as string;
+      const owner = await get(back, "s-0");
+      expect(owner.status).toBe(410);
+      expect(await owner.text()).toContain("This link has been used.");
+      // Expired: the same.
+      const v = await anItem();
+      const late = tokenOf(v.pending[0].confirm_url);
+      tick(10 * 60 * 1000);
+      const r = await get(`/confirm/${late}`);
+      expect(r.status).toBe(302);
+      expect(await r.text()).not.toMatch(/used|expired/);
+      const after = await get(loginsBegun.at(-1) as string, "s-0");
+      expect(after.status).toBe(410);
+      expect(await after.text()).toContain("expired");
+    },
+    T,
+  );
+
+  it(
     "a token not issued: not valid; an expired one: said, nothing done",
     async () => {
       const r = await get(`/confirm/${"A".repeat(22)}`, "s-0");
@@ -785,6 +859,43 @@ describe("the page's framework, with a stand-in kind", () => {
       expect(p.status).toBe(403);
       expect(executed).toBe(0);
       expect((await row(token))?.used_at).toBeNull();
+    },
+    T,
+  );
+
+  it(
+    "a choice the page did not offer: nothing executed, the token not used; the list of choices changed in the form: the same",
+    async () => {
+      const executed: string[] = [];
+      kinds = stand({
+        execute: async (_c, choice) => {
+          executed.push(choice);
+          return { done: true, result: {} };
+        },
+      });
+      const token = await issued("v4");
+      const page = await formOf(await get(`/confirm/${token}`, "s-0"));
+      tick(2000);
+      const r = await post(`/confirm/${token}`, "s-0", answer(page, "other"));
+      expect(r.status).toBe(400);
+      expect(executed).toEqual([]);
+      expect((await row(token))?.used_at).toBeNull();
+      // The choices the form says it offered, changed to let the other in: refused as well.
+      const again = await formOf(await get(`/confirm/${token}`, "s-0"));
+      tick(2000);
+      const forged = await post(`/confirm/${token}`, "s-0", {
+        ...answer(again, "other"),
+        offered: "go other",
+      });
+      expect(forged.status).toBe(400);
+      expect(executed).toEqual([]);
+      expect((await row(token))?.used_at).toBeNull();
+      // One it offered: executed.
+      const third = await formOf(await get(`/confirm/${token}`, "s-0"));
+      tick(2000);
+      const ok = await post(`/confirm/${token}`, "s-0", answer(third, "go"));
+      expect(ok.status).toBe(200);
+      expect(executed).toEqual(["go"]);
     },
     T,
   );
