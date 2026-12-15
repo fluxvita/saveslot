@@ -42,8 +42,8 @@ const LATER = TEXTS.flatMap(([, t]) => t.filter(later).map((p) => wordsText(p.te
 
 group("sentences of a later phase", () => {
   it("there are some, each a sentence of its own", () => {
-    // Some: the phases still to come keep sentences waiting here (fewer as each phase arrives).
-    expect(LATER.length).toBeGreaterThan(0);
+    // Exactly as many as are waiting: letting one in, or adding one, is a change to check here.
+    expect(LATER).toHaveLength(8);
     // A whole sentence, or a clause that joins the sentence it is in (", flagged records").
     for (const s of LATER) expect(s).toMatch(/^([A-Z`'"(].*[.)]|[,;(].*[^.])$/s);
   });
