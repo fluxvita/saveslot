@@ -43,8 +43,7 @@ export const UNTRUSTED_NOTICE =
  */
 export const EFFECT = {
   read: "Read-only.",
-  write:
-    "Takes effect at once unless the receipt says it waits; record_undo can take it back.",
+  write: "Takes effect at once unless the receipt says it waits; record_undo can take it back.",
   decision:
     "Handles a pending item as the user decided; confirming can overwrite recorded values, or put a rename or a dropped table into effect.",
   "no-confirm": "Takes effect at once, with no confirmation step after it.",

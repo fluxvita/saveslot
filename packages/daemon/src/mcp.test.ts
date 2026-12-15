@@ -1451,7 +1451,7 @@ describe("evidence_by_field and as over MCP, an op's own evidence by evidence_re
             name: "spends",
             description: "one row per expense",
             fields: [
-              ...LEDGER.tables[0].fields,
+              ...(LEDGER.tables[0]?.fields ?? []),
               {
                 name: "trip",
                 type: "ref",
