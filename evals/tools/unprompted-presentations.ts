@@ -26,6 +26,14 @@ export const BASE_PRESENTATIONS = [
   "tool_search",
 ] as const;
 
+/** Run when `--presentations` is not given; `tool_search` runs only when named (10-evals §14.5). */
+export const DEFAULT_PRESENTATIONS: readonly BasePresentation[] = BASE_PRESENTATIONS.filter(
+  (b) => b !== "tool_search",
+);
+
+/** The fewest model/tool turns `tool_search` runs with: searching before calling takes turns. */
+export const TOOL_SEARCH_MIN_TURNS = 12;
+
 export const SLOT_LIST_PLACEHOLDER = "{{SLOT_LIST}}";
 
 export type BasePresentation = (typeof BASE_PRESENTATIONS)[number];
@@ -56,7 +64,7 @@ export function presentationId(base: BasePresentation, withSnippet: boolean): st
 }
 
 export function allPresentations(
-  bases: readonly BasePresentation[] = BASE_PRESENTATIONS,
+  bases: readonly BasePresentation[] = DEFAULT_PRESENTATIONS,
   snippetMode: "both" | "with" | "without" = "both",
 ): PresentationConfig[] {
   const flags: readonly boolean[] =
