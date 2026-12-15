@@ -103,7 +103,7 @@ describe("HTTP's own", () => {
     ]);
   });
 
-  it("GET /v1/deletions/{id}: an item's detail, the same as GET /v1/pending/{id}", async () => {
+  it("GET /v1/deletions/{id}: a deletion item's detail, as GET /v1/pending/{id}; another kind of item, not found", async () => {
     // biome-ignore lint/suspicious/noExplicitAny: results as the contract gives them
     type Any = any;
     const ok = async (p: ReturnType<typeof driver>): Promise<Any> => {
@@ -129,11 +129,13 @@ describe("HTTP's own", () => {
       driver(other, "write", op({ row, intent: "update", ver, set: { note: "c" } })),
     );
     const id = (c.pending as Any[]).find((x) => x.type === "conflict").id as string;
-    const pending = await http({ method: "GET", path: `/v1/pending/${id}`, token: session });
+    // Asked for as a deletion, another kind of item is not found (and not read: the service's
+    // deletion-detail-only.test.ts); its generic detail is given as before.
     const deletion = await http({ method: "GET", path: `/v1/deletions/${id}`, token: session });
+    expect([deletion.status, err(deletion)["code"]]).toEqual([404, "not_found"]);
+    const pending = await http({ method: "GET", path: `/v1/pending/${id}`, token: session });
     expect(pending.status).toBe(200);
     expect(JSON.parse(pending.body)).toMatchObject({ id, type: "conflict" });
-    expect([deletion.status, JSON.parse(deletion.body)]).toEqual([200, JSON.parse(pending.body)]);
   });
 
   it("GET /v1/drafts/{id}: the slot's document once switched to the draft; not there, out of range or malformed, refused", async () => {
