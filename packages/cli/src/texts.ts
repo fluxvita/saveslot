@@ -449,11 +449,16 @@ export const TEXTS = {
   itemVersionNow: s("the item's version now:"),
   resolveArgs: s("give the item and the decision: saveslot pending resolve <pi_…> <decision>"),
   decisionNotYet: s(
-    "that decision is not in this version: confirm and reject (a change awaiting confirmation), keep_effective, take_candidate and take_previous (a conflict)",
+    "that decision is not in this version: confirm and reject (a change awaiting confirmation), keep_effective, take_candidate and take_previous (a conflict), keep and revoke (a flagged record); a deletion is cancelled with saveslot deletion cancel",
   ),
   itemTypeNotYet: s(
-    "this kind of item is not resolved by this version of the CLI (a flagged item comes in a later version, a schema change too)",
+    "this kind of item is not resolved by pending resolve in this version (a schema change comes later; a deletion is cancelled with saveslot deletion cancel)",
   ),
+  /** A decision this version takes, given for an item of another kind: the ones that fit it. */
+  decisionNotFor: (kind: string, decisions: readonly string[]) =>
+    s(
+      `that decision is not for this item (${kind}): it takes ${decisions.slice(0, -1).join(", ")}${decisions.length > 1 ? " or " : ""}${decisions.at(-1) ?? ""}`,
+    ),
   yesNeedsItemVer: s(
     "--yes resolves without showing the item: give the version that was shown with --item-ver (saveslot pending show <pi_…> --json has it)",
   ),

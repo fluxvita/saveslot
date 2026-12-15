@@ -1237,6 +1237,24 @@ describe("pending resolve", () => {
     expect((posts()[0] as { candidate: number }).candidate).toBe(1);
   });
 
+  it("a decision that does not fit the item: the decisions that do, 2, nothing sent", async () => {
+    const conflict = {
+      ...awaiting("iv_A1B2C3D4E5F6G7H8.4.0"),
+      type: "conflict",
+      reason: "stale_write",
+      decisions: ["keep_effective", "take_candidate", "take_previous"],
+    };
+    queue([conflict], []);
+    seen.length = 0;
+    const r = await cli(["pending", "resolve", ID, "keep"], { answers: ["y"] });
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("keep_effective, take_candidate or take_previous");
+    expect(r.err).not.toContain("later version");
+    expect(seen.map((x) => x.method)).toEqual(["GET"]);
+    // The decisions this version takes include a flagged record's.
+    expect(TEXTS.decisionNotYet).toContain("keep and revoke (a flagged record)");
+  });
+
   it("--yes and a conflict with candidates unnamed: the service's refusal, the candidates listed, 2", async () => {
     queue(
       [],
