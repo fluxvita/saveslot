@@ -295,8 +295,21 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
   }
   if (type === "deletion") {
     const totals = obj(x["totals"]);
+    const until = time(String(x["expires_at"] ?? ""));
+    const resolution = obj(x["resolution"]);
+    // Until when it can be cancelled while it still can (open, not overdue: whatever this
+    // credential may decide); past that, said as it is, not "until" a moment gone. A cancelled one
+    // says nothing of it (how it ended follows).
+    const when =
+      x["status"] === "open"
+        ? x["overdue"] === true
+          ? t` · its grace period ended ${until}; not carried out yet`
+          : t` · can be undone until ${until}`
+        : resolution["decision"] === "cancel"
+          ? []
+          : t` · its grace period ended ${until}`;
     out.push(
-      t`  deletes ${count(totals["sources"])} sources, ${count(totals["rows"])} rows, ${count(totals["derived"])} derived values · can be undone until ${time(String(x["expires_at"] ?? ""))}`,
+      t`  deletes ${count(totals["sources"])} sources, ${count(totals["rows"])} rows, ${count(totals["derived"])} derived values${when}`,
     );
     for (const st of arr(x["states"])) out.push(deletionStateLine(st));
   }
