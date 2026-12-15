@@ -2,8 +2,10 @@
 // (README.md, "Run it"). Pure by default for unit tests; when `scenario.store` is attached
 // (dev server), mutations update an in-memory copy so layout editing, restore, delete, logout,
 // and parameter switching can be exercised interactively end-to-end.
+//
+// Imported directly by `vite.config.ts`, so this module must keep workspace imports type-only
+// (`import type`) and avoid runtime imports from unbuilt workspace packages.
 
-import { applyPatch, presetRange, validateSpec } from "@fluxvita/saveslot-artifact";
 import type {
   ArtifactDeleteResult,
   ArtifactEvaluateResult,
@@ -226,6 +228,267 @@ function isDateStr(v: string): v is DateStr {
   return /^\d{4}-\d{2}-\d{2}$/.test(v);
 }
 
+function formatUtcDate(d: Date): DateStr {
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}` as DateStr;
+}
+
+function addUtcDays(base: Date, days: number): Date {
+  const copy = new Date(base.getTime());
+  copy.setUTCDate(copy.getUTCDate() + days);
+  return copy;
+}
+
+function mockPresetRange(
+  preset: DateRangePreset,
+  todayIso: DateStr,
+): { from: DateStr; to: DateStr } {
+  const today = new Date(`${todayIso}T00:00:00Z`);
+  switch (preset) {
+    case "today":
+      return { from: todayIso, to: todayIso };
+    case "yesterday": {
+      const y = formatUtcDate(addUtcDays(today, -1));
+      return { from: y, to: y };
+    }
+    case "last_7_days":
+      return { from: formatUtcDate(addUtcDays(today, -6)), to: todayIso };
+    case "last_30_days":
+      return { from: formatUtcDate(addUtcDays(today, -29)), to: todayIso };
+    case "last_90_days":
+      return { from: formatUtcDate(addUtcDays(today, -89)), to: todayIso };
+    case "this_week": {
+      const dow = (today.getUTCDay() + 6) % 7;
+      return { from: formatUtcDate(addUtcDays(today, -dow)), to: todayIso };
+    }
+    case "last_week": {
+      const dow = (today.getUTCDay() + 6) % 7;
+      const start = addUtcDays(today, -dow - 7);
+      const end = addUtcDays(start, 6);
+      return { from: formatUtcDate(start), to: formatUtcDate(end) };
+    }
+    case "this_month": {
+      const start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+      const end = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0));
+      return { from: formatUtcDate(start), to: formatUtcDate(end) };
+    }
+    case "last_month": {
+      const start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1));
+      const end = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 0));
+      return { from: formatUtcDate(start), to: formatUtcDate(end) };
+    }
+    case "this_year": {
+      const start = new Date(Date.UTC(today.getUTCFullYear(), 0, 1));
+      const end = new Date(Date.UTC(today.getUTCFullYear(), 11, 31));
+      return { from: formatUtcDate(start), to: formatUtcDate(end) };
+    }
+  }
+}
+
+function decodePointer(ptr: string): string[] | undefined {
+  if (ptr === "") return [];
+  if (!ptr.startsWith("/")) return undefined;
+  return ptr
+    .slice(1)
+    .split("/")
+    .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+}
+
+function arrayIndex(token: string): number | undefined {
+  return /^(0|[1-9][0-9]*)$/.test(token) ? Number(token) : undefined;
+}
+
+function resolveParent(
+  doc: unknown,
+  tokens: string[],
+): { parent: Record<string, unknown> | unknown[]; last: string } | undefined {
+  if (tokens.length === 0) return undefined;
+  let cur: unknown = doc;
+  for (const t of tokens.slice(0, -1)) {
+    if (Array.isArray(cur)) {
+      const idx = arrayIndex(t);
+      if (idx === undefined || idx >= cur.length) return undefined;
+      cur = cur[idx];
+    } else if (typeof cur === "object" && cur !== null && Object.hasOwn(cur, t)) {
+      cur = (cur as Record<string, unknown>)[t];
+    } else {
+      return undefined;
+    }
+  }
+  if (!Array.isArray(cur) && (typeof cur !== "object" || cur === null)) return undefined;
+  const last = tokens.at(-1);
+  return last === undefined
+    ? undefined
+    : { parent: cur as Record<string, unknown> | unknown[], last };
+}
+
+function getAt(doc: unknown, tokens: string[]): { found: true; value: unknown } | { found: false } {
+  if (tokens.length === 0) return { found: true, value: doc };
+  const resolved = resolveParent(doc, tokens);
+  if (resolved === undefined) return { found: false };
+  const { parent, last } = resolved;
+  if (Array.isArray(parent)) {
+    const idx = arrayIndex(last);
+    if (idx === undefined || idx >= parent.length) return { found: false };
+    return { found: true, value: parent[idx] };
+  }
+  if (!Object.hasOwn(parent, last)) return { found: false };
+  return { found: true, value: parent[last] };
+}
+
+function applyMockPatch(
+  spec: unknown,
+  patch: unknown,
+): { ok: true; value: unknown } | { ok: false; details: Array<{ path: string; code: string }> } {
+  if (!Array.isArray(patch)) return { ok: false, details: [{ path: "/patch", code: "malformed" }] };
+  if (patch.length > 50) return { ok: false, details: [{ path: "/patch", code: "out_of_bounds" }] };
+  let doc: unknown = structuredClone(spec);
+  for (let i = 0; i < patch.length; i++) {
+    const rawOp = patch[i];
+    if (typeof rawOp !== "object" || rawOp === null || Array.isArray(rawOp)) {
+      return { ok: false, details: [{ path: `/patch/${i}`, code: "malformed" }] };
+    }
+    const opObj = rawOp as Record<string, unknown>;
+    const op = opObj["op"];
+    const pathTokens = typeof opObj["path"] === "string" ? decodePointer(opObj["path"]) : undefined;
+    if (typeof op !== "string" || pathTokens === undefined) {
+      return { ok: false, details: [{ path: `/patch/${i}`, code: "malformed" }] };
+    }
+    if (op === "test") {
+      const cur = getAt(doc, pathTokens);
+      if (!cur.found)
+        return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+      if (!deepJsonEqual(cur.value, opObj["value"])) {
+        return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_test_failed" }] };
+      }
+      continue;
+    }
+    if (op === "add") {
+      const val = structuredClone(opObj["value"]);
+      if (pathTokens.length === 0) {
+        doc = val;
+        continue;
+      }
+      const resolved = resolveParent(doc, pathTokens);
+      if (resolved === undefined) {
+        return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+      }
+      if (Array.isArray(resolved.parent)) {
+        const idx = resolved.last === "-" ? resolved.parent.length : arrayIndex(resolved.last);
+        if (idx === undefined || idx > resolved.parent.length) {
+          return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+        }
+        resolved.parent.splice(idx, 0, val);
+      } else {
+        resolved.parent[resolved.last] = val;
+      }
+      continue;
+    }
+    if (op === "remove") {
+      const resolved = resolveParent(doc, pathTokens);
+      if (resolved === undefined) {
+        return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+      }
+      if (Array.isArray(resolved.parent)) {
+        const idx = arrayIndex(resolved.last);
+        if (idx === undefined || idx >= resolved.parent.length) {
+          return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+        }
+        resolved.parent.splice(idx, 1);
+      } else {
+        if (!Object.hasOwn(resolved.parent, resolved.last)) {
+          return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+        }
+        delete resolved.parent[resolved.last];
+      }
+      continue;
+    }
+    if (op === "replace") {
+      const val = structuredClone(opObj["value"]);
+      if (pathTokens.length === 0) {
+        doc = val;
+        continue;
+      }
+      const cur = getAt(doc, pathTokens);
+      if (!cur.found) {
+        return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+      }
+      const resolved = resolveParent(doc, pathTokens);
+      if (resolved === undefined) {
+        return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+      }
+      if (Array.isArray(resolved.parent)) {
+        const idx = arrayIndex(resolved.last);
+        if (idx === undefined || idx >= resolved.parent.length) {
+          return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+        }
+        resolved.parent[idx] = val;
+      } else {
+        resolved.parent[resolved.last] = val;
+      }
+      continue;
+    }
+    if (op === "move") {
+      const fromTokens =
+        typeof opObj["from"] === "string" ? decodePointer(opObj["from"]) : undefined;
+      if (fromTokens === undefined || fromTokens.length === 0) {
+        return { ok: false, details: [{ path: `/patch/${i}`, code: "malformed" }] };
+      }
+      const srcResolved = resolveParent(doc, fromTokens);
+      if (srcResolved === undefined) {
+        return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+      }
+      let moved: unknown;
+      if (Array.isArray(srcResolved.parent)) {
+        const idx = arrayIndex(srcResolved.last);
+        if (idx === undefined || idx >= srcResolved.parent.length) {
+          return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+        }
+        moved = srcResolved.parent.splice(idx, 1)[0];
+      } else {
+        if (!Object.hasOwn(srcResolved.parent, srcResolved.last)) {
+          return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+        }
+        moved = srcResolved.parent[srcResolved.last];
+        delete srcResolved.parent[srcResolved.last];
+      }
+      const dstResolved = resolveParent(doc, pathTokens);
+      if (dstResolved === undefined) {
+        return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+      }
+      if (Array.isArray(dstResolved.parent)) {
+        const idx =
+          dstResolved.last === "-" ? dstResolved.parent.length : arrayIndex(dstResolved.last);
+        if (idx === undefined || idx > dstResolved.parent.length) {
+          return { ok: false, details: [{ path: `/patch/${i}`, code: "patch_path_missing" }] };
+        }
+        dstResolved.parent.splice(idx, 0, moved);
+      } else {
+        dstResolved.parent[dstResolved.last] = moved;
+      }
+      continue;
+    }
+    return { ok: false, details: [{ path: `/patch/${i}`, code: "malformed" }] };
+  }
+  return { ok: true, value: doc };
+}
+
+function isValidMockSpec(spec: unknown): spec is ArtifactGetResult["spec"] {
+  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) return false;
+  const obj = spec as Record<string, unknown>;
+  return (
+    obj["spec_version"] === 1 &&
+    typeof obj["title"] === "string" &&
+    obj["title"].trim() !== "" &&
+    typeof obj["queries"] === "object" &&
+    obj["queries"] !== null &&
+    !Array.isArray(obj["queries"]) &&
+    Array.isArray(obj["blocks"])
+  );
+}
+
 function evaluateWithParams(base: ArtifactEvaluation, rawBody: string): ArtifactEvaluation {
   let reqParams: Record<string, unknown> | undefined;
   try {
@@ -254,11 +517,9 @@ function evaluateWithParams(base: ArtifactEvaluation, rawBody: string): Artifact
     const p = pObj["preset"] as DateRangePreset;
     if (p === "this_month") return base;
     preset = p;
-    const range = presetRange(p, "2026-12-14");
-    if (isDateStr(range.from) && isDateStr(range.to)) {
-      from = range.from;
-      to = range.to;
-    }
+    const range = mockPresetRange(p, "2026-12-14");
+    from = range.from;
+    to = range.to;
     tagSuffix = p;
   } else if (
     typeof pObj["from"] === "string" &&
@@ -505,17 +766,20 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     if (scenario.store !== undefined && "revisions" in found && (hasPatch || hasWholeSpec)) {
       let candidateSpec: unknown;
       if (hasPatch) {
-        const patched = applyPatch(found.spec, parsedBody["patch"]);
+        const patched = applyMockPatch(found.spec, parsedBody["patch"]);
         if (!patched.ok)
           return error(400, "validation_failed", { reason: "artifact", details: patched.details });
         candidateSpec = patched.value;
       } else {
         candidateSpec = structuredClone(parsedBody["spec"]);
       }
-      const checked = validateSpec(candidateSpec);
-      if (!checked.ok)
-        return error(400, "validation_failed", { reason: "artifact", details: checked.details });
-      const nextSpec = candidateSpec as ArtifactGetResult["spec"];
+      if (!isValidMockSpec(candidateSpec)) {
+        return error(400, "validation_failed", {
+          reason: "artifact",
+          details: [{ path: "", code: "malformed" }],
+        });
+      }
+      const nextSpec = candidateSpec;
       const nextRev = found.summary.rev + 1;
       const nextToken = `${nextRev}.0`;
       const nextTitle =
