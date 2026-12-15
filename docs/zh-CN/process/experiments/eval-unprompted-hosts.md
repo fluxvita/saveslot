@@ -417,5 +417,6 @@ Claude Code 宿主、`6f` 变体、`claude-opus-5-5`、4 次，提交 `f2a8649c`
 ### 10.3 局限
 
 - 搜索按词匹配，不等于任何一个宿主的搜索方式；豆包、Claude Code 的实际搜法未知。语义检索的宿主，概括词也能命中，差距会比这里小。
+- 打分偏向 saveslot：分数是搜索词出现在工具文字里的个数，按子串匹配，不按长度折算；saveslot 的描述比 12 个宿主工具长得多，常见词更容易命中；同分时 saveslot 的工具排在前面。所以「找得到」的数字偏高，没搜到的用例（搜的词一个都不在 saveslot 的文字里）不受影响。
 - 只有一个模型、只跑了 dev 用户。采用任何描述改动前，按第 14.5 节还要补一个小模型和 holdout 用户。
 - 表名写进工具描述是对规格的改动（`05-surfaces.md` 第 4.3 节「两类文本」：静态文本里只有 `instructions` 的 slot 清单是用户内容，表名不进 `instructions`），见 [`../decisions/table-names-in-tool-descriptions.md`](../decisions/table-names-in-tool-descriptions.md)。
