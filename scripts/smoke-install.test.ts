@@ -63,7 +63,7 @@ function repo(pkgs: Spec[], fixed: string[][]): string {
       JSON.stringify({
         name: p.name,
         ...(p.private ? { private: true } : {}),
-        files: p.files ?? FILES,
+        files: p.files ?? filesOf(p.name, false),
         publishConfig: { access: p.access ?? "public" },
         dependencies: p.deps ?? {},
         repository: { type: "git", url: REPOSITORY, directory: dir },
@@ -153,7 +153,7 @@ describe("release set", () => {
   it("reports files that ship the fixtures, and access that is not public", () => {
     const root = repo([{ name: ENTRY, files: ["dist"], access: "restricted" }], [[ENTRY]]);
     expect(releaseProblems(root, {})).toEqual([
-      `${ENTRY}: files is ["dist"], not ${JSON.stringify(FILES)}`,
+      `${ENTRY}: files is ["dist"], not ${JSON.stringify(filesOf(ENTRY, false))}`,
       `${ENTRY}: publishConfig.access is not "public"`,
     ]);
   });
@@ -239,6 +239,10 @@ describe("release set", () => {
     expect(filesOf("@fluxvita/saveslot-skills", true)).toEqual([...OWN_LINE_FILES, "skills"]);
     expect(filesOf(CORE, true)).toEqual(OWN_LINE_FILES);
     expect(filesOf(KERNEL, false)).toEqual(FILES);
+  });
+
+  it("ships saveslot's skill with the entry", () => {
+    expect(filesOf(ENTRY, false)).toEqual([...FILES, "skills"]);
   });
 
   it("reports a package on its own line that is private, in the fixed group, or depended on by it", () => {

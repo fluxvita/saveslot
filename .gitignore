@@ -8,3 +8,6 @@ experiments/out/
 
 # Output of scripts/soak-props.ts
 soak/
+
+# saveslot's skill, copied beside the entry package when it is packed (scripts/bundle-skill.ts)
+packages/saveslot/skills/
