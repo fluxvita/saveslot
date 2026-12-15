@@ -252,8 +252,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
-      - run: |
-          if [ "${{ matrix.shard }}" = 2 ]; then echo "probe, this shard fails"; exit 1; else echo "probe, this shard passes"; fi
+      - run: pnpm test:prop --shard=${{ matrix.shard }}/2
 
   # The required check `check-prop (Node …)`, as `check-unit` below: it passes only when every
   # shard of test:prop passed, a shard failed, cancelled (as at its timeout) or skipped failing it.
