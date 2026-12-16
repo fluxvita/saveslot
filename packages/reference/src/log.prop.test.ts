@@ -1078,7 +1078,7 @@ function checkCancelRestores(
   const baseRun = evaluateLog(schema, baseLog, {
     ...GRACE,
     forcedEffective: kept,
-    forcedSuperseded: cancelStep?.keptSuperseded ?? [],
+    forcedSuperseded: cancelStep?.keptSupersededItems ?? [],
     forcedDecided: decidedInGrace,
     forcedRejudged: putBack,
   });
@@ -1159,7 +1159,7 @@ function checkCancelRestores(
           {
             ...GRACE,
             forcedEffective: kept,
-            forcedSuperseded: cancelStep?.keptSuperseded ?? [],
+            forcedSuperseded: cancelStep?.keptSupersededItems ?? [],
             forcedRejudged: putBack,
           },
         ).final;
@@ -1277,7 +1277,7 @@ function checkCancelRestores(
         evaluateLog(schema, baseLog, {
           ...GRACE,
           forcedEffective: kept,
-          forcedSuperseded: cancelStep?.keptSuperseded ?? [],
+          forcedSuperseded: cancelStep?.keptSupersededItems ?? [],
           forcedRejudged: putBack,
         }).final,
       ),
@@ -2768,7 +2768,7 @@ describe.each(both)("%s table", (_, schema, state) => {
               full.filter((e) => e.kind !== "deletion" && e.kind !== "cancel"),
               {
                 forcedEffective: run.steps.at(-1)?.keptEffective ?? [],
-                forcedSuperseded: run.steps.at(-1)?.keptSuperseded ?? [],
+                forcedSuperseded: run.steps.at(-1)?.keptSupersededItems ?? [],
               },
             ).final;
             expect(timeline(ev, "f2")).toEqual(timeline(base, "f2"));
@@ -3380,7 +3380,7 @@ it("«撤回还原»: a put-back candidate judged again where the forced replay 
   const anew = evaluateLog(STATE, [...prefix, ...grace], {
     ...ALLOWED,
     forcedEffective: cancel?.keptEffective ?? [],
-    forcedSuperseded: cancel?.keptSuperseded ?? [],
+    forcedSuperseded: cancel?.keptSupersededItems ?? [],
   }).final;
   expect(valueAt(anew)).toBe("3");
   expect(item51(anew)).toEqual({ status: "applied", closed: false, valid: [seg] });
@@ -3388,7 +3388,7 @@ it("«撤回还原»: a put-back candidate judged again where the forced replay 
   const base = evaluateLog(STATE, [...prefix, ...grace], {
     ...ALLOWED,
     forcedEffective: cancel?.keptEffective ?? [],
-    forcedSuperseded: cancel?.keptSuperseded ?? [],
+    forcedSuperseded: cancel?.keptSupersededItems ?? [],
     forcedRejudged: (cancel?.putBack ?? []).map((x) => ({ ...x, at: 90 })),
   }).final;
   expect(valueAt(base)).toBe("1");
