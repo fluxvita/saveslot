@@ -1,18 +1,20 @@
 // `policy.set` (04-contract §17): changes which kinds of schema change a slot applies without a
-// confirmation, its policy's `auto_apply`, and whether a connection's undo or revoke of what
-// another principal wrote waits for the user, `undo_revoke_others`, after the slot is created.
+// confirmation, its policy's `auto_apply`; whether a connection's undo or revoke of what another
+// principal wrote waits for the user, `undo_revoke_others`; and whether only a user session confirms
+// a schema change, `user_session_only` (decision record schema-change-confirm-by-user-session.md).
 // Decision records change-slot-policy.md and undo-of-another-writer-by-policy.md §5: each key
 // optional, at least one; a key left out is copied from the current policy; nothing earlier is
 // judged again (an open `schema_change` item stays pending, drafts submitted after it are judged by
 // the new policy); only a user session calls it (the service's scope table). The change is a head
 // event `slot.policy_set` carrying the whole new policy, its version the current one plus 1, at
-// v = 3 when it holds `undo_revoke_others` (only ever as `user_confirms`: a policy without the key is
-// `apply`) and at v = 2 otherwise (09 §5.4); a policy the same as now appends nothing and gives the
-// policy as it is.
+// v = 4 when its `user_session_only` is not empty, else at v = 3 when it holds `undo_revoke_others`
+// (only ever as `user_confirms`: a policy without the key is `apply`) and at v = 2 otherwise
+// (09 §5.4); a policy the same as now appends nothing and gives the policy as it is.
 
 import {
   AUTO_APPLY_CLASSES,
   type AutoApplyClass,
+  SCHEMA_CHANGE_CONFIRM,
   UNDO_REVOKE_OTHERS,
   type UndoRevokeOthers,
 } from "@fluxvita/saveslot-contract-core";
@@ -28,13 +30,13 @@ import { OpsError } from "./errors.ts";
 import { begin } from "./management.ts";
 
 /** The policy's keys this version does not let change (decision record §2). */
-const NOT_CHANGED = ["effective_value_rule", "rank", "high_impact", "user_session_only"];
+const NOT_CHANGED = ["effective_value_rule", "rank", "high_impact"];
 /** The parameters `policy.set` takes. */
-const PARAMS = ["slot", "auto_apply", "undo_revoke_others"];
+const PARAMS = ["slot", "auto_apply", "undo_revoke_others", "user_session_only"];
 
 /**
- * `policy.set`: `{ slot, auto_apply?, undo_revoke_others? }`, `slot` a slot name, at least one of
- * the others. The policy in effect after it.
+ * `policy.set`: `{ slot, auto_apply?, undo_revoke_others?, user_session_only? }`, `slot` a slot
+ * name, at least one of the others. The policy in effect after it.
  */
 export async function policySet(
   store: TenantStore,
@@ -54,10 +56,20 @@ export async function policySet(
     if (!PARAMS.includes(k)) throw bad("malformed", k, `unknown parameter ${k}`);
   }
   if (p["slot"] === undefined) throw bad("missing", "slot", "slot is required");
-  if (p["auto_apply"] === undefined && p["undo_revoke_others"] === undefined)
-    throw bad("missing", "auto_apply", "give auto_apply, undo_revoke_others or both");
+  if (
+    p["auto_apply"] === undefined &&
+    p["undo_revoke_others"] === undefined &&
+    p["user_session_only"] === undefined
+  )
+    throw bad(
+      "missing",
+      "auto_apply",
+      "give auto_apply, undo_revoke_others, user_session_only or more than one",
+    );
   const wanted = p["auto_apply"] === undefined ? undefined : autoApplyOf(p["auto_apply"]);
   const undo = p["undo_revoke_others"] === undefined ? undefined : undoOf(p["undo_revoke_others"]);
+  const only =
+    p["user_session_only"] === undefined ? undefined : userSessionOnlyOf(p["user_session_only"]);
   return store.write(async (tx) => {
     const actor = await begin(tx, ctx);
     const slot = await slotOf(tx, ctx, p["slot"]);
@@ -65,7 +77,13 @@ export async function policySet(
     const autoApply = wanted ?? (current["auto_apply"] as AutoApplyClass[]);
     const nowUndo = (current["undo_revoke_others"] as UndoRevokeOthers | undefined) ?? "apply";
     const nextUndo = undo ?? nowUndo;
-    if (sameSet(current["auto_apply"] as readonly string[], autoApply) && nextUndo === nowUndo) {
+    const nowOnly = (current["user_session_only"] as readonly unknown[] | undefined) ?? [];
+    const nextOnly = only ?? nowOnly;
+    if (
+      sameSet(current["auto_apply"] as readonly string[], autoApply) &&
+      nextUndo === nowUndo &&
+      nextOnly.length === nowOnly.length
+    ) {
       // Nothing recorded: the policy as it is, and the call told it appended nothing.
       return noteEffect(
         await policyGetInTx(tx, { visibility: ctx.visibility, params: { slot: slot.name } }),
@@ -78,6 +96,7 @@ export async function policySet(
       ...rest,
       policy_version: (current["policy_version"] as number) + 1,
       auto_apply: autoApply,
+      user_session_only: nextOnly,
       ...(nextUndo === "user_confirms" ? { undo_revoke_others: nextUndo } : {}),
     };
     const op = await appendOperation(tx, {
@@ -86,7 +105,7 @@ export async function policySet(
       events: [
         {
           type: "slot.policy_set",
-          v: nextUndo === "user_confirms" ? 3 : 2,
+          v: nextOnly.length > 0 ? 4 : nextUndo === "user_confirms" ? 3 : 2,
           slot: slot.id as never,
           blocks: {
             ctx: { now: ctx.now, ruleset_version: RULESET_VERSION },
@@ -131,6 +150,28 @@ function undoOf(v: unknown): UndoRevokeOthers {
       param: "undo_revoke_others",
     });
   return v as UndoRevokeOthers;
+}
+
+/**
+ * `user_session_only`: `[]`, or the one entry this version takes, a `schema_change` item's
+ * `confirm` (decision record schema-change-confirm-by-user-session.md §3). Written as the event
+ * has it, so that a policy is always the same bytes.
+ */
+function userSessionOnlyOf(v: unknown): readonly (typeof SCHEMA_CHANGE_CONFIRM)[] {
+  const one = (e: unknown) =>
+    e !== null &&
+    typeof e === "object" &&
+    !Array.isArray(e) &&
+    Object.keys(e).length === 2 &&
+    (e as Record<string, unknown>)["type"] === SCHEMA_CHANGE_CONFIRM.type &&
+    (e as Record<string, unknown>)["decision"] === SCHEMA_CHANGE_CONFIRM.decision;
+  if (!Array.isArray(v) || v.length > 1 || (v.length === 1 && !one(v[0])))
+    throw new OpsError(
+      "invalid_argument",
+      'user_session_only is [] or [{"type": "schema_change", "decision": "confirm"}]',
+      { reason: "malformed", param: "user_session_only" },
+    );
+  return v.length === 0 ? [] : [{ ...SCHEMA_CHANGE_CONFIRM }];
 }
 
 const sameSet = (a: readonly string[], b: readonly string[]) =>

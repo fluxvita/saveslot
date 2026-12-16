@@ -45,6 +45,11 @@ export interface ConfirmTexts {
     readonly previous: string;
     readonly effective: string;
     readonly related: string;
+    /** A `schema_change` item: the changes to the slot's structure, one line each. */
+    readonly schemaChanges: (draft: string, sv: string) => string;
+    readonly change: (code: string, target: string) => string;
+    readonly losesData: string;
+    readonly rowsAffected: (n: string) => string;
     readonly changed: string;
     readonly closed: (how: string) => string;
     readonly resolved: (decision: string) => string;
@@ -97,6 +102,11 @@ const EN: ConfirmTexts = {
     previous: "Going back would restore",
     effective: "In effect now",
     related: "Rows it may duplicate",
+    schemaChanges: (draft, sv) =>
+      `Changes to the slot's structure (draft ${draft}, to version ${sv})`,
+    change: (code, target) => `${code}: ${target}`,
+    losesData: "loses data",
+    rowsAffected: (n) => `Rows affected: ${n}`,
     changed:
       "The item changed since this link was made. What it shows now is below; check it before you choose.",
     closed: (how) => `This item is closed: ${how}. Nothing was done.`,
@@ -158,6 +168,10 @@ const ZH: ConfirmTexts = {
     previous: "退回后会恢复为",
     effective: "现在生效",
     related: "可能重复的行",
+    schemaChanges: (draft, sv) => `slot 结构的改动（草稿 ${draft}，改到版本 ${sv}）`,
+    change: (code, target) => `${code}：${target}`,
+    losesData: "会丢数据",
+    rowsAffected: (n) => `受影响的行：${n}`,
     changed: "这个链接生成后事项变了。下面是它现在的样子，请先看清再选。",
     closed: (how) => `这个事项已关闭：${how}。什么也没做。`,
     resolved: (d) => `已处理（${d}）`,

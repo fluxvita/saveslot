@@ -183,6 +183,7 @@ const OWN_OPTIONS = {
   allow: { type: "string", multiple: true },
   deny: { type: "string", multiple: true },
   "undo-revoke-others": { type: "string" },
+  "schema-changes": { type: "string" },
   add: { type: "string", multiple: true },
   remove: { type: "string", multiple: true },
   all: { type: "boolean" },
@@ -973,12 +974,15 @@ async function slotRemoveCommand(
 }
 
 /**
- * `saveslot policy set <slot> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply>`
+ * `saveslot policy set <slot> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply>
+ * --schema-changes <user-confirms|apply>`
  * (06 §4.3; 04-contract §17 `policy.set`): the slot found among the slots there are, by ID first, by
  * name when no slot has that ID; the policy after the change worked out from the policy as it is,
  * the changes shown with the slot's name and ID and confirmed, then sent by the slot's name, as
  * `policy.set` takes only a name. The request carries only the keys given: `auto_apply` when a class
- * is given, `undo_revoke_others` when that option is. No change: said, nothing sent, exit 0.
+ * is given, `undo_revoke_others` when that option is, `user_session_only` when `--schema-changes` is
+ * (`user-confirms`: a schema change's `confirm`, the one entry it takes; `apply`: none). No change:
+ * said, nothing sent, exit 0.
  */
 async function policySetCommand(
   o: Options,
@@ -990,10 +994,11 @@ async function policySetCommand(
   const allow = ownList(o, "allow");
   const deny = ownList(o, "deny");
   const others = ownString(o, "undo-revoke-others");
+  const schema = ownString(o, "schema-changes");
   if (
     which === undefined ||
     extra.length > 0 ||
-    (allow.length + deny.length === 0 && others === undefined)
+    (allow.length + deny.length === 0 && others === undefined && schema === undefined)
   )
     throw new UsageError(TEXTS.policySetArgs);
   const known: readonly string[] = AUTO_APPLY_CLASSES;
@@ -1010,6 +1015,15 @@ async function policySetCommand(
           ? "apply"
           : null;
   if (wantOthers === null) throw new UsageError(TEXTS.policySetUnknownOthers);
+  const wantSchema =
+    schema === undefined
+      ? undefined
+      : schema === "user-confirms"
+        ? "user_confirms"
+        : schema === "apply"
+          ? "apply"
+          : null;
+  if (wantSchema === null) throw new UsageError(TEXTS.policySetUnknownSchema);
   const c = await client();
   const all = await allSlots(c);
   // By ID first; by name only when no ID is it (names are unique among the slots there are, and a
@@ -1030,7 +1044,14 @@ async function policySetCommand(
   // A server that gives no key is at `apply` (09 §5.4).
   const othersNow = current.undo_revoke_others ?? "apply";
   const othersChange = wantOthers !== undefined && wantOthers !== othersNow;
-  if (changed.length === 0 && !othersChange)
+  // A server that gives no `user_session_only` holds none.
+  const schemaNow = (current.user_session_only ?? []).some(
+    (e) => e.type === "schema_change" && e.decision === "confirm",
+  )
+    ? "user_confirms"
+    : "apply";
+  const schemaChange = wantSchema !== undefined && wantSchema !== schemaNow;
+  if (changed.length === 0 && !othersChange && !schemaChange)
     return { json: current, lines: [t`${words(TEXTS.policySetNoChange)}`] };
   if (!ownFlag(o, "yes")) {
     if (io.stdinIsTTY !== true || io.ask === undefined)
@@ -1038,6 +1059,8 @@ async function policySetCommand(
     const boundary = boundaryFor(io.stderrIsTTY, o.tags, env);
     const says = (v: string) =>
       v === "user_confirms" ? TEXTS.policySetOthersUser : TEXTS.policySetOthersApply;
+    const schemaSays = (v: string) =>
+      v === "user_confirms" ? TEXTS.policySetSchemaUser : TEXTS.policySetSchemaApply;
     const prompt = render(
       [
         ...changed.map(
@@ -1052,6 +1075,14 @@ async function policySetCommand(
                 : []),
             ]
           : []),
+        ...(schemaChange
+          ? [
+              t`  ${words(TEXTS.policySetSchema)}: ${words(schemaSays(schemaNow))} → ${words(schemaSays(wantSchema as string))}`,
+              ...(wantSchema === "user_confirms"
+                ? TEXTS.policySetSchemaBounds.map((l) => t`    ${words(l)}`)
+                : []),
+            ]
+          : []),
         t`${words(TEXTS.policySetAsk)} ${untrusted(String(found.slot))} (${id(found.slot_id)})? [y/N] `,
       ],
       boundary,
@@ -1063,6 +1094,14 @@ async function policySetCommand(
     slot: found.slot,
     ...(allow.length + deny.length > 0 ? { auto_apply: next as typeof current.auto_apply } : {}),
     ...(wantOthers !== undefined ? { undo_revoke_others: wantOthers } : {}),
+    ...(wantSchema !== undefined
+      ? {
+          user_session_only:
+            wantSchema === "user_confirms"
+              ? [{ type: "schema_change", decision: "confirm" } as const]
+              : [],
+        }
+      : {}),
   });
   return { json: r, lines: policyShown(r) };
 }
@@ -2432,7 +2471,9 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ],
   [
     "policy set",
-    userOnly(command(["allow", "deny", "undo-revoke-others", "yes"], policySetCommand)),
+    userOnly(
+      command(["allow", "deny", "undo-revoke-others", "schema-changes", "yes"], policySetCommand),
+    ),
   ],
   [
     "slot describe",

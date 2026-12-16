@@ -12,7 +12,7 @@ import type {
   Seq,
   SlotId,
 } from "@fluxvita/saveslot-contract-core";
-import { SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
+import { SCHEMA_CHANGE_CONFIRM, SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
 import { slotVersions } from "../apply/shapes.ts";
 import { FieldVisibilityNotImplemented, type Visibility, visibleTables } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -40,6 +40,12 @@ export interface SlotRow {
    * key is `apply`). A write is judged by the policy in effect when it is written.
    */
   readonly confirmsOthers: boolean;
+  /**
+   * The current policy's `user_session_only` holds a `schema_change` item's `confirm` (09 §5.4;
+   * decision record schema-change-confirm-by-user-session.md §3): only a user session confirms a
+   * schema change in this slot. Judged by the policy in effect at the `resolve`.
+   */
+  readonly schemaConfirmsByUser: boolean;
   readonly compiled: CompiledSchema;
 }
 
@@ -99,8 +105,22 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
         x.policy !== null &&
         (JSON.parse(x.policy) as { undo_revoke_others?: string }).undo_revoke_others ===
           "user_confirms",
+      schemaConfirmsByUser: x.policy !== null && schemaConfirmsByUser(JSON.parse(x.policy)),
       compiled: JSON.parse(x.body as string) as CompiledSchema,
     }));
+}
+
+/** Whether a policy block's `user_session_only` holds a `schema_change` item's `confirm`. */
+export function schemaConfirmsByUser(policy: unknown): boolean {
+  const only = (policy as { user_session_only?: unknown } | null)?.user_session_only;
+  return (
+    Array.isArray(only) &&
+    only.some(
+      (e) =>
+        (e as { type?: unknown }).type === SCHEMA_CHANGE_CONFIRM.type &&
+        (e as { decision?: unknown }).decision === SCHEMA_CHANGE_CONFIRM.decision,
+    )
+  );
 }
 
 /** How `rowEvents` reads the log's blocks. */

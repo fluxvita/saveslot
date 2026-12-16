@@ -74,10 +74,12 @@ export const TEXTS = {
       "  slot change <file>        submit a changed schema document of an existing slot",
       "  slot remove <slot or sl_…> [--yes]   an empty slot: one nothing was ever written to",
       "  slot templates            the schema templates this saveslot ships",
-      "  policy show <slot>        which schema changes take effect without confirmation, and whether undoing what others wrote needs the user",
-      "  policy set <slot>         change them: --allow <class>, --deny <class>, --undo-revoke-others <user-confirms|apply> (a user session)",
+      "  policy show <slot>        which schema changes take effect without confirmation, whether undoing what others wrote needs the user, and whether only the user confirms a schema change",
+      "  policy set <slot>         change them: --allow <class>, --deny <class>, --undo-revoke-others <user-confirms|apply>, --schema-changes <user-confirms|apply> (a user session)",
       "        user-confirms: an Agent's undo or revoke, or a resolution with the same effect, that would remove values others wrote waits for the user's own confirmation",
       "        not covered: changing someone else's value to another; a connection's own privacy deletion (do not give it saveslot.delete)",
+      "        --schema-changes user-confirms: a schema change awaiting confirmation (such as dropping a table) waits for the user's own confirmation, whoever proposed it",
+      "        not covered: changes that take effect without confirmation (--allow, --deny); an Agent that can run this command line can confirm as the user",
       "  record read <table> [--where 'field<op>value']… [--where-json <json>] [--order f[:desc]] [--fields a,b]",
       "        quote a condition with < or > in it, or the shell takes it as a redirection",
       "  record sql '<SELECT …>' [--param <value>]… [--max-rows <n>] [--at <moment>]",
@@ -417,7 +419,7 @@ export const TEXTS = {
   policyShowArgs: s("give one slot: saveslot policy show <slot>"),
   // policy set (06 §4)
   policySetArgs: s(
-    "give one slot and what to change: saveslot policy set <name or sl_…> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply>",
+    "give one slot and what to change: saveslot policy set <name or sl_…> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply> --schema-changes <user-confirms|apply>",
   ),
   policySetUnknownOthers: s("--undo-revoke-others takes user-confirms or apply"),
   policySetOthers: s("an Agent undoing or revoking what others wrote"),
@@ -433,6 +435,21 @@ export const TEXTS = {
     ),
     s(
       "someone else: another connection, a connector, a user session or system; after a token is reissued, an Agent's own earlier writes count too, and so does a write of the Agent's that the user or another Agent confirmed",
+    ),
+    s(
+      "items still open from before count too; an Agent that can run this command line can confirm as the user",
+    ),
+  ],
+  policySetUnknownSchema: s("--schema-changes takes user-confirms or apply"),
+  policySetSchema: s(
+    "an Agent confirming a schema change awaiting confirmation (such as dropping a table)",
+  ),
+  policySetSchemaApply: s("any connection with saveslot.schema can"),
+  policySetSchemaUser: s("only the user can, in person"),
+  /** What `--schema-changes user-confirms` does not cover (06 §4.3). */
+  policySetSchemaBounds: [
+    s(
+      "changes that take effect without confirmation stay so; change those with --allow and --deny",
     ),
     s(
       "items still open from before count too; an Agent that can run this command line can confirm as the user",

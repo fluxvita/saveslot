@@ -1805,6 +1805,16 @@ function stillYours(item: unknown, type: unknown): Part[] {
 }
 
 /**
+ * Why only the user in person may take it (05-surfaces «Items only the user in person can
+ * confirm»): a schema change, because the slot's policy leaves those to them (`user_session_only`);
+ * anything else, because it would remove another writer's values (`undo_revoke_others`).
+ */
+const whyInPerson = (type: unknown): Part[] =>
+  type === "schema_change"
+    ? t`the slot's policy leaves schema changes to them`
+    : t`it would remove values another writer wrote`;
+
+/**
  * A decision refused because only the user in person may take it (05 §7 `insufficient_scope`):
  * the item, that the user does it themselves (the command locally, the confirmation page's address
  * in server mode), what this connection can still do, and no retry.
@@ -1818,7 +1828,7 @@ function inPersonNext(x: R): Part[] {
       : x["local"] === true
         ? t`hand them the command: saveslot pending resolve ${idOf(item)} ${decision}`
         : t`hand them its confirmation page's address, which pending_show ${idOf(item)} gives`;
-  return t`Only the user in person can take ${decision} on ${idOf(item)}: it would remove values another writer wrote. Tell them, and ${way}. Do not send it again, nor do it with their user session. This connection can still ${stillYours(item, x["type"])}.`;
+  return t`Only the user in person can take ${decision} on ${idOf(item)}: ${whyInPerson(x["type"])}. Tell them, and ${way}. Do not send it again, nor do it with their user session. This connection can still ${stillYours(item, x["type"])}.`;
 }
 
 /**
@@ -1837,8 +1847,9 @@ function inPersonLines(r: R): Line[] {
     typeof url === "string"
       ? t`hand them this address to do it in their browser, signed in as themselves (valid 10 minutes, once): ${confirmUrl(url)}`
       : t`hand them the command: saveslot pending resolve ${idOf(r["id"])} ${codeIn(only[0], DECISIONS)}`;
+  const tell = r["type"] === "schema_change" ? t`the changes (above)` : t`whose (above)`;
   return [
-    t`  Only the user in person can take ${taken}: it would remove values another writer wrote. Tell them whose (above), and ${way}. Do not do it on their behalf; this connection can still ${stillYours(r["id"], r["type"])}.`,
+    t`  Only the user in person can take ${taken}: ${whyInPerson(r["type"])}. Tell them ${tell}, and ${way}. Do not do it on their behalf; this connection can still ${stillYours(r["id"], r["type"])}.`,
   ];
 }
 
@@ -2736,7 +2747,8 @@ function schemaChangeItem(r: R, now: Date): Line[] {
   ];
   if (open) {
     out.push(t`  Not in effect; the slot is unchanged.`);
-    if (arr(r["decisions"]).length > 0)
+    // Left to the user in person (`user_session_only`): said by `choicesOf`, not asked here.
+    if (arr(r["decisions"]).length > 0 && !arr(r["user_session_only"]).includes("confirm"))
       out.push(
         t`  Tell the user the changes above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: pending_resolve ${idOf(r["id"])} confirm (or reject).`,
       );
@@ -2772,6 +2784,17 @@ function schemaChange(
   out.push(...changeLines(r["changes"], !applied, "  "), schemaImpactLine(r["impact"], ""));
   if (applied) {
     out.push(t`Its whole schema now: slot_definition. Write with sv ${count(r["sv"])}.`);
+  } else if (arr(obj(r["item"])["user_session_only"]).includes("confirm")) {
+    // Left to the user in person by the slot's policy (05-surfaces «Items only the user in person
+    // can confirm»): the address in server mode, else the command; never the Agent's own confirm.
+    const item = obj(r["item"]);
+    const way =
+      typeof item["confirm_url"] === "string"
+        ? t`hand them this address to confirm it in their browser, signed in as themselves (valid 10 minutes, once): ${confirmUrl(item["confirm_url"])}`
+        : t`hand them the command: saveslot pending resolve ${idOf(item["id"])} confirm`;
+    out.push(
+      t`Not in effect; the slot stays as it is until the draft is confirmed. Only the user in person can confirm it: ${whyInPerson("schema_change")}. Tell them the changes above, and ${way}. Do not confirm it yourself, nor with their user session; you can still reject it (pending_resolve ${idOf(item["id"])} reject).`,
+    );
   } else {
     out.push(
       t`Not in effect; the slot stays as it is until the draft is confirmed. Tell the user the changes above in this reply and ask them; what they said before this draft is not agreement to it. Once they agree: pending_resolve ${idOf(obj(r["item"])["id"])} confirm (or reject).`,

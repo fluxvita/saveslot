@@ -680,10 +680,11 @@ async function detailOf(
       ? (await readPendingTargets(tx)).on(x.target_table, x.target_row)
       : undefined;
   const takes = open && blocked === undefined ? [...(DECISIONS[x.type] ?? [])] : [];
-  // 04-contract §6 `undo_revoke_others`: what is left to a user session is listed for every
-  // viewer; a connection is not offered it, nor what only another connection may take.
+  // 04-contract §6 `undo_revoke_others` and `user_session_only`: what is left to a user session is
+  // listed for every viewer; a connection is not offered it, nor what only another connection may
+  // take.
   const listed =
-    takes.length > 0 && x.type !== "schema_change" && usersOnly !== undefined
+    takes.length > 0 && usersOnly !== undefined
       ? await usersOnly(tx, x.id)
       : { only: [], notCaller: [] };
   const only = takes.filter((d) => listed.only.includes(d));

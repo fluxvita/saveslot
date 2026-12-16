@@ -1,0 +1,268 @@
+// A schema change only the user session confirms, by the slot policy's `user_session_only`
+// (decision record schema-change-confirm-by-user-session.md §3, §5; 04-contract §6; 09 §5.4
+// `slot.policy_set` at v = 4): once a user session sets it, a connection's `confirm` of a
+// `schema_change` item is `insufficient_scope` whoever proposed it, the item's detail lists
+// `confirm` in `user_session_only`, `reject` stays open; the default `[]` changes nothing. Through
+// the real draft and resolve paths. Fictional IDs and names.
+
+import {
+  catalog,
+  createOpsContext,
+  createTenant,
+  exportLog,
+  pending,
+  policyGet,
+  policySet,
+  resolve,
+  schemaDraft,
+} from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"9".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+const A = `ci_${"2".repeat(26)}`;
+const B = `ci_${"3".repeat(26)}`;
+const ONLY = [{ type: "schema_change", decision: "confirm" }];
+
+const table = (name: string) => ({
+  name,
+  kind: "base",
+  description: `the ${name}`,
+  time: { type: "none" },
+  fields: [{ name: "b", type: "text", required: true, description: "the note" }],
+});
+
+let s: ReusableStore;
+let scratch: ReusableStore;
+let spare: ReusableStore;
+let minute = 0;
+const NOW = () =>
+  `2026-12-16T0${Math.floor(++minute / 60) % 10}:${String(minute % 60).padStart(2, "0")}:00.000Z`;
+const ctx = (actor: string = USER) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: NOW(),
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const thrown = async (f: () => Promise<unknown>): Promise<Any> => {
+  try {
+    await f();
+  } catch (e) {
+    const x = e as { code?: string; detail?: Record<string, unknown> };
+    if (x.code === undefined) throw e;
+    return { code: x.code, ...(x.detail ?? {}) };
+  }
+  return undefined;
+};
+const set = (params: Record<string, unknown>): Promise<Any> =>
+  policySet(s.store, ctx(), { slot: "ledger", ...params });
+/** A draft dropping `other`, by `actor`: pending as a `schema_change` item. */
+async function dropOther(actor: string): Promise<{ id: string; item_ver: string }> {
+  const now = ((await catalog(s.store, ctx(actor), { level: "schema", slot: "ledger" })) as Any)
+    .document;
+  const d = (await schemaDraft(s.store, ctx(actor), {
+    document: {
+      ...now,
+      tables: now.tables.filter((t: Any) => t.name !== "other"),
+      drop_tables: ["other"],
+    },
+  })) as Any;
+  expect(d.outcome).toBe("pending");
+  return d.item;
+}
+const confirm = (item: { id: string; item_ver: string }, actor: string) =>
+  resolve(s.store, ctx(actor), { id: item.id, decision: "confirm", item_ver: item.item_ver });
+/** The slot's tables now. */
+const tables = async (): Promise<string[]> =>
+  ((await catalog(s.store, ctx(), { level: "schema", slot: "ledger" })) as Any).document.tables.map(
+    (t: Any) => t.name,
+  );
+const lastPolicyEvent = async (): Promise<{ v: number; policy: Any }> =>
+  s.store.read(async (tx) => {
+    const r = (
+      await tx.query<{ header: string; body: string }>(
+        `SELECT e.header, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'policy'
+         WHERE e.type = 'slot.policy_set' ORDER BY e.seq DESC LIMIT 1`,
+      )
+    ).rows[0];
+    return {
+      v: (JSON.parse(r?.header as string) as { v: number }).v,
+      policy: JSON.parse(r?.body as string),
+    };
+  });
+const exportedFormat = async (): Promise<number> => {
+  const lines: string[] = [];
+  await exportLog(s.store, ctx(), {}, async (l) => {
+    lines.push(l);
+  });
+  return (JSON.parse(lines[0] as string) as { event_format: number }).event_format;
+};
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-schema-user-session-");
+  scratch = await openReusable("saveslot-schema-user-session-scratch-");
+  spare = await openReusable("saveslot-schema-user-session-spare-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+  await spare?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  await scratch.reset();
+  await spare.reset();
+  minute = 0;
+  await createTenant(s.store, ctx());
+  const d = (await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "ledger",
+      base_version: null,
+      timezone: "UTC",
+      tables: [table("notes"), table("other")],
+    },
+  })) as Any;
+  expect(d.outcome).toBe("applied");
+}, T);
+
+describe("policy.set user_session_only", () => {
+  it(
+    "set: slot.policy_set at v = 4, policy.get gives it; [] again: v = 2, the same bytes as before; the same set: nothing appended",
+    async () => {
+      const before = await lastPolicyEvent();
+      expect(await set({ user_session_only: ONLY })).toMatchObject({ user_session_only: ONLY });
+      expect(await lastPolicyEvent()).toMatchObject({ v: 4, policy: { user_session_only: ONLY } });
+      expect(await policyGet(s.store, ctx(), { slot: "ledger" })).toMatchObject({
+        user_session_only: ONLY,
+        policy_version: 2,
+      });
+      expect(await exportedFormat()).toBe(3);
+      // With undo_revoke_others too: still v = 4, both keys.
+      await set({ undo_revoke_others: "user_confirms" });
+      expect(await lastPolicyEvent()).toMatchObject({
+        v: 4,
+        policy: { user_session_only: ONLY, undo_revoke_others: "user_confirms" },
+      });
+      // Off again: v = 3 with undo_revoke_others, then v = 2 as the policy was.
+      await set({ user_session_only: [] });
+      expect(await lastPolicyEvent()).toMatchObject({ v: 3, policy: { user_session_only: [] } });
+      await set({ undo_revoke_others: "apply" });
+      const back = await lastPolicyEvent();
+      expect(back.v).toBe(2);
+      const { policy_version: _a, ...was } = before.policy;
+      const { policy_version: _b, ...now } = back.policy;
+      expect(JSON.stringify(now)).toBe(JSON.stringify(was));
+      const seq = await s.store.read(
+        async (tx) => (await tx.query<{ n: string }>("SELECT count(*) AS n FROM log_events")).rows,
+      );
+      // Empty is left out of the policy as given (04-contract-types SlotPolicy).
+      expect(await set({ user_session_only: [] })).not.toHaveProperty("user_session_only");
+      expect(
+        await s.store.read(
+          async (tx) =>
+            (await tx.query<{ n: string }>("SELECT count(*) AS n FROM log_events")).rows,
+        ),
+      ).toEqual(seq);
+      await replaysAsLive(s.store, scratch, spare, { exportedAt: NOW() });
+    },
+    T,
+  );
+
+  it(
+    "refused: any other value",
+    async () => {
+      for (const bad of [
+        {},
+        "schema_change",
+        [{ type: "schema_change", decision: "reject" }],
+        [{ type: "conflict", decision: "confirm" }],
+        [{ type: "schema_change", decision: "confirm", note: "x" }],
+        [...ONLY, ...ONLY],
+      ]) {
+        expect(
+          await thrown(() => set({ user_session_only: bad })),
+          JSON.stringify(bad),
+        ).toMatchObject({ code: "invalid_argument", param: "user_session_only" });
+      }
+    },
+    T,
+  );
+});
+
+describe("a schema change under user_session_only", () => {
+  it(
+    "by default a connection confirms the drop it proposed, as before",
+    async () => {
+      const item = await dropOther(A);
+      expect((await pending(s.store, ctx(A), { id: item.id })) as Any).not.toHaveProperty(
+        "user_session_only",
+      );
+      await confirm(item, A);
+      expect(await tables()).toEqual(["notes"]);
+    },
+    T,
+  );
+
+  it(
+    "the proposer and another connection are refused, the user session confirms; the detail lists confirm for every viewer",
+    async () => {
+      await set({ user_session_only: ONLY });
+      const item = await dropOther(A);
+      for (const who of [A, B]) {
+        const d = (await pending(s.store, ctx(who), { id: item.id })) as Any;
+        expect(d.user_session_only, who).toEqual(["confirm"]);
+        expect(d.decisions, who).toEqual(["reject"]);
+        expect(await thrown(() => confirm(item, who)), who).toMatchObject({
+          code: "insufficient_scope",
+          required_scope: "user_session",
+        });
+      }
+      const mine = (await pending(s.store, ctx(), { id: item.id })) as Any;
+      expect(mine.user_session_only).toEqual(["confirm"]);
+      expect(mine.decisions).toEqual(["confirm", "reject"]);
+      expect(await tables()).toEqual(["notes", "other"]);
+      await confirm(item, USER);
+      expect(await tables()).toEqual(["notes"]);
+      await replaysAsLive(s.store, scratch, spare, { exportedAt: NOW() });
+    },
+    T,
+  );
+
+  it(
+    "a connection may reject it",
+    async () => {
+      await set({ user_session_only: ONLY });
+      const item = await dropOther(A);
+      await resolve(s.store, ctx(A), { id: item.id, decision: "reject", item_ver: item.item_ver });
+      expect(await tables()).toEqual(["notes", "other"]);
+    },
+    T,
+  );
+
+  it(
+    "judged at the resolve: an item open before the key is set is refused after; with the key off again, a connection confirms",
+    async () => {
+      const item = await dropOther(A);
+      await set({ user_session_only: ONLY });
+      expect(await thrown(() => confirm(item, A))).toMatchObject({
+        code: "insufficient_scope",
+        required_scope: "user_session",
+      });
+      await set({ user_session_only: [] });
+      await confirm(item, A);
+      expect(await tables()).toEqual(["notes"]);
+    },
+    T,
+  );
+});

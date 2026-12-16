@@ -1115,9 +1115,10 @@ export interface UsersOnly {
   /**
    * 04-contract-types `user_session_only`, the same whoever views (decision record
    * undo-of-another-writer-by-policy.md §3): `confirm` of an awaiting undo or revoke a connection
-   * proposed that would remove another's values (by the proposer); and, under the current policy of
+   * proposed that would remove another's values (by the proposer); under the current policy of
    * `user_confirms`, a resolution no connection could take: what it would remove has two or more
-   * writers, or its one writer is not a connection.
+   * writers, or its one writer is not a connection; and a schema change's `confirm` under a policy
+   * whose `user_session_only` holds it.
    */
   readonly only: ResolveDecision[];
   /**
@@ -1139,6 +1140,12 @@ export async function usersOnlyDecisions(
 ): Promise<UsersOnly> {
   const none: UsersOnly = { only: [], notCaller: [] };
   const item = await itemRow(tx, id);
+  // A schema change under `user_session_only` in the slot's policy now: its `confirm`, for every
+  // viewer (decision record schema-change-confirm-by-user-session.md §3).
+  if (item !== undefined && item.state === "open" && item.type === "schema_change") {
+    const policy = (await readSlots(tx)).find((s) => s.slot === item.slot);
+    return policy?.schemaConfirmsByUser === true ? { only: ["confirm"], notCaller: [] } : none;
+  }
   if (item === undefined || item.state !== "open" || item.row === null || item.table === null)
     return none;
   if (item.type !== "awaiting_confirmation" && item.type !== "conflict" && item.type !== "flagged")

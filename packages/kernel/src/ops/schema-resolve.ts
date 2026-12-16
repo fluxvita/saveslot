@@ -39,6 +39,7 @@
 // A schema decision triggers no write, so without a note and evidence it has no source.
 
 import type { CompiledSchema, ItemId, JsonValue, OpNumber } from "@fluxvita/saveslot-contract-core";
+import { isId } from "@fluxvita/saveslot-contract-core";
 import {
   ApplyError,
   applyEvents,
@@ -78,6 +79,7 @@ import {
   WriteError,
   type WriteInput,
 } from "../write/index.ts";
+import { readSlots } from "../write/reads.ts";
 import { randomCrockford } from "./ids.ts";
 import { brokenBy } from "./schema-change.ts";
 import { draftPath, tightenedWithout } from "./schema-checks.ts";
@@ -448,6 +450,20 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
       reason: "malformed",
       param: "decision",
     });
+  // `user_session_only` holding a schema change's `confirm` in the slot's policy now: a user
+  // session's only, whoever proposed it; `reject` stays anyone's (decision record
+  // schema-change-confirm-by-user-session.md §3).
+  if (
+    req.decision === "confirm" &&
+    isId("connection", actor) &&
+    (await readSlots(tx)).some((s) => s.slot === item.slot && s.schemaConfirmsByUser)
+  ) {
+    throw new WriteError(
+      "insufficient_scope",
+      "confirming this needs the user: the slot's policy leaves schema changes to them",
+      { required_scope: "user_session" },
+    );
+  }
   const warnings: ResolveWarning[] = await boundItemVer(
     tx,
     input,
