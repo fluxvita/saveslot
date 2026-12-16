@@ -7,7 +7,11 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSyn
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LinkedResolutionMalformed, ReadNotRecorded } from "@fluxvita/saveslot-kernel";
+import {
+  AnchorStoreError,
+  LinkedResolutionMalformed,
+  ReadNotRecorded,
+} from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Principal } from "./auth.ts";
 import { contractResult, kernelCall } from "./calls.ts";
@@ -450,6 +454,20 @@ describe("contractError", () => {
     expect(warnings).toEqual([["tenant_format_too_new", { tenant: "tn_x" }]]);
     const sealed = contractError(store("tenant_sealed"), warn);
     expect([sealed.code, sealed.detail]).toEqual(["unavailable", { reason: "importing" }]);
+  });
+
+  it("the tenant's anchor holding a deletion entry a newer release wrote: unavailable (outdated), as a newer storage", () => {
+    warnings.length = 0;
+    const e = contractError(
+      new AnchorStoreError(
+        "too_new",
+        "control anchor store: a tenant's anchor: deletions[0]: kind: written by a newer saveslot",
+      ),
+      warn,
+      { tenant: "tn_x" },
+    );
+    expect([e.code, e.detail]).toEqual(["unavailable", { reason: "outdated", retry_after: 1 }]);
+    expect(warnings).toEqual([["tenant_format_too_new", { tenant: "tn_x" }]]);
   });
 
   it("a read whose record was refused for a newer format: answered as the read would be (outdated), not busy", () => {

@@ -257,6 +257,50 @@ describe("a file that cannot be read", () => {
     await expect(store.advanceHighWater(TENANT, 9)).rejects.toMatchObject({ code: "corrupt" });
     expect(fs.readFileSync(path, "utf8")).toBe(text);
   });
+
+  // 02-architecture §8: an entry of a kind, or with a key, this version does not know was written by
+  // a newer saveslot (a whole-slot deletion's, with its `slot_id` and lists): the tenant is refused
+  // as newer, as a store of a newer format is, not read as damage, and the entry is not dropped.
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    [
+      "a kind this version does not know",
+      { ...deletionEntry(1), kind: "slot", slot_id: "sl_secret", sources: [], positions: [] },
+      /: a tenant's anchor: deletions\[0\]: kind: written by a newer saveslot$/,
+    ],
+    [
+      "a key this version does not know",
+      { ...deletionEntry(1), closes: ["pi_secret"] },
+      /: a tenant's anchor: deletions\[0\]: an unknown key: written by a newer saveslot$/,
+    ],
+  ])("an entry with %s: refused as newer, never read as damage", async (_, entry, where) => {
+    const path = join(tempDir(), "anchor.json");
+    const text = JSON.stringify(tenantWith({ deletions: [deletionEntry(2), entry].reverse() }));
+    fs.writeFileSync(path, text);
+    const store = openFileAnchorStore(path);
+    const e = await store.read(TENANT).then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e).toMatchObject({ name: "AnchorStoreError", code: "too_new" });
+    const message = (e as Error).message;
+    expect(message.startsWith(`anchor file ${path}: `)).toBe(true);
+    expect(message).toMatch(where);
+    expect(message).not.toMatch(/secret|pi_/);
+    await expect(store.advanceHighWater(TENANT, 9)).rejects.toMatchObject({ code: "too_new" });
+    expect(fs.readFileSync(path, "utf8")).toBe(text);
+  });
+
+  it("an entry whose kind is not a name is damage, not newer", async () => {
+    const path = join(tempDir(), "anchor.json");
+    fs.writeFileSync(
+      path,
+      JSON.stringify(tenantWith({ deletions: [{ ...deletionEntry(1), kind: 7 }] })),
+    );
+    await expect(openFileAnchorStore(path).read(TENANT)).rejects.toMatchObject({
+      code: "corrupt",
+      message: expect.stringMatching(/: deletions\[0\]: kind$/),
+    });
+  });
 });
 
 describe("temporary files", () => {

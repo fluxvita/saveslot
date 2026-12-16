@@ -697,6 +697,41 @@ anchorStoreConformance("server control plane", async () => {
 });
 
 describe("the anchor store's writes are the control database's own", () => {
+  it.each([
+    ["a kind this version does not know", { kind: "slot", slot_id: "sl_secret" }, "kind"],
+    ["a key this version does not know", { closes: ["pi_secret"] }, "an unknown key"],
+  ])(
+    "an entry with %s, written by a newer release: refused as newer (too_new), never as damage, the entry kept (02-architecture §8)",
+    async (_, extra, what) => {
+      const { cp, db } = await controlPlane();
+      await cp.anchors.putDeletion(TENANT, deletionEntry(1));
+      await db.write((tx) =>
+        tx.query("UPDATE anchor_deletions SET entry = $1 WHERE tenant = $2", [
+          JSON.stringify({ ...deletionEntry(1), ...extra }),
+          TENANT,
+        ]),
+      );
+      const e = await cp.anchors.read(TENANT).then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+      expect(e).toMatchObject({ name: "AnchorStoreError", code: "too_new" });
+      expect((e as Error).message).toBe(
+        `control anchor store: a tenant's anchor: deletions[0]: ${what}: written by a newer saveslot`,
+      );
+      await expect(cp.anchors.advanceHighWater(TENANT, 9)).rejects.toMatchObject({
+        code: "too_new",
+      });
+      const rows = await db.read((tx) =>
+        tx.query<{ entry: string }>("SELECT entry FROM anchor_deletions"),
+      );
+      expect(rows.rows.map((r) => JSON.parse(r.entry))).toEqual([
+        { ...deletionEntry(1), ...extra },
+      ]);
+    },
+    T,
+  );
+
   it(
     "a deletion entry written inside a tenant transaction is there before that commits, and stays when it rolls back",
     async () => {
