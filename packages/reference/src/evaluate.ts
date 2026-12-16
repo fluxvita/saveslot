@@ -751,11 +751,22 @@ class Replay {
   // «高影响写入»).
 
   /** Operations after `seen` and up to `cur` that changed the value of `f` somewhere. */
-  changesSince(f: FieldId, seen: number, cur: number): { op: number; changed: IvSet }[] {
+  changesSince(
+    f: FieldId,
+    seen: number,
+    cur: number,
+    exempt = false,
+  ): { op: number; changed: IvSet }[] {
     const ops = [
       ...new Set(
         this.items
-          .filter((x) => x.op > seen && x.op <= cur && x.status === "applied")
+          .filter(
+            (x) =>
+              x.op > seen &&
+              x.op <= cur &&
+              x.status === "applied" &&
+              !(exempt && this.exemptFrom(x, seen, cur)),
+          )
           .map((x) => x.op),
       ),
     ].sort((a, b) => a - b);
@@ -766,6 +777,49 @@ class Replay {
         changed: normalize(segs.filter((s) => this.vis(f, s, m) !== this.vis(f, s, m - 1))),
       }))
       .filter((c) => c.changed.length > 0);
+  }
+
+  /**
+   * Whether the version `seen` was the row's current version just before operation `at`, on the
+   * log as written (01-objects «The version mark `ver`»): no operation between gave the row a
+   * version (took effect as written), and no deletion event between changed it, that is, changed
+   * a value or an interval (an outcome other than `sources_changed`; a giver swapped only is not a
+   * change).
+   */
+  currentUntil(seen: number, at: number): boolean {
+    const between = new Set(
+      this.ops.filter((o) => o.op > seen && o.op < at).map((o) => (o as { event?: Seq }).event),
+    );
+    for (const [key, blocks] of this.rec.writeTime) {
+      const event = Number(key.slice(0, key.indexOf("/")));
+      if (between.has(event) && blocks.some((b) => b.status === "applied")) return false;
+    }
+    return !this.rec.external.some(
+      (e) =>
+        e.op > seen &&
+        e.op < at &&
+        (!isEmpty(e.existence) || [...e.changed.values()].some((c) => !isEmpty(c))),
+    );
+  }
+
+  /**
+   * Whether item `x`, numbered after `seen`, is left out of the changes since `seen`: the deletion
+   * event that most recently gave it its status or interval (its latest readable `restated/<k>`,
+   * 09 §5.7: a cancelled deletion's confirmation is not readable) came while `seen` was current.
+   * What that event recorded is then the whole of the change (`externalChanges`).
+   */
+  exemptFrom(x: Item, seen: number, cur: number): boolean {
+    const key = etKey(x.event, x.target);
+    const by = this.rec.external
+      .filter(
+        (e) =>
+          e.op > x.op &&
+          e.op <= cur &&
+          e.restated.has(key) &&
+          (e.id === undefined || !this.rec.cancelled.has(e.id)),
+      )
+      .at(-1);
+    return by !== undefined && this.currentUntil(seen, by.op);
   }
 
   conflicts(
@@ -797,7 +851,7 @@ class Replay {
         );
       }
     };
-    for (const l of this.changesSince(f, seen, cur)) {
+    for (const l of this.changesSince(f, seen, cur, !defaultEnd)) {
       if (!this.isState) {
         note(l.op, [ALL]);
         if (met === undefined) return true;
@@ -2920,6 +2974,13 @@ interface External {
   readonly existence: IvSet;
   readonly changedEntity: boolean;
   readonly deps: Map<Target, Set<string>>;
+  /** A confirmation's deletion ID; a cancellation has none. */
+  readonly id?: string;
+  /**
+   * The (event, target) whose items the event gave another status or interval than they had just
+   * before it (09 §5.7 `restated/<k>`), on the log as written.
+   */
+  readonly restated: Set<string>;
 }
 
 /**
@@ -3077,7 +3138,23 @@ function externalChange(
     [...changed.values()].some((c) => !isEmpty(c)) ||
     sig(before) !== sig(after) ||
     before.exists !== after.exists;
-  return { op, changed, existence, changedEntity, deps: new Map() };
+  const items = (ev: Evaluation) => {
+    const m = new Map<string, string[]>();
+    for (const x of ev.items) {
+      const key = etKey(x.event, x.target);
+      m.set(key, [...(m.get(key) ?? []), JSON.stringify([x.k, x.status, x.valid])]);
+    }
+    for (const v of m.values()) v.sort();
+    return m;
+  };
+  const was = items(before);
+  const now = items(after);
+  const restated = new Set<string>();
+  for (const key of new Set([...was.keys(), ...now.keys()])) {
+    if (JSON.stringify(was.get(key) ?? []) !== JSON.stringify(now.get(key) ?? []))
+      restated.add(key);
+  }
+  return { op, changed, existence, changedEntity, deps: new Map(), restated };
 }
 
 /** The value of `f` on segment `seg` as an evaluation shows it, as a comparable token. */
@@ -3379,7 +3456,7 @@ export function evaluateLog(
         if (!grew) break;
         removes = removedBy(rec, prev, affected, e.id, schema.required);
       }
-      rec.external.push(change);
+      rec.external.push({ ...change, id: e.id });
       const d = pending.get(e.id);
       if (d !== undefined) d.removes = removes;
       steps.push({ entry: e, refused: false, state });
