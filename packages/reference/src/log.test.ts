@@ -5109,46 +5109,61 @@ describe("in the grace period, decisions and undo on the affected row are refuse
 });
 
 describe("kept superseded per item, as the event format records it", () => {
-  it("a write giving f2 and f3, only f3 changed while a deletion took it out: only f3's candidate is kept closed", () => {
-    // #11 1 / z (S1); #21 2 / 3 with an old version: candidates on f2 and f3. pi_50 deletes S4 and
-    // takes #21 out; #61 writes f3 only. Cancelling pi_50 keeps f3's candidate superseded (a write
-    // changed f3 while it was out, 03-deletion «Cancelling a deletion and the grace period»), and
-    // puts f2's back: no write touched f2.
-    const day = { mode: "given" as const, value: "2026-10-01" as BizPoint };
-    const log: LogEntry[] = [
-      {
-        kind: "write",
-        op: 10,
-        event: 11,
-        seen: 0,
-        valid: { from: day, to: { mode: "open" } },
-        fields: { f2: { value: "1", sources: ["S1"] }, f3: { value: "z", sources: ["S1"] } },
-        acknowledge: ["overwrite"],
-      },
-      {
-        kind: "write",
-        op: 20,
-        event: 21,
-        seen: 0,
-        valid: { from: day, to: { mode: "open" } },
-        fields: { f2: { value: "2", sources: ["S4"] }, f3: { value: "3", sources: ["S4"] } },
-      },
-      del(50, "pi_50", ["S4"]),
-      {
-        kind: "write",
-        op: 60,
-        event: 61,
-        seen: 50,
-        valid: { from: day, to: { mode: "open" } },
-        fields: { f3: { value: "a", sources: ["S6"] } },
-      },
-      cancel(90, "pi_50"),
-    ];
-    const ev = evaluateLog(STATE, log).final;
-    const of21 = ev.items
-      .filter((x) => x.event === 21)
+  // #11 1 / z (S1); #21 2 / 3 with an old version: candidates on f2 and f3. pi_50 deletes S4 and
+  // takes #21 out; #61 writes `changed` only. Cancelling pi_50 keeps superseded the candidates whose
+  // conflict unit a write changed while they were out (03-deletion «Cancelling a deletion and the
+  // grace period»), and puts the others back.
+  const day = { mode: "given" as const, value: "2026-10-01" as BizPoint };
+  const logChanging = (changed: Record<string, string>): LogEntry[] => [
+    {
+      kind: "write",
+      op: 10,
+      event: 11,
+      seen: 0,
+      valid: { from: day, to: { mode: "open" } },
+      fields: { f2: { value: "1", sources: ["S1"] }, f3: { value: "z", sources: ["S1"] } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 20,
+      event: 21,
+      seen: 0,
+      valid: { from: day, to: { mode: "open" } },
+      fields: { f2: { value: "2", sources: ["S4"] }, f3: { value: "3", sources: ["S4"] } },
+    },
+    del(50, "pi_50", ["S4"]),
+    {
+      kind: "write",
+      op: 60,
+      event: 61,
+      seen: 50,
+      valid: { from: day, to: { mode: "open" } },
+      fields: Object.fromEntries(
+        Object.entries(changed).map(([f, value]) => [f, { value, sources: ["S6"] }]),
+      ) as WriteOp["fields"],
+    },
+    cancel(90, "pi_50"),
+  ];
+  const of21 = (schema: TableSchema, log: LogEntry[]) =>
+    evaluateLog(schema, log)
+      .final.items.filter((x) => x.event === 21)
       .map((x) => `${x.target} ${x.status}${x.closed ? " closed" : ""}`)
       .sort();
-    expect(of21).toEqual(["f2 candidate", "f3 candidate closed"]);
+
+  it("a write giving f2 and f3, only f3 changed while a deletion took it out: only f3's candidate is kept closed", () => {
+    expect(of21(STATE, logChanging({ f3: "a" }))).toEqual(["f2 candidate", "f3 candidate closed"]);
+  });
+
+  it("only f2 changed: only f2's candidate is kept closed, the cause on the other field", () => {
+    expect(of21(STATE, logChanging({ f2: "b" }))).toEqual(["f2 candidate closed", "f3 candidate"]);
+  });
+
+  it("f2 and f3 one field group, only f3 changed: the group's candidate is kept closed whole", () => {
+    const grouped: TableSchema = { ...STATE, groups: [["f2" as FieldId, "f3" as FieldId]] };
+    expect(of21(grouped, logChanging({ f3: "a" }))).toEqual([
+      "f2 candidate closed",
+      "f3 candidate closed",
+    ]);
   });
 });
