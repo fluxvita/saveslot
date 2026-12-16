@@ -5114,7 +5114,10 @@ describe("kept superseded per item, as the event format records it", () => {
   // conflict unit a write changed while they were out (03-deletion «Cancelling a deletion and the
   // grace period»), and puts the others back.
   const day = { mode: "given" as const, value: "2026-10-01" as BizPoint };
-  const logChanging = (changed: Record<string, string>): LogEntry[] => [
+  const logChanging = (
+    changed: Record<string, string>,
+    gives: Record<string, string> = { f2: "2", f3: "3" },
+  ): LogEntry[] => [
     {
       kind: "write",
       op: 10,
@@ -5130,7 +5133,9 @@ describe("kept superseded per item, as the event format records it", () => {
       event: 21,
       seen: 0,
       valid: { from: day, to: { mode: "open" } },
-      fields: { f2: { value: "2", sources: ["S4"] }, f3: { value: "3", sources: ["S4"] } },
+      fields: Object.fromEntries(
+        Object.entries(gives).map(([f, value]) => [f, { value, sources: ["S4"] }]),
+      ) as WriteOp["fields"],
     },
     del(50, "pi_50", ["S4"]),
     {
@@ -5165,5 +5170,12 @@ describe("kept superseded per item, as the event format records it", () => {
       "f2 candidate closed",
       "f3 candidate closed",
     ]);
+  });
+  it("f2 and f3 one field group, #21 giving f2 alone, only f3 changed: its candidate is kept closed", () => {
+    // The cause is on a field of the unit the kept write does not give: the conflict unit is the
+    // whole group, and the candidate stands for it whole (condition ②). The one shape that tells
+    // judging the cause by unit from recording the keep by unit.
+    const grouped: TableSchema = { ...STATE, groups: [["f2" as FieldId, "f3" as FieldId]] };
+    expect(of21(grouped, logChanging({ f3: "a" }, { f2: "2" }))).toEqual(["f2 candidate closed"]);
   });
 });
