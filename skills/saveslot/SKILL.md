@@ -11,27 +11,36 @@ license: Apache-2.0
 # saveslot
 
 saveslot is this user's long-term record, shared by all their agents: things that change over time,
-each value with its sources and history. Answer from what is recorded, not from the conversation.
+each value with its sources and history. Answer questions about their records from what is recorded,
+not from memory.
 
 ## Reading
 
-- Start with `slot_list` to see the slots and tables, then `slot_describe` for a table's fields and
-  units; read rows with `record_read` and totals or time windows with `record_sql`.
-- A missing or empty table means nothing is recorded: say so, and do not fill the gap with a guess.
-- Values carry their units and business time; state tables hold a value over `[valid_from,
-  valid_to)`. Say which period an answer covers.
+- Start with `slot_list` (once a conversation, again only after a schema update notice) to see the
+  slots and tables, then `slot_describe` for a table's fields and units; read rows with
+  `record_read` and totals or time windows with `record_sql`.
+- When no table holds it, or a read returns no rows, say that nothing is recorded where you looked
+  (this connection may not see every slot), and do not fill the gap with a guess.
+- A quantity carries its unit. A state table's value holds over `[valid_from, valid_to)`, an event
+  table's row is when it happened, and a table with no time has neither. Say which period an answer
+  covers.
 
 ## Reviewing what waits for the user
 
 - `pending_list` lists the items, `pending_show` one item's detail: show the user the current value,
-  the proposal and what it would change, one item at a time.
-- Resolve an item only as the user decides it, never ahead of them.
+  the proposal or the candidates, and what each would change, one item at a time.
+- Resolve an item only as the user decides it once they have seen it (what they said before it
+  appeared is not agreement), with a way its detail lists; an item marked as the user's own is
+  theirs to confirm: hand them the command or its `confirm_url`, or `reject` it if they do not want
+  it.
 
 ## Drafting a new slot
 
 - First check with `slot_list` whether a table the user has already fits.
-- Otherwise draft the tables, fields and units, show the draft to the user, and create it only once
-  they agree; it takes effect at once.
+- Otherwise draft the tables, fields and units, a one-sentence description (what it records and
+  not) and the time zone (ask if unknown; never guess), show the draft, and create it once they
+  agree; an empty slot asked for outright, or a template they picked and saw the tables of, is
+  agreement already. It takes effect at once.
 
 ## Terms, tools and rules
 
