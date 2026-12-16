@@ -766,7 +766,7 @@ Returns: <要点>
   - `valid_from` / `valid_to`：用户说了起始日期就要传；`valid_to` **不含**（"到 11-20（含）"传 11-21）；默认只改到下一个已记录的变化为止；`open` 会一直延续：之后有已记录的变化时会把它们盖掉，这样的写入要等用户确认；之后没有已记录的变化时直接生效。
   - `evidence_refs`：不给（或给 `[]`）时顶层的全部段都是这个 op 的证据。`evidence_by_field`：重申一个没变的值、想让这句话也成为它的证据时必须用它指明。
   - `acknowledge`：只有 `["discard_unseen"]`，只在 `partially_shown` 之后、用户同意没显示出来的其余部分可以丢掉时才带，并带当前 `ver`。
-  - `op_evidence`：一个 op 自己的证据段，每段带 `op`（它所属的 op 的下标）；`evidence` 是所有 op 共用的。Agent 推断的值在这里配一段自己的 `agent_note`。带自己的段、又不写 `evidence_refs` 的 op 只看自己的段。
+  - `op_evidence`：一个 op 自己的证据段，每段带 `op`（它所属的 op 的下标）；`evidence` 是所有 op 共用的。Agent 推断的值在这里配一段自己的 `agent_note`，不引用用户那些没说到它的话。带自己的段、又不写 `evidence_refs` 的 op 只看自己的段。
   - `premises`：**不是 `evidence`**，它指向 saveslot 里的记录；每条用 `op` 指明它属于哪个 op；只列真正用到的，用到的是汇总值时列出它所汇总的那条基础记录；读到带"前提已变"的行，不需要调整时用不带 `set` 的 `update` 只带前提重申，不原样重写；这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；`{op, clear: true}` 清掉那一行的前提。
   - `idempotency_key`：`replayed: true` 表示重发、没有新的写入。
 - **`record_undo`**：`table` 与 `row` / `entity` / `entity_key` 指明撤回哪一行或哪个实体上的改动；`undo` 是那次写入的 #n（来自它的回执或 `history_show`）；那次写入改了几行时每行各调一次；别人后来改过的部分默认跳过；**只在用户明确要求时**才带 `include_later: true`，那时后来的写入一并撤回并进入待确认。slot 设定撤回别人写下的值要用户确认时，会去掉别人写下的值的撤回进待确认、只有用户本人能确认。
