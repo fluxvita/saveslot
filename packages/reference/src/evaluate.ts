@@ -1001,12 +1001,19 @@ class Replay {
     return [...deps].some((k) => !here.has(k) || restatedAfter(k));
   }
 
-  /** Whether a revoke over `valid` meets a change in effect since `seen` (conflict criterion). */
+  /**
+   * Whether a revoke over `valid` meets a change in effect since `seen` (conflict criterion): a
+   * change of a field over it, or a deletion event whose record of the existence unit rests on the
+   * deleted set, which counts as changing that unit whole (09-references «冲突判据», L's interval)
+   * and meets a revoke, which meets every unit.
+   */
   revokeConflicts(valid: IvSet, seen: number, cur: number): boolean {
-    return this.fieldIds.some(
-      (f) =>
-        this.changesSince(f, seen, cur).some((c) => !isEmpty(intersect(c.changed, valid))) ||
-        this.externalChanges(f, seen, cur).some((c) => !isEmpty(intersect(c, valid))),
+    return (
+      this.fieldIds.some(
+        (f) =>
+          this.changesSince(f, seen, cur).some((c) => !isEmpty(intersect(c.changed, valid))) ||
+          this.externalChanges(f, seen, cur).some((c) => !isEmpty(intersect(c, valid))),
+      ) || this.rec.external.some((e) => e.op > seen && e.op <= cur && this.wholeOn(e, "existence"))
     );
   }
 
