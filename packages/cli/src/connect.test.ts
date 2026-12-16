@@ -925,6 +925,22 @@ describe("parseScopes and shellWord", () => {
     expect(parseScopes(["saveslot.read,saveslot.read"])).toEqual(["saveslot.read"]);
   });
 
+  it("parseScopes: saveslot.artifact is issued when asked for, never by default", () => {
+    expect(parseScopes(["+artifact"])).toEqual([
+      "saveslot.read",
+      "saveslot.write",
+      "saveslot.schema",
+      "saveslot.artifact",
+    ]);
+    expect(parseScopes(["read,artifact"])).toEqual(["saveslot.read", "saveslot.artifact"]);
+    expect(parseScopes(["saveslot.read,saveslot.artifact"])).toEqual([
+      "saveslot.read",
+      "saveslot.artifact",
+    ]);
+    // Not in the default: added only by asking for it.
+    expect(parseScopes(["-write"])).toEqual(["saveslot.read", "saveslot.schema"]);
+  });
+
   it("shellWord: a shell reads back exactly what was quoted", () => {
     const words = [
       "plain",
@@ -1284,7 +1300,7 @@ describe("slot remove: the name resolved to its ID, the removal sent by ID", () 
     timezone: "UTC",
     tables: [],
   });
-  function slots(list: unknown[]) {
+  function slots(list: unknown[], more: object = {}) {
     answer = (req, res) => {
       if (req.method === "GET" && req.url?.startsWith("/v1/slots")) {
         return json(res, 200, { level: "list", slots: list });
@@ -1296,6 +1312,7 @@ describe("slot remove: the name resolved to its ID, the removal sent by ID", () 
           name: "spare",
           sv: 1,
           removed_at: "2026-11-19T10:00:00Z",
+          ...more,
         });
       }
       json(res, 404, { error: { code: "not_found", message: "no route" } });
@@ -1311,6 +1328,23 @@ describe("slot remove: the name resolved to its ID, the removal sent by ID", () 
     expect(removed()).toEqual([ID]);
     expect(r.out).toContain("spare");
     expect(r.out).toContain(ID);
+  });
+
+  it("the Artifacts that reference it are listed after it, kept (06 §4 `slot remove`)", async () => {
+    const A = `ar_${"A".repeat(16)}`;
+    slots([slot(ID, "spare")], {
+      affected_artifacts: [{ id: A, title: "Spending board" }],
+    });
+    const r = await cli(["slot", "remove", "spare", "--yes"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(TEXTS.slotRemovedArtifactsKept);
+    expect(r.out).toContain(A);
+    expect(r.out).toContain("Spending board");
+    // None: no such line.
+    slots([slot(ID, "spare")]);
+    expect((await cli(["slot", "remove", "spare", "--yes"])).out).not.toContain(
+      TEXTS.slotRemovedArtifactsKept,
+    );
   });
 
   it("by ID: that slot", async () => {
@@ -1432,12 +1466,17 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       if (req.method === "GET" && name !== undefined)
         return json(res, 200, policy(current, 1, name, others));
       if (req.method === "PUT" && name !== undefined) {
-        const body = seen.at(-1)?.body as { auto_apply?: string[]; undo_revoke_others?: string };
-        return json(
-          res,
-          200,
-          policy(body.auto_apply ?? current, 2, name, body.undo_revoke_others ?? others),
-        );
+        const body = seen.at(-1)?.body as {
+          auto_apply?: string[];
+          undo_revoke_others?: string;
+          user_session_only?: unknown[];
+        };
+        return json(res, 200, {
+          ...policy(body.auto_apply ?? current, 2, name, body.undo_revoke_others ?? others),
+          ...((body.user_session_only ?? []).length > 0
+            ? { user_session_only: body.user_session_only }
+            : {}),
+        });
       }
       json(res, 404, { error: { code: "not_found", message: "no route" } });
     };
@@ -1628,6 +1667,28 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
     expect(r.out).toContain("needs the user's own confirmation");
   });
 
+  it("--schema-changes: user-confirms sends user_session_only with a schema change's confirm, apply sends []", async () => {
+    serve(ALL);
+    const r = await cli(["policy", "set", "home", "--schema-changes", "user-confirms", "--yes"]);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([
+      [
+        "/v1/slots/home/policy",
+        { user_session_only: [{ type: "schema_change", decision: "confirm" }] },
+      ],
+    ]);
+    expect(r.out).toContain(
+      "a schema change awaiting confirmation that takes something away or changes it: only the user can confirm it, in person",
+    );
+    // Already at apply (the server gives none): no change, nothing sent.
+    const same = await cli(["policy", "set", "home", "--schema-changes", "apply", "--yes"]);
+    expect(same.code).toBe(0);
+    expect(same.out).toContain("no change");
+    expect(sent()).toHaveLength(1);
+    const bad = await cli(["policy", "set", "home", "--schema-changes", "user", "--yes"]);
+    expect(bad.err).toContain(TEXTS.policySetUnknownSchema.toString());
+  });
+
   it("--undo-revoke-others with classes: both keys sent", async () => {
     serve(ALL);
     const r = await cli([
@@ -1662,6 +1723,28 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       `${TEXTS.policySetOthers.toString()}: ${TEXTS.policySetOthersApply.toString()} → ${TEXTS.policySetOthersUser.toString()}`,
     );
     for (const l of TEXTS.policySetOthersBounds) expect(prompt).toContain(l.toString());
+  });
+
+  it("--schema-changes on a terminal: one line before and after, what it covers and does not", async () => {
+    serve(ALL);
+    const asked: string[] = [];
+    const r = await cli(["policy", "set", "home", "--schema-changes", "user-confirms"], {
+      answers: ["y"],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    const prompt = asked[0] ?? "";
+    expect(prompt).toContain(
+      `${TEXTS.policySetSchema.toString()}: ${TEXTS.policySetSchemaApply.toString()} → ${TEXTS.policySetSchemaUser.toString()}`,
+    );
+    // The cases it covers, as the spec lists them.
+    for (const w of [
+      "dropping a table or a field",
+      "changing a field's type",
+      "a derived rule losing an output column",
+    ])
+      expect(prompt).toContain(w);
+    for (const l of TEXTS.policySetSchemaBounds) expect(prompt).toContain(l.toString());
   });
 
   it("the value it already has: no change, nothing sent; setting back to apply sends apply", async () => {

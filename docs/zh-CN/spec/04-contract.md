@@ -34,6 +34,8 @@
 | `schema_draft` | 写 | `saveslot.schema` | 提交 schema 草稿，返回编译结果与影响预览 | 做（无重新抽取） |
 | `delete` | 写（不可逆） | `saveslot.delete` | 执行一次已预览的删除 | 做 |
 | `extract_claim` / `extract_submit` | 写 | `saveslot.read` + `saveslot.write` | 领取、提交抽取工作项 | 后续 |
+| `artifact.catalog` / `list` / `get` / `evaluate` / `health` | 读 | `saveslot.read` | Artifact：区块目录、列出、读取（可附带求值）、求值、健康检查（第 18 节） | 后续 |
+| `artifact.create` / `update` / `restore` / `delete` | 写 | `saveslot.artifact` | Artifact：新建、修改、恢复修订、删除（第 18 节） | 后续 |
 | 管理类（第 17 节） | 读 / 写 | 用户会话¹ | 连接实例、移除空 slot、slot 策略（读与改 `auto_apply`、`undo_revoke_others`）、读取审计、日志校验、对拍、导出、导入到空租户 | 做 |
 
 ¹ `policy.get` 例外：任何有 `saveslot.read` 的凭证都可以调用；`channels.*` 也例外：有 `saveslot.read`、范围为全部 slot 的凭证可以调用。
@@ -375,7 +377,7 @@
   - **`take_candidate`**（采纳的候选是撤销；或事项的目标是"存在"、采纳的修改候选让行越过别的主体的撤销重新存在）、**`take_previous`**（回到合并基会回掉的写入，即 `reverted_by_previous`）、**已标记事项的 `revoke`**：由连接实例做、`resolve` 这次操作的策略版本是 `user_confirms`、会去掉的段有一段的写入者不是它时，只接受用户会话。在 `resolve` 的事务里按此刻的状态判；详情里列出的是查看时的状态，只供参考。详情的 `user_session_only` 只列任何连接实例都做不了的：会去掉的段的写入者有两个及以上主体，或唯一的写入者不是连接实例。都出自同一个连接实例时，它自己能做，不列；别的连接实例看到的 `decisions` 不列它，调用报 `insufficient_scope`。所以 `user_session_only` 不随查看者变，每个凭证此刻能做什么看各自的 `decisions`。
   - **谁算别的主体**：同一个用户的另一个连接实例、连接器、用户会话、`system`，以及重新签发凭证、授权升级、导入之后的新连接实例都算；两个宿主共用一个令牌是同一个主体。经解决事项、确认写下的值，写入者是做这次处理的主体。schema 切换时常量 `backfill` 补出的段不属于任何主体，不让判定成立。
   - **不在其中的**：普通的 `update` / `correct` 改别人的值、按版本的回退、用普通写入填上别人的撤销留下的无值区间；先用普通写入改成自己的值、再在另一次请求里撤销；连接实例自己的隐私删除（只要 `saveslot.delete`，第 12 节）。这个键护的是不经用户就去掉别人的值这一步，不是别人的值一直留着。
-  - 按事项类型与处理方式整类限定的 `user_session_only` 策略键（types 8.2）第一版不实现。
+- **例外二：slot 策略的 `user_session_only` 含 `{"type": "schema_change", "decision": "confirm"}`**（types 8.2；由用户会话用 `policy.set` 设；决定记录 `schema-change-confirm-by-user-session.md`）：这个 slot 里拿掉或改掉东西的结构改动：草稿里有一项改动 `destructive` 为真，或者删了任何一种表（基础表、派生表、外部只读表）或字段、改了字段类型、派生表的规则去掉了一个输出列（外部只读表改指向后少了字段也算），不论表写没写过，只由用户会话确认，不论谁提议。只是加东西的（给写过的表加可选字段、从 `auto_apply` 拿掉的类别）照旧交给调用方。它管的，连接实例 `confirm` 报 `insufficient_scope`（`required_scope: "user_session"`）；`reject` 谁都可以。在 `resolve` 的事务里按当时的策略判，所以设它之前已经开着的事项同样受管。事项详情与草稿回执的 `user_session_only` 对谁都列出 `confirm`，连接看到的 `decisions` 不含它。这一版只收这一项；按事项类型与处理方式限定别的种类不实现。它只在 Agent 碰不到用户会话凭证时成立：用户登录过的机器上有 shell 的 Agent（本机模式下就是命令行，服务器模式下 `saveslot login` 之后）、已登录浏览器里的 Agent，都能以用户身份确认。
 - **读到的行是谁最近改的**：`query` 与 `history` 的 `as_of` 读到的基础表的行带 `changed_by`——它 `ver` 里那次操作的写入者，不是调用方自己时才给。看到别人刚改过要改的那一行，调用方先告诉用户、问过再写；内核不因此拒绝或改判写入（带着刚读到的 `ver` 写，按契约就是看过最新的再写）。
 
 ## 7. 数据标记
@@ -588,7 +590,7 @@
 - `evidence` 与 `note`：`resolve` 没有请求级证据，证据只有 `evidence` 与 `evidence_by_field`，不收 `evidence_refs`；`evidence_by_field` 的下标数的就是本次的 `evidence` 数组，处理触发写入时按字段指明那次写入的证据（第一版不收，报 `not_in_this_version`：第一版各种处理方式触发的写入的项都是搬运来的，按字段指明证据改变不了它们的来源；`migration_diff` 的 `set` 带值时才用得上）。`evidence` 每段存为一条源数据；带了 `note`、或处理会触发写入而没带证据时，解决请求本身（含 `note`）另存一条 `api_call`。**不触发写入的处理方式（`keep_effective`、`reject`、`keep`、schema 的确认与拒绝）同样如此**，所以 `note` 总有地方落、总能被隐私删除清掉。它们只是操作来源；事项详情的 `resolution.note` 从这条源数据回显，源数据被删后不再回显。既没带证据也没带 `note`、又不触发写入的解决不产生源数据。
 - 结果：触发了写入时带 `write`（形状同写入回执的对应部分，含 `premise_affected`）；`schema_change` 带 `schema`：`confirm` 是已切换与新 `sv`（或迁移状态），`reject` 是 `switched: false`；`deletion` 的 `cancel` 带 `cancelled`（受影响行的新 `ver`、退回原状态的写入、恢复的事项、保持"已被取代"的事项、因已被当作基线而不退回的写入、前提的变化 `premise_affected`）。
 - **撤回时被重新判定的候选**（`cancelled.rejudged[]`，后续）：第一版不会出现——宽限期内受影响的行上不能解决事项，被删除去掉的候选撤回时回到仍未决的原事项，或随已关闭的原事项关闭。只有宽限期内也允许在受影响的行上解决事项时才会出现：删除曾从一个冲突事项里去掉某个候选，而那个事项在宽限期内已经被解决。撤回后候选回来，原事项的解决不动，候选按撤回时的当前值重新判定，一个候选一条：还有部分与当前值不同 → `reopened`，为它另开一个冲突事项（成因 `restored_candidate`，详情的 `related_item` 指回原事项；附新事项的 `id` 与 `item_ver`）；都与当前值相同、其中有指了证据的 → `corroborated`，成为佐证；都相同且没指证据 → `dropped`，不再是改动。后两种没有事项可处理，所以要在这里列出，调用方才知道那次写入最终没有生效。
-- **只给用户会话的处理**（第 6 节）：slot 策略 `undo_revoke_others` 下，连接实例做只接受用户会话的 `confirm`、`take_candidate`、`take_previous` 或已标记事项的 `revoke`，报 `insufficient_scope`（`required_scope: "user_session"`）。判定与处理在同一个事务里，按此刻的状态，在第 4 步之后；不产生事件，事项保持未决。
+- **只给用户会话的处理**（第 6 节）：slot 策略 `undo_revoke_others` 下，连接实例做只接受用户会话的 `confirm`、`take_candidate`、`take_previous` 或已标记事项的 `revoke`，报 `insufficient_scope`（`required_scope: "user_session"`）；策略的 `user_session_only` 留给用户的 `schema_change` 事项，连接 `confirm` 也一样。判定与处理在同一个事务里，按此刻的状态，在第 4 步之后；不产生事件，事项保持未决。
 - **确认记录**另记 `via: "call" | "elicitation"`（`elicitation` 后续）：由外化面填写，调用方不能传，只作记录。
 
 ### `schema_draft`
@@ -754,12 +756,13 @@
 
 ## 12. 调用方：凭证与 scope
 
-**两类凭证**（第一版单节点，没有节点凭证）：
+**三类凭证**（第一版单节点，没有节点凭证）：
 
 | 凭证 | 谁持有 | 能做什么 |
 |---|---|---|
-| 用户会话 | 人：本地由 `saveslot init` 生成，服务器模式经 CLI 登录（App 后续） | 一切，包括签发与吊销连接实例、审计、导出 |
+| 用户会话 | 人：本地由 `saveslot init` 生成，服务器模式经 CLI 登录 | 一切，包括签发与吊销连接实例、审计、导出 |
 | 连接实例 | 一个 Agent 或脚本（本地：写进 MCP 配置的令牌；远程：一次 OAuth 授权，或用户会话签发的静态令牌——给走不了 OAuth 的脚本） | 按 scope 与 slot 范围 |
+| 网页会话 | 人，在网页查看界面里：服务器模式经服务来源的登录换得，本机经 `saveslot open` | 主体是用户，只对 `/web/…` 有效；操作是一个收窄的集合，不含签发连接实例、放宽 slot 范围、改 slot 策略、导出（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)） |
 
 - actor 一律由凭证得出，请求里不能填。确认与数据真实性委托给调用方，见 architecture §3。
 - **scope**（签发连接实例时选）：
@@ -770,11 +773,13 @@
   | `saveslot.write` | `write`；`resolve` 中 `saveslot.write` 的组合 |
   | `saveslot.schema` | `schema_draft`；`resolve` 中 `schema_change` 的处理 |
   | `saveslot.delete` | `delete`；`resolve` 中 `deletion` 的 `cancel` |
+  | `saveslot.artifact` | `artifact.create`、`update`、`restore`、`delete`（第 18 节）。能写数据不等于能改用户看到的视图，所以单设 |
 
 - **scope 的默认值**：
   - `connections.issue`（含本机 `saveslot setup` 与 `saveslot connect`）没给 scope 时，默认 `saveslot.read saveslot.write saveslot.schema`：能读写、能新建 slot，不能删除。
-  - 一次 OAuth 授权请求没有请求 scope 时，提供全部四个 scope（`saveslot.read saveslot.write saveslot.schema saveslot.delete`），授权页上都预选，用户去掉不给的；持有 `saveslot.delete` 的应用确认删除时不再问用户（[`05-surfaces.md`](05-surfaces.md) 第 15 节）。
-  - `connections.issue` 上 `saveslot.delete` 总要显式加上。
+  - 一次 OAuth 授权请求没有请求 scope 时，提供全部五个 scope（`saveslot.read saveslot.write saveslot.schema saveslot.delete saveslot.artifact`），授权页上都预选，用户去掉不给的；持有 `saveslot.delete` 的应用确认删除时不再问用户（[`05-surfaces.md`](05-surfaces.md) 第 15 节）。
+  - `connections.issue` 上 `saveslot.delete` 与 `saveslot.artifact` 总要显式加上（脚本与连接器用不到 `saveslot.artifact`）。
+  - 加入 `saveslot.artifact` 之前签发的连接实例、授权过的宿主都没有它；scope 签发后不能改，要用 Artifact 得重新授权或重新签发。
 
 - **每个连接实例都必须有 `saveslot.read`**：写入要先读（`ver`、`sv`、事项详情），没有读权限的连接实例走不通任何流程。签发时不含 `saveslot.read` 报 `invalid_argument`（`missing_read_scope`）。只读的连接实例就是只有 `saveslot.read`。
 - **授权 = scope × slot 范围**：slot 范围是"全部"或"一个 slot 列表"，签发时给出（`connections.issue` 的 `slots`，不给 = 全部），之后可以由用户会话修改（`connections.update` 的 `slots`，见下）。同一组 scope 对范围内的每个 slot 一样；要"A 可写、B 只读"就签发两个连接实例。slot 是凭证授权范围的最小单位；表级、字段级的数据权限是后续（open-questions「数据权限的表级、字段级」）。用户会话的范围恒为全部。
@@ -806,7 +811,7 @@
 
 ## 14. 幂等
 
-- **写操作一律服务端幂等**（`write`、`resolve`、`schema_draft`、`delete`）。
+- **写操作一律服务端幂等**（`write`、`resolve`、`schema_draft`、`delete`，以及 Artifact 的写操作，第 18 节）。
   - 没给 `idempotency_key`：请求键 = 调用方 + `task` + 规范化后的请求内容。
   - 给了 `idempotency_key`：请求键 = 调用方 + 该键。
   - **调用方**是连接实例；凭用户会话调用时是这个用户会话。
@@ -871,14 +876,49 @@
 | `connections.issue` | 签发连接实例：名字、scope、slot 范围（`slots`：slot 名或 `slot_id` 的数组，不给 = 全部；名字不分 ASCII 大小写，同一个 slot 列了几次只记一次；每个都必须存在且可见，否则 `not_found`（`slot`），按名字与按 ID 找不到的应答相同；空数组报 `invalid_argument`（`empty_slots`））。结果里的令牌只返回这一次，saveslot 只存它的哈希 |
 | `connections.list` / `update` / `revoke` | 列出（含每个连接实例的 slot 范围；`include_revoked: true` 时已吊销与已停用的都列出）、改名或改 slot 范围、吊销。`update` 一次只改一项（同时给 `name` 与 `slots` 报 `invalid_argument`（`mutually_exclusive`），都不给报 `invalid_argument`（`missing`））：`slots` 的校验同 `issue`，或为 `"all"`；改成当前的名字或当前的范围不记事件；已吊销、已停用的连接实例能改名、不能改范围（`invalid_argument`（`connection_inactive`））；吊销立即生效，重复吊销返回同一结果：吊销已吊销或已停用的连接实例不记事件，返回它的当前状态（已停用的仍是 `disabled`）。签发、改名、改范围、吊销都记为日志事件 |
 | `slots.remove` | 移除一个空的 slot。**只收 `slot_id`，不收名字**（`invalid_argument`，`param: "slot_id"`）：名字在 slot 移除后可以重用，按名字的移除一旦重发，会删掉后来同名新建的那个 slot；CLI 先把名字解析成 `slot_id`、在确认屏上显示，再按 ID 发。"空"按日志判：这个 slot 名下除结构（`schema.*`）与策略（`slot.policy_set`）外没有任何事件（结构变更事项的 `item.*` 也不算），在同一个写事务里判定并记下 `slot.removed`；不空报 `invalid_argument`（`slot_not_empty`）；判据与各事件类型的归类见 [`../process/decisions/remove-empty-slot.md`](../process/decisions/remove-empty-slot.md)，与表级的"从未被写入"并排见 data-model「schema 演进」。结构变更事项还开着时同样报 `slot_not_empty`，错误体顶层另带 `cause: "open_schema_change"` 与 `item`（先处理的事项 ID）。不存在的 `slot_id` 报 `not_found`（`slot`）。不收 `Idempotency-Key`：已移除的 slot 再移除一次，返回第一次的结果、不记事件。移除之后：名字可以重用，用同一个名字新建的是另一个 slot（另一个 `slot_id`），连接实例的 slot 范围、读取记录不会指到它；范围只剩已移除 slot 的连接实例什么都看不到（范围为空不等于不限 slot；恢复备份补回的范围也可能为空，见第 12 节），`connections.list` 里它的 `slots` 是空数组；读取记录照旧保留，列出时查不到名字的写原始 `slot_id`，按名字过滤一个已移除的 slot 报 `not_found` |
-| `channels.list` / `channels.tables` | 外部只读表的通道：账户下的通道（名字、连上没有、最近一次同步与是否失败、没连上时去哪里连、能给的表），一个通道能给的表：一次调用给出这个通道的每一张表（定义、结构版本、加成外部只读表要用的 `target` 与现成的 `link`，以及本租户里已经指向它的外部只读表：所在 slot、表名、登记时的结构版本，提供方的结构比登记时新的标 `newer`）。一份 `schema_draft` 给每张表写一项 `{name, kind: "linked", description, link}`（各为一条 `add_table`），就把整个通道放进一个 slot。都问提供方，只管理、不读数据。任何有 `saveslot.read`、范围为全部 slot 的凭证可调用，限定了范围的报 `insufficient_scope`（`required_scope: "all_slots"`，先于问提供方），与加外部只读表同一条；进 MCP（surfaces 的 `channel_list`、`channel_tables`）。没有配置提供方报 `unavailable`（`linked_not_configured`），提供方取不到或太旧报 `linked_unreachable` / `linked_unsupported`；通道不存在报 `not_found`（`channel`）。通道的名字、去哪里连、表与字段的说明都是提供方给的外来文字 |
-| `policy.get` | slot 策略：策略版本（`policy_version`）、冲突期间的生效值规则（`effective_value_rule`）、来源级别的秩表（第一版只记不用）、哪些 schema 改动自动生效、撤回与撤销别的主体写下的值要不要用户会话放行（`undo_revoke_others`）。任何有 `saveslot.read` 的凭证可调用；slot 须在它的可见范围内，否则 `not_found`（`slot`） |
-| `policy.set` | 修改 slot 策略的 `auto_apply` 与 `undo_revoke_others`。两个键都可选，至少给一个，一个都没给报 `invalid_argument`（`missing`）；没给的键照当前策略原样不变。`auto_apply` 是八个类别（types 8.2）的任意子集，空集也可以，给的是改后的完整集合；`undo_revoke_others` 是 `apply` 或 `user_confirms`（第 6 节），别的取值报 `invalid_argument`（`param: "undo_revoke_others"`）。`effective_value_rule`、`rank`、`high_impact`、`user_session_only` 这一版不能改，请求里出现报 `not_in_this_version`（`param` 指到那个键）。`slot` 是 slot 的名字，与 `policy.get` 一样只按名字解析（名字可以长成 slot ID 的样子，同一个字符串不猜是名字还是 ID），找不到或不在范围报 `not_found`（`slot`）；未知或重复的类别报 `invalid_argument`（`param: "auto_apply"`）。改后的整份策略与当前相同时不记事件，返回当前策略（`policy_version` 不变）；否则记一条 `slot.policy_set`（事件格式 §5.4：`undo_revoke_others` 为 `user_confirms` 时 `v` = 3，否则 `v` = 2），策略版本加 1，返回改后的策略。**不追溯**：已经开着的 `schema_change` 事项照旧待确认、记下的策略版本不变，改策略不取代、不确认任何草稿，也不撤回已经生效的改动；只有之后提交的草稿按新策略判。`undo_revoke_others` 同样不追溯写入：一次撤回、撤销按它自己的策略版本判，打开期间写下、被这个键拦下来等用户的（判定成立过的），改回 `apply` 之后照旧等用户会话；打开期间写下、判定从没成立过的，不是被它拦下的，改回之后谁都能照常确认。例外是确认与处理本身：它们是新的操作，按自己的策略版本判，所以打开之后，打开之前就开着的撤回、撤销事项的确认与那几种处理同样受管，改回之后不再受管（第 6 节）。不收 `Idempotency-Key`：给出的每个键都是那个键改后的完整新值，重发同一个请求天然是同一个结果。不做版本前提 |
-| `reads.list` | 读取审计：哪个连接实例在什么时候读了哪些数据（含对源数据原文的读取）。只给版本，不给值；每条带 `task`；结果写明读取记录保留到哪一刻（没有清理时是租户创建的时刻）。`since` 含、`until` 不含；`slot` 不存在报 `not_found`（`slot`），`table` 不存在报 `unknown_table`（同别处按名字指表：带 `name` 与 `nearest`，给的是 `slot.table` 就列带 slot 的名字，只给表名就列表名）。一次读取在某张表上读到的行版本数超过阈值（初值 1,000，多见于受限 SQL 的聚合）时，这张表不逐行列，列在 `coarse` 里：只有表与这次读取所见状态的位置（data-model「读取记录」） |
+| `channels.list` / `channels.tables` | 外部只读表的通道：账户下的通道（名字、连上没有、最近一次同步与是否失败、没连上时去哪里连、能给的表），一个通道能给的表：一次调用给出这个通道的每一张表（定义、结构版本、加成外部只读表要用的 `target` 与现成的 `link`，以及本租户里已经指向它的外部只读表：所在 slot、表名、登记时的结构版本，提供方的结构比登记时新的标 `newer`）。一份 `schema_draft` 给每张表写一项 `{name, kind: "linked", description, link}`（各为一条 `add_table`），就把整个通道放进一个 slot。都问提供方，只管理、不读数据。任何有 `saveslot.read`、范围为全部 slot 的凭证可调用，限定了范围的报 `insufficient_scope`（`required_scope: "all_slots"`，先于问提供方），与加外部只读表同一条；进 MCP（surfaces 的 `channel_list`、`channel_tables`）。没有配置提供方报 `unavailable`（`linked_not_configured`），提供方取不到或太旧报 `linked_unreachable` / `linked_unsupported`；通道不存在报 `not_found`（`channel`）。通道的名字、去哪里连、表与字段的说明、字段的别名都是提供方给的外来文字 |
+| `policy.get` | slot 策略：策略版本（`policy_version`）、冲突期间的生效值规则（`effective_value_rule`）、来源级别的秩表（第一版只记不用）、哪些 schema 改动自动生效、撤回与撤销别的主体写下的值要不要用户会话放行（`undo_revoke_others`）、哪些处理只接受用户会话（`user_session_only`，不为空时给）。任何有 `saveslot.read` 的凭证可调用；slot 须在它的可见范围内，否则 `not_found`（`slot`） |
+| `policy.set` | 修改 slot 策略的 `auto_apply`、`undo_revoke_others` 与 `user_session_only`。每个键都可选，至少给一个，一个都没给报 `invalid_argument`（`missing`）；没给的键照当前策略原样不变。`auto_apply` 是八个类别（types 8.2）的任意子集，空集也可以，给的是改后的完整集合；`undo_revoke_others` 是 `apply` 或 `user_confirms`（第 6 节），别的取值报 `invalid_argument`（`param: "undo_revoke_others"`）；`user_session_only` 是 `[]` 或 `[{"type": "schema_change", "decision": "confirm"}]`（第 6 节）；别的「事项类型＋它收的处理方式」（`reject`、`keep_effective`、`keep` 除外）报 `not_in_this_version`，其余取值（不是数组、条目不是恰好 `type` 与 `decision`、是那三种之一、同一项出现两次）报 `invalid_argument`，都带 `param: "user_session_only"`。`effective_value_rule`、`rank`、`high_impact` 这一版不能改，请求里出现报 `not_in_this_version`（`param` 指到那个键）。`slot` 是 slot 的名字，与 `policy.get` 一样只按名字解析（名字可以长成 slot ID 的样子，同一个字符串不猜是名字还是 ID），找不到或不在范围报 `not_found`（`slot`）；未知或重复的类别报 `invalid_argument`（`param: "auto_apply"`）。改后的整份策略与当前相同时不记事件，返回当前策略（`policy_version` 不变）；否则记一条 `slot.policy_set`（事件格式 §5.4：`user_session_only` 不为空时 `v` = 4，否则 `undo_revoke_others` 为 `user_confirms` 时 `v` = 3，否则 `v` = 2），策略版本加 1，返回改后的策略。**不追溯**：已经开着的 `schema_change` 事项照旧待确认、记下的策略版本不变，改策略不取代、不确认任何草稿，也不撤回已经生效的改动；只有之后提交的草稿按新策略判。`undo_revoke_others` 同样不追溯写入：一次撤回、撤销按它自己的策略版本判，打开期间写下、被这个键拦下来等用户的（判定成立过的），改回 `apply` 之后照旧等用户会话；打开期间写下、判定从没成立过的，不是被它拦下的，改回之后谁都能照常确认。例外是确认与处理本身：它们是新的操作，按自己的策略版本判，所以打开之后，打开之前就开着的撤回、撤销事项的确认与那几种处理同样受管，改回之后不再受管（第 6 节）。`user_session_only` 同样管设它时已经开着的拿掉或改掉东西的 `schema_change` 事项的确认，改回 `[]` 之后不再管。不收 `Idempotency-Key`：给出的每个键都是那个键改后的完整新值，重发同一个请求天然是同一个结果。不做版本前提 |
+| `reads.list` | 读取审计：哪个连接实例在什么时候读了哪些数据（含对源数据原文的读取）。只给版本，不给值；每条带 `task`，经 Artifact 求值的读取另带读取来源 `origin`（第 18 节），可以按它过滤；结果写明读取记录保留到哪一刻（没有清理时是租户创建的时刻）。`since` 含、`until` 不含；`slot` 不存在报 `not_found`（`slot`），`table` 不存在报 `unknown_table`（同别处按名字指表：带 `name` 与 `nearest`，给的是 `slot.table` 就列带 slot 的名字，只给表名就列表名）。一次读取在某张表上读到的行版本数超过阈值（初值 1,000，多见于受限 SQL 的聚合）时，这张表不逐行列，列在 `coarse` 里：只有表与这次读取所见状态的位置（data-model「读取记录」） |
 | `log.verify` | 校验日志：事件总数、事件头链完整与否（或自哪一条起断裂）、内容校验和不符的位置、索引列与事件头不符的位置（不算断裂）、已按删除移除的数量、恢复留下的序号空档（不算断裂） |
 | `log.end` | 日志末端：最新一条事件的 `seq` 与记录时刻（日志为空时为 null）。只读、不带参数；`saveslot status` 用它对照本机时钟 |
 | `log.reconcile` | 这一版尚未提供（内核里有实现，还没有接入接口）：`log.reconcile` 报 `not_in_this_version`；本行是设计（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。对拍：把日志从空存储重放到一份临时存储，与线上的逻辑表逐表比较（范围见 architecture §11）。同步返回，日志大时耗时长；只有最后的比较阶段让该租户的写入排队，PostgreSQL 上它在一个读快照里完成，不必让写入排队（architecture §7）。同一租户同时只跑一个，再次调用报 `rate_limited`（`busy`）。结果只给表 / 行 / 字段的 ID，不回显值。**它查不出 `delete` 自己算错的结果**（architecture §11「记录与重算一致」） |
-| `export` | 导出全部日志事件，NDJSON：第一行是清单，之后每行一条事件，形状以 [`09-event-format.md`](09-event-format.md) 第 8 节为准，可在任何后端经 `apply` 重放。宽限期内待删除的内容默认换成占位，`include_pending_deletion: true` 才包含；`after_seq` 从某个位置之后续传（清单里记为 `after`）。读取记录不在导出里 |
-| `import` | 导入到空租户：把一份导出装进一个空租户（日志里只有创世事件，锚点里没有删除登记、恢复记录与进行中的恢复或导入）。逐事件原样追加并交给 `apply` 重放，追加一条 `tenant.imported`，恢复次数加 1；导入前登记的、仍有效的主体一律停用（已吊销的保持吊销，第 12 节），凭证由用户在目标处重新签发。整体要么完成、要么目标租户保持为空；期间这个租户的其他请求报 `unavailable`（`importing`）。导出里待删除内容的占位在导入时立即补墓碑，那些删除在目标处不可撤回。读取记录、控制面的内容（凭证、授权、签名密钥、源头的删除登记）、外部文件带不过来，结果如实列出。错误：`invalid_argument`（`tenant_not_empty`）、`import_rejected`、`rate_limited`（`busy`）、`too_large`（`import_line`：文件的一行超过上限，09 §8）。合并导入、迁移流程不在第一版 |
+| `export` | 导出全部日志事件，NDJSON：第一行是清单，之后每行一条事件，形状以 [`09-event-format.md`](09-event-format.md) 第 8 节为准，可在任何后端经 `apply` 重放。宽限期内待删除的内容默认换成占位，`include_pending_deletion: true` 才包含；`after_seq` 从某个位置之后续传（清单里记为 `after`）。读取记录不在导出里；Artifact 也不在：它存在应用层存储里，不在日志里（第 18 节） |
+| `import` | 导入到空租户：把一份导出装进一个空租户（日志里只有创世事件，锚点里没有删除登记、恢复记录与进行中的恢复或导入）。逐事件原样追加并交给 `apply` 重放，追加一条 `tenant.imported`，恢复次数加 1；导入前登记的、仍有效的主体一律停用（已吊销的保持吊销，第 12 节），凭证由用户在目标处重新签发。整体要么完成、要么目标租户保持为空；期间这个租户的其他请求报 `unavailable`（`importing`）。导出里待删除内容的占位在导入时立即补墓碑，那些删除在目标处不可撤回。读取记录、控制面的内容（凭证、授权、签名密钥、源头的删除登记）、外部文件、Artifact 带不过来，结果如实列出（`not_imported`）；要把 Artifact 带过去，在原处用 `saveslot artifact get --json` 取出 Spec，到目标处用 `saveslot artifact create` 新建。错误：`invalid_argument`（`tenant_not_empty`）、`import_rejected`、`rate_limited`（`busy`）、`too_large`（`import_line`：文件的一行超过上限，09 §8）。合并导入、迁移流程不在第一版 |
 
 有记录的 slot 整个删除第一版不做（positioning「后续规划」）；空的 slot 用 `slots.remove` 移除。
+
+## 18. Artifact
+
+Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份声明（命名的只读查询加预置区块），每次查看时在服务端求值。机制见 [`12-artifacts/`](12-artifacts/README.md)，参数与结果见 types 第 10 节。Artifact 存在应用层存储里（architecture「应用层存储」），这些操作属于服务层，内核不知道它。
+
+**可见性**
+
+- 限定了 slot 范围的凭证，只看得到引用的 slot 在它范围内的 Artifact；列表、读取、求值、健康检查、修改、删除同理。看不到的与不存在的报同一个错（`not_found`，`artifact`），不泄露 Artifact ID、标题、slot ID、表名、SQL（第 11 节「不存在与不可见报同一个错误」）。
+- **引用的 slot 已被移除的 Artifact，连接实例在每个操作里都看不到**，不论它的 slot 范围（范围是全部也一样）：`artifact.list` 不列出，读取、求值、健康检查、修改、删除报同一个 `not_found`（`artifact`）。只有用户会话能读它、删它（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §3）。
+- 新建时引用的 slot 必须在调用者的范围内。
+- 用户会话看得到本租户的全部 Artifact，含引用的 slot 已被移除的。
+
+**写**
+
+- `artifact.create` 生成修订 1；`update`、`restore` 各生成一个新修订（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §1）。每个租户至多 200 个 Artifact，再新建报 `invalid_argument`（`too_many_artifacts`）。`create`、`update`、`restore` 都按 [`12-artifacts/01-spec-format.md`](12-artifacts/01-spec-format.md) §6 校验，以调用者的身份试跑；失败报 `validation_failed`（`artifact`），原修订不动。成功的回执可以带提醒（types 第 7 节），不带试跑的行。
+- `update`、`restore`、`delete` 都必须带 `base_rev`，它是修订标记（`rev_token`，`<rev>.<恢复次数>`）。不是当前修订的标记：报 `artifact_outdated`，附 `current_rev` 与 `current_rev_token`；租户恢复之前拿到的标记一律对不上（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §1）。核对与新修订的插入（删除时是删除）在同一个事务里，持有这个 Artifact 行的锁。
+- `update` 收整份 Spec 或 JSON Patch（RFC 6902 的子集，含 `test`）。按下标定位区块时，下标写错的改动可能落在别的区块上而整份校验照样通过，所以改某个区块之前先用 `test` 核对它的 `id`。一项 `test` 不成立报 `validation_failed`（`patch_test_failed`），路径不存在报 `validation_failed`（`patch_path_missing`），`path` 都是 `"/patch/<n>"`；整个 patch 不应用。操作按写的样子收，比 RFC 6902 §4 严（那里对操作没有定义的成员一概忽略）：子集之外的操作、不是 JSON 指针的 `path` 或 `from`、`move` 以外的操作带 `from`、`test`/`add`/`replace` 缺 `value` 或 `remove`/`move` 带 `value`、把一个值移进它自己，都报 `validation_failed`（`malformed`，`path` 是 `"/patch/<n>"`）；`op`、`path`、`from`、`value` 以外的成员，在它那里报 `unknown_key`。至多 50 项操作（`out_of_bounds`，`path` 是 `"/patch"`）。
+- Spec 与修订说明（`note`）里任何字符串含不可信边界标记，报 `validation_failed`（`untrusted_marker`），同 `schema_draft`。
+- `get` 的 `rev` 与 `restore` 的 `to_rev` 是修订号：已删掉的修订或比当前大的号报 `not_found`（`revision`）。
+- 引用的 slot 不能改：要换 slot，新建一个 Artifact。
+- **网页会话不能改查询部分**（Spec 的 `queries` 与 `params`；其余是展示部分）：`update` 或 `restore` 的结果与 `base_rev` 的查询部分不同，报 `invalid_argument`（`queries_need_agent`）。改查询交给 Agent；人在查看界面里只调整版式（[`13-web-viewer/`](13-web-viewer/README.md)）。 比较时把 `queries` 与 `params`（含各参数的 `custom`、`max_days` 等全部键；没有 `params` 等于 `{}`）各按 RFC 8785（JCS）规范化后逐字节比较。
+- 幂等按第 14 节，在应用层存储里实现：没给 `idempotency_key` 时请求键 = 调用方 + `task` + 规范化后的请求内容，窗口 10 分钟；给了键 24 小时，同一个键配不同的内容报 `invalid_argument`；只对产生了结果的请求去重。请求键上有唯一约束：两个进程收到同一个请求，只有一个执行，另一个等它结束或读它的结果。幂等记录只存重放要用的 Artifact ID、修订号与修订标记（删除另记修订数；只有成功的请求留下记录），不存标题、Spec、修订说明这类用户文字；重放的回执按当前状态重建：`create`、`update`、`restore` 给 Artifact 当前的摘要，Artifact 已被删除时只给 ID、修订号与修订标记；`delete` 给不带标题的摘要（ID、修订号、修订标记）与删掉的修订数（types 第 10.3 节）。过了窗口的幂等记录物理删除：开着的租户在过期之后一天之内，关闭的租户在下次打开时先清（architecture「应用层存储」）。
+- `artifact.delete` 删除 Artifact 与它的修订，不动 slot 数据。它的幂等记录保留到窗口结束：之前对它的创建、修改或恢复的重试按重放作答（`ArtifactRef`），不再做一次。删掉的 Artifact 记进锚点存储的 Artifact 删除登记，租户从备份恢复之后再删一次，不随恢复回来（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2）。
+
+**健康检查**
+
+`artifact.health` 用当前修订、参数默认值做一次求值与绑定检查（规则同保存时的试跑与绑定），除了下面的 `ArtifactSummary.health` 不保存任何东西；给出总的状态（`ok`、`broken`、`source_removed`），以及每个问题的 `path`、错误码、受影响的区块。`artifact.get` 带 `check: true` 时做同样的检查，结果里另带 `health` 与 `problems`：MCP 的 `artifact_get` 靠它给出失效的查询与区块，`artifact.health` 作为单独的操作留给 HTTP 与 CLI。`ArtifactSummary.health` 是最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值，以及健康检查（`artifact.health` 与带 `check` 的 `get`）写下；用了别的参数、或有查询被跳过的求值不改它。
+
+写下它（`artifact.evaluate`、带 `evaluate` 或 `check` 的 `artifact.get`、`artifact.health`，都只要 `saveslot.read`）**不是修改**：不生成修订，不改 `updated_at`、`updated_by`。它是一次比较后写入：只在算出它的那个修订仍是当前修订时写（写入的条件里带那个修订号），否则不写。所以对修订 3 的求值在更新到修订 4 之后才做完，不会盖掉修订 4 的结论。
+
+**求值**
+
+见 [`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md)：只在服务端；每次求值都把可见范围收窄到引用的 slot；一个求值时刻；局部失败不让整页失败；读取记录带服务端填写的读取来源 `origin`；结果不缓存。带 `if_none_match` 而没有变化时，结果是 `{not_modified: true, etag}`，不带查询结果；这类请求按（调用方、Artifact、参数）至少间隔 30 秒，更密的报 `rate_limited`（`min_interval`）。
+
+**参数**：求值的参数（`artifact.evaluate` 的 `params`，以及带 `evaluate` 的 `artifact.get` 的 `params`）按 [`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) 对照 Spec 检查；choice 的值和选项比较前按 NFC 规范化，与写入的文字一样（[`01-spec-format.md`](12-artifacts/01-spec-format.md) §6）。经 HTTP 时，`artifact.get` 把它们写在查询字符串里，形如 `p.<名字>`（[`05-surfaces.md`](05-surfaces.md) §14），拒绝方式与请求体里给的相同，用 `p.<名字>` 指明参数。

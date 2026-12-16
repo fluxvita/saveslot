@@ -380,17 +380,28 @@ export function parseEvent(
     );
   }
   // §5.4: `slot.policy_set` carries `ctx` exactly as a head event, at v ≥ 2 (`policy.set`); the
-  // member of the slot-creating operation, at v = 1, has none. `undo_revoke_others` is in the
-  // policy exactly at v = 3: one policy, one set of bytes, so a policy at `apply` stays at v ≤ 2.
+  // member of the slot-creating operation, at v = 1, has none. One policy, one set of bytes: a
+  // non-empty `user_session_only` is exactly at v = 4; below it, `undo_revoke_others` is in the
+  // policy exactly at v = 3, so a policy at `apply` with nothing reserved stays at v ≤ 2. At v = 4
+  // `undo_revoke_others` may be there or not.
   if (type === "slot.policy_set") {
     const v = (header as Readonly<Record<string, Json>>)["v"];
     const has = "ctx" in blocks || removedSet.has("ctx");
-    if (v === 2 || v === 3) check(has, "ctx", "required at v ≥ 2", issues);
+    if (v === 2 || v === 3 || v === 4) check(has, "ctx", "required at v ≥ 2", issues);
     else check(!has, "ctx", "only at v ≥ 2", issues);
     const p = blocks["policy"];
     if (isObject(p)) {
       const keyed = "undo_revoke_others" in p;
-      check(keyed === (v === 3), "policy", "undo_revoke_others exactly at v = 3", issues);
+      const only = p["user_session_only"];
+      const reserved = Array.isArray(only) && only.length > 0;
+      check(
+        reserved === (v === 4),
+        "policy",
+        "user_session_only not empty exactly at v = 4",
+        issues,
+      );
+      if (v !== 4)
+        check(keyed === (v === 3), "policy", "undo_revoke_others exactly at v = 3", issues);
     }
   }
   // §1.6, §5.8, §6.6: an item event is at v = 2 exactly when it uses a shape of `other_writer`: the
@@ -419,26 +430,45 @@ export function parseEvent(
           ...(typeof c["description"] === "string" ? { description: c["description"] } : {}),
           tables: (Array.isArray(c["tables"]) ? c["tables"] : []).map((t) => ({
             kind: isObject(t) && typeof t["kind"] === "string" ? t["kind"] : "",
+            fields: (isObject(t) && Array.isArray(t["fields"]) ? t["fields"] : []).map((f) => ({
+              aliases: isObject(f) && Array.isArray(f["aliases"]) ? f["aliases"] : [],
+            })),
           })),
         },
         ch as unknown as readonly { target: object; change: string }[],
       );
-      if (v === 3) {
-        check(uses === 3, "header.v", "3 without a linked table", issues);
+      if (v === 4) {
+        check(uses === 4, "header.v", "4 without a linked table's field aliases", issues);
+        check(c["compiler"] === 4, "header.v", "4 with a definition not of compiler 4", issues);
+      } else if (v === 3) {
+        check(
+          uses === 3,
+          "header.v",
+          uses === 4 ? "a linked table's field aliases only at v = 4" : "3 without a linked table",
+          issues,
+        );
         // A re-pointing goes with a definition that has a linked table: v = 3 is compiler 3 (§5.5).
         check(c["compiler"] === 3, "header.v", "3 with a definition not of compiler 3", issues);
       } else if (v === 2)
         check(
           uses === 2,
           "header.v",
-          uses === 3 ? "a linked table only at v = 3" : "2 without the slot's description",
+          uses === 4
+            ? "a linked table's field aliases only at v = 4"
+            : uses === 3
+              ? "a linked table only at v = 3"
+              : "2 without the slot's description",
           issues,
         );
       else
         check(
           uses === 1,
           "header.v",
-          uses === 3 ? "a linked table only at v = 3" : "the slot's description only at v = 2",
+          uses === 4
+            ? "a linked table's field aliases only at v = 4"
+            : uses === 3
+              ? "a linked table only at v = 3"
+              : "the slot's description only at v = 2",
           issues,
         );
     }
@@ -460,6 +490,24 @@ export function parseEvent(
     const p = blocks["principal"];
     if (str(actor) && isId("connection", actor) && isObject(p) && p["principal"] !== actor) {
       issues.push("principal: a connection revokes no principal but itself");
+    }
+  }
+  // §5.3 «Versions»: a connection with `saveslot.artifact` is written at the type's next `v`
+  // (`principal.registered` 2, `principal.scope_changed` 3), and one without it never is, so that
+  // a kernel that does not know the scope stops on the version instead of taking the event as
+  // invalid, and one set of scopes has one writing.
+  if (type === "principal.registered" || type === "principal.scope_changed") {
+    const v = (header as Readonly<Record<string, Json>>)["v"];
+    const p = blocks["principal"];
+    if (isObject(p) && Array.isArray(p["scopes"])) {
+      const artifact = p["scopes"].includes("saveslot.artifact");
+      const at = type === "principal.registered" ? 2 : 3;
+      check(
+        artifact === (v === at),
+        "header.v",
+        artifact ? `saveslot.artifact only at v = ${at}` : `${at} only with saveslot.artifact`,
+        issues,
+      );
     }
   }
   // §5.3: only `system` (a restore putting back a range) leaves a connection an empty range.

@@ -1,0 +1,307 @@
+// The viewer's client (./client.ts) against the mock of /web/… (./mock/handler.ts), used as its
+// `fetch`: the headers each mode sends, the CSRF retry, the errors, and the routes of the Artifact
+// operations. The mock's fixtures are checked to be Specs the service would accept.
+
+import { validateSpec } from "@fluxvita/saveslot-artifact";
+import { describe, expect, it } from "vitest";
+import { codeIn } from "./boot.ts";
+import { WebClient, WebError } from "./client.ts";
+import { ARTIFACTS } from "./mock/fixtures.ts";
+import {
+  createMockStore,
+  handleMock,
+  type MockRequest,
+  type MockScenario,
+  scenarioFrom,
+} from "./mock/handler.ts";
+import { challengeOf, newVerifier } from "./signin.ts";
+
+/** A `fetch` answering from the mock, and the requests it saw. */
+function mockFetch(scenario: MockScenario) {
+  const seen: MockRequest[] = [];
+  const f: typeof fetch = async (input, init) => {
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries((init?.headers ?? {}) as Record<string, string>))
+      headers[k.toLowerCase()] = v;
+    const req: MockRequest = {
+      method: init?.method ?? "GET",
+      url: String(input),
+      headers,
+      body: typeof init?.body === "string" ? init.body : "",
+    };
+    seen.push(req);
+    const a = await handleMock(scenario, req);
+    return new Response(a.body === undefined ? null : JSON.stringify(a.body), {
+      status: a.status,
+      headers: { "content-type": "application/json", ...a.headers },
+    });
+  };
+  return { fetch: f, seen };
+}
+
+const SPENDING = `ar_${"A".repeat(16)}`;
+
+describe("scenarioFrom", () => {
+  it("takes a mode and a state from the words given; local and ok by default", () => {
+    expect(scenarioFrom(undefined)).toEqual({ mode: "local", state: "ok" });
+    expect(scenarioFrom("server, csrf_once")).toEqual({ mode: "server", state: "csrf_once" });
+    expect(scenarioFrom("unauthenticated")).toEqual({ mode: "local", state: "unauthenticated" });
+  });
+});
+
+describe("WebClient, local mode", () => {
+  it("redeems the code once, then sends the short-lived token in X-Web-Session, never a CSRF token", async () => {
+    const m = mockFetch(scenarioFrom("local"));
+    const c = new WebClient({ fetch: m.fetch });
+    const s = await c.redeem("one-time");
+    expect(s).toMatchObject({ mode: "local", features: [] });
+    expect(s).not.toHaveProperty("token");
+    expect(c.session).toEqual(s);
+    await c.listArtifacts();
+    await c.evaluateArtifact(SPENDING);
+    expect(m.seen[0]).toMatchObject({ method: "POST", url: "/web/session" });
+    expect(JSON.parse(m.seen[0]?.body ?? "")).toEqual({ code: "one-time" });
+    for (const r of m.seen.slice(1)) {
+      expect(r.headers["x-web-session"]).toBe("mock-local-token");
+      expect(r.headers["x-csrf-token"]).toBeUndefined();
+      expect(r.headers["authorization"]).toBeUndefined();
+    }
+  });
+
+  it("a code already used: code_used, and nothing retried", async () => {
+    const m = mockFetch(scenarioFrom("local,code_used"));
+    const c = new WebClient({ fetch: m.fetch });
+    const e = await c.redeem("one-time").catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(WebError);
+    expect(e).toMatchObject({ status: 400, code: "code_used" });
+    expect(m.seen).toHaveLength(1);
+  });
+
+  it("no session: 401 without a login address", async () => {
+    const c = new WebClient({ fetch: mockFetch(scenarioFrom("unauthenticated")).fetch });
+    const e = await c.readSession().catch((x: unknown) => x);
+    expect(e).toMatchObject({ status: 401, code: "unauthenticated", login: undefined });
+  });
+});
+
+describe("WebClient, server mode", () => {
+  /** A code the mock's login entry issued for `verifier`'s digest (02-sessions §2.1 steps 1–2). */
+  const issue = async (scenario: MockScenario, verifier: string) => {
+    const a = await handleMock(scenario, {
+      method: "GET",
+      url: `/oauth/web?code_challenge=${await challengeOf(verifier)}`,
+      headers: {},
+      body: "",
+    });
+    expect(a.status).toBe(302);
+    return codeIn((a.headers?.["location"] ?? "").split("#")[1] ?? "") as string;
+  };
+
+  it("redeems a code with its verifier, answered with the session and no token, and sends none after", async () => {
+    const scenario = scenarioFrom("server");
+    const m = mockFetch(scenario);
+    const c = new WebClient({ fetch: m.fetch });
+    const verifier = newVerifier();
+    const code = await issue(scenario, verifier);
+    const s = await c.redeem(code, verifier);
+    expect(s).toMatchObject({ mode: "server", csrf: "mock-csrf-token" });
+    expect(JSON.parse(m.seen[0]?.body ?? "")).toEqual({ code, code_verifier: verifier });
+    await c.listArtifacts();
+    expect(m.seen[1]?.headers["x-web-session"]).toBeUndefined();
+  });
+
+  it("a code redeemed without its verifier, or with another: verifier_mismatch; the same code again: code_used", async () => {
+    const scenario = scenarioFrom("server,unauthenticated");
+    const c = new WebClient({ fetch: mockFetch(scenario).fetch });
+    const verifier = newVerifier();
+    for (const given of [undefined, newVerifier()]) {
+      const code = await issue(scenario, verifier);
+      const e = await c.redeem(code, given).catch((x: unknown) => x);
+      expect(e).toMatchObject({ status: 400, code: "code_invalid", reason: "verifier_mismatch" });
+    }
+    const code = await issue(scenario, verifier);
+    await c.redeem(code, verifier);
+    expect(await c.redeem(code, verifier).catch((x: unknown) => x)).toMatchObject({
+      status: 400,
+      code: "code_used",
+    });
+  });
+
+  it("a redemption answered csrf_mismatch is not sent again (a code is redeemed once)", async () => {
+    let sent = 0;
+    const c = new WebClient({
+      fetch: async () => {
+        sent++;
+        return new Response(JSON.stringify({ error: { code: "csrf_mismatch" } }), { status: 403 });
+      },
+    });
+    const e = await c.redeem("one-time", "verifier").catch((x: unknown) => x);
+    expect(e).toMatchObject({ status: 403, code: "csrf_mismatch" });
+    expect(sent).toBe(1);
+  });
+
+  it("sends the session's CSRF token with every non-GET request and none with a GET", async () => {
+    const m = mockFetch(scenarioFrom("server"));
+    const c = new WebClient({ fetch: m.fetch });
+    await c.readSession();
+    await c.getArtifact(SPENDING);
+    await c.evaluateArtifact(SPENDING);
+    expect(m.seen.map((r) => [r.method, r.headers["x-csrf-token"]])).toEqual([
+      ["GET", undefined],
+      ["GET", undefined],
+      ["POST", "mock-csrf-token"],
+    ]);
+  });
+
+  it("csrf_mismatch: reads the session again and sends the request once more, once", async () => {
+    const m = mockFetch(scenarioFrom("server,csrf_once"));
+    const c = new WebClient({ fetch: m.fetch });
+    await c.readSession();
+    const r = await c.evaluateArtifact(SPENDING);
+    expect(r).toMatchObject({ etag: "e-spending-1" });
+    expect(m.seen.map((x) => `${x.method} ${x.url}`)).toEqual([
+      "GET /web/session",
+      `POST /web/artifacts/${SPENDING}/evaluate`,
+      "GET /web/session",
+      `POST /web/artifacts/${SPENDING}/evaluate`,
+    ]);
+  });
+
+  it("no session: 401 with the login address", async () => {
+    const c = new WebClient({ fetch: mockFetch(scenarioFrom("server,unauthenticated")).fetch });
+    const e = await c.readSession().catch((x: unknown) => x);
+    expect(e).toMatchObject({ status: 401, login: "/oauth/web" });
+  });
+});
+
+describe("answers that are not the service's JSON", () => {
+  it("the 421's plain text, and a proxy's HTML page: a WebError with the status and no body", async () => {
+    const answer = (status: number, text: string, type: string) =>
+      new WebClient({
+        fetch: async () => new Response(text, { status, headers: { "content-type": type } }),
+      });
+    const misdirected = await answer(421, "Misdirected Request", "text/plain")
+      .readSession()
+      .catch((x: unknown) => x);
+    expect(misdirected).toBeInstanceOf(WebError);
+    expect(misdirected).toMatchObject({ status: 421, code: "misdirected", body: undefined });
+    const proxy = await answer(502, "<html><body>Bad gateway</body></html>", "text/html")
+      .listArtifacts()
+      .catch((x: unknown) => x);
+    expect(proxy).toMatchObject({ status: 502, code: "http_error", body: undefined });
+  });
+
+  it("JSON that is not the service's error body (a gateway's): a WebError with the status and no body", async () => {
+    for (const text of [
+      '{"message":"Bad Gateway"}',
+      "[1]",
+      '"down"',
+      '{"error":"down"}',
+      '{"error":{"code":5}}',
+    ]) {
+      const c = new WebClient({
+        fetch: async () =>
+          new Response(text, { status: 502, headers: { "content-type": "application/json" } }),
+      });
+      const e = await c.listArtifacts().catch((x: unknown) => x);
+      expect(e, text).toBeInstanceOf(WebError);
+      expect(e, text).toMatchObject({ status: 502, code: "http_error", body: undefined });
+    }
+  });
+});
+
+describe("the Artifact operations through the client and the mock", () => {
+  it("list, get with its evaluation, evaluate again with the etag, health, and the writes", async () => {
+    const c = new WebClient({ fetch: mockFetch(scenarioFrom("server")).fetch });
+    await c.readSession();
+    const list = await c.listArtifacts();
+    expect(list.artifacts.map((a) => a.health)).toEqual(["ok", "broken", "source_removed"]);
+    const got = await c.getArtifact(SPENDING, { evaluate: true });
+    expect(got.revisions[0]).toMatchObject({ rev: 3, rev_token: "3.0" });
+    const etag = got.evaluation?.etag;
+    expect(await c.evaluateArtifact(SPENDING, { ...(etag ? { etag } : {}) })).toEqual({
+      not_modified: true,
+      etag,
+    });
+    expect(await c.artifactHealth(`ar_${"B".repeat(16)}`)).toMatchObject({ health: "broken" });
+    expect(
+      await c.updateArtifact(SPENDING, {
+        base_rev: "3.0",
+        patch: [{ op: "replace", path: "/title", value: "December" }],
+      }),
+    ).toMatchObject({ rev: 4 });
+    const outdated = await c
+      .restoreArtifact(SPENDING, { base_rev: "2.0", to_rev: 1 })
+      .catch((x: unknown) => x);
+    expect(outdated).toMatchObject({ status: 409, code: "artifact_outdated" });
+    expect(await c.deleteArtifact(SPENDING, "3.0")).toMatchObject({ revisions: 3 });
+    const missing = await c.getArtifact(`ar_${"Z".repeat(16)}`).catch((x: unknown) => x);
+    expect(missing).toMatchObject({ status: 404, code: "not_found", reason: "artifact" });
+  });
+
+  it("parses retryAfter from 429 rate_limited body or Retry-After header", async () => {
+    const fromHeader = new WebClient({
+      fetch: async () =>
+        new Response(JSON.stringify({ error: { code: "rate_limited", reason: "min_interval" } }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "24" },
+        }),
+    });
+    const e1 = await fromHeader.evaluateArtifact(SPENDING, { etag: "e1" }).catch((x: unknown) => x);
+    expect(e1).toBeInstanceOf(WebError);
+    expect(e1).toMatchObject({
+      status: 429,
+      code: "rate_limited",
+      reason: "min_interval",
+      retryAfter: 24,
+    });
+
+    const fromBody = new WebClient({
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "rate_limited", reason: "min_interval", retry_after: 17 },
+          }),
+          { status: 429, headers: { "content-type": "application/json" } },
+        ),
+    });
+    const e2 = await fromBody.evaluateArtifact(SPENDING, { etag: "e1" }).catch((x: unknown) => x);
+    expect(e2).toMatchObject({ status: 429, code: "rate_limited", retryAfter: 17 });
+  });
+
+  it("supports display-only whole-Spec update and refuses query changes with queries_need_agent", async () => {
+    const scenario = { ...scenarioFrom("server"), store: createMockStore() };
+    const c = new WebClient({ fetch: mockFetch(scenario).fetch });
+    await c.readSession();
+    const got = await c.getArtifact(SPENDING);
+    const updatedSpec = structuredClone(got.spec);
+    updatedSpec["title"] = "Updated via whole spec";
+    const ok = await c.updateArtifact(SPENDING, {
+      base_rev: got.artifact.rev_token,
+      spec: updatedSpec,
+      note: "Bulk reorder",
+    });
+    expect(ok).toMatchObject({ rev: 4 });
+
+    const badSpec = structuredClone(updatedSpec);
+    badSpec["queries"] = { hacked: { sql: "SELECT 1" } };
+    const refused = await c
+      .updateArtifact(SPENDING, {
+        base_rev: "4.0",
+        spec: badSpec,
+      })
+      .catch((x: unknown) => x);
+    expect(refused).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "queries_need_agent",
+    });
+  });
+
+  it("every fixture's Spec is one the service accepts", () => {
+    for (const a of ARTIFACTS) {
+      const r = validateSpec(a.spec);
+      expect(r.ok, `${a.summary.id}: ${JSON.stringify(r.ok ? [] : r.details)}`).toBe(true);
+    }
+  });
+});

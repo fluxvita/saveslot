@@ -24,11 +24,13 @@ import type {
 import {
   abortImportOnOpen,
   createOpsContext,
+  currentRole,
   finishImport,
   flushReads,
   type InternalOperation,
   importEventInLog,
   type MigrationStepTesting,
+  noteSessionRole,
   type OpsContext,
   openTenant,
   readTail,
@@ -37,6 +39,11 @@ import {
   resumeMigrations,
   runDueDeletions,
 } from "@fluxvita/saveslot-kernel";
+import { AppStorageUnavailable, DEFAULT_APP_ROLE, openAppStorageOf } from "./app-storage.ts";
+import type { ArtifactRegister } from "./artifact-register.ts";
+import { artifactRegisterFile, FileArtifactRegister } from "./artifact-register-file.ts";
+import { cleanUpArtifactRequests } from "./artifact-requests.ts";
+import { settleArtifactRegister } from "./artifact-settle.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
 import {
   type LocalBackupOptions,
@@ -45,6 +52,7 @@ import {
   type StrayFilesOf,
 } from "./local-backup.ts";
 import {
+  controlDir as controlDirOf,
   LocalControlPlane,
   LocalTenantError,
   type LocalTenantFailure,
@@ -83,6 +91,10 @@ export interface LocalTenant {
    * so a request that began before one sees another here when it is served.
    */
   readonly restorePoint: RestorePoint;
+  /** Why its application-layer storage could not be opened; absent: it was. */
+  readonly appUnavailable?: AppStorageUnavailable["reason"];
+  /** The Artifact deletion register (`control/artifact-register.json`). */
+  readonly artifactRegister?: ArtifactRegister;
 }
 
 export type OpenLocalTenantResult =
@@ -114,10 +126,27 @@ export type OpenLocalTenantResult =
  * of the storage itself (locked, another format version, durability not applied) are thrown as
  * the backend throws them.
  */
+const reportAppStorageToStderr = (why: AppStorageUnavailable): void => {
+  console.error(
+    `saveslot: app_storage_unavailable: ${why.reason}${why.sqlState !== undefined ? ` (${why.sqlState})` : ""}`,
+  );
+};
+
 const reportMigrationToStderr = (migration: string, sqlState: string | undefined): void => {
   console.error(
     `saveslot: migration_deferred: ${migration}${sqlState !== undefined ? ` (${sqlState})` : ""}`,
   );
+};
+
+const reportArtifactDeletedAgainToStderr = (artifact: string): void => {
+  console.error(`saveslot: artifact_deleted_again: ${artifact}`);
+};
+
+/** The idempotency records' clean-up failed: the error's code or name only. */
+const reportRequestsCleanupToStderr = (error: unknown): void => {
+  const code = (error as { code?: unknown } | null)?.code;
+  const name = typeof code === "string" ? code : error instanceof Error ? error.name : "error";
+  console.error(`saveslot: artifact_requests_cleanup_failed: ${name}`);
 };
 
 /** The deletion registry not reconciled on opening, for an error of its own: its code only. */
@@ -171,6 +200,18 @@ export async function openLocalTenant(o: {
    * version; the next opening tries again. Standard error otherwise.
    */
   readonly onMigrationDeferred?: (migration: string, sqlState: string | undefined) => void;
+  /** Told when the application-layer storage could not be opened: why. Standard error otherwise. */
+  readonly onAppStorageUnavailable?: (why: AppStorageUnavailable) => void;
+  /**
+   * Told of an Artifact the deletion register has as deleted, found in storage and deleted again
+   * (the data directory replaced by an earlier one unnoticed): its ID. Standard error otherwise.
+   */
+  readonly onArtifactDeletedAgain?: (artifact: string) => void;
+  /**
+   * Told when the clean-up of expired Artifact idempotency records on opening failed
+   * (./artifact-requests.ts): the error. The tenant serves all the same. Standard error otherwise.
+   */
+  readonly onRequestsCleanupFailed?: (error: unknown) => void;
   /**
    * Told when reconciling the deletion registry on opening met an error of its own: its code. The
    * tenant serves all the same; the next opening reconciles again. Standard error otherwise.
@@ -308,6 +349,46 @@ export async function openLocalTenant(o: {
         (o.onMigrationDeferred ?? reportMigrationToStderr)(r.migration, r.sqlState);
       else if (r.outcome === "failed")
         (o.onMigrationFailed ?? reportMigrationFailedToStderr)(r.migration, r.detail);
+    // The application-layer storage (02-architecture §8 «Application-layer storage»): made, or
+    // upgraded, under the data directory's lock, before the tenant serves. Local mode has the
+    // first layer only.
+    // Storage that cannot be opened (a format this version does not take, say): told, and the
+    // tenant serves all the same; only the operations that use it are refused.
+    noteSessionRole(store, await store.read((tx) => currentRole(tx)));
+    const app = await openAppStorageOf(store, { mode: "local", role: DEFAULT_APP_ROLE });
+    if (app instanceof AppStorageUnavailable)
+      (o.onAppStorageUnavailable ?? reportAppStorageToStderr)(app);
+    const opened = !(app instanceof AppStorageUnavailable);
+    // The Artifact deletion register (`control/artifact-register.json`) settled with it, before the
+    // tenant serves (12-artifacts/04-lifecycle §2 «When a tenant is opened»). A register that
+    // cannot be read stops the opening: rebuilt, it would forget deletions.
+    // Not while the storage cannot be opened: nothing there is served, and the restore count not
+    // yet settled is settled at an opening that can.
+    // The file is read, and made when there is none, whether or not the storage opened: one that
+    // cannot be read stops the opening all the same.
+    const register = new FileArtifactRegister(artifactRegisterFile(controlDirOf(o.home)));
+    await register.ensure();
+    const settled = !opened
+      ? undefined
+      : await settleArtifactRegister({
+          store,
+          register,
+          tenant: dir.tenant,
+          restoreCount: (await anchor.read(dir.tenant)).restoreCount,
+          role: DEFAULT_APP_ROLE,
+        });
+    if (settled?.kind === "reconciled")
+      for (const a of settled.deletedAgain)
+        (o.onArtifactDeletedAgain ?? reportArtifactDeletedAgainToStderr)(a);
+    // The idempotency records that expired while the service was not running: cleaned first
+    // (./artifact-requests.ts).
+    if (opened)
+      await cleanUpArtifactRequests(
+        store,
+        DEFAULT_APP_ROLE,
+        o.now?.() ?? new Date().toISOString(),
+        o.onRequestsCleanupFailed ?? reportRequestsCleanupToStderr,
+      );
     const point = await store.read((tx) => restorePoint(tx));
     return {
       ok: true,
@@ -318,6 +399,8 @@ export async function openLocalTenant(o: {
         anchor,
         dataDir: dir.dataDir,
         restorePoint: point,
+        ...(app instanceof AppStorageUnavailable ? { appUnavailable: app.reason } : {}),
+        artifactRegister: register,
       },
       executed,
     };
@@ -411,8 +494,16 @@ export async function closeLocalTenant(
      * by it (02-architecture §8 «格式版本、导出、导入与恢复»).
      */
     readonly advanceHighWater?: boolean;
+    /**
+     * The expired Artifact idempotency records cleaned up first (./artifact-requests.ts), as the
+     * role given; a failure told to `onFailed`, and the close goes on. Absent: not (the tenant's
+     * application-layer storage could not be opened).
+     */
+    readonly requests?: { readonly role: string; readonly onFailed: (error: unknown) => void };
   } = {},
 ): Promise<{ readsError?: unknown; highWaterError?: unknown }> {
+  if (o.requests !== undefined)
+    await cleanUpArtifactRequests(t.store, o.requests.role, now, o.requests.onFailed);
   let readsError: unknown;
   try {
     await flushReads(t.store, systemContext(t, "closeTenant", now));

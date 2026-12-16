@@ -2228,3 +2228,103 @@ describe("beginLogin handoff parameters", () => {
     T,
   );
 });
+
+// The viewer's redemption of a one-time code runs in `inLogin` (13-web-viewer/02-sessions §2.1
+// step 3; 02-architecture «Lock order»): the account's row and the login's locked shared, the
+// login's platform session read from the row locked.
+describe("inLogin", () => {
+  const NOW = new Date(START).toISOString();
+  const later = new Date(START + 3600_000).toISOString();
+  async function userWithLogin(state: "active" | "disabled", expires: string, name?: string) {
+    const user = `u_${randomCrockford(26)}` as UserId;
+    const login = `l-${randomCrockford(16)}`;
+    await db.write(async (tx) => {
+      await tx.query(
+        "INSERT INTO external_users (issuer, subject, user_id, state) VALUES ($1, $2, $3, $4)",
+        [TEST_ISSUER, account(), user, state],
+      );
+      await tx.query(
+        "INSERT INTO external_logins (id, cookie_hash, user_id, sid, name, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
+        [login, `h-${login}`, user, `sid-${login}`, name ?? null, expires],
+      );
+    });
+    return { user, login };
+  }
+  const code = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      if (e instanceof UserSessionError) return e.code;
+      throw e;
+    }
+    return "ran";
+  };
+
+  it(
+    "runs with the login's platform session, read from its row",
+    async () => {
+      const u = await userWithLogin("active", later);
+      const got = await provider().inLogin(u.user, u.login, NOW, async (_tx, l) => l);
+      // No display name given: the account ID, as `currentUser` names it.
+      const subject = (
+        await db.read((tx) =>
+          tx.query<{ subject: string }>("SELECT subject FROM external_users WHERE user_id = $1", [
+            u.user,
+          ]),
+        )
+      ).rows[0]?.subject;
+      expect(got).toEqual({ sid: `sid-${u.login}`, name: subject });
+      const named = await userWithLogin("active", later, "Robin Example");
+      expect(await provider().inLogin(named.user, named.login, NOW, async (_tx, l) => l)).toEqual({
+        sid: `sid-${named.login}`,
+        name: "Robin Example",
+      });
+    },
+    T,
+  );
+
+  it(
+    "a login expired or gone, an account unknown: login_ended; an account disabled: account_inactive",
+    async () => {
+      const expired = await userWithLogin("active", NOW);
+      expect(await code(provider().inLogin(expired.user, expired.login, NOW, async () => 1))).toBe(
+        "login_ended",
+      );
+      expect(await code(provider().inLogin(expired.user, "l-nothing", NOW, async () => 1))).toBe(
+        "login_ended",
+      );
+      expect(
+        await code(provider().inLogin(`u_${"9".repeat(26)}` as UserId, "l-x", NOW, async () => 1)),
+      ).toBe("login_ended");
+      const off = await userWithLogin("disabled", later);
+      expect(await code(provider().inLogin(off.user, off.login, NOW, async () => 1))).toBe(
+        "account_inactive",
+      );
+    },
+    T,
+  );
+
+  it(
+    "endLoginById: that login ended, by its ID, what it issued voided; another login of the user kept",
+    async () => {
+      const a = await userWithLogin("active", later);
+      const second = `l-${randomCrockford(16)}`;
+      await db.write((tx) =>
+        tx.query(
+          "INSERT INTO external_logins (id, cookie_hash, user_id, sid, expires_at) VALUES ($1, $2, $3, $4, $5)",
+          [second, `h-${second}`, a.user, `sid-${second}`, later],
+        ),
+      );
+      await provider().endLoginById(a.user, a.login, NOW);
+      expect(await code(provider().inLogin(a.user, a.login, NOW, async () => 1))).toBe(
+        "login_ended",
+      );
+      expect(await code(provider().inLogin(a.user, second, NOW, async () => 1))).toBe("ran");
+      // Another user's login of that ID is not this user's: nothing of it is touched.
+      const b = await userWithLogin("active", later);
+      await provider().endLoginById(a.user, b.login, NOW);
+      expect(await code(provider().inLogin(b.user, b.login, NOW, async () => 1))).toBe("ran");
+    },
+    T,
+  );
+});

@@ -99,10 +99,12 @@ export const TEXTS = {
       "  slot change <file>        submit a changed schema document of an existing slot",
       "  slot remove <slot or sl_…> [--yes]   an empty slot: one nothing was ever written to",
       "  slot templates            the schema templates this saveslot ships",
-      "  policy show <slot>        which schema changes take effect without confirmation, and whether undoing what others wrote needs the user",
-      "  policy set <slot>         change them: --allow <class>, --deny <class>, --undo-revoke-others <user-confirms|apply> (a user session)",
+      "  policy show <slot>        which schema changes take effect without confirmation, whether undoing what others wrote needs the user, and whether only the user confirms a schema change that takes something away or changes it",
+      "  policy set <slot>         change them: --allow <class>, --deny <class>, --undo-revoke-others <user-confirms|apply>, --schema-changes <user-confirms|apply> (a user session)",
       "        user-confirms: an Agent's undo or revoke, or a resolution with the same effect, that would remove values others wrote waits for the user's own confirmation",
       "        not covered: changing someone else's value to another; a connection's own privacy deletion (do not give it saveslot.delete)",
+      "        --schema-changes user-confirms: a schema change awaiting confirmation that takes something away or changes it (dropping a table or a field, changing a field's type, a derived rule losing an output column; written or not) waits for the user's own confirmation, whoever proposed it",
+      "        not covered: changes that only add; changes that take effect without confirmation (--allow, --deny); an Agent that can run this command line can confirm as the user",
       "  record read <table> [--where 'field<op>value']… [--where-json <json>] [--order f[:desc]] [--fields a,b]",
       "        quote a condition with < or > in it, or the shell takes it as a redirection",
       "  record sql '<SELECT …>' [--param <value>]… [--max-rows <n>] [--at <moment>]",
@@ -146,12 +148,23 @@ export const TEXTS = {
       "  skill [--path]            saveslot's skill (--path: its directory in this installation)",
       "  skill install | uninstall <claude-code|codex> [--yes] [--force]",
       "                            saveslot's skill in the host's skill directory",
+      "  artifact blocks [<block type>]   the kinds of block; with a type, its JSON Schema and an example",
+      "  artifact list [--slot s]  the Artifacts: ID, title, slot, revision, health",
+      "  artifact get <ar_…> [--rev n] [--eval [--param name=value]…]",
+      "                            its revisions and Spec; --eval: also its queries' results",
+      "  artifact health <ar_…>    its health and each problem",
+      "  artifact create <slot> <file> [--note text]   a Spec's JSON, or artifact get --json's output",
+      "  artifact update --id <ar_…> --base-rev <token> <file> | --patch <file> [--note text]",
+      "  artifact restore --id <ar_…> --base-rev <token> --to <revision>   an old revision saved as a new one",
+      "  artifact delete --id <ar_…> --base-rev <token> [--yes]   it and all its revisions; the slot's data is not touched",
       "  help agent                the terms, which command for which question, and the rules, for an Agent",
       "",
       "  login [--profile <name> [--server <URL>]] [--device]   sign in to a server profile",
       "        --server: a self-hosted server's address, registered as profile <name>",
       "        --device: a code to enter on another device, when this one has no browser",
       "  logout [--profile <name>]  sign out: revoke the sign-in and remove its tokens",
+      "  open [<path>] [--print] [--profile <name>]   the web viewer in the browser (a user session)",
+      "        --print: only write its address, to paste into a browser (a machine others use)",
       "  profile list | use <name>   the profiles (local, cloud, the servers signed in to); use: the default",
       "",
       "  init | start | stop | status | config get | config set | mcp   the local service",
@@ -302,6 +315,20 @@ export const TEXTS = {
   loginArgs: s(
     "saveslot login takes no arguments: saveslot login [--profile <name> [--server <URL>]] [--device]",
   ),
+  openArgs: s("saveslot open takes at most one path: saveslot open [<path>] [--print]"),
+  openPath: s(
+    "saveslot open takes a path on the viewer that starts with /, such as /artifacts/ar_…",
+  ),
+  openNeedsSession: s(
+    "error: saveslot open runs as the user session: unset SAVESLOT_TOKEN and run it again",
+  ),
+  openBadAddress: s("error: the service gave an address that is not an http or https URL"),
+  openNotOpened: s(
+    "error: the browser could not be opened here. Run saveslot open --print and paste the address into a browser.",
+  ),
+  openOpened: s(
+    "Opening the viewer in your browser. If it does not open, run saveslot open --print and paste the address.",
+  ),
   logoutArgs: s("saveslot logout takes no arguments: saveslot logout [--profile <name>]"),
   loginServerNeedsProfile: s(
     "--server needs --profile <name>: the name the server is registered as",
@@ -422,7 +449,7 @@ export const TEXTS = {
   policyShowArgs: s("give one slot: saveslot policy show <slot>"),
   // policy set (06 §4)
   policySetArgs: s(
-    "give one slot and what to change: saveslot policy set <name or sl_…> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply>",
+    "give one slot and what to change: saveslot policy set <name or sl_…> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply> --schema-changes <user-confirms|apply>",
   ),
   policySetUnknownOthers: s("--undo-revoke-others takes user-confirms or apply"),
   policySetOthers: s("an Agent undoing or revoking what others wrote"),
@@ -438,6 +465,21 @@ export const TEXTS = {
     ),
     s(
       "someone else: another connection, a connector, a user session or system; after a token is reissued, an Agent's own earlier writes count too, and so does a write of the Agent's that the user or another Agent confirmed",
+    ),
+    s(
+      "items still open from before count too; an Agent that can run this command line can confirm as the user",
+    ),
+  ],
+  policySetUnknownSchema: s("--schema-changes takes user-confirms or apply"),
+  policySetSchema: s(
+    "an Agent confirming a schema change awaiting confirmation that takes something away or changes it (dropping a table or a field, changing a field's type, a derived rule losing an output column; written or not)",
+  ),
+  policySetSchemaApply: s("any connection with saveslot.schema can"),
+  policySetSchemaUser: s("only the user can, in person"),
+  /** What `--schema-changes user-confirms` does not cover (06 §4.3). */
+  policySetSchemaBounds: [
+    s(
+      "changes that only add stay an Agent's to confirm; changes that take effect without confirmation stay so (--allow, --deny)",
     ),
     s(
       "items still open from before count too; an Agent that can run this command line can confirm as the user",
@@ -589,6 +631,45 @@ export const TEXTS = {
 
   // query and history (06 §4.7)
   queryTableMissing: s("give the table: saveslot record read <table> [--where 'field>value']…"),
+  artifactCreateArgs: s(
+    "give the slot and the Spec's file: saveslot artifact create <slot> <file>",
+  ),
+  artifactUpdateArgs: s(
+    "give the new Spec's file or --patch <file>, one of the two: saveslot artifact update --id <ar_…> --base-rev <token> <file>",
+  ),
+  artifactRestoreArgs: s(
+    "saveslot artifact restore takes no arguments: --id <ar_…> --base-rev <token> --to <revision>",
+  ),
+  artifactRestoreTo: s("--to takes the revision number to restore: 1, 2, …"),
+  artifactDeleteArgs: s(
+    "saveslot artifact delete takes no arguments: --id <ar_…> --base-rev <token> [--yes]",
+  ),
+  artifactIdMissing: s("give the Artifact: --id <ar_…>"),
+  artifactBaseRevMissing: s(
+    "give --base-rev: the revision token the change is made on, as saveslot artifact get shows it",
+  ),
+  artifactFileUnreadable: s(
+    "the Spec's file cannot be read, or is not a JSON object (a Spec, or saveslot artifact get --json's output)",
+  ),
+  artifactPatchUnreadable: s(
+    "the --patch file cannot be read, or is not a JSON array of operations",
+  ),
+  artifactDeleteAsk: s("Delete it? [y/N] "),
+  artifactDeleteNoTerminal: s(
+    "not run: stdin is no terminal to ask on. Run this again with --yes to delete without asking",
+  ),
+  artifactBlocksArgs: s("saveslot artifact blocks takes at most one block type"),
+  artifactListArgs: s(
+    "saveslot artifact list takes no arguments: saveslot artifact list [--slot s]",
+  ),
+  artifactGetArgs: s(
+    "give one Artifact: saveslot artifact get <ar_…> [--rev n] [--eval [--param name=value]…]",
+  ),
+  artifactHealthArgs: s("give one Artifact: saveslot artifact health <ar_…>"),
+  artifactRevInvalid: s("--rev takes a revision number: 1, 2, …"),
+  artifactParamNeedsEval: s("--param goes with --eval: the parameters of that evaluation"),
+  artifactParamForm: s("--param takes name=value, such as --param period=last_30_days"),
+  artifactParamTwice: s("--param names each parameter once"),
   sqlMissing: s("give one SELECT, quoted: saveslot record sql '<SELECT …>' [--param <value>]…"),
   maxRowsInvalid: s("--max-rows takes a whole number from 1"),
   sqlNoLimit: s("sql takes --max-rows, not --limit"),
@@ -856,6 +937,12 @@ export const TEXTS = {
   slotRemoveArgs: s("give the slot: saveslot slot remove <name or sl_…>"),
   slotNotFound: s("error: no slot of that name or ID. See saveslot slot list"),
   slotRemoveAsk: s("remove the empty slot"),
+  slotRemoveArtifactsWillKeep: s(
+    "These Artifacts reference it: they are kept, and will show that their data source was deleted",
+  ),
+  deletionArtifacts: s(
+    "Artifacts that reference this slot: their Specs are not deleted, and their old revisions keep the original text; only saveslot artifact delete removes all of an Artifact's revisions",
+  ),
   slotRemoveNoTerminal: s(
     "not run: stdin is no terminal to ask on. Run this again with --yes to remove without asking",
   ),
@@ -969,6 +1056,9 @@ export const TEXTS = {
   exportDecryptWith: s("to open it without saveslot: age -d -o export.ndjson"),
   slotRemovedNow: s(
     "is removed; its name can be used again, and a slot created under it is another slot",
+  ),
+  slotRemovedArtifactsKept: s(
+    "these Artifacts reference it: they are kept, and show that their data source was deleted",
   ),
   slotRemoveUnknown: s(
     "the connection broke before the answer: it is not known whether the slot was removed. See saveslot slot list",

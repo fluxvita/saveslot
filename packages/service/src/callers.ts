@@ -13,12 +13,23 @@ import type {
   OpsContext,
   TenantStore,
 } from "@fluxvita/saveslot-kernel";
-import { type AuthFailure, authenticate, type Principal } from "./auth.ts";
+import { DEFAULT_APP_ROLE } from "./app-storage.ts";
+import { PROCESS_INTERVALS } from "./artifacts/interval.ts";
+import type { ArtifactSetting } from "./artifacts/setting.ts";
+import {
+  type AuthFailure,
+  authenticate,
+  type Principal,
+  principalFromRow,
+  principalRow,
+} from "./auth.ts";
 import type { CallerSource } from "./caller-source.ts";
 import type { Credentials } from "./credentials.ts";
 import { issueLocalConnection, revokeLocalConnection } from "./local-connections.ts";
 import { importingError, type LocalTenantGate } from "./local-import.ts";
 import type { LocalTenant } from "./local-tenant.ts";
+import type { LocalWebSessions } from "./local-web-sessions.ts";
+import type { WebSessionRow } from "./web-sessions.ts";
 
 /** What the operations need of a tenant, in either mode: lent for one request. */
 export interface ServedTenant {
@@ -37,6 +48,8 @@ export interface ServedTenant {
   readonly hiddenSkills?: ReadonlySet<string>;
   /** The providers of linked tables the deployment configures; absent: none. */
   readonly linked?: LinkedProviders;
+  /** What its Artifacts need of the deployment; absent: Artifacts are not served. */
+  readonly artifacts?: ArtifactSetting;
   /**
    * The local mode: a deletion's erasure falls to the next start when the service is not running
    * at its expiry (02-architecture §7 «物理删除按时执行»), which its preview and receipt say.
@@ -87,6 +100,13 @@ export function releaseWithResponse(
 export interface CallerResolver {
   /** The caller of a request with this `Authorization` header, or why it is not one. */
   resolve(authorization: string | undefined): Promise<ResolvedCaller | AuthFailure>;
+  /**
+   * The server mode with the web viewer on: the caller of a `/web` request with this web session's
+   * token (13-web-viewer/02-sessions §1), with the session's row, or why it is not one.
+   */
+  resolveWeb?(
+    token: string | undefined,
+  ): Promise<(ResolvedCaller & { readonly session: WebSessionRow }) | AuthFailure>;
 }
 
 /** The local mode's tenant as the operations are served it. */
@@ -95,6 +115,14 @@ export function localServedTenant(tenant: LocalTenant, credentials: Credentials)
     tenant: tenant.tenant,
     store: tenant.store,
     anchor: tenant.anchor,
+    // Local mode: the first layer only, no viewer link (04-contract-types §10.1 `link`).
+    artifacts: {
+      mode: "local",
+      role: DEFAULT_APP_ROLE,
+      intervals: PROCESS_INTERVALS,
+      ...(tenant.appUnavailable !== undefined ? { unavailable: tenant.appUnavailable } : {}),
+      ...(tenant.artifactRegister !== undefined ? { register: tenant.artifactRegister } : {}),
+    },
     local: true,
     connections: {
       issue: (ctx, params) => issueLocalConnection({ tenant, credentials, ctx, params }),
@@ -115,31 +143,83 @@ export function localCallers(o: {
   readonly tenant: () => LocalTenant;
   readonly credentials: Credentials;
   readonly gate?: LocalTenantGate;
+  /**
+   * The web viewer's local access, once `saveslot open` turned it on: `resolveWeb` takes its
+   * short-lived tokens (13-web-viewer/03-local-access §2), `now` their time, `name` the name the
+   * viewer shows for the user.
+   */
+  readonly web?: {
+    readonly sessions: LocalWebSessions;
+    readonly now: () => string;
+    readonly name: (user: LocalTenant["user"]) => string;
+  };
 }): CallerResolver {
   const asUse = <T>(fn: () => Promise<T>): Promise<T> =>
     o.gate !== undefined ? o.gate.use(fn) : fn();
+  /** The caller acting as `who`, the tenant as it is now, used as long as it is not replaced. */
+  const lent = (at: LocalTenant, who: Principal): ResolvedCaller => {
+    const point = at.restorePoint;
+    return {
+      principal: who,
+      tenant: at.tenant,
+      use: (fn) =>
+        asUse(async () => {
+          const now = o.tenant();
+          if (
+            now.restorePoint.restoreCount !== point.restoreCount ||
+            now.restorePoint.point !== point.point
+          ) {
+            throw importingError();
+          }
+          return fn(localServedTenant(now, o.credentials));
+        }),
+    };
+  };
+  const web = o.web;
   return {
     resolve: (authorization) =>
       asUse(async () => {
         const at = o.tenant();
         const who = await authenticate({ credentials: o.credentials, tenant: at, authorization });
         if (!("kind" in who)) return who;
-        const point = at.restorePoint;
-        return {
-          principal: who,
-          tenant: at.tenant,
-          use: (fn) =>
-            asUse(async () => {
-              const now = o.tenant();
-              if (
-                now.restorePoint.restoreCount !== point.restoreCount ||
-                now.restorePoint.point !== point.point
-              ) {
-                throw importingError();
-              }
-              return fn(localServedTenant(now, o.credentials));
-            }),
-        };
+        return lent(at, who);
       }),
+    ...(web !== undefined
+      ? {
+          // A short-lived token is the user principal's, as the user session is (02-sessions §1).
+          resolveWeb: (token: string | undefined) =>
+            asUse(async () => {
+              if (token === undefined || token === "")
+                return { code: "unauthenticated", reason: "missing" } as AuthFailure;
+              const now = web.now();
+              const t = web.sessions.tokenState(token, now);
+              if (t === undefined)
+                return { code: "unauthenticated", reason: "invalid" } as AuthFailure;
+              if (t === "expired")
+                return { code: "unauthenticated", reason: "expired" } as AuthFailure;
+              // No longer than the user session it came from (03-local-access §3): one replaced
+              // since (`saveslot init --rotate-session`) ends it.
+              if (t.session !== o.credentials.sessionHash)
+                return { code: "unauthenticated", reason: "invalid" } as AuthFailure;
+              const at = o.tenant();
+              // The user as the user session authenticates: refused once disabled (02-sessions).
+              const who = principalFromRow(
+                "session",
+                at.user,
+                await principalRow(at.store, at.user),
+              );
+              if (!("kind" in who)) return who;
+              const session: WebSessionRow = {
+                user: at.user,
+                login: "local",
+                sid: undefined,
+                name: web.name(at.user),
+                establishedAt: now,
+                expiresAt: t.expiresAt,
+              };
+              return { ...lent(at, who), session };
+            }),
+        }
+      : {}),
   };
 }

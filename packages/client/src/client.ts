@@ -28,6 +28,22 @@
 
 import type { IncomingMessage } from "node:http";
 import type {
+  ArtifactCatalogParams,
+  ArtifactCatalogResult,
+  ArtifactCreateParams,
+  ArtifactDeleteParams,
+  ArtifactDeleteResult,
+  ArtifactEvaluateParams,
+  ArtifactEvaluateResult,
+  ArtifactGetParams,
+  ArtifactGetResult,
+  ArtifactHealthParams,
+  ArtifactHealthResult,
+  ArtifactListParams,
+  ArtifactListResult,
+  ArtifactRestoreParams,
+  ArtifactUpdateParams,
+  ArtifactWriteResult,
   AsOfParams,
   AsOfResult,
   CatalogList,
@@ -89,6 +105,7 @@ import {
   ContractCallError,
   type Destination,
   encode,
+  type JsonText,
   type RequestOptions,
   request,
   requestStream,
@@ -189,6 +206,18 @@ function split(p: object): { rest: Obj; task?: string; idempotencyKey?: string }
   };
 }
 
+/**
+ * An Artifact's parameters as `artifact.get`'s query string writes them (05-surfaces §14):
+ * `p.<name>`, a choice's value or a preset's name as it is, a date range as `<from>..<to>`.
+ */
+function artifactQueryParams(params: ArtifactGetParams["params"]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, v] of Object.entries(params ?? {})) {
+    out[`p.${name}`] = typeof v === "string" ? v : "preset" in v ? v.preset : `${v.from}..${v.to}`;
+  }
+  return out;
+}
+
 /** The query string of `p`: each present value as the service parses it back. */
 function query(p: Obj): Query {
   const q: Query = new Map();
@@ -207,6 +236,10 @@ function qualified(name: string): { slot: string; table: string } | undefined {
   const i = name.indexOf(".");
   return i < 0 ? undefined : { slot: name.slice(0, i), table: name.slice(i + 1) };
 }
+
+/** Parameters whose `spec` may also be a `JsonText`, sent as it is written. */
+export type WithSpecText<P extends { spec?: unknown }> = Omit<P, "spec"> &
+  (undefined extends P["spec"] ? { spec?: P["spec"] | JsonText } : { spec: P["spec"] | JsonText });
 
 export interface Client {
   catalog(p: CatalogParams & { level?: "list" }): Promise<CatalogList>;
@@ -228,6 +261,16 @@ export interface Client {
   deletionPreview(p: DeletionPreviewParams): Promise<DeletionPreviewResult>;
   /** Confirms what a `dc_` handle binds (04-contract «delete»): its receipt (202). */
   delete(p: DeleteParams): Promise<DeleteResult>;
+  /** The web viewer (13-web-viewer): its address, for `saveslot open` (05-surfaces §15). */
+  readonly web: {
+    /**
+     * `POST /v1/web/open`: the viewer's address for `path`; in local mode with a one-time code
+     * after `#`, valid until `expires_at`. The user session's only.
+     */
+    open(p?: {
+      readonly path?: string;
+    }): Promise<{ readonly url: string; readonly expires_at?: string }>;
+  };
   /**
    * A deletion's detail by its item's ID (`GET /v1/deletions/{id}`); the ID of another kind of
    * item is not found, and not read.
@@ -238,6 +281,20 @@ export interface Client {
     list(p?: ConnectionsListParams): Promise<ConnectionsListResult>;
     update(p: ConnectionsUpdateParams): Promise<ConnectionsUpdateResult>;
     revoke(p: ConnectionsRevokeParams): Promise<ConnectionsRevokeResult>;
+  };
+  /** Artifacts (05-surfaces §14; 04-contract-types §10). */
+  readonly artifacts: {
+    catalog(p?: ArtifactCatalogParams): Promise<ArtifactCatalogResult>;
+    list(p?: ArtifactListParams): Promise<ArtifactListResult>;
+    /** Its parameters, with `evaluate`, go as `p.<name>` in the query string. */
+    get(p: ArtifactGetParams): Promise<ArtifactGetResult>;
+    evaluate(p: ArtifactEvaluateParams): Promise<ArtifactEvaluateResult>;
+    health(p: ArtifactHealthParams): Promise<ArtifactHealthResult>;
+    /** `spec` as a `JsonText` goes as written: the service stores that text (01-spec-format §1). */
+    create(p: WithSpecText<ArtifactCreateParams>): Promise<ArtifactWriteResult>;
+    update(p: WithSpecText<ArtifactUpdateParams>): Promise<ArtifactWriteResult>;
+    restore(p: ArtifactRestoreParams): Promise<ArtifactWriteResult>;
+    delete(p: ArtifactDeleteParams): Promise<ArtifactDeleteResult>;
   };
   readonly slots: {
     /** Removes an empty slot, by its ID only (04-contract §17). */
@@ -452,6 +509,13 @@ export function createClient(o: ClientOptions): Client {
     deletionPreview: async (p) =>
       withBody("POST", "/v1/deletions/preview", p) as Promise<DeletionPreviewResult>,
     delete: async (p) => withBody("POST", "/v1/deletions", p) as Promise<DeleteResult>,
+    web: {
+      open: async (p = {}) =>
+        withBody("POST", "/v1/web/open", p) as Promise<{
+          readonly url: string;
+          readonly expires_at?: string;
+        }>,
+    },
     deletion: async (p) => get(`/v1/deletions/${seg(p.id)}`, {}) as Promise<PendingDetailResult>,
     connections: {
       issue: async (p) => withBody("POST", "/v1/connections", p) as Promise<ConnectionsIssueResult>,
@@ -470,6 +534,57 @@ export function createClient(o: ClientOptions): Client {
           method: "DELETE",
           path: `/v1/connections/${seg(id)}`,
         }) as Promise<Connection>;
+      },
+    },
+    artifacts: {
+      catalog: async (p = {}) => get("/v1/artifacts/catalog", p) as Promise<ArtifactCatalogResult>,
+      list: async (p = {}) => get("/v1/artifacts", p) as Promise<ArtifactListResult>,
+      get: async (p) => {
+        const { artifact, params, ...rest } = p;
+        return get(`/v1/artifacts/${seg(artifact)}`, {
+          ...rest,
+          ...artifactQueryParams(params),
+        }) as Promise<ArtifactGetResult>;
+      },
+      evaluate: async (p) => {
+        const { artifact, ...rest } = p;
+        return withBody(
+          "POST",
+          `/v1/artifacts/${seg(artifact)}/evaluate`,
+          rest,
+        ) as Promise<ArtifactEvaluateResult>;
+      },
+      health: async (p) => {
+        const { artifact, ...rest } = p;
+        return get(`/v1/artifacts/${seg(artifact)}/health`, rest) as Promise<ArtifactHealthResult>;
+      },
+      create: async (p) => withBody("POST", "/v1/artifacts", p) as Promise<ArtifactWriteResult>,
+      update: async (p) => {
+        const { artifact, ...rest } = p;
+        return withBody(
+          "PATCH",
+          `/v1/artifacts/${seg(artifact)}`,
+          rest,
+        ) as Promise<ArtifactWriteResult>;
+      },
+      restore: async (p) => {
+        const { artifact, ...rest } = p;
+        return withBody(
+          "POST",
+          `/v1/artifacts/${seg(artifact)}/restore`,
+          rest,
+        ) as Promise<ArtifactWriteResult>;
+      },
+      delete: async (p) => {
+        const { artifact, ...all } = p;
+        const { rest, task, idempotencyKey } = split(all);
+        return send({
+          method: "DELETE",
+          path: `/v1/artifacts/${seg(artifact)}`,
+          query: query(rest),
+          ...(task !== undefined ? { task } : {}),
+          ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+        }) as Promise<ArtifactDeleteResult>;
       },
     },
     slots: {

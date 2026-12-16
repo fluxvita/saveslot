@@ -22,7 +22,12 @@ export type ResultKind =
   | "schema_draft"
   | "channels"
   | "skills"
-  | "delete";
+  | "delete"
+  | "artifact_catalog"
+  | "artifact_list"
+  | "artifact_get"
+  | "artifact_write"
+  | "artifact_delete";
 
 /** The result kind of each tool. */
 export const RESULT_KIND: Readonly<Record<ToolName, ResultKind>> = {
@@ -48,5 +53,11 @@ export const RESULT_KIND: Readonly<Record<ToolName, ResultKind>> = {
   deletion_apply: "delete",
   channel_list: "channels",
   channel_tables: "channels",
+  artifact_blocks: "artifact_catalog",
+  artifact_list: "artifact_list",
+  artifact_get: "artifact_get",
+  artifact_create: "artifact_write",
+  artifact_update: "artifact_write",
+  artifact_delete: "artifact_delete",
   skill_read: "skills",
 };

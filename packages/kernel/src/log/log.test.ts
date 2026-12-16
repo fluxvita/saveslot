@@ -229,7 +229,7 @@ describe("building an operation", () => {
       refuse(tail, genesis());
     });
     it("a format version its type does not have (09 §1.6, FORMAT_VERSIONS)", () => {
-      // write.head has only version 1; slot.policy_set has 1, 2 and 3, not 4.
+      // write.head has only version 1; slot.policy_set has 1 to 4, not 5.
       refuse(tail, { ...w, events: [{ ...head, v: 2 }, source, base] });
       const policy = {
         policy_version: 2,
@@ -251,13 +251,37 @@ describe("building an operation", () => {
           },
         ],
       });
-      refuse(tail, change(4));
+      refuse(tail, change(5));
       expect(JSON.parse(buildOperation(tail, change(2)).events[0]?.header as string)).toMatchObject(
         {
           v: 2,
           type: "slot.policy_set",
         },
       );
+    });
+    it("a connection's registration: its v follows its scopes, and a v given otherwise is refused (09 §5.3 «Versions»)", () => {
+      const registered = (scopes: string[], v?: number): NewOperation => ({
+        actor: USER,
+        now: t("04:11"),
+        events: [
+          {
+            type: "principal.registered",
+            ...(v !== undefined ? { v } : {}),
+            blocks: {
+              ctx: { now: t("04:11"), ruleset_version: 1 },
+              principal: { principal: CONN, kind: "connection", scopes, via: "token" },
+              name: { name: "laptop" },
+            },
+          },
+        ],
+      });
+      const vOf = (op: NewOperation) =>
+        (JSON.parse(buildOperation(tail, op).events[0]?.header as string) as { v: number }).v;
+      expect(vOf(registered(["saveslot.read"]))).toBe(1);
+      expect(vOf(registered(["saveslot.read", "saveslot.artifact"]))).toBe(2);
+      expect(vOf(registered(["saveslot.read", "saveslot.artifact"], 2))).toBe(2);
+      refuse(tail, registered(["saveslot.read", "saveslot.artifact"], 1));
+      refuse(tail, registered(["saveslot.read"], 2));
     });
     it("a member event first, a head event as a member, an empty operation", () => {
       refuse(tail, { ...w, events: [base] });

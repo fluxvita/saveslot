@@ -136,6 +136,7 @@ export function compileLinkedTable(
       type: f.type,
       description: f.description,
     };
+    if (f.aliases !== undefined && f.aliases.length > 0) out["aliases"] = [...f.aliases];
     if (f.type === "enum") out["values"] = [...(f.values ?? [])];
     let unit: CompiledUnit | undefined;
     if (f.type === "quantity") {

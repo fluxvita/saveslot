@@ -90,6 +90,9 @@ describe("doctor without a service", () => {
       runtime: nodeSupported(process.versions.node) ? "pass" : "fail",
       service: "fail",
       "start at login": "skipped",
+      // Files of the home, read without the service.
+      "application-layer storage": "pass",
+      "Artifact deletion register": "pass",
       "clock, data scale, slot names": "skipped",
     });
     expect(by(all, "service")[0]?.fix).toBe("saveslot start");
@@ -115,6 +118,35 @@ describe("doctor without a service", () => {
       });
     } finally {
       chmodSync(home, 0o700);
+    }
+  }, 60_000);
+
+  it("the Artifact deletion register: passes when there is none; fails, with its fix, when not of its form, newer, or a directory", async () => {
+    const register = join(await initialized(), "control", "artifact-register.json");
+    const home = join(register, "..", "..");
+    const item = "Artifact deletion register";
+    expect(by(await findings(home, system()), item)[0]?.verdict).toBe("pass");
+    const cases: [string, () => void][] = [
+      ["register_corrupt", () => writeFileSync(register, "{}\n", { mode: 0o600 })],
+      [
+        "register_too_new",
+        () => writeFileSync(register, '{"format":99,"tenants":{}}\n', { mode: 0o600 }),
+      ],
+      [
+        "register_unreadable",
+        () => {
+          rmSync(register, { force: true });
+          mkdirSync(register);
+        },
+      ],
+    ];
+    for (const [reason, spoil] of cases) {
+      spoil();
+      expect(by(await findings(home, system()), item)[0]).toMatchObject({
+        verdict: "fail",
+        says: TEXTS.doctorArtifactRegisterBad(register, reason as never),
+        fix: TEXTS.doctorArtifactRegisterFix,
+      });
     }
   }, 60_000);
 

@@ -1,0 +1,27 @@
+// The web session as `GET /web/session` and `POST /web/session` give it, and the answers that are
+// only on /web (docs/spec/13-web-viewer/02-sessions.md §5). Written here from the spec: the
+// contract package does not carry them, as /web is not part of the operation contract.
+
+/** `WebSession` (02-sessions §5). */
+export interface WebSession {
+  /** id: the user ID (u_…); name: the account name, or the display name an external login gave. */
+  user: { id: string; name: string };
+  mode: "local" | "server";
+  /** When it expires; not renewed. */
+  expires_at: string;
+  /** Server mode only: sent in `X-CSRF-Token` with every non-GET request. */
+  csrf?: string;
+  /** Optional capabilities this deployment turned on; empty for now. Unknown items are ignored. */
+  features: string[];
+  /** The deployer's help link, when configured. */
+  help_url?: string;
+}
+
+/** The error codes only /web answers with (02-sessions §5), besides the contract's. */
+export type WebOnlyErrorCode = "origin_mismatch" | "csrf_mismatch" | "code_invalid" | "code_used";
+
+/** An error body on /web: `{"error": {...}}`; a 401 in server mode also gives `login`. */
+export interface WebErrorBody {
+  error: { code: string; message?: string; reason?: string; [k: string]: unknown };
+  login?: string;
+}

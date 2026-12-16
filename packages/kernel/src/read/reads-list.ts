@@ -5,7 +5,7 @@
 
 import type { EntityId, RowId, SourceId } from "@fluxvita/saveslot-contract-core";
 import { isId } from "@fluxvita/saveslot-contract-core";
-import type { ReadEntry, ReadOperation, ReadValid } from "../audit/index.ts";
+import type { ReadEntry, ReadOperation, ReadOrigin, ReadValid } from "../audit/index.ts";
 import {
   fold,
   get,
@@ -48,6 +48,8 @@ export interface ReadsListResult {
     readonly coarse?: readonly { readonly table: string; readonly pos: number }[];
     readonly valid?: ReadValid;
     readonly source?: SourceId;
+    readonly fetched_rows?: number;
+    readonly origin?: ReadOrigin;
   }[];
 }
 
@@ -56,12 +58,26 @@ const KEYS = new Set([
   "slot",
   "table",
   "of_task",
+  "origin_artifact",
   "since",
   "until",
   "limit",
   "position",
 ]);
 const ROWS_SHOWN = 50;
+
+/**
+ * The read origin as stored: JSONB, which a driver may give parsed or as text. Its keys in the
+ * order 04-contract-types §10.4 writes them.
+ */
+function originOf(v: unknown): ReadOrigin {
+  const o = (typeof v === "string" ? JSON.parse(v) : v) as ReadOrigin;
+  return {
+    artifact: o.artifact,
+    rev: o.rev,
+    ...(o.trial === true ? { trial: true as const } : {}),
+  };
+}
 
 interface Read {
   readonly n: number;
@@ -103,6 +119,10 @@ export async function readsListInTx(
   const since = instant("since");
   const until = instant("until");
   const ofTask = text("of_task");
+  const originArtifact = text("origin_artifact");
+  // An Artifact ID, or nothing could match: refused, not answered empty.
+  if (originArtifact !== undefined && !isId("artifact", originArtifact))
+    throw invalid("malformed", "origin_artifact");
 
   // Names of slots and tables (current definitions).
   const slots = await visibleSlots(tx, { kind: "all" });
@@ -173,6 +193,8 @@ export async function readsListInTx(
   const kept: string[] = [];
   if (actorFilter !== undefined) kept.push(`l.actor = ${arg(actorFilter)}`);
   if (ofTask !== undefined) kept.push(`l.task = ${arg(ofTask)}`);
+  // The Artifact a read was made for (04-contract §17 `origin_artifact`): the stored read origin's.
+  if (originArtifact !== undefined) kept.push(`l.origin->>'artifact' = ${arg(originArtifact)}`);
   if (since !== undefined) kept.push(`l.at >= ${arg(since)}`);
   if (until !== undefined) kept.push(`l.at < ${arg(until)}`);
   if (slotId !== undefined) kept.push(`l.slot_id = ${arg(slotId)}`);
@@ -192,6 +214,8 @@ export async function readsListInTx(
     slot: slotId ?? null,
     table: tableIds === undefined ? null : [...tableIds].sort(),
     of_task: ofTask ?? null,
+    // Only when given: a cursor made before this filter existed stays good.
+    ...(originArtifact !== undefined ? { origin_artifact: originArtifact } : {}),
     since: since ?? null,
     until: until ?? null,
   });
@@ -284,6 +308,9 @@ export async function readsListInTx(
       ...(x["fetched_rows"] !== null && x["fetched_rows"] !== undefined
         ? { fetchedRows: Number(x["fetched_rows"]) }
         : {}),
+      ...(x["origin"] !== null && x["origin"] !== undefined
+        ? { origin: originOf(x["origin"]) }
+        : {}),
       rows: mine
         .filter((r) => r.target !== null)
         .map((r) => ({
@@ -353,6 +380,7 @@ export async function readsListInTx(
         ...(e.valid !== undefined ? { valid: e.valid } : {}),
         ...(e.source !== undefined ? { source: e.source } : {}),
         ...(e.fetchedRows !== undefined ? { fetched_rows: e.fetchedRows } : {}),
+        ...(e.origin !== undefined ? { origin: e.origin } : {}),
       };
     }),
   };

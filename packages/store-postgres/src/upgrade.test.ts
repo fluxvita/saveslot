@@ -346,7 +346,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
         const db = await atFormat5();
         expect([await formatIn(db), await logTablesIn(db)]).toEqual([5, ["content", "events"]]);
         const seen: Seen[] = [];
-        const failed = await backend(seen, F, [
+        // The step to 6 with a fault, and no step after it.
+        const failed = await backend(seen, 6, [
           { from: 5, logTablesFault: { kind: "alter_header", seq: 1 } },
         ])
           .open(pg.ref(db), {})

@@ -213,7 +213,8 @@ export async function reapplyConnectionState(
           ctx,
           principal: {
             principal: logged.id,
-            // At `v` = 2 scopes stay as issued: the restored log's (09 §5.3).
+            // At `v` = 2, or 3 with `saveslot.artifact` (09 §5.3 «Versions»), scopes stay as issued:
+            // the restored log's.
             scopes: [...logged.scopes],
             ...(target === undefined ? {} : { slots: target }),
           },

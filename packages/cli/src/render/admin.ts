@@ -57,10 +57,16 @@ export function readsList(r: ReadsListResult): Line[] {
       typeof e["fetched_rows"] === "number"
         ? t`  ${num(e["fetched_rows"])} rows fetched from its provider`
         : [];
+    // A read made for an Artifact: the read origin the service gave it (06 §4.8 `saveslot reads`).
+    const o = isObj(e["origin"]) ? e["origin"] : undefined;
+    const origin =
+      o !== undefined
+        ? t`  for Artifact ${idOf(o["artifact"])} revision ${num(Number(o["rev"]))}${o["trial"] === true ? t` (trial run)` : []}`
+        : [];
     // `task` is the caller's word; the mark is the service's own (`selfcheck`), not a guarantee.
     const selfcheck = e["selfcheck"] === true ? t`  self-check (saveslot connect)` : [];
     out.push(
-      t`${time(String(e["at"] ?? ""))}  ${actorOf(e["actor"])}  ${code(String(e["operation"] ?? ""), OPERATIONS)}${where}${sv}${rowsRead}${tables}${fetched}${valid}${source}${task}${selfcheck}`,
+      t`${time(String(e["at"] ?? ""))}  ${actorOf(e["actor"])}  ${code(String(e["operation"] ?? ""), OPERATIONS)}${where}${sv}${rowsRead}${tables}${fetched}${origin}${valid}${source}${task}${selfcheck}`,
     );
   }
   const next = str(x["next_cursor"]);

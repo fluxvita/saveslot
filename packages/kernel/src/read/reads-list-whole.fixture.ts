@@ -5,7 +5,7 @@
 
 import type { EntityId, RowId } from "@fluxvita/saveslot-contract-core";
 import { isId } from "@fluxvita/saveslot-contract-core";
-import type { ReadEntry, ReadValid } from "../audit/index.ts";
+import type { ReadEntry, ReadOrigin, ReadValid } from "../audit/index.ts";
 import {
   fold,
   get,
@@ -30,12 +30,23 @@ const KEYS = new Set([
   "slot",
   "table",
   "of_task",
+  "origin_artifact",
   "since",
   "until",
   "limit",
   "position",
 ]);
 const ROWS_SHOWN = 50;
+
+/** The read origin as stored: JSONB, given parsed or as text. */
+function originOf(v: unknown): ReadOrigin {
+  const o = (typeof v === "string" ? JSON.parse(v) : v) as ReadOrigin;
+  return {
+    artifact: o.artifact,
+    rev: o.rev,
+    ...(o.trial === true ? { trial: true as const } : {}),
+  };
+}
 
 interface Read {
   readonly n: number;
@@ -75,6 +86,9 @@ export async function readsListWholeInTx(
   const since = instant("since");
   const until = instant("until");
   const ofTask = text("of_task");
+  const originArtifact = text("origin_artifact");
+  if (originArtifact !== undefined && !isId("artifact", originArtifact))
+    throw invalid("malformed", "origin_artifact");
 
   // Names of slots and tables (current definitions).
   const slots = await visibleSlots(tx, { kind: "all" });
@@ -164,6 +178,9 @@ export async function readsListWholeInTx(
       ...(x["fetched_rows"] !== null && x["fetched_rows"] !== undefined
         ? { fetchedRows: Number(x["fetched_rows"]) }
         : {}),
+      ...(x["origin"] !== null && x["origin"] !== undefined
+        ? { origin: originOf(x["origin"]) }
+        : {}),
       rows: mine
         .filter((r) => r.target !== null)
         .map((r) => ({
@@ -181,6 +198,7 @@ export async function readsListWholeInTx(
     .filter(({ entry: e }) => {
       if (actorFilter !== undefined && e.actor !== actorFilter) return false;
       if (ofTask !== undefined && e.task !== ofTask) return false;
+      if (originArtifact !== undefined && e.origin?.artifact !== originArtifact) return false;
       if (since !== undefined && e.at < since) return false;
       if (until !== undefined && e.at >= until) return false;
       if (slotId !== undefined && e.slot !== slotId) return false;
@@ -204,6 +222,7 @@ export async function readsListWholeInTx(
     slot: slotId ?? null,
     table: tableIds === undefined ? null : [...tableIds].sort(),
     of_task: ofTask ?? null,
+    ...(originArtifact !== undefined ? { origin_artifact: originArtifact } : {}),
     since: since ?? null,
     until: until ?? null,
   });
@@ -279,6 +298,7 @@ export async function readsListWholeInTx(
         ...(e.valid !== undefined ? { valid: e.valid } : {}),
         ...(e.source !== undefined ? { source: e.source } : {}),
         ...(e.fetchedRows !== undefined ? { fetched_rows: e.fetchedRows } : {}),
+        ...(e.origin !== undefined ? { origin: e.origin } : {}),
       };
     }),
   };

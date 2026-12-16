@@ -14,6 +14,10 @@ import {
 } from "@fluxvita/saveslot-service";
 import { osFileLock, PgliteBackend } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  type KernelCatalog,
+  kernelCatalog,
+} from "../../store-pglite/src/testing/kernel-catalog.fixture.ts";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import {
   CURRENT_FORMAT,
@@ -51,6 +55,22 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 }, T);
 
+let created: KernelCatalog | undefined;
+/** The kernel's tables of a store created at this version's format. */
+async function createdCatalog(): Promise<KernelCatalog> {
+  if (created !== undefined) return created;
+  const s = await testBackend().open(
+    { kind: "pglite", dir: join(root, "created") },
+    { create: true },
+  );
+  try {
+    created = await s.read((tx) => kernelCatalog(tx));
+  } finally {
+    await s.close();
+  }
+  return created;
+}
+
 /** Opens an unpacked sample with this version and checks it against what it must hold. */
 async function readSample(home: string, expected: SampleExpected): Promise<void> {
   const s = await serve(home);
@@ -78,6 +98,10 @@ async function readSample(home: string, expected: SampleExpected): Promise<void>
       return Number(r.rows[0]?.value);
     });
     expect(format).toBe(CURRENT_FORMAT);
+    // The kernel's tables, as a store created at this format has them: a column, index or
+    // function a step leaves out, or adds otherwise, is told here (02-architecture §8 «The upgrade
+    // mechanism»). This is what keeps a step that later changes join honest.
+    expect(await t.store.read((tx) => kernelCatalog(tx))).toEqual(await createdCatalog());
     // The entity key index (format 6): rows for the keyed table's entities, each one's latest write
     // an operation of the log (not 0), each entity with its origin (`row_origins`). That the rows are
     // what a replay makes, `last_ver` included, is the comparison below (`entity_keys` is

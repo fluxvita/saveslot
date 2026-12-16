@@ -247,7 +247,7 @@ export interface CompiledSchema {
    * Compiler output format version: 3 for a definition with a linked table, else 2 for one with the
    * slot's `description`, else 1; unknown values stop `apply` (§1.6, §7).
    */
-  readonly compiler: 1 | 2 | 3;
+  readonly compiler: 1 | 2 | 3 | 4;
   /** Restricted SQL whitelist version (e.g. `rsql@1`); unknown versions stop `apply`. */
   readonly rsql: string;
   readonly slot: SlotId;
@@ -262,8 +262,21 @@ export interface CompiledSchema {
   readonly tables: readonly CompiledTable[];
 }
 
+/** Whether a linked table's field has aliases (§7): what `compiler` 4 and `v` = 4 are for. */
+export function linkedAliases(
+  tables: readonly {
+    readonly kind: string;
+    readonly fields?: readonly { readonly aliases?: readonly unknown[] }[];
+  }[],
+): boolean {
+  return tables.some(
+    (t) => t.kind === "linked" && (t.fields ?? []).some((f) => (f.aliases ?? []).length > 0),
+  );
+}
+
 /**
- * The format version of a `schema.compiled` event (§1.6, §5.5): 3 when its definition has a linked
+ * The format version of a `schema.compiled` event (§1.6, §5.5): 4 when a linked table's field in its
+ * definition has aliases; else 3 when its definition has a linked
  * table or its changes re-point one (`change_link_target`); else 2 when its definition has the
  * slot's `description` or its changes have a slot-level `change_description`; else 1, so that an
  * event using none of them keeps the bytes it had before they existed.
@@ -271,10 +284,14 @@ export interface CompiledSchema {
 export function compiledEventVersion(
   compiled: {
     readonly description?: string;
-    readonly tables?: readonly { readonly kind: string }[];
+    readonly tables?: readonly {
+      readonly kind: string;
+      readonly fields?: readonly { readonly aliases?: readonly unknown[] }[];
+    }[];
   },
   changes: readonly { readonly target: object; readonly change: string }[],
-): 1 | 2 | 3 {
+): 1 | 2 | 3 | 4 {
+  if (linkedAliases(compiled.tables ?? [])) return 4;
   const linked =
     (compiled.tables ?? []).some((t) => t.kind === "linked") ||
     changes.some((c) => c.change === "change_link_target");

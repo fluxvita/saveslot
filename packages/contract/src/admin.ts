@@ -3,6 +3,7 @@
 // have no `CommonParams` and, except where the spec says so, no `CommonResult`.
 
 import type { PrincipalVia, Scope } from "@fluxvita/saveslot-contract-core";
+import type { ArtifactId } from "./artifacts.ts";
 import type {
   Actor,
   BizTime,
@@ -19,6 +20,7 @@ import type {
   Sv,
   TableName,
   TargetRef,
+  UntrustedText,
 } from "./common.ts";
 
 /** The scopes, in the order the event format lists them; the `task` of `saveslot connect`'s self-check (06-cli §3 step 7). */
@@ -116,6 +118,8 @@ export interface SlotsRemoveResult {
   name: SlotName;
   sv: Sv;
   removed_at: Instant;
+  /** The Artifacts that reference this slot: kept, their health `source_removed` (12-artifacts/04-lifecycle §3). Absent when none. */
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -129,6 +133,8 @@ export interface ReadsListParams extends PageParams {
   table?: TableName;
   /** Only reads carrying this task identifier (not `CommonParams.task`). */
   of_task?: string;
+  /** Only reads whose read origin is this Artifact (04-contract-types §10). */
+  origin_artifact?: ArtifactId;
   /** [since, until). */
   since?: Instant;
   until?: Instant;
@@ -171,6 +177,17 @@ export interface ReadRecord {
   source?: SourceId;
   /** A linked table read: the rows fetched from its provider. */
   fetched_rows?: number;
+  /** The read origin: given by the server, never by a caller (04-contract-types §10.4). */
+  origin?: ReadOrigin;
+}
+
+/** 04-contract-types §10.4 `ReadOrigin`. */
+export interface ReadOrigin {
+  artifact: ArtifactId;
+  /** The revision; 0 for the trial run of a save that did not succeed. */
+  rev: number;
+  /** The trial run at save time. */
+  trial?: true;
 }
 
 /** 04-contract-types §8.3 `ReadsListResult`. */

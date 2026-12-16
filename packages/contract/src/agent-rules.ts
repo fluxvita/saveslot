@@ -42,6 +42,12 @@ export const TOOL_NAMES = [
   "channel_list",
   "channel_tables",
   "skill_read",
+  "artifact_blocks",
+  "artifact_list",
+  "artifact_get",
+  "artifact_create",
+  "artifact_update",
+  "artifact_delete",
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -76,6 +82,13 @@ export const TOOL_SCOPES: Readonly<Record<ToolName, readonly Scope[]>> = {
   channel_list: ["saveslot.read"],
   channel_tables: ["saveslot.read"],
   skill_read: ["saveslot.schema"],
+  // Listed only with saveslot.artifact, the three reads too (05 §1, §2).
+  artifact_blocks: ["saveslot.artifact"],
+  artifact_list: ["saveslot.artifact"],
+  artifact_get: ["saveslot.artifact"],
+  artifact_create: ["saveslot.artifact"],
+  artifact_update: ["saveslot.artifact"],
+  artifact_delete: ["saveslot.artifact"],
 };
 
 /**

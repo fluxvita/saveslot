@@ -103,9 +103,10 @@
 |---|---|
 | 1 | 截至 0.3.x 的全部类型与 `v`：§6.1 里除 `principal.scope_changed` 之外的各类型 `v` = 1，另加 `slot.policy_set` 的 `v` = 2 |
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
+| 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5）；`slot.policy_set` 的 `v` = 4，策略的 `user_session_only` 不为空时写（§5.4） |
 
 - **一种形状归第一个读懂它的发布版**：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
-- **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 在 0.4.0 发布时定下，0.4.0 之前落进来的新形状都归它。
+- **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
 - **一条事件所属的版本**：包含它的（类型，`v`）的最低版本。一个内核认识的最高版本，就是它能重放的全部。
 - **版本 1 从 0.3.x 起算**：0.3.0 加过 `slot.policy_set` 的 `v` = 2，0.2.x 只认 `v` = 1，这一差别不再细分成单独的版本。0.2.x 在这条事件上报「事件不合法」，得不到升级的答复。
 - 本文标题的「事件格式 v1」不是这里的版本号：它指本文定义的整套格式，`tenant.genesis`、`tenant.imported` 的 `tenant` 块里的 `event_format` 记的就是它，一直是 1（§5.2）。
@@ -262,7 +263,7 @@
 | `deletion.executed` | 到期物理删除；导入时为占位的待删除项补的墓碑 |
 | `schema.draft_submitted` | 提交一份 schema 草稿 |
 | `schema.switched`、`schema.migration_failed` | 迁移走到切换或失败 |
-| `slot.policy_set` | slot 策略。`v` = 1：建 slot 时的初始策略，属于 `schema.draft_submitted` 的操作；`v` = 2、3：改策略（契约 `policy.set`），头事件，由用户会话产生；策略里 `undo_revoke_others` 为 `user_confirms` 时写 `v` = 3（§5.4） |
+| `slot.policy_set` | slot 策略。`v` = 1：建 slot 时的初始策略，属于 `schema.draft_submitted` 的操作；`v` = 2、3、4：改策略（契约 `policy.set`），头事件，由用户会话产生；策略的 `user_session_only` 不为空时写 `v` = 4，否则 `undo_revoke_others` 为 `user_confirms` 时写 `v` = 3（§5.4） |
 | `principal.registered`、`principal.renamed`、`principal.scope_changed`、`principal.revoked` | 主体管理。`principal.revoked` 的 `v` = 1：用户吊销，或 `system` 因刷新令牌重放吊销；`v` = 2：恢复流程按连接状态补回的吊销（§5.3） |
 | `tenant.genesis`、`tenant.restored`、`tenant.imported` | 建租户、恢复、导入到空租户 |
 
@@ -527,7 +528,9 @@
 | `principal` | 元 | `{"principal": <主体 ID>, "kind": "connection", "scopes": ["saveslot.read","saveslot.write"], "slots": ["sl_4KTZ…"], "via": "token" \| "oauth", "client": <OAuth 客户端标识>}`。`client` 在 `via` 为 `oauth` 时必有、否则没有，是客户端软件的标识，不是用户内容。`slots` 见下 |
 | `name` | 数 | `{"name": "MacBook · Claude Code"}`。用户起的名字。来源：无，不在隐私删除的级联范围内；删除预览的 `not_deleted` 里以 `connection_names` 如实列出 |
 
-`scopes` 不重复、必含 `saveslot.read`，按 `Scope` 枚举的列出顺序（`saveslot.read`、`saveslot.write`、`saveslot.schema`、`saveslot.delete`）排列：同一组权限只有一种写法。
+`scopes` 不重复、必含 `saveslot.read`，按 `Scope` 枚举的列出顺序（`saveslot.read`、`saveslot.write`、`saveslot.schema`、`saveslot.delete`、`saveslot.artifact`）排列：同一组权限只有一种写法。
+
+**版本**：`saveslot.artifact` 是 0.4 之后加的枚举值（§1.6）。`scopes` 含它的 `principal.registered` 写 `v` = 2，不含的照旧写 `v` = 1；`scopes` 含它的 `principal.scope_changed` 写 `v` = 3，不含的照旧写 `v` = 2（它照记全量的 `scopes`）。块的形状不变，原有的 `v` 照旧可读。这两个新的 `v` 都属于事件格式版本 3（§1.7）。不认识它们的内核按 §1.6 停下，报「版本不认识」，而不是不认识这个 scope 时把它当作不合法的事件。
 
 `slots` 是这个连接实例的 **slot 范围**：slot ID 的数组，按 ID 升序、不重复、不为空。**缺省 = 全部**，含之后新建的 slot（缺省字段不编码，不限定范围的登记事件里没有这个键）。同一组 `scopes` 对范围内的每个 slot 一样。它只含 saveslot 分配的不透明 ID，与 `scopes` 同放在元数据块里；主体事件是租户级事件，事件头没有 `slot`，范围也不进事件头。`scopes` 签发后不能改；范围之后可以由 `principal.scope_changed` 改。服务层按 `principals` 里记下的范围构造调用上下文的可见范围，控制面不另存一份。
 
@@ -549,7 +552,7 @@
 - 发起的用户主体（契约 `connections.update` 的 `slots`），不带 `trigger`。`slots` 不为空：契约不收空数组（`empty_slots`），要收回全部访问就吊销。
 - `system`，`trigger: "restore"`：恢复备份时，恢复流程把备份之后改过的范围补回成这个连接实例最后的范围（#381）。补回的范围去掉恢复出的日志里没有出现过或已经移除的 slot ID，去完可能为空，**空数组只在这个写法里允许**：这个连接实例照常能认证，看不到任何 slot，也不能新建 slot（空数组是列表，契约第 12 节「限定了范围的凭证不能新建 slot」），直到用户改它的范围或吊销它。不吊销它，是因为用户留着它；不保留备份时的范围，是因为那正是要补回的放宽。
 
-两种写法的块形状相同、`apply` 相同，都是 `v` = 2：这个类型在事件格式版本 2 引入，第一个 `v` 就是 2（§1.6、§1.7），没有 `v` = 1。`v` = 2 只改范围：`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。将来开放修改 scope 时这个类型的 `v` 加一（2 → 3），让只认 `v` = 2 的内核停下，而不是照块里的 `scopes` 悄悄给出它不允许的权限。改成与当前相同的范围不产生事件；已吊销、已停用的连接实例不能改，也不产生事件。
+两种写法的块形状相同、`apply` 相同。这个类型在事件格式版本 2 引入，第一个 `v` 就是 2（§1.6、§1.7），没有 `v` = 1；`scopes` 含 `saveslot.artifact` 时是 `v` = 3，否则是 `v` = 2（§5.3「版本」）。这两个版本都只改范围：`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。将来开放修改 scope 时这个类型的 `v` 再加一（到 4），让只认 `v` = 2 或 3 的内核停下，而不是照块里的 `scopes` 悄悄给出它不允许的权限。改成与当前相同的范围不产生事件；已吊销、已停用的连接实例不能改，也不产生事件。
 
 `apply`：用块里的 `scopes` 与 `slots` 覆盖 `principals` 里这个主体的 scope 与 slot 范围（缺省 `slots` 覆盖成全部）。改之前是什么，看这个主体之前最近的一条 `principal.registered` 或 `principal.scope_changed`。下面几种日志里出现时 `apply` 停止（内核不会写出这样的事件）：`actor` 既不是用户主体，也不是带 `trigger: "restore"` 的 `system`（`system` 不带 `trigger` 或带别的值都算）；`principal` 在这条事件之前没有登记过、不是连接实例，或已吊销、已停用；`scopes` 与这个连接实例当前的 `scopes` 不同（当前的总是合法的写法，所以重复、次序不对、缺 `saveslot.read` 都在这一条里）；`actor` 是用户主体而 `slots` 是空数组；`slots` 不按 ID 升序、有重复，或含有这条事件之前日志里没有出现过、或已经移除（`slot.removed`）的 slot ID。被整体删除的 slot 的 ID 不在此列：连接实例的范围里可以留着它（它对读写与目录都不存在，留着不给任何权限），改范围时的全量状态里带着它不让 `apply` 停止。
 
@@ -573,11 +576,12 @@
 
 #### `slot.policy_set`
 
-三种形状，按 `v` 区分（§1.6）：
+四种形状，按 `v` 区分（§1.6）：
 
 - **`v` = 1**：建 slot 时作为 `schema.draft_submitted` 操作的一员产生，初始策略，`policy_version` 为 1。不带 `ctx`。
-- **`v` = 2**：改策略（契约 `policy.set`），头事件：没有 `op`，`actor` 是发起修改的用户主体，事件头的 `slot` 是这个 slot。带 §5.1 的 `ctx`，只有 `now` 与 `ruleset_version`（不做判定，同 `slot.removed`）；不带 `task`、`request_key`、`idempotency`：`policy.set` 与当前相同时不记事件，重发同一个请求天然得到同一个结果。`policy` 是整份新策略：请求给出的键（`auto_apply`、`undo_revoke_others`）取新值，其余键从当前策略原样抄过来，`policy_version` 是当前加 1。
+- **`v` = 2**：改策略（契约 `policy.set`），头事件：没有 `op`，`actor` 是发起修改的用户主体，事件头的 `slot` 是这个 slot。带 §5.1 的 `ctx`，只有 `now` 与 `ruleset_version`（不做判定，同 `slot.removed`）；不带 `task`、`request_key`、`idempotency`：`policy.set` 与当前相同时不记事件，重发同一个请求天然得到同一个结果。`policy` 是整份新策略：请求给出的键（`auto_apply`、`undo_revoke_others`、`user_session_only`）取新值，其余键从当前策略原样抄过来，`policy_version` 是当前加 1。
 - **`v` = 3**：与 `v` = 2 同形（头事件、带同样的 `ctx`），只用于 `undo_revoke_others` 为 `user_confirms` 的策略，`policy` 里带这个键（下表）。
+- **`v` = 4**：与 `v` = 2 同形（头事件、带同样的 `ctx`），恰好用于 `user_session_only` 不为空的策略（下表）；可以同时带 `undo_revoke_others`，也可以不带。`v` ≤ 3 的事件里 `user_session_only` 为 `[]`。决定记录 `schema-change-confirm-by-user-session.md`。
 
 | path | 种类 | 内容 |
 |---|---|---|
@@ -602,9 +606,9 @@
 | `effective_value_rule` | 冲突期间的生效值规则。第一版只有 `keep_current` |
 | `rank` | 来源级别的秩表：字面命中时取声明级别的秩，未命中取 `miss`。第一版只记不用 |
 | `auto_apply` | 哪些类别的 schema 改动可以不经确认自动生效。取值：`add_table`、`add_derived_table`、`add_optional_field`、`description`、`rename_unused`、`loosen_constraint`、`duplicate_keys`、`restructure_unused`（各自的含义见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「改动分类与迁移手段」的表；改别名 `change_aliases` 归入 `description`，从未被写入、没人在用的表上的结构改动，以及这类表上原本要确认的字段改动（含新增必填字段、改时间字段），归入 `restructure_unused`）。建 slot 时的默认策略八个全开，如上例。取值写在建 slot 时的这条事件里，之后可由 `policy.set` 改（`v` ≥ 2 的这条事件）：日志里 `auto_apply` 不含 `restructure_unused` 的 slot 不享有这一类，直到改策略把它加进来。按 §5.4 上面列出的次序写，同一个集合总是同一份字节 |
-| `high_impact` | 策略额外指定为高影响的表或字段：`[{"table": <表 ID>, "fields": [<字段 ID>]}]`。第一版恒为空；**非空是保留的形状，不属于 `v` = 1、2、3**，启用时照下面 `undo_revoke_others` 的办法另取更高的 `v` |
-| `user_session_only` | 只接受用户会话确认的处理方式：`[{"type": <事项类型>, "decision": <处理方式>}]`。第一版恒为空；非空同上，是保留的形状。它与 `undo_revoke_others` 无关：那个键要用户会话放行的确认与处理，由判定推出（[`03-data-model/01-objects.md`](03-data-model/01-objects.md)「待处理事项：统一对象」），不写进这里 |
-| `undo_revoke_others` | 连接实例的撤回、撤销，以及解决事项时效果相同的四种处理，会去掉别的主体写下、此刻仍然生效的值时，要不要用户会话放行。取值只有 `user_confirms`，**只在 `v` = 3 出现、且必须出现**；`v` ≤ 2 的事件必须不带它。缺这个键就是 `apply`（与不设这个键时的行为相同），这是固定的含义，不随内核里的缺省变。所以一份策略只有一种字节：改回 `apply` 时照旧写 `v` = 2、不带这个键。判定与它管什么、不管什么见契约 §5.3 与决定记录 [`undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md) |
+| `high_impact` | 策略额外指定为高影响的表或字段：`[{"table": <表 ID>, "fields": [<字段 ID>]}]`。第一版恒为空；**非空是保留的形状，不属于 `v` = 1 到 4**，启用时照下面 `undo_revoke_others`、`user_session_only` 的办法另取更高的 `v` |
+| `user_session_only` | 只接受用户会话确认的处理方式：`[{"type": <事项类型>, "decision": <处理方式>}]`。为空，或者**只在 `v` = 4、且在那里不为空**，恰好是 `[{"type": "schema_change", "decision": "confirm"}]`：这个 slot 里拿掉或改掉东西的结构改动只由用户会话确认（契约第 6 节）；别的条目不合法。`v` ≤ 3 时为空，所以不设它的策略字节不变。它与 `undo_revoke_others` 无关：那个键要用户会话放行的确认与处理，由判定推出（[`03-data-model/01-objects.md`](03-data-model/01-objects.md)「待处理事项：统一对象」），不写进这里 |
+| `undo_revoke_others` | 连接实例的撤回、撤销，以及解决事项时效果相同的四种处理，会去掉别的主体写下、此刻仍然生效的值时，要不要用户会话放行。取值只有 `user_confirms`，**在 `v` = 3 出现、且必须出现，在 `v` = 4 可以出现**；`v` ≤ 2 的事件必须不带它。缺这个键就是 `apply`（与不设这个键时的行为相同），这是固定的含义，不随内核里的缺省变。所以一份策略只有一种字节：改回 `apply` 时照旧写 `v` = 2、不带这个键。判定与它管什么、不管什么见契约 §5.3 与决定记录 [`undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md) |
 
 `v` = 2 的示例（改策略，拿掉 `add_optional_field`）：
 
@@ -627,9 +631,9 @@
 }
 ```
 
-`apply`：更新 `slots` 的当前策略指针。`v` ≥ 2 时先核对：这个 slot 存在（没有被移除），且 `policy.policy_version` 等于它当前的策略版本加 1；不符时 `apply` 停止（不一致）。键与 `v` 不符（`v` = 3 而 `policy` 里没有 `undo_revoke_others: "user_confirms"`，或 `v` ≤ 2 而带了这个键）是形状不合，解析时就报「事件不合法」（§1.6），`apply` 停止，导入报 `import_rejected`。
+`apply`：更新 `slots` 的当前策略指针。`v` ≥ 2 时先核对：这个 slot 存在（没有被移除），且 `policy.policy_version` 等于它当前的策略版本加 1；不符时 `apply` 停止（不一致）。键与 `v` 不符（`v` = 4 而 `user_session_only` 为空，`v` ≤ 3 而它不为空，`v` = 3 而 `policy` 里没有 `undo_revoke_others: "user_confirms"`，或 `v` ≤ 2 而带了这个键）是形状不合，解析时就报「事件不合法」（§1.6），`apply` 停止，导入报 `import_rejected`。
 
-**以后的策略键怎么叠上来**：一个键只在偏离缺省时出现，各自要求一个更高的 `v`；一条策略事件的 `v` 是它出现的键里要求最高的那个（都没有时是 1 或 2），`apply` 核对出现的键与 `v` 相符。保留的 `high_impact`、`user_session_only` 启用时照这个办法。所以不用某个键的 slot，写下的字节与没有这个键时相同。`slot.policy_set` 不论哪个 `v` 都不算记录：只改过策略的 slot 仍能用 `slots.remove` 移除。
+**以后的策略键怎么叠上来**：一个键只在偏离缺省时出现，各自要求一个更高的 `v`；一条策略事件的 `v` 是它出现的键里要求最高的那个（都没有时是 1 或 2），`apply` 核对出现的键与 `v` 相符。`undo_revoke_others`（`v` = 3）与 `user_session_only`（`v` = 4）照这个办法；保留的 `high_impact` 启用时也照它。所以不用某个键的 slot，写下的字节与没有这个键时相同。`slot.policy_set` 不论哪个 `v` 都不算记录：只改过策略的 slot 仍能用 `slots.remove` 移除。
 
 #### `slot.removed`
 
@@ -674,6 +678,8 @@
 - `changes` 里有 `change_link_target`（改外部只读表的指向）。
 
 定义里有外部只读表时 `compiler` 为 3，不论带不带 slot 的 `description`；没有外部只读表的定义照旧为 1 或 2，所在事件照旧为 `v` = 1 或 2，字节不变。`change_link_target` 只出现在定义里还有外部只读表的时候，所以 `v` = 3 与 `compiler` 为 3 总是一起出现；删掉 slot 里最后一张外部只读表的那一版，定义里已没有它，`changes` 里也没有 `change_link_target`，照旧是 `v` = 1 或 2。旧的 `apply` 遇到 `v` = 3 或不认识的 `compiler` 都停下（§1.6），不会认得 `compiler` 却不认得 `kind`；导入报 `newer_version`。外部只读表的行不在日志里，重放只用 `compiled` 里它的定义，不需要提供方。`schema.draft_submitted` 不升 `v`：重放只用 `compiled`。
+
+**`v` = 4：外部只读表的字段别名。** 定义里有外部只读表、它的某个字段带 `aliases`（§7）的，这条事件是 `v` = 4，定义的 `compiler` 为 4；它也可以同时有 `v` = 2 与 3 的各样。外部只读表的字段都不带别名的定义，照旧是 `compiler` 3 或更低，所在事件照旧是 `v` = 3 或更低，字节不变。`v` = 3 及以下的事件里，外部只读表的字段带 `aliases` 不合法。只认得 `schema.compiled` 到 `v` = 3 的 `apply` 遇到 `v` = 4，按更新的版本停下（§1.6）；导入含它的导出，在清单这一步报 `newer_version`（`event_format` 为 3，§1.7）。
 
 `changes` 是一个数组，每项的键与契约的 `SchemaChange`（[`04-contract-types.md`](04-contract-types.md) 5.3）逐个相同，只有一处不同：`target` 里的表、字段写 ID 不写名字（名字是用户写的文字，不进元数据块）。
 
@@ -1852,7 +1858,8 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `sources/…` 条目的 `kind` | `value`（来自源数据，或带 `carried` 的搬运）、`schema_const`（出自 schema 常量） |
 | `slot.policy_set` 的 `effective_value_rule` | `keep_current` |
 | `slot.policy_set` 的 `auto_apply` | 八个改动类取值，见 §5.4 |
-| `slot.policy_set` 的 `undo_revoke_others` | `user_confirms`（只在 `v` = 3 出现；缺这个键即 `apply`，见 §5.4） |
+| `slot.policy_set` 的 `undo_revoke_others` | `user_confirms`（在 `v` = 3 出现，在 `v` = 4 可以出现；缺这个键即 `apply`，见 §5.4） |
+| `slot.policy_set` 的 `user_session_only` | `[]`，或 `[{"type": "schema_change", "decision": "confirm"}]`，后者只在 `v` = 4（§5.4） |
 | 事项 `target.unit` 的固定值 | `"existence"`（目标是"存在"时 `unit` 写 `["existence"]`；第一版在用，不是保留值） |
 | 编译后定义（§7）里的枚举 | 表的 `kind`、`time.type`、`granularity`、`rule.time_dependency`、`rule.scope.kind`、`rounding`、`ref.target`：取值列在 §7 的表里 |
 | 导出清单（§8）的 `pending_deletions`、`slot_deletions` 的 `state` | 取值列在 §8 |
@@ -1926,7 +1933,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 | 位置 | 键 | 含义 |
 |---|---|---|
-| 顶层 | `compiler` | 编译器输出格式的版本。定义的结构有不兼容变化时加 1；`apply` 遇到不认识的值停止。分工：事件的 `v` 管 `schema.compiled` 这条事件有哪些块、块里有哪些键；`compiler` 管 `compiled` 块内部这份定义的结构与编译规则（同一份草稿编译出什么）。给定义新增键（如字段的 `offset`、多字段的 `migrate`）时两者都加一。取值：1；带 slot 的 `description` 的定义为 2，不带的照旧为 1；有外部只读表的定义为 3，不论带不带 `description`（§5.5） |
+| 顶层 | `compiler` | 编译器输出格式的版本。定义的结构有不兼容变化时加 1；`apply` 遇到不认识的值停止。分工：事件的 `v` 管 `schema.compiled` 这条事件有哪些块、块里有哪些键；`compiler` 管 `compiled` 块内部这份定义的结构与编译规则（同一份草稿编译出什么）。给定义新增键（如字段的 `offset`、多字段的 `migrate`）时两者都加一。取值：1；带 slot 的 `description` 的定义为 2，不带的照旧为 1；有外部只读表的定义为 3，不论带不带 `description`；外部只读表的字段带 `aliases` 的定义为 4（§5.5） |
 | | `rsql` | 编译这一版时用的受限 SQL 白名单版本（如 `rsql@1`，[`03-data-model/11-restricted-sql.md`](03-data-model/11-restricted-sql.md)「白名单的版本与变更」）。这一版的 `migrate` / `backfill` 表达式按它求值，重放也按它。派生规则各自另记（`rule.rsql`）。内核保留旧版本的行为；白名单改变了已有项的行为就出新版本。内核不认识的版本：`apply` 停止（§1.6） |
 | | `slot`、`name`、`sv`、`timezone` | slot ID、名称、这一版的版本号、时区 |
 | | `description` | slot 的说明，可缺：schema 文档里没写就不出现（不写空串）。带它的定义 `compiler` 为 2，所在的 `schema.compiled` 为 `v` = 2（§5.5）。只供读取，不参与判定与重放的计算 |
@@ -1951,7 +1958,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | | `from` | 这一版的该字段在上一版里对应的字段 ID（改名、换类型时）。新增字段没有 |
 | 外部只读表 | `link` | `{"provider", "target", "structure_version", "default_window_hours"?}`：提供方的名字、对内核不透明的指向、提供方给的结构版本、缺省读取窗口（整小时数，可缺）。都取自提交时向提供方的解析（[`02-architecture.md`](02-architecture.md)「外部只读表的提供方」），重放照记下的用 |
 | | `time` | `{"type": "none"}` / `{"type": "event", "field": <字段 ID>}`，没有状态类。事件类的 `field` 是本表一个 `date` 或 `zoned_datetime` 字段 |
-| 外部只读表的字段 | `id`、`name`、`type`、`description`、`values`、`unit`、`precision`（没有 `aliases`） | 同基础表的字段，取自提供方的解析；没有 `required`、`min`、`max`、`ref`、`migrate`、`backfill`、`from`。外部只读表上没有 `entity_key`、`together`、`duplicate_keys`、`external_key` |
+| 外部只读表的字段 | `id`、`name`、`type`、`description`、`aliases`、`values`、`unit`、`precision` | 同基础表的字段，取自提供方的解析；`aliases` 可选，规则同基础表的字段（最多 8 个，每个是 NFC、不为空、最多 64 个码点，不含控制字符与行、段分隔符，前后没有空白，不含边界标记，同一字段里不重复、也不与字段名相同，不分 ASCII 大小写），只出现在 `compiler` 为 4 的定义里，不为空（没有就不带这个键）；没有 `required`、`min`、`max`、`ref`、`migrate`、`backfill`、`from`。外部只读表上没有 `entity_key`、`together`、`duplicate_keys`、`external_key` |
 | 派生表 | `rule.id`、`rule.version` | 规则 ID 与版本。规则文本或它依赖的字段定义有变化时版本加 1 |
 | | `rule.rsql` | 这条规则编译时用的白名单版本。规则按它求值，重放也按它。一条规则只在它因别的原因重新编译时才换用当前白名单版本；没被改到的规则一直按记下的版本求值，原样抄进之后各版的 `compiled`。所以同一份 `compiled` 里的规则可以停在不同版本，与顶层 `rsql` 也可以不同。换用时，用到受影响项的规则版本加 1。内核不认识的版本：`apply` 停止（§1.6） |
 | | `rule.sql` | 按表 ID、字段 ID 绑定后的受限 SQL，输出列名是派生字段 ID |
@@ -2140,8 +2147,8 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 抽取作业（重新抽取类迁移、新字段补抽） | 新事件类型 `schema.migration_result`（翻译结果按 `items/<工作项>/<字段ID>` 切块，来源是工作项附带的全部原文）、`schema.migration_abandoned`（第一版不产生：确定性迁移没有人工放弃的出口）；`schema.switched` 加可选块 `pending_extraction`；事项类型 `migration_diff` 及其处理方式；`compiled` 的字段加 `reextract`；`deletion.confirmed` 加可选块 `reextract/<k>`；数据标记 `pending_extraction` |
 | 大写入作业 | 新事件类型 `job.accepted`（请求内容按 op 切块）、`job.completed`、`job.failed`；`trigger` 加 `job`；数据标记 `stale` |
 | 退役表清理 | 新事件类型 `schema.retired_purged`（`actor: "system"`，`trigger: "retired_purge"`），列出被清理的物理表 |
-| 策略指定的高影响 | `high_impact`、`user_session_only` 开始有内容（`slot.policy_set` 照 §5.4 叠键的办法另取更高的 `v`）；成因码 `policy_high_impact` |
-| scope 变更 | `principal.scope_changed` 的 `scopes` 开始可以与当前不同，这个类型的 `v` 加一（2 → 3，块的形状不变）；`v` = 2 只改 slot 范围，`scopes` 与当前不同时停止（§5.3） |
+| 策略指定的高影响 | `high_impact` 开始有内容，`user_session_only` 收结构改动的 `confirm` 之外的条目（`slot.policy_set` 照 §5.4 叠键的办法另取更高的 `v`）；成因码 `policy_high_impact` |
+| scope 变更 | `principal.scope_changed` 的 `scopes` 开始可以与当前不同，这个类型的 `v` 加一（到 4，块的形状不变）；`v` = 2 与 `v` = 3 只改 slot 范围，`scopes` 与当前不同时停止（§5.3） |
 | 外部权威级别（`external_authority`） | `principal.registered` 的 `principal` 块加可选键，记这个连接实例是否被授予声明这一级别（授予只能由用户会话在签发时做）；源数据 `target.level` 启用保留值 `external_authority` |
 | 以派生行为前提 | `ops/<i>/premises/<j>` 的目标加可选键 `partition`；`premise.changed` 由派生写入触发 |
 | 官方 schema（`extends` / `compatibility`） | `compiled` 顶层加可选键 `extends`：`{"id", "version", "hash"}`（只记标识、版本与官方定义的内容哈希，定义全文已在 `tables` 里）；表与字段加可选键 `official`：`{"id"}`（官方给的稳定句柄，字段 ID 仍由 saveslot 分配）；`compatibility` 暂不留键，随升级流程一起加；改动码加 `declare_extends`（类别 `metadata`）。用到这些键的 `schema.compiled` 的 `v` 与 `compiler` 加一。草稿里出现 `extends` / `compatibility` 在实现之前整份报 `not_in_this_version` |

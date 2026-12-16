@@ -65,6 +65,8 @@ export interface OAuthTexts {
     readonly clientBusy: string;
     readonly redirect: string;
     readonly tooLong: string;
+    /** The web viewer's login entry asked without its one `code_challenge`. */
+    readonly webRequest: string;
     readonly form: string;
     /** On the page shown again for a form that expired or was already sent. */
     readonly formAgain: string;
@@ -122,6 +124,7 @@ const EN: OAuthTexts = {
     "saveslot.write": "Write records",
     "saveslot.schema": "Create slots and change their structure",
     "saveslot.delete": "Delete records",
+    "saveslot.artifact": "Make, change and delete live boards and reports",
   },
   allSlots: "Applies to every slot, including new ones.",
   allow: "Authorize",
@@ -143,6 +146,8 @@ const EN: OAuthTexts = {
     clientBusy: "saveslot is busy. Try again in a moment.",
     redirect: "The app asked to return to an address it didn't register. Nothing was sent.",
     tooLong: "The request is too long.",
+    webRequest:
+      "This sign-in link for the web viewer isn't complete. Open the viewer again and sign in from there.",
     form: "This form expired or was already sent. Start again from the app.",
     formAgain: "This page expired. Confirm again.",
     user: "This account can't authorize access.",
@@ -199,6 +204,7 @@ const ZH: OAuthTexts = {
     "saveslot.write": "写入记录",
     "saveslot.schema": "新建 slot、修改结构",
     "saveslot.delete": "删除记录",
+    "saveslot.artifact": "新建、修改、删除持续更新的看板与报告",
   },
   allSlots: "适用于全部 slot，含以后新建的。",
   allow: "授权",
@@ -218,6 +224,7 @@ const ZH: OAuthTexts = {
     clientBusy: "saveslot 正忙，请稍后再试。",
     redirect: "应用要求回到一个未登记的地址，没有发送任何内容。",
     tooLong: "请求太长。",
+    webRequest: "这个网页查看界面的登录链接不完整。请重新打开查看界面，从那里登录。",
     form: "表单已过期或已提交，请回到应用重新开始。",
     formAgain: "页面已过期，请再确认一次。",
     user: "这个账户不能授权访问。",

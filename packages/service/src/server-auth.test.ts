@@ -18,7 +18,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
-import { SCOPES } from "./auth.ts";
+import { PRINCIPAL_SCOPES } from "./auth.ts";
 import type { TenantEntry, UserId } from "./control-plane.ts";
 import type { ImportHold, ImportHolders } from "./import-holders.ts";
 import {
@@ -28,11 +28,12 @@ import {
   type LocalAccounts,
   listLocalUsers,
 } from "./local-accounts.ts";
-import { authenticateServer } from "./server-auth.ts";
+import { authenticateServer, authenticateWebSession } from "./server-auth.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
 import { createServerTenant } from "./server-tenant.ts";
 import { TenantPool } from "./tenant-pool.ts";
 import { newToken, tokenHash } from "./tokens.ts";
+import { initWebTables, openWebSessions, type WebSessions } from "./web-sessions.ts";
 
 const T = 120_000;
 const NOW = "2026-11-20T10:00:00.000Z";
@@ -163,7 +164,7 @@ describe("authenticateServer", () => {
         principal: {
           kind: "user",
           actor: tenant.owner,
-          scopes: SCOPES,
+          scopes: PRINCIPAL_SCOPES,
           visibility: { kind: "all" },
         },
         release: expect.any(Function),
@@ -463,6 +464,155 @@ describe("authenticateServer: a tenant an import's holder left", () => {
       } finally {
         await finishing.closeAll();
       }
+    },
+    T,
+  );
+});
+
+// The web viewer's sessions: the same checks as a user session's past the session's own row
+// (13-web-viewer/02-sessions §1, §2.3).
+describe("authenticateWebSession", () => {
+  let web: WebSessions;
+  beforeAll(async () => {
+    await initWebTables(control);
+    web = await openWebSessions(control);
+  }, T);
+  const LATER = "2026-11-21T10:00:00.000Z";
+  /** A web session of the tenant's owner, and a user session, made directly in their tables. */
+  async function sessions(): Promise<{ web: string; user: string }> {
+    const token = newToken("session");
+    await control.write((tx) =>
+      tx.query(
+        `INSERT INTO web_sessions (token_hash, user_id, login, name, code_hash, established_at, expires_at)
+           VALUES ($1, $2, 'wl_login', 'owner', $3, $4, $5)`,
+        [tokenHash(token), tenant.owner, `c-${token.slice(-8)}`, NOW, LATER],
+      ),
+    );
+    const user = newToken("session");
+    await cp.putCredential({
+      hash: tokenHash(user),
+      kind: "session",
+      principal: tenant.owner,
+      tenant: tenant.id,
+      expiresAt: LATER,
+    });
+    return { web: token, user };
+  }
+  const viaWeb = (token: string | undefined, now = NOW) =>
+    authenticateWebSession({ control: cp, pool, identity, web, token, now });
+  /** What the user session gets and what the web session gets: the same. */
+  const both = async (s: { web: string; user: string }) => {
+    const settle = (p: Promise<unknown>) =>
+      p.then(
+        (r) => ("code" in (r as object) ? r : { ok: true }),
+        (e: unknown) => ({ threw: (e as { code?: string }).code }),
+      );
+    return [await settle(auth(`Bearer ${s.user}`)), await settle(viaWeb(s.web))];
+  };
+  const usable = async (s: { web: string; user: string }) => {
+    const r = await viaWeb(s.web);
+    expect(r).toMatchObject({
+      tenant: tenant.id,
+      principal: { kind: "user", actor: tenant.owner },
+      session: { user: tenant.owner, login: "wl_login", expiresAt: LATER },
+    });
+    if (!("code" in r)) r.release();
+  };
+
+  it(
+    "no token: missing; an unknown one: invalid; one expired: expired, as a user session's; a current one: the owner's user principal",
+    async () => {
+      const s = await sessions();
+      expect(await viaWeb(undefined)).toEqual({ code: "unauthenticated", reason: "missing" });
+      expect(await viaWeb(newToken("session"))).toEqual({
+        code: "unauthenticated",
+        reason: "invalid",
+      });
+      expect(await viaWeb(s.web, LATER)).toEqual({ code: "unauthenticated", reason: "expired" });
+      await usable(s);
+    },
+    T,
+  );
+
+  it(
+    "the account disabled: account_disabled, as the user session; enabled again, usable",
+    async () => {
+      const s = await sessions();
+      await disableLocalUser(accounts, { name: OWNER_NAME });
+      try {
+        expect(await both(s)).toEqual([
+          { code: "unauthenticated", reason: "account_disabled" },
+          { code: "unauthenticated", reason: "account_disabled" },
+        ]);
+      } finally {
+        await enableLocalUser(accounts, { name: OWNER_NAME });
+      }
+      await usable(s);
+    },
+    T,
+  );
+
+  it(
+    "the tenant not active (its creation not finished): refused as the user session is",
+    async () => {
+      // Another user, whose tenant is registered and not yet active. A tenant once active does not
+      // go back, so there is no "active again" here.
+      const owner = `u_${"2".repeat(26)}` as UserId;
+      const id = `tn_${"2".repeat(26)}` as TenantEntry["id"];
+      await cp.registerTenant({
+        id,
+        owner,
+        ref: { kind: "postgres", cell: CELL, database: id.toLowerCase() },
+      });
+      await control.write((tx) =>
+        tx.query(
+          "INSERT INTO accounts (id, name, password_hash, state) VALUES ($1, 'second', 'x', 'active')",
+          [owner],
+        ),
+      );
+      const token = newToken("session");
+      await control.write((tx) =>
+        tx.query(
+          `INSERT INTO web_sessions (token_hash, user_id, login, name, code_hash, established_at, expires_at)
+             VALUES ($1, $2, 'wl_second', 'second', 'c-second', $3, $4)`,
+          [tokenHash(token), owner, NOW, LATER],
+        ),
+      );
+      const user = newToken("session");
+      await cp.putCredential({
+        hash: tokenHash(user),
+        kind: "session",
+        principal: owner,
+        tenant: id,
+        expiresAt: LATER,
+      });
+      const [viaUser, viaWebSession] = await both({ web: token, user });
+      expect(viaWebSession).toEqual(viaUser);
+      expect(viaWebSession).toEqual({ threw: "tenant_creating" });
+    },
+    T,
+  );
+
+  it(
+    "the user principal disabled (as after an import): invalid, as the user session; active again, usable",
+    async () => {
+      const s = await sessions();
+      const state = (v: string) =>
+        pool.use(tenant.id, (t) =>
+          t.store.write((tx) =>
+            tx.query("UPDATE principals SET state = $1 WHERE id = $2", [v, tenant.owner]),
+          ),
+        );
+      await state("disabled");
+      try {
+        expect(await both(s)).toEqual([
+          { code: "unauthenticated", reason: "invalid" },
+          { code: "unauthenticated", reason: "invalid" },
+        ]);
+      } finally {
+        await state("active");
+      }
+      await usable(s);
     },
     T,
   );

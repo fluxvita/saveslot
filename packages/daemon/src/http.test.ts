@@ -425,6 +425,23 @@ describe("HTTP's own", () => {
     expect([again.status, JSON.parse(again.body)["replayed"]]).toEqual([200, true]);
   });
 
+  it("a connection with saveslot.artifact is issued (09 §5.3): with the scopes asked for", async () => {
+    for (const scopes of [
+      ["saveslot.read", "saveslot.artifact"],
+      ["saveslot.read", "saveslot.write", "saveslot.artifact"],
+    ]) {
+      const r = await http({
+        method: "POST",
+        path: "/v1/connections",
+        token: session,
+        body: JSON.stringify({ name: `artifact-${scopes.length}`, scopes }),
+      });
+      const issued = JSON.parse(r.body) as { scopes: string[]; token: string };
+      expect([r.status, issued.scopes]).toEqual([200, scopes]);
+      expect(issued.token).toMatch(/^slt_/);
+    }
+  });
+
   it("an unknown route is 404 (route); a route of a later version is 501", async () => {
     const r = await http({ method: "GET", path: "/v1/nowhere", token: session });
     expect([r.status, err(r)["code"], err(r)["reason"]]).toEqual([404, "not_found", "route"]);

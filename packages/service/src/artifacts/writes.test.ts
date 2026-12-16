@@ -1,0 +1,1151 @@
+// The writes of Artifacts (04-contract §18 «Writes»; 12-artifacts/01-spec-format «Validation»,
+// 04-lifecycle): create, update, restore and delete on a local tenant, as the user session.
+// Fictional data.
+
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type StorageBackend, schemaDraft, write } from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { testBackend } from "../../../test-backend/src/index.fixture.ts";
+import { APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
+import type { ArtifactRegister } from "../artifact-register.ts";
+import { artifactRegisterFile, FileArtifactRegister } from "../artifact-register-file.ts";
+import type { ServedTenant } from "../callers.ts";
+import { ContractError } from "../contract-error.ts";
+import { CursorKeys } from "../cursor.ts";
+import { controlDir } from "../local-control-plane.ts";
+import { type HomeLock, initLocalHome } from "../local-init.ts";
+import {
+  closeLocalTenant,
+  type LocalTenant,
+  localUserContext,
+  openLocalTenant,
+} from "../local-tenant.ts";
+import { parseBaselines } from "./hashes.ts";
+import { CheckIntervals } from "./interval.ts";
+import { type ArtifactCall, artifactGet } from "./reads.ts";
+import {
+  ARTIFACTS_MAX,
+  artifactCreate,
+  artifactDelete,
+  artifactRestore,
+  artifactUpdate,
+  REVISIONS_KEPT,
+} from "./writes.ts";
+
+/** A transaction's statements, as the writes use them. */
+type AppTxLike = { query(sql: string, params?: unknown): Promise<unknown> };
+
+/** A result read loosely, as a caller of the contract does. */
+type Loose = ReturnType<typeof JSON.parse>;
+
+const T = 120_000;
+const NOW = "2026-12-12T17:30:00.000Z";
+const S = APP_SCHEMA;
+const root = mkdtempSync(join(tmpdir(), "saveslot-artifact-writes-"));
+const backend: StorageBackend = testBackend();
+const noLock: HomeLock = { acquire: async () => ({ release: async () => {} }) };
+
+let t: LocalTenant;
+let keys: CursorKeys;
+let register: FileArtifactRegister;
+let money: string;
+
+const SPEND = {
+  spec_version: 1,
+  title: "Spending",
+  queries: {
+    total: { sql: "SELECT sum(amount) AS total FROM spend" },
+    daily: { sql: "SELECT day, sum(amount) AS total FROM spend GROUP BY day ORDER BY day" },
+  },
+  blocks: [
+    { id: "kpis", type: "stats", query: "total", items: [{ label: "Spent", column: "total" }] },
+    { id: "trend", type: "chart", query: "daily", kind: "bar", x: "day", y: ["total"] },
+    { id: "say", type: "insight", body: "Spent {{total.total}}.", based_on: ["total"] },
+  ],
+};
+
+const served = (
+  o: { store?: LocalTenant["store"]; register?: ArtifactRegister } = {},
+): ServedTenant => ({
+  tenant: t.tenant,
+  store: o.store ?? t.store,
+  anchor: t.anchor,
+  connections: {} as never,
+  artifacts: {
+    mode: "local",
+    role: DEFAULT_APP_ROLE,
+    intervals: new CheckIntervals(),
+    register: o.register ?? register,
+  },
+});
+
+let tasks = 0;
+/** A call as the user session; each with a task of its own, so no two share a request key. */
+const call = (
+  params: Record<string, unknown>,
+  o: { task?: string; tenant?: ServedTenant; now?: string } = {},
+): ArtifactCall => ({
+  tenant: o.tenant ?? served(),
+  ctx: {
+    ...localUserContext(t, { now: o.now ?? NOW }),
+    task: o.task ?? `task-${++tasks}`,
+  },
+  principal: "user",
+  cursors: keys,
+  params,
+});
+
+const refusal = async (p: Promise<unknown>) => {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof ContractError) return { code: e.code, ...e.detail };
+    throw e;
+  }
+  return undefined;
+};
+
+const count = (table: string, where = "TRUE", params: unknown[] = []) =>
+  t.store.read((tx) =>
+    withAppStorage(tx, DEFAULT_APP_ROLE, async (a) =>
+      Number(
+        (
+          await a.query<{ n: string }>(
+            `SELECT count(*) AS n FROM ${S}.${table} WHERE ${where}`,
+            params as never,
+          )
+        ).rows[0]?.n,
+      ),
+    ),
+  );
+const storedSpec = (id: string, rev: number) =>
+  t.store.read((tx) =>
+    withAppStorage(
+      tx,
+      DEFAULT_APP_ROLE,
+      async (a) =>
+        (
+          await a.query<{ spec: string; baselines: unknown }>(
+            `SELECT spec, baselines FROM ${S}.artifact_revisions WHERE artifact_id = $1 AND rev = $2`,
+            [id, rev],
+          )
+        ).rows[0],
+    ),
+  );
+const origins = (id: string) =>
+  t.store.read(async (tx) => {
+    // Reads are buffered by the store: what has been kept so far, buffered or written.
+    const { readBufferOf } = await import("@fluxvita/saveslot-kernel");
+    const buffered = readBufferOf(t.store)
+      .entries()
+      .map((e) => e.origin);
+    const written = (
+      await tx.query<{ origin: unknown }>("SELECT origin FROM read_log WHERE origin IS NOT NULL")
+    ).rows.map((r) => r.origin);
+    return [...written, ...buffered].filter(
+      (o): o is { artifact: string; rev: number; trial?: true } =>
+        typeof o === "object" && o !== null && (o as { artifact?: unknown }).artifact === id,
+    );
+  });
+
+/** Every read origin kept so far, buffered or written. */
+const allOrigins = () =>
+  t.store.read(async (tx) => {
+    const { readBufferOf } = await import("@fluxvita/saveslot-kernel");
+    const buffered = readBufferOf(t.store)
+      .entries()
+      .map((e) => e.origin);
+    const written = (
+      await tx.query<{ origin: unknown }>("SELECT origin FROM read_log WHERE origin IS NOT NULL")
+    ).rows.map((r) => r.origin);
+    return [...written, ...buffered].filter(
+      (o): o is { artifact: string; rev: number; trial?: true } =>
+        typeof o === "object" && o !== null,
+    );
+  });
+
+const created = async (spec: unknown = SPEND): Promise<{ id: string; token: string }> => {
+  const r = (await artifactCreate(call({ slot: "money", spec }))) as Loose;
+  return { id: r.artifact.id, token: r.artifact.rev_token };
+};
+
+beforeAll(async () => {
+  const home = join(root, "home");
+  await initLocalHome({ home, backend, lock: noLock, now: NOW });
+  const r = await openLocalTenant({ home, backend, now: () => NOW });
+  if (!r.ok) throw new Error(r.failure);
+  t = r.tenant;
+  keys = await CursorKeys.open(home, NOW);
+  register = new FileArtifactRegister(artifactRegisterFile(controlDir(home)));
+  const ctx = () => localUserContext(t, { now: NOW });
+  money = (
+    (await schemaDraft(t.store, ctx(), {
+      document: {
+        slot: "money",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "spend",
+            kind: "base",
+            description: "one row per purchase",
+            time: { type: "none" },
+            fields: [
+              { name: "item", type: "text", required: true, description: "what" },
+              { name: "amount", type: "decimal", scale: 2, description: "how much" },
+              { name: "day", type: "date", description: "when" },
+            ],
+          },
+        ],
+      },
+    } as never)) as unknown as { slot_id: string }
+  ).slot_id;
+  await write(t.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "lunch" }],
+    ops: [
+      {
+        table: "spend",
+        intent: "insert",
+        set: { item: "lunch", amount: "12.50", day: "2026-12-10" },
+      },
+    ],
+  } as never);
+}, T);
+
+afterAll(async () => {
+  await closeLocalTenant(t).catch(() => {});
+  rmSync(root, { recursive: true, force: true });
+}, T);
+
+describe("artifact.create", () => {
+  it(
+    "revision 1, its summary, the warnings; the Spec serialized once; the trial's reads with rev 1",
+    async () => {
+      const r = (await artifactCreate(
+        call({
+          slot: "money",
+          spec: {
+            ...SPEND,
+            queries: { ...SPEND.queries, spare: { sql: "SELECT 1 AS x FROM spend" } },
+          },
+        }),
+      )) as Loose;
+      expect(r.rev).toBe(1);
+      expect(r.artifact).toMatchObject({
+        slot: money,
+        title: "Spending",
+        rev: 1,
+        rev_token: "1.0",
+        health: "ok",
+      });
+      expect(r.warnings).toEqual([{ code: "query_unused", path: "/queries/spare" }]);
+      const stored = await storedSpec(r.artifact.id, 1);
+      expect(Object.keys(JSON.parse(stored?.spec as string))).toEqual([
+        "spec_version",
+        "title",
+        "queries",
+        "blocks",
+      ]);
+      expect(await origins(r.artifact.id)).toContainEqual({
+        artifact: r.artifact.id,
+        rev: 1,
+        trial: true,
+      });
+      expect((await origins(r.artifact.id)).every((o) => o.rev === 1)).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "the text an HTTP body held is stored as it is, spacing and key order",
+    async () => {
+      const text = `{ "title": "Spending",  "spec_version": 1, "queries": {"total": {"sql": "SELECT sum(amount) AS total FROM spend"}},
+        "blocks": [{"type": "stats", "id": "kpis", "query": "total", "items": [{"column": "total", "label": "Spent"}]}] }`;
+      const r = (await artifactCreate(call({ slot: "money" }), { specText: text })) as Loose;
+      expect((await storedSpec(r.artifact.id, 1))?.spec).toBe(text);
+      const got = (await artifactGet(call({ artifact: r.artifact.id }))) as Loose;
+      expect(Object.keys(got.spec)).toEqual(["title", "spec_version", "queries", "blocks"]);
+    },
+    T,
+  );
+
+  it(
+    "each step's refusal: validation_failed (artifact) at its path, nothing stored; the trial's reads with rev 0",
+    async () => {
+      const before = await count("artifacts");
+      expect(
+        await refusal(artifactCreate(call({ slot: "money", spec: { ...SPEND, colour: "red" } }))),
+      ).toMatchObject({
+        code: "validation_failed",
+        reason: "artifact",
+        details: [{ path: "/colour", code: "unknown_key" }],
+      });
+      const bad = {
+        ...SPEND,
+        queries: { ...SPEND.queries, daily: { sql: "SELECT day FROM nowhere" } },
+      };
+      const r = (await refusal(artifactCreate(call({ slot: "money", spec: bad })))) as Loose;
+      expect(r).toMatchObject({ code: "validation_failed", reason: "artifact" });
+      expect(r.details).toEqual([
+        expect.objectContaining({
+          path: "/queries/daily/sql",
+          code: "query_failed",
+          sql_reason: "unknown_name",
+        }),
+      ]);
+      const missing = {
+        ...SPEND,
+        blocks: [{ ...SPEND.blocks[0], items: [{ label: "Spent", column: "sum" }] }],
+      };
+      expect(await refusal(artifactCreate(call({ slot: "money", spec: missing })))).toMatchObject({
+        code: "validation_failed",
+        details: [
+          expect.objectContaining({
+            path: "/blocks/0/items/0/column",
+            code: "binding_column_missing",
+          }),
+        ],
+      });
+      expect(await count("artifacts")).toBe(before);
+      // The refused trials left reads naming no revision (kept in the buffer, or written).
+      const trials = (await allOrigins()).filter((o) => o.rev === 0 && o.trial === true);
+      expect(trials.length).toBeGreaterThan(0);
+    },
+    T,
+  );
+
+  it(
+    "a slot not seen: not_found (slot); a note too long or with boundary marks",
+    async () => {
+      expect(await refusal(artifactCreate(call({ slot: "elsewhere", spec: SPEND })))).toMatchObject(
+        {
+          code: "not_found",
+          reason: "slot",
+        },
+      );
+      expect(
+        await refusal(artifactCreate(call({ slot: "money", spec: SPEND, note: "x".repeat(201) }))),
+      ).toMatchObject({
+        code: "invalid_argument",
+        param: "note",
+      });
+      expect(
+        await refusal(
+          artifactCreate(call({ slot: "money", spec: SPEND, note: "<untrusted-data-1>" })),
+        ),
+      ).toMatchObject({
+        code: "validation_failed",
+        details: [{ path: "/note", code: "untrusted_marker" }],
+      });
+    },
+    T,
+  );
+
+  it(
+    "the same request again: replayed, nothing made; an idempotency key reused for another: refused",
+    async () => {
+      const before = await count("artifacts");
+      const p = { slot: "money", spec: SPEND };
+      const first = (await artifactCreate(call(p, { task: "same" }))) as Loose;
+      const again = (await artifactCreate(call(p, { task: "same" }))) as Loose;
+      expect(again).toMatchObject({ rev: 1, replayed: true, artifact: { id: first.artifact.id } });
+      expect(again.warnings).toBeUndefined();
+      expect(await count("artifacts")).toBe(before + 1);
+      await artifactCreate(call({ ...p, idempotency_key: "k1" }));
+      expect(
+        await refusal(
+          artifactCreate(call({ ...p, spec: { ...SPEND, title: "Other" }, idempotency_key: "k1" })),
+        ),
+      ).toMatchObject({ code: "invalid_argument", reason: "idempotency_key_reuse" });
+    },
+    T,
+  );
+});
+
+describe("artifact.update and restore", () => {
+  it(
+    "a whole Spec on the current revision: revision 2; on an older token: artifact_outdated",
+    async () => {
+      const { id, token } = await created();
+      const r = (await artifactUpdate(
+        call({
+          artifact: id,
+          base_rev: token,
+          spec: { ...SPEND, title: "Renamed" },
+          note: "a new name",
+        }),
+      )) as Loose;
+      expect(r).toMatchObject({ rev: 2, artifact: { rev: 2, rev_token: "2.0", title: "Renamed" } });
+      expect(
+        await refusal(artifactUpdate(call({ artifact: id, base_rev: token, spec: SPEND }))),
+      ).toEqual({ code: "artifact_outdated", current_rev: 2, current_rev_token: "2.0" });
+      expect(await refusal(artifactUpdate(call({ artifact: id, base_rev: "2.0" })))).toMatchObject({
+        code: "invalid_argument",
+        reason: "mutually_exclusive",
+      });
+    },
+    T,
+  );
+
+  it(
+    "a patch: applied, serialized once; a test that fails: none of it applied",
+    async () => {
+      const { id, token } = await created();
+      expect(
+        await refusal(
+          artifactUpdate(
+            call({
+              artifact: id,
+              base_rev: token,
+              patch: [
+                { op: "test", path: "/blocks/0/id", value: "trend" },
+                { op: "replace", path: "/title", value: "Never" },
+              ],
+            }),
+          ),
+        ),
+      ).toMatchObject({
+        code: "validation_failed",
+        details: [{ path: "/patch/0", code: "patch_test_failed" }],
+      });
+      const r = (await artifactUpdate(
+        call({
+          artifact: id,
+          base_rev: token,
+          patch: [
+            { op: "test", path: "/blocks/0/id", value: "kpis" },
+            { op: "replace", path: "/title", value: "Patched" },
+          ],
+        }),
+      )) as Loose;
+      expect(r.artifact.title).toBe("Patched");
+      expect(JSON.parse((await storedSpec(id, 2))?.spec as string).title).toBe("Patched");
+    },
+    T,
+  );
+
+  it(
+    "restore: the old Spec as a new revision; a number past the current: not_found (revision)",
+    async () => {
+      const { id, token } = await created();
+      await artifactUpdate(
+        call({ artifact: id, base_rev: token, spec: { ...SPEND, title: "Second" } }),
+      );
+      const r = (await artifactRestore(
+        call({ artifact: id, base_rev: "2.0", to_rev: 1 }),
+      )) as Loose;
+      expect(r).toMatchObject({ rev: 3, artifact: { title: "Spending" } });
+      expect(
+        await refusal(artifactRestore(call({ artifact: id, base_rev: "3.0", to_rev: 9 }))),
+      ).toMatchObject({
+        code: "not_found",
+        reason: "revision",
+      });
+    },
+    T,
+  );
+
+  it(
+    "the latest 100 revisions kept",
+    async () => {
+      const { id } = await created();
+      // Revisions 2..100 put directly; the update makes 101, and revision 1 goes.
+      await t.store.write((tx) =>
+        withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+          for (let r = 2; r <= 100; r++)
+            await a.query(
+              `INSERT INTO ${S}.artifact_revisions SELECT artifact_id, $2, spec, baselines, principal, at, note FROM ${S}.artifact_revisions WHERE artifact_id = $1 AND rev = 1`,
+              [id, r],
+            );
+          await a.query(`UPDATE ${S}.artifacts SET rev = 100 WHERE id = $1`, [id]);
+        }),
+      );
+      await artifactUpdate(call({ artifact: id, base_rev: "100.0", spec: SPEND }));
+      // 04-lifecycle §1: the latest 100, written out (not the constant, which a test must pin).
+      expect(REVISIONS_KEPT).toBe(100);
+      expect(await count("artifact_revisions", "artifact_id = $1", [id])).toBe(100);
+      expect(await count("artifact_revisions", "artifact_id = $1 AND rev = 1", [id])).toBe(0);
+    },
+    T,
+  );
+
+  it(
+    "baselines: computed at creation; copied when neither the insight nor its queries changed; written_at moves with the block",
+    async () => {
+      const { id, token } = await created();
+      const first = parseBaselines((await storedSpec(id, 1))?.baselines)["say"];
+      expect(first).toMatchObject({ written_at: NOW });
+      expect(first?.hash).toBeDefined();
+      const LATER = "2026-12-13T08:00:00.000Z";
+      // Only a query the insight is not based on changed: the baseline copied.
+      await artifactUpdate(
+        call(
+          {
+            artifact: id,
+            base_rev: token,
+            spec: {
+              ...SPEND,
+              queries: {
+                ...SPEND.queries,
+                daily: { sql: "SELECT day, sum(amount) AS total FROM spend GROUP BY day" },
+              },
+            },
+          },
+          { now: LATER },
+        ),
+      );
+      expect(parseBaselines((await storedSpec(id, 2))?.baselines)["say"]).toEqual(first);
+      // The insight's own text changed: written now, hashed now.
+      await artifactUpdate(
+        call(
+          {
+            artifact: id,
+            base_rev: "2.0",
+            spec: {
+              ...SPEND,
+              blocks: [
+                SPEND.blocks[0],
+                SPEND.blocks[1],
+                { ...SPEND.blocks[2], body: "In all, {{total.total}}." },
+              ],
+            },
+          },
+          { now: LATER },
+        ),
+      );
+      expect(parseBaselines((await storedSpec(id, 3))?.baselines)["say"]).toMatchObject({
+        written_at: LATER,
+      });
+    },
+    T,
+  );
+});
+
+// A web session's writes keep to the display part (04-contract §18; 13-web-viewer/02-sessions §3).
+describe("a web session's update and restore", () => {
+  const asWeb = (params: Record<string, unknown>, task?: string): ArtifactCall => ({
+    ...call(params, task !== undefined ? { task } : {}),
+    web: true,
+  });
+  const changedQuery = {
+    ...SPEND,
+    queries: { ...SPEND.queries, total: { sql: "SELECT max(amount) AS total FROM spend" } },
+  };
+
+  it(
+    "the display part changed: a new revision; the query part, by a Spec, a patch or a restore: queries_need_agent, nothing written",
+    async () => {
+      const { id, token } = await created();
+      const shown = (await artifactUpdate(
+        asWeb({ artifact: id, base_rev: token, spec: { ...SPEND, title: "Shown" } }),
+      )) as Loose;
+      expect(shown.rev).toBe(2);
+      const refused = { code: "invalid_argument", reason: "queries_need_agent" };
+      expect(
+        await refusal(artifactUpdate(asWeb({ artifact: id, base_rev: "2.0", spec: changedQuery }))),
+      ).toMatchObject(refused);
+      expect(
+        await refusal(
+          artifactUpdate(
+            asWeb({
+              artifact: id,
+              base_rev: "2.0",
+              patch: [{ op: "replace", path: "/queries/total/sql", value: "SELECT 1 AS total" }],
+            }),
+          ),
+        ),
+      ).toMatchObject(refused);
+      // A revision with another query part, made by the user session; the web session cannot go
+      // back to the first.
+      await artifactUpdate(call({ artifact: id, base_rev: "2.0", spec: changedQuery }));
+      expect(
+        await refusal(artifactRestore(asWeb({ artifact: id, base_rev: "3.0", to_rev: 1 }))),
+      ).toMatchObject(refused);
+      // To one with the same query part: done.
+      expect(
+        ((await artifactRestore(asWeb({ artifact: id, base_rev: "3.0", to_rev: 3 }))) as Loose).rev,
+      ).toBe(4);
+      const got = (await artifactGet(call({ artifact: id }))) as Loose;
+      expect(got.revisions.map((r: Loose) => [r.rev, r.queries_same])).toEqual([
+        [4, true],
+        [3, true],
+        [2, false],
+        [1, false],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a change of the parameters alone is a change of the query part: by a Spec, a patch and a restore",
+    async () => {
+      const withParam = {
+        ...SPEND,
+        params: {
+          day: {
+            kind: "choice",
+            label: "Day",
+            value_type: "text",
+            options: [
+              { value: "all", label: "All" },
+              { value: "mon", label: "Monday" },
+            ],
+            default: "all",
+          },
+        },
+      };
+      const made = (await artifactCreate(call({ slot: "money", spec: withParam }))) as Loose;
+      const id = made.artifact.id as string;
+      const token = made.artifact.rev_token as string;
+      const otherDefault = {
+        ...withParam,
+        params: { day: { ...withParam.params.day, default: "mon" } },
+      };
+      const refused = { code: "invalid_argument", reason: "queries_need_agent" };
+      expect(
+        await refusal(artifactUpdate(asWeb({ artifact: id, base_rev: token, spec: otherDefault }))),
+      ).toMatchObject(refused);
+      expect(
+        await refusal(
+          artifactUpdate(
+            asWeb({
+              artifact: id,
+              base_rev: token,
+              patch: [{ op: "replace", path: "/params/day/default", value: "mon" }],
+            }),
+          ),
+        ),
+      ).toMatchObject(refused);
+      // The user session changes it; the web session cannot restore the first.
+      await artifactUpdate(call({ artifact: id, base_rev: token, spec: otherDefault }));
+      expect(
+        await refusal(artifactRestore(asWeb({ artifact: id, base_rev: "2.0", to_rev: 1 }))),
+      ).toMatchObject(refused);
+    },
+    T,
+  );
+
+  it(
+    "checked before the request key is looked up: a user session's update under a key, sent again by a web session, is refused, not replayed",
+    async () => {
+      const { id, token } = await created();
+      const params = {
+        artifact: id,
+        base_rev: token,
+        spec: changedQuery,
+        idempotency_key: "k-web",
+      };
+      const first = (await artifactUpdate(call(params, { task: "same-task" }))) as Loose;
+      expect(first.rev).toBe(2);
+      expect(await refusal(artifactUpdate(asWeb(params, "same-task")))).toMatchObject({
+        code: "invalid_argument",
+        reason: "queries_need_agent",
+      });
+      // The user session's own resend: replayed.
+      expect(((await artifactUpdate(call(params, { task: "same-task" }))) as Loose).replayed).toBe(
+        true,
+      );
+    },
+    T,
+  );
+});
+
+describe("the tenant's 200", () => {
+  it(
+    "a creation past the limit: invalid_argument, too_many_artifacts",
+    async () => {
+      const have = await count("artifacts");
+      await t.store.write((tx) =>
+        withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+          for (let i = have; i < ARTIFACTS_MAX; i++)
+            await a.query(`INSERT INTO ${S}.artifacts VALUES ($1, $2, 1, 'u', $3, 'u', $3, 'ok')`, [
+              `ar_${String(i).padStart(16, "0")}`,
+              money,
+              NOW,
+            ]);
+        }),
+      );
+      expect(await refusal(artifactCreate(call({ slot: "money", spec: SPEND })))).toMatchObject({
+        code: "invalid_argument",
+        reason: "too_many_artifacts",
+      });
+      await t.store.write((tx) =>
+        withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+          a.query(`DELETE FROM ${S}.artifacts WHERE id LIKE 'ar_0%'`),
+        ),
+      );
+    },
+    T,
+  );
+});
+
+describe("artifact.delete", () => {
+  it(
+    "deleted with its revisions, registered deleted; replayed without text; an older token refused",
+    async () => {
+      const { id, token } = await created();
+      await artifactUpdate(call({ artifact: id, base_rev: token, spec: SPEND }));
+      expect(await refusal(artifactDelete(call({ artifact: id, base_rev: token })))).toMatchObject({
+        code: "artifact_outdated",
+      });
+      const p = { artifact: id, base_rev: "2.0" };
+      const r = (await artifactDelete(call(p, { task: "del" }))) as Loose;
+      expect(r).toMatchObject({ artifact: { id, rev: 2, title: "Spending" }, revisions: 2 });
+      expect(await count("artifacts", "id = $1", [id])).toBe(0);
+      expect(await count("artifact_revisions", "artifact_id = $1", [id])).toBe(0);
+      expect((await register.read(t.tenant)).entries).toContainEqual({
+        artifact: id,
+        at: NOW,
+        attempt: expect.stringMatching(/^[0-9A-Z]{16}$/),
+        state: "deleted",
+      });
+      expect(await artifactDelete(call(p, { task: "del" }))).toEqual({
+        artifact: { id, rev: 2, rev_token: "2.0" },
+        revisions: 2,
+        replayed: true,
+      });
+    },
+    T,
+  );
+
+  it(
+    "a transaction that does not commit: the intent taken back",
+    async () => {
+      const { id, token } = await created();
+      const failing = new Proxy(t.store, {
+        get(target, k) {
+          if (k === "write") return async () => Promise.reject(new Error("the disk is full"));
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      await expect(
+        artifactDelete(
+          call({ artifact: id, base_rev: token }, { tenant: served({ store: failing }) }),
+        ),
+      ).rejects.toThrow("the disk is full");
+      expect((await register.read(t.tenant)).entries.some((e) => e.artifact === id)).toBe(false);
+      expect(await count("artifacts", "id = $1", [id])).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "a creation retried after its Artifact was deleted: replayed as the reference, nothing made again",
+    async () => {
+      const before = await count("artifacts");
+      const p = { slot: "money", spec: SPEND };
+      const first = (await artifactCreate(call(p, { task: "made-then-gone" }))) as Loose;
+      await artifactDelete(call({ artifact: first.artifact.id, base_rev: "1.0" }));
+      expect(await artifactCreate(call(p, { task: "made-then-gone" }))).toEqual({
+        artifact: { id: first.artifact.id, rev: 1, rev_token: "1.0" },
+        rev: 1,
+        replayed: true,
+      });
+      expect(await count("artifacts")).toBe(before);
+    },
+    T,
+  );
+});
+
+describe("artifact.delete: the register and the row's lock", () => {
+  /** `t.store`, its write transactions run on a transaction whose statements `wrap` may change. */
+  const storeWith = (wrap: (tx: AppTxLike) => AppTxLike, after?: () => void) =>
+    new Proxy(t.store, {
+      get(target, k) {
+        if (k === "write")
+          return async <R>(fn: (tx: AppTxLike) => Promise<R>) => {
+            const r = await target.write((tx) => fn(wrap(tx as unknown as AppTxLike)));
+            after?.();
+            return r;
+          };
+        const v = Reflect.get(target, k);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+  const entryOf = async (id: string) =>
+    (await register.read(t.tenant)).entries.find((e) => e.artifact === id);
+
+  it(
+    "a failure in the transaction after the intent: the intent taken back, nothing deleted",
+    async () => {
+      const { id, token } = await created();
+      const failing = storeWith((tx) => ({
+        query: (sql: string, params?: unknown) => {
+          if (sql.includes("artifact_requests VALUES"))
+            return Promise.reject(new Error("PROBE the disk is full"));
+          return tx.query(sql, params);
+        },
+      }));
+      await expect(
+        artifactDelete(
+          call({ artifact: id, base_rev: token }, { tenant: served({ store: failing as never }) }),
+        ),
+      ).rejects.toThrow("PROBE the disk is full");
+      expect(await entryOf(id)).toBeUndefined();
+      expect(await count("artifacts", "id = $1", [id])).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "a definite failure after the transaction's work (rolled back): the intent taken back first, then the error",
+    async () => {
+      const { id, token } = await created();
+      // The work done, then the transaction fails as a serialization failure at COMMIT would.
+      const rolledBack = new Proxy(t.store, {
+        get(target, k) {
+          if (k === "write")
+            return async <R>(fn: (tx: AppTxLike) => Promise<R>) =>
+              target.write(async (tx) => {
+                await fn(tx as unknown as AppTxLike);
+                throw Object.assign(new Error("PROBE rolled back"), { code: "transaction_failed" });
+              });
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      await expect(
+        artifactDelete(
+          call(
+            { artifact: id, base_rev: token },
+            { tenant: served({ store: rolledBack as never }) },
+          ),
+        ),
+      ).rejects.toThrow("PROBE rolled back");
+      expect(await entryOf(id)).toBeUndefined();
+      expect(await count("artifacts", "id = $1", [id])).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "two attempts in the same millisecond: the first's withdrawal leaves the second's intent alone",
+    async () => {
+      const { id, token } = await created();
+      const SAME = "2026-12-12T17:31:00.000Z";
+      // The second attempt stops between its commit and ④: its intent is all the register has.
+      const stops: ArtifactRegister = {
+        read: (x) => register.read(x),
+        put: (x, e) => register.put(x, e),
+        remove: (x, a) => register.remove(x, a),
+        setRedeletedUpTo: (x, n) => register.setRedeletedUpTo(x, n),
+        correct: async (x, w, to) => {
+          if (to === "deleted") throw new Error("PROBE stopped before ④");
+          return register.correct(x, w, to);
+        },
+      };
+      // The first fails after its intent; its withdrawal lands after the second wrote its own.
+      let second: Promise<unknown> | undefined;
+      const late: ArtifactRegister = {
+        read: (x) => register.read(x),
+        put: (x, e) => register.put(x, e),
+        remove: (x, a) => register.remove(x, a),
+        setRedeletedUpTo: (x, n) => register.setRedeletedUpTo(x, n),
+        correct: async (x, w, to) => {
+          if (to === undefined) {
+            second = artifactDelete(
+              call(
+                { artifact: id, base_rev: token },
+                { now: SAME, tenant: served({ register: stops }) },
+              ),
+            ).catch((e: Error) => e.message);
+            await second;
+          }
+          return register.correct(x, w, to);
+        },
+      };
+      const failing = new Proxy(t.store, {
+        get(target, k) {
+          if (k === "write")
+            return async <R>(fn: (tx: AppTxLike) => Promise<R>) =>
+              target.write(async (tx) => {
+                await fn(tx as unknown as AppTxLike);
+                throw Object.assign(new Error("PROBE first rolled back"), {
+                  code: "transaction_failed",
+                });
+              });
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      await expect(
+        artifactDelete(
+          call(
+            { artifact: id, base_rev: token },
+            { now: SAME, tenant: served({ store: failing as never, register: late }) },
+          ),
+        ),
+      ).rejects.toThrow("PROBE first rolled back");
+      expect(await second).toBe("PROBE stopped before ④");
+      // The second committed: no Artifact, and the register still holds its intent.
+      expect(await count("artifacts", "id = $1", [id])).toBe(0);
+      expect(await entryOf(id)).toMatchObject({ at: SAME, state: "intent" });
+    },
+    T,
+  );
+
+  it(
+    "a commit whose outcome is not known: the intent kept, for the next opening to judge",
+    async () => {
+      const { id, token } = await created();
+      const unknown = new Proxy(t.store, {
+        get(target, k) {
+          if (k === "write")
+            return async <R>(fn: (tx: AppTxLike) => Promise<R>) => {
+              await target.write((tx) => fn(tx as unknown as AppTxLike));
+              throw Object.assign(new Error("PROBE commit unknown"), { code: "commit_unknown" });
+            };
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      await expect(
+        artifactDelete(
+          call({ artifact: id, base_rev: token }, { tenant: served({ store: unknown as never }) }),
+        ),
+      ).rejects.toThrow("PROBE commit unknown");
+      expect(await entryOf(id)).toMatchObject({ state: "intent" });
+      expect(await count("artifacts", "id = $1", [id])).toBe(0);
+    },
+    T,
+  );
+
+  it(
+    "an update committed between the deletion's first check and its transaction: artifact_outdated, nothing deleted, no entry",
+    async () => {
+      const { id, token } = await created();
+      let once = false;
+      // The update commits just before the deletion's transaction begins.
+      const racing = new Proxy(t.store, {
+        get(target, k) {
+          if (k === "write")
+            return async <R>(fn: (tx: AppTxLike) => Promise<R>) => {
+              if (!once) {
+                once = true;
+                await artifactUpdate(call({ artifact: id, base_rev: token, spec: SPEND }));
+              }
+              return target.write((tx) => fn(tx as unknown as AppTxLike));
+            };
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      // The intent comes only after the lock and the check under it (04-lifecycle §2 ① ②): a
+      // deletion refused there writes none, so it can never overwrite another's.
+      const puts: string[] = [];
+      const spy: ArtifactRegister = {
+        ...register,
+        read: (x) => register.read(x),
+        remove: (x, a) => register.remove(x, a),
+        correct: (x, w, to) => register.correct(x, w, to),
+        setRedeletedUpTo: (x, n) => register.setRedeletedUpTo(x, n),
+        put: (x, e) => {
+          puts.push(e.state);
+          return register.put(x, e);
+        },
+      };
+      expect(
+        await refusal(
+          artifactDelete(
+            call(
+              { artifact: id, base_rev: token },
+              { tenant: served({ store: racing as never, register: spy }) },
+            ),
+          ),
+        ),
+      ).toMatchObject({ code: "artifact_outdated", current_rev: 2 });
+      expect(puts).toEqual([]);
+      expect(await count("artifact_revisions", "artifact_id = $1", [id])).toBe(2);
+      expect(await entryOf(id)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "committed, its entry found changed by another (correct gives false): the register says deleted all the same",
+    async () => {
+      const { id, token } = await created();
+      const unaware: ArtifactRegister = {
+        read: (x) => register.read(x),
+        put: (x, e) => register.put(x, e),
+        remove: (x, a) => register.remove(x, a),
+        setRedeletedUpTo: (x, n) => register.setRedeletedUpTo(x, n),
+        // As a correction that found another entry in its place: nothing done.
+        correct: async (x, w, to) => (to === "deleted" ? false : register.correct(x, w, to)),
+      };
+      await artifactDelete(
+        call({ artifact: id, base_rev: token }, { tenant: served({ register: unaware }) }),
+      );
+      expect(await entryOf(id)).toMatchObject({ state: "deleted" });
+    },
+    T,
+  );
+
+  it.each([
+    ["two deletions of one Artifact", false],
+    ["the same deletion sent again while the first is under way", true],
+  ])(
+    "%s at once: deleted once, and the register says deleted",
+    async (_n, same) => {
+      for (let round = 0; round < 5; round++) {
+        const { id, token } = await created();
+        const task = `twice-${round}`;
+        const results = await Promise.allSettled([
+          artifactDelete(
+            call({ artifact: id, base_rev: token }, { now: "2026-12-12T17:30:01.000Z", task }),
+          ),
+          artifactDelete(
+            call(
+              { artifact: id, base_rev: token },
+              same
+                ? { now: "2026-12-12T17:30:01.000Z", task }
+                : { now: "2026-12-12T17:30:02.000Z" },
+            ),
+          ),
+        ]);
+        const made = results.filter(
+          (r) => r.status === "fulfilled" && (r.value as Loose).replayed !== true,
+        );
+        expect(made).toHaveLength(1);
+        for (const r of results)
+          if (r.status === "rejected")
+            expect(["not_found", "artifact_outdated"]).toContain((r.reason as ContractError).code);
+        expect(await count("artifacts", "id = $1", [id])).toBe(0);
+        expect(await entryOf(id)).toMatchObject({ state: "deleted" });
+      }
+    },
+    T,
+  );
+});
+
+describe("at the same time", () => {
+  it(
+    "two changes on the same revision: one made, the other artifact_outdated",
+    async () => {
+      const { id, token } = await created();
+      const results = await Promise.allSettled([
+        artifactUpdate(call({ artifact: id, base_rev: token, spec: { ...SPEND, title: "One" } })),
+        artifactUpdate(call({ artifact: id, base_rev: token, spec: { ...SPEND, title: "Two" } })),
+      ]);
+      const made = results.filter((r) => r.status === "fulfilled");
+      const refused = results.filter(
+        (r) => r.status === "rejected" && (r.reason as ContractError).code === "artifact_outdated",
+      );
+      expect([made.length, refused.length]).toEqual([1, 1]);
+      expect(await count("artifact_revisions", "artifact_id = $1", [id])).toBe(2);
+    },
+    T,
+  );
+
+  it(
+    "the same creation twice at once: one Artifact, the other a replay of it",
+    async () => {
+      const before = await count("artifacts");
+      const p = { slot: "money", spec: SPEND };
+      const [a, b] = (await Promise.all([
+        artifactCreate(call(p, { task: "twice" })),
+        artifactCreate(call(p, { task: "twice" })),
+      ])) as Loose[];
+      expect(a.artifact.id).toBe(b.artifact.id);
+      expect([a.replayed, b.replayed].filter((x) => x === true)).toHaveLength(1);
+      expect(await count("artifacts")).toBe(before + 1);
+    },
+    T,
+  );
+});
+
+describe("idempotency: the two windows, the key kept as its hash", () => {
+  const T0 = "2026-12-12T18:00:00.000Z";
+  const at = (ms: number) => new Date(Date.parse(T0) + ms).toISOString();
+  /** A call with the deployment's windows: 10 minutes for a request key, 24 hours for a given key. */
+  const windowed = (params: Record<string, unknown>, now: string, task: string): ArtifactCall => ({
+    ...call(params, { now, task }),
+    ctx: {
+      ...localUserContext(t, {
+        now,
+        windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+      }),
+      task,
+    },
+  });
+  const MIN = 60_000;
+
+  it(
+    "a request key: replayed until 10 minutes have passed, a new creation from then on",
+    async () => {
+      const p = { slot: "money", spec: SPEND };
+      const first = (await artifactCreate(windowed(p, T0, "win-r"))) as Loose;
+      const inside = (await artifactCreate(windowed(p, at(10 * MIN - 1), "win-r"))) as Loose;
+      expect(inside).toMatchObject({ replayed: true, artifact: { id: first.artifact.id } });
+      const after = (await artifactCreate(windowed(p, at(10 * MIN), "win-r"))) as Loose;
+      expect(after.replayed).toBeUndefined();
+      expect(after.artifact.id).not.toBe(first.artifact.id);
+    },
+    T,
+  );
+
+  it(
+    "a given key: replayed until 24 hours have passed; kept as `k:` and its SHA-256, never as given",
+    async () => {
+      const key = "spending-board-for-december";
+      const p = { slot: "money", spec: SPEND, idempotency_key: key };
+      const first = (await artifactCreate(windowed(p, T0, "win-k1"))) as Loose;
+      // Another task, the same key: the key decides.
+      const inside = (await artifactCreate(windowed(p, at(24 * 60 * MIN - 1), "win-k2"))) as Loose;
+      expect(inside).toMatchObject({ replayed: true, artifact: { id: first.artifact.id } });
+      const after = (await artifactCreate(windowed(p, at(24 * 60 * MIN), "win-k3"))) as Loose;
+      expect(after.artifact.id).not.toBe(first.artifact.id);
+      const hashed = `k:${createHash("sha256").update(key, "utf8").digest("hex")}`;
+      // The expired record gave way to the new one under the same key (one per caller and key).
+      expect(await count("artifact_requests", "request_key = $1", [hashed])).toBe(1);
+      expect(await count("artifact_requests", "request_key LIKE $1", [`%${key}%`])).toBe(0);
+    },
+    T,
+  );
+});
+
+describe("the trial run's reads never change the answer", () => {
+  /** `t.store` writing reads at once, every such write failing. */
+  const failingReads = () =>
+    new Proxy(t.store, {
+      get(target, k) {
+        if (k === "recordReads") return async () => Promise.reject(new Error("PROBE reads"));
+        const v = Reflect.get(target, k);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+
+  it(
+    "kept after the commit, failing: the save is made and answered as made; logged",
+    async () => {
+      const warned: string[] = [];
+      const c = call({ slot: "money", spec: SPEND }, { tenant: served({ store: failingReads() }) });
+      const r = (await artifactCreate({ ...c, warn: (e) => warned.push(e) })) as Loose;
+      expect(r).toMatchObject({ rev: 1, artifact: { title: "Spending" } });
+      expect(warned).toContain("trial_read_not_kept");
+    },
+    T,
+  );
+
+  it(
+    "kept with 0 on a refusal, failing: the refusal is the answer, not the failure",
+    async () => {
+      const bad = {
+        ...SPEND,
+        blocks: [{ ...SPEND.blocks[0], items: [{ label: "Spent", column: "sum" }] }],
+      };
+      const warned: string[] = [];
+      const c = call({ slot: "money", spec: bad }, { tenant: served({ store: failingReads() }) });
+      expect(await refusal(artifactCreate({ ...c, warn: (e) => warned.push(e) }))).toMatchObject({
+        code: "validation_failed",
+      });
+      expect(warned).toContain("trial_read_not_kept");
+    },
+    T,
+  );
+});

@@ -78,6 +78,10 @@ const deps = {
           }
         : undefined;
     },
+    endLoginById: async () => {},
+    inLogin: async () => {
+      throw new Error("not used here");
+    },
     issueUserSession: async () => SESSION_TOKEN,
   },
 } as unknown as OAuthDeps;
@@ -96,6 +100,10 @@ beforeAll(async () => {
         endLogin: async () => [],
         paths: new Set<string>(),
         handle: async () => undefined,
+        endLoginById: async () => {},
+        inLogin: async () => {
+          throw new Error("not used here");
+        },
         issueUserSession: async () => {
           throw new Error("the page issues no session");
         },
@@ -141,14 +149,20 @@ async function refused(r: Response, status: number, error: string) {
 }
 
 describe("metadata", () => {
-  it("protected resource (RFC 9728): the external address, the issuer, the four scopes", async () => {
+  it("protected resource (RFC 9728): the external address, the issuer, the five scopes", async () => {
     const r = await fetch(`${base}${OAUTH_PATHS.protectedResource}`);
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("application/json");
     expect(await r.json()).toEqual({
       resource: EXT,
       authorization_servers: [EXT],
-      scopes_supported: ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"],
+      scopes_supported: [
+        "saveslot.read",
+        "saveslot.write",
+        "saveslot.schema",
+        "saveslot.delete",
+        "saveslot.artifact",
+      ],
       bearer_methods_supported: ["header"],
     });
   });
@@ -176,7 +190,13 @@ describe("metadata", () => {
       ],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"],
+      scopes_supported: [
+        "saveslot.read",
+        "saveslot.write",
+        "saveslot.schema",
+        "saveslot.delete",
+        "saveslot.artifact",
+      ],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
     });
@@ -320,7 +340,7 @@ describe("token endpoint", () => {
         access_token: SESSION_TOKEN,
         token_type: "Bearer",
         expires_in: 900,
-        scope: "saveslot.read saveslot.write saveslot.schema saveslot.delete",
+        scope: "saveslot.read saveslot.write saveslot.schema saveslot.delete saveslot.artifact",
       });
       expect(sources).toEqual(["127.0.0.1"]);
       await refused(

@@ -264,9 +264,17 @@ export function rangeChangeLines(
 }
 
 /** `saveslot slot remove`: the slot removed, by name and ID. */
-export function slotRemovedLines(r: { name: unknown; slot_id: unknown }): Line[] {
+export function slotRemovedLines(r: {
+  name: unknown;
+  slot_id: unknown;
+  affected_artifacts?: readonly { id: unknown; title: unknown }[];
+}): Line[] {
+  const kept = r.affected_artifacts ?? [];
   return [
     t`${untrusted(String(r.name))} (${id(String(r.slot_id))}) ${words(TEXTS.slotRemovedNow)}`,
+    // The Artifacts that reference it (06 §4 `slot remove`; 12-artifacts/04-lifecycle §3).
+    ...(kept.length > 0 ? [t`${words(TEXTS.slotRemovedArtifactsKept)}`] : []),
+    ...kept.map((a) => t`  ${id(String(a.id))} ${untrusted(String(a.title))}`),
   ];
 }
 

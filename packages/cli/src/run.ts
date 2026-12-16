@@ -17,6 +17,8 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   ALL_TOOLS,
+  type ArtifactPatchOp,
+  type ArtifactSpec,
   type AsOfResult,
   AUTO_APPLY_CLASSES,
   addProfile,
@@ -30,6 +32,7 @@ import {
   createClient,
   ITEM_STATUSES,
   ITEM_TYPES,
+  JsonText,
   type PendingDetailResult,
   PROFILE_NAME,
   profileServer,
@@ -44,6 +47,7 @@ import {
   type WriteToolName,
   writeToolCall,
 } from "@fluxvita/saveslot-client";
+import { openWithPlatform } from "./browser.ts";
 import {
   APPLIES,
   addCommand,
@@ -144,6 +148,7 @@ import { hostText, type Static, TEXTS } from "./texts.ts";
 
 /** The options some commands have; any other command given one is a usage error. */
 const OWN_OPTIONS = {
+  print: { type: "boolean" },
   template: { type: "string", multiple: true },
   file: { type: "string" },
   timezone: { type: "string" },
@@ -181,6 +186,11 @@ const OWN_OPTIONS = {
   lang: { type: "string" },
   host: { type: "string", multiple: true },
   param: { type: "string", multiple: true },
+  rev: { type: "string" },
+  eval: { type: "boolean" },
+  id: { type: "string" },
+  "base-rev": { type: "string" },
+  patch: { type: "string" },
   "max-rows": { type: "string" },
   at: { type: "string" },
   output: { type: "string", short: "o" },
@@ -194,6 +204,7 @@ const OWN_OPTIONS = {
   allow: { type: "string", multiple: true },
   deny: { type: "string", multiple: true },
   "undo-revoke-others": { type: "string" },
+  "schema-changes": { type: "string" },
   add: { type: "string", multiple: true },
   remove: { type: "string", multiple: true },
   all: { type: "boolean" },
@@ -233,6 +244,16 @@ import {
 } from "./login.ts";
 import { signOut } from "./logout.ts";
 import { allConnections, allSlots, everyPage } from "./pages.ts";
+import {
+  artifactBlocks,
+  artifactDeleted,
+  artifactDeletePreview,
+  artifactGot,
+  artifactHealth,
+  artifactList,
+  artifactsReferencing,
+  artifactWritten,
+} from "./render/artifacts.ts";
 import { type SetupServices, STOP_SIGNALS, type StopSignal, setup } from "./setup.ts";
 import { jsonText } from "./untrusted.ts";
 import { Failed, NotDone, UsageError } from "./usage.ts";
@@ -271,6 +292,8 @@ export interface CliIO {
   readonly hostname?: string;
   /** Tests only: how `setup` hears of SIGINT and SIGTERM (the process's own otherwise). */
   readonly watchSignals?: (on: (signal: StopSignal) => void) => () => void;
+  /** Tests only: stands in for the browser `open` shows the viewer in (./browser.ts otherwise). */
+  readonly openBrowser?: (url: string) => Promise<boolean>;
   /** Tests only: `login`'s stand-ins for the browser, the clock and the waits (./login.ts). */
   readonly signInTesting?: SignInTesting;
   /** Tests only: stdin's whole text, for `--args -` (process.stdin otherwise). */
@@ -1016,8 +1039,19 @@ async function slotRemoveCommand(
   if (!ownFlag(o, "yes")) {
     if (io.stdinIsTTY !== true || io.ask === undefined)
       throw new NotDone(TEXTS.slotRemoveNoTerminal);
+    // The Artifacts that reference it, shown before the question (06 §4 `slot remove`): they are
+    // kept, their health becoming source_removed.
+    const refs = await everyPage(async (cursor) => {
+      const r = await c.artifacts.list({
+        slot: found.slot_id,
+        limit: 100,
+        ...(cursor !== undefined ? { cursor } : {}),
+      });
+      return { items: r.artifacts, next: r.next_cursor };
+    });
     const prompt = render(
       [
+        ...artifactsReferencing([words(TEXTS.slotRemoveArtifactsWillKeep)], refs),
         t`${words(TEXTS.slotRemoveAsk)} ${untrusted(String(found.slot))} (${id(found.slot_id)})? [y/N] `,
       ],
       boundaryFor(io.stderrIsTTY, o.tags, env),
@@ -1030,12 +1064,15 @@ async function slotRemoveCommand(
 }
 
 /**
- * `saveslot policy set <slot> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply>`
+ * `saveslot policy set <slot> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply>
+ * --schema-changes <user-confirms|apply>`
  * (06 §4.3; 04-contract §17 `policy.set`): the slot found among the slots there are, by ID first, by
  * name when no slot has that ID; the policy after the change worked out from the policy as it is,
  * the changes shown with the slot's name and ID and confirmed, then sent by the slot's name, as
  * `policy.set` takes only a name. The request carries only the keys given: `auto_apply` when a class
- * is given, `undo_revoke_others` when that option is. No change: said, nothing sent, exit 0.
+ * is given, `undo_revoke_others` when that option is, `user_session_only` when `--schema-changes` is
+ * (`user-confirms`: a schema change's `confirm`, the one entry it takes; `apply`: none). No change:
+ * said, nothing sent, exit 0.
  */
 async function policySetCommand(
   o: Options,
@@ -1047,10 +1084,11 @@ async function policySetCommand(
   const allow = ownList(o, "allow");
   const deny = ownList(o, "deny");
   const others = ownString(o, "undo-revoke-others");
+  const schema = ownString(o, "schema-changes");
   if (
     which === undefined ||
     extra.length > 0 ||
-    (allow.length + deny.length === 0 && others === undefined)
+    (allow.length + deny.length === 0 && others === undefined && schema === undefined)
   )
     throw new UsageError(TEXTS.policySetArgs);
   const known: readonly string[] = AUTO_APPLY_CLASSES;
@@ -1067,6 +1105,15 @@ async function policySetCommand(
           ? "apply"
           : null;
   if (wantOthers === null) throw new UsageError(TEXTS.policySetUnknownOthers);
+  const wantSchema =
+    schema === undefined
+      ? undefined
+      : schema === "user-confirms"
+        ? "user_confirms"
+        : schema === "apply"
+          ? "apply"
+          : null;
+  if (wantSchema === null) throw new UsageError(TEXTS.policySetUnknownSchema);
   const c = await client();
   const all = await allSlots(c);
   // By ID first; by name only when no ID is it (names are unique among the slots there are, and a
@@ -1087,7 +1134,14 @@ async function policySetCommand(
   // A server that gives no key is at `apply` (09 §5.4).
   const othersNow = current.undo_revoke_others ?? "apply";
   const othersChange = wantOthers !== undefined && wantOthers !== othersNow;
-  if (changed.length === 0 && !othersChange)
+  // A server that gives no `user_session_only` holds none.
+  const schemaNow = (current.user_session_only ?? []).some(
+    (e) => e.type === "schema_change" && e.decision === "confirm",
+  )
+    ? "user_confirms"
+    : "apply";
+  const schemaChange = wantSchema !== undefined && wantSchema !== schemaNow;
+  if (changed.length === 0 && !othersChange && !schemaChange)
     return { json: current, lines: [t`${words(TEXTS.policySetNoChange)}`] };
   if (!ownFlag(o, "yes")) {
     if (io.stdinIsTTY !== true || io.ask === undefined)
@@ -1095,6 +1149,8 @@ async function policySetCommand(
     const boundary = boundaryFor(io.stderrIsTTY, o.tags, env);
     const says = (v: string) =>
       v === "user_confirms" ? TEXTS.policySetOthersUser : TEXTS.policySetOthersApply;
+    const schemaSays = (v: string) =>
+      v === "user_confirms" ? TEXTS.policySetSchemaUser : TEXTS.policySetSchemaApply;
     const prompt = render(
       [
         ...changed.map(
@@ -1109,6 +1165,14 @@ async function policySetCommand(
                 : []),
             ]
           : []),
+        ...(schemaChange
+          ? [
+              t`  ${words(TEXTS.policySetSchema)}: ${words(schemaSays(schemaNow))} → ${words(schemaSays(wantSchema as string))}`,
+              ...(wantSchema === "user_confirms"
+                ? TEXTS.policySetSchemaBounds.map((l) => t`    ${words(l)}`)
+                : []),
+            ]
+          : []),
         t`${words(TEXTS.policySetAsk)} ${untrusted(String(found.slot))} (${id(found.slot_id)})? [y/N] `,
       ],
       boundary,
@@ -1120,6 +1184,14 @@ async function policySetCommand(
     slot: found.slot,
     ...(allow.length + deny.length > 0 ? { auto_apply: next as typeof current.auto_apply } : {}),
     ...(wantOthers !== undefined ? { undo_revoke_others: wantOthers } : {}),
+    ...(wantSchema !== undefined
+      ? {
+          user_session_only:
+            wantSchema === "user_confirms"
+              ? [{ type: "schema_change", decision: "confirm" } as const]
+              : [],
+        }
+      : {}),
   });
   return { json: r, lines: policyShown(r) };
 }
@@ -1127,6 +1199,22 @@ async function policySetCommand(
 const CLASS_SET: ReadonlySet<string> = new Set<string>(AUTO_APPLY_CLASSES);
 
 const socketOf = (o: Options) => join(o.home, "run", "saveslot.sock");
+
+/**
+ * The clients made for the local service, by its socket: an Artifact has no link there, and the
+ * command line writes `saveslot open /artifacts/{id}` in its place (13-web-viewer/01-origins §2).
+ */
+const LOCAL_CLIENTS = new WeakSet<Client>();
+
+/** A client of the local service, on its socket, known as one (`LOCAL_CLIENTS`). */
+function localClient(o: Options, token: string): Client {
+  const c = createClient({ socketPath: socketOf(o), token });
+  LOCAL_CLIENTS.add(c);
+  return c;
+}
+
+/** How an Artifact's place to open it is written for the client `c`. */
+const placeOf = (c: Client) => ({ local: LOCAL_CLIENTS.has(c) });
 
 /**
  * SIGINT, SIGTERM, SIGHUP (the terminal closed) and SIGQUIT to `on` while `setup` runs, in place of
@@ -1281,6 +1369,232 @@ async function loginCommand(
     json: { profile: p.profile, server: p.server, mode: r.mode, credentials: file },
     lines,
   };
+}
+
+/**
+ * The Spec in `file` for `artifact create` and `update` (06 §4): a Spec's JSON goes as it is
+ * written, the service storing that text (12-artifacts/01-spec-format §1), a byte-order mark at its
+ * start left out; the output of `artifact get --json` is taken too, its `spec` then written again.
+ */
+/** UTF-8 that is not well formed is refused, not replaced. */
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * A file's text: well-formed UTF-8, a byte-order mark at its start left out; anything else is the
+ * usage error `unreadable` says.
+ */
+async function strictText(file: string, unreadable: Static): Promise<string> {
+  let text: string;
+  try {
+    text = UTF8.decode(await readFile(resolve(file)));
+  } catch {
+    throw new UsageError(unreadable);
+  }
+  return text.startsWith("\uFEFF") ? text.slice(1) : text;
+}
+
+async function specFile(file: string): Promise<ArtifactSpec | JsonText> {
+  // Read as UTF-8 that is well formed, or not at all: the text stored is the file's, never one with
+  // replacement characters in it (as the service reads a request body, 05-surfaces §13).
+  const text = await strictText(file, TEXTS.artifactFileUnreadable);
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new UsageError(TEXTS.artifactFileUnreadable);
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw new UsageError(TEXTS.artifactFileUnreadable);
+  const o = v as Record<string, unknown>;
+  // A Spec has no `artifact` key (unknown keys are refused): this is `get --json`'s output.
+  if (Object.hasOwn(o, "artifact") && Object.hasOwn(o, "spec")) {
+    const spec = o["spec"];
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec))
+      throw new UsageError(TEXTS.artifactFileUnreadable);
+    return spec as ArtifactSpec;
+  }
+  return new JsonText(text);
+}
+
+/**
+ * The `--base-rev` of a change, as given: never filled in from the Artifact as it is now, which
+ * would take away what it guards (12-artifacts/04-lifecycle §1: a change made on another's).
+ */
+function baseRevOf(o: Options): string {
+  const given = ownString(o, "base-rev");
+  if (given === undefined || given === "") throw new UsageError(TEXTS.artifactBaseRevMissing);
+  return given;
+}
+
+function artifactIdOf(o: Options): string {
+  const given = ownString(o, "id");
+  if (given === undefined || given === "") throw new UsageError(TEXTS.artifactIdMissing);
+  return given;
+}
+
+/** `saveslot artifact create <slot> <file> [--note]` (06 §4). */
+async function artifactCreateCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
+  const [slot, file, ...extra] = o.args;
+  if (slot === undefined || file === undefined || extra.length > 0)
+    throw new UsageError(TEXTS.artifactCreateArgs);
+  const spec = await specFile(file);
+  const note = ownString(o, "note");
+  const c = await client();
+  const r = await c.artifacts.create({
+    slot,
+    spec,
+    ...(note !== undefined ? { note } : {}),
+  });
+  return { json: r, lines: artifactWritten(r, placeOf(c)) };
+}
+
+/** `saveslot artifact update --id <ar_…> --base-rev <token> <file> | --patch <file> [--note]`. */
+async function artifactUpdateCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
+  const artifact = artifactIdOf(o);
+  const base = baseRevOf(o);
+  const patchFile = ownString(o, "patch");
+  const [file, ...extra] = o.args;
+  if (extra.length > 0 || (file === undefined) === (patchFile === undefined))
+    throw new UsageError(TEXTS.artifactUpdateArgs);
+  let change: { spec: ArtifactSpec | JsonText } | { patch: ArtifactPatchOp[] };
+  if (patchFile !== undefined) {
+    let v: unknown;
+    const text = await strictText(patchFile, TEXTS.artifactPatchUnreadable);
+    try {
+      v = JSON.parse(text);
+    } catch {
+      throw new UsageError(TEXTS.artifactPatchUnreadable);
+    }
+    if (!Array.isArray(v)) throw new UsageError(TEXTS.artifactPatchUnreadable);
+    change = { patch: v as ArtifactPatchOp[] };
+  } else {
+    change = { spec: await specFile(file as string) };
+  }
+  const note = ownString(o, "note");
+  const c = await client();
+  const r = await c.artifacts.update({
+    artifact,
+    base_rev: base,
+    ...change,
+    ...(note !== undefined ? { note } : {}),
+  });
+  return { json: r, lines: artifactWritten(r, placeOf(c)) };
+}
+
+/** `saveslot artifact restore --id <ar_…> --base-rev <token> --to <revision number>`. */
+async function artifactRestoreCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
+  if (o.args.length > 0) throw new UsageError(TEXTS.artifactRestoreArgs);
+  const artifact = artifactIdOf(o);
+  const base = baseRevOf(o);
+  const to = ownString(o, "to");
+  if (to === undefined || !/^[1-9][0-9]{0,15}$/.test(to))
+    throw new UsageError(TEXTS.artifactRestoreTo);
+  const c = await client();
+  const r = await c.artifacts.restore({
+    artifact,
+    base_rev: base,
+    to_rev: Number(to),
+  });
+  return { json: r, lines: artifactWritten(r, placeOf(c)) };
+}
+
+/**
+ * `saveslot artifact delete --id <ar_…> --base-rev <token> [--yes]` (06 §4): what is to be deleted
+ * shown (the Artifact, its revisions, the slot untouched) and confirmed y/N, as `slot remove` is;
+ * with no terminal and no `--yes`, not run. `--base-rev` goes as given: one that is not the current
+ * revision's is the service's `artifact_outdated`.
+ */
+async function artifactDeleteCommand(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  if (o.args.length > 0) throw new UsageError(TEXTS.artifactDeleteArgs);
+  const artifact = artifactIdOf(o);
+  const base = baseRevOf(o);
+  const c = await client();
+  if (!ownFlag(o, "yes")) {
+    if (io.stdinIsTTY !== true || io.ask === undefined)
+      throw new NotDone(TEXTS.artifactDeleteNoTerminal);
+    const got = await c.artifacts.get({ artifact, limit: 1 });
+    const shown = artifactDeletePreview(
+      got.artifact as unknown as Record<string, unknown>,
+      got.total,
+      base,
+    );
+    const prompt = render(
+      [...shown, [words(TEXTS.artifactDeleteAsk)]],
+      boundaryFor(io.stderrIsTTY, o.tags, env),
+    );
+    const answer = await io.ask(prompt);
+    if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
+  }
+  const r = await c.artifacts.delete({ artifact, base_rev: base });
+  return { json: r, lines: artifactDeleted(r) };
+}
+
+/**
+ * The path `saveslot open` asks for, percent-encoded where a URL path may not hold the character
+ * as it is (a `%` already followed by two hex digits is kept), so that it stays a path on the
+ * viewer origin: the service refuses one that could name another host or scheme (05-surfaces §15).
+ */
+export function viewerPath(given: string): string {
+  if (!given.startsWith("/") || given.startsWith("//")) throw new UsageError(TEXTS.openPath);
+  try {
+    return given.replace(/%(?![0-9A-Fa-f]{2})|[^A-Za-z0-9\-._~!$&'()*+,;=:@/%?]/gu, (c) =>
+      encodeURIComponent(c),
+    );
+  } catch {
+    // A lone surrogate (a Windows argument can hold one) has no UTF-8 to encode: URIError.
+    throw new UsageError(TEXTS.openPath);
+  }
+}
+
+/**
+ * The viewer's address as the service gave it: http or https, printable, and written as the URL
+ * parser writes it back (nothing it would rewrite, such as a scheme in capitals or a `..`).
+ */
+function viewerAddress(url: unknown): string {
+  if (typeof url === "string" && /^[\x21-\x7e]+$/.test(url)) {
+    try {
+      const u = new URL(url);
+      if ((u.protocol === "http:" || u.protocol === "https:") && u.href === url) return url;
+    } catch {
+      // Not a URL: refused below.
+    }
+  }
+  throw new Failed(TEXTS.openBadAddress, 1);
+}
+
+/**
+ * `saveslot open [<path>] [--print]` (06 §4, 13-web-viewer/03-local-access §2): the viewer's
+ * address from the service, opened in the browser, or with `--print` only written to stdout, so
+ * that it is in no process's arguments (a multi-user machine). The user session's only.
+ */
+async function openCommand(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  // A connection's token is never given a code: refused here, before anything is asked.
+  if (env["SAVESLOT_TOKEN"] !== undefined) throw new Failed(TEXTS.openNeedsSession, 6);
+  if (o.args.length > 1) throw new UsageError(TEXTS.openArgs);
+  const path = o.args[0] !== undefined ? viewerPath(o.args[0]) : undefined;
+  const r = await (await client()).web.open(path !== undefined ? { path } : {});
+  const url = viewerAddress(r.url);
+  const expires = typeof r.expires_at === "string" ? { expires_at: r.expires_at } : {};
+  if (ownFlag(o, "print")) {
+    await io.out(o.json ? `${jsonText({ url, ...expires })}\n` : `${url}\n`);
+    return { json: undefined, lines: [], raw: true };
+  }
+  const opened = await (io.openBrowser ?? openWithPlatform)(url);
+  // The address is not written: in local mode it carries the code.
+  return opened
+    ? { json: { opened: true, ...expires }, lines: [], errLines: [[words(TEXTS.openOpened)]] }
+    : // Not opened: said, with the way that needs no browser here, never a silent end.
+      { json: { opened: false }, lines: [], errLines: [[words(TEXTS.openNotOpened)]], exit: 1 };
 }
 
 /** `saveslot logout` (06 §2, §4.2): ./logout.ts. */
@@ -2011,6 +2325,7 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ["setup", command(["template", "timezone", "host", "scope", "yes", "device"], setupCommand)],
   ["login", command(["server", "device"], loginCommand)],
   ["logout", command([], logoutCommand)],
+  ["open", command(["print"], openCommand)],
   [
     "profile list",
     command([], async (o) => {
@@ -2055,6 +2370,76 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
         TEXTS.connectUnknown,
       ),
     ),
+  ],
+  [
+    "artifact blocks",
+    command([], async (o, client) => {
+      if (o.args.length > 1) throw new UsageError(TEXTS.artifactBlocksArgs);
+      const type = o.args[0];
+      const r = await (await client()).artifacts.catalog(
+        type !== undefined ? { block_type: type } : {},
+      );
+      return { json: r, lines: artifactBlocks(r, type !== undefined) };
+    }),
+  ],
+  [
+    "artifact list",
+    command(["slot"], async (o, client) => {
+      if (o.args.length > 0) throw new UsageError(TEXTS.artifactListArgs);
+      const slot = ownString(o, "slot");
+      const r = await (await client()).artifacts.list({
+        ...(slot !== undefined ? { slot } : {}),
+        ...(o.limit !== undefined ? { limit: o.limit } : {}),
+        ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+      });
+      return { json: r, lines: artifactList(r) };
+    }),
+  ],
+  [
+    "artifact get",
+    command(["rev", "eval", "param"], async (o, client) => {
+      const [artifact, ...extra] = o.args;
+      if (artifact === undefined || extra.length > 0) throw new UsageError(TEXTS.artifactGetArgs);
+      const rev = ownString(o, "rev");
+      if (rev !== undefined && !/^[1-9][0-9]{0,15}$/.test(rev))
+        throw new UsageError(TEXTS.artifactRevInvalid);
+      const evaluate = ownFlag(o, "eval");
+      // Each --param name=value, as the Spec's parameter reads it (05-surfaces §14): with --eval.
+      const given = ownList(o, "param");
+      if (given.length > 0 && !evaluate) throw new UsageError(TEXTS.artifactParamNeedsEval);
+      const params: Record<string, string> = {};
+      for (const p of given) {
+        const i = p.indexOf("=");
+        if (i <= 0) throw new UsageError(TEXTS.artifactParamForm);
+        const k = p.slice(0, i);
+        if (Object.hasOwn(params, k)) throw new UsageError(TEXTS.artifactParamTwice);
+        params[k] = p.slice(i + 1);
+      }
+      const c = await client();
+      const r = await c.artifacts.get({
+        artifact,
+        ...(rev !== undefined ? { rev: Number(rev) } : {}),
+        ...(evaluate ? { evaluate: true } : {}),
+        ...(given.length > 0 ? { params } : {}),
+        ...(o.limit !== undefined ? { limit: o.limit } : {}),
+        ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+      });
+      return { json: r, lines: artifactGot(r, placeOf(c)) };
+    }),
+  ],
+  ["artifact create", command(["note"], artifactCreateCommand)],
+  ["artifact update", command(["id", "base-rev", "patch", "note"], artifactUpdateCommand)],
+  ["artifact restore", command(["id", "base-rev", "to"], artifactRestoreCommand)],
+  ["artifact delete", command(["id", "base-rev", "yes"], artifactDeleteCommand)],
+  [
+    "artifact health",
+    command([], async (o, client) => {
+      const [artifact, ...extra] = o.args;
+      if (artifact === undefined || extra.length > 0)
+        throw new UsageError(TEXTS.artifactHealthArgs);
+      const r = await (await client()).artifacts.health({ artifact });
+      return { json: r, lines: artifactHealth(r) };
+    }),
   ],
   [
     "connection list",
@@ -2388,7 +2773,9 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ],
   [
     "policy set",
-    userOnly(command(["allow", "deny", "undo-revoke-others", "yes"], policySetCommand)),
+    userOnly(
+      command(["allow", "deny", "undo-revoke-others", "schema-changes", "yes"], policySetCommand),
+    ),
   ],
   [
     "slot describe",
@@ -2532,6 +2919,8 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "verify",
   "export",
   "import",
+  // The web viewer in the browser, with the user session (13-web-viewer/03-local-access).
+  "open",
   "slot templates",
   "deletion cancel",
   "deletion status",
@@ -2541,6 +2930,8 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "skill uninstall",
   "help agent",
   "pending",
+  "artifact restore",
+  "artifact health",
 ]);
 
 /** The commands that take `--yes` (06 §4, global options): any other given it is a usage error. */
@@ -2556,6 +2947,7 @@ export const TAKES_YES: ReadonlySet<string> = new Set([
   "deletion cancel",
   "export",
   "import",
+  "artifact delete",
   "snippet",
   "skill install",
   "skill uninstall",
@@ -2750,7 +3142,7 @@ export async function run(
   const client = async () => {
     if (found === COMMANDS.get("setup") && (profile === undefined || profile === "local")) {
       const credential = await resolveCredential({ home: o.home, env });
-      return createClient({ socketPath: socketOf(o), token: credential.token });
+      return localClient(o, credential.token);
     }
     // A server profile's failures are the server's from here on, its sign-in's renewal included.
     remote = (await serverOf(o)) !== undefined;
@@ -2759,7 +3151,7 @@ export async function run(
       env,
       ...(profile !== undefined ? { profile } : {}),
     });
-    if (c.server === undefined) return createClient({ socketPath: socketOf(o), token: c.token });
+    if (c.server === undefined) return localClient(o, c.token);
     const renew = async (rejected: string) =>
       await resolveProfileCredential({ home: o.home, env, profile: c.profile, rejected });
     return createClient({

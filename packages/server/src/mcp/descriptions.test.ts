@@ -22,7 +22,11 @@ const CREDENTIALS: [string, Principal["scopes"]][] = [
   ["read-only", ["saveslot.read"]],
   ["read-write", ["saveslot.read", "saveslot.write"]],
   ["read-schema", ["saveslot.read", "saveslot.schema"]],
-  ["every-scope", ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"]],
+  [
+    "every-scope",
+    ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete", "saveslot.artifact"],
+  ],
+  ["read-artifact", ["saveslot.read", "saveslot.artifact"]],
 ];
 
 group("tools/list for each kind of credential (golden)", () => {

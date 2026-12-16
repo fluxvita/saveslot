@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CatalogParams } from "@fluxvita/saveslot-contract";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Client, ClientUsageError, createClient } from "./index.ts";
+import { type Client, ClientUsageError, createClient, JsonText } from "./index.ts";
 
 const TOKEN = `sls_${"a".repeat(43)}`;
 const PI = "pi_0123456789ABCDEF" as const;
@@ -18,6 +18,8 @@ interface Seen {
   url: string;
   headers: IncomingHttpHeaders;
   body: unknown;
+  /** The body as it came, not parsed. */
+  raw: string;
 }
 
 let dir: string;
@@ -41,6 +43,7 @@ beforeAll(async () => {
         url: req.url ?? "",
         headers: req.headers,
         body: text === "" ? undefined : JSON.parse(text),
+        raw: text,
       });
       res.writeHead(200, { "content-type": "application/json" });
       res.end("{}");
@@ -460,5 +463,208 @@ describe("options of the client", () => {
       code: "broken",
     });
     expect(Date.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe("artifacts", () => {
+  const AR = "ar_0123456789ABCDEF";
+  it("each operation's route, query string and body (05-surfaces §14)", async () => {
+    const r = async (call: () => Promise<unknown>) => {
+      const s = await sent(call);
+      return { method: s.method, url: s.url, body: s.body, key: s.headers["idempotency-key"] };
+    };
+    expect(await r(() => client.artifacts.catalog())).toEqual({
+      method: "GET",
+      url: "/v1/artifacts/catalog",
+      body: undefined,
+      key: undefined,
+    });
+    expect(await r(() => client.artifacts.catalog({ block_type: "kpi" }))).toMatchObject({
+      url: "/v1/artifacts/catalog?block_type=kpi",
+    });
+    expect(await r(() => client.artifacts.list({ slot: "health", limit: 5 }))).toMatchObject({
+      method: "GET",
+      url: "/v1/artifacts?slot=health&limit=5",
+    });
+    // Its parameters as `p.<name>`: a choice or a preset as it is, a range as from..to.
+    const got = await r(() =>
+      client.artifacts.get({
+        artifact: AR,
+        rev: 2,
+        evaluate: true,
+        params: {
+          unit: "kg & lb",
+          period: { preset: "last_30_days" },
+          range: { from: "2026-01-01", to: "2026-02-01" },
+        },
+      }),
+    );
+    expect(got.method).toBe("GET");
+    const url = new URL(got.url, "http://x");
+    expect(url.pathname).toBe(`/v1/artifacts/${AR}`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      rev: "2",
+      evaluate: "true",
+      "p.unit": "kg & lb",
+      "p.period": "last_30_days",
+      "p.range": "2026-01-01..2026-02-01",
+    });
+    expect(await r(() => client.artifacts.health({ artifact: AR }))).toMatchObject({
+      method: "GET",
+      url: `/v1/artifacts/${AR}/health`,
+    });
+    expect(
+      await r(() => client.artifacts.evaluate({ artifact: AR, if_none_match: "e1" })),
+    ).toMatchObject({
+      method: "POST",
+      url: `/v1/artifacts/${AR}/evaluate`,
+      body: { if_none_match: "e1" },
+    });
+    expect(
+      await r(() =>
+        client.artifacts.create({
+          slot: "health",
+          spec: { title: "t" },
+          note: "n",
+          idempotency_key: "k1",
+        }),
+      ),
+    ).toEqual({
+      method: "POST",
+      url: "/v1/artifacts",
+      body: { slot: "health", spec: { title: "t" }, note: "n" },
+      key: "k1",
+    });
+    expect(
+      await r(() => client.artifacts.update({ artifact: AR, base_rev: "3.0", spec: {} })),
+    ).toMatchObject({
+      method: "PATCH",
+      url: `/v1/artifacts/${AR}`,
+      body: { base_rev: "3.0", spec: {} },
+    });
+    expect(
+      await r(() => client.artifacts.restore({ artifact: AR, base_rev: "3.0", to_rev: 1 })),
+    ).toMatchObject({
+      method: "POST",
+      url: `/v1/artifacts/${AR}/restore`,
+      body: { base_rev: "3.0", to_rev: 1 },
+    });
+    expect(
+      await r(() =>
+        client.artifacts.delete({ artifact: AR, base_rev: "3.0", idempotency_key: "k2" }),
+      ),
+    ).toEqual({
+      method: "DELETE",
+      url: `/v1/artifacts/${AR}?base_rev=3.0`,
+      body: undefined,
+      key: "k2",
+    });
+  });
+
+  it("update, restore and delete take base_rev as given: required by their types, no default", () => {
+    // Type checks only (never called): leaving base_rev out does not compile.
+    const typed = (c: Client) => {
+      // @ts-expect-error base_rev is required
+      void c.artifacts.update({ artifact: AR, spec: {} });
+      // @ts-expect-error base_rev is required
+      void c.artifacts.restore({ artifact: AR, to_rev: 1 });
+      // @ts-expect-error base_rev is required
+      void c.artifacts.delete({ artifact: AR });
+    };
+    expect(typeof typed).toBe("function");
+  });
+
+  it("delete sends the base_rev it is given, and none of its own", async () => {
+    const s = await sent(() => client.artifacts.delete({ artifact: AR, base_rev: "7.2" }));
+    expect(new URL(s.url, "http://x").searchParams.getAll("base_rev")).toEqual(["7.2"]);
+  });
+
+  it("a Spec as JsonText goes into the body as it is written; one that is no JSON value is refused, nothing sent", async () => {
+    const text = '{ "title" : "a\\u0062c",\n  "spec_version": 1 }';
+    const s = await sent(() =>
+      client.artifacts.create({ slot: "health", spec: new JsonText(text), note: "n" }),
+    );
+    expect(s.raw).toBe(`{"slot":"health","spec":${text},"note":"n"}`);
+    seen = [];
+    await expect(
+      client.artifacts.update({ artifact: AR, base_rev: "1.0", spec: new JsonText("{nope") }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
+  it.each([
+    ["a value with something after it", '{"a":1} x'],
+    ["two values", '{"a":1} {"b":2}'],
+    ["a comment", '{"a":1} // note'],
+    ["a block comment", '/* note */ {"a":1}'],
+    ["a cut value", '{"a":'],
+    ["nothing", ""],
+    ["a key and a value of the body's own", '1, "slot": "other"'],
+  ])("JsonText that is not exactly one JSON value (%s): refused, nothing sent", async (_, text) => {
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: new JsonText(text) }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
+  it("JsonText nested as deep as a body may hold it goes; one level deeper is refused, nothing sent (05-surfaces §13)", async () => {
+    // `levels` objects one in another: in the body, one level deeper than that.
+    const nested = (levels: number) => `${'{"a":'.repeat(levels - 1)}{}${"}".repeat(levels - 1)}`;
+    const s = await sent(() =>
+      client.artifacts.create({ slot: "health", spec: new JsonText(nested(63)) }),
+    );
+    expect(s.raw).toBe(`{"slot":"health","spec":${nested(63)}}`);
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: new JsonText(nested(64)) }),
+    ).rejects.toThrow(/nests deeper than 63 levels/);
+    expect(seen).toEqual([]);
+  });
+
+  it("JsonText with a lone surrogate: refused, nothing sent (stored as written, or not at all)", async () => {
+    seen = [];
+    await expect(
+      client.artifacts.create({
+        slot: "health",
+        spec: new JsonText(`{"title": "a${String.fromCodePoint(0xd800)}b"}`),
+      }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
+  it("the body spliced is one JSON object, whatever space the text has around it", async () => {
+    const s = await sent(() =>
+      client.artifacts.create({ slot: "health", spec: new JsonText('\n  {"a": [1, 2]}  \n') }),
+    );
+    expect(JSON.parse(s.raw)).toEqual({ slot: "health", spec: { a: [1, 2] } });
+  });
+
+  it("a JsonText for anything but spec: refused, nothing sent", async () => {
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: {}, note: new JsonText('"n"') } as never),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
+  it("a JsonText anywhere but the body's top level: refused, never written as {text: …}", async () => {
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: { inner: new JsonText("{}") } as never }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    await expect(
+      client.artifacts.create({
+        slot: "health",
+        spec: new JsonText("{}"),
+        note: [new JsonText("1")] as never,
+      }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
+  it("an ID with a / or a ? in it stays one path segment", async () => {
+    const s = await sent(() => client.artifacts.get({ artifact: "../slots?x=1" }));
+    expect(s.url).toBe("/v1/artifacts/..%2Fslots%3Fx%3D1");
   });
 });

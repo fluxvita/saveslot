@@ -81,6 +81,7 @@ export type LinkedProblem =
   | "description"
   | "enum_without_values"
   | "enum_values"
+  | "aliases"
   | "quantity_without_unit"
   | "decimal_without_scale"
   | "scale"

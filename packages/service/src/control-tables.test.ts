@@ -1,4 +1,4 @@
-// The control database's four groups of tables, checked and upgraded the one way (02-architecture
+// The control database's groups of tables, checked and upgraded the one way (02-architecture
 // §8 «控制面库的升级»). No group but the control plane's has an earlier format in this version, so
 // each case puts a made-up next format and its step in place of a group's own, as a tenant
 // storage's injected format upgrade does: every step records itself in a table of the test's, so
@@ -33,6 +33,7 @@ import {
   initControlPlane,
   openControlPlane,
 } from "./server-control-plane.ts";
+import { initWebTables, WEB_FORMAT } from "./web-sessions.ts";
 
 const T = 120_000;
 const root = mkdtempSync(join(tmpdir(), "saveslot-control-tables-"));
@@ -50,9 +51,10 @@ const OWN: Record<TableGroup, { readonly format: number; readonly key: string }>
   oauth: { format: OAUTH_FORMAT, key: "oauth_format" },
   accounts: { format: ACCOUNTS_FORMAT, key: "accounts_format" },
   external: { format: EXTERNAL_FORMAT, key: "external_format" },
+  web: { format: WEB_FORMAT, key: "web_format" },
 };
 
-/** A control database with all four groups made, of this version's formats, and the steps' record. */
+/** A control database with every group made, of this version's formats, and the steps' record. */
 async function made(): Promise<{ db: TenantStore; dir: string }> {
   const dir = join(root, String(n++));
   const db = await testBackend().open({ kind: "pglite", dir }, { create: true });
@@ -61,6 +63,7 @@ async function made(): Promise<{ db: TenantStore; dir: string }> {
   await initOAuthTables(db);
   await initLocalAccounts(db);
   await initExternalLogin(db);
+  await initWebTables(db);
   await db.write((tx) =>
     tx.exec("CREATE TABLE steps_done (tables text NOT NULL, step text NOT NULL)"),
   );
@@ -153,6 +156,7 @@ describe("upgrading the control database's groups of tables", () => {
         `oauth ${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`,
         `accounts ${ACCOUNTS_FORMAT}->${ACCOUNTS_FORMAT + 1}`,
         `external ${EXTERNAL_FORMAT}->${EXTERNAL_FORMAT + 1}`,
+        `web ${WEB_FORMAT}->${WEB_FORMAT + 1}`,
       ]);
       const step = (g: TableGroup) => `${OWN[g].format}->${OWN[g].format + 1}`;
       expect(told).toEqual(
@@ -177,7 +181,7 @@ describe("upgrading the control database's groups of tables", () => {
       told.length = 0;
       await upgradeTables(db, inOrder(f), { onEvent: (e) => told.push(e) });
       expect(told).toEqual([]);
-      expect(await done(db)).toHaveLength(4);
+      expect(await done(db)).toHaveLength(TABLE_GROUPS.length);
     },
     T,
   );
@@ -216,6 +220,7 @@ describe("upgrading the control database's groups of tables", () => {
         `control ${CONTROL_FORMAT}->${CONTROL_FORMAT + 1}`,
         `oauth ${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`,
         `accounts ${ACCOUNTS_FORMAT}->${ACCOUNTS_FORMAT + 1}`,
+        `web ${WEB_FORMAT}->${WEB_FORMAT + 1}`,
       ]);
       expect(await formatOf(db, "external")).toBeUndefined();
       const states = await checkTableFormats(db, inOrder(f));
@@ -277,6 +282,7 @@ describe("upgrading the control database's groups of tables", () => {
         `accounts ${ACCOUNTS_FORMAT}->${ACCOUNTS_FORMAT + 1}`,
         `accounts ${second}`,
         `external ${EXTERNAL_FORMAT}->${EXTERNAL_FORMAT + 1}`,
+        `web ${WEB_FORMAT}->${WEB_FORMAT + 1}`,
       ]);
       await checkTableFormats(db, inOrder(f));
     },
@@ -302,6 +308,62 @@ describe("upgrading the control database's groups of tables", () => {
       // Every group but the OAuth tables is of its own format: nothing else was upgraded.
       for (const g of ["control", "accounts", "external"] as const)
         expect(await formatOf(db, g)).toBe(String(OWN[g].format));
+    },
+    T,
+  );
+});
+
+describe("a group of tables this version does not know", () => {
+  it(
+    "a later version's group: checking and upgrading both refuse it, naming it and its version, nothing changed; the web group records its own",
+    async () => {
+      const { db } = await made();
+      expect(
+        (
+          await db.read((tx) =>
+            tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'web_since'"),
+          )
+        ).rows,
+      ).toEqual([{ value: "0.5.0" }]);
+      const f = tableFormats({
+        oauth: {
+          current: OAUTH_FORMAT + 1,
+          steps: [{ from: OAUTH_FORMAT, run: "CREATE TABLE oauth_extra (id text PRIMARY KEY)" }],
+        },
+      });
+      await db.write((tx) =>
+        tx.exec(`UPDATE control_meta SET value = '${OAUTH_FORMAT - 1}' WHERE key = 'oauth_format';
+          INSERT INTO control_meta (key, value) VALUES ('sharing_format', '1'), ('sharing_since', '0.6.0');`),
+      );
+      const refused = (p: Promise<unknown>) =>
+        p.then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      for (const e of [
+        await refused(checkTableFormats(db, inOrder(f))),
+        await refused(upgradeTables(db, inOrder(f))),
+      ]) {
+        expect(e).toBeInstanceOf(TableFormatError);
+        expect(e).toMatchObject({ code: "unknown_table_group", group: "sharing", since: "0.6.0" });
+      }
+      // Nothing upgraded: the older group as it was.
+      expect(await formatOf(db, "oauth")).toBe(String(OAUTH_FORMAT - 1));
+      // A key that only ends like one, of no group's shape, is not a group.
+      await db.write((tx) =>
+        tx.exec(`DELETE FROM control_meta WHERE key LIKE 'sharing%';
+          UPDATE control_meta SET value = '${OAUTH_FORMAT}' WHERE key = 'oauth_format';
+          INSERT INTO control_meta (key, value) VALUES ('Not A Group_format', '1');`),
+      );
+      await expect(checkTableFormats(db, inOrder(tableFormats()))).resolves.toBeDefined();
+      // Without its version: none given.
+      await db.write((tx) =>
+        tx.exec(`DELETE FROM control_meta WHERE key = 'Not A Group_format';
+          INSERT INTO control_meta (key, value) VALUES ('sharing_format', '1');`),
+      );
+      const bare = await refused(checkTableFormats(db, inOrder(tableFormats())));
+      expect(bare).toMatchObject({ code: "unknown_table_group", group: "sharing" });
+      expect((bare as TableFormatError).since).toBeUndefined();
     },
     T,
   );

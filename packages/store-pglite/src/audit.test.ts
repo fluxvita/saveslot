@@ -107,6 +107,8 @@ describe("writeReads", () => {
         evaluated_at: null,
         // Only a linked table's read has rows fetched.
         fetched_rows: null,
+        // Only a read made for an Artifact has a read origin.
+        origin: null,
       },
     ]);
     expect(await rowsOf("SELECT * FROM read_log_rows ORDER BY k")).toEqual([
