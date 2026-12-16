@@ -1,6 +1,7 @@
 // The check that a previous release's directory holds the version its line is pinned to
 // (previous-release.fixture.ts): the only thing between the tests against a previous release and
-// a wrong install. Fake installs, a package.json and an empty bin.js each.
+// a wrong install. Fake installs, a package.json and an empty bin.js each, of fictional versions (a real one would
+// name the current release, which the release set refuses).
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +27,7 @@ describe("a previous release's directory holds the version its line is pinned to
   let versions: string | undefined;
   beforeEach(() => {
     versions = process.env["SAVESLOT_TEST_PREVIOUS_VERSIONS"];
-    process.env["SAVESLOT_TEST_PREVIOUS_VERSIONS"] = "0.3.0 0.4.3";
+    process.env["SAVESLOT_TEST_PREVIOUS_VERSIONS"] = "9.7.0 9.8.7";
   });
   afterEach(() => {
     if (versions === undefined) delete process.env["SAVESLOT_TEST_PREVIOUS_VERSIONS"];
@@ -34,21 +35,21 @@ describe("a previous release's directory holds the version its line is pinned to
   });
 
   it("the version pinned: taken", () => {
-    expect(loadPrevious(install("0.4.3"), "0.4").version).toBe("0.4.3");
+    expect(loadPrevious(install("9.8.7"), "9.8").version).toBe("9.8.7");
   });
 
   it.each([
-    ["another line's release", "0.3.0", "holds saveslot 0.3.0, not 0.4.3"],
-    ["another release of the line", "0.4.2", "holds saveslot 0.4.2, not 0.4.3"],
+    ["another line's release", "9.7.0", "holds saveslot 9.7.0, not 9.8.7"],
+    ["another release of the line", "9.8.6", "holds saveslot 9.8.6, not 9.8.7"],
     ["nothing installed", undefined, "no saveslot installed"],
   ])("%s: an error", (_, version, message) => {
-    expect(() => loadPrevious(install(version), "0.4")).toThrow(message);
+    expect(() => loadPrevious(install(version), "9.8")).toThrow(message);
   });
 
   it("a line the list pins no version of: an error", () => {
-    process.env["SAVESLOT_TEST_PREVIOUS_VERSIONS"] = "0.3.0";
-    expect(() => loadPrevious(install("0.4.3"), "0.4")).toThrow(
-      "SAVESLOT_TEST_PREVIOUS_VERSIONS pins no version of 0.4",
+    process.env["SAVESLOT_TEST_PREVIOUS_VERSIONS"] = "9.7.0";
+    expect(() => loadPrevious(install("9.8.7"), "9.8")).toThrow(
+      "SAVESLOT_TEST_PREVIOUS_VERSIONS pins no version of 9.8",
     );
   });
 });
