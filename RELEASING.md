@@ -175,20 +175,18 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
   3. The maintainer checks `npm dist-tag ls @fluxvita/saveslot-<line>`: `latest` (or `next`) on the
      version, and the other packages' versions unchanged.
 - **A fix to an older minor** (`0.1.x` once `main` has moved the line to `0.2`) is released from a
-  branch of the line, not from `main`:
-  1. A maintainer cuts `release/<line>-<x.y>` (`release/skills-0.1`) from the minor's last tag
-     (`skills-v0.1.2`), if it is not there yet, and pushes it.
-  2. The fix is picked onto it from `main` (`git cherry-pick -x`), in a pull request against the
-     branch, with a changeset naming only the line's package.
-  3. A pull request `chore(release): <line> <version>` on the branch, made there by `pnpm
-     release:line version <line>`, versions it.
-  4. Once it is merged and `ci` has passed on that commit of the branch, the maintainer runs the
-     `release-line` workflow by hand on the branch, with the line. If npm's `latest` of the package
-     is newer, the release goes out as `latest-<x.y>` (`latest-0.1`) and `latest` stays where it
-     is; otherwise as `latest`. The release workflow of saveslot (`release.yml`) publishes nothing
-     from such a branch: it publishes from `release/<major>.<minor>` only.
-  5. The maintainer checks `npm dist-tag ls @fluxvita/saveslot-<line>`: the fix under `latest` or
-     `latest-<x.y>`, and `latest` unmoved when it is older.
+  release branch of the line, `release/<line>-<x.y>` (`release/skills-0.1`), cut from the minor's
+  last tag (`skills-v0.1.2`) when it is first needed. It takes changes as saveslot's release
+  branches do ("Branches"): the fix is merged into `main` first, with a changeset naming only the
+  line's package, and a maintainer cherry-picks that squash commit onto the branch
+  (`git cherry-pick -x`) and pushes it; no pull request targets the branch. The version commit
+  `chore(release): <line> <version>`, made by `pnpm release:line version <line>`, is likewise added
+  on the branch by a maintainer, as in "A release" step 3. Once `ci` has passed on that push, the
+  maintainer runs the `release-line` workflow by hand on the branch, with the line. If npm's
+  `latest` of the package is newer, the release goes out as `latest-<x.y>` (`latest-0.1`) and
+  `latest` stays where it is; otherwise as `latest`. The release workflow of saveslot
+  (`release.yml`) publishes nothing from such a branch: it publishes from `release/<major>.<minor>`
+  only. The maintainer then reads `npm dist-tag ls @fluxvita/saveslot-<line>` back.
 - **Before a release**, the smoke runs locally the same way: `pnpm build && pnpm release:line smoke
   <line>`.
 
