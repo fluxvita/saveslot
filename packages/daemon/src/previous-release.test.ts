@@ -35,6 +35,7 @@ import { openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testCell, testPostgres } from "../../store-postgres/src/testing/test-postgres.fixture.ts";
 import { LEDGER, type Outcome } from "./contract-suite.fixture.ts";
+import { CURRENT_FORMAT } from "./format-sample-paths.fixture.ts";
 import { httpDriver, httpRequest } from "./http-driver.fixture.ts";
 import { serverCommand } from "./server-commands.ts";
 import { testRoot } from "./test-root.fixture.ts";
@@ -660,7 +661,7 @@ describe.skipIf(previous === undefined)(
   "the previous release and a local store this build wrote",
   () => {
     it(
-      "the previous release refuses a store of format 6 when it opens it, and changes nothing",
+      "the previous release refuses a store of this build's format when it opens it, and changes nothing",
       async () => {
         const prev = loadPrevious(previous as string);
         const dir = join(root(), "local-store");
@@ -693,7 +694,10 @@ describe.skipIf(previous === undefined)(
           }
         };
         const before = await state();
-        expect(before.meta).toContainEqual({ key: "storage_format", value: "6" });
+        expect(before.meta).toContainEqual({
+          key: "storage_format",
+          value: String(CURRENT_FORMAT),
+        });
         // From a file, not `-e`: the previous release's DB Worker is a thread of that process, and
         // inherits its flags (`--input-type` is taken only with `-e`).
         const script = join(root(), "open-local.mjs");
@@ -702,7 +706,7 @@ describe.skipIf(previous === undefined)(
           refused?: { code: string; message: string };
         };
         expect(r.refused?.code).toBe("format_too_new");
-        expect(r.refused?.message).toContain("storage format 6 is newer");
+        expect(r.refused?.message).toContain(`storage format ${CURRENT_FORMAT} is newer`);
         expect(await state()).toEqual(before);
       },
       T,
