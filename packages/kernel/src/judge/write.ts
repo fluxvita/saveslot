@@ -17,6 +17,7 @@ import {
   isNothing,
   meet,
   minus,
+  NOTHING,
   parts,
   startOf,
   unionOf,
@@ -650,7 +651,15 @@ function conflictingOps(
 ): { ops: OpNumber[]; revoke: boolean } {
   const out: OpNumber[] = [];
   for (const m of state.opsBetween(seen, w.op)) {
-    const changed = unionOf(...unit.map((g) => state.changedBy(m, g)));
+    // An item of `m` a deletion event judged again counts there by that event's record only (R1,
+    // `WriteInput.exempt`): for a part with an explicit end on a unit of one field, and as the
+    // write enters the log. A field group, as a default end, counts at its own operation number
+    // (09-references-conflict-sync «Conflict criteria»); one field's exemption never takes away
+    // another field's change.
+    const one = unit.length === 1 ? (unit[0] as FieldId) : undefined;
+    const exempt =
+      p.defaultEnd || one === undefined ? NOTHING : (w.exempt?.get(m)?.get(one) ?? NOTHING);
+    const changed = minus(unionOf(...unit.map((g) => state.changedBy(m, g))), exempt);
     if (isNothing(changed)) continue;
     if (!state.isState) {
       out.push(m);
@@ -678,7 +687,10 @@ function conflictingOps(
       }
       continue;
     }
-    const lValid = lItems.length > 0 ? unionOf(...lItems.map((x) => x.valid)) : changed;
+    const lValid = minus(
+      lItems.length > 0 ? unionOf(...lItems.map((x) => x.valid)) : changed,
+      exempt,
+    );
     const inter = meet(p.seenValid, lValid);
     if (
       state
