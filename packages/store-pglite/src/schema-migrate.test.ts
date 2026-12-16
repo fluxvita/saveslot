@@ -1792,7 +1792,7 @@ describe("a constant backfill on an entity a deletion touched", () => {
       expect([r.outcome, r.reason]).toEqual(["failed", "build_failed"]);
       expect(r.detail).toContain(`table plan, entity ${entity}: a deletion left this entity`);
       expect(r.detail).toContain("the earlier schema version stays current");
-      expect(r.detail).toContain("Add the field as optional instead");
+      expect(r.detail).toContain("Switch without the constant backfill");
       expect(
         await one("SELECT sv, state FROM schema_versions WHERE slot_id = $1 ORDER BY sv", [
           (pairs as { slot_id: string }).slot_id,

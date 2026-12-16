@@ -200,7 +200,7 @@ async function entityState(
     // what can be done instead. Recorded nowhere else: the failure event holds the reason only.
     if (e instanceof WriteError && e.detail["reason"] === "not_implemented")
       throw new Error(
-        `table ${t.name}, entity ${entity}: a deletion left this entity in a state this version cannot read (${e.message}), so the stretches a constant fills cannot be worked out; the earlier schema version stays current. Add the field as optional instead, or switch after upgrading to a version that reads it.`,
+        `table ${t.name}, entity ${entity}: a deletion left this entity in a state this version cannot read (${e.message}), so the stretches a constant fills cannot be worked out; the earlier schema version stays current. Switch without the constant backfill (leave the field optional, or its constraint as it was), or after upgrading to a version that reads it.`,
         { cause: e },
       );
     throw e;
