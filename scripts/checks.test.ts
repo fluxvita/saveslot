@@ -15,7 +15,7 @@ import {
   titleType,
 } from "./check-changesets.ts";
 import { checkClaims, claimRows, testCases } from "./check-claims.ts";
-import { commitsIn, dcoProblem, ownCommits } from "./check-dco.ts";
+import { commitsIn, dcoProblem, ownCommits, WEB_FLOW_KEYS, webFlowSigned } from "./check-dco.ts";
 import { checkDocLinks, headingAnchors, slugify } from "./check-doc-links.ts";
 import {
   decodeTerms,
@@ -467,8 +467,23 @@ describe("DCO", () => {
     sha: "0",
     authorName: "A",
     authorEmail: "a@example.com",
+    committerName: "A",
+    committerEmail: "a@example.com",
     message,
   });
+  /** A pull request's squash merge on GitHub: the account's noreply address its author. */
+  const squash = (
+    message: string,
+    committer = { name: "GitHub", email: "noreply@github.com" },
+  ) => ({
+    sha: "0",
+    authorName: "N",
+    authorEmail: "1+n@users.noreply.github.com",
+    committerName: committer.name,
+    committerEmail: committer.email,
+    message,
+  });
+  const SIGNED_N = "feat: x (#1)\n\nSigned-off-by: N <n@example.com>\n";
 
   it("requires a sign-off by the author", () => {
     expect(dcoProblem(commit("feat: x\n\nSigned-off-by: A <a@example.com>\n"))).toBeUndefined();
@@ -477,6 +492,104 @@ describe("DCO", () => {
       /from the author/,
     );
   });
+  it("takes a squash merge GitHub made and signed, with a sign-off, though its author is the account's address", () => {
+    const signed = () => true;
+    expect(dcoProblem(squash(SIGNED_N), signed)).toBeUndefined();
+  });
+
+  it("refuses a sign-off not by the author otherwise, whatever the signature check says", () => {
+    const signed = () => true;
+    // GitHub's signature not verified (none, another key's, or no gpg here).
+    expect(dcoProblem(squash(SIGNED_N), () => false)).toMatch(/from the author/);
+    expect(dcoProblem(squash(SIGNED_N))).toMatch(/from the author/);
+    // GitHub's merge with no sign-off at all.
+    expect(dcoProblem(squash("feat: x (#1)\n"), signed)).toBe("missing Signed-off-by");
+    // A commit made elsewhere: committer not GitHub's web merge.
+    const local = squash(SIGNED_N, { name: "N", email: "n@example.com" });
+    expect(dcoProblem(local, signed)).toMatch(/from the author/);
+    // GitHub as the committer but an author that is not an account's noreply address.
+    expect(dcoProblem({ ...squash(SIGNED_N), authorEmail: "m@example.com" }, signed)).toMatch(
+      /from the author/,
+    );
+    // A local commit whose author and sign-off differ.
+    expect(dcoProblem(commit("feat: x\n\nSigned-off-by: B <b@example.com>\n"), signed)).toMatch(
+      /from the author/,
+    );
+  });
+
+  it("verifies GitHub's signature with the keys in the repository, and nothing else", () => {
+    const root = mkdtempSync(join(tmpdir(), "saveslot-dco-sig-"));
+    const home = join(root, "gnupg");
+    mkdirSync(home, { mode: 0o700 });
+    try {
+      const git = (args: string[], env: NodeJS.ProcessEnv = {}) =>
+        execFileSync("git", args, {
+          cwd: root,
+          encoding: "utf8",
+          stdio: "pipe",
+          env: { ...process.env, ...env },
+        }).trim();
+      git(["init", "-q"]);
+      // A squash merge GitHub made and signed with web-flow's key, as it is: its tree and parent
+      // are not here, which `git verify-commit` does not need.
+      const real = git([
+        "hash-object",
+        "-w",
+        "-t",
+        "commit",
+        join(import.meta.dirname, "fixtures", "web-flow-squash.commit"),
+      ]);
+      expect(webFlowSigned(root, real)).toBe(true);
+      // The same commit, with keys that are not GitHub's: not verified.
+      const gpg = (...args: string[]) =>
+        execFileSync("gpg", ["--batch", "--homedir", home, ...args], { stdio: "pipe" });
+      gpg(
+        "--passphrase",
+        "",
+        "--quick-gen-key",
+        "Mallory <m@example.com>",
+        "ed25519",
+        "sign",
+        "never",
+      );
+      const other = join(root, "other.gpg");
+      writeFileSync(other, gpg("--armor", "--export", "m@example.com"));
+      expect(webFlowSigned(root, real, { keys: other })).toBe(false);
+      // No gpg to run: not verified.
+      expect(webFlowSigned(root, real, { gpg: join(root, "no-such-gpg") })).toBe(false);
+
+      // A commit made here with GitHub as its committer, signed with another key, or not at all.
+      writeFileSync(join(root, "f.txt"), "x\n");
+      git(["add", "."]);
+      const forged = {
+        GIT_AUTHOR_NAME: "N",
+        GIT_AUTHOR_EMAIL: "1+n@users.noreply.github.com",
+        GIT_COMMITTER_NAME: "GitHub",
+        GIT_COMMITTER_EMAIL: "noreply@github.com",
+        GNUPGHOME: home,
+      };
+      git(["-c", "user.signingkey=m@example.com", "commit", "-q", "-S", "-m", SIGNED_N], forged);
+      const signedElsewhere = git(["rev-parse", "HEAD"]);
+      expect(webFlowSigned(root, signedElsewhere)).toBe(false);
+      git(["commit", "-q", "--allow-empty", "-m", SIGNED_N], forged);
+      const unsigned = git(["rev-parse", "HEAD"]);
+      expect(webFlowSigned(root, unsigned)).toBe(false);
+      // Each read back as a commit and judged: only the real one is taken.
+      const judged = commitsIn(root, [real, signedElsewhere, unsigned, "--no-walk"]).map((c) => [
+        c.sha,
+        dcoProblem(c, (x) => webFlowSigned(root, x.sha)),
+      ]);
+      expect(Object.fromEntries(judged)).toEqual({
+        [real]: undefined,
+        [signedElsewhere]: expect.stringMatching(/from the author/),
+        [unsigned]: expect.stringMatching(/from the author/),
+      });
+      expect(WEB_FLOW_KEYS).toMatch(/github-web-flow\.gpg$/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("checks a pull request's own commits, not those of main it merged in", () => {
     const root = mkdtempSync(join(tmpdir(), "saveslot-dco-"));
     try {
