@@ -291,10 +291,11 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 
 **`slot_list`、`slot_describe`、`slot_definition`**
 
-`slot_list`：每个 slot 一段，写 slot 名、schema 版本、时区，slot 有说明时接在时区后面（不可信文本，在边界里；例子里省略了标签）；每张表一行，写表名、基础 / 派生、一句话说明，有别名时接着写"别名：…"。只列本次调用可见的 slot 与表。一个 slot 也看不到时，列表换成第 9 节「slot 清单」第 4 条按凭证选的那一句，与 `instructions` 里的那一句说的相同：不是每个宿主都把 `instructions` 交给模型，空目录的结果自己要写出下一步。
+`slot_list`：每个 slot 一段，写 slot 名、schema 版本、时区，slot 有说明时接在时区后面（不可信文本，在边界里；例子里省略了标签）；slot 有提示（`hints`，04-contract §10 `catalog`「`list` 档的提示」）时，在这一段第一行之后另起一行写"常见：…"（`common`，各值之间用顿号，整串在边界里）、"最近一条：2026-12-15"（`latest`）、"约 1k+ 行"（`rows_about`），没有的项不写；每张表一行，写表名、基础 / 派生、一句话说明，有别名时接着写"别名：…"。本页有 slot 因提示总长到了上限没给提示时（`hints_omitted`），末尾写一句有几个 slot 没列提示，它们的表照常列出。只列本次调用可见的 slot 与表。一个 slot 也看不到时，列表换成第 9 节「slot 清单」第 4 条按凭证选的那一句，与 `instructions` 里的那一句说的相同：不是每个宿主都把 `instructions` 交给模型，空目录的结果自己要写出下一步。
 
 ```
 ledger · schema v2 · Asia/Shanghai · 家里的日常支出与预算；不记投资
+  常见：房租、基金、外卖、盒马 · 最近一条：2026-12-15 · 约 1k+ 行
   expenses（基础）每笔支出一行 · 别名：花销、开销、账
   budgets（基础）各类别的月度预算
   monthly_total（派生 · 只读）每月支出合计
@@ -766,7 +767,7 @@ Returns: <要点>
 
 | 工具 | Use for / Not for | Effect / Precondition | 另要说清的 |
 |---|---|---|---|
-| `slot_list` | 要看用户记了哪些 slot 与表时，或要决定一件事写进哪个 slot 时；这次对话里看过、之后没收到 schema 更新的提示就不必再看。Not for：字段与单位 → `slot_describe`；数据 → `record_lookup`、`record_read`、`record_sql` | read | 每个 slot 的说明（记什么、不记什么）、时区与它的表；〔P2 起〕别名是用户对表与字段的叫法，用来对上用户的说法，写请求时用名字 |
+| `slot_list` | 要看用户记了哪些 slot 与表时，或要决定一件事写进哪个 slot 时；这次对话里看过、之后没收到 schema 更新的提示就不必再看。Not for：字段与单位 → `slot_describe`；数据 → `record_lookup`、`record_read`、`record_sql` | read | 每个 slot 的说明（记什么、不记什么）、时区、从数据算出的常见取值与最近一条、它的表；〔P2 起〕别名是用户对表与字段的叫法，用来对上用户的说法，写请求时用名字 |
 | `slot_describe` | 按字段名与单位读写、加条件之前。Not for：数据 → `record_read` | read | 每张表的种类（基础或派生；事件、状态或无时间）、字段与单位、引用、行数与时间范围 |
 | `slot_definition` | 〔有 `slot_change`〕要改一个 slot 时取完整文档，改完交给 `slot_change`。Not for：只看结构 → `slot_describe` | read | 返回 JSON 原文，带 ID 与 `base_version`，整份在一个边界里，交回前去掉标签；`draft` 读一份草稿的文档 |
 | `record_lookup` | 用户用自己的话问他记下的东西：一个数、一段时间的合计或平均、最近几条；不用先知道表名。Not for：要改的那一行（这里没有 `ver`）→ `record_read`；跨表关联、改它给的语句再问 → `record_sql` | read | 按表名、字段名、别名与选项值对上一张表（不读说明，不读行）；返回用了哪张表、哪些字段与条件、汇总、可选的分组、最近几行，以及它跑的语句（改了交给 `record_sql`）；对上不止一张时不猜，列出候选，`about` 写成其中一张的 `slot.table` 再调；没对上时列出最接近的表或用户的 slot |

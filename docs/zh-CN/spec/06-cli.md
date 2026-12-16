@@ -585,7 +585,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 
 | 命令 | 契约操作 | 关键参数 | 输出要点 | 出现于 |
 |---|---|---|---|---|
-| `saveslot slot list` | `catalog`（`level: list`） | — | slot（有说明时接着写它的说明）→ 表名、一句话说明、派生表标"只读" | P1 |
+| `saveslot slot list` | `catalog`（`level: list`） | — | slot（有说明时接着写它的说明；有提示时另起一行写常见取值、最近一条与行数量级，同 MCP `slot_list`）→ 表名、一句话说明、派生表标"只读" | P1 |
 | `saveslot slot describe <slot> [表…]` | `catalog`（`level: table`） | `--tables` | 字段、类型、单位、说明、规则原文、数据概况（同 MCP `slot_describe` 的文本） | P1 |
 | `saveslot slot remove <slot 名或 sl_…>` | `slots.remove` | `--yes` | 移除的 slot 名与 ID；名字之后可以重用。先在全部 slot 里按 ID 精确匹配，没有才按名字；把名字解析成 `slot_id` 后在确认屏上显示，再按 `slot_id` 发（名字可以重用，按名字发的重试可能删掉同名新建的 slot）。没有终端可问、又没给 `--yes` 时不执行。有记录的 slot 拒绝（`slot_not_empty`）。有引用这个 slot 的 Artifact 时，确认屏与结果列出它们（它们保留，健康状态变为 `source_removed`） | P1 |
 | `saveslot slot templates` | 无（列 CLI 自带的模板） | — | 模板名、包含的表 | P1 |
