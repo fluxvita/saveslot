@@ -76,11 +76,11 @@ const VISITS = {
  * lowered, so that a cut is recorded with the change that makes it.
  */
 const RECORDED = {
-  "insert one event row": 50,
-  "insert one state entity": 51,
-  "update one state entity": 72,
-  "insert one event row, with a derived table": 70,
-  "insert one event row, with a premise": 61,
+  "insert one event row": 28,
+  "insert one state entity": 29,
+  "update one state entity": 62,
+  "insert one event row, with a derived table": 46,
+  "insert one event row, with a premise": 39,
 };
 
 let s: ReusableStore;
