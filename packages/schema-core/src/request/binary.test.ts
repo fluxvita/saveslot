@@ -59,3 +59,21 @@ describe("accepted: text that only looks like it", () => {
     expect(binaryPayload(text)).toBe(false);
   });
 });
+
+describe("linear in the length of the text", () => {
+  // It runs on what a caller sends, before any length limit: 1 MiB of what makes a backtracking
+  // pattern slow is checked well within a second.
+  const MiB = 1 << 20;
+  it.each<[string, string]>([
+    ["data:a/b; repeated", "data:a/b;".repeat(Math.ceil(MiB / 9))],
+    [";base64, repeated", ";base64,".repeat(MiB / 8)],
+    ["data:a/b;base64, repeated", "data:a/b;base64,".repeat(MiB / 16)],
+    ["lines of 63", `${"A".repeat(63)}\n`.repeat(MiB / 64)],
+    ["padding repeated", "aB1=".repeat(MiB / 4)],
+    ["one long run", "aB1".repeat(MiB / 3)],
+  ])("%s", (_, text) => {
+    const t = performance.now();
+    binaryPayload(text);
+    expect(performance.now() - t).toBeLessThan(500);
+  });
+});
