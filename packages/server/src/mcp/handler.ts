@@ -17,6 +17,7 @@
 // tools, status, milliseconds. Never a header, a parameter, a request body or a result.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { MAX_JSON_DEPTH, nestsDeeperThan, SEGMENT_KEYS } from "@fluxvita/saveslot-contract";
 import {
   type CallEffect,
   type CallEnd,
@@ -359,7 +360,9 @@ async function call(
     }
     refused = contractError(e, ctx.warn, { tenant: tenant.tenant });
     if (closesConnection(refused)) closing.hit = true;
-    outcome = { error: withExample(namedBack(errorBody(refused), paramOf), tool) };
+    outcome = {
+      error: withSegmentKeys(withExample(namedBack(errorBody(refused), paramOf), tool), args),
+    };
   }
   // Its record (02-architecture §9 «调用记录»): one a tool call, the one answered.
   record?.(
@@ -481,6 +484,31 @@ export function withExample(
 }
 
 /**
+ * A refused key of an evidence segment, as the tool names it (`evidence/<j>/<key>`,
+ * `op_evidence/<k>/<key>`): the segment's kind, from the arguments, when the key is not one that
+ * kind takes, or that a `stated_at` is not of its form (05 §7), for the text to say.
+ */
+export function withSegmentKeys(
+  error: Record<string, unknown>,
+  args: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  if (error["code"] !== "invalid_argument" || typeof error["param"] !== "string") return error;
+  const m = /^(evidence|op_evidence)\/(\d+)\/([^/]+)$/.exec(error["param"]);
+  if (m === null) return error;
+  const list = args[m[1] as string];
+  const seg = Array.isArray(list) ? (list[Number(m[2])] as unknown) : undefined;
+  const kind =
+    seg !== null && typeof seg === "object" ? (seg as Record<string, unknown>)["kind"] : undefined;
+  const keys = typeof kind === "string" ? SEGMENT_KEYS[kind] : undefined;
+  const key = m[3] as string;
+  if (key === "stated_at" && keys !== undefined) return { ...error, stated_at_form: true };
+  // `op` of op_evidence is its own (an index), not a segment's key.
+  if (keys === undefined || keys.includes(key) || (m[1] === "op_evidence" && key === "op"))
+    return error;
+  return { ...error, segment_kind: kind };
+}
+
+/**
  * The scope a `tools/call` in `body` needs and `principal` does not have, if any: a call of a
  * tool that exists but is not in the credential's list (05 §1 «越权怎么报»).
  */
@@ -564,6 +592,20 @@ export function handleMcp(
       releaseWithResponse(resolved, res);
       const who = resolved.principal;
       const bytes = req.method === "POST" ? await readBytes(req) : undefined;
+      // A body past the nesting limit: refused before it is parsed, as one that is not JSON is
+      // answered, with a JSON-RPC error (05-surfaces §3, §13).
+      if (bytes !== undefined && nestsDeeperThan(bytes.toString("utf8"), MAX_JSON_DEPTH)) {
+        send(req, res, 400, {
+          jsonrpc: "2.0",
+          id: null,
+          error: {
+            code: -32600,
+            message: `the request nests deeper than ${MAX_JSON_DEPTH} levels of objects and arrays`,
+          },
+        });
+        finish(400);
+        return;
+      }
       let parsed: unknown;
       if (bytes !== undefined) {
         try {

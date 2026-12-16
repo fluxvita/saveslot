@@ -75,6 +75,7 @@ import {
   slotTableGone,
 } from "./contract-error.ts";
 import type { CursorKeys } from "./cursor.ts";
+import { skills } from "./skills.ts";
 
 type Obj = Readonly<Record<string, unknown>>;
 
@@ -803,6 +804,8 @@ export async function runOperation(o: {
           return channelsTables(o.tenant, ctx, params);
         case "sources":
           return sources(store, ctx, params, fit);
+        case "skills":
+          return skills(params, o.tenant.hiddenSkills);
         case "deletion_preview":
           return await deletionPreview(o, ctx, params);
         case "delete": {

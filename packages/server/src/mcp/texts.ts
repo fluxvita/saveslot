@@ -106,11 +106,12 @@ export interface ToolTexts {
 // --- parameters shared by several tools (05-surfaces «Parameter descriptions») ---------------------
 
 /** `task`, on every tool that takes it: a privacy rule, so it is said on each. */
-export const TASK: Text = ["Task label, same across its calls; never the user's words or data."];
+export const TASK: Text = ["Task label for all its calls; never user words or data."];
 
-export const CURSOR: Text = ["The last page's `next_cursor`, as given, same request."];
+export const CURSOR: Text = ["`next_cursor` as given, same request."];
 
-export const LIMIT: Text = ["Default 20."];
+/** `limit`: what a page shows over MCP is the result budget's (05 §3), so the default goes unsaid. */
+export const LIMIT: Text = [];
 
 export const DETAIL: Text = [
   "`concise` (default).",
@@ -144,9 +145,12 @@ export const EVIDENCE_SAME: Text = [
 /** The result limit, on the tools whose results can be long (05 §3 «Result budget»). */
 const longResult = (then: string): Text => [`A result is ≤${BUDGET_TEXT} bytes; ${then}`];
 
+/** The same, on the tools that page past it by cursor: how to ask for less. */
+const paged = (advice: string): Text => [`Pages past ${BUDGET_TEXT} bytes: ${advice}`];
+
 /** A row or entity of a table, as the history and undo tools take them. */
 const TARGET = {
-  row: ["A row (`r_…`), or a state table's `entity` or `entity_key`."],
+  row: ["`r_…`, or `entity` / `entity_key`."],
   entity: ["`e_…`."],
   // Said by `row`; the example is record_write's.
   entity_key: [],
@@ -243,7 +247,7 @@ export const TOOL_TEXTS = {
       ],
       facts: [
         ["A state table's plans after a day: `valid_from` that day, no `valid_to`."],
-        longResult("then a cursor: on a long table ask for a period first."),
+        paged("on a long table ask for a period first."),
       ],
     },
     params: {
@@ -315,7 +319,7 @@ export const TOOL_TEXTS = {
         { text: ", the records it was based on", later: "P2" },
         "and the tasks that read it.",
       ],
-      facts: [longResult("then a cursor: ask for fewer at a time.")],
+      facts: [paged("ask for fewer at a time.")],
     },
     params: {
       table: ["The table."],
@@ -334,7 +338,7 @@ export const TOOL_TEXTS = {
       notFor: [{ when: "a past business date", use: "`valid_at` of record_read" }],
       effect: "read",
       returns: ["the rows as then; their `ver` is historical, not for writing."],
-      facts: [longResult("then a cursor: ask for one day (`valid_at`).")],
+      facts: [paged("ask for one day (`valid_at`).")],
     },
     params: {
       table: ["The table."],
@@ -356,7 +360,7 @@ export const TOOL_TEXTS = {
       notFor: [{ when: "all that happened to one row", use: "history_show" }],
       effect: "read",
       returns: ["each change's #n, writer, values before and after."],
-      facts: [longResult("then a cursor: ask for a shorter stretch.")],
+      facts: [paged("ask for a shorter stretch.")],
     },
     params: {
       table: ["The table."],
@@ -380,10 +384,7 @@ export const TOOL_TEXTS = {
       notFor: [{ when: "what a table holds", use: "record_read" }],
       effect: "read",
       returns: ["each source's ID, kind, slot, time, writer and opening words."],
-      facts: [
-        ["This is the evidence, not the records."],
-        longResult("then a cursor: ask for a period or slot first."),
-      ],
+      facts: [["This is the evidence, not the records."], paged("ask for a period or slot first.")],
     },
     params: {
       q: [
@@ -517,7 +518,9 @@ export const TOOL_TEXTS = {
         'For all ops. User\'s words `{kind: "user_message", text}` verbatim, not rewritten or summarized; `tool_result`, your inference `agent_note`, with `text`; a file `file_ref`: `name`, `mime`, `size`, `sha256`, `origin`?, `excerpt`? (files only). `stated_at` only if the words give that time or you know it.',
         { text: 'A stored source: `{kind: "source_ref", id}`.', later: "P2" },
       ],
-      op_evidence: ["One op's, its own: `op` (its index), the rest as in `evidence`."],
+      op_evidence: [
+        "One op's, its own: `op` (its index), the rest as in `evidence`; an inferred value's `agent_note`, not the user's words.",
+      ],
       ops: ["In order, on one slot."],
       premises: [
         'Records in saveslot it was decided from (not `evidence`): `op` (the index of its op), `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. A row later marked "premise changed" that still holds: `update` it without `set`, with new premises',
@@ -622,7 +625,10 @@ export const TOOL_TEXTS = {
     title: "Start keeping records of a new kind of thing",
     description: {
       what: ["Creates a new slot from a schema document."],
-      useFor: ["the user wants to record a kind of thing no slot fits"],
+      useFor: [
+        "the user wants to record a kind of thing no slot fits",
+        { text: ", after skill_read", needs: "skill_read" },
+      ],
       notFor: [{ when: "a table for an existing slot", use: "slot_change" }],
       effect: "no-confirm",
       precondition:
@@ -715,14 +721,14 @@ export const TOOL_TEXTS = {
     },
   },
   channel_list: {
-    title: "See the data sources this user has connected",
+    title: "Discover connectable data sources and list connected sources",
     description: {
-      what: ["Lists the data sources (channels) of the user's account."],
-      useFor: ["the user asks what sources they have connected"],
+      what: ["Lists this account's data sources."],
+      useFor: ["finding connectable sources or checking which are connected"],
       notFor: [{ when: "one source's tables", use: "channel_tables" }],
       effect: "read",
       returns: [
-        "each channel, whether connected, its last sync and if it failed, where to connect it; no records.",
+        "connection status, last sync and failures when available, and `connect_at` when an unconnected source has a link. Reads no records.",
       ],
     },
     params: {},
@@ -748,6 +754,21 @@ export const TOOL_TEXTS = {
     },
     params: {
       channel: ["A channel ID from channel_list."],
+    },
+  },
+  skill_read: {
+    title: "See saveslot's guides to starting a new kind of record",
+    description: {
+      what: ["Lists saveslot's guides to keeping a kind of record, or reads one."],
+      useFor: ["the user wants to keep something no slot fits, before slot_create"],
+      notFor: [{ when: "their slots", use: "slot_list" }],
+      effect: "read",
+      returns: ["each guide's id and when it fits; with id, the guide."],
+    },
+    params: {
+      id: ["From the list; none: the list."],
+      file: ["A file the guide names; with `id` only."],
+      task: TASK,
     },
   },
   artifact_blocks: {
@@ -890,7 +911,7 @@ export const WRITE_OP_FIELDS = {
   as: [
     'Names a row inserted here (such as `t1`): a `ref` or premise later in this request writes `"@t1"`.',
   ],
-  evidence_refs: ["Indexes into `evidence`; none: all. Inferred: its own `agent_note`."],
+  evidence_refs: ["Indexes into `evidence`; none: all."],
   evidence_by_field: [
     "Field → indexes, its own first: an unchanged value said again counts only if named here.",
   ],

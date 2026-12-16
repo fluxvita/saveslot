@@ -3,6 +3,7 @@
 // whose request has not arrived whole, a header read as one value.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { MAX_JSON_DEPTH, nestsDeeperThan } from "@fluxvita/saveslot-contract";
 import { ContractError, isJsonNumber, keepNumberText } from "@fluxvita/saveslot-service";
 
 type Obj = Record<string, unknown>;
@@ -91,6 +92,14 @@ export async function readBodyText(
       reason: "malformed",
       param: "",
     });
+  }
+  // Past the limit before it is parsed: nothing after this walks a body deeper (05-surfaces §13).
+  if (nestsDeeperThan(text, MAX_JSON_DEPTH)) {
+    throw new ContractError(
+      "invalid_argument",
+      `the body nests deeper than ${MAX_JSON_DEPTH} levels of objects and arrays`,
+      { reason: "malformed", param: "" },
+    );
   }
   let v: unknown;
   try {

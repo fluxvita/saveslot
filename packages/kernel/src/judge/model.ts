@@ -110,8 +110,8 @@ export interface ExternalChange {
   readonly changedEntity: boolean;
   /**
    * The event's record of the row's existence (`results/<k>/existence`) is listed by a pending
-   * deletion: the existence unit counts as changed whole (09-references «冲突判据», L's interval).
-   * Judging a revoke does not take that in yet; the caller refuses a revoke meeting it.
+   * deletion: the existence unit counts as changed whole (09-references «冲突判据», L's interval),
+   * which a revoke, meeting every unit, meets.
    */
   readonly existenceListed?: true;
 }

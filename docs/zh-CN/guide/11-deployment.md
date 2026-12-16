@@ -66,6 +66,7 @@ Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具�
 | `pending` | `pending_resolve` | 写 | 处理一个待处理事项 |
 | `deletion` | `deletion_preview`、`deletion_apply` | 读 / 写 | 删除前的影响预览；执行一次已预览的删除 |
 | `channel` | `channel_list`、`channel_tables` | 读 | 接入了哪些数据来源；一个来源能提供哪些表（只在部署配置了外部只读表的提供方时出现） |
+| `skill` | `skill_read` | 读 | saveslot 的官方指南，讲怎么开始记一类新事情（记什么、建哪些表）：先看清单，再读其中一份；给能建 slot 的连接实例 |
 | `artifact` | `artifact_blocks`、`artifact_list`、`artifact_get` | 读 | 看 Artifact 的区块目录；列出、读取 Artifact，可附带一次求值（只在有 `saveslot.artifact` 时出现） |
 | `artifact` | `artifact_create`、`artifact_update`、`artifact_delete` | 写 | 新建、修改 Artifact；删除一个，不动 slot 数据（只在有 `saveslot.artifact` 时出现） |
 

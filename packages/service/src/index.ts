@@ -71,6 +71,7 @@ export * from "./server-import.ts";
 export * from "./server-import-request.ts";
 export * from "./server-restore.ts";
 export * from "./server-tenant.ts";
+export { type ReleasedSkill, releasedSkill, releasedSkills } from "./skills.ts";
 export * from "./slot-list.ts";
 export * from "./tenant-pool.ts";
 export * from "./tokens.ts";

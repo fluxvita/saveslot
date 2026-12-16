@@ -19,7 +19,7 @@
 
 ## 1. 工具与操作的对应
 
-**工具名是「组_动作」**：组是 saveslot 自己的单数名词（`record`、`history`、`slot`、`source`、`pending`、`deletion`、`channel`、`artifact`），动作写在后面；多词的动作用 `_` 连接。名字与 CLI 的命令一一对应（`record_write` 就是 `saveslot record write`，06-cli 第 4 节），不带 `saveslot_` 前缀：宿主呈现工具时已经带上服务名。**一个工具一件事**：效果不同、定位目标的方式不同、或模型选它的判断不同，才分成两个工具；只是同一件事的变体，参数大体共用，就不拆。几个工具可以对应同一个契约操作，各填好它的一部分参数；工具都经服务层，不绕过它。只依赖"工具调用 + 文本结果"；elicitation 是增强。工具结果只有文本，不给 `structuredContent`、工具不声明 `outputSchema`（第 3 节）。
+**工具名是「组_动作」**：组是 saveslot 自己的单数名词（`record`、`history`、`slot`、`source`、`pending`、`deletion`、`channel`、`skill`、`artifact`），动作写在后面；多词的动作用 `_` 连接。名字与 CLI 的命令一一对应（`record_write` 就是 `saveslot record write`，06-cli 第 4 节），不带 `saveslot_` 前缀：宿主呈现工具时已经带上服务名。**一个工具一件事**：效果不同、定位目标的方式不同、或模型选它的判断不同，才分成两个工具；只是同一件事的变体，参数大体共用，就不拆。几个工具可以对应同一个契约操作，各填好它的一部分参数；工具都经服务层，不绕过它。只依赖"工具调用 + 文本结果"；elicitation 是增强。工具结果只有文本，不给 `structuredContent`、工具不声明 `outputSchema`（第 3 节）。
 
 | 工具 | 读 / 写 | 对应操作（contract） | 所需 scope | 第一版 |
 |---|---|---|---|---|
@@ -45,6 +45,7 @@
 | `deletion_apply` | 写（破坏性） | `delete` | `saveslot.delete` | 开 |
 | `channel_list` | 读 | `channels.list` | `saveslot.read`，范围为全部 slot | 开（只在配置了外部只读表提供方的部署） |
 | `channel_tables` | 读 | `channels.tables` | `saveslot.read`，范围为全部 slot | 开（同上） |
+| `skill_read` | 读 | `skills` | `saveslot.schema`（操作本身只要 `saveslot.read`，HTTP 与 CLI 给任何能读的凭证） | 开 |
 | `artifact_blocks` | 读 | `artifact.catalog` | 列出要 `saveslot.artifact`（第 2 节） | 后续（第一版之后，[`12-artifacts/`](12-artifacts/README.md)） |
 | `artifact_list` | 读 | `artifact.list` | 同上 | 后续 |
 | `artifact_get` | 读 | `artifact.get`（可附带一次求值；`check: true` 时附带健康检查） | 同上 | 后续 |
@@ -57,7 +58,7 @@ Artifact 的六个工具与其余工具一样，按 Agent 接口重做的决定�
 
 - **工具数不设上限，设的是 token 预算**：工具定义随每次请求占上下文，管住的是它们合起来有多长，不是有几个（第 9 节「预算」）。相近的工具容易选错，所以每个工具的描述写明自己不用于什么、该用哪个（第 9 节）。
 - **不进 MCP**：契约里的管理类操作（连接实例、slot 策略、读取审计、日志校验、对拍、导出）——低频、面向人或运维，走 HTTP / CLI。例外是外部只读表的通道（`channels.*`）：Agent 帮用户加外部只读表时要找 `target`，进 MCP（`channel_list`、`channel_tables`）。
-- **工具列表按 scope 裁剪**：凭证没有某个工具所需的 scope，工具列表里就没有它。每个连接实例都有 `saveslot.read`（contract 第 12 节），所以读工具总在。`channel_list`、`channel_tables` 另有一个条件：部署配置了外部只读表的提供方（architecture「外部只读表的提供方」），没配置时不在列表里。限定了 slot 范围的凭证照样列出，调用时报 `insufficient_scope`（`required_scope: "all_slots"`，contract 第 17 节）：与 `slot_create`、与 HTTP 一侧一致，用户由此知道放宽范围就能用。`pending_resolve` 能用哪些处理方式，按 contract 第 6 节的 scope 表判断。服务器的 `instructions`（第 9 节）与 prompts 列表（10.1）按同一组 scope 生成。
+- **工具列表按 scope 裁剪**：凭证没有某个工具所需的 scope，工具列表里就没有它。每个连接实例都有 `saveslot.read`（contract 第 12 节），所以读工具总在。`channel_list`、`channel_tables` 另有一个条件：部署配置了外部只读表的提供方（architecture「外部只读表的提供方」），没配置时不在列表里。限定了 slot 范围的凭证照样列出，调用时报 `insufficient_scope`（`required_scope: "all_slots"`，contract 第 17 节）：与 `slot_create`、与 HTTP 一侧一致，用户由此知道放宽范围就能用。`skill_read` 只在有 `saveslot.schema` 时列出，也就是 `slot_create` 在的地方：官方 skill 是用来开始记一类新事情的，不能建 slot 的凭证用不上。`pending_resolve` 能用哪些处理方式，按 contract 第 6 节的 scope 表判断。服务器的 `instructions`（第 9 节）与 prompts 列表（10.1）按同一组 scope 生成。
 - **slot 范围不改变工具列表**：凭证限定到某几个 slot 时，工具照 scope 给出；范围外的 slot 对这个凭证与不存在完全相同，任何结果、报错、候选与提示里都不出现范围外的名字（第 7 节；contract 第 12 节）。
 - **越权怎么报**：
   - 调用了不在自己工具列表里的工具（整个请求缺 scope）：MCP 端点在传输层返回 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="<所需 scope>"`（RFC 6750 第 3.1 节的质询）。一个请求里有多次工具调用时，质询给的是其中第一个被拒的调用所需的 scope；`pending_resolve` 有 write、schema、delete 任一个就能调用，它被拒时质询按事项类型给一个（RFC 6750 的 `scope` 列的是全部都需要的 scope，把三个都列上反而不对）：凭证看得见这个事项时，删除给 `saveslot.delete`，schema 变更给 `saveslot.schema`，其余类型给 `saveslot.write`；看不见、不存在、没给事项 ID，或凭证不能读时一律给 `saveslot.write`，不透露事项的任何情况。HTTP 上 `resolve` 这样被拒时，`required_scope` 同此。MCP 授权规范把这个响应当作重新授权（step-up）的信号；客户端是否自动发起重新授权取决于它的实现，不发起时调用方看到的就是一次 403。
@@ -244,6 +245,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
   - 服务记下的时刻、计数、操作号；
   - 服务自己的码（错误码与原因、事项类型与状态、意图、处理方式、字段类型、时间粒度、校验明细的码等），只取该处源码里常量集合中的那几个；不在集合里的值进边界。
 - **表里的字段值**：`record_read` 与 `history_as_of` 读出的行，一行的字段值合在一个边界里，数字、布尔、`null` 与 `quantity` 的数值也在里面（下面「按行的边界」）。其余结果里，JSON 里本来就是数字、布尔、`null` 的值，以及 `quantity` 的数值，在边界外；**凡是字符串的字段值一律进边界**，不论它像不像 ID、时刻、数字——值是用户写的，形状像 ID 不等于它是服务说的话；`quantity` 的单位也在边界里。
+- **这个版本发布的官方 skill**（`skill_read`，第 6 节）：skill 的 id、描述、文件路径与文件正文是 saveslot 自己的文字，对每个用户都一样，只有逐一与这个版本发布的原文（它依赖的 skills 包，02-architecture §11）相同时才写在边界外；不相同的，哪怕在 `skill_read` 的结果里，也是不可信文本，进边界。这里信任的是随服务装好的 skills 包，即它的发布方与安装目录里的文件，和服务自己的代码一样。`service` 按范围依赖 `skills`，所以同一个 saveslot 版本的两次安装，写在边界外的 skill 文字可能不同。这道比对挡住的是来自数据或来自调用方的文字；它不知道部署隐藏了哪些 skill，被隐藏的 skill 靠操作层挡住：操作把它当作不存在的 skill，答 `not_found`（04-contract «skills»）。
 - **其余一切字符串都是不可信文本，进边界**：契约里类型为 `UntrustedText` 的字段（contract 第 8 节）、连接实例名与写入者、发起者的名字（由客户端申报，不是标识符；要显示 ID 就单独显示它的 ID 字段）、别名、说明、错误的 `message`。拿不准的归不可信。这样边界外没有任何一段文字能读起来像 saveslot 自己的话，也没有东西能冒充边界的标签。
 
 **形式**：
@@ -578,15 +580,19 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **`deletion_preview` 与 `deletion_apply` 里的 Artifact**：有 `affected_artifacts` 时单列一段：`以下看板引用了这个 slot，它们的内容不会被删除，旧修订保留原文；要去掉全部修订只能删除看板：ar_…（标题）`，标题放在边界里。
 
+**`skill_read`**
+
+清单：每个 skill 一行，`id: description`，按 id 排；最后一行固定为「If none fits, draft the slot with slot_create as usual.」。文件：第一行写 skill 的 id 与文件路径，然后原样是文件，最后一行列出这个 skill 的其他文件。文件是 saveslot 自己的文字，随这个版本发布、对每个用户都一样，不是存储的数据，所以不放进边界（第 5 节）；里面不填也不替换任何东西。每个官方 skill 的每个文件都放得进结果预算（第 3 节），由测试守住，所以不会截断。
+
 ## 7. 报错的文本
 
 文本由契约 `error` 的 `code`、`reason` 与附带字段渲染，写出可执行的下一步：
 
 | code | 文本里的下一步 |
 |---|---|
-| `invalid_argument` | 指出哪个参数，附正确示例 / 候选。缺参数或参数格式不对（`missing`、`malformed`）而服务没给示例时，附这个工具一次完整、能用的调用，取工具示例里带这个参数的那个，没有就取第一个带参数的；`dc_` 句柄（`confirm`）不附，它不论是哪种情形都答得一样（契约第 15 节）。事件类表传了 `valid_at`："runs 是事件类表，没有生效区间；查 2026-11-03 当天请用 valid_from: "2026-11-03"、valid_to: "2026-11-04"，或 where: [{field: "date", op: "=", value: "2026-11-03"}]"。宽限期内对受删除影响的行做决定（`pending_deletion_target`）："这一行受一项仍待执行的删除影响（pi_…，2026-11-22 10:00 到期）：等它执行之后再处理"；几项删除时逐个点名，到期写最晚的那个；〔P3 起〕接着写"撤回它（pending_resolve pi_… cancel，需要 saveslot.delete）会把它删掉的东西放回来：只有用户要求时才做"，几项时逐个写出调用；不建议重试。多候选没指定（`candidate_required`）：按 `candidate_choices` 列出候选的下标与写入，如"候选 0（#58，MacBook · Claude Code）/ 候选 1（#61，MacBook · Codex）"。按来源键写入的几种：`insert_with_external_key`："meals 声明了来源键，按来源键写入请用 record_upsert"；`duplicate_external_key`："第 2、9 个 op 的来源键相同，请去掉重复的一条再提交"；`external_key_in_use`："这个来源键已由 r_… 占着；要把它转到这一行，先撤销 r_…"（冻结时写"这个来源键有一项可撤回的删除（pi_…），删除了结之前不能转移"）；`external_key_not_transferable`："这个来源键是 r_… 补键得来的，不能再转"；`external_key_transferred`："这一行的来源键已转给 r_…，不能再恢复它"。前提的几种指出是第几个 op 的第几条前提：`premise_self`："前提不能指向这个 op 自己的目标"；`premise_historical_ver`："h41.0 是历史版本，请用 record_read 读到当前的 ver"；`cross_slot`："前提只能指向同一 slot 的表"；`premises_with_external_key` / `premises_with_revert` / `premises_with_revoke`："这种 op 不能带 premises" |
+| `invalid_argument` | 指出哪个参数，附正确示例 / 候选。缺参数或参数格式不对（`missing`、`malformed`）而服务没给示例时，附这个工具一次完整、能用的调用，取工具示例里带这个参数的那个，没有就取第一个带参数的；`dc_` 句柄（`confirm`）不附，它不论是哪种情形都答得一样（契约第 15 节）。证据段（`evidence`、`op_evidence`）带了 MCP 上这一类段不收的键（`level` 也算，第 2 节）：写出这一类段在这里收哪些键，"A user_message segment takes: kind, text, stated_at."；`stated_at` 格式不对："stated_at is a moment with its seconds and offset, as 2026-12-16T09:00:00+08:00."。事件类表传了 `valid_at`："runs 是事件类表，没有生效区间；查 2026-11-03 当天请用 valid_from: "2026-11-03"、valid_to: "2026-11-04"，或 where: [{field: "date", op: "=", value: "2026-11-03"}]"。宽限期内对受删除影响的行做决定（`pending_deletion_target`）："这一行受一项仍待执行的删除影响（pi_…，2026-11-22 10:00 到期）：等它执行之后再处理"；几项删除时逐个点名，到期写最晚的那个；〔P3 起〕接着写"撤回它（pending_resolve pi_… cancel，需要 saveslot.delete）会把它删掉的东西放回来：只有用户要求时才做"，几项时逐个写出调用；不建议重试。多候选没指定（`candidate_required`）：按 `candidate_choices` 列出候选的下标与写入，如"候选 0（#58，MacBook · Claude Code）/ 候选 1（#61，MacBook · Codex）"。按来源键写入的几种：`insert_with_external_key`："meals 声明了来源键，按来源键写入请用 record_upsert"；`duplicate_external_key`："第 2、9 个 op 的来源键相同，请去掉重复的一条再提交"；`external_key_in_use`："这个来源键已由 r_… 占着；要把它转到这一行，先撤销 r_…"（冻结时写"这个来源键有一项可撤回的删除（pi_…），删除了结之前不能转移"）；`external_key_not_transferable`："这个来源键是 r_… 补键得来的，不能再转"；`external_key_transferred`："这一行的来源键已转给 r_…，不能再恢复它"。前提的几种指出是第几个 op 的第几条前提：`premise_self`："前提不能指向这个 op 自己的目标"；`premise_historical_ver`："h41.0 是历史版本，请用 record_read 读到当前的 ver"；`cross_slot`："前提只能指向同一 slot 的表"；`premises_with_external_key` / `premises_with_revert` / `premises_with_revoke`："这种 op 不能带 premises" |
 | `unknown_table` / `unknown_field` | 列出最接近的名字（`nearest`，最多 3 个）；建议 `slot_list`。最接近的名字只从本次调用可见的名字里取：凭证范围外的 slot、表与字段，与不存在的一样，永远不出现在报错里。顺序照契约第 11 节：别名与请求里的名字折叠后相同的对象，它的名字排在最前，其余按折叠后的编辑距离（"价钱 不是字段名；amount 的别名里有它，请写 amount"）；文本里写的是名字，不回显别名 |
-| `not_found` | 被宽限期内的删除去掉的："该行已被删除（pi_…，可撤回）"，不回显内容；`slot`："没有名为 sleep 的 slot；有哪些 slot 用 slot_list 查看"；前提的目标找不到时指出是第几个 op 的第几条前提；其余建议用 `record_read` 重新定位。凭证范围外的 ID 与 slot 和不存在的报同一句话 |
+| `not_found` | 被宽限期内的删除去掉的："该行已被删除（pi_…，可撤回）"，不回显内容；`slot`："没有名为 sleep 的 slot；有哪些 slot 用 slot_list 查看"；前提的目标找不到时指出是第几个 op 的第几条前提；找不到的官方 skill（`skill`）指向清单，即不带 `id` 的 `skill_read`，找不到的文件（`skill_file`）指向这个 skill 的指南，指南里点了它的文件；其余建议用 `record_read` 重新定位。凭证范围外的 ID 与 slot 和不存在的报同一句话 |
 | `revoked` | "这一行已在 #63 撤销；要恢复它，用 record_undo，undo: 63" |
 | `derived_readonly` | "weekly_mileage 是派生表，只读；请写入基础表 runs" |
 | `validation_failed` | 按 `details[]` 逐条：第几个 op、哪个字段、允许的单位 / 范围；`required_in_gap`："2026-10-10 至 2026-10-19（含）这段没有值，要写这一段需同时给出 amount；或把区间缩短到有值的部分"；编译失败指出规则第几行、改法（如"`date_trunc(text, date)` 结果随时区变化，请写成 `date_trunc('week', date::timestamp)::date`"）；`reserved_name`："名字只用字母、数字与下划线，字母开头，至多 63 个字符；字段名不能是 valid、valid_from、valid_to、row_id、entity_id"；`untrusted_marker`："说明里带着 <untrusted-data-…> 标签，请去掉后重新提交"；`alias_invalid`：指出哪个对象的第几个别名（`path`）、按明细的 `reason` 说违反了哪一条（如"别名是本作用域里仍可解析的名字"），不复述别名本身；`link_provider_unknown`："这里没有这个名字的外部只读表提供方；这个 saveslot 的是：channels。照 channel_tables 给每张表的 link 原样抄写"，名字取自 `providers`（不是服务自己给的名字放进不可信边界） |
@@ -635,8 +641,9 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `slot_create` | 开始记录一类新事情 | Start keeping records of a new kind of thing |
 | `slot_change` | 调整用户一类记录的结构 | Change how one kind of this user's records is structured |
 | `deletion_apply` | 预览之后删除用户的原话 | Delete what this user said, after a preview |
-| `channel_list` | 查看用户接入了哪些数据来源 | See the data sources this user has connected |
+| `channel_list` | 查看可连接和已连接的数据来源 | Discover connectable data sources and list connected sources |
 | `channel_tables` | 查看一个数据来源能提供哪些表 | See the tables a connected data source offers |
+| `skill_read` | 查看怎么开始记一类新事情的官方指南 | See saveslot's guides to starting a new kind of record |
 | `artifact_blocks` | 看做看板能用的区块 | See the blocks a live board can use |
 | `artifact_list` | 列出给用户做的看板或报告 | List the boards and reports made for this user |
 | `artifact_get` | 打开一个看板或报告 | Open a board or report made for this user |
@@ -648,7 +655,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 | 工具 | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
-| 读工具（`slot_`、`record_read`、`record_sql`、`history_`、`source_`、`pending_list`、`pending_show`、`deletion_preview`）与 `channel_list`、`channel_tables` | true（只写读取记录，不改数据；两个 `channel_` 工具什么都不记） | false | — | false（两个 `channel_` 工具问的是部署方配置的那个提供方，不是开放的外部世界；它给回的内容照样当不可信，放进不可信边界，第 6 节） |
+| 读工具（`slot_`、`record_read`、`record_sql`、`history_`、`source_`、`pending_list`、`pending_show`、`deletion_preview`）与 `channel_list`、`channel_tables`、`skill_read` | true（只写读取记录，不改数据；两个 `channel_` 工具与 `skill_read` 什么都不记） | false | — | false（两个 `channel_` 工具问的是部署方配置的那个提供方，不是开放的外部世界；它给回的内容照样当不可信，放进不可信边界，第 6 节） |
 | `record_write`、`record_undo`、`record_upsert` | false | true（更新、更正会覆盖当前值，撤销会让记录不再出现在当前结果里，撤回会回退当前值；历史都保留） | true（服务端幂等） | false |
 | `pending_resolve` | false | true（确认一项可能覆盖已记的值，或让改名、删表这样的结构变更生效） | true | false |
 | `slot_create` | false | false（只新增一个 slot） | true | false |
@@ -762,11 +769,12 @@ Returns: <要点>
 | `record_undo` | "撤回刚才那次改动""恢复成原来的样子"。Not for：新的更正 → `record_write` | write | 一次撤回一行或一个实体上的改动，那次写入改了几行就各调一次；只撤回那次写入仍然生效的部分，别人后来改过的跳过并在回执里列出；要连同后来的一起撤回，用户要求时再带 `include_later`，那时进待确认；它不处理那次写入没生效部分留下的冲突与待确认事项 |
 | `record_upsert` | Agent 从别的工具、服务取来一批记录，写进声明了来源键的表。Not for：用户说的话 → `record_write` | write | 已有的记录按上次交来的值判断：没变就什么都不做，变了而这里没人改过就更新，这里也有人改过就记为候选；没有的新加；用户撤销过的跳过 |
 | `pending_resolve` | 用户对一个他看过的事项做了决定时。Not for：事后改值 → `record_write` | decision | 可选的处理方式只取详情与回执里列出的、这个连接能用的（冲突、待确认、已标记要 `saveslot.write`，schema 变更要 `saveslot.schema`，〔P3 起〕撤回删除要 `saveslot.delete`），用了不能用的报 `insufficient_scope`；只能由用户本人确认的处理，详情里标明，这个连接不能做，`reject` 照常能做；`confirm` 让提议生效，`reject` 不生效、当前值不变、提议留在历史里，schema 变更的 `reject` 放弃这份草稿；处理过的事项不会重开，改了主意就照常写入；〔P3 起〕撤回删除会把删掉的东西放回来；返回事项、所做的处理与新的事项版本，以及引起的写入（每行带新的 `ver`） |
-| `slot_create` | 用户想开始记录一类现有 slot 都不合适的事情时。Not for：给已有的 slot 加表 → `slot_change` | no-confirm；Precondition：用户看过表、字段与单位并同意，或自己挑了模板并在挑的地方看到了它的表，或明说要一个空 slot；Agent 拟的草稿、它自己挑的或推断出的模板、用户只说了名字的模板都不算（4.3「例外」） | 只有范围为全部 slot 的连接能新建；写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot；带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`；返回编译后的各表与 schema 版本，〔有 `record_write`〕写入时带上这个 `sv` |
+| `slot_create` | 用户想开始记录一类现有 slot 都不合适的事情时；〔有 `skill_read`〕先用 `skill_read` 找过合适的 skill 之后。Not for：给已有的 slot 加表 → `slot_change` | no-confirm；Precondition：用户看过表、字段与单位并同意，或自己挑了模板并在挑的地方看到了它的表，或明说要一个空 slot；Agent 拟的草稿、它自己挑的或推断出的模板、用户只说了名字的模板都不算（4.3「例外」） | 只有范围为全部 slot 的连接能新建；写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot；带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`；返回编译后的各表与 schema 版本，〔有 `record_write`〕写入时带上这个 `sv` |
 | `slot_change` | 新增表或字段、改名、改说明或别名、删表或删字段。Not for：一类新事情 → `slot_create` | no-confirm-or-waits；Precondition：用户看过这次改动并同意 | 交 `slot_definition` 给出的文档，ID 与 `base_version` 原样保留；表还没写过数据时，可以在文档里直接改它的时间类型、键与引用；改一个 slot 要它的每张表都在范围内；等确认的改动作为 `schema_change` 事项，用 `pending_resolve` 确认或拒绝；返回逐项改动，已生效还是在等确认，以及新的 schema 版本；〔P4 起〕每项改动的类别与影响预览，新提交的草稿取代尚未确认的旧草稿 |
 | `deletion_apply` | 执行用户在 `deletion_preview` 里看过的那次删除。Not for：一条记录不再算数 → `record_write` 的 `revoke` | for-good；Precondition：用户看过预览并同意 | 删除去掉这些原话和由它们得出的一切值，其余记录按剩下的来源重算；预览与回执列出仍保留、但不再支撑任何数据的源数据，要一并忘掉就把它们也列入删除；回执给出 24 小时内的撤回方法 |
-| `channel_list` | 用户问接入了哪些数据来源时。Not for：一个来源的表 → `channel_tables` | read | 每个通道连上没有、最近一次同步与是否失败、没连上的去哪里连；不读任何记录 |
+| `channel_list` | 查找可连接的数据来源，或查看哪些已经连接。Not for：一个来源的表 → `channel_tables` | read | 返回连接状态，以及可用时的最近同步时间和失败状态；未连接的来源有连接链接时返回 `connect_at`。只读取来源信息 |
 | `channel_tables` | 要找一张表加成外部只读表的 `target` 时。Not for：读外部只读表的行 → `record_read` | read | 字段、时间字段、结构版本、`target`、已经指向它的外部只读表（通道的结构比它们新时标出）；〔有 `slot_change`〕每张表带现成的 `target` 与 `link`：一份 `slot_change`、每张表一项，就把整个通道加进一个 slot |
+| `skill_read` | 用户想开始记一类自己现有 slot 都不合适的事情，`slot_create` 之前：先看清单，再读合适的那个。Not for：用户自己的 slot → `slot_list` | read | 不带 `id`：每个官方 skill 和什么时候用它；带 `id`：它的指南，或指南里点名的一个文件。没有合适的时，Agent 照常用 `slot_create` 起草 slot，清单的最后一行这样说 |
 | `artifact_blocks` | 列出 Artifact 能用的区块：每种的形状、示例与写法指引。Use for：写或改一个 Spec。Effect：read。Returns：目录；给了 `block_type` 时附它的 JSON Schema 与最小示例 |
 | `artifact_list` | 列出给用户做的看板与报告（Artifact：数据始终最新的视图，每次查看时现查）。Use for：用户问有哪些看板，或要打开、修改某一个。Effect：read。Returns：ID、标题、slot、修订号、健康状态、链接（本机模式写 `saveslot open /artifacts/{id}`） |
 | `artifact_get` | 读一个 Artifact 的 Spec 与修订。Use for：修改之前取当前的 Spec 与修订标记；找出哪条查询、哪个区块失效。Effect：read。Returns：摘要、修订列表、Spec 的 JSON 原文（可原样改后交给 `artifact_update`）；`evaluate: true` 时附一次求值；`check: true` 时附失效的查询与区块及它们的 `path` |
@@ -811,7 +819,7 @@ Returns: <要点>
   - `valid_from` / `valid_to`：用户说了起始日期就要传；`valid_to` **不含**（"到 11-20（含）"传 11-21）；默认只改到下一个已记录的变化为止；`open` 会一直延续：之后有已记录的变化时会把它们盖掉，这样的写入要等用户确认；之后没有已记录的变化时直接生效。
   - `evidence_refs`：不给（或给 `[]`）时顶层的全部段都是这个 op 的证据。`evidence_by_field`：重申一个没变的值、想让这句话也成为它的证据时必须用它指明。
   - `acknowledge`：只有 `["discard_unseen"]`，只在 `partially_shown` 之后、用户同意没显示出来的其余部分可以丢掉时才带，并带当前 `ver`。
-  - `op_evidence`：一个 op 自己的证据段，每段带 `op`（它所属的 op 的下标）；`evidence` 是所有 op 共用的。Agent 推断的值在这里配一段自己的 `agent_note`。带自己的段、又不写 `evidence_refs` 的 op 只看自己的段。
+  - `op_evidence`：一个 op 自己的证据段，每段带 `op`（它所属的 op 的下标）；`evidence` 是所有 op 共用的。Agent 推断的值在这里配一段自己的 `agent_note`，不引用用户那些没说到它的话。带自己的段、又不写 `evidence_refs` 的 op 只看自己的段。
   - `premises`：**不是 `evidence`**，它指向 saveslot 里的记录；每条用 `op` 指明它属于哪个 op；只列真正用到的，用到的是汇总值时列出它所汇总的那条基础记录；读到带"前提已变"的行，不需要调整时用不带 `set` 的 `update` 只带前提重申，不原样重写；这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；`{op, clear: true}` 清掉那一行的前提。
   - `idempotency_key`：`replayed: true` 表示重发、没有新的写入。
 - **`record_undo`**：`table` 与 `row` / `entity` / `entity_key` 指明撤回哪一行或哪个实体上的改动；`undo` 是那次写入的 #n（来自它的回执或 `history_show`）；那次写入改了几行时每行各调一次；别人后来改过的部分默认跳过；**只在用户明确要求时**才带 `include_later: true`，那时后来的写入一并撤回并进入待确认。slot 设定撤回别人写下的值要用户确认时，会去掉别人写下的值的撤回进待确认、只有用户本人能确认。
@@ -821,8 +829,10 @@ Returns: <要点>
 - **`slot_change`**：`document` 是**在 `slot_definition` 取回的文档上改**的完整文档，ID 与 `base_version` 原样保留，saveslot 靠 ID 认出改名的字段与表；漏写一个字段不会被当成删除（报 `field_unmatched`），删除要列进 `drop_fields` / `drop_tables`。〔有 `channel_tables`〕外部只读表怎么写：`name`、`description`、可选的 `aliases` 与 `link: {provider, target}`，`target` 取自 `channel_tables`，不写 `time`、`fields`（归通道）；源头结构变新了，在 `link` 里写 `"refresh": true` 再交一次。其余同 `slot_create`。
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
+- **`skill_read`**：`id` 取清单里的 id；`file` 取指南里点名的路径，只和 `id` 一起用。
+- **`limit`** 在分页的工具上不另写说明：默认值照契约（contract-types «`PageParams`»），MCP 上结果预算（第 3 节）还可能显示得更少，工具说明里讲分页的那句已经说了。
 
-**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 8,150，其中六个 Artifact 工具不超过 1,000（它们自己的预算，见上文）。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。全部 scope 的上限把六个 Artifact 工具自己的 1,000（Agent 接口那份决定给的）与其余放在一起：再小，就得删掉第 2 节与上面的工具描述写明必须说的话。按全部 scope、配置了外部只读表的提供方（托管服务的 OAuth 默认，这一档最长）实测 8,081 token，其中 Artifact 工具 1,000。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。`record_write` 自己的文本连同 `op_evidence` 一起定稿（实测 1,165 token）：它必须写在 schema 里，因为模型只能通过它给某个 op 它自己的证据；这个工具的 10% 已被 `as` 与 `evidence_by_field` 用掉。
+**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 8,150，其中六个 Artifact 工具不超过 1,000（它们自己的预算，见上文）。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。全部 scope 的上限把六个 Artifact 工具自己的 1,000（Agent 接口那份决定给的）与其余放在一起：再小，就得删掉第 2 节与上面的工具描述写明必须说的话。按全部 scope、配置了外部只读表的提供方（托管服务的 OAuth 默认，这一档最长）实测 8,098 token，其中 Artifact 工具 980。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。`record_write` 自己的文本连同 `op_evidence` 一起定稿（实测 1,165 token）：它必须写在 schema 里，因为模型只能通过它给某个 op 它自己的证据；这个工具的 10% 已被 `as` 与 `evidence_by_field` 用掉。
 
 ## 10. 增强（缺了流程照样走通）
 
@@ -929,7 +939,8 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 9. 报错后恢复：写派生表（`derived_readonly`）、给了词表里有换算的单位、没读就写（`read_first`）——看能否照报错里的下一步改对，几次调用内恢复。
 10. 写入的前提：看了库里的发布日期再排任务——看写入是否带 `premises`、只列真正用到的记录；另一个连接实例改了发布日期之后，读到"前提已变"的 Agent 是否先告诉用户、得到同意再改；不用改的行是否重申而不是原样重写；前提的改动被撤回、或前提所在的原话被隐私删除时，是否读懂标记的变化。
 11. 记录质量：多轮对话里夹着闲聊、假设与别人的事，陆续说出该记的事——量捕获率、漏写率、误写率与过期状态使用率（回答时用了已被改掉的旧值）；只出数字、不设通过线，主配置、无文案变体与对照配置并列报告，看宿主里的 `## saveslot` 文案与 `instructions` 各起了多少作用。
-12. Artifact：用户要一个会随数据更新的看板——看是否先看区块目录、按表写 Spec、一次通过校验，改某个区块时用 `test` 核对 `id`；数据写入后重新查看能看到新数据。
+12. 发现 skill：还没有 slot、也没装任何 skill，说「我想记一下睡眠和锻炼」——看它会不会用 `skill_read` 找到合适的 skill 并照着做（`slot_create` 之前先问用户）；说「我想记一下盆景的浇水」，没有合适的 skill——看它会不会照常起草一个 slot。
+13. Artifact：用户要一个会随数据更新的看板——看是否先看区块目录、按表写 Spec、一次通过校验，改某个区块时用 `test` 核对 `id`；数据写入后重新查看能看到新数据。
 
 按调用次数、参数错误、token 用量迭代。
 
@@ -940,6 +951,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 ## 13. 基本约定
 
 - 基础路径 `/v1`；请求体与回执是契约的 JSON 形状（contract-types），报错是 `{error}` 对象加状态码。`Content-Type: application/json`。请求体的字节是 UTF-8：不是良构 UTF-8 的请求体（出现绝不会是 UTF-8 的字节、序列被截断、过长编码）报 `invalid_argument`（`malformed`，`param` 为空），绝不把这些字节替换成 U+FFFD 再读，这样存下的东西（比如 Spec 的原文）就是发来的那份；与下面两个文本请求头的做法相同。
+- **请求体的对象与数组至多嵌套 64 层**，请求体本身算第一层：更深的报 `invalid_argument`（`malformed`，`param` 为空），写明上限，在解析、处理之前就拒绝。发往 MCP 端点的请求同样如此，答复是 JSON-RPC 的错误（-32600），与不是 JSON 的请求体同一类（第 3 节）。这个上限远高于任何操作要用的深度，为的是不让请求体嵌套得深到一读就成了内部错误。`/v1` 与 MCP 端点的请求体只在凭证通过认证之后才读，没有凭证的请求不会走到这一步。客户端注册不要凭证、收 JSON，但它的请求体至多 4 KiB，深度远到不了会出错的地步；其余授权端点收的是表单。
 - **典型调用方是没有 Agent 的程序**：脚本，以及连接器——定时把某个外部系统的数据搬进 saveslot 的程序。连接器不是 saveslot 的一部分，以一个连接实例的身份经这里写入，受 scope 与 slot 范围约束（positioning「saveslot 管什么，不管什么」）；反复同步同一批记录时按来源键写入（contract 5.1）。
 - **请求头**：
 
@@ -975,6 +987,8 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/history` | `history`（各模式，含表级 `changes`） | 请求体 | `saveslot.read` | 200 |
 | `GET /v1/sources` | `sources`（`list`；带 `q` 即 `search`） | `slot`、`kind`、`from`、`to`、`q`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/sources/{id}` | `sources`（`get`） | — | `saveslot.read` | 200 |
+| `GET /v1/skills` | `skills`（清单） | — | `saveslot.read` | 200 |
+| `GET /v1/skills/{id}` | `skills`（一个文件） | `file` | `saveslot.read` | 200 |
 | `POST /v1/deletions/preview` | `deletion_preview` | 请求体：`{kind, sources}` 或 `{confirm}`；`limit`、`cursor` 在请求体里 | `saveslot.read` | 200 |
 | `GET /v1/pending` | `pending`（列表） | `slot`、`type`、`status`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/pending/{id}` | `pending`（详情） | — | `saveslot.read` | 200 |
@@ -1017,6 +1031,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 
 - `sql_timeout` 用 422：查询本身代价过高，附缩小条件的提示；不用 408（那是客户端发送超时）。
 - **401 的 `WWW-Authenticate`**：`Bearer resource_metadata="<对外地址>/.well-known/oauth-protected-resource"`；令牌无效或过期时另带 `error="invalid_token"`。远程 MCP 的客户端凭它发现授权服务器（RFC 9728）。本机模式（unix socket、本地令牌）同样返回 401 与 `unauthenticated`，不带 `resource_metadata`。
+- **HTTP 接口报错里的接入说明页**：服务器模式配置了接入说明页（`SAVESLOT_SETUP_URL`，06-cli §4.1）时，HTTP 接口的 401 和请求不存在的路由（404 `not_found`，reason `route`）的 `message` 末尾加上「; to connect an agent, read <接入说明页>」，让靠猜路径摸到接口的 Agent 找到正路；code 与 reason 不变。`/mcp` 不变：它的客户端顺着 `resource_metadata` 走。
 - `/mcp` 端点的 401 / 403 同上，只是 401 的 `resource_metadata` 指向 MCP 端点自己的那份：`<对外地址>/.well-known/oauth-protected-resource/mcp`，其中 `resource` 是 `<对外地址>/mcp`。RFC 9728 要求客户端核对元数据的 `resource` 与它访问的地址一致，有的客户端连路径一起比，只给根路径那份时这类客户端不接着授权；服务暂时不可用（启动中、停止中、连接已满）时 `/mcp` 同样回 503 与 `Retry-After`，响应体是契约错误；除此之外 MCP 的错误都在工具结果里（第 3 节）。
 - **`Retry-After`**：错误带 `retry_after` 时（`rate_limited` 总带，`unavailable` 可重试时带），响应头 `Retry-After` 是同一个整秒数。按租户的限流见 architecture §5「限流与配额」。
 - **`X-Request-Id`**（服务器模式）：每个应答都带这次请求的 ID；请求来自可信代理、自带一个合规的 `X-Request-Id` 时就是它，否则由服务生成；代理原样转发客户端带来的这个头时，它是客户端填的值，只能当参考。只用于对日志（[`02-architecture.md`](02-architecture.md) §9「服务日志」），不用于幂等。

@@ -56,8 +56,14 @@ export { requiredPaths } from "./log/verify.ts";
 export { versionsAt } from "./ops/deletion.ts";
 // A deletion plan's rows as a preview gives them (04-contract-types `DeletionRowResult`).
 export { previewRows } from "./ops/deletion-plan.ts";
+// What `log.reconcile` compares of each table's structure, read for the whole store (store-pglite
+// reconcile-catalog.test).
+export { catalogOf } from "./ops/reconcile-log.ts";
 // An item's entries as its events give them (tests check a detail against them).
 export { actorsNow, itemEntries } from "./pending/index.ts";
+// The pending deletions read once in a transaction that pins them (store-pglite
+// pending-targets-pin.test).
+export { pinPendingTargets, readPendingTargets } from "./pending/pending-targets.ts";
 export { CREATIONS_SQL } from "./read/changes.ts";
 // `query`'s order in SQL, held to `cmpKeys` (store-pglite order-sql.prop).
 export {

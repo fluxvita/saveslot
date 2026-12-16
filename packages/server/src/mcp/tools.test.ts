@@ -12,7 +12,7 @@ import type { Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { expect, describe as group, it } from "vitest";
 import { boundaryNumber } from "./boundary.ts";
-import { missingScope, namedBack, sdkHeaders, withExample } from "./handler.ts";
+import { missingScope, namedBack, sdkHeaders, withExample, withSegmentKeys } from "./handler.ts";
 import { compose, EFFECT } from "./texts.ts";
 import { describe, notTaken, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
 import { UNTRUSTED_FIELDS } from "./untrusted-fields.ts";
@@ -623,6 +623,7 @@ group("descriptions in their fixed lines (05 §9 «Each tool's description»)", 
     deletion_preview: "read",
     channel_list: "read",
     channel_tables: "read",
+    skill_read: "read",
     record_write: "write",
     record_undo: "write",
     record_upsert: "write",
@@ -685,7 +686,7 @@ group("descriptions in their fixed lines (05 §9 «Each tool's description»)", 
     for (const t of TOOLS) {
       const task = describe(t, all).inputSchema.properties["task"];
       if (Object.keys(t.params).length > 0 && t.operation !== "channels.tables") {
-        expect(task?.["description"], t.name).toContain("never the user's words or data");
+        expect(task?.["description"], t.name).toContain("never user words or data");
       }
     }
   });
@@ -853,11 +854,13 @@ group("scope", () => {
       "record_upsert",
       "pending_resolve",
     ]);
+    // skill_read with saveslot.schema only, where slot_create is (05 §1).
     expect(toolsFor(principal(["saveslot.read", "saveslot.schema"])).map((t) => t.name)).toEqual([
       ...reads,
       "pending_resolve",
       "slot_create",
       "slot_change",
+      "skill_read",
     ]);
     expect(toolsFor(principal(["saveslot.read", "saveslot.delete"])).map((t) => t.name)).toEqual([
       ...reads,
@@ -1120,5 +1123,49 @@ group("the write tools' arguments, shared with the CLI (06-cli §2)", () => {
         [...WRITE_TOOL_PARAMS[name]].sort(),
       );
     }
+  });
+});
+
+group("a refused key of an evidence segment (05 §7)", () => {
+  const refused = (param: string, reason = "malformed") => ({
+    code: "invalid_argument",
+    reason,
+    param,
+  });
+  const args = {
+    evidence: [
+      { kind: "user_message", text: "x" },
+      { kind: "no_such_kind", text: "x" },
+    ],
+    op_evidence: [{ op: 0, kind: "file_ref" }],
+  };
+
+  it("names the kind when the key is not one it takes, a level too, which the tools do not expose", () => {
+    expect(withSegmentKeys(refused("evidence/0/origin"), args)).toMatchObject({
+      segment_kind: "user_message",
+    });
+    expect(withSegmentKeys(refused("evidence/0/level"), args)).toMatchObject({
+      segment_kind: "user_message",
+    });
+    expect(withSegmentKeys(refused("op_evidence/0/page"), args)).toMatchObject({
+      segment_kind: "file_ref",
+    });
+  });
+
+  it("gives the form of a stated_at, and nothing for a key the kind takes, op, another kind or code", () => {
+    expect(withSegmentKeys(refused("evidence/0/stated_at"), args)).toMatchObject({
+      stated_at_form: true,
+    });
+    for (const [param, a] of [
+      ["evidence/0/text", args],
+      ["op_evidence/0/op", args],
+      ["evidence/1/origin", args],
+      ["evidence/5/origin", args],
+      ["ops/0/set", args],
+    ] as const) {
+      expect(withSegmentKeys(refused(param), a), param).toEqual(refused(param));
+    }
+    const other = { code: "too_large", reason: "evidence_segment", param: "evidence/0/origin" };
+    expect(withSegmentKeys(other, args)).toEqual(other);
   });
 });

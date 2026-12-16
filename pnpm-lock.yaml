@@ -388,6 +388,9 @@ importers:
       '@fluxvita/saveslot-kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@fluxvita/saveslot-skills':
+        specifier: workspace:^
+        version: link:../skills
     devDependencies:
       fast-check:
         specifier: 4.10.2

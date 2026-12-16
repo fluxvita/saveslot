@@ -19,7 +19,7 @@ const PACKAGE_DEPS = {
   // The web viewer, a browser application: the contract's types and the Artifact Spec's structure
   // only, never the service layer or the kernel.
   web: ["contract", "artifact"],
-  service: ["kernel", "contract", "artifact"],
+  service: ["kernel", "contract", "artifact", "skills"],
   server: ["service", "contract"],
   daemon: ["server", "service", "store-pglite", "store-postgres"],
   client: ["contract"],

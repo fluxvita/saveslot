@@ -18,6 +18,7 @@ export * from "./artifacts.ts";
 export * from "./common.ts";
 export * from "./deletion.ts";
 export * from "./errors.ts";
+export * from "./json-depth.ts";
 export * from "./marks.ts";
 export * from "./pending.ts";
 export * from "./read.ts";

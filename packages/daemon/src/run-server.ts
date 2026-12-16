@@ -1066,6 +1066,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         appRole,
         ...(web !== undefined ? { web } : {}),
         ...(artifactLink !== undefined ? { artifactLink } : {}),
+        ...(config.hiddenSkills !== undefined ? { hiddenSkills: config.hiddenSkills } : {}),
       }),
       ...(web !== undefined && config.web !== undefined
         ? {
@@ -1090,6 +1091,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           }
         : {}),
       resourceMetadata: `${config.publicUrl}/.well-known/oauth-protected-resource`,
+      ...(config.setupUrl !== undefined ? { setupUrl: config.setupUrl } : {}),
       ...(callRecords !== undefined ? { callRecords } : {}),
       ...(config.rateLimit !== undefined
         ? {
@@ -1378,6 +1380,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
               ...(linked !== undefined ? { linked } : {}),
               appRole,
               ...(artifactLink !== undefined ? { artifactLink } : {}),
+              ...(config.hiddenSkills !== undefined ? { hiddenSkills: config.hiddenSkills } : {}),
             }),
           cursors,
           windows,

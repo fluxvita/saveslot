@@ -31,6 +31,7 @@ import {
   REF_TARGETS,
   ROUNDINGS,
   SCHEMA_CHANGE_CODES,
+  SEGMENT_KEYS,
   SOURCE_KINDS,
   SOURCE_LEVELS,
   type SourcesGetResult,
@@ -42,7 +43,7 @@ import {
   type Warning,
   type WriteResult,
 } from "@fluxvita/saveslot-contract";
-import { blockCatalog, CHANNELS_PROVIDER } from "@fluxvita/saveslot-service";
+import { blockCatalog, CHANNELS_PROVIDER, releasedSkill } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { BUDGET, SHORTENED } from "./result-budget.ts";
 import { shownInPart } from "./spec-shown.ts";
@@ -61,6 +62,7 @@ import {
   num,
   ownWords,
   type Part,
+  released,
   render,
   renderJson,
   renderTable,
@@ -72,6 +74,9 @@ import {
 } from "./text.ts";
 
 type R = Readonly<Record<string, unknown>>;
+
+/** The kinds of evidence segment the write tools take, by their keys (05 §7). */
+const SEGMENT_KINDS: ReadonlySet<string> = new Set(Object.keys(SEGMENT_KEYS));
 const isObj = (x: unknown): x is R => typeof x === "object" && x !== null && !Array.isArray(x);
 const obj = (x: unknown): R => (isObj(x) ? x : {});
 const arr = (x: unknown): readonly unknown[] => (Array.isArray(x) ? x : []);
@@ -2843,6 +2848,49 @@ function schemaDraft(r: R, now: Date, who?: RenderFor): Line[] {
 const PROVIDERS: ReadonlySet<string> = new Set([CHANNELS_PROVIDER]);
 
 /**
+ * The official skills (05 §6 `skill_read`): the list, a skill a line, `id: description`, then the
+ * fixed line on drafting a slot when none fits; or one file of one skill, under a line naming it,
+ * then the skill's other files. Written as saveslot's own, outside the boundary, only when equal
+ * to what this version releases; anything else is untrusted.
+ */
+function skills(r: R): Line[] {
+  need(Array.isArray(r["skills"]) || typeof r["text"] === "string");
+  const shipped = (x: unknown) => (typeof x === "string" ? releasedSkill(x) : undefined);
+  if (Array.isArray(r["skills"])) {
+    const list = arr(r["skills"]).map(obj);
+    return [
+      ...(list.length === 0 ? [t`No skills.`] : []),
+      // Each skill whole, a description of several lines too.
+      ...list.flatMap((x): Line[] => {
+        const k = str(x["id"]) ?? "";
+        const d = str(x["description"]) ?? "";
+        return shipped(k)?.description === d ? released(`${k}: ${d}`) : [[untrusted(`${k}: ${d}`)]];
+      }),
+      t`If none fits, draft the slot with slot_create as usual.`,
+    ];
+  }
+  const k = str(r["id"]) ?? "";
+  const file = str(r["file"]) ?? "";
+  const text = str(r["text"]) ?? "";
+  const skill = shipped(k);
+  const ours = skill !== undefined && skill.files.get(file) === text;
+  const others = arr(r["files"]).filter((f) => f !== file);
+  return [
+    ours
+      ? [...t`Skill `, ...(released(`${k} · ${file}`)[0] ?? [])]
+      : t`Skill ${untrusted(k)} · ${untrusted(file)}`,
+    ...(ours ? released(text) : [[untrusted(text)]]),
+    ...(others.length > 0
+      ? [
+          ours && others.every((f) => typeof f === "string" && skill.files.has(f))
+            ? [...t`Its other files: `, ...(released(others.join(", "))[0] ?? [])]
+            : t`Its other files: ${untrusted(others.map(String).join(", "))}`,
+        ]
+      : []),
+  ];
+}
+
+/**
  * The channels of linked tables (05 §6 `channel_list`): the list, one channel a line; or a
  * channel's tables, each with its target, time, structure version, its fields, and the linked
  * tables of the user's slots that point to it. Everything the provider gives is untrusted, its
@@ -3549,6 +3597,7 @@ const RENDER: ReadonlyMap<ResultKind, Renderer> = new Map<ResultKind, Renderer>(
   ["resolve", resolve],
   ["schema_draft", schemaDraft],
   ["channels", channels],
+  ["skills", skills],
   ["delete", deleteReceipt],
   ["artifact_catalog", artifactCatalog],
   ["artifact_list", artifactList],
@@ -3829,6 +3878,20 @@ function errorLines(error: R, now: Date): Line[] {
     t`Refused: ${codeIn(c, CODES)}${error["reason"] !== undefined ? t` (${codeIn(error["reason"], REASONS)})` : []}${error["param"] !== undefined ? t` · parameter ${untrusted(String(error["param"]))}` : []}`,
   ];
   if (error["message"] !== undefined) lines.push(t`Message: ${stored(String(error["message"]))}`);
+  // A refused key of an evidence segment (05 §7): the keys that kind takes here, or the form of a
+  // stated_at, from the tools' own list (not from the error).
+  const kind = str(error["segment_kind"]);
+  const keys = kind !== undefined ? SEGMENT_KEYS[kind] : undefined;
+  if (kind !== undefined && keys !== undefined) {
+    lines.push(
+      t`A ${codeIn(kind, SEGMENT_KINDS)} segment takes: ${join(
+        keys.map((k) => codeIn(k, new Set(keys))),
+        t`, `,
+      )}.`,
+    );
+  }
+  if (error["stated_at_form"] === true)
+    lines.push(t`stated_at is a moment with its seconds and offset, as 2026-12-16T09:00:00+08:00.`);
   if (error["name"] !== undefined) lines.push(t`Not found: ${untrusted(String(error["name"]))}`);
   const nearest = arr(error["nearest"]);
   if (nearest.length > 0) {
@@ -4096,6 +4159,12 @@ function ownNext(error: R): Part[] | undefined {
   }
   if (c === "sql_rejected" && error["use"] === "history") {
     return t`record_sql reads the record as it is now (at a business time with at); for what was recorded before, use history_as_of.`;
+  }
+  // An official skill, or a file of one, that is not there (05 §7 `not_found`): the list has them.
+  if (c === "not_found" && (reason === "skill" || reason === "skill_file")) {
+    return reason === "skill"
+      ? t`See the skills there are with skill_read, without id.`
+      : t`The guide names its files; skill_read with its id gives them.`;
   }
   if (c === "revoked" && int(error["revoked_by"]) !== undefined) {
     return t`It was revoked at ${op(error["revoked_by"])}; to restore it, use record_undo, undo: ${count(error["revoked_by"])}.`;

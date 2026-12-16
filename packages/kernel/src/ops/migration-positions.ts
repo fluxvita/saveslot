@@ -26,13 +26,15 @@ import type {
 import { convertFieldValue, type TableMap } from "../apply/convert.ts";
 import { decodeStored } from "../apply/rebuild.ts";
 import { EVERYTHING, type ItemRef, stateFromRecord } from "../judge/index.ts";
+import { pinPendingTargets } from "../pending/pending-targets.ts";
 import { compareDecimal } from "../schema/index.ts";
 import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { restoreHistory } from "../store/restore-point.ts";
+import { WriteError } from "../write/errors.ts";
 import { tableShape } from "../write/plan.ts";
 import { rowEvents } from "../write/reads.ts";
-import { decodeRecords } from "../write/record.ts";
+import { readRowRecords } from "../write/row-as-given.ts";
 import { recordsInShape } from "../write/switched.ts";
 
 /** How many row IDs one `backfill_rows/<t>/<f>/<n>` block holds at most (09 §5.5). */
@@ -88,6 +90,10 @@ export async function backfillBlocks(
   const fields = filledFields(to, map);
   if (fields.length === 0) return {};
   const state = from.time.type === "state";
+  // The pending deletions read once, not per entity: the build holds the tenant's write lock, which
+  // every confirmation, cancellation and execution of a deletion takes, and writes no deletion event
+  // itself, so they do not change while it runs (`pinPendingTargets`).
+  pinPendingTargets(tx);
   /** The restore history, read once and only when a stretch needs its givers. */
   let restores: Awaited<ReturnType<typeof restoreHistory>> | undefined;
   const { business } = physical(from);
@@ -163,7 +169,13 @@ export async function backfillBlocks(
   return out;
 }
 
-/** An entity's state as judge reads it, in the version switched from. */
+/**
+ * An entity's state as judge reads it, in the version switched from: its records as the write path
+ * reads them (`readRowRecords`), where a deletion touched it the row as the log last gave it
+ * (09-event-format §5.7, the latest `restated/<k>`) or the pending deletions' replay, so that the
+ * contributions resolving a fill's ends are the ones in effect, as `apply` stored them, not those
+ * the records as written name.
+ */
 async function entityState(
   tx: ReadTx,
   t: CompiledBaseTable,
@@ -178,8 +190,20 @@ async function entityState(
     granularity: t.time.type === "state" ? t.time.granularity : "date",
     restores,
   } as const;
-  return stateFromRecord(
-    shape,
-    await recordsInShape(tx, t.id, entity, decodeRecords(ctx, await rowEvents(tx, t.id, entity))),
-  );
+  let records: Awaited<ReturnType<typeof readRowRecords>>["records"];
+  try {
+    ({ records } = await readRowRecords(tx, ctx, entity, await rowEvents(tx, t.id, entity)));
+  } catch (e) {
+    // An entity this version does not read after a deletion (a deletion gave an item on it its
+    // candidates again, or left an interval neither readable nor given again): the build fails
+    // (`build_failed`, the earlier version current), and the operator's log says where, why and
+    // what can be done instead. Recorded nowhere else: the failure event holds the reason only.
+    if (e instanceof WriteError && e.detail["reason"] === "not_implemented")
+      throw new Error(
+        `table ${t.name}, entity ${entity}: a deletion left this entity in a state this version cannot read (${e.message}), so the stretches a constant fills cannot be worked out; the earlier schema version stays current. Switch without the constant backfill (leave the field optional, or its constraint as it was), or after upgrading to a version that reads it.`,
+        { cause: e },
+      );
+    throw e;
+  }
+  return stateFromRecord(shape, await recordsInShape(tx, t.id, entity, records));
 }

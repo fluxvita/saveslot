@@ -931,6 +931,23 @@ export const TOOLS: readonly Tool[] = [
     annotations: read,
     examples: [{ channel: "ch_example" }],
   },
+  {
+    name: "skill_read",
+    operation: "skills",
+    // Listed where slot_create is (05 §1): the guides are for setting up a new kind of record. The
+    // operation needs only saveslot.read; HTTP and the command line give it to any reader.
+    scope: "saveslot.schema",
+    title: TEXT.skill_read.title,
+    texts: TEXT.skill_read,
+    params: {
+      id: { schema: str, text: p("skill_read", "id") },
+      file: { schema: str, text: p("skill_read", "file") },
+      task: { schema: str, text: p("skill_read", "task") },
+    },
+    withheld: {},
+    annotations: read,
+    examples: [{}, { id: "fitness-log" }],
+  },
   // 05 §1, §2: listed only with saveslot.artifact, the three reads too, though the contract's reads
   // need only saveslot.read: an Agent that cannot use Artifacts pays nothing for their texts.
   {

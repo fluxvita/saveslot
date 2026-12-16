@@ -21,6 +21,7 @@ export type ResultKind =
   | "resolve"
   | "schema_draft"
   | "channels"
+  | "skills"
   | "delete"
   | "artifact_catalog"
   | "artifact_list"
@@ -58,4 +59,5 @@ export const RESULT_KIND: Readonly<Record<ToolName, ResultKind>> = {
   artifact_create: "artifact_write",
   artifact_update: "artifact_write",
   artifact_delete: "artifact_delete",
+  skill_read: "skills",
 };

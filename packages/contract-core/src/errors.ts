@@ -97,6 +97,8 @@ export const DOMAIN_ERROR_REASONS = {
     "channel",
     "artifact",
     "revision",
+    "skill",
+    "skill_file",
   ],
   revoked: [],
   derived_readonly: [],

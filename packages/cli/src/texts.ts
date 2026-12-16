@@ -97,6 +97,7 @@ export const TEXTS = {
       "  deletion cancel <pi_…> [--yes]  cancel a deletion within its grace period",
       "  channel list              the data sources that can be connected, and which are",
       "  channel tables <channel>  a source's tables, each with the target a linked table takes",
+      "  skill read [<id>] [--file <path>]  saveslot's guides to a new kind of record, or one of them",
       "  reads [--connection <name or ID>] [--since 10m]",
       "  verify                    check the log: chain, checksums, index, gaps",
       "  export [-o file [--force]] [--after-seq n] [--include-pending-deletion [--yes]] [--encrypt [--passphrase-file p]]",
@@ -179,6 +180,10 @@ export const TEXTS = {
   documentBad: s("the file does not hold one JSON object: a schema document"),
   channelListArgs: s("saveslot channel list takes no arguments"),
   channelTablesArgs: s("give the channel: saveslot channel tables <channel>"),
+  skillReadArgs: s("saveslot skill read [<id>] [--file <path>]: --file goes with an id"),
+  skillNoneFits: s("If none fits, draft the slot as usual (saveslot slot create)."),
+  skillOtherFiles: s("Its other files:"),
+  skillFile: s("Skill"),
   connectShellArgs: s(
     "saveslot connect shell takes options only: --name <name> [--scope …] [--slots <slot>,…]",
   ),
@@ -305,6 +310,9 @@ export const TEXTS = {
   ),
   loginServerInvalid: s("--server takes the server's address: https://host[:port], with no path"),
   loginOpen: s("To sign in, open this address in a browser:"),
+  loginOpened: s(
+    "A browser was opened to sign in; finish there. Only if no browser opened, open this address:",
+  ),
   loginDeviceOpen: s("To sign in, open this address on any device:"),
   loginDeviceCode: s("and enter the code"),
   loginDeviceComplete: s("or open this address, which carries the code:"),

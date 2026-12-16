@@ -63,6 +63,17 @@ function levelIn(evidence: unknown): number | undefined {
   return i < 0 ? undefined : i;
 }
 
+/**
+ * The keys an evidence segment takes from the write tools, by its kind: the contract's (04-contract
+ * §3), but `level`, which they do not expose (05 §2). A refusal of one names them (05 §7).
+ */
+export const SEGMENT_KEYS: Readonly<Record<string, readonly string[]>> = {
+  user_message: ["kind", "text", "stated_at"],
+  agent_note: ["kind", "text", "stated_at"],
+  tool_result: ["kind", "text", "stated_at"],
+  file_ref: ["kind", "name", "mime", "size", "sha256", "origin", "excerpt", "stated_at"],
+};
+
 /** `evidence` with a segment's `level`: refused (05 §2), at the top of the arguments. */
 export const refuseLevel = (args: Args): string | undefined => {
   const at = levelIn(args["evidence"]);

@@ -888,7 +888,8 @@ export function judgeRevoke(state: RowState, r: RevokeInput, replay?: ReplayOpti
   }
   // A revoke changes existence, which meets every conflict unit (09-references-conflict-sync
   // «撤销与并发修改»). Deletion events after the version seen count where their record says they
-  // changed a field (L's interval).
+  // changed a field (L's interval), and wholly where their record of the existence unit is listed
+  // by a pending deletion: that unit then counts as changed whole («冲突判据», L's interval).
   const withOps = [
     ...state
       .opsBetween(seenOf(r), n)
@@ -896,7 +897,11 @@ export function judgeRevoke(state: RowState, r: RevokeInput, replay?: ReplayOpti
         state.table.fields.some((g) => !isNothing(meet(state.changedBy(m, g), seenValid))),
       ),
     ...externalSince(r, seenOf(r))
-      .filter((e) => !isNothing(meet(externalOn(e, state.table.fields), seenValid)))
+      .filter(
+        (e) =>
+          e.existenceListed === true ||
+          !isNothing(meet(externalOn(e, state.table.fields), seenValid)),
+      )
       .map((e) => e.op),
   ].sort((a, b) => a - b);
   // In a replay, a revoke in effect when written stays in effect (deviation two).

@@ -54,6 +54,8 @@ export const OPERATIONS = {
   "channels.list": { scope: "saveslot.read", management: true },
   "channels.tables": { scope: "saveslot.read", management: true },
   sources: { scope: "saveslot.read", paged: true },
+  // The official skills (04-contract «skills»): saveslot's own text, no data of the tenant.
+  skills: { scope: "saveslot.read" },
   // A preview deletes nothing and is a read (04-contract «deletion_preview»): any credential that
   // reads; its handle confirms only with saveslot.delete.
   deletion_preview: { scope: "saveslot.read", pagedLater: true },

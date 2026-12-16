@@ -142,6 +142,7 @@ function servedTenant(
     readonly linked?: LinkedProviders;
     readonly appRole: string;
     readonly artifactLink?: (id: string) => string;
+    readonly hiddenSkills?: ReadonlySet<string>;
   },
   tenant: TenantId,
   t: OpenTenant,
@@ -161,6 +162,7 @@ function servedTenant(
       ...(o.control.artifactRegister !== undefined ? { register: o.control.artifactRegister } : {}),
       ...(o.artifactLink !== undefined ? { link: o.artifactLink } : {}),
     },
+    ...(o.hiddenSkills !== undefined ? { hiddenSkills: o.hiddenSkills } : {}),
     connections: {
       issue: (ctx, params) =>
         issueServerConnection({
@@ -204,6 +206,8 @@ export function serverUserCaller(o: {
   readonly appRole: string;
   /** An Artifact's viewing address from its ID (13-web-viewer/01-origins §2); absent: no `link`. */
   readonly artifactLink?: (id: string) => string;
+  /** The official skills the deployment hides, by id (04-contract «skills»); absent: none. */
+  readonly hiddenSkills?: ReadonlySet<string>;
   readonly tenant: TenantId;
   readonly user: UserId;
 }): { use<T>(fn: (t: ServedTenant, principal: Principal) => Promise<T>): Promise<T> } {
@@ -260,6 +264,8 @@ export function serverCallers(o: {
   readonly artifactLink?: (id: string) => string;
   /** The web viewer's sessions, when it is turned on: `resolveWeb` is given. */
   readonly web?: Pick<WebSessions, "sessionState">;
+  /** The official skills the deployment hides, by id (04-contract «skills»); absent: none. */
+  readonly hiddenSkills?: ReadonlySet<string>;
 }): CallerResolver {
   const authenticate = o.authenticate ?? authenticateServer;
   const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };

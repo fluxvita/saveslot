@@ -18,11 +18,11 @@
         },
         "cursor": {
           "type": "string",
-          "description": "The last page's `next_cursor`, as given, same request."
+          "description": "`next_cursor` as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       }
     },
@@ -51,7 +51,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -82,7 +82,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -99,7 +99,7 @@
   {
     "name": "record_read",
     "title": "Look up this user's records",
-    "description": "Reads rows of one table.\nUse for: records in a table (on a day, over a period, of a kind); the row to change, before changing it. Not for: totals, joins → record_sql; how a row came to be → history_show; the user's words → source_find.\nEffect: Read-only.\nReturns: rows with `ver` (pass it back to change the row) and state marks; an awaiting or disputed row carries its item ID (pending_show); until resolved, the value read is current.\nA state table's plans after a day: `valid_from` that day, no `valid_to`.\nA result is ≤36,000 bytes; then a cursor: on a long table ask for a period first.",
+    "description": "Reads rows of one table.\nUse for: records in a table (on a day, over a period, of a kind); the row to change, before changing it. Not for: totals, joins → record_sql; how a row came to be → history_show; the user's words → source_find.\nEffect: Read-only.\nReturns: rows with `ver` (pass it back to change the row) and state marks; an awaiting or disputed row carries its item ID (pending_show); until resolved, the value read is current.\nA state table's plans after a day: `valid_from` that day, no `valid_to`.\nPages past 36,000 bytes: on a long table ask for a period first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -159,16 +159,15 @@
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 200,
-          "description": "Default 20."
+          "maximum": 200
         },
         "cursor": {
           "type": "string",
-          "description": "The last page's `next_cursor`, as given, same request."
+          "description": "`next_cursor` as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -210,7 +209,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -227,7 +226,7 @@
   {
     "name": "history_show",
     "title": "See how one of this user's records changed",
-    "description": "Shows how one record came to be as it is.\nUse for: why a value is what it is, who changed it, what it was; the #n of a write to undo. Not for: the current value → record_read; the user's words by content → source_find.\nEffect: Read-only.\nReturns: each change (#n, when, who, before and after, evidence) and the tasks that read it.\nA result is ≤36,000 bytes; then a cursor: ask for fewer at a time.",
+    "description": "Shows how one record came to be as it is.\nUse for: why a value is what it is, who changed it, what it was; the #n of a write to undo. Not for: the current value → record_read; the user's words by content → source_find.\nEffect: Read-only.\nReturns: each change (#n, when, who, before and after, evidence) and the tasks that read it.\nPages past 36,000 bytes: ask for fewer at a time.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -237,7 +236,7 @@
         },
         "row": {
           "type": "string",
-          "description": "A row (`r_…`), or a state table's `entity` or `entity_key`."
+          "description": "`r_…`, or `entity` / `entity_key`."
         },
         "entity": {
           "type": "string",
@@ -253,16 +252,15 @@
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 200,
-          "description": "Default 20."
+          "maximum": 200
         },
         "cursor": {
           "type": "string",
-          "description": "The last page's `next_cursor`, as given, same request."
+          "description": "`next_cursor` as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -279,7 +277,7 @@
   {
     "name": "history_as_of",
     "title": "See this user's records as recorded at a past point",
-    "description": "Shows a record as recorded at a past point.\nUse for: how it looked back then, or to a read or task. Not for: a past business date → `valid_at` of record_read.\nEffect: Read-only.\nReturns: the rows as then; their `ver` is historical, not for writing.\nA result is ≤36,000 bytes; then a cursor: ask for one day (`valid_at`).",
+    "description": "Shows a record as recorded at a past point.\nUse for: how it looked back then, or to a read or task. Not for: a past business date → `valid_at` of record_read.\nEffect: Read-only.\nReturns: the rows as then; their `ver` is historical, not for writing.\nPages past 36,000 bytes: ask for one day (`valid_at`).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -289,7 +287,7 @@
         },
         "row": {
           "type": "string",
-          "description": "A row (`r_…`), or a state table's `entity` or `entity_key`."
+          "description": "`r_…`, or `entity` / `entity_key`."
         },
         "entity": {
           "type": "string",
@@ -309,16 +307,15 @@
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 200,
-          "description": "Default 20."
+          "maximum": 200
         },
         "cursor": {
           "type": "string",
-          "description": "The last page's `next_cursor`, as given, same request."
+          "description": "`next_cursor` as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -336,7 +333,7 @@
   {
     "name": "history_changes",
     "title": "See what changed in this user's records over a period",
-    "description": "Lists the changes to a table or row over a stretch of record time.\nUse for: what changed since a point, or \"since I last looked\". Not for: all that happened to one row → history_show.\nEffect: Read-only.\nReturns: each change's #n, writer, values before and after.\nA result is ≤36,000 bytes; then a cursor: ask for a shorter stretch.",
+    "description": "Lists the changes to a table or row over a stretch of record time.\nUse for: what changed since a point, or \"since I last looked\". Not for: all that happened to one row → history_show.\nEffect: Read-only.\nReturns: each change's #n, writer, values before and after.\nPages past 36,000 bytes: ask for a shorter stretch.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -366,16 +363,15 @@
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 200,
-          "description": "Default 20."
+          "maximum": 200
         },
         "cursor": {
           "type": "string",
-          "description": "The last page's `next_cursor`, as given, same request."
+          "description": "`next_cursor` as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -393,7 +389,7 @@
   {
     "name": "source_find",
     "title": "Find what this user said and other sources",
-    "description": "Lists or searches source data: the user's words, tool results, files.\nUse for: what the user said, or where a value came from. Not for: what a table holds → record_read.\nEffect: Read-only.\nReturns: each source's ID, kind, slot, time, writer and opening words.\nThis is the evidence, not the records.\nA result is ≤36,000 bytes; then a cursor: ask for a period or slot first.",
+    "description": "Lists or searches source data: the user's words, tool results, files.\nUse for: what the user said, or where a value came from. Not for: what a table holds → record_read.\nEffect: Read-only.\nReturns: each source's ID, kind, slot, time, writer and opening words.\nThis is the evidence, not the records.\nPages past 36,000 bytes: ask for a period or slot first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -427,16 +423,15 @@
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 200,
-          "description": "Default 20."
+          "maximum": 200
         },
         "cursor": {
           "type": "string",
-          "description": "The last page's `next_cursor`, as given, same request."
+          "description": "`next_cursor` as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       }
     },
@@ -460,7 +455,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -509,16 +504,15 @@
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 200,
-          "description": "Default 20."
+          "maximum": 200
         },
         "cursor": {
           "type": "string",
-          "description": "The last page's `next_cursor`, as given, same request."
+          "description": "`next_cursor` as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       }
     },
@@ -542,7 +536,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -573,7 +567,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -600,7 +594,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       }
     },
@@ -624,11 +618,11 @@
         },
         "cursor": {
           "type": "string",
-          "description": "The last page's `next_cursor`, as given, same request."
+          "description": "`next_cursor` as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       }
     },
@@ -669,11 +663,11 @@
         },
         "cursor": {
           "type": "string",
-          "description": "The last page's `next_cursor`, as given, same request."
+          "description": "`next_cursor` as given, same request."
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -708,7 +702,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -749,7 +743,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [
@@ -782,7 +776,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, same across its calls; never the user's words or data."
+          "description": "Task label for all its calls; never user words or data."
         }
       },
       "required": [

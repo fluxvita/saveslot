@@ -244,54 +244,83 @@ async function tablesOf(tx: ReadTx): Promise<string[]> {
   return r.rows.map((x) => x.tablename).filter(compared);
 }
 
-async function columnsOf(tx: ReadTx, table: string): Promise<Column[]> {
-  const left = LEFT_OUT.get(table) ?? [];
-  const r = await tx.query<{
+/**
+ * The columns (in order, without those `LEFT_OUT` leaves out), primary key columns (in order) and
+ * indexes (by definition, sorted) of every table of the store, from `information_schema` and
+ * `pg_indexes`: three queries for the store, not three for each table (a store holds a table for
+ * each version of each business table). The kernel's indexes on a business or version table come
+ * from the compiled definition in the log
+ * (02-architecture «The kernel's indexes from the schema.»), so the replayed storage has the same
+ * set as the live one, retired tables' included.
+ */
+export async function catalogOf(tx: ReadTx): Promise<{
+  readonly columns: (table: string) => Column[];
+  readonly key: (table: string) => string[];
+  readonly indexes: (table: string) => string[];
+}> {
+  const cols = await tx.query<{
+    table_name: string;
     column_name: string;
     data_type: string;
     numeric_precision: number | null;
     numeric_scale: number | null;
     is_nullable: string;
   }>(
-    `SELECT column_name, data_type, numeric_precision, numeric_scale, is_nullable
+    `SELECT table_name, column_name, data_type, numeric_precision, numeric_scale, is_nullable
        FROM information_schema.columns
-       WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position`,
-    [table],
+       WHERE table_schema = 'public' ORDER BY table_name, ordinal_position`,
   );
-  return r.rows
-    .filter((c) => !left.includes(c.column_name))
-    .map((c) => ({
-      name: c.column_name,
-      type: c.data_type,
-      shape: `${c.column_name} ${c.data_type}(${c.numeric_precision ?? ""},${c.numeric_scale ?? ""}) ${c.is_nullable}`,
-    }));
-}
-
-async function keyOf(tx: ReadTx, table: string): Promise<string[]> {
-  const r = await tx.query<{ column_name: string }>(
-    `SELECT k.column_name
+  const keys = await tx.query<{ table_name: string; column_name: string }>(
+    `SELECT c.table_name, k.column_name
        FROM information_schema.table_constraints c
        JOIN information_schema.key_column_usage k
          ON k.constraint_name = c.constraint_name AND k.table_schema = c.table_schema
             AND k.table_name = c.table_name
-       WHERE c.table_schema = 'public' AND c.table_name = $1 AND c.constraint_type = 'PRIMARY KEY'
-       ORDER BY k.ordinal_position`,
-    [table],
+       WHERE c.table_schema = 'public' AND c.constraint_type = 'PRIMARY KEY'
+       ORDER BY c.table_name, k.ordinal_position`,
   );
-  return r.rows.map((x) => x.column_name);
-}
-
-/**
- * A table's indexes, by name and definition: the kernel's on a business or version table come from
- * the compiled definition in the log (02-architecture §8 «内核按 schema 建的索引»), so the replayed
- * storage has the same set as the live one, retired tables' included.
- */
-async function indexesOf(tx: ReadTx, table: string): Promise<string[]> {
-  const r = await tx.query<{ indexname: string; indexdef: string }>(
-    "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = $1",
-    [table],
+  const ixs = await tx.query<{ tablename: string; indexname: string; indexdef: string }>(
+    "SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'",
   );
-  return r.rows.map((x) => `INDEX ${x.indexname}: ${x.indexdef}`).sort(byCodePoint);
+  const group = <R, T>(rows: readonly R[], of: (r: R) => string, to: (r: R) => T) => {
+    const m = new Map<string, T[]>();
+    for (const r of rows) {
+      const k = of(r);
+      const list = m.get(k) ?? [];
+      list.push(to(r));
+      m.set(k, list);
+    }
+    return m;
+  };
+  const columns = group(
+    cols.rows,
+    (c) => c.table_name,
+    (c) => c,
+  );
+  const key = group(
+    keys.rows,
+    (k) => k.table_name,
+    (k) => k.column_name,
+  );
+  const indexes = group(
+    ixs.rows,
+    (x) => x.tablename,
+    (x) => `INDEX ${x.indexname}: ${x.indexdef}`,
+  );
+  return {
+    columns: (table) => {
+      const left = LEFT_OUT.get(table) ?? [];
+      return (columns.get(table) ?? [])
+        .filter((c) => !left.includes(c.column_name))
+        .map((c) => ({
+          name: c.column_name,
+          type: c.data_type,
+          shape: `${c.column_name} ${c.data_type}(${c.numeric_precision ?? ""},${c.numeric_scale ?? ""}) ${c.is_nullable}`,
+        }));
+    },
+    key: (table) => key.get(table) ?? [],
+    indexes: (table) => [...(indexes.get(table) ?? [])].sort(byCodePoint),
+  };
 }
 
 async function count(tx: ReadTx, table: string): Promise<number> {
@@ -425,6 +454,7 @@ async function compare(
   const tables: { name: string; rows: number; mismatched: number }[] = [];
   const [l, s] = await Promise.all([tablesOf(live), tablesOf(scratch)]);
   const names = [...new Set([...l, ...s])].sort(byCodePoint);
+  const [lcat, scat] = [await catalogOf(live), await catalogOf(scratch)];
   for (const name of names) {
     const inLive = l.includes(name);
     const inScratch = s.includes(name);
@@ -433,9 +463,9 @@ async function compare(
       note({ table: name, kind: inLive ? "extra" : "missing" });
       continue;
     }
-    const [lc, sc] = [await columnsOf(live, name), await columnsOf(scratch, name)];
-    const [key, sk] = [await keyOf(live, name), await keyOf(scratch, name)];
-    const [li, si] = [await indexesOf(live, name), await indexesOf(scratch, name)];
+    const [lc, sc] = [lcat.columns(name), scat.columns(name)];
+    const [key, sk] = [lcat.key(name), scat.key(name)];
+    const [li, si] = [lcat.indexes(name), scat.indexes(name)];
     const shape = (cs: readonly Column[], k: readonly string[], ix: readonly string[]) =>
       [...cs.map((c) => c.shape), `PRIMARY KEY (${k.join(", ")})`, ...ix].join("\n");
     if (shape(lc, key, li) !== shape(sc, sk, si) || key.length === 0) {

@@ -19,6 +19,9 @@
     },
     {
       "path": "../contract-core"
+    },
+    {
+      "path": "../skills"
     }
   ]
 }

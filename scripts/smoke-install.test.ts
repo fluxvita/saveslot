@@ -15,8 +15,10 @@ import {
   HOMEPAGE,
   homepageOf,
   INTERNAL_NOTE,
+  OWN_LINE_DEPENDENCIES,
   OWN_LINE_FILES,
   OWN_LINES,
+  publishedRangeProblems,
   REPOSITORY,
   releaseProblems,
   viewerProblems,
@@ -254,6 +256,75 @@ describe("release set", () => {
         own,
       ),
     ).toEqual([`${ENTRY}: depends on ${CORE}, which is on a version line of its own`]);
+  });
+
+  it("allows the fixed group's one dependency on a line of its own, by workspace:^ only", () => {
+    const own = { [CORE]: "connector-core" };
+    const allowed = { [KERNEL]: { [CORE]: "0.2.0" } };
+    const by = (range: string) =>
+      repo(
+        [
+          { name: ENTRY, deps: { [KERNEL]: "workspace:*" } },
+          { name: KERNEL, deps: { [CORE]: range } },
+          OWN(),
+        ],
+        [[ENTRY, KERNEL]],
+      );
+    expect(releaseProblems(by("workspace:^"), own, allowed)).toEqual([]);
+    expect(releaseProblems(by("workspace:*"), own, allowed)).toEqual([
+      `${KERNEL}: ${CORE} is workspace:*, not workspace:^`,
+    ]);
+    // Another package of the group depending on that line is still refused.
+    expect(
+      releaseProblems(
+        repo(
+          [
+            { name: ENTRY, deps: { [KERNEL]: "workspace:*", [CORE]: "workspace:^" } },
+            { name: KERNEL },
+            OWN(),
+          ],
+          [[ENTRY, KERNEL]],
+        ),
+        own,
+        allowed,
+      ),
+    ).toEqual([`${ENTRY}: depends on ${CORE}, which is on a version line of its own`]);
+    expect(OWN_LINE_DEPENDENCIES).toEqual({
+      "@fluxvita/saveslot-service": { "@fluxvita/saveslot-skills": "0.2.0" },
+    });
+  });
+
+  it("publishes that dependency only from a release of its line, at or above the line's first", () => {
+    const allowed = { [KERNEL]: { [CORE]: "0.2.0" } };
+    const at = (version: string) =>
+      publishedRangeProblems(
+        repo(
+          [{ name: KERNEL, deps: { [CORE]: "workspace:^" } }, OWN({ meta: { version } })],
+          [[KERNEL]],
+        ),
+        allowed,
+      );
+    expect(at("0.2.0")).toEqual([]);
+    expect(at("0.2.3")).toEqual([]);
+    expect(at("0.1.2")).toEqual([
+      `${KERNEL}: would depend on ${CORE} ^0.1.2, not on the line of 0.2.0`,
+    ]);
+    expect(at("0.3.0")).toEqual([
+      `${KERNEL}: would depend on ${CORE} ^0.3.0, not on the line of 0.2.0`,
+    ]);
+    expect(at("0.2.0-rc.1")).toEqual([
+      `${KERNEL}: would depend on ${CORE} ^0.2.0-rc.1, a prerelease: release 0.2.0 first`,
+    ]);
+    const below = { [KERNEL]: { [CORE]: "0.2.1" } };
+    expect(
+      publishedRangeProblems(
+        repo(
+          [{ name: KERNEL, deps: { [CORE]: "workspace:^" } }, OWN({ meta: { version: "0.2.0" } })],
+          [[KERNEL]],
+        ),
+        below,
+      ),
+    ).toEqual([`${KERNEL}: would depend on ${CORE} ^0.2.0, below 0.2.1`]);
   });
 
   it("reports a package on its own line that depends on the workspace, lacks the license or notice, or says it is internal", () => {
