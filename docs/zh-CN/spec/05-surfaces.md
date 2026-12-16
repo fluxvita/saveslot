@@ -775,12 +775,12 @@ Returns: <要点>
 | `channel_list` | 查找可连接的数据来源，或查看哪些已经连接。Not for：一个来源的表 → `channel_tables` | read | 返回连接状态，以及可用时的最近同步时间和失败状态；未连接的来源有连接链接时返回 `connect_at`。只读取来源信息 |
 | `channel_tables` | 要找一张表加成外部只读表的 `target` 时。Not for：读外部只读表的行 → `record_read` | read | 字段、时间字段、结构版本、`target`、已经指向它的外部只读表（通道的结构比它们新时标出）；〔有 `slot_change`〕每张表带现成的 `target` 与 `link`：一份 `slot_change`、每张表一项，就把整个通道加进一个 slot |
 | `skill_read` | 用户想开始记一类自己现有 slot 都不合适的事情，`slot_create` 之前：先看清单，再读合适的那个。Not for：用户自己的 slot → `slot_list` | read | 不带 `id`：每个官方 skill 和什么时候用它；带 `id`：它的指南，或指南里点名的一个文件。没有合适的时，Agent 照常用 `slot_create` 起草 slot，清单的最后一行这样说 |
-| `artifact_blocks` | 列出 Artifact 能用的区块：每种的形状、示例与写法指引。Use for：写或改一个 Spec。Effect：read。Returns：目录；给了 `block_type` 时附它的 JSON Schema 与最小示例 |
-| `artifact_list` | 列出给用户做的看板与报告（Artifact：数据始终最新的视图，每次查看时现查）。Use for：用户问有哪些看板，或要打开、修改某一个。Effect：read。Returns：ID、标题、slot、修订号、健康状态、链接（本机模式写 `saveslot open /artifacts/{id}`） |
-| `artifact_get` | 读一个 Artifact 的 Spec 与修订。Use for：修改之前取当前的 Spec 与修订标记；找出哪条查询、哪个区块失效。Effect：read。Returns：摘要、修订列表、Spec 的 JSON 原文（可原样改后交给 `artifact_update`）；`evaluate: true` 时附一次求值；`check: true` 时附失效的查询与区块及它们的 `path` |
-| `artifact_create` | 新建一个 Artifact，保存前按引用的 slot 校验并试跑每条查询。Use for：用户要一个会随数据更新的看板或报告。Not for：一次性的图或回答 → 直接回答。Effect：view-save（#667 第 4 节）。Returns：修订号与链接；不合格时每处错误的 `path` 与明细码。`{{查询.列}}` 显示时带单位 |
-| `artifact_update` | 修改一个 Artifact：整份替换或 JSON Patch，带 `base_rev`（修订标记）。Use for：用户要改已有的看板。Not for：另做一个 → `artifact_create`。Effect：view-save。之前的修订保留最近 100 个：用户在查看界面里或用 `saveslot artifact restore` 恢复旧修订，没有工具做这件事。Returns：新修订号与提醒。patch 可带 `test` 核对区块的 `id` |
-| `artifact_delete` | 删除一个 Artifact 及其全部修订，不动 slot 里的数据。Use for：用户要删掉一个看板。Effect：view-delete。Precondition：用户要求删除这个视图，或看过它的名字并同意。删了撤不回，slot 里的数据不受影响；要能重建，先用 `artifact_get` 取它的 Spec，之后交给 `artifact_create`。Returns：删掉的 Artifact 与修订数 |
+| `artifact_blocks` | 写或改一个 Spec | read | Artifact 能用的区块：每种的形状、示例与写法指引；给了 `block_type` 时附它的 JSON Schema 与最小示例 |
+| `artifact_list` | 用户问有哪些看板与报告（Artifact：数据始终最新的视图，每次查看时现查），或要打开、修改某一个 | read | ID、标题、slot、修订号、健康状态、链接（本机模式写 `saveslot open /artifacts/{id}`） |
+| `artifact_get` | 修改之前取当前的 Spec 与修订标记；找出哪条查询、哪个区块失效 | read | 摘要、修订列表、Spec 的 JSON 原文（可原样改后交给 `artifact_update`）；`evaluate: true` 时附一次求值；`check: true` 时附失效的查询与区块及它们的 `path` |
+| `artifact_create` | 用户要一个会随数据更新的看板或报告。Not for：一次性的图或回答 → 直接回答 | view-save（#667 第 4 节） | 保存前按引用的 slot 校验并试跑每条查询。返回修订号与链接；不合格时每处错误的 `path` 与明细码。`{{查询.列}}` 显示时带单位 |
+| `artifact_update` | 用户要改已有的看板。Not for：另做一个 → `artifact_create` | view-save | 整份替换或 JSON Patch，带 `base_rev`（修订标记）；patch 可带 `test` 核对区块的 `id`。之前的修订保留最近 100 个：用户在查看界面里或用 `saveslot artifact restore` 恢复旧修订，没有工具做这件事。返回新修订号与提醒 |
+| `artifact_delete` | 用户要删掉一个看板 | view-delete；Precondition：用户要求删除这个视图，或看过它的名字并同意 | 删除它及其全部修订，不动 slot 里的数据；删了撤不回。要能重建，先用 `artifact_get` 取它的 Spec，之后交给 `artifact_create`。返回删掉的 Artifact 与修订数 |
 
 **预算**：Artifact 六个工具的名字、描述与输入 schema 合计不超过 1,000 token（按 #404 的算法），按全部 scope 计，含在 OAuth 默认（全部 scope）那一档的 8,150 之内（下面的「预算」），由测试守住（#667 第 8 节）。
 
