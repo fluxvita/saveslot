@@ -1,11 +1,11 @@
 {
   "name": {
-    "en": "Fitness Log",
+    "en": "Health Log",
     "zh-CN": "健康管理"
   },
   "summary": {
-    "en": "Body and diet health in one Slot. Devices sync what they measure; you tell your AI the rest.",
-    "zh-CN": "身体与饮食健康放在一个 Slot。设备同步测到的数据，其余的跟 Agent 说一句就记下"
+    "en": "Track meals, sleep, activity, weight and vital signs in one Slot. Connect your devices or tell your agent what to log.",
+    "zh-CN": "在一个 Slot 里记录饮食、睡眠、运动、体重和体征。可连接设备，也可以直接告诉 Agent 要记什么"
   },
   "category": "personal",
   "tags": ["health"],
