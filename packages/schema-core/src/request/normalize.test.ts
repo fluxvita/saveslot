@@ -521,6 +521,79 @@ describe("values (04-contract §1; 10 «字段类型与取值范围», «精度�
     ]);
   });
 
+  it("a file encoded as base64 in a text value or in evidence: binary_payload, at its place", () => {
+    // 04-contract §1, §3 (./binary.ts): a text field holds text people read; a file goes as a
+    // file_ref. Fictional bytes, in a request that is otherwise valid.
+    const file = Buffer.from(
+      Array.from({ length: 12_288 }, (_, i) => (i * 131 + 7) % 256),
+    ).toString("base64");
+    const dataUri = `data:image/png;base64,${file.slice(0, 5000)}`;
+    const r = normalize(
+      op(
+        {
+          intent: "update",
+          table: "expenses",
+          row: ROW,
+          set: { note: dataUri },
+          evidence: [{ kind: "agent_note", text: "the photo" }],
+        },
+        {
+          evidence: [
+            { kind: "user_message", text: `here it is: ${file}` },
+            {
+              kind: "file_ref",
+              name: "r.png",
+              mime: "image/png",
+              size: 9216,
+              sha256: "a".repeat(64),
+              excerpt: file,
+            },
+          ],
+        },
+      ),
+    );
+    expect(details(r)).toEqual([
+      { path: "evidence/0/text", code: "binary_payload" },
+      { path: "evidence/1/excerpt", code: "binary_payload" },
+      { op: 0, table: "ledger.expenses", field: "note", code: "binary_payload" },
+    ]);
+    // A whole file in a text value, past the length limit too, is told as a file, not as too long.
+    expect(
+      details(
+        normalize(op({ intent: "update", table: "expenses", row: ROW, set: { note: file } })),
+      ),
+    ).toEqual([{ op: 0, table: "ledger.expenses", field: "note", code: "binary_payload" }]);
+    // An op's own evidence is named with its op.
+    const own = normalize(
+      op({
+        intent: "update",
+        table: "expenses",
+        row: ROW,
+        set: { note: "the receipt" },
+        evidence: [{ kind: "user_message", text: file }],
+      }),
+    );
+    expect(details(own)).toEqual([
+      { op: 0, table: "ledger.expenses", path: "ops/0/evidence/0/text", code: "binary_payload" },
+    ]);
+    // Text that only looks like it is kept: a token, a JWT, a PEM key, a small icon in a long note.
+    const jwt = `eyJhbGciOiJIUzI1NiJ9.${file.slice(0, 600).replaceAll("+", "-")}.${file.slice(0, 43)}`;
+    const pem = `-----BEGIN PUBLIC KEY-----\n${file
+      .slice(0, 3000)
+      .match(/.{1,64}/g)
+      ?.join("\n")}\n-----END PUBLIC KEY-----`;
+    const note = `${"Lunch with the team, paid by card. ".repeat(150)}data:image/png;base64,${file.slice(0, 1200)}`;
+    for (const text of [jwt, pem, note]) {
+      const ok = normalize(
+        op(
+          { intent: "update", table: "expenses", row: ROW, set: { note: text } },
+          { evidence: [{ kind: "user_message", text }] },
+        ),
+      );
+      expect(ok.ok ? "ok" : JSON.stringify(ok.error)).toBe("ok");
+    }
+  });
+
   it("an insert on a table with no required field gives some field a non-empty value: empty_row", () => {
     // Timeless, nothing required: an insert of only empty values would make no row (a clear does
     // not keep one, 03-deletion «重放规则»). Said with the op and the table, among the others.
