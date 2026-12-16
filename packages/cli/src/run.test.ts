@@ -1032,6 +1032,16 @@ describe("pending, reads, verify", () => {
     );
   });
 
+  it("reads --per-connection 20: per_connection, a number, with no limit or cursor", async () => {
+    answering();
+    seen.length = 0;
+    expect((await cli(["reads", "--per-connection", "20"], { env: {} })).code).toBe(0);
+    const u = new URL(seen[0]?.url ?? "", "http://x");
+    expect(u.searchParams.get("per_connection")).toBe("20");
+    expect(u.searchParams.has("limit")).toBe(false);
+    expect(u.searchParams.has("cursor")).toBe(false);
+  });
+
   it("verify: 0 when all is well, 9 when it finds a problem (the result written all the same)", async () => {
     answering();
     expect((await cli(["verify"], { env: {} })).code).toBe(0);
@@ -1049,6 +1059,10 @@ describe("pending, reads, verify", () => {
     [["pending", "show", "r_1"], TEXTS.pendingShowArgs],
     [["reads", "--since", "yesterday"], TEXTS.sinceBad],
     [["reads", "x"], TEXTS.readsArgs],
+    [["reads", "--per-connection", "0"], TEXTS.perConnectionInvalid],
+    [["reads", "--per-connection", "many"], TEXTS.perConnectionInvalid],
+    [["reads", "--per-connection", "5", "--limit", "5"], TEXTS.perConnectionNotPaged],
+    [["reads", "--per-connection", "5", "--cursor", "cur_x"], TEXTS.perConnectionNotPaged],
     [["verify", "x"], TEXTS.verifyArgs],
   ])("%j: 2", async (argv, text) => {
     answering();

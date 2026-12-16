@@ -724,6 +724,33 @@ describe("HTTP's own", () => {
     expect(reads.reads.map((x) => x.task)).toContain(task);
   });
 
+  it("GET /v1/reads?per_connection=n: a number, each reader's latest n; with limit, 400 mutually_exclusive", async () => {
+    // A read of the user session's own, so there is one whatever ran before.
+    expect((await http({ method: "GET", path: "/v1/slots", token: session })).status).toBe(200);
+    const got = await http({ method: "GET", path: "/v1/reads?per_connection=1", token: session });
+    expect(got.status).toBe(200);
+    const body = JSON.parse(got.body) as { total: number; reads: { actor: { id: string } }[] };
+    const readers = body.reads.map((x) => x.actor.id);
+    expect(readers.length).toBeGreaterThan(0);
+    expect(new Set(readers).size).toBe(readers.length);
+    expect(body.total).toBe(readers.length);
+    expect(body).not.toHaveProperty("next_cursor");
+    const both = await http({
+      method: "GET",
+      path: "/v1/reads?per_connection=1&limit=5",
+      token: session,
+    });
+    expect(both.status).toBe(400);
+    expect(JSON.parse(both.body)).toMatchObject({
+      error: { code: "invalid_argument", reason: "mutually_exclusive", param: "limit" },
+    });
+    const over = await http({ method: "GET", path: "/v1/reads?per_connection=51", token: session });
+    expect(over.status).toBe(400);
+    expect(JSON.parse(over.body)).toMatchObject({
+      error: { code: "invalid_argument", reason: "malformed", param: "per_connection" },
+    });
+  });
+
   it("a body whose bytes are not well-formed UTF-8: invalid_argument (malformed), never taken as U+FFFD", async () => {
     const valid = Buffer.from(
       JSON.stringify({

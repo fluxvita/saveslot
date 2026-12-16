@@ -152,6 +152,15 @@ describe("paging handles against the kernel's positions", () => {
       await call(user, "reads.list", { limit: 1, cursor }, { now: "2026-11-16T13:00:00.000Z" }),
     ).toEqual({ refused: "handle_expired", reason: "expired", param: "cursor" });
   });
+
+  it("per_connection with a cursor: invalid_argument (mutually_exclusive), naming the cursor", async () => {
+    const cursor = (await call(user, "reads.list", { limit: 1 }))["next_cursor"] as string;
+    expect(await call(user, "reads.list", { per_connection: 5, cursor })).toEqual({
+      refused: "invalid_argument",
+      reason: "mutually_exclusive",
+      param: "cursor",
+    });
+  });
 });
 
 describe("connections in the contract's shape, and who may call what", () => {
