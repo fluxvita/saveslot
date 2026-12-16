@@ -1,10 +1,12 @@
 // The external login on either backend (02-architecture §5, §12): its tables made once; a login
-// sent to the platform and back, its state this browser's (its cookie's secret) and used once; each way an assertion is
-// refused, through the return; a `jti` used once, a restart included; an account first seen made a
-// user with a tenant, two of its assertions at once included; new users counted per source, or by
-// the browser's source an assertion carries; an account disabled and enabled; a user session issued from a live login or an assertion just taken,
-// its locks taken in the order a disable keeps; the platform's server told which OAuth client
-// started a login. Fictional accounts; the platform's side signs with fixed test keys.
+// sent to the platform and back, its state this browser's (its cookie's secret) and used once; each
+// way an assertion is refused, through the return; a `jti` used once, a restart included; an
+// account first seen made a user with a tenant, two of its assertions at once included; new users
+// counted per source, or by the browser's source an assertion carries, which changes nothing but
+// the count; an account disabled and enabled; a user session issued from a live login or an
+// assertion just taken, its locks taken in the order a disable keeps; the platform's server told
+// which OAuth client started a login. Fictional accounts; the platform's side signs with fixed test
+// keys.
 
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -886,6 +888,45 @@ describe("new users counted by the browser's source an assertion carries", () =>
       const state = await begin(p);
       const late = authorizeFor(state, account(), from("203.0.113.83"));
       expect(status(await callback(p, { state, assertion: late }, "198.51.100.84"))).toBe(429);
+    },
+    T,
+  );
+
+  it(
+    "give the same user, session and login with it as without it: it is only counted",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const named = (c: Record<string, unknown>) => ({ ...c, name: "Ada L." });
+      const withIt = (c: Record<string, unknown>) => from("203.0.113.90")(named(c));
+      // A session from an assertion: the same answer but for its own new session ID.
+      const without = await p.acceptAssertion(sessionFor(sub, named), PLATFORM);
+      const carried = await p.acceptAssertion(sessionFor(sub, withIt), PLATFORM);
+      expect(without).toBeDefined();
+      expect(carried).toBeDefined();
+      const bare = (r: typeof without) => ({ ...r, session: typeof r?.session });
+      expect(bare(carried)).toEqual(bare(without));
+      expect(Object.keys(carried ?? {}).sort()).toEqual(Object.keys(without ?? {}).sort());
+
+      // A login from the return: the same row, and the same login read back, but for its own ID.
+      const loginOf = async (edit: (c: Record<string, unknown>) => Record<string, unknown>) => {
+        const state = await begin(p);
+        const r = await callback(p, { state, assertion: authorizeFor(state, sub, edit) });
+        const cookie = cookieOf(r, LOGIN) as string;
+        const row = await db.read((tx) =>
+          tx.query<Record<string, unknown>>(
+            "SELECT * FROM external_logins WHERE cookie_hash = $1",
+            [hash(cookie)],
+          ),
+        );
+        expect(row.rows).toHaveLength(1);
+        const { id: _id, cookie_hash: _cookie, ...stored } = row.rows[0] as Record<string, unknown>;
+        const read = await current(p, cookie);
+        return { stored, read: { ...read, session: typeof read?.session } };
+      };
+      const plain = await loginOf(named);
+      expect(plain.stored).toMatchObject({ user_id: without?.user, sid: "sess_1", name: "Ada L." });
+      expect(await loginOf(withIt)).toEqual(plain);
     },
     T,
   );

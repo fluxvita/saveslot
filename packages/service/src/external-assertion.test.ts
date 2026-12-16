@@ -1,11 +1,12 @@
 // An identity assertion of the external login verified (02-architecture §12): one good assertion
-// for each purpose, then each way one is refused, one case each — a wrong signature, another
-// `alg`, an unknown `kid`, `crit`, the wrong `iss` or `aud`, expired, valid too long, issued in the
+// for each purpose, then each way one is refused, one case each — a wrong signature, another `alg`,
+// an unknown `kid`, `crit`, the wrong `iss` or `aud`, expired, valid too long, issued in the
 // future, `sub` too long or with a control character, a purpose used in the other's place, a
 // `nonce` of another login, a browser's source address that is not one bare address, a logout token
-// in an assertion's place, and what is not an assertion at all. Then a logout token: taken with and without a session, refused on the shared checks and on
-// each of its own. Then a client token: taken with its state, refused on the shared checks, and no
-// kind passing for another. Fictional accounts.
+// in an assertion's place, and what is not an assertion at all. Then a logout token: taken with and
+// without a session, refused on the shared checks and on each of its own. Then a client token:
+// taken with its state, refused on the shared checks, and no kind passing for another. Fictional
+// accounts.
 
 import { describe, expect, it } from "vitest";
 import {
