@@ -78,6 +78,11 @@ const identity: IdentityProvider = {
   endLogin: async () => [],
   paths: new Set<string>(),
   handle: async () => undefined,
+  // The web viewer's sign-in ends and lookups: not the confirmation page's.
+  endLoginById: async () => {},
+  inLogin: async () => {
+    throw new Error("not used here");
+  },
   issueUserSession: async () => {
     throw new Error("the page issues no session");
   },
