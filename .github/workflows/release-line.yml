@@ -2,7 +2,7 @@
 # line"): by hand, on main, the version its package.json has there, when npm does not have it yet.
 # The commit must have passed `ci` on its push to main. It builds, checks the packed package in a
 # clean project (`release-line.ts smoke`), publishes it through npm trusted publishing with
-# provenance, as `latest` (a prerelease as `next`), tags the commit `<line>-v<version>` and creates
+# provenance, as `latest` (a prerelease, or a release with `next` ticked, as `next`), tags the commit `<line>-v<version>` and creates
 # the GitHub Release of that tag, never marked latest: that stays saveslot's.
 #
 # The fixed group is released by release.yml, which leaves these packages out.
@@ -16,6 +16,12 @@ on:
         description: The version line to release
         type: choice
         options: [connector-core, connector-ts, skills]
+      next:
+        description: >-
+          Publish a release as next, not latest: the first release of a skills line whose saveslot
+          is not out yet (RELEASING.md, "Packages on their own version line")
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,6 +46,7 @@ jobs:
       actions: read # the `ci` run of the commit
     env:
       LINE: ${{ inputs.line }}
+      NEXT: ${{ inputs.next }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,7 +76,7 @@ jobs:
             fi
             case "$VERSION" in
               *-*) echo "dist_tag=next" >> "$GITHUB_OUTPUT" ;;
-              *) echo "dist_tag=latest" >> "$GITHUB_OUTPUT" ;;
+              *) if [ "$NEXT" = "true" ]; then echo "dist_tag=next" >> "$GITHUB_OUTPUT"; else echo "dist_tag=latest" >> "$GITHUB_OUTPUT"; fi ;;
             esac
             echo "Publishing ${NAME}@${VERSION}."
             echo "publish=true" >> "$GITHUB_OUTPUT"

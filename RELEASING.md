@@ -143,6 +143,31 @@ of data it reads at run time that `OWN_LINE_DATA` names (the `skills/` of `skill
 follow its own changes, not saveslot's: before 1.0 a minor version may change its interface, a patch
 version does not.
 
+The fixed group depends on no such package, but for one edge, listed in `OWN_LINE_DEPENDENCIES`:
+`service` depends on `skills`, which it reads at run time to give agents the official skills
+(02-architecture §11). Each line of `skills` names the tools of one saveslot (0.1.x those of 0.4,
+0.2.x those of 0.5), and `service` depends on its line by `workspace:^`, published as `^<the
+version of skills in the repository>`. So installing or upgrading saveslot takes the latest skills
+of that line, and a release of the line reaches users then, and a hosted service when it is
+deployed again. `releaseProblems` allows that edge only, and only as `workspace:^`;
+`publishedRangeProblems`, which `pnpm smoke:install` runs, refuses to publish the fixed group unless
+the repository's `skills` is a release of the line, at or above its first (not a prerelease: `^0.2.0`
+takes no `0.2.0-rc.x`). The smoke publishes that `skills` to its registry before the group and
+checks that the installed service reads the skills.
+
+When saveslot renames its tools, `skills` starts a new line, and the order is:
+
+1. Release the first version of the new line (`0.2.0`) as a release, not a prerelease, but under the
+   dist-tag `next`: run the `release-line` workflow with `next` ticked. `latest` stays on the old
+   line, so whoever installs `skills` alone for the saveslot already out still gets its tools.
+2. Move `OWN_LINE_DEPENDENCIES` to the new line's first version in the same pull request that moves
+   saveslot's tools, then release saveslot's rc versions: they depend on the new line.
+3. Once saveslot's release is out, point `latest` at the line: `npm dist-tag add
+   @fluxvita/saveslot-skills@<version> latest`, and read it back with `npm dist-tag ls`.
+
+Later releases of the line go out as usual, as `latest`. A fix to the old line is released from a
+branch cut at its last tag.
+
 Source that such a package must share with the fixed group, word for word, is not imported from it
 and not copied by hand. It lives in `shared/contract-values/` (how units, dimensions, decimals and
 date-time text are written, as the kernel accepts them), a directory that is no package and is never
