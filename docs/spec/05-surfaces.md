@@ -688,7 +688,7 @@ Returns: <the main points>
   | Code | What it must make clear | Used on |
   |---|---|---|
   | read | Read-only | The read tools and the `channel_` tools |
-  | write | Takes effect at once, except what the receipt says waits for the user to decide; `record_undo` can take it back | `record_write`, `record_undo`, `record_upsert` |
+  | write | Takes effect at once unless the receipt says it waits; `record_undo` can take it back | `record_write`, `record_undo`, `record_upsert` |
   | decision | Handles a pending item as the user decided; confirming can overwrite recorded values, or put a rename or a dropped table into effect | `pending_resolve` |
   | no-confirm | Takes effect at once, with no confirmation step after it | `slot_create` |
   | no-confirm-or-waits | Some changes take effect at once, with no confirmation step after it (new tables and fields, descriptions, aliases, looser constraints); the rest (a rename, a dropped table) wait for the user to decide; the receipt says which | `slot_change` |
