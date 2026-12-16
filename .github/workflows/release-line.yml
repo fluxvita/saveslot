@@ -1,6 +1,8 @@
 # Publishes a package on a version line of its own (RELEASING.md, "Packages on their own version
-# line"): by hand, on main, the version its package.json has there, when npm does not have it yet.
-# The commit must have passed `ci` on its push to main. It builds, checks the packed package in a
+# line"): by hand, on main or on its own line's release branch (`release/<line>-<x.y>`, cut
+# from the line's tag for a fix to an older minor), the version its package.json has there,
+# when npm does not have it yet. The commit must have passed `ci` on its push to that branch.
+# A run is of that branch's own copy of this file. It builds, checks the packed package in a
 # clean project (`release-line.ts smoke`), publishes it through npm trusted publishing with
 # provenance, as `latest` (a prerelease, or a release with `next` ticked, as `next`), tags the commit `<line>-v<version>` and creates
 # the GitHub Release of that tag, never marked latest: that stays saveslot's.
@@ -32,13 +34,16 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'fluxvita/saveslot' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'fluxvita/saveslot' && (github.ref == 'refs/heads/main' ||
+      startsWith(github.ref, format('refs/heads/release/{0}-', inputs.line)))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # The environment `npm`, shared with release.yml: its deployment branches are main and
     # release/**, and the packages' trusted publishers on npm name it, so a copy of this file on
     # another branch gets no OIDC token npm accepts (RELEASING.md, "Credentials"). This job's own
-    # `if` above lets it run on main only.
+    # `if` above lets it run on main and on its own line's release branch only, so that another
+    # line's branch, or saveslot's, never publishes this line.
     environment: npm
     permissions:
       contents: write # the tag and the GitHub Release
@@ -71,7 +76,7 @@ jobs:
             runs="$(gh run list --workflow ci --commit "$GITHUB_SHA" --event push --status success \
               --json databaseId --jq length)"
             if [ "$runs" -lt 1 ]; then
-              echo "ci has not passed on $GITHUB_SHA after its push to main: wait for it, or fix it first."
+              echo "ci has not passed on $GITHUB_SHA after its push to $GITHUB_REF_NAME: wait for it, or fix it first."
               exit 1
             fi
             case "$VERSION" in
@@ -81,6 +86,35 @@ jobs:
             echo "Publishing ${NAME}@${VERSION}."
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
+      # A release (`latest`) older than npm's `latest` of the package is a fix to an older minor, made
+      # on its release branch: it goes out as `latest-<x.y>`, and `latest` stays on the newer minor.
+      # Decided against npm rather than by the branch, so that a fix to the line's newest minor
+      # still becomes `latest`.
+      - id: tag
+        if: steps.due.outputs.publish == 'true'
+        env:
+          NAME: ${{ steps.info.outputs.name }}
+          VERSION: ${{ steps.info.outputs.version }}
+          DIST_TAG: ${{ steps.due.outputs.dist_tag }}
+        run: |
+          tag="$DIST_TAG"
+          if [ "$DIST_TAG" = latest ]; then
+            # A package npm does not have yet (E404) has no latest; any other failure stops here,
+            # rather than let an older minor's fix take latest for want of an answer.
+            if ! current="$(npm view "$NAME" dist-tags.latest 2>"$RUNNER_TEMP/npm-view.err")"; then
+              if grep -q E404 "$RUNNER_TEMP/npm-view.err"; then current=""; else
+                cat "$RUNNER_TEMP/npm-view.err"
+                echo "Could not read npm's latest of ${NAME}: run again."
+                exit 1
+              fi
+            fi
+            newest="$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)"
+            if [ -n "$current" ] && [ "$newest" != "$VERSION" ]; then
+              tag="latest-$(echo "$VERSION" | cut -d. -f1,2)"
+              echo "npm has ${NAME}@${current} as latest: ${VERSION} goes out as ${tag}."
+            fi
+          fi
+          echo "dist_tag=$tag" >> "$GITHUB_OUTPUT"
       - if: steps.due.outputs.publish == 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - if: steps.due.outputs.publish == 'true'
@@ -99,7 +133,7 @@ jobs:
       - id: publish
         if: steps.due.outputs.publish == 'true'
         working-directory: ${{ steps.info.outputs.dir }}
-        run: pnpm publish --no-git-checks --tag "${{ steps.due.outputs.dist_tag }}"
+        run: pnpm publish --no-git-checks --tag "${{ steps.tag.outputs.dist_tag }}"
       - if: steps.publish.outcome == 'success'
         env:
           TAG: ${{ steps.info.outputs.tag }}
@@ -113,7 +147,7 @@ jobs:
         env:
           VERSION: ${{ steps.info.outputs.version }}
           TAG: ${{ steps.info.outputs.tag }}
-          DIST_TAG: ${{ steps.due.outputs.dist_tag }}
+          DIST_TAG: ${{ steps.tag.outputs.dist_tag }}
         run: |
           node scripts/release-line.ts notes "$LINE" "$DIST_TAG" > "$RUNNER_TEMP/notes.md"
           prerelease=""

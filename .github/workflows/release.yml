@@ -51,9 +51,17 @@ jobs:
           fetch-depth: 0
       - id: sha
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      # A release branch of a package on its own line (`release/<line>-<x.y>`) is released by
+      # release-line.yml, by hand: only saveslot's own (`release/<major>.<minor>`) publishes here.
       - id: due
+        env:
+          BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
         run: |
           version="$(node -p 'require("./packages/saveslot/package.json").version')"
+          case "$BRANCH" in
+            release/[0-9]*) ;;
+            *) echo "$BRANCH is not a release branch of saveslot: nothing to publish."; exit 0 ;;
+          esac
           if [ -e .changeset/pre.json ]; then
             echo "Changesets pre mode: prereleases are published by hand."
           elif npm view "@fluxvita/saveslot@${version}" version >/dev/null 2>&1; then
