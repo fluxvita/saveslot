@@ -1107,13 +1107,14 @@ describe("a deletion that left the entity with no value, and a later deletion of
 });
 
 // 1 from 10-01 (A, S1); 1 from 11-01 with its evidence pointed at (B, S2), a corroboration.
-// Deleting S1 (pending) leaves B giving 1 from 11-01: the replay judged B again, and the deletion
-// changed the entity. A write with A's version sets x over 11-01..11-03: judged on the state the
-// deletion leaves, where B gives 1 there and the deletion changed it after A's version: a
-// candidate, as the reference evaluator has it.
+// Deleting S1 (pending) leaves B giving 1 from 11-01: the replay judged B again. A's version was
+// current until that deletion, so B counts only where the deletion's record has it give the value
+// (09-references-conflict-sync «Conflict criteria», the interval of L): 1 there before and after,
+// no change the write did not see. A write with A's version sets x over 11-01..11-03: applied
+// (history one of the decision record version-current-until-deletion).
 describe("a corroboration a deletion made give the value, a write that missed the deletion", () => {
   it(
-    "judged on the state after the deletion: a candidate",
+    "judged on the state after the deletion: the version seen was current until it, applied",
     async () => {
       const a = await w("S1 one from October", [
         { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
@@ -1148,7 +1149,60 @@ describe("a corroboration a deletion made give the value, a write that missed th
         (x: Any) => ({ code: x.code, detail: x.detail }),
       );
       void d;
-      expect(r).toEqual([["candidate", "1"]]);
+      expect(r.map((x: unknown[]) => x[0])).toEqual(["applied"]);
+    },
+    T,
+  );
+
+  // History two: B gave the entity a version between A's and the deletion (2 from 11-01, S3), C
+  // corroborates it (S4); deleting S3 makes C give the 2. A's version was old before the deletion:
+  // C counts at its own number, and a write with A's version over 11-01..11-03 is a candidate.
+  it(
+    "the version seen was old before the deletion: a candidate",
+    async () => {
+      const a = await w("S1 one from October", [
+        { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
+      ]);
+      const e = a.ops[0].target.entity as string;
+      const b = await w("S3 two from November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { amount: "2" },
+          valid_from: "2026-11-01",
+        },
+      ]);
+      const c = await w("S4 two indeed", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: b.ops[0].ver,
+          set: { amount: "2" },
+          valid_from: "2026-11-01",
+          acknowledge: ["overwrite"],
+          evidence_by_field: { amount: [0] },
+        },
+      ]);
+      expect(c.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["corroborated"]);
+      await deleteSource("S3 two from November");
+      const r = await w("x early November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { amount: "x" },
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-03",
+        },
+      ]).then(
+        (x: Any) => x.ops[0].fields.amount.map((y: Any) => y.result),
+        (x: Any) => ({ code: x.code, detail: x.detail }),
+      );
+      expect(r).toEqual(["candidate"]);
     },
     T,
   );
