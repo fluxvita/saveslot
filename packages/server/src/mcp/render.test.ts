@@ -2553,3 +2553,49 @@ describe("the Artifact results: what the first review found", () => {
     expect(withIt).toContain("artifact_get (check: true)");
   });
 });
+
+describe("an Artifact's place to open it in local mode (13-web-viewer/01-origins §2)", () => {
+  // Local mode gives no `link`: MCP writes `saveslot open /artifacts/{id}` in its place.
+  const { link: _, ...unlinked } = SUMMARY;
+  const local = { scoped: false, schema: false, artifact: true, local: true };
+  const server = { scoped: false, schema: false, artifact: true };
+  const OPEN = `saveslot open /artifacts/${AR}`;
+  const at = new Date("2026-12-01T12:00:00Z");
+  const cases = [
+    ["artifact_list", { artifacts: [unlinked] }],
+    [
+      "artifact_get",
+      {
+        artifact: unlinked,
+        spec: { spec_version: 1, title: "t", queries: {}, blocks: [] },
+        revisions: [],
+      },
+    ],
+    ["artifact_create", { artifact: unlinked, rev: 2, warnings: [] }],
+    ["artifact_update", { artifact: unlinked, rev: 2, warnings: [] }],
+  ] as const;
+
+  it.each(cases)("%s in local mode: saveslot open in place of the link", (tool, result) => {
+    expect(renderStrict(tool, result as unknown as R, at, local)).toContain(OPEN);
+  });
+
+  it.each(cases)("%s in server mode with no link: none, and no saveslot open", (tool, result) => {
+    expect(renderStrict(tool, result as unknown as R, at, server)).not.toContain("saveslot open");
+  });
+
+  it("a link given is written as it is, in either mode", () => {
+    const text = renderStrict("artifact_list", { artifacts: [SUMMARY] } as unknown as R, at, local);
+    expect(text).toContain(String(SUMMARY.link));
+    expect(text).not.toContain("saveslot open");
+  });
+
+  it("a deleted Artifact is not one to open", () => {
+    const text = renderStrict(
+      "artifact_delete",
+      { artifact: unlinked, revisions: 2 } as unknown as R,
+      at,
+      local,
+    );
+    expect(text).not.toContain("saveslot open");
+  });
+});

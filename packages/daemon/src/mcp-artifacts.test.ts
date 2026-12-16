@@ -197,6 +197,8 @@ describe("the Artifact tools over MCP", () => {
       );
       const id = /\b(ar_[0-9A-HJKMNP-TV-Z]{16})\b/.exec(made.text)?.[1] as string;
       expect(id).toBeDefined();
+      // Local mode gives no link: where to open it, in its place (13-web-viewer/01-origins §2).
+      expect(made.text).toContain(`saveslot open /artifacts/${id}`);
       // Its ID and revision outside the boundary; its title inside.
       expect(made.text).toMatch(
         new RegExp(

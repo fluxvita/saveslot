@@ -179,6 +179,13 @@ describe("saveslot artifact list", () => {
 });
 
 describe("saveslot artifact get", () => {
+  it("on the local service, which gives no link: saveslot open /artifacts/{id} in its place", async () => {
+    answer = (_, res) => json(res, 200, gotten());
+    const r = await cli(["artifact", "get", AR]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`saveslot open /artifacts/${AR}`);
+  });
+
   it("the summary, the revisions with their tokens and notes, the Spec source", async () => {
     answer = (_, res) => json(res, 200, gotten());
     const r = await cli(["artifact", "get", AR]);

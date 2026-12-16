@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { artifactWritten } from "./render/artifacts.ts";
 import { deleteReceipt, deletionPreview } from "./render/deletion.ts";
 import { type Boundary, render } from "./render/text.ts";
 import { run } from "./run.ts";
@@ -117,6 +118,29 @@ const SPEC_TEXT = `{
 `;
 
 describe("saveslot artifact create", () => {
+  it("on the local service, which gives no link: saveslot open /artifacts/{id} in its place", async () => {
+    answer = (_, res) => json(res, 200, written());
+    const r = await cli(["artifact", "create", "health", file("local.json", SPEC_TEXT)]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`saveslot open /artifacts/${AR}`);
+  });
+
+  it("from a server with no link to give: none, and no saveslot open (13-web-viewer/01-origins §2)", () => {
+    const lines = render(artifactWritten(written() as never, { local: false }), terminal);
+    expect(lines).not.toContain("saveslot open");
+    expect(lines).not.toMatch(/^link /m);
+    const linked = render(
+      artifactWritten(
+        written({ artifact: summary({ link: "https://view.example/a/1" }) }) as never,
+        {
+          local: false,
+        },
+      ),
+      terminal,
+    );
+    expect(linked).toContain("https://view.example/a/1");
+  });
+
   it("the Spec's file goes as it is written, not parsed and written again; the receipt", async () => {
     answer = (_, res) =>
       json(res, 200, written({ artifact: summary({ rev: 1, rev_token: "1.0" }), rev: 1 }));
