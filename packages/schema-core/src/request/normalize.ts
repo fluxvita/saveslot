@@ -317,8 +317,18 @@ function checkEvidenceTotal(total: number, count: number): void {
 
 /** A request's evidence in one place, its total checked (`resolve`: no op of its own). */
 export function evidence(v: unknown): EvidenceSegment[] {
-  const { segments, bytes } = segmentsAt(v, "evidence");
+  const binary: string[] = [];
+  const { segments, bytes } = segmentsAt(v, "evidence", binary);
   checkEvidenceTotal(bytes, segments.length);
+  // A file encoded as base64 in evidence (./binary.ts), as on a write: whether or not the
+  // decision itself writes anything.
+  if (binary.length > 0) {
+    refuse({
+      code: "validation_failed",
+      reason: "write",
+      details: binary.map((path) => ({ path, code: "binary_payload" as const })),
+    });
+  }
   return segments;
 }
 
@@ -671,6 +681,13 @@ function normalize(input: NormalizeWriteInput): NormalizeWriteResult {
           return undefined;
         }
         return { value: null, raw: null };
+      }
+      // A file encoded as base64 in a text value written (./binary.ts): here, on the write path only
+      // (normalizeValue also reads linked rows, filters, keys and constants), and before the
+      // length, so that one too long is told what it is, not only that it is long.
+      if (f.type === "text" && typeof v === "string" && binaryPayload(v)) {
+        details.push({ op: p.index, field: f.name, code: "binary_payload", ...where });
+        return undefined;
       }
       const r = normalizeValue(f, v, {
         op: p.index,

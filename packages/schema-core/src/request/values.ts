@@ -33,7 +33,6 @@ import {
 } from "../shared/decimal.ts";
 import { instantText, parseDateTime, validDate } from "../shared/times.ts";
 import { localYear, zonedText } from "../time/zone.ts";
-import { binaryPayload } from "./binary.ts";
 import { decimalText } from "./number.ts";
 import { get, has, isObj, keysOf } from "./own.ts";
 import type { ExampleValue, WriteValidationDetail, WriteWarning } from "./types.ts";
@@ -192,9 +191,6 @@ export function normalizeValue(f: CompiledBaseField, v: unknown, c: ValueContext
         return fail("type_mismatch");
       const nfc = v.normalize("NFC");
       // Both what was written and what is kept (NFC can lengthen text).
-      // A file encoded as base64 is not text to keep (./binary.ts): said before the length, so that
-      // one too long is told what it is, not only that it is long.
-      if (binaryPayload(v)) return fail("binary_payload");
       if (utf8Bytes(v) > TEXT_BYTES || utf8Bytes(nfc) > TEXT_BYTES) return fail("out_of_range");
       return ok(nfc, v);
     }
