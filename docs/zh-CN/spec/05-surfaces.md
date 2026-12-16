@@ -572,7 +572,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **`artifact_list`**：每个 Artifact 一行：ID、标题（不可信）、引用的 slot、修订号、健康状态、链接（有 `link` 时；本机模式写 `saveslot open /artifacts/{id}`，[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。只列这个连接实例看得到的：引用的 slot 在它范围内、而且没有被移除（[`04-contract.md`](04-contract.md) §18「可见性」）；slot 已被移除的 Artifact 只有用户会话看得到，所以这里不会出现 `source_removed`。
 
-**`artifact_get`**：写摘要（含修订标记 `rev_token`）、修订列表（按页，写明还有没有更早的）与 Spec 的 JSON 原文（存下的原文，整份放进一个边界，第 5 节）；带 `check: true` 时写健康状态与每个问题的 `path`、错误码、受影响的区块；附带求值时，每条查询按 `record_sql` 的写法给列、单位、行、标记与截断，放在边界里，失败的给错误码；超出结果预算时按查询逐条截断，每条写明显示了几行、共几行，并提示在查询里加条件或改用 `record_sql` 分页读。
+**`artifact_get`**：写摘要（含修订标记 `rev_token`，以及按 `artifact_list` 同一规则写的链接）、修订列表（按页，写明还有没有更早的）与 Spec 的 JSON 原文（存下的原文，整份放进一个边界，第 5 节）；带 `check: true` 时写健康状态与每个问题的 `path`、错误码、受影响的区块；附带求值时，每条查询按 `record_sql` 的写法给列、单位、行、标记与截断，放在边界里，失败的给错误码；超出结果预算时按查询逐条截断，每条写明显示了几行、共几行，并提示在查询里加条件或改用 `record_sql` 分页读。
 
 **`artifact_create`、`artifact_update` 回执**：第一行写结果（"已保存，修订 3（修订标记 3.0）"）与链接（规则同 `artifact_list`）；修订标记是下一次修改要带的 `base_rev`。`artifact_outdated` 时写当前的修订号与修订标记；之后逐条写提醒（`path` 与码）。校验失败时逐条列出 `path` 与明细码，不带试跑的行。Spec 里含残留的边界标记时报 `untrusted_marker`，同 `slot_create`、`slot_change`。
 
@@ -951,7 +951,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 ## 13. 基本约定
 
 - 基础路径 `/v1`；请求体与回执是契约的 JSON 形状（contract-types），报错是 `{error}` 对象加状态码。`Content-Type: application/json`。请求体的字节是 UTF-8：不是良构 UTF-8 的请求体（出现绝不会是 UTF-8 的字节、序列被截断、过长编码）报 `invalid_argument`（`malformed`，`param` 为空），绝不把这些字节替换成 U+FFFD 再读，这样存下的东西（比如 Spec 的原文）就是发来的那份；与下面两个文本请求头的做法相同。
-- **请求体的对象与数组至多嵌套 64 层**，请求体本身算第一层：更深的报 `invalid_argument`（`malformed`，`param` 为空），写明上限，在解析、处理之前就拒绝。发往 MCP 端点的请求同样如此，答复是 JSON-RPC 的错误（-32600），与不是 JSON 的请求体同一类（第 3 节）。MCP 以 JSON 文本收的值（第 2 节的 `spec`、`patch`、`params`），经 HTTP 时位于请求体里低一层的位置：它至多嵌套 63 层，更深的报 `invalid_argument`（`malformed`，`param` 写明是哪个），写明上限，在解析之前就拒绝。这个上限远高于任何操作要用的深度，为的是不让请求体嵌套得深到一读就成了内部错误。`/v1` 与 MCP 端点的请求体只在凭证通过认证之后才读，没有凭证的请求不会走到这一步。客户端注册不要凭证、收 JSON，但它的请求体至多 4 KiB，深度远到不了会出错的地步；其余授权端点收的是表单。
+- **请求体的对象与数组至多嵌套 64 层**，请求体本身算第一层：更深的报 `invalid_argument`（`malformed`，`param` 为空），写明上限，在解析、处理之前就拒绝。发往 MCP 端点的请求同样如此，答复是 JSON-RPC 的错误（-32600），与不是 JSON 的请求体同一类（第 3 节）。MCP 以 JSON 文本收的值（第 2 节的 `spec`、`patch`、`params`）按请求体里低一层的值来限：它至多嵌套 63 层，更深的报 `invalid_argument`（`malformed`，`param` 写明是哪个），写明上限，在解析之前就拒绝。这个上限远高于任何操作要用的深度，为的是不让请求体嵌套得深到一读就成了内部错误。`/v1` 与 MCP 端点的请求体只在凭证通过认证之后才读，没有凭证的请求不会走到这一步。客户端注册不要凭证、收 JSON，但它的请求体至多 4 KiB，深度远到不了会出错的地步；其余授权端点收的是表单。
 - **典型调用方是没有 Agent 的程序**：脚本，以及连接器——定时把某个外部系统的数据搬进 saveslot 的程序。连接器不是 saveslot 的一部分，以一个连接实例的身份经这里写入，受 scope 与 slot 范围约束（positioning「saveslot 管什么，不管什么」）；反复同步同一批记录时按来源键写入（contract 5.1）。
 - **请求头**：
 
