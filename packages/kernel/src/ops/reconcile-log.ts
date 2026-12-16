@@ -247,11 +247,11 @@ async function tablesOf(tx: ReadTx): Promise<string[]> {
 /**
  * The columns (in order, without those `LEFT_OUT` leaves out), primary key columns (in order) and
  * indexes (by definition, sorted) of every table of the store, from `information_schema` and
- * `pg_indexes`: three queries for the store, not
- * three for each table (a store holds a table for each version of each business table). The
- * kernel's indexes on a business or version table come from the compiled definition in the log
- * (02-architecture §8 «内核按 schema 建的索引»), so the replayed storage has the same set as the live
- * one, retired tables' included.
+ * `pg_indexes`: three queries for the store, not three for each table (a store holds a table for
+ * each version of each business table). The kernel's indexes on a business or version table come
+ * from the compiled definition in the log
+ * (02-architecture «The kernel's indexes from the schema.»), so the replayed storage has the same
+ * set as the live one, retired tables' included.
  */
 export async function catalogOf(tx: ReadTx): Promise<{
   readonly columns: (table: string) => Column[];
