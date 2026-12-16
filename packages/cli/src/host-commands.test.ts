@@ -173,7 +173,7 @@ describe("snippet --remove", () => {
     const edited = readFileSync(file, "utf8").replace("My own things", "My things");
     writeFileSync(file, edited);
     const r = await cli(["snippet", "claude-code", "--remove", "--yes"], { user });
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(5);
     expect(r.err).toContain(TEXTS.removeDiffers);
     expect(r.err).toContain("- My own things");
     expect(r.err).toContain("+ My things");
@@ -182,7 +182,7 @@ describe("snippet --remove", () => {
     mkdirSync(join(other, ".claude"));
     writeFileSync(join(other, ".claude", "CLAUDE.md"), "## saveslot\nmine\n");
     const own = await cli(["snippet", "claude-code", "--remove", "--yes"], { user: other });
-    expect(own.code).toBe(1);
+    expect(own.code).toBe(5);
     expect(own.err).toContain(TEXTS.removeNoRecord);
   });
 });
@@ -232,13 +232,13 @@ describe("skill", () => {
     await cli(["skill", "install", "claude-code", "--yes"], { user });
     writeFileSync(join(dir, "notes.md"), "mine\n");
     const edited = await cli(["skill", "install", "claude-code", "--yes"], { user });
-    expect(edited.code).toBe(1);
+    expect(edited.code).toBe(5);
     expect(edited.err).toContain(TEXTS.skillEdited("claude-code"));
     const linked = temp();
     mkdirSync(join(linked, ".claude", "skills"), { recursive: true });
     symlinkSync(dir, join(linked, ".claude", "skills", "saveslot"));
     const link = await cli(["skill", "install", "claude-code", "--yes"], { user: linked });
-    expect(link.code).toBe(1);
+    expect(link.code).toBe(5);
     expect(link.err).toContain(TEXTS.skillIsLink);
   });
 
@@ -251,7 +251,7 @@ describe("skill", () => {
     expect(existsSync(dir)).toBe(false);
     await cli(["skill", "install", "claude-code", "--yes"], { user });
     writeFileSync(join(dir, "SKILL.md"), "mine\n");
-    expect((await cli(["skill", "uninstall", "claude-code", "--yes"], { user })).code).toBe(1);
+    expect((await cli(["skill", "uninstall", "claude-code", "--yes"], { user })).code).toBe(5);
     expect(existsSync(dir)).toBe(true);
     expect(
       (await cli(["skill", "uninstall", "claude-code", "--yes", "--force"], { user })).code,
@@ -260,7 +260,7 @@ describe("skill", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "SKILL.md"), "the user's own\n");
     const own = await cli(["skill", "uninstall", "claude-code", "--yes", "--force"], { user });
-    expect(own.code).toBe(1);
+    expect(own.code).toBe(5);
     expect(own.err).toContain(TEXTS.skillForeign);
     expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe("the user's own\n");
     expect((await cli(["skill", "install", "--yes", "--force"], { user })).code).toBe(2);

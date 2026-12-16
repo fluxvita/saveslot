@@ -1781,7 +1781,7 @@ async function snippetCommand(o: Options, _c: () => Promise<Client>, io: CliIO, 
         t`${untrusted(path)}: ${words(plan.last !== undefined ? TEXTS.removeDiffers : TEXTS.removeNoRecord)}`,
         ...shown,
       ],
-      exit: 1,
+      exit: 5,
     };
   }
   await agreed(
@@ -1850,7 +1850,7 @@ async function skillInstallCommand(
       json: { host, dir, installed: false, why: s.why },
       lines: [],
       errLines: [t`${untrusted(dir)}: ${words(skillRefusal(s.why, host))}`],
-      exit: 1,
+      exit: 5,
     };
   if (finishAsks(plan))
     await agreed(o, io, env, finishShown(plan), TEXTS.skillInstallAsk, TEXTS.snippetNoTerminal);
@@ -1885,7 +1885,7 @@ async function skillUninstallCommand(
       json: { host, dir, removed: false, why: plan.why },
       lines: [],
       errLines: [t`${untrusted(dir)}: ${words(skillRefusal(plan.why, host))}`],
-      exit: 1,
+      exit: 5,
     };
   await agreed(
     o,
