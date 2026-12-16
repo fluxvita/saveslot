@@ -148,22 +148,31 @@ const statusOf = (log: LogEntry[], op: number, options?: Options) => {
   return items(ev, op + 1).map((x) => x.split(" ")[1]);
 };
 
-// The third step of the argument (round two of the review): #120 takes effect under #140 when D1
-// deletes V's source; #300 writes 2; D2 deletes #140's and #300's sources and #120 shows, D2
-// recording no change there. Taking E as the restatement that last changed #120 (D1), the write was
-// a candidate only because D1's record rests on #140 and D2 lists it.
+// The third step, with the ends apart (round four): #120 (11-10..11-20) takes effect under #140
+// when D1 deletes V's source; #300 writes 2 over 11-05..11-25; D2 deletes #140's and #300's sources
+// and #120 shows. R1: the exemption holds only where D1's record has #120 give the value, and #140
+// gave it there, so #120 counts at its own number: a candidate.
 const thirdStep: LogEntry[] = [
   put(50, "0", ["S0"], "10-01", "open"),
   put(100, "1", ["S10"], "11-01", "open", { seen: 50, acknowledge: ["overwrite"] }),
-  put(120, "2", ["S12"], "11-01", "12-01", { seen: 50 }),
+  put(120, "2", ["S12"], "11-10", "11-20", { seen: 50 }),
   {
-    ...put(140, "1", ["S14"], "11-01", "open", { seen: 100 }),
+    ...put(140, "1", ["S14"], "11-01", "12-01", { seen: 100 }),
     fields: { f2: { value: "1", sources: ["S14"], explicit: true } },
   },
   del(150, "d1", ["S10"]),
-  put(300, "2", ["S30"], "11-01", "12-01", { seen: 150 }),
+  put(300, "2", ["S30"], "11-05", "11-25", { seen: 150 }),
   del(350, "d2", ["S14", "S30"]),
-  put(400, "x", ["SP"], "11-01", "11-05", { seen: 100 }),
+  put(400, "x", ["SP"], "11-10", "11-15", { seen: 100 }),
+];
+
+// CE1 (round four): as above, with #146 (1 from 10-01, awaiting) which D1 puts in effect over the
+// whole stretch and D2 judges back to a candidate. Round three's rule left #120 out wholly and put
+// the write in effect over the 2 its writer never saw; under R1 it is a candidate.
+const ce1: LogEntry[] = [
+  ...thirdStep.slice(0, 4),
+  put(146, "1", ["S46"], "10-01", "open", { seen: 100 }),
+  ...thirdStep.slice(4),
 ];
 
 describe("a version current until a deletion that judged an item again", () => {
@@ -187,24 +196,15 @@ describe("a version current until a deletion that judged an item again", () => {
   ])("I4, %s: judged again by D2's replay without the exemption, a candidate", (_name, c) => {
     expect(statusOf(i4WriteBeforeD2(c), 310)).toEqual(["candidate"]);
   });
-  it("the third step: a later deletion lists the record E rests on, the unit changed whole: a candidate", () => {
+  it("the third step, the ends apart: R1 leaves #120 out only where D1's record has it give the value: a candidate", () => {
     expect(status(thirdStep)).toEqual(["candidate"]);
-    // Before D1: #120 a candidate, #140 a corroboration; after D1 and #300: #120 in effect under
-    // #140, which gives the 1, and #300 in effect.
-    expect([120, 140].map((op) => statusOf(thirdStep.slice(0, 4), op))).toEqual([
-      ["candidate"],
-      ["corroborated"],
-    ]);
-    expect([120, 140, 300].map((op) => statusOf(thirdStep.slice(0, 6), op))).toEqual([
-      ["applied"],
-      ["applied"],
-      ["applied"],
-    ]);
-    // D2 restates #120 as well (its block as last given, D1's, rests on #140, which D2 deletes:
-    // 09-event-format §5.9, which items to restate, rule 2), so E is D2, and V was old before it
-    // (D1 deleted V's own source). #120 counts at its own number whether or not D1's record is
-    // taken as listed.
     expect(status(thirdStep, NONE_LISTED)).toEqual(["candidate"]);
+  });
+  it("CE1: a candidate, under any reading of the lists", () => {
+    expect(statusOf(ce1.slice(0, 5), 146)).toEqual(["awaiting"]);
+    expect(statusOf(ce1.slice(0, 6), 146)).toEqual(["applied"]);
+    expect(status(ce1)).toEqual(["candidate"]);
+    expect(status(ce1, NONE_LISTED)).toEqual(["candidate"]);
   });
   it("DE1: a write with a default end, its interval reaching past the interval seen: a candidate", () => {
     // With the deletion's record as recorded (no unit of it listed): #160 still counts at its own
