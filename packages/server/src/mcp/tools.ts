@@ -14,6 +14,8 @@
 import {
   during as contractDuring,
   duringBack,
+  MAX_JSON_DEPTH,
+  nestsDeeperThan,
   refuseLevel,
   SOURCE_KINDS,
   ToolArgumentError,
@@ -142,9 +144,18 @@ const invalid = (message: string, details: Record<string, unknown>) =>
 function jsonArg(args: Args, name: string, shape: "object" | "array"): unknown {
   const v = args[name];
   if (v === undefined) return undefined;
+  if (typeof v !== "string")
+    throw invalid(`${name} is JSON text`, { reason: "malformed", param: name });
+  // Over HTTP the value sits a level inside the body: no deeper than the body may hold it there,
+  // and refused before it is parsed (05 §13).
+  if (nestsDeeperThan(v, MAX_JSON_DEPTH - 1)) {
+    throw invalid(`${name} nests deeper than ${MAX_JSON_DEPTH - 1} levels of objects and arrays`, {
+      reason: "malformed",
+      param: name,
+    });
+  }
   let parsed: unknown;
   try {
-    if (typeof v !== "string") throw new Error();
     parsed = JSON.parse(v);
   } catch {
     throw invalid(`${name} is JSON text`, { reason: "malformed", param: name });

@@ -61,7 +61,7 @@ import { HTTP_STATUS } from "../status.ts";
 import { BUDGET, budgetFor, plain } from "./budget.ts";
 import { instructionsFor } from "./instructions.ts";
 import { promptGet, promptList } from "./prompts.ts";
-import { renderError, renderResult } from "./render.ts";
+import { type RenderFor, renderError, renderResult } from "./render.ts";
 import { handedBackCut } from "./spec-shown.ts";
 import { SHOWN_CHARS } from "./text.ts";
 import { describe, mayCall, notTaken, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
@@ -204,6 +204,22 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
 const whereOf = (tenant: ServedTenant) => ({
   linked: tenant.linked?.(CHANNELS_PROVIDER) !== undefined,
 });
+
+/**
+ * Who a tool's result is written for: the credential's range and tools, and whether the local
+ * service serves it (an Artifact's place to open it is `saveslot open` only there,
+ * 13-web-viewer/01-origins §2).
+ */
+export function renderForOf(principal: Principal, tenant: ServedTenant): RenderFor {
+  const tools = toolsFor(principal, whereOf(tenant));
+  return {
+    scoped: principal.visibility.kind === "scoped",
+    schema: tools.some((t) => t.scope === "saveslot.schema"),
+    delete: tools.some((t) => t.name === "deletion_apply"),
+    artifact: tools.some((t) => t.name === "artifact_get"),
+    local: tenant.local === true,
+  };
+}
 
 /**
  * What the text of a decision refused for needing the user in person says besides the error
@@ -404,12 +420,12 @@ async function call(
     content: [
       {
         type: "text",
-        text: renderResult(tool.name, outcome.result, new Date(ctx.now()), {
-          scoped: principal.visibility.kind === "scoped",
-          schema: toolsFor(principal, whereOf(tenant)).some((t) => t.scope === "saveslot.schema"),
-          delete: toolsFor(principal, whereOf(tenant)).some((t) => t.name === "deletion_apply"),
-          artifact: toolsFor(principal, whereOf(tenant)).some((t) => t.name === "artifact_get"),
-        }),
+        text: renderResult(
+          tool.name,
+          outcome.result,
+          new Date(ctx.now()),
+          renderForOf(principal, tenant),
+        ),
       },
     ],
   };

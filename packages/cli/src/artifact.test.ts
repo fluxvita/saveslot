@@ -2,10 +2,12 @@
 // stand-in service on a home's socket: the routes asked, the text written, and every text the
 // service stores from a caller written inside the boundary, never as the terminal would act on it.
 
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { addProfile, writeProfileCredentials } from "@fluxvita/saveslot-client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { run } from "./run.ts";
 import { TEXTS } from "./texts.ts";
@@ -179,6 +181,13 @@ describe("saveslot artifact list", () => {
 });
 
 describe("saveslot artifact get", () => {
+  it("on the local service, which gives no link: saveslot open /artifacts/{id} in its place", async () => {
+    answer = (_, res) => json(res, 200, gotten());
+    const r = await cli(["artifact", "get", AR]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`saveslot open /artifacts/${AR}`);
+  });
+
   it("the summary, the revisions with their tokens and notes, the Spec source", async () => {
     answer = (_, res) => json(res, 200, gotten());
     const r = await cli(["artifact", "get", AR]);
@@ -401,5 +410,73 @@ describe("what a caller stored is written inside the boundary, escaped", () => {
     const r = await cli(["artifact", "list"], { tty: true });
     ESCAPED(r.out);
     expect(r.out).toContain("「");
+  });
+});
+
+// A server profile (06-cli §3.2): a server with no link to give (no viewer, no
+// SAVESLOT_ARTIFACT_URL) gives none, and the command line writes no `saveslot open` in its place:
+// that is the local service's only (13-web-viewer/01-origins §2).
+describe("an Artifact from a server profile with no link", () => {
+  const ACCESS = `sls_${"a".repeat(43)}`;
+  const remoteHome = join(root, "remote-home");
+  let remoteAnswer: unknown;
+  let remote: Server;
+  beforeAll(async () => {
+    mkdirSync(remoteHome, { recursive: true, mode: 0o700 });
+    remote = createServer((req, res) => {
+      req.resume();
+      req.on("end", () =>
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify(remoteAnswer)),
+      );
+    });
+    await new Promise<void>((r) => remote.listen(0, "127.0.0.1", r));
+    const origin = `http://127.0.0.1:${(remote.address() as AddressInfo).port}`;
+    await addProfile(remoteHome, "lab", origin);
+    await writeProfileCredentials(remoteHome, "lab", {
+      server: origin,
+      access_token: ACCESS,
+      access_expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+      refresh_token: `slr_${"r".repeat(43)}`,
+    });
+  });
+  afterAll(async () => {
+    remote.closeAllConnections();
+    await new Promise((r) => remote.close(r));
+  });
+  const remoteCli = async (argv: string[]) => {
+    let out = "";
+    const code = await run(
+      ["--home", remoteHome, "--profile", "lab", ...argv],
+      { NO_COLOR: "1" },
+      {
+        out: (x) => {
+          out += x;
+        },
+        err: () => {},
+        stdoutIsTTY: false,
+        stderrIsTTY: false,
+      },
+    );
+    return { code, out };
+  };
+
+  it("artifact get: no link line, and no saveslot open", async () => {
+    remoteAnswer = gotten();
+    const r = await remoteCli(["artifact", "get", AR]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("rev 3 (3.0)");
+    expect(r.out).not.toContain("saveslot open");
+  });
+
+  it("artifact create: the receipt, with no saveslot open", async () => {
+    remoteAnswer = { artifact: summary({ rev: 1, rev_token: "1.0" }), rev: 1 };
+    const spec = join(root, "remote-spec.json");
+    writeFileSync(spec, JSON.stringify(SPEC));
+    const r = await remoteCli(["artifact", "create", "health", spec]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`Saved ${AR}`);
+    expect(r.out).not.toContain("saveslot open");
   });
 });
