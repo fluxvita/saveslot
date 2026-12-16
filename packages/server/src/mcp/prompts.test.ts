@@ -278,8 +278,9 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     const rule = "R5. Revoke only records the user names one by one and confirms";
     const bulk = "say there is no bulk delete";
     // Listing a whole table and taking one "revoke these" per table empties everything in a few
-    // replies, so a whole-table list is said not to be naming.
-    const wholeTable = "listing a whole table is not naming";
+    // replies, so a whole-table list is said not to be naming; nor is a general OK to a list the
+    // agent brought up (05 §9 R5).
+    const wholeTable = "not a whole table, nor an OK to your list";
     for (const set of ["default", "readWrite", "every"] as const) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(tools(set), TWO, { scoped });
@@ -293,7 +294,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).not.toContain("Revoke only");
         expect(text).not.toContain("bulk delete");
-        expect(text).not.toContain("not naming");
+        expect(text).not.toContain("nor an OK to your list");
       }
     }
   });

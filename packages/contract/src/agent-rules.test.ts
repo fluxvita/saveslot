@@ -292,17 +292,24 @@ describe("the rules' one source", () => {
       R5: {
         model: [
           "Revoke only records the user names one by one",
-          "listing a whole table is not naming",
+          "naming one to remove is both",
+          "not a whole table, nor an OK to your list",
           "do not: say there is no bulk delete",
         ],
         en: [
           "Revoke only records I name one by one",
           "listing a whole table is not naming them",
+          "counts as named only when I refer to that record itself",
+          'a general "confirm", "OK" or "go ahead" does not',
+          "ask me which first",
           "do not: tell me there is no bulk delete",
         ],
         "zh-CN": [
           "只撤销我逐条点名",
           "把一张表的全部记录列出来不算点名",
+          "只有我指到那一条本身才算点名",
+          "一句笼统的“确认”“好的”“可以”不算",
+          "先问我是哪一条",
           "不要去做：告诉我没有批量删除",
         ],
       },
