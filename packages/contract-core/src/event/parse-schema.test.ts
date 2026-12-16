@@ -1409,6 +1409,17 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (ยง5.5, ย
     }
   });
 
+  it("a linked field's aliases: [] refused at every v: none is no key, which 0.4 refuses at v = 3", () => {
+    expect(parse(at(3, { ...withAliases([]), compiler: 3 }, CHANGES))).toMatchObject({
+      ok: false,
+      kind: "invalid",
+    });
+    expect(issues(parse(at(3, { ...withAliases([]), compiler: 3 }, CHANGES)))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/fields\[1\]: aliases$/)]),
+    );
+    expect(parse(at(4, withAliases([]), CHANGES))).toMatchObject({ ok: false, kind: "invalid" });
+  });
+
   it("a linked table at v = 1 or 2 refused; v = 3 without one refused; its compiler 3 only", () => {
     for (const v of [1, 2])
       expect(issues(parse(at(v, linked, CHANGES)))).toContain(

@@ -435,7 +435,8 @@ function linkedTable(
       );
     // Aliases as a document's field's (§7): at most 8, each NFC text of at most 64 code points with
     // no control character, separator or white space around it, no marker; none twice in the
-    // field (ASCII case folded) nor any field's name. Only at compiler 4 (the `compiled` check).
+    // field (ASCII case folded) nor any field's name. Never empty: none is no key, so that an event at
+    // v = 3 or below never carries the key, which 0.4 refuses. Only at compiler 4 (the `compiled` check).
     if ("aliases" in f) {
       const as = f["aliases"];
       // Without ASCII case only, as names are compared (04-contract §1): the compiler's folding.
@@ -446,6 +447,7 @@ function linkedTable(
       const seen = new Set<string>();
       const ok =
         Array.isArray(as) &&
+        as.length > 0 &&
         as.length <= 8 &&
         as.every((a) => {
           const good =
