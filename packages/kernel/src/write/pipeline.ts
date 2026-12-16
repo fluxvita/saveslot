@@ -206,7 +206,7 @@ import {
 import { type Referrer, referrersOf } from "./referrers.ts";
 import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
-import { readRowRecords } from "./row-as-given.ts";
+import { exemptions, readRowRecords } from "./row-as-given.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
 import { recordsInShape } from "./switched.ts";
 
@@ -2922,6 +2922,10 @@ async function writeIn(
     const missed = judgesMissed
       ? await deletionExternalChanges(tx, table, id, seen, op, param)
       : [];
+    // As the write enters the log, and only then: where an item a missed deletion event judged
+    // again counts by that event's record (R1, decision record version-current-until-deletion).
+    const exempt =
+      missed.length > 0 ? await exemptions(tx, work.ctx, id, work.events, seen, next) : undefined;
     // What the op saw, as judging takes it (`seenOf`): with `ver` current, everything before it,
     // a corroboration that left the version as it was included. Its premises' covers are of this.
     const seenAt: Limit = {
@@ -3154,6 +3158,7 @@ async function writeIn(
       seenExplicit,
       ...(seenCurrent ? { seenCurrent: true as const } : {}),
       ...(missed.length > 0 ? { external: missed } : {}),
+      ...(exempt !== undefined && exempt.size > 0 ? { exempt } : {}),
     };
     const nowPoint = (granularity === "date" ? today : now) as never;
     // High impact ② (05-time «高影响写入»): a revoke of a row, or of a whole entity, still referred

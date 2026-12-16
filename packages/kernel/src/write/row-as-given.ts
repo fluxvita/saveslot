@@ -10,12 +10,13 @@
 // deletion not cancelled lists (pending) or cleared (carried out) is not read, like any block so
 // listed.
 
+import type { OpNumber } from "@fluxvita/saveslot-contract-core";
 import type { OpRecord, RecordedItem } from "../judge/index.ts";
 import { givenByRecords, overlay } from "../judge/restate.ts";
 import { executedTouching } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
-import { canonical } from "../time/index.ts";
+import { canonical, type IntervalSet, unionOf } from "../time/index.ts";
 import { type PriorLog, priorDeletions } from "./deletion-row.ts";
 import { WriteError } from "./errors.ts";
 import {
@@ -262,28 +263,7 @@ export async function readRowRecords(
     const records = decodeRecords(ctx, own);
     return { records, given: { records, touchedBy: [], rejudged: false } };
   }
-  let prior: PriorLog = { deletions: [], events: [] };
-  const slot = (
-    await tx.query<{ slot: string | null }>("SELECT slot FROM log_events WHERE seq = $1", [
-      first as number,
-    ])
-  ).rows[0]?.slot;
-  if (slot !== null && slot !== undefined) {
-    let bySlot = priorPerTx.get(tx);
-    if (bySlot === undefined) {
-      bySlot = new Map();
-      priorPerTx.set(tx, bySlot);
-    }
-    let p = bySlot.get(slot);
-    if (p === undefined) {
-      p = await priorDeletions(tx, slot);
-      bySlot.set(slot, p);
-    }
-    prior =
-      before === undefined
-        ? p
-        : { ...p, events: p.events.filter((e) => (e.header.seq as number) < before) };
-  }
+  const prior = await priorOf(tx, first as number, before);
   const refuse = async (message: string, detail: Record<string, unknown> = {}): Promise<never> => {
     const executed = await executedTouching(
       tx,
@@ -312,4 +292,112 @@ export async function readRowRecords(
   if (given.unknown !== undefined)
     return refuse(`judging this row is not implemented: ${given.unknown}`);
   return { records: given.records, given };
+}
+
+/**
+ * The slot's deletions and deletion events (`priorDeletions`), once per transaction and slot, of
+ * the slot of the event `first`; those before `before` when given.
+ */
+async function priorOf(tx: ReadTx, first: number, before?: number): Promise<PriorLog> {
+  const slot = (
+    await tx.query<{ slot: string | null }>("SELECT slot FROM log_events WHERE seq = $1", [first])
+  ).rows[0]?.slot;
+  if (slot === null || slot === undefined) return { deletions: [], events: [] };
+  let bySlot = priorPerTx.get(tx);
+  if (bySlot === undefined) {
+    bySlot = new Map();
+    priorPerTx.set(tx, bySlot);
+  }
+  let p = bySlot.get(slot);
+  if (p === undefined) {
+    p = await priorDeletions(tx, slot);
+    bySlot.set(slot, p);
+  }
+  return before === undefined
+    ? p
+    : { ...p, events: p.events.filter((e) => (e.header.seq as number) < before) };
+}
+
+/**
+ * Where an item a deletion event judged again counts by that event's record, not at its own
+ * operation number, for a write with the version `seen` judged as it enters the log before `before`
+ * (09-references-conflict-sync «Conflict criteria», the interval of L; decision record
+ * version-current-until-deletion). For each item of the row `id` (its own events `events`): E is the
+ * deletion confirmation or cancellation of its latest readable restatement (`restated/<k>`; not a
+ * cancelled deletion's confirmation, not a block a deletion not cancelled lists or cleared). When
+ * `seen` was current until just before E, on the log as written (no operation between took effect
+ * as written, no deletion event between changed the row: listed with an outcome other than
+ * `sources_changed`), the item is left out where E's record has it give the value: the stretches
+ * of E's `results/<k>/fields/<f>/<j>` whose `carried` is the item. By operation, then target.
+ */
+export async function exemptions(
+  tx: ReadTx,
+  ctx: RowContext,
+  id: string,
+  events: readonly StoredEvent[],
+  seen: number,
+  before: number,
+): Promise<ReadonlyMap<OpNumber, ReadonlyMap<string, IntervalSet>>> {
+  const out = new Map<OpNumber, Map<string, IntervalSet>>();
+  const own = events.filter((e) => (e.header.seq as number) < before);
+  const first = own[0]?.header.seq;
+  if (first === undefined || !(await listedByDeletion(tx, id, own, before))) return out;
+  const prior = await priorOf(tx, first as number, before);
+  const written = decodeRecords(ctx, own);
+  const opOf = new Map(written.map((r) => [r.event as number, r.op as number]));
+  const rowSeqs = new Set(own.map((e) => e.header.seq as number));
+  const byId = new Map(prior.deletions.map((d) => [d.id, d]));
+  const cancelled = (deletion: string) => byId.get(deletion)?.state === "cancelled";
+  // A slot's deletion (`target.kind` `slot`) restates no row and lists no block of one.
+  const ofRows = prior.events.filter(
+    (e) => (e.blocks["target"] as { kind?: unknown } | undefined)?.kind !== "slot",
+  );
+  const decoded = decodeDeletionRecords(ctx, ofRows)
+    .filter((r) => r.kind === "deletion" || r.kind === "cancellation")
+    .sort((a, b) => a.event - b.event);
+  const listed = new Set<string>();
+  for (const r of decoded) {
+    if (r.kind !== "deletion" || cancelled(r.id)) continue;
+    for (const p of r.positions) listed.add(`${p.seq} ${p.path}`);
+  }
+  const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
+  const latest = new Map<string, (typeof decoded)[number]>();
+  for (const r of decoded) {
+    if (r.kind === "deletion" && cancelled(r.id)) continue;
+    const e = eventAt.get(r.event);
+    if (e === undefined) continue;
+    for (const x of restatementBlocks(ctx, e.blocks)) {
+      if (listed.has(`${r.event} restated/${x.k}`)) continue;
+      const item = x.restatement.item;
+      if (rowSeqs.has(item.event)) latest.set(`${item.event}/${item.target}`, r);
+    }
+  }
+  const changedRow = (r: (typeof decoded)[number]) =>
+    r.results.some((x) => x.id === id && x.outcome !== "sources_changed");
+  const currentUntil = (at: number) =>
+    !written.some(
+      (w) =>
+        w.op > seen && w.op < at && "items" in w && w.items.some((i) => i.status === "applied"),
+    ) && !decoded.some((r) => r.op > seen && r.op < at && changedRow(r));
+  for (const [key, r] of latest) {
+    if (!currentUntil(r.op)) continue;
+    const [ev, target] = key.split("/") as [string, string];
+    const op = opOf.get(Number(ev));
+    if (op === undefined || op <= seen) continue;
+    const given = r.results
+      .filter((x) => x.id === id)
+      .flatMap((x) => x.stretches)
+      .filter(
+        (st) =>
+          st.field === target &&
+          st.valid !== undefined &&
+          st.carried.some((c) => c.event === Number(ev) && c.target === target),
+      )
+      .map((st) => st.valid as IntervalSet);
+    if (given.length === 0) continue;
+    const byTarget = out.get(op as OpNumber) ?? new Map<string, IntervalSet>();
+    byTarget.set(target, unionOf(...given));
+    out.set(op as OpNumber, byTarget);
+  }
+  return out;
 }

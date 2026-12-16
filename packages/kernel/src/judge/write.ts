@@ -17,6 +17,7 @@ import {
   isNothing,
   meet,
   minus,
+  NOTHING,
   parts,
   startOf,
   unionOf,
@@ -650,7 +651,12 @@ function conflictingOps(
 ): { ops: OpNumber[]; revoke: boolean } {
   const out: OpNumber[] = [];
   for (const m of state.opsBetween(seen, w.op)) {
-    const changed = unionOf(...unit.map((g) => state.changedBy(m, g)));
+    // An item of `m` a deletion event judged again counts there by that event's record only (R1,
+    // `WriteInput.exempt`): for a part with an explicit end, and as the write enters the log.
+    const exempt = p.defaultEnd
+      ? NOTHING
+      : unionOf(...unit.map((g) => w.exempt?.get(m)?.get(g) ?? NOTHING));
+    const changed = minus(unionOf(...unit.map((g) => state.changedBy(m, g))), exempt);
     if (isNothing(changed)) continue;
     if (!state.isState) {
       out.push(m);
@@ -678,7 +684,10 @@ function conflictingOps(
       }
       continue;
     }
-    const lValid = lItems.length > 0 ? unionOf(...lItems.map((x) => x.valid)) : changed;
+    const lValid = minus(
+      lItems.length > 0 ? unionOf(...lItems.map((x) => x.valid)) : changed,
+      exempt,
+    );
     const inter = meet(p.seenValid, lValid);
     if (
       state

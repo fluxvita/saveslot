@@ -136,6 +136,14 @@ interface SeenVersion {
    * of the conflict criterion. Absent: none.
    */
   readonly external?: readonly ExternalChange[];
+  /**
+   * Given only for a write judged as it enters the log (never in a later replay): by operation and
+   * target, where an item a deletion event judged again counts by that event's record instead of
+   * at its own number (09-references-conflict-sync «Conflict criteria», the interval of L; R1 of
+   * the decision record version-current-until-deletion). Taken off that operation's change for a
+   * part with an explicit end only.
+   */
+  readonly exempt?: ReadonlyMap<OpNumber, ReadonlyMap<string, IntervalSet>>;
 }
 
 /**
