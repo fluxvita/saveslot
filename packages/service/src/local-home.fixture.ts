@@ -25,6 +25,8 @@ export { isRsqlLoaded } from "@fluxvita/saveslot-kernel";
  * its own parameters, and the shipped ones are tested in local-accounts.test.ts.
  */
 export { useScryptForTests } from "./local-passwords.ts";
+/** The skills read from another package, for a test of what the service gives (skills.ts). */
+export { readSkillsWith } from "./skills.ts";
 
 export const TEST_TENANT = `tn_${"8".repeat(26)}` as const;
 export const TEST_USER = `u_${"1".repeat(26)}` as const;

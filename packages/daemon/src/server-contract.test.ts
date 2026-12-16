@@ -40,7 +40,14 @@ import {
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { contractSuite, LEDGER, type Outcome } from "./contract-suite.fixture.ts";
 import { httpDriver, httpRequest } from "./http-driver.fixture.ts";
-import { type Era, mcpDriver, mcpTakes, observer } from "./mcp-driver.fixture.ts";
+import {
+  type Era,
+  mcpClient,
+  mcpDriver,
+  mcpTakes,
+  observer,
+  textOnly,
+} from "./mcp-driver.fixture.ts";
 import { type RunningServer, runServer } from "./run-server.ts";
 import type { ServerConfig } from "./server-config.ts";
 
@@ -309,6 +316,22 @@ for (const shape of SHAPES) {
           id: ids[0],
           file: "SKILL.md",
         });
+        // Over remote MCP the same: not in skill_read's list, and read as one that does not exist.
+        const c = await mcpClient(s.at(), u.session, "legacy");
+        const text = async (args: Record<string, unknown>) => {
+          const r = await c.callTool({ name: "skill_read", arguments: args });
+          return { error: r.isError === true, text: textOnly(r).replace(/[0-9a-f]{16}/g, "#") };
+        };
+        const listed = await text({});
+        expect(listed.error).toBe(false);
+        expect(listed.text).not.toMatch(new RegExp(`^${HIDDEN_SKILL}:`, "m"));
+        expect(listed.text).toMatch(new RegExp(`^${ids[0]}:`, "m"));
+        const missing = await text({ id: "no-such-skill" });
+        expect(missing.error).toBe(true);
+        expect((await text({ id: HIDDEN_SKILL })).text).toBe(
+          missing.text.replace("no-such-skill", HIDDEN_SKILL),
+        );
+        await c.close();
       },
       T,
     );

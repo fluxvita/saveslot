@@ -18,7 +18,6 @@ type Skill = ReleasedSkill;
 
 let loaded: ReadonlyMap<string, Skill> | { readonly failed: unknown } | undefined;
 
-/** The skills of the package, read once: they do not change while the service runs. */
 /** The skills as the package has them, each with when to use it and its files by path. */
 function fromPackage(): ReadonlyMap<string, Skill> {
   const files = new Map(
