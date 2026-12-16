@@ -6,7 +6,9 @@
 //   the browser with a `__Host-` cookie holding another random secret (its hash kept with the
 //   state: the state itself is in the platform's addresses, the secret only in this browser), and
 //   named for that state (a prefix of its hash), so that two logins begun in one browser at once
-//   (two tabs, two agents connecting) each keep their own; and sends the browser to the configured
+//   (two tabs, two agents connecting) each keep their own; a browser keeps at most
+//   `STATE_COOKIES_KEPT` of them, the oldest cleared as a new one is set, so that sign-ins begun
+//   over and over cannot grow its `Cookie` header without bound; and sends the browser to the configured
 //   login address with `state`, plus `prompt=login` when asked to sign in again and a validated
 //   `login_hint` when given: the platform returns to the address it is configured with. When an
 //   authorization request started it, the state keeps that request's OAuth client
@@ -78,6 +80,7 @@ import {
 import {
   type BeginLoginOptions,
   type CurrentUser,
+  type Fields,
   type IdentityProvider,
   type IdentityRequest,
   type IdentityResponse,
@@ -194,6 +197,14 @@ export const ENDED_KEPT_MS = (LIFETIME_MAX_S + SKEW_S) * 1000;
 const STATE_COOKIE = "saveslot_identity_state";
 /** How many hex digits of a state's hash its cookie's name carries. */
 const STATE_COOKIE_TAG = 16;
+/**
+ * How many logins begun in one browser keep their state cookies. Each login begun sets one (about
+ * 93 bytes) for ten minutes; unbounded, a page sending a browser to the authorization address over
+ * and over would push its `Cookie` header past what the server reads, and every request from it
+ * would be refused until they expired. Beginning a login clears the oldest beyond this number: a
+ * browser sends cookies of one path oldest first (RFC 6265 §5.4), so those first in `Cookie` go.
+ */
+export const STATE_COOKIES_KEPT = 5;
 const LOGIN_COOKIE = "saveslot_identity_login";
 
 const DDL = `
@@ -486,7 +497,7 @@ export class ExternalIdentity implements IdentityProvider {
   }
 
   async beginLogin(
-    _req: IdentityRequest,
+    req: IdentityRequest,
     returnTo: string,
     o: BeginLoginOptions = {},
   ): Promise<IdentityResponse> {
@@ -512,8 +523,20 @@ export class ExternalIdentity implements IdentityProvider {
       kind: "redirect",
       location: url.toString(),
       headers: [["cache-control", "no-store"]],
-      cookies: [this.#cookie(this.#stateCookie(state), secret, STATE_MS)],
+      cookies: [
+        ...this.#stateCookiesBeyond(req.cookies, STATE_COOKIES_KEPT - 1).map((name) =>
+          this.#cookie(name, "", 0),
+        ),
+        this.#cookie(this.#stateCookie(state), secret, STATE_MS),
+      ],
     };
+  }
+
+  /** The state cookies a browser sent, but the last `kept`: the oldest, to clear. */
+  #stateCookiesBeyond(cookies: Fields, kept: number): string[] {
+    const tag = new RegExp(`^${this.#stateCookiePrefix}_[0-9a-f]{${STATE_COOKIE_TAG}}$`);
+    const held = [...cookies.keys()].filter((name) => tag.test(name));
+    return held.slice(0, Math.max(0, held.length - kept));
   }
 
   async handle(req: IdentityRequest): Promise<IdentityResponse | undefined> {

@@ -51,6 +51,7 @@ import {
   NEW_USERS_PER_SOURCE,
   NEW_USERS_PER_WIDE_SOURCE,
   openExternalLogin,
+  STATE_COOKIES_KEPT,
 } from "./external-identity.ts";
 import { type IdentityRequest, type IdentityResponse, UserSessionError } from "./identity.ts";
 import { initOAuthTables } from "./oauth-store.ts";
@@ -441,6 +442,90 @@ describe("a login through the platform", () => {
       const earlier = await back(first);
       expect(status(earlier)).toBe("redirect");
       expect(await current(p, cookieOf(earlier, LOGIN))).toMatchObject({ name: sub });
+    },
+    T,
+  );
+
+  it(
+    "keeps the state cookies of the last few logins begun in one browser, clearing the oldest",
+    async () => {
+      const p = provider();
+      const sub = account();
+      // One browser's jar, in the order a browser sends cookies of one path: oldest first.
+      const jar = new Map<string, string>();
+      const states: string[] = [];
+      for (let i = 0; i < STATE_COOKIES_KEPT + 3; i++) {
+        const r = await p.beginLogin(request({ cookies: new Map(jar) }), TO);
+        if (r.kind !== "redirect") throw new Error("not sent to sign in");
+        const state = new URL(r.location).searchParams.get("state") ?? "";
+        states.push(state);
+        for (const c of r.cookies ?? []) {
+          jar.delete(c.name);
+          if (c.maxAgeSeconds > 0) jar.set(c.name, c.value);
+        }
+        expect(jar.size).toBe(Math.min(i + 1, STATE_COOKIES_KEPT));
+      }
+      const kept = states.slice(-STATE_COOKIES_KEPT);
+      expect([...jar.keys()]).toEqual(kept.map(stateCookie));
+      // Other cookies of the browser are left alone.
+      const withOther = new Map([["other", "x"], ...jar]);
+      const r = await p.beginLogin(request({ cookies: withOther }), TO);
+      expect(r.kind === "redirect" && r.cookies?.map((c) => c.name)).not.toContain("other");
+      const back = (state: string) =>
+        p.handle(
+          request({
+            path: CALLBACK_PATH,
+            query: new Map([
+              ["state", state],
+              ["assertion", authorizeFor(state, sub)],
+            ]),
+            cookies: jar,
+          }),
+        );
+      // The oldest login lost its cookie; the oldest one kept still signs in.
+      expect(status(await back(states[0] ?? ""))).toBe(400);
+      const oldestKept = await back(kept[0] ?? "");
+      expect(status(oldestKept)).toBe("redirect");
+      expect(cookieOf(oldestKept, LOGIN)).toBeDefined();
+    },
+    T,
+  );
+
+  it(
+    "refuses the right secret under any name but its state's own cookie",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const state = await begin(p);
+      const secret = secrets.get(state) ?? "";
+      const own = stateCookie(state);
+      const tag = own.slice(own.lastIndexOf("_") + 1);
+      const forged = [
+        "__Host-saveslot_identity_state",
+        `__Host-saveslot_identity_state_${tag.slice(0, 15)}`,
+        `__Host-saveslot_identity_state_${tag}0`,
+        `__Host-saveslot_identity_state_${tag.toUpperCase()}`,
+        `saveslot_identity_state_${tag}`,
+        stateCookie(`${state}x`),
+      ].filter((name) => name !== own); // an all-digit tag reads the same in upper case
+      for (const name of forged) {
+        const r = await p.handle(
+          request({
+            path: CALLBACK_PATH,
+            query: new Map([
+              ["state", state],
+              ["assertion", authorizeFor(state, sub)],
+            ]),
+            cookies: new Map([[name, secret]]),
+          }),
+        );
+        expect(status(r)).toBe(400);
+        expect(cookieOf(r, LOGIN)).toBeUndefined();
+      }
+      // Under its own name the same secret signs in: the names alone were refused.
+      expect(status(await callback(p, { state, assertion: authorizeFor(state, sub) }))).toBe(
+        "redirect",
+      );
     },
     T,
   );
