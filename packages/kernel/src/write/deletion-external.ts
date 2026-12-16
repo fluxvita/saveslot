@@ -182,6 +182,10 @@ export async function deletionExternalChanges(
     if (x.outcome !== "sources_changed" && inErasedStretch(erased, at))
       await refuseMissed(tx, seq, param);
     const listed = await untrusted(tx, seq, row);
+    // No history known reaches this with the cases before it passing: to clear a block of this
+    // event's record, a deletion carried out deletes or restates a contribution it rests on, and
+    // so either changed the row (case (1)) or judged an operation on it again (case (2)). Kept so
+    // that a block cleared is never read as the change.
     if (listed.cleared) await refuseMissed(tx, seq, param);
     // The values did not change (09-event-format §5.9 `outcome` `sources_changed`): no interval,
     // told from the event's metadata alone.

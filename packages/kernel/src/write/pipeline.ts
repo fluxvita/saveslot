@@ -2922,23 +2922,6 @@ async function writeIn(
     const missed = judgesMissed
       ? await deletionExternalChanges(tx, table, id, seen, op, param)
       : [];
-    // A revoke meeting a missed event whose existence record a pending deletion lists: the existence
-    // unit counts as changed whole there, which judging a revoke does not take in in this version
-    // (07-scope-v1 §3.4): refused as before, the deletions that list the row named.
-    if (o.kind === "revoke" && missed.some((m) => m.existenceListed === true)) {
-      // Every deletion whose events list the row, `sources_changed` included: such an event is met
-      // here though it changed no value.
-      const ids = [
-        ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
-      ];
-      if (ids.length > 0) {
-        throw new WriteError(
-          "internal",
-          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
-          { reason: "not_implemented", param: `${param}/ver`, deletions: ids },
-        );
-      }
-    }
     // What the op saw, as judging takes it (`seenOf`): with `ver` current, everything before it,
     // a corroboration that left the version as it was included. Its premises' covers are of this.
     const seenAt: Limit = {
