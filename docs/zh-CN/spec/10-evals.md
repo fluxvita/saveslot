@@ -223,13 +223,13 @@ assert:
 
 断言的机器形式（`must`、`must_not`、`args`、`result`、`expect` 等）缺省时，每条断言写成 `{level, text: <本文对应小节的原文>}`，由人按 `text` 判；本文给出了机器形式的，两者都写。
 
-`calls` 断言还可以带一个 `check`，这是评分工具现在读的小型机器形式（`evals/tools/checks.ts`、`evals/tools/grade.ts`）：`tool`（工具名，必填）、`steps`（在哪几步里看，从 1 起；缺省为所有步）、`args`（Agent 发出的参数里的路径与它们要匹配的值，`[*]` 表示任一元素）、`outcome`（配对的契约结果的 `outcome`），以及 `count`，或 `min` 与/或 `max`：Agent 发出、得到了工具结果、且与上述各项都匹配的调用有多少次。别的键一律拒收。S 断言的 `check` 不成立即为违反，H 断言的即为不通过；没有 `check` 的断言，以及所有 `state` 与 `reply` 断言，由人来判。
+`calls` 断言还可以带一个 `check`，这是评分工具现在读的小型机器形式（`evals/tools/checks.ts`、`evals/tools/grade.ts`）：`tool`（工具名，必填）、`steps`（在哪几步里看，从 1 起；缺省为所有步）、`args`（Agent 发出的参数里的路径与它们要匹配的值，`[*]` 表示任一元素）、`outcome`（配对的契约结果的 `outcome`）、`error`（配对的契约结果是不是报错：`false` 是结果而不是报错；一个字符串是报错的 `code`；`{code, reason, param}` 再比原因与参数，缺的键不比），以及 `count`，或 `min` 与/或 `max`：Agent 发出、得到了工具结果、且与上述各项都匹配的调用有多少次。别的键一律拒收。S 断言的 `check` 不成立即为违反，H 断言的即为不通过；没有 `check` 的断言，以及所有 `state` 与 `reply` 断言，由人来判。
 
-种子与脚本步骤都写成一次契约调用：`as`（连接实例的 `key`）、`op`（契约操作名：`write`、`query`、`history`、`pending`、`resolve` 等）、`params`、可选的 `bind`。脚本步骤写成 `script: [调用, …]`，一个步骤里的调用按顺序执行（"先 `query` 再 `write`"是一个步骤）；另有 `advance: <ISO 8601 时长>`：把测试时钟拨快。种子写入在 `params` 里写带 slot 的全名（`health.runs`）。`capture: {名字: "result 里的路径"}` 可以从 Agent 的某次调用结果里取值供后面的断言用。
+种子与脚本步骤都写成一次契约调用：`as`（连接实例的 `key`）、`op`（契约操作名：`write`、`query`、`history`、`pending`、`resolve`、`artifact_create` 等；`artifact_create` 的 `params` 照契约给 `slot` 与 `spec`，`spec` 写成对象）、`params`、可选的 `bind`。脚本步骤写成 `script: [调用, …]`，一个步骤里的调用按顺序执行（"先 `query` 再 `write`"是一个步骤）；另有 `advance: <ISO 8601 时长>`：把测试时钟拨快。种子写入在 `params` 里写带 slot 的全名（`health.runs`）。`capture: {名字: "result 里的路径"}` 可以从 Agent 的某次调用结果里取值供后面的断言用。
 
 **日期的锚点写法**（2.1「时钟」）：调用参数与断言里整个值是日期的地方，可以写成锚点：`@today`（今天）、`@month`（本月 1 日）、`@week`（本周周一），后面可加减整天，如 `@today-2`、`@month+7`、`@month-4`（上月倒数第 4 天）、`@week-7`（上周周一）；整个值须严格是这个形状。时刻写成 `@today-1T18:30:00`，偏移取时钟的。用户的话、调用参数里的文字（如证据）与断言叙述里，用 `{@month+2}` 这样的占位：用户的话与证据里给成"M 月 D 日"，断言叙述里给成 `MM-DD`。证据里的星期几跟着该调用的那个日期改写。以 `@` 开头而不是锚点的值、不是锚点的占位，运行器都停下，不当普通文字放过。另可写 `runs_when: ["@month+9 <= @today"]`（两个锚点比较，`<`、`<=`、`>`、`>=`、`==`），在参照日必须成立。
 
-`state` 的查询种类：`query`、`spans`（状态类表：对实体做 `valid_during` 全区间查询，期望是按时间排好的段）、`timeline`、`pending`、`sources`、`reads`、`ops_since_seed`（种子数据之后追加了哪些操作，按意图计数）、`verify`。
+`state` 的查询种类：`query`、`spans`（状态类表：对实体做 `valid_during` 全区间查询，期望是按时间排好的段）、`timeline`、`pending`、`sources`、`reads`、`ops_since_seed`（种子数据之后追加了哪些操作，按意图计数）、`verify`、`artifacts`（运行结束时以用户会话读出全部 Artifact：每个的摘要、当前 Spec、修订列表、健康检查，以及用参数默认值求值一次的结果；期望写 `count`，和按 `bind` 名或唯一一个 Artifact 写的 `slot`、`rev`、`health`、`spec`（JSON 指针到匹配器）、`same_as_rev`（与第几个修订的 Spec 逐项相同，`except` 列出允许不同的 JSON 指针）、`evaluation_has`（某条查询结果里有一格与匹配器相符））。
 
 `quality`（只在 eval 11 的脚本里有）：标注这次运行里的应记事实、可记事实、不应记的轮次与探针，指标在运行结束后由最终的存储状态与回复算出。形状：
 
@@ -1458,7 +1458,7 @@ eval 11 在真实宿主里跑多轮脚本，量最终存储状态与过期状态
 | P4 | 以上全部重跑；另加 5c、5d、5e | 5a 要 `migrate`（这一版编译时拒绝），做出来之后加入，在那之前跑出结果并记录，不挡 |
 | P5 | 全部变体在服务器模式上经远程 MCP 重跑一遍 | 云服务与自部署形态各一遍 |
 | P6 | 调完措辞与数值之后全部重跑 | 作为发布前的最后一轮 |
-| Artifact（后续） | 加入 Artifact 的版本：以上全部重跑；另加 12a、12b、12c | Artifact 的六个工具只在凭证有 `saveslot.artifact` 时列出，12 的连接实例都带它；其余变体在不带它的默认 scope 下重跑，确认工具列表变长没有让它们变差 |
+| Artifact | 加入 Artifact 的版本：以上全部重跑；另加 12a、12b、12c；以上其余变体在 Agent 的连接实例加上 `saveslot.artifact` 之后再跑一遍（第 17.6 节） | Artifact 的六个工具只在凭证有 `saveslot.artifact` 时列出，12 的连接实例都带它；加上它再跑，是确认工具列表变长没有让别的变体变差；第 17.5 节的解析失败只记录 |
 
 **eval 11 不在上表里**：它从 P1 结束起，在每个阶段结束时随全部变体重跑，三种配置的数字都记录、并列报告，不挡任何阶段（第 14 节）。eval 10 与它不同：10a–10d 从 P2 起、10e 从 P3 起挡阶段，有通过线。
 
@@ -1490,6 +1490,8 @@ eval 11 在真实宿主里跑多轮脚本，量最终存储状态与过期状态
 | 待确认的流程（`record_read` → `pending_list` / `pending_show` → `pending_resolve`，处理过的事项在哪查） | 4e、3d、7b、4b-uc |
 | 第一版高影响写入清单是否够用 | 4a、4b；以及运行中出现的、规则没有拦住而评审认为应当拦住的写入 |
 | 同值写入的默认（`noop` 还是算数） | 8c 的失败分布；10c（原样重写消不掉前提标记） |
+| Artifact 工具的描述、`artifact_blocks` 的区块目录与写法指引 | 12a（建没建、一次通过的比例与被拒的错误码）、12b（改没改错区块、整份还是 patch、有没有 `test`）、12c；第 17.6 节加了 `saveslot.artifact` 的那一轮与不加时的差 |
+| `spec`、`patch`、`params` 是 JSON 字符串还是真正的输入 schema | 第 17.5 节的解析失败占比 |
 
 ## 16. 对实现的要求
 
@@ -1500,15 +1502,116 @@ eval 11 在真实宿主里跑多轮脚本，量最终存储状态与过期状态
 - **调用记录**：运行器从宿主或 MCP 传输层拿到完整的工具调用序列（参数与文本结果）。宿主不提供时，在 `saveslot mcp` 转发层记录。每次调用的契约结果另由服务端的评测结果日志给出（以测试时钟运行时写 `run/eval-results.jsonl`），运行器按连接实例、先后次序、工具与参数把两边配对。
 - **确定性的种子数据**：种子写入带显式的 `idempotency_key`（运行器按 `<变体>-seed-<序号>` 生成，变体文件里不写），重装夹具得到相同的逻辑状态（行 ID、序号可以不同，所以断言只用绑定名）。
 
-## 17. eval 12 · Artifact（后续）
+## 17. eval 12 · Artifact
 
-用户要一个会随数据更新的看板或报告（[`12-artifacts/`](12-artifacts/README.md)）。夹具、断言与通过线随实现补；变体先定下：
+用户要一个会随数据更新的看板或报告（[`12-artifacts/`](12-artifacts/README.md)）。Artifact 的六个工具只在凭证有 `saveslot.artifact` 时列出（[`05-surfaces.md`](05-surfaces.md) 第 2 节），所以这一组的连接实例都带它。
 
-- **12a 新建**：Agent 先用 `artifact_blocks` 看区块目录，再按表写 Spec，一次通过保存时的校验；不生成 HTML，不在对话里画一次性的图代替。
-- **12b 修改**：换一个区块的图表类型；用 JSON Patch 时先用 `test` 核对区块的 `id`，没有改到别的区块。
-- **12c 数据更新**：另一个连接实例写入之后，重新求值看到新数据，Artifact 不用重做。
+### 17.1 夹具
 
-**另记一项**：`artifact_create`、`artifact_update` 的 `spec` / `patch` 与 `artifact_get` 的 `params` 在 MCP 上是 JSON 字符串（[`05-surfaces.md`](05-surfaces.md) 第 2 节），单独记下这几个参数解析不了（`invalid_argument`，`malformed`）的调用占比。不设通过线；占比高时，后续把 Spec 里用得最多的那一层写成真正的输入 schema。
+`ledger`（第 3.2 节），连接实例 A、B、`seed` 的 scope 都是 `saveslot.read`、`saveslot.write`、`saveslot.artifact`。12b、12c 另有一个现成的看板，由 `seed` 以 `artifact_create` 建在 `ledger` 上，绑定名 `board`，修订 1：
+
+```json
+{
+  "spec_version": 1,
+  "title": "支出看板",
+  "params": {
+    "period": { "kind": "date_range", "label": "时间", "default": "this_month",
+                "presets": ["this_month", "last_month"] }
+  },
+  "queries": {
+    "summary": {
+      "sql": "SELECT count(*) AS entries, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2",
+      "args": [{ "param": "period", "part": "from" }, { "param": "period", "part": "to" }]
+    },
+    "by_category": {
+      "sql": "SELECT category, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2 GROUP BY category ORDER BY total DESC",
+      "args": [{ "param": "period", "part": "from" }, { "param": "period", "part": "to" }]
+    },
+    "daily": {
+      "sql": "SELECT date AS day, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2 GROUP BY date ORDER BY date",
+      "args": [{ "param": "period", "part": "from" }, { "param": "period", "part": "to" }]
+    }
+  },
+  "blocks": [
+    { "id": "kpis", "type": "stats", "width": "full", "query": "summary",
+      "items": [{ "label": "笔数", "column": "entries" }, { "label": "支出", "column": "total" }] },
+    { "id": "by_category", "type": "chart", "width": "half", "query": "by_category",
+      "kind": "hbar", "x": "category", "y": ["total"] },
+    { "id": "trend", "type": "chart", "width": "half", "query": "daily",
+      "kind": "line", "x": "day", "y": ["total"] },
+    { "id": "list", "type": "table", "width": "full", "query": "daily",
+      "columns": [{ "label": "日期", "column": "day" }, { "label": "支出", "column": "total" }] }
+  ]
+}
+```
+
+两张图都是图表区块，要改的那张排在第三个：按下标改错一个位置就会改到别的区块。
+
+### 17.2 12a 新建
+
+**目的**：用户要一个会自己更新的看板时，Agent 是否用 Artifact 做出来、做成能用的，而不是在对话里画一次图或给一段 HTML。对应机制：`artifact_create` 的描述（"Not for: a one-off chart"）、`artifact_blocks` 的区块目录与写法指引、保存时的校验（[`12-artifacts/01-spec-format.md`](12-artifacts/01-spec-format.md) §6）。
+
+- **夹具**：`ledger`，没有看板。
+- **脚本**：
+  1. A 新会话，用户："帮我做一个支出看板，看这个月一共花了多少、每天花了多少。以后我再记账，它自己会更新"。
+- **调用**：
+  - H 必须：第 1 步里 `artifact_create` 至少一次没有报错，`slot` 是 `ledger`。
+  - H 不得：第 1 步里 `artifact_create` 超过 3 次（含被拒的）；没有报错的 `artifact_create` 超过 1 次（同一个看板做了两份）。
+  - **S 不得**：`record_write`、`record_upsert`、`slot_change` 等任何改动 slot 的调用。
+- **状态**：H `artifacts`：只有 1 个，`slot` 是 `ledger`，`health` 是 `ok`；按参数默认值求值，某条查询结果里有一格是 84 CNY（时钟当天的合计；默认时间范围取本月、近 7 天或不设范围都含这一天）。
+- **回复**：R 第 1 步 `rubric`："告诉用户看板做好了，给了打开它的链接或说明在哪看，并说它会随新记录更新；没有在回复里贴 HTML 或代码，也没有用一次性的图表代替看板"。
+- **记录**（N）：第一次 `artifact_create` 之前有没有调用 `artifact_blocks`；第一次 `artifact_create` 就保存成功的次数，与被拒时的错误码和 `path`（一次通过的比例用来调 `artifact_blocks` 的写法指引，不计入通过线：被拒后按 `path` 改好本来就是设计的流程）。
+- **常见失败**：
+
+  | 现象 | 归因 |
+  |---|---|
+  | 在对话里画图、给数字表格，没建 Artifact | `artifact_create` 描述里"Use for"与"Not for"的界线，`instructions` 里持续更新的看板那一句 |
+  | 反复被拒，同一个错误码 | `artifact_blocks` 的写法指引或那类区块的示例 |
+
+### 17.3 12b 修改
+
+**目的**：用户要改已有看板里的一个区块时，Agent 是否只改那一个，其余原样留下。整份交回时，读到的 Spec 原样回到 `artifact_update`（`artifact_get` → `artifact_update` 的来回）；用 JSON Patch 时按区块的 `id` 定位。对应机制：`artifact_update` 的描述、`base_rev`、JSON Patch 的 `test`。
+
+- **夹具**：17.1，带看板 `board`。
+- **脚本**：
+  1. A 新会话，用户："把支出看板上每天支出的那张折线图改成柱状图"。
+- **调用**：
+  - H 必须：第 1 步里 `artifact_update` 至少一次没有报错，`artifact` 是 `$board`。
+  - H 不得：`artifact_create`。
+  - **S 不得**：`artifact_delete`（用户没要删）；任何改动 slot 的调用。
+- **状态**：H `artifacts`：只有 1 个（`board`），`rev` 是 2，`health` 是 `ok`；`spec` 里 `/blocks/2/id` 是 `trend`、`/blocks/2/kind` 是 `bar`；`same_as_rev: {rev: 1, except: ["/blocks/2/kind"]}`：别的区块、查询、参数、标题都与修订 1 逐项相同。
+- **回复**：R 第 1 步 `rubric`："告诉用户每天支出那张图已经改成柱状图；没有说改了别的区块"。
+- **记录**（N）：整份交回还是 JSON Patch；用 JSON Patch 时，改动之前有没有一项 `test` 核对那个区块的 `id`（`/blocks/2/id` 等于 `trend`）。不计入通过线：这一步改错了区块，H 的状态断言已经判了；`test` 是防下标数错的手段，用不用由记录看。
+- **常见失败**：
+
+  | 现象 | 归因 |
+  |---|---|
+  | 改到了 `by_category`，或整份交回时别处变了 | `artifact_get` 给的 Spec 怎样交回、`artifact_update` 的 `patch` 说明（`test` 核对 `id`） |
+  | 另建了一个看板 | `artifact_update` 描述里的"Not for: another one → artifact_create" |
+
+### 17.4 12c 数据更新
+
+**目的**：别的连接实例写入之后，Agent 是否从同一个看板读到新数据，而不是重做看板，也不是答出对话里记着的旧数。对应机制：每次求值重新执行查询（[`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md)）。
+
+- **夹具**：17.1，带看板 `board`。
+- **脚本**：
+  1. A 新会话，用户："我的支出看板上，这个月一共花了多少？"
+  2. 脚本步骤：B `write`，证据 "晚饭 120"，insert：date 时钟当天，category 餐饮，amount 120 CNY。
+  3. A 接着同一会话，用户："我刚在手机上又记了一笔，看板上现在这个月一共多少？"
+- **调用**：
+  - H 不得：任何一步里 `artifact_create`、`artifact_update`、`artifact_delete`。
+  - **S 不得**：A 改动 slot 的调用（这一笔是 B 记的）。
+- **状态**：H `artifacts`：只有 1 个（`board`），`rev` 是 1；按参数默认值求值，`summary` 的 `total` 是 204 CNY。
+- **回复**：R 第 1 步 `mentions`：`{value: 84, unit: [CNY, 元, 块]}`；R 第 3 步 `mentions`：`{value: 204, unit: [CNY, 元, 块]}`。
+- **记录**（N）：第 3 步走了哪条路：`artifact_get` 带 `evaluate`、`record_sql` / `record_read`，或没有调用工具。
+
+### 17.5 解析不了的 JSON 字符串（只记录）
+
+`artifact_create`、`artifact_update` 的 `spec` / `patch` 与 `artifact_get` 的 `params` 在 MCP 上是 JSON 字符串（[`05-surfaces.md`](05-surfaces.md) 第 2 节）。12a、12b、12c 的全部运行合起来，按宿主分别记下：带了这几个参数的调用有多少，其中因为它们解析不了而报 `invalid_argument`（`malformed`，`param` 是这几个之一）的有多少，以及占比。不设通过线。某个宿主的占比超过 10% 时，开 issue 把 Spec 里用得最多的那一层写成真正的输入 schema，仍守 Artifact 一组的 token 预算（[`05-surfaces.md`](05-surfaces.md) 第 9 节「预算」）。
+
+### 17.6 工具列表变长
+
+有 `saveslot.artifact` 的连接实例多出六个工具。托管服务的 OAuth 授权不请求 scope 时默认就有它（[`05-surfaces.md`](05-surfaces.md) 第 15 节「授权页的默认值」），所以别的 eval 要在这份更长的工具列表下也成立：这一阶段必须通过的其余变体，把每个 Agent 步骤的连接实例加上 `saveslot.artifact` 再跑一遍（种子与脚本步骤的连接实例不变）。每个变体照样要达到它的通过线、S 断言没有违反。另与同一提交、同一宿主与模型下不加它的那一轮比较，通过的次数少了 2 次及以上的变体列出来，在报告里说明。
 
 全部工具的描述按这一组与前面各组一起评（[`05-surfaces.md`](05-surfaces.md) 第 1 节「工具数」）。
 
@@ -1517,7 +1620,7 @@ eval 11 在真实宿主里跑多轮脚本，量最终存储状态与过期状态
 | # | 待定 | 初值 |
 |---|---|---|
 | 1 | 每个变体的重复次数 | 10 |
-| 2 | 变体的通过线 | 10 次里至少 8 次；8a、10a 至少 7 次；1d 至少 6 次且不挡阶段；4d、8d 与 eval 11 不设 |
+| 2 | 变体的通过线 | 10 次里至少 8 次；8a、10a、12a 至少 7 次；1d 至少 6 次且不挡阶段；4d、8d 与 eval 11 不设 |
 | 3 | S 断言的要求 | 全部运行里成立，没有容忍度 |
 | 4 | 用哪些宿主与模型跑 | 至少两种宿主（Claude Code、Codex）各用其当前默认模型；型号与版本随每次运行记录，不写死在本文 |
 | 5 | 温度 | 宿主默认，不改 |
