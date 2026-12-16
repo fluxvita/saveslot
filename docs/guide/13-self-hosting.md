@@ -202,3 +202,16 @@ Do as section 2's "Upgrading to a version that changes the control database's fo
 - **Privacy deletion is carried out.** A confirmed deletion is erased at expiry, and its residue cleaned up in place; on PostgreSQL the clean-up needs the grants of section 1, "What privileges the database role needs". Without them the residue stays in the database's files, and the service log says so.
 
 Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "Format versions, export, import and restore", "The upgrade mechanism".
+
+## 10. Upgrading to 0.5.0
+
+0.5.0 changes the control database's format, so do as section 2's "Upgrading to a version that changes the control database's format stops every process" says. It also takes the tenant databases' storage format from 6 to 7. What the deployer needs to know:
+
+- **Take a snapshot of the control database and of each tenant database before upgrading** (or use the database's own dump); in server mode saveslot makes no backup of its own. After the upgrade 0.4 opens neither: going back to 0.4 is only by putting back those snapshots, and everything written after the upgrade is lost with them.
+- **Stop every process first.** A 0.5.0 process started while a 0.4 one still runs refuses to start (exit code 5) and changes nothing.
+- **The control database is upgraded once.** The control plane's format goes from 4 to 5 (the register of Artifact deletions), and remote authorization's from 4 to 5 (the confirmation page of an item only the user may confirm); `server start` (or `server init`) upgrades them before serving, as section 2 says. Both steps only add tables: no row is removed, and the command line's sign-ins and the connections already issued keep working. 0.4 then refuses to start on the control database (exit code 5), changing nothing.
+- **Each tenant is upgraded the first time it is opened**, to format 7, under the tenant's lock, the service log recording the steps as in section 9. The step adds one column to the read records (where an Artifact's reads came from) and rewrites no table, so it takes milliseconds whatever the tenant's size, and needs no room beyond the usual.
+- **Make the `saveslot_app` role before 0.5.0 first opens a tenant.** Whether a tenant's Artifacts are kept apart by that role is decided when its `saveslot_app` schema is made, which is the first time 0.5.0 opens the tenant (section 1, "Artifacts are kept apart by a role of their own, when there is one"). A tenant first opened without the role keeps the first layer only; the service log (`app_storage_layer`) says so, and how to give it the second.
+- **An export is a way back to 0.4 only for a tenant that never issued a connection with `saveslot.artifact`.** Once one is issued, the tenant's export says event format 3, which 0.4 refuses at import (`unsupported_format`). While a deletion is in its grace period, export with `--include-pending-deletion` for 0.4 to import the file.
+
+Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "Format versions, export, import and restore", "The upgrade mechanism".
