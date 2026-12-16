@@ -1062,6 +1062,9 @@ interface SlotDeletionPreviewResult extends CommonResult {
    *  The list is given only to user sessions; a connection instance gets only the count: other principals' IDs and names are not given to connection instances. */
   scoped_connections?: Array<{ id: ConnectionId; name: string }>;
   scoped_connections_total: number;
+  /** The Artifacts that read this slot (worked out by the service layer from application-layer storage): kept; their Specs are not in the cascade and old revisions keep the original text;
+   *  once the deletion is executed their health state becomes source_removed (12-artifacts/04-lifecycle §2, §3). Absent when there are none. */
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
   /** When the grace period would end if confirmed now; at confirmation immediate can be chosen, with no grace period. */
   grace_until: Instant;
   /** What will not be deleted: external files, connection instance names, the metadata kept after deletion (event headers and metadata blocks). The schema text and the self-reported labels of operations are cleared here, so they are not listed. */
@@ -2151,6 +2154,7 @@ interface SlotDeleteResult extends CommonResult {
   pending_deletions: SlotDeletionPreviewResult["pending_deletions"];
   scoped_connections?: SlotDeletionPreviewResult["scoped_connections"];
   scoped_connections_total: number;
+  affected_artifacts?: SlotDeletionPreviewResult["affected_artifacts"];
   not_deleted: SlotDeletionPreviewResult["not_deleted"];
   local_deferred?: true;
   states: DeletionState[];
@@ -2998,7 +3002,7 @@ type QueryOutcome =
     }
   | { status: "failed"; error: { code: ErrorCode; reason?: string } }
   | { status: "skipped" }                                       // the time budget of the whole evaluation ran out
-  | { status: "source_removed" };                               // the referenced slot has been removed (user sessions only)
+  | { status: "source_removed" };                               // the referenced slot has been removed, or deleted whole and the deletion executed (user sessions only)
 
 /** The read origin in the read record (8.3). Filled in by the server; a caller that brings it gets invalid_argument. Adding keys later does not change the storage format (the column that stores it is added by storage format 7). */
 interface ReadOrigin {

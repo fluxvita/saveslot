@@ -21,6 +21,7 @@ English · [简体中文](../../zh-CN/spec/12-artifacts/04-lifecycle.md)
 |---|---|
 | `artifact.delete` | The Artifact and all its revisions are deleted; its idempotency records stay until their window ends, so a retry is not done again; slot data is not touched; recorded in the Artifact deletion register (below), so restoring a backup does not bring it back |
 | The referenced slot is removed | **Kept**, with the health state `source_removed` (§3) |
+| The referenced slot is deleted whole ([`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md) "Deleting a whole slot") | **Kept**; the Spec is not in the cascade. During the grace period as it was; once the deletion is executed, the health state `source_removed`, as in §3; a deletion cancelled in the grace period leaves it as it was |
 | The tenant is deleted | Deleted with the tenant database |
 | Tenant restored from a backup | Application-layer storage is restored with the tenant database to how it was at the backup, and the restore flow then deletes once more, by the Artifact deletion register, the Artifacts deleted after the backup (below). So what comes back is only the Artifacts not deleted since the backup, at their revisions at the backup; the restore's output lists only them ([`../02-architecture.md`](../02-architecture.md) §8) |
 | Privacy deletion | Not touched; the content of the Spec is not in the cascade, and old revisions keep the original text (§4) |
