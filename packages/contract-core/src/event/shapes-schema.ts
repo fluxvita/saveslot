@@ -26,6 +26,7 @@ import {
   REF_TARGETS,
   ROUNDINGS,
   SCHEMA_CHANGE_CODES,
+  SCHEMA_CHANGE_CONFIRM,
   TIME_DEPENDENCIES,
 } from "./enums.ts";
 import {
@@ -629,15 +630,24 @@ export const SCHEMA_SHAPES: Record<string, ShapeChecker> = {
         issues,
       );
     }
-    // Non-empty forms are reserved shapes, not part of v = 1 or 2 (§5.4).
+    // A non-empty `high_impact` is a reserved shape (§5.4). `user_session_only` is empty or the one
+    // entry this version takes, a `schema_change` item's `confirm`; whether it may be non-empty is
+    // the event's `v`, checked in parse.
     check(
       Array.isArray(v["high_impact"]) && v["high_impact"].length === 0,
       at,
       "high_impact",
       issues,
     );
+    const only = v["user_session_only"];
     check(
-      Array.isArray(v["user_session_only"]) && v["user_session_only"].length === 0,
+      Array.isArray(only) &&
+        (only.length === 0 ||
+          (only.length === 1 &&
+            isObject(only[0]) &&
+            Object.keys(only[0]).length === 2 &&
+            only[0]["type"] === SCHEMA_CHANGE_CONFIRM.type &&
+            only[0]["decision"] === SCHEMA_CHANGE_CONFIRM.decision)),
       at,
       "user_session_only",
       issues,

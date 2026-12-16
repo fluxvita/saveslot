@@ -152,7 +152,9 @@ export interface ItemBase {
    * `undo_revoke_others` is `user_confirms` (04-contract §6): `confirm` of an awaiting undo or revoke
    * a connection proposed that would remove what another principal wrote; `take_candidate`,
    * `take_previous` and a flagged item's `revoke` that no connection could take: what they would
-   * remove has two or more writers, or its one writer is not a connection. The same whoever views,
+   * remove has two or more writers, or its one writer is not a connection. And, when the slot
+   * policy's `user_session_only` holds it, the `confirm` of a `schema_change` item that takes
+   * something away or changes it (04-contract §6). The same whoever views,
    * user sessions included. As the item is when viewed, under the current policy: for reference
    * only, `resolve` judges again. Not given when there are none.
    */

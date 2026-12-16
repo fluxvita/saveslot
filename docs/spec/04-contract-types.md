@@ -1081,8 +1081,8 @@ interface ItemBase {
   /** The target is affected by a deletion that is still waiting to be executed (items other than deletion and schema_change): decisions is empty then, and any way of handling it reports
    *  invalid_argument (pending_deletion_target). deletions is ordered by operation number; expires_at is the latest expiry time among them. */
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
-  /** Decisions accepted only from a user session: derived from the judgement when the slot policy undo_revoke_others is user_confirms (contract §6), not recorded on their own.
-   *  confirm of awaiting_confirmation; take_candidate and take_previous of conflict; revoke of flagged. reject, keep_effective and keep are never here.
+  /** Decisions accepted only from a user session: derived from the judgement when the slot policy undo_revoke_others is user_confirms (contract §6), not recorded on their own; and the confirm of a schema_change item that takes something away or changes it, when the slot policy's user_session_only holds it.
+   *  confirm of awaiting_confirmation and of schema_change; take_candidate and take_previous of conflict; revoke of flagged. reject, keep_effective and keep are never here.
    *  Listed by the state when viewed and the current policy, for reference only: the judgement can change between viewing and resolve, and the judgement at resolve is what counts. It does not change with the viewer: take_candidate, take_previous and revoke are listed only when no connection instance can do them (contract §6). The decisions a connection sees do not list them, nor decisions only another connection instance can do. Not given when there are none. */
   user_session_only?: Decision[];
   /** Server mode, when user_session_only is not empty: the address of a one-time confirmation page (surfaces section 15, "Confirmation page for the user in person"), handed to the user to confirm in a browser as themselves.
@@ -1744,7 +1744,7 @@ interface SchemaDraftResult extends CommonResult {
   outcome: "applied" | "pending";
   sv?: Sv;                                   // outcome: applied and already switched: the new version (changes that only touch the catalog, and a new slot, switch on the spot)
   migration?: MigrationStatus;               // @later: in the first version a draft that rebuilds the physical table of a table that has been written to is never applied (those changes have auto false); after a confirmation, the migration's state is in ResolveReceipt.schema and the item's detail
-  item?: { id: ItemId; item_ver: ItemVer };  // outcome: pending. This receipt already gives the whole content of the item, so it counts as read
+  item?: { id: ItemId; item_ver: ItemVer; user_session_only?: ["confirm"]; confirm_url?: string };  // outcome: pending. This receipt already gives the whole content of the item, so it counts as read. user_session_only and confirm_url as the item's details give them (a draft that takes something away or changes it, in a slot whose policy leaves those to a user session, contract §6)
   superseded_draft?: DraftId;                // the older draft superseded by this submission
   /** When this draft drops a table or a field, or renames: the Artifacts whose queries in the current revision refer to those tables or fields (computed by the service layer, 12-artifacts/04-lifecycle §5). */
   affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
@@ -2119,8 +2119,8 @@ interface SlotPolicy {
   undo_revoke_others: "apply" | "user_confirms";
   /** Tables / fields additionally counted as high-impact. @later */
   high_impact?: Array<{ table: TableName; fields?: FieldName[] }>;
-  /** Decisions accepted only from a user session, restricted as whole kinds by item type and decision. @later */
-  user_session_only?: Array<{ type: ItemType; decision: Decision }>;
+  /** Decisions accepted only from a user session, by item type and decision: this version takes only a schema_change item's confirm, which governs those that take something away or change it (contract §6), set with policy.set. Not given when empty. */
+  user_session_only?: [{ type: "schema_change"; decision: "confirm" }];
   set_by: Actor; set_at: Instant; seq: Seq;
 }
 
@@ -2130,6 +2130,7 @@ interface PolicySetParams {
   slot: SlotName;               // by name only
   auto_apply?: SlotPolicy["auto_apply"];
   undo_revoke_others?: SlotPolicy["undo_revoke_others"];
+  user_session_only?: [] | [{ type: "schema_change"; decision: "confirm" }];
 }
 // Result: SlotPolicy (the current policy after the change; the current one when the set is the same)
 ```

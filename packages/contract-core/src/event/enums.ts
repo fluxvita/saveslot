@@ -306,6 +306,13 @@ export type EffectiveValueRule = (typeof EFFECTIVE_VALUE_RULES)[number];
 export const UNDO_REVOKE_OTHERS = ["apply", "user_confirms"] as const;
 export type UndoRevokeOthers = (typeof UNDO_REVOKE_OTHERS)[number];
 
+/**
+ * §5.4 `user_session_only`: the one entry this version takes, a `schema_change` item's `confirm`
+ * (decision record schema-change-confirm-by-user-session.md §3). Written, at `v` = 4, only when set.
+ */
+export const SCHEMA_CHANGE_CONFIRM = { type: "schema_change", decision: "confirm" } as const;
+export type UserSessionOnlyEntry = typeof SCHEMA_CHANGE_CONFIRM;
+
 /** §5.4 `auto_apply` classes (the contract's `SlotPolicy.auto_apply` element type). */
 export const AUTO_APPLY_CLASSES = [
   "add_table",

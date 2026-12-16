@@ -29,6 +29,7 @@ import type {
   TableId,
   TimeDependency,
   UndoRevokeOthers,
+  UserSessionOnlyEntry,
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry, ReadId } from "../audit/index.ts";
@@ -149,7 +150,8 @@ export interface SlotPolicy
   /** A policy without the key is `apply` (09 §5.4). */
   readonly undo_revoke_others: UndoRevokeOthers;
   readonly high_impact?: readonly Obj[];
-  readonly user_session_only?: readonly unknown[];
+  /** Left out when empty; in this version only a `schema_change` item's `confirm` (09 §5.4). */
+  readonly user_session_only?: readonly [UserSessionOnlyEntry];
   readonly set_by: Actor;
   readonly set_at: string;
   readonly seq: number;
@@ -319,7 +321,7 @@ async function policyOf(tx: ReadTx, slot: VisibleSlot): Promise<SlotPolicy> {
     ...(high.length > 0
       ? { high_impact: high.map((h) => ({ ...h, table: tableName(get(h, "table")) })) }
       : {}),
-    ...(only.length > 0 ? { user_session_only: only } : {}),
+    ...(only.length > 0 ? { user_session_only: only as unknown as [UserSessionOnlyEntry] } : {}),
     set_by: actor,
     set_at: row.at,
     seq: Number(op.rows[0]?.op ?? row.seq),

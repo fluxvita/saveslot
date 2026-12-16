@@ -380,17 +380,28 @@ export function parseEvent(
     );
   }
   // §5.4: `slot.policy_set` carries `ctx` exactly as a head event, at v ≥ 2 (`policy.set`); the
-  // member of the slot-creating operation, at v = 1, has none. `undo_revoke_others` is in the
-  // policy exactly at v = 3: one policy, one set of bytes, so a policy at `apply` stays at v ≤ 2.
+  // member of the slot-creating operation, at v = 1, has none. One policy, one set of bytes: a
+  // non-empty `user_session_only` is exactly at v = 4; below it, `undo_revoke_others` is in the
+  // policy exactly at v = 3, so a policy at `apply` with nothing reserved stays at v ≤ 2. At v = 4
+  // `undo_revoke_others` may be there or not.
   if (type === "slot.policy_set") {
     const v = (header as Readonly<Record<string, Json>>)["v"];
     const has = "ctx" in blocks || removedSet.has("ctx");
-    if (v === 2 || v === 3) check(has, "ctx", "required at v ≥ 2", issues);
+    if (v === 2 || v === 3 || v === 4) check(has, "ctx", "required at v ≥ 2", issues);
     else check(!has, "ctx", "only at v ≥ 2", issues);
     const p = blocks["policy"];
     if (isObject(p)) {
       const keyed = "undo_revoke_others" in p;
-      check(keyed === (v === 3), "policy", "undo_revoke_others exactly at v = 3", issues);
+      const only = p["user_session_only"];
+      const reserved = Array.isArray(only) && only.length > 0;
+      check(
+        reserved === (v === 4),
+        "policy",
+        "user_session_only not empty exactly at v = 4",
+        issues,
+      );
+      if (v !== 4)
+        check(keyed === (v === 3), "policy", "undo_revoke_others exactly at v = 3", issues);
     }
   }
   // §1.6, §5.8, §6.6: an item event is at v = 2 exactly when it uses a shape of `other_writer`: the

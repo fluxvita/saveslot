@@ -296,7 +296,7 @@ describe("policy.set", () => {
       expect(
         await thrown(() => set({ slot: "ledger", auto_apply: ["add_table", "add_table"] })),
       ).toMatchObject({ code: "invalid_argument", param: "auto_apply" });
-      for (const k of ["rank", "effective_value_rule", "high_impact", "user_session_only"]) {
+      for (const k of ["rank", "effective_value_rule", "high_impact"]) {
         expect(await thrown(() => set({ slot: "ledger", auto_apply: [], [k]: {} }))).toMatchObject({
           code: "not_in_this_version",
           param: k,
@@ -557,9 +557,11 @@ describe("the log replayed", () => {
 describe("export and import", () => {
   async function imported(edit?: (h: Record<string, unknown>) => void, v = 2) {
     await set(
-      v === 3
-        ? { slot: "ledger", undo_revoke_others: "user_confirms" }
-        : { slot: "ledger", auto_apply: WITHOUT_OPTIONAL },
+      v === 4
+        ? { slot: "ledger", user_session_only: [{ type: "schema_change", decision: "confirm" }] }
+        : v === 3
+          ? { slot: "ledger", undo_revoke_others: "user_confirms" }
+          : { slot: "ledger", auto_apply: WITHOUT_OPTIONAL },
     );
     const lines = await s.store.read((tx) => exportLinesOf(tx));
     const last = lines.at(-1) as { h: Record<string, unknown> };
@@ -599,10 +601,18 @@ describe("export and import", () => {
   );
 
   it(
-    "the same event at v = 4 is refused where the line is read",
+    "a change to user_session_only (v = 4) is imported",
+    async () => {
+      expect(await imported(undefined, 4)).toBe("imported");
+    },
+    T,
+  );
+
+  it(
+    "the same event at v = 5 is refused where the line is read",
     async () => {
       const r = await imported((h) => {
-        h["v"] = 4;
+        h["v"] = 5;
       });
       // The import checks each line's header first (`headerCheck`, the same table): a version above
       // the ones it knows is a file a newer saveslot wrote, refused before anything is replayed.

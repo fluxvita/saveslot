@@ -814,6 +814,52 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     );
   });
 
+  // §5.4 `v` = 4: a policy whose `user_session_only` holds a schema_change item's confirm
+  // (decision record schema-change-confirm-by-user-session.md §5), with or without
+  // `undo_revoke_others`.
+  const userOnly = [{ type: "schema_change", decision: "confirm" }];
+  const sessionOnly: Sample = {
+    header: { ...head("slot.policy_set", 12), v: 4, slot: SLOT_A },
+    blocks: { ctx, policy: { ...POLICY, user_session_only: userOnly } },
+  };
+
+  it("slot.policy_set at v = 4: user_session_only with schema_change confirm, with ctx, undo_revoke_others or not", () => {
+    expect(parse(sessionOnly)).toEqual({ ok: true, type: "slot.policy_set" });
+    expect(
+      parse(
+        withBlock(sessionOnly, "policy", {
+          ...POLICY,
+          user_session_only: userOnly,
+          undo_revoke_others: "user_confirms",
+        }),
+      ),
+    ).toEqual({ ok: true, type: "slot.policy_set" });
+    expect(
+      issues(parse({ ...sessionOnly, blocks: { policy: sessionOnly.blocks["policy"] } })),
+    ).toContain("ctx: required at v ≥ 2");
+  });
+
+  it("slot.policy_set: user_session_only not empty exactly at v = 4, and only schema_change confirm", () => {
+    const rule = "policy: user_session_only not empty exactly at v = 4";
+    for (const v of [2, 3])
+      expect(issues(parse(withHeader(sessionOnly, { v }))), String(v)).toContain(rule);
+    expect(issues(parse(withHeader(policyChange, { v: 4 })))).toContain(rule);
+    expect(issues(parse(withHeader(confirming, { v: 4 })))).toContain(rule);
+    for (const bad of [
+      [{ type: "schema_change", decision: "reject" }],
+      [{ type: "conflict", decision: "confirm" }],
+      [{ type: "schema_change", decision: "confirm", note: "x" }],
+      [...userOnly, ...userOnly],
+      [{ type: "schema_change" }],
+      "schema_change",
+    ]) {
+      expect(
+        issues(parse(withBlock(sessionOnly, "policy", { ...POLICY, user_session_only: bad }))),
+        JSON.stringify(bad),
+      ).toContain("policy: user_session_only");
+    }
+  });
+
   it("slot.policy_set: undo_revoke_others exactly at v = 3, never as apply", () => {
     const rule = "policy: undo_revoke_others exactly at v = 3";
     expect(issues(parse(withHeader(confirming, { v: 2 })))).toContain(rule);
@@ -828,8 +874,8 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     expect(issues(parse(atOne))).toContain(rule);
   });
 
-  it("slot.policy_set at v = 4, principal.revoked at v = 3, principal.registered at v = 3, principal.scope_changed at v = 4, and every other type with no version 2: unknown_version", () => {
-    expect(parse(withHeader(confirming, { v: 4 }))).toMatchObject({ kind: "unknown_version" });
+  it("slot.policy_set at v = 5, principal.revoked at v = 3, principal.registered at v = 3, principal.scope_changed at v = 4, and every other type with no version 2: unknown_version", () => {
+    expect(parse(withHeader(confirming, { v: 5 }))).toMatchObject({ kind: "unknown_version" });
     expect(parse(withHeader(revoked, { v: 3, actor: "system", trigger: "restore" }))).toMatchObject(
       { kind: "unknown_version" },
     );

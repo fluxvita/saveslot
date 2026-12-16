@@ -229,7 +229,7 @@ describe("building an operation", () => {
       refuse(tail, genesis());
     });
     it("a format version its type does not have (09 §1.6, FORMAT_VERSIONS)", () => {
-      // write.head has only version 1; slot.policy_set has 1, 2 and 3, not 4.
+      // write.head has only version 1; slot.policy_set has 1 to 4, not 5.
       refuse(tail, { ...w, events: [{ ...head, v: 2 }, source, base] });
       const policy = {
         policy_version: 2,
@@ -251,7 +251,7 @@ describe("building an operation", () => {
           },
         ],
       });
-      refuse(tail, change(4));
+      refuse(tail, change(5));
       expect(JSON.parse(buildOperation(tail, change(2)).events[0]?.header as string)).toMatchObject(
         {
           v: 2,

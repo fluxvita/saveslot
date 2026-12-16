@@ -7,7 +7,8 @@
 // - `node_id`, `restore_count`, `restore_id`, `restored_to`, `high_water`, `imported_upto` appear
 //   only where §2.1 lists them.
 // - `v` is the type's format version (§1.6): 1 for every type; 2 for `slot.policy_set` as a head
-//   event (`policy.set`), 3 when its policy holds `undo_revoke_others`; 2 for a `schema.compiled`
+//   event (`policy.set`), 3 when its policy holds `undo_revoke_others`, 4 when its
+//   `user_session_only` is not empty; 2 for a `schema.compiled`
 //   that uses the slot's description (§5.5); 2 for an `item.created` or `item.refreshed` that uses a
 //   shape of `other_writer` (§5.8); 2 for a `principal.revoked` by `system` in the restore flow
 //   (§5.3). FORMAT_VERSIONS lists the versions of each type. `principal.scope_changed`, added
@@ -120,12 +121,13 @@ export type PrincipalRevokedHeader =
 
 /**
  * `slot.policy_set` (§5.4): at `v` = 1 a member of the slot-creating operation (the initial policy);
- * at `v` = 2 or 3 a head event by a user principal, a change of the policy (`policy.set`), at 3
- * exactly when the policy holds `undo_revoke_others`.
+ * at `v` = 2, 3 or 4 a head event by a user principal, a change of the policy (`policy.set`): at 4
+ * exactly when its `user_session_only` is not empty, else at 3 exactly when it holds
+ * `undo_revoke_others`.
  */
 export type SlotPolicySetHeader =
   | (Member<"slot.policy_set"> & InSlot)
-  | (CallerHead<"slot.policy_set", UserId, 2 | 3> & InSlot);
+  | (CallerHead<"slot.policy_set", UserId, 2 | 3 | 4> & InSlot);
 
 /** Removing an empty slot (§5.4): a head event by a user principal, in the slot removed. */
 export type SlotRemovedHeader = CallerHead<"slot.removed", UserId> & InSlot;
@@ -351,8 +353,8 @@ export const HEADER_RULES = {
  * than read it as another version. Every type is at 1 but `principal.scope_changed`, which starts
  * at 2 (a type added after 0.3.x starts at its event format version, EVENT_FORMAT_VERSIONS);
  * `slot.policy_set`, `schema.compiled` and
- * `principal.revoked` also at 2, `schema.compiled` at 3 too; `slot.policy_set` at 3
- * (`undo_revoke_others`); `item.created` and `item.refreshed` at 2 (the shapes of `other_writer`).
+ * `principal.revoked` also at 2, `schema.compiled` at 3 and 4 too; `slot.policy_set` at 3
+ * (`undo_revoke_others`) and 4 (`user_session_only`); `item.created` and `item.refreshed` at 2 (the shapes of `other_writer`).
  */
 export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly number[] } = {
   "tenant.genesis": [1],
@@ -362,7 +364,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "principal.renamed": [1],
   "principal.scope_changed": [2, 3],
   "principal.revoked": [1, 2],
-  "slot.policy_set": [1, 2, 3],
+  "slot.policy_set": [1, 2, 3, 4],
   "slot.removed": [1],
   "schema.draft_submitted": [1],
   "schema.compiled": [1, 2, 3, 4],
@@ -442,11 +444,12 @@ export const EVENT_FORMAT_VERSIONS: readonly Readonly<
     "deletion.confirmed": [2],
     "deletion.executed": [2],
   },
-  // 3: what 0.5.0 adds: a connection with `saveslot.artifact` (§5.3 «Versions»), and a linked
-  // table's field aliases (§5.5, §7).
+  // 3: what 0.5.0 adds: a connection with `saveslot.artifact` (§5.3 «Versions»), a linked
+  // table's field aliases (§5.5, §7), and a policy's `user_session_only` (§5.4).
   {
     "principal.registered": [2],
     "principal.scope_changed": [3],
+    "slot.policy_set": [4],
     "schema.compiled": [4],
   },
 ];
@@ -476,6 +479,7 @@ export const VERSIONED_HEADER_RULES: {
   "slot.policy_set": {
     2: { head: "head", actor: "user", slot: true, triggers: [], extra: [] },
     3: { head: "head", actor: "user", slot: true, triggers: [], extra: [] },
+    4: { head: "head", actor: "user", slot: true, triggers: [], extra: [] },
   },
   "principal.revoked": {
     2: { head: "head", actor: "system", slot: false, triggers: ["restore"], extra: [] },

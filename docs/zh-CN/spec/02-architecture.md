@@ -209,7 +209,7 @@
 |---|---|---|
 | 身份认证 | 凭证 → 用户 / 连接实例 | 宿主声明当前 actor（须是本租户登记过的主体） |
 | 权限 | scope × slot 范围（第一版）；表级、字段级的数据权限后续 | 宿主可关闭或自己实现 |
-| 确认的交互 | 委托给调用方 Agent；可选 elicitation；slot 策略 `undo_revoke_others` 为 `user_confirms` 时，会去掉别的主体的值的撤回、撤销及效果相同的处理只接受用户会话（下面的例外） | 宿主自定 |
+| 确认的交互 | 委托给调用方 Agent；可选 elicitation；slot 策略 `undo_revoke_others` 为 `user_confirms` 时，会去掉别的主体的值的撤回、撤销及效果相同的处理只接受用户会话；策略的 `user_session_only` 含它时，确认拿掉或改掉东西的结构改动也只接受用户会话（下面的例外） | 宿主自定 |
 | 幂等 | 两个窗口长度（显式幂等键 24 小时、服务端算出的请求键 10 分钟）、同键进行中的等待；只对产生事件的终态结果去重，恰好一次由 K13 保证。请求键本身由内核算：它要在请求规范化之后才有（`request` 给出规范化内容，`write` 加上连接实例与 task 算键） | 默认实现，可关 |
 | 高影响写入 | slot 策略额外指定的高影响表 / 字段（内核按结果判定的高影响不可关，op 级 `acknowledge` 的有效性也由内核校验，见 data-model「写状态」）；哪个外化面开放 `acknowledge`（MCP 第一版不开放） | 宿主可加 |
 | 句柄签名 | 每个租户一把签名密钥 | 默认实现 |
@@ -220,7 +220,7 @@
 **确认与数据真实性委托给调用方**：saveslot 不区分确认来自人还是 Agent，也不保证写入数据的真实性——只通过 MCP 时 saveslot 分辨不了，
 也没有能力判断。内核保证的是 K14：要确认的事项只有被显式解决才执行；确认绑定内容；每次确认留痕；另有删除可在宽限期内撤回。
 征得用户同意是调用方 Agent 及其宿主的事。将来 saveslot 自己做来源接入与分析时，那条路径的真实性由 saveslot 负责。
-**例外：撤回、撤销别的写入方的写入**。slot 策略的 `undo_revoke_others` 为 `user_confirms` 时，连接实例的撤回、撤销，以及解决事项时效果相同的四种处理（采纳撤销候选、采纳让行越过别人的撤销重新存在的修改候选、回到合并基、对已标记事项撤销），只要会去掉别的主体写下、此刻仍然生效的值，就只接受用户会话：写入进待确认、确认只给用户会话，处理只接受用户会话。这里不设"要确认、谁确认都行"：saveslot 不区分确认出自人还是 Agent，谁都能确认的事项，发起它的 Agent 下一步就能自己确认。缺省是 `apply`，确认照旧委托给调用方。判据与边界见 data-model「slot 包含什么」「撤回某次写入」与决定记录 [`undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md)。其余"某类操作只接受用户会话的确认"（slot 策略结构里留位的 `user_session_only`）第一版不实现。
+**例外：撤回、撤销别的写入方的写入**。slot 策略的 `undo_revoke_others` 为 `user_confirms` 时，连接实例的撤回、撤销，以及解决事项时效果相同的四种处理（采纳撤销候选、采纳让行越过别人的撤销重新存在的修改候选、回到合并基、对已标记事项撤销），只要会去掉别的主体写下、此刻仍然生效的值，就只接受用户会话：写入进待确认、确认只给用户会话，处理只接受用户会话。这里不设"要确认、谁确认都行"：saveslot 不区分确认出自人还是 Agent，谁都能确认的事项，发起它的 Agent 下一步就能自己确认。缺省是 `apply`，确认照旧委托给调用方。判据与边界见 data-model「slot 包含什么」「撤回某次写入」与决定记录 [`undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md)。**例外二：拿掉或改掉东西的结构改动**。slot 策略的 `user_session_only` 含 `{"type": "schema_change", "decision": "confirm"}` 时，确认拿掉或改掉东西的结构改动：草稿里有一项改动 `destructive` 为真，或者删了任何一种表（基础表、派生表、外部只读表）或字段、改了字段类型、派生表的规则去掉了一个输出列（外部只读表改指向后少了字段也算），不论表写没写过，只接受用户会话，不论谁提议；只是加东西的照旧交给调用方（契约第 6 节；决定记录 `schema-change-confirm-by-user-session.md`）。它只在 Agent 碰不到用户会话凭证时成立：用户登录过的机器上有 shell 的 Agent、已登录浏览器里的 Agent，都能以用户身份确认。其余"某类操作只接受用户会话的确认"不实现。
 
 **权限在 SQL 上的执行必须在内核**：数据权限（行、列、表）要作用到受限 SQL 上，只有规则引擎能改写查询。服务层把"本次调用的可见范围"传给内核，
 内核负责在目录、查询、SQL 改写、写入里统一执行。第一版的可见范围按凭证到 slot 一级：连接实例的授权 = 动作 scope × slot 范围（全部，或一个 slot 列表），范围外的 slot 对这个凭证与不存在完全相同；用户会话恒为全部。表级、字段级后续，接口第一版就按 slot → 表 → 字段的形状留好。
@@ -897,7 +897,7 @@ interface AnchorStore {
     - **0.4.0 是全部停下的升级**：原因是控制面 3 → 4；外部登录 2 → 3（§12「发起登录的客户端」）也在这一次。在 0.4.0 里就开始写的新形状：`principal.scope_changed`、`schema.compiled` 的版本 2、`principal.revoked` 的版本 2（恢复流程补回的吊销）；租户存储格式 5 → 6（下面「现状」）；0.4.0 带的别的新形状，落进规格时加在这里。
     - **0.4.0 运行过之后不能退回 0.3**：服务器模式下 0.3 见到控制面格式 4 拒绝启动；两种模式下 0.3 打开 0.4.0 升级过的租户存储时都见到格式 6，以 `format_too_new` 拒绝、不改任何东西，所以走不到重放、读不到带新形状的日志。本机模式下 0.3 在打开存储之前先读 `control/anchor.json`，格式不是 1 的锚点文件一律当作损坏拒绝（锚点存储报 `corrupt`，「format is not 1」）；0.4.0 第一次写锚点就把它写成格式 2（§8「锚点存储」），所以退回 0.3 的本机数据目录多半先在这里停下：0.3 的服务把这个错误当作内部错误（`internal`），`saveslot start` 打印「error: the saveslot service did not start (internal). The service log is in run/saveslot.log under the home.」，以 7 退出（「稍后重试可能成功」那一类），不提示升级，也不报 `format_too_new`。这不是损坏，不要去修它：改动或删掉锚点文件会丢掉删除登记，被删的内容可能随之复活。0.4.0 从没写过锚点的（启动后没记下任何新事件就停了），锚点文件仍是格式 1，0.3 照上面打开存储，报 `format_too_new`。新形状只会经导出文件到 0.3 手里（导出文件的清单不带存储格式）：带新形状的导出，清单的 `event_format` 是 2（09-event-format §1.7、§8），0.3 只收 1，在清单这一步就报 `import_rejected`（`unsupported_format`，`newer_version`），不重放。续传的几段文件里只有后面一段是 2 时（不经 CLI，直接交给服务），0.3 在那一段的清单上拒绝，前面各段这时可能已重放进暂存库，也可能还没有，目标租户都照旧为空；0.3 的 CLI 发送之前要求各段的 `event_format` 相同，不同时报用法错误「file N is of another event format or restore count than the first file」，什么都不发。要退回只能恢复升级之前做的备份，之后写下的一切都会丢。
     - **加入 Artifact 的版本是全部停下的升级**：原因是控制面 4 → 5（Artifact 删除登记的两张表）。
-    - **加入 Artifact 的版本运行过之后不能退回 0.4**：服务器模式下 0.4 见到控制面格式 5 拒绝启动；0.4 打开升级过的租户存储见到格式 7，以 `format_too_new` 拒绝、不改任何东西。经导出文件：`scopes` 含 `saveslot.artifact` 的 `principal.registered` 是 `v` = 2，这样的 `principal.scope_changed` 是 `v` = 3（09-event-format §5.3）；两者都属于事件格式版本 3（09-event-format §1.7），定义里有外部只读表的字段带别名的 `schema.compiled` 是 `v` = 4（09-event-format §5.5），也属于版本 3。含有其中任何一种的导出在清单里写 `event_format` 3，0.4 只认到版本 2，在清单处以 `import_rejected`（`unsupported_format`，`newer_version`）拒绝，什么都不落账。没有签发过带 `saveslot.artifact` 的连接实例、也没有过带别名的外部只读表字段的租户，导出里没有这样的事件。
+    - **加入 Artifact 的版本运行过之后不能退回 0.4**：服务器模式下 0.4 见到控制面格式 5 拒绝启动；0.4 打开升级过的租户存储见到格式 7，以 `format_too_new` 拒绝、不改任何东西。经导出文件：`scopes` 含 `saveslot.artifact` 的 `principal.registered` 是 `v` = 2，这样的 `principal.scope_changed` 是 `v` = 3（09-event-format §5.3）；两者都属于事件格式版本 3（09-event-format §1.7），定义里有外部只读表的字段带别名的 `schema.compiled` 是 `v` = 4（09-event-format §5.5），策略的 `user_session_only` 不为空的 `slot.policy_set` 是 `v` = 4（§5.4），也都属于版本 3。含有其中任何一种的导出在清单里写 `event_format` 3，0.4 只认到版本 2，在清单处以 `import_rejected`（`unsupported_format`，`newer_version`）拒绝，什么都不落账。没有签发过带 `saveslot.artifact` 的连接实例、没有过带别名的外部只读表字段、也没有设过 slot 策略 `user_session_only` 的租户，导出里没有这样的事件。
 
   **升级机制**（租户存储）：
   - **步骤**在内核里：每一步把格式 n 的存储变成格式 n + 1，是内核里的一个函数，拿到这一步的事务（只能在里面执行语句）与所在的后端（PGlite 或 PostgreSQL）。后端在同一个事务里先调它、再改格式号、然后提交；它抛错，整步回滚，报 `upgrade_failed`。一步不能结束自己的事务，靠三样：一次调用只发一条语句，用扩展查询协议发，数据库自己拒绝同一段文字里的第二条，所以没有办法发一段脚本；每条发出之前读它开头的词（跳过空白、分号与注释，`--` 注释到回车或换行为止），读不出就不发，控制事务的（`BEGIN`、`START`、`COMMIT`、`END`、`ROLLBACK`、`ABORT`、`SAVEPOINT`、`RELEASE`、`PREPARE`、`SET TRANSACTION`、`SET SESSION`）与这几种改会话的语句（`SET`，`SET LOCAL` 与 `SET CONSTRAINTS` 除外，它们只管这个事务；`RESET`、`DISCARD`）也不发，抛错；这一步开始时给它的事务分配事务号，每条执行之后核对事务号仍是那一个（开始时刻也核对，作第二道），不是就抛错。抛错时这一步回滚、格式号不变（这是这个版本自己的错）；第三样只在前两样漏过时起作用，那时漏过的那条语句已经提交的留下，所以前两样拦在前面。一步留在连接上的会话状态（用函数改的设置、会话级的锁、临时表、跨事务的游标）不带进打开后的存储：升级之后两个后端都把存储重新打开一次（服务器模式换一条新连接，本机模式重启 PGlite），照常应用并核对固定的会话设置。本机模式的步骤在 DB worker 里调，不经主线程往返。能升级的最早格式是 5（0.1.0 写下的）。随滚动更新的版本发布、两种模式在最后删不删被取代的表上不同的一步（下面「步骤只做加法」的例外），靠拿到的后端分辨两种模式；0.4.0 的 5 → 6 两种模式相同，不需要分辨。
@@ -1139,7 +1139,7 @@ interface AnchorStore {
 
 | 用法 | 可信 | 不可信 | 能保证到哪 |
 |---|---|---|---|
-| saveslot 服务 · 本机模式 | saveslot 进程自己 | 经 MCP / HTTP 进来的一切：Agent、模型、脚本、客户端自报的信息、源数据原文 | 经接口的一切操作守住内核不变量，权限在 saveslot 进程边界上执行；**数据真实性与"确认是否出自人"委托给调用方 Agent**（例外：slot 策略 `undo_revoke_others` 为 `user_confirms` 时，撤回、撤销别的写入方的写入只接受用户会话，见 §3），saveslot 只保证留痕、确认绑定内容、删除可撤回。本机上能直接读写数据目录的程序（包括有 shell 的 Agent）绕得过 saveslot 的接口，saveslot 防不住 |
+| saveslot 服务 · 本机模式 | saveslot 进程自己 | 经 MCP / HTTP 进来的一切：Agent、模型、脚本、客户端自报的信息、源数据原文 | 经接口的一切操作守住内核不变量，权限在 saveslot 进程边界上执行；**数据真实性与"确认是否出自人"委托给调用方 Agent**（例外：slot 策略 `undo_revoke_others` 为 `user_confirms` 时，撤回、撤销别的写入方的写入只接受用户会话；`user_session_only` 含结构改动的 `confirm` 时，确认拿掉或改掉东西的结构改动也只接受用户会话；见 §3），saveslot 只保证留痕、确认绑定内容、删除可撤回。本机上能直接读写数据目录的程序（包括有 shell 的 Agent）绕得过 saveslot 的接口，saveslot 防不住 |
 | saveslot 服务 · 服务器模式（云服务 / 自部署） | saveslot 进程与部署方的运维（云服务是我们，自部署是用户自己） | 同上 | 同上；对运营方不提供防篡改证明——完整性的目标就是溯源 + 防误操作（见下）。存储是否做静态加密由部署方决定；哪种加密都不改变运营方读得到明文这一事实 |
 | SDK 嵌入（后续） | 宿主应用（数据的主人） | 模型、源数据原文 | 经 saveslot 接口的操作守住内核不变量；防不住宿主本身（它能直接打开数据库） |
 | SDK 连接数据中心（后续） | 数据中心那一侧的 saveslot 服务 | 同 saveslot 服务 | 同 saveslot 服务 |

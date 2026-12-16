@@ -1377,12 +1377,17 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       if (req.method === "GET" && name !== undefined)
         return json(res, 200, policy(current, 1, name, others));
       if (req.method === "PUT" && name !== undefined) {
-        const body = seen.at(-1)?.body as { auto_apply?: string[]; undo_revoke_others?: string };
-        return json(
-          res,
-          200,
-          policy(body.auto_apply ?? current, 2, name, body.undo_revoke_others ?? others),
-        );
+        const body = seen.at(-1)?.body as {
+          auto_apply?: string[];
+          undo_revoke_others?: string;
+          user_session_only?: unknown[];
+        };
+        return json(res, 200, {
+          ...policy(body.auto_apply ?? current, 2, name, body.undo_revoke_others ?? others),
+          ...((body.user_session_only ?? []).length > 0
+            ? { user_session_only: body.user_session_only }
+            : {}),
+        });
       }
       json(res, 404, { error: { code: "not_found", message: "no route" } });
     };
@@ -1573,6 +1578,28 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
     expect(r.out).toContain("needs the user's own confirmation");
   });
 
+  it("--schema-changes: user-confirms sends user_session_only with a schema change's confirm, apply sends []", async () => {
+    serve(ALL);
+    const r = await cli(["policy", "set", "home", "--schema-changes", "user-confirms", "--yes"]);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([
+      [
+        "/v1/slots/home/policy",
+        { user_session_only: [{ type: "schema_change", decision: "confirm" }] },
+      ],
+    ]);
+    expect(r.out).toContain(
+      "a schema change awaiting confirmation that takes something away or changes it: only the user can confirm it, in person",
+    );
+    // Already at apply (the server gives none): no change, nothing sent.
+    const same = await cli(["policy", "set", "home", "--schema-changes", "apply", "--yes"]);
+    expect(same.code).toBe(0);
+    expect(same.out).toContain("no change");
+    expect(sent()).toHaveLength(1);
+    const bad = await cli(["policy", "set", "home", "--schema-changes", "user", "--yes"]);
+    expect(bad.err).toContain(TEXTS.policySetUnknownSchema.toString());
+  });
+
   it("--undo-revoke-others with classes: both keys sent", async () => {
     serve(ALL);
     const r = await cli([
@@ -1607,6 +1634,28 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       `${TEXTS.policySetOthers.toString()}: ${TEXTS.policySetOthersApply.toString()} → ${TEXTS.policySetOthersUser.toString()}`,
     );
     for (const l of TEXTS.policySetOthersBounds) expect(prompt).toContain(l.toString());
+  });
+
+  it("--schema-changes on a terminal: one line before and after, what it covers and does not", async () => {
+    serve(ALL);
+    const asked: string[] = [];
+    const r = await cli(["policy", "set", "home", "--schema-changes", "user-confirms"], {
+      answers: ["y"],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    const prompt = asked[0] ?? "";
+    expect(prompt).toContain(
+      `${TEXTS.policySetSchema.toString()}: ${TEXTS.policySetSchemaApply.toString()} → ${TEXTS.policySetSchemaUser.toString()}`,
+    );
+    // The cases it covers, as the spec lists them.
+    for (const w of [
+      "dropping a table or a field",
+      "changing a field's type",
+      "a derived rule losing an output column",
+    ])
+      expect(prompt).toContain(w);
+    for (const l of TEXTS.policySetSchemaBounds) expect(prompt).toContain(l.toString());
   });
 
   it("the value it already has: no change, nothing sent; setting back to apply sends apply", async () => {

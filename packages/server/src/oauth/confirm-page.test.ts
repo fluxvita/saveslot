@@ -891,3 +891,84 @@ describe("the page's framework, with a stand-in kind", () => {
     T,
   );
 });
+
+describe("the page, pending_item: a schema change the slot's policy leaves to the user", () => {
+  const user: Principal = {
+    kind: "user",
+    actor: USER,
+    scopes: SCOPES,
+    visibility: { kind: "all" },
+  };
+  const ONLY = [{ type: "schema_change", decision: "confirm" }];
+
+  it(
+    "the draft's receipt gives the address; the connection's confirm is refused; the page lists the changes and the user confirms there",
+    async () => {
+      clock = later(60 * ++minute);
+      // A table to drop, added by the user, then the policy set by the user's session.
+      const now = (await run(user, "catalog", { level: "schema", slot: "ledger" })).document;
+      await run(user, "schema_draft", {
+        document: {
+          ...now,
+          tables: [
+            ...now.tables,
+            {
+              name: "spare",
+              kind: "base",
+              description: "a spare table",
+              time: { type: "none" },
+              fields: [{ name: "b", type: "text", description: "b" }],
+            },
+          ],
+        },
+      });
+      await run(user, "policy.set", { slot: "ledger", user_session_only: ONLY });
+      try {
+        const doc = (await run(conn(A), "catalog", { level: "schema", slot: "ledger" })).document;
+        const d = await run(conn(A), "schema_draft", {
+          document: {
+            ...doc,
+            tables: doc.tables.filter((t: { name: string }) => t.name !== "spare"),
+            drop_tables: ["spare"],
+          },
+        });
+        expect(d.outcome).toBe("pending");
+        expect(d.item.user_session_only).toEqual(["confirm"]);
+        expect(d.item.confirm_url).toMatch(/^https:\/\/saveslot\.example\/confirm\//);
+        // The MCP text hands the user the address, and says why.
+        const text = renderStrict("slot_create", d, new Date(clock));
+        expect(text).toContain("Only the user in person can confirm it");
+        expect(text).toContain(
+          "the slot's policy leaves schema changes that take away or change what they see to them",
+        );
+        expect(text).toContain(d.item.confirm_url);
+        expect(text).not.toContain(`pending_resolve ${d.item.id} confirm`);
+        const refused = (await run(conn(A), "resolve", {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+        }).then(
+          () => undefined,
+          (e: unknown) => e,
+        )) as { code: string; detail: Record<string, unknown> };
+        expect(refused.code).toBe("insufficient_scope");
+        expect(refused.detail["required_scope"]).toBe("user_session");
+        // The page: the changes, and the user's choices.
+        const token = tokenOf(d.item.confirm_url);
+        const page = await formOf(await get(`/confirm/${token}`, "s-0"));
+        expect(page.html).toContain("Changes to the slot&#39;s structure");
+        expect(page.html).toContain("drop_table: spare");
+        const choices = [...page.html.matchAll(/name="choice" value="([^"]+)"/g)].map((m) => m[1]);
+        expect(choices).toEqual(["confirm", "reject", "decline"]);
+        tick(1000);
+        const done = await post(`/confirm/${token}`, "s-0", answer(page, "confirm"));
+        expect(done.status).toBe(200);
+        const after = (await run(user, "catalog", { level: "schema", slot: "ledger" })).document;
+        expect(after.tables.map((t: { name: string }) => t.name)).not.toContain("spare");
+      } finally {
+        await run(user, "policy.set", { slot: "ledger", user_session_only: [] });
+      }
+    },
+    T,
+  );
+});

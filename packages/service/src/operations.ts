@@ -413,6 +413,22 @@ async function confirmUrls(
     const url = await of(r["id"], r["item_ver"]);
     return url === undefined ? result : withConfirmUrl(r, url);
   }
+  // A schema draft awaiting confirmation that only a user session confirms (decision record
+  // schema-change-confirm-by-user-session.md §3): its item, as the detail's.
+  if (operation === "schema_draft" && r["outcome"] === "pending" && r["replayed"] !== true) {
+    const item = r["item"] as Record<string, unknown> | undefined;
+    const only = item?.["user_session_only"];
+    if (
+      item === undefined ||
+      !Array.isArray(only) ||
+      only.length === 0 ||
+      typeof item["id"] !== "string" ||
+      typeof item["item_ver"] !== "string"
+    )
+      return result;
+    const url = await of(item["id"], item["item_ver"]);
+    return url === undefined ? result : { ...r, item: withConfirmUrl(item, url) };
+  }
   if (operation === "write" && Array.isArray(r["pending"]) && r["replayed"] !== true) {
     const refs: unknown[] = [];
     for (const p of r["pending"] as unknown[]) {

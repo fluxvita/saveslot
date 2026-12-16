@@ -181,6 +181,27 @@ function bodyHtml(t: ConfirmTexts, d: R): string {
           .join("")}</ul>`,
       );
     }
+  } else if (d["type"] === "schema_change") {
+    // The slot's structure as the draft changes it (decision record
+    // schema-change-confirm-by-user-session.md §3): each change, its target, whether it loses data.
+    const lines = arr(d["changes"])
+      .map(obj)
+      .map((c) => {
+        const tg = obj(c["target"]);
+        const target =
+          tg["slot"] === true
+            ? str(tg["name"])
+            : [str(tg["table"]), tg["field"] !== undefined ? str(tg["field"]) : ""]
+                .filter((x) => x !== "")
+                .join(".");
+        const loses = c["destructive"] === true ? ` (${t.item.losesData})` : "";
+        return `<li>${escapeHtml(`${t.item.change(str(c["change"]), target)}${loses}`)}</li>`;
+      });
+    parts.push(
+      `<h2>${escapeHtml(t.item.schemaChanges(str(d["draft"]), str(d["target_sv"])))}</h2>`,
+      `<ul>${lines.join("")}</ul>`,
+      `<p>${escapeHtml(t.item.rowsAffected(str(obj(d["impact"])["rows_affected"])))}</p>`,
+    );
   } else {
     parts.push(`<pre>${escapeHtml(JSON.stringify(d, null, 2))}</pre>`);
   }
