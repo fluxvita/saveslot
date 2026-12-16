@@ -51,6 +51,13 @@ const BUDGET = {
     { name: "note", type: "text", description: "a note" },
   ],
 };
+/** BUDGET with its two fields one field group (a conflict unit of both). */
+const PLANS = {
+  ...BUDGET,
+  name: "plans",
+  description: "the monthly plan over time",
+  together: [["amount", "note"]],
+};
 const PEOPLE = {
   name: "people",
   kind: "base",
@@ -163,7 +170,7 @@ beforeEach(async () => {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [LUNCH, BUDGET, PEOPLE, MEALS],
+      tables: [LUNCH, BUDGET, PEOPLE, MEALS, PLANS],
     },
   });
 }, T);
@@ -1155,10 +1162,100 @@ describe("a corroboration a deletion made give the value, a write that missed th
   );
 
   // The exemption holds only as a write enters the log; a later deletion's replay judges it again
-  // without it. The history that shows it in the reference evaluator (version-current.test.ts, I4
-  // with the write sent before D2) cannot be built here: an operation after D1 on the entity has
-  // the row read as the log last gave it, and 07-scope-v1 §3.4 case (2) refuses that write before
-  // this rule is reached. No sample here pins the restriction; the reference's does.
+  // without it. No sample pins this restriction, here or in the reference evaluator: here an
+  // operation after D1 on the entity has the row read as the log last gave it, and 07-scope-v1
+  // §3.4 case (2) refuses that write before this rule is reached; in the reference the histories
+  // that reach it give the same answer either way. In the kernel it holds by construction: a
+  // replay builds its input from the records, without `exempt`.
+
+  // History one, the write with a default end (only `valid_from`): the item counts at its own
+  // number, so a candidate (09-references-conflict-sync «Conflict criteria»).
+  it(
+    "history one, the write with a default end: a candidate",
+    async () => {
+      const a = await w("S1 one from October", [
+        { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
+      ]);
+      const e = a.ops[0].target.entity as string;
+      await w("S2 one from November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { amount: "1" },
+          valid_from: "2026-11-01",
+          acknowledge: ["overwrite"],
+          evidence_by_field: { amount: [0] },
+        },
+      ]);
+      await deleteSource("S1 one from October");
+      const r = await w("x from November", [
+        {
+          intent: "update",
+          table: "budget",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { amount: "x" },
+          valid_from: "2026-11-01",
+        },
+      ]).then(
+        (x: Any) => x.ops[0].fields.amount.map((y: Any) => y.result),
+        (x: Any) => ({ code: x.code, detail: x.detail }),
+      );
+      expect(r).toEqual(["candidate"]);
+    },
+    T,
+  );
+
+  // History one on a field group (amount and note one conflict unit): the corroboration gives both,
+  // the write sets amount alone. A field group counts at its own number, so a candidate; one
+  // field's exemption takes nothing from the other's change (09-references-conflict-sync
+  // «Conflict criteria»).
+  it(
+    "history one on a field group, the write setting one of its fields: a candidate",
+    async () => {
+      const a = await w("S1 one from October", [
+        {
+          intent: "insert",
+          table: "plans",
+          set: { amount: "1", note: "n" },
+          valid_from: "2026-10-01",
+        },
+      ]);
+      const e = a.ops[0].target.entity as string;
+      const b = await w("S2 one from November", [
+        {
+          intent: "update",
+          table: "plans",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { amount: "1", note: "n" },
+          valid_from: "2026-11-01",
+          acknowledge: ["overwrite"],
+          evidence_by_field: { amount: [0], note: [0] },
+        },
+      ]);
+      expect(b.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["corroborated"]);
+      await deleteSource("S1 one from October");
+      const r = await w("x early November", [
+        {
+          intent: "update",
+          table: "plans",
+          entity: e,
+          ver: a.ops[0].ver,
+          set: { amount: "x" },
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-03",
+        },
+      ]).then(
+        (x: Any) => x.ops[0].fields.amount.map((y: Any) => y.result),
+        (x: Any) => ({ code: x.code, detail: x.detail }),
+      );
+      expect(r).toEqual(["candidate"]);
+    },
+    T,
+  );
 
   // History two: B gave the entity a version between A's and the deletion (2 from 11-01, S3), C
   // corroborates it (S4); deleting S3 makes C give the 2. A's version was old before the deletion:
