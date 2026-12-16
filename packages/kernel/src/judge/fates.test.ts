@@ -125,6 +125,31 @@ describe("an item's candidates", () => {
     expect(r.items.opened).toEqual([]);
   });
 
+  it("its item superseded as overwritten, the value in effect deleted — it takes effect: now_effective, the item closed already", () => {
+    // A later write that read the item closed it (`overwritten`): no person's decision on #30, so
+    // the replay judges it again and it takes effect (03-deletion «Deviation 1: human decisions are carried out as recorded.»).
+    // The deletion lists it, though its item is no open one; the item stays superseded.
+    const closed = (s: RowState): ItemsGiven => {
+      const g = itemsByRecords(s);
+      return {
+        original: g.of,
+        of: g.of,
+        items: new Map(
+          [...g.items].map(([id, x]) => [
+            id,
+            { ...x, standing: { kind: "superseded", reason: "overwritten" } },
+          ]),
+        ),
+      };
+    };
+    const r = run(conflict, ["S20f2"], { items: closed });
+    expect(fates(r)).toEqual({
+      "31/f2": { kind: "now_effective", item: "31:f2", closedAlready: true },
+    });
+    expect(r.items.superseded).toEqual([]);
+    expect(r.items.refreshed).toEqual([]);
+  });
+
   it("nothing of the item touched — no fate changes the item", () => {
     const r = run([...conflict, w(50, 49, { f3: "x" })], ["S50f3"]);
     expect(fates(r)).toEqual({});

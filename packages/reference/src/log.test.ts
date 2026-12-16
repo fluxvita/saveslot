@@ -5179,3 +5179,26 @@ describe("kept superseded per item, as the event format records it", () => {
     expect(of21(grouped, logChanging({ f3: "a" }, { f2: "2" }))).toEqual(["f2 candidate closed"]);
   });
 });
+
+describe("a candidate whose item a later write overwrote", () => {
+  it("the value it conflicted with deleted: it takes effect where the later write changed nothing", () => {
+    // #11 5000; #21 (seen #10) 4000 on [11-10, 11-20); #31 (seen #10) 3000 on [11-01, 12-01), a
+    // candidate against #21; #41, having read it (seen #30), 2000 on [11-10, 11-20): in the store,
+    // the item superseded as overwritten, no person's decision on #31. #21's words deleted: #31 is
+    // judged again and takes effect outside #41's interval (03-deletion «Deviation 1: human decisions are carried out as recorded.»).
+    const log: LogEntry[] = [
+      put(10, 11, "5000", ["S1"], "10-01", "open", { seen: 0 }),
+      put(20, 21, "4000", ["S2"], "11-10", "11-20", { seen: 10 }),
+      put(30, 31, "3000", ["S3"], "11-01", "12-01", { seen: 10 }),
+      put(40, 41, "2000", ["S4"], "11-10", "11-20", { seen: 30 }),
+      del(50, "pi_50", ["S2"]),
+    ];
+    expect(tl(evaluateLog(STATE, log).final)).toEqual([
+      '[10-01, 11-01) "5000"',
+      '[11-01, 11-10) "3000"',
+      '[11-10, 11-20) "2000"',
+      '[11-20, 12-01) "3000"',
+      '[12-01, inf) "5000"',
+    ]);
+  });
+});
