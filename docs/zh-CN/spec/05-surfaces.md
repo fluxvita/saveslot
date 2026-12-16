@@ -1069,7 +1069,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `DELETE /v1/slots/{slot_id}` | `slots.remove` | —（路径里只收 `sl_…`；给名字报 `invalid_argument`） | 用户会话 |
 | `GET /v1/slots/{slot}/policy` | `policy.get` | — | `saveslot.read` |
 | `PUT /v1/slots/{slot}/policy` | `policy.set` | 请求体 `{"auto_apply"?: [...], "undo_revoke_others"?: "apply" \| "user_confirms"}`，至少给一个，没给的照当前策略；路径里的 `{slot}` 是 slot 的名字，只按名字解析（04-contract `policy.set`） | 用户会话 |
-| `GET /v1/reads` | `reads.list` | `connection`、`slot`、`table`、`of_task`（只列带这个任务标识的读取）、`since`、`until`、`limit`、`cursor` | 用户会话 |
+| `GET /v1/reads` | `reads.list` | `connection`、`slot`、`table`、`of_task`（只列带这个任务标识的读取）、`since`、`until`、`limit`、`cursor`、`per_connection`（一次读回每个连接实例各自最近的读取；不与 `limit`、`cursor` 同给） | 用户会话 |
 | `GET /v1/log/verify` | `log.verify` | — | 用户会话 |
 | `GET /v1/log/end` | `log.end` | — | 用户会话 |
 | `GET /v1/channels` | `channels.list` | — | `saveslot.read`，范围为全部 slot |

@@ -2264,6 +2264,11 @@ interface ReadsListParams extends PageParams {
   of_task?: string;                     // filter: list only reads that carry this task identifier. On HTTP it is a query parameter of the same name; it is not CommonParams.task
   since?: Instant; until?: Instant;    // [since, until)
   origin_artifact?: ArtifactId;         // filter: only reads whose read origin is this Artifact (section 10)
+  /** The latest reads of each reader, in one call: of the reads the other filters keep, each connection's latest per_connection,
+   *  and the user session's own latest per_connection as one more reader; all of them newest first, as without it. An integer from 1 to 50;
+   *  outside that reports invalid_argument (malformed, param: "per_connection"). Not paged: given with cursor or limit it reports
+   *  invalid_argument (mutually_exclusive, param: "cursor" or "limit"); the result has no next_cursor, and total is the number of reads it gives. */
+  per_connection?: number;
 }
 
 interface ReadsListResult extends PageResult {

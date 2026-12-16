@@ -2266,6 +2266,10 @@ interface ReadsListParams extends PageParams {
   of_task?: string;                     // 筛选：只列带这个任务标识的读取。HTTP 上是同名查询参数；不是 CommonParams.task
   since?: Instant; until?: Instant;    // [since, until)
   origin_artifact?: ArtifactId;         // 筛选：只列读取来源是这个 Artifact 的读取（10 节）
+  /** 一次读回每个读取方各自最近的读取：其余筛选留下的读取里，每个连接实例各自最近的 per_connection 条，用户会话自己的读取也算一个读取方、
+   *  同样最近的 per_connection 条；合在一起新的在前，同不带它时。取 1 到 50 的整数，超出报 invalid_argument（malformed，param: "per_connection"）。
+   *  不翻页：与 cursor 或 limit 同时给报 invalid_argument（mutually_exclusive，param: "cursor" 或 "limit"）；结果不带 next_cursor，total 是给出的读取条数。 */
+  per_connection?: number;
 }
 
 interface ReadsListResult extends PageResult {
