@@ -125,6 +125,47 @@ const two: LogEntry[] = [
 const status = (log: LogEntry[], options?: Options) =>
   probe(log, options).probe.map((x) => x.split(" ")[1]);
 
+// I4 with the write sent before D2 (round two of the review): judged as it enters the log, W is a
+// candidate against #300. D2's replay puts #120 in effect and judges W again; the exemption is not
+// used there, so #120 counts at its own number and W stays a candidate.
+const i4WriteBeforeD2 = (cancelled = false): LogEntry[] => [
+  put(50, "0", ["S0"], "10-01", "open"),
+  put(70, "5", ["S7"], "12-01", "12-10", { seen: 50 }),
+  put(80, "1", ["S8"], "11-01", "open", { seen: 70, acknowledge: ["overwrite"] }),
+  put(100, "7", ["SV"], "09-01", "09-15", { seen: 80 }),
+  put(120, "2", ["S12"], "11-01", "next", { seen: 70 }),
+  del(150, "d1", ["S7"]),
+  // The cancellation variant: the event that last restated #120 is D1's cancellation.
+  ...(cancelled ? [cancel(160, "d1")] : []),
+  put(300, "2", ["S30"], "11-01", "open", { seen: 100 }),
+  put(310, "x", ["SP"], "11-01", "11-05", { seen: 100 }),
+  del(350, "d2", ["S8", "S30"]),
+];
+
+/** The status of the write numbered `op` on f2, at the end of the log. */
+const statusOf = (log: LogEntry[], op: number, options?: Options) => {
+  const ev = evaluateLog(STATE, log, options).final;
+  return items(ev, op + 1).map((x) => x.split(" ")[1]);
+};
+
+// The third step of the argument: a later deletion of a contribution E's record rests on lists that
+// record, and the unit counts as changed whole. #120 takes effect under #140 when D1 deletes V's
+// source; #300 writes 2; D2 deletes #140's and #300's sources and #120 shows. D1's record rests on
+// #140: read by ends, D2 lists it and the write is a candidate.
+const thirdStep: LogEntry[] = [
+  put(50, "0", ["S0"], "10-01", "open"),
+  put(100, "1", ["S10"], "11-01", "open", { seen: 50, acknowledge: ["overwrite"] }),
+  put(120, "2", ["S12"], "11-01", "12-01", { seen: 50 }),
+  {
+    ...put(140, "1", ["S14"], "11-01", "open", { seen: 100 }),
+    fields: { f2: { value: "1", sources: ["S14"], explicit: true } },
+  },
+  del(150, "d1", ["S10"]),
+  put(300, "2", ["S30"], "11-01", "12-01", { seen: 150 }),
+  del(350, "d2", ["S14", "S30"]),
+  put(400, "x", ["SP"], "11-01", "11-05", { seen: 100 }),
+];
+
 describe("a version current until a deletion that judged an item again", () => {
   it("history one: the corroboration the deletion made the giver is not a change after V: applied", () => {
     expect(status(one)).toEqual(["applied"]);
@@ -139,6 +180,28 @@ describe("a version current until a deletion that judged an item again", () => {
     ["I4: D1 changed no value, D2 put #120 in effect", i4],
   ])("%s: the item counts at its own number, a candidate", (_name, log) => {
     expect(status(log)).toEqual(["candidate"]);
+  });
+  it.each([
+    ["the write sent before D2", false],
+    ["the write sent before D2, D1 cancelled before #300", true],
+  ])("I4, %s: judged again by D2's replay without the exemption, a candidate", (_name, c) => {
+    expect(statusOf(i4WriteBeforeD2(c), 310)).toEqual(["candidate"]);
+  });
+  it("the third step: a later deletion lists the record E rests on, the unit changed whole: a candidate", () => {
+    expect(status(thirdStep)).toEqual(["candidate"]);
+    // Before D1: #120 a candidate, #140 a corroboration; after D1 and #300: #120 in effect under
+    // #140, which gives the 1, and #300 in effect.
+    expect([120, 140].map((op) => statusOf(thirdStep.slice(0, 4), op))).toEqual([
+      ["candidate"],
+      ["corroborated"],
+    ]);
+    expect([120, 140, 300].map((op) => statusOf(thirdStep.slice(0, 6), op))).toEqual([
+      ["applied"],
+      ["applied"],
+      ["applied"],
+    ]);
+    // Trusting D1's record as recorded, nothing listed, the write would be applied over the 2.
+    expect(status(thirdStep, NONE_LISTED)).toEqual(["applied"]);
   });
   it("DE1: a write with a default end, its interval reaching past the interval seen: a candidate", () => {
     // With the deletion's record as recorded (no unit of it listed): #160 still counts at its own
