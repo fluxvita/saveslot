@@ -103,7 +103,7 @@
 |---|---|
 | 1 | 截至 0.3.x 的全部类型与 `v`：§6.1 里除 `principal.scope_changed` 之外的各类型 `v` = 1，另加 `slot.policy_set` 的 `v` = 2 |
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
-| 3 | 版本 2，加上 Artifact 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3） |
+| 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5） |
 
 - **一种形状归第一个读懂它的发布版**：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
@@ -677,6 +677,8 @@
 - `changes` 里有 `change_link_target`（改外部只读表的指向）。
 
 定义里有外部只读表时 `compiler` 为 3，不论带不带 slot 的 `description`；没有外部只读表的定义照旧为 1 或 2，所在事件照旧为 `v` = 1 或 2，字节不变。`change_link_target` 只出现在定义里还有外部只读表的时候，所以 `v` = 3 与 `compiler` 为 3 总是一起出现；删掉 slot 里最后一张外部只读表的那一版，定义里已没有它，`changes` 里也没有 `change_link_target`，照旧是 `v` = 1 或 2。旧的 `apply` 遇到 `v` = 3 或不认识的 `compiler` 都停下（§1.6），不会认得 `compiler` 却不认得 `kind`；导入报 `newer_version`。外部只读表的行不在日志里，重放只用 `compiled` 里它的定义，不需要提供方。`schema.draft_submitted` 不升 `v`：重放只用 `compiled`。
+
+**`v` = 4：外部只读表的字段别名。** 定义里有外部只读表、它的某个字段带 `aliases`（§7）的，这条事件是 `v` = 4，定义的 `compiler` 为 4；它也可以同时有 `v` = 2 与 3 的各样。外部只读表的字段都不带别名的定义，照旧是 `compiler` 3 或更低，所在事件照旧是 `v` = 3 或更低，字节不变。`v` = 3 及以下的事件里，外部只读表的字段带 `aliases` 不合法。只认得 `schema.compiled` 到 `v` = 3 的 `apply` 遇到 `v` = 4，按更新的版本停下（§1.6）；导入含它的导出，在清单这一步报 `newer_version`（`event_format` 为 3，§1.7）。
 
 `changes` 是一个数组，每项的键与契约的 `SchemaChange`（[`04-contract-types.md`](04-contract-types.md) 5.3）逐个相同，只有一处不同：`target` 里的表、字段写 ID 不写名字（名字是用户写的文字，不进元数据块）。
 
@@ -1929,7 +1931,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 | 位置 | 键 | 含义 |
 |---|---|---|
-| 顶层 | `compiler` | 编译器输出格式的版本。定义的结构有不兼容变化时加 1；`apply` 遇到不认识的值停止。分工：事件的 `v` 管 `schema.compiled` 这条事件有哪些块、块里有哪些键；`compiler` 管 `compiled` 块内部这份定义的结构与编译规则（同一份草稿编译出什么）。给定义新增键（如字段的 `offset`、多字段的 `migrate`）时两者都加一。取值：1；带 slot 的 `description` 的定义为 2，不带的照旧为 1；有外部只读表的定义为 3，不论带不带 `description`（§5.5） |
+| 顶层 | `compiler` | 编译器输出格式的版本。定义的结构有不兼容变化时加 1；`apply` 遇到不认识的值停止。分工：事件的 `v` 管 `schema.compiled` 这条事件有哪些块、块里有哪些键；`compiler` 管 `compiled` 块内部这份定义的结构与编译规则（同一份草稿编译出什么）。给定义新增键（如字段的 `offset`、多字段的 `migrate`）时两者都加一。取值：1；带 slot 的 `description` 的定义为 2，不带的照旧为 1；有外部只读表的定义为 3，不论带不带 `description`；外部只读表的字段带 `aliases` 的定义为 4（§5.5） |
 | | `rsql` | 编译这一版时用的受限 SQL 白名单版本（如 `rsql@1`，[`03-data-model/11-restricted-sql.md`](03-data-model/11-restricted-sql.md)「白名单的版本与变更」）。这一版的 `migrate` / `backfill` 表达式按它求值，重放也按它。派生规则各自另记（`rule.rsql`）。内核保留旧版本的行为；白名单改变了已有项的行为就出新版本。内核不认识的版本：`apply` 停止（§1.6） |
 | | `slot`、`name`、`sv`、`timezone` | slot ID、名称、这一版的版本号、时区 |
 | | `description` | slot 的说明，可缺：schema 文档里没写就不出现（不写空串）。带它的定义 `compiler` 为 2，所在的 `schema.compiled` 为 `v` = 2（§5.5）。只供读取，不参与判定与重放的计算 |
@@ -1954,7 +1956,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | | `from` | 这一版的该字段在上一版里对应的字段 ID（改名、换类型时）。新增字段没有 |
 | 外部只读表 | `link` | `{"provider", "target", "structure_version", "default_window_hours"?}`：提供方的名字、对内核不透明的指向、提供方给的结构版本、缺省读取窗口（整小时数，可缺）。都取自提交时向提供方的解析（[`02-architecture.md`](02-architecture.md)「外部只读表的提供方」），重放照记下的用 |
 | | `time` | `{"type": "none"}` / `{"type": "event", "field": <字段 ID>}`，没有状态类。事件类的 `field` 是本表一个 `date` 或 `zoned_datetime` 字段 |
-| 外部只读表的字段 | `id`、`name`、`type`、`description`、`values`、`unit`、`precision`（没有 `aliases`） | 同基础表的字段，取自提供方的解析；没有 `required`、`min`、`max`、`ref`、`migrate`、`backfill`、`from`。外部只读表上没有 `entity_key`、`together`、`duplicate_keys`、`external_key` |
+| 外部只读表的字段 | `id`、`name`、`type`、`description`、`aliases`、`values`、`unit`、`precision` | 同基础表的字段，取自提供方的解析；`aliases` 可选，规则同基础表的字段（最多 8 个，每个是 NFC、不为空、最多 64 个码点，不含控制字符与行、段分隔符，前后没有空白，不含边界标记，同一字段里不重复、也不与字段名相同，不分 ASCII 大小写），只出现在 `compiler` 为 4 的定义里；没有 `required`、`min`、`max`、`ref`、`migrate`、`backfill`、`from`。外部只读表上没有 `entity_key`、`together`、`duplicate_keys`、`external_key` |
 | 派生表 | `rule.id`、`rule.version` | 规则 ID 与版本。规则文本或它依赖的字段定义有变化时版本加 1 |
 | | `rule.rsql` | 这条规则编译时用的白名单版本。规则按它求值，重放也按它。一条规则只在它因别的原因重新编译时才换用当前白名单版本；没被改到的规则一直按记下的版本求值，原样抄进之后各版的 `compiled`。所以同一份 `compiled` 里的规则可以停在不同版本，与顶层 `rsql` 也可以不同。换用时，用到受影响项的规则版本加 1。内核不认识的版本：`apply` 停止（§1.6） |
 | | `rule.sql` | 按表 ID、字段 ID 绑定后的受限 SQL，输出列名是派生字段 ID |
