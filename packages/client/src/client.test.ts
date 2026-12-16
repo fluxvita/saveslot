@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CatalogParams } from "@fluxvita/saveslot-contract";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Client, ClientUsageError, createClient } from "./index.ts";
+import { type Client, ClientUsageError, createClient, JsonText } from "./index.ts";
 
 const TOKEN = `sls_${"a".repeat(43)}`;
 const PI = "pi_0123456789ABCDEF" as const;
@@ -18,6 +18,8 @@ interface Seen {
   url: string;
   headers: IncomingHttpHeaders;
   body: unknown;
+  /** The body as it came, not parsed. */
+  raw: string;
 }
 
 let dir: string;
@@ -41,6 +43,7 @@ beforeAll(async () => {
         url: req.url ?? "",
         headers: req.headers,
         body: text === "" ? undefined : JSON.parse(text),
+        raw: text,
       });
       res.writeHead(200, { "content-type": "application/json" });
       res.end("{}");
@@ -574,6 +577,76 @@ describe("artifacts", () => {
   it("delete sends the base_rev it is given, and none of its own", async () => {
     const s = await sent(() => client.artifacts.delete({ artifact: AR, base_rev: "7.2" }));
     expect(new URL(s.url, "http://x").searchParams.getAll("base_rev")).toEqual(["7.2"]);
+  });
+
+  it("a Spec as JsonText goes into the body as it is written; one that is no JSON value is refused, nothing sent", async () => {
+    const text = '{ "title" : "a\\u0062c",\n  "spec_version": 1 }';
+    const s = await sent(() =>
+      client.artifacts.create({ slot: "health", spec: new JsonText(text), note: "n" }),
+    );
+    expect(s.raw).toBe(`{"slot":"health","spec":${text},"note":"n"}`);
+    seen = [];
+    await expect(
+      client.artifacts.update({ artifact: AR, base_rev: "1.0", spec: new JsonText("{nope") }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
+  it.each([
+    ["a value with something after it", '{"a":1} x'],
+    ["two values", '{"a":1} {"b":2}'],
+    ["a comment", '{"a":1} // note'],
+    ["a block comment", '/* note */ {"a":1}'],
+    ["a cut value", '{"a":'],
+    ["nothing", ""],
+    ["a key and a value of the body's own", '1, "slot": "other"'],
+  ])("JsonText that is not exactly one JSON value (%s): refused, nothing sent", async (_, text) => {
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: new JsonText(text) }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
+  it("JsonText with a lone surrogate: refused, nothing sent (stored as written, or not at all)", async () => {
+    seen = [];
+    await expect(
+      client.artifacts.create({
+        slot: "health",
+        spec: new JsonText(`{"title": "a${String.fromCodePoint(0xd800)}b"}`),
+      }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
+  it("the body spliced is one JSON object, whatever space the text has around it", async () => {
+    const s = await sent(() =>
+      client.artifacts.create({ slot: "health", spec: new JsonText('\n  {"a": [1, 2]}  \n') }),
+    );
+    expect(JSON.parse(s.raw)).toEqual({ slot: "health", spec: { a: [1, 2] } });
+  });
+
+  it("a JsonText for anything but spec: refused, nothing sent", async () => {
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: {}, note: new JsonText('"n"') } as never),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
+  it("a JsonText anywhere but the body's top level: refused, never written as {text: …}", async () => {
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: { inner: new JsonText("{}") } as never }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    await expect(
+      client.artifacts.create({
+        slot: "health",
+        spec: new JsonText("{}"),
+        note: [new JsonText("1")] as never,
+      }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
   });
 
   it("an ID with a / or a ? in it stays one path segment", async () => {

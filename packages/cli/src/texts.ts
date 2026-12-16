@@ -120,6 +120,10 @@ export const TEXTS = {
       "  artifact get <ar_…> [--rev n] [--eval [--param name=value]…]",
       "                            its revisions and Spec; --eval: also its queries' results",
       "  artifact health <ar_…>    its health and each problem",
+      "  artifact create <slot> <file> [--note text]   a Spec's JSON, or artifact get --json's output",
+      "  artifact update --id <ar_…> --base-rev <token> <file> | --patch <file> [--note text]",
+      "  artifact restore --id <ar_…> --base-rev <token> --to <revision>   an old revision saved as a new one",
+      "  artifact delete --id <ar_…> --base-rev <token> [--yes]   it and all its revisions; the slot's data is not touched",
       "  help agent                the terms, which command for which question, and the rules, for an Agent",
       "",
       "  login [--profile <name> [--server <URL>]] [--device]   sign in to a server profile",
@@ -555,6 +559,33 @@ export const TEXTS = {
 
   // query and history (06 §4.7)
   queryTableMissing: s("give the table: saveslot record read <table> [--where 'field>value']…"),
+  artifactCreateArgs: s(
+    "give the slot and the Spec's file: saveslot artifact create <slot> <file>",
+  ),
+  artifactUpdateArgs: s(
+    "give the new Spec's file or --patch <file>, one of the two: saveslot artifact update --id <ar_…> --base-rev <token> <file>",
+  ),
+  artifactRestoreArgs: s(
+    "saveslot artifact restore takes no arguments: --id <ar_…> --base-rev <token> --to <revision>",
+  ),
+  artifactRestoreTo: s("--to takes the revision number to restore: 1, 2, …"),
+  artifactDeleteArgs: s(
+    "saveslot artifact delete takes no arguments: --id <ar_…> --base-rev <token> [--yes]",
+  ),
+  artifactIdMissing: s("give the Artifact: --id <ar_…>"),
+  artifactBaseRevMissing: s(
+    "give --base-rev: the revision token the change is made on, as saveslot artifact get shows it",
+  ),
+  artifactFileUnreadable: s(
+    "the Spec's file cannot be read, or is not a JSON object (a Spec, or saveslot artifact get --json's output)",
+  ),
+  artifactPatchUnreadable: s(
+    "the --patch file cannot be read, or is not a JSON array of operations",
+  ),
+  artifactDeleteAsk: s("Delete it? [y/N] "),
+  artifactDeleteNoTerminal: s(
+    "not run: stdin is no terminal to ask on. Run this again with --yes to delete without asking",
+  ),
   artifactBlocksArgs: s("saveslot artifact blocks takes at most one block type"),
   artifactListArgs: s(
     "saveslot artifact list takes no arguments: saveslot artifact list [--slot s]",
@@ -834,6 +865,12 @@ export const TEXTS = {
   slotRemoveArgs: s("give the slot: saveslot slot remove <name or sl_…>"),
   slotNotFound: s("error: no slot of that name or ID. See saveslot slot list"),
   slotRemoveAsk: s("remove the empty slot"),
+  slotRemoveArtifactsWillKeep: s(
+    "These Artifacts reference it: they are kept, and will show that their data source was deleted",
+  ),
+  deletionArtifacts: s(
+    "Artifacts that reference this slot: their Specs are not deleted, and their old revisions keep the original text; only saveslot artifact delete removes all of an Artifact's revisions",
+  ),
   slotRemoveNoTerminal: s(
     "not run: stdin is no terminal to ask on. Run this again with --yes to remove without asking",
   ),

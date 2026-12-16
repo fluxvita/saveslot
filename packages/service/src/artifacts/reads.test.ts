@@ -377,12 +377,19 @@ describe("artifact.list", () => {
       };
       expect(first.artifacts.map((a) => a.id)).toEqual([A, B]);
       expect(first.next_position).toBe(`ar:${B}`);
+      // PageResult's total (04-contract-types): every one listed, whatever the page.
+      expect((first as unknown as { total: number }).total).toBe(3);
       const second = (await artifactList(call({ limit: 2, position: first.next_position }))) as {
         artifacts: { id: string }[];
         next_position?: string;
       };
       expect(second.artifacts.map((a) => a.id)).toEqual([R]);
       expect(second.next_position).toBeUndefined();
+      expect((second as unknown as { total: number }).total).toBe(3);
+      // A connection's: only what its range holds.
+      expect(
+        ((await artifactList(call({}, { as: "connection" }))) as { total: number }).total,
+      ).toBe(2);
     },
     T,
   );
@@ -413,12 +420,15 @@ describe("artifact.get", () => {
       expect(r["revisions"].map((x: { rev: number }) => x.rev)).toEqual([3, 2]);
       expect(r["revisions"][0]).toMatchObject({ rev_token: "3.0", note: "revision 3" });
       expect(r["next_position"]).toBe("rev:2");
+      // PageResult's total (04-contract-types): every revision, whatever the page.
+      expect(r["total"]).toBe(3);
       const rest = (await artifactGet(call({ artifact: A, position: "rev:2" }))) as Record<
         string,
         Loose
       >;
       expect(rest["revisions"].map((x: { rev: number }) => x.rev)).toEqual([1]);
       expect(rest["revisions"][0]["note"]).toBeUndefined();
+      expect(rest["total"]).toBe(3);
     },
     T,
   );

@@ -122,6 +122,28 @@ export async function listArtifacts(
   return r.rows.map(artifactOf);
 }
 
+/** How many Artifacts there are, only those whose slot passes `slots` when given (a page's total). */
+export async function countArtifacts(
+  a: AppTx,
+  o: { readonly slots?: readonly string[] },
+): Promise<number> {
+  const r = await a.query<{ n: string | number }>(
+    `SELECT count(*) AS n FROM ${S}.artifacts a
+      ${o.slots !== undefined ? "WHERE a.slot_id = ANY($1)" : ""}`,
+    (o.slots !== undefined ? [o.slots] : []) as never,
+  );
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+/** How many revisions an Artifact keeps (a page's total of `artifact.get`'s revisions). */
+export async function countRevisions(a: AppTx, id: string): Promise<number> {
+  const r = await a.query<{ n: string | number }>(
+    `SELECT count(*) AS n FROM ${S}.artifact_revisions WHERE artifact_id = $1`,
+    [id] as never,
+  );
+  return Number(r.rows[0]?.n ?? 0);
+}
+
 interface RevisionRow {
   rev: number | string;
   spec: string;
