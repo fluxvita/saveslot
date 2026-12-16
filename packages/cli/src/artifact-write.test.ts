@@ -141,6 +141,18 @@ describe("saveslot artifact create", () => {
     expect(seen[0]?.body).toBe(`{"slot":"health","spec":${SPEC_TEXT}}`);
   });
 
+  it("a file that is not well-formed UTF-8: refused, nothing sent (stored as the file is, or not at all)", async () => {
+    answer = (_, res) => json(res, 200, written());
+    const p = join(root, "bad.json");
+    writeFileSync(
+      p,
+      Buffer.concat([Buffer.from('{"title": "W'), Buffer.from([0xff]), Buffer.from('"}')]),
+    );
+    const r = await cli(["artifact", "create", "health", p]);
+    expect([r.code, seen]).toEqual([2, []]);
+    expect(r.err).toContain(TEXTS.artifactFileUnreadable);
+  });
+
   it("artifact get --json's output: its spec is taken", async () => {
     answer = (_, res) => json(res, 200, written());
     const got = {
@@ -240,6 +252,23 @@ describe("saveslot artifact update", () => {
     expect(r.err).toContain(said);
   });
 
+  it("a byte-order mark at the start of the patch file is left out, as in a Spec's", async () => {
+    answer = (_, res) => json(res, 200, written());
+    const ops = [{ op: "replace", path: "/title", value: "New" }];
+    const r = await cli([
+      "artifact",
+      "update",
+      "--id",
+      AR,
+      "--base-rev",
+      "3.0",
+      "--patch",
+      file("bom-p.json", `\uFEFF${JSON.stringify(ops)}`),
+    ]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(seen[0]?.body ?? "{}").patch).toEqual(ops);
+  });
+
   it("a patch file that is no array: usage, exit 2", async () => {
     const r = await cli([
       "artifact",
@@ -316,6 +345,8 @@ describe("saveslot artifact delete", () => {
     expect(r.asked[0]).toContain(`The data in slot ${SL} is not touched`);
     expect(r.asked[0]).toContain(TEXTS.artifactDeleteAsk);
     expect(deleted()).toEqual([`/v1/artifacts/${AR}?base_rev=3.0`]);
+    // The token given is not the current one: said before the question.
+    expect(r.asked[0]).toContain("--base-rev 3.0 is not its current revision token 5.0");
     expect(r.out).toContain("and its 5 revisions; the data in its slot was not touched");
   });
 
@@ -323,6 +354,8 @@ describe("saveslot artifact delete", () => {
     stand();
     const r = await cli(["artifact", "delete", "--id", AR, "--base-rev", "5.0"], { answers: [a] });
     expect([r.code, deleted()]).toEqual([8, []]);
+    // The token given is the current one: no such line.
+    expect(r.asked[0]).not.toContain("is not its current revision token");
   });
 
   it("no terminal and no --yes: not run (8), nothing asked or sent", async () => {
@@ -417,6 +450,17 @@ describe("slot remove: the Artifacts that reference it shown before it asks", ()
     ]);
     expect(r.out).toContain(TEXTS.slotRemovedArtifactsKept);
   });
+
+  it.each([["n"], [""], ["remove"]])(
+    "answered %j: not done (8), the slot not removed",
+    async (a) => {
+      stand();
+      const r = await cli(["slot", "remove", "spare"], { answers: [a], session: true });
+      expect(r.code).toBe(8);
+      expect(r.asked).toHaveLength(1);
+      expect(seen.filter((x) => x.method === "DELETE")).toEqual([]);
+    },
+  );
 
   it("none: no such line before the question", async () => {
     answer = (req, res) => {

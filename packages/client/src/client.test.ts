@@ -608,6 +608,17 @@ describe("artifacts", () => {
     expect(seen).toEqual([]);
   });
 
+  it("JsonText with a lone surrogate: refused, nothing sent (stored as written, or not at all)", async () => {
+    seen = [];
+    await expect(
+      client.artifacts.create({
+        slot: "health",
+        spec: new JsonText(`{"title": "a${String.fromCodePoint(0xd800)}b"}`),
+      }),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
   it("the body spliced is one JSON object, whatever space the text has around it", async () => {
     const s = await sent(() =>
       client.artifacts.create({ slot: "health", spec: new JsonText('\n  {"a": [1, 2]}  \n') }),
