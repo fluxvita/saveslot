@@ -211,6 +211,6 @@ $ saveslot server init --user alice
 - **控制面库升级一次。** 控制面的格式从 4 升到 5（Artifact 的删除登记），远程授权的从 4 升到 5（只能由用户本人确认的事项的确认页）；`server start`（或 `server init`）在对外服务之前升级，照第 2 节做。这两步都只加表：不删任何一行，命令行的登录与已签发的连接照常可用。之后 0.4 在这个控制面库上拒绝启动（退出码 5），不改任何东西。
 - **每个租户第一次被打开时升级**，在这个租户的锁下升到格式 7，服务日志照第 9 节逐步记下。这一步只给读取记录加一列（Artifact 的读取从哪里来），不重写任何表，所以不论租户多大都只要几毫秒，也不用另留空间。
 - **在 0.5.0 第一次打开租户之前建好 `saveslot_app` 角色，或者给 saveslot 的角色 `CREATEROLE`，让它自己建。** 一个租户的 Artifact 是否由这个角色隔开，在建它的 `saveslot_app` schema 时决定，也就是 0.5.0 第一次打开这个租户时（第 1 节「Artifact 由一个专用角色隔开，前提是有这个角色。」）。没有这个角色时第一次打开的租户只有第一道隔离；服务日志（`app_storage_layer`）会写明，并写明怎样补上第二道。
-- **导出只对从没签发过带 `saveslot.artifact` 的连接的租户才是退回 0.4 的路。** 签发过一个之后，这个租户的导出写的是事件格式 3，0.4 导入时拒绝（`unsupported_format`）。有删除还在宽限期内时，导出加 `--include-pending-deletion`，0.4 才能导入这个文件。
+- **导出只对三样都没有过的租户才是退回 0.4 的路：从没签发过带 `saveslot.artifact` 的连接，没有提供方给字段起了别名的外部只读表，从没设过 slot 的 `user_session_only`。** 有过其中任何一样，这个租户的导出写的就是事件格式 3，0.4 导入时拒绝（`unsupported_format`）：签发的连接本身、那张外部只读表的定义（`schema.compiled`，`v` = 4）、那条 slot 策略（`slot.policy_set`，`v` = 4）。之后把 `user_session_only` 清空也改不回来，已经写下的事件留在日志里。有删除还在宽限期内时，导出加 `--include-pending-deletion`，0.4 才能导入这个文件。
 
 规格：[`../spec/02-architecture.md`](../spec/02-architecture.md) §8「格式版本、导出、导入与恢复」的「升级机制」。
