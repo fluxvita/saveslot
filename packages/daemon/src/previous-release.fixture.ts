@@ -120,7 +120,11 @@ try {
 // The log's table as that release names it: \`events\` up to format 5, \`log_events\` from 6.
 const last = await staging.read(async (tx) => {
   const t = await tx.query("SELECT to_regclass('public.log_events') IS NOT NULL AS l");
-  return tx.query("SELECT max(seq)::int8 AS s FROM " + (t.rows[0].l ? "log_events" : "events"));
+  return tx.query(
+    t.rows[0].l
+      ? "SELECT max(seq)::int8 AS s FROM log_events"
+      : "SELECT max(seq)::int8 AS s FROM events",
+  );
 });
 out.applied = Number(last.rows[0]?.s ?? 0);
 await staging.close();
