@@ -21,7 +21,12 @@
 // the query string, a request body or a response body.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { type ImportResult, SCOPES } from "@fluxvita/saveslot-contract";
+import {
+  type ImportResult,
+  MAX_JSON_DEPTH,
+  nestsDeeperThan,
+  SCOPES,
+} from "@fluxvita/saveslot-contract";
 import {
   type AuthFailure,
   CALL_HEADER,
@@ -504,6 +509,14 @@ async function readBody(req: IncomingMessage, writeValues = false): Promise<Obj>
       reason: "malformed",
       param: "",
     });
+  }
+  // Past the limit before it is parsed: nothing after this walks a body deeper (05-surfaces §13).
+  if (nestsDeeperThan(text, MAX_JSON_DEPTH)) {
+    throw new ContractError(
+      "invalid_argument",
+      `the body nests deeper than ${MAX_JSON_DEPTH} levels of objects and arrays`,
+      { reason: "malformed", param: "" },
+    );
   }
   let v: unknown;
   try {

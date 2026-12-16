@@ -59,7 +59,8 @@ describe("a request body nested past 64 levels", () => {
   it.each([65, 10_000])(
     "/v1/drafts, %i levels (a body read without a reviver): 400 invalid_argument, not 500",
     async (n) => {
-      const deep = `${"[".repeat(n - 3)}${"]".repeat(n - 3)}`;
+      // The body and its document are two of the levels.
+      const deep = `${"[".repeat(n - 2)}${"]".repeat(n - 2)}`;
       const r = await httpRequest(home, {
         method: "POST",
         path: "/v1/drafts",
@@ -92,7 +93,8 @@ describe("a request body nested past 64 levels", () => {
   it.each([65, 10_000])(
     "/mcp, %i levels: a JSON-RPC error, not an internal one",
     async (n) => {
-      const args = `${"[".repeat(n - 4)}${"]".repeat(n - 4)}`;
+      // The message, its params and their arguments are three of the levels.
+      const args = `${"[".repeat(n - 3)}${"]".repeat(n - 3)}`;
       const r = await httpRequest(home, {
         method: "POST",
         path: "/mcp",
