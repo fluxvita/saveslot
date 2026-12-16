@@ -1,7 +1,9 @@
 // A Spec's strings MCP shows in part, and a change handing one back as shown (05-surfaces §3
 // «Writing such a value back»). Fictional data.
 
+import { ContractError } from "@fluxvita/saveslot-service";
 import { describe, expect, it } from "vitest";
+import { cutBack } from "./handler.ts";
 import { handedBackCut, shownInPart } from "./spec-shown.ts";
 import { SHOWN_CHARS } from "./text.ts";
 
@@ -79,4 +81,31 @@ describe("a change handing one back cut", () => {
   it("a base with nothing shown in part: nothing to tell", () => {
     expect(handedBackCut({ title: "t" }, { spec: { title: cut } })).toBeUndefined();
   });
+});
+
+describe("the base read for the check (handler's cutBack)", () => {
+  const params = { artifact: "ar_0123456789ABCDEF", base_rev: "2.0", spec: { title: cut } };
+  const failing = (code: string) => async () => {
+    throw new ContractError(code as never, "refused", {} as never);
+  };
+
+  it("the base read: a string handed back cut is told", async () => {
+    expect(await cutBack(params, async () => ({ spec: base }))).toMatchObject({
+      path: "/queries/q/sql",
+    });
+  });
+
+  it.each(["not_found", "artifact_outdated"])(
+    "the base not there (%s): not told here, the update itself answers it",
+    async (code) => {
+      expect(await cutBack(params, failing(code))).toBeUndefined();
+    },
+  );
+
+  it.each(["unavailable", "rate_limited", "internal", "insufficient_scope"])(
+    "any other refusal of the read (%s) is the update's refusal: never skipped",
+    async (code) => {
+      await expect(cutBack(params, failing(code))).rejects.toMatchObject({ code });
+    },
+  );
 });

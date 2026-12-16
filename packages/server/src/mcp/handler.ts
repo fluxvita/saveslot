@@ -417,7 +417,7 @@ async function call(
  * its `base_rev`'s revision read (`get`); none told when that cannot be read, which the update
  * itself then answers (not_found, artifact_outdated, invalid_argument).
  */
-async function cutBack(
+export async function cutBack(
   params: Readonly<Record<string, unknown>>,
   get: (rev: number) => Promise<Record<string, unknown>>,
 ): Promise<ReturnType<typeof handedBackCut>> {
