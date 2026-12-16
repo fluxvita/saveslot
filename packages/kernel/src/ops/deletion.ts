@@ -799,9 +799,10 @@ async function replayedItems(
     );
     for (const m of members) if (m !== undefined && nowIn.has(m)) effective++;
   }
-  // A member of an item closed before this deletion for another reason than a deletion (a later
-  // write that read it, `overwritten`; `nothing_to_revert`; `deletion_cancelled`, as fates.ts
-  // `closedBy` has it), put in effect here: counted once per write and item, as the first receipt
+  // A member of an item closed before this deletion for another reason than a deletion's or a
+  // cancellation's (a later write that read it, `overwritten`; `nothing_to_revert`; an item a
+  // cancellation superseded is on the deletion's side, 03-deletion «Cancelling a deletion and the
+  // grace period», as fates.ts has it), put in effect here: counted once per write and item, as the first receipt
   // lists it (judge/fates.ts `closedAlready`). Matched by (event, target): this event restates the
   // candidate's own target in effect, and its latest earlier restatement did not (or there is
   // none: its own record had it a candidate or awaiting), so a write in effect in part on another
@@ -856,7 +857,7 @@ async function replayedItems(
          JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
          WHERE e.type = 'item.superseded' AND e.seq < $1
            AND (t.body::jsonb ->> 'item') = ANY($2)
-           AND coalesce(t.body::jsonb ->> 'reason', '') <> 'deleted'`,
+           AND coalesce(t.body::jsonb ->> 'reason', '') NOT IN ('deleted', 'deletion_cancelled')`,
         [seq, [...byItem.keys()]] as never,
       );
       const events = [...new Set([...nowKeys].map((k) => Number(k.split("/")[0])))];

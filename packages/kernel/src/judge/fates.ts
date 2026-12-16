@@ -277,9 +277,13 @@ export function itemsResult(
         // human decisions are carried out as recorded.»: only a person's decision is kept as
         // recorded); the item is not reopened or changed. A part in effect when written was in
         // effect before too, and is not put in effect.
+        // An item a cancellation superseded is on the deletion's side, as `deleted` is
+        // (03-deletion «Cancelling a deletion and the grace period»: "An item an earlier
+        // cancellation superseded … is not one of these closed items"): not counted here.
         if (
           b !== undefined &&
           closedBy(cur) === "closed_with_supersession" &&
+          !(cur.standing.kind === "superseded" && cur.standing.reason === "deletion_cancelled") &&
           cameIntoEffect(before, after, ev, target)
         )
           fates.set(key, { kind: "now_effective", item: id, closedAlready: true });

@@ -1196,10 +1196,15 @@ function itemsHold(
       const a = pendingIn(after, rec.event, x.target);
       const cur = given.items.get(given.of.get(key) ?? "");
       const open = cur?.standing.kind === "open";
-      // Closed before for another reason than a deletion's (a later write that read it, a
-      // cancellation): no person's decision, so the replay judges it again; listed as put in
-      // effect, its item closed already, exactly when it is in effect after.
-      const closedOther = cur?.standing.kind === "superseded" && cur.standing.reason !== "deleted";
+      // Closed before for another reason than a deletion's or a cancellation's (a later write
+      // that read it): no person's decision, so the replay judges it again; listed as put in
+      // effect, its item closed already, exactly when it comes into effect. An item a deletion or
+      // a cancellation superseded is on the deletion's side (03-deletion «Cancelling a deletion
+      // and the grace period»).
+      const closedOther =
+        cur?.standing.kind === "superseded" &&
+        cur.standing.reason !== "deleted" &&
+        cur.standing.reason !== "deletion_cancelled";
       // In effect after (not reverted) where it was a candidate or awaiting before.
       const mine = (st: RowState, statuses: string[]) =>
         st.items.filter(
