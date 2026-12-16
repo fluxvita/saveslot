@@ -53,14 +53,33 @@ function positionProblem(v: unknown): string | undefined {
   return undefined;
 }
 
+const ENTRY_KEYS = ["deletion", "kind", "state", "dueAt", "confirmedSeq", "sources", "positions"];
+const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore"];
+
+/**
+ * In a stored anchor, the first deletion entry a newer release wrote, as `[<i>]: <what>`: a kind
+ * that is a name this version does not know, or a key it does not know (02-architecture §8: a
+ * later release adds kinds and keys without a format change). Undefined when there is none; what
+ * else is wrong is `anchorProblem`'s.
+ */
+export function newerEntry(v: unknown): string | undefined {
+  if (!isObject(v) || !Array.isArray(v["deletions"])) return undefined;
+  for (const [i, e] of v["deletions"].entries()) {
+    if (!isObject(e)) continue;
+    if (isName(e["kind"]) && !(DELETION_KINDS as readonly unknown[]).includes(e["kind"])) {
+      return `[${i}]: kind`;
+    }
+    if (Object.keys(e).some((k) => !ENTRY_KEYS.includes(k) && !ENTRY_OPTIONAL_KEYS.includes(k))) {
+      return `[${i}]: an unknown key`;
+    }
+  }
+  return undefined;
+}
+
 /** The first problem of a deletion entry, as `<key>: <what>`; undefined when it is of the port's shape. */
 export function entryProblem(v: unknown): string | undefined {
   if (!isObject(v)) return "not an object";
-  const k = keysProblem(
-    v,
-    ["deletion", "kind", "state", "dueAt", "confirmedSeq", "sources", "positions"],
-    ["absentAtRestore", "confirmedAtRestore"],
-  );
+  const k = keysProblem(v, ENTRY_KEYS, ENTRY_OPTIONAL_KEYS);
   if (k !== undefined) return k;
   if (!isName(v["deletion"])) return "deletion";
   if (!(DELETION_KINDS as readonly unknown[]).includes(v["kind"])) return "kind";
