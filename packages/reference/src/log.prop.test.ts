@@ -823,7 +823,7 @@ function keptUnits(schema: TableSchema, run: LogEvaluation, after: number): Set<
     if (x.entry.kind !== "cancel" || x.entry.op <= after) continue;
     for (const k of x.keptEffective ?? []) targets.add(k.target);
     for (const e of x.keptSuperseded ?? [])
-      for (const i of run.final.items) if (i.event === e) targets.add(i.target);
+      for (const i of x.state.items) if (i.event === e) targets.add(i.target);
   }
   const units = new Set<string>();
   for (const t of targets) {
@@ -841,7 +841,14 @@ function keptUnits(schema: TableSchema, run: LogEvaluation, after: number): Set<
  * any field's write or any revoke; on a field, a write of it with a value other than the kept
  * write's, or a revoke. Described for the assertion; undefined when every keep has its
  * cause. Which writes were kept is the evaluator's record, the claim under test; everything the
- * cause is read from is the log.
+ * cause is read from is the log, and the kept write's targets from the state the cancellation left.
+ *
+ * Known limits, of reading the cause from the log alone: it lets through a keep whose only cause
+ * is a value equal to the kept one after normalization (compared as written), a write or revoke
+ * over an interval disjoint from the kept item's, a write made while only a refused deletion was
+ * confirmed (refused deletions open no window here, but the evaluator's record of one is not read),
+ * a write that was itself a candidate when written (not "an effective change"), and a keep on a
+ * field group (the generated schemas have none). The fixed cases cover the shapes met so far.
  */
 function keptWithoutCause(
   log: readonly LogEntry[],
@@ -849,8 +856,10 @@ function keptWithoutCause(
   after: number,
 ): string | undefined {
   const windows: { from: number; to: number }[] = [];
+  // A deletion the evaluator refused never was pending: it opens no window.
+  const refused = new Set(run.steps.filter((x) => x.refused).map((x) => x.entry));
   for (const e of log) {
-    if (e.kind !== "deletion") continue;
+    if (e.kind !== "deletion" || refused.has(e)) continue;
     const end = log.find(
       (x) => (x.kind === "cancel" || x.kind === "execute") && x.id === e.id && x.op > e.op,
     );
@@ -869,8 +878,10 @@ function keptWithoutCause(
       // Its targets as the evaluator holds its items; a revoke's is existence. On existence any
       // field's write and any revoke change what the item involves; on a field, a write of that
       // field with another value (a kept revoke has none), or a revoke.
+      // As the cancellation left them: a later deletion of the kept write's source takes its
+      // items out of the final state.
       const targets = new Set<string>(
-        run.final.items.filter((x) => x.event === event).map((x) => x.target),
+        step.state.items.filter((x) => x.event === event).map((x) => x.target),
       );
       if (kept.kind === "revoke") targets.add("existence");
       const own = (f: string) =>
@@ -1521,6 +1532,48 @@ describe.each(both)("%s table", (_, schema, state) => {
       const r2 = evaluateLog(schema, without);
       expect(r2.steps.at(-1)?.keptSuperseded ?? []).toEqual([]);
       expect(keptWithoutCause(without, r2, 40)).toBeUndefined();
+    },
+  );
+
+  it.runIf(state)(
+    "a keep's cause read at the cancellation: the kept write's source deleted again afterwards, carried out or not",
+    () => {
+      // #31 (f2 3, seen 10) is a candidate; deleting S4 takes it out; #51 writes f2 5 meanwhile;
+      // the cancellation keeps #31 superseded. Deleting S4 again afterwards takes #31's items out
+      // of the final state: its targets are read as the cancellation left them.
+      const day = (d: string) => ({ mode: "given" as const, value: `2026-${d}` as BizPoint });
+      const w = (op: number, seen: number, value: string, src: string, ack = false): WriteOp => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen,
+        valid: { from: day("10-01"), to: { mode: "open" } },
+        fields: { f2: { value, sources: [src] } },
+        ...(ack ? { acknowledge: ["overwrite"] as const } : {}),
+      });
+      const log: LogEntry[] = [
+        w(10, 0, "1", "S1", true),
+        w(20, 10, "2", "S2", true),
+        w(30, 10, "3", "S4"),
+        { kind: "deletion", op: 40, id: "pi_40", sources: ["S4"] },
+        w(50, 40, "5", "S5"),
+        { kind: "cancel", op: 60, id: "pi_40" },
+      ];
+      const kept = evaluateLog(schema, log).steps.at(-1)?.keptSuperseded;
+      expect(kept).toEqual([31]);
+      for (const after of [
+        [{ kind: "deletion", op: 90, id: "pi_90", sources: ["S4"] }],
+        [
+          { kind: "deletion", op: 90, id: "pi_90", sources: ["S4"] },
+          { kind: "execute", op: 91, id: "pi_90" },
+        ],
+      ] as LogEntry[][]) {
+        const l = [...log, ...after];
+        const run = evaluateLog(schema, l);
+        expect(keptWithoutCause(l, run, 30)).toBeUndefined();
+        // f2 is the required field: where the row is there depends on it, so the whole state.
+        expect(keptUnits(schema, run, 30)).toBe("all");
+      }
     },
   );
 
