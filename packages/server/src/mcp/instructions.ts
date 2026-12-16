@@ -97,6 +97,7 @@ export function instructionsHead(
   const before = of([I.opening, I.glossary]);
   const rules = of([...I.rules, ...I.more]);
   const boards = of([I.boards]);
+  const boardsShort = of([I.boardsShort]);
   const entries = I.routing.entries.filter((e) => shown(e, tools)).length;
   // The routing table as the contract package writes it (06-cli §3.4 item 3), its first k entries.
   const routing = (k: number) => {
@@ -105,11 +106,14 @@ export function instructionsHead(
   };
   const size = (ls: readonly string[]) => length(ls.join("\n")) + 1;
   const fits = (ls: readonly string[]) => size(ls) <= INSTRUCTIONS_MAX - listAtLeast;
-  let k = entries;
-  while (k > 0 && !fits([...before, ...routing(k), ...rules, ...boards])) k--;
-  // With no routing table it still does not fit: Live boards goes, never a rule (05 §9).
-  const after = k === 0 && !fits([...before, ...rules, ...boards]) ? rules : [...rules, ...boards];
-  return [...before, ...routing(k), ...after];
+  // The routing table cut first; with none of it, Live boards in its short line, then left out,
+  // the routing table tried again each time; never a rule (05 §9).
+  for (const after of [[...rules, ...boards], [...rules, ...boardsShort], rules]) {
+    let k = entries;
+    while (k > 0 && !fits([...before, ...routing(k), ...after])) k--;
+    if (fits([...before, ...routing(k), ...after])) return [...before, ...routing(k), ...after];
+  }
+  return [...before, ...rules];
 }
 
 /** The whole of `instructions` for a credential with these tools and slots. */

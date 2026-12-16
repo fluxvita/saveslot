@@ -37,6 +37,7 @@ const TEXTS: [string, Text][] = [
     ...INSTRUCTIONS.rules,
     ...INSTRUCTIONS.more,
     INSTRUCTIONS.boards,
+    INSTRUCTIONS.boardsShort,
   ].map((l, k) => [`INSTRUCTIONS[${k}]`, l] as [string, Text]),
 ];
 

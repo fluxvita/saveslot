@@ -220,6 +220,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
   it("Live boards with the Artifact tools, left out only when with no routing table it would not fit (05 §9)", () => {
     const BOARDS = "A board that updates with the data:";
     const dropped: string[] = [];
+    const short: string[] = [];
     for (const { label, listed } of scopeCombinations()) {
       for (const scoped of [false, true]) {
         const head = instructionsHead(listed, { scoped });
@@ -231,6 +232,9 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         }
         if (has) continue;
         dropped.push(at);
+        // In its short line where that fits (05 §9).
+        if (head.some((l) => l.startsWith("Boards: artifact_blocks → artifact_create.")))
+          short.push(at);
         // Only after the whole routing table is gone, and only because it would not fit.
         expect(
           head.some((l) => l.startsWith("Tools:")),
@@ -250,6 +254,10 @@ describe("instructions: the text of each kind of credential (golden)", () => {
       "saveslot.read+saveslot.write+saveslot.schema+saveslot.delete+saveslot.artifact (linked) scoped=false",
     );
     for (const d of dropped) expect(d).toMatch(/saveslot\.delete\+saveslot\.artifact \(linked\)/);
+    // The hosted default (every scope, a provider of linked tables, every slot) keeps the short line.
+    expect(short).toContain(
+      "saveslot.read+saveslot.write+saveslot.schema+saveslot.delete+saveslot.artifact (linked) scoped=false",
+    );
   });
 
   it("no rule is dropped: each credential has R1, R3, R7 and R8, and one that can write R2, R4, R5 and R6 (05 §9)", () => {

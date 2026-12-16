@@ -960,6 +960,13 @@ export const INSTRUCTIONS = {
       needs: ["artifact_blocks", "artifact_create"],
     },
   ],
+  /** Live boards in one short line, where the paragraph does not fit even with no routing table. */
+  boardsShort: [
+    {
+      text: "Boards: artifact_blocks → artifact_create.",
+      needs: ["artifact_blocks", "artifact_create"],
+    },
+  ],
   /** The line before the slot list (05 §9 «The slot list» 1). */
   slotsLead: "This user's slots (names only, not descriptions; see their tables with slot_list):",
   /** In place of the list when the credential sees no slot (05 §9 «The slot list» 4). */

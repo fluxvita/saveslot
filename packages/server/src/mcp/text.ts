@@ -549,7 +549,9 @@ function blockText(b: Block | undefined): Read {
   }
   const note =
     n > 0
-      ? ` [${n} strings show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP]`
+      ? n === 1
+        ? ` [1 string shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP]`
+        : ` [${n} strings show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP]`
       : "";
   return { kind: "block", text, note };
 }

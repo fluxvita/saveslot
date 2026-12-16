@@ -3350,9 +3350,13 @@ function artifactCatalog(r: R): Line[] {
     ] as const) {
       if (b[k] === undefined) continue;
       const text = JSON.stringify(b[k]);
-      const mine = own !== undefined && JSON.stringify(own[k]) === text;
+      // Outside the boundary only as the catalog's own text: the allowed set is built from the
+      // catalog's constant, not from what the result gives.
+      const ownText = own !== undefined ? JSON.stringify(own[k]) : undefined;
       out.push(
-        mine ? t`${label()} ${ownWords(text, new Set([text]))}` : [...label(), jsonBlock(b[k])],
+        ownText === text
+          ? t`${label()} ${ownWords(text, new Set([ownText]))}`
+          : [...label(), jsonBlock(b[k])],
       );
     }
   }
