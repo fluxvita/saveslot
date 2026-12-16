@@ -1295,7 +1295,7 @@ describe("a write that missed a deletion whose replay judged again a later write
 // revoke over 10-10..10-20 with B's version missed both.
 describe("a revoke that missed a deletion whose existence record a pending deletion lists", () => {
   it(
-    "refused, the deletions named",
+    "judged: the existence unit changed whole by the event whose record is listed, a candidate",
     async () => {
       const a = await w("S1 one from October", [
         { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
@@ -1355,16 +1355,12 @@ describe("a revoke that missed a deletion whose existence record a pending delet
         (x: Any) => x.ops[0],
         (x: Any) => ({ code: x.code, detail: x.detail, message: x.message }),
       );
-      expect(out).toEqual({
-        code: "internal",
-        detail: {
-          reason: "not_implemented",
-          param: "ops/0/ver",
-          deletions: [d1.deletion.id, d2.deletion.id],
-        },
-        message:
-          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
-      });
+      // D2 lists D1's record of the entity's existence: the existence unit counts as changed whole
+      // after the revoke's version (09-references-conflict-sync «Conflict criteria», the interval of
+      // L), and a revoke meets every unit: a candidate, of a conflict item.
+      expect(out.code).toBeUndefined();
+      expect(out.fields["*"].result).toBe("candidate");
+      expect(typeof out.fields["*"].item).toBe("string");
     },
     T,
   );
