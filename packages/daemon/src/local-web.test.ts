@@ -160,6 +160,9 @@ describe("POST /v1/web/open (05-surfaces §15)", () => {
     ["a scheme", "http://evil.example/"],
     ["too long", `/${"a".repeat(2048)}`],
     ["not a string", 1],
+    // Sent escaped in the JSON (JSON.stringify writes a lone surrogate as \uXXXX).
+    ["a lone high surrogate, not well-formed text", "/a\ud800"],
+    ["a lone low surrogate, not well-formed text", "/a\udc00b"],
   ])(
     "a path that is not one on the viewer origin (%s): invalid_argument, path",
     async (_, path) => {

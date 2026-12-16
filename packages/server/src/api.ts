@@ -201,6 +201,7 @@ export function webOpenPath(body: Readonly<Record<string, unknown>>): string {
   if (path === undefined) return "/";
   if (
     typeof path !== "string" ||
+    !path.isWellFormed() ||
     path.length > 2048 ||
     !path.startsWith("/") ||
     path.startsWith("//") ||
