@@ -34,6 +34,7 @@ import type {
 import { canonicalize, isId } from "@fluxvita/saveslot-contract-core";
 import { instantText, parseDateTime, validDate } from "../shared/times.ts";
 import { dateInZone, nextDay, startOfDay } from "../time/zone.ts";
+import { binaryPayload } from "./binary.ts";
 import { echoName, echoPath, fold, nearest, qualifiedTable, splitTableName } from "./names.ts";
 import { isJsonNumber } from "./number.ts";
 import { get, has, isDenseArray, isObj, keysOf, type Obj } from "./own.ts";
@@ -175,6 +176,7 @@ const VER = /^v([1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 export function segmentsAt(
   v: unknown,
   base: string,
+  binary?: string[],
 ): { readonly segments: EvidenceSegment[]; readonly bytes: number } {
   if (v === undefined) return { segments: [], bytes: 0 };
   if (!isDenseArray(v)) return invalid("malformed", base);
@@ -244,6 +246,7 @@ export function segmentsAt(
           invalid("malformed", `${at}/${key}`);
       const t = text("text", true) as string;
       sized(t, "text");
+      if (binary !== undefined && binaryPayload(t)) binary.push(`${at}/text`);
       return { kind, text: t, ...common() };
     }
     if (kind === "file_ref") {
@@ -269,6 +272,8 @@ export function segmentsAt(
       const origin = text("origin", false, FILE_REF_CHARS.origin);
       const excerpt = text("excerpt", false);
       sized(excerpt, "excerpt");
+      if (binary !== undefined && excerpt !== undefined && binaryPayload(excerpt))
+        binary.push(`${at}/excerpt`);
       return {
         kind,
         name,
@@ -592,9 +597,11 @@ function normalize(input: NormalizeWriteInput): NormalizeWriteResult {
     )
       invalid("malformed", "sv");
   }
-  const top = segmentsAt(get(params, "evidence"), "evidence");
+  // Evidence holding a file encoded as base64: a detail of the validation_failed, at its path.
+  const binary: string[] = [];
+  const top = segmentsAt(get(params, "evidence"), "evidence", binary);
   const segments = top.segments;
-  const evidenceBytes = { n: top.bytes };
+  const evidenceBytes = { n: top.bytes, binary };
   if (!has(params, "ops")) invalid("missing", "ops");
   const rawOps = get(params, "ops");
   if (!isDenseArray(rawOps) || rawOps.length === 0) return invalid("malformed", "ops");
@@ -641,7 +648,11 @@ function normalize(input: NormalizeWriteInput): NormalizeWriteResult {
   }
 
   // Second pass: values.
-  const details: WriteValidationDetail[] = [];
+  const details: WriteValidationDetail[] = binary.map((path) => ({
+    ...(path.startsWith("ops/") ? { op: Number(path.split("/")[1]) } : {}),
+    path,
+    code: "binary_payload",
+  }));
   const ops = pending.map((p): NormalizedOp => {
     // The temporary names an earlier op declared: the only ones a value of this op may name.
     const before = new Set([...names].filter(([, j]) => j < p.index).map(([n]) => n));
@@ -863,7 +874,7 @@ function readOp(
   segmentCount: number,
   zone: string,
   warnings: WriteWarning[],
-  evidenceBytes: { n: number },
+  evidenceBytes: { n: number; binary: string[] },
   since: ChangedFields | undefined,
   names: Map<string, number>,
 ): PendingOp {
@@ -1094,7 +1105,7 @@ function readOp(
   // The op's own segments (04-contract §3): only this op's. Empty: as if not given.
   let ownEvidence: EvidenceSegment[] | undefined;
   if (has(o, "evidence")) {
-    const own = segmentsAt(get(o, "evidence"), `${at}/evidence`);
+    const own = segmentsAt(get(o, "evidence"), `${at}/evidence`, evidenceBytes.binary);
     if (own.segments.length > 0) ownEvidence = own.segments;
     evidenceBytes.n += own.bytes;
   }

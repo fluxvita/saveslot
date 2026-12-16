@@ -318,6 +318,7 @@ export interface WriteValidationDetail {
     | "ref_not_found"
     | "ref_wrong_table"
     | "empty_row"
+    | "binary_payload"
     | "malformed";
   /** `type_mismatch`: a valid value of the field's type, as `set` takes it (not the one given). */
   readonly example?: ExampleValue;
