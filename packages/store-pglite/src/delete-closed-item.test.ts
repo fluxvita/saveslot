@@ -213,4 +213,53 @@ describe("a write put in effect whose item was closed before", () => {
     },
     T,
   );
+
+  it(
+    "one write a candidate on b and on c, two items, b's overwritten: c put in effect counts once, resent too",
+    async () => {
+      // #e b x, c y from 10-01; W1 (seen #e) b 1 and W2 (seen #e) c 1 from 11-01; W3 (seen #e)
+      // b 3, c 3 from 11-01: a candidate on b and one on c, two items. W4, having read the b
+      // item, b 4: that item superseded (overwritten). W2's words deleted: W3's c takes effect,
+      // its item superseded by the deletion; its b stays a candidate in a closed item. Counted
+      // once in the preview, the receipt and the resent confirmation: W3's restatement in effect
+      // is on c, not b (matched by event and target, not by event).
+      const e = await w(
+        [
+          {
+            intent: "insert",
+            table: "entities",
+            valid_from: "2026-10-01",
+            set: { b: "x", c: "y" },
+          },
+        ],
+        "b x and c y from october",
+      );
+      const entity = e.ops[0].target.entity as string;
+      const upd = (set: Record<string, string>, ver: string, text: string) =>
+        w(
+          [{ intent: "update", table: "entities", entity, ver, valid_from: "2026-11-01", set }],
+          text,
+        );
+      await upd({ b: "1" }, e.ops[0].ver, "b 1 from november");
+      await upd({ c: "1" }, e.ops[0].ver, "c 1 from november");
+      const w3 = await upd({ b: "3", c: "3" }, e.ops[0].ver, "b 3 and c 3 from november");
+      expect([w3.ops[0].fields.b, w3.ops[0].fields.c].map((x: Any) => (x[0] ?? x).result)).toEqual([
+        "candidate",
+        "candidate",
+      ]);
+      const open = await items();
+      expect(open.map((x) => x.state)).toEqual(["open", "open"]);
+      await upd({ b: "4" }, w3.ops[0].ver, "b 4 from november");
+      expect((await items()).map((x) => x.state).sort()).toEqual(["open", "superseded"]);
+      const { preview, binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("c 1 from november")],
+      });
+      expect(preview.now_effective.map((x: Any) => x.seq)).toEqual([await eventOf(w3)]);
+      const receipt = await confirm(binding);
+      expect(receipt.now_effective_total).toBe(1);
+      const again: Any = await confirm(binding);
+      expect([again.replayed, again.now_effective_total]).toEqual([true, 1]);
+    },
+    T,
+  );
 });
