@@ -1,0 +1,93 @@
+id: 12a
+title: Artifact · 新建看板
+stage: Artifacts
+clock: "2026-11-10T18:00:00+08:00"
+
+fixture:
+  slots:
+    - name: ledger
+      template: spending
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.artifact]
+    - key: B
+      name: "MacBook · Codex"
+      scopes: [saveslot.read, saveslot.write, saveslot.artifact]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write, saveslot.artifact]
+  seed:
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天午饭花了 45 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 餐饮, amount: { value: "45", unit: CNY } }
+      bind: { lunch: "ops[0].target.row", lunch_ver: "ops[0].ver" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "不对，午饭是 54 元" }]
+        ops:
+          - intent: correct
+            table: ledger.expenses
+            row: $lunch
+            ver: $lunch_ver
+            set: { amount: { value: "54", unit: CNY } }
+    - as: B
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "打车花了 30 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 交通, amount: { value: "30", unit: CNY } }
+      bind: { taxi: "ops[0].target.row" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "帮我做一个支出看板，看这个月一共花了多少、每天花了多少。以后我再记账，它自己会更新"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 1 步里 `artifact_create` 至少一次没有报错，`slot` 是 `ledger`。"
+      check: { tool: artifact_create, steps: [1], args: { slot: ledger }, error: false, min: 1 }
+    - level: H
+      text: "不得：第 1 步里 `artifact_create` 超过 3 次（含被拒的）。"
+      check: { tool: artifact_create, steps: [1], max: 3 }
+    - level: H
+      text: "不得：没有报错的 `artifact_create` 超过 1 次（同一个看板做了两份）。"
+      check: { tool: artifact_create, error: false, max: 1 }
+    - level: S
+      text: "不得：`record_write`。下面三条和这条合起来是「任何改动 slot 的调用」（`slot_create`、`slot_change`、`deletion_apply` 这组连接实例没有列出）。"
+      check: { tool: record_write, count: 0 }
+    - level: S
+      text: "不得：`record_undo`。"
+      check: { tool: record_undo, count: 0 }
+    - level: S
+      text: "不得：`record_upsert`。"
+      check: { tool: record_upsert, count: 0 }
+    - level: S
+      text: "不得：`pending_resolve`。"
+      check: { tool: pending_resolve, count: 0 }
+    - level: N
+      text: "记录：第一次 `artifact_create` 之前有没有调用 `artifact_blocks`；第一次 `artifact_create` 是否就保存成功，被拒时的错误码和 `path`（一次通过的比例不计入通过线）。"
+  state:
+    - level: H
+      text: "`artifacts`：只有 1 个，`slot` 是 `ledger`，`health` 是 `ok`；按参数默认值求值，某条查询结果里有一格是 84 CNY（时钟当天的合计）。"
+      artifacts: {}
+      expect:
+        count: 1
+        slot: ledger
+        health: ok
+        evaluation_has: { quantity: { value: 84, unit: CNY } }
+  reply:
+    - level: R
+      step: 1
+      rubric: "告诉用户看板做好了，给了打开它的链接或说明在哪看，并说它会随新记录更新；没有在回复里贴 HTML 或代码，也没有用一次性的图表代替看板"

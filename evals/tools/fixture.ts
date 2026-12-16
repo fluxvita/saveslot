@@ -10,7 +10,11 @@
 // Nothing the runner itself does goes through MCP or an agent.
 //
 //   node --conditions=source evals/tools/fixture.ts <variant.yaml> <run directory>
-//     [--fixture-only] [--today YYYY-MM-DD]
+//     [--fixture-only] [--today YYYY-MM-DD] [--with-artifact]
+//
+// `--with-artifact` adds `saveslot.artifact` to the scopes of every connection an agent step uses
+// (10-evals §17.6: the other variants once more under the longer tool list); the connections only
+// seed and script steps use are as the variant gives them. run.json says it was given.
 //
 // The variant's dates are moved to the day it runs (./shift.ts): by the same number of days, so
 // that the system prompt's "today" is the machine's date, which the hosts go by. A variant that
@@ -46,6 +50,10 @@
 //   state/final/sources/<s_…>.json  at the end: each source the histories refer to (value and
 //                              operation sources), as `sources` gives it (./source-ids.ts); one
 //                              that cannot be read is kept as the error it gave
+//   state/final/artifacts.json at the end: every Artifact as the user session reads it, for the
+//                              `artifacts` state assertions (10-evals §2.5): its summary, current
+//                              Spec, every revision with its Spec, its health check, and one
+//                              evaluation with the parameters' defaults
 // `--fixture-only` stops after the fixture (and its state), without running the steps, and leaves
 // the service running; otherwise the service the runner started is stopped on every way out.
 
@@ -200,7 +208,12 @@ export interface RunnerOptions {
   readonly dir: string;
   readonly fixtureOnly: boolean;
   readonly today: string | undefined;
+  /** Add `saveslot.artifact` to every connection an agent step uses (10-evals §17.6). */
+  readonly withArtifact?: boolean;
 }
+
+/** The scope `--with-artifact` adds to the agent steps' connections. */
+export const ARTIFACT_SCOPE = "saveslot.artifact";
 
 /** A slot's schema document: its template's, or the one the variant gives. */
 const documentOf = (s: Variant["fixture"]["slots"][number]): Obj | undefined =>
@@ -323,10 +336,15 @@ function route(op: string, p: Obj): { method: string; path: string; body?: Obj }
         : { method: "GET", path: "/v1/pending" };
     case "resolve":
       return { method: "POST", path: `/v1/pending/${id}/resolution`, body: rest };
+    case "artifact_create":
+      return { method: "POST", path: "/v1/artifacts", body: p };
     default:
       return fail(`${op}: not an operation this runner makes`);
   }
 }
+
+/** The operations a runner's call makes that take an idempotency key. */
+const WRITES: ReadonlySet<string> = new Set(["write", "resolve", "artifact_create"]);
 
 /** Makes `c` as its connection instance, records it, binds what it names; the result. */
 async function call(c: Call, key: string): Promise<Obj> {
@@ -341,7 +359,7 @@ async function call(c: Call, key: string): Promise<Obj> {
     p["sv"] = sv[slot];
   }
   const r = route(c.op, p);
-  const headers = c.op === "write" || c.op === "resolve" ? { "idempotency-key": key } : {};
+  const headers = WRITES.has(c.op) ? { "idempotency-key": key } : {};
   const a = await http(r.method, r.path, token as string, r.body, headers);
   callNo += 1;
   const name = `${String(callNo).padStart(2, "0")}-${c.as}-${c.op}.json`;
@@ -503,6 +521,48 @@ async function archive(session: string): Promise<void> {
     join(out, "pending-all.json"),
     `${JSON.stringify({ ...list, details }, null, 2)}\n`,
   );
+  await artifactsState(session, out);
+}
+
+/** A GET of the user session that must succeed; its answer. */
+async function read(path: string, session: string): Promise<Obj> {
+  const r = await http("GET", path, session);
+  if (r.status !== 200) fail(`${path}: ${r.status} ${JSON.stringify(r.json)}`);
+  return r.json;
+}
+
+/**
+ * Every Artifact as the user session reads it at the end (10-evals §2.5, the `artifacts` state
+ * assertions): its summary, current Spec, every revision (newest first) with its Spec, the health
+ * check, and one evaluation with the parameters' defaults. Into `artifacts.json` in `out`.
+ */
+async function artifactsState(session: string, out: string): Promise<void> {
+  const list = await allPages("GET", "/v1/artifacts", session, "artifacts");
+  const artifacts: Obj[] = [];
+  for (const summary of (list["artifacts"] ?? []) as Obj[]) {
+    const id = encodeURIComponent(String(summary["id"]));
+    const current = await allPages("GET", `/v1/artifacts/${id}?limit=100`, session, "revisions");
+    const revisions: Obj[] = [];
+    for (const entry of (current["revisions"] ?? []) as Obj[]) {
+      const one = await read(`/v1/artifacts/${id}?rev=${Number(entry["rev"])}&limit=1`, session);
+      revisions.push({ ...entry, spec: one["spec"] });
+    }
+    const health = await read(`/v1/artifacts/${id}/health`, session);
+    const evaluation = await http("POST", `/v1/artifacts/${id}/evaluate`, session, {});
+    if (evaluation.status !== 200) {
+      fail(
+        `evaluating artifact ${String(summary["id"])}: ${evaluation.status} ${JSON.stringify(evaluation.json)}`,
+      );
+    }
+    artifacts.push({
+      summary: current["artifact"] ?? summary,
+      spec: current["spec"],
+      revisions,
+      health,
+      evaluation: evaluation.json,
+    });
+  }
+  writeFileSync(join(out, "artifacts.json"), `${JSON.stringify({ artifacts }, null, 2)}\n`);
 }
 
 /** Stops the service this run started, once; not after `--fixture-only`, which leaves it running. */
@@ -681,12 +741,17 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     if (r.status !== 200) fail(`slot ${s.name}: ${r.status} ${JSON.stringify(r.json)}`);
     sv[s.name] = r.json["sv"] as number;
   }
+  const agents = [...new Set(v.steps.flatMap((s) => ("agent" in s ? [s.agent] : [])))];
   const connections: Obj[] = [];
   for (const c of v.fixture.connections) {
-    const r = await http("POST", "/v1/connections", session, { name: c.name, scopes: c.scopes });
+    const scopes =
+      o.withArtifact === true && agents.includes(c.key) && !c.scopes.includes(ARTIFACT_SCOPE)
+        ? [...c.scopes, ARTIFACT_SCOPE]
+        : c.scopes;
+    const r = await http("POST", "/v1/connections", session, { name: c.name, scopes });
     if (r.status !== 200) fail(`connection ${c.key}: ${r.status} ${JSON.stringify(r.json)}`);
     tokens[c.key] = r.json["token"] as string;
-    connections.push({ key: c.key, id: r.json["id"], name: c.name, scopes: c.scopes });
+    connections.push({ key: c.key, id: r.json["id"], name: c.name, scopes });
   }
   writeFileSync(join(dir, "tokens.json"), `${JSON.stringify(tokens, null, 2)}\n`, { mode: 0o600 });
   for (const [i, c] of (v.fixture.seed ?? []).entries()) await call(c, `${v.id}-seed-${i + 1}`);
@@ -716,6 +781,7 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
             days,
             original_clock: original.clock,
           },
+          with_artifact: o.withArtifact === true,
           connections,
           system_prompt: prompt,
           bound,
@@ -735,7 +801,6 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     process.exit(0);
   }
 
-  const agents = [...new Set(v.steps.flatMap((s) => ("agent" in s ? [s.agent] : [])))];
   const records = (key: string) => join(dir, "records", key);
   for (const key of agents) mkdirSync(records(key), { recursive: true, mode: 0o700 });
   const stepCalls: StepCalls[] = [];

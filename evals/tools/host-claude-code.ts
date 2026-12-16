@@ -7,6 +7,10 @@
 //   node --conditions=source evals/tools/host-claude-code.ts <variant.yaml> <run directory>
 //     --config main|no-text|control --claude-config-dir <dir> [--model claude-opus-5-5]
 //     [--claude <program>] [--today YYYY-MM-DD] [--step-timeout <minutes>] [--dry-run]
+//     [--with-artifact]
+//
+// --with-artifact adds `saveslot.artifact` to every agent step's connection (10-evals §17.6), so
+// the host is given the six Artifact tools too; seed and script steps' connections are unchanged.
 //
 // --dry-run installs the fixture and runs the script steps, but starts no host and makes no model
 // call: each agent step's command is written and printed instead, and each connection's MCP
@@ -577,6 +581,6 @@ if (above.length > 0) {
 }
 const env = hostEnv(process.env, layout, o.config);
 await runVariant(
-  { file: o.file, dir, fixtureOnly: false, today: o.today },
+  { file: o.file, dir, fixtureOnly: false, today: o.today, withArtifact: o.withArtifact },
   claudeHost(o, layout, env),
 ).catch((e: unknown) => fail(e instanceof Error ? (e.stack ?? e.message) : String(e)));
