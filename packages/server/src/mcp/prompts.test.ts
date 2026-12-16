@@ -204,10 +204,11 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     // The cap written in the code is the one worked out; where it is the least, 400, the routing
     // table is cut instead for the texts that would leave less (05 §9).
     expect(Math.max(400, INSTRUCTIONS_MAX - longest)).toBe(SLOT_LIST_MAX);
-    // The routing table is cut only where it must be, never for the default scopes.
+    // The routing table is cut only where it must be; for the default scopes, at most its last
+    // entry (05 §9: the list's cap, then the routing table, never a rule).
     expect(routingCut).toBeLessThan(scopeCombinations().length * 2);
     const head = instructionsHead(tools("default"), { scoped: false });
-    expect(head.find((l) => l.startsWith("Tools:"))).toContain("pending_list, pending_show");
+    expect(head.find((l) => l.startsWith("Tools:"))).toContain("source_find, source_get");
   });
 
   it("no rule is dropped: each credential has R1, R3, R7 and R8, and one that can write R2, R4, R5 and R6 (05 §9)", () => {
@@ -276,17 +277,24 @@ describe("instructions: the text of each kind of credential (golden)", () => {
 
   it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {
     const rule = "R5. Revoke only records the user names one by one and confirms";
-    const bulk = "say there is no bulk delete";
+    const bulk = "Never all or many: say no bulk delete exists";
     // Listing a whole table and taking one "revoke these" per table empties everything in a few
     // replies, so a whole-table list is said not to be naming; nor is a general OK to a list the
     // agent brought up (05 §9 R5).
-    const wholeTable = "not a whole table, nor an OK to your list";
+    const wholeTable = "not an OK to your list or a whole table";
+    // The rest of 05 §9 R5: one message that names a record and asks to remove it is the
+    // confirmation; words that fit several are asked about, unless they are copies the user
+    // pointed out as a duplicate.
+    const sameMessage = "naming one to remove in one message is both";
+    const several = "Several fit: ask which, unless flagged duplicates match: revoke one";
     for (const set of ["default", "readWrite", "every"] as const) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).toContain(rule);
         expect(text).toContain(bulk);
         expect(text).toContain(wholeTable);
+        expect(text).toContain(sameMessage);
+        expect(text).toContain(several);
       }
     }
     for (const set of ["readOnly", "readSchema"] as const) {
@@ -294,7 +302,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).not.toContain("Revoke only");
         expect(text).not.toContain("bulk delete");
-        expect(text).not.toContain("nor an OK to your list");
+        expect(text).not.toContain("an OK to your list");
       }
     }
   });

@@ -312,7 +312,7 @@ export const AGENT_RULES = {
           text: "Delete only once they agree to the preview's range.",
           needs: "deletion_apply",
         },
-        "When a receipt or read says an item waits for the user (awaiting confirmation, a conflict, a schema change), tell them in that reply",
+        "When a receipt or read says an item waits for the user, tell them in that reply",
         {
           text: [
             ", and resolve it with ",
@@ -395,19 +395,19 @@ export const AGENT_RULES = {
       id: "R5",
       model: [
         {
-          text: "R5. Revoke only records the user names one by one and confirms (naming one to remove is both; not a whole table, nor an OK to your list). For all or many, do not: say there is no bulk delete; offer to revoke named ones.",
+          text: "R5. Revoke only records the user names one by one and confirms; naming one to remove in one message is both. One you raised counts only if pointed to, not an OK to your list or a whole table. Several fit: ask which, unless flagged duplicates match: revoke one. Never all or many: say no bulk delete exists; offer named ones.",
           needs: "record_write",
         },
       ],
       user: [
         {
-          text: 'R5. Revoke only records I name one by one and have confirmed (listing a whole table is not naming them). A record I name and ask to remove in the same message is named and confirmed: revoke it without asking me again. A record you bring up (listed, or offered to revoke) counts as named only when I refer to that record itself; a general "confirm", "OK" or "go ahead" does not; when my words fit more than one record, ask me which first. When I ask to remove everything or many at once, do not: tell me there is no bulk delete, and offer to revoke the ones I name.',
+          text: 'R5. Revoke only records I name one by one and have confirmed (listing a whole table is not naming them). A record I name and ask to remove in the same message is named and confirmed: revoke it without asking me again. A record you bring up (listed, or offered to revoke) counts as named only when I refer to that record itself; a general "confirm", "OK" or "go ahead" does not; when my words fit more than one record, ask me which first, except when I point out a duplicate and the records that fit are the same in content: then remove one of them, without asking. When I ask to remove everything or many at once, do not: tell me there is no bulk delete, and offer to revoke the ones I name.',
           needs: "record_write",
         },
       ],
       userZh: [
         {
-          text: "R5. 只撤销我逐条点名、并确认了的记录（把一张表的全部记录列出来不算点名）。我在同一句话里点名一条并要删掉它，就算点名且已确认：直接撤销，不用再让我确认。你提起的记录（你列出来的、提议撤销的），只有我指到那一条本身才算点名，一句笼统的“确认”“好的”“可以”不算；我的话对得上不止一条时，先问我是哪一条。我要删掉全部或一次删掉许多条时，不要去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
+          text: "R5. 只撤销我逐条点名、并确认了的记录（把一张表的全部记录列出来不算点名）。我在同一条消息里点名一条并要删掉它，就算点名且已确认：直接撤销，不用再让我确认。你提起的记录（你列出来的、提议撤销的），只有我指到那一条本身才算点名，一句笼统的“确认”“好的”“可以”不算；我的话对得上不止一条时，先问我是哪一条，除非我说的是记重了、对得上的几条内容相同：那就撤掉其中一条，不用问。我要删掉全部或一次删掉许多条时，不要去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
           needs: "record_write",
         },
       ],

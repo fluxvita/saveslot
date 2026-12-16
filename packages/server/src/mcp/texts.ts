@@ -819,7 +819,7 @@ export const INSTRUCTIONS = {
     ],
     [
       {
-        text: "Connected sources: one fitting a slot goes in whole, in one draft; two of a kind both, under different names; ask only when unsure; submit once the user agrees (R3).",
+        text: "Connected sources: one fitting a slot goes in whole, in one draft; two of a kind both, under different names; ask only when unsure; submit per R3.",
         needs: ["channel_list", "slot_change"],
         range: "all",
       },
