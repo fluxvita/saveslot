@@ -2380,6 +2380,7 @@ type ValidationDetailCode =
   | "type_mismatch" | "unit_missing" | "unit_unknown" | "unit_dimension" | "out_of_range"
   | "enum_value" | "required_missing" | "required_in_gap" | "ref_not_found" | "ref_wrong_table"
   | "malformed"                     // the decimal original text does not conform to JSON number syntax (04-contract section 1 "The encoding of values")
+  | "binary_payload"                // a text field's value or an evidence segment (path at it) is a file encoded as base64 (04-contract sections 1 and 3)
   | "empty_row"                     // an insert on an event table or a timeless table gave no field a non-empty value: a clearing cannot hold up a row by itself, and this row will not exist (carries op and table)
   // schema compilation
   | "reserved_name" | "duplicate_name" | "description_missing" | "unknown_type"
@@ -2454,7 +2455,7 @@ Which operations return which error codes:
 | `deletion_preview` | `not_found`, `handle_expired`, `preview_outdated`, `too_large` (`result_budget`) |
 | `pending` | `not_found` (including `slot`), `handle_expired`, `too_large` (`result_budget`) |
 | `write` | `unknown_table`, `unknown_field`, `not_found` (including the row a premise points to), `revoked`, `derived_readonly`, `validation_failed`, `read_first`, `schema_incompatible`, `too_large` (including `premise_entries`, `premise_fan_in`), `partially_shown` |
-| `resolve` | `not_found`, `item_closed`, `confirmation_mismatch`, `read_first`, `insufficient_scope` (`required_scope: "user_session"`: a decision only for a user session under the slot policy `undo_revoke_others`, contract §6), `draft_outdated` (`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`: the `confirm` of a `schema_change`), and those the triggered write may return |
+| `resolve` | `validation_failed` (`binary_payload`: an evidence segment holds a file encoded as base64, contract §3), `not_found`, `item_closed`, `confirmation_mismatch`, `read_first`, `insufficient_scope` (`required_scope: "user_session"`: a decision only for a user session under the slot policy `undo_revoke_others`, contract §6), `draft_outdated` (`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`: the `confirm` of a `schema_change`), and those the triggered write may return |
 | `schema_draft` | `validation_failed`, `draft_outdated`, `field_unmatched`, `too_large` |
 | `delete` | `handle_expired`, `preview_outdated` |
 | `connections.*` | `not_found` (including a slot in the `slots` of `connections.issue` or `connections.update` that does not exist: `slot`); `connections.update`: `invalid_argument` (`mutually_exclusive`, `missing`, `empty_slots`, `connection_inactive`, `duplicate_name`) |

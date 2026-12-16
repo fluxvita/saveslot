@@ -317,4 +317,6 @@ What to know when upgrading from an earlier version is in the guide, [`../guide/
 
 The items judged "later" in section 3 (extraction jobs, deleting evidence, privacy deletion by row, and so on) are not in the first version, and so not in this version either.
 
+**Writes refused from this version on**: a write whose `text` field value or evidence segment is a file encoded as base64 (the criteria in [`04-contract.md`](04-contract.md) section 1) is refused as a whole with `validation_failed` (`binary_payload`), and nothing is applied; earlier versions accepted such writes. A file goes as a `file_ref` evidence segment.
+
 **Effect on existing promises**: what the specification and the guide say of privacy deletion (the preview and the confirmation, cancelling within the grace period, physical deletion at expiry, restoring a backup does not bring deleted content back) holds in this version, within what the paragraphs above refuse and what the table above does not provide yet; restoring a backup in local mode has no restore flow yet. A switch that rebuilds a table is built in one write transaction, during which reads of this tenant in the same process wait, so K6's "reads do not stop" holds in this version only for switches that rebuild no table (architecture §3 "Invariants with a narrower scope in the first version").
