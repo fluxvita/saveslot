@@ -17,7 +17,7 @@
 // tools, status, milliseconds. Never a header, a parameter, a request body or a result.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { SEGMENT_KEYS } from "@fluxvita/saveslot-contract";
+import { MAX_JSON_DEPTH, nestsDeeperThan, SEGMENT_KEYS } from "@fluxvita/saveslot-contract";
 import {
   type CallEffect,
   type CallEnd,
@@ -541,6 +541,20 @@ export function handleMcp(
       releaseWithResponse(resolved, res);
       const who = resolved.principal;
       const bytes = req.method === "POST" ? await readBytes(req) : undefined;
+      // A body past the nesting limit: refused before it is parsed, as one that is not JSON is
+      // answered, with a JSON-RPC error (05-surfaces §3, §13).
+      if (bytes !== undefined && nestsDeeperThan(bytes.toString("utf8"), MAX_JSON_DEPTH)) {
+        send(req, res, 400, {
+          jsonrpc: "2.0",
+          id: null,
+          error: {
+            code: -32600,
+            message: `the request nests deeper than ${MAX_JSON_DEPTH} levels of objects and arrays`,
+          },
+        });
+        finish(400);
+        return;
+      }
       let parsed: unknown;
       if (bytes !== undefined) {
         try {
