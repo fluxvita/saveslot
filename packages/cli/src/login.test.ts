@@ -259,8 +259,10 @@ describe("signIn in a browser", () => {
     expect(asked.searchParams.get("client_id")).toBe("saveslot-cli");
     expect(asked.searchParams.get("resource")).toBe(s.origin);
     expect(asked.searchParams.get("redirect_uri")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
-    // The address is printed as well as opened.
+    // The address is printed as well as opened, saying the browser was opened already.
     expect(c.said()).toContain(asked.href);
+    expect(c.said()).toContain(TEXTS.loginOpened);
+    expect(c.said()).not.toContain(TEXTS.loginOpen);
     await b.settled();
     expect(b.pages).toEqual([{ status: 200, body: `${TEXTS.loginPageDone}\n` }]);
   });
