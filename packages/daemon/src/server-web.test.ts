@@ -87,6 +87,9 @@ interface Reply {
 /** The host a browser names for each origin: `/web/…` and the viewer's files on the viewer's. */
 const SERVICE_HOST = new URL(PUBLIC).host;
 const VIEWER_HOST = new URL(VIEWER).host;
+/** Hosts that serve only the token API (01-origins §1), one with a port. */
+const ALIAS = "app.saveslot.example";
+const ALIAS_PORTED = "app2.saveslot.example:8443";
 
 function send(
   s: RunningServer,
@@ -243,6 +246,7 @@ describe("the web viewer's routes, server mode", () => {
     const t = tenants();
     const cfg = config({
       web: { origin: VIEWER, helpUrl: "https://help.saveslot.example/viewer" },
+      apiAliases: [ALIAS, ALIAS_PORTED],
       allowedOrigins: ["https://console.saveslot.example"],
       callRecords: true,
       rateLimit: { perMinute: 600, burst: 600 },
@@ -620,6 +624,82 @@ describe("the web viewer's routes, server mode", () => {
   );
 
   it(
+    "an alias host (01-origins §1): the token API only; every page, /mcp and /web/… 421; the probes as anywhere",
+    async () => {
+      const w = await signedIn();
+      for (const host of [ALIAS, ALIAS_PORTED]) {
+        // Served: /v1/…, the token endpoint and revocation, as on the service origin.
+        const v1 = await send(s, {
+          path: "/v1/slots",
+          host,
+          headers: { authorization: `Bearer ${session}` },
+        });
+        expect(v1.status, host).toBe(200);
+        for (const path of ["/oauth/token", "/oauth/revoke"]) {
+          const r = await send(s, {
+            method: "POST",
+            path,
+            host,
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: "",
+          });
+          expect(r.status, `${host}${path}`).not.toBe(421);
+          expect(r.status, `${host}${path}`).toBe(400);
+        }
+        // Refused: what relies on the service origin's cookies or renders a page, /mcp, /web/….
+        for (const path of [
+          "/oauth/authorize",
+          "/oauth/device/verify",
+          `/oauth/web?code_challenge=${pkce().challenge}`,
+          "/account/login",
+          "/account/logout",
+          "/.well-known/oauth-authorization-server",
+          "/mcp",
+          "/web/session",
+          "/",
+        ]) {
+          const r = await send(s, { path, host, headers: { cookie: w.login.cookie } });
+          expect([r.status, r.body], `${host}${path}`).toEqual([421, "Misdirected Request\n"]);
+        }
+        const mcp = await send(s, {
+          method: "POST",
+          path: "/mcp",
+          host,
+          headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+          body: "{}",
+        });
+        expect(mcp.status, host).toBe(421);
+        for (const path of ["/health", "/ready"])
+          expect((await send(s, { path, host })).status, `${host}${path}`).toBe(200);
+      }
+      // The alias's host on another port, or with a trailing dot, is not the alias.
+      for (const host of [`${ALIAS}:8443`, `${ALIAS}.`, "app2.saveslot.example"])
+        expect(
+          (
+            await send(s, {
+              path: "/v1/slots",
+              host,
+              headers: { authorization: `Bearer ${session}` },
+            })
+          ).status,
+          host,
+        ).toBe(421);
+      // A listed origin's preflight is answered on an alias as on the service origin.
+      const preflight = await send(s, {
+        method: "OPTIONS",
+        path: "/v1/slots",
+        host: ALIAS,
+        headers: {
+          origin: "https://console.saveslot.example",
+          "access-control-request-method": "GET",
+        },
+      });
+      expect(preflight.status).toBe(204);
+    },
+    T,
+  );
+
+  it(
     "two origins by Host as the request names it: the viewer's files and /web/… on one, the service on the other, 421 for neither; X-Forwarded-Host never read",
     async () => {
       const w = await signedIn();
@@ -835,6 +915,7 @@ describe("the web viewer's routes, server mode", () => {
       const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
       expect(items["web"]).toBe(sha(["on", VIEWER]));
       expect(items["web_help_url"]).toBe(sha("https://help.saveslot.example/viewer"));
+      expect(items["api_aliases"]).toBe(sha([ALIAS, ALIAS_PORTED].sort()));
       expect(items["artifact_url"]).toBe(sha(null));
     },
     T,
@@ -993,7 +1074,11 @@ describe("the web viewer off", () => {
       await initOAuthTables(store);
       await initLocalAccounts(store);
       // Its own Artifact address: the deployment's front end, the viewer off.
-      const cfg = config({ artifactUrl: "https://app.saveslot.example/a/{id}" });
+      // And alias hosts, which have no effect with the viewer off (01-origins §1).
+      const cfg = config({
+        artifactUrl: "https://app.saveslot.example/a/{id}",
+        apiAliases: [ALIAS],
+      });
       await CursorKeys.createFile(cfg.handleKeyFile);
       const s = tmp.track(
         "a server",
@@ -1012,8 +1097,10 @@ describe("the web viewer off", () => {
       );
       try {
         // Off, as before: Host is not looked at, never 421, and /web/… is 404 on any host.
-        for (const host of [SERVICE_HOST, VIEWER_HOST, "elsewhere.example"]) {
+        for (const host of [SERVICE_HOST, VIEWER_HOST, ALIAS, "elsewhere.example"]) {
           expect((await send(s, { path: "/web/session", host })).status, host).toBe(404);
+          // A page an alias refuses with the viewer on: served as before.
+          expect((await send(s, { path: "/oauth/authorize", host })).status, host).not.toBe(421);
           expect((await send(s, { path: "/health", host })).status, host).toBe(200);
           expect((await send(s, { path: "/v1/slots", host })).status, host).toBe(401);
         }

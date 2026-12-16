@@ -524,6 +524,44 @@ describe("the server mode's configuration", () => {
     expect(readServerConfig({ ...GOOD, SAVESLOT_PUBLIC_URL: url }).publicUrl).toBe(url);
   });
 
+  it("SAVESLOT_API_ALIASES (01-origins §1): host names with optional ports, normalised; none twice, none the service's or the viewer's host; checked with the viewer off", () => {
+    const VIEW = { SAVESLOT_WEB: "on", SAVESLOT_WEB_ORIGIN: "https://view.example.com" };
+    expect(readServerConfig(GOOD).apiAliases).toBeUndefined();
+    expect(
+      readServerConfig({
+        ...GOOD,
+        ...VIEW,
+        SAVESLOT_API_ALIASES: "App.Example.com, app.example.com:8443,app2.example.com:443",
+      }).apiAliases,
+    ).toEqual(["app.example.com", "app.example.com:8443", "app2.example.com"]);
+    const bad = (value: string, what: string, more: Record<string, string> = VIEW) =>
+      expect(problems({ ...GOOD, ...more, SAVESLOT_API_ALIASES: value }), value).toEqual([
+        { kind: "malformed", variable: "SAVESLOT_API_ALIASES", what },
+      ]);
+    const FORM = "not a comma-separated list of host names, each optionally with :port";
+    for (const v of [
+      "https://app.example.com",
+      "app.example.com/kernel",
+      "user@app.example.com",
+      "app.example.com,",
+      "app example.com",
+      "app.example.com:99999",
+    ])
+      bad(v, FORM);
+    bad("app.example.com,APP.example.com", "an entry appears twice");
+    bad("app.example.com,app.example.com.", "an entry appears twice");
+    bad("app.example.com:443,app.example.com", "an entry appears twice");
+    bad("saveslot.example.com:8443", "an entry is SAVESLOT_PUBLIC_URL's host");
+    bad("saveslot.example.com.", "an entry is SAVESLOT_PUBLIC_URL's host");
+    bad("view.example.com", "an entry is SAVESLOT_WEB_ORIGIN's host");
+    // The viewer off: still checked for form and against the service's host, with no effect.
+    bad("app.example.com/kernel", FORM, {});
+    bad("saveslot.example.com", "an entry is SAVESLOT_PUBLIC_URL's host", {});
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_API_ALIASES: "view.example.com" }).apiAliases,
+    ).toEqual(["view.example.com"]);
+  });
+
   it("the web viewer: off by default, with nothing of it read; on, its origin required, on a host of its own", () => {
     const off = readServerConfig({ ...GOOD, SAVESLOT_WEB_ORIGIN: "not an origin" });
     expect(off.web).toBeUndefined();

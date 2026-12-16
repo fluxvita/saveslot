@@ -26,6 +26,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_ALLOWED_ORIGINS",
   "SAVESLOT_WEB",
   "SAVESLOT_WEB_ORIGIN",
+  "SAVESLOT_API_ALIASES",
   "SAVESLOT_ARTIFACT_URL",
   "SAVESLOT_WEB_HELP_URL",
   "SAVESLOT_RATE_LIMIT",
@@ -91,6 +92,14 @@ export interface ServerConfig {
    * (`SAVESLOT_WEB_HELP_URL`) when given. Absent: off, and `Host` is not looked at.
    */
   readonly web?: { readonly origin: string; readonly helpUrl?: string };
+  /**
+   * Hosts that serve only the token API, for a same-origin proxy in front of the service
+   * (`SAVESLOT_API_ALIASES`; 13-web-viewer/01-origins §1): each a host as a `Host` header names
+   * it, normalised (lower case, the public scheme's default port left out). With the viewer on, a
+   * request on one is served on `/v1/…`, `/oauth/token` and `/oauth/revoke` only. Checked with the
+   * viewer off as well, with no effect then.
+   */
+  readonly apiAliases?: readonly string[];
   /**
    * An Artifact's viewing address, `{id}` in it replaced by the Artifact's ID
    * (`SAVESLOT_ARTIFACT_URL`; 13-web-viewer/01-origins §2). Absent: the viewer origin's
@@ -521,6 +530,34 @@ export function readServerConfig(
         return o;
       })
     : undefined;
+  // Hosts that serve only the token API (01-origins §1): bare hosts, optionally with a port, none
+  // twice, none the service's host or, with the viewer on, the viewer's (names compared with a
+  // trailing dot taken off, as the viewer origin's check above). Checked with the viewer off too.
+  const aliases = take("SAVESLOT_API_ALIASES", false, (s) => {
+    const scheme = pub !== undefined ? new URL(pub).protocol : "https:";
+    const name = (h: string) => new URL(`${scheme}//${h}`).hostname.replace(/\.$/, "");
+    const out: string[] = [];
+    for (const raw of s.split(",").map((x) => x.trim())) {
+      let host: string;
+      try {
+        if (raw === "" || /[/\\@?#\s]/.test(raw)) throw new Error();
+        const u = new URL(`${scheme}//${raw}`);
+        if (u.username !== "" || u.password !== "") throw new Error();
+        host = u.host;
+      } catch {
+        throw new Bad("not a comma-separated list of host names, each optionally with :port");
+      }
+      // One host however written: a trailing dot is the same name to DNS, on the same port.
+      const key = (h: string) => `${name(h)}:${new URL(`${scheme}//${h}`).port}`;
+      if (out.some((h) => key(h) === key(host))) throw new Bad("an entry appears twice");
+      if (pub !== undefined && name(host) === name(new URL(pub).host))
+        throw new Bad("an entry is SAVESLOT_PUBLIC_URL's host");
+      if (webOrigin !== undefined && name(host) === name(new URL(webOrigin).host))
+        throw new Bad("an entry is SAVESLOT_WEB_ORIGIN's host");
+      out.push(host);
+    }
+    return out;
+  });
   const artifactLink = take("SAVESLOT_ARTIFACT_URL", false, artifactUrl);
   const helpUrl = take("SAVESLOT_WEB_HELP_URL", false, pageUrl);
   const perMinute = take("SAVESLOT_RATE_LIMIT", false, (s) => count(s, 0)) ?? 0;
@@ -617,6 +654,7 @@ export function readServerConfig(
     ...(webOrigin !== undefined
       ? { web: { origin: webOrigin, ...(helpUrl !== undefined ? { helpUrl } : {}) } }
       : {}),
+    ...(aliases !== undefined && aliases.length > 0 ? { apiAliases: aliases } : {}),
     ...(artifactLink !== undefined ? { artifactUrl: artifactLink } : {}),
     // The burst means nothing while the limit is off (06-cli §4.1).
     ...(perMinute > 0 ? { rateLimit: { perMinute, burst: burst ?? perMinute } } : {}),

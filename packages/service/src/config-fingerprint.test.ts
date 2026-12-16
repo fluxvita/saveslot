@@ -51,6 +51,7 @@ describe("the fingerprint of a process's settings", () => {
       [{ ...BASE, cell: { by: "system_identifier", value: "7712000000000000002" } }, "cell"],
       [{ ...BASE, appRole: "saveslot_app_staging" }, "app_role"],
       [{ ...BASE, webOrigin: "https://view.example.com" }, "web"],
+      [{ ...BASE, apiAliases: ["app.example.com"] }, "api_aliases"],
       [{ ...BASE, artifactUrl: "https://app.example.com/a/{id}" }, "artifact_url"],
       [{ ...BASE, webHelpUrl: "https://help.example.com/" }, "web_help_url"],
     ];
@@ -110,7 +111,7 @@ describe("the fingerprint of a process's settings", () => {
 
   it("a record made before the web viewer's settings: read as the viewer off and neither address set", () => {
     const here = fingerprintOf(BASE);
-    const { web: _w, artifact_url: _a, web_help_url: _h, ...older } = here.items;
+    const { web: _w, api_aliases: _l, artifact_url: _a, web_help_url: _h, ...older } = here.items;
     const read = parseFingerprint(JSON.stringify({ v: 1, items: older }));
     expect(read).toEqual(here);
     const on = fingerprintOf({ ...BASE, webOrigin: "https://view.example.com" });
@@ -118,6 +119,16 @@ describe("the fingerprint of a process's settings", () => {
     // The same viewer origin on another host: still a difference.
     const moved = fingerprintOf({ ...BASE, webOrigin: "https://viewer.example.com" });
     expect(differences(on, moved)).toEqual([{ item: "web" }]);
+  });
+
+  it("api_aliases: the set of hosts, their order and repeats ignored; none recorded is none", () => {
+    const one = fingerprintOf({ ...BASE, apiAliases: ["b.example.com", "a.example.com"] });
+    expect(
+      fingerprintOf({ ...BASE, apiAliases: ["a.example.com", "b.example.com", "a.example.com"] }),
+    ).toEqual(one);
+    expect(fingerprintOf({ ...BASE, apiAliases: [] })).toEqual(fingerprintOf(BASE));
+    const { api_aliases: _l, ...older } = fingerprintOf(BASE).items;
+    expect(parseFingerprint(JSON.stringify({ v: 1, items: older }))).toEqual(fingerprintOf(BASE));
   });
 
   it("a record not of its form is not read", () => {
