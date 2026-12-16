@@ -156,7 +156,7 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
   (`changeset version` refuses one that mixes ignored and versioned packages). The fixed group's
   release leaves these changesets alone (`pnpm release:line version saveslot`), and the line's
   release consumes them.
-- **A release** is made from `main`, not from a release branch:
+- **A release** of the line's newest minor is made from `main` (a fix to an older minor, below):
   1. A maintainer opens a pull request `chore(release): <line> <version>` (`chore(release):
      connector-core 0.1.0`) made by `pnpm release:line version <line>`: `changeset version` for that
      package alone, its version and changelog (for connector-ts also `SDK_VERSION` in
@@ -164,15 +164,34 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
      `.changeset/pre.json` exists: in pre mode every line would be versioned as a prerelease.
   2. Once it is merged and `ci` has passed on that commit of `main`, the maintainer runs the
      `release-line` workflow (`.github/workflows/release-line.yml`) by hand on `main`, with the
-     line. It refuses a commit whose `ci` did not pass, and does nothing when the version is tagged
-     or on npm already. It builds, runs `pnpm release:line smoke <line>` (the package packed as
-     npm gets it, checked to hold its build, types, README, `LICENSE` and `NOTICE` and nothing of
-     the sources or tests, installed in a clean project, imported, and its types resolved), and
+     line. It refuses a commit whose `ci` did not pass on its push to the branch it runs on, and
+     does nothing when the version is tagged or on npm already. It builds, runs `pnpm release:line
+     smoke <line>` (the package packed as npm gets it, checked to hold its build, types, README,
+     `LICENSE` and `NOTICE` and nothing of the sources or tests, installed in a clean project,
+     imported, and its types resolved), and
      publishes it with provenance through npm trusted publishing: as `latest`, or as `next` for a
-     prerelease (`<version>-rc.<n>`). Then it tags the commit `<line>-v<version>` and creates its
+     prerelease (`<version>-rc.<n>`). A release older than the one npm has as `latest` goes out as
+     `latest-<x.y>` instead (below). Then it tags the commit `<line>-v<version>` and creates its
      GitHub Release, notes from the package's changelog, not marked as the latest release.
   3. The maintainer checks `npm dist-tag ls @fluxvita/saveslot-<line>`: `latest` (or `next`) on the
      version, and the other packages' versions unchanged.
+- **A fix to an older minor** (`0.1.x` once `main` has moved the line to `0.2`) is released from a
+  release branch of the line, `release/<line>-<x.y>` (`release/skills-0.1`), cut from the minor's
+  last tag (`skills-v0.1.2`) when it is first needed. It takes changes as saveslot's release
+  branches do ("Branches"): the fix is merged into `main` first, with a changeset naming only the
+  line's package, and a maintainer cherry-picks that squash commit onto the branch
+  (`git cherry-pick -x`) and pushes it; no pull request targets the branch. The version commit
+  `chore(release): <line> <version>`, made by `pnpm release:line version <line>`, is likewise added
+  on the branch by a maintainer, as in "A release" step 3. Once `ci` has passed on that push, the
+  maintainer runs the `release-line` workflow by hand on the branch, with the line; it runs on
+  `main` and on its own line's branch only. The workflow run is the branch's own copy of
+  `release-line.yml`: a branch cut from a tag older than the workflow's runs on a release branch
+  first gets that change cherry-picked onto it, and a later fix to the workflow on `main` applies
+  to the branch once it is cherry-picked there too. If npm's
+  `latest` of the package is newer, the release goes out as `latest-<x.y>` (`latest-0.1`) and
+  `latest` stays where it is; otherwise as `latest`. The release workflow of saveslot
+  (`release.yml`) publishes nothing from such a branch: it publishes from `release/<major>.<minor>`
+  only. The maintainer then reads `npm dist-tag ls @fluxvita/saveslot-<line>` back.
 - **Before a release**, the smoke runs locally the same way: `pnpm build && pnpm release:line smoke
   <line>`.
 
