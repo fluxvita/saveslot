@@ -2,7 +2,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -518,6 +518,10 @@ describe("DCO", () => {
     expect(dcoProblem({ ...squash(SIGNED_N), authorEmail: "m@example.com" }, signed)).toMatch(
       /from the author/,
     );
+    // GitHub's signed merge whose sign-off is not by its author's name.
+    expect(
+      dcoProblem(squash("feat: x (#1)\n\nSigned-off-by: M <n@example.com>\n"), signed),
+    ).toMatch(/from the author/);
     // A local commit whose author and sign-off differ.
     expect(dcoProblem(commit("feat: x\n\nSigned-off-by: B <b@example.com>\n"), signed)).toMatch(
       /from the author/,
@@ -538,7 +542,9 @@ describe("DCO", () => {
         }).trim();
       git(["init", "-q"]);
       // A squash merge GitHub made and signed with web-flow's key, as it is: its tree and parent
-      // are not here, which `git verify-commit` does not need.
+      // are not here, which `git verify-commit` does not need. Its names and addresses are real,
+      // unlike the rest of the test data: the signature covers every byte of it, and it is a commit
+      // of this repository's public history.
       const real = git([
         "hash-object",
         "-w",
@@ -592,6 +598,93 @@ describe("DCO", () => {
         [unsigned]: expect.stringMatching(/from the author/),
       });
       expect(WEB_FLOW_KEYS).toMatch(/github-web-flow\.gpg$/);
+    } finally {
+      stopGpg(home);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("takes only a good signature by a key on the list, by gpg's status lines", () => {
+    const root = mkdtempSync(join(tmpdir(), "saveslot-dco-keys-"));
+    const home = join(root, "gnupg");
+    mkdirSync(home, { mode: 0o700 });
+    try {
+      const git = (args: string[], env: NodeJS.ProcessEnv = {}) =>
+        execFileSync("git", args, {
+          cwd: root,
+          encoding: "utf8",
+          stdio: "pipe",
+          env: { ...process.env, GNUPGHOME: home, ...env },
+        }).trim();
+      const gpg = (...args: string[]) =>
+        execFileSync("gpg", ["--batch", "--homedir", home, ...args], { stdio: "pipe" });
+      const fingerprintOf = (email: string) =>
+        String(gpg("--with-colons", "--fingerprint", email))
+          .split("\n")
+          .find((l) => l.startsWith("fpr:"))
+          ?.split(":")[9] as string;
+      const keyFile = (email: string) => {
+        const f = join(root, `${email}.gpg`);
+        writeFileSync(f, gpg("--armor", "--export", email));
+        return f;
+      };
+      git(["init", "-q"]);
+      const signedBy = (email: string) => {
+        git(
+          ["-c", `user.signingkey=${email}`, "commit", "-q", "--allow-empty", "-S", "-m", SIGNED_N],
+          {
+            GIT_AUTHOR_NAME: "N",
+            GIT_AUTHOR_EMAIL: "1+n@users.noreply.github.com",
+            GIT_COMMITTER_NAME: "GitHub",
+            GIT_COMMITTER_EMAIL: "noreply@github.com",
+          },
+        );
+        return git(["rev-parse", "HEAD"]);
+      };
+      // A good signature by a key that is not on the list: refused; with it on the list, taken.
+      gpg(
+        "--passphrase",
+        "",
+        "--quick-gen-key",
+        "Mallory <m@example.com>",
+        "ed25519",
+        "sign",
+        "never",
+      );
+      const byMallory = signedBy("m@example.com");
+      const mallory = fingerprintOf("m@example.com");
+      expect(webFlowSigned(root, byMallory, { keys: keyFile("m@example.com") })).toBe(false);
+      expect(
+        webFlowSigned(root, byMallory, { keys: keyFile("m@example.com"), fingerprints: [mallory] }),
+      ).toBe(true);
+      // A key that has expired since it signed: refused, on the list or not (EXPKEYSIG).
+      gpg(
+        "--passphrase",
+        "",
+        "--quick-gen-key",
+        "Eve <e@example.com>",
+        "ed25519",
+        "sign",
+        "seconds=2",
+      );
+      const byEve = signedBy("e@example.com");
+      const eve = fingerprintOf("e@example.com");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+      expect(
+        webFlowSigned(root, byEve, { keys: keyFile("e@example.com"), fingerprints: [eve] }),
+      ).toBe(false);
+      // A key revoked since it signed: refused, on the list or not (REVKEYSIG).
+      gpg("--passphrase", "", "--quick-gen-key", "Rex <r@example.com>", "ed25519", "sign", "never");
+      const byRex = signedBy("r@example.com");
+      const rex = fingerprintOf("r@example.com");
+      const certificate = readFileSync(join(home, "openpgp-revocs.d", `${rex}.rev`), "utf8");
+      // GnuPG keeps it with a ":" before its armor, so that it is not imported by mistake.
+      const revocation = join(root, "revocation.asc");
+      writeFileSync(revocation, certificate.replace(/^:-----BEGIN/m, "-----BEGIN"));
+      gpg("--import", revocation);
+      expect(
+        webFlowSigned(root, byRex, { keys: keyFile("r@example.com"), fingerprints: [rex] }),
+      ).toBe(false);
     } finally {
       stopGpg(home);
       rmSync(root, { recursive: true, force: true });
