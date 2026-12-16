@@ -1281,6 +1281,47 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
 
 describe("a counterexample, as a fixed case", () => {
   it(
+    "a write with the version of a row's revoke, the insert's words deleted: refused revoked with the deletion pending and carried out alike",
+    async () => {
+      // A timeless row: #10 inserted (step 0), #13 revoked; an update at the current version refused
+      // (the row is revoked), #16 an update with #10's version, a candidate. The insert's words
+      // deleted (c = 20). A write of the amount with #13's version: the row is revoked before the
+      // execution and after it, so the answer is the same refusal both times (01-objects «版本标记
+      // `ver`»: across the execution an answer may only become more conservative). With #16's
+      // version, the candidate's, not one of the row's versions: refused before and after, though
+      // not with the same code (not_this_target, then revoked).
+      const steps: Step[] = [
+        { k: "revoke", by: 0 },
+        { k: "update", field: 0, stale: null, by: 0 },
+        { k: "update", field: 0, stale: 0, by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        const d = await deleteSaid((a.done[0] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        const [, revoke, candidate] = a.done as [Done, Done, Done];
+        return {
+          seqs: [a.done.map((x) => x.seq), a.failed, d.seq],
+          revoke: await writeWith(a, `v${revoke.seq}.0`, "amount"),
+          candidate: await writeWith(a, `v${candidate.seq}.0`, "amount"),
+        };
+      };
+      const pending = await run(false);
+      const executed = await run(true);
+      expect(pending.seqs).toEqual([[10, 13, 16], 1, 20]);
+      expect([pending.revoke, executed.revoke]).toEqual([
+        { error: "revoked" },
+        { error: "revoked" },
+      ]);
+      expect([pending.candidate.error, executed.candidate.error]).toEqual([
+        "invalid_argument",
+        "revoked",
+      ]);
+    },
+    T,
+  );
+  it(
     "a state entity a carried-out deletion touched: a write at the confirmation is judged as before the execution",
     async () => {
       // Two histories whose entity, read as written after the execution, is not what is stored over
