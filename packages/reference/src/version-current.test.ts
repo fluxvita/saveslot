@@ -148,10 +148,10 @@ const statusOf = (log: LogEntry[], op: number, options?: Options) => {
   return items(ev, op + 1).map((x) => x.split(" ")[1]);
 };
 
-// The third step of the argument: a later deletion of a contribution E's record rests on lists that
-// record, and the unit counts as changed whole. #120 takes effect under #140 when D1 deletes V's
-// source; #300 writes 2; D2 deletes #140's and #300's sources and #120 shows. D1's record rests on
-// #140: read by ends, D2 lists it and the write is a candidate.
+// The third step of the argument (round two of the review): #120 takes effect under #140 when D1
+// deletes V's source; #300 writes 2; D2 deletes #140's and #300's sources and #120 shows, D2
+// recording no change there. Taking E as the restatement that last changed #120 (D1), the write was
+// a candidate only because D1's record rests on #140 and D2 lists it.
 const thirdStep: LogEntry[] = [
   put(50, "0", ["S0"], "10-01", "open"),
   put(100, "1", ["S10"], "11-01", "open", { seen: 50, acknowledge: ["overwrite"] }),
@@ -200,8 +200,11 @@ describe("a version current until a deletion that judged an item again", () => {
       ["applied"],
       ["applied"],
     ]);
-    // Trusting D1's record as recorded, nothing listed, the write would be applied over the 2.
-    expect(status(thirdStep, NONE_LISTED)).toEqual(["applied"]);
+    // D2 restates #120 as well (its block as last given, D1's, rests on #140, which D2 deletes:
+    // 09-event-format §5.9, which items to restate, rule 2), so E is D2, and V was old before it
+    // (D1 deleted V's own source). #120 counts at its own number whether or not D1's record is
+    // taken as listed.
+    expect(status(thirdStep, NONE_LISTED)).toEqual(["candidate"]);
   });
   it("DE1: a write with a default end, its interval reaching past the interval seen: a candidate", () => {
     // With the deletion's record as recorded (no unit of it listed): #160 still counts at its own
