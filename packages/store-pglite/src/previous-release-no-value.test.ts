@@ -4,37 +4,25 @@
 // the step writes them as this build's `apply` does (with no value sources), and the store is then
 // the same as a replay of its log from an empty storage (K12).
 //
-// The previous release is 0.3 as published, installed outside the repository; its directory (the
-// one holding its node_modules) is SAVESLOT_TEST_PREVIOUS_0_3. Its kernel and backend run in a Node process of their own; this
+// The previous release is 0.3 as published, installed outside the repository, in the directory
+// SAVESLOT_TEST_PREVIOUS_0_3 names (previous-release.fixture.ts). Its kernel and backend run in a Node process of their own; this
 // build runs in the test's process. Without the directory the file is skipped, and says so; with
 // SAVESLOT_TEST_PREVIOUS_REQUIRED=1 its absence is an error. Fictional names.
 
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { reconcileLog, STORAGE_FORMAT_VERSION } from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import { PgliteBackend } from "./backend.ts";
+import { previousRelease, runPrevious } from "./previous-release.fixture.ts";
 
 const T = 180_000;
 
-/** The previous release's install directory, or undefined when the file is skipped (said on stderr). */
-function previousRelease(): string | undefined {
-  const dir = process.env["SAVESLOT_TEST_PREVIOUS_0_3"];
-  if (dir !== undefined && dir !== "") return dir;
-  if (process.env["SAVESLOT_TEST_PREVIOUS_REQUIRED"] === "1") {
-    throw new Error(
-      "SAVESLOT_TEST_PREVIOUS_REQUIRED=1, but SAVESLOT_TEST_PREVIOUS_0_3 names no install",
-    );
-  }
-  process.stderr.write(
-    "skipped: the previous release's store with a deletion restating an item as having no value (SAVESLOT_TEST_PREVIOUS_0_3 names no install of it)\n",
-  );
-  return undefined;
-}
-const previous = previousRelease();
+const previous = previousRelease(
+  "0.3",
+  "the previous release's store with a deletion restating an item as having no value",
+);
 
 /**
  * The previous release making a local store in `DIR`: a slot with a timeless table; an insert, a
@@ -120,50 +108,6 @@ afterAll(() => {
   for (const r of roots) rmSync(r, { recursive: true, force: true });
 }, T);
 
-/** Runs `file` (a module) with the previous release's libraries named in its environment: its JSON. */
-function runPrevious(dir: string, file: string, env: Record<string, string>): Promise<unknown> {
-  const pkg = (name: string) => join(dir, "node_modules", "@fluxvita", name);
-  const bin = join(pkg("saveslot"), "dist", "bin.js");
-  if (!existsSync(bin)) {
-    throw new Error(`SAVESLOT_TEST_PREVIOUS_0_3: no saveslot installed in ${dir}`);
-  }
-  const { version } = JSON.parse(readFileSync(join(pkg("saveslot"), "package.json"), "utf8")) as {
-    version: string;
-  };
-  if (!version.startsWith("0.3.")) {
-    throw new Error(`SAVESLOT_TEST_PREVIOUS_0_3 holds saveslot ${version}, not one of 0.3`);
-  }
-  const url = (p: string) => pathToFileURL(p).href;
-  return new Promise((resolve, reject) => {
-    // From a file, not `-e`: the previous release's DB Worker is a thread of that process, and
-    // inherits its flags (`--input-type` is taken only with `-e`).
-    const c = spawn(process.execPath, [file], {
-      env: {
-        PATH: process.env["PATH"] ?? "",
-        KERNEL: url(join(pkg("saveslot-kernel"), "dist", "index.js")),
-        ANCHOR: url(join(pkg("saveslot-kernel"), "dist", "store", "anchor-file.js")),
-        PGLITE: url(join(pkg("saveslot-store-pglite"), "dist", "index.js")),
-        ...env,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let out = "";
-    let err = "";
-    c.stdout.setEncoding("utf8").on("data", (d: string) => {
-      out += d;
-    });
-    c.stderr.setEncoding("utf8").on("data", (d: string) => {
-      err += d;
-    });
-    c.on("error", reject);
-    c.on("close", (code) =>
-      code === 0
-        ? resolve(JSON.parse(out))
-        : reject(new Error(`the previous release's script ended (${code}): ${err}`)),
-    );
-  });
-}
-
 describe.skipIf(previous === undefined)(
   "a local store the previous release wrote, a deletion restating an item as having no value",
   () => {
@@ -175,7 +119,7 @@ describe.skipIf(previous === undefined)(
         const dir = join(root, "tenant");
         const script = join(root, "make.mjs");
         writeFileSync(script, MAKE);
-        const made = (await runPrevious(previous as string, script, { DIR: dir })) as {
+        const made = (await runPrevious(previous as string, "0.3", script, { DIR: dir })) as {
           row?: string;
           deletion?: number;
           format?: string;

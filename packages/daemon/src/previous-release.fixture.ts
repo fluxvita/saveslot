@@ -3,8 +3,9 @@
 // database and one cell (02-architecture §8 «Each version's upgrade kind»).
 //
 // Each release line a test is written against is installed outside the repository, in a directory
-// of its own named by SAVESLOT_TEST_PREVIOUS_<major>_<minor> (SAVESLOT_TEST_PREVIOUS_0_3 for 0.3.x);
-// CI installs them from the list in its `test-postgres` job. Without the directory the test's file
+// of its own named by SAVESLOT_TEST_PREVIOUS_<major>_<minor> (SAVESLOT_TEST_PREVIOUS_0_3 for 0.3.x),
+// and is the version SAVESLOT_TEST_PREVIOUS_VERSIONS pins for that line ("0.3.0 0.4.3"), the list
+// CI installs them from in its `test-postgres` job. Without the directory the test's file
 // is skipped, and says so; with SAVESLOT_TEST_PREVIOUS_REQUIRED=1 its absence is an error.
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -25,6 +26,14 @@ const PASSWORD = "correct horse battery";
 export const previousVariable = (line: string): string =>
   `SAVESLOT_TEST_PREVIOUS_${line.replace(".", "_")}`;
 
+/** The version SAVESLOT_TEST_PREVIOUS_VERSIONS pins for release line `line`, if it pins one. */
+export function pinnedVersion(line: string): string | undefined {
+  const of = (process.env["SAVESLOT_TEST_PREVIOUS_VERSIONS"] ?? "")
+    .split(/\s+/)
+    .filter((v) => v.startsWith(`${line}.`));
+  return of.length === 1 ? of[0] : undefined;
+}
+
 /**
  * Release line `line`'s install directory, or undefined when the file is skipped (said on
  * stderr): none is given, or (`server`) the server's URL is one `saveslot server` does not take.
@@ -44,6 +53,9 @@ export function previousRelease(
   };
   const dir = process.env[name];
   if (dir === undefined || dir === "") return skip(`${name} names no install of it`);
+  if (pinnedVersion(line) === undefined) {
+    return skip(`SAVESLOT_TEST_PREVIOUS_VERSIONS pins no version of ${line}`);
+  }
   if (opts.server === true) {
     // Both releases are given it as their control and cell database URLs, which take no
     // parameter but sslmode (server-config.ts): a Unix socket's `?host=<dir>`, which the other
@@ -162,7 +174,10 @@ export interface Previous {
   runFile(file: string, env: Record<string, string>): Promise<unknown>;
 }
 
-/** Release line `line` as installed in `dir`: an error when what is there is not of that line. */
+/**
+ * Release line `line` as installed in `dir`: an error when what is there is not the version
+ * SAVESLOT_TEST_PREVIOUS_VERSIONS pins for that line, or the list pins none.
+ */
 export function loadPrevious(dir: string, line: string): Previous {
   const pkg = (name: string) => join(dir, "node_modules", "@fluxvita", name);
   const bin = join(pkg("saveslot"), "dist", "bin.js");
@@ -171,8 +186,12 @@ export function loadPrevious(dir: string, line: string): Previous {
   const { version } = JSON.parse(readFileSync(join(pkg("saveslot"), "package.json"), "utf8")) as {
     version: string;
   };
-  if (!version.startsWith(`${line}.`)) {
-    throw new Error(`${previousVariable(line)} holds saveslot ${version}, not one of ${line}`);
+  const wanted = pinnedVersion(line);
+  if (wanted === undefined) {
+    throw new Error(`SAVESLOT_TEST_PREVIOUS_VERSIONS pins no version of ${line}`);
+  }
+  if (version !== wanted) {
+    throw new Error(`${previousVariable(line)} holds saveslot ${version}, not ${wanted}`);
   }
   const entry = (name: string) => pathToFileURL(join(pkg(name), "dist", "index.js")).href;
   return {
