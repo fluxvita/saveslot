@@ -11,6 +11,7 @@
 // choose some of its fields.
 
 import { createHash } from "node:crypto";
+import { foldAscii, usableAliases } from "./aliases.ts";
 import { contractValue } from "./contract-values.ts";
 import { epochMs, parseInstant, timeRange, toTimestamp } from "./event-time.ts";
 import {
@@ -973,7 +974,7 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
         if (!view.ok) {
           return {
             ...base,
-            fields: definition.fields.map(linkedField),
+            fields: definition.fields.map((f) => linkedField(f, namesOf(definition))),
             linkable: false,
             time: { type: definition.time.type },
             reason: view.reason,
@@ -1195,7 +1196,7 @@ function scaleOf(f: FieldDocument): number {
  * quantity's scale (`scale`, or `precision.scale` as the contract's draft writes it; `scaleOf` when
  * it has neither), an enum's values.
  */
-function linkedField(f: FieldDocument): LinkedField {
+function linkedField(f: FieldDocument, names: ReadonlySet<string>): LinkedField {
   const precision = f["precision"];
   const declared =
     typeof f["scale"] === "number"
@@ -1207,14 +1208,19 @@ function linkedField(f: FieldDocument): LinkedField {
     name: f.name,
     type: f.type,
     description: typeof f.description === "string" && f.description !== "" ? f.description : f.name,
-    ...(Array.isArray(f["aliases"]) && f["aliases"].length > 0
-      ? { aliases: f["aliases"] as string[] }
+    // Only those that keep the rules: a layout declared before they were checked may hold others.
+    ...(usableAliases(f["aliases"], names).length > 0
+      ? { aliases: usableAliases(f["aliases"], names) }
       : {}),
     ...(typeof f["unit"] === "string" && f["unit"] !== "" ? { unit: f["unit"] } : {}),
     ...(f.type === "decimal" || f.type === "quantity" ? { scale: declared ?? scaleOf(f) } : {}),
     ...(f.type === "enum" && Array.isArray(f["values"]) ? { values: f["values"] as string[] } : {}),
   };
 }
+
+/** A table's field names, folded as names are compared: no alias may be one. */
+const namesOf = (table: TableDocument): ReadonlySet<string> =>
+  new Set(table.fields.map((f) => foldAscii(f.name)));
 
 /** The field types a linked table's field may have: the contract's, a reference excepted. */
 const LINKED_FIELD_TYPES = new Set([
@@ -1264,7 +1270,10 @@ function viewOf(table: TableDocument, chosen: readonly string[] | undefined): Vi
   }
   const keep = chosen === undefined ? undefined : new Set(chosen);
   if (keep && time.type === "event") keep.add(time.field);
-  const fields = table.fields.filter((f) => !keep || keep.has(f.name)).map(linkedField);
+  const names = namesOf(table);
+  const fields = table.fields
+    .filter((f) => !keep || keep.has(f.name))
+    .map((f) => linkedField(f, names));
   const odd = fields.find((f) => !LINKED_FIELD_TYPES.has(f.type));
   if (odd) {
     return {

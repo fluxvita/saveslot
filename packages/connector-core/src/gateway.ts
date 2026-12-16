@@ -17,6 +17,7 @@
 // nothing else. Each such draft moves the layout's version on by one; records kept before read a new
 // field as absent, and subscriptions do not change.
 
+import { aliasesKeepRules, foldAscii } from "./aliases.ts";
 import { eventTime, isTimeZone, toTimestamp } from "./event-time.ts";
 import {
   type Context,
@@ -489,6 +490,20 @@ function grow(before: TableDocument, t: Record<string, unknown>, path: string): 
     }
     added.push(field);
   }
+  // An added field's aliases against all the table's names, and its name against the aliases the
+  // table's fields have: as when the table is declared (`checkTable`).
+  const names = new Set([...had, ...added].map((f) => foldAscii(f.name)));
+  const aliased = new Set(
+    had
+      .flatMap((f) => (Array.isArray(f["aliases"]) ? f["aliases"] : []))
+      .map((a) => (typeof a === "string" ? foldAscii(a) : "")),
+  );
+  for (const field of added) {
+    const at = `${path}/fields/${listed.indexOf(field)}`;
+    checkAliases(field["aliases"], names, `${at}/aliases`);
+    if (aliased.has(foldAscii(field.name)))
+      throw invalid(`${at}/name`, "a field name that is not another field's alias");
+  }
   for (const f of had) {
     if (!kept.has(f.name.toLowerCase())) {
       throw notInThisVersion(
@@ -555,39 +570,13 @@ function checkTable(t: unknown, path: string): TableDocument {
   return t as unknown as TableDocument;
 }
 
-/** Without ASCII case, as names are compared. */
-const foldAscii = (x: string): string => x.replace(/[A-Z]/g, (c) => c.toLowerCase());
-/** The boundary markers of untrusted text, never in an alias. */
-const MARKERS = ["<untrusted-data-", "</untrusted-data-"];
-
 /**
- * A field's aliases, when given, under a schema field's rules (07-schema-evolution «Aliases»;
- * decision linked-field-aliases §3.1): at most 8; each well-formed NFC text, not empty, at most 64
- * code points, no control character or line or paragraph separator, no white space around it, no
- * boundary marker; none twice in the field nor any field's name, without ASCII case. `[]` is none.
+ * A field's aliases, when given, under a schema field's rules (`aliasesKeepRules`): checked when
+ * its table is declared or the field added, so that one cannot break resolving the table later.
  */
 function checkAliases(aliases: unknown, names: ReadonlySet<string>, param: string): void {
-  if (aliases === undefined) return;
-  const seen = new Set<string>();
-  const ok =
-    Array.isArray(aliases) &&
-    aliases.length <= 8 &&
-    aliases.every((a) => {
-      const good =
-        typeof a === "string" &&
-        a !== "" &&
-        a.isWellFormed() &&
-        a.normalize("NFC") === a &&
-        [...a].length <= 64 &&
-        !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(a) &&
-        !/^\s|\s$/u.test(a) &&
-        !MARKERS.some((m) => a.includes(m)) &&
-        !seen.has(foldAscii(a)) &&
-        !names.has(foldAscii(a));
-      if (typeof a === "string") seen.add(foldAscii(a));
-      return good;
-    });
-  if (!ok) throw invalid(param, "at most 8 aliases, each a name for people (07 «Aliases»)");
+  if (!aliasesKeepRules(aliases, names))
+    throw invalid(param, "at most 8 aliases, each a name for people (07 «Aliases»)");
 }
 
 /** Labels, when given: names by language tag, each 1–MAX_LABEL characters. */

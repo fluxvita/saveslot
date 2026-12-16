@@ -800,6 +800,44 @@ describe("read", () => {
       code: "structure_changed",
       current: table.structureVersion,
     });
+    // And an earlier layout's: an optional field added since, the link made before both.
+    const grown = aliased.map((t) =>
+      t.name !== "heart_rate"
+        ? t
+        : { ...t, fields: [...t.fields, { name: "zone", type: "text", description: "Zone" }] },
+    );
+    const again = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: {
+        document: { slot: "body", base_version: 1, timezone: "Asia/Shanghai", tables: grown },
+      },
+    });
+    expect(again.status).toBe(200);
+    expect((await resolved(target)).structureVersion).not.toBe(table.structureVersion);
+    const rows = (r: Awaited<ReturnType<typeof read>>) => (r.ok ? r.rows : r);
+    expect(rows(await read(before))).toEqual(rows(now));
+  });
+
+  it("leaves out stored aliases that break the rules, as a layout declared before they were checked may hold", async () => {
+    const { sourceAccount } = await wearable();
+    const stored = [
+      "心率",
+      "a\u0007b",
+      "心率",
+      "BPM",
+      "Record_ID",
+      " x",
+      ...Array.from({ length: 9 }, (_, i) => `p${i}`),
+    ];
+    await pg.query(
+      `update connector_core.layout_tables set definition = jsonb_set(definition, '{fields,2,aliases}', $1::jsonb)
+        where source_account_id = $2 and name = 'heart_rate'`,
+      [JSON.stringify(stored), sourceAccount],
+    );
+    const table = await resolved(`cc1:${sourceAccount}/body/heart_rate`);
+    const bpm = table.fields.find((f) => f.name === "bpm");
+    // The good ones in order, each once, none a field's name, at most 8.
+    expect(bpm?.aliases).toEqual(["心率", "p0", "p1", "p2", "p3", "p4", "p5", "p6"]);
   });
 
   it("reads a table with no time by its key, without a range", async () => {
