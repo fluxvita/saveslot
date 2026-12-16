@@ -58,6 +58,9 @@ export { versionsAt } from "./ops/deletion.ts";
 export { previewRows } from "./ops/deletion-plan.ts";
 // An item's entries as its events give them (tests check a detail against them).
 export { actorsNow, itemEntries } from "./pending/index.ts";
+// The pending deletions read once in a transaction that pins them (store-pglite
+// pending-targets-pin.test).
+export { pinPendingTargets, readPendingTargets } from "./pending/pending-targets.ts";
 export { CREATIONS_SQL } from "./read/changes.ts";
 // `query`'s order in SQL, held to `cmpKeys` (store-pglite order-sql.prop).
 export {

@@ -30,8 +30,38 @@ export interface PendingTargets {
 const NONE: PendingTargets = { on: () => undefined };
 const key = (table: string, row: string) => `${table}\u0000${row}`;
 
+/**
+ * Transactions that read the pending deletions once (`pinPendingTargets`), and what they read, kept
+ * for that transaction only (keyed by its handle).
+ */
+const pinned = new WeakMap<ReadTx, Promise<PendingTargets> | undefined>();
+
+/**
+ * Has `tx` read the pending deletions once and keep the answer, for a write transaction that reads
+ * many rows (a schema migration's build): each row's read otherwise reads and parses every pending
+ * deletion's blocks again. The answer stays right because of the tenant's write lock, not the
+ * isolation level: a write transaction may run at READ COMMITTED, where each statement sees what
+ * other connections have committed, but every confirmation, cancellation and execution of a deletion
+ * is itself a write transaction taking that lock, which `tx` holds until it ends. Nothing changes
+ * the pending deletions while `tx` runs; only a transaction that writes no deletion event itself
+ * may pin.
+ */
+export function pinPendingTargets(tx: ReadTx): void {
+  if (!pinned.has(tx)) pinned.set(tx, undefined);
+}
+
 /** Reads the pending deletions and what each affects. */
 export async function readPendingTargets(tx: ReadTx): Promise<PendingTargets> {
+  if (!pinned.has(tx)) return readPendingTargetsNow(tx);
+  let p = pinned.get(tx);
+  if (p === undefined) {
+    p = readPendingTargetsNow(tx);
+    pinned.set(tx, p);
+  }
+  return p;
+}
+
+async function readPendingTargetsNow(tx: ReadTx): Promise<PendingTargets> {
   const pending = await tx.query<{ id: string; due_at: string; confirmed_seq: unknown }>(
     "SELECT id, due_at, confirmed_seq FROM deletions WHERE state = 'pending' ORDER BY confirmed_seq",
   );
