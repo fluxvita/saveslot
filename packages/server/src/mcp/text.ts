@@ -1,7 +1,9 @@
 // How a result becomes the text a model reads (docs/zh-CN/spec/05-surfaces.md §4.1, §5).
 //
 // A result's text is made of parts made here, and of nothing else:
-//   - static: saveslot's own wording, written with the `t` tag;
+//   - static: saveslot's own wording, written with the `t` tag; and, by `released`, an official
+//     skill's text as this version releases it (05 §5), which its caller has found equal to the
+//     skills package's;
 //   - a value of a checked shape, outside the boundary: an ID, a name, a number, a date or a
 //     moment, a code of the contract's; each made by its own function, which takes a string only
 //     and throws when it is not of that shape;
@@ -12,7 +14,7 @@
 // A part is registered when it is made, keeps its kind and text in private fields and is frozen;
 // `t`, `join` and `render` take registered parts only, and `render` reads each part once before it
 // checks and joins them. So a part cannot be forged or changed from outside this module, and a
-// string cannot reach the text except as one of the shapes or as untrusted.
+// string cannot reach the text except as one of the shapes, as untrusted, or by `released`.
 //
 // Known limit: `t` tells a template call by its strings being frozen with their raw form; code
 // that builds such an array by hand gets static text through. Only code of the adapter can do
@@ -78,6 +80,16 @@ export type Line = readonly Part[];
 
 /** UntrustedText, and any string not of a checked shape: escaped, inside the boundary. */
 export const untrusted = (text: string): Part => make("untrusted", mustString(text));
+
+/**
+ * Text saveslot releases with this version (05-surfaces «`skill_read`»): an official skill's file
+ * or description, the same for every user, written as it is, outside the boundary, a line a line.
+ * Only for text the caller has found equal to the skills package's; anything else is `untrusted`.
+ */
+export const released = (text: string): Line[] =>
+  mustString(text)
+    .split("\n")
+    .map((l) => [make("static", l)]);
 
 /**
  * The value cells of one row (05-surfaces «Per-row boundary»), by field, in their order: written

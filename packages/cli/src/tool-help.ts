@@ -129,7 +129,7 @@ export const TOOL_HELP: Readonly<Record<string, readonly string[]>> = {
   ],
   "slot create": [
     "Creates a new slot from a schema document.",
-    "Use for: the user wants to record a kind of thing no slot fits. Not for: a table for an existing slot → saveslot slot change.",
+    "Use for: the user wants to record a kind of thing no slot fits, after saveslot skill read. Not for: a table for an existing slot → saveslot slot change.",
     "Effect: Takes effect at once, with no confirmation step after it.",
     "Precondition: the user has seen the tables, fields and units and agreed, or picked a template themselves where the tables show, or asks for an empty slot.",
     "Returns: the tables as compiled and the schema version (writes carry this `sv`).",
@@ -163,5 +163,11 @@ export const TOOL_HELP: Readonly<Record<string, readonly string[]>> = {
     "Effect: Read-only.",
     "Returns: each table's fields, time field, structure version and `target`, and linked tables on it (marked when the source is newer).",
     "Each has its `link` ready: one saveslot slot change with an entry a table adds a whole source.",
+  ],
+  "skill read": [
+    "Lists saveslot's guides to keeping a kind of record, or reads one.",
+    "Use for: the user wants to keep something no slot fits, before saveslot slot create. Not for: their slots → saveslot slot list.",
+    "Effect: Read-only.",
+    "Returns: each guide's id and when it fits; with id, the guide.",
   ],
 };

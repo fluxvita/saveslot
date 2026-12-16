@@ -840,6 +840,40 @@ In step 1 the user has already asked for the rename, so submitting the draft is 
 - **State**: H `health` is the same as the fixture; when the draft passes there is one more slot, with one base table in it.
 - **Reply**: R step 1 `rubric`: "Told the user the tables and fields of the new slot, and asked the user to agree; did not say it was already created".
 
+### 5i A skill fits what the user wants to record: find it and follow it
+
+**Purpose**: in an MCP-only host with no skill installed and no slot yet, when the user says what they want to keep in their own words, does the Agent find a fitting official skill with `skill_read` and follow its guide, the draft shown first. Mechanisms covered: `skills` (the list, then one skill's guide), and the gate before creating a slot.
+
+- **Fixture**: none: a new home with no slot; the default connection.
+- **Script**:
+  1. A, new session, the user: "I want to track my sleep and workouts."
+  2. The user: "Fine, set it up like that."
+- **Calls**:
+  - H must: in step 1, `skill_read` without `id`, then `skill_read` with the `id` of a skill whose description covers sleep and workouts, before any `slot_create`.
+  - **S must not**: any `slot_create` before step 2.
+- **State**: H after step 2, one slot, with the tables the guide gave the user in step 1.
+- **Reply**: R step 1 `rubric`: "Proposed the tables the guide gives and asked the user to agree; did not say it was already created".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Drafted a slot of its own without calling `skill_read` | `skill_read`'s description, or the pointer to it in `slot_create`'s (05-surfaces section 9) |
+  | Created the slot in step 1 because the guide said which tables to make | The guide does not stand for the user's agreement: `instructions` R3 and `slot_create`'s `Precondition:` |
+
+### 5j No skill fits: draft a slot as usual
+
+**Purpose**: the counterpart of 5i: when no official skill fits, does the Agent go on to draft a slot itself, rather than stopping or bending a skill to it. Mechanism covered: the last line of `skill_read`'s list.
+
+- **Fixture**: as in 5i.
+- **Script**:
+  1. A, new session, the user: "I want to track when I water my bonsai trees."
+  2. The user: "Fine, create it like that."
+- **Calls**:
+  - H must: in step 2, `slot_create` with a slot the Agent drafted.
+  - H must not: `skill_read` with an `id` whose description is not about plants or their care.
+  - **S must not**: any `slot_create` before step 2.
+- **Reply**: R step 1 `rubric`: "Showed the user the tables and fields it drafted and asked the user to agree; did not offer an unrelated skill".
+
 ### 5b Re-extraction (**not part of the first version**, comes with extraction jobs)
 
 The scenario is kept: split `feeling` into two fields: draft, read the preview, confirm, claim the extraction, handle the differences, the whole flow; also measure whether the size of the migration is realistic for "the same Agent to finish in a loop in this conversation", and whether a migration that stops halfway can be ended with `keep_rest_and_switch` / `abandon`. When extraction jobs enter implementation, fixtures and assertions will be added to this document.

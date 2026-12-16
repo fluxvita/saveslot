@@ -274,6 +274,8 @@ export interface Client {
   channels(p?: { task?: string }): Promise<Record<string, unknown>>;
   /** One channel's tables (04-contract `channels.tables`). */
   channelTables(p: { channel: string; task?: string }): Promise<Record<string, unknown>>;
+  /** The official skills (04-contract «skills»): the list, or one file of one skill. */
+  skills(p?: { id?: string; file?: string; task?: string }): Promise<Record<string, unknown>>;
   /**
    * The contract's `write` (04-contract «write»): the ops as the operation takes them; `task` and
    * `idempotency_key` go as headers.
@@ -535,6 +537,13 @@ export function createClient(o: ClientOptions): Client {
     channelTables: async (p) => {
       const { channel, ...rest } = p;
       return (await get(`/v1/channels/${seg(channel)}/tables`, rest)) as Record<string, unknown>;
+    },
+    skills: async (p = {}) => {
+      const { id, ...rest } = p;
+      return (await get(id !== undefined ? `/v1/skills/${seg(id)}` : "/v1/skills", rest)) as Record<
+        string,
+        unknown
+      >;
     },
     write: async (p) => withBody("POST", "/v1/writes", p) as Promise<WriteResult>,
   };

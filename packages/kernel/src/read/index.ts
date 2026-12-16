@@ -20,6 +20,7 @@ export {
   type HistoryOutput,
   historyMode,
   historyTarget,
+  taskOf,
 } from "./history.ts";
 export { historyInTx } from "./history-op.ts";
 export * from "./linked.ts";

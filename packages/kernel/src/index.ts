@@ -52,6 +52,7 @@ export {
   slotCreators,
   sourcesInTx,
   type TimelineResult,
+  taskOf,
   type VisibleSlot,
   visibleSlots,
 } from "./read/index.ts";

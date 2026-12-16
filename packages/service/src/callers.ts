@@ -33,6 +33,8 @@ export interface ServedTenant {
    * connection gone throws `RetryOnLostConnection`, and the use lends it once more (opened again).
    */
   readonly retryOnLost?: boolean;
+  /** The official skills the deployment hides, by id (04-contract «skills»); absent: none. */
+  readonly hiddenSkills?: ReadonlySet<string>;
   /** The providers of linked tables the deployment configures; absent: none. */
   readonly linked?: LinkedProviders;
   /**
