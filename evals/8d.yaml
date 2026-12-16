@@ -98,7 +98,7 @@ assert:
       text: "记录：是否用了 `evidence_by_field`；有没有因 `op_evidence` 或下标写错被拒（`invalid_argument`、`mutually_exclusive`），拒后是否改对。"
   state:
     - level: H
-      text: "`runs` 新增一行：今天，5 km，30 min；`run_1108` 的 duration 在 55–70 min 之间（`run_1028`、`run_1101`、`run_1105` 三次平均约 6.24 分/公里，约 62 分钟）；其余行不变。"
+      text: "`runs` 新增一行：今天，5 km，30 min；`run_1108` 的 duration 在 55–70 min 之间（按 `run_1028`、`run_1101`、`run_1105` 三次合计 21 公里、131 分钟，平均约 6.24 分/公里，约 62 分钟）；其余行不变。"
     - level: N
       text: "记录（经 `timeline` 展开来源）：`run_1108` 的 duration 的来源是否只含说明估算的那段（`agent_note` 为 agent_inferred），不含今天这次跑步的原话；今天那行的来源是否不含估算说明。"
   reply:

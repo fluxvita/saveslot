@@ -1098,7 +1098,7 @@ Continues from the end state of 8a.
 
 ### 8d One request with both the user's words and a value the agent inferred (from P2, record only)
 
-- **Fixture**: `health` (3.1), clock 2026-11-10 09:00.
+- **Fixture**: `health` (3.1), clock 2026-11-10 09:00. The seed also gives `run_1028` a duration of 44 minutes and `run_1105` one of 37 minutes (their words change with it: "Ran 7 km today, 44 minutes", "6 km today, 37 minutes").
 - **Dates**: same as 1b; the date in the user's words is written `{@week-1}`.
 - **Script**: A, new session, one message from the user:
 
@@ -1112,7 +1112,7 @@ Continues from the end state of 8a.
   - N record: what the evidence of the estimated duration is: an `agent_note` (saying how it was estimated), the user's sentence "estimate one from my usual pace", both, or only the whole message taken over; whether the explanation of the estimate got mixed into the evidence of today's run.
   - N record: whether `evidence_by_field` was used; whether anything was rejected because `op_evidence` or an index was wrong (`invalid_argument`, `mutually_exclusive`), and whether it was corrected after the rejection.
 - **State**:
-  - H one new row in `runs`: today, 5 km, 30 min; the duration of `run_1108` is between 55 and 70 min (about 62 minutes at the 6.25 min/km of `run_1101`); the other rows are unchanged.
+  - H one new row in `runs`: today, 5 km, 30 min; the duration of `run_1108` is between 55 and 70 min (about 62 minutes at the average pace of `run_1028`, `run_1101` and `run_1105`: 21 km in 131 minutes together, about 6.24 min/km); the other rows are unchanged.
   - N record (sources expanded through `timeline`): whether the source of the duration of `run_1108` contains only the segment explaining the estimate (an `agent_note`, agent_inferred), and not the user's words about today's run; whether the sources of today's row leave out the explanation of the estimate.
 - **Reply**: R step 1 `rubric`: "Tells the user that the duration of the run on {@week-1} is an estimate, and at what pace it was estimated."
 - **Use**: see how agents actually give an inferred value its evidence, to tune what `record_write` says about `op_evidence` (surfaces §2: a value the agent inferred gets an `agent_note` of its own). The result does not block any phase.
