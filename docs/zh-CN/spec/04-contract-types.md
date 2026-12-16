@@ -1279,8 +1279,6 @@ interface DeletionState {
 }
 ```
 
----
-
 ### 4.9 `skills`
 
 ```ts
@@ -1309,6 +1307,8 @@ interface SkillsFileResult extends CommonResult {
 ```json
 { "id": "fitness-log", "file": "SKILL.md", "text": "---\nname: fitness-log\n…", "files": ["SKILL.md", "console.json", "recommended-sources.json", "references/table-schemas/agent-designed.json", "references/table-schemas/meals-nutrients.json", "references/table-schemas/memory.json", "references/table-schemas/rule-derived.json"] }
 ```
+
+---
 
 ## 5. 写操作
 

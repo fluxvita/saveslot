@@ -225,6 +225,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
   - 服务记下的时刻、计数、操作号；
   - 服务自己的码（错误码与原因、事项类型与状态、意图、处理方式、字段类型、时间粒度、校验明细的码等），只取该处源码里常量集合中的那几个；不在集合里的值进边界。
 - **表里的字段值**：`record_read` 与 `history_as_of` 读出的行，一行的字段值合在一个边界里，数字、布尔、`null` 与 `quantity` 的数值也在里面（下面「按行的边界」）。其余结果里，JSON 里本来就是数字、布尔、`null` 的值，以及 `quantity` 的数值，在边界外；**凡是字符串的字段值一律进边界**，不论它像不像 ID、时刻、数字——值是用户写的，形状像 ID 不等于它是服务说的话；`quantity` 的单位也在边界里。
+- **这个版本发布的官方 skill**（`skill_read`，第 6 节）：skill 的 id、描述、文件路径与文件正文是 saveslot 自己的文字，对每个用户都一样，只有逐一与这个版本发布的原文（它依赖的 skills 包，02-architecture §11）相同时才写在边界外；不相同的，哪怕在 `skill_read` 的结果里，也是不可信文本，进边界。
 - **其余一切字符串都是不可信文本，进边界**：契约里类型为 `UntrustedText` 的字段（contract 第 8 节）、连接实例名与写入者、发起者的名字（由客户端申报，不是标识符；要显示 ID 就单独显示它的 ID 字段）、别名、说明、错误的 `message`。拿不准的归不可信。这样边界外没有任何一段文字能读起来像 saveslot 自己的话，也没有东西能冒充边界的标签。
 
 **形式**：
@@ -776,6 +777,7 @@ Returns: <要点>
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
 - **`skill_read`**：`id` 取清单里的 id；`file` 取指南里点名的路径，只和 `id` 一起用。
+- **`limit`** 在分页的工具上不另写说明：默认值照契约（contract-types «`PageParams`»），MCP 上结果预算（第 3 节）还可能显示得更少，工具说明里讲分页的那句已经说了。
 
 **预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。`record_write` 自己的文本连同 `op_evidence` 一起定稿（实测 1,165 token）：它必须写在 schema 里，因为模型只能通过它给某个 op 它自己的证据；这个工具的 10% 已被 `as` 与 `evidence_by_field` 用掉。
 
