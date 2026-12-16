@@ -1491,7 +1491,9 @@ describe("a revoke that missed sources_changed deletions, one listing the other'
           entity: e,
           ver: b.ops[0].ver,
           set: { note: "n" },
-          valid_from: "2026-10-01",
+          // Away from the revoke's interval, so that only the listed record of existence meets it.
+          valid_from: "2027-01-05",
+          valid_to: "2027-01-10",
         },
       ]);
       const d1 = await deleteSource("S3 two in November");
