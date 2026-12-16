@@ -43,7 +43,7 @@ import {
   type Warning,
   type WriteResult,
 } from "@fluxvita/saveslot-contract";
-import { CHANNELS_PROVIDER } from "@fluxvita/saveslot-service";
+import { CHANNELS_PROVIDER, releasedSkill } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { BUDGET, SHORTENED } from "./result-budget.ts";
 import {
@@ -59,6 +59,7 @@ import {
   name,
   num,
   type Part,
+  released,
   render,
   renderJson,
   renderTable,
@@ -2821,6 +2822,50 @@ function schemaDraft(r: R, now: Date): Line[] {
 const PROVIDERS: ReadonlySet<string> = new Set([CHANNELS_PROVIDER]);
 
 /**
+ * The official skills (05 §6 `skill_read`): the list, a skill a line, `id: description`, then the
+ * fixed line on drafting a slot when none fits; or one file of one skill, under a line naming it,
+ * then the skill's other files. Written as saveslot's own, outside the boundary, only when equal
+ * to what this version releases; anything else is untrusted.
+ */
+function skills(r: R): Line[] {
+  need(Array.isArray(r["skills"]) || typeof r["text"] === "string");
+  const shipped = (x: unknown) => (typeof x === "string" ? releasedSkill(x) : undefined);
+  if (Array.isArray(r["skills"])) {
+    const list = arr(r["skills"]).map(obj);
+    return [
+      ...(list.length === 0 ? [t`No skills.`] : []),
+      ...list.map((x): Line => {
+        const k = str(x["id"]) ?? "";
+        const d = str(x["description"]) ?? "";
+        return shipped(k)?.description === d
+          ? (released(`${k}: ${d}`)[0] ?? [])
+          : [untrusted(`${k}: ${d}`)];
+      }),
+      t`If none fits, draft the slot with slot_create as usual.`,
+    ];
+  }
+  const k = str(r["id"]) ?? "";
+  const file = str(r["file"]) ?? "";
+  const text = str(r["text"]) ?? "";
+  const skill = shipped(k);
+  const ours = skill !== undefined && skill.files.get(file) === text;
+  const others = arr(r["files"]).filter((f) => f !== file);
+  return [
+    ours
+      ? [...t`Skill `, ...(released(`${k} · ${file}`)[0] ?? [])]
+      : t`Skill ${untrusted(k)} · ${untrusted(file)}`,
+    ...(ours ? released(text) : [[untrusted(text)]]),
+    ...(others.length > 0
+      ? [
+          ours && others.every((f) => typeof f === "string" && skill.files.has(f))
+            ? [...t`Its other files: `, ...(released(others.join(", "))[0] ?? [])]
+            : t`Its other files: ${untrusted(others.map(String).join(", "))}`,
+        ]
+      : []),
+  ];
+}
+
+/**
  * The channels of linked tables (05 §6 `channel_list`): the list, one channel a line; or a
  * channel's tables, each with its target, time, structure version, its fields, and the linked
  * tables of the user's slots that point to it. Everything the provider gives is untrusted, its
@@ -3259,6 +3304,7 @@ const RENDER: ReadonlyMap<ResultKind, Renderer> = new Map<ResultKind, Renderer>(
   ["resolve", resolve],
   ["schema_draft", schemaDraft],
   ["channels", channels],
+  ["skills", skills],
   ["delete", deleteReceipt],
 ]);
 

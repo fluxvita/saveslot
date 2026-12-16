@@ -90,6 +90,8 @@ export const DOMAIN_ERROR_REASONS = {
     "slot",
     "route",
     "channel",
+    "skill",
+    "skill_file",
   ],
   revoked: [],
   derived_readonly: [],

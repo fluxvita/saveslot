@@ -80,6 +80,16 @@ export type Line = readonly Part[];
 export const untrusted = (text: string): Part => make("untrusted", mustString(text));
 
 /**
+ * Text saveslot releases with this version (05-surfaces «`skill_read`»): an official skill's file
+ * or description, the same for every user, written as it is, outside the boundary, a line a line.
+ * Only for text the caller has found equal to the skills package's; anything else is `untrusted`.
+ */
+export const released = (text: string): Line[] =>
+  mustString(text)
+    .split("\n")
+    .map((l) => [make("static", l)]);
+
+/**
  * The value cells of one row (05-surfaces «Per-row boundary»), by field, in their order: written
  * in one boundary, each as JSON as written, a quantity as the string "number unit". Each field's
  * name is checked (a name's shape), for the note on a value shown in part; the values are kept as

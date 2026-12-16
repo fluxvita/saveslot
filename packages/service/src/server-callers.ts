@@ -132,6 +132,7 @@ function servedTenant(
     readonly control: ControlPlane;
     readonly oauth: RevokedOAuth;
     readonly linked?: LinkedProviders;
+    readonly hiddenSkills?: ReadonlySet<string>;
   },
   tenant: TenantId,
   t: OpenTenant,
@@ -143,6 +144,7 @@ function servedTenant(
     anchor: o.control.anchors,
     retryOnLost,
     ...(o.linked !== undefined ? { linked: o.linked } : {}),
+    ...(o.hiddenSkills !== undefined ? { hiddenSkills: o.hiddenSkills } : {}),
     connections: {
       issue: (ctx, params) =>
         issueServerConnection({
@@ -179,6 +181,8 @@ export function serverUserCaller(o: {
   readonly pool: { use<T>(tenant: TenantId, fn: (t: OpenTenant) => Promise<T>): Promise<T> };
   readonly oauth?: RevokedOAuth;
   readonly linked?: LinkedProviders;
+  /** The official skills the deployment hides, by id (04-contract «skills»); absent: none. */
+  readonly hiddenSkills?: ReadonlySet<string>;
   readonly tenant: TenantId;
   readonly user: UserId;
 }): { use<T>(fn: (t: ServedTenant, principal: Principal) => Promise<T>): Promise<T> } {
@@ -223,6 +227,8 @@ export function serverCallers(o: {
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
   /** The providers of linked tables the deployment configures; absent: none. */
   readonly linked?: LinkedProviders;
+  /** The official skills the deployment hides, by id (04-contract «skills»); absent: none. */
+  readonly hiddenSkills?: ReadonlySet<string>;
 }): CallerResolver {
   const authenticate = o.authenticate ?? authenticateServer;
   const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };

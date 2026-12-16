@@ -617,6 +617,7 @@ group("descriptions in their fixed lines (05 §9 «Each tool's description»)", 
     deletion_preview: "read",
     channel_list: "read",
     channel_tables: "read",
+    skill_read: "read",
     record_write: "write",
     record_undo: "write",
     record_upsert: "write",
@@ -668,7 +669,7 @@ group("descriptions in their fixed lines (05 §9 «Each tool's description»)", 
     for (const t of TOOLS) {
       const task = describe(t, all).inputSchema.properties["task"];
       if (Object.keys(t.params).length > 0 && t.operation !== "channels.tables") {
-        expect(task?.["description"], t.name).toContain("never the user's words or data");
+        expect(task?.["description"], t.name).toContain("never user words or data");
       }
     }
   });
@@ -832,11 +833,13 @@ group("scope", () => {
       "record_upsert",
       "pending_resolve",
     ]);
+    // skill_read with saveslot.schema only, where slot_create is (05 §1).
     expect(toolsFor(principal(["saveslot.read", "saveslot.schema"])).map((t) => t.name)).toEqual([
       ...reads,
       "pending_resolve",
       "slot_create",
       "slot_change",
+      "skill_read",
     ]);
     expect(toolsFor(principal(["saveslot.read", "saveslot.delete"])).map((t) => t.name)).toEqual([
       ...reads,

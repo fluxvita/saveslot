@@ -93,6 +93,10 @@ export const httpDriver =
       },
       "policy.get": { method: "GET", path: `/v1/slots/${String(rest["slot"])}/policy` },
       "channels.list": { method: "GET", path: "/v1/channels" },
+      skills: {
+        method: "GET",
+        path: id !== undefined ? `/v1/skills/${encodeURIComponent(id)}` : "/v1/skills",
+      },
       "channels.tables": {
         method: "GET",
         path: `/v1/channels/${encodeURIComponent(String(rest["channel"]))}/tables`,
@@ -125,6 +129,7 @@ export const httpDriver =
       "connections.update",
       "connections.revoke",
       "sources",
+      "skills",
     ].includes(operation);
     const { slot_id: _slot, ...withoutSlot } = rest;
     // The sources' mode is the route's: a list, a search (by `q`), or one by its ID.

@@ -101,6 +101,7 @@ import {
   slotChanged,
   slotCreated,
 } from "./render/results.ts";
+import { skillsText } from "./render/skills.ts";
 import { sourceDetail, sourcesList } from "./render/sources.ts";
 import {
   type Boundary,
@@ -1445,6 +1446,23 @@ const channelTablesCommand = command([], async (o, client) => {
   return { json: r, lines: channelsText(r) };
 });
 
+/**
+ * `saveslot skill read [<id>] [--file <path>]` (06 §4.4): the official skills of the version the
+ * service runs, each with when to use it; or one skill's guide, or the file named. saveslot's own
+ * text, as `skill_read` gives it (05 §6).
+ */
+const skillReadCommand = command(["file"], async (o, client) => {
+  const [id, ...extra] = o.args;
+  const file = ownString(o, "file");
+  if (extra.length > 0 || (id === undefined && file !== undefined))
+    throw new UsageError(TEXTS.skillReadArgs);
+  const r = await (await client()).skills({
+    ...(id !== undefined ? { id } : {}),
+    ...(file !== undefined ? { file } : {}),
+  });
+  return { json: r, lines: skillsText(r) };
+});
+
 /** The whole of stdin, as text. */
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -2126,6 +2144,7 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ["source find", sourceFindCommand],
   ["channel list", channelListCommand],
   ["channel tables", channelTablesCommand],
+  ["skill read", skillReadCommand],
   ["record write", writeCommand("record_write")],
   ["record undo", writeCommand("record_undo")],
   ["record upsert", writeCommand("record_upsert")],

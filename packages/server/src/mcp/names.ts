@@ -21,6 +21,7 @@ export type ResultKind =
   | "resolve"
   | "schema_draft"
   | "channels"
+  | "skills"
   | "delete";
 
 /** The result kind of each tool. */
@@ -47,4 +48,5 @@ export const RESULT_KIND: Readonly<Record<ToolName, ResultKind>> = {
   deletion_apply: "delete",
   channel_list: "channels",
   channel_tables: "channels",
+  skill_read: "skills",
 };

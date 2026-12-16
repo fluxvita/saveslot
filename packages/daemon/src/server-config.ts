@@ -37,6 +37,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_LINKED_PROVIDER_URL",
   "SAVESLOT_LINKED_PROVIDER_KEY_FILE",
   "SAVESLOT_HSTS",
+  "SAVESLOT_HIDDEN_SKILLS",
 ] as const;
 export type ServerVariable = (typeof SERVER_VARIABLES)[number];
 
@@ -52,6 +53,11 @@ export interface ServerConfig {
    * internal address and the file holding the key both sides share. Absent: none configured.
    */
   readonly linkedProvider?: { readonly url: string; readonly keyFile: string };
+  /**
+   * The official skills this deployment hides, by id (04-contract «skills»): not listed, and
+   * `not_found` when read. Absent: none.
+   */
+  readonly hiddenSkills?: ReadonlySet<string>;
   readonly control: DatabaseAt;
   /** The one cell; its database is the maintenance database tenants' databases are made from. */
   readonly cell: PostgresCell;
@@ -509,6 +515,13 @@ export function readServerConfig(
     }
     return strictTransportSecurity(s);
   });
+  // Skill ids, comma-separated: a skill's id is its package's name (lowercase, digits, hyphens).
+  const hiddenSkills = take("SAVESLOT_HIDDEN_SKILLS", false, (s) => {
+    const ids = s.split(",").map((x) => x.trim());
+    if (ids.some((x) => !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(x)))
+      throw new Bad("not a comma-separated list of skill ids");
+    return new Set(ids);
+  });
   if (problems.length > 0) throw new ServerConfigInvalid(problems);
   if (control === undefined || cellAt === undefined || pub === undefined || keyFile === undefined) {
     throw new Error("unreachable: a required variable without a problem");
@@ -544,5 +557,6 @@ export function readServerConfig(
       ? { linkedProvider: { url: linked.url as string, keyFile: linked.keyFile as string } }
       : {}),
     ...(hsts !== undefined ? { hsts } : {}),
+    ...(hiddenSkills !== undefined ? { hiddenSkills } : {}),
   };
 }

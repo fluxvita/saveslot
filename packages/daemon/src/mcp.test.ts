@@ -992,6 +992,78 @@ describe("a refused key of an evidence segment over MCP: the text says what that
   );
 });
 
+describe("skill_read over MCP and skills over HTTP: the official skills of this version (04 «skills», 05 §6)", () => {
+  const s = serviceFixture("saveslot-mcp-skills-");
+  const NONE_FITS = "If none fits, draft the slot with slot_create as usual.";
+
+  it(
+    "a credential that can create a slot finds a skill by what it records and reads its guide; none fitting says to draft a slot",
+    async () => {
+      const reads = async () =>
+        JSON.stringify(await httpDriver(() => s.home)(s.session, "reads.list", {}));
+      const before = await reads();
+      const c = await mcpClient(s.home, s.session, "legacy");
+      const { tools } = await c.listTools();
+      expect(tools.map((t) => t.name)).toContain("skill_read");
+      const read = async (args: Record<string, unknown>) => {
+        const r = await c.callTool({ name: "skill_read", arguments: args });
+        textOnly(r);
+        expect(r.isError, JSON.stringify(args)).not.toBe(true);
+        return (r.content as { text: string }[])[0]?.text ?? "";
+      };
+      // The list: a skill a line, saveslot's own text, ending in the line on none fitting.
+      const list = await read({});
+      const lines = list.split("\n");
+      expect(lines.at(-1)).toBe(NONE_FITS);
+      expect(list).not.toContain("untrusted-data");
+      const sleep = lines.find((l) => /\bsleep\b/.test(l) && /\bworkouts?\b/.test(l));
+      expect(sleep, "a skill for sleep and workouts").toBeDefined();
+      const id = (sleep as string).split(":")[0] as string;
+      // Its guide, as HTTP gives it: the same file of the same skill.
+      const guide = await read({ id });
+      expect(guide.split("\n")[0]).toBe(`Skill ${id} · SKILL.md`);
+      const http = httpDriver(() => s.home);
+      const got = (await http(s.session, "skills", { id })) as {
+        result: { text: string; files: string[] };
+      };
+      expect(guide).toContain(got.result.text);
+      // A file the guide names.
+      const other = got.result.files.find((f) => f !== "SKILL.md") as string;
+      expect(await read({ id, file: other })).toContain(
+        ((await http(s.session, "skills", { id, file: other })) as { result: { text: string } })
+          .result.text,
+      );
+      // An id the list does not give.
+      const r = await c.callTool({ name: "skill_read", arguments: { id: "no-such-skill" } });
+      expect(r.isError).toBe(true);
+      expect(textOnly(r)).toContain("not_found");
+      // It reads no data of the tenant: nothing in the read_log.
+      expect(await reads()).toBe(before);
+      await c.close();
+    },
+    T,
+  );
+
+  it(
+    "listed only with saveslot.schema; over HTTP any reader gets the same skills",
+    async () => {
+      const http = httpDriver(() => s.home);
+      const issued = (await http(s.session, "connections.issue", {
+        name: "writer",
+        scopes: ["saveslot.read", "saveslot.write"],
+      })) as { result: { token: string } };
+      const c = await mcpClient(s.home, issued.result.token, "legacy");
+      const { tools } = await c.listTools();
+      await c.close();
+      expect(tools.map((t) => t.name)).not.toContain("skill_read");
+      const mine = (await http(s.session, "skills", {})) as { result: { skills: unknown[] } };
+      expect(await http(issued.result.token, "skills", {})).toEqual(mine);
+      expect(mine.result.skills.length).toBeGreaterThan(0);
+    },
+    T,
+  );
+});
+
 describe("an observer of tool results that fails", () => {
   it(
     "changes nothing of the answer: a write that took effect is reported as such, and told once",

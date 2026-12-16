@@ -130,6 +130,13 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_HSTS", "max-age=1; includeSubDomains; includeSubDomains", HSTS_FORM],
     ["SAVESLOT_HSTS", "max-age=1; includeSubDomains; unknown", HSTS_FORM],
     ["SAVESLOT_HSTS", "includeSubDomains; max-age=1", HSTS_FORM],
+    [
+      "SAVESLOT_HIDDEN_SKILLS",
+      "baby-care,,school-family",
+      "not a comma-separated list of skill ids",
+    ],
+    ["SAVESLOT_HIDDEN_SKILLS", "Baby-Care", "not a comma-separated list of skill ids"],
+    ["SAVESLOT_HIDDEN_SKILLS", "../baby-care", "not a comma-separated list of skill ids"],
   ] as const)("%s = %s: %s", (variable, value, what) => {
     expect(problems({ ...GOOD, [variable]: value })).toEqual([
       { kind: "malformed", variable, what },
@@ -272,6 +279,15 @@ describe("the server mode's configuration", () => {
     expect(readServerConfig({ ...GOOD, SAVESLOT_OAUTH_DCR: "off" }).dynamicRegistrationOff).toBe(
       true,
     );
+  });
+
+  it("SAVESLOT_HIDDEN_SKILLS: the ids a deployment hides, none when not set", () => {
+    expect(readServerConfig(GOOD).hiddenSkills).toBeUndefined();
+    expect(readServerConfig({ ...GOOD, SAVESLOT_HIDDEN_SKILLS: "" }).hiddenSkills).toBeUndefined();
+    expect([
+      ...(readServerConfig({ ...GOOD, SAVESLOT_HIDDEN_SKILLS: "baby-care, school-family" })
+        .hiddenSkills ?? []),
+    ]).toEqual(["baby-care", "school-family"]);
   });
 
   it("SAVESLOT_HSTS: sent on every response when set, with nothing sent while it is not", () => {
