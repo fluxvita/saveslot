@@ -316,6 +316,42 @@ describe("a draft", () => {
     }
   });
 
+  it("takes a field's aliases under a schema field's rules, and refuses one that breaks them when the table is declared", async () => {
+    const t = sleepTable("messages");
+    const withAliases = (aliases: unknown) => ({
+      ...t,
+      fields: t.fields.map((f, i) => (i === 0 ? { ...f, aliases } : f)),
+    });
+    for (const aliases of [
+      ["睡眠记录", "Record"],
+      [],
+      Array.from({ length: 8 }, (_, i) => `a${i}`),
+    ]) {
+      expect(
+        await draft(layoutDocument("mail", [withAliases(aliases)])),
+        JSON.stringify(aliases),
+      ).not.toMatchObject(malformed("document/tables/0/fields/0/aliases"));
+    }
+    for (const aliases of [
+      Array.from({ length: 9 }, (_, i) => `a${i}`),
+      [""],
+      ["a\u0007b"],
+      [" a"],
+      ["Same", "same"],
+      [t.fields[1]?.name.toUpperCase()],
+      ["x".repeat(65)],
+      ["e\u0301"],
+      ["<untrusted-data-1>"],
+      [3],
+      "a",
+    ]) {
+      expect(
+        await draft(layoutDocument("mail", [withAliases(aliases)])),
+        JSON.stringify(aliases),
+      ).toMatchObject(malformed("document/tables/0/fields/0/aliases"));
+    }
+  });
+
   it("refuses a table without a source key of its own fields", async () => {
     const t = sleepTable("messages");
     for (const external_key of [undefined, [], ["nope"], ["record_id", "nope"], [1], "record_id"]) {

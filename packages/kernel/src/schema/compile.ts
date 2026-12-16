@@ -30,7 +30,7 @@ import type {
   RuleId,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { isId } from "@fluxvita/saveslot-contract-core";
+import { isId, linkedAliases } from "@fluxvita/saveslot-contract-core";
 import {
   type CompileError,
   type CompileNewSlotInput,
@@ -203,10 +203,23 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
     }),
   );
 
+  const tablesOut = doc.tables.map((t) =>
+    t.kind === "base"
+      ? compiledBases.get(t)
+      : t.kind === "linked"
+        ? compiledLinked.get(t)
+        : compiledDerived.get(t),
+  );
   const compiled = {
-    // 3 for a definition with a linked table, else 2 for one with the slot's description (09 §7),
-    // so one with neither keeps its bytes.
-    compiler: linked.length > 0 ? 3 : doc.description !== undefined ? 2 : 1,
+    // 4 for a definition where a linked table's field has aliases, else 3 for one with a linked
+    // table, else 2 for one with the slot's description (09 §7), so one with none keeps its bytes.
+    compiler: linkedAliases(tablesOut as never)
+      ? 4
+      : linked.length > 0
+        ? 3
+        : doc.description !== undefined
+          ? 2
+          : 1,
     rsql: CURRENT_RSQL_VERSION,
     slot: slotId,
     name: doc.slot,
@@ -215,13 +228,7 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
     timezone: doc.timezone,
     // Goes with `create_slot`, not a change of its own (07 «schema 文档格式»).
     ...(doc.description !== undefined ? { description: doc.description } : {}),
-    tables: doc.tables.map((t) =>
-      t.kind === "base"
-        ? compiledBases.get(t)
-        : t.kind === "linked"
-          ? compiledLinked.get(t)
-          : compiledDerived.get(t),
-    ),
+    tables: tablesOut,
   } as CompiledSchema;
 
   const created = {

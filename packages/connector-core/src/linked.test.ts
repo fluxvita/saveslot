@@ -16,6 +16,7 @@ import {
   type ReadPolicyInput,
   type ResolvedTable,
 } from "./index.ts";
+import { structureVersion } from "./linked.ts";
 import {
   type Clock,
   call,
@@ -1419,5 +1420,38 @@ describe("capabilities", () => {
       targetFormat: "cc1",
       limits: { maxReadRows: 50_000 },
     });
+  });
+});
+
+/** `structureVersion` of the two fields below with no time, as `main` computed it before aliases counted. */
+const PINNED = "s1-ff07e10ea566dd0b";
+
+describe("a table's structure version and its fields' aliases (decision linked-field-aliases §4.1)", () => {
+  const fields = [
+    { name: "record_id", type: "text", description: "id" },
+    { name: "bpm", type: "integer", description: "beats" },
+  ];
+  const time = { type: "none" } as const;
+
+  it("without aliases, or with [], the digest it always had; aliases moved, another", () => {
+    // Pinned: the digest of a table without aliases, as before aliases counted.
+    expect(structureVersion(time, fields)).toBe(PINNED);
+    expect(
+      structureVersion(
+        time,
+        fields.map((f) => ({ ...f, aliases: [] })),
+      ),
+    ).toBe(PINNED);
+    const a = structureVersion(time, [{ ...fields[0], aliases: ["记录"] }, fields[1]] as never);
+    const b = structureVersion(time, [fields[0], { ...fields[1], aliases: ["记录"] }] as never);
+    expect(a).not.toBe(PINNED);
+    expect(b).not.toBe(a);
+    // A description is not counted.
+    expect(
+      structureVersion(
+        time,
+        fields.map((f) => ({ ...f, description: "other" })),
+      ),
+    ).toBe(PINNED);
   });
 });

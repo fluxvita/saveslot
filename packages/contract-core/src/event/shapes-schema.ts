@@ -13,6 +13,7 @@
 // compiler's (03-data-model/07-schema-evolution.md).
 
 import { check, type Issues, isObject, type Json, keys, type ShapeChecker, str } from "./check.ts";
+import { linkedAliases } from "./compiled.ts";
 import {
   AUTO_APPLY_CLASSES,
   CHANGE_CLASSES,
@@ -432,7 +433,37 @@ function linkedTable(
         "values",
         issues,
       );
-    check(!("aliases" in f), fat, "no aliases on a linked table's field", issues);
+    // Aliases as a document's field's (§7): at most 8, each NFC text of at most 64 code points with
+    // no control character, separator or white space around it, no marker; none twice in the
+    // field (ASCII case folded) nor any field's name. Only at compiler 4 (the `compiled` check).
+    if ("aliases" in f) {
+      const as = f["aliases"];
+      // Without ASCII case only, as names are compared (04-contract §1): the compiler's folding.
+      const fold = (x: string) => x.replace(/[A-Z]/g, (c) => c.toLowerCase());
+      const names = new Set(
+        fields.map((g) => (isObject(g) && typeof g["name"] === "string" ? fold(g["name"]) : "")),
+      );
+      const seen = new Set<string>();
+      const ok =
+        Array.isArray(as) &&
+        as.length <= 8 &&
+        as.every((a) => {
+          const good =
+            typeof a === "string" &&
+            a !== "" &&
+            a.isWellFormed() &&
+            a.normalize("NFC") === a &&
+            [...a].length <= 64 &&
+            !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(a) &&
+            !/^\s|\s$/u.test(a) &&
+            !MARKERS.some((m) => a.includes(m)) &&
+            !seen.has(fold(a)) &&
+            !names.has(fold(a));
+          if (typeof a === "string") seen.add(fold(a));
+          return good;
+        });
+      check(ok, fat, "aliases", issues);
+    }
   });
   if (isObject(l))
     check(boundedText(l["structure_version"], 256), lat, "structure_version", issues);
@@ -451,13 +482,21 @@ function linkedTable(
 const compiled: ShapeChecker = (v, at, issues) => {
   const req = ["compiler", "rsql", "slot", "name", "sv", "timezone", "tables"];
   if (!keys(v, at, req, ["description"], issues)) return;
-  // §7: compiler 3 exactly when the definition has a linked table, else 2 exactly when it has the
-  // slot's description; whether the event may carry either is its version's (parse.ts,
-  // schema.compiled at v = 2 and 3).
+  // §7: compiler 4 exactly when a linked table's field has aliases, else 3 exactly when the
+  // definition has a linked table, else 2 exactly when it has the slot's description; whether the
+  // event may carry any of them is its version's (parse.ts, schema.compiled at v = 2, 3 and 4).
   const described = "description" in v;
-  const linked =
-    Array.isArray(v["tables"]) && v["tables"].some((t) => isObject(t) && t["kind"] === "linked");
-  check(v["compiler"] === (linked ? 3 : described ? 2 : 1), at, "compiler", issues);
+  const defined = Array.isArray(v["tables"]) ? v["tables"].filter(isObject) : [];
+  const linked = defined.some((t) => t["kind"] === "linked");
+  const aliased = linkedAliases(
+    defined.map((t) => ({
+      kind: typeof t["kind"] === "string" ? t["kind"] : "",
+      fields: (Array.isArray(t["fields"]) ? t["fields"] : []).map((f) => ({
+        aliases: isObject(f) && Array.isArray(f["aliases"]) ? f["aliases"] : [],
+      })),
+    })),
+  );
+  check(v["compiler"] === (aliased ? 4 : linked ? 3 : described ? 2 : 1), at, "compiler", issues);
   // A text, as a table's description is; its length and content are the compiler's rules.
   if (described) check(text(v["description"]), at, "description", issues);
   check(str(v["rsql"]) && RSQL.test(v["rsql"]), at, "rsql", issues);

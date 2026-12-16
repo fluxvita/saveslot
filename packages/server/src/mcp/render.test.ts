@@ -744,6 +744,32 @@ describe("what 05 §6 asks for", () => {
       ),
     );
     expect(tables).toMatch(/^ {2}already linked as family.naps$/m);
+    // A field's aliases, the provider's, each inside the boundary.
+    const named = renderResult("channel_tables", {
+      channel: "ch_watch",
+      tables: [
+        {
+          table: "sleep",
+          target: "watch/sleep",
+          time: { type: "none" },
+          structure_version: "2",
+          fields: [
+            {
+              name: "minutes",
+              type: "integer",
+              description: "how long",
+              aliases: ["时长", "Duration"],
+            },
+          ],
+        },
+      ],
+    });
+    expect(named).toMatch(
+      new RegExp(
+        `^  ${B}minutes${E}  integer  ${B}how long${E} · aliases: ${B}时长${E}, ${B}Duration${E}$`,
+        "m",
+      ),
+    );
     expect(renderResult("channel_list", { channels: [] })).toContain("No channels.");
   });
 

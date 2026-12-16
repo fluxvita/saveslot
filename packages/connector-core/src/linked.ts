@@ -86,6 +86,8 @@ export interface LinkedField {
   readonly type: string;
   /** The connector's description; the field's name when it gave none. */
   readonly description: string;
+  /** The connector's aliases of the field, as its draft gave them; none: absent. */
+  readonly aliases?: readonly string[];
   readonly unit?: string;
   readonly scale?: number;
   readonly values?: readonly string[];
@@ -417,7 +419,7 @@ export function defaultWindowHours(
   return Math.min(30 * 24, Math.max(1, Math.floor((WINDOW_ROW_BUDGET * 24) / perDay)));
 }
 
-/** A table's structure version: a digest of its time type and its fields' names, types, units, scales and values. */
+/** A table's structure version: a digest of its time type and its fields' names, types, units, scales, values and aliases (when it has any). */
 export function structureVersion(time: LinkedTime, fields: readonly LinkedField[]): string {
   const shape = {
     time,
@@ -427,6 +429,9 @@ export function structureVersion(time: LinkedTime, fields: readonly LinkedField[
       unit: f.unit ?? null,
       scale: f.scale ?? null,
       values: f.values ?? null,
+      // A field's aliases count (decision linked-field-aliases §4.1): a moved one marks the table
+      // newer. Only when it has some, so that a field without keeps the digest it always had.
+      ...(f.aliases !== undefined && f.aliases.length > 0 ? { aliases: f.aliases } : {}),
     })),
   };
   return `s1-${createHash("sha256").update(canonical(shape)).digest("hex").slice(0, 16)}`;
@@ -1177,7 +1182,8 @@ function scaleOf(f: FieldDocument): number {
 }
 
 /**
- * A field as the provider gives it: its name, type and description (its name when it has none), a
+ * A field as the provider gives it: its name, type and description (its name when it has none), its
+ * aliases as the connector's draft gave them, a
  * quantity's unit (the one the connector declared: values are converted to it), a decimal's or a
  * quantity's scale (`scale`, or `precision.scale` as the contract's draft writes it; `scaleOf` when
  * it has neither), an enum's values.
@@ -1194,6 +1200,9 @@ function linkedField(f: FieldDocument): LinkedField {
     name: f.name,
     type: f.type,
     description: typeof f.description === "string" && f.description !== "" ? f.description : f.name,
+    ...(Array.isArray(f["aliases"]) && f["aliases"].length > 0
+      ? { aliases: f["aliases"] as string[] }
+      : {}),
     ...(typeof f["unit"] === "string" && f["unit"] !== "" ? { unit: f["unit"] } : {}),
     ...(f.type === "decimal" || f.type === "quantity" ? { scale: declared ?? scaleOf(f) } : {}),
     ...(f.type === "enum" && Array.isArray(f["values"]) ? { values: f["values"] as string[] } : {}),

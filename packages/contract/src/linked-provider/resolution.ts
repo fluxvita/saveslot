@@ -20,6 +20,7 @@ export type ResolutionProblem =
   | "description"
   | "enum_without_values"
   | "enum_values"
+  | "aliases"
   | "quantity_without_unit"
   | "decimal_without_scale"
   | "scale"
@@ -43,6 +44,8 @@ export const RESOLUTION_PROBLEMS: Readonly<Record<ResolutionProblem, string>> = 
   enum_without_values: "an enum without its values",
   enum_values:
     "an enum's values: over 200, one empty, over 64 code points, not NFC, with a control character or surrounding space, or one twice; or values on a field that is not an enum",
+  aliases:
+    "a field's aliases breaking a schema field's rules: more than 8, not NFC text of 1 to 64 code points, a control character, surrounding white space, a boundary marker, one twice or a field's name",
   quantity_without_unit: "a quantity whose unit is not in the unit vocabulary units@1",
   decimal_without_scale: "a decimal or quantity without its scale",
   scale: "a scale not an integer from 0 to 12",
@@ -89,6 +92,7 @@ const FIELD_KEYS: ReadonlySet<string> = new Set([
   "name",
   "type",
   "description",
+  "aliases",
   "values",
   "unit",
   "scale",
@@ -107,6 +111,35 @@ const codePoints = (s: string): number => [...s].length;
 const fold = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 /** A C0 or C1 control but tab and line feed, which a description may hold. */
 const hasControl = (s: string): boolean => /\p{Cc}/u.test(s.replace(/[\t\n]/g, ""));
+
+/**
+ * Whether a field's `aliases` break a schema field's rules: at most 8, each well-formed NFC text,
+ * not empty, at most 64 code points, no control character or line or paragraph separator, no white
+ * space around it, no boundary marker, none twice in the field nor any field's name (`names`,
+ * folded). Absent or `[]` is none.
+ */
+function aliasesBroken(v: unknown, names: ReadonlySet<string>): boolean {
+  if (v === undefined) return false;
+  if (!Array.isArray(v) || v.length > 8) return true;
+  const seen = new Set<string>();
+  for (const a of v) {
+    if (
+      typeof a !== "string" ||
+      a === "" ||
+      !a.isWellFormed() ||
+      a.normalize("NFC") !== a ||
+      codePoints(a) > 64 ||
+      /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a) ||
+      /^\s|\s$/u.test(a) ||
+      MARKERS.some((m) => a.includes(m)) ||
+      seen.has(fold(a)) ||
+      names.has(fold(a))
+    )
+      return true;
+    seen.add(fold(a));
+  }
+  return false;
+}
 
 /**
  * The first problem of a resolution, or none. `extra` names the members besides a resolution's
@@ -173,6 +206,9 @@ export function resolutionProblem(
         return "scale";
     } else if (scale !== undefined) return "answer_shape";
   }
+  // Aliases last: none may be any field's name (a schema field's rules).
+  for (const f of fields)
+    if (aliasesBroken((f as Record<string, unknown>)["aliases"], seen)) return "aliases";
   const time = r["time"];
   if (time["type"] === "event") {
     if (Object.keys(time).some((k) => k !== "type" && k !== "field")) return "time_type";

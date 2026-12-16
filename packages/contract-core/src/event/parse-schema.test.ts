@@ -1289,9 +1289,9 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (§5.5, �
     }
   });
 
-  it("v = 4: unknown_version", () => {
+  it("v = 5: unknown_version", () => {
     expect(
-      parse({ ...withDescription, header: { ...withDescription.header, v: 4 } }),
+      parse({ ...withDescription, header: { ...withDescription.header, v: 5 } }),
     ).toMatchObject({ ok: false, kind: "unknown_version" });
   });
 
@@ -1341,6 +1341,72 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (§5.5, �
         at(3, { ...linked, description: "Household spending" }, [...CHANGES, SLOT_DESCRIPTION]),
       ),
     ).toEqual({ ok: true, type: "schema.compiled" });
+  });
+
+  // A linked table's field aliases (§5.5 «v = 4», §7): compiler 4 and v = 4 exactly when a linked
+  // field has them, under a document field's rules; at v = 3 and below they are refused, as every
+  // 0.4.x refuses them.
+  const aliased = {
+    ...linked,
+    compiler: 4,
+    tables: [
+      ...COMPILED.tables,
+      {
+        ...SLEEP,
+        fields: [{ ...SLEEP.fields[0], aliases: ["入睡时间", "Bedtime"] }, SLEEP.fields[1]],
+      },
+    ],
+  };
+  const withAliases = (aliases: unknown) => ({
+    ...aliased,
+    tables: [
+      ...COMPILED.tables,
+      { ...SLEEP, fields: [SLEEP.fields[0], { ...SLEEP.fields[1], aliases }] },
+    ],
+  });
+
+  it("v = 4: a linked table's field with aliases (compiler 4)", () => {
+    expect(parse(at(4, aliased, CHANGES))).toEqual({ ok: true, type: "schema.compiled" });
+    expect(
+      parse(at(4, withAliases(Array.from({ length: 8 }, (_, i) => `a${i}`)), CHANGES)),
+    ).toEqual({
+      ok: true,
+      type: "schema.compiled",
+    });
+  });
+
+  it("a linked field's aliases below v = 4 refused; v = 4 without them refused; compiler 4 only; their rules", () => {
+    for (const v of [1, 2, 3])
+      expect(issues(parse(at(v, { ...aliased, compiler: 3 }, CHANGES))), String(v)).toEqual(
+        expect.arrayContaining([expect.stringMatching(/compiler|aliases only at v = 4/)]),
+      );
+    expect(issues(parse(at(3, { ...aliased, compiler: 4 }, CHANGES)))).toContain(
+      "header.v: a linked table's field aliases only at v = 4",
+    );
+    expect(issues(parse(at(4, linked, CHANGES)))).toContain(
+      "header.v: 4 without a linked table's field aliases",
+    );
+    expect(issues(parse(at(4, { ...aliased, compiler: 3 }, CHANGES)))).toContain(
+      "compiled: compiler",
+    );
+    for (const bad of [
+      Array.from({ length: 9 }, (_, i) => `a${i}`),
+      [""],
+      ["a\u0007b"],
+      [" a"],
+      ["Same", "same"],
+      ["START_AT"],
+      ["x".repeat(65)],
+      ["e\u0301"],
+      ["<untrusted-data-1>"],
+      [3],
+      "a",
+    ]) {
+      expect(parse(at(4, withAliases(bad), CHANGES)), JSON.stringify(bad)).toMatchObject({
+        ok: false,
+        kind: "invalid",
+      });
+    }
   });
 
   it("a linked table at v = 1 or 2 refused; v = 3 without one refused; its compiler 3 only", () => {
