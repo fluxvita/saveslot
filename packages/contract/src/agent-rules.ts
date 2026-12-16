@@ -75,6 +75,7 @@ export const TOOL_SCOPES: Readonly<Record<ToolName, readonly Scope[]>> = {
   deletion_apply: ["saveslot.delete"],
   channel_list: ["saveslot.read"],
   channel_tables: ["saveslot.read"],
+  skill_read: ["saveslot.schema"],
 };
 
 /**
