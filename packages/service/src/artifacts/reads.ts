@@ -53,6 +53,8 @@ import {
 } from "./hashes.ts";
 import type { ArtifactSetting } from "./setting.ts";
 import {
+  countArtifacts,
+  countRevisions,
   listArtifacts,
   readArtifact,
   readRevision,
@@ -226,15 +228,17 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
       if (id === undefined) throw notFound("slot");
       slots = [id];
     }
-    const list = await withAppStorage(tx, s.role, (a) =>
-      listArtifacts(a, {
+    const { list, total } = await withAppStorage(tx, s.role, async (a) => ({
+      list: await listArtifacts(a, {
         ...(slots !== undefined ? { slots } : {}),
         ...(after !== undefined ? { after } : {}),
         limit: limit + 1,
       }),
-    );
+      total: await countArtifacts(a, slots !== undefined ? { slots } : {}),
+    }));
     return {
       list,
+      total,
       actors: await actorsNow(
         tx,
         list.map((x) => x.updatedBy),
@@ -246,6 +250,8 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
   const last = page[page.length - 1];
   return {
     artifacts,
+    // PageResult's total (04-contract-types): every one the caller lists, whatever the page.
+    total: rows.total,
     ...(rows.list.length > limit && last !== undefined ? { next_position: `ar:${last.id}` } : {}),
   };
 }
@@ -697,7 +703,7 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
     throw invalid("rev");
   for (const k of ["evaluate", "check"])
     if (c.params[k] !== undefined && typeof c.params[k] !== "boolean") throw invalid(k);
-  const { revision, page, actors } = await c.tenant.store.read(async (tx) => {
+  const { revision, page, total, actors } = await c.tenant.store.read(async (tx) => {
     const got = await withAppStorage(tx, s.role, async (a) => ({
       revision:
         wanted === undefined || wanted === found.artifact.rev
@@ -709,6 +715,7 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
         ...(before !== undefined ? { before } : {}),
         limit: limit + 1,
       }),
+      total: await countRevisions(a, found.artifact.id),
     }));
     return {
       ...got,
@@ -730,6 +737,8 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
     artifact: await summaryOf(c, s, found.artifact, restores, actors),
     spec: specOf(shown.spec).source,
     revisions,
+    // PageResult's total (04-contract-types): every revision it keeps, whatever the page.
+    total,
     ...(page.length > limit && last !== undefined ? { next_position: `rev:${last.rev}` } : {}),
   };
   const given = paramsGiven(c, shown.spec);
