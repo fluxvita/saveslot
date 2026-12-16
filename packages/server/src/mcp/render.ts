@@ -1806,13 +1806,16 @@ function stillYours(item: unknown, type: unknown): Part[] {
 
 /**
  * Why only the user in person may take it (05-surfaces «Items only the user in person can
- * confirm»): a schema change, because the slot's policy leaves those to them (`user_session_only`);
- * anything else, because it would remove another writer's values (`undo_revoke_others`).
+ * confirm»): a schema change, because the slot's policy leaves those that remove or change data to
+ * them (`user_session_only`); an item of a write, because it would remove another writer's values
+ * (`undo_revoke_others`); an item whose type is not known here, no reason guessed.
  */
 const whyInPerson = (type: unknown): Part[] =>
   type === "schema_change"
-    ? t`the slot's policy leaves destructive schema changes to them`
-    : t`it would remove values another writer wrote`;
+    ? t`the slot's policy leaves schema changes that remove or change data, or drop a table, to them`
+    : type === "awaiting_confirmation" || type === "conflict" || type === "flagged"
+      ? t`it would remove values another writer wrote`
+      : t`only they may decide it`;
 
 /**
  * A decision refused because only the user in person may take it (05 §7 `insufficient_scope`):

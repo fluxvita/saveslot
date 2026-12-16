@@ -173,7 +173,7 @@ function userSessionOnlyOf(v: unknown): readonly (typeof SCHEMA_CHANGE_CONFIRM)[
       throw malformed();
     const { type, decision } = e as Record<string, unknown>;
     // A decision of the type that keeps things as they are is never the user's alone.
-    const takes = typeof type === "string" ? DECISIONS[type] : undefined;
+    const takes = typeof type === "string" ? OFFERED[type] : undefined;
     if (
       takes === undefined ||
       typeof decision !== "string" ||
@@ -196,6 +196,9 @@ function userSessionOnlyOf(v: unknown): readonly (typeof SCHEMA_CHANGE_CONFIRM)[
     );
   return v.length === 0 ? [] : [{ ...SCHEMA_CHANGE_CONFIRM }];
 }
+
+/** Each item type's decisions, a deletion's `cancel` among them (04-contract «resolve»). */
+const OFFERED: Readonly<Record<string, readonly string[]>> = { ...DECISIONS, deletion: ["cancel"] };
 
 /** The decisions that keep things as they are: open to anyone, never in `user_session_only`. */
 const ANYONES: ReadonlySet<string> = new Set(["reject", "keep_effective", "keep"]);

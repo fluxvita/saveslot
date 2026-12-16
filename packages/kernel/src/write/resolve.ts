@@ -92,7 +92,7 @@ import {
   readUnderAnotherTask,
   restoreCount,
   type SlotRow,
-  schemaItemDestructive,
+  schemaItemRemoves,
   visibleSlotRows,
 } from "./reads.ts";
 import type { PendingRef } from "./receipt.ts";
@@ -1118,8 +1118,8 @@ export interface UsersOnly {
    * undo-of-another-writer-by-policy.md §3): `confirm` of an awaiting undo or revoke a connection
    * proposed that would remove another's values (by the proposer); under the current policy of
    * `user_confirms`, a resolution no connection could take: what it would remove has two or more
-   * writers, or its one writer is not a connection; and a schema change's `confirm` under a policy
-   * whose `user_session_only` holds it.
+   * writers, or its one writer is not a connection; and the `confirm` of a schema change that is
+   * destructive or drops a table, under a policy whose `user_session_only` holds it.
    */
   readonly only: ResolveDecision[];
   /**
@@ -1141,11 +1141,12 @@ export async function usersOnlyDecisions(
 ): Promise<UsersOnly> {
   const none: UsersOnly = { only: [], notCaller: [] };
   const item = await itemRow(tx, id);
-  // A destructive schema change under `user_session_only` in the slot's policy now: its `confirm`,
+  // A schema change that removes (destructive, or a table dropped) under `user_session_only` in the
+  // slot's policy now: its `confirm`,
   // for every viewer (decision record schema-change-confirm-by-user-session.md §3).
   if (item !== undefined && item.state === "open" && item.type === "schema_change") {
     const policy = (await readSlots(tx)).find((s) => s.slot === item.slot);
-    return policy?.schemaConfirmsByUser === true && (await schemaItemDestructive(tx, item.id))
+    return policy?.schemaConfirmsByUser === true && (await schemaItemRemoves(tx, item.id))
       ? { only: ["confirm"], notCaller: [] }
       : none;
   }

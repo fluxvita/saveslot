@@ -2599,3 +2599,31 @@ describe("an Artifact's place to open it in local mode (13-web-viewer/01-origins
     expect(text).not.toContain("saveslot open");
   });
 });
+
+describe("a decision only the user in person may take: the reason by the item's type (05 §7 insufficient_scope)", () => {
+  const ID = "pi_0000000000000001";
+  const refused = (type?: string) =>
+    renderError({
+      code: "insufficient_scope",
+      message: "confirming this needs the user",
+      required_scope: "user_session",
+      in_person: {
+        item: ID,
+        decision: "confirm",
+        local: true,
+        ...(type !== undefined ? { type } : {}),
+      },
+    } as never);
+
+  it("a schema change: the slot's policy; a write's item: another writer's values; not known: no reason guessed", () => {
+    expect(refused("schema_change")).toContain(
+      `Only the user in person can take confirm on ${ID}: the slot's policy leaves schema changes that remove or change data, or drop a table, to them. Tell them, and hand them the command: saveslot pending resolve ${ID} confirm.`,
+    );
+    expect(refused("schema_change")).not.toContain("another writer");
+    expect(refused("awaiting_confirmation")).toContain(
+      `confirm on ${ID}: it would remove values another writer wrote.`,
+    );
+    expect(refused()).toContain(`confirm on ${ID}: only they may decide it.`);
+    expect(refused()).not.toContain("another writer");
+  });
+});

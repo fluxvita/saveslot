@@ -10,12 +10,15 @@ import {
   createOpsContext,
   createTenant,
   exportLog,
+  type LinkedProvider,
+  linkedProviders,
   pending,
   policyGet,
   policySet,
   resolve,
   schemaDraft,
 } from "@fluxvita/saveslot-kernel";
+import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -34,6 +37,23 @@ const table = (name: string) => ({
   time: { type: "none" },
   fields: [{ name: "b", type: "text", required: true, description: "the note" }],
 });
+
+/** A provider of one linked table, `watch/sleep`, for the drop of a linked table. */
+const provider: LinkedProvider = {
+  ...unsupportedProvider(),
+  resolve: async ({ target }) =>
+    target === "watch/sleep"
+      ? {
+          outcome: "resolved",
+          resolution: {
+            fields: [{ name: "minutes", type: "integer", description: "how long" }],
+            time: { type: "none" },
+            structure_version: "1",
+          },
+        }
+      : { outcome: "not_found" },
+};
+const providers = linkedProviders({ channels: provider });
 
 let s: ReusableStore;
 let scratch: ReusableStore;
@@ -185,6 +205,7 @@ describe("policy.set user_session_only", () => {
       for (const later of [
         [{ type: "awaiting_confirmation", decision: "confirm" }],
         [{ type: "conflict", decision: "take_candidate" }],
+        [{ type: "deletion", decision: "cancel" }],
         [...ONLY, { type: "flagged", decision: "revoke" }],
       ]) {
         expect(
@@ -290,6 +311,85 @@ describe("a schema change under user_session_only", () => {
       // A drop in the same slot still waits for the user's session.
       const drop = await dropOther(A);
       expect(await thrown(() => confirm(drop, A))).toMatchObject({ code: "insufficient_scope" });
+    },
+    T,
+  );
+
+  it(
+    "dropping a derived or a linked table, not destructive by its marker, is the user's too",
+    async () => {
+      // Added by the user while the policy is off: a derived table and a linked one.
+      const now = ((await catalog(s.store, ctx(), { level: "schema", slot: "ledger" })) as Any)
+        .document;
+      const added = (await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: {
+            ...now,
+            tables: [
+              ...now.tables,
+              {
+                name: "meals",
+                kind: "base",
+                description: "one row per meal",
+                time: { type: "event", field: "date" },
+                fields: [
+                  { name: "date", type: "date", required: true, description: "the day" },
+                  { name: "kcal", type: "integer", required: true, description: "energy" },
+                ],
+              },
+              {
+                name: "daily",
+                kind: "derived",
+                description: "energy per day",
+                rule: {
+                  sql: "SELECT date, sum(kcal) AS total FROM meals GROUP BY date",
+                  time_dependency: "bucketed",
+                },
+                fields: [
+                  { name: "date", description: "the day" },
+                  { name: "total", description: "energy that day" },
+                ],
+              },
+              {
+                name: "sleep",
+                kind: "linked",
+                description: "nights, from the watch",
+                link: { provider: "channels", target: "watch/sleep" },
+              },
+            ],
+          },
+        },
+        { linked: providers },
+      )) as Any;
+      expect(added.outcome).toBe("applied");
+      await set({ user_session_only: ONLY });
+      for (const name of ["daily", "sleep"]) {
+        const doc = ((await catalog(s.store, ctx(A), { level: "schema", slot: "ledger" })) as Any)
+          .document;
+        const d = (await schemaDraft(
+          s.store,
+          ctx(A),
+          {
+            document: {
+              ...doc,
+              tables: doc.tables.filter((t: Any) => t.name !== name),
+              drop_tables: [name],
+            },
+          },
+          { linked: providers },
+        )) as Any;
+        expect(d.outcome, name).toBe("pending");
+        expect(d.changes.find((c: Any) => c.change === "drop_table").destructive, name).toBe(false);
+        expect(d.item.user_session_only, name).toEqual(["confirm"]);
+        expect(await thrown(() => confirm(d.item, A)), name).toMatchObject({
+          code: "insufficient_scope",
+          required_scope: "user_session",
+        });
+        await confirm(d.item, USER);
+        expect(await tables(), name).not.toContain(name);
+      }
     },
     T,
   );

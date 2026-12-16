@@ -111,13 +111,15 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
 }
 
 /**
- * Whether the `schema_change` item `item` changes something destructively: a change of its draft
- * has `destructive` (04-contract-types SchemaChange; dropping a table or a field, changing a type,
- * tightening with data lost). What `user_session_only` leaves to the user (decision record
- * schema-change-confirm-by-user-session.md §3): agents may add; dropping and changing are the
- * user's.
+ * Whether the `schema_change` item `item` removes or changes what the user can see: a change of its
+ * draft is `destructive` (04-contract-types SchemaChange: dropping a base table or a field,
+ * changing a type, tightening with data lost), or drops a table of any kind (a derived or linked
+ * table's drop is not `destructive`, but takes the table away all the same). What
+ * `user_session_only` leaves to the user (decision record schema-change-confirm-by-user-session.md
+ * §3): agents may add; removing and changing are the user's. A draft whose changes cannot be found
+ * counts as removing: the check fails closed.
  */
-export async function schemaItemDestructive(tx: ReadTx, item: string): Promise<boolean> {
+export async function schemaItemRemoves(tx: ReadTx, item: string): Promise<boolean> {
   const r = await tx.query<{ changes: string | null }>(
     `SELECT ch.body AS changes
      FROM pending_items p
@@ -129,8 +131,12 @@ export async function schemaItemDestructive(tx: ReadTx, item: string): Promise<b
     [item],
   );
   const body = r.rows[0]?.changes;
-  if (body === undefined || body === null) return false;
-  return (JSON.parse(body) as { destructive?: unknown }[]).some((c) => c.destructive === true);
+  if (body === undefined || body === null) return true;
+  const changes = JSON.parse(body) as unknown;
+  if (!Array.isArray(changes)) return true;
+  return (changes as { destructive?: unknown; change?: unknown }[]).some(
+    (c) => c.destructive === true || c.change === "drop_table",
+  );
 }
 
 /** Whether a policy block's `user_session_only` holds a `schema_change` item's `confirm`. */
