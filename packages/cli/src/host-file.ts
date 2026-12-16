@@ -8,8 +8,9 @@
 //   belongs to it, a `#` inside a fenced code block is not a heading, and a fence never closed is
 //   read as text. The section is spliced in at its offsets: the bytes before and after it are never
 //   rewritten, and a file that is not UTF-8 or is read-only is not written at all.
-// - What saveslot last wrote to each file is kept in a record under the home (the path, the hash of
-//   the section, and its text, to show the difference when the file's section is not it). A section
+// - What saveslot last wrote to each file is kept in a record under the home (the path with its
+//   links resolved, the hash of the section, and its text, to show the difference when the file's
+//   section is not it). A section
 //   that differs from the record, or one with no record, is the user's: the consent shows it whole as
 //   what would be replaced, and `snippet --remove` leaves it.
 // - The record is written before the file and again after it, so a write stopped between the two
@@ -25,6 +26,7 @@ import {
   chmod,
   lstat,
   mkdir,
+  readdir,
   readFile,
   realpath,
   rename,
@@ -32,7 +34,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 /** The hosts whose user-level instruction file the CLI writes (06 §3.4, "Can the CLI write it"). */
 export const WRITABLE_HOSTS = ["claude-code", "codex"] as const;
@@ -51,7 +53,16 @@ function dirOf(env: Env, key: string): string | undefined {
 /** The user's home directory, `$HOME`, when it is set and absolute. */
 export const userHome = (env: Env): string | undefined => dirOf(env, "HOME");
 
-/** Codex's home: `$CODEX_HOME`, or `~/.codex` when it is not set. */
+/**
+ * `$CODEX_HOME` when it is set but not an absolute path: it is ignored (Codex's home is then
+ * `~/.codex`), and the commands that use it say so.
+ */
+export function codexHomeIgnored(env: Env): string | undefined {
+  const v = env["CODEX_HOME"];
+  return v !== undefined && v !== "" && !isAbsolute(v) ? v : undefined;
+}
+
+/** Codex's home: `$CODEX_HOME`, or `~/.codex` when it is not set (or not absolute). */
 export function codexHome(env: Env): string | undefined {
   const home = dirOf(env, "HOME");
   return dirOf(env, "CODEX_HOME") ?? (home !== undefined ? join(home, ".codex") : undefined);
@@ -89,8 +100,10 @@ const HTML_TAG_LINE =
   /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$/;
 /** A thematic break: it ends a paragraph, a list item and a block quote (CommonMark). */
 const THEMATIC = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-/** A list item's or a block quote's first line: text under it is in the item, not a paragraph. */
-const CONTAINER = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|^ {0,3}>/;
+/** A list item's first line: text under it is in the item, not a paragraph. */
+const LIST_ITEM = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+/** A block quote's line: text under it, up to a blank line, is in the quote, not a paragraph. */
+const QUOTE = /^ {0,3}>/;
 const BLANK = /^[ \t]*$/;
 
 /** One line of a text: its text without the line end, where it starts, and where the next starts. */
@@ -157,7 +170,8 @@ function scan(
   // The paragraph's first line: a setext heading is the whole paragraph above its underline.
   let paraFrom = 0;
   // Whether the lines are in a list item or a block quote: there, `---` under text is a rule.
-  let container = false;
+  let list = false;
+  let quote = false;
   let blankBefore = false;
   for (let k = 0; k < lines.length; k++) {
     const line = (lines[k] as { readonly text: string }).text;
@@ -171,12 +185,12 @@ function scan(
     // A backtick fence's info string cannot hold a backtick (CommonMark).
     if (open !== null && (open[1]?.[0] === "~" || !line.slice(open[0].length).includes("`"))) {
       fence = { ch: open[1]?.[0] as string, len: open[1]?.length as number, at: k };
-      para = text = container = blankBefore = false;
+      para = text = list = quote = blankBefore = false;
       continue;
     }
     if (start === undefined) {
       if (SAVESLOT.test(line)) start = k;
-      para = text = container = blankBefore = false;
+      para = text = list = quote = blankBefore = false;
       continue;
     }
     const h = HEADING.exec(line);
@@ -186,22 +200,24 @@ function scan(
     if (HTML_BLOCK.test(line) || (!text && HTML_TAG_LINE.test(line)))
       return { range: { start, end: k }, unclosed: undefined };
     if (BLANK.test(line)) {
-      para = text = false;
+      // A blank line ends a block quote (CommonMark); a list item goes on past it.
+      para = text = quote = false;
       blankBefore = true;
       continue;
     }
     if (THEMATIC.test(line)) {
-      para = text = container = blankBefore = false;
+      para = text = list = quote = blankBefore = false;
       continue;
     }
-    if (h !== null) container = false;
-    else if (CONTAINER.test(line)) container = true;
+    if (h !== null) list = quote = false;
+    else if (QUOTE.test(line)) quote = true;
+    else if (LIST_ITEM.test(line)) list = true;
     // Text under an item stays in it, lazily or indented after a blank line; else the item ends.
-    else if (container && blankBefore && !/^(?: {2,}|\t)/.test(line)) container = false;
+    else if (list && blankBefore && !/^(?: {2,}|\t)/.test(line)) list = false;
     blankBefore = false;
     text = h === null;
     const wasPara = para;
-    para = text && !container && !/^ {4}/.test(line);
+    para = text && !list && !quote && !/^ {4}/.test(line);
     if (para && !wasPara) paraFrom = k;
   }
   return {
@@ -328,6 +344,22 @@ const isSaveslots = (w: Written | undefined, section: string): boolean => {
 /** The record under the home (06 §3.4): by the file's path, what saveslot last wrote there. */
 export const recordPath = (home: string): string => join(home, "host-files.json");
 
+/**
+ * The key of a file in the record: its path with every link resolved (a missing file's directory
+ * resolved), so that two hosts whose files link to one file share its entry.
+ */
+async function keyOf(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    try {
+      return join(await realpath(dirname(path)), basename(path));
+    } catch {
+      return path;
+    }
+  }
+}
+
 async function readRecord(home: string): Promise<Record<string, Written>> {
   let raw: string;
   try {
@@ -361,18 +393,47 @@ async function writeRecord(home: string, files: Record<string, Written>): Promis
   await writeAtomic(recordPath(home), `${JSON.stringify({ files }, null, 2)}\n`, 0o600);
 }
 
+/** Whether no process has the ID `pid` now (another user's counts as there). */
+export function processGone(pid: number): boolean {
+  if (pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+/** A temporary file of `writeAtomic`, with the ID of the process that made it. */
+const TEMP = /^\.saveslot-(\d+)-[0-9a-f]{12}\.tmp$/;
+
+/** Removes the temporary files in `dir` that a process no longer running left (a crash). */
+async function clearTemps(dir: string): Promise<void> {
+  const names = await readdir(dir).catch(() => [] as string[]);
+  for (const n of names) {
+    const m = TEMP.exec(n);
+    if (m !== null && processGone(Number(m[1]))) await unlink(join(dir, n)).catch(() => {});
+  }
+}
+
 /**
- * Writes `content` to a temporary file beside `path`, then renames it over `path`. The rename gives
+ * Writes `content` to a temporary file beside `path`, then renames it over `path`; `mode` is the
+ * file's permission bits, or none for a new file, which takes what the umask leaves. The rename gives
  * the file a new inode: extended attributes and ACLs are not carried over, and a hard link to the old
- * file keeps the old text (06 §3.4).
+ * file keeps the old text (06 §3.4). Temporary files a crashed write left beside it are removed.
  */
-export async function writeAtomic(path: string, content: string, mode: number): Promise<void> {
+export async function writeAtomic(
+  path: string,
+  content: string,
+  mode: number | undefined,
+): Promise<void> {
   const dir = dirname(path);
   await mkdir(dir, { recursive: true });
+  await clearTemps(dir);
   const tmp = join(dir, `.saveslot-${process.pid}-${randomBytes(6).toString("hex")}.tmp`);
   try {
-    await writeFile(tmp, content, { encoding: "utf8", mode, flag: "wx" });
-    await chmod(tmp, mode);
+    await writeFile(tmp, content, { encoding: "utf8", mode: mode ?? 0o666, flag: "wx" });
+    if (mode !== undefined) await chmod(tmp, mode);
     await rename(tmp, path);
   } catch (e) {
     await unlink(tmp).catch(() => {});
@@ -454,7 +515,7 @@ export async function planHostFile(
   const existing = before !== undefined ? sectionOf(before) : undefined;
   if (existing === section) return { kind: "same", path };
   const record = await readRecord(home).catch(() => ({}) as Record<string, Written>);
-  const last = record[path];
+  const last = record[await keyOf(path)];
   return {
     kind: "write",
     path,
@@ -488,11 +549,12 @@ export async function applyHostFile(
     const text = now.kind === "file" ? now.text : undefined;
     if (text !== plan.before) return { ok: false, reason: "changed" };
     const record = await readRecord(home).catch(() => ({}) as Record<string, Written>);
-    const old = plan.replaces !== undefined && !plan.replaces.own ? record[plan.path] : undefined;
+    const key = await keyOf(plan.path);
+    const old = plan.replaces !== undefined && !plan.replaces.own ? record[key] : undefined;
     const next = placed(text ?? "", plan.section);
     // Added at the end: what was added before it; replacing a section, what was added when saveslot
     // first wrote it, even when the user changed it since (a removal checks the blank line is there).
-    const lead = plan.replaces === undefined ? next.lead : (record[plan.path]?.lead ?? "");
+    const lead = plan.replaces === undefined ? next.lead : (record[key]?.lead ?? "");
     const mine: Written = {
       sha256: hashOf(plan.section),
       text: plan.section,
@@ -506,9 +568,9 @@ export async function applyHostFile(
           : old.prior;
     // The record first, keeping what is replaced: stopped before the file is written, the file's
     // section is still known as saveslot's.
-    await writeRecord(home, { ...record, [plan.path]: { ...mine, ...(prior ? { prior } : {}) } });
-    await writeAtomic(now.target, next.text, now.kind === "file" ? now.mode : 0o644);
-    await writeRecord(home, { ...record, [plan.path]: mine });
+    await writeRecord(home, { ...record, [key]: { ...mine, ...(prior ? { prior } : {}) } });
+    await writeAtomic(now.target, next.text, now.kind === "file" ? now.mode : undefined);
+    await writeRecord(home, { ...record, [key]: mine });
     return { ok: true };
   } catch (e) {
     return failure(e);
@@ -542,7 +604,9 @@ export async function planRemove(home: string, path: string): Promise<RemovePlan
   if (now.kind === "missing") return { kind: "none", path };
   const section = sectionOf(now.text);
   if (section === undefined) return { kind: "none", path };
-  const last = (await readRecord(home).catch(() => ({}) as Record<string, Written>))[path];
+  const last = (await readRecord(home).catch(() => ({}) as Record<string, Written>))[
+    await keyOf(path)
+  ];
   return isSaveslots(last, section)
     ? { kind: "remove", path, section, before: now.text }
     : { kind: "differs", path, section, last: last?.text };
@@ -558,7 +622,7 @@ export async function applyRemove(
       return { ok: false, reason: now.kind === "unusable" ? now.reason : "ENOENT" };
     if (now.text !== plan.before) return { ok: false, reason: "changed" };
     const record = await readRecord(home).catch(() => ({}) as Record<string, Written>);
-    const { [plan.path]: last, ...rest } = record;
+    const { [await keyOf(plan.path)]: last, ...rest } = record;
     await writeAtomic(now.target, withoutSection(now.text, last?.lead), now.mode);
     await writeRecord(home, rest);
     return { ok: true };

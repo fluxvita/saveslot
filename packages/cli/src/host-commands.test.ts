@@ -118,6 +118,31 @@ describe("snippet --write", () => {
     expect(readFileSync(join(codex, "AGENTS.md"), "utf8")).toBe(`${SECTION}\n`);
   });
 
+  it("a relative CODEX_HOME: ignored, ~/.codex/AGENTS.md written, and said; --remove says it too", async () => {
+    const user = temp();
+    const note = TEXTS.codexHomeIgnored("codex-home");
+    const asked: string[] = [];
+    const r = await cli(["snippet", "codex", "--write"], {
+      user,
+      env: { CODEX_HOME: "codex-home" },
+      answers: ["y"],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    expect(asked[0]).toContain(note);
+    expect(r.out).toContain(note);
+    expect(readFileSync(join(user, ".codex", "AGENTS.md"), "utf8")).toBe(`${SECTION}\n`);
+    const removed = await cli(["snippet", "codex", "--remove", "--yes"], {
+      user,
+      env: { CODEX_HOME: "codex-home" },
+    });
+    expect(removed.code).toBe(0);
+    expect(removed.err).toContain(note);
+    // An absolute one, or none: nothing said.
+    const plain = await cli(["snippet", "codex", "--write", "--yes"], { user });
+    expect(plain.out).not.toContain("CODEX_HOME");
+  });
+
   it("no terminal and no --yes: shown on stderr, not done, 8", async () => {
     const user = temp();
     const r = await cli(["snippet", "claude-code", "--write"], { user });
