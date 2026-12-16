@@ -241,6 +241,33 @@ describe("a linked table's field aliases", () => {
   );
 
   it(
+    "without aliases anywhere: a refresh changing a field's description is change_description at v = 3",
+    async () => {
+      // The decision record: a linked field's change_description needs no new v; 0.4 takes it.
+      const plain = structuredClone(SLEEP) as Any;
+      for (const f of plain.fields) delete f.aliases;
+      answers.set("sleep", { outcome: "resolved", resolution: plain });
+      await draft(doc("sleep"));
+      expect(await lastCompiledV()).toBe(3);
+      const d = structuredClone(
+        ((await catalog(s.store, ctx(), { level: "schema", slot: "health" })) as Any).document,
+      );
+      const t = d.tables.find((x: Any) => x.name === "sleep");
+      t.link = { ...t.link, refresh: true };
+      const changed = structuredClone(plain);
+      changed.fields[1].description = "minutes asleep";
+      answers.set("sleep", { outcome: "resolved", resolution: changed });
+      const r = await draft(d);
+      expect(r.changes.map((c: Any) => c.change)).toEqual(["change_description"]);
+      expect(await lastCompiledV()).toBe(3);
+      expect((await lastCompiled()).compiler).toBe(3);
+      expect(await exportedFormat()).toBe(2);
+      await replaysAsLive(s.store, scratch, spare, { exportedAt: NOW() });
+    },
+    T,
+  );
+
+  it(
     "refresh with only the structure version changed: re-pointed as before (change_link_target), the new version taken",
     async () => {
       await draft(doc("sleep"));
