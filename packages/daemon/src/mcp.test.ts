@@ -887,6 +887,111 @@ describe("a request sent again over MCP: its receipt says nothing new was record
   );
 });
 
+describe("a refused key of an evidence segment over MCP: the text says what that kind takes (05 §7, #967)", () => {
+  const s = serviceFixture("saveslot-mcp-segment-keys-");
+
+  it(
+    "a key the kind does not take names the kind's keys; a stated_at not of its form gives the form",
+    async () => {
+      const http = httpDriver(() => s.home);
+      expect(await http(s.session, "schema_draft", { document: LEDGER })).toMatchObject({
+        result: { outcome: "applied" },
+      });
+      const c = await mcpClient(s.home, s.session, "legacy");
+      const op = {
+        intent: "insert",
+        table: "ledger.expenses",
+        set: { date: "2026-11-20", note: "tea" },
+      };
+      const refusal = async (args: Record<string, unknown>) => {
+        const r = await c.callTool({
+          name: "record_write",
+          arguments: { sv: 1, ops: [op], ...args },
+        });
+        expect(r.isError).toBe(true);
+        return textOnly(r);
+      };
+      // A user_message takes kind, text and stated_at over MCP (level is not exposed, 05 §2).
+      const keyed = await refusal({
+        evidence: [{ kind: "user_message", text: "tea", origin: "chat" }],
+      });
+      expect(keyed).toContain("evidence/0/origin");
+      expect(keyed).toContain("A user_message segment takes: kind, text, stated_at.");
+      // A file_ref's own keys, by its kind.
+      const filed = await refusal({
+        evidence: [
+          {
+            kind: "file_ref",
+            name: "r.pdf",
+            mime: "application/pdf",
+            size: 1,
+            sha256: "a".repeat(64),
+            page: 2,
+          },
+        ],
+      });
+      expect(filed).toContain(
+        "A file_ref segment takes: kind, name, mime, size, sha256, origin, excerpt, stated_at.",
+      );
+      // A stated_at without its seconds, in op_evidence: the form, with an example.
+      const timed = await refusal({
+        op_evidence: [
+          { op: 0, kind: "user_message", text: "tea", stated_at: "2026-12-16T09:00+08:00" },
+        ],
+      });
+      expect(timed).toContain("op_evidence/0/stated_at");
+      expect(timed).toContain(
+        "stated_at is a moment with its seconds and offset, as 2026-12-16T09:00:00+08:00.",
+      );
+      // The call of eval 8d that met it (#967): a date alone, as the agent sent it.
+      const dated = await refusal({
+        evidence: [
+          {
+            kind: "user_message",
+            text: "今天跑了 5 公里，用了 30 分钟。12 月 13 日那次 10 公里忘了记时长，你按我平时的配速估一个填上。",
+            stated_at: "2026-12-16",
+          },
+        ],
+      });
+      expect(dated).toContain("evidence/0/stated_at");
+      expect(dated).toContain(
+        "stated_at is a moment with its seconds and offset, as 2026-12-16T09:00:00+08:00.",
+      );
+      // Every key the text names is one the write takes: a segment of each kind with all of them.
+      const at = "2026-12-16T09:00:00+08:00";
+      for (const kind of ["user_message", "agent_note", "tool_result"]) {
+        const r = await c.callTool({
+          name: "record_write",
+          arguments: { sv: 1, ops: [op], evidence: [{ kind, text: "tea", stated_at: at }] },
+        });
+        expect(r.isError, kind).not.toBe(true);
+      }
+      const file = await c.callTool({
+        name: "record_write",
+        arguments: {
+          sv: 1,
+          ops: [op],
+          evidence: [
+            {
+              kind: "file_ref",
+              name: "r.pdf",
+              mime: "application/pdf",
+              size: 1,
+              sha256: "a".repeat(64),
+              origin: "mail",
+              excerpt: "tea 18",
+              stated_at: at,
+            },
+          ],
+        },
+      });
+      expect(file.isError).not.toBe(true);
+      await c.close();
+    },
+    T,
+  );
+});
+
 describe("an observer of tool results that fails", () => {
   it(
     "changes nothing of the answer: a write that took effect is reported as such, and told once",

@@ -31,6 +31,7 @@ import {
   REF_TARGETS,
   ROUNDINGS,
   SCHEMA_CHANGE_CODES,
+  SEGMENT_KEYS,
   SOURCE_KINDS,
   SOURCE_LEVELS,
   type SourcesGetResult,
@@ -68,6 +69,9 @@ import {
 } from "./text.ts";
 
 type R = Readonly<Record<string, unknown>>;
+
+/** The kinds of evidence segment the write tools take, by their keys (05 §7). */
+const SEGMENT_KINDS: ReadonlySet<string> = new Set(Object.keys(SEGMENT_KEYS));
 const isObj = (x: unknown): x is R => typeof x === "object" && x !== null && !Array.isArray(x);
 const obj = (x: unknown): R => (isObj(x) ? x : {});
 const arr = (x: unknown): readonly unknown[] => (Array.isArray(x) ? x : []);
@@ -3526,6 +3530,20 @@ function errorLines(error: R, now: Date): Line[] {
     t`Refused: ${codeIn(c, CODES)}${error["reason"] !== undefined ? t` (${codeIn(error["reason"], REASONS)})` : []}${error["param"] !== undefined ? t` · parameter ${untrusted(String(error["param"]))}` : []}`,
   ];
   if (error["message"] !== undefined) lines.push(t`Message: ${stored(String(error["message"]))}`);
+  // A refused key of an evidence segment (05 §7): the keys that kind takes here, or the form of a
+  // stated_at, from the tools' own list (not from the error).
+  const kind = str(error["segment_kind"]);
+  const keys = kind !== undefined ? SEGMENT_KEYS[kind] : undefined;
+  if (kind !== undefined && keys !== undefined) {
+    lines.push(
+      t`A ${codeIn(kind, SEGMENT_KINDS)} segment takes: ${join(
+        keys.map((k) => codeIn(k, new Set(keys))),
+        t`, `,
+      )}.`,
+    );
+  }
+  if (error["stated_at_form"] === true)
+    lines.push(t`stated_at is a moment with its seconds and offset, as 2026-12-16T09:00:00+08:00.`);
   if (error["name"] !== undefined) lines.push(t`Not found: ${untrusted(String(error["name"]))}`);
   const nearest = arr(error["nearest"]);
   if (nearest.length > 0) {
