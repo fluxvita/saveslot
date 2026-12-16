@@ -23,6 +23,7 @@ import type {
   LogEntry,
   LogEvaluation,
   Op,
+  RevokeOp,
   TableSchema,
   ToParam,
   WriteOp,
@@ -836,8 +837,9 @@ function keptUnits(schema: TableSchema, run: LogEvaluation, after: number): Set<
  * A write a cancellation in `log` after operation `after` kept superseded without the cause
  * 03-deletion «Cancelling a deletion and the grace period» gives it (condition ②): no write or
  * revoke before that cancellation, made while a confirmed deletion was pending (not yet cancelled
- * or carried out), that writes one of the kept write's fields with a value other than its own (a
- * revoke changes every field). Described for the assertion; undefined when every keep has its
+ * or carried out), that changes what the kept item involves: on existence (a kept revoke's target),
+ * any field's write or any revoke; on a field, a write of it with a value other than the kept
+ * write's, or a revoke. Described for the assertion; undefined when every keep has its
  * cause. Which writes were kept is the evaluator's record, the claim under test; everything the
  * cause is read from is the log.
  */
@@ -859,23 +861,32 @@ function keptWithoutCause(
     if (step.entry.kind !== "cancel" || step.entry.op <= after) continue;
     const at = step.entry.op;
     for (const event of step.keptSuperseded ?? []) {
-      const kept = log.find((e): e is WriteOp => e.kind === "write" && e.event === event);
-      if (kept === undefined) return `#${event} kept at ${at}: not a write`;
-      const fields = Object.entries(kept.fields) as [FieldId, { value: string }][];
-      const caused = log.some(
-        (y) =>
-          y.op < at &&
-          pendingAt(y.op) &&
-          (y.kind === "revoke" ||
-            (y.kind === "write" &&
-              y !== kept &&
-              fields.some(([f, x]) => {
-                const v = (y.fields as Record<string, { value: string } | undefined>)[f];
-                return v !== undefined && v.value !== x.value;
-              }))),
+      const kept = log.find(
+        (e): e is WriteOp | RevokeOp =>
+          (e.kind === "write" || e.kind === "revoke") && e.event === event,
       );
+      if (kept === undefined) return `#${event} kept at ${at}: no write or revoke`;
+      // Its targets as the evaluator holds its items; a revoke's is existence. On existence any
+      // field's write and any revoke change what the item involves; on a field, a write of that
+      // field with another value (a kept revoke has none), or a revoke.
+      const targets = new Set(
+        run.final.items.filter((x) => x.event === event).map((x) => x.target),
+      );
+      if (kept.kind === "revoke") targets.add("existence");
+      const own = (f: string) =>
+        kept.kind === "write"
+          ? (kept.fields as Record<string, { value: string } | undefined>)[f]?.value
+          : undefined;
+      const caused = log.some((y) => {
+        if (y === kept || y.op >= at || !pendingAt(y.op)) return false;
+        if (y.kind === "revoke") return true;
+        if (y.kind !== "write") return false;
+        const written = Object.entries(y.fields) as [string, { value: string }][];
+        if (targets.has("existence")) return written.length > 0;
+        return written.some(([f, v]) => targets.has(f) && v.value !== own(f));
+      });
       if (!caused)
-        return `#${event} kept superseded at ${at} with no write changing its fields while a deletion was pending`;
+        return `#${event} kept superseded at ${at} with no write or revoke changing what it involves while a deletion was pending`;
     }
   }
   return undefined;
@@ -1455,6 +1466,61 @@ describe.each(both)("%s table", (_, schema, state) => {
       expect(stateWithoutIndices(final([...without61, ...redo]))).toEqual(
         stateWithoutIndices(final([...without61, ...once])),
       );
+    },
+  );
+
+  it.runIf(state)(
+    "a cancellation keeping a stale revoke's candidate on existence superseded: its cause is a write of another field (03-deletion, condition ②)",
+    () => {
+      // #31 revokes 11-05..11-10 with an old version: a candidate on existence. pi_50 deletes the
+      // revoke's evidence and takes it out; #61 writes f3 meanwhile; cancelling pi_50 keeps #31
+      // superseded, as it involves existence and #61 changed the entity. The keep has its cause.
+      const day = (d: string) => ({ mode: "given" as const, value: `2026-${d}` as BizPoint });
+      const log: LogEntry[] = [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          valid: { from: day("10-01"), to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S1"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 20,
+          event: 21,
+          seen: 10,
+          valid: { from: day("11-01"), to: day("11-20") },
+          fields: { f2: { value: "2", sources: ["S2"] } },
+        },
+        {
+          kind: "revoke",
+          op: 30,
+          event: 31,
+          seen: 10,
+          valid: { from: day("11-05"), to: day("11-10") },
+          validSources: ["S4"],
+        },
+        { kind: "deletion", op: 50, id: "pi_50", sources: ["S4"] },
+        {
+          kind: "write",
+          op: 60,
+          event: 61,
+          seen: 50,
+          valid: { from: day("11-01"), to: { mode: "open" } },
+          fields: { f3: { value: "a", sources: ["S6"] } },
+        },
+        { kind: "cancel", op: 90, id: "pi_50" },
+      ];
+      const run = evaluateLog(schema, log);
+      expect(run.steps.at(-1)?.keptSuperseded).toEqual([31]);
+      expect(keptWithoutCause(log, run, 40)).toBeUndefined();
+      // Without #61 there is no cause; the evaluator keeps nothing then.
+      const without = log.filter((e) => e.op !== 60);
+      const r2 = evaluateLog(schema, without);
+      expect(r2.steps.at(-1)?.keptSuperseded ?? []).toEqual([]);
+      expect(keptWithoutCause(without, r2, 40)).toBeUndefined();
     },
   );
 
