@@ -1598,12 +1598,13 @@ describe("a revoke on a row an operation of which a pending deletion's replay ju
 });
 
 // The all-`sources_changed` history above, with two notes after the corroborations (the second
-// over 2027-01-05..2027-01-10), the revoke sent with the first note's version. Once D2 is carried
-// out, D1's existence block it listed is cleared: where D1 changed existence can no longer be told,
-// and the revoke is refused (07-scope-v1 §3.4), where pending it is a candidate: the answer does not
-// get wider across the execution.
+// over 2027-01-05..2027-01-10), the revoke sent with the first note's version. Pending, it is a
+// candidate. Once either deletion is carried out, in any order, it is refused by 07-scope-v1 §3.4
+// case (2), naming both deletions: each made a corroboration (S5, S6) the giver, an operation on the
+// entity judged again. That comes before case (3), which D2's execution clearing D1's existence block
+// would give: the answer does not get wider across the execution either way.
 describe("a revoke that missed a deletion whose existence record a carried-out deletion cleared", () => {
-  for (const carried of [[], ["D2"], ["D2", "D1"]] as const)
+  for (const carried of [[], ["D2"], ["D1"], ["D2", "D1"], ["D1", "D2"]] as const)
     it(
       carried.length === 0
         ? "both pending: a candidate"
@@ -1679,13 +1680,27 @@ describe("a revoke that missed a deletion whose existence record a carried-out d
           },
         ]).then(
           (x: Any) => x.ops[0].fields,
-          (x: Any) => ({ code: x.code, reason: x.detail?.reason, param: x.detail?.param }),
+          (x: Any) => ({
+            code: x.code,
+            reason: x.detail?.reason,
+            kind: x.detail?.kind,
+            param: x.detail?.param,
+            deletions: ((x.detail?.deletions ?? []) as string[]).map((y) =>
+              y === ids.D1 ? "D1" : "D2",
+            ),
+          }),
         );
         // Pending, judged (a candidate: the listed existence block). Carried out, the block is
         // cleared and where D1 changed existence can no longer be told: refused, which is no wider.
         if (carried.length === 0) expect(out["*"].map((x: Any) => x.result)).toEqual(["candidate"]);
         else
-          expect(out).toEqual({ code: "internal", reason: "not_implemented", param: "ops/0/ver" });
+          expect(out).toEqual({
+            code: "internal",
+            reason: "not_implemented",
+            kind: "executed_deletion_on_row",
+            param: "ops/0/ver",
+            deletions: ["D1", "D2"],
+          });
       },
       T,
     );
