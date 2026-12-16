@@ -547,16 +547,22 @@ export function readServerConfig(
         );
       const last = m?.[1]?.replace(/\.$/, "").split(".").at(-1) ?? "";
       const port = m?.[2] === undefined ? undefined : Number(m[2]);
+      // A name the URL parser rewrites is an address in another form (`0x7f000001`, `1.0x7f`).
+      const rewritten =
+        m !== null && new URL(`${scheme}//${m[1]}`).hostname !== (m[1] as string).toLowerCase();
       if (
         m === null ||
         (m[1] as string).length > 254 ||
         /^[0-9]+$/.test(last) ||
+        rewritten ||
         (port !== undefined && (port < 1 || port > 65535))
       )
         throw new Bad(
           "not a comma-separated list of host names, each optionally with :port (no wildcard, no IP address)",
         );
-      const host = new URL(`${scheme}//${raw}`).host;
+      // Kept without a trailing dot: a `Host` is matched with its own taken off (run-server).
+      const u = new URL(`${scheme}//${raw}`);
+      const host = `${u.hostname.replace(/\.$/, "")}${u.port !== "" ? `:${u.port}` : ""}`;
       // One host however written: a trailing dot is the same name to DNS, on the same port.
       const key = (h: string) => `${name(h)}:${new URL(`${scheme}//${h}`).port}`;
       if (out.some((h) => key(h) === key(host))) throw new Bad("an entry appears twice");

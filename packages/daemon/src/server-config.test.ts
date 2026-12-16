@@ -534,6 +534,10 @@ describe("the server mode's configuration", () => {
         SAVESLOT_API_ALIASES: "App.Example.com, app.example.com:8443,app2.example.com:443",
       }).apiAliases,
     ).toEqual(["app.example.com", "app.example.com:8443", "app2.example.com"]);
+    // Kept without a trailing dot: a `Host` is matched with its own taken off.
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_API_ALIASES: "app.example.com.:8443" }).apiAliases,
+    ).toEqual(["app.example.com:8443"]);
     const bad = (value: string, what: string, more: Record<string, string> = VIEW) =>
       expect(problems({ ...GOOD, ...more, SAVESLOT_API_ALIASES: value }), value).toEqual([
         { kind: "malformed", variable: "SAVESLOT_API_ALIASES", what },
@@ -563,6 +567,10 @@ describe("the server mode's configuration", () => {
       "[::1]",
       "0x7f.1",
       "2130706433",
+      "0x7f000001",
+      "1.0x7f",
+      "127.0.0.0x1",
+      "1.2.3.0x4",
     ])
       bad(v, FORM);
     bad("app.example.com,APP.example.com", "an entry appears twice");

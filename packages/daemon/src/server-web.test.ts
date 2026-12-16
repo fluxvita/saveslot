@@ -672,8 +672,22 @@ describe("the web viewer's routes, server mode", () => {
         for (const path of ["/health", "/ready"])
           expect((await send(s, { path, host })).status, `${host}${path}`).toBe(200);
       }
-      // The alias's host on another port, or with a trailing dot, is not the alias.
-      for (const host of [`${ALIAS}:8443`, `${ALIAS}.`, "app2.saveslot.example"])
+      // Written with a trailing dot, it is the alias all the same: not a way around the limit.
+      expect(
+        (
+          await send(s, {
+            path: "/v1/slots",
+            host: `${ALIAS}.`,
+            headers: { authorization: `Bearer ${session}` },
+          })
+        ).status,
+      ).toBe(200);
+      expect((await send(s, { path: "/oauth/authorize", host: `${ALIAS}.` })).status).toBe(421);
+      expect(
+        (await send(s, { path: "/mcp", host: `${ALIAS_PORTED.replace(":", ".:")}` })).status,
+      ).toBe(421);
+      // The alias's host on another port is not the alias.
+      for (const host of [`${ALIAS}:8443`, "app2.saveslot.example"])
         expect(
           (
             await send(s, {
@@ -1157,8 +1171,10 @@ describe("the web viewer off", () => {
           "/web/session",
           "/",
         ]) {
-          const r = await send(s, { path, host: ALIAS });
-          expect([r.status, r.headers["set-cookie"]], path).toEqual([421, undefined]);
+          for (const host of [ALIAS, `${ALIAS}.`]) {
+            const r = await send(s, { path, host });
+            expect([r.status, r.headers["set-cookie"]], `${host}${path}`).toEqual([421, undefined]);
+          }
         }
         // Two Host headers: not looked at either, as before.
         expect(

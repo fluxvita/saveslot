@@ -1235,7 +1235,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         // A host that serves only the token API (`SAVESLOT_API_ALIASES`, 01-origins §1), compared
         // as the service origin is, with its scheme: held to it whether the viewer is on or off
         // (never the service's or the viewer's host name, checked at start).
-        const alias = !probe && aliasOrigins.some((o) => hostIs(req.headers.host, o));
+        // The name with a trailing dot taken off, so that `app.example.com.` is the alias too.
+        const undotted = req.headers.host?.replace(/\.(?=:\d+$|$)/, "");
+        const alias = !probe && aliasOrigins.some((o) => hostIs(undotted, o));
         const side =
           config.web === undefined || probe
             ? alias
