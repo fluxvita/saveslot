@@ -2457,7 +2457,7 @@ type ValidationDetailCode =
 | `deletion_preview` | `not_found`、`handle_expired`、`preview_outdated`、`too_large`（`result_budget`） |
 | `pending` | `not_found`（含 `slot`）、`handle_expired`、`too_large`（`result_budget`） |
 | `write` | `unknown_table`、`unknown_field`、`not_found`（含前提指向的行）、`revoked`、`derived_readonly`、`validation_failed`、`read_first`、`schema_incompatible`、`too_large`（含 `premise_entries`、`premise_fan_in`）、`partially_shown` |
-| `resolve` | `not_found`、`item_closed`、`confirmation_mismatch`、`read_first`、`insufficient_scope`（`required_scope: "user_session"`：slot 策略 `undo_revoke_others` 下只给用户会话的处理，contract §6）、`draft_outdated`（`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`：`schema_change` 的 `confirm`），以及触发的写入可能返回的 |
+| `resolve` | `validation_failed`（`binary_payload`：证据段是 base64 编码的文件，contract 第 3 节）、`not_found`、`item_closed`、`confirmation_mismatch`、`read_first`、`insufficient_scope`（`required_scope: "user_session"`：slot 策略 `undo_revoke_others` 下只给用户会话的处理，contract §6）、`draft_outdated`（`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`：`schema_change` 的 `confirm`），以及触发的写入可能返回的 |
 | `schema_draft` | `validation_failed`、`draft_outdated`、`field_unmatched`、`too_large` |
 | `delete` | `handle_expired`、`preview_outdated` |
 | `connections.*` | `not_found`（含 `connections.issue`、`connections.update` 的 `slots` 里不存在的 slot：`slot`）；`connections.update`：`invalid_argument`（`mutually_exclusive`、`missing`、`empty_slots`、`connection_inactive`、`duplicate_name`） |

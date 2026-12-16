@@ -77,7 +77,7 @@
   - **日期与时刻的范围**：时刻换算到 UTC 之后、按日的表取它在 slot 时区的那一天之后，都须落在 0001-01-01 至 9999-12-31。字段值越界报 `validation_failed`（`out_of_range`），区间参数与 `stated_at` 越界报 `invalid_argument`（`malformed`）。偏移按 RFC 3339：小时 00–23、分钟 00–59，否则是写法不对（字段值 `type_mismatch`，区间参数 `malformed`）。时刻至多到毫秒，更细的位数须全是 0，否则同样是写法不对。
   - `ref` 写被引用行的 `row` / `entity`，或同一请求里新插入行的临时名 `"@p1"`。
   - `text` 须是良构的 Unicode（不含孤立代理项），不得含 NUL（U+0000：PostgreSQL 的 `text` 存不了），否则报 `validation_failed`（`type_mismatch`）；8 KB 的上限对调用方的原文与 NFC 之后的结果都判，超出报 `out_of_range`。返回时是不可信文本（第 8 节）。
-  - `text` 放的是人读的文字，**base64 编码的文件被拒**：值里有 `data:<类型>/<子类型>[;参数];base64,`、后面紧跟至少 4,096 个 base64 字符；或有一段不中断的 base64 字符（标准或 URL 安全的字母表，末尾可带 `=`）至少 16,384 个、大写字母、小写字母与数字都有，按 64 或 76 个字符整齐换行的几行连起来算。报 `validation_failed`（`binary_payload`），先于长度的判定：一个太长的文件也说它是文件。文件用证据 `file_ref`（名字、类型、大小、`sha256` 与摘录），字段里写从文件里读出的内容。令牌、密钥、哈希、代码、十六进制，以及长文本里夹着的一小段，都远不到这两条。阈值是初值（open-questions「接口的数值与细则」）。
+  - `text` 放的是人读的文字，**base64 编码的文件被拒**：值里有 `data:<类型>/<子类型>[;参数];base64,`、后面紧跟至少 4,096 个 base64 字符；或有一段不中断的 base64 字符（标准或 URL 安全的字母表，末尾可带 `=`）至少 16,384 个、大写字母、小写字母与数字都有；跨行时，除最后一行外每行都是同样的 64 或 76 个字符，才连起来算一段。报 `validation_failed`（`binary_payload`），先于长度的判定：一个太长的文件也说它是文件。字段里写从文件里读出的内容；文件本身只在有它真实的 `sha256` 与大小时作为证据 `file_ref` 给出，没有就不存。不会被拒的：带 `data:` 标记时短于 4,096 个、不带时短于 16,384 个 base64 字符的令牌、密钥、哈希与长文本里夹着的一段；代码（空格与标点把连续段截断）；十六进制（没有大写字母）。阈值是初值（open-questions「接口的数值与细则」）。
 
 ## 2. 版本令牌：`ver`、`sv`、`item_ver`
 
@@ -117,7 +117,7 @@
 
 - **“纠错”是标注，不是种类**：一条源数据被某次意图为 `correct` 的写入用作值来源时，读结果里带 `correction: true`（types 4.6）；它由写入意图得出，不改变这条源数据的种类与来源级别。
 - **必填**：三种文本段的 `text` 必填且非空；`file_ref` 的 `name`、`mime`、`size`、`sha256` 必填，`origin`、`excerpt` 可选；`source_ref` 的 `id` 必填，引用宽限期内待删除的源数据报 `invalid_argument`（`pending_deletion_source`）；被引用的必须是调用方交来的源数据，`api_call` 类的不能被引用，报 `invalid_argument`（`malformed`）；引用别的 slot 里可见的源数据报 `invalid_argument`（`cross_slot`），不存在或不可见的报 `not_found`（`source`）。
-- **大小**（初值，open-questions「接口的数值与细则」）：单段 32 KB，单次请求 256 KB；**按 UTF-8 字节数，只算 `text` 与 `excerpt`**。超出报 `too_large`（`evidence_segment` / `request`）。证据的 `text` 与 `excerpt` 同样不收 base64 编码的文件（判据同第 1 节 `text`），报 `validation_failed`（`binary_payload`，`path` 指到那一段）：用户的原话里夹着这样一大段时，证据只摘与要记的事有关的那部分，文件本身用 `file_ref`。一次请求至多 1,000 段（请求级与全部内联段合计，`source_ref` 段也算），超出报 `too_large`（`evidence_segments`，附 `limit` 与 `actual`，都是段数），与字节上限同一步检查。大文本只交 `file_ref` 加摘录。`file_ref` 的 `name`、`mime` 各至多 256 个字符、`origin` 至多 2048 个字符（按码点数），不含控制字符。
+- **大小**（初值，open-questions「接口的数值与细则」）：单段 32 KB，单次请求 256 KB；**按 UTF-8 字节数，只算 `text` 与 `excerpt`**。超出报 `too_large`（`evidence_segment` / `request`）。证据的 `text` 与 `excerpt` 同样不收 base64 编码的文件（判据同第 1 节 `text`），写入与 `resolve` 都报 `validation_failed`（`binary_payload`，`path` 指到那一段），`resolve` 不论这次处理写不写东西：用户的原话里夹着这样一大段时，证据只摘与要记的事有关的那部分；文件本身只在有它真实的 `sha256` 与大小时作为 `file_ref` 给出，没有就不存。一次请求至多 1,000 段（请求级与全部内联段合计，`source_ref` 段也算），超出报 `too_large`（`evidence_segments`，附 `limit` 与 `actual`，都是段数），与字节上限同一步检查。大文本只交 `file_ref` 加摘录。`file_ref` 的 `name`、`mime` 各至多 256 个字符、`origin` 至多 2048 个字符（按码点数），不含控制字符。
 - **证据文本**（`text`、`excerpt` 与 `file_ref` 的各项文本）须是良构的 Unicode、不含 NUL；不符合的、超长的报 `invalid_argument`（`malformed`，`param` 指到那一项）。
 - **声明级别**：段上的 `level` 覆盖按 `kind` 推出的默认值；`external_authority` 第一版不开放，声明它报 `not_in_this_version`。级别只在字面命中时参与冲突裁决（data-model「来源级别」）。
   - 将来开放 `external_authority` 时，能否声明它由连接实例被授予的权限决定：只能由用户会话在签发时授予，写入方不能自报，别的连接实例不能转授；授予记在主体登记事件里。没被授予而声明了它，整个请求被拒，不降级成 `agent_inferred`——降级会让写入方误以为自己的值带着权威级别。

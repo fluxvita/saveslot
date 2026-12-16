@@ -3496,8 +3496,8 @@ function detailGuide(x: R): Line[] {
     lines.push(
       String(x["path"] ?? "").includes("/evidence/") ||
         String(x["path"] ?? "").startsWith("evidence/")
-        ? t`    a file encoded as base64 is not kept as evidence text: quote only the part of what was said that the record rests on, and give the file itself as a file_ref segment (name, mime, size, sha256, and an excerpt)`
-        : t`    a text field holds text people read, not a file encoded as base64: give the file as a file_ref evidence segment, and write in the field what is read from it`,
+        ? t`    a file encoded as base64 is not kept as evidence text: quote only the part of what was said that the record rests on; give the file itself as a file_ref segment only with its real sha256 and size, and otherwise leave it out`
+        : t`    a text field holds text people read, not a file encoded as base64: write in the field what is read from the file; give the file itself as a file_ref segment only with its real sha256 and size, and otherwise leave it out`,
     );
   }
   // A provider's name the deployment does not configure (02 «The provider of linked tables»): the

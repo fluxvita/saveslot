@@ -10,7 +10,7 @@
 
 | 类型 | 是什么 | 取值范围 |
 |---|---|---|
-| `text` | 文本 | 至多 8 KB（UTF-8），调用方的原文与 NFC 之后的结果都不能超。落账前做 Unicode NFC 规范化；首尾空白、大小写原样保留。须是良构的 Unicode，不得含 NUL（U+0000，PostgreSQL 的 `text` 存不了）。空字符串是一个值，不是空。放的是人读的文字：base64 编码的文件（`data:…;base64,` 或很长的一段 base64）被拒，文件用证据 `file_ref`（[`../04-contract.md`](../04-contract.md) 第 1 节） |
+| `text` | 文本 | 至多 8 KB（UTF-8），调用方的原文与 NFC 之后的结果都不能超。落账前做 Unicode NFC 规范化；首尾空白、大小写原样保留。须是良构的 Unicode，不得含 NUL（U+0000，PostgreSQL 的 `text` 存不了）。空字符串是一个值，不是空。放的是人读的文字：base64 编码的文件（`data:…;base64,` 或很长的一段 base64）被拒，字段里写从文件里读出的内容，文件本身只在有它真实的 `sha256` 与大小时作为证据 `file_ref` 给出（[`../04-contract.md`](../04-contract.md) 第 1 节） |
 | `integer` | 整数 | 64 位有符号 |
 | `decimal` | 小数 | 整数部分至多 18 位；小数位数 `scale` 0–12 |
 | `quantity` | 带单位的数 | 数值同 `decimal`；单位取自「单位词表」 |
