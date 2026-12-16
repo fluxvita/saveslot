@@ -424,11 +424,14 @@ type Compare = (
  * the kernel's, for the current deleted set only (`forcedWhole`), as replay-deletion.prop.test.ts
  * gives it. Every other deleted set keeps the approximation.
  */
+/** Set by a fixed sample: the reference evaluator left to its own approximation, no kernel's lists. */
+let approximateOnly = false;
 async function forcedWholeOf(
   store: PgliteTenantStore,
   row: string,
   entries: readonly LogEntry[],
 ): Promise<Parameters<typeof evaluateLog>[2]> {
+  if (approximateOnly) return {};
   const rows = await store.read(
     async (tx) =>
       (
@@ -3662,37 +3665,47 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         fields: { f2: { value, sources: [src] } },
         acknowledge: ["overwrite"],
       });
-      const sent = await checkSample(
-        [
-          write(10, 0, "1", "2026-10-01", null, "S1"),
-          {
-            kind: "revoke",
-            op: 20,
-            event: 21,
-            seen: 10,
-            valid: { from: { mode: "given", value: "2026-12-01" }, to: { mode: "open" } },
-          },
-          write(30, 20, "3", "2026-12-10", null, "S4"),
-          write(40, 30, "2", "2026-11-01", "2026-11-20", "S3"),
-        ] as unknown as Op[],
-        [] as never,
-        // The sources cited, by operation: #40's first, then #30's.
-        [3, 2],
-        0,
-        [
-          {
-            revoke: "interval",
-            ver: 3,
-            fields: [],
-            value: "",
-            from: "2026-10-10",
-            to: "2026-10-20",
-          },
-        ],
-      );
-      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
-        { ver: 40, results: { "*": ["candidate"] } },
-      ]);
+      // With the kernel's lists of the event's blocks given to the reference evaluator, and without:
+      // its own reading of the record of existence (the revokes and what cuts the gaps short) must
+      // find the same.
+      for (const approximate of [false, true]) {
+        approximateOnly = approximate;
+        try {
+          const sent = await checkSample(
+            [
+              write(10, 0, "1", "2026-10-01", null, "S1"),
+              {
+                kind: "revoke",
+                op: 20,
+                event: 21,
+                seen: 10,
+                valid: { from: { mode: "given", value: "2026-12-01" }, to: { mode: "open" } },
+              },
+              write(30, 20, "3", "2026-12-10", null, "S4"),
+              write(40, 30, "2", "2026-11-01", "2026-11-20", "S3"),
+            ] as unknown as Op[],
+            [] as never,
+            // The sources cited, by operation: #40's first, then #30's.
+            [3, 2],
+            0,
+            [
+              {
+                revoke: "interval",
+                ver: 3,
+                fields: [],
+                value: "",
+                from: "2026-10-10",
+                to: "2026-10-20",
+              },
+            ],
+          );
+          expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+            { ver: 40, results: { "*": ["candidate"] } },
+          ]);
+        } finally {
+          approximateOnly = false;
+        }
+      }
     },
   );
 
