@@ -809,19 +809,14 @@ const counts = {
  * (03-deletion «撤回与宽限期»): then it leaves a trace by the spec.
  */
 /**
- * The conflict units on which the cancellations in `log` after operation `after` keep a write in effect or a candidate
+ * The conflict units on which the cancellations in `run` after operation `after` keep a write in effect or a candidate
  * superseded (03-deletion «Cancelling a deletion and the grace period»: that trace is lasting, and
  * "the result depends only on the deleted set" does not hold there). The kept items' targets
  * widened to their field groups; a superseded write's every target, as the evaluator keeps it
  * by write. `"all"` when one of them is existence or a required field: where the row is there
  * depends on it, and the whole state with it.
  */
-function keptUnits(
-  schema: TableSchema,
-  log: readonly LogEntry[],
-  after: number,
-): Set<string> | "all" {
-  const run = evaluateLog(schema, log);
+function keptUnits(schema: TableSchema, run: LogEvaluation, after: number): Set<string> | "all" {
   const targets = new Set<string>();
   for (const x of run.steps) {
     if (x.entry.kind !== "cancel" || x.entry.op <= after) continue;
@@ -847,8 +842,8 @@ function keptUnits(
  * cause is read from is the log.
  */
 function keptWithoutCause(
-  schema: TableSchema,
   log: readonly LogEntry[],
+  run: LogEvaluation,
   after: number,
 ): string | undefined {
   const windows: { from: number; to: number }[] = [];
@@ -860,7 +855,7 @@ function keptWithoutCause(
     windows.push({ from: e.op, to: end?.op ?? Number.POSITIVE_INFINITY });
   }
   const pendingAt = (op: number) => windows.some((w) => w.from < op && op < w.to);
-  for (const step of evaluateLog(schema, log).steps) {
+  for (const step of run.steps) {
     if (step.entry.kind !== "cancel" || step.entry.op <= after) continue;
     const at = step.entry.op;
     for (const event of step.keptSuperseded ?? []) {
@@ -1319,19 +1314,19 @@ describe.each(both)("%s table", (_, schema, state) => {
             // period»): it is compared outside the kept items' conflict units (every order with
             // the first, which has no cancellation); where they reach existence, not at all.
             const after = Math.max(...log.map((o) => o.op));
-            const runs = d.orders.map((ds) => ({
-              ds,
-              units: keptUnits(schema, [...log, ...ds], after),
-            }));
-            for (const r of runs)
-              expect(keptWithoutCause(schema, [...log, ...r.ds], after)).toBeUndefined();
+            // Each order evaluated once: its keeps, their cause and its state come from that run.
+            const runs = d.orders.map((ds) => {
+              const l = [...log, ...ds];
+              const run = evaluateLog(schema, l);
+              expect(keptWithoutCause(l, run, after)).toBeUndefined();
+              return { ds, final: run.final, units: keptUnits(schema, run, after) };
+            });
             const compared = runs.filter((r) => r.units !== "all");
             counts.cancelKeeps += runs.length - compared.length;
-            const final = (ds: readonly LogEntry[]) => evaluateLog(schema, [...log, ...ds]).final;
-            const first = final(d.orders[0] as LogEntry[]);
+            const first = (runs[0] as (typeof runs)[number]).final;
             for (const r of compared.slice(1)) {
               const units = r.units as Set<string>;
-              expect(stateOutside(final(r.ds), units)).toEqual(stateOutside(first, units));
+              expect(stateOutside(r.final, units)).toEqual(stateOutside(first, units));
             }
             if (segmentStats.merged > mergedBefore) merges.hit();
             counts.mergePath += segmentStats.merged - mergedBefore;
@@ -1443,8 +1438,11 @@ describe.each(both)("%s table", (_, schema, state) => {
         { kind: "deletion", op: 91, id: "pi_0", sources: ["S1", "S5"] },
         { kind: "deletion", op: 92, id: "pi_1", sources: ["S3"] },
       ];
-      expect(keptUnits(schema, [...log, ...redo], 90)).toEqual(new Set(["f3"]));
-      expect(keptWithoutCause(schema, [...log, ...redo], 90)).toBeUndefined();
+      const kept = (l: LogEntry[]) => {
+        const run = evaluateLog(schema, l);
+        return { units: keptUnits(schema, run, 90), cause: keptWithoutCause(l, run, 90) };
+      };
+      expect(kept([...log, ...redo])).toEqual({ units: new Set(["f3"]), cause: undefined });
       const final = (l: LogEntry[]) => evaluateLog(schema, l).final;
       const f3 = new Set(["f3"]);
       expect(stateOutside(final([...log, ...redo]), f3)).toEqual(
@@ -1453,8 +1451,7 @@ describe.each(both)("%s table", (_, schema, state) => {
       // Without #61, nothing changes f3 to another value while a deletion is pending (#81 writes the
       // candidate's own 3): the cancellation keeps nothing, and the two orders agree in full.
       const without61 = log.filter((e) => e.op !== 60);
-      expect(keptUnits(schema, [...without61, ...redo], 90)).toEqual(new Set());
-      expect(keptWithoutCause(schema, [...without61, ...redo], 90)).toBeUndefined();
+      expect(kept([...without61, ...redo])).toEqual({ units: new Set(), cause: undefined });
       expect(stateWithoutIndices(final([...without61, ...redo]))).toEqual(
         stateWithoutIndices(final([...without61, ...once])),
       );
@@ -1588,9 +1585,9 @@ describe.each(both)("%s table", (_, schema, state) => {
             // compared outside the kept items' conflict units, or not at all.
             const runs = orders.map((ds) => {
               const l = [...log, ...ds, ...tail];
-              const units = keptUnits(schema, l, last);
-              expect(keptWithoutCause(schema, l, last)).toBeUndefined();
-              return { final: evaluateLog(schema, l).final, units };
+              const run = evaluateLog(schema, l);
+              expect(keptWithoutCause(l, run, last)).toBeUndefined();
+              return { final: run.final, units: keptUnits(schema, run, last) };
             });
             if (segmentStats.merged > mergedBefore) merges.hit();
             counts.mergePath += segmentStats.merged - mergedBefore;
