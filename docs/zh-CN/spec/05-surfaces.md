@@ -1036,7 +1036,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/channels/{channel}/tables` | `channels.tables` | — | `saveslot.read`，范围为全部 slot |
 | `POST /v1/log/reconcile` | `log.reconcile`：同步返回，耗时随日志大小增长 | — | 用户会话 |
 | `GET /v1/export` | `export` | `after_seq`、`include_pending_deletion` | 用户会话 |
-| `POST /v1/web/open` | 查看界面的地址（`saveslot open` 用）：请求体 `{path?}`，查看界面来源上的一个路径：以 `/` 开头且不以 `//` 开头，不含反斜杠、控制字符和 `#`，最多 2048 个字符（否则 `invalid_argument`，`malformed`，`path`），这样它带不出别的主机或协议；不给时为 `/`。本机模式在需要时打开查看界面的回环监听并签一次性码，回 `{url, expires_at}`；服务器模式回 `{url}`（`SAVESLOT_WEB_ORIGIN` 加路径，不带码）。查看界面没打开时报 `not_found`（[`13-web-viewer/03-local-access.md`](13-web-viewer/03-local-access.md)） | 请求体 | 用户会话 |
+| `POST /v1/web/open` | 查看界面的地址（`saveslot open` 用）：请求体 `{path?}`，查看界面来源上的一个路径：良构的 Unicode，以 `/` 开头且不以 `//` 开头，不含反斜杠、控制字符和 `#`，最多 2048 个字符（否则 `invalid_argument`，`malformed`，`path`），这样它带不出别的主机或协议；不给时为 `/`。本机模式在需要时打开查看界面的回环监听并签一次性码，回 `{url, expires_at}`；服务器模式回 `{url}`（`SAVESLOT_WEB_ORIGIN` 加路径，不带码）。查看界面没打开时报 `not_found`（[`13-web-viewer/03-local-access.md`](13-web-viewer/03-local-access.md)） | 请求体 | 用户会话 |
 | `POST /v1/import` | `import`：把一份导出装进一个空租户；同步返回 | 请求体是导出文件的 NDJSON，`Content-Type: application/x-ndjson`，流式上传；按 `after` 续传切出的几段按顺序接在同一个请求体里 | 用户会话 |
 
 **导出格式**：`Content-Type: application/x-ndjson`（社区通行的写法，没有在 IANA 登记），流式输出。第一行是清单（contract-types 的 `ExportHeader`），之后每行一条事件（事件头 + 内容块与校验和），形状以 [`09-event-format.md`](09-event-format.md) 第 8 节为准。宽限期内待删除的内容块默认换成占位，清单的 `pending_deletions` 写明是否包含。**端点不提供加密**：在请求里传口令，它会经过代理与日志，而且等于把口令交给本来就看得到明文的一方；传输途中已有 HTTPS 或只对当前系统用户开放的套接字。加密是 CLI 的可选项（06-cli 4.8），直接调 HTTP 的人把响应接到任何 age 实现上即可。
