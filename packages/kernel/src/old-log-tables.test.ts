@@ -79,9 +79,9 @@ const ALLOWED: Readonly<Record<string, { readonly uses: number; readonly why: st
     uses: 2,
     why: "the step refused on a format 5 store whose log has a tombstone, put in its old `events` table",
   },
-  "daemon/src/previous-release.test.ts": {
+  "daemon/src/previous-release.fixture.ts": {
     uses: 1,
-    why: "a script run by the previous release, on the staging store of format 5 it imported into",
+    why: "a script run by a previous release, on the staging store it imported into: format 5 up to 0.3",
   },
   "store-pglite/src/previous-release-no-value.test.ts": {
     uses: 1,
