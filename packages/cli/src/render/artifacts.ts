@@ -204,10 +204,17 @@ export function artifactWritten(r: ArtifactWriteResult): Line[] {
 }
 
 /** What `artifact delete` shows before it asks (06 §4): the Artifact, its revisions, the slot untouched. */
-export function artifactDeletePreview(a: R, revisions: number): Line[] {
+export function artifactDeletePreview(a: R, revisions: number, given?: string): Line[] {
   return [
     t`Will delete ${idOf(a["id"])} ${untrusted(String(a["title"] ?? ""))} (current revision ${count(a["rev"])}, token ${tokenOf(a["rev_token"])}) and all its ${num(revisions)} revisions; this cannot be undone`,
     t`The data in slot ${idOf(a["slot"])} is not touched`,
+    // The token the deletion carries is not the current one: the service will refuse it, so it is
+    // said before the user answers rather than after (12-artifacts/04-lifecycle §1).
+    ...(given !== undefined && given !== a["rev_token"]
+      ? [
+          t`--base-rev ${tokenOf(given)} is not its current revision token ${tokenOf(a["rev_token"])}: the service will refuse the deletion (artifact_outdated)`,
+        ]
+      : []),
   ];
 }
 

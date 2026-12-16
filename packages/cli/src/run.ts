@@ -1224,14 +1224,27 @@ async function loginCommand(
  * written, the service storing that text (12-artifacts/01-spec-format §1), a byte-order mark at its
  * start left out; the output of `artifact get --json` is taken too, its `spec` then written again.
  */
-async function specFile(file: string): Promise<ArtifactSpec | JsonText> {
+/** UTF-8 that is not well formed is refused, not replaced. */
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * A file's text: well-formed UTF-8, a byte-order mark at its start left out; anything else is the
+ * usage error `unreadable` says.
+ */
+async function strictText(file: string, unreadable: Static): Promise<string> {
   let text: string;
   try {
-    text = await readFile(resolve(file), "utf8");
+    text = UTF8.decode(await readFile(resolve(file)));
   } catch {
-    throw new UsageError(TEXTS.artifactFileUnreadable);
+    throw new UsageError(unreadable);
   }
-  if (text.startsWith("\uFEFF")) text = text.slice(1);
+  return text.startsWith("\uFEFF") ? text.slice(1) : text;
+}
+
+async function specFile(file: string): Promise<ArtifactSpec | JsonText> {
+  // Read as UTF-8 that is well formed, or not at all: the text stored is the file's, never one with
+  // replacement characters in it (as the service reads a request body, 05-surfaces §13).
+  const text = await strictText(file, TEXTS.artifactFileUnreadable);
   let v: unknown;
   try {
     v = JSON.parse(text);
@@ -1293,8 +1306,9 @@ async function artifactUpdateCommand(o: Options, client: () => Promise<Client>):
   let change: { spec: ArtifactSpec | JsonText } | { patch: ArtifactPatchOp[] };
   if (patchFile !== undefined) {
     let v: unknown;
+    const text = await strictText(patchFile, TEXTS.artifactPatchUnreadable);
     try {
-      v = JSON.parse(await readFile(resolve(patchFile), "utf8"));
+      v = JSON.parse(text);
     } catch {
       throw new UsageError(TEXTS.artifactPatchUnreadable);
     }
@@ -1352,6 +1366,7 @@ async function artifactDeleteCommand(
     const shown = artifactDeletePreview(
       got.artifact as unknown as Record<string, unknown>,
       got.total,
+      base,
     );
     const prompt = render(
       [...shown, [words(TEXTS.artifactDeleteAsk)]],

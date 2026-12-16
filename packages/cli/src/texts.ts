@@ -866,7 +866,7 @@ export const TEXTS = {
   slotNotFound: s("error: no slot of that name or ID. See saveslot slot list"),
   slotRemoveAsk: s("remove the empty slot"),
   slotRemoveArtifactsWillKeep: s(
-    "These Artifacts reference it: they are kept, and their health becomes source_removed",
+    "These Artifacts reference it: they are kept, and will show that their data source was deleted",
   ),
   deletionArtifacts: s(
     "Artifacts that reference this slot: their Specs are not deleted, and their old revisions keep the original text; only saveslot artifact delete removes all of an Artifact's revisions",
