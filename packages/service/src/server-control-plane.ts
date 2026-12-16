@@ -23,6 +23,7 @@ import {
   entryProblem,
   isCount,
   isName,
+  newerEntry,
   type PrincipalEntry,
   principalEntryProblem,
   type ReadTx,
@@ -759,6 +760,13 @@ class ControlAnchorStore implements AnchorStore {
       ...(a.restore_id === null ? {} : { restoreInProgress: a.restore_id }),
       ...(a.import_id === null ? {} : { importInProgress: a.import_id }),
     };
+    const newer = newerEntry(anchor);
+    if (newer !== undefined) {
+      throw new AnchorStoreError(
+        "too_new",
+        `control anchor store: a tenant's anchor: deletions${newer}: written by a newer saveslot`,
+      );
+    }
     const p = anchorProblem(anchor);
     if (p !== undefined) throw corrupt(`a tenant's anchor: ${p}`);
     return copyAnchor(anchor as Anchor);

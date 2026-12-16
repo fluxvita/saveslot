@@ -271,6 +271,13 @@ function mismatchesOf(r: {
 
 /** A stable code for a failure: the store's own code, or a generic one. Never a message. */
 function codeOf(e: unknown): string {
+  // The anchor holding a deletion entry a newer release wrote (the kernel's AnchorStoreError).
+  if (
+    e instanceof Error &&
+    e.name === "AnchorStoreError" &&
+    (e as { code?: unknown }).code === "too_new"
+  )
+    return "anchor_too_new";
   return e instanceof PgliteStoreError ? e.code : "internal";
 }
 

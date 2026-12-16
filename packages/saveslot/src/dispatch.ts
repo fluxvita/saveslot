@@ -2,7 +2,9 @@
 // it only dispatches. The service commands go to the `daemon` package, every other command to the
 // `cli` package; `setup`, which spans both, to the `cli` package with the `daemon` package's steps.
 
-import { type CliIO, doctorHosts, localSession, run } from "@fluxvita/saveslot-cli";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { type CliIO, doctorHosts, localSession, run, skillHints } from "@fluxvita/saveslot-cli";
 import {
   daemonVersion,
   homeProblem,
@@ -14,6 +16,18 @@ import {
   setupLock,
   start,
 } from "@fluxvita/saveslot-daemon";
+
+/**
+ * saveslot's skill (06-cli §3.5): beside the build in the published package (scripts/bundle-skill.ts
+ * copies it there when packed), or the repository's own `skills/saveslot/` in a checkout run from
+ * its source or its build; undefined when neither is there.
+ */
+const SKILL_DIR = [
+  new URL("../skills/saveslot/", import.meta.url),
+  new URL("../../../skills/saveslot/", import.meta.url),
+]
+  .map((u) => fileURLToPath(u).replace(/\/$/, ""))
+  .find((d) => existsSync(`${d}/SKILL.md`));
 
 /** The commands the `daemon` package has. */
 const SERVICE = new Set([
@@ -67,10 +81,15 @@ export function dispatch(
               doctorHosts({
                 env,
                 entry: io.entry,
+                version: daemonVersion(),
                 ...(ready ? { session: () => localSession(home, env) } : {}),
               }),
           })
-        : serviceCommand(first as ServiceName, rest, cmdIO);
+        : first === "status"
+          ? serviceCommand("status", rest, cmdIO, undefined, {
+              hints: () => skillHints(env, daemonVersion()),
+            })
+          : serviceCommand(first as ServiceName, rest, cmdIO);
     // A command that takes the home's lock where none can be taken (musl): said, not a stack trace.
     return ran.catch((e: unknown) => {
       const refused = platformRefusal(e);
@@ -80,7 +99,10 @@ export function dispatch(
     });
   }
   // `setup` spans both: the service's steps are the daemon package's own code (06 §3.3).
-  return run(argv, env, io, {
+  const skill =
+    io.skill ??
+    (SKILL_DIR !== undefined ? { dir: SKILL_DIR, version: daemonVersion() } : undefined);
+  return run(argv, env, skill !== undefined ? { ...io, skill } : io, {
     initialized,
     init: (home, lio) => init(home, { rotate: false }, lio),
     start: async (home, lio, stop) => {

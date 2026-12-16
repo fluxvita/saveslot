@@ -25,7 +25,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { request, TEXTS } from "@fluxvita/saveslot-cli/testing";
+import { hostText, request, TEXTS } from "@fluxvita/saveslot-cli/testing";
 import { type CommandIO, serviceCommand, setupLock, socketFile } from "@fluxvita/saveslot-daemon";
 import { useInitBackendForTests } from "@fluxvita/saveslot-daemon/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -318,9 +318,13 @@ describe("setup on a terminal, from nothing", () => {
 
   it("init, start, a slot, both hosts: asked, then done; no token shown", async () => {
     freshHosts();
-    const r = await setup(home, [], { answers: ["", "", ""] });
+    // A user home of its own: the hosts' files and skills are written there for the first time.
+    const r = await setup(home, [], {
+      answers: ["", "", ""],
+      env: { HOME: mkdtempSync(join(root, "user-")) },
+    });
     expect(r.code).toBe(0);
-    expect(r.asked).toEqual([TEXTS.chooseNumbers, TEXTS.chooseNumbers, TEXTS.runThese(2)]);
+    expect(r.asked).toEqual([TEXTS.chooseNumbers, TEXTS.chooseNumbers, TEXTS.runThese(2, true)]);
     // Before the answer, the commands with <token>: by the path found, nothing issued yet.
     expect(r.err).toContain(
       `  ${hosts}/claude mcp add saveslot --scope user -e ${TEXTS.tokenArg} -- ${entry} mcp`,
@@ -431,6 +435,29 @@ describe("setup without a terminal", () => {
     expect(r.err).toContain(TEXTS.setupNoTerminal);
     expect(r.out).toBe("");
     expect(existsSync(join(home, "control"))).toBe(false);
+  });
+
+  // The end of connecting (06 §3.4, §3.5): the `## saveslot` section and the skill, shown in the one
+  // consent with the host commands, written once the host is added.
+  it("the host's ## saveslot section and saveslot's skill: shown in the consent, then written", async () => {
+    freshHosts();
+    const home = initializedHome();
+    const user = mkdtempSync(join(root, "user-"));
+    const r = await setup(home, ["--host", "claude-code", "--template", "running"], {
+      answers: [""],
+      env: { HOME: user },
+    });
+    expect(r.code).toBe(0);
+    expect(r.asked).toEqual([TEXTS.runThese(1, true)]);
+    const file = join(user, ".claude", "CLAUDE.md");
+    const skill = join(user, ".claude", "skills", "saveslot");
+    expect(r.err).toContain(`${TEXTS.finishCreate} 「${file}」:`);
+    expect(r.err).toContain(`${TEXTS.skillWillInstall} 「${skill}」:`);
+    const text = hostText("en", ["saveslot.read", "saveslot.write", "saveslot.schema"], "all");
+    expect(readFileSync(file, "utf8")).toBe(`${text.join("\n")}\n`);
+    expect(existsSync(join(skill, "SKILL.md"))).toBe(true);
+    expect(r.out).toContain(`${TEXTS.finishWrote} 「${file}」`);
+    expect(r.out).toContain(`${TEXTS.skillInstalled} 「${skill}」`);
   });
 
   it("--yes with --host and no --template: no slot made, that host only", async () => {

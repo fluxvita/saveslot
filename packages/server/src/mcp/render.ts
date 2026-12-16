@@ -3834,6 +3834,16 @@ function detailGuide(x: R): Line[] {
   if (x["code"] === "ref_wrong_table") {
     lines.push(t`    it names a row of another table than the one the field refers to`);
   }
+  // A file encoded as base64 (a data: URI or a long base64 run) in a text value or in evidence
+  // (04-contract §1, §3): what to do with the file, and with a user's words that carried one.
+  if (x["code"] === "binary_payload") {
+    lines.push(
+      String(x["path"] ?? "").includes("/evidence/") ||
+        String(x["path"] ?? "").startsWith("evidence/")
+        ? t`    a file encoded as base64 is not kept as evidence text: quote only the part of what was said that the record rests on; give the file itself as a file_ref segment only with its real sha256 and size, and otherwise leave it out`
+        : t`    a text field holds text people read, not a file encoded as base64: write in the field what is read from the file; give the file itself as a file_ref segment only with its real sha256 and size, and otherwise leave it out`,
+    );
+  }
   // A provider's name the deployment does not configure (02 «The provider of linked tables»): the
   // names it does, the service's own outside the boundary.
   if (x["code"] === "link_provider_unknown") {

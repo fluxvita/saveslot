@@ -72,9 +72,18 @@ export const OWN_LINE_FILES = [...FILES, "NOTICE"];
 export const OWN_LINE_DATA: Readonly<Record<string, readonly string[]>> = {
   "@fluxvita/saveslot-skills": ["skills"],
 };
+/**
+ * What the entry ships besides: saveslot's skill (06-cli §3.5), copied from the repository's
+ * `skills/` beside its build when it is packed (scripts/bundle-skill.ts).
+ */
+export const ENTRY_DATA: readonly string[] = ["skills"];
 /** What a package ships, as its `files` says it. */
 export const filesOf = (name: string, own: boolean): string[] =>
-  own ? [...OWN_LINE_FILES, ...(OWN_LINE_DATA[name] ?? [])] : FILES;
+  own
+    ? [...OWN_LINE_FILES, ...(OWN_LINE_DATA[name] ?? [])]
+    : name === ENTRY
+      ? [...FILES, ...ENTRY_DATA]
+      : FILES;
 
 interface Manifest {
   name: string;

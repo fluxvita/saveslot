@@ -24,6 +24,7 @@ import {
 } from "./connect.ts";
 import { hostInstances, lastRead } from "./host-instances.ts";
 import { allConnections } from "./pages.ts";
+import { olderSkills } from "./skill.ts";
 import { TEXTS } from "./texts.ts";
 
 export interface HostFinding {
@@ -37,6 +38,8 @@ export async function doctorHosts(o: {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** This saveslot's executable, as the entry package knows it. */
   readonly entry: string | undefined;
+  /** This saveslot's version: an installed skill older than it is a reminder (06 §3.5). */
+  readonly version?: string;
   readonly platform?: NodeJS.Platform;
   readonly userHome?: string;
   readonly timeoutMs?: number;
@@ -110,6 +113,16 @@ export async function doctorHosts(o: {
         item,
         says: TEXTS.doctorHostUnread,
         fix: TEXTS.doctorHostAllow(host),
+      });
+    }
+  }
+  if (o.version !== undefined) {
+    for (const x of await olderSkills(o.env, o.version).catch(() => [])) {
+      out.push({
+        verdict: "remind",
+        item: `host ${TEXTS.hostDisplay(x.host)}`,
+        says: TEXTS.skillOlder(x.host, x.dir, x.version, o.version),
+        fix: `saveslot skill install ${x.host}`,
       });
     }
   }

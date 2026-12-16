@@ -218,3 +218,27 @@ describe("doctor: a host not yet read through", () => {
     }
   });
 });
+
+describe("doctor: an installed skill older than this saveslot (06 §3.5 «Version»)", () => {
+  it("a reminder with the command that updates it; one as new: no line", async () => {
+    const h = hosts({});
+    const dir = join(h.home, ".claude", "skills", "saveslot");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), "x\n");
+    writeFileSync(
+      join(dir, ".saveslot-manifest.json"),
+      JSON.stringify({ saveslot: "0.4.0", files: {} }),
+    );
+    expect(await doctorHosts({ env: h.env, entry, userHome: h.home, version: "0.5.0" })).toEqual([
+      {
+        verdict: "remind",
+        item: "host Claude Code",
+        says: TEXTS.skillOlder("claude-code", dir, "0.4.0", "0.5.0"),
+        fix: "saveslot skill install claude-code",
+      },
+    ]);
+    expect(await doctorHosts({ env: h.env, entry, userHome: h.home, version: "0.4.0" })).toEqual(
+      [],
+    );
+  });
+});

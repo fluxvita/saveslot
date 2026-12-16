@@ -15,6 +15,8 @@
 // A sentence that points to a tool is a `Piece` with `needs`: it appears only when that tool is in
 // the credential's tool list (05-surfaces «Tool descriptions»: "Sentences that appear by scope").
 
+import type { Scope } from "@fluxvita/saveslot-contract-core";
+
 /** The MCP tools of this version (05-surfaces «Tools and the operations they map to»). */
 export const TOOL_NAMES = [
   "slot_list",
@@ -49,6 +51,68 @@ export const TOOL_NAMES = [
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
+
+/**
+ * The scopes that list each tool, any one of them enough (05-surfaces «Tools and the operations
+ * they map to»), as the server lists tools to a credential: what the CLI composes the host text
+ * by, for a connection's scopes, without the server (06-cli §3.4: "It comes in different versions
+ * by the credential's scope"). The server's own table is checked against it.
+ */
+export const TOOL_SCOPES: Readonly<Record<ToolName, readonly Scope[]>> = {
+  slot_list: ["saveslot.read"],
+  slot_describe: ["saveslot.read"],
+  slot_definition: ["saveslot.read"],
+  record_read: ["saveslot.read"],
+  record_sql: ["saveslot.read"],
+  history_show: ["saveslot.read"],
+  history_as_of: ["saveslot.read"],
+  history_changes: ["saveslot.read"],
+  source_find: ["saveslot.read"],
+  source_get: ["saveslot.read"],
+  pending_list: ["saveslot.read"],
+  pending_show: ["saveslot.read"],
+  deletion_preview: ["saveslot.read"],
+  record_write: ["saveslot.write"],
+  record_undo: ["saveslot.write"],
+  record_upsert: ["saveslot.write"],
+  pending_resolve: ["saveslot.write", "saveslot.schema", "saveslot.delete"],
+  slot_create: ["saveslot.schema"],
+  slot_change: ["saveslot.schema"],
+  deletion_apply: ["saveslot.delete"],
+  channel_list: ["saveslot.read"],
+  channel_tables: ["saveslot.read"],
+  skill_read: ["saveslot.schema"],
+  // Listed only with saveslot.artifact, the three reads too (05 §1, §2).
+  artifact_blocks: ["saveslot.artifact"],
+  artifact_list: ["saveslot.artifact"],
+  artifact_get: ["saveslot.artifact"],
+  artifact_create: ["saveslot.artifact"],
+  artifact_update: ["saveslot.artifact"],
+  artifact_delete: ["saveslot.artifact"],
+};
+
+/**
+ * The tools listed only where a provider of linked tables is configured (02-architecture «The
+ * provider of linked tables»).
+ */
+export const LINKED_TOOLS: ReadonlySet<ToolName> = new Set(["channel_list", "channel_tables"]);
+
+/**
+ * The tools listed to a credential with these scopes, as the server lists them; the linked
+ * tables' only when `linked`.
+ */
+export function toolsOfScopes(
+  scopes: readonly Scope[],
+  o: { readonly linked?: boolean } = {},
+): ReadonlySet<ToolName> {
+  return new Set(
+    TOOL_NAMES.filter(
+      (t) =>
+        TOOL_SCOPES[t].some((x) => scopes.includes(x)) &&
+        (o.linked === true || !LINKED_TOOLS.has(t)),
+    ),
+  );
+}
 
 /**
  * The command of a tool (06-cli «The command list»): `saveslot`, the group, then the action with

@@ -53,6 +53,7 @@ import {
   addCommand,
   appliedWhy,
   createsSlots,
+  DEFAULT_SCOPES,
   entryMayGo,
   entryPath,
   HOSTS,
@@ -69,6 +70,17 @@ import {
   writes,
 } from "./connect.ts";
 import { describeError, timezoneHint } from "./errors.ts";
+import {
+  applyFinish,
+  type FinishPlan,
+  finishAsks,
+  finishNotDone,
+  finishShown,
+  planFinish,
+  type SkillSource,
+  skillRefusal,
+} from "./finish.ts";
+import { applyRemove, hostFilePath, isWritableHost, lineDiff, planRemove } from "./host-file.ts";
 import { logVerified, readsList, verifyFound } from "./render/admin.ts";
 import { channelsText } from "./render/channels.ts";
 import {
@@ -122,8 +134,17 @@ import {
   words,
 } from "./render/text.ts";
 import { writeReceipt } from "./render/writes.ts";
+import {
+  applyUninstall,
+  type InstallPlan,
+  isSkillHost,
+  planUninstall,
+  SkillChanged,
+  type SkillHost,
+  skillTarget,
+} from "./skill.ts";
 import { TEMPLATES, templateDocument } from "./templates.ts";
-import { type Static, TEXTS } from "./texts.ts";
+import { hostText, type Static, TEXTS } from "./texts.ts";
 
 /** The options some commands have; any other command given one is a usage error. */
 const OWN_OPTIONS = {
@@ -189,6 +210,8 @@ const OWN_OPTIONS = {
   all: { type: "boolean" },
   source: { type: "string", multiple: true },
   args: { type: "string" },
+  write: { type: "boolean" },
+  path: { type: "boolean" },
 } as const;
 type OwnValue = string | string[] | boolean;
 
@@ -253,6 +276,8 @@ export interface CliIO {
   readonly ask?: (prompt: string) => Promise<string | undefined>;
   /** The path this program was started by, absolute, links kept (`connect` puts it in commands). */
   readonly entry?: string;
+  /** saveslot's skill in this installation, and this saveslot's version (06 §3.5). */
+  readonly skill?: SkillSource;
   /** Tests only: how long `connect --apply` lets the host's command run (60 s otherwise). */
   readonly hostTimeoutMs?: number;
   /** Tests only: stands in for login's `signIn` (./login.ts) where `setup --profile` signs in. */
@@ -580,6 +605,55 @@ async function resolveCommand(
 }
 
 /**
+ * The end of connecting a host the CLI can write for (06 §3.4 «Finishing a connection», §3.5): the
+ * `## saveslot` section and the skill, shown in full and agreed to once, before anything is issued.
+ * Declined, or with no terminal to ask on and no `--yes`: nothing is written, and the connecting
+ * message is printed as for any host.
+ */
+async function finishAgreed(
+  o: Options,
+  host: Host,
+  io: CliIO,
+  env: Env,
+  text: readonly Static[],
+): Promise<{
+  readonly plan: FinishPlan | undefined;
+  readonly agreed: boolean;
+  readonly notes: Line[];
+}> {
+  const plan = await planFinish(host, env, o.home, text, io.skill);
+  if (plan === undefined || !finishAsks(plan) || ownFlag(o, "yes"))
+    return { plan, agreed: true, notes: [] };
+  if (io.stdinIsTTY !== true || io.ask === undefined)
+    return { plan, agreed: false, notes: finishNotDone(plan, TEXTS.finishNoTerminal) };
+  const answer = await io.ask(
+    render(
+      [...finishShown(plan), t`${words(TEXTS.finishAsk)} [Y/n] `],
+      boundaryFor(io.stderrIsTTY, o.tags, env),
+    ),
+  );
+  return /^(|y|yes)$/i.test((answer ?? "n").trim())
+    ? { plan, agreed: true, notes: [] }
+    : { plan, agreed: false, notes: finishNotDone(plan, TEXTS.finishDeclined) };
+}
+
+/**
+ * What connecting ends with (06 §3.2 «The closing step on completion»): what was written, agreed to;
+ * and the connecting message with the text, unless the section is in the host's file now.
+ */
+async function finishLines(
+  o: Options,
+  host: Host,
+  io: CliIO,
+  text: readonly Static[],
+  f: { readonly plan: FinishPlan | undefined; readonly agreed: boolean },
+): Promise<Line[]> {
+  if (f.plan === undefined || !f.agreed) return connectFinish(host, text);
+  const done = await applyFinish(o.home, f.plan, io.skill);
+  return [[], ...done.lines, ...(done.placed ? [] : connectFinish(host, text))];
+}
+
+/**
  * `saveslot connect <host> --profile <server profile>` for a host that connects by itself (06 §3.2
  * «服务器模式»): nothing is issued here. The host is given the server's remote MCP address, by its
  * add command (run with `--apply`), an entry to paste, or the address for its own screen; it signs
@@ -603,7 +677,18 @@ async function remoteConnect(
     apply && command !== undefined ? await onPath(command[0] as string, env["PATH"]) : undefined;
   if (apply && exe === undefined) throw new Failed(TEXTS.applyNotFound, 1);
   const json = { host, server, url, ...(command !== undefined ? { command } : {}) };
-  if (!apply) return { json, lines: [...remoteSetup(host, url, profile), ...connectFinish(host)] };
+  // The scopes are chosen on the authorization page: the text is the default scopes'.
+  const text = hostText("en", DEFAULT_SCOPES, "all");
+  const finish = await finishAgreed(o, host, io, env, text);
+  if (!apply)
+    return {
+      json,
+      lines: [
+        ...remoteSetup(host, url, profile),
+        ...(await finishLines(o, host, io, text, finish)),
+      ],
+      ...(finish.notes.length > 0 ? { errLines: finish.notes } : {}),
+    };
   // As it ran: the host's executable by the absolute path found on PATH.
   const ran = [exe as string, ...(command as string[]).slice(1)];
   const applied = await runHostCommand(ran, env, io.hostTimeoutMs, () => {});
@@ -613,8 +698,9 @@ async function remoteConnect(
     lines: [
       [words(ok ? TEXTS.appliedTo(host) : TEXTS.applyFailedOut)],
       t`  ${shellLine(ran)}`,
-      ...(ok ? connectFinish(host) : []),
+      ...(ok ? await finishLines(o, host, io, text, finish) : []),
     ],
+    ...(finish.notes.length > 0 && ok ? { errLines: finish.notes } : {}),
     exit: ok ? 0 : 1,
   };
 }
@@ -663,6 +749,10 @@ async function connectCommand(
   if (!setupShowable(host, entry, socketOf(o), exe, server)) {
     throw new Failed(TEXTS.setupUnshowable, 1);
   }
+  // The text for this connection's scopes and range (06 §3.4), agreed to before it is issued.
+  const text = hostText("en", scopes ?? DEFAULT_SCOPES, slots !== undefined ? "scoped" : "all");
+  const finish = await finishAgreed(o, host, io, env, text);
+  notes.push(...finish.notes);
 
   const session = await client();
   const params = {
@@ -744,7 +834,7 @@ async function connectCommand(
       lines: [
         ...head,
         ...hostSetup(host, token, entry, socketOf(o), server),
-        ...connectFinish(host),
+        ...(await finishLines(o, host, io, text, finish)),
       ],
       errLines: [...notes, [words(TEXTS.tokenOnce)]],
       unwritten: lost,
@@ -758,7 +848,7 @@ async function connectCommand(
     lines: [
       ...head,
       ...appliedLines(host, token, entry, exe as string, ok),
-      ...(ok ? connectFinish(host) : []),
+      ...(ok ? await finishLines(o, host, io, text, finish) : []),
     ],
     // Run, the host has the token, and the output has it only with --json; failed, the output is
     // where it is.
@@ -1213,6 +1303,7 @@ async function setupCommand(
     stderrTerminal: io.stderrIsTTY,
     ask: io.ask,
     entry: io.entry,
+    ...(io.skill !== undefined ? { skill: io.skill } : {}),
     platform: io.platform ?? process.platform,
     hostname: io.hostname ?? (hostname().split(".")[0] as string),
     versionTimeoutMs: io.versionTimeoutMs,
@@ -1907,6 +1998,234 @@ async function connectShellCommand(o: Options, client: () => Promise<Client>): P
   };
 }
 
+/** The text `snippet` gives: for a connection of the default scopes, every slot (06 §3.4). */
+const snippetText = (lang: "en" | "zh-CN") => hostText(lang, DEFAULT_SCOPES, "all");
+
+/**
+ * Asks to go ahead after showing `shown`, unless `--yes`: Enter is yes. With no terminal to ask on
+ * and no `--yes`: not done (8, 06 §5.4).
+ */
+async function agreed(
+  o: Options,
+  io: CliIO,
+  env: Env,
+  shown: Line[],
+  question: Static,
+  noTerminal: Static,
+): Promise<void> {
+  if (ownFlag(o, "yes")) return;
+  if (io.stdinIsTTY !== true || io.ask === undefined) {
+    io.err(`${render(shown, boundaryFor(io.stderrIsTTY, o.tags, env))}\n`);
+    throw new NotDone(noTerminal);
+  }
+  const prompt = render(
+    [...shown, t`${words(question)} [Y/n] `],
+    boundaryFor(io.stderrIsTTY, o.tags, env),
+  );
+  const answer = await io.ask(prompt);
+  if (!/^(|y|yes)$/i.test((answer ?? "n").trim())) throw new NotDone(TEXTS.declined);
+}
+
+/**
+ * `saveslot snippet [<host>] [--lang en|zh-CN] [--write | --remove] [--yes]` (06 §3.4): the text,
+ * where the host keeps it and the connecting message; `--write` puts the section in the host's
+ * user-level instruction file, `--remove` takes out a section that is what saveslot last wrote.
+ */
+async function snippetCommand(o: Options, _c: () => Promise<Client>, io: CliIO, env: Env) {
+  // `--remove` given before the host takes it as its value (the option takes slots elsewhere).
+  const removing = o.own["remove"] !== undefined;
+  const given = [...o.args, ...ownList(o, "remove").filter((x) => x !== "")];
+  const [host, ...extra] = given;
+  if (extra.length > 0 || (host !== undefined && !TEXTS.snippetPlace.has(host)))
+    throw new UsageError(TEXTS.snippetArgs);
+  const lang = ownString(o, "lang") ?? "en";
+  if (lang !== "en" && lang !== "zh-CN") throw new UsageError(TEXTS.langBad);
+  const writing = ownFlag(o, "write");
+  const text = snippetText(lang);
+  if (!writing && !removing) {
+    const prompt = host !== undefined ? snippetPrompt(host, lang, text) : undefined;
+    return {
+      json: {
+        snippet: text.join("\n"),
+        ...(host !== undefined ? { host } : {}),
+        ...(prompt !== undefined ? { prompt } : {}),
+      },
+      lines: snippetLines(host, lang, text),
+    };
+  }
+  if ((writing && removing) || host === undefined || !isWritableHost(host))
+    throw new UsageError(TEXTS.snippetWriteArgs);
+  const path = hostFilePath(host, env);
+  if (path === undefined) throw new Failed(TEXTS.snippetNoHome, 1);
+  if (writing) {
+    const plan = (await planFinish(host, env, o.home, text, undefined, {
+      skill: false,
+    })) as FinishPlan;
+    if (finishAsks(plan))
+      await agreed(o, io, env, finishShown(plan), TEXTS.writeAsk, TEXTS.snippetNoTerminal);
+    const done = await applyFinish(o.home, plan, undefined);
+    return {
+      json: { host, path, written: done.placed },
+      lines: [...done.lines, ...(done.placed ? [] : [[], ...snippetLines(host, lang, text)])],
+      exit: done.placed ? 0 : 1,
+    };
+  }
+  const plan = await planRemove(o.home, path);
+  if (plan.kind === "none")
+    return {
+      json: { host, path, removed: false },
+      lines: [t`${words(TEXTS.removeNone)} ${untrusted(path)}`],
+    };
+  if (plan.kind === "unusable")
+    return {
+      json: { host, path, removed: false },
+      lines: [],
+      errLines: [t`${words(TEXTS.removeFailed)} ${untrusted(path)} (${untrusted(plan.reason)})`],
+      exit: 1,
+    };
+  if (plan.kind === "differs") {
+    const shown =
+      plan.last !== undefined
+        ? lineDiff(plan.last, plan.section).map((l) => t`  ${untrusted(l)}`)
+        : plan.section.split("\n").map((l) => t`  ${untrusted(l)}`);
+    return {
+      json: { host, path, removed: false },
+      lines: [],
+      errLines: [
+        t`${untrusted(path)}: ${words(plan.last !== undefined ? TEXTS.removeDiffers : TEXTS.removeNoRecord)}`,
+        ...shown,
+      ],
+      exit: 5,
+    };
+  }
+  await agreed(
+    o,
+    io,
+    env,
+    plan.section.split("\n").map((l) => t`  ${untrusted(l)}`),
+    TEXTS.removeAsk,
+    TEXTS.snippetNoTerminal,
+  );
+  const done = await applyRemove(o.home, plan);
+  return done.ok
+    ? {
+        json: { host, path, removed: true },
+        lines: [t`${words(TEXTS.removed)} ${untrusted(path)}`],
+      }
+    : {
+        json: { host, path, removed: false },
+        lines: [],
+        errLines: [t`${words(TEXTS.removeFailed)} ${untrusted(path)} (${untrusted(done.reason)})`],
+        exit: 1,
+      };
+}
+
+/** The skill in this installation, or a failure saying there is none. */
+function skillSource(io: CliIO): SkillSource {
+  if (io.skill === undefined) throw new Failed(TEXTS.skillMissing, 1);
+  return io.skill;
+}
+
+/** `saveslot skill [--path]` (06 §3.5): the skill's body, or its directory in the package. */
+async function skillCommand(o: Options, _c: () => Promise<Client>, io: CliIO): Promise<Output> {
+  if (o.args.length > 0) throw new UsageError(TEXTS.skillArgs);
+  const source = skillSource(io);
+  if (ownFlag(o, "path")) return { json: { path: source.dir }, lines: [], plain: source.dir };
+  const body = await readFile(join(source.dir, "SKILL.md"), "utf8");
+  return { json: { skill: body }, lines: [], plain: body.replace(/\n$/, "") };
+}
+
+/** The one host `skill install` and `skill uninstall` take, and its skill directory. */
+function skillHostOf(o: Options, env: Env): { host: SkillHost; dir: string } {
+  const [host, ...extra] = o.args;
+  if (host === undefined || extra.length > 0 || !isSkillHost(host))
+    throw new UsageError(TEXTS.skillArgs);
+  const dir = skillTarget(host, env);
+  if (dir === undefined) throw new Failed(TEXTS.snippetNoHome, 1);
+  return { host, dir };
+}
+
+/**
+ * `saveslot skill install <host> [--yes]` (06 §3.5): saveslot's skill in the host's skill
+ * directory, shown and agreed first; only a directory that is saveslot's and unedited is replaced.
+ */
+async function skillInstallCommand(
+  o: Options,
+  _c: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  const { host, dir } = skillHostOf(o, env);
+  const source = skillSource(io);
+  const plan = (await planFinish(host, env, o.home, [], source, { file: false })) as FinishPlan;
+  const s = plan.skill as InstallPlan;
+  if (s.kind === "refused")
+    return {
+      json: { host, dir, installed: false, why: s.why },
+      lines: [],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(s.why, host))}`],
+      exit: 5,
+    };
+  if (finishAsks(plan))
+    await agreed(o, io, env, finishShown(plan), TEXTS.skillInstallAsk, TEXTS.snippetNoTerminal);
+  const done = await applyFinish(o.home, plan, source);
+  return {
+    json: { host, dir, installed: !done.failed, version: source.version },
+    lines: done.lines,
+    exit: done.failed ? 1 : 0,
+  };
+}
+
+/**
+ * `saveslot skill uninstall <host> [--yes] [--force]` (06 §3.5): removes saveslot's own skill
+ * directory, unedited; `--force` an edited one that has saveslot's manifest; never one without.
+ */
+async function skillUninstallCommand(
+  o: Options,
+  _c: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  const { host, dir } = skillHostOf(o, env);
+  const force = ownFlag(o, "force");
+  const plan = await planUninstall(dir, force);
+  if (plan.kind === "none")
+    return {
+      json: { host, dir, removed: false },
+      lines: [t`${words(TEXTS.skillNone)} ${untrusted(dir)}`],
+    };
+  if (plan.kind === "refused")
+    return {
+      json: { host, dir, removed: false, why: plan.why },
+      lines: [],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(plan.why, host))}`],
+      exit: 5,
+    };
+  await agreed(
+    o,
+    io,
+    env,
+    [t`${untrusted(dir)}:`, ...plan.files.map((f) => t`  ${untrusted(f)}`)],
+    TEXTS.skillRemoveAsk,
+    TEXTS.snippetNoTerminal,
+  );
+  try {
+    await applyUninstall(plan, force);
+  } catch (e) {
+    if (!(e instanceof SkillChanged)) throw e;
+    return {
+      json: { host, dir, removed: false, why: e.why },
+      lines: [],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(e.why, host))}`],
+      exit: 1,
+    };
+  }
+  return {
+    json: { host, dir, removed: true },
+    lines: [t`${words(TEXTS.skillRemoved)} ${untrusted(dir)}`],
+  };
+}
+
 /**
  * `saveslot help agent` (06 §3.5): the glossary, the routing table and the numbered rules, from
  * the contract package's one source, with the commands in the CLI's form. It does not connect.
@@ -2142,27 +2461,10 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
     "connection slots",
     userOnly(command(["add", "remove", "all", "yes"], slotsCommand, undefined, TEXTS.slotsUnknown)),
   ],
-  [
-    "snippet",
-    command(["lang"], async (o) => {
-      const [host, ...extra] = o.args;
-      if (extra.length > 0 || (host !== undefined && !TEXTS.snippetPlace.has(host)))
-        throw new UsageError(TEXTS.snippetArgs);
-      const lang = ownString(o, "lang") ?? "en";
-      if (lang !== "en" && lang !== "zh-CN") throw new UsageError(TEXTS.langBad);
-      const lines = snippetLines(host, lang);
-      const snippet = (TEXTS.snippet.get(lang) ?? []).join("\n");
-      const prompt = host !== undefined ? snippetPrompt(host, lang) : undefined;
-      return {
-        json: {
-          snippet,
-          ...(host !== undefined ? { host } : {}),
-          ...(prompt !== undefined ? { prompt } : {}),
-        },
-        lines,
-      };
-    }),
-  ],
+  ["snippet", command(["lang", "write", "remove", "yes"], snippetCommand)],
+  ["skill", command(["path"], skillCommand)],
+  ["skill install", command(["yes"], skillInstallCommand)],
+  ["skill uninstall", command(["yes", "force"], skillUninstallCommand)],
   ["pending", pendingListCommand],
   ["pending list", pendingListCommand],
   [
@@ -2623,6 +2925,9 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "deletion cancel",
   "deletion status",
   "snippet",
+  "skill",
+  "skill install",
+  "skill uninstall",
   "help agent",
   "pending",
   "artifact restore",
@@ -2643,6 +2948,9 @@ export const TAKES_YES: ReadonlySet<string> = new Set([
   "export",
   "import",
   "artifact delete",
+  "snippet",
+  "skill install",
+  "skill uninstall",
 ]);
 
 /** The commands' names (`slot list`, `query`): for the tests of each one's `--help`. */
@@ -2671,6 +2979,7 @@ type Env = Readonly<Record<string, string | undefined>>;
  */
 function scopeValuesJoined(argv: readonly string[]): string[] {
   const out: string[] = [];
+  const snippet = firstWord(argv) === "snippet";
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
     const next = argv[i + 1];
@@ -2681,9 +2990,34 @@ function scopeValuesJoined(argv: readonly string[]): string[] {
     if (a === "--scope" && next !== undefined && next.startsWith("-") && next !== "--") {
       out.push(`--scope=${next}`);
       i++;
+    } else if (snippet && a === "--remove" && (next === undefined || next.startsWith("-"))) {
+      // `snippet --remove` is a flag (06 §4.4), while `connection slots --remove` takes slots:
+      // given with nothing after it, it is given empty.
+      out.push("--remove=");
     } else out.push(a);
   }
   return out;
+}
+
+/** The command's first word: the first argument that is not an option or an option's value. */
+function firstWord(argv: readonly string[]): string | undefined {
+  const valued = new Set([
+    "--limit",
+    "--cursor",
+    "--untrusted-tags",
+    "--profile",
+    "--home",
+    ...Object.entries(OWN_OPTIONS)
+      .filter(([, v]) => v.type === "string")
+      .map(([k]) => `--${k}`),
+  ]);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string;
+    if (a === "--") return argv[i + 1];
+    if (!a.startsWith("-")) return a;
+    if (valued.has(a)) i++;
+  }
+  return undefined;
 }
 
 /** Runs one command line (without the program name); resolves with its exit code. */

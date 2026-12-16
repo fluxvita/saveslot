@@ -4,7 +4,15 @@
 // service, `--apply` with a stand-in host, `connections` and `snippet` are the entry package's tests.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -23,7 +31,7 @@ import {
 import { MAX_PAGES } from "./pages.ts";
 import { shellWord } from "./render/text.ts";
 import { run } from "./run.ts";
-import { TEXTS } from "./texts.ts";
+import { hostText, TEXTS } from "./texts.ts";
 
 const SESSION = `sls_${"S".repeat(43)}`;
 const NEW = `slt_${"N".repeat(21)}-${"n".repeat(21)}`;
@@ -235,17 +243,16 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
   it("snippet: the draft shown before a slot is created, but for an empty slot asked for and a template picked and seen", async () => {
     const en = await cli(["snippet", "claude-code", "--lang", "en"]);
     expect(en.code).toBe(0);
-    expect(en.out).toContain("show me the draft first");
+    expect(en.out).toContain("Before creating a slot, show me the draft (tables, fields, units)");
     expect(en.out).toContain(
-      "An empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made.",
+      "an empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made",
     );
-    expect(en.out).toContain("A change that waits for my confirmation, such as a rename");
+    // The Chinese section: its own two lines, then the rules in Chinese.
     const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
     expect(zh.code).toBe(0);
-    expect(zh.out).toContain("先把草稿给我看");
-    expect(zh.out).toContain(
-      "我直接要一个空的 slot，或我自己挑了模板并看过它的表，就算我同意了：直接建，建完告诉我建了什么",
-    );
+    expect(zh.out).toContain("我自己的事情");
+    expect(zh.out).toContain("新建 slot 前先把草稿（表、字段、单位）给我看");
+    expect(zh.out).not.toContain("Before creating a slot");
   });
 
   it("each host's setup: a command, a configuration to paste, or the token and the socket", async () => {
@@ -408,6 +415,88 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain(`-- ${npx} mcp`);
     expect(r.err).toBe(`${TEXTS.entryMayGo}\n${TEXTS.tokenOnce}\n`);
+  });
+});
+
+// The end of connecting a host the CLI can write for (06 §3.4 «Finishing a connection»): the
+// `## saveslot` section for this connection's scopes, shown whole and agreed to before anything is
+// issued, then written; declined or not asked, nothing written and the connecting message printed.
+describe("connect: the ## saveslot section in the host's instruction file", () => {
+  const userHome = () => mkdtempSync(join(tmpdir(), "saveslot-connect-user-"));
+  const plain = (x: string) => x.replace(/<\/?untrusted-data-[0-9a-f]+>/g, "");
+
+  it("asked before issuing; agreed: written, said, and no message to store it", async () => {
+    service();
+    const user = userHome();
+    const asked: string[] = [];
+    const r = await cli(["connect", "claude-code", "--name", "c"], {
+      env: { HOME: user },
+      answers: [""],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    const file = join(user, ".claude", "CLAUDE.md");
+    expect(asked[0]).toContain(`${TEXTS.finishCreate} ${file}:`);
+    expect(asked[0]).toContain(`${TEXTS.finishAsk} [Y/n] `);
+    expect(plain(r.out)).toContain(`${TEXTS.finishWrote} ${file}`);
+    expect(r.out).not.toContain(TEXTS.connectFinishLead("claude-code"));
+    expect(readFileSync(file, "utf8")).toBe(
+      `${hostText("en", ["saveslot.read", "saveslot.write", "saveslot.schema"], "all").join("\n")}\n`,
+    );
+    rmSync(user, { recursive: true, force: true });
+  });
+
+  it("--yes: the text of this connection's scopes, read-only without the write rules", async () => {
+    service();
+    const user = userHome();
+    const r = await cli(["connect", "codex", "--name", "c", "--scope", "-write,-schema", "--yes"], {
+      env: { HOME: user },
+    });
+    expect(r.code).toBe(0);
+    const text = readFileSync(join(user, ".codex", "AGENTS.md"), "utf8");
+    expect(text).toBe(`${hostText("en", ["saveslot.read"], "all").join("\n")}\n`);
+    expect(text).not.toContain("R2.");
+    rmSync(user, { recursive: true, force: true });
+  });
+
+  it("declined, or no terminal and no --yes: nothing written, the connecting message printed", async () => {
+    service();
+    const user = userHome();
+    const declined = await cli(["connect", "claude-code", "--name", "c"], {
+      env: { HOME: user },
+      answers: ["n"],
+    });
+    expect(declined.code).toBe(0);
+    expect(declined.err).toContain(TEXTS.finishDeclined);
+    expect(declined.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    const unasked = await cli(["connect", "claude-code", "--name", "c"], { env: { HOME: user } });
+    expect(unasked.code).toBe(0);
+    expect(unasked.err).toContain(TEXTS.finishNoTerminal);
+    expect(unasked.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    expect(existsSync(join(user, ".claude", "CLAUDE.md"))).toBe(false);
+    rmSync(user, { recursive: true, force: true });
+  });
+
+  it("a write that fails does not fail connecting: said, and the message printed", async () => {
+    service();
+    const user = userHome();
+    mkdirSync(join(user, ".claude", "CLAUDE.md"), { recursive: true });
+    const r = await cli(["connect", "claude-code", "--name", "c", "--yes"], {
+      env: { HOME: user },
+    });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(TEXTS.finishWriteFailed);
+    expect(r.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    rmSync(user, { recursive: true, force: true });
+  });
+
+  it("a host the CLI cannot write for: not asked, as before", async () => {
+    service();
+    const user = userHome();
+    const r = await cli(["connect", "cursor", "--name", "c"], { env: { HOME: user }, answers: [] });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe(`${TEXTS.tokenOnce}\n`);
+    rmSync(user, { recursive: true, force: true });
   });
 });
 
