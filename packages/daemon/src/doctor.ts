@@ -368,6 +368,8 @@ export async function findings(
       says: TEXTS.notInitialized(home).replace(/^error: /, ""),
       fix: "saveslot init",
     });
+    // The hosts' entries and their skills need no home: an older skill is said, as `status` says it.
+    if (o.hosts !== undefined) for (const f of await o.hosts(home, false)) add(f);
     return out;
   }
   add(
