@@ -272,14 +272,16 @@ export function itemsResult(
     }
     if (a === undefined && !partBack) {
       if (!member) {
-        // Pending before by the records, its item closed for another reason than a deletion: in
-        // effect after, it is listed as put in effect (03-deletion «Deviation 1: human decisions are carried out as recorded.»:
-        // only a person's decision is kept as recorded); the item is not reopened or changed.
-        const inEffect = itemsOf(after, ev, target).some(
-          (x) =>
-            (x.status === "applied" || x.status === "corroborated") && !revertedWhole(after, x),
-        );
-        if (b !== undefined && closedBy(cur) === "closed_with_supersession" && inEffect)
+        // Pending before by the records, its item closed for another reason than a deletion's:
+        // where it comes into effect, it is listed as put in effect (03-deletion «Deviation 1:
+        // human decisions are carried out as recorded.»: only a person's decision is kept as
+        // recorded); the item is not reopened or changed. A part in effect when written was in
+        // effect before too, and is not put in effect.
+        if (
+          b !== undefined &&
+          closedBy(cur) === "closed_with_supersession" &&
+          cameIntoEffect(before, after, ev, target)
+        )
           fates.set(key, { kind: "now_effective", item: id, closedAlready: true });
         continue;
       }
@@ -418,6 +420,21 @@ function writtenInPart(records: readonly OpRecord[]): Set<string> {
     }
   }
   return out;
+}
+
+/** Whether a part of (event, target) pending before is in effect after (not reverted there). */
+function cameIntoEffect(before: RowState, after: RowState, event: number, target: Target): boolean {
+  const pending = canonical(
+    itemsOf(before, event, target)
+      .filter((x) => x.status === "candidate" || x.status === "awaiting")
+      .flatMap((x) => x.valid),
+  );
+  const inEffect = canonical(
+    itemsOf(after, event, target)
+      .filter((x) => x.status === "applied" || x.status === "corroborated")
+      .flatMap((x) => minus(x.valid, after.registeredSet(x, EVERYTHING))),
+  );
+  return !isNothing(meet(pending, inEffect));
 }
 
 /** Whether a part of (event, target) in effect before is not in effect after. */

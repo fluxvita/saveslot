@@ -800,11 +800,22 @@ async function replayedItems(
     for (const m of members) if (m !== undefined && nowIn.has(m)) effective++;
   }
   // A member of an item closed before this deletion for another reason than a deletion (a later
-  // write that read it, `overwritten`; `nothing_to_revert`), restated in effect here and not in
-  // effect before by its latest restatement (or its own record, a candidate or awaiting): put in
-  // effect, its item closed already (judge/fates.ts `closedAlready`). Counted the same way.
-  const inEffect = [...nowIn];
-  if (inEffect.length > 0) {
+  // write that read it, `overwritten`; `nothing_to_revert`; `deletion_cancelled`, as fates.ts
+  // `closedBy` has it), put in effect here: counted once per write and item, as the first receipt
+  // lists it (judge/fates.ts `closedAlready`). Matched by (event, target): this event restates the
+  // candidate's own target in effect, and its latest earlier restatement did not (or there is
+  // none: its own record had it a candidate or awaiting), so a write in effect in part on another
+  // target is not counted. An awaiting write awaits on every target it gives: any of its targets.
+  const keyOf = (b: { event: number; field?: string }) => `${b.event}/${b.field ?? "existence"}`;
+  const nowKeys = new Set(
+    Object.entries(head?.blocks ?? {})
+      .filter(([p, b]) => {
+        const st = (b as { status?: string } | null)?.status;
+        return p.startsWith("restated/") && (st === "applied" || st === "corroborated");
+      })
+      .map(([, b]) => keyOf(b as { event: number; field?: string })),
+  );
+  if (nowKeys.size > 0) {
     const of = await tx.query<{ item: string; path: string; body: string }>(
       `SELECT (t.body::jsonb ->> 'item') AS item, c.path, c.body FROM log_events e
        JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
@@ -813,17 +824,31 @@ async function replayedItems(
        WHERE e.type IN ('item.created', 'item.merged') AND e.seq < $1`,
       [seq],
     );
-    const byItem = new Map<string, Set<number>>();
+    /** By item: its members' (event, target) keys this event restates in effect, by event. */
+    const byItem = new Map<string, Map<number, string[]>>();
     for (const x of of.rows) {
-      const b = JSON.parse(x.body) as { event?: number; type?: string; origin_event?: number };
-      const m =
+      if (touched.includes(x.item)) continue;
+      const b = JSON.parse(x.body) as {
+        event?: number;
+        type?: string;
+        origin_event?: number;
+        items?: { field?: string }[];
+      };
+      const keys =
         x.path === "target"
-          ? b.type === "awaiting_confirmation"
-            ? b.origin_event
-            : undefined
-          : b.event;
-      if (m === undefined || !nowIn.has(m) || touched.includes(x.item)) continue;
-      byItem.set(x.item, (byItem.get(x.item) ?? new Set()).add(m));
+          ? b.type === "awaiting_confirmation" && b.origin_event !== undefined
+            ? [...nowKeys].filter((k) => k.startsWith(`${b.origin_event}/`))
+            : []
+          : b.event === undefined
+            ? []
+            : (b.items ?? [])
+                .map((y) => keyOf({ event: b.event as number, ...y }))
+                .filter((k) => nowKeys.has(k));
+      if (keys.length === 0) continue;
+      const ev = Number(keys[0]?.split("/")[0]);
+      const m = byItem.get(x.item) ?? new Map<number, string[]>();
+      m.set(ev, [...(m.get(ev) ?? []), ...keys]);
+      byItem.set(x.item, m);
     }
     if (byItem.size > 0) {
       const closed = await tx.query<{ item: string }>(
@@ -831,28 +856,30 @@ async function replayedItems(
          JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
          WHERE e.type = 'item.superseded' AND e.seq < $1
            AND (t.body::jsonb ->> 'item') = ANY($2)
-           AND coalesce(t.body::jsonb ->> 'reason', '') NOT IN ('deleted', 'deletion_cancelled')`,
+           AND coalesce(t.body::jsonb ->> 'reason', '') <> 'deleted'`,
         [seq, [...byItem.keys()]] as never,
       );
+      const events = [...new Set([...nowKeys].map((k) => Number(k.split("/")[0])))];
       const restated = await tx.query<{ seq: string; body: string }>(
         `SELECT seq, body FROM log_content
          WHERE path LIKE 'restated/%' AND body IS NOT NULL AND seq < $1
            AND (body::jsonb ->> 'event')::bigint = ANY($2)`,
-        [seq, inEffect] as never,
+        [seq, events] as never,
       );
-      // By event, at its latest restatement: whether any of it was in effect.
-      const latest = new Map<number, { seq: number; effective: boolean }>();
+      // By (event, target), at its latest restatement: whether it was in effect.
+      const latest = new Map<string, { seq: number; effective: boolean }>();
       for (const x of restated.rows) {
-        const b = JSON.parse(x.body) as { event: number; status?: string };
+        const b = JSON.parse(x.body) as { event: number; field?: string; status?: string };
+        const key = keyOf(b);
         const at = Number(x.seq);
-        const was = latest.get(b.event);
+        const was = latest.get(key);
         const eff = b.status === "applied" || b.status === "corroborated";
-        if (was === undefined || at > was.seq) latest.set(b.event, { seq: at, effective: eff });
+        if (was === undefined || at > was.seq) latest.set(key, { seq: at, effective: eff });
         else if (at === was.seq && eff) was.effective = true;
       }
       for (const { item } of closed.rows)
-        for (const m of byItem.get(item) ?? [])
-          if (latest.get(m)?.effective !== true) {
+        for (const keys of byItem.get(item)?.values() ?? [])
+          if (keys.some((k) => latest.get(k)?.effective !== true)) {
             effective++;
             closedAlready = true;
           }
