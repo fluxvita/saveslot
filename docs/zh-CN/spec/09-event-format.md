@@ -579,7 +579,7 @@
 三种形状，按 `v` 区分（§1.6）：
 
 - **`v` = 1**：建 slot 时作为 `schema.draft_submitted` 操作的一员产生，初始策略，`policy_version` 为 1。不带 `ctx`。
-- **`v` = 2**：改策略（契约 `policy.set`），头事件：没有 `op`，`actor` 是发起修改的用户主体，事件头的 `slot` 是这个 slot。带 §5.1 的 `ctx`，只有 `now` 与 `ruleset_version`（不做判定，同 `slot.removed`）；不带 `task`、`request_key`、`idempotency`：`policy.set` 与当前相同时不记事件，重发同一个请求天然得到同一个结果。`policy` 是整份新策略：请求给出的键（`auto_apply`、`undo_revoke_others`）取新值，其余键从当前策略原样抄过来，`policy_version` 是当前加 1。
+- **`v` = 2**：改策略（契约 `policy.set`），头事件：没有 `op`，`actor` 是发起修改的用户主体，事件头的 `slot` 是这个 slot。带 §5.1 的 `ctx`，只有 `now` 与 `ruleset_version`（不做判定，同 `slot.removed`）；不带 `task`、`request_key`、`idempotency`：`policy.set` 与当前相同时不记事件，重发同一个请求天然得到同一个结果。`policy` 是整份新策略：请求给出的键（`auto_apply`、`undo_revoke_others`、`user_session_only`）取新值，其余键从当前策略原样抄过来，`policy_version` 是当前加 1。
 - **`v` = 3**：与 `v` = 2 同形（头事件、带同样的 `ctx`），只用于 `undo_revoke_others` 为 `user_confirms` 的策略，`policy` 里带这个键（下表）。
 - **`v` = 4**：与 `v` = 2 同形（头事件、带同样的 `ctx`），恰好用于 `user_session_only` 不为空的策略（下表）；可以同时带 `undo_revoke_others`，也可以不带。`v` ≤ 3 的事件里 `user_session_only` 为 `[]`。决定记录 `schema-change-confirm-by-user-session.md`。
 
@@ -607,7 +607,7 @@
 | `rank` | 来源级别的秩表：字面命中时取声明级别的秩，未命中取 `miss`。第一版只记不用 |
 | `auto_apply` | 哪些类别的 schema 改动可以不经确认自动生效。取值：`add_table`、`add_derived_table`、`add_optional_field`、`description`、`rename_unused`、`loosen_constraint`、`duplicate_keys`、`restructure_unused`（各自的含义见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「改动分类与迁移手段」的表；改别名 `change_aliases` 归入 `description`，从未被写入、没人在用的表上的结构改动，以及这类表上原本要确认的字段改动（含新增必填字段、改时间字段），归入 `restructure_unused`）。建 slot 时的默认策略八个全开，如上例。取值写在建 slot 时的这条事件里，之后可由 `policy.set` 改（`v` ≥ 2 的这条事件）：日志里 `auto_apply` 不含 `restructure_unused` 的 slot 不享有这一类，直到改策略把它加进来。按 §5.4 上面列出的次序写，同一个集合总是同一份字节 |
 | `high_impact` | 策略额外指定为高影响的表或字段：`[{"table": <表 ID>, "fields": [<字段 ID>]}]`。第一版恒为空；**非空是保留的形状，不属于 `v` = 1 到 4**，启用时照下面 `undo_revoke_others`、`user_session_only` 的办法另取更高的 `v` |
-| `user_session_only` | 只接受用户会话确认的处理方式：`[{"type": <事项类型>, "decision": <处理方式>}]`。为空，或者**只在 `v` = 4、且在那里不为空**，恰好是 `[{"type": "schema_change", "decision": "confirm"}]`：这个 slot 里破坏性的结构改动只由用户会话确认（契约第 6 节）；别的条目不合法。`v` ≤ 3 时为空，所以不设它的策略字节不变。它与 `undo_revoke_others` 无关：那个键要用户会话放行的确认与处理，由判定推出（[`03-data-model/01-objects.md`](03-data-model/01-objects.md)「待处理事项：统一对象」），不写进这里 |
+| `user_session_only` | 只接受用户会话确认的处理方式：`[{"type": <事项类型>, "decision": <处理方式>}]`。为空，或者**只在 `v` = 4、且在那里不为空**，恰好是 `[{"type": "schema_change", "decision": "confirm"}]`：这个 slot 里破坏性的结构改动或删表只由用户会话确认（契约第 6 节）；别的条目不合法。`v` ≤ 3 时为空，所以不设它的策略字节不变。它与 `undo_revoke_others` 无关：那个键要用户会话放行的确认与处理，由判定推出（[`03-data-model/01-objects.md`](03-data-model/01-objects.md)「待处理事项：统一对象」），不写进这里 |
 | `undo_revoke_others` | 连接实例的撤回、撤销，以及解决事项时效果相同的四种处理，会去掉别的主体写下、此刻仍然生效的值时，要不要用户会话放行。取值只有 `user_confirms`，**在 `v` = 3 出现、且必须出现，在 `v` = 4 可以出现**；`v` ≤ 2 的事件必须不带它。缺这个键就是 `apply`（与不设这个键时的行为相同），这是固定的含义，不随内核里的缺省变。所以一份策略只有一种字节：改回 `apply` 时照旧写 `v` = 2、不带这个键。判定与它管什么、不管什么见契约 §5.3 与决定记录 [`undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md) |
 
 `v` = 2 的示例（改策略，拿掉 `add_optional_field`）：
