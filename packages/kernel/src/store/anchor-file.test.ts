@@ -290,6 +290,34 @@ describe("a file that cannot be read", () => {
     expect(fs.readFileSync(path, "utf8")).toBe(text);
   });
 
+  // Mixed cases: a newer entry is told as newer whatever else is wrong, in it or before it.
+  it.each<[string, Record<string, unknown>[], RegExp]>([
+    [
+      "an entry with an unknown key and a bad value",
+      [{ ...deletionEntry(1), state: "secret", closes: ["pi_secret"] }],
+      /: deletions\[0\]: an unknown key: written by a newer saveslot$/,
+    ],
+    [
+      "a damaged entry before a newer one",
+      [
+        { ...deletionEntry(1), state: "secret" },
+        { ...deletionEntry(2), kind: "slot" },
+      ],
+      /: deletions\[1\]: kind: written by a newer saveslot$/,
+    ],
+  ])("%s: refused as newer", async (_, deletions, where) => {
+    const path = join(tempDir(), "anchor.json");
+    fs.writeFileSync(path, JSON.stringify(tenantWith({ deletions })));
+    const e = await openFileAnchorStore(path)
+      .read(TENANT)
+      .then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+    expect(e).toMatchObject({ name: "AnchorStoreError", code: "too_new" });
+    expect((e as Error).message).toMatch(where);
+  });
+
   it("an entry whose kind is not a name is damage, not newer", async () => {
     const path = join(tempDir(), "anchor.json");
     fs.writeFileSync(

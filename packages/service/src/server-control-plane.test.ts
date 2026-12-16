@@ -697,6 +697,43 @@ anchorStoreConformance("server control plane", async () => {
 });
 
 describe("the anchor store's writes are the control database's own", () => {
+  it.each<[string, Record<string, unknown>[], string]>([
+    [
+      "an entry with an unknown key and a bad value: newer",
+      [{ ...deletionEntry(1), state: "secret", closes: ["pi_secret"] }],
+      "too_new",
+    ],
+    [
+      "a damaged entry before a newer one: newer",
+      [
+        { ...deletionEntry(1), state: "secret" },
+        { ...deletionEntry(2), kind: "slot" },
+      ],
+      "too_new",
+    ],
+    ["an entry whose kind is not a name: damage", [{ ...deletionEntry(1), kind: 7 }], "corrupt"],
+  ])(
+    "%s",
+    async (_, entries, code) => {
+      const { cp, db } = await controlPlane();
+      await cp.anchors.putDeletion(TENANT, deletionEntry(1));
+      await cp.anchors.putDeletion(TENANT, deletionEntry(2));
+      await db.write(async (tx) => {
+        await tx.query("DELETE FROM anchor_deletions WHERE tenant = $1", [TENANT]);
+        for (const [i, e] of entries.entries())
+          await tx.query(
+            "INSERT INTO anchor_deletions (tenant, position, entry) VALUES ($1, $2, $3)",
+            [TENANT, i, JSON.stringify(e)],
+          );
+      });
+      await expect(cp.anchors.read(TENANT)).rejects.toMatchObject({
+        name: "AnchorStoreError",
+        code,
+      });
+    },
+    T,
+  );
+
   it.each([
     ["a kind this version does not know", { kind: "slot", slot_id: "sl_secret" }, "kind"],
     ["a key this version does not know", { closes: ["pi_secret"] }, "an unknown key"],
