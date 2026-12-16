@@ -64,6 +64,12 @@ export interface ApiContext {
    * The MCP endpoint's 401 names the same URL with `/mcp` appended, the metadata of `/mcp`.
    */
   readonly resourceMetadata?: string;
+  /**
+   * The page on connecting an agent to this deployment (`SAVESLOT_SETUP_URL`, 06-cli §4.1), named
+   * in the message of a 401 and of a request to no route, so that an agent that reached the HTTP API
+   * by guessing finds the way in; absent: the messages name nothing.
+   */
+  readonly setupUrl?: string;
   /** The per-tenant request limit (02-architecture §5 «限流与配额»); absent: none. */
   readonly rateLimit?: TenantRateLimiter;
   /**
@@ -673,11 +679,16 @@ export function unauthenticatedChallenge(failure: AuthFailure, resourceMetadata?
   return params.length === 0 ? "Bearer" : `Bearer ${params.join(", ")}`;
 }
 
+/** A message, with where to read how to connect an agent when the deployment names a page for it. */
+const withSetup = (message: string, setupUrl: string | undefined): string =>
+  setupUrl === undefined ? message : `${message}; to connect an agent, read ${setupUrl}`;
+
 export function sendUnauthenticated(
   req: IncomingMessage,
   res: ServerResponse,
   failure: AuthFailure,
   resourceMetadata?: string,
+  setupUrl?: string,
 ): number {
   const status = HTTP_STATUS.unauthenticated;
   send(
@@ -685,7 +696,11 @@ export function sendUnauthenticated(
     res,
     status,
     {
-      error: { code: failure.code, message: "the credential is not good", reason: failure.reason },
+      error: {
+        code: failure.code,
+        message: withSetup("the credential is not good", setupUrl),
+        reason: failure.reason,
+      },
     },
     { "www-authenticate": unauthenticatedChallenge(failure, resourceMetadata) },
   );
@@ -786,7 +801,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           : e;
       });
       if (!("principal" in caller)) {
-        finish(sendUnauthenticated(req, res, caller, ctx.resourceMetadata));
+        finish(sendUnauthenticated(req, res, caller, ctx.resourceMetadata, ctx.setupUrl));
         return;
       }
       // Its tenant held until this response ends (02-architecture §7 «连接»).
@@ -855,7 +870,9 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         return true;
       });
       if (r === undefined) {
-        throw new ContractError("not_found", "no such route", { reason: "route" });
+        throw new ContractError("not_found", withSetup("no such route", ctx.setupUrl), {
+          reason: "route",
+        });
       }
       name = r.name;
       if (r.name === "import" && ctx.import !== undefined) {

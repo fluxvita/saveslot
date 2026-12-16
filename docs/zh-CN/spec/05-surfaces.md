@@ -952,6 +952,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 
 - `sql_timeout` 用 422：查询本身代价过高，附缩小条件的提示；不用 408（那是客户端发送超时）。
 - **401 的 `WWW-Authenticate`**：`Bearer resource_metadata="<对外地址>/.well-known/oauth-protected-resource"`；令牌无效或过期时另带 `error="invalid_token"`。远程 MCP 的客户端凭它发现授权服务器（RFC 9728）。本机模式（unix socket、本地令牌）同样返回 401 与 `unauthenticated`，不带 `resource_metadata`。
+- **HTTP 接口报错里的接入说明页**：服务器模式配置了接入说明页（`SAVESLOT_SETUP_URL`，06-cli §4.1）时，HTTP 接口的 401 和请求不存在的路由（404 `not_found`，reason `route`）的 `message` 末尾加上「; to connect an agent, read <接入说明页>」，让靠猜路径摸到接口的 Agent 找到正路；code 与 reason 不变。`/mcp` 不变：它的客户端顺着 `resource_metadata` 走。
 - `/mcp` 端点的 401 / 403 同上，只是 401 的 `resource_metadata` 指向 MCP 端点自己的那份：`<对外地址>/.well-known/oauth-protected-resource/mcp`，其中 `resource` 是 `<对外地址>/mcp`。RFC 9728 要求客户端核对元数据的 `resource` 与它访问的地址一致，有的客户端连路径一起比，只给根路径那份时这类客户端不接着授权；服务暂时不可用（启动中、停止中、连接已满）时 `/mcp` 同样回 503 与 `Retry-After`，响应体是契约错误；除此之外 MCP 的错误都在工具结果里（第 3 节）。
 - **`Retry-After`**：错误带 `retry_after` 时（`rate_limited` 总带，`unavailable` 可重试时带），响应头 `Retry-After` 是同一个整秒数。按租户的限流见 architecture §5「限流与配额」。
 - **`X-Request-Id`**（服务器模式）：每个应答都带这次请求的 ID；请求来自可信代理、自带一个合规的 `X-Request-Id` 时就是它，否则由服务生成；代理原样转发客户端带来的这个头时，它是客户端填的值，只能当参考。只用于对日志（[`02-architecture.md`](02-architecture.md) §9「服务日志」），不用于幂等。
