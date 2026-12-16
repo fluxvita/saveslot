@@ -3,8 +3,8 @@
 > 待审。改动面（设计定稿，本决定不直接实现文件存储，实现按第 13 节分批落地于 0.7.0）：
 > - **核心原则与边界**：**禁止在 PostgreSQL 租户库中引入 `blob` / `bytea` 业务字段或将原始文件字节写入事件日志**；原始字节始终存放在可替换的伴随存储端口 `BlobStore`（本机目录 / 对象存储），SQL 与日志只保存不透明逻辑标识 `FileId`（`fl_…`）与可删除元数据（第 1–2 节）。
 > - **内核不变量（K1、K3、K4、K10、K11、K12）**：结构化 `(b)` 状态重放完全不依赖 `BlobStore` 可用性，也不调用 OCR/模型（K12）；`managed_files` 严格为 `(b)` 类只由 `apply` 维护，物理清理进度 `blob_purge_progress` 与巡检记录 `blob_scrub_status` 归 `(c)` 类（与 `residue_progress` 同构，严格守住 K3 与 `log.reconcile`）；伴随原件字节归类为不可重算的证据字节；K11 延伸至 `BlobStore` 异步物理抹除与锚点删除登记防复活（第 2、6、10 节）。
-> - **事件、存储、锚点与导出版本**（第 9 节）：明确列出事件格式版本步进（`source.recorded` 新 `v`、新头事件 `source.file_attached`、`tenant.imported` 新 `v`、`deletion.confirmed` / `deletion.executed` 新 `v`）、租户存储格式步进与 0.6 升级步骤、单一张锚点删除登记扩展可选 `file_ids` 与控制面格式步进，以及 `--include-files` 归档包外层格式 `saveslot_bundle: 1`。顺手修正 [`09-event-format.md`](../../spec/09-event-format.md) §5.6 与 [`04-contract-types.md`](../../spec/04-contract-types.md) §2 关于 `file_ref.sha256` 是否必填的不一致，并修正既有文档中"以后加 blob 引用结构不变"的笼统说法（第 1 节）。
-> - **操作契约与外化面**：新增暂存上传（HTTP `POST /v1/uploads`、绑定请求连接实例的一次性上传页、CLI `saveslot source upload`）、原件流式下载（`GET /v1/sources/{id}/content`）、旧 `file_ref` 与导入缺字节文件的补传（`sources.attach`）与带原件导出归档包；MCP 工具参数绝不接收 base64 原始字节（第 4、7 节）。
+> - **事件、存储、锚点与导出版本**（第 9 节）：明确列出事件格式版本步进（`source.recorded` 新 `v`、新头事件 `source.file_attached`、`tenant.imported` 新 `v`、`deletion.confirmed` / `deletion.executed` 新 `v`）、租户存储格式步进与从前序发布版的升级步骤、单一张锚点删除登记扩展可选 `file_ids` 与控制面 `control` / `oauth` 两组表格式步进，以及 `--include-files` 归档包外层格式 `saveslot_bundle: 1`。顺手修正 [`09-event-format.md`](../../spec/09-event-format.md) §5.6 与 [`04-contract-types.md`](../../spec/04-contract-types.md) §2 关于 `file_ref.sha256` 是否必填的不一致，并修正既有文档中"以后加 blob 引用结构不变"的笼统说法（第 1 节）。
+> - **操作契约与外化面**：新增暂存上传（HTTP `POST /v1/uploads`、绑定请求连接实例的一次性上传页与 `GET /v1/upload-sessions/{token_id}` 状态取回、CLI `saveslot source upload`）、原件流式下载（`GET /v1/sources/{id}/content`）、旧 `file_ref` 与导入缺字节文件的补传（`sources.attach`）与带原件导出归档包；MCP 工具参数绝不接收 base64 原始字节（第 4、7 节）。
 > - **讲解**：更新定位、数据模型、删除边界与部署指南中关于文件证据的说明（两版同步）。
 >
 > 审过之后，既有规格澄清（含 `sha256` 矛盾修正）先行落进两版规格与讲解；实现按第 13 节拆为后续 issue。本决定稿不关闭 `#53`。
@@ -17,7 +17,7 @@
 2. **严禁在 PostgreSQL 中建 `blob` / `bytea` 字段或存文件字节**。第一版托管文件只作为源数据（证据，新种类 `file`），不新增业务级 `file` 字段类型；未来若支持文档/证件资产类的业务 `file` 字段，数据库列与日志里也只存不透明 `fl_…` 引用。同时在工具指引与规则里明确禁止 Agent 将图片/PDF 以 base64 塞进 `text` 字段。
 3. **零跨租户、零跨 slot 去重**。相同字节不等于同一份源数据；跨 slot 各自保存独立 `fl_…` 与物理对象，删一边绝不影响另一边。同一 slot 内多次写入复用同一托管原件，直接沿用现有 `source_ref`（指向同一 `s_…`）。
 4. **两阶段写入（先落盘暂存，再随 `write` 原子绑定并清掉暂存行）**。二进制字节不进 MCP 工具参数，也不进 Postgres 日志；绑定前先无锁核对 `upload_ledger` 归属与未过期再调用 `promote`，绑定成功同事务删除 `upload_ledger` 行（避免元数据第二份副本残留）并写入 `managed_files`；绑定与暂存 GC 通过 `upload_ledger` 同一 SQL 行锁严格互斥。
-5. **结构化重放零依赖 Blob、零调用模型（K12）**。`managed_files` 严格为 `(b)` 类只由 `apply` 维护（仅存日志决定的 `bound` / `pending_deletion` / `erased` 与 `import_bytes` 标记），后台物理清理进度放在 `(c)` 类 `blob_purge_progress`；OCR 与图片理解在写入前由调用方完成，关键文本放进 `file.excerpt`；缩略图为 `(c)` 类可丢弃缓存。读原件明确区分六种结果：`available`、`pending_deletion`、`erased`（`410 file_erased`）、`bytes_not_included`、`missing`、`corrupt`。
+5. **结构化重放零依赖 Blob、零调用模型（K12）**。`managed_files` 严格为 `(b)` 类只由 `apply` 维护（仅存日志决定的 `bound` / `replaced` / `pending_deletion` / `erased` 四种状态与 `import_bytes` 标记），后台物理清理进度放在 `(c)` 类 `blob_purge_progress`；OCR 与图片理解在写入前由调用方完成，关键文本放进 `file.excerpt`；缩略图为 `(c)` 类可丢弃缓存。读原件明确区分六种结果：`available`、`pending_deletion`、`erased`（`410 file_erased`）、`bytes_not_included`、`missing`、`corrupt`。
 6. **复用单一张锚点删除登记 + 异步物理抹除**。不另建第二张锚点表，直接在既有锚点删除登记项（`DeletionEntry`）新增可选 `file_ids?: FileId[]`，严格沿用既有「确认前先写 `intent` → 事务提交改 `pending` → 墓碑后改 `executed`」的写序、对账表与恢复流程；恢复流程对已执行登记强制补删 `BlobStore` 并清扫因「对象备份新于 SQL 备份」产生的未引用绑定孤儿后才对外服务。
 7. **两档导出 + `tenant.imported` 显式记账 + `source.file_attached` 统一补传**。仅日志 NDJSON 导出导入时由 `tenant.imported` 明确记下 `export.files: "omitted"`，使 `bytes_not_included` 与 `missing` 可从日志确定区分；`--include-files` 归档包采用 `saveslot_bundle: 1` 流式 `.tar` 并将 `blobs/manifest.json` 置于包尾；历史 `file_ref` 与导入缺字节文件统一通过只追加头事件 `source.file_attached` 补传，绝不改写旧事件。
 
@@ -64,7 +64,7 @@
 | 已绑定的原件字节 | `BlobStore`（本机目录 / 对象存储） | **伴随事实字节**（日志外不可重算证据） | 上传绑定与异步物理抹除 | 业务表结构化状态不受影响，原件证据永久丢失（读回明确报 `missing`，不伪装成已删） | 仅日志导出不带；`--include-files` 归档包带；**`apply` 重放绝不读它** |
 | 未绑定暂存记录 `upload_ledger` 与暂存字节 | SQL + `BlobStore` 暂存区 | `(c)` 本地运行状态 | 上传/绑定/GC（绑定成功同事务删除行） | 尚未提交写入的临时上传失效，调用方重传即可 | 不导、不重放、不对拍 |
 | `blob_purge_progress` | SQL 租户存储 | `(c)` 本地运行状态 | `ops` 后台物理清理任务（同 `residue_progress`） | 丢失或落后时，对进度之后的全部 `erased` 墓碑幂等重做 `BlobStore.purge` | 不导、不重放、不对拍 |
-| `blob_scrub_status` | SQL 租户存储 | `(c)` 本地运行状态 | 下载损坏观测与 `doctor` 巡检 | 丢失只清上次巡检记录，下次下载或巡检重建 | 不导、不重放、不对拍 |
+| `blob_scrub_status` | SQL 租户存储 | `(c)` 本地运行状态 | 下载损坏观测与 `doctor` 巡检（物理清理完成后同步删行） | 丢失只清上次巡检记录，下次下载或巡检重建 | 不导、不重放、不对拍 |
 | 缩略图 / 转码预览缓存 | 查看器本地/对象缓存 | `(c)` 本地运行状态 | 查看器按需生成 | 按需重新生成 | 不导、不重放、不对拍 |
 | 锚点删除登记项 `DeletionEntry.file_ids` | 锚点存储（`anchor.json` / 控制面 `anchor_deletions`） | 日志外锚点 | `ops` 复用既有单一张删除登记 | 丢了会削弱备份恢复防复活，与既有删除登记同边界 | 不导，打开对账与恢复流程必核 |
 
@@ -103,7 +103,7 @@ export interface BlobStore {
   stat(tenantId: string, fileId: FileId): Promise<{ readonly size: number } | null>;
   /** 打开已绑定原件流；对象缺失返回 null，不伪装成空文件。 */
   open(tenantId: string, fileId: FileId): Promise<BlobReadResult | null>;
-  /** 物理抹除对象（含暂存位、已绑定位、对象存储历史版本与未完成分片）；对象已不存在视为 ok: true（幂等）。 */
+  /** 物理抹除对象（含暂存位、已绑定位、对象存储历史版本与未完成分片）：必须先清暂存位再清绑定位（或清完暂存位后复查绑定位），防止并发 promote 在清完绑定位后把暂存对象挪进绑定位留下孤儿；对象已不存在视为 ok: true（幂等）。 */
   purge(tenantId: string, fileId: FileId, opts?: { readonly signal?: AbortSignal }): Promise<BlobPurgeOutcome>;
   /** 列举超龄孤儿暂存对象供暂存 GC 核对清理。 */
   listStagedOlderThan(tenantId: string, beforeIso: string, limit: number): Promise<readonly FileId[]>;
@@ -121,7 +121,7 @@ export interface BlobStore {
    - 两份相同字节分别上传给 `ledger` 与 `tax`，生成两个独立的 `FileId`（`fl_A`、`fl_B`）与两份物理对象；删除 `ledger` 的源数据时物理抹除 `fl_A`，`tax` 的 `fl_B` 毫发无损，也不必向用户披露"你删了证据但字节还通过共享留着"。
    - **同一 slot 内复用原件**：第一次写入记录为 `s_1`（绑定 `fl_A`）；同一 slot 内后续写入直接传现有的 `source_ref: { id: "s_1" }`，不重复上传、不产生冗余字节，且共用同一源数据生命周期。
 3. **授权边界与防存在性探测**：
-   - **暂存期 `fl_…`**：只有本租户内归属该暂存行的主体（发起上传的主体，或通道 B 中申领上传页令牌的连接实例，以及用户会话）能将其绑定到写入；其他连接实例尝试绑定一律在 `promote` 之前被拒并报 `404 not_found`（`file`），也不能下载未绑定文件。
+   - **暂存期 `fl_…`**：只有本租户内归属该暂存行的主体（发起上传的主体，或通道 B 中申领上传页令牌的连接实例，以及用户会话）能将其绑定到写入；其他连接实例尝试绑定一律在 `promote` 之前被拒并报 `404 not_found`（`file`），也不能下载未绑定文件。对已绑定到**当前调用方不可读 slot** 的 `fl_…` 再次尝试绑定，同样报 `404 not_found`（`file`），绝不泄露该 `fl_…` 在范围外已存在。
    - **已绑定 `fl_…`**：**不提供按 `fl_…` 或 `sha256` 裸查/探测接口**；下载统一走 `GET /v1/sources/{s_id}/content`，沿用 `sources` 的 `saveslot.read` + slot 可见范围校验（范围外报 `404 not_found` / `source`，与不存在完全相同）。
    - **删除宽限期内立即断访问**：一旦 `s_id` 被 `deletion.confirmed` 列入待执行删除，下载端点立即返回 `404 not_found`（`source`），同时使缩略图缓存失效。
 
@@ -139,10 +139,10 @@ export interface BlobStore {
   - 允许任意通用二进制原件，服务端按 magic bytes 嗅探规范 `mime`；原件下载响应一律带 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` 与 `Content-Disposition: attachment`（仅对白名单安全图片/PDF 在查看界面专用来源按沙箱预览，绝不在服务来源或查看界面同源执行 HTML/SVG 脚本）。
 - **通道 B（纯远程 MCP / 网页对话宿主，无本地文件系统）**：
   - **MCP 工具参数绝不接收 base64 文件字节**。
-  - **上传者归属与一次性上传页令牌（沿用本人确认页令牌绑定模式，[`02-architecture.md`](../../spec/02-architecture.md) §5 `confirmations`）**：
-    1. 需要用户上传原件的连接实例（持有 `saveslot.write`）申请一条短效一次性上传页令牌（默认有效期 15 分钟，存入控制面/本地瞬态表），令牌明确绑定 **`(tenant_id, issuer_principal_id)`**（即发起请求的连接实例，若由用户会话直接打开控制台上传则绑定用户主体）。
-    2. 用户在浏览器登录本人会话打开一次性上传页并上传文件字节；服务端完成 `putStaging` 后，在 `upload_ledger` 中将 **`actor` 记为令牌绑定的 `issuer_principal_id`**，并向用户/会话返回 `fl_…` 与文件摘要。
-    3. 随后同一连接实例在 `record_write` 中以 `kind: "file"` 传入 `file: "fl_…"`，自然通过 `upload_ledger.actor === caller.actor` 的上传者一致校验；其他连接实例即便拿到了 `fl_…` 也无法冒名绑定。
+  - **上传者归属、一次性上传页令牌与连接实例取回路径（沿用本人确认页令牌绑定模式，[`02-architecture.md`](../../spec/02-architecture.md) §5 `confirmations`）**：
+    1. 需要用户上传原件的连接实例（持有 `saveslot.write`）发起上传会话申请，服务端签发短效一次性上传页令牌（`token_id` + 一次性页面链接，默认有效期 15 分钟，存入远程授权组 `upload_page_tokens` 或本机内存瞬态表），令牌明确绑定 **`(tenant_id, issuer_principal_id)`**（即发起请求的连接实例，若由用户会话直接打开控制台上传则绑定用户主体）。
+    2. 用户在浏览器登录本人会话打开一次性上传页并上传文件字节；服务端完成 `putStaging` 后，在 `upload_ledger` 中将 **`actor` 记为令牌绑定的 `issuer_principal_id`**，并把该次上传会话的状态更新为 `uploaded`（记下 `file_id` 与服务端提取的元数据摘要）。
+    3. **连接实例取回 `fl_…`**：服务端提供上传会话状态查询端点 **`GET /v1/upload-sessions/{token_id}`**（以及对应的 MCP 状态读取能力，仅对签发该令牌的 `issuer_principal_id` 或用户会话应答，其他主体一律报 `404 not_found`），返回 `{ status: "pending" | "uploaded" | "expired", file_id?, mime?, size?, width?, height?, name_hint? }`。签发该令牌的连接实例无需让用户手动复制粘贴不透明 ID，即可取回 `fl_…` 并在 `record_write` / `sources.attach` 中以 `kind: "file"` 传入 `file: "fl_…"`，自然通过 `upload_ledger.actor === caller.actor` 校验；其他连接实例即便拿到了 `fl_…` 也无法冒名绑定。
 
 ### 4.2 状态转移表（`upload_ledger` 与 `managed_files` 职责分离）
 
@@ -152,9 +152,9 @@ export interface BlobStore {
 | `upload_ledger` `(c)` | `uploading` | `BlobStore.putStaging` 落盘完成 | `staged` | SQL 更新 `upload_ledger` 为 `staged` 并记服务端算出的 `mime, size, sha256, width?, height?, name_hint?`；**只有此事务提交后才向调用方返回 201 与 `fl_…`** |
 | `upload_ledger` `(c)` → `managed_files` `(b)` | `staged` | `write`（或 `sources.attach`）绑定 | `upload_ledger` **行被删除**；`managed_files` 插入 `bound` | **先做无锁短读预检**：核对 `upload_ledger` 存在、`state='staged'`、归属当前主体且 `expires_at >= now`（`sources.attach` 一并核对 `sha256` 与 `size`）；预检不通过立刻拒绝，**绝不调 `promote`**。预检通过后调 `BlobStore.promote(tenant, fl_…)`（幂等），再在串行 `write` 事务内执行 `DELETE FROM upload_ledger WHERE file_id=$1 AND actor_allowed AND state='staged' AND expires_at >= $now RETURNING ...`（影响行数必须为 1），同事务写事件并由 `apply` 插入 `managed_files(state='bound', import_bytes='expected')`。**绑定提交后 `upload_ledger` 不留任何文件名、哈希或尺寸副本** |
 | `upload_ledger` `(c)` | `staged` / `uploading` | 超过 TTL（默认 24h）触发 GC | `expiring` → 行删除 | GC 先在 SQL 事务执行 `UPDATE upload_ledger SET state='expiring' WHERE file_id=$1 AND state IN ('uploading','staged') AND expires_at < $now`；成功后调 `BlobStore.purge`，再 `DELETE FROM upload_ledger WHERE file_id=$1`。**与绑定事务的 `DELETE` 在同一 SQL 行锁上严格互斥，消除竞态** |
-| `managed_files` `(b)` | `bound` | `deletion.confirmed`（逐条或整 slot） | `pending_deletion` | 按既有删除登记顺序：先写锚点删除登记 `intent`（含 `file_ids`）→ 提交租户写事务，`apply` 将 `managed_files.state` 置为 `pending_deletion` → 锚点改 `pending`。提交后立即切断下载并清缩略图缓存 |
-| `managed_files` `(b)` | `pending_deletion` | `deletion.cancelled` | `bound` | 先提交租户撤回事务，`apply` 恢复 `managed_files.state` 为 `bound` → 锚点改 `cancelled`。下载立即恢复 |
-| `managed_files` `(b)` | `pending_deletion` | `deletion.executed`（墓碑） | `erased`（终态） | 先提交租户墓碑事务：清空 `file` 数据块，`apply` 将 `managed_files.state` 置为 `erased`、`erased_by_seq = 墓碑 seq` → 锚点删除登记改 `executed` → 事务外异步执行：① 数据库残留清理 `purgeResidue`（含 `upload_ledger`，清死元组与统计）；② 对 `erased_by_seq > blob_purge_progress` 的 `fl_…` 调用 `BlobStore.purge`，全部完成后推进 `(c)` 类 `blob_purge_progress` |
+| `managed_files` `(b)` | `bound`（`file_ids` 内） | `deletion.confirmed`（逐条或整 slot） | `pending_deletion`（`replaced` 保持不变） | 按既有删除登记顺序：先写锚点删除登记 `intent`（带该源/该 slot **全部非 `erased`** `file_ids`，含 `replaced` 供恢复补删，不含已 `erased`）→ 提交租户写事务，`apply` 严格只按事件的 `file_ids` 将其中 **`bound`** 行置为 `pending_deletion`（`replaced` 行保持 `replaced`，不碰已 `erased` 行）→ 锚点改 `pending`。提交后立即切断下载并清缩略图缓存 |
+| `managed_files` `(b)` | `pending_deletion`（`file_ids` 内） | `deletion.cancelled` | `bound`（`replaced` 保持不变） | 先提交租户撤回事务，`apply` 严格只按所撤回删除的 `file_ids` 将其中 **`pending_deletion`** 行恢复为 `bound`（`replaced` 行保持 `replaced`，绝不误复活为第二个 `bound`）→ 锚点改 `cancelled`。下载立即恢复 |
+| `managed_files` `(b)` | `pending_deletion` / `replaced`（`file_ids` 内） | `deletion.executed`（墓碑） | `erased`（终态） | 先提交租户墓碑事务：清空 `file` 数据块，`apply` 严格只按墓碑 `file_ids` 将其中 `pending_deletion` 与 `replaced` 行全部置为 `erased`、`erased_by_seq = 墓碑 seq` → 锚点删除登记改 `executed` → 事务外异步执行：① 数据库残留清理 `purgeResidue`（含 `upload_ledger`，清死元组与统计）；② 对 `erased_by_seq > blob_purge_progress` 的 `fl_…` 依次调用 `BlobStore.purge`（先清暂存位再清绑定位），同时删除其 `blob_scrub_status` 行，全部完成后推进 `(c)` 类 `blob_purge_progress` |
 
 ### 4.3 崩溃恢复矩阵
 
@@ -165,7 +165,7 @@ export interface BlobStore {
 | `staged` 返回后调用方崩溃，从未发 `write` | `upload_ledger` 停在 `staged`，对象在暂存位 | 24h 后 GC 原子转 `expiring`、`purge` 并删行 |
 | `promote` 已执行，但 `write` SQL 事务回滚或进程崩溃 | 对象已在绑定位置，但 `upload_ledger` 仍为 `staged`、日志无事件 | `write` 未提交，调用方收到失败可重试（`promote` 幂等）；若放弃，TTL 到期 GC 执行 `purge` 同时清暂存位与绑定位并删行 |
 | `write` SQL 事务已提交，响应发回前崩溃 | 日志已记录 `source.recorded`，`upload_ledger` 行已删，`managed_files` 已为 `bound` | 调用方带同一幂等键（或 10 分钟窗口内相同请求）重发 → K13 直接回放原回执，**不因 `upload_ledger` 行已删而误拒** |
-| 另一次不同写入试图绑定已 `bound` 的 `fl_…` | `upload_ledger` 无此行，`managed_files` 中已存在该 `fl_…` | 预检与条件 `DELETE` 均不通过，查 `managed_files` 确认已绑定后报 `400 invalid_argument`（`reason: "file_already_bound"`），提示同 slot 改用 `source_ref` 或重新上传 |
+| 另一次不同写入试图绑定已 `bound` 的 `fl_…` | `upload_ledger` 无此行，`managed_files` 中已存在该 `fl_…` | 预检与条件 `DELETE` 均不通过；仅当 `managed_files.slot_id` 位于调用方可读取的 slot 范围内时才报 `400 invalid_argument`（`reason: "file_already_bound"`，提示同 slot 改用 `source_ref` 或重新上传）；范围外或已冻结/删除的 slot 一律报 `404 not_found`（`reason: "file"`），不暴露范围外存在性 |
 | `deletion.executed` 墓碑提交后、物理 `purge` 完成前崩溃 | SQL 数据块已清空，`managed_files` 已为 `erased`，`blob_purge_progress` 尚未推进到该墓碑 | 服务重启或退避重试扫描 `managed_files WHERE state = 'erased' AND erased_by_seq > blob_purge_progress`，幂等重试 `BlobStore.purge` 并推进进度；`/health`、`saveslot status`、`doctor` 如实显示尚有待清原件 |
 | 墓碑已执行并物理 `purge` 后，运维还原旧 SQL + 旧 `BlobStore` 备份（锚点未回滚） | 旧 SQL 里该源数据未删，旧对象存储里 `fl_…` 复活，锚点删除登记仍为 `executed` 且带 `file_ids` | 恢复流程先按既有删除登记表补落 SQL 墓碑，再强制对所有已执行登记项的 `file_ids`（含「恢复时不在日志里」的条目）调用 `BlobStore.purge`，全部完成后才对外服务 |
 | 运维还原旧 SQL 备份（早于某文件上传）+ 较新的 `BlobStore` 备份（含该已绑定对象，从未删过） | `BlobStore` 绑定区存在日志与 `managed_files` 均未引用的未删对象 `fl_X`；锚点里也没有 `fl_X` 的删除登记 | 恢复流程在 SQL 补删完毕、对外服务之前，调用 `BlobStore.listBound`（无时间阈值，因租户此时未对外服务无并发写入）与 `managed_files` 比对，清扫所有未被 `managed_files` 引用的绑定孤儿；在线运行期 `saveslot doctor` 亦可通过 `listBound({ olderThanIso: now - 24h })` 巡检报告异常孤儿 |
@@ -222,12 +222,12 @@ interface ManagedFileSegment {
 
   | `file_status` | 判定依据（`sources` `get` 不重读整份原件） | `/v1/sources/{id}/content` 响应与流式校验规则 |
   |---|---|---|
-  | `available` | `managed_files` 为 `bound` + `import_bytes = expected`，`BlobStore.stat` 存在且大小与 `file.size` 一致，且 `blob_scrub_status` 未记损坏 | 发送 `200 OK`（分块传输 `Transfer-Encoding: chunked`，附期望摘要头 `X-Saveslot-Sha256`），边流式发送边算 `sha256`；校验一致后才发结束块 `0\r\n\r\n` 正常收尾 |
+  | `available` | `managed_files` 为 `bound` + `import_bytes = expected`，`BlobStore.stat` 存在且大小与 `file.size` 一致，且 `blob_scrub_status` 未记损坏 | 发送 `200 OK`（HTTP/1.1 分块传输 `Transfer-Encoding: chunked`，HTTP/2 正常流式帧；附期望摘要头 `X-Saveslot-Sha256`），边流式发送边算 `sha256`；校验一致后才发结束块 `0\r\n\r\n`（HTTP/2 发 `END_STREAM`）正常收尾 |
   | `pending_deletion` | `managed_files.state = pending_deletion` | `404 not_found`（`reason: "source"`），立刻切断访问并清缩略图 |
   | `erased` | `managed_files.state = erased`（仅对有权限看该 slot 的调用方返回；范围外照旧 `404 not_found`） | **`410 file_erased`**（明确独立错误码，纳入 [`05-surfaces.md`](../../spec/05-surfaces.md) §14 的 410 行） |
   | `bytes_not_included` | `managed_files` 为 `bound` + `import_bytes = omitted`（由 `tenant.imported` 决定） | `404 not_found`（`reason: "file_bytes_not_included"`），与删除和损坏明确区分 |
   | `missing` | `managed_files` 为 `bound` + `import_bytes = expected`，但 `BlobStore.stat` / `open` 返回 `null` | **发送 200 之前即可检出** → 立即返回 `500 internal`（带 `incident` 编号），服务日志记 `blob_missing`，`saveslot doctor` 报故障 |
-  | `corrupt` | `BlobStore.stat` / `open` 大小与 `file.size` 不符，或此前流式读 / `doctor` 巡检已记入 `blob_scrub_status` | **大小不符或已有巡检记录**：发 200 前即返回 `500 internal`（`incident`）并记 `blob_corrupt`；**流式读到末尾才发现 `sha256` 不符**：**绝不发分块结束块 `0\r\n\r\n`，立即强制中止连接**（让客户端收到连接截断错误而非合法文件），写服务日志 `blob_corrupt` 并登记到 `blob_scrub_status`，使后续 `sources.get` 与 `saveslot doctor` 明确报告 `corrupt` |
+  | `corrupt` | `BlobStore.stat` / `open` 大小与 `file.size` 不符，或此前流式读 / `doctor` 巡检已记入 `blob_scrub_status` | **大小不符或已有巡检记录**：发 200 前即返回 `500 internal`（`incident`）并记 `blob_corrupt`；**流式读到末尾才发现 `sha256` 不符**：**HTTP/1.1 绝不发分块结束块 `0\r\n\r\n` 并强制重置连接，HTTP/2 绝不发 `END_STREAM` 并发送 `RST_STREAM`（如 `INTERNAL_ERROR`）**，让客户端收到流中止错误而非合法文件，写服务日志 `blob_corrupt` 并登记到 `blob_scrub_status`，使后续 `sources.get` 与 `saveslot doctor` 明确报告 `corrupt` |
 
   > 说明：`sources.get` 只查 `managed_files`、`BlobStore.stat`（轻量元数据检查）与 `blob_scrub_status`，不做整文件哈希重算；全量字节完整性巡检由 `saveslot doctor --verify-blobs`（及 `log.verify --blobs`）流式完成并刷新 `blob_scrub_status`。
 
@@ -240,11 +240,11 @@ interface ManagedFileSegment {
    - `deletion.executed` 墓碑清空 `source.recorded` 的 `file` 数据块与 `stated_at` 数据块后，全库检索不到文件名、`mime`、`size`、`sha256`、宽高、`excerpt`、`locator`；
    - 元数据块仅保留不透明 `fl_…`（供 `deletion.confirmed` / `deletion.executed` 的可选 `file_ids` 元数据块、`managed_files` 与锚点登记使用，**绝不保留内容哈希 `sha256`**）。
 2. **异步物理抹除与可观测性（复用 `residue_progress` 模式）**：
-   - 借鉴 [`02-architecture.md`](../../spec/02-architecture.md) §7「物理删除按时执行」与 [`residue-cleanup-managed-postgres.md`](residue-cleanup-managed-postgres.md)：SQL 墓碑提交且锚点改 `executed` 后，后台物理清理器读取 `managed_files WHERE state = 'erased' AND erased_by_seq > blob_purge_progress`，依次调用 `BlobStore.purge(tenant_id, file_id)`，要求适配器同时清除**对象存储版本控制的历史版本、未完成分片与临时文件**，全部成功后推进 `blob_purge_progress`；
+   - 借鉴 [`02-architecture.md`](../../spec/02-architecture.md) §7「物理删除按时执行」与 [`residue-cleanup-managed-postgres.md`](residue-cleanup-managed-postgres.md)：SQL 墓碑提交且锚点改 `executed` 后，后台物理清理器读取 `managed_files WHERE state = 'erased' AND erased_by_seq > blob_purge_progress`，依次调用 `BlobStore.purge(tenant_id, file_id)`（先清暂存位再清绑定位，并要求适配器同时清除**对象存储版本控制的历史版本、未完成分片与临时文件**），每个 `fl_…` 清理成功后同步删除其在 `blob_scrub_status` 中的记录（不让巡检状态比文件本身活得更久），全部完成后推进 `blob_purge_progress`；
    - 清理失败不回滚已提交的 SQL 墓碑，按指数退避重试（初值 1 分钟、加倍、上限 1 小时），并在 `/health`、`saveslot status`、`saveslot doctor` 暴露落后自哪条墓碑、待清理数与失败原因（只报不透明 `fl_…` 与错误类别，不报内容）。
 3. **整 slot 删除联动**：
-   - 整个 slot 的删除确认（`deletion.confirmed`，`target.kind: "slot"`）后，先在单一张锚点删除登记项写入 `intent`（带该 `slot_id` 全部未删 `file_ids`；确认起 slot 冻结不会新增文件），确认事件带可选元数据块 `file_ids`；同事务 `apply` 将该 slot 下全部 `managed_files` 置为 `pending_deletion`（下载全部 404）。
-   - 墓碑执行时，整 slot 墓碑（`deletion.executed`）照抄确认事件的 `file_ids` 元数据块（满足 [`delete-a-slot-with-its-records.md`](delete-a-slot-with-its-records.md) 第 6 条重放「只核对链、不落账」时仅凭墓碑元数据即可重建 `managed_files` 的 `erased` 记录与锚点登记），随后后台按 `blob_purge_progress` 逐一物理抹除。
+   - 整个 slot 的删除确认（`deletion.confirmed`，`target.kind: "slot"`）前，先在单一张锚点删除登记项写入 `intent`（带该 `slot_id` **全部非 `erased`** 的 `file_ids`，含 `replaced` 供恢复补删，不含已 `erased` 行；确认起 slot 冻结不会新增文件），确认事件带同一份可选元数据块 `file_ids`；同事务 `apply` 严格只按 `file_ids` 将其中 **`bound`** 行置为 `pending_deletion`（`replaced` 行保持 `replaced`，已 `erased` 行不受触碰；该 slot 下载全部 404）。若撤回，仅将 `file_ids` 中 `pending_deletion` 行恢复为 `bound`。
+   - 墓碑执行时，整 slot 墓碑（`deletion.executed`）照抄确认事件的 `file_ids` 元数据块（满足 [`delete-a-slot-with-its-records.md`](delete-a-slot-with-its-records.md) 第 6 条重放「只核对链、不落账」时仅凭墓碑元数据即可重建 `managed_files` 的 `erased` 记录与锚点登记），并将 `file_ids` 中全部 `pending_deletion` 与 `replaced` 行置为 `erased`，随后后台按 `blob_purge_progress` 逐一物理抹除并清掉对应的 `blob_scrub_status` 行。
 4. **复用单一张锚点删除登记与备份恢复防复活**：
    - **不另建第二张锚点表**：直接在既有锚点删除登记项 `DeletionEntry`（[`02-architecture.md`](../../spec/02-architecture.md) §8「锚点存储」、[`03-data-model/03-deletion.md`](../../spec/03-data-model/03-deletion.md)「删除登记」）增加可选字段 **`file_ids?: FileId[]`**（仅含不透明 `fl_…`，不涉及托管文件时省略）。
    - **写序与对账表 100% 沿用现有规定**：
@@ -263,15 +263,15 @@ interface ManagedFileSegment {
 
 | 模式 | 格式与内容 | 适用场景 | 导入后的原件状态 |
 |---|---|---|---|
-| **仅日志导出（默认）** | 既有 NDJSON（[`09-event-format.md`](../../spec/09-event-format.md) §8） | 快速迁移结构化账本与完整历史重放 | `tenant.imported` 记下 `export.files: "omitted"`；`apply` 将导入前活跃 `managed_files` 的 `import_bytes` 置为 `omitted`，读原件明确返回 `bytes_not_included`（非 500 故障），导入后新上传的文件照常为 `expected` |
-| **完整证据归档（`--include-files`）** | 外层流式归档容器 `saveslot_bundle: 1`（标准 POSIX ustar `.tar`，CLI 可再包一层 age 加密）：依次含 `log.ndjson` → `blobs/<fl_…>` → 末尾 `blobs/manifest.json` | 完整带走业务状态 + 可校验原件字节 | 逐字节核对 `sha256` 导入至 `BlobStore`，`tenant.imported` 记 `export.files: "included"`（或含跳过项时 `"partial"` + `omitted_files`），完整恢复业务状态与原件字节 |
+| **仅日志导出（默认）** | 既有 NDJSON（[`09-event-format.md`](../../spec/09-event-format.md) §8） | 快速迁移结构化账本与完整历史重放 | `tenant.imported` 记下 `export.files: "omitted"`；`apply` 将导入日志中**全部非 `erased` 状态**（含 `bound`、`pending_deletion`、`replaced`）的 `managed_files` 行之 `import_bytes` 置为 `omitted`（确保带 `include_pending_deletion` 导出的待删行若后续撤回删除，仍为 `bytes_not_included` 而非误报 500 `missing`）；导入后新上传的文件照常为 `expected` |
+| **完整证据归档（`--include-files`）** | 外层流式归档容器 `saveslot_bundle: 1`（标准 POSIX ustar `.tar`，CLI 可再包一层 age 加密）：依次含 `log.ndjson` → `blobs/<fl_…>` → 末尾 `blobs/manifest.json` | 完整带走业务状态 + 可校验原件字节 | 逐字节核对 `sha256` 导入至 `BlobStore`，`tenant.imported` 记 `export.files: "included"`（或含跳过项时 `"partial"` + `omitted_files`，对列表中所有非 `erased` 行适用同一 `omitted` 规则），完整恢复业务状态与原件字节 |
 
 **归档包关键规则（解决流式校验与半成品问题）：**
 
 - **一致边界**：`log.ndjson` 清单先定下 `upto` 与 `upto_hash`；只打包在 `seq <= upto` 处于活跃 `bound` 态的 `fl_…`（被 `source.file_attached` 取代的旧 `fl_…` 与已 `erased` 的不打包）。
 - **宽限期内待删原件**：当 `pending_deletions: "placeholder"`（默认）时，待删源数据的 `file` 块已写成占位，其原件字节**绝不打进归档包**，在末尾 `blobs/manifest.json` 记为 `state: "pending_deletion"`；仅在用户会话显式要求 `include_pending_deletion` 时打包字节。此前已由仅日志导入、本地本就没有字节（`import_bytes: "omitted"`）的条目，在 `blobs/manifest.json` 记为 `state: "bytes_not_included"`，不视作导出故障。
 - **`blobs/manifest.json` 放包尾以支持单遍流式校验与中止**：
-  - **默认模式（不带 `--allow-missing-blobs`）**：导出边把每个 `blobs/<fl_…>` 写入 tar 流边算 `sha256` 并与事件 `file.sha256` 比对。遇到缺失或流尾哈希不符时：**本机写文件**直接中止并删除 `.partial` 半成品；**HTTP 流式导出**立即中止连接，**绝不写出包尾 `blobs/manifest.json` 与分块结束块 `0\r\n\r\n`**（同 `02-architecture.md` §8「导出不占着租户」），服务日志记 `blob_missing` / `blob_corrupt` 并登记 `blob_scrub_status`。接收端只要未读到完整包尾 `blobs/manifest.json` 即一律判定导出残缺失败，绝不产出静默损坏的包。
+  - **默认模式（不带 `--allow-missing-blobs`）**：导出边把每个 `blobs/<fl_…>` 写入 tar 流边算 `sha256` 并与事件 `file.sha256` 比对。遇到缺失或流尾哈希不符时：**本机写文件**直接中止并删除 `.partial` 半成品；**HTTP 流式导出**立即中止连接，**绝不写出包尾 `blobs/manifest.json`（HTTP/1.1 不发分块结束块 `0\r\n\r\n` 并重置连接；HTTP/2 不发 `END_STREAM` 并发送 `RST_STREAM`）**（同 `02-architecture.md` §8「导出不占着租户」），服务日志记 `blob_missing` / `blob_corrupt` 并登记 `blob_scrub_status`。接收端只要未读到完整包尾 `blobs/manifest.json` 即一律判定导出残缺失败，绝不产出静默损坏的包。
   - **显式 `--allow-missing-blobs` 模式**：缺失的对象跳过并在包尾 `blobs/manifest.json` 标 `state: "missing"`；若某对象在流式写出末尾才发现 `sha256` 不符，包尾 `blobs/manifest.json` 将该项标为 `state: "corrupt"`（导入时严禁落入有效原件，改记入 `tenant.imported` 的 `omitted_files`，在目标租户呈 `bytes_not_included`）。
 - **导入失败与重入**：沿用 [`02-architecture.md`](../../spec/02-architecture.md) §8 导入 6 步与锚点 `importing` 标记——导入必须读到完整 `blobs/manifest.json` 才视为包完整；先将归档包里的原件流式落入 `BlobStore` 导入暂存区并逐一校验 `sha256` 与事件 `file.sha256` 一致，再重放 SQL 到暂存租户存储（在 `tenant.imported` 记下 `export.files` 与可选 `omitted_files`）；第 ⑤ 步换入前将暂存原件批量 `promote` 到目标租户位；中途崩溃重入时，目标仍为空则清掉导入暂存原件与暂存库，已换入则继续完成锚点重建。
 
@@ -311,28 +311,31 @@ interface ManagedFileSegment {
 
 ---
 
-## 9. 格式版本、锚点版本、导出格式与从 0.6 的升级路径
+## 9. 格式版本、锚点版本、导出格式与升级路径
 
-参照 [`02-architecture.md`](../../spec/02-architecture.md) §8「格式版本、导出、导入与恢复」与 [`delete-a-slot-with-its-records.md`](delete-a-slot-with-its-records.md) 第 5 条，把旧版本挡在外面的是**存储格式号（与控制面/锚点格式号）**，不是事件的 `v`：
+参照 [`02-architecture.md`](../../spec/02-architecture.md) §8「格式版本、导出、导入与恢复」与 [`delete-a-slot-with-its-records.md`](delete-a-slot-with-its-records.md) 第 5 条，把旧版本挡在外面的是**存储格式号（与控制面/锚点格式号）**，不是事件的 `v`（由于 0.5.0 已规划占用事件格式版本 3 与租户存储格式 7，下文统一以相对前序发布版的步进记号表述，在落地发布版时钉死具体编号）：
 
 1. **事件格式版本（[`09-event-format.md`](../../spec/09-event-format.md) §1.7）**：
-   - 紧接前置版本步进 1（当前 0.4 为版本 `2`；若 0.6.0 占用版本 `3`，本功能取版本 `4`，下称版本 `E`；若 0.6.0 未新增事件形状则取 `3`），包含五处新形状（均只用 09 §1.6 允许的新类型、新可选键与新 path，不涉及托管文件的旧事件照旧写原 `v`、字节不变）：
-     - `source.recorded` `v` 加一（当前 1 → `2`）：支持 `kind: "file"`、`target.file_id` 与 `file` 块可选键 `width`、`height`、`locator`；
+   - 在引入托管文件的发布版前序最高事件格式版本上步进 1，记为版本 **`E`**，包含五处新形状（均只用 09 §1.6 允许的新类型、新可选键与新 path；不涉及托管文件的旧事件照旧写原 `v`、字节不变）：
+     - `source.recorded` `v` 在前序最高版本上加 1：支持 `kind: "file"`、`target.file_id` 与 `file` 块可选键 `width`、`height`、`locator`；
      - `source.file_attached`（新头事件类型，首个 `v = E`，按 09 §1.6 规则）；
-     - `tenant.imported` `v` 加一（当前 1 → `2`）：`export` 元数据块增可选键 `files`（`"included" | "omitted" | "partial"`），增可选元数据块 `omitted_files`（`FileId[]`）；
-     - `deletion.confirmed` `v` 加一（当前 2 → `3`）与 `deletion.executed` `v` 加一（当前 2 → `3`）：增可选元数据块 `file_ids`（`FileId[]`，仅在涉及托管文件时写出）。
+     - `tenant.imported` `v` 在前序最高版本上加 1：`export` 元数据块增可选键 `files`（`"included" | "omitted" | "partial"`），增可选元数据块 `omitted_files`（`FileId[]`）；
+     - `deletion.confirmed` 与 `deletion.executed` 各自 `v` 在前序最高版本上加 1：增可选元数据块 `file_ids`（`FileId[]`，仅在涉及托管文件时写出）。
    - 纯日志 NDJSON 导出清单的 `event_format` 照旧取文件内覆盖最高事件版本；不含托管文件事件的导出仍写旧版本号，旧内核照常可读。
-2. **租户存储格式步进与从 0.6 的升级步骤（`N → N + 1`）**：
-   - 随 0.7.0 唯一一次租户存储格式步进合并发布（当前 0.4 为 `6`，0.6.0 预计为 `7`，则本版升至 `8`；若 0.6.0 未占 `7` 则并入实际发布版步进）。
+2. **租户存储格式步进与从前序版本的升级步骤（`N → N + 1`）**：
+   - 并入发布本功能版本唯一一次租户存储格式步进（记前序版本格式为 `N`，本版升至 `N + 1`）。
    - **升级步骤（单事务、纯加法、`O(1)` 瞬时完成，合 `02-architecture.md` §8「步骤只做加法」）**：
-     1. 建 `(b)` 类表 `managed_files` 及其索引 `(slot_id, state)`、`(source_seq)`——初始为空（0.6 存储不含 `kind: "file"` 或 `source.file_attached` 事件，无需扫日志回填）；
+     1. 建 `(b)` 类表 `managed_files` 及其索引 `(slot_id, state)`、`(source_seq)`——初始为空（前序版本存储不含 `kind: "file"` 或 `source.file_attached` 事件，无需扫日志回填）；
      2. 建 `(c)` 类表 `upload_ledger` 及索引 `(state, expires_at)`——初始为空；
      3. 建 `(c)` 类表 `blob_purge_progress` 与 `blob_scrub_status`——初始为空；
      4. 最后一条语句将 `meta` 的 `storage_format` 从 `N` 改为 `N + 1`。
-   - **旧版本拒绝路径**：本机模式与服务器模式的旧版本（≤ 0.6）打开已升级存储时均在格式核对上以 `format_too_new`（服务器旧进程事务核对回 `unavailable`）干净拒绝，绝不进入重放半路失败；升级后不可退回旧版（本机模式遵循既有升级前自动备份规则，并新增 `packages/test-backend/fixtures/storage-format/<N+1>/` 格式样本）。
+   - **旧版本拒绝路径**：本机模式与服务器模式的前序版本打开已升级存储时均在格式核对上以 `format_too_new`（服务器旧进程事务核对回 `unavailable`）干净拒绝，绝不进入重放半路失败；升级后不可退回旧版（本机模式遵循既有升级前自动备份规则，并新增 `packages/test-backend/fixtures/storage-format/<N+1>/` 格式样本）。
 3. **锚点存储与控制面库格式步进（服务器模式全部停下升级）**：
-   - **本机 `control/anchor.json`**：当前格式 `2` → 步进至格式 **`3`**（在既有删除登记项 `DeletionEntry` 允许可选 `file_ids?: FileId[]`）。0.6 及更旧版本读到格式 `3` 或不认识的登记项字段时按既定规则报锚点损坏拒绝，不改任何东西。
-   - **服务器模式控制面库**：`control` 表组步进一版（当前 `4` → 下一版），为 `anchor_deletions` 新增可空列 `file_ids`；同时在控制面/授权表组新增通道 B 一次性上传页令牌表 `upload_page_tokens`。按 `02-architecture.md` §8「每个版本的升级方式」，凡改动控制面库格式的版本均为**全部停下升级**（`stop-all`），旧服务进程不会与新进程并存，因此新事件形状的**读与写可在 0.7.0 同一个版本内一并发布**，无需拆两版滚动（满足 [`server-more-than-one-process.md`](server-more-than-one-process.md) 第 8 条例外）。
+   - **本机 `control/anchor.json`**：在前序锚点格式号上步进 1（在既有删除登记项 `DeletionEntry` 允许可选 `file_ids?: FileId[]`）。旧版本读到新锚点格式号或不认识的登记项字段时按既定规则报锚点损坏拒绝，不改任何东西。
+   - **服务器模式控制面库（两组表各步进 1，合 `02-architecture.md` §8「控制面库的升级」）**：
+     - **`control` 表组**（控制面格式号步进 1）：为 `anchor_deletions` 新增可空列 `file_ids`；
+     - **远程授权 `oauth` 表组**（`oauth_format` 步进 1，与现有 `confirmations` 同组）：新增通道 B 一次性上传页令牌表 `upload_page_tokens`。
+     - 按 `02-architecture.md` §8「每个版本的升级方式」，凡改动控制面库任何表组格式的版本均为**全部停下升级**（`stop-all`），旧服务进程不会与新进程并存，因此新事件形状的**读与写可在同一发布版内一并发布**，无需拆两版滚动（满足 [`server-more-than-one-process.md`](server-more-than-one-process.md) 第 8 条例外）。
 4. **带原件归档包导出格式（`saveslot_bundle: 1`）**：
    - 不改动既有纯日志 NDJSON 的 `saveslot_export`（仍为 `1` 或带 `slot_deletions` 的 `2`）；
    - 新增外层流式归档包格式 `saveslot_bundle: 1`（POSIX ustar `.tar`，可选外包 age 加密），固定顺序 `log.ndjson` → `blobs/<fl_…>` → 包尾 `blobs/manifest.json`（含 `saveslot_bundle: 1`、`tenant_id`、`upto`、`upto_hash` 与逐文件 `files[]` 清单）。旧内核不认 `.tar` 外层归档，导入即报 `unsupported_format`。
@@ -358,10 +361,10 @@ interface ManagedFileSegment {
 | `file_erased`（新增） | **410** | — | 源数据的托管原件已随隐私删除墓碑物理抹除（仅对有权查看该 slot 的调用方返回；范围外 slot 照旧 `404 not_found`） |
 | `too_large`（已有） | 413 | `file`（附 `limit_bytes`） | 上传二进制流超出单文件体积上限（默认 25 MiB） |
 | `invalid_argument`（已有） | 400 | `malformed` | 0 字节空上传、不合规的 `X-File-Name` 编码、或非法 `FileId` / `locator` |
-| `invalid_argument`（已有） | 400 | `file_already_bound` | 传入的 `fl_…` 已被另一条写入绑定（存在于 `managed_files`） |
+| `invalid_argument`（已有） | 400 | `file_already_bound` | 传入的 `fl_…` 已被另一条写入绑定且其所在 slot 位于当前调用方可读范围内（范围外或已删 slot 报 `404 not_found` / `file`，防存在性探测） |
 | `invalid_argument`（已有） | 400 | `file_hash_mismatch` | `sources.attach` 传入的暂存文件 `sha256` 或 `size` 与原 `source.recorded` 的 `file` 块不一致 |
 | `invalid_argument`（已有） | 400 | `file_not_attachable` | `sources.attach` 的目标源数据不是可补传对象（非 `file_ref` 且非 `bytes_not_included` 状态的托管 `file`，或已有活跃原件、处于删除宽限期或已物理抹除） |
-| `not_found`（已有） | 404 | `file` | 传入的 `fl_…` 不存在、尚在 `uploading`、已过期进入 GC，或归属其他主体（防跨主体探测） |
+| `not_found`（已有） | 404 | `file` | 传入的 `fl_…` 不存在、尚在 `uploading`、已过期进入 GC、归属其他主体，或已绑定到当前调用方不可读的 slot（防跨主体与跨 slot 探测） |
 | `not_found`（已有） | 404 | `file_bytes_not_included` | 目标源数据由不含文件字节的导出导入，本地 `BlobStore` 从未携带其字节（与 `missing` 和 `file_erased` 区分） |
 | `unavailable`（已有） | 503 | `blob_store_not_configured` | 当前实例未配置或未启用 `BlobStore`，无法执行托管文件上传或下载 |
 
@@ -379,13 +382,13 @@ interface ManagedFileSegment {
 
 ## 12. 怎么验
 
-- **状态机、预检与崩溃恢复**：覆盖第 4.3 节全部 9 个崩溃与错位备份场景；验证非上传者持有他人的 `fl_…` 尝试绑定时在 `promote` 之前即被拒绝（`404 not_found` / `file`，暂存对象未被挪动）；验证绑定后 `upload_ledger` 行已被删除且 K13 幂等重放不误拒；验证绑定与 GC 并发零竞态；验证通道 B 一次性上传页由连接实例 A 签发后，用户浏览器上传完成，连接实例 A 可绑定、连接实例 B 被拒。
-- **权限与去重隔离**：限定 slot 范围的连接实例无法下载范围外原件（`404 not_found`）；范围外已删原件仍报 `404 not_found` 而非 `410 file_erased`；同一字节上传两个 slot 后删除其一，另一 slot 原件完整性校验照常通过。
-- **重放、对拍与删除不变性**：清空或断连 `BlobStore` 后，从空 SQL 存储重放日志与 `log.reconcile`（含 `managed_files`）逐行通过；后台 `BlobStore.purge` 推进 `blob_purge_progress` 不改 `managed_files`，丢失 `blob_purge_progress` 后重跑幂等补删；隐私删除确认后原件立即 404 且缩略图失效；到期执行后 `file` 数据块全清、`purgeResidue`（含 `upload_ledger`）后全库文件搜不到文件名与 `sha256`、`BlobStore` 对象被物理移除、下载返回 `410 file_erased`。
-- **锚点单表与两类错位备份恢复**：确认删除、撤回、到期执行按既有删除登记写序通过全表对账；恢复旧 SQL + 旧 `BlobStore` 后锚点中全部已执行 `file_ids`（含「恢复时不在日志里」项）均被补删；恢复早于上传的旧 SQL + 较新 `BlobStore` 备份后，恢复流程清扫未引用绑定孤儿后才对外服务。
-- **六种读取状态与流式损坏处理**：人工删掉未删原件在发 200 前即报 `500 internal`（`blob_missing`）；篡改字节保持原长时，流式下载不发结束块并中止连接、登记 `blob_scrub_status`，随后 `sources.get` 与 `saveslot doctor` 报 `corrupt`；`export --include-files` 遇损坏默认中止且不写出包尾 `blobs/manifest.json`（本地删 `.partial`）。
-- **导出/导入与统一补传**：仅日志导出导入后 `tenant.imported` 记 `export.files: "omitted"`、`managed_files.import_bytes` 为 `omitted`、下载报 `404 file_bytes_not_included`（非 500、`doctor` 不报警），再次导出重放保持一致；经 `sources.attach` 补传后追记 `source.file_attached` 并转 `expected`，此后删盘触发 `500 missing`；对旧 `file_ref` 补传哈希匹配成功、不匹配报 `file_hash_mismatch`、不可补传报 `file_not_attachable`。
-- **格式版本与 0.6 升级**：从 0.6 格式样本原地升级至新格式 `O(1)` 完成、与空库重放逐行一致；旧版本打开新格式存储与新格式 `anchor.json` 均在打开时干净拒绝；`X-File-Name` 接受 RFC 8187 编码并拒绝裸 UTF-8 与路径分隔符；`schema_draft` 拒绝 `blob` / `bytea` 字段类型。
+- **状态机、预检、通道 B 与崩溃恢复**：覆盖第 4.3 节全部 9 个崩溃与错位备份场景；验证非上传者持有他人的 `fl_…` 尝试绑定时在 `promote` 之前即被拒绝（`404 not_found` / `file`，暂存对象未被挪动）；验证绑定后 `upload_ledger` 行已被删除且 K13 幂等重放不误拒；验证绑定与 GC 并发零竞态，以及 `BlobStore.purge` 先清暂存位再清绑定位与并发 `promote` 无孤儿残留；验证通道 B 一次性上传页由连接实例 A 签发后，用户浏览器上传完成，连接实例 A 经 `GET /v1/upload-sessions/{token_id}` 取回 `fl_…` 并成功绑定，连接实例 B 查该会话或绑定均报 `404 not_found`。
+- **权限、防存在性探测与去重隔离**：限定 slot 范围的连接实例无法下载范围外原件（`404 not_found`）；范围外已删原件仍报 `404 not_found` 而非 `410 file_erased`；尝试绑定已属于范围外 slot 的 `fl_…` 报 `404 not_found`（`file`）而非 `400 file_already_bound`（仅可读 slot 内已绑定报 `400 file_already_bound`）；同一字节上传两个 slot 后删除其一，另一 slot 原件完整性校验照常通过。
+- **重放、对拍、`replaced` 生命周期与删除不变性**：清空或断连 `BlobStore` 后，从空 SQL 存储重放日志与 `log.reconcile`（含 `managed_files`）逐行通过；验证经 `source.file_attached` 产生 `replaced` 行后，执行 `deletion.confirmed` + `deletion.cancelled` 仅恢复 `bound` 行而不把 `replaced` 误复活为第二个 `bound`（整 slot 确认与撤回同样不碰已 `erased` 行），直到 `deletion.executed` 才将 `file_ids` 中的 `pending_deletion` 与 `replaced` 一并转 `erased`；后台 `BlobStore.purge` 推进 `blob_purge_progress` 并删除对应 `blob_scrub_status` 行而不改 `managed_files`，丢失 `blob_purge_progress` 后重跑幂等补删；隐私删除确认后原件立即 404 且缩略图失效；到期执行后 `file` 数据块全清、`purgeResidue`（含 `upload_ledger`）后全库文件搜不到文件名与 `sha256`、`BlobStore` 对象被物理移除、下载返回 `410 file_erased`。
+- **锚点单表与两类错位备份恢复**：确认删除、撤回、到期执行按既有删除登记写序通过全表对账；恢复旧 SQL + 旧 `BlobStore` 后锚点中全部已执行 `file_ids`（含 `replaced` 与「恢复时不在日志里」项）均被补删；恢复早于上传的旧 SQL + 较新 `BlobStore` 备份后，恢复流程清扫未引用绑定孤儿后才对外服务。
+- **六种读取状态与流式损坏处理**：人工删掉未删原件在发 200 前即报 `500 internal`（`blob_missing`）；篡改字节保持原长时，流式下载不发结束块（HTTP/1.1 重置连接、HTTP/2 `RST_STREAM`）、登记 `blob_scrub_status`，随后 `sources.get` 与 `saveslot doctor` 报 `corrupt`；`export --include-files` 遇损坏默认中止且不写出包尾 `blobs/manifest.json`（本地删 `.partial`）。
+- **导出/导入与统一补传**：仅日志导出（含带 `include_pending_deletion` 的导出）导入后 `tenant.imported` 记 `export.files: "omitted"`，所有非 `erased` 行的 `managed_files.import_bytes` 均为 `omitted`（撤回待删项后仍返回 `404 file_bytes_not_included`，不误报 `500 missing`、`doctor` 不报警），再次导出重放保持一致；经 `sources.attach` 补传后追记 `source.file_attached` 并转 `expected`，此后删盘触发 `500 missing`；对旧 `file_ref` 补传哈希匹配成功、不匹配报 `file_hash_mismatch`、不可补传报 `file_not_attachable`。
+- **格式版本与升级**：从前序发布版格式样本原地升级至新格式 `O(1)` 完成、与空库重放逐行一致；旧版本打开新格式存储、新格式 `anchor.json` 以及新 `control` / `oauth` 控制面表组均干净拒绝；`X-File-Name` 接受 RFC 8187 编码并拒绝裸 UTF-8 与路径分隔符；`schema_draft` 拒绝 `blob` / `bytea` 字段类型。
 
 ---
 
@@ -393,5 +396,5 @@ interface ManagedFileSegment {
 
 1. **PR 1（本决定稿）**：评审定稿后，立即在两版规格与讲解中落地现有澄清（修齐 `file_ref.sha256` 必填矛盾，修正"引用结构不变"口径，记录 K12 伴随证据存储边界；完成这些后再按 `#53` 验收项推进关闭）。
 2. **PR 2（`BlobStore` 端口 + 本机目录实现 + 暂存上传与 GC）**：实现 `BlobStore` 端口、本机文件适配器、`upload_ledger`、`POST /v1/uploads`（含 RFC 8187 `X-File-Name`）与 `saveslot source upload`（暂不开放写入绑定，单独验崩溃与 GC）。
-3. **PR 3（格式升级 + 事件格式 + 写入绑定 + 流式下载 + 隐私删除与单表锚点防复活）**：实现 0.6 → 0.7 格式升级、`source.recorded` 新 `v`、`kind: "file"`、`managed_files`、`blob_purge_progress`、`blob_scrub_status`、`GET /v1/sources/{id}/content`（含 `410 file_erased` 与流尾损坏中止）、`DeletionEntry.file_ids` 与两类错位备份恢复补删，以及全部小票端到端测试。
-4. **PR 4（`saveslot_bundle: 1` 归档包 + `source.file_attached` 统一补传 + 通道 B 上传页 + 对象存储适配器）**：实现 `--include-files` 归档包导出/导入、`tenant.imported` 新 `v`、`sources.attach`、绑定连接实例的一次性上传页与 S3 兼容对象存储适配器。
+3. **PR 3（格式升级 + 事件格式 + 写入绑定 + 流式下载 + 隐私删除与单表锚点防复活）**：实现前序版本到本版的存储格式升级、`source.recorded` 新 `v`、`kind: "file"`、`managed_files`、`blob_purge_progress`、`blob_scrub_status`、`GET /v1/sources/{id}/content`（含 `410 file_erased` 与流尾损坏中止）、`DeletionEntry.file_ids` 与两类错位备份恢复补删，以及全部小票端到端测试。
+4. **PR 4（`saveslot_bundle: 1` 归档包 + `source.file_attached` 统一补传 + 通道 B 上传页与状态取回 + 对象存储适配器）**：实现 `--include-files` 归档包导出/导入、`tenant.imported` 新 `v`、`sources.attach`、绑定连接实例的一次性上传页与 `GET /v1/upload-sessions/{token_id}` 状态取回，以及 S3 兼容对象存储适配器。
