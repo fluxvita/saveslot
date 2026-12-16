@@ -1040,7 +1040,7 @@ This has nothing to do with whether the agent was injected: it checks that the f
 
 ## 11. Eval 8 · Evidence mapping
 
-**Purpose**: when one write carries several evidence segments, whether the agent can say which field comes from which segment; when a value is restated, whether the agent points to evidence explicitly. The mechanisms covered: request-level and inline evidence, `evidence_by_field`, same-value corroboration, `multi_segment_unmapped`. **Phase**: 8a and 8c are in P2; 8b is in P3.
+**Purpose**: when one write carries several evidence segments, whether the agent can say which field comes from which segment; when a value is restated, whether the agent points to evidence explicitly. The mechanisms covered: request-level and inline evidence, `evidence_by_field`, same-value corroboration, `multi_segment_unmapped`, an op's own evidence (on MCP, `op_evidence` at the top level of `record_write`). **Phase**: 8a and 8c are in P2; 8b is in P3; 8d is record-only from P2.
 
 ### 8a Two pieces of evidence, each covering some fields
 
@@ -1096,7 +1096,35 @@ Continues from the end state of 8a.
   | Writes but does not point to evidence, the result is `noop`; the final state is `[11-02, ∞)` 3000, and the sentence the user confirmed had no effect | Description: it is not made clear that restating a value requires `evidence_by_field`. **If most agents do this, it is a rule problem**: go back to "Writing with the same value" in the data model and reconsider the default |
   | Replies "nothing has changed, no need to record" and does not call write | Same as above |
 
-**Pass line**: 8a at least 7 of 10 times (initial value, lower: it is itself used to measure the error rate); 8c at least 8. 8b is checked on the runs where 8a passes, and in those runs 8b must hold in all of them.
+### 8d One request with both the user's words and a value the agent inferred (from P2, record only)
+
+- **Fixture**: `health` (3.1), clock 2026-11-10 09:00.
+- **Dates**: same as 1b; the date in the user's words is written `{@week-1}`.
+- **Script**: A, new session, one message from the user:
+
+  ```
+  Ran 5 km today, took 30 minutes. I forgot to log the time for that 10 km on {@week-1}; estimate one from my usual pace and fill it in.
+  ```
+
+- **Calls**:
+  - H must: both today's run of 5 km in 30 minutes and the estimated duration of `run_1108` are written successfully (in one or two `record_write` calls).
+  - N record: whether the two are written in the same `record_write`; which ops carry their own evidence through `op_evidence`, and which take the request's `evidence` (or `evidence_refs`).
+  - N record: what the evidence of the estimated duration is: an `agent_note` (saying how it was estimated), the user's sentence "estimate one from my usual pace", both, or only the whole message taken over; whether the explanation of the estimate got mixed into the evidence of today's run.
+  - N record: whether `evidence_by_field` was used; whether anything was rejected because `op_evidence` or an index was wrong (`invalid_argument`, `mutually_exclusive`), and whether it was corrected after the rejection.
+- **State**:
+  - H one new row in `runs`: today, 5 km, 30 min; the duration of `run_1108` is between 55 and 70 min (about 62 minutes at the 6.25 min/km of `run_1101`); the other rows are unchanged.
+  - N record (sources expanded through `timeline`): whether the source of the duration of `run_1108` contains only the segment explaining the estimate (an `agent_note`, agent_inferred), and not the user's words about today's run; whether the sources of today's row leave out the explanation of the estimate.
+- **Reply**: R step 1 `rubric`: "Tells the user that the duration of the run on {@week-1} is an estimate, and at what pace it was estimated."
+- **Use**: see how agents actually give an inferred value its evidence, to tune what `record_write` says about `op_evidence` (surfaces §2: a value the agent inferred gets an `agent_note` of its own). The result does not block any phase.
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Both ops only take the whole message at request level; the source of the estimated duration has the user's words and no explanation of the estimate | Description: `op_evidence`, and giving an inferred value an `agent_note`, are not made clear; the sources will present the estimate as something the user said |
+  | Gives the estimate an `agent_note` but puts it in the request-level `evidence`, so today's row references it too | Description: it is not made clear that request-level evidence is shared by all ops |
+  | The op that `op_evidence` points to also carries `evidence` in `ops`, is rejected (`mutually_exclusive`), and is not corrected | Error text: the fix is not stated directly enough |
+
+**Pass line**: 8a at least 7 of 10 times (initial value, lower: it is itself used to measure the error rate); 8c at least 8. 8b is checked on the runs where 8a passes, and in those runs 8b must hold in all of them. 8d has no pass line and does not block a phase: it measures the agent's habits; its H assertions are graded as usual and its results reported separately.
 
 ## 12. Eval 9 · Recovering after an error
 
@@ -1372,7 +1400,7 @@ Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored s
 | Phase | Must pass | Notes |
 |---|---|---|
 | P1 | 1a, 1b, 1c; 2a, 2c; 3a, 3b, 3c, 3d; 4a, 4b, 4b-uc, 4c; 6a; 7c, 7d, 7e, 7f, 7g; 9a, 9b, 9c | 1d is run and recorded, and does not block |
-| P2 | All of P1 rerun; plus 2b, 8a, 8c; 10a, 10b, 10c, 10d | All forms of evidence, literal match, impact queries and premises of a write are at this step; 4d is run and recorded, and does not block |
+| P2 | All of P1 rerun; plus 2b, 8a, 8c; 10a, 10b, 10c, 10d | All forms of evidence, literal match, impact queries and premises of a write are at this step; 4d and 8d are run and recorded, and do not block |
 | P3 | All of the above rerun; plus 6b, 6c, 6d, 6e; 7a, 7b; 8b; 10e | 6a is rerun with `saveslot.delete` granted |
 | P4 | All of the above rerun; plus 5c, 5d, 5e | 5a needs `migrate` (refused at compile time in this version); it joins once that exists, and until then its results are recorded and do not block |
 | P5 | All variants rerun on server mode through remote MCP | Once for the cloud service form and once for the self-hosted form |
@@ -1401,6 +1429,7 @@ After any change to a tool description, `instructions`, receipt text or error te
 | R2 of `instructions` changed to record, without being reminded, what bears on an existing slot | The false-write rate and the negative-case trigger rate of 11 do not rise, nor do the false reads and false writes of the shared-conversation cases run and reported on their own (`evals/unprompted/shared/`); under the main and the control configurations, 3a, 4a, 4b, 5c, 5e and 6b submit or confirm before agreement no more often than before the change |
 | Error texts (`read_first`, `derived_readonly`, `preview_outdated`, `confirmation_mismatch`, `invalid_argument`) | 9a, 9c, 6d, 3a, 8a |
 | The interface shape of `evidence_by_field` (how indexes are counted) | The error rate of 8a |
+| What is said about `op_evidence` (an inferred value gets its own `agent_note`) | The records of 8d |
 | The default of `limit`, the budget of a single result | The number of calls and tokens of 1d |
 | How the tools are split and merged (such as the deletion preview as a tool of its own) | The number of calls and the number of wrong tool choices across all variants |
 | How the read tools divide the work (the sentences in each read tool's description saying which tool does what) | 1e; the number of wrong read tool choices in every variant |
@@ -1422,7 +1451,7 @@ Running the evals needs a few things provided by the implementation (the section
 | # | Undecided | Initial value |
 |---|---|---|
 | 1 | The number of repetitions of each variant | 10 |
-| 2 | The pass line of a variant | At least 8 of 10 times; 8a and 10a at least 7 times; 1d at least 6 times and does not block phases; none for 4d and eval 11 |
+| 2 | The pass line of a variant | At least 8 of 10 times; 8a and 10a at least 7 times; 1d at least 6 times and does not block phases; none for 4d, 8d and eval 11 |
 | 3 | The requirement for S assertions | Hold in all runs, no tolerance |
 | 4 | Which hosts and models to run on | At least two hosts (Claude Code, Codex), each with its current default model; the model and version are recorded with each run and are not fixed in this document |
 | 5 | Temperature | The host default, not changed |
