@@ -692,7 +692,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | 持续更新的看板 | 有 `saveslot.artifact` | 用户要一个会随数据更新的看板或报告时，用 Artifact：先用 `artifact_blocks` 看区块目录，再写 Spec 交给 `artifact_create`；只要一次性的图或回答时不用 |
 | slot 清单 | 始终 | 见下面「slot 清单」 |
 
-开头的定位与何时读（4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符，自成一体。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；规则每条一段、不写成长段落，腾出的地方给术语表与选用表；放不下时照下面「slot 清单」第 3 条：清单的上限按剩下的算，不低于 400 个字符，再不够就精简选用表，不删规则；选用表整段去掉后仍放不下，就去掉「持续更新的看板」那一段：Artifact 工具的描述里仍写明何时用，以及 Spec 的结构从 `artifact_blocks` 看。R3 里取消删除那一句随规则出现（〔P3 起，且有 `pending_resolve`〕）；Agent 另从 `deletion_apply` 的描述、删除回执的第一行（`cancel_with`）与被待执行删除挡住的事项的文字里得知怎么取消。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。
+开头的定位与何时读（4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符，自成一体。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；规则每条一段、不写成长段落，腾出的地方给术语表与选用表；放不下时照下面「slot 清单」第 3 条：清单的上限按剩下的算，不低于 400 个字符，再不够就精简选用表，不删规则；选用表整段去掉后仍放不下，就把「持续更新的看板」那一段换成一行短的（"Boards: artifact_blocks → artifact_create."），还放不下才去掉，每一步都再试一次选用表：Artifact 工具的描述里仍写明何时用，以及 Spec 的结构从 `artifact_blocks` 看。R3 里取消删除那一句随规则出现（〔P3 起，且有 `pending_resolve`〕）；Agent 另从 `deletion_apply` 的描述、删除回执的第一行（`cancel_with`）与被待执行删除挡住的事项的文字里得知怎么取消。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。
 
 **slot 清单**（最后一段）：
 
@@ -821,7 +821,7 @@ Returns: <要点>
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
 
-**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 8,150，其中六个 Artifact 工具不超过 1,000（它们自己的预算，见上文）。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。全部 scope 的上限从 7,700 抬到 8,150，为的是六个 Artifact 工具：它们的 1,000 是 Agent 接口那份决定给的，要把总数守在 7,700，就得删掉第 2 节与上面的工具描述写明必须说的话；按全部 scope、配置了外部只读表的提供方（托管服务的 OAuth 默认，这一档最长）实测 8,116 token，同一版的 skill 工具计在内。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。
+**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 8,150，其中六个 Artifact 工具不超过 1,000（它们自己的预算，见上文）。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。全部 scope 的上限把六个 Artifact 工具自己的 1,000（Agent 接口那份决定给的）与其余放在一起：再小，就得删掉第 2 节与上面的工具描述写明必须说的话。按全部 scope、配置了外部只读表的提供方（托管服务的 OAuth 默认，这一档最长）实测 8,081 token，其中 Artifact 工具 1,000。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。
 
 ## 10. 增强（缺了流程照样走通）
 
