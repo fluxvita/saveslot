@@ -3001,7 +3001,10 @@ function externalDeps(
   // The record of existence (09-event-format §5.9 `results/<k>/existence`): every entity of a state
   // table the event lists gets one, and its `deps` are "the revokes that left these gaps, and the
   // contributions that cut them short": the existence items in effect, and every item with an end
-  // at an end of a gap after the event. Event and timeless tables have no such block.
+  // at an end of a gap after the event. Event and timeless tables have no such block. That is more
+  // than §5.9 lists (every existence item, not only the revokes; any item with an end there, covered
+  // ones too): a record taken as resting on more is listed more often, which judges more candidates,
+  // never fewer.
   if (after.kind === "state" && (x.changedEntity || x.deps.size > 0)) {
     const deps = new Set(
       r.items
