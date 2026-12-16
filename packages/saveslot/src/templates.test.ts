@@ -186,7 +186,10 @@ describe("the templates, end to end", () => {
     );
     expect(lines[1]).toMatch(/^take effect without confirmation: add_table, add_derived_table, /);
     expect(lines[2]).toBe("an Agent undoing or revoking what others wrote: takes effect at once");
-    expect(lines[3]).toBe("high impact: the defaults only");
+    expect(lines[3]).toBe(
+      "a destructive schema change awaiting confirmation: any connection with saveslot.schema can confirm it",
+    );
+    expect(lines[4]).toBe("high impact: the defaults only");
     const json = await saveslot("policy", "show", "health", "--json");
     expect(JSON.parse(json.out)).toMatchObject({ slot: "health", policy_version: 1 });
     expect((await saveslot("policy", "show", "nope")).code).toBe(4);
