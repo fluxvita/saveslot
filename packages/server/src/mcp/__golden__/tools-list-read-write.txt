@@ -605,7 +605,7 @@
           "items": {
             "type": "object"
           },
-          "description": "One op's, its own: `op` (its index), the rest as in `evidence`."
+          "description": "One op's, its own: `op` (its index), the rest as in `evidence`; an inferred value's `agent_note`, not the user's words."
         },
         "ops": {
           "type": "array",
@@ -669,7 +669,7 @@
                   "type": "integer",
                   "minimum": 0
                 },
-                "description": "Indexes into `evidence`; none: all. Inferred: its own `agent_note`."
+                "description": "Indexes into `evidence`; none: all."
               },
               "evidence_by_field": {
                 "type": "object",

@@ -511,7 +511,9 @@ export const TOOL_TEXTS = {
         'For all ops. User\'s words `{kind: "user_message", text}` verbatim, not rewritten or summarized; `tool_result`, your inference `agent_note`, with `text`; a file `file_ref`: `name`, `mime`, `size`, `sha256`, `origin`?, `excerpt`? (files only). `stated_at` only if the words give that time or you know it.',
         { text: 'A stored source: `{kind: "source_ref", id}`.', later: "P2" },
       ],
-      op_evidence: ["One op's, its own: `op` (its index), the rest as in `evidence`."],
+      op_evidence: [
+        "One op's, its own: `op` (its index), the rest as in `evidence`; an inferred value's `agent_note`, not the user's words.",
+      ],
       ops: ["In order, on one slot."],
       premises: [
         'Records in saveslot it was decided from (not `evidence`): `op` (the index of its op), `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. A row later marked "premise changed" that still holds: `update` it without `set`, with new premises',
@@ -790,7 +792,7 @@ export const WRITE_OP_FIELDS = {
   as: [
     'Names a row inserted here (such as `t1`): a `ref` or premise later in this request writes `"@t1"`.',
   ],
-  evidence_refs: ["Indexes into `evidence`; none: all. Inferred: its own `agent_note`."],
+  evidence_refs: ["Indexes into `evidence`; none: all."],
   evidence_by_field: [
     "Field → indexes, its own first: an unchanged value said again counts only if named here.",
   ],
