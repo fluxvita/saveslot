@@ -144,18 +144,32 @@ function evaluationLines(x: unknown): Line[] {
   return out;
 }
 
+/** How a surface is served: by the local service, which gives an Artifact no link. */
+export interface ArtifactPlace {
+  readonly local: boolean;
+}
+
+/**
+ * Where an Artifact is opened: its link; with none in local mode, `saveslot open /artifacts/{id}`
+ * in its place (13-web-viewer/01-origins §2); else nothing.
+ */
+function openLines(a: Record<string, unknown>, o: ArtifactPlace): Line[] {
+  const link = str(a["link"]);
+  if (link !== undefined) return [t`link ${untrusted(link)}`];
+  return o.local ? [t`saveslot open /artifacts/${idOf(a["id"])}`] : [];
+}
+
 /**
  * `saveslot artifact get <ar_…>`: the summary with its revision token, the revisions, the Spec
  * source as stored; with `--eval`, each query's result; with a check, its health and problems.
  */
-export function artifactGot(r: ArtifactGetResult): Line[] {
+export function artifactGot(r: ArtifactGetResult, o: ArtifactPlace = { local: false }): Line[] {
   const a = obj(r.artifact);
   const revisions = arr(r.revisions).map(obj);
-  const link = str(a["link"]);
   return [
     summaryLine(a),
     t`updated ${time(String(a["updated_at"] ?? ""))} by ${actorOf(a["updated_by"])}`,
-    ...(link !== undefined ? [t`link ${untrusted(link)}`] : []),
+    ...openLines(a, o),
     t`revisions (newest first):`,
     ...revisions.map((v) => {
       const note = str(v["note"]);
@@ -186,19 +200,21 @@ export function artifactHealth(r: ArtifactHealthResult): Line[] {
 
 /**
  * The receipt of `artifact create`, `update` and `restore`: the revision this request made and its
- * token (the next change's `--base-rev`), the link when there is one, the warnings. A replay of an
- * Artifact deleted since has its ID and revision only.
+ * token (the next change's `--base-rev`), where to open it (`openLines`), the warnings. A replay of
+ * an Artifact deleted since has its ID and revision only.
  */
-export function artifactWritten(r: ArtifactWriteResult): Line[] {
+export function artifactWritten(
+  r: ArtifactWriteResult,
+  o: ArtifactPlace = { local: false },
+): Line[] {
   const a = obj(r.artifact);
-  const link = str(a["link"]);
   const title = str(a["title"]);
   return [
     ...(r.replayed === true
       ? [t`This request was made already: its receipt again; nothing new was saved`]
       : []),
     t`Saved ${idOf(a["id"])}${title !== undefined ? t` ${untrusted(title)}` : []}, revision ${count(r.rev)} (revision token ${tokenOf(a["rev_token"])})`,
-    ...(link !== undefined ? [t`link ${untrusted(link)}`] : []),
+    ...(title !== undefined ? openLines(a, o) : []),
     ...warningsAndNotices(r),
   ];
 }

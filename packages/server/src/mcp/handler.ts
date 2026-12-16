@@ -409,6 +409,7 @@ async function call(
           schema: toolsFor(principal, whereOf(tenant)).some((t) => t.scope === "saveslot.schema"),
           delete: toolsFor(principal, whereOf(tenant)).some((t) => t.name === "deletion_apply"),
           artifact: toolsFor(principal, whereOf(tenant)).some((t) => t.name === "artifact_get"),
+          local: tenant.local === true,
         }),
       },
     ],

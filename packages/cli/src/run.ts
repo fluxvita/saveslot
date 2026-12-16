@@ -1072,6 +1072,22 @@ const CLASS_SET: ReadonlySet<string> = new Set<string>(AUTO_APPLY_CLASSES);
 const socketOf = (o: Options) => join(o.home, "run", "saveslot.sock");
 
 /**
+ * The clients made for the local service, by its socket: an Artifact has no link there, and the
+ * command line writes `saveslot open /artifacts/{id}` in its place (13-web-viewer/01-origins §2).
+ */
+const LOCAL_CLIENTS = new WeakSet<Client>();
+
+/** A client of the local service, on its socket, known as one (`LOCAL_CLIENTS`). */
+function localClient(o: Options, token: string): Client {
+  const c = createClient({ socketPath: socketOf(o), token });
+  LOCAL_CLIENTS.add(c);
+  return c;
+}
+
+/** How an Artifact's place to open it is written for the client `c`. */
+const placeOf = (c: Client) => ({ local: LOCAL_CLIENTS.has(c) });
+
+/**
  * SIGINT, SIGTERM, SIGHUP (the terminal closed) and SIGQUIT to `on` while `setup` runs, in place of
  * ending the process at once: it then stops cleanly (06 §3.3 item 8).
  */
@@ -1293,12 +1309,13 @@ async function artifactCreateCommand(o: Options, client: () => Promise<Client>):
     throw new UsageError(TEXTS.artifactCreateArgs);
   const spec = await specFile(file);
   const note = ownString(o, "note");
-  const r = await (await client()).artifacts.create({
+  const c = await client();
+  const r = await c.artifacts.create({
     slot,
     spec,
     ...(note !== undefined ? { note } : {}),
   });
-  return { json: r, lines: artifactWritten(r) };
+  return { json: r, lines: artifactWritten(r, placeOf(c)) };
 }
 
 /** `saveslot artifact update --id <ar_…> --base-rev <token> <file> | --patch <file> [--note]`. */
@@ -1324,13 +1341,14 @@ async function artifactUpdateCommand(o: Options, client: () => Promise<Client>):
     change = { spec: await specFile(file as string) };
   }
   const note = ownString(o, "note");
-  const r = await (await client()).artifacts.update({
+  const c = await client();
+  const r = await c.artifacts.update({
     artifact,
     base_rev: base,
     ...change,
     ...(note !== undefined ? { note } : {}),
   });
-  return { json: r, lines: artifactWritten(r) };
+  return { json: r, lines: artifactWritten(r, placeOf(c)) };
 }
 
 /** `saveslot artifact restore --id <ar_…> --base-rev <token> --to <revision number>`. */
@@ -1341,12 +1359,13 @@ async function artifactRestoreCommand(o: Options, client: () => Promise<Client>)
   const to = ownString(o, "to");
   if (to === undefined || !/^[1-9][0-9]{0,15}$/.test(to))
     throw new UsageError(TEXTS.artifactRestoreTo);
-  const r = await (await client()).artifacts.restore({
+  const c = await client();
+  const r = await c.artifacts.restore({
     artifact,
     base_rev: base,
     to_rev: Number(to),
   });
-  return { json: r, lines: artifactWritten(r) };
+  return { json: r, lines: artifactWritten(r, placeOf(c)) };
 }
 
 /**
@@ -2038,7 +2057,8 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
         if (Object.hasOwn(params, k)) throw new UsageError(TEXTS.artifactParamTwice);
         params[k] = p.slice(i + 1);
       }
-      const r = await (await client()).artifacts.get({
+      const c = await client();
+      const r = await c.artifacts.get({
         artifact,
         ...(rev !== undefined ? { rev: Number(rev) } : {}),
         ...(evaluate ? { evaluate: true } : {}),
@@ -2046,7 +2066,7 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
         ...(o.limit !== undefined ? { limit: o.limit } : {}),
         ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
       });
-      return { json: r, lines: artifactGot(r) };
+      return { json: r, lines: artifactGot(r, placeOf(c)) };
     }),
   ],
   ["artifact create", command(["note"], artifactCreateCommand)],
@@ -2747,7 +2767,7 @@ export async function run(
   const client = async () => {
     if (found === COMMANDS.get("setup") && (profile === undefined || profile === "local")) {
       const credential = await resolveCredential({ home: o.home, env });
-      return createClient({ socketPath: socketOf(o), token: credential.token });
+      return localClient(o, credential.token);
     }
     // A server profile's failures are the server's from here on, its sign-in's renewal included.
     remote = (await serverOf(o)) !== undefined;
@@ -2756,7 +2776,7 @@ export async function run(
       env,
       ...(profile !== undefined ? { profile } : {}),
     });
-    if (c.server === undefined) return createClient({ socketPath: socketOf(o), token: c.token });
+    if (c.server === undefined) return localClient(o, c.token);
     const renew = async (rejected: string) =>
       await resolveProfileCredential({ home: o.home, env, profile: c.profile, rejected });
     return createClient({

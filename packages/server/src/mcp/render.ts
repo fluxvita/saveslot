@@ -911,6 +911,11 @@ export interface RenderFor {
   readonly delete?: boolean;
   /** It has `saveslot.artifact` (`artifact_get` is among its tools); unknown when not given. */
   readonly artifact?: boolean;
+  /**
+   * The local service serves it: an Artifact has no `link` there, and its place to open it is
+   * `saveslot open /artifacts/{id}` (13-web-viewer/01-origins §2).
+   */
+  readonly local?: boolean;
 }
 
 /**
@@ -3357,27 +3362,34 @@ function revTokenOf(x: unknown): Part[] {
 
 /**
  * An Artifact's line (05 §6 `artifact_list`): its ID, title (inside the boundary), slot, revision
- * with its token, health and link. A summary without text (`ArtifactRef`, a replay's) has only
- * its ID, revision and token.
+ * with its token, health and link; with no link in local mode (`open`), `saveslot open
+ * /artifacts/{id}` in its place (13-web-viewer/01-origins §2). A summary without text
+ * (`ArtifactRef`, a replay's) has only its ID, revision and token.
  */
-function artifactLine(x: unknown): Line {
+function artifactLine(x: unknown, open = false): Line {
   const a = obj(x);
   need(typeof a["id"] === "string");
   const head = t`${idOf(a["id"])}`;
   const rev = t`revision ${count(a["rev"])} (token ${revTokenOf(a["rev_token"])})`;
   if (a["title"] === undefined) return t`${head} · ${rev}`;
-  return t`${head} ${untrusted(String(a["title"]))} · slot ${idOf(a["slot"])} · ${rev} · ${codeIn(a["health"], HEALTH)}${a["link"] !== undefined ? t` · ${untrusted(String(a["link"]))}` : []}`;
+  const where =
+    a["link"] !== undefined
+      ? t` · ${untrusted(String(a["link"]))}`
+      : open
+        ? t` · saveslot open /artifacts/${idOf(a["id"])}`
+        : [];
+  return t`${head} ${untrusted(String(a["title"]))} · slot ${idOf(a["slot"])} · ${rev} · ${codeIn(a["health"], HEALTH)}${where}`;
 }
 
 /** The Artifacts (05 §6 `artifact_list`): one a line, then the next page. */
-function artifactList(r: R): Line[] {
+function artifactList(r: R, _now: Date, who?: RenderFor): Line[] {
   need(Array.isArray(r["artifacts"]));
   const list = arr(r["artifacts"]);
   if (list.length === 0 && r["next_cursor"] === undefined) return [t`No Artifacts.`];
   const next = str(r["next_cursor"]);
   return [
     list.length === 1 ? t`1 Artifact` : t`${num(list.length)} Artifacts`,
-    ...list.map(artifactLine),
+    ...list.map((a) => artifactLine(a, who?.local === true)),
     ...(next !== undefined ? [t`Next page: cursor=${as(next, cursorHandle)}`] : []),
   ];
 }
@@ -3487,9 +3499,12 @@ function queryOutcome(name: string, x: unknown): Line[] {
  * written in one boundary; with `check`, its health and problems; with an evaluation, each query
  * as record_sql gives it.
  */
-function artifactGet(r: R): Line[] {
+function artifactGet(r: R, _now: Date, who?: RenderFor): Line[] {
   need(isObj(r["artifact"]) && isObj(r["spec"]) && Array.isArray(r["revisions"]));
-  const out: Line[] = [artifactLine(r["artifact"]), t`Revisions, newest first:`];
+  const out: Line[] = [
+    artifactLine(r["artifact"], who?.local === true),
+    t`Revisions, newest first:`,
+  ];
   for (const v of arr(r["revisions"]).map(obj)) {
     out.push(
       t`  revision ${count(v["rev"])} (token ${revTokenOf(v["rev_token"])}) · ${timeOf(v["at"])} · by ${actorOf(v["actor"])}${v["note"] !== undefined ? t` · ${untrusted(String(v["note"]))}` : []}`,
@@ -3548,7 +3563,7 @@ const PROBLEM_CODES: ReadonlySet<string> = new Set<string>([
  * The receipt of artifact_create and artifact_update (05 §6): the result, the revision and its
  * token (the next change's base_rev), and the link; then the warnings.
  */
-function artifactWrite(r: R, now: Date): Line[] {
+function artifactWrite(r: R, now: Date, who?: RenderFor): Line[] {
   need(isObj(r["artifact"]));
   const a = obj(r["artifact"]);
   const out: Line[] = [];
@@ -3557,7 +3572,7 @@ function artifactWrite(r: R, now: Date): Line[] {
   }
   out.push(
     t`Saved, revision ${count(r["rev"])} (revision token ${revTokenOf(a["rev_token"])}; the next change's base_rev)`,
-    artifactLine(a),
+    artifactLine(a, who?.local === true),
     ...remindersOf(r, now),
   );
   return out;
