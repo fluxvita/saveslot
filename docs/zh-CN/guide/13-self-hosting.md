@@ -68,7 +68,7 @@ SELECT pg_reload_conf();
 | `SAVESLOT_LISTEN` | 监听地址，缺省 `127.0.0.1:8080` | `0.0.0.0:8080`（容器里） |
 | `SAVESLOT_TRUSTED_PROXIES` | 你的反向代理的地址或网段，逗号分隔 | `127.0.0.1`；`10.0.8.0/24` |
 | `SAVESLOT_ALLOWED_ORIGINS` | 可以在浏览器里直接调用 HTTP 接口的网页来源，逗号分隔；缺省为空，不允许任何网页跨源调用（`/mcp` 始终不允许） | `https://console.example.com` |
-| `SAVESLOT_SETUP_URL` | 可选：你写给用户的接入说明页。设了，只拿到 MCP 地址的 Agent 能从 OAuth 元数据里找到它 | `https://saveslot.example.com/setup` |
+| `SAVESLOT_SETUP_URL` | 可选：你写给用户的接入说明页。设了，只拿到 MCP 地址的 Agent 能从 OAuth 元数据里找到它，靠猜路径摸到 HTTP 接口的 Agent 能从 401 和「没有这个路由」的报错里看到它 | `https://saveslot.example.com/setup` |
 | `SAVESLOT_HSTS` | 可选：让浏览器之后只用 https 访问你的域名。写 `max-age=<秒>`，要的话加 `includeSubDomains`。设了以后每个应答都带 `Strict-Transport-Security`，没设就不发；只在整个域名都走 https 时才设（规格 06 §4.1） | `max-age=31536000; includeSubDomains` |
 | `SAVESLOT_KNOWN_APPS` | 可选：一个 JSON 文件，按名称、图标和主机列出应用。请求来自名单上某个应用的主机时，授权页显示名单上的名称和图标，不用应用自报的名称；每项还可以写运营这个应用的公司全称和按语言写的告知（拿到哪些数据、做什么用、怎么撤回，可带一个 `https` 隐私政策链接），一并显示在授权页上（格式见规格 06 §4.1） | `/etc/saveslot/known-apps.json` |
 

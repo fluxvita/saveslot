@@ -552,7 +552,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 | code | 文本里的下一步 |
 |---|---|
-| `invalid_argument` | 指出哪个参数，附正确示例 / 候选。缺参数或参数格式不对（`missing`、`malformed`）而服务没给示例时，附这个工具一次完整、能用的调用，取工具示例里带这个参数的那个，没有就取第一个带参数的；`dc_` 句柄（`confirm`）不附，它不论是哪种情形都答得一样（契约第 15 节）。事件类表传了 `valid_at`："runs 是事件类表，没有生效区间；查 2026-11-03 当天请用 valid_from: "2026-11-03"、valid_to: "2026-11-04"，或 where: [{field: "date", op: "=", value: "2026-11-03"}]"。宽限期内对受删除影响的行做决定（`pending_deletion_target`）："这一行受一项仍待执行的删除影响（pi_…，2026-11-22 10:00 到期）：等它执行之后再处理"；几项删除时逐个点名，到期写最晚的那个；〔P3 起〕接着写"撤回它（pending_resolve pi_… cancel，需要 saveslot.delete）会把它删掉的东西放回来：只有用户要求时才做"，几项时逐个写出调用；不建议重试。多候选没指定（`candidate_required`）：按 `candidate_choices` 列出候选的下标与写入，如"候选 0（#58，MacBook · Claude Code）/ 候选 1（#61，MacBook · Codex）"。按来源键写入的几种：`insert_with_external_key`："meals 声明了来源键，按来源键写入请用 record_upsert"；`duplicate_external_key`："第 2、9 个 op 的来源键相同，请去掉重复的一条再提交"；`external_key_in_use`："这个来源键已由 r_… 占着；要把它转到这一行，先撤销 r_…"（冻结时写"这个来源键有一项可撤回的删除（pi_…），删除了结之前不能转移"）；`external_key_not_transferable`："这个来源键是 r_… 补键得来的，不能再转"；`external_key_transferred`："这一行的来源键已转给 r_…，不能再恢复它"。前提的几种指出是第几个 op 的第几条前提：`premise_self`："前提不能指向这个 op 自己的目标"；`premise_historical_ver`："h41.0 是历史版本，请用 record_read 读到当前的 ver"；`cross_slot`："前提只能指向同一 slot 的表"；`premises_with_external_key` / `premises_with_revert` / `premises_with_revoke`："这种 op 不能带 premises" |
+| `invalid_argument` | 指出哪个参数，附正确示例 / 候选。缺参数或参数格式不对（`missing`、`malformed`）而服务没给示例时，附这个工具一次完整、能用的调用，取工具示例里带这个参数的那个，没有就取第一个带参数的；`dc_` 句柄（`confirm`）不附，它不论是哪种情形都答得一样（契约第 15 节）。证据段（`evidence`、`op_evidence`）带了 MCP 上这一类段不收的键（`level` 也算，第 2 节）：写出这一类段在这里收哪些键，"A user_message segment takes: kind, text, stated_at."；`stated_at` 格式不对："stated_at is a moment with its seconds and offset, as 2026-12-16T09:00:00+08:00."。事件类表传了 `valid_at`："runs 是事件类表，没有生效区间；查 2026-11-03 当天请用 valid_from: "2026-11-03"、valid_to: "2026-11-04"，或 where: [{field: "date", op: "=", value: "2026-11-03"}]"。宽限期内对受删除影响的行做决定（`pending_deletion_target`）："这一行受一项仍待执行的删除影响（pi_…，2026-11-22 10:00 到期）：等它执行之后再处理"；几项删除时逐个点名，到期写最晚的那个；〔P3 起〕接着写"撤回它（pending_resolve pi_… cancel，需要 saveslot.delete）会把它删掉的东西放回来：只有用户要求时才做"，几项时逐个写出调用；不建议重试。多候选没指定（`candidate_required`）：按 `candidate_choices` 列出候选的下标与写入，如"候选 0（#58，MacBook · Claude Code）/ 候选 1（#61，MacBook · Codex）"。按来源键写入的几种：`insert_with_external_key`："meals 声明了来源键，按来源键写入请用 record_upsert"；`duplicate_external_key`："第 2、9 个 op 的来源键相同，请去掉重复的一条再提交"；`external_key_in_use`："这个来源键已由 r_… 占着；要把它转到这一行，先撤销 r_…"（冻结时写"这个来源键有一项可撤回的删除（pi_…），删除了结之前不能转移"）；`external_key_not_transferable`："这个来源键是 r_… 补键得来的，不能再转"；`external_key_transferred`："这一行的来源键已转给 r_…，不能再恢复它"。前提的几种指出是第几个 op 的第几条前提：`premise_self`："前提不能指向这个 op 自己的目标"；`premise_historical_ver`："h41.0 是历史版本，请用 record_read 读到当前的 ver"；`cross_slot`："前提只能指向同一 slot 的表"；`premises_with_external_key` / `premises_with_revert` / `premises_with_revoke`："这种 op 不能带 premises" |
 | `unknown_table` / `unknown_field` | 列出最接近的名字（`nearest`，最多 3 个）；建议 `slot_list`。最接近的名字只从本次调用可见的名字里取：凭证范围外的 slot、表与字段，与不存在的一样，永远不出现在报错里。顺序照契约第 11 节：别名与请求里的名字折叠后相同的对象，它的名字排在最前，其余按折叠后的编辑距离（"价钱 不是字段名；amount 的别名里有它，请写 amount"）；文本里写的是名字，不回显别名 |
 | `not_found` | 被宽限期内的删除去掉的："该行已被删除（pi_…，可撤回）"，不回显内容；`slot`："没有名为 sleep 的 slot；有哪些 slot 用 slot_list 查看"；前提的目标找不到时指出是第几个 op 的第几条前提；其余建议用 `record_read` 重新定位。凭证范围外的 ID 与 slot 和不存在的报同一句话 |
 | `revoked` | "这一行已在 #63 撤销；要恢复它，用 record_undo，undo: 63" |
@@ -603,7 +603,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `slot_create` | 开始记录一类新事情 | Start keeping records of a new kind of thing |
 | `slot_change` | 调整用户一类记录的结构 | Change how one kind of this user's records is structured |
 | `deletion_apply` | 预览之后删除用户的原话 | Delete what this user said, after a preview |
-| `channel_list` | 查看用户接入了哪些数据来源 | See the data sources this user has connected |
+| `channel_list` | 查看可连接和已连接的数据来源 | Discover connectable data sources and list connected sources |
 | `channel_tables` | 查看一个数据来源能提供哪些表 | See the tables a connected data source offers |
 
 每个工具都显式给出 `readOnlyHint`、`destructiveHint`、`openWorldHint` 三个值，读工具的 `destructiveHint: false` 也写出来：有的宿主要求每个值都显式。注解照 MCP 的定义填：`destructiveHint: false` 的意思是只做增量的修改，所以会覆盖、更正、撤销或回退当前值的工具一律标 true；saveslot 保留的历史与回退是另一层保护，不靠这个注解表达。注解只是给宿主的提示，不是征得用户同意的开关：什么时候先问用户由 `Effect:` 与 `Precondition:`（第 9 节）和 `instructions` 的规则约束。
@@ -720,7 +720,7 @@ Returns: <要点>
 | `slot_create` | 用户想开始记录一类现有 slot 都不合适的事情时。Not for：给已有的 slot 加表 → `slot_change` | no-confirm；Precondition：用户看过表、字段与单位并同意，或自己挑了模板并在挑的地方看到了它的表，或明说要一个空 slot；Agent 拟的草稿、它自己挑的或推断出的模板、用户只说了名字的模板都不算（4.3「例外」） | 只有范围为全部 slot 的连接能新建；写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot；带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`；返回编译后的各表与 schema 版本，〔有 `record_write`〕写入时带上这个 `sv` |
 | `slot_change` | 新增表或字段、改名、改说明或别名、删表或删字段。Not for：一类新事情 → `slot_create` | no-confirm-or-waits；Precondition：用户看过这次改动并同意 | 交 `slot_definition` 给出的文档，ID 与 `base_version` 原样保留；表还没写过数据时，可以在文档里直接改它的时间类型、键与引用；改一个 slot 要它的每张表都在范围内；等确认的改动作为 `schema_change` 事项，用 `pending_resolve` 确认或拒绝；返回逐项改动，已生效还是在等确认，以及新的 schema 版本；〔P4 起〕每项改动的类别与影响预览，新提交的草稿取代尚未确认的旧草稿 |
 | `deletion_apply` | 执行用户在 `deletion_preview` 里看过的那次删除。Not for：一条记录不再算数 → `record_write` 的 `revoke` | for-good；Precondition：用户看过预览并同意 | 删除去掉这些原话和由它们得出的一切值，其余记录按剩下的来源重算；预览与回执列出仍保留、但不再支撑任何数据的源数据，要一并忘掉就把它们也列入删除；回执给出 24 小时内的撤回方法 |
-| `channel_list` | 用户问接入了哪些数据来源时。Not for：一个来源的表 → `channel_tables` | read | 每个通道连上没有、最近一次同步与是否失败、没连上的去哪里连；不读任何记录 |
+| `channel_list` | 查找可连接的数据来源，或查看哪些已经连接。Not for：一个来源的表 → `channel_tables` | read | 返回连接状态，以及可用时的最近同步时间和失败状态；未连接的来源有连接链接时返回 `connect_at`。只读取来源信息 |
 | `channel_tables` | 要找一张表加成外部只读表的 `target` 时。Not for：读外部只读表的行 → `record_read` | read | 字段、时间字段、结构版本、`target`、已经指向它的外部只读表（通道的结构比它们新时标出）；〔有 `slot_change`〕每张表带现成的 `target` 与 `link`：一份 `slot_change`、每张表一项，就把整个通道加进一个 slot |
 
 **两道闸要保持比别的句子重**：新建 slot、自动生效的改动与删除，生效之后没有确认这一步，或撤不回。`instructions` 的 R3 是收到 `instructions` 的宿主上的闸；这三个工具描述里的 `Precondition:` 是不交出 `instructions` 的宿主上的闸（对照配置下 5c、5e 把它换成只写事实时多数运行提前提交，保留行为要求时没有，10-evals 第 15.2 节）。改措辞时两处都不能删、不能弱化；`Precondition:` 不换成只陈述事实。他明说要的空 slot 与他自己选了并看到了表的模板，同意已经在他的话或他的选择里，这两处闸都不再另问，其余照旧。
@@ -885,6 +885,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 ## 13. 基本约定
 
 - 基础路径 `/v1`；请求体与回执是契约的 JSON 形状（contract-types），报错是 `{error}` 对象加状态码。`Content-Type: application/json`。请求体的字节是 UTF-8：不是良构 UTF-8 的请求体（出现绝不会是 UTF-8 的字节、序列被截断、过长编码）报 `invalid_argument`（`malformed`，`param` 为空），绝不把这些字节替换成 U+FFFD 再读，这样存下的东西（比如 Spec 的原文）就是发来的那份；与下面两个文本请求头的做法相同。
+- **请求体的对象与数组至多嵌套 64 层**，请求体本身算第一层：更深的报 `invalid_argument`（`malformed`，`param` 为空），写明上限，在解析、处理之前就拒绝。发往 MCP 端点的请求同样如此，答复是 JSON-RPC 的错误（-32600），与不是 JSON 的请求体同一类（第 3 节）。这个上限远高于任何操作要用的深度，为的是不让请求体嵌套得深到一读就成了内部错误。`/v1` 与 MCP 端点的请求体只在凭证通过认证之后才读，没有凭证的请求不会走到这一步。客户端注册不要凭证、收 JSON，但它的请求体至多 4 KiB，深度远到不了会出错的地步；其余授权端点收的是表单。
 - **典型调用方是没有 Agent 的程序**：脚本，以及连接器——定时把某个外部系统的数据搬进 saveslot 的程序。连接器不是 saveslot 的一部分，以一个连接实例的身份经这里写入，受 scope 与 slot 范围约束（positioning「saveslot 管什么，不管什么」）；反复同步同一批记录时按来源键写入（contract 5.1）。
 - **请求头**：
 
@@ -952,6 +953,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 
 - `sql_timeout` 用 422：查询本身代价过高，附缩小条件的提示；不用 408（那是客户端发送超时）。
 - **401 的 `WWW-Authenticate`**：`Bearer resource_metadata="<对外地址>/.well-known/oauth-protected-resource"`；令牌无效或过期时另带 `error="invalid_token"`。远程 MCP 的客户端凭它发现授权服务器（RFC 9728）。本机模式（unix socket、本地令牌）同样返回 401 与 `unauthenticated`，不带 `resource_metadata`。
+- **HTTP 接口报错里的接入说明页**：服务器模式配置了接入说明页（`SAVESLOT_SETUP_URL`，06-cli §4.1）时，HTTP 接口的 401 和请求不存在的路由（404 `not_found`，reason `route`）的 `message` 末尾加上「; to connect an agent, read <接入说明页>」，让靠猜路径摸到接口的 Agent 找到正路；code 与 reason 不变。`/mcp` 不变：它的客户端顺着 `resource_metadata` 走。
 - `/mcp` 端点的 401 / 403 同上，只是 401 的 `resource_metadata` 指向 MCP 端点自己的那份：`<对外地址>/.well-known/oauth-protected-resource/mcp`，其中 `resource` 是 `<对外地址>/mcp`。RFC 9728 要求客户端核对元数据的 `resource` 与它访问的地址一致，有的客户端连路径一起比，只给根路径那份时这类客户端不接着授权；服务暂时不可用（启动中、停止中、连接已满）时 `/mcp` 同样回 503 与 `Retry-After`，响应体是契约错误；除此之外 MCP 的错误都在工具结果里（第 3 节）。
 - **`Retry-After`**：错误带 `retry_after` 时（`rate_limited` 总带，`unavailable` 可重试时带），响应头 `Retry-After` 是同一个整秒数。按租户的限流见 architecture §5「限流与配额」。
 - **`X-Request-Id`**（服务器模式）：每个应答都带这次请求的 ID；请求来自可信代理、自带一个合规的 `X-Request-Id` 时就是它，否则由服务生成；代理原样转发客户端带来的这个头时，它是客户端填的值，只能当参考。只用于对日志（[`02-architecture.md`](02-architecture.md) §9「服务日志」），不用于幂等。

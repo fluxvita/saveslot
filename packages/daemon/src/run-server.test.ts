@@ -910,6 +910,68 @@ describe("runServer: no trusted proxy", () => {
   );
 });
 
+// SAVESLOT_SETUP_URL reaches the HTTP API's messages (05-surfaces §14): the 401 and the 404 of a
+// request to no route under /v1/ name the setup page; /mcp's 401 does not.
+describe("runServer: the setup page in the HTTP API's messages", () => {
+  it(
+    "the 401 and a /v1/ route 404 end with the setup page; /mcp's 401 is unchanged",
+    async () => {
+      const SETUP = "https://docs.example/connect";
+      const hint = `; to connect an agent, read ${SETUP}`;
+      const c = await controlDb();
+      const t = tenants();
+      const cfg = config({ setupUrl: SETUP });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+        control: c.cp as ServerControlPlane,
+        backend: t.backend,
+        name: "rio",
+        password: "correct horse battery",
+        cell: CELL,
+        cells: new Set([CELL]),
+        now: NOW,
+      });
+      const session = await sessionFor(c.store, user);
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: t.backend,
+        now: () => NOW,
+      });
+      try {
+        const unauthenticated = await send(s, { path: "/v1/slots" });
+        expect(unauthenticated.status).toBe(401);
+        expect(JSON.parse(unauthenticated.body).error).toMatchObject({
+          code: "unauthenticated",
+          message: `the credential is not good${hint}`,
+        });
+        const noRoute = await send(s, {
+          path: "/v1/slots/nutrition/tables/meals/rows",
+          headers: { authorization: `Bearer ${session}` },
+        });
+        expect(noRoute.status).toBe(404);
+        expect(JSON.parse(noRoute.body).error).toEqual({
+          code: "not_found",
+          message: `no such route${hint}`,
+          reason: "route",
+        });
+        const mcp = await send(s, {
+          method: "POST",
+          path: "/mcp",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+        });
+        expect(mcp.status).toBe(401);
+        expect(mcp.body).not.toContain(SETUP);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+});
+
 describe("runServer: a trusted proxy range", () => {
   it(
     "a connection inside the range is a trusted proxy: X-Forwarded-For's address is the source",

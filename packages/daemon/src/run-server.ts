@@ -910,6 +910,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         ...(linked !== undefined ? { linked } : {}),
       }),
       resourceMetadata: `${config.publicUrl}/.well-known/oauth-protected-resource`,
+      ...(config.setupUrl !== undefined ? { setupUrl: config.setupUrl } : {}),
       ...(callRecords !== undefined ? { callRecords } : {}),
       ...(config.rateLimit !== undefined
         ? {
