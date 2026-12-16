@@ -51,7 +51,7 @@ const TABLES = {
 } as const;
 
 const NOT_ALONE =
-  "another saveslot server runs on this control database, or another saveslot server start was starting at the same moment.";
+  "another saveslot server runs on this control database, one is still stopping (it lets go of the server lock only once it has exited, after SAVESLOT_SHUTDOWN_DRAIN and its closing: wait for it to exit, then start), or another saveslot server start was starting at the same moment.";
 
 /**
  * The residue clean-up not done, in one line (`saveslot status`, `saveslot doctor`): from which

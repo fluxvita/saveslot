@@ -3653,6 +3653,34 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
     );
 
     it(
+      "a server still stopping holds the lock until it exits: a start with other settings meanwhile is refused, and after it starts (#1039)",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        // A drain long enough to start another while it lasts.
+        const a = await processOn(c, { ...cfg, shutdown: { drainSeconds: 3, timeoutSeconds: 30 } });
+        const stopping = a.close();
+        const changed = { ...cfg, publicUrl: "https://elsewhere.example" };
+        try {
+          await expect(processOn(c, changed, { sharedWaitMs: 0 })).rejects.toBeInstanceOf(
+            ServerConfigRefused,
+          );
+        } finally {
+          await stopping;
+        }
+        // Exited: the lock let go, the new settings are recorded, and it serves.
+        const b = await processOn(c, changed);
+        try {
+          expect((await send(b, { path: "/ready" })).status).toBe(200);
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
       "a start stopped inside a step of the control database's upgrade leaves it at the step before; the next start upgrades it and serves",
       async () => {
         const c = await controlDb();
