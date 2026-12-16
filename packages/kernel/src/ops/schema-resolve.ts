@@ -79,7 +79,7 @@ import {
   WriteError,
   type WriteInput,
 } from "../write/index.ts";
-import { readSlots } from "../write/reads.ts";
+import { readSlots, schemaItemDestructive } from "../write/reads.ts";
 import { randomCrockford } from "./ids.ts";
 import { brokenBy } from "./schema-change.ts";
 import { draftPath, tightenedWithout } from "./schema-checks.ts";
@@ -450,13 +450,14 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
       reason: "malformed",
       param: "decision",
     });
-  // `user_session_only` holding a schema change's `confirm` in the slot's policy now: a user
-  // session's only, whoever proposed it; `reject` stays anyone's (decision record
-  // schema-change-confirm-by-user-session.md §3).
+  // `user_session_only` holding a schema change's `confirm` in the slot's policy now: a
+  // destructive one is a user session's only, whoever proposed it; one that only adds stays the
+  // caller's, and `reject` anyone's (decision record schema-change-confirm-by-user-session.md §3).
   if (
     req.decision === "confirm" &&
     isId("connection", actor) &&
-    (await readSlots(tx)).some((s) => s.slot === item.slot && s.schemaConfirmsByUser)
+    (await readSlots(tx)).some((s) => s.slot === item.slot && s.schemaConfirmsByUser) &&
+    (await schemaItemDestructive(tx, item.id))
   ) {
     throw new WriteError(
       "insufficient_scope",

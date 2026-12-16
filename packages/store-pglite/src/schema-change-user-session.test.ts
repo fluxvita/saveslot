@@ -253,6 +253,48 @@ describe("a schema change under user_session_only", () => {
   );
 
   it(
+    "a change that only adds, awaiting confirmation, stays the connection's to confirm: not destructive",
+    async () => {
+      // Adding an optional field waits once add_optional_field is out of auto_apply.
+      const all = ((await policyGet(s.store, ctx(), { slot: "ledger" })) as Any).auto_apply;
+      await set({
+        user_session_only: ONLY,
+        auto_apply: all.filter((c: string) => c !== "add_optional_field"),
+      });
+      const now = ((await catalog(s.store, ctx(A), { level: "schema", slot: "ledger" })) as Any)
+        .document;
+      const d = (await schemaDraft(s.store, ctx(A), {
+        document: {
+          ...now,
+          tables: now.tables.map((t: Any) =>
+            t.name !== "notes"
+              ? t
+              : { ...t, fields: [...t.fields, { name: "c", type: "text", description: "more" }] },
+          ),
+        },
+      })) as Any;
+      expect(d.outcome).toBe("pending");
+      expect(d.changes.every((c: Any) => c.destructive === false)).toBe(true);
+      expect(d.item).not.toHaveProperty("user_session_only");
+      const detail = (await pending(s.store, ctx(A), { id: d.item.id })) as Any;
+      expect(detail).not.toHaveProperty("user_session_only");
+      expect(detail.decisions).toEqual(["confirm", "reject"]);
+      await confirm(d.item, A);
+      expect(
+        (
+          (await catalog(s.store, ctx(), { level: "schema", slot: "ledger" })) as Any
+        ).document.tables
+          .find((t: Any) => t.name === "notes")
+          .fields.map((f: Any) => f.name),
+      ).toEqual(["b", "c"]);
+      // A drop in the same slot still waits for the user's session.
+      const drop = await dropOther(A);
+      expect(await thrown(() => confirm(drop, A))).toMatchObject({ code: "insufficient_scope" });
+    },
+    T,
+  );
+
+  it(
     "a connection may reject it",
     async () => {
       await set({ user_session_only: ONLY });

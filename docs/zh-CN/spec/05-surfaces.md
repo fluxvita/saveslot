@@ -509,7 +509,7 @@ budgets 推广 变更：2026-11-02 起改为 3000 CNY（一直延续）会覆盖
 - `reject` Agent 自己能做，别的写入方的值照旧保留。
 成因 `other_writer` 的说法是"会去掉别的写入方写下的值"。影响里没有别的写入方的条目（撤回的是另一个写入方的一次撤回，它写回的只是登记）时，不写"此刻读到的值都不变"，照成因写这一句。冲突事项、已标记事项的 `user_session_only` 列出某个处理方式时（采纳、回到合并基、撤销会去掉别的写入方的值），详情里那个处理方式旁写明它只能由用户本人做，其余处理方式照常。
 
-**slot 策略留给用户的结构改动**：slot 策略的 `user_session_only` 含 `schema_change` 事项的 `confirm` 时（contract 第 6 节），草稿进待确认时的 `slot_create` 回执与这个事项的详情带 `user_session_only`（含 `confirm`），服务器模式下带 `confirm_url`，照上面写，有两处不同：原因写成"这个 slot 的策略把结构改动留给用户"；告诉用户的是上面列出的改动，不是谁的值。`reject` Agent 自己照样能做。
+**slot 策略留给用户的结构改动**：slot 策略的 `user_session_only` 含 `schema_change` 事项的 `confirm` 时（contract 第 6 节），破坏性的草稿进待确认时的 `slot_create` 回执与这个事项的详情带 `user_session_only`（含 `confirm`），服务器模式下带 `confirm_url`，照上面写，有两处不同：原因写成"这个 slot 的策略把破坏性的结构改动留给用户"；告诉用户的是上面列出的改动，不是谁的值。`reject` Agent 自己照样能做。
 
 其余要点：
 

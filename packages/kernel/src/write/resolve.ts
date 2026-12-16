@@ -92,6 +92,7 @@ import {
   readUnderAnotherTask,
   restoreCount,
   type SlotRow,
+  schemaItemDestructive,
   visibleSlotRows,
 } from "./reads.ts";
 import type { PendingRef } from "./receipt.ts";
@@ -1140,11 +1141,13 @@ export async function usersOnlyDecisions(
 ): Promise<UsersOnly> {
   const none: UsersOnly = { only: [], notCaller: [] };
   const item = await itemRow(tx, id);
-  // A schema change under `user_session_only` in the slot's policy now: its `confirm`, for every
-  // viewer (decision record schema-change-confirm-by-user-session.md §3).
+  // A destructive schema change under `user_session_only` in the slot's policy now: its `confirm`,
+  // for every viewer (decision record schema-change-confirm-by-user-session.md §3).
   if (item !== undefined && item.state === "open" && item.type === "schema_change") {
     const policy = (await readSlots(tx)).find((s) => s.slot === item.slot);
-    return policy?.schemaConfirmsByUser === true ? { only: ["confirm"], notCaller: [] } : none;
+    return policy?.schemaConfirmsByUser === true && (await schemaItemDestructive(tx, item.id))
+      ? { only: ["confirm"], notCaller: [] }
+      : none;
   }
   if (item === undefined || item.state !== "open" || item.row === null || item.table === null)
     return none;

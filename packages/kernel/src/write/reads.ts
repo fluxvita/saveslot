@@ -110,6 +110,29 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
     }));
 }
 
+/**
+ * Whether the `schema_change` item `item` changes something destructively: a change of its draft
+ * has `destructive` (04-contract-types SchemaChange; dropping a table or a field, changing a type,
+ * tightening with data lost). What `user_session_only` leaves to the user (decision record
+ * schema-change-confirm-by-user-session.md §3): agents may add; dropping and changing are the
+ * user's.
+ */
+export async function schemaItemDestructive(tx: ReadTx, item: string): Promise<boolean> {
+  const r = await tx.query<{ changes: string | null }>(
+    `SELECT ch.body AS changes
+     FROM pending_items p
+     JOIN ${READABLE_CONTENT} t ON t.path = 'target' AND t.body IS NOT NULL AND (t.body::jsonb ->> 'item') = p.id
+     JOIN log_events ie ON ie.seq = t.seq AND ie.type = 'item.created'
+     JOIN schema_versions v ON v.slot_id = p.slot_id AND v.draft_id = (t.body::jsonb ->> 'draft')
+     JOIN ${READABLE_CONTENT} ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
+     WHERE p.id = $1`,
+    [item],
+  );
+  const body = r.rows[0]?.changes;
+  if (body === undefined || body === null) return false;
+  return (JSON.parse(body) as { destructive?: unknown }[]).some((c) => c.destructive === true);
+}
+
 /** Whether a policy block's `user_session_only` holds a `schema_change` item's `confirm`. */
 export function schemaConfirmsByUser(policy: unknown): boolean {
   const only = (policy as { user_session_only?: unknown } | null)?.user_session_only;

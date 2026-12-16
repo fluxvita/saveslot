@@ -1811,7 +1811,7 @@ function stillYours(item: unknown, type: unknown): Part[] {
  */
 const whyInPerson = (type: unknown): Part[] =>
   type === "schema_change"
-    ? t`the slot's policy leaves schema changes to them`
+    ? t`the slot's policy leaves destructive schema changes to them`
     : t`it would remove values another writer wrote`;
 
 /**

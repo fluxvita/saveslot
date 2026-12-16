@@ -1589,7 +1589,7 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       ],
     ]);
     expect(r.out).toContain(
-      "a schema change awaiting confirmation: only the user can confirm it, in person",
+      "a destructive schema change awaiting confirmation: only the user can confirm it, in person",
     );
     // Already at apply (the server gives none): no change, nothing sent.
     const same = await cli(["policy", "set", "home", "--schema-changes", "apply", "--yes"]);

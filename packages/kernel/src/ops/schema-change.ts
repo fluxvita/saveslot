@@ -50,7 +50,7 @@ import {
 } from "../schema/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { normalizeValue, todayIn } from "../write/index.ts";
-import { readSlots } from "../write/reads.ts";
+import { readSlots, schemaItemDestructive } from "../write/reads.ts";
 import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
 import { tightenViolations } from "./schema-checks.ts";
@@ -222,9 +222,10 @@ async function receiptOf(
           item: {
             id: item.item,
             item_ver: itemVer(item.item, op, await restoreCount(tx)),
+            // Its detail's `user_session_only`: a destructive change under the slot's policy.
             ...((await readSlots(tx)).some(
               (s) => s.slot === compiled.slot && s.schemaConfirmsByUser,
-            )
+            ) && (await schemaItemDestructive(tx, item.item))
               ? { user_session_only: ["confirm"] as const }
               : {}),
           },
