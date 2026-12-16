@@ -87,6 +87,8 @@ const HTML_BLOCK =
  */
 const HTML_TAG_LINE =
   /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$/;
+/** A thematic break: it ends a paragraph, a list item and a block quote (CommonMark). */
+const THEMATIC = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 /** A list item's or a block quote's first line: text under it is in the item, not a paragraph. */
 const CONTAINER = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|^ {0,3}>/;
 const BLANK = /^[ \t]*$/;
@@ -121,8 +123,9 @@ const eolOf = (text: string): string => /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
 
 /**
  * The first `## saveslot` section among `lines`: its first line and the line after its last;
- * undefined when there is none. It ends at the next heading of level 1 or 2 (ATX, or setext: its text
- * line is where it ends) or the start of an HTML block. Headings inside fenced code blocks are not
+ * undefined when there is none. It ends at the next heading of level 1 or 2 (ATX, or setext: the
+ * first line of its paragraph is where it ends) or the start of an HTML block; a thematic break ends a
+ * paragraph, a list item and a block quote. This follows CommonMark approximately, not exactly. Headings inside fenced code blocks are not
  * headings; a fence never closed (which would run to the end of the file) is read as text, so a
  * section after it is still found.
  */
@@ -151,6 +154,8 @@ function scan(
   // does not interrupt.
   let para = false;
   let text = false;
+  // The paragraph's first line: a setext heading is the whole paragraph above its underline.
+  let paraFrom = 0;
   // Whether the lines are in a list item or a block quote: there, `---` under text is a rule.
   let container = false;
   let blankBefore = false;
@@ -177,12 +182,16 @@ function scan(
     const h = HEADING.exec(line);
     if (h !== null && (h[1]?.length ?? 0) <= 2)
       return { range: { start, end: k }, unclosed: undefined };
-    if (para && SETEXT.test(line)) return { range: { start, end: k - 1 }, unclosed: undefined };
+    if (para && SETEXT.test(line)) return { range: { start, end: paraFrom }, unclosed: undefined };
     if (HTML_BLOCK.test(line) || (!text && HTML_TAG_LINE.test(line)))
       return { range: { start, end: k }, unclosed: undefined };
     if (BLANK.test(line)) {
       para = text = false;
       blankBefore = true;
+      continue;
+    }
+    if (THEMATIC.test(line)) {
+      para = text = container = blankBefore = false;
       continue;
     }
     if (h !== null) container = false;
@@ -191,7 +200,9 @@ function scan(
     else if (container && blankBefore && !/^(?: {2,}|\t)/.test(line)) container = false;
     blankBefore = false;
     text = h === null;
+    const wasPara = para;
     para = text && !container && !/^ {4}/.test(line);
+    if (para && !wasPara) paraFrom = k;
   }
   return {
     range: start !== undefined ? { start, end: lines.length } : undefined,
@@ -259,15 +270,27 @@ export function placed(
 
 /**
  * The file's text without its `## saveslot` section. When the section is still the last thing in the
- * file, `lead` (the line ends `placed` added before it) goes too, so the file is as it was before the
- * section was added; nothing else outside the section changes.
+ * file and the line before it is still an empty line, `lead` (the line ends `placed` added before it)
+ * goes too, so the file is as it was before the section was added; nothing else outside it changes.
  */
 export function withoutSection(text: string, lead = ""): string {
   const at = located(text);
   if (at === undefined) return text;
   const head = text.slice(0, at.from);
-  const from = at.last && lead !== "" && head.endsWith(lead) ? at.from - lead.length : at.from;
+  const from =
+    at.last && lead !== "" && head.endsWith(lead) && emptyLineBefore(head)
+      ? at.from - lead.length
+      : at.from;
   return text.slice(0, from) + text.slice(at.to);
+}
+
+/**
+ * Whether the line before the section (`head` is the text before it) is an empty line: `lead` ends
+ * with the blank line `placed` added, and only while it is still there is `lead` taken away.
+ */
+function emptyLineBefore(head: string): boolean {
+  const body = head.slice(0, head.length - (head.endsWith("\r\n") ? 2 : 1));
+  return body === "" || body === "\uFEFF" || /[\r\n]$/.test(body);
 }
 
 export const hashOf = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -467,8 +490,9 @@ export async function applyHostFile(
     const record = await readRecord(home).catch(() => ({}) as Record<string, Written>);
     const old = plan.replaces !== undefined && !plan.replaces.own ? record[plan.path] : undefined;
     const next = placed(text ?? "", plan.section);
-    // Added at the end: what was added before it; replacing saveslot's own: what was added then.
-    const lead = plan.replaces === undefined ? next.lead : (old?.lead ?? "");
+    // Added at the end: what was added before it; replacing a section, what was added when saveslot
+    // first wrote it, even when the user changed it since (a removal checks the blank line is there).
+    const lead = plan.replaces === undefined ? next.lead : (record[plan.path]?.lead ?? "");
     const mine: Written = {
       sha256: hashOf(plan.section),
       text: plan.section,

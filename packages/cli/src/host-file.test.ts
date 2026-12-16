@@ -214,6 +214,86 @@ describe("the section in a file", () => {
       `${SECTION}\n\n\n\n# Top\n`,
     );
   });
+  it("the blank line added before it goes on removal only while it is there: the user's own line end is kept", () => {
+    for (const t of ["a\n", "a\r\n", "a\r"]) {
+      const p = placed(t, SECTION);
+      const eol = t.slice(1);
+      // The user deleted the blank line saveslot added: the line before the section is theirs.
+      const edited = p.text.replace(eol + eol, eol);
+      expect(withoutSection(edited, p.lead)).toBe(t);
+      expect(withoutSection(p.text, p.lead)).toBe(t);
+    }
+    // A file without a final newline: both added line ends go only while the blank line is there.
+    expect(withoutSection(`a\n${SECTION}\n`, "\n\n")).toBe("a\n");
+  });
+
+  it("a setext heading takes its whole paragraph: the section ends before the paragraph's first line", () => {
+    const text = "## saveslot\nold\n\nnote one\nnote two\n---\nmine\n";
+    expect(sectionOf(text)).toBe("## saveslot\nold");
+    expect(withSection(text, SECTION)).toBe(`${SECTION}\n\nnote one\nnote two\n---\nmine\n`);
+    expect(withoutSection(text)).toBe("note one\nnote two\n---\nmine\n");
+  });
+
+  it("a thematic break ends a paragraph, a list item and a quote", () => {
+    // After a rule, the list item is over: `Foo` and `---` are a heading that ends the section.
+    expect(sectionOf("## saveslot\n- a\n---\nFoo\n---\n")).toBe("## saveslot\n- a\n---");
+    expect(sectionOf("## saveslot\n> q\n***\nFoo\n===\n")).toBe("## saveslot\n> q\n***");
+    // A rule is not paragraph text: `---` or `===` under it is not an underline.
+    expect(sectionOf("## saveslot\nold\n\n***\n---\nmore\n")).toBe(
+      "## saveslot\nold\n\n***\n---\nmore",
+    );
+    expect(sectionOf("## saveslot\nold\n\n---\n===\nmore\n")).toBe(
+      "## saveslot\nold\n\n---\n===\nmore",
+    );
+    // A whole tag on its own line right after a rule starts an HTML block.
+    expect(sectionOf("## saveslot\nold\n***\n<span>\nmine\n")).toBe("## saveslot\nold\n***");
+  });
+
+  it("an autolink after a blank line or right under the heading, and indented code under text, stay in it", () => {
+    expect(sectionOf("## saveslot\n<https://example.com>\nmore\n")).toBe(
+      "## saveslot\n<https://example.com>\nmore",
+    );
+    expect(sectionOf("## saveslot\nold\n\n</https://example.com>\n")).toBe(
+      "## saveslot\nold\n\n</https://example.com>",
+    );
+    expect(sectionOf("## saveslot\nold\n\n<a/b>\n")).toBe("## saveslot\nold\n\n<a/b>");
+    // Indented code is not paragraph text: a line under it is not a setext underline.
+    expect(sectionOf("## saveslot\nold\n\n    code\n---\nmore\n")).toBe(
+      "## saveslot\nold\n\n    code\n---\nmore",
+    );
+  });
+});
+
+describe("the line ends added before it, in the record", () => {
+  it("kept when the user changed saveslot's section and it was rewritten: removal gives the file back", async () => {
+    const home = temp();
+    const path = join(temp(), "CLAUDE.md");
+    writeFileSync(path, "# Mine\n");
+    const first = await planHostFile(home, path, SECTION);
+    await applyHostFile(home, first as Extract<typeof first, { kind: "write" }>);
+    writeFileSync(path, readFileSync(path, "utf8").replace("Ask me first.", "Ask me twice."));
+    const again = await planHostFile(home, path, SECTION);
+    expect(again).toMatchObject({ kind: "write", replaces: { own: true } });
+    await applyHostFile(home, again as Extract<typeof again, { kind: "write" }>);
+    const removal = await planRemove(home, path);
+    expect(removal.kind).toBe("remove");
+    await applyRemove(home, removal as Extract<typeof removal, { kind: "remove" }>);
+    expect(readFileSync(path, "utf8")).toBe("# Mine\n");
+  });
+
+  it("a recorded lead that is not only line ends is ignored", async () => {
+    const home = temp();
+    const path = join(temp(), "CLAUDE.md");
+    writeFileSync(path, "# Mine\n");
+    const first = await planHostFile(home, path, SECTION);
+    await applyHostFile(home, first as Extract<typeof first, { kind: "write" }>);
+    const record = JSON.parse(readFileSync(recordPath(home), "utf8"));
+    record.files[path].lead = "Mine\n\n";
+    writeFileSync(recordPath(home), JSON.stringify(record));
+    const removal = await planRemove(home, path);
+    await applyRemove(home, removal as Extract<typeof removal, { kind: "remove" }>);
+    expect(readFileSync(path, "utf8")).toBe("# Mine\n\n");
+  });
 });
 
 describe("saveslot's own text", () => {
