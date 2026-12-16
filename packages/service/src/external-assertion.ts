@@ -10,7 +10,9 @@
 //   of the clock by more than `SKEW_S`;
 // - not a logout token: no header `typ` `logout+jwt`, no `events` claim;
 // - `sub` and `sid` strings of 1 to 128 characters, no control character; `name`, when there, the
-//   same;
+//   same; `source_address`, when there, a string that is a single bare IPv4 or IPv6 address
+//   (02-architecture §12 «The browser's source address»), kept in the form `normalizeAddress`
+//   writes;
 // - `purpose` the one this use takes (`authorize` for the login's return, `session` for the
 //   console's exchange), and for `authorize`, `nonce` the state of this login.
 //
@@ -29,6 +31,7 @@
 // not use up another's `jti`. Internal to the package: not exported from it.
 
 import { createPublicKey, type JsonWebKey, type KeyObject, verify } from "node:crypto";
+import { normalizeAddress } from "./request-source.ts";
 
 /** The longest assertion read at all. */
 export const ASSERTION_MAX = 8192;
@@ -58,6 +61,11 @@ export interface Assertion {
   /** When the platform issued it, in seconds since the epoch, by the platform's clock. */
   readonly iat: number;
   readonly name: string | undefined;
+  /**
+   * The browser's source address the platform signed in (`source_address`), normalized; new users
+   * are counted by it in place of the request's source. None when the assertion has none.
+   */
+  readonly source?: string;
 }
 
 /** A logout token's claims, verified: the account, and its one platform session when it names one. */
@@ -89,6 +97,8 @@ export type AssertionRefusal =
   | "jti"
   | "purpose"
   | "nonce"
+  /** A `source_address` that is not a single bare address. */
+  | "source_address"
   /** An assertion that is a logout token. */
   | "logout"
   /** A logout token without `typ` `logout+jwt`. */
@@ -222,6 +232,8 @@ export function verifyAssertion(
   if (!text(sub)) return refused("sub");
   const name = own(claims, "name");
   if (name !== undefined && !text(name)) return refused("name");
+  const source = sourceAddress(own(claims, "source_address"));
+  if (source === null) return refused("source_address");
   const jti = own(claims, "jti");
   if (!text(jti)) return refused("jti");
   // Required: what a login issues is found by its platform session when the platform signs out
@@ -236,7 +248,17 @@ export function verifyAssertion(
       return refused("nonce");
     }
   }
-  return { subject: sub, sid, jti, exp, iat, name };
+  return { subject: sub, sid, jti, exp, iat, name, ...(source === undefined ? {} : { source }) };
+}
+
+/**
+ * `source_address` normalized, undefined when there is none, null when it is not one single bare
+ * address: a string, no port, zone, range, brackets, list, or space around it.
+ */
+function sourceAddress(v: unknown): string | undefined | null {
+  if (v === undefined) return undefined;
+  if (typeof v !== "string" || v !== v.trim()) return null;
+  return normalizeAddress(v) ?? null;
 }
 
 /** The logout token's claims, or why it is refused (02-architecture §12 «退出令牌»). */
