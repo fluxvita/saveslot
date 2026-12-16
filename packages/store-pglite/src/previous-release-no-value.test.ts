@@ -15,7 +15,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { reconcileLog } from "@fluxvita/saveslot-kernel";
+import { reconcileLog, STORAGE_FORMAT_VERSION } from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import { PgliteBackend } from "./backend.ts";
 
@@ -168,7 +168,7 @@ describe.skipIf(previous === undefined)(
   "a local store the previous release wrote, a deletion restating an item as having no value",
   () => {
     it(
-      "opened by this build: format 6, the item's source rows with no value sources, the same as a replay",
+      "opened by this build: its format, the item's source rows with no value sources, the same as a replay",
       async () => {
         const root = mkdtempSync(join(tmpdir(), "saveslot-previous-no-value-"));
         roots.push(root);
@@ -184,7 +184,7 @@ describe.skipIf(previous === undefined)(
         expect(made.failed).toBeUndefined();
         expect(made.format).toBe("5");
 
-        // This build opens it: the step to format 6 runs.
+        // This build opens it: the steps up to its own format run, the one from 5 to 6 among them.
         const s = await new PgliteBackend().open({ kind: "pglite", dir });
         const scratch = await new PgliteBackend().open(
           { kind: "pglite", dir: join(root, "scratch") },
@@ -194,7 +194,7 @@ describe.skipIf(previous === undefined)(
           const format = await s.read((tx) =>
             tx.query<{ value: string }>("SELECT value FROM meta WHERE key = 'storage_format'"),
           );
-          expect(format.rows[0]?.value).toBe("6");
+          expect(format.rows[0]?.value).toBe(String(STORAGE_FORMAT_VERSION));
           // The write-back the deletion restated as having no value: its operation's source only.
           const rows = await s.read((tx) =>
             tx.query<{ n: number; source_kind: string; given_seq: unknown }>(
