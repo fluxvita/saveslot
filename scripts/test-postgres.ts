@@ -73,9 +73,11 @@ export const TESTED = [
   "packages/daemon/src/tenant-format-two-processes.test.ts",
   // A tenant's failed storage format upgrade backing off in the server, over HTTP.
   "packages/daemon/src/upgrade-backoff.test.ts",
-  // The previous release and this build on one control database and one cell (the previous
-  // release installed where SAVESLOT_TEST_PREVIOUS says; skipped without it, but in CI).
+  // A previous release and this build on one control database and one cell, and on a local store
+  // (each release installed where SAVESLOT_TEST_PREVIOUS_<major>_<minor> says; skipped without it,
+  // but in CI): 0.3, and 0.4.
   "packages/daemon/src/previous-release.test.ts",
+  "packages/daemon/src/previous-release-0.4.test.ts",
   // The storage format's samples of the server mode: pg_dump scripts, restored and read.
   "packages/daemon/src/format-sample-server.test.ts",
   // `saveslot server restore`: the restore flow on a server tenant, from the service and the command.
