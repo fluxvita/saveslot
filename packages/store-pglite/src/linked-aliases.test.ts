@@ -101,6 +101,19 @@ const exportedFormat = async (): Promise<number> => {
   });
   return (JSON.parse(lines[0] as string) as { event_format: number }).event_format;
 };
+/** The definition the last schema.compiled logged, as logged. */
+const lastCompiled = async (): Promise<Any> =>
+  JSON.parse(
+    (await s.store.read(
+      async (tx) =>
+        (
+          await tx.query<{ body: string }>(
+            `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'compiled'
+             WHERE e.type = 'schema.compiled' ORDER BY e.seq DESC LIMIT 1`,
+          )
+        ).rows[0]?.body,
+    )) as string,
+  );
 const draft = (document: unknown): Promise<Any> =>
   schemaDraft(s.store, ctx(), { document }, { linked: providers });
 
@@ -219,7 +232,32 @@ describe("a linked table's field aliases", () => {
       expect(back.changes.map((c: Any) => c.change)).toEqual(["change_aliases", "change_aliases"]);
       expect(await lastCompiledV()).toBe(3);
       expect((await fieldOf("start_at")).aliases).toBeUndefined();
+      // [] from the provider leaves no aliases key in the logged definition (0.4 refuses the key).
+      const logged = (await lastCompiled()).tables.find((x: Any) => x.name === "sleep");
+      for (const f of logged.fields) expect(Object.keys(f), f.name).not.toContain("aliases");
       await replaysAsLive(s.store, scratch, spare, { exportedAt: NOW() });
+    },
+    T,
+  );
+
+  it(
+    "refresh with only the structure version changed: re-pointed as before (change_link_target), the new version taken",
+    async () => {
+      await draft(doc("sleep"));
+      const now = async (): Promise<Any> =>
+        ((await catalog(s.store, ctx(), { level: "schema", slot: "health" })) as Any).document;
+      const d = structuredClone(await now());
+      const t = d.tables.find((x: Any) => x.name === "sleep");
+      t.link = { ...t.link, refresh: true };
+      answers.set("sleep", {
+        outcome: "resolved",
+        resolution: { ...SLEEP, structure_version: "2" },
+      });
+      const r = await draft(d);
+      expect(r.outcome).toBe("applied");
+      expect(r.changes.map((c: Any) => c.change)).toEqual(["change_link_target"]);
+      const logged = (await lastCompiled()).tables.find((x: Any) => x.name === "sleep");
+      expect(logged.link.structure_version).toBe("2");
     },
     T,
   );

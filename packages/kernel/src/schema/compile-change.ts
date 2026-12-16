@@ -1793,8 +1793,9 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       asIs();
       continue;
     }
-    // Resolved again with only its fields' aliases or descriptions changed, and the structure
-    // version with them (07 «Changes to linked tables»; decision linked-field-aliases §4.2): each
+    // Resolved again with only some fields' aliases or descriptions changed (at least one), and the
+    // structure version with them; an answer differing in the structure version alone is re-pointed
+    // below, as before (07 «Changes to linked tables»; decision linked-field-aliases §4.2): each
     // such field a `change_aliases` or `change_description` in the `description` class, no rule
     // compiled again, the link not re-pointed.
     if (!moved && r0 !== undefined) {
@@ -1811,7 +1812,17 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           }),
         };
       };
-      if (sameJson(read(textOnly), read(c))) {
+      /** A field whose aliases or description the answer changes; none: only the structure version moved. */
+      const textOf = (f: CompiledLinkedTable["fields"][number]) =>
+        textOnly.fields.find((x) => x.id === f.id) as (typeof c.fields)[number];
+      // Checked only once all else is the same, so that every field is in both.
+      const anyText = () =>
+        c.fields.some(
+          (f) =>
+            !same(aliasesOf(textOf(f).aliases), aliasesOf(f.aliases)) ||
+            textOf(f).description !== f.description,
+        );
+      if (sameJson(read(textOnly), read(c)) && anyText()) {
         for (const f of c.fields) {
           const g = textOnly.fields.find((x) => x.id === f.id) as (typeof c.fields)[number];
           const fid: ChangeTarget = { table: c.id as TableId, field: f.id };
