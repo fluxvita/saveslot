@@ -765,26 +765,29 @@ class Replay {
     seen: number,
     cur: number,
     exempt = false,
-  ): { op: number; changed: IvSet }[] {
-    const ops = [
-      ...new Set(
-        this.items
-          .filter(
-            (x) =>
-              x.op > seen &&
-              x.op <= cur &&
-              x.status === "applied" &&
-              !(exempt && this.exemptFrom(x, seen, cur)),
-          )
-          .map((x) => x.op),
-      ),
-    ].sort((a, b) => a - b);
+  ): { op: number; changed: IvSet; exempt: IvSet }[] {
+    const applied = this.items.filter((x) => x.op > seen && x.op <= cur && x.status === "applied");
+    const ops = [...new Set(applied.map((x) => x.op))].sort((a, b) => a - b);
     const segs = this.segments();
     return ops
-      .map((m) => ({
-        op: m,
-        changed: normalize(segs.filter((s) => this.vis(f, s, m) !== this.vis(f, s, m - 1))),
-      }))
+      .map((m) => {
+        // R1: an item E judged again is left out only where E's record has it give the value.
+        const left = exempt
+          ? union(
+              ...applied
+                .filter((x) => x.op === m && x.target === f)
+                .map((x) => this.exemptOn(x, seen, cur)),
+            )
+          : [];
+        return {
+          op: m,
+          changed: subtract(
+            normalize(segs.filter((s) => this.vis(f, s, m) !== this.vis(f, s, m - 1))),
+            left,
+          ),
+          exempt: left,
+        };
+      })
       .filter((c) => c.changed.length > 0);
   }
 
@@ -810,11 +813,11 @@ class Replay {
   /**
    * Whether item `x`, numbered after `seen`, is left out of the changes since `seen` for a write
    * judged as it enters the log (a later deletion's or cancellation's replay judges it without
-   * this). E is the item's latest readable restatement (09 §5.7 `restated/<k>`; 07-scope-v1 §3.4:
+   * this): the intervals E's record has it give (R1), empty when it is not left out. E is the item's latest readable restatement (09 §5.7 `restated/<k>`; 07-scope-v1 §3.4:
    * not a cancelled deletion's confirmation, not a block a deletion lists or cleared); when E came
    * while `seen` was current, what E recorded is the whole of the change (`externalChanges`).
    */
-  exemptFrom(x: Item, seen: number, cur: number): boolean {
+  exemptOn(x: Item, seen: number, cur: number): IvSet {
     const key = etKey(x.event, x.target);
     const listed = this.rec.listedNow?.() ?? new Set<string>();
     const by = this.rec.restatements
@@ -828,7 +831,9 @@ class Replay {
             (!this.rec.removed.has(`${key}#${r.at}`) && !listed.has(`${key}#${r.at}`))),
       )
       .at(-1);
-    return by !== undefined && this.currentUntil(seen, by.op);
+    if (by === undefined || !this.currentUntil(seen, by.op)) return [];
+    const e = this.rec.external.find((y) => y.op === by.op);
+    return e?.givenBy.get(key) ?? [];
   }
 
   conflicts(
@@ -883,7 +888,10 @@ class Replay {
         }
         continue;
       }
-      const lValid = lItems.length > 0 ? union(...lItems.map((x) => x.valid)) : l.changed;
+      const lValid = subtract(
+        lItems.length > 0 ? union(...lItems.map((x) => x.valid)) : l.changed,
+        l.exempt,
+      );
       const inter = intersect(seenValid, lValid);
       if (this.segments([inter]).some((s) => covers(inter, s) && this.vis(f, s, cur) !== value)) {
         note(l.op, seenValid);
@@ -3004,6 +3012,11 @@ interface External {
    * before it (09 §5.7 `restated/<k>`), on the log as written.
    */
   readonly restated: Set<string>;
+  /**
+   * For each (event, target), where its items give the value after the event (09 §5.9: the
+   * segments of `results/<k>/fields/…` whose giver, `carried`, is that item).
+   */
+  readonly givenBy: Map<string, IvSet>;
 }
 
 /**
@@ -3199,7 +3212,15 @@ function externalChange(
       fields.map((f) => (ev.fields[f] ?? []).map((x) => [x.valid, tok(x.value)])),
     ]);
   const changedRow = segs(before) !== segs(after);
-  return { op, changed, existence, changedEntity, changedRow, deps: new Map(), restated };
+  const givenBy = new Map<string, IvSet>();
+  for (const f of fields) {
+    for (const seg of after.fields[f] ?? []) {
+      if (seg.by === undefined) continue;
+      const key = etKey(seg.by.event, seg.by.target);
+      givenBy.set(key, union(givenBy.get(key) ?? [], seg.valid));
+    }
+  }
+  return { op, changed, existence, changedEntity, changedRow, deps: new Map(), restated, givenBy };
 }
 
 /** The value of `f` on segment `seg` as an evaluation shows it, as a comparable token. */
