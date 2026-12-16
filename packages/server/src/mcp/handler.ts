@@ -414,8 +414,9 @@ async function call(
 
 /**
  * Whether an artifact_update hands back a string of the Spec as MCP showed it in part: the Spec of
- * its `base_rev`'s revision read (`get`); none told when that cannot be read, which the update
- * itself then answers (not_found, artifact_outdated, invalid_argument).
+ * its `base_rev`'s revision read (`get`); none told when that revision is not there (`not_found`,
+ * `artifact_outdated`), which the update itself then answers; any other refusal of the read is
+ * the call's.
  */
 export async function cutBack(
   params: Readonly<Record<string, unknown>>,
@@ -433,7 +434,11 @@ export async function cutBack(
   try {
     base = (await get(Number(m[1])))["spec"];
   } catch (e) {
-    if (e instanceof ContractError) return undefined;
+    // The base not there, or not that revision: the update answers it the same. Any other
+    // refusal (a transient `unavailable` among them) is the update's too, never a check skipped.
+    if (e instanceof ContractError && (e.code === "not_found" || e.code === "artifact_outdated")) {
+      return undefined;
+    }
     throw e;
   }
   return handedBackCut(base, change);
