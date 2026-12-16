@@ -1,63 +1,185 @@
 # 决定：外部只读表的字段可以带别名，并进事件格式版本 3
 
-> 待审。改事件格式：`schema.compiled` 加一个 `v` = 4（`compiler` 4），并进尚未发布的事件格式版本 3（第 4 节）；改操作契约：提供方的解析答复与 `channels.tables` 的字段多一个可选键 `aliases`，`linked_problem` 多一个取值 `aliases`（第 3 节）。不改 K1–K14。
+> 待审。
+> - **改事件格式**：`schema.compiled` 加一个 `v` = 4（`compiler` 4），并进尚未发布的事件格式版本 3（第 5 节）。
+> - **改操作契约**：
+>   - 提供方的解析答复与 `channels.tables` 的字段多一个可选键 `aliases`；
+>   - `linked_problem` 多一个取值 `aliases`；
+>   - 只改了字段别名的重新解析记成 `change_aliases`（第 4 节）。
+> - **改提供方接口的约定**：结构版本要算进字段的别名（第 4 节），接口版本仍是 1。
+> - 不改 K1–K14。
+>
+> 按审查修订：只改别名或说明的重新解析记成什么、`[]` 与不带的关系、别名过期的信号、`channels.tables` 上怎么报、规则与普通别名的差别、与 Artifact 同版发布的前提、实施计划的位置、第 7 节的清单。
 
 ## 1. 要解决什么
 
-外部只读表（[`linked-tables.md`](linked-tables.md)）的字段全部来自提供方：名字、类型、单位、说明，在加表、改指向、重新解析（`refresh`）时由提供方的答复编译进 slot 的定义。普通表的字段可以带最多 8 个别名（[`07-schema-evolution.md`](../../spec/03-data-model/07-schema-evolution.md)「schema 文档格式 · 别名」），给人看的名字放在这里，名字本身仍是英文标识符。
+外部只读表（[`linked-tables.md`](linked-tables.md)）的字段全部来自提供方：名字、类型、单位、说明。它们在加表、改指向、重新解析（`refresh`）时由提供方的答复编译进 slot 的定义。普通表的字段可以带最多 8 个别名（[`07-schema-evolution.md`](../../spec/03-data-model/07-schema-evolution.md)「schema 文档格式 · 别名」）：给人看的名字放在这里，名字本身仍是英文标识符。
 
 外部只读表的字段带不了别名。有的客户端（比如托管的控制台）按字段的第一个别名显示列头；数据源的表都是外部只读表，在这些表上它只能显示英文标识符。
 
 ## 2. 现状
 
-三处挡着，都从外部只读表引入时（#595）起就有：
+几处挡着，都从外部只读表引入时（#595）起就有：
 
 - **事件格式**：[`09-event-format.md`](../../spec/09-event-format.md) §7 的表里，「外部只读表的字段」一行写明不带 `aliases`。`apply` 照这一行核：`packages/contract-core/src/event/shapes-schema.ts` 的 `linkedTable` 对每个字段检查「no aliases on a linked table's field」，带了就判事件不合法。0.4.0 到 0.4.3 每一版都有这条检查。
-- **提供方的答复**：`packages/schema-core/src/schema/linked.ts` 的 `linkedResolutionProblem` 只收 `name`、`type`、`description`、`values`、`unit`、`scale`，字段带 `aliases` 判为 `answer_shape`，按 `internal` 报。
+- **提供方的答复**：`packages/schema-core/src/schema/linked.ts` 的 `linkedResolutionProblem` 只收 `name`、`type`、`description`、`values`、`unit`、`scale`。字段带 `aliases` 判为 `answer_shape`，按 `internal` 报。
 - **经 HTTP 的提供方**：`packages/service/src/linked-http.ts` 解析答复时只取已知的键，`aliases` 被丢掉，不报错。
+- **规格的说法**：07「外部只读表的改动」写的是「外部只读表的字段没有别名（提供方不给，草稿里也不能加）」；[`linked-tables.md`](linked-tables.md) 第 47 行却写「字段的名字、类型、单位、说明、别名都由提供方给」。两处不一致；本记录按后者定，并改正 07。
 
 ## 3. 决定：别名由提供方给，规则与普通字段相同
 
-- 提供方的解析答复里，字段可以带 `aliases`；`channels.tables` 给出的字段也可以带。规则与 schema 文档里普通字段的别名相同：最多 8 个；每个是 NFC、不为空、最多 64 个码点；不含控制字符与行、段分隔符，前后没有空白，不含不可信边界的标记；同一字段里不重复（不分 ASCII 大小写）；不与这张表的任何字段名相同（不分 ASCII 大小写）。不带等于没有。
-- 违反任何一条，是提供方的缺陷，与答复的其他问题一样按 `internal` 报，服务日志记 `linked_problem: "aliases"`（[`02-architecture.md`](../../spec/02-architecture.md) §9 的固定取值里加这一个），不回显提供方的文字。
-- 编译时带进定义，与字段的其他成员一样：加表、改指向、重新解析时取提供方这一次的答复。草稿不能写、也不能改它们：外部只读表的字段都归提供方，草稿写 `fields` 照旧报 `linked_structure`。
-- 显示：凡是普通字段的别名出现的地方（`catalog`、`slot_describe`）照常出现。不参与名字解析，只与普通字段的别名一样，进「最接近的名字」的提示。
-- 别名只是给人看的名字，与说明一样不算进提供方的结构版本：提供方只改了别名，已加的表不会被标成「有更新」；要取新的别名，在草稿里对这张表写 `"refresh": true`。`connector-core` 照这个口径做：把连接器的字段别名原样交给答复，结构版本的摘要不含它。
+### 3.1 规则
 
-## 4. 事件格式怎么记
+提供方的解析答复里，字段可以带 `aliases`；`channels.tables` 给出的字段也可以带。规则与 schema 文档里普通字段的别名相同：
 
-- **新形状**：定义里有外部只读表的字段带 `aliases` 时，`schema.compiled` 写 `v` = 4，定义的 `compiler` 写 4。没有任何外部只读表的字段带别名的定义，照旧按现在的规则写 `v` 与 `compiler`（有外部只读表的是 3，没有的是 1 或 2），字节不变。所以从不用别名的租户，日志与导出都和现在一样。
-- **`apply`**：只在 `v` ≥ 4 的 `schema.compiled` 里收外部只读表字段的 `aliases`，规则同第 3 节；`v` ≤ 3 的事件里出现，照旧判事件不合法。`compiler` 4 与 `v` 4 一起出现，与 `compiler` 3 和 `v` 3 的关系一样（09 §7 `compiler` 一行）。
-- **事件格式版本**：`schema.compiled` 的 `v` = 4 并进事件格式版本 3（§1.7）。版本 3 是 Artifact 加的（`principal.registered` `v` = 2、`principal.scope_changed` `v` = 3），还没有发布。
-- **旧版本读到时**：0.4.x 认识 `schema.compiled` 这个类型，`v` = 4 比它认识的都高，按 §1.6 报「版本不认识」，要升级，不当作日志坏了。导出里有这条事件的段，清单的 `event_format` 写 3，0.4.x 在清单这一步就报 `import_rejected`（`unsupported_format`，`newer_version`），什么都不导入。
+- 最多 8 个；
+- 每个都是良构的文本（没有孤立的代理码元），不为空，最多 64 个码点；
+- 不含控制字符与行、段分隔符，前后没有空白，不含不可信边界的标记；
+- 同一字段里不重复（不分 ASCII 大小写）；
+- 不与这张表的任何字段名相同（不分 ASCII 大小写）。
 
-## 5. 为什么并进版本 3，而不是另起一个版本
+与普通别名有两处差别：
 
-- 版本 3 还没有发布，按 §1.7 的规则，一个版本随引入它的那次发布定下，在那之前还可以加。0.5.0 正是引入版本 3 的那次发布。
-- 0.5.0 本来就回不到 0.4：它把存储格式从 6 升到 7，0.4 打不开更新格式的存储，报 `format_too_new`（[`02-architecture.md`](../../spec/02-architecture.md) §8「格式版本、导出、导入与恢复」：旧版本不打开新数据）。另起一个版本 4，对谁能读哪份日志不会多出任何区分，只多一个要记、要测的版本号。
-- 对用户的影响与 Artifact 一样，要写进 0.5.0 的发版说明：用过带别名的外部只读表的租户，导出文件 0.4 导不进；签发过带 `saveslot.artifact` 的连接的租户，现在已经是这样。
+- **NFC**：普通别名在记下之前由服务转成 NFC。提供方给的别名不是 NFC 就拒绝，不替它转。提供方的答复是外部的输入，原样核对，与枚举取值一样。
+- **不查旧名**：普通别名还不能等于「仍可解析的旧名」（最近 10 个版本里用过的字段名）。外部只读表的字段只会改名字的大小写（07：按不分 ASCII 大小写对上字段，保留原来的字段 ID），旧名与现名不分大小写相同，所以「不与字段名相同」已经包含了它。
 
-## 6. 没有选的
+**`[]` 等于不带**：答复里的 `aliases: []` 与不带相同。编译不写这个键，第 5 节的 `v` 只看非空的别名，重新解析也把两者当作同一回事（第 4 节）。
 
-- **别名不进日志，读 `catalog` 时向提供方要**（和 `catalog` 的提示数字一样）：不改事件格式。但显示的名字不随 slot 的定义固定下来：重放、导出里都没有，提供方不在线时列头就退回英文标识符，同一个 slot 在不同时候、不同部署里显示得不一样。客户端的列头是用户每天看到的东西，不该依赖提供方当时在不在线。
+### 3.2 违反了怎么报
+
+- **解析（`resolve`）时**：是提供方的缺陷，与答复的其他问题一样按 `internal` 报，服务日志记 `linked_problem: "aliases"`（[`02-architecture.md`](../../spec/02-architecture.md) §9 的固定取值里加这一个），不回显提供方的文字。
+- **`channels.tables` 上**：照这个调用现有的做法，答复的任何一处不合规都算 `answer_shape`，整个调用失败，不单报 `aliases`。
+- **`connector-core`**：连接器在 schema 草稿里声明表时就核对字段别名，不合规的当场拒绝，不等到解析时才报。这样一个坏的别名不会让已经在用的解析与 `channels.tables` 失败。
+
+### 3.3 编译、显示与草稿
+
+- **编译**：别名与字段的其他成员一样带进定义。加表、改指向、重新解析时，取提供方这一次的答复。
+- **草稿**：不能写，也不能改。外部只读表的字段都归提供方，草稿写 `fields` 照旧报 `linked_structure`。
+- **显示**：凡是普通字段的别名出现的地方（`catalog`、`slot_describe`、`channel_tables`）都照常出现。在 MCP 的结果里，它们与普通字段的别名一样放在不可信边界里。
+- **名字解析**：不参与。与普通字段的别名一样，只进「最接近的名字」的提示。
+
+## 4. 别名变了：信号与记录
+
+### 4.1 信号：别名算进提供方的结构版本
+
+**问题**：别名过期了没有信号，会让 Agent 读错字段，而不是报错。例子：
+
+1. 提供方给 `time_in_bed` 的别名是「睡眠时长」，用户把这张表加进来；
+2. 后来提供方把这个别名挪到 `asleep_minutes`，结构没变；
+3. 已加的表在 `catalog` 里仍显示旧的别名；
+4. Agent 被问「我睡了多久」时，选了 `time_in_bed`（直接选中，或经「最接近的名字」），读取成功，但读错了字段。
+
+比较过两种信号：
+
+- **把别名算进提供方的结构版本**（选这个）：
+  - 别名一改，结构版本就变，`channels.tables` 的 `registered[]` 照现有规则标出 `newer`，提示写 `"refresh": true` 重新解析。用的是已有的这一个信号，Agent 与用户只学一件事。
+  - 读取不受影响：读取按登记时的结构版本问提供方。`connector-core` 能按结构版本给出较早的表布局（`versionsOf`），同样的行照旧读得到。
+  - 对第三方提供方，接口约定写明：只改了别名的旧结构版本，行与新版本相同，**应当照旧可读**，不报 `linked_structure_changed`。
+- **在 `registered[]` 里另加一个标记**（不选）：服务比较定义里的别名与当前答复，不同就标出来，结构版本不变。不要提供方多给什么，但多了一个与 `newer` 并列、含义相近的信号，Agent 要分两种情形处理。
+
+**说明仍不算进结构版本**，与别名不同。说明过期只是把同一个字段说得不够准；别名是人与 Agent 用来挑字段的名字，过期了会指向另一个字段。
+
+**已有的表**：升级到 0.5.0 之前加的外部只读表没有别名。提供方开始给别名之后，它们的结构版本变了，会被标出 `newer`，各自 `refresh` 一次就有了。这一点写进 0.5.0 的发版说明。只能访问部分 slot 的连接实例不能 `refresh`（07，与改指向相同），要由能访问全部 slot 的连接实例或用户本人来做。
+
+### 4.2 记录：只改了别名的重新解析
+
+**现状**：重新解析时，把提供方的答复与定义比较，只撇开表的说明与别名（`compile-change.ts` 在 `sameJson` 之前用的 `shape`）。所以只改了字段一级文字的重新解析，会记成 `change_link_target`：
+
+- 按 `add_table` 类别判断要不要确认；
+- 读这些字段的规则全部重编（`what()` 的比较连别名也算）。
+
+审查用探针读回过：只改字段说明的重新解析，记成 `[{"change":"change_link_target","class":"metadata","auto":true,…}]`。
+
+**决定**：
+
+- 只改了字段别名的重新解析，对别名变了的每个字段记一条 `change_aliases`（目标是那个字段），类别 `description`，照现有规则自动生效，**不重编任何规则**。别名只是名字，读取不看它。
+- 定义里 `link.structure_version` 随之换成新的，不另记改动。
+- 只改了字段说明的重新解析，同样记成字段上的 `change_description`，类别 `description`，不重编规则。同一条路，一并改正。
+- 判断「只改了别名或说明」时，`[]` 与不带视为相同。
+
+**去掉别名的那一版回到 `v` = 3**：事件的 `v` 只看这一版的定义用到了什么，以及改动里用到了什么（§5.5）。定义里没有任何外部只读表字段带别名，就没有用到 `v` = 4 的东西。`change_aliases` 是版本 1 起就有的改动码，记在外部只读表的字段上，不是新的形状。所以照旧写 `v` = 3、`compiler` 3，字节与从没有过别名时一样。
+
+## 5. 事件格式怎么记
+
+- **新形状**：定义里有外部只读表的字段带非空的 `aliases` 时，`schema.compiled` 写 `v` = 4，定义的 `compiler` 写 4。别的定义照旧按现在的规则写 `v` 与 `compiler`（有外部只读表的是 3，没有的是 1 或 2），字节不变。
+- **`apply`**：
+  - 只在 `v` ≥ 4 的 `schema.compiled` 里收外部只读表字段的 `aliases`。`v` ≤ 3 的事件里出现，照旧判事件不合法。
+  - 它核第 3.1 节的规则：数量、长度、文本、重复、与字段名相同，NFC 也核。按 §7 的分工，外部只读表的说明与枚举取值在 `apply` 里也有它们自己的界限；普通字段的别名在 `apply` 里只核「字符串数组」。
+  - `compiler` 4 与 `v` 4 一起出现，与 `compiler` 3 和 `v` 3 的关系一样（09 §7 `compiler` 一行）：`v` 必须正好等于这一版用到的版本，`parse` 照现有做法核对。
+- **事件格式版本**：`schema.compiled` 的 `v` = 4 并进事件格式版本 3（§1.7）。版本 3 是 0.5.0 带来的（`principal.registered` `v` = 2、`principal.scope_changed` `v` = 3），还没有发布。
+- **旧版本读到时**：
+  - 0.4.x 认识 `schema.compiled` 这个类型，`v` = 4 比它认识的都高，按 §1.6 报「版本不认识」，要升级，不当作日志坏了。
+  - 导出里有这条事件的段，清单的 `event_format` 写 3。0.4.x 在清单这一步就报 `import_rejected`（`unsupported_format`，`newer_version`），什么都不导入；分段导入时，已经进了暂存库的照旧留在暂存库。
+  - 实际上，0.4.x 在读到这条事件之前就已经被挡住了（下一节）。
+
+## 6. 为什么并进版本 3，以及它的前提
+
+- 版本 3 还没有发布。按 §1.7 的规则，一个版本随引入它的那次发布定下，在那之前还可以加。0.5.0 正是引入版本 3 的那次发布。
+- **前提：与 Artifact 同版发布。** 挡住旧版本的不是事件的 `v`，而是存储格式（[`02-architecture.md`](../../spec/02-architecture.md) §8「格式版本、导出、导入与恢复」：旧版本不打开新数据）。0.5.0 把租户存储从格式 6 升到 7，把控制面的远程授权升到格式 5，这两样都随 Artifact 来，升级要全停（02 §8）。所以 0.4.x 打不开 0.5.0 升级过的存储，报 `format_too_new`，也起不来（控制面的格式），根本走不到读日志那一步。在这个前提下，另起一个版本 4，对谁能读哪份日志不会多出任何区分，只多一个要记、要测的版本号。
+- **前提不成立时**：如果 Artifact 推迟，而别名先发，那次发布没有新的存储格式挡住 0.4.x。那时：
+  - 不能把 `schema.compiled` `v` = 4 放进一个旧版本能打开的存储里；
+  - 别名要随一次升存储格式的发布一起发；
+  - 或者另起事件格式版本，并重新判断回退的路径。
+  到时由 orch 重新定，不沿用本记录。
+- **对用户的影响**与 Artifact 一样，要写进 0.5.0 的发版说明：
+  - 用过带别名的外部只读表的租户，导出文件 0.4 导不进；签发过带 `saveslot.artifact` 的连接的租户，现在已经是这样。
+  - 已有的外部只读表要各自 `refresh` 一次才有别名（第 4.1 节）。
+
+## 7. 没有选的
+
+- **别名不进日志，读 `catalog` 时向提供方要**（和 `catalog` 的提示数字一样）。不改事件格式，但：
+  - 显示的名字不随 slot 的定义固定下来：重放、导出里都没有；提供方不在线时，列头就退回英文标识符；同一个 slot 在不同时候、不同部署里显示得不一样。客户端的列头是用户每天看到的东西，不该依赖提供方当时在不在线。
+  - `catalog` 给出的文档会随读取的时刻变。把较早拿到的一份原样再提交，会因为别名与当时的不同而报 `linked_structure`（07：照抄的字段说明或别名与 `catalog` 给出的不一样）。
 - **挪到 0.6.0**：定在 0.5.0 做，数据源的表在客户端里随 0.5.0 用上。
-- **另起事件格式版本 4**：见第 5 节。
+- **另起事件格式版本 4**：见第 6 节。
+- **别名过期另加标记，不算进结构版本**：见第 4.1 节。
 
-## 7. 落进规格与代码
+## 8. 落进规格与代码
 
 规格（中英两版）：
 
-- `09-event-format.md`：§7「外部只读表的字段」一行写明 `aliases` 可选、规则同普通字段、来自提供方，只在 `v` = 4 的事件里出现；`compiler` 一行加上 4；§5.5 `schema.compiled` 的版本说明加上 `v` = 4；§1.7 版本 3 的内容加上这一项。
-- `04-contract-types.md`：提供方的解析答复与 `channels.tables` 的字段加 `aliases?`。
-- `07-schema-evolution.md`「外部只读表的改动」：别名由提供方给，草稿不能设，重新解析时更新。
-- `02-architecture.md`「外部只读表的提供方」：别名的规则列进提供方答复要守的规则；§9 `linked_problem` 加 `aliases`。
+- **`09-event-format.md`**：
+  - §7「外部只读表的字段」一行写明 `aliases` 可选、规则同第 3.1 节、来自提供方，只在 `compiler` 4 的定义里出现；`compiler` 一行加上 4；
+  - §5.5 `schema.compiled` 的版本说明加上 `v` = 4，写明 `[]` 不写、去掉别名回到 `v` = 3；
+  - §1.7 版本 3 的内容加上这一项。
+- **`04-contract-types.md`**：提供方的解析答复与 `channels.tables` 的字段加 `aliases?`；§9 的 `linked_problem` 取值。
+- **`04-contract.md`**：`channels.tables` 的概述提到字段可带别名。
+- **`07-schema-evolution.md`「外部只读表的改动」**：
+  - 改掉「外部只读表的字段没有别名」，写明别名由提供方给、草稿不能设、重新解析时更新；
+  - 只改了别名或说明的重新解析记成字段上的 `change_aliases` / `change_description`，类别 `description`，不重编规则。
+- **`02-architecture.md`**：
+  - 「外部只读表的提供方」：别名的规则列进答复要守的规则；结构版本要算进字段的别名，只改了别名的旧结构版本照旧可读；接口版本仍是 1：旧的内核经 HTTP 丢掉 `aliases`，不报错；
+  - §9 `linked_problem` 加 `aliases`；
+  - §8 讲回退的那一条：引入 Artifact 的那次发布「没有这些事件」的说法已不成立，那次发布的新形状清单加上 `schema.compiled` `v` = 4。
+- **`05-surfaces.md`**：`channel_tables` 与 `catalog` 结果里字段的别名，放在不可信边界里。
+- **`linked-tables.md`**：在头部补一句，指向本记录：字段别名由提供方给，07 已改。
 
 代码（基于 `docs/artifacts-spec`，版本 3 只在那条分支上）：
 
-- `contract-core`：`EVENT_FORMAT_VERSIONS` 的版本 3 加 `schema.compiled: [4]`；`shapes-schema.ts` 按 `v` 放宽 `linkedTable` 的那条检查。
-- `schema-core`：`linkedResolutionProblem` 收 `aliases` 并按第 3 节检查；`compileLinkedTable` 带进定义；编译结果有外部只读表字段带别名时写 `compiler` 4。
-- `kernel`：写 `schema.compiled` 时按定义选 `v`（3 或 4）；`LinkedProblem` 加 `aliases`。
-- `service`：经 HTTP 解析答复时保留 `aliases`。`contract` 的提供方接口描述加这个可选键。
-- `connector-core`：把字段的别名交给答复；单独发版，记一份 changeset。
+- **`contract-core`**：
+  - `compiledEventVersion` 在有外部只读表字段带非空别名时给 4；
+  - `CompiledSchema` 的 `compiler` 类型加上 4；
+  - `parse` 核 `v` 正好等于用到的版本，加上 4；
+  - `EVENT_FORMAT_VERSIONS` 的版本 3 加 `schema.compiled: [4]`；
+  - `shapes-schema.ts` 的 `compiled` 检查按 `compiler` 4，`linkedTable` 按第 3.1 节核别名。
+- **`schema-core`**：`linkedResolutionProblem` 收 `aliases` 并按第 3.1 节检查（`[]` 当作不带）；`compileLinkedTable` 只带非空的别名进定义。
+- **`kernel`**：
+  - 编译器（`schema/compile.ts`、`schema/compile-change.ts`）选 `compiler`，有外部只读表字段带非空别名时为 4；
+  - 重新解析的比较把只改了字段别名、说明的情形记成 `change_aliases` / `change_description`，不重编规则；
+  - `LinkedProblem` 加 `aliases`。
+- **`service`**：经 HTTP 解析答复时保留 `aliases`。
+- **`contract`**：提供方接口的 JSON Schema 加这个可选键；一致性用例里把 `aliases` 当作 `answer_shape` 的那一条改成按第 3.1 节核对。
+- **`connector-core`**：
+  - 声明表时核对字段别名；
+  - 把它们交给答复；
+  - 结构版本的摘要算进别名；
+  - 单独发版，记一份 changeset。
 
-要有的测试：带别名的外部只读表字段在 `v` = 4 的事件里 `apply` 照收，在 `v` = 3 的事件里判不合法；从空重放、导出再导入都与现状一致；导出清单的 `event_format` 写 3；违反第 3 节规则的答复报 `linked_problem` `aliases`，什么都不写进日志。
+要有的测试：
+
+- 带非空别名的外部只读表字段在 `v` = 4 的事件里 `apply` 照收，在 `v` = 3 的事件里判不合法；
+- `aliases: []` 不写、不升 `v`；
+- 从空重放、导出再导入都与现状一致；导出清单的 `event_format` 写 3；
+- 违反第 3.1 节的答复报 `linked_problem` `aliases`，什么都不写进日志；
+- 只改别名的重新解析记成 `change_aliases`、不重编规则，去掉别名后回到 `v` = 3；
+- `connector-core` 改了别名，结构版本跟着变，旧的结构版本照旧可读。
