@@ -566,8 +566,8 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot slot create <名字>` | `schema_draft`（`base_version: null`） | `--template` / `--file`、`--timezone` | slot 名、schema 版本（`schema v1`）、表名；没给 `--timezone` 时写明取的是本机时区；回填的表 / 字段 ID 在 `--json` 里；编译失败逐条列出位置 | P1 |
 | `saveslot slot definition <slot>` | `catalog`（`level: schema`） | `-o <文件>` | 完整 schema 文档（已填 `base_version`），可直接改了提交 | P4 |
 | `saveslot slot change <文件>` | `schema_draft`（改已有 slot） | — | `changes[]` 逐项类别与兼容性、影响预览；`outcome: applied` 写新 `sv`，`pending` 写事项 ID 并提示用 `saveslot pending show` 查看 | P4 |
-| `saveslot policy show <slot>` | `policy.get` | — | 哪些改动自动生效、撤回与撤销别人写下的值要不要用户确认（`undo_revoke_others`）、额外的高影响表 / 字段 | P6 |
-| `saveslot policy set <slot>` | `policy.set` | `--allow <类别>`、`--deny <类别>`（都可重复）、`--undo-revoke-others <user-confirms\|apply>`、`--yes` | 先读当前策略（`policy.get`），按 `--allow` 加进、`--deny` 拿出算出改后的完整集合；`--undo-revoke-others` 可以与它们一起给，命令行的写法用连字符，请求里是 `user_confirms` / `apply`；请求只带给了的键（只给 `--undo-revoke-others` 时不带 `auto_apply`）；`<slot>` 收名字或 `sl_…`：它是某个 slot 的 `slot_id`，就是那个 slot；不是、而有叫这个名字的 slot，就是它；都不是：没有这个 slot，退出 4（契约「slot」：slot 名不得是 `slot_id` 的形状）。确认屏显示 slot 的名字与 `slot_id`，请求按名字发，因为 `policy.set` 只按名字解析 slot。确认屏每个变化的类别一行，写明改后"不经确认就生效"还是"要确认"；`undo_revoke_others` 变了时另一行写改前改后（"Agent 撤回、撤销别人写下的值：直接生效 → 要用户本人确认"或反过来）。改后与当前相同：说"没有变化"、不发请求、退出 0；同一类别既 `--allow` 又 `--deny`，类别不认识，或 `--undo-revoke-others` 的取值不认识：退出 2；没有终端可问又没给 `--yes`：不执行，退出 8。输出改后的策略版本、`auto_apply` 与 `undo_revoke_others`；`--json` 给 `SlotPolicy` | P6 |
+| `saveslot policy show <slot>` | `policy.get` | — | 哪些改动自动生效、撤回与撤销别人写下的值要不要用户确认（`undo_revoke_others`）、结构改动是否只由用户确认（`user_session_only`）、额外的高影响表 / 字段 | P6 |
+| `saveslot policy set <slot>` | `policy.set` | `--allow <类别>`、`--deny <类别>`（都可重复）、`--undo-revoke-others <user-confirms\|apply>`、`--schema-changes <user-confirms\|apply>`、`--yes` | 先读当前策略（`policy.get`），按 `--allow` 加进、`--deny` 拿出算出改后的完整集合；`--undo-revoke-others` 可以与它们一起给，命令行的写法用连字符，请求里是 `user_confirms` / `apply`；请求只带给了的键（只给 `--undo-revoke-others` 时不带 `auto_apply`）；`<slot>` 收名字或 `sl_…`：它是某个 slot 的 `slot_id`，就是那个 slot；不是、而有叫这个名字的 slot，就是它；都不是：没有这个 slot，退出 4（契约「slot」：slot 名不得是 `slot_id` 的形状）。确认屏显示 slot 的名字与 `slot_id`，请求按名字发，因为 `policy.set` 只按名字解析 slot。确认屏每个变化的类别一行，写明改后"不经确认就生效"还是"要确认"；`undo_revoke_others` 变了时另一行写改前改后（"Agent 撤回、撤销别人写下的值：直接生效 → 要用户本人确认"或反过来）。改后与当前相同：说"没有变化"、不发请求、退出 0；同一类别既 `--allow` 又 `--deny`，类别不认识，或 `--undo-revoke-others` 的取值不认识：退出 2；没有终端可问又没给 `--yes`：不执行，退出 8。输出改后的策略版本、`auto_apply` 与 `undo_revoke_others`；`--json` 给 `SlotPolicy` | P6 |
 
 **`--undo-revoke-others`**：`user-confirms` 时，连接实例的撤回、撤销，以及解决事项时效果相同的处理（采纳撤销候选、采纳让行越过别人的撤销重新存在的修改候选、回到合并基、对已标记事项撤销），会去掉别的主体写下、此刻仍然生效的值的，要用户会话来确认或处理（data-model「slot 包含什么」，契约 `policy.set`）；`apply`（缺省）时与不设相同。`policy set --help` 与确认屏写明这个键不管什么、管到哪儿：
 - **普通的改值不在其中**：`update`、`correct` 把别人写下的值改成别的值，照旧是普通写入，留着历史、可以撤回。所以 Agent 先把别人的值改成自己的、再在另一次请求里撤销这一行，这个键不拦：它护的是"不经用户就去掉别人的值"这一步，不是"别人的值一直留着"。
@@ -575,6 +575,8 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 - **哪些算"别人"**：同一个用户的另一个连接实例、连接器、用户会话、`system` 都算；凭证重新签发、授权升级或导入之后，Agent 撤回自己先前写下的也算；Agent 的待确认写入由用户或别的 Agent 确认之后，写入者是确认的那一方，它再撤回也算。两个宿主共用一个令牌是同一个主体，不算。
 - **打开之前就开着的事项**：打开之后，连接实例确认一项打开之前写下、仍开着的撤回或撤销，会去掉别人的值的，同样要用户会话；冲突与已标记事项上的处理同样。改回 `apply` 之后，打开期间写下、曾因会去掉别人的值被这个键拦下来等用户的撤回、撤销，仍只给用户会话确认；打开期间写下、从没因此被拦下过的，谁都能照常确认。
 - **本机的边界**：能跑命令行的 Agent 读得到本机的用户会话，saveslot 在本机挡不住它这样确认（服务器模式下也一样，只要用户在这台机器上运行过 `saveslot login`：主目录里存的凭证就是用户会话）（8.3「边界如实写明」）；这是一条照实写明的界限，不是给 Agent 走的路：`instructions` 的 R8 让 Agent 把命令交给用户运行。用户会话被非交互地使用时，读取记录与调用记录里标明（8.3）。
+
+**`--schema-changes`**：`user-confirms` 时请求带 `user_session_only: [{"type": "schema_change", "decision": "confirm"}]`，之后这个 slot 里待确认的结构改动（比如删表）只由用户会话确认，不论谁提议（契约第 6 节、`policy.set`）；`apply`（缺省）时是 `[]`，带 `saveslot.schema` 的凭证都能确认。可以与别的参数一起给，请求只带给了的键。`policy set --help` 与确认屏写明：自动生效的改动照旧自动生效（那些由 `--allow`、`--deny` 管）；已经开着的事项同样受管；能跑这个命令行的 Agent 能以用户的身份确认。
 
 ### 4.4 连接实例与凭证
 

@@ -1083,8 +1083,8 @@ interface ItemBase {
   /** 目标受一项仍待执行的删除影响（deletion、schema_change 之外的事项）：此时 decisions 为空，任何处理方式都报
    *  invalid_argument（pending_deletion_target）。deletions 按操作号排序；expires_at 是其中最晚的到期时刻。 */
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
-  /** 只接受用户会话的处理方式：slot 策略 undo_revoke_others 为 user_confirms 时由判定推出（contract §6），不另记。
-   *  awaiting_confirmation 的 confirm；conflict 的 take_candidate、take_previous；flagged 的 revoke。reject、keep_effective、keep 不会在这里。
+  /** 只接受用户会话的处理方式：slot 策略 undo_revoke_others 为 user_confirms 时由判定推出（contract §6），不另记；以及 slot 策略的 user_session_only 含它时，schema_change 事项的 confirm。
+   *  awaiting_confirmation 与 schema_change 的 confirm；conflict 的 take_candidate、take_previous；flagged 的 revoke。reject、keep_effective、keep 不会在这里。
    *  按查看时的状态与当前策略列出，只供参考：查看之后、resolve 之前判定可能变，以 resolve 时的判定为准。不随查看者变：take_candidate、take_previous、revoke 只在任何连接实例都做不了时列出（contract §6）。连接实例看到的 decisions 不列它们，也不列只有别的连接实例做得了的处理。没有时不给。 */
   user_session_only?: Decision[];
   /** 服务器模式、user_session_only 不为空时：一次性的本人确认页地址（surfaces 第 15 节「本人确认页」），交给用户在浏览器里以自己的身份确认。
@@ -1747,7 +1747,7 @@ interface SchemaDraftResult extends CommonResult {
   outcome: "applied" | "pending";
   sv?: Sv;                                   // outcome: applied 且已经切换时的新版本（只改目录的改动、新建 slot 当场切换）
   migration?: MigrationStatus;               // @later：第一版要在写入过的表上重建物理表的草稿不会 applied（这些改动 auto 为 false）；确认之后的迁移状态见 ResolveReceipt.schema 与事项详情
-  item?: { id: ItemId; item_ver: ItemVer };  // outcome: pending。本回执已给出事项的全部内容，算读到
+  item?: { id: ItemId; item_ver: ItemVer; user_session_only?: ["confirm"]; confirm_url?: string };  // outcome: pending。本回执已给出事项的全部内容，算读到。user_session_only 与 confirm_url 同事项详情（slot 策略把结构改动留给用户会话时，contract 第 6 节）
   superseded_draft?: DraftId;                // 被这次提交取代的旧草稿
   /** 这份草稿删表、删字段、改名时，当前修订里的查询引用了这些表或字段的 Artifact（由服务层计算，12-artifacts/04-lifecycle §5）。 */
   affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
@@ -2121,8 +2121,8 @@ interface SlotPolicy {
   undo_revoke_others: "apply" | "user_confirms";
   /** 额外算高影响的表 / 字段。@later */
   high_impact?: Array<{ table: TableName; fields?: FieldName[] }>;
-  /** 按事项类型与处理方式整类限定只接受用户会话确认的处理。@later */
-  user_session_only?: Array<{ type: ItemType; decision: Decision }>;
+  /** 按事项类型与处理方式整类限定只接受用户会话确认的处理：这一版只收 schema_change 事项的 confirm（contract 第 6 节），用 policy.set 设。为空时不给。 */
+  user_session_only?: [{ type: "schema_change"; decision: "confirm" }];
   set_by: Actor; set_at: Instant; seq: Seq;
 }
 
@@ -2132,6 +2132,7 @@ interface PolicySetParams {
   slot: SlotName;               // 只按名字
   auto_apply?: SlotPolicy["auto_apply"];
   undo_revoke_others?: SlotPolicy["undo_revoke_others"];
+  user_session_only?: [] | [{ type: "schema_change"; decision: "confirm" }];
 }
 // 结果：SlotPolicy（改后的当前策略；与当前相同时就是当前策略）
 ```
