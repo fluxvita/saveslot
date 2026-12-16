@@ -15,7 +15,14 @@ import {
   titleType,
 } from "./check-changesets.ts";
 import { checkClaims, claimRows, testCases } from "./check-claims.ts";
-import { commitsIn, dcoProblem, ownCommits, WEB_FLOW_KEYS, webFlowSigned } from "./check-dco.ts";
+import {
+  commitsIn,
+  dcoProblem,
+  ownCommits,
+  stopGpg,
+  WEB_FLOW_KEYS,
+  webFlowSigned,
+} from "./check-dco.ts";
 import { checkDocLinks, headingAnchors, slugify } from "./check-doc-links.ts";
 import {
   decodeTerms,
@@ -586,6 +593,7 @@ describe("DCO", () => {
       });
       expect(WEB_FLOW_KEYS).toMatch(/github-web-flow\.gpg$/);
     } finally {
+      stopGpg(home);
       rmSync(root, { recursive: true, force: true });
     }
   });
@@ -628,7 +636,7 @@ describe("DCO", () => {
       // The pull request's own commits leave main's out: signed off.
       const mine = ownCommits(root, [base, "main"]);
       expect(mine.map((c) => c.sha)).toEqual([own]);
-      expect(mine.map(dcoProblem)).toEqual([undefined]);
+      expect(mine.map((c) => dcoProblem(c))).toEqual([undefined]);
       // A ref that names no commit is left out; none at all is refused.
       expect(ownCommits(root, ["no-such-ref", base, "main"]).map((c) => c.sha)).toEqual([own]);
       expect(() => ownCommits(root, ["no-such-ref"])).toThrow(/names a commit/);
