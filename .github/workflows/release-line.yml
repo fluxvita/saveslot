@@ -1,8 +1,8 @@
 # Publishes a package on a version line of its own (RELEASING.md, "Packages on their own version
-# line"): by hand, on main or on a release branch of the line (`release/<line>-<x.y>`, cut from
-# the line's tag for a fix to an older minor), the version its package.json has there, when npm does
-# not have it yet. The commit must have passed `ci` on its push to that branch. It builds, checks the
-# packed package in a
+# line"): by hand, on main or on its own line's release branch (`release/<line>-<x.y>`, cut
+# from the line's tag for a fix to an older minor), the version its package.json has there,
+# when npm does not have it yet. The commit must have passed `ci` on its push to that branch.
+# A run is of that branch's own copy of this file. It builds, checks the packed package in a
 # clean project (`release-line.ts smoke`), publishes it through npm trusted publishing with
 # provenance, as `latest` (a prerelease as `next`), tags the commit `<line>-v<version>` and creates
 # the GitHub Release of that tag, never marked latest: that stays saveslot's.
@@ -30,13 +30,14 @@ jobs:
   publish:
     if: >-
       github.repository == 'fluxvita/saveslot' && (github.ref == 'refs/heads/main' ||
-      startsWith(github.ref, 'refs/heads/release/'))
+      startsWith(github.ref, format('refs/heads/release/{0}-', inputs.line)))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # The environment `npm`, shared with release.yml: its deployment branches are main and
     # release/**, and the packages' trusted publishers on npm name it, so a copy of this file on
     # another branch gets no OIDC token npm accepts (RELEASING.md, "Credentials"). This job's own
-    # `if` above lets it run on main and release branches only.
+    # `if` above lets it run on main and on its own line's release branch only, so that another
+    # line's branch, or saveslot's, never publishes this line.
     environment: npm
     permissions:
       contents: write # the tag and the GitHub Release

@@ -165,9 +165,10 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
   2. Once it is merged and `ci` has passed on that commit of `main`, the maintainer runs the
      `release-line` workflow (`.github/workflows/release-line.yml`) by hand on `main`, with the
      line. It refuses a commit whose `ci` did not pass on its push to the branch it runs on, and
-     does nothing when the version is tagged or on npm already. It builds, runs `pnpm release:line smoke <line>` (the package packed as
-     npm gets it, checked to hold its build, types, README, `LICENSE` and `NOTICE` and nothing of
-     the sources or tests, installed in a clean project, imported, and its types resolved), and
+     does nothing when the version is tagged or on npm already. It builds, runs `pnpm release:line
+     smoke <line>` (the package packed as npm gets it, checked to hold its build, types, README,
+     `LICENSE` and `NOTICE` and nothing of the sources or tests, installed in a clean project,
+     imported, and its types resolved), and
      publishes it with provenance through npm trusted publishing: as `latest`, or as `next` for a
      prerelease (`<version>-rc.<n>`). A release older than the one npm has as `latest` goes out as
      `latest-<x.y>` instead (below). Then it tags the commit `<line>-v<version>` and creates its
@@ -182,7 +183,11 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
   (`git cherry-pick -x`) and pushes it; no pull request targets the branch. The version commit
   `chore(release): <line> <version>`, made by `pnpm release:line version <line>`, is likewise added
   on the branch by a maintainer, as in "A release" step 3. Once `ci` has passed on that push, the
-  maintainer runs the `release-line` workflow by hand on the branch, with the line. If npm's
+  maintainer runs the `release-line` workflow by hand on the branch, with the line; it runs on
+  `main` and on its own line's branch only. The workflow run is the branch's own copy of
+  `release-line.yml`: a branch cut from a tag older than the workflow's runs on a release branch
+  first gets that change cherry-picked onto it, and a later fix to the workflow on `main` applies
+  to the branch once it is cherry-picked there too. If npm's
   `latest` of the package is newer, the release goes out as `latest-<x.y>` (`latest-0.1`) and
   `latest` stays where it is; otherwise as `latest`. The release workflow of saveslot
   (`release.yml`) publishes nothing from such a branch: it publishes from `release/<major>.<minor>`
