@@ -118,10 +118,10 @@ When a source would help and the person has not connected it, name what fits, mo
 3. A food app: MyFitnessPal.
 
 If your tools can show which sources the person can connect, check before recommending. Mention
-relevant sources as examples and direct the person to [Data sources](https://app.saveslot.ai/sources)
-to see their options and connect. Once they say they have connected a source, check again. Sources
-are optional. Without any, the person tells you what they ate, how they trained and how they feel,
-and you record it in tables you designed.
+relevant sources as examples. When the listing gives a source a connection address (`connect_at`),
+give it exactly as listed. Otherwise, point them to the data sources page of their SaveSlot console.
+Once they say they have connected a source, check again. Sources are optional. Without any, the person
+tells you what they ate, how they trained and how they feel, and you record it in tables you designed.
 
 ## Guiding the person, step by step
 
