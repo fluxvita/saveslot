@@ -90,7 +90,9 @@ export async function backfillBlocks(
   const fields = filledFields(to, map);
   if (fields.length === 0) return {};
   const state = from.time.type === "state";
-  // The build writes no deletion event: the pending deletions are read once, not per entity.
+  // The pending deletions read once, not per entity: the build holds the tenant's write lock, which
+  // every confirmation, cancellation and execution of a deletion takes, and writes no deletion event
+  // itself, so they do not change while it runs (`pinPendingTargets`).
   pinPendingTargets(tx);
   /** The restore history, read once and only when a stretch needs its givers. */
   let restores: Awaited<ReturnType<typeof restoreHistory>> | undefined;

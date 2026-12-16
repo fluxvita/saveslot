@@ -31,16 +31,20 @@ const NONE: PendingTargets = { on: () => undefined };
 const key = (table: string, row: string) => `${table}\u0000${row}`;
 
 /**
- * Transactions that read the pending deletions once (`pinPendingTargets`), and what they read. Only
- * for a transaction that confirms, cancels and carries out no deletion: the answer cannot change in
- * it.
+ * Transactions that read the pending deletions once (`pinPendingTargets`), and what they read, kept
+ * for that transaction only (keyed by its handle).
  */
 const pinned = new WeakMap<ReadTx, Promise<PendingTargets> | undefined>();
 
 /**
- * Has `tx` read the pending deletions once and keep the answer, for a transaction that reads many
- * rows and writes no deletion event (a schema migration's build): each row's read otherwise reads
- * and parses every pending deletion's blocks again.
+ * Has `tx` read the pending deletions once and keep the answer, for a write transaction that reads
+ * many rows (a schema migration's build): each row's read otherwise reads and parses every pending
+ * deletion's blocks again. The answer stays right because of the tenant's write lock, not the
+ * isolation level: a write transaction may run at READ COMMITTED, where each statement sees what
+ * other connections have committed, but every confirmation, cancellation and execution of a deletion
+ * is itself a write transaction taking that lock, which `tx` holds until it ends. Nothing changes
+ * the pending deletions while `tx` runs; only a transaction that writes no deletion event itself
+ * may pin.
  */
 export function pinPendingTargets(tx: ReadTx): void {
   if (!pinned.has(tx)) pinned.set(tx, undefined);
