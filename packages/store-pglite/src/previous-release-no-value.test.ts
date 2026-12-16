@@ -4,9 +4,8 @@
 // the step writes them as this build's `apply` does (with no value sources), and the store is then
 // the same as a replay of its log from an empty storage (K12).
 //
-// The previous release is the published package, installed outside the repository; its directory
-// (the one holding its node_modules) is SAVESLOT_TEST_PREVIOUS, and its version
-// SAVESLOT_TEST_PREVIOUS_VERSION. Its kernel and backend run in a Node process of their own; this
+// The previous release is 0.3 as published, installed outside the repository; its directory (the
+// one holding its node_modules) is SAVESLOT_TEST_PREVIOUS_0_3. Its kernel and backend run in a Node process of their own; this
 // build runs in the test's process. Without the directory the file is skipped, and says so; with
 // SAVESLOT_TEST_PREVIOUS_REQUIRED=1 its absence is an error. Fictional names.
 
@@ -23,15 +22,15 @@ const T = 180_000;
 
 /** The previous release's install directory, or undefined when the file is skipped (said on stderr). */
 function previousRelease(): string | undefined {
-  const dir = process.env["SAVESLOT_TEST_PREVIOUS"];
+  const dir = process.env["SAVESLOT_TEST_PREVIOUS_0_3"];
   if (dir !== undefined && dir !== "") return dir;
   if (process.env["SAVESLOT_TEST_PREVIOUS_REQUIRED"] === "1") {
     throw new Error(
-      "SAVESLOT_TEST_PREVIOUS_REQUIRED=1, but SAVESLOT_TEST_PREVIOUS names no install",
+      "SAVESLOT_TEST_PREVIOUS_REQUIRED=1, but SAVESLOT_TEST_PREVIOUS_0_3 names no install",
     );
   }
   process.stderr.write(
-    "skipped: the previous release's store with a deletion restating an item as having no value (SAVESLOT_TEST_PREVIOUS names no install of it)\n",
+    "skipped: the previous release's store with a deletion restating an item as having no value (SAVESLOT_TEST_PREVIOUS_0_3 names no install of it)\n",
   );
   return undefined;
 }
@@ -125,13 +124,14 @@ afterAll(() => {
 function runPrevious(dir: string, file: string, env: Record<string, string>): Promise<unknown> {
   const pkg = (name: string) => join(dir, "node_modules", "@fluxvita", name);
   const bin = join(pkg("saveslot"), "dist", "bin.js");
-  if (!existsSync(bin)) throw new Error(`SAVESLOT_TEST_PREVIOUS: no saveslot installed in ${dir}`);
+  if (!existsSync(bin)) {
+    throw new Error(`SAVESLOT_TEST_PREVIOUS_0_3: no saveslot installed in ${dir}`);
+  }
   const { version } = JSON.parse(readFileSync(join(pkg("saveslot"), "package.json"), "utf8")) as {
     version: string;
   };
-  const wanted = process.env["SAVESLOT_TEST_PREVIOUS_VERSION"];
-  if (wanted !== undefined && wanted !== "" && wanted !== version) {
-    throw new Error(`SAVESLOT_TEST_PREVIOUS holds saveslot ${version}, not ${wanted}`);
+  if (!version.startsWith("0.3.")) {
+    throw new Error(`SAVESLOT_TEST_PREVIOUS_0_3 holds saveslot ${version}, not one of 0.3`);
   }
   const url = (p: string) => pathToFileURL(p).href;
   return new Promise((resolve, reject) => {
