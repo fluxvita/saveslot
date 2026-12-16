@@ -51,6 +51,9 @@ const field: Schema = {
     name: nonEmpty,
     type: { enum: LINKED_FIELD_TYPES },
     description: str,
+    // The field's names for people: a base field's rules (at most 8 and the rest), checked by
+    // `resolutionProblem` and the kernel.
+    aliases: { type: "array", items: str },
     values: { type: "array", items: str, minItems: 1 },
     unit: nonEmpty,
     scale: { type: "integer", minimum: 0 },

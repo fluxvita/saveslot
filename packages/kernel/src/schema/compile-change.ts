@@ -70,7 +70,12 @@ import type {
   SchemaChangeCode,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { hasPhysicalTable, isLinked, SCHEMA_CHANGE_CODES } from "@fluxvita/saveslot-contract-core";
+import {
+  hasPhysicalTable,
+  isLinked,
+  linkedAliases,
+  SCHEMA_CHANGE_CODES,
+} from "@fluxvita/saveslot-contract-core";
 import {
   type ChangeError,
   type CompileChangeInput,
@@ -1788,6 +1793,59 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       asIs();
       continue;
     }
+    // Resolved again with only some fields' aliases or descriptions changed (at least one), and the
+    // structure version with them; an answer differing in the structure version alone is re-pointed
+    // below, as before (07 «Changes to linked tables»; decision linked-field-aliases §4.2): each
+    // such field a `change_aliases` or `change_description` in the `description` class, no rule
+    // compiled again, the link not re-pointed.
+    if (!moved && r0 !== undefined) {
+      const textOnly = compileLinkedTable(t, c.id as TableId, r0, idHad);
+      /** What a read of it depends on: all but the fields' text and the structure version. */
+      const read = (x: CompiledLinkedTable) => {
+        const { structure_version: _v, ...link } = x.link;
+        return {
+          ...shape(x),
+          link,
+          fields: x.fields.map((f) => {
+            const { aliases: _a, description: _d, ...rest } = f;
+            return rest;
+          }),
+        };
+      };
+      /** A field whose aliases or description the answer changes; none: only the structure version moved. */
+      const textOf = (f: CompiledLinkedTable["fields"][number]) =>
+        textOnly.fields.find((x) => x.id === f.id) as (typeof c.fields)[number];
+      // Checked only once all else is the same, so that every field is in both.
+      const anyText = () =>
+        c.fields.some(
+          (f) =>
+            !same(aliasesOf(textOf(f).aliases), aliasesOf(f.aliases)) ||
+            textOf(f).description !== f.description,
+        );
+      if (sameJson(read(textOnly), read(c)) && anyText()) {
+        for (const f of c.fields) {
+          const g = textOnly.fields.find((x) => x.id === f.id) as (typeof c.fields)[number];
+          const fid: ChangeTarget = { table: c.id as TableId, field: f.id };
+          if (!same(aliasesOf(g.aliases), aliasesOf(f.aliases)))
+            record(fid, "change_aliases", "metadata", {
+              compatible: true,
+              autoClass: "description",
+            });
+          if (g.description !== f.description)
+            record(fid, "change_description", "metadata", {
+              compatible: true,
+              autoClass: "description",
+            });
+        }
+        const { aliases: _a, ...rest } = textOnly;
+        relinked.set(id, {
+          ...rest,
+          description: t.description as string,
+          ...(aliasesOf(t.aliases).length > 0 ? { aliases: [...aliasesOf(t.aliases)] } : {}),
+        });
+        continue;
+      }
+    }
     const r = resolutions.get(t.path);
     if (r === undefined) throw new Error(`no resolution for the linked table at ${t.path}`);
     let next: number | undefined;
@@ -2154,7 +2212,13 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     ...currentRest,
     // 3 for a definition with a linked table, else 2 for one with the slot's description (09 §7),
     // else 1: removing either goes back.
-    compiler: tablesAfter.some(isLinked) ? 3 : doc.description !== undefined ? 2 : 1,
+    compiler: linkedAliases(tablesAfter as never)
+      ? 4
+      : tablesAfter.some(isLinked)
+        ? 3
+        : doc.description !== undefined
+          ? 2
+          : 1,
     ...(doc.description !== undefined ? { description: doc.description } : {}),
     name: extras.renameTo ?? current.name,
     sv,

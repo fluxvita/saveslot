@@ -35,7 +35,9 @@ describe("a provider's resolution", () => {
     ["not an object", 7, "answer_shape"],
     ["no fields array", { ...GOOD, fields: "x" }, "answer_shape"],
     ["a key the interface does not have", { ...GOOD, extra: 1 }, "answer_shape"],
-    ["a field key it does not have", merge(1, { aliases: ["x"] }), "answer_shape"],
+    ["a field key it does not have", merge(1, { nickname: ["x"] }), "answer_shape"],
+    ["a field's aliases", merge(1, { aliases: ["时长"] }), undefined],
+    ["an alias a field's name", merge(1, { aliases: ["START_AT"] }), "aliases"],
     ["no fields", { ...GOOD, fields: [] }, "no_fields"],
     [
       "201 fields",

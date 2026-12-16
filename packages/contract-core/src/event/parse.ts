@@ -419,26 +419,45 @@ export function parseEvent(
           ...(typeof c["description"] === "string" ? { description: c["description"] } : {}),
           tables: (Array.isArray(c["tables"]) ? c["tables"] : []).map((t) => ({
             kind: isObject(t) && typeof t["kind"] === "string" ? t["kind"] : "",
+            fields: (isObject(t) && Array.isArray(t["fields"]) ? t["fields"] : []).map((f) => ({
+              aliases: isObject(f) && Array.isArray(f["aliases"]) ? f["aliases"] : [],
+            })),
           })),
         },
         ch as unknown as readonly { target: object; change: string }[],
       );
-      if (v === 3) {
-        check(uses === 3, "header.v", "3 without a linked table", issues);
+      if (v === 4) {
+        check(uses === 4, "header.v", "4 without a linked table's field aliases", issues);
+        check(c["compiler"] === 4, "header.v", "4 with a definition not of compiler 4", issues);
+      } else if (v === 3) {
+        check(
+          uses === 3,
+          "header.v",
+          uses === 4 ? "a linked table's field aliases only at v = 4" : "3 without a linked table",
+          issues,
+        );
         // A re-pointing goes with a definition that has a linked table: v = 3 is compiler 3 (§5.5).
         check(c["compiler"] === 3, "header.v", "3 with a definition not of compiler 3", issues);
       } else if (v === 2)
         check(
           uses === 2,
           "header.v",
-          uses === 3 ? "a linked table only at v = 3" : "2 without the slot's description",
+          uses === 4
+            ? "a linked table's field aliases only at v = 4"
+            : uses === 3
+              ? "a linked table only at v = 3"
+              : "2 without the slot's description",
           issues,
         );
       else
         check(
           uses === 1,
           "header.v",
-          uses === 3 ? "a linked table only at v = 3" : "the slot's description only at v = 2",
+          uses === 4
+            ? "a linked table's field aliases only at v = 4"
+            : uses === 3
+              ? "a linked table only at v = 3"
+              : "the slot's description only at v = 2",
           issues,
         );
     }

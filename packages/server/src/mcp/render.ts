@@ -2897,8 +2897,17 @@ function channels(r: R): Line[] {
               t`, `,
             )}`
           : [];
+      // The provider's names of the field for people, inside the boundary (05 §6).
+      const aliases = arr(fd["aliases"]);
+      const called =
+        aliases.length > 0
+          ? t` · aliases: ${join(
+              aliases.map((v) => [text(v)]),
+              t`, `,
+            )}`
+          : [];
       out.push(
-        t`  ${text(fd["name"])}  ${codeIn(fd["type"], FIELD_TYPES)}${unit}  ${stored(String(fd["description"] ?? ""))}${oneOf}`,
+        t`  ${text(fd["name"])}  ${codeIn(fd["type"], FIELD_TYPES)}${unit}  ${stored(String(fd["description"] ?? ""))}${called}${oneOf}`,
       );
     }
     for (const x of arr(tb["registered"])) {

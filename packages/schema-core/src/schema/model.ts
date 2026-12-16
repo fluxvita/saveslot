@@ -374,6 +374,8 @@ export interface LinkedTableResolution {
     readonly name: string;
     readonly type: Exclude<FieldType, "ref">;
     readonly description: string;
+    /** The provider's names of the field for people (07 «外部只读表的改动»); none: absent. */
+    readonly aliases?: readonly string[];
     readonly values?: readonly string[];
     readonly unit?: string;
     readonly scale?: number;

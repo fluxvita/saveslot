@@ -34,6 +34,7 @@ export const UNTRUSTED_FIELDS = {
   "ChannelsListResult.name": { tool: "channel_list" },
   "ChannelsListResult.connect_at": { tool: "channel_list" },
   "ChannelsTablesResult.description": { tool: "channel_list" },
+  "ChannelsTablesResult.aliases": { tool: "channel_tables" },
   "LinkedRead.reason": { tool: "record_read" },
   // The titles of the Artifacts a deletion or a schema change touches (05 §6), and the Artifacts'.
   "DeletionPreviewResult.title": { tool: "deletion_preview" },

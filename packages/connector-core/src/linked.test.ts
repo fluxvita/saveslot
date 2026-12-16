@@ -16,6 +16,7 @@ import {
   type ReadPolicyInput,
   type ResolvedTable,
 } from "./index.ts";
+import { structureVersion } from "./linked.ts";
 import {
   type Clock,
   call,
@@ -758,6 +759,87 @@ describe("read", () => {
     });
   });
 
+  it("reads a table whose fields have aliases at the structure version it had before aliases counted", async () => {
+    // A link registered before the upgrade holds the digest without aliases; the rows are the same.
+    const { token, connection } = await core.connect({
+      account: "acc_ada",
+      source: "wearable",
+      installation: "inst_acc_ada",
+      label: "Watch",
+    });
+    const aliased = bodyTables.map((t) =>
+      t.name !== "heart_rate"
+        ? t
+        : {
+            ...t,
+            fields: t.fields.map((f) => (f.name === "bpm" ? { ...f, aliases: ["心率"] } : f)),
+          },
+    );
+    const made = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: {
+        document: { slot: "body", base_version: null, timezone: "Asia/Shanghai", tables: aliased },
+      },
+    });
+    expect(made.status).toBe(200);
+    await write(core, token, [hrOp("a", "2026-11-30T23:00:00+08:00", 61)]);
+    const target = `cc1:${connection.sourceAccount}/body/heart_rate`;
+    const table = await resolved(target);
+    const before = structureVersion(
+      table.time,
+      table.fields.map(({ aliases: _a, ...f }) => f),
+    );
+    expect(before).not.toBe(table.structureVersion);
+    const read = (structureVersion: string) =>
+      core.linked.read({ account: "acc_ada", target, caller: USER, structureVersion, limit: 10 });
+    const now = await read(table.structureVersion);
+    expect(now.ok).toBe(true);
+    expect(await read(before)).toEqual(now);
+    expect(await read("s1-0000000000000000")).toEqual({
+      ok: false,
+      code: "structure_changed",
+      current: table.structureVersion,
+    });
+    // And an earlier layout's: an optional field added since, the link made before both.
+    const grown = aliased.map((t) =>
+      t.name !== "heart_rate"
+        ? t
+        : { ...t, fields: [...t.fields, { name: "zone", type: "text", description: "Zone" }] },
+    );
+    const again = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: {
+        document: { slot: "body", base_version: 1, timezone: "Asia/Shanghai", tables: grown },
+      },
+    });
+    expect(again.status).toBe(200);
+    expect((await resolved(target)).structureVersion).not.toBe(table.structureVersion);
+    const rows = (r: Awaited<ReturnType<typeof read>>) => (r.ok ? r.rows : r);
+    expect(rows(await read(before))).toEqual(rows(now));
+  });
+
+  it("leaves out stored aliases that break the rules, as a layout declared before they were checked may hold", async () => {
+    const { sourceAccount } = await wearable();
+    const stored = [
+      "心率",
+      "a\u0007b",
+      "心率",
+      "BPM",
+      "Record_ID",
+      " x",
+      ...Array.from({ length: 9 }, (_, i) => `p${i}`),
+    ];
+    await pg.query(
+      `update connector_core.layout_tables set definition = jsonb_set(definition, '{fields,2,aliases}', $1::jsonb)
+        where source_account_id = $2 and name = 'heart_rate'`,
+      [JSON.stringify(stored), sourceAccount],
+    );
+    const table = await resolved(`cc1:${sourceAccount}/body/heart_rate`);
+    const bpm = table.fields.find((f) => f.name === "bpm");
+    // The good ones in order, each once, none a field's name, at most 8.
+    expect(bpm?.aliases).toEqual(["心率", "p0", "p1", "p2", "p3", "p4", "p5", "p6"]);
+  });
+
   it("reads a table with no time by its key, without a range", async () => {
     const { sourceAccount, token } = await wearable();
     await write(core, token, [
@@ -1419,5 +1501,38 @@ describe("capabilities", () => {
       targetFormat: "cc1",
       limits: { maxReadRows: 50_000 },
     });
+  });
+});
+
+/** `structureVersion` of the two fields below with no time, as `main` computed it before aliases counted. */
+const PINNED = "s1-ff07e10ea566dd0b";
+
+describe("a table's structure version and its fields' aliases (decision linked-field-aliases §4.1)", () => {
+  const fields = [
+    { name: "record_id", type: "text", description: "id" },
+    { name: "bpm", type: "integer", description: "beats" },
+  ];
+  const time = { type: "none" } as const;
+
+  it("without aliases, or with [], the digest it always had; aliases moved, another", () => {
+    // Pinned: the digest of a table without aliases, as before aliases counted.
+    expect(structureVersion(time, fields)).toBe(PINNED);
+    expect(
+      structureVersion(
+        time,
+        fields.map((f) => ({ ...f, aliases: [] })),
+      ),
+    ).toBe(PINNED);
+    const a = structureVersion(time, [{ ...fields[0], aliases: ["记录"] }, fields[1]] as never);
+    const b = structureVersion(time, [fields[0], { ...fields[1], aliases: ["记录"] }] as never);
+    expect(a).not.toBe(PINNED);
+    expect(b).not.toBe(a);
+    // A description is not counted.
+    expect(
+      structureVersion(
+        time,
+        fields.map((f) => ({ ...f, description: "other" })),
+      ),
+    ).toBe(PINNED);
   });
 });

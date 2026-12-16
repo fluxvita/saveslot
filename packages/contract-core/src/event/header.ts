@@ -365,7 +365,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "slot.policy_set": [1, 2, 3],
   "slot.removed": [1],
   "schema.draft_submitted": [1],
-  "schema.compiled": [1, 2, 3],
+  "schema.compiled": [1, 2, 3, 4],
   "schema.confirmed": [1],
   "schema.rejected": [1],
   "schema.superseded": [1],
@@ -442,10 +442,12 @@ export const EVENT_FORMAT_VERSIONS: readonly Readonly<
     "deletion.confirmed": [2],
     "deletion.executed": [2],
   },
-  // 3: what Artifacts add (§5.3 «Versions»): a connection with `saveslot.artifact`.
+  // 3: what 0.5.0 adds: a connection with `saveslot.artifact` (§5.3 «Versions»), and a linked
+  // table's field aliases (§5.5, §7).
   {
     "principal.registered": [2],
     "principal.scope_changed": [3],
+    "schema.compiled": [4],
   },
 ];
 
