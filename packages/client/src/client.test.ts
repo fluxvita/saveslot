@@ -626,6 +626,14 @@ describe("artifacts", () => {
     expect(JSON.parse(s.raw)).toEqual({ slot: "health", spec: { a: [1, 2] } });
   });
 
+  it("a JsonText for anything but spec: refused, nothing sent", async () => {
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: {}, note: new JsonText('"n"') } as never),
+    ).rejects.toBeInstanceOf(ClientUsageError);
+    expect(seen).toEqual([]);
+  });
+
   it("a JsonText anywhere but the body's top level: refused, never written as {text: …}", async () => {
     seen = [];
     await expect(

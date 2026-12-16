@@ -137,8 +137,8 @@ function plainJson(v: unknown): string {
 }
 
 /**
- * The body as JSON text, its top-level `JsonText` values spliced in as written. Each must be
- * exactly one JSON value (`JSON.parse` takes it whole: nothing after it, no second value, no
+ * The body as JSON text, its top-level `spec` spliced in as written when it is a `JsonText`. It
+ * must be well-formed text and exactly one JSON value (`JSON.parse` takes it whole: nothing after it, no second value, no
  * comment), so the body spliced is one JSON object as well.
  */
 function bodyText(body: unknown): string {
@@ -152,12 +152,21 @@ function bodyText(body: unknown): string {
   for (const [k, v] of entries) {
     if (v === undefined) continue;
     if (v instanceof JsonText) {
+      // Only a Spec goes as written (01-spec-format §1); the types allow nothing else either.
+      if (k !== "spec") throw new ClientUsageError(`${k} does not take a JsonText`);
+      // Read once: what is checked is what is sent.
+      const text = v.text;
+      // A lone surrogate would go out as U+FFFD, and the Spec stored would not be the text
+      // given: refused, as a header's text is.
+      if (typeof text !== "string" || !text.isWellFormed()) {
+        throw new ClientUsageError(`${k} is not well-formed text (a lone surrogate)`);
+      }
       try {
-        JSON.parse(v.text);
+        JSON.parse(text);
       } catch {
         throw new ClientUsageError(`${k} is not one JSON value`);
       }
-      parts.push(`${JSON.stringify(k)}:${v.text}`);
+      parts.push(`${JSON.stringify(k)}:${text}`);
     } else {
       parts.push(`${JSON.stringify(k)}:${plainJson(v)}`);
     }
