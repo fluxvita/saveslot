@@ -34,7 +34,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 /** The hosts whose user-level instruction file the CLI writes (06 §3.4, "Can the CLI write it"). */
 export const WRITABLE_HOSTS = ["claude-code", "codex"] as const;
@@ -345,17 +345,22 @@ const isSaveslots = (w: Written | undefined, section: string): boolean => {
 export const recordPath = (home: string): string => join(home, "host-files.json");
 
 /**
- * The key of a file in the record: its path with every link resolved (a missing file's directory
- * resolved), so that two hosts whose files link to one file share its entry.
+ * The key of a file in the record: its path with every link resolved, so that two hosts whose files
+ * link to one file share its entry. While the file or its directories do not exist yet, the nearest
+ * existing ancestor is resolved and the rest kept as given: the key is then the same before the
+ * write creates them and after.
  */
 async function keyOf(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch {
+  const rest: string[] = [];
+  let at = resolve(path);
+  for (;;) {
     try {
-      return join(await realpath(dirname(path)), basename(path));
-    } catch {
-      return path;
+      return join(await realpath(at), ...rest);
+    } catch (e) {
+      const up = dirname(at);
+      if (up === at || (e as NodeJS.ErrnoException).code !== "ENOENT") return path;
+      rest.unshift(basename(at));
+      at = up;
     }
   }
 }

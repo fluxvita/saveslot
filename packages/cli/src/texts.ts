@@ -1309,12 +1309,12 @@ export const TEXTS = {
       "codex",
       {
         before: s(
-          "Add this to ~/.codex/AGENTS.md (for every project; AGENTS.md in $CODEX_HOME when it is set), or to an AGENTS.md in a project:",
+          "Add this to ~/.codex/AGENTS.md (for every project; AGENTS.md in $CODEX_HOME when it is set to an absolute path), or to an AGENTS.md in a project:",
         ),
         row: s("  Codex              ~/.codex/AGENTS.md; AGENTS.md from the project root down"),
         ...fileConnectPrompt(
-          "~/.codex/AGENTS.md (or $CODEX_HOME/AGENTS.md when CODEX_HOME is set)",
-          "~/.codex/AGENTS.md（若设置了 CODEX_HOME，则写进 $CODEX_HOME/AGENTS.md）",
+          "~/.codex/AGENTS.md (or $CODEX_HOME/AGENTS.md when CODEX_HOME is set to an absolute path)",
+          "~/.codex/AGENTS.md（若 CODEX_HOME 设为绝对路径，则写进 $CODEX_HOME/AGENTS.md）",
         ),
       },
     ],

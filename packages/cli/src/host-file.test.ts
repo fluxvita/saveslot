@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyHostFile,
   applyRemove,
@@ -32,6 +32,7 @@ import {
   placed,
   planHostFile,
   planRemove,
+  processGone,
   recordPath,
   sectionOf,
   withoutSection,
@@ -420,6 +421,25 @@ describe("writing it", () => {
     expect(Object.keys(record.files)).toEqual([realpathSync(real)]);
   });
 
+  it("a file in directories not made yet, under a linked parent: the same key before and after", async () => {
+    const home = temp();
+    const real = temp();
+    const linked = join(temp(), "home");
+    symlinkSync(real, linked);
+    // Neither the file nor its directory exists; the write creates both.
+    const path = join(linked, ".claude", "CLAUDE.md");
+    const plan = await planHostFile(home, path, SECTION);
+    await applyHostFile(home, plan as Extract<typeof plan, { kind: "write" }>);
+    const record = JSON.parse(readFileSync(recordPath(home), "utf8"));
+    expect(Object.keys(record.files)).toEqual([realpathSync(path)]);
+    // Known as saveslot's: rewritten without a warning, and removable.
+    expect(await planHostFile(home, path, `${SECTION}\n- R2. More.`)).toMatchObject({
+      kind: "write",
+      replaces: { text: SECTION, own: false },
+    });
+    expect((await planRemove(home, path)).kind).toBe("remove");
+  });
+
   it("through a temporary file renamed over it, never in place: a hard link keeps the old text", async () => {
     const home = temp();
     const d = temp();
@@ -466,6 +486,23 @@ describe("writing it", () => {
     expect(readdirSync(d).sort()).toEqual(
       [".saveslot-notes.tmp", `.saveslot-${process.pid}-0123456789ab.tmp`, "CLAUDE.md"].sort(),
     );
+  });
+
+  it("a process signal 0 cannot reach (another user's) counts as running; only no such process is gone", () => {
+    const kill = vi.spyOn(process, "kill");
+    try {
+      const fail = (code: string) => () => {
+        throw Object.assign(new Error(code), { code });
+      };
+      kill.mockImplementation(fail("EPERM"));
+      expect(processGone(4242)).toBe(false);
+      kill.mockImplementation(fail("ESRCH"));
+      expect(processGone(4242)).toBe(true);
+      kill.mockImplementation(() => true);
+      expect(processGone(4242)).toBe(false);
+    } finally {
+      kill.mockRestore();
+    }
   });
 
   it("a file changed since it was shown, a link to nowhere, a directory: not written", async () => {
