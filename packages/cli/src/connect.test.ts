@@ -1589,7 +1589,7 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       ],
     ]);
     expect(r.out).toContain(
-      "a destructive schema change awaiting confirmation: only the user can confirm it, in person",
+      "a schema change awaiting confirmation that takes something away or changes it: only the user can confirm it, in person",
     );
     // Already at apply (the server gives none): no change, nothing sent.
     const same = await cli(["policy", "set", "home", "--schema-changes", "apply", "--yes"]);
@@ -1634,6 +1634,28 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       `${TEXTS.policySetOthers.toString()}: ${TEXTS.policySetOthersApply.toString()} → ${TEXTS.policySetOthersUser.toString()}`,
     );
     for (const l of TEXTS.policySetOthersBounds) expect(prompt).toContain(l.toString());
+  });
+
+  it("--schema-changes on a terminal: one line before and after, what it covers and does not", async () => {
+    serve(ALL);
+    const asked: string[] = [];
+    const r = await cli(["policy", "set", "home", "--schema-changes", "user-confirms"], {
+      answers: ["y"],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    const prompt = asked[0] ?? "";
+    expect(prompt).toContain(
+      `${TEXTS.policySetSchema.toString()}: ${TEXTS.policySetSchemaApply.toString()} → ${TEXTS.policySetSchemaUser.toString()}`,
+    );
+    // The cases it covers, as the spec lists them.
+    for (const w of [
+      "dropping a table or a field",
+      "changing a field's type",
+      "a derived rule losing an output column",
+    ])
+      expect(prompt).toContain(w);
+    for (const l of TEXTS.policySetSchemaBounds) expect(prompt).toContain(l.toString());
   });
 
   it("the value it already has: no change, nothing sent; setting back to apply sends apply", async () => {

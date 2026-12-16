@@ -171,8 +171,12 @@ export interface SchemaDraftResult extends CommonResult {
   sv?: Sv;
   /** Applied but new physical tables are being built. */
   migration?: MigrationStatus;
-  /** outcome `pending`: the item; this receipt counts as having read it. */
-  item?: { id: ItemId; item_ver: ItemVer };
+  /**
+   * outcome `pending`: the item; this receipt counts as having read it. `user_session_only` and, in
+   * server mode, `confirm_url` as its detail gives them, when the slot's policy leaves this change
+   * to the user (04-contract §6).
+   */
+  item?: { id: ItemId; item_ver: ItemVer; user_session_only?: ["confirm"]; confirm_url?: string };
   /** The older draft this submission replaced. */
   superseded_draft?: DraftId;
   /**

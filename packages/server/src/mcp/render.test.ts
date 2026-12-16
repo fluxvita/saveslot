@@ -2617,7 +2617,7 @@ describe("a decision only the user in person may take: the reason by the item's 
 
   it("a schema change: the slot's policy; a write's item: another writer's values; not known: no reason guessed", () => {
     expect(refused("schema_change")).toContain(
-      `Only the user in person can take confirm on ${ID}: the slot's policy leaves schema changes that remove or change data, or drop a table, to them. Tell them, and hand them the command: saveslot pending resolve ${ID} confirm.`,
+      `Only the user in person can take confirm on ${ID}: the slot's policy leaves schema changes that take away or change what they see to them. Tell them, and hand them the command: saveslot pending resolve ${ID} confirm.`,
     );
     expect(refused("schema_change")).not.toContain("another writer");
     expect(refused("awaiting_confirmation")).toContain(

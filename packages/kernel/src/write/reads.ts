@@ -111,33 +111,57 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
 }
 
 /**
- * Whether the `schema_change` item `item` removes or changes what the user can see: a change of its
- * draft is `destructive` (04-contract-types SchemaChange: dropping a base table or a field,
- * changing a type, tightening with data lost), or drops a table of any kind (a derived or linked
- * table's drop is not `destructive`, but takes the table away all the same). What
- * `user_session_only` leaves to the user (decision record schema-change-confirm-by-user-session.md
- * §3): agents may add; removing and changing are the user's. A draft whose changes cannot be found
- * counts as removing: the check fails closed.
+ * Whether the `schema_change` item `item` takes away or changes what the user sees in the slot's
+ * structure, whether its tables were written or not (decision record
+ * schema-change-confirm-by-user-session.md §3, as revised): a change of its draft is `destructive`,
+ * or drops a table or a field, or changes a field's type; or the draft's definition, against the
+ * slot's current one, lacks a table, lacks a field (a base or linked table's by ID, a derived table's
+ * output column by name, as its fields are numbered by position), or gives a field another type. A
+ * derived table's rule losing an output column, and a linked table re-pointed to fewer fields, are
+ * covered so. What `user_session_only` leaves to the user: agents may add; removing and changing are
+ * the user's. Anything it cannot read counts as covered: the check fails closed.
  */
 export async function schemaItemRemoves(tx: ReadTx, item: string): Promise<boolean> {
-  const r = await tx.query<{ changes: string | null }>(
-    `SELECT ch.body AS changes
+  const r = await tx.query<{ slot: string; changes: string | null; compiled: string | null }>(
+    `SELECT p.slot_id AS slot, ch.body AS changes, c.body AS compiled
      FROM pending_items p
      JOIN ${READABLE_CONTENT} t ON t.path = 'target' AND t.body IS NOT NULL AND (t.body::jsonb ->> 'item') = p.id
      JOIN log_events ie ON ie.seq = t.seq AND ie.type = 'item.created'
      JOIN schema_versions v ON v.slot_id = p.slot_id AND v.draft_id = (t.body::jsonb ->> 'draft')
      JOIN ${READABLE_CONTENT} ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
+     JOIN ${READABLE_CONTENT} c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE p.id = $1`,
     [item],
   );
-  const body = r.rows[0]?.changes;
-  if (body === undefined || body === null) return true;
-  const changes = JSON.parse(body) as unknown;
+  const row = r.rows[0];
+  if (row === undefined || row.changes === null || row.compiled === null) return true;
+  const changes = JSON.parse(row.changes) as unknown;
   if (!Array.isArray(changes)) return true;
-  return (changes as { destructive?: unknown; change?: unknown }[]).some(
-    (c) => c.destructive === true || c.change === "drop_table",
-  );
+  if (
+    (changes as { destructive?: unknown; change?: unknown }[]).some(
+      (c) => c.destructive === true || TAKES_AWAY.has(String(c.change)),
+    )
+  )
+    return true;
+  const now = (await readSlots(tx)).find((s) => s.slot === row.slot)?.compiled;
+  const next = JSON.parse(row.compiled) as CompiledSchema;
+  if (now === undefined || !Array.isArray(next?.tables)) return true;
+  type Field = { readonly id?: string; readonly name?: string; readonly type?: string };
+  for (const was of now.tables) {
+    const is = next.tables.find((t) => t.id === was.id);
+    if (is === undefined) return true;
+    const key = (f: Field) => (was.kind === "derived" ? f.name : f.id);
+    const after = new Map(((is.fields ?? []) as readonly Field[]).map((f) => [key(f), f]));
+    for (const f of (was.fields ?? []) as readonly Field[]) {
+      const g = after.get(key(f));
+      if (g === undefined || g.type !== f.type) return true;
+    }
+  }
+  return false;
 }
+
+/** The change codes that take something away or change it, whatever `destructive` says. */
+const TAKES_AWAY: ReadonlySet<string> = new Set(["drop_table", "drop_field", "change_type"]);
 
 /** Whether a policy block's `user_session_only` holds a `schema_change` item's `confirm`. */
 export function schemaConfirmsByUser(policy: unknown): boolean {

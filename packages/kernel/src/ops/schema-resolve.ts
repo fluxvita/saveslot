@@ -450,22 +450,6 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
       reason: "malformed",
       param: "decision",
     });
-  // `user_session_only` holding a schema change's `confirm` in the slot's policy now: one that is
-  // destructive or drops a table is a user session's only, whoever proposed it; one that only adds
-  // stays the caller's, and `reject` anyone's (decision record schema-change-confirm-by-user-session.md
-  // §3).
-  if (
-    req.decision === "confirm" &&
-    isId("connection", actor) &&
-    (await readSlots(tx)).some((s) => s.slot === item.slot && s.schemaConfirmsByUser) &&
-    (await schemaItemRemoves(tx, item.id))
-  ) {
-    throw new WriteError(
-      "insufficient_scope",
-      "confirming this needs the user: the slot's policy leaves schema changes that remove or change data, or drop a table, to them",
-      { required_scope: "user_session" },
-    );
-  }
   const warnings: ResolveWarning[] = await boundItemVer(
     tx,
     input,
@@ -474,6 +458,23 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
     task,
     restore,
   );
+  // `user_session_only` holding a schema change's `confirm` in the slot's policy now: one that takes
+  // away or changes what the user sees in the slot's structure is a user session's only, whoever
+  // proposed it; one that only adds stays the caller's, and `reject` anyone's. Judged after the
+  // bound content is checked, as for a write's items (decision record
+  // schema-change-confirm-by-user-session.md §3).
+  if (
+    req.decision === "confirm" &&
+    isId("connection", actor) &&
+    (await readSlots(tx)).some((s) => s.slot === item.slot && s.schemaConfirmsByUser) &&
+    (await schemaItemRemoves(tx, item.id))
+  ) {
+    throw new WriteError(
+      "insufficient_scope",
+      "confirming this needs the user: the slot's policy leaves schema changes that take away or change what they see to them",
+      { required_scope: "user_session" },
+    );
+  }
 
   const draft = await draftOf(tx, item.id);
   if (draft.state !== "pending")

@@ -1812,7 +1812,7 @@ function stillYours(item: unknown, type: unknown): Part[] {
  */
 const whyInPerson = (type: unknown): Part[] =>
   type === "schema_change"
-    ? t`the slot's policy leaves schema changes that remove or change data, or drop a table, to them`
+    ? t`the slot's policy leaves schema changes that take away or change what they see to them`
     : type === "awaiting_confirmation" || type === "conflict" || type === "flagged"
       ? t`it would remove values another writer wrote`
       : t`only they may decide it`;

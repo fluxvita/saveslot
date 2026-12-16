@@ -939,7 +939,7 @@ describe("the page, pending_item: a schema change the slot's policy leaves to th
         const text = renderStrict("slot_create", d, new Date(clock));
         expect(text).toContain("Only the user in person can confirm it");
         expect(text).toContain(
-          "the slot's policy leaves schema changes that remove or change data, or drop a table, to them",
+          "the slot's policy leaves schema changes that take away or change what they see to them",
         );
         expect(text).toContain(d.item.confirm_url);
         expect(text).not.toContain(`pending_resolve ${d.item.id} confirm`);

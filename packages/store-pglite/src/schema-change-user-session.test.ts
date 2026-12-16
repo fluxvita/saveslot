@@ -395,6 +395,148 @@ describe("a schema change under user_session_only", () => {
   );
 
   it(
+    "on a table never written: dropping a field, changing its type, a derived rule losing an output column are the user's; a rule gaining one is not",
+    async () => {
+      // A field to drop and retype, and a derived table over notes, added by the user while the
+      // policy is off; then the policy on, and restructure_unused out of auto_apply so that
+      // structural changes on a table never written wait.
+      const doc0 = ((await catalog(s.store, ctx(), { level: "schema", slot: "ledger" })) as Any)
+        .document;
+      const ready = (await schemaDraft(s.store, ctx(), {
+        document: {
+          ...doc0,
+          tables: [
+            ...doc0.tables.map((t: Any) =>
+              t.name !== "notes"
+                ? t
+                : { ...t, fields: [...t.fields, { name: "c", type: "text", description: "more" }] },
+            ),
+            {
+              name: "counts",
+              kind: "derived",
+              description: "notes by text",
+              rule: {
+                sql: "SELECT b, count(*) AS n FROM notes GROUP BY b",
+                time_dependency: "none",
+              },
+              fields: [
+                { name: "b", description: "the note" },
+                { name: "n", description: "how many" },
+              ],
+            },
+          ],
+        },
+      })) as Any;
+      expect(ready.outcome).toBe("applied");
+      const all = ((await policyGet(s.store, ctx(), { slot: "ledger" })) as Any).auto_apply;
+      await set({
+        user_session_only: ONLY,
+        auto_apply: all.filter((c: string) => c !== "restructure_unused"),
+      });
+      const doc = async (): Promise<Any> =>
+        ((await catalog(s.store, ctx(A), { level: "schema", slot: "ledger" })) as Any).document;
+      const draftBy = async (edit: (d: Any) => Any): Promise<Any> =>
+        (await schemaDraft(s.store, ctx(A), { document: edit(await doc()) })) as Any;
+      const onTable = (name: string, f: (t: Any) => Any) => (d: Any) => ({
+        ...d,
+        tables: d.tables.map((t: Any) => (t.name === name ? f(t) : t)),
+      });
+      const refused = async (what: string, d: Any) => {
+        expect(d.outcome, what).toBe("pending");
+        expect(d.item.user_session_only, what).toEqual(["confirm"]);
+        expect(await thrown(() => confirm(d.item, A)), what).toMatchObject({
+          code: "insufficient_scope",
+          required_scope: "user_session",
+        });
+        await resolve(s.store, ctx(A), {
+          id: d.item.id,
+          decision: "reject",
+          item_ver: d.item.item_ver,
+        });
+      };
+      await refused(
+        "drop a field",
+        await draftBy(
+          onTable("notes", (t) => ({
+            ...t,
+            fields: t.fields.filter((f: Any) => f.name !== "c"),
+            drop_fields: ["c"],
+          })),
+        ),
+      );
+      await refused(
+        "change a type",
+        await draftBy(
+          onTable("notes", (t) => ({
+            ...t,
+            fields: t.fields.map((f: Any) => (f.name === "c" ? { ...f, type: "integer" } : f)),
+          })),
+        ),
+      );
+      await refused(
+        "a rule losing an output column",
+        await draftBy(
+          onTable("counts", (t) => ({
+            ...t,
+            rule: { ...t.rule, sql: "SELECT b FROM notes GROUP BY b" },
+            fields: t.fields.filter((f: Any) => f.name !== "n"),
+          })),
+        ),
+      );
+      // A rule gaining an output column takes nothing away: the connection's to confirm.
+      const gains = await draftBy(
+        onTable("counts", (t) => ({
+          ...t,
+          rule: { ...t.rule, sql: "SELECT b, count(*) AS n, max(c) AS m FROM notes GROUP BY b" },
+          fields: [...t.fields, { name: "m", description: "the last more" }],
+        })),
+      );
+      expect(gains.outcome).toBe("pending");
+      expect(gains.item).not.toHaveProperty("user_session_only");
+      await confirm(gains.item, A);
+    },
+    T,
+  );
+
+  it(
+    "fails closed: an item whose changes cannot be read is the user's",
+    async () => {
+      const all = ((await policyGet(s.store, ctx(), { slot: "ledger" })) as Any).auto_apply;
+      await set({
+        user_session_only: ONLY,
+        auto_apply: all.filter((c: string) => c !== "add_optional_field"),
+      });
+      const now = ((await catalog(s.store, ctx(A), { level: "schema", slot: "ledger" })) as Any)
+        .document;
+      const d = (await schemaDraft(s.store, ctx(A), {
+        document: {
+          ...now,
+          tables: now.tables.map((t: Any) =>
+            t.name !== "notes"
+              ? t
+              : { ...t, fields: [...t.fields, { name: "c", type: "text", description: "more" }] },
+          ),
+        },
+      })) as Any;
+      expect(d.outcome).toBe("pending");
+      expect(d.item).not.toHaveProperty("user_session_only");
+      // The draft's changes block, as a store that lost it would read it.
+      await s.store.write(async (tx) => {
+        await tx.query(
+          `UPDATE log_content SET body = '"lost"' WHERE path = 'changes' AND seq = (
+             SELECT v.compiled_seq FROM schema_versions v WHERE v.draft_id = $1)`,
+          [d.draft],
+        );
+      });
+      expect(await thrown(() => confirm(d.item, A))).toMatchObject({
+        code: "insufficient_scope",
+        required_scope: "user_session",
+      });
+    },
+    T,
+  );
+
+  it(
     "a connection may reject it",
     async () => {
       await set({ user_session_only: ONLY });

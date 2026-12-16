@@ -30,8 +30,8 @@ export function policyShown(r: SlotPolicy): Line[] {
     arr(x["user_session_only"]).some(
       (e) => obj(e)["type"] === "schema_change" && obj(e)["decision"] === "confirm",
     )
-      ? t`a destructive schema change awaiting confirmation: only the user can confirm it, in person`
-      : t`a destructive schema change awaiting confirmation: any connection with saveslot.schema can confirm it`,
+      ? t`a schema change awaiting confirmation that takes something away or changes it: only the user can confirm it, in person`
+      : t`a schema change awaiting confirmation that takes something away or changes it: any connection with saveslot.schema can confirm it`,
     high.length > 0
       ? t`high impact besides the defaults: ${join(high, t`; `)}`
       : t`high impact: the defaults only`,
