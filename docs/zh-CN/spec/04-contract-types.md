@@ -1281,6 +1281,35 @@ interface DeletionState {
 
 ---
 
+### 4.9 `skills`
+
+```ts
+interface SkillsParams extends CommonParams {
+  id?: string;                    // skill 的 id，照清单给的写；不给就是清单
+  file?: string;                  // 带 id 时：这个 skill 的包里的一个路径；默认 "SKILL.md"
+}
+
+interface SkillsListResult extends CommonResult {
+  skills: Array<{ id: string; description: string }>;   // 按 id 排；description 说什么时候用它
+}
+
+interface SkillsFileResult extends CommonResult {
+  id: string;
+  file: string;
+  text: string;                   // 文件，原样照包里的
+  files: string[];                // 包里所有文件的路径，按路径排
+}
+```
+
+示例：
+
+```json
+{ "id": "fitness-log" }
+```
+```json
+{ "id": "fitness-log", "file": "SKILL.md", "text": "---\nname: fitness-log\n…", "files": ["SKILL.md", "console.json", "recommended-sources.json", "references/table-schemas/agent-designed.json", "references/table-schemas/meals-nutrients.json", "references/table-schemas/memory.json", "references/table-schemas/rule-derived.json"] }
+```
+
 ## 5. 写操作
 
 ### 5.1 `write`

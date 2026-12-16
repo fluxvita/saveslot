@@ -582,6 +582,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot connect shell` | `connections.issue` | `--name`、`--scope`、`--slots` | 给有 shell 的 Agent 签发一个连接实例，打印它的令牌（只此一次），以及把它设成这个 Agent 的环境变量 `SAVESLOT_TOKEN` 的写法：放进宿主给 Agent 的环境设置，不放进用户自己的登录 shell；只有用户会话能运行（8.3） | 后续 |
 | `saveslot skill [--path]` | 无（打印包里的 skill，不连 saveslot 服务） | `--path` | skill 正文，或包里那个目录的路径（3.5） | 后续 |
 | `saveslot skill install <宿主>` / `saveslot skill uninstall <宿主>` | 无（在宿主的 skill 目录里装、删 saveslot 自己的目录） | `--yes`、`--force`（只对 `uninstall`） | 写到或删掉了哪个目录、哪些文件；目录不是 saveslot 装的、或被改过时不动它并说明（3.5） | 后续 |
+| `saveslot skill read [<id>]` | `skills` | `--file <路径>`（只和 `<id>` 一起用） | 不带 `<id>`：官方 skill，每个附什么时候用它；带 `<id>`：这个 skill 的指南或点名的文件，与 `skill_read` 给的一样（05-surfaces 第 6 节）。这些是服务运行的这个版本的指南，不是 saveslot 自己的 skill（`saveslot skill`） | 后续 |
 | `saveslot help agent` | 无 | — | 术语表、选用表与编号规则，命令写成 CLI 的写法（3.5） | 后续 |
 
 ### 4.5 待处理事项

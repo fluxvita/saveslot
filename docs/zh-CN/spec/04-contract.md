@@ -26,6 +26,7 @@
 | `sql` | 读 | `saveslot.read` | 只读受限 SQL | 做 |
 | `history` | 读 | `saveslot.read` | 一行 / 实体的时间线、某个记录时刻的样子、一段时间内的变化、派生值的构成 | 做（无 `composition`） |
 | `sources` | 读 | `saveslot.read` | 列出、搜索、读取源数据 | 做（搜索是子串匹配） |
+| `skills` | 读 | `saveslot.read` | 这个版本的官方 skill：清单，以及其中一个的文件 | 做 |
 | `deletion_preview` | 读 | `saveslot.read` | 删除的影响预览，返回删除确认句柄 | 做（只有按源数据的隐私删除） |
 | `pending` | 读 | `saveslot.read` | 待处理事项：列出、看详情 | 做（无作业） |
 | `write` | 写 | `saveslot.write` | 写基础表：新增 / 变更 / 纠错 / 撤销，含回退 | 做（无作业） |
@@ -533,6 +534,14 @@
 - `list`（默认）、`search`（`q` 必填；第一版是子串匹配）、`get`（`id` 必填）。`from` / `to` 按记录时间，`[from, to)`。`kind` 的取值含 saveslot 生成的 `api_call`；被纠错写入用作值来源的带 `correction: true`。只返回可见 slot 的源数据；`slot` 过滤指向不存在或不可见的 slot 报 `not_found`（`slot`），不可见的源数据 ID 报 `not_found`。调用方对某个 slot 的可见范围不是整个 slot（只到其中一部分表）时，第一版里这个 slot 的源数据对它一律不存在：`list` 与 `search` 不给，`get` 报与不存在相同的 `not_found`，按名字过滤这个 slot 得到空列表（slot 本身仍可见）——源数据属于 slot，原文与 `api_call` 的请求里可以提到这个 slot 的任何表（[`08-open-questions.md`](08-open-questions.md)）。`list` 与 `search` 按 `seq` 倒序（日志里的先后，不按记录时刻：时钟回拨时记录时刻不单调），翻页的键也是它。`search` 比对原文、`file_ref` 的名字与摘录、`api_call` 的请求文本，不比 slot 名与写入者；两边先做 NFC，只折叠 ASCII 字母 A–Z（与名字的比较同一口径，不做 Unicode 大小写折叠），`q` 为空或 NFC 之后为空报 `invalid_argument`；一次调用扫过的条数有上限，所以一页可能不满却仍给出下一页。`total`：`list` 是满足过滤条件的全部源数据（宽限期内待删除的也算）；`search` 是全部命中，只在满足过滤条件的源数据一次调用就能扫完时给，这时每一页都扫过全部、给出同一个数；扫不完时不给 `total`，还有没有下一页只看 `next_cursor`。待删除的原文读不到，不计入 `search` 的命中。
 - `get` 返回原文或文件引用、所属 slot、记录时间、写入者，以及它产生了哪些数据（只列调用方可见的表）。`api_call` 没有原文：`get` 的 `text` 给它的请求的 JCS 文本，列表的 `excerpt` 给这段文本的前 200 个字符。`correction: true` 指它是某次意图为 `correct` 的写入的值来源。三种模式都记入 read_log，只记操作、模式与 ID，搜索词不记。
 - **宽限期内待删除的**不返回内容，带 `deletion: {state: "pending", item, expires_at}`；**已物理删除的**带 `deletion: {state: "removed", at, reason}`。列表里同样处理。待删除的照给的只有不属于它内容的部分：ID、种类、来源级别、slot、记录时间、写入者、`correction`；它自己的块（原文、文件、请求、陈述时间 `stated_at`）不给，`get` 也不给 `produced`。`search` 按原文匹配，待删除的原文读不到，所以搜不到它；排序只按记录次序、`from` / `to` 只按记录时间，读不到的 `stated_at` 不参与定位置与筛选。已物理删除的照待删除的一样只给不属于它内容的部分，带 `deletion: {state: "removed", at, reason}`：`at` 与 `reason` 是清掉它的那条墓碑的时间与原因；它的原文已清空，`search` 搜不到它。
+
+### `skills`
+
+- 官方 skill 是记某一类事的指南：记什么、建哪些表、怎么跟用户一步步聊（02-architecture «`skills`»）。它们随 saveslot 一起发布：这个操作给出的是应答的这个版本的 skill，所以点名的就是这个版本的工具，不会有别的。
+- 不带 `id`：清单，每个 skill 给出 `id` 与 `description`（什么时候用它），按 `id` 排。带 `id`：这个 skill 的一个文件，原样照它的包，`file` 是它在包里的路径（不给就是 `SKILL.md`），并给出包里所有文件的路径。
+- 有 `file` 而没有 `id` 报 `invalid_argument`（`missing`，`param: "id"`）。清单里没有的 `id` 报 `not_found`（`id`），不是这个 skill 的文件的 `file` 报 `not_found`（`file`）。
+- **部署可以按 id 隐藏 skill**（在它运行的地方不提供的 skill）：隐藏的不列出，读它报 `not_found`，与不存在的 skill 一样。默认不隐藏任何一个。
+- 它不读租户的任何数据：有 `saveslot.read` 的凭证不论 slot 范围，得到的回答都一样，也不记进 read_log。文件是 saveslot 自己的文字，原样给出，里面不填也不替换任何东西。
 
 ### `deletion_preview`
 

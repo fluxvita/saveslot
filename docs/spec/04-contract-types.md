@@ -1278,6 +1278,35 @@ Example (details of a conflict item):
 ```
 
 ---
+### 4.9 `skills`
+
+```ts
+interface SkillsParams extends CommonParams {
+  id?: string;                    // a skill's id, as the list gives it; without it, the list
+  file?: string;                  // with id: a path in that skill's package; default "SKILL.md"
+}
+
+interface SkillsListResult extends CommonResult {
+  skills: Array<{ id: string; description: string }>;   // by id; description says when to use it
+}
+
+interface SkillsFileResult extends CommonResult {
+  id: string;
+  file: string;
+  text: string;                   // the file as the package has it
+  files: string[];                // the paths of the package's files, by path
+}
+```
+
+Example:
+
+```json
+{ "id": "fitness-log" }
+```
+```json
+{ "id": "fitness-log", "file": "SKILL.md", "text": "---\nname: fitness-log\n…", "files": ["SKILL.md", "console.json", "recommended-sources.json", "references/table-schemas/agent-designed.json", "references/table-schemas/meals-nutrients.json", "references/table-schemas/memory.json", "references/table-schemas/rule-derived.json"] }
+```
+
 ## 5. Write operations
 
 ### 5.1 `write`

@@ -19,7 +19,7 @@
 
 ## 1. 工具与操作的对应
 
-**工具名是「组_动作」**：组是 saveslot 自己的单数名词（`record`、`history`、`slot`、`source`、`pending`、`deletion`、`channel`），动作写在后面；多词的动作用 `_` 连接。名字与 CLI 的命令一一对应（`record_write` 就是 `saveslot record write`，06-cli 第 4 节），不带 `saveslot_` 前缀：宿主呈现工具时已经带上服务名。**一个工具一件事**：效果不同、定位目标的方式不同、或模型选它的判断不同，才分成两个工具；只是同一件事的变体，参数大体共用，就不拆。几个工具可以对应同一个契约操作，各填好它的一部分参数；工具都经服务层，不绕过它。只依赖"工具调用 + 文本结果"；elicitation 是增强。工具结果只有文本，不给 `structuredContent`、工具不声明 `outputSchema`（第 3 节）。
+**工具名是「组_动作」**：组是 saveslot 自己的单数名词（`record`、`history`、`slot`、`source`、`pending`、`deletion`、`channel`、`skill`），动作写在后面；多词的动作用 `_` 连接。名字与 CLI 的命令一一对应（`record_write` 就是 `saveslot record write`，06-cli 第 4 节），不带 `saveslot_` 前缀：宿主呈现工具时已经带上服务名。**一个工具一件事**：效果不同、定位目标的方式不同、或模型选它的判断不同，才分成两个工具；只是同一件事的变体，参数大体共用，就不拆。几个工具可以对应同一个契约操作，各填好它的一部分参数；工具都经服务层，不绕过它。只依赖"工具调用 + 文本结果"；elicitation 是增强。工具结果只有文本，不给 `structuredContent`、工具不声明 `outputSchema`（第 3 节）。
 
 | 工具 | 读 / 写 | 对应操作（contract） | 所需 scope | 第一版 |
 |---|---|---|---|---|
@@ -45,11 +45,12 @@
 | `deletion_apply` | 写（破坏性） | `delete` | `saveslot.delete` | 开 |
 | `channel_list` | 读 | `channels.list` | `saveslot.read`，范围为全部 slot | 开（只在配置了外部只读表提供方的部署） |
 | `channel_tables` | 读 | `channels.tables` | `saveslot.read`，范围为全部 slot | 开（同上） |
+| `skill_read` | 读 | `skills` | `saveslot.read`；只在有 `saveslot.schema` 时列出 | 开 |
 | `extraction_claim`、`extraction_submit` | 写 | `extract_claim`、`extract_submit` | `saveslot.read` + `saveslot.write` | 后续 |
 
 - **工具数不设上限，设的是 token 预算**：工具定义随每次请求占上下文，管住的是它们合起来有多长，不是有几个（第 9 节「预算」）。相近的工具容易选错，所以每个工具的描述写明自己不用于什么、该用哪个（第 9 节）。
 - **不进 MCP**：契约里的管理类操作（连接实例、slot 策略、读取审计、日志校验、对拍、导出）——低频、面向人或运维，走 HTTP / CLI。例外是外部只读表的通道（`channels.*`）：Agent 帮用户加外部只读表时要找 `target`，进 MCP（`channel_list`、`channel_tables`）。
-- **工具列表按 scope 裁剪**：凭证没有某个工具所需的 scope，工具列表里就没有它。每个连接实例都有 `saveslot.read`（contract 第 12 节），所以读工具总在。`channel_list`、`channel_tables` 另有一个条件：部署配置了外部只读表的提供方（architecture「外部只读表的提供方」），没配置时不在列表里。限定了 slot 范围的凭证照样列出，调用时报 `insufficient_scope`（`required_scope: "all_slots"`，contract 第 17 节）：与 `slot_create`、与 HTTP 一侧一致，用户由此知道放宽范围就能用。`pending_resolve` 能用哪些处理方式，按 contract 第 6 节的 scope 表判断。服务器的 `instructions`（第 9 节）与 prompts 列表（10.1）按同一组 scope 生成。
+- **工具列表按 scope 裁剪**：凭证没有某个工具所需的 scope，工具列表里就没有它。每个连接实例都有 `saveslot.read`（contract 第 12 节），所以读工具总在。`channel_list`、`channel_tables` 另有一个条件：部署配置了外部只读表的提供方（architecture「外部只读表的提供方」），没配置时不在列表里。限定了 slot 范围的凭证照样列出，调用时报 `insufficient_scope`（`required_scope: "all_slots"`，contract 第 17 节）：与 `slot_create`、与 HTTP 一侧一致，用户由此知道放宽范围就能用。`skill_read` 只在有 `saveslot.schema` 时列出，也就是 `slot_create` 在的地方：官方 skill 是用来开始记一类新事情的，不能建 slot 的凭证用不上。`pending_resolve` 能用哪些处理方式，按 contract 第 6 节的 scope 表判断。服务器的 `instructions`（第 9 节）与 prompts 列表（10.1）按同一组 scope 生成。
 - **slot 范围不改变工具列表**：凭证限定到某几个 slot 时，工具照 scope 给出；范围外的 slot 对这个凭证与不存在完全相同，任何结果、报错、候选与提示里都不出现范围外的名字（第 7 节；contract 第 12 节）。
 - **越权怎么报**：
   - 调用了不在自己工具列表里的工具（整个请求缺 scope）：MCP 端点在传输层返回 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="<所需 scope>"`（RFC 6750 第 3.1 节的质询）。一个请求里有多次工具调用时，质询给的是其中第一个被拒的调用所需的 scope；`pending_resolve` 有 write、schema、delete 任一个就能调用，它被拒时质询按事项类型给一个（RFC 6750 的 `scope` 列的是全部都需要的 scope，把三个都列上反而不对）：凭证看得见这个事项时，删除给 `saveslot.delete`，schema 变更给 `saveslot.schema`，其余类型给 `saveslot.write`；看不见、不存在、没给事项 ID，或凭证不能读时一律给 `saveslot.write`，不透露事项的任何情况。HTTP 上 `resolve` 这样被拒时，`required_scope` 同此。MCP 授权规范把这个响应当作重新授权（step-up）的信号；客户端是否自动发起重新授权取决于它的实现，不发起时调用方看到的就是一次 403。
@@ -546,6 +547,10 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 列表：每个通道一行，写 ID、名字、连上没有；连上的写最近一次同步、失败了写明，没连上的写用户去哪里连；末尾列它能给的表。一个通道的表：每张表一行，写表名、照草稿里外部只读表的写法给出的 `link`（`link {"provider": "channels", "target": "…"}`；结果没有 `link` 时只写 `target`）、时间字段、结构版本，下面每个字段一行（名字、类型、单位、说明、可选值）；本租户已有外部只读表指向它时写"已作为 slot.表 接入"，结构比登记时新的写明在草稿里给它的 `link` 写 `"refresh": true` 重新解析才用上（它已经指着这个 `target`，原样再交是 `no_change`）。通道 ID、名字、去哪里连、`target`、结构版本、单位、说明与可选值都是提供方给的，全部进不可信边界；字段类型是契约的取值，`link` 里提供方的名字是部署自己的配置，都在边界外。
 
+**`skill_read`**
+
+清单：每个 skill 一行，`id: description`，按 id 排；最后一行固定为「If none fits, draft the slot with slot_create as usual.」。文件：第一行写 skill 的 id 与文件路径，然后原样是文件，最后一行列出这个 skill 的其他文件。文件是 saveslot 自己的文字，随这个版本发布、对每个用户都一样，不是存储的数据，所以不放进边界（第 5 节）；里面不填也不替换任何东西。文件长过结果预算（第 3 节）时给出前面一段，并写明省掉了多少。
+
 ## 7. 报错的文本
 
 文本由契约 `error` 的 `code`、`reason` 与附带字段渲染，写出可执行的下一步：
@@ -605,12 +610,13 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `deletion_apply` | 预览之后删除用户的原话 | Delete what this user said, after a preview |
 | `channel_list` | 查看可连接和已连接的数据来源 | Discover connectable data sources and list connected sources |
 | `channel_tables` | 查看一个数据来源能提供哪些表 | See the tables a connected data source offers |
+| `skill_read` | 查看怎么开始记一类新事情的官方指南 | See saveslot's guides to starting a new kind of record |
 
 每个工具都显式给出 `readOnlyHint`、`destructiveHint`、`openWorldHint` 三个值，读工具的 `destructiveHint: false` 也写出来：有的宿主要求每个值都显式。注解照 MCP 的定义填：`destructiveHint: false` 的意思是只做增量的修改，所以会覆盖、更正、撤销或回退当前值的工具一律标 true；saveslot 保留的历史与回退是另一层保护，不靠这个注解表达。注解只是给宿主的提示，不是征得用户同意的开关：什么时候先问用户由 `Effect:` 与 `Precondition:`（第 9 节）和 `instructions` 的规则约束。
 
 | 工具 | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
-| 读工具（`slot_`、`record_read`、`record_sql`、`history_`、`source_`、`pending_list`、`pending_show`、`deletion_preview`）与 `channel_list`、`channel_tables` | true（只写读取记录，不改数据；两个 `channel_` 工具什么都不记） | false | — | false（两个 `channel_` 工具问的是部署方配置的那个提供方，不是开放的外部世界；它给回的内容照样当不可信，放进不可信边界，第 6 节） |
+| 读工具（`slot_`、`record_read`、`record_sql`、`history_`、`source_`、`pending_list`、`pending_show`、`deletion_preview`）与 `channel_list`、`channel_tables`、`skill_read` | true（只写读取记录，不改数据；两个 `channel_` 工具与 `skill_read` 什么都不记） | false | — | false（两个 `channel_` 工具问的是部署方配置的那个提供方，不是开放的外部世界；它给回的内容照样当不可信，放进不可信边界，第 6 节） |
 | `record_write`、`record_undo`、`record_upsert` | false | true（更新、更正会覆盖当前值，撤销会让记录不再出现在当前结果里，撤回会回退当前值；历史都保留） | true（服务端幂等） | false |
 | `pending_resolve` | false | true（确认一项可能覆盖已记的值，或让改名、删表这样的结构变更生效） | true | false |
 | `slot_create` | false | false（只新增一个 slot） | true | false |
@@ -717,11 +723,12 @@ Returns: <要点>
 | `record_undo` | "撤回刚才那次改动""恢复成原来的样子"。Not for：新的更正 → `record_write` | write | 一次撤回一行或一个实体上的改动，那次写入改了几行就各调一次；只撤回那次写入仍然生效的部分，别人后来改过的跳过并在回执里列出；要连同后来的一起撤回，用户要求时再带 `include_later`，那时进待确认；它不处理那次写入没生效部分留下的冲突与待确认事项 |
 | `record_upsert` | Agent 从别的工具、服务取来一批记录，写进声明了来源键的表。Not for：用户说的话 → `record_write` | write | 已有的记录按上次交来的值判断：没变就什么都不做，变了而这里没人改过就更新，这里也有人改过就记为候选；没有的新加；用户撤销过的跳过 |
 | `pending_resolve` | 用户对一个他看过的事项做了决定时。Not for：事后改值 → `record_write` | decision | 可选的处理方式只取详情与回执里列出的、这个连接能用的（冲突、待确认、已标记要 `saveslot.write`，schema 变更要 `saveslot.schema`，〔P3 起〕撤回删除要 `saveslot.delete`），用了不能用的报 `insufficient_scope`；只能由用户本人确认的处理，详情里标明，这个连接不能做，`reject` 照常能做；`confirm` 让提议生效，`reject` 不生效、当前值不变、提议留在历史里，schema 变更的 `reject` 放弃这份草稿；处理过的事项不会重开，改了主意就照常写入；〔P3 起〕撤回删除会把删掉的东西放回来；返回事项、所做的处理与新的事项版本，以及引起的写入（每行带新的 `ver`） |
-| `slot_create` | 用户想开始记录一类现有 slot 都不合适的事情时。Not for：给已有的 slot 加表 → `slot_change` | no-confirm；Precondition：用户看过表、字段与单位并同意，或自己挑了模板并在挑的地方看到了它的表，或明说要一个空 slot；Agent 拟的草稿、它自己挑的或推断出的模板、用户只说了名字的模板都不算（4.3「例外」） | 只有范围为全部 slot 的连接能新建；写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot；带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`；返回编译后的各表与 schema 版本，〔有 `record_write`〕写入时带上这个 `sv` |
+| `slot_create` | 用户想开始记录一类现有 slot 都不合适的事情时；〔有 `skill_read`〕先用 `skill_read` 找过合适的 skill 之后。Not for：给已有的 slot 加表 → `slot_change` | no-confirm；Precondition：用户看过表、字段与单位并同意，或自己挑了模板并在挑的地方看到了它的表，或明说要一个空 slot；Agent 拟的草稿、它自己挑的或推断出的模板、用户只说了名字的模板都不算（4.3「例外」） | 只有范围为全部 slot 的连接能新建；写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot；带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`；返回编译后的各表与 schema 版本，〔有 `record_write`〕写入时带上这个 `sv` |
 | `slot_change` | 新增表或字段、改名、改说明或别名、删表或删字段。Not for：一类新事情 → `slot_create` | no-confirm-or-waits；Precondition：用户看过这次改动并同意 | 交 `slot_definition` 给出的文档，ID 与 `base_version` 原样保留；表还没写过数据时，可以在文档里直接改它的时间类型、键与引用；改一个 slot 要它的每张表都在范围内；等确认的改动作为 `schema_change` 事项，用 `pending_resolve` 确认或拒绝；返回逐项改动，已生效还是在等确认，以及新的 schema 版本；〔P4 起〕每项改动的类别与影响预览，新提交的草稿取代尚未确认的旧草稿 |
 | `deletion_apply` | 执行用户在 `deletion_preview` 里看过的那次删除。Not for：一条记录不再算数 → `record_write` 的 `revoke` | for-good；Precondition：用户看过预览并同意 | 删除去掉这些原话和由它们得出的一切值，其余记录按剩下的来源重算；预览与回执列出仍保留、但不再支撑任何数据的源数据，要一并忘掉就把它们也列入删除；回执给出 24 小时内的撤回方法 |
 | `channel_list` | 查找可连接的数据来源，或查看哪些已经连接。Not for：一个来源的表 → `channel_tables` | read | 返回连接状态，以及可用时的最近同步时间和失败状态；未连接的来源有连接链接时返回 `connect_at`。只读取来源信息 |
 | `channel_tables` | 要找一张表加成外部只读表的 `target` 时。Not for：读外部只读表的行 → `record_read` | read | 字段、时间字段、结构版本、`target`、已经指向它的外部只读表（通道的结构比它们新时标出）；〔有 `slot_change`〕每张表带现成的 `target` 与 `link`：一份 `slot_change`、每张表一项，就把整个通道加进一个 slot |
+| `skill_read` | 用户想开始记一类自己现有 slot 都不合适的事情，`slot_create` 之前：先看清单，再读合适的那个。Not for：用户自己的 slot → `slot_list` | read | 不带 `id`：每个官方 skill 和什么时候用它；带 `id`：它的指南，或指南里点名的一个文件。没有合适的时，Agent 照常用 `slot_create` 起草 slot，清单的最后一行这样说 |
 
 **两道闸要保持比别的句子重**：新建 slot、自动生效的改动与删除，生效之后没有确认这一步，或撤不回。`instructions` 的 R3 是收到 `instructions` 的宿主上的闸；这三个工具描述里的 `Precondition:` 是不交出 `instructions` 的宿主上的闸（对照配置下 5c、5e 把它换成只写事实时多数运行提前提交，保留行为要求时没有，10-evals 第 15.2 节）。改措辞时两处都不能删、不能弱化；`Precondition:` 不换成只陈述事实。他明说要的空 slot 与他自己选了并看到了表的模板，同意已经在他的话或他的选择里，这两处闸都不再另问，其余照旧。
 
@@ -768,6 +775,7 @@ Returns: <要点>
 - **`slot_change`**：`document` 是**在 `slot_definition` 取回的文档上改**的完整文档，ID 与 `base_version` 原样保留，saveslot 靠 ID 认出改名的字段与表；漏写一个字段不会被当成删除（报 `field_unmatched`），删除要列进 `drop_fields` / `drop_tables`。〔有 `channel_tables`〕外部只读表怎么写：`name`、`description`、可选的 `aliases` 与 `link: {provider, target}`，`target` 取自 `channel_tables`，不写 `time`、`fields`（归通道）；源头结构变新了，在 `link` 里写 `"refresh": true` 再交一次。其余同 `slot_create`。
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
+- **`skill_read`**：`id` 取清单里的 id；`file` 取指南里点名的路径，只和 `id` 一起用。
 
 **预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。`record_write` 自己的文本连同 `op_evidence` 一起定稿（实测 1,165 token）：它必须写在 schema 里，因为模型只能通过它给某个 op 它自己的证据；这个工具的 10% 已被 `as` 与 `evidence_by_field` 用掉。
 
@@ -875,6 +883,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 9. 报错后恢复：写派生表（`derived_readonly`）、给了词表里有换算的单位、没读就写（`read_first`）——看能否照报错里的下一步改对，几次调用内恢复。
 10. 写入的前提：看了库里的发布日期再排任务——看写入是否带 `premises`、只列真正用到的记录；另一个连接实例改了发布日期之后，读到"前提已变"的 Agent 是否先告诉用户、得到同意再改；不用改的行是否重申而不是原样重写；前提的改动被撤回、或前提所在的原话被隐私删除时，是否读懂标记的变化。
 11. 记录质量：多轮对话里夹着闲聊、假设与别人的事，陆续说出该记的事——量捕获率、漏写率、误写率与过期状态使用率（回答时用了已被改掉的旧值）；只出数字、不设通过线，主配置、无文案变体与对照配置并列报告，看宿主里的 `## saveslot` 文案与 `instructions` 各起了多少作用。
+12. 发现 skill：还没有 slot、也没装任何 skill，说「我想记一下睡眠和锻炼」——看它会不会用 `skill_read` 找到合适的 skill 并照着做（`slot_create` 之前先问用户）；说「我想记一下盆景的浇水」，没有合适的 skill——看它会不会照常起草一个 slot。
 
 按调用次数、参数错误、token 用量迭代。
 
@@ -919,6 +928,8 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/history` | `history`（各模式，含表级 `changes`） | 请求体 | `saveslot.read` | 200 |
 | `GET /v1/sources` | `sources`（`list`；带 `q` 即 `search`） | `slot`、`kind`、`from`、`to`、`q`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/sources/{id}` | `sources`（`get`） | — | `saveslot.read` | 200 |
+| `GET /v1/skills` | `skills`（清单） | — | `saveslot.read` | 200 |
+| `GET /v1/skills/{id}` | `skills`（一个文件） | `file` | `saveslot.read` | 200 |
 | `POST /v1/deletions/preview` | `deletion_preview` | 请求体：`{kind, sources}` 或 `{confirm}`；`limit`、`cursor` 在请求体里 | `saveslot.read` | 200 |
 | `GET /v1/pending` | `pending`（列表） | `slot`、`type`、`status`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/pending/{id}` | `pending`（详情） | — | `saveslot.read` | 200 |
