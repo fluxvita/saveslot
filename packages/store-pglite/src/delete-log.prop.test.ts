@@ -31,6 +31,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   appendDeletion,
   cancelDeletion,
@@ -56,6 +57,7 @@ import {
   BlockModel,
   createSlotEvents,
   deletedContributions,
+  judgeAsWrittenForTests,
   judged,
   SLOT,
   scenario,
@@ -68,10 +70,11 @@ import {
   type Op,
   type TableSchema,
 } from "@fluxvita/saveslot-reference";
-import { EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
+import { DAYS, EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
+import { expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import {
   bySourceOfOp,
   CHANGES,
@@ -98,8 +101,14 @@ import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 import { seenAsVersions } from "./testing/version.fixture.ts";
 
-vi.setConfig({ testTimeout: 600_000 });
-fc.configureGlobal({ interruptAfterTimeLimit: 550_000, markInterruptAsFailure: true });
+// A hung run fails rather than stalls: each property has a time limit, and the test a little more.
+// The limit is not what the property checks: it still has to finish and pass all its runs. The
+// state table's property, 60 runs at the fixed seed, took 239-274 s in CI, then 462 s on a slower
+// runner once each sample compared its rows as given with the stored state (84% of a 550 s limit),
+// and was cut at 550 s after 57 runs on a slower one still. Until that comparison is made cheaper,
+// the limit is 900 s and the test's 960 s; then they go back to 550 s and 600 s.
+vi.setConfig({ testTimeout: 960_000 });
+fc.configureGlobal({ interruptAfterTimeLimit: 900_000, markInterruptAsFailure: true });
 
 const RUNS = propRuns(60);
 // A fixed seed by default, so that a run says the same as the last one; the soak runs
@@ -122,6 +131,11 @@ let newItems = 0;
  */
 interface StaleWrite {
   /**
+   * A revoke instead of an update: `fields` and `value` are not sent; on state tables the interval
+   * is, `whole` a revoke of the entity over the whole time (no interval given).
+   */
+  readonly revoke?: "interval" | "whole";
+  /**
    * The version sent: an index, taken modulo their number, into the row's versions earlier than
    * the last deletion event, ascending.
    */
@@ -139,10 +153,49 @@ interface StaleSent {
   readonly op: number;
   /** The version lies between a deletion's confirmation and its cancellation. */
   readonly between: boolean;
+  /** The version was current, as the write recorded it (and the test found it). */
+  readonly current: boolean;
   readonly results: Record<string, string[]>;
 }
 /** When the stale writes are sent: after the deletions, within their grace period. */
 const STALE_NOW = "2026-11-10T08:00:00.000Z";
+/** The days a stale write's interval is drawn from: the scenarios', and some far from them. */
+const STALE_DAYS = ["2026-09-01", "2026-10-01", ...DAYS, "2026-12-01", "2027-01-01"];
+/**
+ * A random stale write (the property's stale step): an update of one or both fields, or a revoke;
+ * on state tables over two of `STALE_DAYS`, open, or to the next change (updates only).
+ */
+const staleWrite = fc
+  .record({
+    ver: fc.nat(),
+    revoke: fc.constantFrom(undefined, undefined, undefined, "interval" as const, "whole" as const),
+    fields: fc.constantFrom<readonly ("f2" | "f3")[]>(["f2"], ["f3"], ["f2", "f3"]),
+    value: fc.constantFrom("1", "5", "x"),
+    ends: fc.uniqueArray(fc.nat(STALE_DAYS.length - 1), { minLength: 2, maxLength: 2 }),
+    to: fc.constantFrom("given" as const, "given" as const, "open" as const, "next" as const),
+    acknowledge: fc.boolean(),
+  })
+  .map(({ revoke, ends, to, acknowledge, ...rest }): StaleWrite => {
+    const [a, b] = [...ends].sort((x, y) => x - y) as [number, number];
+    return {
+      ...rest,
+      ...(revoke !== undefined ? { revoke } : {}),
+      from: STALE_DAYS[a] as string,
+      to:
+        to === "open"
+          ? null
+          : to === "next" && revoke === undefined
+            ? "next_change"
+            : (STALE_DAYS[b] as string),
+      ...(acknowledge ? { acknowledge: true as const } : {}),
+    };
+  });
+/** None in some samples, one in most, two in some. */
+const staleWrites = fc.oneof(
+  { weight: 1, arbitrary: fc.constant([] as StaleWrite[]) },
+  { weight: 3, arbitrary: fc.array(staleWrite, { minLength: 1, maxLength: 1 }) },
+  { weight: 1, arbitrary: fc.array(staleWrite, { minLength: 2, maxLength: 2 }) },
+);
 /** The ops of the fixed sample of a deletion leaving the entity with no value (state table). */
 const STALE_GAP_OPS = [
   {
@@ -357,7 +410,68 @@ type Compare = (
   model: InstanceType<typeof BlockModel>,
   done: readonly { id: string; seq: number }[],
   confirmed?: readonly { id: string; seq: number }[],
+  /** The reference evaluator's options (`forcedWhole`, as the stale step gives it). */
+  options?: Parameters<typeof evaluateLog>[2],
 ) => Promise<void>;
+
+/**
+ * Where the kernel counts a deletion event a write missed as changing a unit whole (09-references
+ * «Conflict criteria», "The interval of L": a block of its results for the unit on the list of
+ * positions of a deletion in the current deleted set, `write/deletion-external.ts` `untrusted`),
+ * from the store: by the event's operation, the fields whose `results/<k>/fields/…` blocks a pending
+ * deletion lists or a carried-out one cleared, and "existence" where its `results/<k>/existence`
+ * block is. The reference evaluator has no real deps and approximates this by ends; it is given
+ * the kernel's, for the current deleted set only (`forcedWhole`), as replay-deletion.prop.test.ts
+ * gives it. Every other deleted set keeps the approximation.
+ */
+async function forcedWholeOf(
+  store: PgliteTenantStore,
+  row: string,
+  entries: readonly LogEntry[],
+): Promise<Parameters<typeof evaluateLog>[2]> {
+  const rows = await store.read(
+    async (tx) =>
+      (
+        await tx.query<{ seq: unknown; path: string }>(
+          `SELECT b.seq, b.path FROM log_content t
+           JOIN log_events e ON e.seq = t.seq AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
+           JOIN log_content b ON b.seq = t.seq
+             AND (b.path LIKE 'results/' || split_part(t.path, '/', 2) || '/fields/%'
+               OR b.path = 'results/' || split_part(t.path, '/', 2) || '/existence')
+           WHERE t.path LIKE 'results/%/target' AND t.body IS NOT NULL
+             AND (t.body::jsonb ->> 'row' = $1 OR t.body::jsonb ->> 'entity' = $1)
+             AND (b.removed_by IS NOT NULL
+               OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = b.seq AND p.path = b.path))`,
+          [row],
+        )
+      ).rows,
+  );
+  const whole = new Map<number, Set<string>>();
+  for (const r of rows) {
+    const unit = r.path.endsWith("/existence") ? "existence" : (r.path.split("/")[3] as string);
+    const at = Number(r.seq);
+    whole.set(at, (whole.get(at) ?? new Set()).add(unit));
+  }
+  // The current deleted set: the sources of the deletions neither cancelled nor carried out.
+  const over = new Set(
+    entries.flatMap((e) =>
+      e.kind === "cancel" || e.kind === "execute" ? [(e as { id: string }).id] : [],
+    ),
+  );
+  const now = new Set(
+    entries.flatMap((e) =>
+      e.kind === "deletion" && !over.has((e as { id: string }).id)
+        ? [...(e as { sources: readonly string[] }).sources]
+        : [],
+    ),
+  );
+  return {
+    forcedWhole: (op, deleted) =>
+      deleted.size === now.size && [...now].every((x) => deleted.has(x as never))
+        ? ((whole.get(op) ?? new Set()) as unknown as ReadonlySet<never>)
+        : undefined,
+  };
+}
 
 /**
  * The criterion of a deletion as a change of a row (01-objects «版本标记 `ver`»), against the version
@@ -1080,6 +1194,64 @@ async function changesDaysInAsOf(
   }
 }
 
+/**
+ * What the reference evaluator's state shows, as a read of the store is compared with it: the
+ * row's view (`readable`) and the items in effect with their stretches (`storedItems`).
+ */
+function referenceSide(
+  schema: TableSchema,
+  ref: ReturnType<typeof evaluateLog>["final"],
+): { view: ReturnType<typeof readable>; items: string[] } {
+  const isState = schema.kind === "state";
+  const ids = ["f2", "f3"];
+  // What a read shows (`readable`): a field empty all along with no giver is not compared, as
+  // the store may keep an empty cell where the reference lists nothing (a row created again).
+  const view = readable({
+    exists: ref.exists,
+    gaps: ref.gaps,
+    fields:
+      ref.exists || isState
+        ? Object.fromEntries(ids.map((f) => [f, (ref.fields as Record<string, unknown>)[f] ?? []]))
+        : {},
+  });
+  // The source table holds the items in effect only: candidates and awaiting writes are in the
+  // pending items, compared live against replayed (a deletion finds their contributions from
+  // the log, not this table).
+  const items = ref.items
+    .filter((x) => x.status === "applied" || x.status === "corroborated")
+    .flatMap((x) => {
+      const v = (isState ? x.valid : [WHOLE]) as { from: string | null; to: string | null }[];
+      return v.map((s) => `${x.event}/${x.target}/${x.k} ${x.status} ${s.from}..${s.to}`);
+    })
+    .sort();
+  return { view, items };
+}
+
+/** The item refs (event, target, k) in an item event's block body, nested ones included. */
+function itemRefsIn(v: unknown): string[] {
+  if (Array.isArray(v)) return v.flatMap(itemRefsIn);
+  if (v === null || typeof v !== "object") return [];
+  const o = v as Record<string, unknown>;
+  const here =
+    typeof o["event"] === "number" && typeof o["field"] === "string"
+      ? [`${o["event"]}/${o["field"]}/${o["k"] ?? 0}`]
+      : typeof o["event"] === "number" && typeof o["existence"] === "number"
+        ? [`${o["event"]}/existence/${o["existence"]}`]
+        : [];
+  return [...here, ...Object.values(o).flatMap(itemRefsIn)];
+}
+
+/** The store's side of `referenceSide`, read in `tx`. */
+async function storeSide(
+  tx: Parameters<Parameters<PgliteTenantStore["read"]>[0]>[0],
+  isState: boolean,
+): Promise<{ view: ReturnType<typeof readable>; items: string[] }> {
+  return {
+    view: readable(await fromCells(tx, isState, ["f2", "f3"])),
+    items: await storedItems(tx, isState ? ENTITY : ROW),
+  };
+}
+
 /** The three sides and the block model, after the deletions so far. */
 function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
   const isState = schema.kind === "state";
@@ -1090,32 +1262,12 @@ function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
     done: readonly { id: string; seq: number }[],
     /** Every deletion confirmed, cancelled ones too: a list names an earlier one by its seq. */
     confirmed: readonly { id: string; seq: number }[] = done,
+    options?: Parameters<typeof evaluateLog>[2],
   ) => {
     const id = isState ? ENTITY : ROW;
     const ids = ["f2", "f3"];
-    const ref = evaluateLog(schema, entries as LogEntry[]).final;
-    // What a read shows (`readable`): a field empty all along with no giver is not compared, as
-    // the store may keep an empty cell where the reference lists nothing (a row created again).
-    const refView = readable({
-      exists: ref.exists,
-      gaps: ref.gaps,
-      fields:
-        ref.exists || isState
-          ? Object.fromEntries(
-              ids.map((f) => [f, (ref.fields as Record<string, unknown>)[f] ?? []]),
-            )
-          : {},
-    });
-    // The source table holds the items in effect only: candidates and awaiting writes are in the
-    // pending items, compared live against replayed (a deletion finds their contributions from
-    // the log, not this table).
-    const refItems = ref.items
-      .filter((x) => x.status === "applied" || x.status === "corroborated")
-      .flatMap((x) => {
-        const v = (isState ? x.valid : [WHOLE]) as { from: string | null; to: string | null }[];
-        return v.map((s) => `${x.event}/${x.target}/${x.k} ${x.status} ${s.from}..${s.to}`);
-      })
-      .sort();
+    const ref = evaluateLog(schema, entries as LogEntry[], options).final;
+    const { view: refView, items: refItems } = referenceSide(schema, ref);
     const read = (s: PgliteTenantStore) =>
       s.read(async (tx) => ({
         view: readable(await fromCells(tx, isState, ids)),
@@ -1230,16 +1382,79 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     staleApplied: 0,
     /** Stale writes whose version lies between a deletion's confirmation and its cancellation. */
     staleBetween: 0,
+    /** Stale revokes taken (each also counted by its result above). */
+    staleRevoke: 0,
     /** Stale writes refused, the reference refusing them too. */
     staleRefused: 0,
+    /**
+     * Stale writes taken, by how the row they leave compares with the reference's, on the old
+     * reading (every row as written) and on this one: the old one off and this one agreeing (what
+     * judging on the deletions' replay fixed); both off. Old agreeing and this one off fails.
+     */
+    staleFixed: 0,
+    staleBothOff: 0,
+    /** Item refs in the item events stale writes appended, and those not an item of the reference. */
+    itemRefs: 0,
+    itemRefsMissing: 0,
+    /** Candidate indices the stale writes' item events gave, each checked to be new in its item. */
+    candidateIndices: 0,
+    /**
+     * Stale writes refused not_found naming the pending deletions, and of those, ones whose row's
+     * first creation is still there (gone only by the replay, a revoke it puts in effect).
+     */
+    staleGonePending: 0,
+    staleGoneByReplay: 0,
   };
   const refused: Record<string, number> = {};
-  /** The refusal of a write that missed a deletion, as the stale step counts it (07-scope-v1 §3.4). */
-  const MISSED =
-    "stale the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read";
   const unknownPaths = new Set<string>();
 
   const compare = compareOn(schema, unknownPaths);
+
+  /**
+   * Write `params` on the old reading (`judgeAsWrittenForTests`), in a transaction rolled back:
+   * the row it leaves (`storeSide`), or its refusal. Its own item IDs and read buffer, so the
+   * write sent after it is as without it.
+   */
+  const asWrittenTrial = async (
+    store: PgliteTenantStore,
+    params: Record<string, unknown>,
+  ): Promise<{ view: ReturnType<typeof readable>; items: string[] } | { refused: string }> => {
+    const rollback = Symbol("rollback");
+    let out: { view: ReturnType<typeof readable>; items: string[] } | { refused: string } = {
+      refused: "none",
+    };
+    let trialItems = 0;
+    judgeAsWrittenForTests(true);
+    try {
+      await store.write(async (tx) => {
+        try {
+          await writeInTx(tx, {
+            actor: USER as never,
+            task: "stale-as-written",
+            now: STALE_NOW,
+            windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+            visibility: { kind: "all" },
+            params: params as never,
+            reads: readBufferOf({}),
+            newId: (kind) =>
+              kind === "item"
+                ? `pi_XX${String(++trialItems).padStart(14, "0")}`
+                : `s_7${String(++trialItems).padStart(15, "0")}`,
+          });
+          out = await storeSide(tx, isState);
+        } catch (e) {
+          if (!(e instanceof WriteError)) throw e;
+          out = { refused: `${e.code} ${String((e.detail as { reason?: unknown }).reason)}` };
+        }
+        throw rollback;
+      });
+    } catch (e) {
+      if (e !== rollback) throw e;
+    } finally {
+      judgeAsWrittenForTests(false);
+    }
+    return out;
+  };
 
   /**
    * Sends stale write `s` (the `k`th of the sample) and gives the reference evaluator's entry for
@@ -1272,8 +1487,29 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const earlier = versions.filter((v) => v < last);
     if (earlier.length === 0) return "none";
     const ver = earlier[s.ver % earlier.length] as number;
-    // The version is current when the row has none after it (01-objects «版本标记 `ver`»).
-    const current = !versions.some((v) => v > ver);
+    // The version is current when the row has had no change after it (01-objects "Whether the
+    // version a write saw is current"): a later version of any other operation, or a deletion
+    // confirmation or cancellation whose results list the row with an outcome other than
+    // `sources_changed`, told from that metadata alone (its cells do not count either way).
+    const changes = await store.read(async (tx) =>
+      (
+        await tx.query<{ seq: unknown; type: string; body: string | null }>(
+          `SELECT e.seq, e.type, c.body FROM log_events e
+           LEFT JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'results/%/target'
+           WHERE e.seq > $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')`,
+          [ver],
+        )
+      ).rows.map((x) => ({
+        seq: Number(x.seq),
+        change:
+          x.body !== null &&
+          (({ row, entity, outcome }: { row?: string; entity?: string; outcome: string }) =>
+            (row ?? entity) === id && outcome !== "sources_changed")(JSON.parse(x.body)),
+      })),
+    );
+    const deletionEvents = new Set(changes.map((x) => x.seq));
+    const current =
+      !versions.some((v) => v > ver && !deletionEvents.has(v)) && !changes.some((x) => x.change);
     const between = entries.some(
       (d) =>
         d.kind === "deletion" &&
@@ -1288,30 +1524,32 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       idempotency_key: `stale-${k}`,
       ops: [
         {
-          intent: "update",
+          intent: s.revoke !== undefined ? "revoke" : "update",
           table: isState ? "entities" : "rows",
           ...(isState ? { entity: ENTITY } : { row: ROW }),
           ver: `v${ver}.0`,
           ...(s.acknowledge ? { acknowledge: ["overwrite"] } : {}),
-          ...(isState
+          ...(isState && s.revoke !== "whole"
             ? {
                 valid_from: s.from,
                 ...(s.to === "next_change" ? {} : { valid_to: s.to ?? "open" }),
               }
             : {}),
-          set: Object.fromEntries(s.fields.map((f) => [NAME[f] as string, s.value])),
+          ...(s.revoke !== undefined
+            ? {}
+            : { set: Object.fromEntries(s.fields.map((f) => [NAME[f] as string, s.value])) }),
         },
       ],
     };
     /** The reference evaluator's entry, its source named `S<seq>` and its event `base`. */
     const entryOf = (op: number, base: number, source: number): LogEntry =>
       ({
-        kind: "write",
+        kind: s.revoke !== undefined ? "revoke" : "write",
         op,
         event: base,
         seen: ver,
         ...(current ? { seenCurrent: true } : {}),
-        ...(isState
+        ...(isState && s.revoke !== "whole"
           ? {
               valid: {
                 from: { mode: "given", value: s.from },
@@ -1325,13 +1563,22 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
               validSources: [`S${source}`],
             }
           : {}),
-        fields: Object.fromEntries(
-          s.fields.map((f) => [f, { value: s.value, sources: [`S${source}`] }]),
-        ),
+        ...(s.revoke !== undefined
+          ? {}
+          : {
+              fields: Object.fromEntries(
+                s.fields.map((f) => [f, { value: s.value, sources: [`S${source}`] }]),
+              ),
+            }),
         ...(s.acknowledge ? { acknowledge: ["overwrite"] } : {}),
       }) as LogEntry;
+    const forced = await forcedWholeOf(store, id, entries);
     const refStep = (entry: LogEntry) =>
-      evaluateLog(schema, [...entries, entry]).steps.find((x) => x.entry === entry);
+      evaluateLog(schema, [...entries, entry], forced).steps.find((x) => x.entry === entry);
+    // The same write on the old reading (every row as written, as the write path read it before
+    // judging on the pending deletions' replay), in a transaction rolled back: the row it leaves,
+    // or its refusal. The log's numbers are the ones the write below takes.
+    const old = await asWrittenTrial(store, params);
     let receipt: Json;
     try {
       receipt = await store.write((tx) =>
@@ -1349,17 +1596,47 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
               : `s_8${String(++newItems).padStart(15, "0")}`,
         }),
       );
+      await expectAsGiven(store, "after a stale write");
     } catch (e) {
+      expectNoGuard(e);
       if (!(e instanceof WriteError)) throw e;
       const reason = String((e.detail as { reason?: unknown }).reason);
-      if (reason === "not_implemented")
+      if (reason === "not_implemented") {
+        // No write refused that the old reading took (07-scope-v1 §3.4: refusals are listed).
+        expect({ ver, notImplemented: true, old }).toEqual({
+          ver,
+          notImplemented: true,
+          old: { refused: expect.any(String) },
+        });
         return {
           refused: `stale ${String((e.detail as { kind?: unknown }).kind ?? e.message)}`,
         };
+      }
       // A write leaving a required field without a value where the entity exists (judge's gap
       // check): the request is invalid, a check the reference evaluator does not model. Counted.
       if (e.code === "validation_failed" && reason === "write")
         return { refused: "stale validation_failed write" };
+      // A write to a row revoked as the write finds it (04-contract `revoked`): a check on the
+      // request the reference evaluator does not model either. Counted only where the reference
+      // has the row revoked before the write: not existing, a revoke in effect.
+      if (e.code === "revoked") {
+        const before = evaluateLog(schema, [...entries]).final;
+        const revoked =
+          !before.exists &&
+          before.items.some(
+            (x) =>
+              x.target === "existence" && x.status === "applied" && x.content.kind === "revoke",
+          );
+        if (revoked) return { refused: "stale revoked" };
+      }
+      if (e.code === "not_found" && (e.detail as { deletions?: unknown }).deletions !== undefined) {
+        seen.staleGonePending++;
+        const created = await store.read(
+          async (tx) =>
+            (await tx.query("SELECT 1 FROM row_origins WHERE row_id = $1", [id])).rows.length > 0,
+        );
+        if (created) seen.staleGoneByReplay++;
+      }
       const step = refStep(entryOf(tail + 1, tail + 3, tail + 2));
       expect({ ver, refused: `${e.code} ${reason}`, reference: step?.refused }).toEqual({
         ver,
@@ -1408,14 +1685,116 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const entry = entryOf(op, base ?? op, source[0] ?? op);
     const step = refStep(entry);
     expect({ ver, op, reference: step?.refused }).toEqual({ ver, op, reference: false });
-    // A field's results: a list by stretch on a state table, one result on an event table.
+    // Old, new and the reference on the row the write leaves: the old reading agreeing with the
+    // reference and this one not never happens; the old reading off and this one agreeing is
+    // what judging on the deletions' replay fixed (counted).
+    const wanted = referenceSide(schema, evaluateLog(schema, [...entries, entry], forced).final);
+    const fresh = await store.read((tx) => storeSide(tx, isState));
+    const newAgrees = isDeepStrictEqual(fresh, wanted);
+    const oldAgrees = !("refused" in old) && isDeepStrictEqual(old, wanted);
+    expect({ ver, op, old, oldAgreesNewNot: oldAgrees && !newAgrees }).toEqual({
+      ver,
+      op,
+      old,
+      oldAgreesNewNot: false,
+    });
+    if (!oldAgrees && newAgrees) seen.staleFixed++;
+    if (!oldAgrees && !newAgrees) seen.staleBothOff++;
+    // Each candidate index the item events this write appended give is new in its item: past every
+    // index the item's events gave before, the blocks a deletion lists or cleared included
+    // (09-event-format §5.8: the index is the candidate number; a candidate a deletion removed
+    // keeps its index).
+    {
+      const given = await store.read(async (tx) =>
+        (
+          await tx.query<{ seq: unknown; item: string; path: string }>(
+            `SELECT e.seq, (t.body::jsonb ->> 'item') AS item, c.path FROM log_events e
+               JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+               JOIN log_content c ON c.seq = e.seq AND c.path ~ '^candidates/[0-9]+$'
+               WHERE e.type IN ('item.created', 'item.merged') ORDER BY e.seq`,
+          )
+        ).rows.map((x) => ({
+          seq: Number(x.seq),
+          item: x.item,
+          k: Number(x.path.split("/")[1]),
+          mine: false,
+        })),
+      );
+      const ownSeqs = new Set(
+        await store.read(async (tx) =>
+          (
+            await tx.query<{ seq: unknown }>(
+              "SELECT seq FROM log_events WHERE op = $1 AND type IN ('item.created', 'item.merged')",
+              [op],
+            )
+          ).rows.map((x) => Number(x.seq)),
+        ),
+      );
+      for (const g of given) {
+        if (!ownSeqs.has(g.seq)) continue;
+        seen.candidateIndices++;
+        const before = given.filter((x) => x.item === g.item && x.seq < g.seq).map((x) => x.k);
+        expect({ ver, op, item: g.item, k: g.k, before }).toEqual({
+          ver,
+          op,
+          item: g.item,
+          k: Math.max(-1, ...before) + 1,
+          before,
+        });
+      }
+    }
+    // Every item a ref in the item events this write appended names (`current`, `candidates`,
+    // `proposed`, `previous`: event, target, k) is an item of the reference evaluator's state after
+    // it: the item layer reads the row as the judgement does (with the blocks pending deletions
+    // list). An undo still awaiting confirmation gives its write-back as items the reference keeps
+    // apart from `items`, listing the undo in `reverts` only: a ref to such an undo's event is its
+    // item where the target is one its record takes back (the reference does not give the k).
+    {
+      const refItems = new Set(
+        (step?.state.items ?? []).map((x) => `${x.event}/${x.target}/${x.k}`),
+      );
+      const awaitingUndo = new Map(
+        (step?.state.reverts ?? [])
+          .filter((x) => x.status === "awaiting")
+          .map((x) => [x.event as number, new Set(x.record.map((y) => y.target as string))]),
+      );
+      const isRefItem = (r: string) => {
+        const [event, target] = r.split("/") as [string, string];
+        return refItems.has(r) || awaitingUndo.get(Number(event))?.has(target) === true;
+      };
+      const bodies = await store.read(
+        async (tx) =>
+          (
+            await tx.query<{ type: string; path: string; body: string }>(
+              `SELECT e.type, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+               WHERE e.op = $1 AND e.type LIKE 'item.%' AND c.body IS NOT NULL
+                 AND c.path ~ '^(current|candidates|proposed|previous)/'`,
+              [op],
+            )
+          ).rows,
+      );
+      for (const b of bodies)
+        for (const r of itemRefsIn(JSON.parse(b.body))) {
+          seen.itemRefs++;
+          if (!isRefItem(r)) {
+            seen.itemRefsMissing++;
+            if (process.env["ITEM_REFS_OUT"])
+              appendFileSync(
+                process.env["ITEM_REFS_OUT"],
+                `${JSON.stringify({ schema: schema.kind, ver, op, type: b.type, path: b.path, ref: r, entries: [...entries, entry], stale: s })}\n`,
+              );
+          }
+        }
+    }
+    // A field's results: a list by stretch on a state table, one result on an event table; a
+    // revoke's under "*" (04-contract-types §5.1).
     const results = Object.fromEntries(
-      s.fields.map((f) => {
-        const r = receipt.ops?.[0]?.fields?.[NAME[f] as string] ?? [];
+      (s.revoke !== undefined ? ["*"] : s.fields).map((f) => {
+        const r = receipt.ops?.[0]?.fields?.[NAME[f] ?? f] ?? [];
         return [f, (Array.isArray(r) ? r : [r]).map((x: { result: string }) => x.result)];
       }),
     );
-    return { entry, sent: { ver, op, between, results } };
+    return { entry, sent: { ver, op, between, current, results } };
   };
 
   const checkSample = async (
@@ -1599,10 +1978,18 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         if (results.includes("candidate")) seen.staleCandidate++;
         if (results.includes("applied")) seen.staleApplied++;
         if (out.sent.between) seen.staleBetween++;
+        if (s.revoke !== undefined) seen.staleRevoke++;
       }
       if (sent.length > 0) {
         seen.stale++;
-        await compare(store, entries, model, done, confirmed);
+        await compare(
+          store,
+          entries,
+          model,
+          done,
+          confirmed,
+          await forcedWholeOf(store, isState ? ENTITY : ROW, entries),
+        );
         if (isState) await changesDaysInAsOf(store, seen);
       }
       // The first deletion carried out, on either table: the log replayed from empty and exported
@@ -1625,6 +2012,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           refused[k] = (refused[k] ?? 0) + 1;
           executed = false;
         }
+        if (executed) await expectAsGiven(store, "after an execution");
         if (executed) {
           if (isState && done.length >= 2) {
             seen.executedWithPending++;
@@ -2612,6 +3000,318 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     ]);
   });
 
+  // A write that missed a deletion is judged on the state the pending deletions leave: the version
+  // it saw as that state shows it, the deletion events after it as L (09-references «Conflict
+  // criteria» ①: "V is taken as it looks after the deletions that were confirmed and not cancelled
+  // at the time of the write").
+
+  it.runIf(isState)(
+    "a write that missed a deletion whose replay judged an earlier write again: judged against the value the replay gives (fixed sample)",
+    async () => {
+      // 1 from 10-01 (#10); 2 from 10-01 (#20); 5 from 10-01 with #10's version (#30): it meets #20,
+      // a candidate; a note in f3 (#40). Deleting S20 leaves #30 giving 5 from 10-01 (judged again).
+      // A write of 1 over 11-01..11-03 with #40's version: 5 is the value there, and the deletion
+      // changed it after #40: a candidate (not a no-op on the records as written).
+      const at = (from: string, to?: string) => ({
+        valid: {
+          from: { mode: "given", value: from },
+          to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+        },
+      });
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            ...at("2026-10-01"),
+            fields: { f2: { value: "1", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            ...at("2026-10-01"),
+            fields: { f2: { value: "2", sources: ["S20"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 10,
+            ...at("2026-10-01"),
+            fields: { f2: { value: "5", sources: ["S30"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 40,
+            event: 41,
+            seen: 20,
+            ...at("2026-10-01"),
+            fields: { f3: { value: "note", sources: ["S40"] } },
+            acknowledge: ["overwrite"],
+          },
+        ] as unknown as Op[],
+        [],
+        [1],
+        0,
+        [{ ver: 2, fields: ["f2"], value: "1", from: "2026-11-01", to: "2026-11-03" }],
+      );
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 40, results: { f2: ["candidate"] } },
+      ]);
+    },
+  );
+
+  it.runIf(isState)(
+    "a write that missed a deletion leaving a corroboration to give the value: the value it saw is that one, a no-op (fixed sample)",
+    async () => {
+      // 1 from 10-01 (#10); the same 1 from 11-01, its evidence pointed at (#20): a corroboration;
+      // a note in f3 (#30). Deleting S10 leaves #20 giving 1 from 11-01. A write of 1 over
+      // 11-01..11-03 with #30's version: 1 is the value it saw there, as the state after the
+      // deletion shows it: a no-op (not applied).
+      const at = (from: string, to?: string) => ({
+        valid: {
+          from: { mode: "given", value: from },
+          to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+        },
+      });
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            ...at("2026-10-01"),
+            fields: { f2: { value: "1", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            ...at("2026-11-01"),
+            fields: { f2: { value: "1", sources: ["S20"], explicit: true } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 10,
+            ...at("2026-10-01"),
+            fields: { f3: { value: "note", sources: ["S30"] } },
+            acknowledge: ["overwrite"],
+          },
+        ] as unknown as Op[],
+        [],
+        [0],
+        0,
+        [{ ver: 1, fields: ["f2"], value: "1", from: "2026-11-01", to: "2026-11-03" }],
+      );
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 30, results: { f2: ["noop"] } },
+      ]);
+    },
+  );
+
+  for (const [value, result] of [
+    ["1", "noop"],
+    ["2", "candidate"],
+  ] as const) {
+    it.runIf(!isState)(
+      `a write seen at a version a later pending deletion listed a block of: judged on the state after it, ${value} a ${result} (fixed sample)`,
+      async () => {
+        // The deletion property's counterexample (seed 20261127): 2 (#10); 1 (#20); 2 (#30); 3
+        // (#40); #40 undone (#43, its write-back carrying #31); S40 deleted (#45: the giver only),
+        // S30 deleted (#46: 1, by #44 carrying #21), #45 cancelled (#47), S10 deleted (#48). A
+        // write with #45's version: at 45 the state after the pending deletions gives 1 (not the 3
+        // the records as written show once #46 hides #44), and #46 changed it after: writing 1
+        // changes nothing; writing 2 meets #46.
+        const sent = await checkSample(
+          [
+            {
+              kind: "write",
+              op: 10,
+              event: 11,
+              seen: 0,
+              fields: { f2: { value: "2", sources: ["S1"] } },
+            },
+            {
+              kind: "write",
+              op: 20,
+              event: 21,
+              seen: 10,
+              fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+            },
+            {
+              kind: "write",
+              op: 30,
+              event: 31,
+              seen: 20,
+              fields: { f2: { value: "2", sources: ["S1"], explicit: false } },
+            },
+            {
+              kind: "write",
+              op: 40,
+              event: 41,
+              seen: 30,
+              fields: { f2: { value: "3", sources: ["S5"], explicit: false } },
+              acknowledge: ["overwrite"],
+            },
+          ] as unknown as Op[],
+          [{ after: 1220754271, pick: 1571665143, kind: "undo", flag: 0, focus: false }] as never,
+          [832737391, 183492506, 0],
+          2147483619,
+          [
+            {
+              ver: 2147483629,
+              fields: ["f2"],
+              value,
+              from: "2026-10-01",
+              to: "next_change",
+              acknowledge: true,
+            },
+          ],
+        );
+        expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+          { ver: 45, results: { f2: [result] } },
+        ]);
+      },
+    );
+  }
+
+  it.runIf(isState)(
+    "a write of a field where the missed deletion took existence away, the field empty before: a candidate, as after a revoke (fixed sample)",
+    async () => {
+      // The deletion property's counterexample (seed 20261127): 1 from 10-01 (#10); a revoke over
+      // 11-01..11-07 (#20); 5 over 11-03..11-05 (#30), undone (#40); the revoke undone (#50); 6 over
+      // 11-01..11-03 (#60); #50 undone (#70). Deleting S10 leaves nothing before 11-01. A write of
+      // f3 over 09-01..11-01 with #10's version: f3 was empty there before the deletion and has no
+      // value after it, the same value of the field; but the deletion changed existence there,
+      // which counts against every unit over that stretch, as a revoke's does (09-references
+      // «Conflict criteria», "The interval of L"; "Revoke and concurrent changes"): a candidate, as
+      // the reference evaluator has it. A candidate takes nothing into effect, so the required
+      // field it leaves without a value is not checked (05-time "Intervals without a value").
+      const at = (from: string, to?: string) => ({
+        valid: {
+          from: { mode: "given", value: from },
+          to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+        },
+      });
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            ...at("2026-10-01"),
+            fields: { f2: { value: "1", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "revoke",
+            op: 20,
+            event: 21,
+            seen: 10,
+            ...at("2026-11-01", "2026-11-07"),
+            validSources: ["S20"],
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 20,
+            ...at("2026-11-03", "2026-11-05"),
+            fields: { f2: { value: "5", sources: ["S30"] } },
+            acknowledge: ["overwrite"],
+          },
+          { kind: "undo", op: 40, event: 41, target: 30, seen: 30, acknowledge: ["overwrite"] },
+          { kind: "undo", op: 50, event: 51, target: 20, seen: 40, acknowledge: ["overwrite"] },
+          {
+            kind: "write",
+            op: 60,
+            event: 61,
+            seen: 50,
+            ...at("2026-11-01", "2026-11-03"),
+            fields: { f2: { value: "6", sources: ["S60"] } },
+            acknowledge: ["overwrite"],
+          },
+          { kind: "undo", op: 70, event: 71, target: 50 },
+        ] as unknown as Op[],
+        [],
+        [0],
+        0,
+        [{ ver: 0, fields: ["f3"], value: "1", from: "2026-09-01", to: "2026-11-01" }],
+      );
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 10, results: { f3: ["candidate"] } },
+      ]);
+    },
+  );
+
+  // Event table: on a state table the write is refused before it is judged, its row restated by
+  // the pending deletion (07-scope-v1 §3.4); the criterion of currency is the same.
+  it.runIf(!isState)(
+    "a version followed only by a deletion that changed the giver alone is current (fixed sample)",
+    async () => {
+      // 2 from 10-01 (#10, S10); 1 (#20, S20); #20 undone (#30): 2 again, given by the undo. Deleting
+      // S20 changes only who gives the value (`sources_changed`, #10 again): not a change of the row
+      // (01-objects "Whether the version a write saw is current"), though the deletion records a
+      // cell. A write with the undo's version, #30, is a write with the current one.
+      const at = isState
+        ? { valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } } }
+        : {};
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            ...at,
+            fields: { f2: { value: "2", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            ...at,
+            fields: { f2: { value: "1", sources: ["S20"] } },
+            acknowledge: ["overwrite"],
+          },
+          { kind: "undo", op: 30, event: 31, target: 20, includeLater: false },
+        ] as unknown as Op[],
+        [],
+        [1],
+        0,
+        [{ ver: 2, fields: ["f3"], value: "7", from: "2026-12-01", to: "2026-12-05" }],
+      );
+      const outcomes = await main.store.read(async (tx) =>
+        (
+          await tx.query<{ body: string }>(
+            `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE e.type = 'deletion.confirmed' AND c.path LIKE 'results/%/target'`,
+          )
+        ).rows.map((x) => (JSON.parse(x.body) as { outcome: string }).outcome),
+      );
+      expect({ outcomes, sent: sent.map((x) => ({ ver: x.ver, current: x.current })) }).toEqual({
+        outcomes: ["sources_changed"],
+        sent: [{ ver: 30, current: true }],
+      });
+    },
+  );
+
   it.runIf(isState)(
     "a write that missed a deletion whose record another pending deletion lists is a candidate (fixed sample)",
     async () => {
@@ -2718,13 +3418,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   );
 
   it.runIf(isState)(
-    "a corroboration a deletion made give the value, a write that missed the deletion: refused (fixed sample)",
+    "a corroboration a deletion made give the value, a write that missed the deletion: judged against it, a candidate (fixed sample)",
     async () => {
-      const before = refused[MISSED] ?? 0;
       // #10 1 from 10-01 (S1); #20 1 from 11-01 with its evidence pointed at, a corroboration.
       // Deleting S1 leaves #20 giving 1 from 11-01: the replay judged #20 again. A write seen at #10
-      // sets x over 11-01..11-03: it missed the deletion on a row with a re-judged operation, and
-      // is refused as before (07-scope-v1 §3.4): nothing sent to compare.
+      // sets x over 11-01..11-03: on the state the deletion leaves #20 gives 1 there, and the
+      // deletion changed it after #10 (L): a candidate, as the reference evaluator has it.
       const sent = await checkSample(
         [
           {
@@ -2751,19 +3450,20 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 0, fields: ["f2"], value: "x", from: "2026-11-01", to: "2026-11-03" }],
       );
-      expect({ sent, refused: refused[MISSED] ?? 0 }).toEqual({ sent: [], refused: before + 1 });
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 10, results: { f2: ["candidate"] } },
+      ]);
     },
   );
 
   it.runIf(isState)(
-    "a write a deletion made give the value, then a later write giving the start the stale write's value: refused (fixed sample)",
+    "a write a deletion made give the value, then a later write giving the start the stale write's value: judged against it, a candidate (fixed sample)",
     async () => {
-      const before = refused[MISSED] ?? 0;
       // #10 1 from 10-01 (S1); #20 1 from 11-01 to the next change, its evidence pointed at: a
       // corroboration; #30 w from 11-01 to the next change. Deleting S1 leaves #20 giving 1 from
-      // 11-01 (judged again). A write seen at #10 sets w from 11-01 to the next change: it missed
-      // the deletion on a row with a re-judged operation, and is refused as before (07-scope-v1
-      // §3.4): nothing sent to compare.
+      // 11-01 (judged again). A write seen at #10 sets w from 11-01 to the next change: judged on
+      // the state the deletion leaves, the deletion and #30 after the version it saw: a
+      // candidate, as the reference evaluator has it.
       const write = (op: number, value: string, sources: string[], explicit: boolean) => ({
         kind: "write",
         op,
@@ -2792,21 +3492,21 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 0, fields: ["f2"], value: "w", from: "2026-11-01", to: "next_change" }],
       );
-      expect({ sent, refused: refused[MISSED] ?? 0 }).toEqual({ sent: [], refused: before + 1 });
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 10, results: { f2: ["candidate"] } },
+      ]);
     },
   );
 
   it.runIf(isState)(
-    "a corroboration a sources_changed deletion made give the value, a stale write on the row: refused (fixed sample)",
+    "a corroboration a sources_changed deletion made give the value, a stale write on the row: judged, a candidate (fixed sample)",
     async () => {
       // #10 0 from 09-01 (S10); #20 1 from 10-01 to the next change (S20); #30 1 from 10-01 to the
       // next change (S30), its evidence pointed at: a corroboration; #40 5 from 12-01 to the next
       // change (S40). Deleting S20 swaps the giver only (`sources_changed`), and the replay judges #30
       // again, now giving 1 from 10-01. A write with #20's version sets x from 10-01 to the next
-      // change: on a row an operation of which the replay judged again, it is refused as before
-      // (07-scope-v1 §3.4), whatever the missed deletion's outcome; the reference evaluator, which
-      // judges it (a candidate), is not asked.
-      const before = refused[MISSED] ?? 0;
+      // change: judged on the state the deletion leaves, where #30 gives 1 from 10-01 and #40 changed
+      // it from 12-01 after #20's version: a candidate, as the reference evaluator has it.
       const write = (
         op: number,
         value: string,
@@ -2834,7 +3534,103 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         0,
         [{ ver: 1, fields: ["f2"], value: "x", from: "2026-10-01", to: "next_change" }],
       );
-      expect({ sent, refused: refused[MISSED] ?? 0 }).toEqual({ sent: [], refused: before + 1 });
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 20, results: { f2: ["candidate"] } },
+      ]);
+    },
+  );
+
+  it.runIf(isState)(
+    "a deletion of the entity cancelled, a stale write of a field empty on both sides of it: a candidate, existence having changed there (fixed sample)",
+    async () => {
+      // #10 f2 1 from 10-01; #20 f3 1 from 11-01; #30 undoes #20. Deleting #10's source takes the
+      // entity away (only its existence recorded); the cancellation brings it back, recording f3
+      // with no value over 10-01..11-01. A write of f3 over 10-01..11-01 with #10's version: f3's
+      // value is the same on both sides (no value because the entity is not there and an empty
+      // field are the same value of the field), but existence changed there, which counts against
+      // every unit over that stretch, as a revoke's does (09-references «Conflict criteria», "The
+      // interval of L"; "Revoke and concurrent changes"): a candidate, as the reference has it.
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+            fields: { f2: { value: "1", sources: ["S6"] } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+            fields: { f3: { value: "1", sources: ["S4"], explicit: false } },
+            acknowledge: ["overwrite"],
+          },
+          {
+            kind: "undo",
+            op: 30,
+            event: 31,
+            target: 20,
+            includeLater: false,
+            seen: 20,
+            acknowledge: ["overwrite"],
+          },
+        ] as unknown as Op[],
+        [] as never,
+        [1602619664],
+        0,
+        [{ ver: 0, fields: ["f3"], value: "1", from: "2026-10-01", to: "2026-11-01" }],
+      );
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 10, results: { f3: ["candidate"] } },
+      ]);
+    },
+  );
+
+  it.runIf(!isState)(
+    "a stale revoke a deletion's replay puts in effect, the row gone only while it is pending: a stale write is not_found naming it, the reference refusing it too (fixed sample)",
+    async () => {
+      // Seed 505 of the property: #10, #20 and #30 write f2; a revoke with an earlier version is a
+      // candidate; deleting #20's source judges it again with nothing it conflicts with, in effect,
+      // and the row is gone while the deletion is pending, its first creation (#10) still there. A
+      // write with #10's version is refused not_found naming the deletion (03-deletion «Cancelling
+      // a deletion and the grace period»), the reference evaluator refusing it as well.
+      const before = seen.staleGoneByReplay;
+      const sent = await checkSample(
+        [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            fields: { f2: { value: "1", sources: ["S1"] } },
+          },
+          {
+            kind: "write",
+            op: 20,
+            event: 21,
+            seen: 10,
+            fields: { f2: { value: "3", sources: ["S1"], explicit: false } },
+          },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 20,
+            fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+            acknowledge: ["overwrite"],
+          },
+        ] as unknown as Op[],
+        [{ after: 191816014, pick: 0, kind: "revoke", flag: 5, focus: false }] as never,
+        [10],
+        0,
+        [{ ver: 0, fields: ["f2"], value: "1", from: "2026-09-01", to: "2026-10-01" }],
+      );
+      expect({ sent, gone: seen.staleGoneByReplay - before }).toEqual({ sent: [], gone: 1 });
     },
   );
 
@@ -2846,6 +3642,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           `${schema.kind} ${JSON.stringify({ ...seen, refused, unknownPaths: [...unknownPaths] })}\n`,
         );
     };
+    // The counts are of the random examples only: what the fixed samples above counted is cleared.
+    for (const k of Object.keys(seen)) seen[k as keyof typeof seen] = 0;
+    for (const k of Object.keys(refused)) delete refused[k];
     try {
       await fc.assert(
         fc.asyncProperty(
@@ -2853,8 +3652,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
           // Which ops' intervals cite a source of their own, apart from their values'.
           fc.nat(),
-          async ({ ops, decisions }, picks, mask) => {
-            await checkSample(ops, decisions, picks, mask, [], true);
+          // Writes and revokes sent after the deletions with a version from before one of them.
+          staleWrites,
+          async ({ ops, decisions }, picks, mask, stale) => {
+            await checkSample(ops, decisions, picks, mask, stale, true);
           },
         ),
         {
@@ -2871,6 +3672,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     }
     const counts = JSON.stringify({ ...seen, refused, unknownPaths: [...unknownPaths] });
     expect({ unknownPaths: [...unknownPaths], counts }).toEqual({ unknownPaths: [], counts });
+    // Every item ref the stale writes' item events name is the reference's (rerun with
+    // ITEM_REFS_OUT=<file> for each one that is not, with its history).
+    expect({ itemRefsMissing: seen.itemRefsMissing, counts }).toEqual({
+      itemRefsMissing: 0,
+      counts,
+    });
     expect({ compared: seen.compared >= Math.ceil(RUNS / 4), counts }).toEqual({
       compared: true,
       counts,
@@ -2882,6 +3689,24 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       withPending: RUNS < 60 || seen.replayedWithPending >= Math.ceil(RUNS / 20),
       counts,
     }).toEqual({ replayed: true, withPending: true, counts });
+    // The stale writes reached, by what they came to (random examples only). Each guard is the least
+    // count over 21 seeds (101, 202, ..., 1010, 1111, ..., 2020 and 20261127, at the default 60 runs),
+    // divided by 1.5 and rounded down: state table, at least 31 stale writes, 22 with a candidate,
+    // 8 applied, 13 revokes; event table, 26, 19, 6 and 11. The not_found of a row the replay leaves
+    // gone (staleGoneByReplay) is reached by about half the seeds only: the fixed sample above
+    // covers it.
+    if (RUNS >= 60) {
+      const least = isState
+        ? { stale: 20, staleCandidate: 14, staleApplied: 5, staleRevoke: 8 }
+        : { stale: 17, staleCandidate: 12, staleApplied: 4, staleRevoke: 7 };
+      expect({
+        short: Object.entries(least)
+          .filter(([k, n]) => seen[k as keyof typeof seen] < n)
+          .map(([k]) => k),
+        seed: SEED,
+        counts,
+      }).toEqual({ short: [], seed: SEED, counts });
+    }
     // An interval's own source deleted, a revoke's among them (state tables have intervals): at the
     // default 60 runs about a third of the deletions, eight a revoke's.
     if (isState && RUNS >= 60)
@@ -4054,7 +4879,93 @@ describe("fixed histories through the delete operation's entry", () => {
     );
   });
 
-  it("in the grace period, on the row the deletion affects: no decision, no undo, no write; nothing appended", async () => {
+  it("in the grace period, a write over the awaiting item a deletion opened: applied on the state it leaves, refreshing the item", async () => {
+    // #10 5000 from 10-01; #20 4000 over 11-10..11-20; #30 3000 over 09-01..12-01 without
+    // acknowledging, a candidate against #20. Deleting #20's source supersedes that conflict item
+    // and leaves #30 awaiting in an item the deletion opens. A write of 2000 over 11-12..11-14 at the current version, while the deletion is
+    // pending, is judged on the state it leaves (03-deletion «Cancelling a deletion and the grace
+    // period»): applied, refreshing the awaiting item it overwrites (`target_overwritten`), the
+    // item still open.
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "5000", "2026-10-01"),
+        sv(2, 1, "4000", "2026-11-10", "2026-11-20"),
+        sv(3, 1, "3000", "2026-09-01", "2026-12-01", { acknowledge: undefined } as Partial<Op>),
+      ],
+      deletions: [[2]],
+    });
+    const opened = await r.store.read(
+      async (tx) =>
+        (
+          await tx.query<{ id: string; type: string; state: string }>(
+            "SELECT id, type, state FROM pending_items WHERE state = 'open' ORDER BY id",
+          )
+        ).rows,
+    );
+    expect(opened.map((x) => [x.type, x.state])).toEqual([["awaiting_confirmation", "open"]]);
+    const current = await r.store.read(async (tx) =>
+      Number(
+        (
+          await tx.query<{ v: unknown }>(
+            "SELECT max(rec_from) AS v FROM t_t2_v1__ver WHERE row_id = $1",
+            [ENTITY],
+          )
+        ).rows[0]?.v,
+      ),
+    );
+    const at = (await r.store.read(readTail))?.seq ?? 0;
+    const out = (await r.store.write((tx) =>
+      writeInTx(tx, {
+        actor: USER as never,
+        task: "grace",
+        now: "2026-11-10T08:00:00.000Z",
+        windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+        visibility: { kind: "all" },
+        params: {
+          sv: 1,
+          idempotency_key: "grace-over-item",
+          ops: [
+            {
+              intent: "update",
+              table: "entities",
+              entity: ENTITY,
+              ver: `v${current}.0`,
+              valid_from: "2026-11-12",
+              valid_to: "2026-11-14",
+              set: { b: "2000" },
+            },
+          ],
+        } as never,
+        reads: readBufferOf(r.store),
+        newId: (kind) => (kind === "item" ? "pi_GRACE0000000001" : "s_9000000000000001"),
+      }),
+    )) as unknown as { ops: { fields: Record<string, { result: string }[]> }[] };
+    expect(out.ops[0]?.fields["b"]?.map((x) => x.result)).toEqual(["applied"]);
+    const after = await r.store.read(async (tx) => ({
+      refreshed: (
+        await tx.query<{ body: string }>(
+          `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+           WHERE e.type = 'item.refreshed' AND e.seq > $1`,
+          [at],
+        )
+      ).rows.map((x) => JSON.parse(x.body) as { item: string; cause: string }),
+      items: (
+        await tx.query<{ id: string; state: string }>(
+          "SELECT id, state FROM pending_items WHERE state = 'open' ORDER BY id",
+        )
+      ).rows,
+    }));
+    expect({
+      refreshed: after.refreshed.map((x) => [x.item, x.cause]),
+      items: after.items.map((x) => [x.id, x.state]),
+    }).toEqual({
+      refreshed: [[opened[0]?.id, "target_overwritten"]],
+      items: [[opened[0]?.id, "open"]],
+    });
+  });
+
+  it("in the grace period, on the row the deletion affects: no decision, no undo; a write judged as usual", async () => {
     // As in "a deletion opening an awaiting item": the entity is affected by the pending deletion.
     const r = await runFixed({
       schema: STATE,
@@ -4121,27 +5032,28 @@ describe("fixed histories through the delete operation's entry", () => {
         send({ sv: 1, ops: [{ table: "entities", entity: ENTITY, ver, revert: { undo: 20 } }] }),
       ),
     ).toEqual(["invalid_argument", "pending_deletion_target"]);
-    expect(
-      await refused(() =>
-        send({
-          sv: 1,
-          ops: [
-            {
-              intent: "update",
-              table: "entities",
-              entity: ENTITY,
-              ver,
-              valid_from: "2026-12-05",
-              valid_to: "2026-12-10",
-              set: { b: "1" },
-            },
-          ],
-        }),
-      ),
-    ).toEqual(["internal", "not_implemented"]);
     const unknown = new Set<string>();
     await compareOn(STATE, unknown)(r.store, r.entries, r.model, r.done);
     expect([...unknown]).toEqual([]);
+    // A write outside the item at the current version: judged on the state the deletion leaves,
+    // applied (as the reference evaluator has it), the item still open.
+    const at = (await r.store.read(readTail))?.seq ?? 0;
+    const out = (await send({
+      sv: 1,
+      ops: [
+        {
+          intent: "update",
+          table: "entities",
+          entity: ENTITY,
+          ver,
+          valid_from: "2026-12-05",
+          valid_to: "2026-12-10",
+          set: { b: "1" },
+        },
+      ],
+    })) as unknown as { ops: { fields: Record<string, { result: string }[]> }[] };
+    expect(out.ops[0]?.fields["b"]?.map((x) => x.result)).toEqual(["applied"]);
+    expect((await r.store.read(readTail))?.seq).toBeGreaterThan(at);
   });
 
   it("one of an item's candidates deleted, another still in conflict (event table)", async () => {

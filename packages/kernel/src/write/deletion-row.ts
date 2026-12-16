@@ -15,19 +15,22 @@
 // carried out (`deletion.executed`) touched is refused (`executed_deletion_on_row`): this replay
 // does not read its erased stretch.
 
-import type { Seq } from "@fluxvita/saveslot-contract-core";
-import { readCitations, takenAway } from "../delete/taken.ts";
+import { type CompiledSchema, isId, type Seq } from "@fluxvita/saveslot-contract-core";
 import type { CancellationRecord, DeletionRecord, OpRecord, Restatement } from "../judge/index.ts";
+import type { ReplayOthers } from "../judge/replay-deletion.ts";
 import { type GivenBlock, givenByRecords, type LatestGiven, overlay } from "../judge/restate.ts";
+import { takenAway } from "../judge/taken.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { rawContentOf } from "../store/readable-content.ts";
+import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
+import { readCitations } from "./citations.ts";
+import { actorsOf, proposalPolicies } from "./reads.ts";
 import {
   decodeDeletionRecords,
   decodeRecords,
   type RowContext,
   restatementBlocks,
   type StoredEvent,
-} from "../write/record.ts";
+} from "./record.ts";
 
 /** A deletion confirmed in the slot, as the deletion table and its event say. */
 export interface PriorDeletion {
@@ -330,4 +333,67 @@ function cancellingOf(
       .filter((k) => !later.has(k)),
   );
   return { cancelledGave, fromCancelled };
+}
+
+/**
+ * What the replay of a row needs for `other_writer` (decision record undo-of-another-writer-by-policy.md
+ * §4): the undos and revokes a connection proposed under a policy version with `undo_revoke_others`
+ * at `user_confirms`, every operation's actor, and the awaiting revokes whose item lists a referrer
+ * now (high impact ②, by the item's current impact, not its cause). A cancellation's plan takes the
+ * same (../ops/deletion-cancel.ts).
+ */
+export async function othersOf(
+  tx: ReadTx,
+  records: readonly OpRecord[],
+  events: readonly StoredEvent[],
+  row: string,
+): Promise<ReplayOthers> {
+  const proposals = records.filter((r) => r.kind === "undo" || r.kind === "revoke");
+  const policies = await proposalPolicies(
+    tx,
+    proposals.map((r) => r.event),
+  );
+  const confirms = new Set(
+    proposals
+      .filter((r) => {
+        const p = policies.get(r.event);
+        return p?.confirmsOthers === true && isId("connection", p.actor);
+      })
+      .map((r) => r.event),
+  );
+  const actorOf =
+    confirms.size === 0
+      ? new Map<number, string>()
+      : await actorsOf(tx, [...new Set(records.map((r) => r.op))]);
+  const referenced = new Set<number>();
+  if (confirms.size > 0) {
+    const r = await tx.query<{ item_id: string }>(
+      `SELECT DISTINCT e.item_id FROM pending_items i
+       JOIN pending_entries e ON e.item_id = i.id
+       JOIN ${READABLE_CONTENT} c ON c.seq = e.content_seq AND c.path = e.content_path
+       WHERE i.target_row = $1 AND i.state = 'open' AND i.type = 'awaiting_confirmation'
+         AND e.content_path LIKE 'impact/%' AND c.body IS NOT NULL
+         AND (c.body::jsonb ->> 'kind') = 'referencing_row'`,
+      [row],
+    );
+    const ids = new Set(r.rows.map((x) => x.item_id));
+    for (const e of events) {
+      if (e.header.type !== "item.created") continue;
+      const t = e.blocks["target"] as { item?: string; origin_event?: number } | undefined;
+      if (t?.item !== undefined && ids.has(t.item) && t.origin_event !== undefined) {
+        referenced.add(t.origin_event);
+      }
+    }
+  }
+  return { confirms, actorOf, referenced };
+}
+
+/** Every compiled schema version the slot has had: whether a table may be referred to. */
+export async function compiledVersions(tx: ReadTx, slot: string): Promise<CompiledSchema[]> {
+  const r = await tx.query<{ body: string }>(
+    `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     WHERE v.slot_id = $1 AND c.body IS NOT NULL`,
+    [slot],
+  );
+  return r.rows.map((x) => JSON.parse(x.body) as CompiledSchema);
 }

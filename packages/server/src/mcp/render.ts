@@ -1863,6 +1863,12 @@ function pending(r: R, now: Date): Line[] {
   // time zone (05 §4.1 asks for it), and a second read only to learn it is not worth it.
   if (r["id"] !== undefined) {
     if (r["type"] === "schema_change") return schemaChangeItem(r, now);
+    // A deletion item's detail is not rendered here in this version (07-scope-v1 §7): where it is
+    // read instead, nothing of the generic detail (no decision, no resolution) said of it.
+    if (r["type"] === "deletion")
+      return [
+        t`${idOf(r["id"])} is a deletion item. Its detail (when it falls due, each place's state, whether it can still be cancelled) is not shown here in this version: read it with saveslot deletion status ${idOf(r["id"])}, or GET /v1/deletions/${idOf(r["id"])}.`,
+      ];
     const out: Line[] = [
       t`${idOf(r["id"])} ${codeIn(r["type"], ITEM_TYPES)} · ${itemTarget(r["target"])}${reasonOf(r["reason"])} · ${codeIn(r["status"], ITEM_STATUS)} · opened ${openFor(r["opened_at"], now)} ago (${timeOf(r["opened_at"])}) by ${actorOf(r["opened_by"])}${r["item_ver"] !== undefined ? t` · version ${idOf(r["item_ver"])}` : []}`,
     ];

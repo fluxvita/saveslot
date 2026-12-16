@@ -36,14 +36,13 @@ import {
   contractError,
   EXPORT_STALL_MS,
   IMPORT_BUSY_RETRY_AFTER,
-  isJsonNumber,
   type KernelCall,
-  keepNumberText,
   kernelCall,
   newCallId,
   type Operation,
   operationAllowed,
   type Principal,
+  type ResolvedCaller,
   releaseWithResponse,
   requestIdFor,
   resolveScopeNeeded,
@@ -51,9 +50,37 @@ import {
   runOperation,
   type ServedTenant,
   type TenantRateLimiter,
+  WEB_OPERATIONS,
 } from "@fluxvita/saveslot-service";
+import { header, isJson, readBody, readBodyText, readBytes, send } from "./http-io.ts";
 import { memberText } from "./spec-text.ts";
 import { HTTP_STATUS } from "./status.ts";
+import {
+  csrfGood,
+  currentWebSession,
+  fromLocalViewer,
+  fromViewer,
+  localWebSessionOut,
+  redeemLocalWebSession,
+  redeemWebSession,
+  sendWebError,
+  sendWebUnauthenticated,
+  WEB_TOKEN_HEADER,
+  type WebApi,
+  webCookie,
+  webLogout,
+} from "./web.ts";
+
+export {
+  header,
+  isJson,
+  MAX_BODY_BYTES,
+  readBody,
+  readBodyText,
+  readBytes,
+  send,
+  writeNumbers,
+} from "./http-io.ts";
 
 /** What the adapter needs once the service is ready. */
 export interface ApiContext {
@@ -112,6 +139,20 @@ export interface ApiContext {
    */
   readonly importing?: () => boolean;
   /**
+   * The web viewer's `/web/…` (13-web-viewer/02-sessions §3), when it is turned on: the same routes
+   * as `/v1/…` under `/web`, with a web session as the credential (./web.ts).
+   */
+  readonly web?: WebApi;
+  /**
+   * `POST /v1/web/open` (05-surfaces §15): the viewer's address for a path on it, in local mode
+   * with a one-time code, its loopback listener opened when needed (13-web-viewer/03-local-access).
+   * Absent, the viewer is not turned on: `not_found`.
+   */
+  readonly webOpen?: (
+    path: string,
+    now: string,
+  ) => Promise<{ readonly url: string; readonly expires_at?: string }>;
+  /**
    * The server mode: the address of the confirmation page for an item only the user in person may
    * confirm, given in its detail and in a write receipt (05-surfaces «Confirmation page for the
    * user in person»). Absent (the local mode): none.
@@ -148,6 +189,33 @@ export interface Api {
 /** An operation whose answer was streamed as it was made (`export`): nothing more to send. */
 const STREAMED: unique symbol = Symbol("streamed");
 
+/** The viewer's address (`saveslot open`), the user session's only (05-surfaces §15). */
+export const WEB_OPEN_PATH = "/v1/web/open";
+
+/**
+ * `POST /v1/web/open`'s `path`: a path on the viewer origin, which can name no other host or
+ * scheme (05-surfaces §15). Absent, `/`.
+ */
+export function webOpenPath(body: Readonly<Record<string, unknown>>): string {
+  const path = body["path"];
+  if (path === undefined) return "/";
+  if (
+    typeof path !== "string" ||
+    !path.isWellFormed() ||
+    path.length > 2048 ||
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+    /[\\#\u0000-\u001f\u007f]/.test(path)
+  ) {
+    throw new ContractError("invalid_argument", "a path on the viewer origin", {
+      reason: "malformed",
+      param: "path",
+    });
+  }
+  return path;
+}
+
 /** The test clock's route: only when the service was started with one; otherwise no such route. */
 export const EVAL_CLOCK_PATH = "/v1/eval/clock";
 
@@ -170,12 +238,6 @@ export function durationMs(v: unknown): number {
   }
   return ms;
 }
-
-/** How long a connection closed before its request arrived whole is kept for the response to be read. */
-const CLOSE_GRACE_MS = 1000;
-
-/** The request body limit (temporary; 08-open-questions, experiment 4). */
-export const MAX_BODY_BYTES = 1024 * 1024;
 
 type Obj = Record<string, unknown>;
 
@@ -210,6 +272,8 @@ interface Route {
   readonly specText?: true;
   /** The parameters from the path's parts, the query and the body. */
   readonly params?: (parts: readonly string[], query: Obj, body: Obj) => Obj;
+  /** `pending`'s detail of this type of item only: another is not found, and not read. */
+  readonly onlyType?: string;
 }
 
 const SEG = "([^/]+)";
@@ -304,11 +368,13 @@ const ROUTES: readonly Route[] = [
     parts: ["id"],
     params: ([id], q) => ({ ...q, id }),
   }),
-  // A deletion's ID is its item's (`pi_…`): the same detail as /v1/pending/{id}.
+  // A deletion's ID is its item's (`pi_…`): the same detail as /v1/pending/{id}, of a deletion
+  // item only (05-surfaces §14).
   route("GET", "/v1/deletions/{}", "deletion", {
     operation: "pending",
     parts: ["id"],
     params: ([id], q) => ({ ...q, id }),
+    onlyType: "deletion",
   }),
   route("POST", "/v1/writes", "writes", { operation: "write", body: true }),
   route("POST", "/v1/pending/{}/resolution", "resolution", {
@@ -490,42 +556,6 @@ function queryParams(search: URLSearchParams): Obj {
   return out;
 }
 
-/** The body's bytes, read as they arrive, cut off past the limit (413 `too_large`). */
-export function readBytes(req: IncomingMessage): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let done = false;
-    req.on("data", (c: Buffer) => {
-      if (done) return;
-      size += c.length;
-      if (size > MAX_BODY_BYTES) {
-        done = true;
-        req.pause();
-        reject(
-          new ContractError("too_large", "the request body is too large", {
-            reason: "request_body",
-            limit_bytes: MAX_BODY_BYTES,
-          }),
-        );
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on("error", (e) => {
-      if (!done) {
-        done = true;
-        reject(e);
-      }
-    });
-    req.on("end", () => {
-      if (done) return;
-      done = true;
-      resolve(Buffer.concat(chunks));
-    });
-  });
-}
-
 const IMPORT_PATH = "/v1/import";
 
 /**
@@ -563,137 +593,6 @@ async function importRequest(
   return run({ principal: who, tenant, body: req, now: ctx.now() });
 }
 
-/** Whether the request says its body is JSON. */
-export function isJson(req: IncomingMessage): boolean {
-  const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
-  return type === "application/json";
-}
-
-/**
- * The body as a JSON object, read as it arrives, cut off past the limit. With `writeValues`, a JSON
- * number among a write's values is kept with the text it has in the body (04-contract §1 «值的编码»:
- * on HTTP it is parsed from its original text, not through a double; `writeNumbers`); every other
- * number is a plain one, as without it.
- */
-async function readBody(req: IncomingMessage, writeValues = false): Promise<Obj> {
-  return (await readBodyText(req, writeValues)).body;
-}
-
-/** The body as a JSON object, and as the text it was (`writeValues` as for `readBody`). */
-async function readBodyText(
-  req: IncomingMessage,
-  writeValues = false,
-): Promise<{ body: Obj; text: string }> {
-  if (!isJson(req)) {
-    throw new ContractError(
-      "invalid_argument",
-      "the body is JSON (Content-Type: application/json)",
-      { reason: "malformed", param: "" },
-    );
-  }
-  const text = (await readBytes(req)).toString("utf8");
-  let v: unknown;
-  try {
-    v = writeValues ? JSON.parse(text, keepNumberText) : JSON.parse(text);
-  } catch {
-    throw new ContractError("invalid_argument", "the body is not JSON", {
-      reason: "malformed",
-      param: "",
-    });
-  }
-  if (v === null || typeof v !== "object" || Array.isArray(v)) {
-    throw new ContractError("invalid_argument", "the body is a JSON object", {
-      reason: "malformed",
-      param: "",
-    });
-  }
-  return { body: writeValues ? writeNumbers(v as Obj) : (v as Obj), text };
-}
-
-/** The keys of a write's op, and of a premise in it, that hold field values (04-contract-types §5.1). */
-const VALUE_KEYS: ReadonlySet<string> = new Set(["set", "entity_key", "external_key"]);
-
-/** A number kept with its text (`keep`), or made a plain one, everywhere in `v`. */
-function numbers(v: unknown, keep: boolean): unknown {
-  if (isJsonNumber(v)) return keep ? v : v.valueOf();
-  if (Array.isArray(v)) return v.map((x) => numbers(x, keep));
-  if (v !== null && typeof v === "object") {
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, numbers(x, keep)]));
-  }
-  return v;
-}
-
-/**
- * A write's body read with every number's text kept: the text stays only in the field values, those
- * of each op's `set`, `entity_key` and `external_key` and of each of its premises' `entity_key`
- * (a quantity's `value` among them), where the kernel reads a decimal or an integer from it; every
- * other number (`sv`, a premise's position, …) is made a plain one, as the rest of the service
- * expects.
- */
-export function writeNumbers(body: Obj): Obj {
-  const valuesIn = (o: unknown): unknown =>
-    o !== null && typeof o === "object" && !Array.isArray(o)
-      ? Object.fromEntries(
-          Object.entries(o).map(([k, x]) => [
-            k,
-            VALUE_KEYS.has(k)
-              ? numbers(x, true)
-              : k === "premises" && Array.isArray(x)
-                ? x.map(valuesIn)
-                : numbers(x, false),
-          ]),
-        )
-      : numbers(o, false);
-  return Object.fromEntries(
-    Object.entries(body).map(([k, x]) => [
-      k,
-      k === "ops" && Array.isArray(x) ? x.map(valuesIn) : numbers(x, false),
-    ]),
-  );
-}
-
-/**
- * Sends a response. One sent before the request has arrived whole (a refusal before the body is
- * read, or a body cut off at the limit) closes the connection: the rest of the request is never
- * read, and its bytes are never taken for a next request on the same connection.
- */
-export function send(
-  req: IncomingMessage,
-  res: ServerResponse,
-  status: number,
-  body: unknown,
-  headers: Obj = {},
-): void {
-  const text = JSON.stringify(body);
-  const close = !req.complete;
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": Buffer.byteLength(text),
-    "cache-control": "no-store",
-    ...(close ? { connection: "close" } : {}),
-    ...(headers as Record<string, string>),
-  });
-  if (close) {
-    // Not drained: the request stays paused, so what is left of it is not read past the buffers
-    // already full, and the sender is held back by its own. After the response the connection is
-    // ended on this side and destroyed only after a grace: destroyed at once (what the HTTP server
-    // does after a `Connection: close` response), a client still sending would fail its write and
-    // drop the response unread. A request parsed on it meanwhile is not served: after a
-    // `Connection: close` response the HTTP server serves none on that connection. A connection
-    // already gone (the request destroyed: its socket is null then, or destroyed) is left alone,
-    // and the response ends on nothing.
-    const socket = req.socket as typeof req.socket | null;
-    req.pause();
-    if (socket !== null && !socket.destroyed) {
-      socket.destroySoon = () => {
-        socket.end();
-        setTimeout(() => socket.destroy(), CLOSE_GRACE_MS).unref();
-      };
-    }
-  }
-  res.end(text);
-}
-
 /**
  * The contract's error object: its detail, then its code and message, which no key of the detail
  * can take the place of.
@@ -723,7 +622,13 @@ export function closesConnection(e: ContractError): boolean {
   return e.code === "unavailable" && e.detail["reason"] === "outdated";
 }
 
-export function sendError(req: IncomingMessage, res: ServerResponse, e: ContractError): number {
+export function sendError(
+  req: IncomingMessage,
+  res: ServerResponse,
+  e: ContractError,
+  /** `/web`: no OAuth challenge on a 403 (13-web-viewer/02-sessions §3). */
+  o: { readonly challenge?: false } = {},
+): number {
   const status = HTTP_STATUS[e.code];
   const retryAfter = e.detail["retry_after"];
   send(
@@ -732,7 +637,7 @@ export function sendError(req: IncomingMessage, res: ServerResponse, e: Contract
     status,
     { error: errorBody(e) },
     {
-      ...(e.code === "insufficient_scope"
+      ...(e.code === "insufficient_scope" && o.challenge !== false
         ? { "www-authenticate": insufficientScopeChallenge(e) }
         : {}),
       // 05-surfaces §14: `rate_limited`, and `unavailable` when it says when to try again.
@@ -779,11 +684,6 @@ export function sendUnauthenticated(
   return status;
 }
 
-export const header = (req: IncomingMessage, name: string): string | undefined => {
-  const v = req.headers[name];
-  return Array.isArray(v) ? undefined : v;
-};
-
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
@@ -817,7 +717,11 @@ export function requestField(req: IncomingMessage): { readonly request?: string 
 
 export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): boolean {
   const url = new URL(req.url ?? "/", "http://local");
-  if (!url.pathname.startsWith("/v1/")) return false;
+  // `/web/…` is `/v1/…` with a web session (13-web-viewer/02-sessions §3): the same routes, matched
+  // by their `/v1` path. Answered only with the viewer turned on (`ctx.web`, read when it is ready).
+  const web = url.pathname === "/web" || url.pathname.startsWith("/web/");
+  if (!url.pathname.startsWith("/v1/") && !web) return false;
+  const path = web ? `/v1${url.pathname.slice("/web".length)}` : url.pathname;
   const started = Date.now();
   let name = "unknown";
   /** Writes this call's record, once it has a tenant and a route (02-architecture §9). */
@@ -847,6 +751,14 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       );
       return;
     }
+    const viewer = ctx.web;
+    const resolveWeb = ctx.callers.resolveWeb;
+    if (web && (viewer === undefined || resolveWeb === undefined)) {
+      finish(
+        sendError(req, res, new ContractError("not_found", "no such route", { reason: "route" })),
+      );
+      return;
+    }
     try {
       if (ctx.importing?.() === true) {
         throw url.pathname === IMPORT_PATH && req.method === "POST"
@@ -858,7 +770,158 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
               reason: "importing",
             });
       }
-      const caller = await ctx.callers.resolve(header(req, "authorization")).catch((e: unknown) => {
+      /**
+       * The server mode: a call of a route there is gets its ID (`Saveslot-Call`, whether records
+       * are written or not) and its record once it has ended (02-architecture §9 «调用记录»).
+       */
+      const recordFor = (c: ResolvedCaller, operation: string, route: string) => {
+        if (c.source === undefined) return;
+        const call = newCallId();
+        res.setHeader(CALL_HEADER, call);
+        const t0 = performance.now();
+        const source = c.source;
+        record = (end) =>
+          ctx.callRecords?.write(
+            callRecord({
+              call,
+              ...requestField(req),
+              at: new Date().toISOString(),
+              started: t0,
+              now: performance.now(),
+              tenant: c.tenant,
+              actor: c.principal.actor,
+              source,
+              surface: "http",
+              operation,
+              route,
+              end,
+            }),
+          );
+      };
+      let webCaller: ResolvedCaller | undefined;
+      if (web && viewer?.mode === "local" && resolveWeb !== undefined) {
+        // Local mode (13-web-viewer/03-local-access §2, §3): the short-lived token in
+        // `X-Web-Session`, never `Authorization`; no cookie, no CSRF token.
+        const now = ctx.now();
+        if (header(req, "authorization") !== undefined) {
+          name = "web";
+          finish(
+            sendWebUnauthenticated(
+              req,
+              res,
+              { code: "unauthenticated", reason: "invalid" },
+              undefined,
+            ),
+          );
+          return;
+        }
+        if (req.method !== "GET" && !fromLocalViewer(req, viewer)) {
+          name = "web";
+          finish(sendWebError(req, res, 403, "origin_mismatch", "not from the viewer origin"));
+          return;
+        }
+        if (url.pathname === "/web/session" && req.method === "POST") {
+          name = "web.session.redeem";
+          finish(await redeemLocalWebSession(req, res, viewer, now));
+          return;
+        }
+        const token = header(req, WEB_TOKEN_HEADER);
+        const found = await resolveWeb(token);
+        if (!("principal" in found)) {
+          name = url.pathname === "/web/session" ? "web.session" : "web";
+          finish(sendWebUnauthenticated(req, res, found, undefined));
+          return;
+        }
+        if (url.pathname === "/web/session" && req.method === "GET") {
+          found.release?.();
+          name = "web.session";
+          send(req, res, 200, localWebSessionOut(viewer, found.session));
+          finish(200);
+          return;
+        }
+        if (url.pathname === "/web/logout" && req.method === "POST") {
+          found.release?.();
+          name = "web.logout";
+          viewer.sessions.void(token as string);
+          res.writeHead(204, { "cache-control": "no-store" });
+          res.end();
+          finish(204);
+          return;
+        }
+        webCaller = found;
+      } else if (
+        web &&
+        viewer !== undefined &&
+        viewer.mode !== "local" &&
+        resolveWeb !== undefined
+      ) {
+        const now = ctx.now();
+        const sent = webCookie(req);
+        // Never both: a request with `Authorization` is refused, and so is more than one cookie.
+        if (header(req, "authorization") !== undefined || sent.many) {
+          name = "web";
+          finish(
+            sendWebUnauthenticated(
+              req,
+              res,
+              { code: "unauthenticated", reason: "invalid" },
+              viewer,
+            ),
+          );
+          return;
+        }
+        if (req.method !== "GET" && !fromViewer(req, viewer)) {
+          name = "web";
+          finish(sendWebError(req, res, 403, "origin_mismatch", "not from the viewer origin"));
+          return;
+        }
+        if (url.pathname === "/web/session" && req.method === "POST") {
+          name = "web.session.redeem";
+          finish(await redeemWebSession(req, res, viewer, now));
+          return;
+        }
+        const found = await resolveWeb(sent.token);
+        if (!("principal" in found)) {
+          name = url.pathname === "/web/session" ? "web.session" : "web";
+          finish(sendWebUnauthenticated(req, res, found, viewer));
+          return;
+        }
+        const token = sent.token as string;
+        if (req.method !== "GET" && !csrfGood(req, viewer, token)) {
+          found.release?.();
+          name = "web";
+          finish(
+            sendWebError(req, res, 403, "csrf_mismatch", "the CSRF token is not this session's"),
+          );
+          return;
+        }
+        // The session's own endpoints: a call as `/web/…`'s are, its record, its ID and its count
+        // toward the tenant's rate limit (02-sessions §3).
+        const own =
+          url.pathname === "/web/session" && req.method === "GET"
+            ? "web.session"
+            : url.pathname === "/web/logout" && req.method === "POST"
+              ? "web.logout"
+              : undefined;
+        if (own !== undefined) {
+          releaseWithResponse(found, res);
+          name = own;
+          recordFor(found, own, own);
+          ctx.rateLimit?.take(found.tenant);
+          finish(
+            own === "web.session"
+              ? currentWebSession(req, res, viewer, token, found.session)
+              : await webLogout(req, res, viewer, found.session, now),
+          );
+          record?.({ ok: true });
+          return;
+        }
+        webCaller = found;
+      }
+      const caller = await (webCaller !== undefined
+        ? Promise.resolve(webCaller)
+        : ctx.callers.resolve(header(req, "authorization"))
+      ).catch((e: unknown) => {
         // The server mode authenticates through the tenant, which an import holding it refuses
         // (`importing`): another import is told it is busy, as the local mode tells it above.
         throw e instanceof ContractError &&
@@ -879,35 +942,37 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       // Its tenant held until this response ends (02-architecture §7 «连接»).
       releaseWithResponse(caller, res);
       const who = caller.principal;
-      // The server mode: a call of a route there is gets its ID (`Saveslot-Call`, whether records
-      // are written or not) and its record once it has ended (02-architecture §9 «调用记录»). A
-      // path no route has gets neither: an ID with no record behind it only wastes a search.
-      const matched = ROUTES.find((x) => x.method === req.method && x.pattern.test(url.pathname));
-      if (matched !== undefined && caller.source !== undefined) {
-        const call = newCallId();
-        res.setHeader(CALL_HEADER, call);
-        const t0 = performance.now();
-        const source = caller.source;
-        record = (end) =>
-          ctx.callRecords?.write(
-            callRecord({
-              call,
-              ...requestField(req),
-              at: new Date().toISOString(),
-              started: t0,
-              now: performance.now(),
-              tenant: caller.tenant,
-              actor: who.actor,
-              source,
-              surface: "http",
-              operation: matched.operation ?? matched.name,
-              route: matched.name,
-              end,
-            }),
-          );
+      // A path no route has gets no ID and no record: an ID with no record behind it only wastes
+      // a search.
+      const matched = ROUTES.find((x) => x.method === req.method && x.pattern.test(path));
+      if (matched !== undefined) {
+        // The `/web` route's own name (13-web-viewer/02-sessions §3 «Call records»).
+        recordFor(
+          caller,
+          matched.operation ?? matched.name,
+          web ? `web.${matched.name}` : matched.name,
+        );
       }
       // Counted once a request has a tenant, before anything else is done for it.
       ctx.rateLimit?.take(caller.tenant);
+      if (!web && url.pathname === WEB_OPEN_PATH && req.method === "POST") {
+        name = "web_open";
+        // The user session's only: an app's token is refused, never a code made for it.
+        if (who.kind !== "user") {
+          throw new ContractError("insufficient_scope", "only the user session opens the viewer", {
+            required_scope: "user_session",
+          });
+        }
+        const path = webOpenPath(await readBody(req));
+        if (ctx.webOpen === undefined) {
+          throw new ContractError("not_found", "the web viewer is not turned on", {
+            reason: "route",
+          });
+        }
+        send(req, res, 200, await ctx.webOpen(path, ctx.now()));
+        finish(200);
+        return;
+      }
       if (
         ctx.evalClock !== undefined &&
         url.pathname === EVAL_CLOCK_PATH &&
@@ -927,7 +992,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       let parts: string[] = [];
       const r = ROUTES.find((x) => {
         if (x.method !== req.method) return false;
-        const m = x.pattern.exec(url.pathname);
+        const m = x.pattern.exec(path);
         if (m === null) return false;
         parts = m.slice(1).map((p) => {
           try {
@@ -944,7 +1009,15 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       if (r === undefined) {
         throw new ContractError("not_found", "no such route", { reason: "route" });
       }
-      name = r.name;
+      name = web ? `web.${r.name}` : r.name;
+      // A web session: only the operations of its set, refused before anything else is done for
+      // the request, its idempotency record looked up included (02-sessions §3).
+      const allowed = viewer?.operations ?? WEB_OPERATIONS;
+      if (web && (r.operation === undefined || !allowed.has(r.operation))) {
+        throw new ContractError("insufficient_scope", "a web session may not call this operation", {
+          required_scope: "user_session",
+        });
+      }
       if (r.name === "import" && ctx.import !== undefined) {
         // Not inside `caller.use`: the import holds the tenant, and waits for every use to end.
         const result = await importRequest(req, url, ctx, who, caller.tenant, ctx.import);
@@ -1072,7 +1145,9 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           onEffect: (e) => {
             effect = e;
           },
+          ...(web ? { web: true as const } : {}),
           ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
+          ...(r.onlyType !== undefined ? { onlyType: r.onlyType } : {}),
         });
       });
       if (result === STREAMED) return;
@@ -1084,10 +1159,15 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       finish(ok);
     } catch (e) {
       const c = contractError(e, ctx.warn);
-      finish(sendError(req, res, c));
+      finish(sendError(req, res, c, web ? { challenge: false } : {}));
       record?.({ ok: false, error: c });
     }
-  })();
+  })().catch(() => {
+    // What threw before the request's own handling (its context not to be had): a bare 500, never
+    // a rejection nothing waits for, which would end the process.
+    if (!res.headersSent) res.writeHead(500, { "content-length": 0 });
+    res.end();
+  });
   return true;
 }
 

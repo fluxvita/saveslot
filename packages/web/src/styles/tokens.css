@@ -1,0 +1,117 @@
+/* SaveSlot Web Viewer Design Tokens — Frameless Dawn Warm Mist (Light + Dark).
+ * Local system font stack only: zero remote font/asset requests.
+ */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --ss-bg: #faf8f5;
+  --ss-chrome: rgba(252, 250, 247, 0.54);
+  --ss-card: #ffffff;
+  --ss-inner: #faf9f7;
+  --ss-row: #f7f5f1;
+  --ss-well: rgba(55, 53, 47, 0.08);
+  --ss-glass: rgba(255, 255, 255, 0.56);
+  --ss-glass-border: rgba(55, 53, 47, 0.09);
+
+  --ss-line-1: rgba(55, 53, 47, 0.065);
+  --ss-line-2: rgba(55, 53, 47, 0.105);
+  --ss-line-3: rgba(55, 53, 47, 0.18);
+
+  --ss-card-shadow: none;
+  --ss-card-border: 1px solid var(--ss-line-2);
+  --ss-inner-border: inset 0 0 0 1px var(--ss-line-1);
+  --ss-popover-shadow: 0 12px 32px rgba(15, 23, 42, 0.1), 0 0 0 1px var(--ss-line-2);
+
+  --ss-ink: #1f1f1d;
+  --ss-ink-2: #4a4945;
+  --ss-ink-3: #787774;
+  --ss-ink-4: #a2a09a;
+
+  --ss-blue: #2e3a46;
+  --ss-blue-soft: rgba(46, 58, 70, 0.075);
+  --ss-violet: #5d7791;
+  --ss-violet-soft: rgba(93, 119, 145, 0.1);
+  --ss-mint: #3d8b6b;
+  --ss-mint-soft: rgba(61, 139, 107, 0.11);
+  --ss-orange: #c95d3a;
+  --ss-orange-soft: rgba(201, 93, 58, 0.1);
+  --ss-cyan: #488c99;
+  --ss-rose: #ba6a63;
+  --ss-other: #d6d8dc;
+
+  --ss-good: #287a56;
+  --ss-good-bg: rgba(40, 122, 86, 0.09);
+  --ss-bad: #c4453b;
+  --ss-bad-bg: rgba(196, 69, 59, 0.09);
+  --ss-warn: #b66724;
+  --ss-warn-bg: rgba(182, 103, 36, 0.1);
+  --ss-flat: #787774;
+  --ss-flat-bg: rgba(55, 53, 47, 0.06);
+
+  --ss-lamp-ok: #2e9968;
+  --ss-lamp-inf: #8075d8;
+  --ss-lamp-unk: #5d7791;
+  --ss-lamp-warn: #cc7628;
+  --ss-lamp-bad: #cf4c42;
+
+  --ss-radius-card: 14px;
+  --ss-radius-inner: 9px;
+  --ss-radius-bar: 5px;
+  --ss-gap: 20px;
+  --ss-stage-max: 1000px;
+  --ss-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", Roboto, sans-serif;
+  --ss-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ss-bg: #121214;
+  --ss-chrome: rgba(19, 19, 22, 0.56);
+  --ss-card: #1b1b1e;
+  --ss-inner: #212124;
+  --ss-row: rgba(255, 255, 255, 0.04);
+  --ss-well: rgba(255, 255, 255, 0.09);
+  --ss-glass: rgba(255, 255, 255, 0.055);
+  --ss-glass-border: rgba(255, 255, 255, 0.11);
+
+  --ss-line-1: rgba(255, 255, 255, 0.065);
+  --ss-line-2: rgba(255, 255, 255, 0.1);
+  --ss-line-3: rgba(255, 255, 255, 0.17);
+
+  --ss-card-shadow: none;
+  --ss-card-border: 1px solid var(--ss-line-2);
+  --ss-inner-border: inset 0 0 0 1px var(--ss-line-1);
+  --ss-popover-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--ss-line-2);
+
+  --ss-ink: #efefea;
+  --ss-ink-2: #c2c0b8;
+  --ss-ink-3: #8e8d87;
+  --ss-ink-4: #62615c;
+
+  --ss-blue: #d5dce4;
+  --ss-blue-soft: rgba(213, 220, 228, 0.11);
+  --ss-violet: #86a8ca;
+  --ss-violet-soft: rgba(134, 168, 202, 0.13);
+  --ss-mint: #5eb894;
+  --ss-mint-soft: rgba(94, 184, 148, 0.13);
+  --ss-orange: #e28362;
+  --ss-orange-soft: rgba(226, 131, 98, 0.13);
+  --ss-cyan: #67b2bf;
+  --ss-rose: #d6857e;
+  --ss-other: #3a3d44;
+
+  --ss-good: #52c794;
+  --ss-good-bg: rgba(82, 199, 148, 0.12);
+  --ss-bad: #eb7369;
+  --ss-bad-bg: rgba(235, 115, 105, 0.12);
+  --ss-warn: #e59a54;
+  --ss-warn-bg: rgba(229, 154, 84, 0.12);
+  --ss-flat: #8e8d87;
+  --ss-flat-bg: rgba(255, 255, 255, 0.06);
+
+  --ss-lamp-ok: #52c794;
+  --ss-lamp-unk: #86a8ca;
+  --ss-lamp-warn: #e59a54;
+  --ss-lamp-bad: #eb7369;
+}

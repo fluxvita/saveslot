@@ -34,6 +34,18 @@ export const jsonEqual = (a: unknown, b: unknown): boolean => {
   return a === b;
 };
 
+/**
+ * Whether two Specs differ in their query part, `queries` and `params` (04-contract §18 "A web
+ * session cannot change the query part"; the rest is the display part). Compared as JSON values,
+ * which is what comparing their JCS forms byte for byte comes to: keys in any order, numbers by
+ * value. No `params` is `{}`.
+ */
+export const queryPartChanged = (a: object, b: object): boolean => {
+  const x = a as { readonly queries?: unknown; readonly params?: unknown };
+  const y = b as { readonly queries?: unknown; readonly params?: unknown };
+  return !jsonEqual(x.queries, y.queries) || !jsonEqual(x.params ?? {}, y.params ?? {});
+};
+
 class Missing extends Error {}
 
 /** Whether `v` nests objects and arrays more than `max` deep; never goes below `max + 1`. */

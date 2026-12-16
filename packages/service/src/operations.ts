@@ -522,6 +522,7 @@ async function deletionPreview(
         binding: v.binding as unknown as DeletionBinding,
         ...(v.expired ? { expired: true } : {}),
         visibility: ctx.visibility,
+        ...(o.tenant.local === true ? { local: true } : {}),
       }),
     );
     return shown(
@@ -551,7 +552,7 @@ async function deletionPreview(
   const out = await previewDeletion(
     store,
     { sources: ids as string[] },
-    { visibility: ctx.visibility },
+    { visibility: ctx.visibility, ...(o.tenant.local === true ? { local: true } : {}) },
   );
   const signed = o.cursors.signConfirm(
     out.binding as unknown as Record<string, unknown>,
@@ -649,6 +650,11 @@ export async function runOperation(o: {
    */
   readonly onEffect?: (effect: CallEffect) => void;
   /**
+   * The caller is the web viewer's session (13-web-viewer/02-sessions §1): the user principal, its
+   * Artifact writes kept to the display part (04-contract §18 `queries_need_agent`).
+   */
+  readonly web?: true;
+  /**
    * What a surface gives an operation besides its parameters, which no caller can set: for
    * `artifact.create` and `artifact.update`, the Spec's text as the request's body held it, stored
    * as it is (01-spec-format §1); for `artifact.get`, the Artifact's parameters of its query string
@@ -657,6 +663,12 @@ export async function runOperation(o: {
   readonly extras?: WriteExtras;
   /** The server mode: the confirmation page's address, given where the contract gives it. */
   readonly confirmUrl?: ConfirmUrlOf;
+  /**
+   * `pending`'s detail of this type of item only (`GET /v1/deletions/{id}`, 05-surfaces §14): an
+   * item of another type is not found, its type looked up without a read, so that it is not
+   * recorded as read (its version would answer a later `item_ver` fallback).
+   */
+  readonly onlyType?: string;
 }): Promise<unknown> {
   const { ctx, params } = o.call;
   const store = o.tenant.store;
@@ -738,7 +750,17 @@ export async function runOperation(o: {
             ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
           });
         case "pending":
-          return decisionsFor(o.call.scopes, await pending(store, ctx, params, fit));
+          if (o.onlyType !== undefined && typeof params["id"] === "string") {
+            if ((await pendingItemType(store, ctx, params["id"])) !== o.onlyType)
+              throw new ContractError("not_found", `no such ${o.onlyType} item`, {
+                reason: "item",
+                param: "id",
+              });
+          }
+          return decisionsFor(
+            o.call.scopes,
+            await pending(store, ctx, params, fit, o.tenant.local === true ? { local: true } : {}),
+          );
         case "artifact.catalog":
           return artifactCatalog(params);
         case "artifact.list":
@@ -756,6 +778,7 @@ export async function runOperation(o: {
             cursors: o.cursors,
             params,
             warn: o.warn,
+            ...(o.web === true ? { web: true as const } : {}),
             ...(o.operation === "artifact.get" && o.extras?.queryParams !== undefined
               ? { queryParams: o.extras.queryParams }
               : {}),
@@ -798,6 +821,7 @@ export async function runOperation(o: {
                 handle: params["confirm"] as string,
                 ...(v.expired ? { expired: true } : {}),
                 ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+                ...(o.tenant.local === true ? { local: true } : {}),
               }),
             ),
           );

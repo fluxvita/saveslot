@@ -35,7 +35,8 @@ const SETTLED: Record<ToolName, number> = {
   pending_list: 251,
   pending_show: 137,
   deletion_preview: 164,
-  record_write: 1025,
+  // Settled again with `as`, `evidence_by_field` and `op_evidence` (05 §2): 1,025 before.
+  record_write: 1165,
   record_undo: 394,
   record_upsert: 371,
   pending_resolve: 458,

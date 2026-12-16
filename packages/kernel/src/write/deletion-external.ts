@@ -30,8 +30,19 @@ function shownAt(s: TargetState, field: FieldId, from: string): FieldValue | typ
   if (s.presence !== "live") return GAP;
   return (s.fields[field]?.value ?? null) as FieldValue;
 }
-const same = (a: FieldValue | typeof GAP, b: FieldValue | typeof GAP): boolean =>
-  a === GAP || b === GAP ? a === b : sameValue(a, b);
+/**
+ * Whether the event left a field's piece unchanged (09-references «Conflict criteria», "The
+ * interval of L"): the field's value the same, an empty field and no value there (the row or entity
+ * not there) being the same value of the field; and existence the same, since where the event
+ * changed existence it counts against every unit over that stretch, as a revoke does ("Revoke and
+ * concurrent changes").
+ */
+const same = (a: FieldValue | typeof GAP, b: FieldValue | typeof GAP): boolean => {
+  if ((a === GAP) !== (b === GAP)) return false;
+  const x = a === GAP ? null : a;
+  const y = b === GAP ? null : b;
+  return sameValue(x, y);
+};
 
 /** Where each field's shown value differs between two states of one row (a deletion event's L). */
 function changedRegions(
@@ -127,6 +138,7 @@ async function refuseMissed(tx: ReadTx, seq: number, param: string): Promise<nev
     "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
     {
       reason: "not_implemented",
+      kind: "executed_deletion_on_row",
       param: `${param}/ver`,
       ...(typeof deletion === "string" ? { deletions: [deletion] } : {}),
     },
@@ -193,11 +205,13 @@ export async function deletionExternalChanges(
 }
 
 /**
- * Whether an item of any operation on the row stands in the source table otherwise than its record
- * says (a deletion's replay judged it again: its status or its interval). Judging a write or a
- * revoke reads the state it saw, the current one where it finds no-ops, and the operations after
- * its version from the records as written, not as re-judged; one that missed a deletion event
- * listing such a row is refused (07-scope-v1 §3.4, case (2)).
+ * Whether an item of any operation on the row stands in the source table otherwise than `records`
+ * say (a deletion's replay judged it again: its status or its interval). On a row read as the log
+ * last gave it (`row-replay.ts`: where the pending deletions' replay cannot answer, or no pending
+ * deletion touches it) the reading says whether, and this is not asked; elsewhere, judging a write or
+ * a revoke that missed a deletion event listing such a row reads the state it saw, and is refused
+ * (07-scope-v1 §3.4, case (2)). On a row judged on the replay, `records` are the replay's, as the
+ * source table holds them: none.
  */
 export async function rejudgedOnRow(
   tx: ReadTx,

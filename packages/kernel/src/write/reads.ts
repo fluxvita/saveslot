@@ -604,3 +604,13 @@ export async function proposalPolicies(
   }
   return out;
 }
+
+/** The actors of operations. */
+export async function actorsOf(tx: ReadTx, ops: readonly number[]): Promise<Map<number, string>> {
+  if (ops.length === 0) return new Map();
+  const r = await tx.query<{ seq: unknown; actor: string }>(
+    "SELECT seq, actor FROM log_events WHERE seq = ANY($1)",
+    [ops] as never,
+  );
+  return new Map(r.rows.map((x) => [Number(x.seq), x.actor]));
+}

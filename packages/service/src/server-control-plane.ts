@@ -217,6 +217,7 @@ ${ANCHOR_ARTIFACTS_TABLES};`;
 export type ControlPlaneErrorCode =
   | "control_not_initialized"
   | "oauth_not_initialized"
+  | "web_not_initialized"
   | "invalid_credential"
   | "already_exists"
   | "unknown_tenant"

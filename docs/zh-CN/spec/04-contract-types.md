@@ -50,7 +50,7 @@
 
 | 哪一块 | 包括什么 | 类型在哪里 |
 |---|---|---|
-| 隐私删除的其余部分 | 回执里的 `states`；预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources`；`deletion` 事项的详情与它的 `overdue` | 4.7、5.4 |
+| 隐私删除的其余部分 | 预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources` | 4.7、5.4 |
 | 部分结构改动 | 改时区（`change_timezone`）与改时间字段（`change_time_field`） | 5.3 |
 | 对拍 | `log.reconcile`（内核里有实现，还没有接入接口） | 8.4 里 `log.reconcile` 的部分 |
 
@@ -1232,6 +1232,9 @@ interface DeletionDetail extends ItemBase {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
+  overdue?: true;                // 已到期但尚未物理删除（仍是 open，decisions 为空）
+  /** derived 是确认那次的派生写入条数（每个派生分区一条），与确认重发时的回执相同；不是首次回执的派生值改动条数，两者不能直接比较
+   *  （日志不记派生值的改前改后值，data-model「删除 · 预览与回执要写明的内容」的总量）。 */
   totals: { sources: number; rows: number; derived: number };
   states: DeletionState[];
 }
@@ -1242,10 +1245,14 @@ interface DeletionState {
    *  residue（物理删除之后留在库文件里的副本，architecture §7「残留清理的做法」）：只在有残留、或清不掉残留时列出，state 为 retained。
    *  能原地清理的部署：这项删除执行（写下墓碑）之后、残留清理做完之前列出，since 是执行的时刻；清理没成、在重试的，带 overdue，due 是下一次尝试的时刻；
    *  执行之后清理才因缺授权被拒的，不带 due，带 missing。做不了原地清理的部署：从确认起就列出，since 是确认的时刻，不带 due，带 missing，确认回执里就看得到，一直留到补齐。
-   *  能原地清理的部署上，没执行的删除不列它；清完之后都不再列：states 里没有 residue 这一处，就是没有残留了。 */
+   *  能原地清理的部署上，没执行的删除不列它；清完之后都不再列：states 里没有 residue 这一处，就是没有残留了。
+   *  本地后端（PGlite）算能原地清理的部署：步骤相同，只是没有那两次等待，也不会缺什么。
+   *  「清理没成、在重试」只有跑清理的那个进程知道：它记在那个进程的内存里，不在租户的存储里。重启之后、下一次尝试之前，以及不跑清理的进程（服务端模式下多个进程服务同一租户时），已执行而残留没清掉的删除列为 retained，since 是执行的时刻，不带 due，也不带 overdue。
+   *  backups：saveslot 不知道备份的保留期，所以只给 retained、managed: false，不给 due（不报失效日期）；备份里的副本要等部署方或托管方的保留期过了才消失。
+   *  已撤回的删除什么都没删，哪一处都不列（states 为空）。 */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
   since: Instant;
-  due?: Instant;                       // 下一状态预计的时刻；backups 没有托管备份时不给；residue：清理没成时下一次尝试的时刻
+  due?: Instant;                       // 下一状态预计的时刻；backups 不给；residue：清理没成时下一次尝试的时刻
   overdue?: true;                      // 已到期但尚未物理删除；residue：残留清理没成、在重试
   deferred_to_next_start?: true;       // 本机模式：服务没在运行时推迟到下次启动
   managed?: boolean;                   // backups：false = 不由 saveslot 管理（如系统级备份）
@@ -1883,14 +1890,17 @@ interface DeleteResult extends CommonResult {
   local_deferred?: true;
   affected_artifacts?: DeletionPreviewResult["affected_artifacts"];
   derived: DerivedChange[];
+  /** 首次回执：受影响的派生值改动条数。确认重发（replayed）：derived 为空，这里与 totals.derived 都是这次确认的派生写入条数（每个分区一条），
+   *  有派生写入时 omitted 含 derived_values；口径与首次回执不同，同 WriteResult 的重放。 */
   derived_total: number;
   states: DeletionState[];
   /** 删除后仍保留的元数据。 */
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
   /** 回执超出外化面的结果预算：删除已生效，不报错，截短并列明——rows（逐行结果的明细）、derived（派生值的后几条）、
-   *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标与新 ver：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。 */
-  omitted?: Array<"rows" | "derived" | "lists" | "premise_affected">;
+   *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标与新 ver：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。
+   *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）。 */
+  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
 }
@@ -2409,7 +2419,7 @@ type ValidationDetailCode =
 
 | `code` | `reason` | 其余附带字段 |
 |---|---|---|
-| `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `linked_table`（这个操作对外部只读表不适用：写入、撤销、`undo` 的目标是外部只读表；`history` 以它为目标，它没有历史；附 `table`）/ `linked_structure_changed`（读外部只读表时提供方已给不了登记时的结构版本：附 `table`、`registered_version`、`current_version`，在草稿里给它的 `link` 写 `"refresh": true` 重新解析；不可重试）/ `linked_target_not_found`（读外部只读表时提供方那边已经没有它的 `target`：附 `table`；不可重试：重新连上通道、`change_link_target` 改指向或删掉这张表）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ `too_many_artifacts`（`artifact.create`：租户已有 200 个 Artifact）/ `unknown_block_type`（`artifact.catalog`：不认识的 `block_type`）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项） |
+| `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `linked_table`（这个操作对外部只读表不适用：写入、撤销、`undo` 的目标是外部只读表；`history` 以它为目标，它没有历史；附 `table`）/ `linked_structure_changed`（读外部只读表时提供方已给不了登记时的结构版本：附 `table`、`registered_version`、`current_version`，在草稿里给它的 `link` 写 `"refresh": true` 重新解析；不可重试）/ `linked_target_not_found`（读外部只读表时提供方那边已经没有它的 `target`：附 `table`；不可重试：重新连上通道、`change_link_target` 改指向或删掉这张表）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ `too_many_artifacts`（`artifact.create`：租户已有 200 个 Artifact）/ `queries_need_agent`（网页会话的 `artifact.update` / `restore` 改动了查询部分，04-contract §18）/ `unknown_block_type`（`artifact.catalog`：不认识的 `block_type`）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项） |
 | `unknown_table` / `unknown_field` | — | `name`、`nearest: string[]`（只取可见的名字，最多 3 个；别名与 `name` 按 `keymatch@1` 的折叠比较后相同的对象，其名字排在最前；其余按折叠之后的编辑距离从小到大，相同时按名字的 `C` 排序） |
 | `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `channel`（`channels.tables`：提供方没有这个通道）/ `artifact` / `revision`（Artifact 的修订已删掉，或修订号比当前的大）/ `route`（HTTP：没有这个端点） | `deletions?: ItemId[]`（被宽限期内的删除整行去掉时：全部碰到它的贡献的待执行删除，按操作号排序；不回显内容）；`sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`、`revoked_by: Seq`（用 `revert: {undo}` 恢复） |
@@ -2462,7 +2472,7 @@ type ValidationDetailCode =
 | `import` | `invalid_argument`（`tenant_not_empty`）、`import_rejected`、`rate_limited`（`busy`：这个租户已有一次导入在进行）、`too_large`（`import_line`） |
 | `artifact.catalog` | `invalid_argument`（`unknown_block_type`） |
 | `artifact.list` | `not_found`（`slot`：`slot` 过滤给的 slot 不存在或不可见） |
-| `artifact.create` / `update` / `restore` | `validation_failed`（`artifact`；含 `patch_test_failed`、`patch_path_missing`、`trial_budget_exceeded`）、`artifact_outdated`、`not_found`（`artifact`、`slot`；`restore` 的 `to_rev` 不在了：`revision`）、`insufficient_scope`（`saveslot.artifact`）、`invalid_argument`（含 `too_many_artifacts`）、`unavailable`（`outdated`：存下的 Spec 有这个进程不认识的写法，12-artifacts/01-spec-format §7） |
+| `artifact.create` / `update` / `restore` | `validation_failed`（`artifact`；含 `patch_test_failed`、`patch_path_missing`、`trial_budget_exceeded`）、`artifact_outdated`、`not_found`（`artifact`、`slot`；`restore` 的 `to_rev` 不在了：`revision`）、`insufficient_scope`（`saveslot.artifact`）、`invalid_argument`（含 `too_many_artifacts`；网页会话的 `update` / `restore`：`queries_need_agent`）、`unavailable`（`outdated`：存下的 Spec 有这个进程不认识的写法，12-artifacts/01-spec-format §7） |
 | `artifact.delete` | `artifact_outdated`、`not_found`（`artifact`）、`insufficient_scope`（`saveslot.artifact`） |
 | `artifact.get` / `evaluate` / `health` | `not_found`（`artifact`；`get` 的 `rev` 不在了：`revision`）、`invalid_argument`（`param` 指到不合法的参数）、`rate_limited`（`min_interval`：只对带 `if_none_match` 的 `evaluate`）、`unavailable`（`outdated`：同上，附带求值或检查时） |
 
@@ -2487,7 +2497,7 @@ interface ArtifactSummary {
   updated_by: Actor;
   /** 最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值与健康检查写下（04-contract 第 18 节）。写它不生成修订、不改 updated_at / updated_by；只在算出它的修订仍是当前修订时写（按修订号比较后写入）。 */
   health: "ok" | "broken" | "source_removed";
-  link?: string;                       // 查看的地址；本机模式不给链接
+  link?: string;                       // 查看的地址；没有配置地址时、本机模式不给（13-web-viewer/01-origins §2）
 }
 ```
 
@@ -2521,7 +2531,8 @@ interface ArtifactGetParams extends CommonParams, PageParams {
 interface ArtifactGetResult extends CommonResult, PageResult {
   artifact: ArtifactSummary;
   spec: ArtifactSpec;                  // 存下的 JSON 原文，原样写进结果（键的次序不变）；整份是不可信文本
-  revisions: Array<{ rev: number; rev_token: string; at: Instant; actor: Actor; note?: UntrustedText }>;  // 新的在前
+  /** 新的在前。queries_same：这个修订的查询部分（queries 与 params）与当前修订相同；网页会话只能恢复到这样的修订（04-contract 第 18 节）。 */
+  revisions: Array<{ rev: number; rev_token: string; at: Instant; actor: Actor; note?: UntrustedText; queries_same: boolean }>;
   evaluation?: ArtifactEvaluation;
   health?: ArtifactHealthResult["health"];   // check: true 时
   problems?: ArtifactProblem[];             // check: true 且有问题时

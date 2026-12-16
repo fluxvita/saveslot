@@ -388,6 +388,35 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     expect(to("record_write", plain)?.params).toBe(plain);
   });
 
+  it("record_write: op_evidence goes into its op's evidence; nested evidence beside it is refused", () => {
+    const said = { kind: "user_message", text: "lunch was 35" };
+    const out = to("record_write", {
+      ops: [{ table: "t" }, { table: "t", evidence: [{ kind: "doc" }] }],
+      op_evidence: [{ op: 0, ...said }],
+    });
+    expect(out?.params).toEqual({
+      ops: [
+        { table: "t", evidence: [said] },
+        { table: "t", evidence: [{ kind: "doc" }] },
+      ],
+    });
+    // An op given its own in op_evidence: named back as op_evidence; another op's as sent.
+    expect(out?.paramOf?.("ops/0/evidence/0/text")).toBe("op_evidence/0/text");
+    expect(out?.paramOf?.("ops/1/evidence/0/kind")).toBe("ops/1/evidence/0/kind");
+    // Both for one op: refused, not overwritten.
+    expect(() =>
+      to("record_write", {
+        ops: [{ table: "t", evidence: [{ kind: "doc" }] }],
+        op_evidence: [{ op: 0, ...said }],
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        code: "invalid_argument",
+        detail: expect.objectContaining({ reason: "mutually_exclusive", param: "ops/0/evidence" }),
+      }),
+    );
+  });
+
   it("record_undo: one op with revert, on the row or entity named", () => {
     const out = to("record_undo", {
       table: "plan.budget",

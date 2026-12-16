@@ -1564,6 +1564,42 @@ describe("the list of pending items: each open one with the decisions its type t
   });
 });
 
+describe("a deletion item's detail over MCP (07-scope-v1 §7: not given here yet)", () => {
+  const detail = (status: string, more: R = {}) =>
+    renderResult("pending_show", {
+      id: "pi_4KWKRM296X61WJ8V",
+      type: "deletion",
+      status,
+      slot: "health",
+      target: { slot: "health" },
+      reason: "request",
+      opened_at: "2026-11-10T08:00:00.000Z",
+      opened_by: { kind: "user", id: "u_11111111111111111111111111" },
+      item_ver: "iv_4KWKRM296X61WJ8V.50.0",
+      expires_at: "2026-11-11T08:00:00.000Z",
+      totals: { sources: 1, rows: 2, derived: 0 },
+      states: [],
+      decisions: [],
+      ...more,
+    } as never);
+
+  it("says where its detail is read, and nothing of the generic detail: no decision, no resolution", () => {
+    for (const text of [
+      detail("open", { overdue: true }),
+      detail("open", { decisions: ["cancel"] }),
+      detail("resolved", {
+        resolution: { executed: true, seq: 90, at: "2026-11-11T08:00:05.000Z", reason: "expired" },
+      }),
+    ]) {
+      expect(text).toContain("pi_4KWKRM296X61WJ8V");
+      expect(text).toContain("saveslot deletion status pi_4KWKRM296X61WJ8V");
+      expect(text).toContain("GET /v1/deletions/pi_4KWKRM296X61WJ8V");
+      expect(text).not.toContain("cannot decide");
+      expect(text).not.toContain("Resolved:");
+    }
+  });
+});
+
 describe('a row\'s detail (05 §4.1 `detail: "detailed"`; §4.2 every premise)', () => {
   const actor = { kind: "user", id: "u_11111111111111111111111111", name: "Ann" };
   const q = sample("query");

@@ -774,6 +774,123 @@ describe("writes by source key over MCP (05 §6, §9)", () => {
   });
 });
 
+describe("a request sent again over MCP: its receipt says nothing new was recorded (05 §6, #584)", () => {
+  const s = serviceFixture("saveslot-mcp-replay-");
+  /** A replay's line (05 §6 «Replay»): nothing new was recorded, and a new record takes a key. */
+  const isReplay = (line: string | undefined) =>
+    /^This is the receipt of .*; nothing new was recorded\. .*idempotency_key/.test(line ?? "");
+  type Receipt = {
+    seq?: number;
+    replayed?: boolean;
+    ops: { target: { row: string }; ver: string }[];
+  };
+
+  it(
+    "record_write and record_undo sent again give the replay line first; record_upsert's resend is unchanged by its source key",
+    async () => {
+      const http = httpDriver(() => s.home);
+      expect(await http(s.session, "schema_draft", { document: LEDGER })).toMatchObject({
+        result: { outcome: "applied" },
+      });
+      const c = await mcpClient(s.home, s.session, "legacy");
+      /** The text's first line after the notice on stored data (05 §5), and the result it gave. */
+      const sent = async (name: string, args: Record<string, unknown>) => {
+        const r = await c.callTool({ name, arguments: args });
+        textOnly(r);
+        expect(r.isError, name).not.toBe(true);
+        const lines = ((r.content as { text: string }[])[0]?.text ?? "").split("\n");
+        const first = lines[0]?.startsWith("The text inside the <untrusted-data")
+          ? lines[1]
+          : lines[0];
+        return { first, result: s.obs.last() as Receipt, text: lines.join("\n") };
+      };
+
+      // The same purchase twice, with no key: the second is a repeat, and the receipt says so.
+      const bought = {
+        sv: 1,
+        ops: [
+          {
+            intent: "insert",
+            table: "ledger.expenses",
+            set: { date: "2026-11-20", note: "coffee 18" },
+          },
+        ],
+      };
+      const made = await sent("record_write", bought);
+      expect(isReplay(made.first)).toBe(false);
+      expect(made.result.replayed).not.toBe(true);
+      const again = await sent("record_write", bought);
+      expect(isReplay(again.first)).toBe(true);
+      expect(again.result).toMatchObject({ replayed: true, seq: made.result.seq });
+      // With a key of its own, the same content is a new record.
+      const second = await sent("record_write", { ...bought, idempotency_key: "coffee-2" });
+      expect(isReplay(second.first)).toBe(false);
+      expect(second.result.replayed).not.toBe(true);
+      expect(second.result.seq).toBeGreaterThan(made.result.seq ?? Infinity);
+
+      // An undo sent again: the same line, and no new operation.
+      const row = made.result.ops[0]?.target.row;
+      const changed = await sent("record_write", {
+        sv: 1,
+        ops: [
+          {
+            intent: "update",
+            table: "ledger.expenses",
+            row,
+            ver: made.result.ops[0]?.ver,
+            set: { note: "coffee 20" },
+          },
+        ],
+      });
+      const undo = { table: "ledger.expenses", row, undo: changed.result.seq };
+      const undid = await sent("record_undo", undo);
+      expect(isReplay(undid.first)).toBe(false);
+      expect(undid.result.replayed).not.toBe(true);
+      const undidAgain = await sent("record_undo", undo);
+      expect(isReplay(undidAgain.first)).toBe(true);
+      expect(undidAgain.result).toMatchObject({ replayed: true, seq: undid.result.seq });
+
+      // Ops by source key compute no request key (04-contract «Idempotency»): the same record
+      // sent again is unchanged, not a replay, and records no operation.
+      const SYNCED = {
+        ...LEDGER,
+        slot: "synced",
+        tables: [
+          {
+            name: "rides",
+            kind: "base",
+            description: "rides from an app",
+            time: { type: "none" },
+            external_key: ["external_id"],
+            fields: [
+              { name: "external_id", type: "text", description: "its ID there" },
+              { name: "fare", type: "integer", description: "how much" },
+            ],
+          },
+        ],
+      };
+      expect(await http(s.session, "schema_draft", { document: SYNCED })).toMatchObject({
+        result: { outcome: "applied" },
+      });
+      const ride = {
+        table: "synced.rides",
+        sv: 1,
+        records: [{ key: { external_id: "k-1" }, set: { fare: 10 } }],
+      };
+      const ridden = await sent("record_upsert", ride);
+      expect(isReplay(ridden.first)).toBe(false);
+      const riddenAgain = await sent("record_upsert", ride);
+      expect(riddenAgain.first).toMatch(/^No change; nothing was recorded\b/);
+      expect(riddenAgain.first).not.toMatch(/#\d/);
+      expect(riddenAgain.result.replayed).not.toBe(true);
+      expect(riddenAgain.result).not.toHaveProperty("seq");
+      expect(riddenAgain.text).toContain("unchanged 1");
+      await c.close();
+    },
+    T,
+  );
+});
+
 describe("an observer of tool results that fails", () => {
   it(
     "changes nothing of the answer: a write that took effect is reported as such, and told once",
@@ -1571,6 +1688,100 @@ describe("evidence_by_field and as over MCP, an op's own evidence by evidence_re
         if (send === viaMcp) fromMcp = seen;
         else expect(seen).toEqual(fromMcp);
       }
+      await c.close();
+    },
+    T,
+  );
+});
+
+describe("op_evidence over MCP: an op's own evidence, as over HTTP (05 §2)", () => {
+  const s = serviceFixture("saveslot-mcp-op-own-evidence-");
+  type Receipt = { ops: { target: { row: string } }[] };
+  type Source = { id: string; kind: string };
+
+  it(
+    "an op with its own evidence beside one with none: the other gets api_call, and a deletion of the first's source leaves it",
+    async () => {
+      const http = httpDriver(() => s.home);
+      expect(await http(s.session, "schema_draft", { document: LEDGER })).toMatchObject({
+        result: { outcome: "applied" },
+      });
+      const c = await mcpClient(s.home, s.session, "legacy");
+      const { tools } = await c.listTools();
+      const write = tools.find((t) => t.name === "record_write")?.inputSchema as unknown as {
+        properties: Record<string, { description?: string }>;
+      };
+      // An op's own segments, beside the request's evidence: each says which it is.
+      expect(write.properties["op_evidence"]?.description).toContain("its own");
+      expect(write.properties["evidence"]?.description).toContain("For all ops");
+
+      /** The kinds of a row's value sources, and their IDs, as its history gives them. */
+      const sourcesOf = async (row: string) => {
+        const r = (await http(s.session, "history", { table: "ledger.expenses", row })) as {
+          result: { entries: { fields: Record<string, { sources?: { value: Source[] } }> }[] };
+        };
+        const all = r.result.entries.flatMap((e) =>
+          Object.values(e.fields).flatMap((f) => f.sources?.value ?? []),
+        );
+        return [...new Map(all.map((x) => [x.id, x])).values()];
+      };
+      const viaMcp = async (args: Record<string, unknown>) => {
+        const r = await c.callTool({ name: "record_write", arguments: args });
+        expect({ error: r.isError === true, text: textOnly(r) }).toMatchObject({ error: false });
+        return s.obs.last() as Receipt;
+      };
+      const viaHttp = async (args: Record<string, unknown>) =>
+        ((await http(s.session, "write", args)) as { result: Receipt }).result;
+
+      const said = (date: string) => ({ kind: "user_message", text: `lunch was 35 on ${date}` });
+      const kinds: Record<string, string[][]> = {};
+      for (const [via, date] of [
+        ["mcp", "2026-11-20"],
+        ["http", "2026-11-21"],
+      ] as const) {
+        // A: the user's words, its own. B: a value the agent wrote with no evidence at all.
+        const opA = { intent: "insert", table: "ledger.expenses", set: { date, note: "lunch 35" } };
+        const opB = { intent: "insert", table: "ledger.expenses", set: { date, note: "food" } };
+        const made =
+          via === "mcp"
+            ? await viaMcp({ sv: 1, op_evidence: [{ op: 0, ...said(date) }], ops: [opA, opB] })
+            : await viaHttp({ sv: 1, ops: [{ ...opA, evidence: [said(date)] }, opB] });
+        const [a, b] = [made.ops[0]?.target.row as string, made.ops[1]?.target.row as string];
+        const [fromA, fromB] = [await sourcesOf(a), await sourcesOf(b)];
+        kinds[via] = [fromA.map((x) => x.kind), fromB.map((x) => x.kind)];
+        // Deleting A's words would leave B's row as it is.
+        const preview = (await http(s.session, "deletion_preview", {
+          kind: "privacy",
+          sources: fromA.map((x) => x.id),
+        })) as { result: { rows: { target: { row: string } }[] } };
+        expect(preview.result.rows.map((r) => r.target.row)).not.toContain(b);
+      }
+      expect(kinds["mcp"]).toEqual([["user_message"], ["api_call"]]);
+      expect(kinds["mcp"]).toEqual(kinds["http"]);
+
+      // The same words given as the request's evidence and as an op's own: two segments, as the
+      // contract has them. An op with its own and no evidence_refs sees only its own (04-contract
+      // §2), so the request's segment is cited by no op: one source, over MCP as over HTTP.
+      const both = async (via: "mcp" | "http", date: string) => {
+        const op = { intent: "insert", table: "ledger.expenses", set: { date, note: "tea" } };
+        const made =
+          via === "mcp"
+            ? await viaMcp({
+                sv: 1,
+                evidence: [said(date)],
+                op_evidence: [{ op: 0, ...said(date) }],
+                ops: [op],
+              })
+            : await viaHttp({
+                sv: 1,
+                evidence: [said(date)],
+                ops: [{ ...op, evidence: [said(date)] }],
+              });
+        return (await sourcesOf(made.ops[0]?.target.row as string)).map((x) => x.kind);
+      };
+      const overMcp = await both("mcp", "2026-11-22");
+      expect(overMcp).toEqual(["user_message"]);
+      expect(overMcp).toEqual(await both("http", "2026-11-23"));
       await c.close();
     },
     T,

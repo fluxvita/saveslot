@@ -23,5 +23,6 @@ The reading order is the numeric order of the file names: **01 → 02 → 03 →
 | [`10-evals.md`](10-evals.md) | The eval specification: evals in which a real Agent completes tasks through MCP; the acceptance of every phase uses them |
 | [`11-claims.md`](11-claims.md) | The claims index: which test guards each universal claim in the specification, which are known not to hold, and which have no test yet |
 | [`12-artifacts/`](12-artifacts/README.md) | Artifacts: lasting views of slot data that an Agent makes for the user. The Spec format, blocks, evaluation, lifecycle; the operations are in 04, the surfaces in 05 and 06 |
+| [`13-web-viewer/`](13-web-viewer/README.md) | The web viewer: the two origins, web sessions, local access, packaging and the switch; pages and visual design are not in the specification |
 
 The specification gives only the design itself. Why a rule was set as it was and what reviews it went through are in [`../zh-CN/process/`](../zh-CN/process/README.md) (Chinese) (decision drafts, scenario walkthroughs); the sources of the research are in [`../zh-CN/research/`](../zh-CN/research/) (Chinese).

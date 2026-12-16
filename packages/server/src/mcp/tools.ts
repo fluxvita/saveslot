@@ -678,6 +678,7 @@ export const TOOLS: readonly Tool[] = [
       // Its segments' fields are said in the description, which a model reads; the server holds
       // the argument to all of them (05 §9 "counted in the budget").
       evidence: { schema: objects, text: p("record_write", "evidence") },
+      op_evidence: { schema: objects, text: p("record_write", "op_evidence") },
       ops: {
         schema: { type: "array", minItems: 1, items: WRITE_OP },
         text: p("record_write", "ops"),

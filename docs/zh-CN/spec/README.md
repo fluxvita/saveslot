@@ -23,5 +23,6 @@
 | [`10-evals.md`](10-evals.md) | eval 规格：让真实的 Agent 经 MCP 完成任务的评测，每个阶段的验收用它 |
 | [`11-claims.md`](11-claims.md) | 断言索引：规格里的全称断言各由哪条测试守着，哪些已知不成立、哪些还没有测试 |
 | [`12-artifacts/`](12-artifacts/README.md) | Artifact：Agent 为用户做的、slot 数据的长期视图。Spec 的格式、区块、求值、生命周期；操作在 04，外化面在 05、06 |
+| [`13-web-viewer/`](13-web-viewer/README.md) | 网页查看界面：两个来源、网页会话、本机访问、打包与开关；页面与视觉不在规格里 |
 
 规格只写方案本身。某条规则为什么这样定、经过了哪些审查，在 [`../process/`](../process/README.md)（决定稿、场景推演）；调研来源在 [`../research/`](../research/)。

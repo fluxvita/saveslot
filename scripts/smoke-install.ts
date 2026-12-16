@@ -26,6 +26,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { inlineProblems } from "../packages/web/src/csp.ts";
 
 export const ENTRY = "@fluxvita/saveslot";
 export const VERDACCIO = "verdaccio@7.1.2";
@@ -91,6 +92,53 @@ export function workspacePackages(root: string): Pkg[] {
   return out;
 }
 
+/** Where the service's package keeps the viewer's built files (13-web-viewer/01-origins §2). */
+export const VIEWER_FILES = "dist/web";
+
+/**
+ * What is wrong with the viewer's files in an installed service package (`daemon`, its directory):
+ * the entry page, the build's manifest and at least one asset there, and the entry page free of
+ * inline code (`inlineProblems`). None: they are all there and clean.
+ */
+export function viewerProblems(daemon: string): string[] {
+  const at = join(daemon, VIEWER_FILES);
+  const problems: string[] = [];
+  const page = join(at, "index.html");
+  if (!existsSync(page)) problems.push(`${VIEWER_FILES}/index.html is missing`);
+  else problems.push(...inlineProblems(`${VIEWER_FILES}/index.html`, readFileSync(page, "utf8")));
+  if (!existsSync(join(at, ".vite", "manifest.json")))
+    problems.push(
+      `${VIEWER_FILES}/.vite/manifest.json is missing: every file would be served no-cache`,
+    );
+  if (!existsSync(join(at, "assets")) || readdirSync(join(at, "assets")).length === 0)
+    problems.push(`${VIEWER_FILES}/assets is missing or empty`);
+  return problems;
+}
+
+/** The installed package `name` under a global prefix, wherever npm put it. */
+function installedPackage(prefix: string, name: string): string | undefined {
+  const seen = new Set<string>();
+  const walk = (dir: string, depth: number): string | undefined => {
+    if (depth > 6 || seen.has(dir) || !existsSync(dir)) return undefined;
+    seen.add(dir);
+    const here = join(dir, "node_modules", ...name.split("/"));
+    if (existsSync(join(here, "package.json"))) return here;
+    const modules = join(dir, "node_modules");
+    if (!existsSync(modules)) return undefined;
+    for (const e of readdirSync(modules)) {
+      const sub = e.startsWith("@")
+        ? readdirSync(join(modules, e)).map((x) => join(modules, e, x))
+        : [join(modules, e)];
+      for (const d of sub) {
+        const found = walk(d, depth + 1);
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  };
+  return walk(join(prefix, "lib"), 0) ?? walk(prefix, 0);
+}
+
 /**
  * What is wrong with the release set under `root`, one line each: the published packages (those
  * not private) must be the Changesets fixed group, be closed under their workspace dependencies,
@@ -131,6 +179,25 @@ export function releaseProblems(
   for (const n of group) {
     if (isOwnLine(n)) problems.push(`${n}: on a version line of its own, but in the fixed group`);
     else if (!names.has(n)) problems.push(`${n}: in the fixed group but not published`);
+  }
+
+  // The viewer's files go into the service's package by `pnpm build` (./copy-web.ts), when the
+  // workspace has the viewer: its build in the script, the package publishing `dist`.
+  const web = pkgs.find((p) => p.manifest.name === "@fluxvita/saveslot-web");
+  const daemon = pkgs.find((p) => p.manifest.name === "@fluxvita/saveslot-daemon");
+  if (web !== undefined && daemon !== undefined) {
+    const build = (
+      JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as Manifest & {
+        scripts?: Record<string, string>;
+      }
+    ).scripts?.["build"];
+    if (build === undefined || !build.includes("scripts/copy-web.ts"))
+      problems.push(
+        "package.json: the build does not copy the viewer's files (scripts/copy-web.ts)",
+      );
+    const files = daemon.manifest.files;
+    if (!Array.isArray(files) || !files.includes("dist"))
+      problems.push(`${daemon.manifest.name}: does not publish dist, where the viewer's files are`);
   }
 
   for (const { dir, manifest: m } of published) {
@@ -356,6 +423,22 @@ async function smoke(root: string, keep: boolean): Promise<number> {
     const bin = join(prefix, "bin", "saveslot");
     const cmd = { ...user, PATH: `${join(prefix, "bin")}:${user["PATH"]}` };
     if (!run(steps, "saveslot --help", bin, ["--help"], { env: cmd })) return 1;
+    // The viewer's files in the installed service package, its manifest included.
+    {
+      const t0 = Date.now();
+      const daemon = installedPackage(prefix, "@fluxvita/saveslot-daemon");
+      const problems =
+        daemon === undefined
+          ? ["@fluxvita/saveslot-daemon is not installed"]
+          : viewerProblems(daemon);
+      steps.push({
+        name: "the web viewer's files",
+        ok: problems.length === 0,
+        seconds: (Date.now() - t0) / 1000,
+        detail: problems.join("; "),
+      });
+      if (problems.length > 0) return 1;
+    }
     if (
       !run(steps, "saveslot status (not set up: exit 7)", bin, ["status"], { env: cmd, expect: 7 })
     )

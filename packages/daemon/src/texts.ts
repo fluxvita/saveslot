@@ -26,6 +26,9 @@ const FINGERPRINT_SETTING = {
     "the login (SAVESLOT_IDENTITY_*: set or not, the issuer, the login address, the key IDs)",
   handle_keys: "the key IDs in SAVESLOT_HANDLE_KEY_FILE",
   cell: "the database server of SAVESLOT_CELL_DATABASE_URL",
+  web: "SAVESLOT_WEB and SAVESLOT_WEB_ORIGIN",
+  artifact_url: "SAVESLOT_ARTIFACT_URL",
+  web_help_url: "SAVESLOT_WEB_HELP_URL",
 } as const;
 
 /** The keys `config set` takes (`used` in `KEYS`), in `KEYS` order, as `config --help` and its refusal name them. */
@@ -44,6 +47,7 @@ const TABLES = {
   oauth: "remote authorization",
   accounts: "local accounts",
   external: "external login",
+  web: "web viewer",
 } as const;
 
 const NOT_ALONE =
@@ -349,7 +353,10 @@ export const TEXTS = {
   // variable, never its value: a connection URL may hold a password.
   server: {
     usage:
-      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd",
+      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | web revoke-all",
+    webUsage: "usage: saveslot server web revoke-all",
+    webRevoked: (sessions: number, codes: number) =>
+      `Voided ${sessions} web ${sessions === 1 ? "session" : "sessions"} and ${codes} one-time ${codes === 1 ? "code" : "codes"} of the web viewer`,
     userUsage:
       "usage: saveslot server user add <name> [--password-file <path>] | list | disable <name> | enable <name> | passwd <name> [--password-file <path>]; with the external login: disable|enable --subject <account ID> [--issuer <issuer>]",
     userTakesName: (sub: string) => `saveslot server user ${sub} takes one account name`,
@@ -506,6 +513,12 @@ export const TEXTS = {
       "error: a saveslot server is running on this control database; stop it first, then run saveslot server restore again. Nothing was done",
     restoreControlNotReady:
       "error: the control database has no tables of this saveslot, or tables of a format it does not know; nothing was done",
+    /** SAVESLOT_WEB=on, and this build carries no viewer (13-web-viewer/01-origins §2). */
+    webFilesMissing: (dir: string) =>
+      `error: SAVESLOT_WEB is on, but the web viewer's files are not in ${dir}: this build of saveslot does not carry the viewer. Turn SAVESLOT_WEB off, or use a release that carries it. Nothing was changed`,
+    /** A group of the control database's tables this saveslot does not know (02-architecture §8). */
+    unknownTableGroup: (group: string, since: string | undefined) =>
+      `error: the control database has the ${JSON.stringify(group)} tables, which this saveslot does not know: a later saveslot made them${since !== undefined ? ` (saveslot ${since} or later)` : ""}. Run that version or a later one on this database. Nothing was changed`,
     controlTablesOld: (tables: keyof typeof TABLES) =>
       `error: the control database's ${TABLES[tables]} tables are of an older format: run saveslot server start or saveslot server init first, with no other server running, which upgrade them. Nothing was done`,
     /** A tenant's creation that waited past its turn (02-architecture §7 «连接»). */

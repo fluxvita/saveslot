@@ -6,8 +6,8 @@ import type { JsonValue } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import { blockDeps } from "../apply/index.ts";
 import type { Restatement, Target } from "../judge/index.ts";
+import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { type DepHit, type HeadBlocks, type PositionIndex, positionsOf } from "./positions.ts";
-import { type BaseCitations, takenAway } from "./taken.ts";
 
 const base = (x: Partial<BaseCitations> & { event: number; op: number }): BaseCitations => ({
   opIndex: 0,

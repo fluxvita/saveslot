@@ -10,6 +10,8 @@ import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import {
   ACCOUNTS_FORMAT,
+  CONTROL_FORMAT,
+  initWebTables,
   OAUTH_FORMAT,
   serverGeneration,
   type TableFormatOverrides,
@@ -190,6 +192,113 @@ describe("saveslot server init", () => {
   );
 });
 
+// `saveslot server web revoke-all` (06-cli 4.1; 13-web-viewer/02-sessions §2.3).
+describe("saveslot server web revoke-all", () => {
+  it(
+    "voids every web session and one-time code; a deployment without the viewer's tables has none",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
+      const none = await server(["web", "revoke-all"], { env: env(keyFile), openControl: db.open });
+      expect(none).toMatchObject({ code: 0, err: "", out: `${TEXTS.server.webRevoked(0, 0)}\n` });
+      await initWebTables(db.store);
+      const user = `u_${"1".repeat(26)}`;
+      await db.store.write((tx) =>
+        tx.exec(`INSERT INTO web_codes (code_hash, user_id, login, code_challenge, expires_at)
+            VALUES ('c1', '${user}', 'l1', 'x', '2099-01-01T00:00:00.000Z');
+          INSERT INTO web_sessions
+              (token_hash, user_id, login, name, code_hash, established_at, expires_at)
+            VALUES ('t1', '${user}', 'l1', 'robin', 'c0', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z'),
+              ('t2', '${user}', 'l2', 'robin', 'c2', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z');`),
+      );
+      const r = await server(["web", "revoke-all"], { env: env(keyFile), openControl: db.open });
+      expect(r).toMatchObject({ code: 0, err: "", out: `${TEXTS.server.webRevoked(2, 1)}\n` });
+      const left = await db.store.read(async (tx) => [
+        (await tx.query("SELECT count(*)::int AS n FROM web_sessions")).rows[0]?.["n"],
+        (await tx.query("SELECT count(*)::int AS n FROM web_codes")).rows[0]?.["n"],
+      ]);
+      expect(left).toEqual([0, 0]);
+    },
+    T,
+  );
+
+  it(
+    "anything after revoke-all, or another word: the usage, 2; the database unreachable: 7; a format unknown: 5",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
+      for (const argv of [
+        ["web"],
+        ["web", "revoke"],
+        ["web", "revoke-all", "--all"],
+        ["web", "revoke-all", "x"],
+      ]) {
+        const r = await server(argv, { env: env(keyFile), openControl: db.open });
+        expect(r, argv.join(" ")).toMatchObject({ code: 2, out: "", opened: 0 });
+        expect(r.err).toContain(TEXTS.server.webUsage);
+      }
+      const unreachable = await server(["web", "revoke-all"], {
+        env: env(keyFile),
+        openControl: async () => {
+          throw new Error("connection refused");
+        },
+      });
+      expect(unreachable).toMatchObject({ code: 7, out: "" });
+      expect(unreachable.err).toContain(TEXTS.server.controlUnreachable);
+      await initWebTables(db.store);
+      await db.store.write((tx) =>
+        tx.query("UPDATE control_meta SET value = '99' WHERE key = 'web_format'"),
+      );
+      const unknown = await server(["web", "revoke-all"], {
+        env: env(keyFile),
+        openControl: db.open,
+      });
+      expect(unknown).toMatchObject({ code: 5, out: "" });
+    },
+    T,
+  );
+});
+
+// The web viewer's tables: made by `server init` only with the viewer turned on (06-cli §4.1;
+// 13-web-viewer/02-sessions §4); `server start` with it on and none made: 5, init first.
+describe("saveslot server: the web viewer's tables", () => {
+  const WEB = { SAVESLOT_WEB: "on", SAVESLOT_WEB_ORIGIN: "https://view.saveslot.example.com" };
+  it(
+    "init makes them only with the viewer on, and records its format and version; start with it on and none made: 5",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
+      expect(await tables(db.store)).not.toContain("web_sessions");
+      // Started with it on, by a build that carries no viewer files (this one): refused, 5.
+      const start = await server(["start"], {
+        env: { ...env(keyFile), ...WEB },
+        openControl: db.open,
+      });
+      expect(start.code).toBe(5);
+      expect(start.err).toContain("the web viewer's files are not in");
+      const on = await server(["init"], { env: { ...env(keyFile), ...WEB }, openControl: db.open });
+      expect(on).toMatchObject({ code: 0, err: "" });
+      expect(await tables(db.store)).toEqual(expect.arrayContaining(["web_codes", "web_sessions"]));
+      const meta = await db.store.read(
+        async (tx) =>
+          (
+            await tx.query<{ key: string; value: string }>(
+              "SELECT key, value FROM control_meta WHERE key LIKE 'web\\_%' ESCAPE '\\' ORDER BY key",
+            )
+          ).rows,
+      );
+      expect(meta).toEqual([
+        { key: "web_format", value: "1" },
+        { key: "web_since", value: "0.5.0" },
+      ]);
+    },
+    T,
+  );
+});
+
 describe("saveslot server init: a control database of an older format (06-cli §4.1)", () => {
   const formatOf = async (store: TenantStore) =>
     (await store.read((tx) => tx.query("SELECT value FROM control_meta WHERE key = 'format'")))
@@ -282,7 +391,7 @@ describe("saveslot server init: the server generation", () => {
   );
 
   it(
-    "is raised by an init that then refuses a group of a format it does not know (5)",
+    "is not raised by an init that refuses a group of a format it does not know (5): refused before anything is written",
     async () => {
       const db = await controlDb();
       const keyFile = join(keyDir(), "handle-key");
@@ -291,8 +400,9 @@ describe("saveslot server init: the server generation", () => {
       await db.store.write((tx) =>
         tx.query("UPDATE control_meta SET value = '9' WHERE key = 'accounts_format'"),
       );
+      const before = await serverGeneration(db.store);
       expect((await server(["init"], io)).code).toBe(5);
-      expect(await serverGeneration(db.store)).toBe(1n);
+      expect(await serverGeneration(db.store)).toBe(before);
     },
     T,
   );
@@ -321,7 +431,7 @@ describe("saveslot server init: the server generation", () => {
   );
 });
 
-// The control database's four groups of tables (02-architecture §8 «控制面库的升级»; 06-cli §4.1):
+// The control database's groups of tables (02-architecture §8 «控制面库的升级»; 06-cli §4.1):
 // no group but the control plane's has an earlier format in this version, so each case puts a
 // made-up next format and its step in place of a group's own.
 describe("saveslot server: the control database's groups of tables, an older or unknown format", () => {
@@ -428,6 +538,57 @@ describe("saveslot server: the control database's groups of tables, an older or 
         expect(await meta(db.store, "accounts_format")).toBe(String(ACCOUNTS_FORMAT));
       }
       // Of this version's format, the same command goes on.
+      expect((await server(["user", "list"], io)).code).toBe(0);
+    },
+    T,
+  );
+
+  it(
+    "a group of tables this saveslot does not know (a later version's): every command that opens the control database is 5, naming it and the version, nothing changed",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      const io = { env: env(keyFile), openControl: db.open };
+      expect((await server(["init"], io)).code).toBe(0);
+      const later = (since?: string) =>
+        db.store.write(async (tx) => {
+          await tx.query("DELETE FROM control_meta WHERE key LIKE 'sharing\\_%' ESCAPE '\\'");
+          await tx.query("INSERT INTO control_meta (key, value) VALUES ('sharing_format', '1')");
+          if (since !== undefined) {
+            await tx.query("INSERT INTO control_meta (key, value) VALUES ('sharing_since', $1)", [
+              since,
+            ]);
+          }
+        });
+      await later("0.6.0");
+      const before = await tables(db.store);
+      const generation = await serverGeneration(db.store);
+      for (const argv of [
+        ["start"],
+        ["init"],
+        ["restore", "--tenant", "tn_99999999999999999999999999"],
+        ["user", "list"],
+        ["web", "revoke-all"],
+      ]) {
+        const r = await server(argv, io);
+        expect(r.code, argv.join(" ")).toBe(5);
+        expect(r.err, argv.join(" ")).toContain(TEXTS.server.unknownTableGroup("sharing", "0.6.0"));
+        expect(r.err).toContain("saveslot 0.6.0 or later");
+      }
+      expect(await tables(db.store)).toEqual(before);
+      expect(await meta(db.store, "format")).toBe(String(CONTROL_FORMAT));
+      // Refused before anything is written: not even the server generation is raised.
+      expect(await serverGeneration(db.store)).toBe(generation);
+      // A group that recorded no version: said to be a later saveslot's.
+      await later();
+      const r = await server(["user", "list"], io);
+      expect(r.code).toBe(5);
+      expect(r.err).toContain(TEXTS.server.unknownTableGroup("sharing", undefined));
+      expect(r.err).not.toContain("or later)");
+      // Gone, the commands go on.
+      await db.store.write((tx) =>
+        tx.query("DELETE FROM control_meta WHERE key LIKE 'sharing\\_%' ESCAPE '\\'"),
+      );
       expect((await server(["user", "list"], io)).code).toBe(0);
     },
     T,

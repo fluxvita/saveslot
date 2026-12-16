@@ -106,6 +106,22 @@ const invalid = (param: string, reason: ErrorReason<"invalid_argument"> = "malfo
   new ContractError("invalid_argument", `${param} is not accepted here`, { reason, param });
 
 /**
+ * The operations a web session may call (13-web-viewer/README.md, the table "What it does"): the user principal
+ * narrowed. The Artifacts row is released first; browsing, the steps that need a person and
+ * management join in a later release. Checked before the idempotency record is looked up
+ * (13-web-viewer/02-sessions §3); one outside it is `insufficient_scope` (`user_session`).
+ */
+export const WEB_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
+  "artifact.list",
+  "artifact.get",
+  "artifact.evaluate",
+  "artifact.update",
+  "artifact.restore",
+  "artifact.delete",
+  "artifact.health",
+]);
+
+/**
  * Whether `principal` may call `operation`: its scope, any of its `anyOf`, or a user session for the
  * management operations. A `resolve` refused here names the scope its item needs
  * (`resolveScopeNeeded`, operations.ts), not `scope`.

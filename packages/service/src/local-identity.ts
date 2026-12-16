@@ -35,6 +35,7 @@
 //   a name without an account is checked against a fixed hash so that the time taken is the same.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { UserId } from "./control-plane.ts";
 import type { DerivedKeys } from "./cursor.ts";
 import { Counts } from "./expiring.ts";
@@ -44,6 +45,7 @@ import {
   type IdentityProvider,
   type IdentityRequest,
   type IdentityResponse,
+  type LoginLocked,
   PAGE_HEADERS,
   pageLanguage,
   type SetCookie,
@@ -224,6 +226,32 @@ export class LocalIdentity implements IdentityProvider {
     });
   }
 
+  async inLogin<T>(
+    user: UserId,
+    login: string,
+    now: string,
+    fn: (tx: Tx, login: LoginLocked) => Promise<T>,
+  ): Promise<T> {
+    if (!isInstant(now)) throw new Error("the time is an instant as toISOString writes it");
+    return this.#db.write(async (tx) => {
+      const ended = new UserSessionError("login_ended", "the login has ended");
+      // As `issueUserSession` locks them: the account's row, then the login's, both shared.
+      const account = await lockAccountForSession(tx, user);
+      if (account === "inactive") {
+        throw new UserSessionError("account_inactive", "the account is not active");
+      }
+      if (account !== "active") throw ended;
+      const l = await tx.query(
+        "SELECT 1 FROM web_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3 FOR SHARE",
+        [login, user, now],
+      );
+      if (l.rows.length === 0) throw ended;
+      // The account's name, from its row locked above. A local login has no platform session.
+      const a = await tx.query<{ name: string }>("SELECT name FROM accounts WHERE id = $1", [user]);
+      return fn(tx, { name: a.rows[0]?.name ?? user });
+    });
+  }
+
   async userState(user: UserId): Promise<"active" | "disabled" | "unknown"> {
     const r = await this.#db.read((tx) =>
       tx.query<{ state: "active" | "disabled" }>("SELECT state FROM accounts WHERE id = $1", [
@@ -323,6 +351,16 @@ export class LocalIdentity implements IdentityProvider {
       });
     }
     return [this.#cookie("", 0)];
+  }
+
+  async endLoginById(user: UserId, login: string, now: string): Promise<void> {
+    if (!isInstant(now)) throw new Error("the time is an instant as toISOString writes it");
+    await this.#db.write(async (tx) => {
+      // The account's row before the login's, as a session's issuing locks them.
+      await tx.query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE", [user]);
+      await tx.query("DELETE FROM web_logins WHERE id = $1 AND user_id = $2", [login, user]);
+      await voidLoginGrants(tx, user, { login }, now);
+    });
   }
 
   async #logout(req: IdentityRequest): Promise<IdentityResponse> {

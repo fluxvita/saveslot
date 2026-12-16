@@ -49,6 +49,43 @@ const INTENTS: ReadonlySet<string> = new Set<string>(VERSION_INTENTS);
 const CAUSES: ReadonlySet<string> = new Set<string>(CANDIDATE_CAUSES);
 const SUPERSEDED: ReadonlySet<string> = new Set<string>(SUPERSEDED_REASONS);
 const codeOf = (x: unknown, set: ReadonlySet<string>): Part => code(String(x ?? ""), set);
+/** 04-contract-types `DeletionState`: its places, states and missing grants. */
+const PLACES: ReadonlySet<string> = new Set(["store", "backups", "residue"]);
+const PLACE_STATES: ReadonlySet<string> = new Set([
+  "logically_deleted",
+  "physically_deleted",
+  "retained",
+  "expired",
+]);
+const GRANTS: ReadonlySet<string> = new Set([
+  "pg_maintain",
+  "pg_checkpoint",
+  "pg_switch_wal",
+  "wal_recycle",
+]);
+
+/**
+ * One place of a deletion's `states` (06-cli §5, `saveslot deletion status`): the place, its state,
+ * since when, and as present when the next state is due, overdue, deferred to the next start, not
+ * managed by saveslot, and the grants missing (as `saveslot doctor` names them).
+ */
+export function deletionStateLine(st: unknown): Line {
+  const x = obj(st);
+  const due = x["due"] !== undefined ? t` · next state due ${time(String(x["due"]))}` : [];
+  const overdue = x["overdue"] === true ? t` · overdue` : [];
+  const deferred = x["deferred_to_next_start"] === true ? t` · at the next start` : [];
+  const managed = x["managed"] === false ? t` · not managed by saveslot` : [];
+  const missing = arr(x["missing"]);
+  const lacks =
+    missing.length > 0
+      ? t` · missing ${join(
+          missing.map((g) => [codeOf(g, GRANTS)]),
+          t`, `,
+        )}`
+      : [];
+  return t`    ${codeOf(x["place"], PLACES)}: ${codeOf(x["state"], PLACE_STATES)} since ${time(String(x["since"] ?? ""))}${due}${overdue}${deferred}${managed}${lacks}`;
+}
+
 /** Why a recorded value does not convert (04-contract-types `MigrationStatus` `failure`). */
 const CONVERT_FAILURES: ReadonlySet<string> = new Set(["out_of_range", "unit_dimension"]);
 
@@ -258,10 +295,23 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
   }
   if (type === "deletion") {
     const totals = obj(x["totals"]);
+    const until = time(String(x["expires_at"] ?? ""));
+    const resolution = obj(x["resolution"]);
+    // Until when it can be cancelled while it still can (open, not overdue: whatever this
+    // credential may decide); past that, said as it is, not "until" a moment gone. A cancelled one
+    // says nothing of it (how it ended follows).
+    const when =
+      x["status"] === "open"
+        ? x["overdue"] === true
+          ? t` · its grace period ended ${until}; not carried out yet`
+          : t` · can be undone until ${until}`
+        : resolution["decision"] === "cancel"
+          ? []
+          : t` · its grace period ended ${until}`;
     out.push(
-      t`  deletes ${count(totals["sources"])} sources, ${count(totals["rows"])} rows, ${count(totals["derived"])} derived values · can be undone until ${time(String(x["expires_at"] ?? ""))}`,
+      t`  deletes ${count(totals["sources"])} sources, ${count(totals["rows"])} rows, ${count(totals["derived"])} derived values${when}`,
     );
-    for (const st of arr(x["states"])) out.push(t`    ${untrusted(JSON.stringify(st))}`);
+    for (const st of arr(x["states"])) out.push(deletionStateLine(st));
   }
   out.push(...closedLines(x));
   // Blocked: no decision for now, whatever the credential may decide (06 §5.1).

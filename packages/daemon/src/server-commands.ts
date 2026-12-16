@@ -31,6 +31,7 @@ import {
   HandleKeyFileError,
   initControlPlane,
   initOAuthTables,
+  initWebTables,
   inOrder,
   LocalAccountsError,
   listLocalUsers,
@@ -38,6 +39,7 @@ import {
   PASSWORD_MAX,
   PASSWORD_MIN,
   raiseServerGeneration,
+  refuseUnknownFormats,
   TableFormatError,
   tableFormats,
   upgradeTables,
@@ -58,6 +60,8 @@ import {
   ServerConfigRefused,
   ServerStartRefused,
   ServerStartStopped,
+  UnknownTableGroup,
+  WebFilesMissing,
 } from "./run-server.ts";
 import type { ServerCommandIO } from "./server-command-io.ts";
 import { readServerConfig, type ServerConfig, ServerConfigInvalid } from "./server-config.ts";
@@ -83,9 +87,10 @@ import {
   type UserTarget,
   userTarget,
 } from "./server-user-command.ts";
+import { serverWeb, webTarget } from "./server-web-command.ts";
 import { TEXTS } from "./texts.ts";
 
-const SUBCOMMANDS = ["init", "start", "restore", "user"] as const;
+const SUBCOMMANDS = ["init", "start", "restore", "user", "web"] as const;
 
 /** `init`'s first account: its name, and the password file if one is given. */
 interface FirstUser {
@@ -155,7 +160,12 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
   let target: Exclude<ReturnType<typeof restoreTarget>, number> | undefined;
   let user: UserTarget | undefined;
   let first: FirstUser = {};
-  if (sub === "restore") {
+  let web: "revoke-all" | undefined;
+  if (sub === "web") {
+    const t = webTarget(rest, io);
+    if (typeof t === "number") return t;
+    web = t;
+  } else if (sub === "restore") {
     const t = restoreTarget(rest, io);
     if (typeof t === "number") return t;
     target = t;
@@ -187,6 +197,7 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
   try {
     if (target !== undefined) return await serverRestore(config, target, io);
     if (user !== undefined) return await serverUser(config, user, io);
+    if (web !== undefined) return await serverWeb(config, io);
     return sub === "start" ? await serverStart(config, io) : await serverInit(config, first, io);
   } catch (e) {
     // A tenant's storage format upgrade that failed (02-architecture §8): the step and the
@@ -342,11 +353,20 @@ async function initWith(
     // (02-architecture §8; 06-cli §4.1 `server init`). Every group made is upgraded, then the
     // groups not made yet are made, of this version's format.
     const alone = await takeServerLock(db);
+    const formats = tableFormats(io.tableFormats);
+    // A group or a format this version does not know: refused before anything is written, the
+    // server generation included (02-architecture §8 "nothing changed").
+    try {
+      await refuseUnknownFormats(db, inOrder(formats));
+    } catch (e) {
+      if (alone) await releaseServerLock(db);
+      if (e instanceof TableFormatError) return sayFormatRefused(e, io);
+      throw e;
+    }
     // Had alone: the server generation raised first (02-architecture §7 «控制面库断开»), before any
     // group is upgraded or made, so that a server whose connection broke meanwhile gives up even
     // if this init fails after changing something.
     if (alone) await raiseServerGeneration(db);
-    const formats = tableFormats(io.tableFormats);
     // Each group upgraded, with its steps' counts (what each voided, deleted), said on the
     // terminal as the steps' log lines have them: `server init` is the way a large database is
     // upgraded (13-self-hosting).
@@ -368,6 +388,8 @@ async function initWith(
       await initControlPlane(db, { format: formats.control });
       await initOAuthTables(db, { format: formats.oauth });
       await initIdentityTables(db, external, formats);
+      // The web viewer's tables, in a deployment that turns it on (13-web-viewer/02-sessions §4).
+      if (config.web !== undefined) await initWebTables(db, { format: formats.web });
     } catch (e) {
       if (e instanceof TableFormatError) {
         if (e.code.endsWith("_format_old")) {
@@ -514,6 +536,14 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     }
     if (e instanceof ServerStartRefused || e instanceof IdentityTablesRefused) {
       io.err(TEXTS.server.startRefused(e.set, e.reason));
+      return 5;
+    }
+    if (e instanceof WebFilesMissing) {
+      io.err(TEXTS.server.webFilesMissing(e.dir));
+      return 5;
+    }
+    if (e instanceof UnknownTableGroup) {
+      io.err(TEXTS.server.unknownTableGroup(e.group, e.since));
       return 5;
     }
     if (e instanceof ServerIdentityRefused) {

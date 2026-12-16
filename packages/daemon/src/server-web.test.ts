@@ -1,0 +1,1057 @@
+// The web viewer's routes in server mode, end to end through `runServer` (13-web-viewer/02-sessions
+// §2, §3, §5): the login entry on the service origin, the redemption, the session's cookie and
+// CSRF token, `/web/…` run as its `/v1` route with only the web session's operations, and the
+// sign-out. The operations let through are the real set's and `catalog` (`testing.webOperations`),
+// so that a read with no Artifact is let through too. Fictional names.
+
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { connect } from "node:net";
+import { join } from "node:path";
+import {
+  addLocalUser,
+  CursorKeys,
+  initControlPlane,
+  initLocalAccounts,
+  initOAuthTables,
+  initWebTables,
+  type ServerControlPlane,
+  type UserId,
+  WEB_OPERATIONS,
+  writeUserSession,
+} from "@fluxvita/saveslot-service";
+import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { type RunningServer, runServer as startServer } from "./run-server.ts";
+import type { ServerConfig } from "./server-config.ts";
+import { testRoot } from "./test-root.fixture.ts";
+
+type Store = Awaited<ReturnType<ReturnType<typeof testBackend>["open"]>>;
+
+const T = 120_000;
+const NOW = "2026-12-14T09:00:00.000Z";
+const PUBLIC = "http://127.0.0.1:8080";
+const VIEWER = "https://view.saveslot.example";
+const CELL = "main";
+const tmp = testRoot("saveslot-server-web-", T);
+const root = tmp.root;
+let n = 0;
+
+beforeAll(() => useScryptForTests({ N: 2 ** 10, r: 8, p: 1 }));
+afterAll(() => useScryptForTests(undefined));
+
+function tenants() {
+  const dir = join(root, `tenants${n++}`);
+  return {
+    backend: {
+      open: async (ref: { kind: string; cell?: string; database?: string }, opts: unknown) => {
+        if (ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
+        return tmp.track(
+          `the tenant database ${ref.database}`,
+          await testBackend().open(
+            { kind: "pglite", dir: join(dir, ref.cell as string, ref.database as string) },
+            opts as never,
+          ),
+        );
+      },
+    },
+  };
+}
+
+function config(over: Partial<ServerConfig> = {}): ServerConfig {
+  const keys = join(root, `keys${n++}`);
+  mkdirSync(keys, { mode: 0o700 });
+  return {
+    control: { cell: { host: "unused", user: "unused" }, database: "unused" },
+    cell: { host: "unused", user: "unused" },
+    cellName: CELL,
+    publicUrl: PUBLIC,
+    handleKeyFile: join(keys, "handle-key"),
+    listen: { host: "127.0.0.1", port: 0 },
+    trustedProxies: ["127.0.0.1"],
+    allowedOrigins: [],
+    shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
+    tenants: { maxOpen: 50, idleSeconds: 300 },
+    ...over,
+  };
+}
+
+interface Reply {
+  readonly status: number;
+  readonly headers: Record<string, string | string[] | undefined>;
+  readonly body: string;
+}
+
+/** The host a browser names for each origin: `/web/…` and the viewer's files on the viewer's. */
+const SERVICE_HOST = new URL(PUBLIC).host;
+const VIEWER_HOST = new URL(VIEWER).host;
+
+function send(
+  s: RunningServer,
+  o: {
+    method?: string;
+    path: string;
+    headers?: Record<string, string>;
+    body?: string;
+    /** The `Host` named; by default the origin the path is on. */
+    host?: string;
+  },
+): Promise<Reply> {
+  const host =
+    o.host ?? (o.path === "/web" || o.path.startsWith("/web/") ? VIEWER_HOST : SERVICE_HOST);
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: s.address.host,
+        port: s.address.port,
+        method: o.method ?? "GET",
+        path: o.path,
+        headers: { host, ...(o.headers ?? {}) },
+      },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8").on("data", (c: string) => {
+          body += c;
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      },
+    );
+    req.on("error", reject);
+    if (o.body !== undefined) req.write(o.body);
+    req.end();
+  });
+}
+
+const json = (r: Reply) => JSON.parse(r.body);
+
+/** A request written as it is on the socket (two `Host` headers, say): the status line's code. */
+function raw(s: RunningServer, text: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const sock = connect(s.address.port, s.address.host);
+    let got = "";
+    sock.setEncoding("latin1");
+    sock.on("data", (c: string) => {
+      got += c;
+    });
+    sock.on("error", reject);
+    sock.on("close", () => resolve(Number(got.slice(9, 12))));
+    sock.write(text);
+  });
+}
+
+/** The viewer's built files, as the build lays them out: an entry page and a hashed script. */
+const VIEWER_FILES = join(root, "viewer");
+const ENTRY =
+  '<!doctype html><title>saveslot</title><script type="module" src="/assets/index-Ab12Cd34.js"></script>';
+mkdirSync(join(VIEWER_FILES, "assets"), { recursive: true });
+writeFileSync(join(VIEWER_FILES, "index.html"), ENTRY);
+writeFileSync(join(VIEWER_FILES, "assets", "index-Ab12Cd34.js"), "export {};\n");
+writeFileSync(join(VIEWER_FILES, ".hidden"), "never served");
+// A file of the build not named with a hash, though its name looks like one: never cached for long.
+writeFileSync(join(VIEWER_FILES, "assets", "chart-renderer.js"), "export {};\n");
+writeFileSync(join(VIEWER_FILES, "assets", "index-Cc11Dd22.css"), "body{}\n");
+writeFileSync(
+  join(VIEWER_FILES, "assets", "logo-Ee33Ff44.svg"),
+  "<svg xmlns='http://www.w3.org/2000/svg'/>\n",
+);
+// The build's manifest: only what it lists is hashed.
+mkdirSync(join(VIEWER_FILES, ".vite"), { recursive: true });
+writeFileSync(
+  join(VIEWER_FILES, ".vite", "manifest.json"),
+  JSON.stringify({
+    "index.html": {
+      file: "assets/index-Ab12Cd34.js",
+      isEntry: true,
+      css: ["assets/index-Cc11Dd22.css"],
+      assets: ["assets/logo-Ee33Ff44.svg"],
+    },
+    // The entry page named as a chunk's file: never cached for long all the same.
+    "page.html": { file: "index.html" },
+  }),
+);
+// A link out of the files, to a file beside them.
+writeFileSync(join(root, "outside.js"), "a secret\n");
+symlinkSync(join(root, "outside.js"), join(VIEWER_FILES, "assets", "out-Zz99Yy88.js"));
+const pkce = () => {
+  const verifier = randomBytes(32).toString("base64url");
+  return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
+};
+const cookieOf = (r: Reply): string => {
+  const set = r.headers["set-cookie"];
+  const line = (Array.isArray(set) ? set : [set ?? ""]).find((c) =>
+    c.startsWith("__Host-saveslot-web="),
+  );
+  return (line ?? "").split(";")[0] as string;
+};
+
+describe("the web viewer's routes, server mode", () => {
+  let s: RunningServer;
+  let store: Store;
+  let user: UserId;
+  let session = "";
+  const records: Record<string, unknown>[] = [];
+  /** A login of the account in the local accounts' table, by its cookie. */
+  const login = async (): Promise<{ id: string; cookie: string }> => {
+    const id = `wl_${randomBytes(8).toString("hex")}`;
+    const cookie = randomBytes(24).toString("base64url");
+    await store.write((tx) =>
+      tx.query(
+        "INSERT INTO web_logins (id, cookie_hash, user_id, expires_at) VALUES ($1, $2, $3, $4)",
+        [id, createHash("sha256").update(cookie).digest("hex"), user, "2026-12-14T10:00:00.000Z"],
+      ),
+    );
+    return { id, cookie: `saveslot_login=${cookie}` };
+  };
+  /** A one-time code for a login, through the login entry, and its verifier. */
+  const codeFor = async (l: { cookie: string }) => {
+    const p = pkce();
+    const r = await send(s, {
+      path: `/oauth/web?code_challenge=${p.challenge}`,
+      headers: { cookie: l.cookie },
+    });
+    expect(r.status).toBe(302);
+    const location = r.headers["location"] as string;
+    expect(location.startsWith(`${VIEWER}/#code=`)).toBe(true);
+    return { code: decodeURIComponent(location.slice(`${VIEWER}/#code=`.length)), ...p };
+  };
+  const redeem = (c: { code: string; verifier: string }, headers: Record<string, string> = {}) =>
+    send(s, {
+      method: "POST",
+      path: "/web/session",
+      headers: { origin: VIEWER, "content-type": "application/json", ...headers },
+      body: JSON.stringify({ code: c.code, code_verifier: c.verifier }),
+    });
+  /** A web session: its cookie and its CSRF token. */
+  const signedIn = async () => {
+    const l = await login();
+    const r = await redeem(await codeFor(l));
+    expect(r.status).toBe(200);
+    return { login: l, cookie: cookieOf(r), csrf: json(r).session.csrf as string };
+  };
+
+  beforeAll(async () => {
+    store = tmp.track(
+      "the control database",
+      await testBackend().open({ kind: "pglite", dir: join(root, "control") }, { create: true }),
+    );
+    const cp = await initControlPlane(store);
+    await initOAuthTables(store);
+    const accounts = await initLocalAccounts(store);
+    await initWebTables(store);
+    const t = tenants();
+    const cfg = config({
+      web: { origin: VIEWER, helpUrl: "https://help.saveslot.example/viewer" },
+      allowedOrigins: ["https://console.saveslot.example"],
+      callRecords: true,
+      rateLimit: { perMinute: 600, burst: 600 },
+    });
+    await CursorKeys.createFile(cfg.handleKeyFile);
+    ({ user } = await addLocalUser(accounts, {
+      control: cp as ServerControlPlane,
+      backend: t.backend as never,
+      name: "robin",
+      password: "correct horse battery",
+      cell: CELL,
+      cells: new Set([CELL]),
+      now: NOW,
+    }));
+    session = await store.write((tx) =>
+      writeUserSession(tx, user, { expiresAt: "2099-01-01T00:00:00.000Z" }),
+    );
+    s = tmp.track(
+      "the server",
+      await startServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => ({
+          read: store.read.bind(store),
+          write: store.write.bind(store),
+          close: async () => {},
+          onLost: () => {},
+        }),
+        backend: t.backend as never,
+        webFiles: VIEWER_FILES,
+        now: () => NOW,
+        callRecordSink: async (line) => {
+          records.push(JSON.parse(line));
+        },
+        testing: { webOperations: new Set(["catalog", ...WEB_OPERATIONS]) },
+      }),
+    );
+  }, T);
+  afterAll(async () => {
+    await s?.close();
+  }, T);
+
+  it(
+    "POST /v1/web/open: the viewer origin and the path, with no code; the user session's only; not on the viewer origin",
+    async () => {
+      const open = (headers: Record<string, string>, host?: string) =>
+        send(s, {
+          method: "POST",
+          path: "/v1/web/open",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify({ path: "/artifacts/ar_1" }),
+          ...(host !== undefined ? { host } : {}),
+        });
+      const r = await open({ authorization: `Bearer ${session}` });
+      expect([r.status, json(r)]).toEqual([200, { url: `${VIEWER}/artifacts/ar_1` }]);
+      const bad = await send(s, {
+        method: "POST",
+        path: "/v1/web/open",
+        headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+        body: JSON.stringify({ path: "//elsewhere.example" }),
+      });
+      expect([bad.status, json(bad).error.code, json(bad).error.param]).toEqual([
+        400,
+        "invalid_argument",
+        "path",
+      ]);
+      expect((await open({})).status).toBe(401);
+      // The viewer origin serves no /v1 (01-origins §1).
+      expect((await open({ authorization: `Bearer ${session}` }, VIEWER_HOST)).status).toBe(404);
+    },
+    T,
+  );
+
+  it(
+    "the login entry: not signed in, to the login with this request as the way back; a challenge not of its form, 400",
+    async () => {
+      const p = pkce();
+      const away = await send(s, { path: `/oauth/web?code_challenge=${p.challenge}` });
+      expect(away.status).toBe(302);
+      expect(away.headers["location"]).toContain("/account/login");
+      expect(away.headers["location"]).toContain(encodeURIComponent("/oauth/web?code_challenge="));
+      for (const q of ["", "?code_challenge=short", `?code_challenge=${p.challenge}&x=1`]) {
+        expect((await send(s, { path: `/oauth/web${q}` })).status, q).toBe(400);
+      }
+    },
+    T,
+  );
+
+  it(
+    "the redemption: from the viewer origin only; its verifier checked; the cookie and the session given; a second one refused and the first voided",
+    async () => {
+      const l = await login();
+      const c = await codeFor(l);
+      const foreign = await redeem(c, { origin: "https://elsewhere.example" });
+      expect([foreign.status, json(foreign).error.code]).toEqual([403, "origin_mismatch"]);
+      const wrong = await redeem({ ...c, verifier: pkce().verifier });
+      expect([wrong.status, json(wrong).error]).toEqual([
+        400,
+        { code: "code_invalid", message: expect.any(String), reason: "verifier_mismatch" },
+      ]);
+      const c2 = await codeFor(l);
+      const r = await redeem(c2);
+      expect(r.status).toBe(200);
+      const set = (r.headers["set-cookie"] as string[])[0] as string;
+      expect(set).toMatch(/^__Host-saveslot-web=[^;]+; /);
+      for (const a of ["Path=/", "HttpOnly", "Secure", "SameSite=Strict", "Max-Age=43200"])
+        expect(set).toContain(a);
+      expect(set).not.toContain("Domain");
+      expect(json(r).session).toEqual({
+        user: { id: user, name: "robin" },
+        mode: "server",
+        expires_at: "2026-12-14T21:00:00.000Z",
+        csrf: expect.stringMatching(/^k[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$/),
+        features: [],
+        help_url: "https://help.saveslot.example/viewer",
+      });
+      const again = await redeem(c2);
+      expect([again.status, json(again).error.code]).toEqual([400, "code_used"]);
+      const gone = await send(s, { path: "/web/session", headers: { cookie: cookieOf(r) } });
+      expect(gone.status).toBe(401);
+    },
+    T,
+  );
+
+  it(
+    "GET /web/session: the session and its CSRF token again; none, 401 naming the login, no OAuth challenge; two cookies or Authorization, 401",
+    async () => {
+      const w = await signedIn();
+      const r = await send(s, { path: "/web/session", headers: { cookie: w.cookie } });
+      expect(r.status).toBe(200);
+      expect(json(r)).toMatchObject({ user: { id: user, name: "robin" }, csrf: w.csrf });
+      const none = await send(s, { path: "/web/session" });
+      expect(none.status).toBe(401);
+      expect(json(none)).toEqual({
+        error: { code: "unauthenticated", message: expect.any(String), reason: "missing" },
+        login: `${PUBLIC}/oauth/web`,
+      });
+      expect(none.headers["www-authenticate"]).toBeUndefined();
+      const twice = await send(s, {
+        path: "/web/session",
+        headers: { cookie: `${w.cookie}; ${w.cookie}` },
+      });
+      expect(twice.status).toBe(401);
+      const bearer = await send(s, {
+        path: "/web/session",
+        headers: { cookie: w.cookie, authorization: `Bearer ${session}` },
+      });
+      expect(bearer.status).toBe(401);
+    },
+    T,
+  );
+
+  it(
+    "/web/… as its /v1 route: an operation of the set answered; a non-GET without the CSRF token or from elsewhere, 403; a user session's token is no web session",
+    async () => {
+      const w = await signedIn();
+      const slots = await send(s, { path: "/web/slots", headers: { cookie: w.cookie } });
+      expect(slots.status).toBe(200);
+      expect(json(slots)).toHaveProperty("slots");
+      expect(slots.headers["saveslot-call"]).toMatch(/^call_/);
+      const noCsrf = await send(s, {
+        method: "POST",
+        path: "/web/drafts",
+        headers: { cookie: w.cookie, origin: VIEWER, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect([noCsrf.status, json(noCsrf).error.code]).toEqual([403, "csrf_mismatch"]);
+      const foreign = await send(s, {
+        method: "POST",
+        path: "/web/drafts",
+        headers: { cookie: w.cookie, "x-csrf-token": w.csrf, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect([foreign.status, json(foreign).error.code]).toEqual([403, "origin_mismatch"]);
+      const asUser = await send(s, {
+        path: "/web/slots",
+        headers: { authorization: `Bearer ${session}` },
+      });
+      expect(asUser.status).toBe(401);
+    },
+    T,
+  );
+
+  it(
+    "an operation outside the set: 403 user_session, no challenge, before its idempotency record is looked up or made",
+    async () => {
+      const w = await signedIn();
+      const draft = JSON.stringify({
+        document: {
+          slot: "garden",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "plants",
+              kind: "base",
+              description: "one row per plant",
+              time: { type: "none" },
+              fields: [{ name: "kind", type: "text", description: "the species" }],
+            },
+          ],
+        },
+      });
+      const key = "draft-garden-1";
+      const viaV1 = () =>
+        send(s, {
+          method: "POST",
+          path: "/v1/drafts",
+          headers: {
+            authorization: `Bearer ${session}`,
+            "content-type": "application/json",
+            "idempotency-key": key,
+          },
+          body: draft,
+        });
+      // The user session's request first, under its key: recorded.
+      const first = await viaV1();
+      expect(first.status).toBe(200);
+      expect(json(await viaV1()).replayed).toBe(true);
+      // The web session's same request, same key: refused before the record is looked up, not
+      // replayed (the same caller, the user principal).
+      const viaWeb = await send(s, {
+        method: "POST",
+        path: "/web/drafts",
+        headers: {
+          cookie: w.cookie,
+          origin: VIEWER,
+          "x-csrf-token": w.csrf,
+          "content-type": "application/json",
+          "idempotency-key": key,
+        },
+        body: draft,
+      });
+      expect([viaWeb.status, json(viaWeb).error]).toEqual([
+        403,
+        {
+          code: "insufficient_scope",
+          message: expect.any(String),
+          required_scope: "user_session",
+        },
+      ]);
+      expect(json(viaWeb)).not.toHaveProperty("replayed");
+      expect(viaWeb.headers["www-authenticate"]).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "the session's endpoints and /web/… are calls: an ID, a record with the /web route's name, via session",
+    async () => {
+      const w = await signedIn();
+      records.length = 0;
+      const r = await send(s, { path: "/web/session", headers: { cookie: w.cookie } });
+      expect(r.headers["saveslot-call"]).toMatch(/^call_/);
+      const slots = await send(s, { path: "/web/slots", headers: { cookie: w.cookie } });
+      const out = await send(s, {
+        method: "POST",
+        path: "/web/logout",
+        headers: { cookie: w.cookie, origin: VIEWER, "x-csrf-token": w.csrf },
+      });
+      expect(out.headers["saveslot-call"]).toMatch(/^call_/);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(records.map((x) => [x["route"], x["via"], x["call"]])).toEqual([
+        ["web.session", "session", r.headers["saveslot-call"]],
+        ["web.slots", "session", slots.headers["saveslot-call"]],
+        ["web.logout", "session", out.headers["saveslot-call"]],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "an Artifact operation through /web: listed, its display part changed, its query part refused as queries_need_agent",
+    async () => {
+      const w = await signedIn();
+      const v1 = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const web = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: {
+            cookie: w.cookie,
+            "content-type": "application/json",
+            ...(method !== "GET" ? { origin: VIEWER, "x-csrf-token": w.csrf } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const drafted = await v1("POST", "/v1/drafts", {
+        document: {
+          slot: "orchard",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "trees",
+              kind: "base",
+              description: "one row per tree",
+              time: { type: "none" },
+              fields: [{ name: "kind", type: "text", description: "the species" }],
+            },
+          ],
+        },
+      });
+      expect(drafted.status).toBe(200);
+      const spec = {
+        spec_version: 1,
+        title: "Trees",
+        queries: { total: { sql: "SELECT count(*) AS n FROM trees" } },
+        blocks: [
+          { id: "kpis", type: "stats", query: "total", items: [{ label: "Trees", column: "n" }] },
+        ],
+      };
+      const made = await v1("POST", "/v1/artifacts", { slot: "orchard", spec });
+      expect(made.status).toBe(200);
+      const id = json(made).artifact.id as string;
+      // Its link: the viewer origin's address of it (13-web-viewer/01-origins §2).
+      expect(json(made).artifact.link).toBe(`${VIEWER}/artifacts/${id}`);
+      const listed = await web("GET", "/web/artifacts");
+      expect(listed.status).toBe(200);
+      expect(json(listed).artifacts.map((a: { id: string }) => a.id)).toContain(id);
+      const shown = await web("PATCH", `/web/artifacts/${id}`, {
+        base_rev: json(made).artifact.rev_token,
+        spec: { ...spec, title: "Orchard" },
+      });
+      expect([shown.status, json(shown).artifact.title]).toEqual([200, "Orchard"]);
+      const changed = await web("PATCH", `/web/artifacts/${id}`, {
+        base_rev: json(shown).artifact.rev_token,
+        spec: { ...spec, queries: { total: { sql: "SELECT count(*) + 1 AS n FROM trees" } } },
+      });
+      expect([changed.status, json(changed).error.code, json(changed).error.reason]).toEqual([
+        400,
+        "invalid_argument",
+        "queries_need_agent",
+      ]);
+      // create is not a web session's: refused under a fresh key before anything is done, so it
+      // makes no Artifact and records no key; the user session's same request under that key is
+      // made, not replayed.
+      const count = async () => json(await v1("GET", "/v1/artifacts")).artifacts.length as number;
+      const before = await count();
+      const create = await send(s, {
+        method: "POST",
+        path: "/web/artifacts",
+        headers: {
+          cookie: w.cookie,
+          origin: VIEWER,
+          "x-csrf-token": w.csrf,
+          "content-type": "application/json",
+          "idempotency-key": "create-orchard-1",
+        },
+        body: JSON.stringify({ slot: "orchard", spec }),
+      });
+      expect([create.status, json(create).error.required_scope]).toEqual([403, "user_session"]);
+      expect(await count()).toBe(before);
+      const mine = await send(s, {
+        method: "POST",
+        path: "/v1/artifacts",
+        headers: {
+          authorization: `Bearer ${session}`,
+          "content-type": "application/json",
+          "idempotency-key": "create-orchard-1",
+        },
+        body: JSON.stringify({ slot: "orchard", spec }),
+      });
+      expect(mine.status).toBe(200);
+      expect(json(mine).replayed).not.toBe(true);
+      expect(await count()).toBe(before + 1);
+    },
+    T,
+  );
+
+  it(
+    "two origins by Host as the request names it: the viewer's files and /web/… on one, the service on the other, 421 for neither; X-Forwarded-Host never read",
+    async () => {
+      const w = await signedIn();
+      // Neither origin: misdirected, whatever the path; the probes answer whatever the host.
+      for (const path of ["/v1/slots", "/web/session", "/", "/oauth/web"]) {
+        const r = await send(s, { path, host: "elsewhere.example", headers: { cookie: w.cookie } });
+        expect([r.status, r.headers["content-type"], r.body], path).toEqual([
+          421,
+          "text/plain; charset=utf-8",
+          "Misdirected Request\n",
+        ]);
+      }
+      // The viewer's host on another port is not the viewer origin.
+      expect(
+        (
+          await send(s, {
+            path: "/web/session",
+            host: `${VIEWER_HOST}:8443`,
+            headers: { cookie: w.cookie },
+          })
+        ).status,
+      ).toBe(421);
+      // Two Host headers, either order, their names in any case: 400; not on the probes.
+      for (const [a, b] of [
+        [VIEWER_HOST, SERVICE_HOST],
+        [SERVICE_HOST, VIEWER_HOST],
+      ]) {
+        expect(
+          await raw(
+            s,
+            `GET /web/session HTTP/1.1\r\nHost: ${a}\r\nHost: ${b}\r\nConnection: close\r\n\r\n`,
+          ),
+        ).toBe(400);
+        expect(
+          await raw(
+            s,
+            `GET /web/session HTTP/1.1\r\nHost: ${a}\r\nhOST: ${b}\r\nConnection: close\r\n\r\n`,
+          ),
+        ).toBe(400);
+      }
+      for (const path of ["/health", "/ready"]) {
+        expect(
+          await raw(
+            s,
+            `GET ${path} HTTP/1.1\r\nHost: ${VIEWER_HOST}\r\nHost: ${SERVICE_HOST}\r\nConnection: close\r\n\r\n`,
+          ),
+          path,
+        ).toBe(200);
+      }
+      // By another method: not a probe (they answer GET only), yet never refused for two Hosts.
+      for (const path of ["/health", "/ready"]) {
+        expect(
+          await raw(
+            s,
+            `HEAD ${path} HTTP/1.1\r\nHost: ${VIEWER_HOST}\r\nHost: ${SERVICE_HOST}\r\nConnection: close\r\n\r\n`,
+          ),
+          path,
+        ).toBe(404);
+      }
+      // A Host with a trailing dot is neither origin, as written.
+      expect(
+        (
+          await send(s, {
+            path: "/web/session",
+            host: `${VIEWER_HOST}.`,
+            headers: { cookie: w.cookie },
+          })
+        ).status,
+      ).toBe(421);
+      for (const path of ["/health", "/ready"])
+        expect((await send(s, { path, host: "elsewhere.example" })).status, path).toBe(200);
+      // X-Forwarded-Host names the other origin: not read.
+      const forged = await send(s, {
+        path: "/web/session",
+        host: SERVICE_HOST,
+        headers: { cookie: w.cookie, "x-forwarded-host": VIEWER_HOST },
+      });
+      expect(forged.status).toBe(421);
+      const forgedNeither = await send(s, {
+        path: "/v1/slots",
+        host: "elsewhere.example",
+        headers: { authorization: `Bearer ${session}`, "x-forwarded-host": SERVICE_HOST },
+      });
+      expect(forgedNeither.status).toBe(421);
+      // `/web/…` on the service origin: not the viewer origin, so misdirected (02-sessions §5).
+      expect(
+        (await send(s, { path: "/web/session", host: SERVICE_HOST, headers: { cookie: w.cookie } }))
+          .status,
+      ).toBe(421);
+      // A probe by any method, on any host: never 421.
+      expect(
+        (await send(s, { method: "HEAD", path: "/health", host: "elsewhere.example" })).status,
+      ).not.toBe(421);
+      // A preflight the service answers for a listed origin: never on the viewer origin.
+      const preflight = (host: string) =>
+        send(s, {
+          method: "OPTIONS",
+          path: "/v1/slots",
+          host,
+          headers: {
+            origin: "https://console.saveslot.example",
+            "access-control-request-method": "GET",
+          },
+        });
+      const onService = await preflight(SERVICE_HOST);
+      expect([onService.status, onService.headers["access-control-allow-origin"]]).toEqual([
+        204,
+        "https://console.saveslot.example",
+      ]);
+      const onViewer = await preflight(VIEWER_HOST);
+      expect(onViewer.status).not.toBe(204);
+      expect(onViewer.headers["access-control-allow-origin"]).toBeUndefined();
+      // The viewer origin: none of the service's paths, not even as a client-side route.
+      for (const path of [
+        "/v1/slots",
+        "/mcp",
+        "/oauth/web",
+        "/account/login",
+        "/.well-known/oauth-protected-resource",
+      ]) {
+        const r = await send(s, {
+          path,
+          host: VIEWER_HOST,
+          headers: { authorization: `Bearer ${session}` },
+        });
+        expect([r.status, r.body], path).toEqual([404, ""]);
+      }
+    },
+    T,
+  );
+
+  it(
+    "the viewer's files: the entry page for / and a client-side route, a hashed file for a year, nothing outside the files, its headers",
+    async () => {
+      const viewer = (path: string, method = "GET") => send(s, { method, path, host: VIEWER_HOST });
+      const policy =
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'";
+      for (const path of ["/", "/artifacts/ar_0123456789abcdef"]) {
+        const r = await viewer(path);
+        expect(
+          [r.status, r.body, r.headers["content-type"], r.headers["cache-control"]],
+          path,
+        ).toEqual([200, ENTRY, "text/html; charset=utf-8", "no-cache"]);
+        expect(r.headers["content-security-policy"]).toBe(policy);
+        expect(r.headers["x-content-type-options"]).toBe("nosniff");
+        expect(r.headers["referrer-policy"]).toBe("same-origin");
+        expect(r.headers["cross-origin-opener-policy"]).toBe("same-origin");
+      }
+      const js = await viewer("/assets/index-Ab12Cd34.js");
+      expect([js.status, js.headers["content-type"], js.headers["cache-control"]]).toEqual([
+        200,
+        "text/javascript; charset=utf-8",
+        "public, max-age=31536000, immutable",
+      ]);
+      // The manifest's css and assets: hashed too.
+      for (const [path, type] of [
+        ["/assets/index-Cc11Dd22.css", "text/css; charset=utf-8"],
+        ["/assets/logo-Ee33Ff44.svg", "image/svg+xml"],
+      ] as const) {
+        const r = await viewer(path);
+        expect([r.status, r.headers["content-type"], r.headers["cache-control"]], path).toEqual([
+          200,
+          type,
+          "public, max-age=31536000, immutable",
+        ]);
+      }
+      // A name that only looks hashed: not in the manifest, so not cached for long.
+      const plain = await viewer("/assets/chart-renderer.js");
+      expect([plain.status, plain.headers["cache-control"]]).toEqual([200, "no-cache"]);
+      for (const path of [
+        "/.vite/manifest.json",
+        "/assets/out-Zz99Yy88.js",
+        "/.hidden",
+        "/assets/missing.js",
+        "/assets/..%2findex.html",
+        "/assets%5cindex-Ab12Cd34.js",
+      ]) {
+        expect((await viewer(path)).status, path).toBe(404);
+      }
+      // Dot segments, encoded or not, are taken off as the URL is read: no way out of the files,
+      // only the entry page for what is left.
+      for (const path of ["/%2e%2e/control", "/assets/../../control"]) {
+        const r = await viewer(path);
+        expect([r.status, r.body], path).toEqual([200, ENTRY]);
+      }
+      expect((await viewer("/", "POST")).status).toBe(405);
+      const head = await viewer("/", "HEAD");
+      expect([head.status, head.body]).toEqual([200, ""]);
+      // /web/…'s answers on the viewer origin: never cached, kept to the origin.
+      const w = await signedIn();
+      const api = await send(s, { path: "/web/session", headers: { cookie: w.cookie } });
+      expect([api.headers["cache-control"], api.headers["cross-origin-resource-policy"]]).toEqual([
+        "no-store",
+        "same-origin",
+      ]);
+      expect(api.headers["content-security-policy"]).toBe(policy);
+    },
+    T,
+  );
+
+  it(
+    "the viewer's origin and help link are in the deployment's recorded settings",
+    async () => {
+      const recorded = await store.read(
+        async (tx) =>
+          (
+            await tx.query<{ value: string }>(
+              "SELECT value FROM control_meta WHERE key = 'config_fingerprint'",
+            )
+          ).rows[0]?.value,
+      );
+      const items = (JSON.parse(recorded as string) as { items: Record<string, string> }).items;
+      const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+      expect(items["web"]).toBe(sha(["on", VIEWER]));
+      expect(items["web_help_url"]).toBe(sha("https://help.saveslot.example/viewer"));
+      expect(items["artifact_url"]).toBe(sha(null));
+    },
+    T,
+  );
+
+  it(
+    "a new redemption replaces the browser's session, which is voided",
+    async () => {
+      const w = await signedIn();
+      const r = await redeem(await codeFor(w.login), { cookie: w.cookie });
+      expect(r.status).toBe(200);
+      expect(cookieOf(r)).not.toBe(w.cookie);
+      expect((await send(s, { path: "/web/session", headers: { cookie: w.cookie } })).status).toBe(
+        401,
+      );
+      expect(
+        (await send(s, { path: "/web/session", headers: { cookie: cookieOf(r) } })).status,
+      ).toBe(200);
+    },
+    T,
+  );
+
+  it(
+    "POST /web/logout: with its CSRF token, ends the login and voids the session by the session's own login; the cookie cleared",
+    async () => {
+      const w = await signedIn();
+      const other = await signedIn();
+      // The request names the other login, in its query and its body: never read.
+      const out = await send(s, {
+        method: "POST",
+        path: `/web/logout?user=${user}&login=${other.login.id}`,
+        headers: {
+          cookie: w.cookie,
+          origin: VIEWER,
+          "x-csrf-token": w.csrf,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ user, login: other.login.id }),
+      });
+      expect(out.status).toBe(204);
+      expect((out.headers["set-cookie"] as string[])[0]).toMatch(
+        /^__Host-saveslot-web=; .*Max-Age=0/,
+      );
+      expect((await send(s, { path: "/web/session", headers: { cookie: w.cookie } })).status).toBe(
+        401,
+      );
+      const logins = await store.read(async (tx) =>
+        (
+          await tx.query<{ id: string }>("SELECT id FROM web_logins WHERE id IN ($1, $2)", [
+            w.login.id,
+            other.login.id,
+          ])
+        ).rows.map((x) => x.id),
+      );
+      expect(logins).toEqual([other.login.id]);
+      // The other login's session is not touched.
+      expect(
+        (await send(s, { path: "/web/session", headers: { cookie: other.cookie } })).status,
+      ).toBe(200);
+    },
+    T,
+  );
+});
+
+describe("the web viewer on, without its files", () => {
+  it(
+    "the start is refused before anything is served",
+    async () => {
+      const store = tmp.track(
+        "a control database",
+        await testBackend().open({ kind: "pglite", dir: join(root, "nofiles") }, { create: true }),
+      );
+      await initControlPlane(store);
+      await initOAuthTables(store);
+      await initLocalAccounts(store);
+      await initWebTables(store);
+      const cfg = config({ web: { origin: VIEWER } });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      let opened = 0;
+      // No directory, and a directory without the entry page.
+      const empty = join(root, "empty-viewer");
+      mkdirSync(empty, { recursive: true });
+      for (const missing of [join(root, "no-such-viewer"), empty]) {
+        await expect(
+          startServer({
+            config: cfg,
+            version: "0.0.0-test",
+            openControl: async () => {
+              opened++;
+              return {
+                read: store.read.bind(store),
+                write: store.write.bind(store),
+                close: async () => {},
+                onLost: () => {},
+              };
+            },
+            backend: tenants().backend as never,
+            now: () => NOW,
+            webFiles: missing,
+          }),
+        ).rejects.toMatchObject({ name: "WebFilesMissing", dir: missing });
+      }
+      // Refused before the control database was opened: nothing of it read or written.
+      expect(opened).toBe(0);
+    },
+    T,
+  );
+});
+
+describe("the web viewer on, its files there, its tables not made", () => {
+  it(
+    "the start is refused: run server init first",
+    async () => {
+      const store = tmp.track(
+        "a control database",
+        await testBackend().open({ kind: "pglite", dir: join(root, "notables") }, { create: true }),
+      );
+      await initControlPlane(store);
+      await initOAuthTables(store);
+      await initLocalAccounts(store);
+      const cfg = config({ web: { origin: VIEWER } });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      await expect(
+        startServer({
+          config: cfg,
+          version: "0.0.0-test",
+          openControl: async () => ({
+            read: store.read.bind(store),
+            write: store.write.bind(store),
+            close: async () => {},
+            onLost: () => {},
+          }),
+          backend: tenants().backend as never,
+          now: () => NOW,
+          webFiles: VIEWER_FILES,
+        }),
+      ).rejects.toMatchObject({
+        name: "ServerStartRefused",
+        set: "web",
+        reason: "not_initialized",
+      });
+    },
+    T,
+  );
+});
+
+describe("the web viewer off", () => {
+  it(
+    "neither /web/… nor the login entry is answered",
+    async () => {
+      const store = tmp.track(
+        "a control database",
+        await testBackend().open({ kind: "pglite", dir: join(root, "off") }, { create: true }),
+      );
+      await initControlPlane(store);
+      await initOAuthTables(store);
+      await initLocalAccounts(store);
+      // Its own Artifact address: the deployment's front end, the viewer off.
+      const cfg = config({ artifactUrl: "https://app.saveslot.example/a/{id}" });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const s = tmp.track(
+        "a server",
+        await startServer({
+          config: cfg,
+          version: "0.0.0-test",
+          openControl: async () => ({
+            read: store.read.bind(store),
+            write: store.write.bind(store),
+            close: async () => {},
+            onLost: () => {},
+          }),
+          backend: tenants().backend as never,
+          now: () => NOW,
+        }),
+      );
+      try {
+        // Off, as before: Host is not looked at, never 421, and /web/… is 404 on any host.
+        for (const host of [SERVICE_HOST, VIEWER_HOST, "elsewhere.example"]) {
+          expect((await send(s, { path: "/web/session", host })).status, host).toBe(404);
+          expect((await send(s, { path: "/health", host })).status, host).toBe(200);
+          expect((await send(s, { path: "/v1/slots", host })).status, host).toBe(401);
+        }
+        expect(
+          (await send(s, { path: `/oauth/web?code_challenge=${pkce().challenge}` })).status,
+        ).toBe(404);
+        // Two Host headers: not looked at either, as before.
+        expect(
+          await raw(
+            s,
+            `GET /health HTTP/1.1\r\nHost: ${SERVICE_HOST}\r\nHost: ${VIEWER_HOST}\r\nConnection: close\r\n\r\n`,
+          ),
+        ).toBe(200);
+        expect(
+          await raw(
+            s,
+            `GET /v1/slots HTTP/1.1\r\nHost: ${SERVICE_HOST}\r\nHost: ${VIEWER_HOST}\r\nConnection: close\r\n\r\n`,
+          ),
+        ).toBe(401);
+        // The Artifact address is one of the settings every process shares, the viewer off too.
+        const recorded = await store.read(
+          async (tx) =>
+            (
+              await tx.query<{ value: string }>(
+                "SELECT value FROM control_meta WHERE key = 'config_fingerprint'",
+              )
+            ).rows[0]?.value,
+        );
+        const items = (JSON.parse(recorded as string) as { items: Record<string, string> }).items;
+        const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+        expect([items["artifact_url"], items["web"]]).toEqual([
+          sha("https://app.saveslot.example/a/{id}"),
+          sha("off"),
+        ]);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+});
