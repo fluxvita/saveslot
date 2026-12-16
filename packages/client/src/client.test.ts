@@ -608,6 +608,20 @@ describe("artifacts", () => {
     expect(seen).toEqual([]);
   });
 
+  it("JsonText nested as deep as a body may hold it goes; one level deeper is refused, nothing sent (05-surfaces §13)", async () => {
+    // `levels` objects one in another: in the body, one level deeper than that.
+    const nested = (levels: number) => `${'{"a":'.repeat(levels - 1)}{}${"}".repeat(levels - 1)}`;
+    const s = await sent(() =>
+      client.artifacts.create({ slot: "health", spec: new JsonText(nested(63)) }),
+    );
+    expect(s.raw).toBe(`{"slot":"health","spec":${nested(63)}}`);
+    seen = [];
+    await expect(
+      client.artifacts.create({ slot: "health", spec: new JsonText(nested(64)) }),
+    ).rejects.toThrow(/nests deeper than 63 levels/);
+    expect(seen).toEqual([]);
+  });
+
   it("JsonText with a lone surrogate: refused, nothing sent (stored as written, or not at all)", async () => {
     seen = [];
     await expect(

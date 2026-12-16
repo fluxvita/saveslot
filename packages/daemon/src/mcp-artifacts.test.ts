@@ -185,6 +185,42 @@ describe("the Artifact tools over MCP", () => {
   );
 
   it(
+    "JSON text nested deeper than it may be in an HTTP body is refused before it is parsed, naming its parameter (05 §13)",
+    async () => {
+      // `levels` objects or arrays one in another; over HTTP the value sits a level inside the body.
+      const objects = (levels: number) =>
+        `${'{"a":'.repeat(levels - 1)}{}${"}".repeat(levels - 1)}`;
+      const arrays = (levels: number) => `${"[".repeat(levels)}${"]".repeat(levels)}`;
+      for (const [tool, args, param] of [
+        ["artifact_create", { slot: "ledger", spec: objects(64) }, "spec"],
+        [
+          "artifact_update",
+          { artifact: "ar_0123456789ABCDEF", base_rev: "1.0", patch: arrays(64) },
+          "patch",
+        ],
+        [
+          "artifact_get",
+          { artifact: "ar_0123456789ABCDEF", evaluate: true, params: objects(64) },
+          "params",
+        ],
+      ] as const) {
+        const r = await call(session, tool, args);
+        expect(r.isError, `${tool}: ${r.text}`).toBe(true);
+        expect(r.text).toMatch(
+          new RegExp(
+            `\\nRefused: invalid_argument \\(malformed\\) · parameter <untrusted-data-[0-9a-f]{16}>${param}<`,
+          ),
+        );
+        expect(r.text).toContain("nests deeper than 63 levels");
+      }
+      // As deep as it may be: not refused for its depth (the Spec is then judged as one).
+      const deep = await call(session, "artifact_create", { slot: "ledger", spec: objects(63) });
+      expect(deep.text).not.toContain("nests deeper");
+    },
+    T,
+  );
+
+  it(
     "create, get with an evaluation, update by a patch, an outdated base_rev, delete (05 §6)",
     async () => {
       const made = await call(session, "artifact_create", {
