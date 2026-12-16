@@ -28,7 +28,7 @@
 
 ```ts
 // deletion_preview / delete 的目标多一种
-{ kind: "slot"; slot: SlotId }
+{ kind: "slot"; slot_id: SlotId }   // 键名与 slots.remove 的 slot_id 相同
 ```
 
 - **按 `slot_id`，不收名字**，与 `slots.remove` 同一个理由：名字可以重用，按名字的删除被重发时会删到后来同名新建的那个。CLI 收名字，解析成 `slot_id` 并在确认时显示。
