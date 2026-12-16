@@ -838,12 +838,19 @@ function keptUnits(
 }
 
 /**
- * Whether some write or revoke in `log` was made while a deletion was pending (confirmed, and not
- * yet cancelled or carried out): condition ② of keeping a candidate superseded needs one, so a
- * cancellation that keeps something without it is a defect, not the lasting trace the comparison
- * leaves out. Read from the log alone, not from the evaluator's record.
+ * A write a cancellation in `log` after operation `after` kept superseded without the cause
+ * 03-deletion «Cancelling a deletion and the grace period» gives it (condition ②): no write or
+ * revoke before that cancellation, made while a confirmed deletion was pending (not yet cancelled
+ * or carried out), that writes one of the kept write's fields with a value other than its own (a
+ * revoke changes every field). Described for the assertion; undefined when every keep has its
+ * cause. Which writes were kept is the evaluator's record, the claim under test; everything the
+ * cause is read from is the log.
  */
-function writtenWhilePending(log: readonly LogEntry[]): boolean {
+function keptWithoutCause(
+  schema: TableSchema,
+  log: readonly LogEntry[],
+  after: number,
+): string | undefined {
   const windows: { from: number; to: number }[] = [];
   for (const e of log) {
     if (e.kind !== "deletion") continue;
@@ -852,11 +859,31 @@ function writtenWhilePending(log: readonly LogEntry[]): boolean {
     );
     windows.push({ from: e.op, to: end?.op ?? Number.POSITIVE_INFINITY });
   }
-  return log.some(
-    (e) =>
-      (e.kind === "write" || e.kind === "revoke") &&
-      windows.some((w) => w.from < e.op && e.op < w.to),
-  );
+  const pendingAt = (op: number) => windows.some((w) => w.from < op && op < w.to);
+  for (const step of evaluateLog(schema, log).steps) {
+    if (step.entry.kind !== "cancel" || step.entry.op <= after) continue;
+    const at = step.entry.op;
+    for (const event of step.keptSuperseded ?? []) {
+      const kept = log.find((e): e is WriteOp => e.kind === "write" && e.event === event);
+      if (kept === undefined) return `#${event} kept at ${at}: not a write`;
+      const fields = Object.entries(kept.fields) as [FieldId, { value: string }][];
+      const caused = log.some(
+        (y) =>
+          y.op < at &&
+          pendingAt(y.op) &&
+          (y.kind === "revoke" ||
+            (y.kind === "write" &&
+              y !== kept &&
+              fields.some(([f, x]) => {
+                const v = (y.fields as Record<string, { value: string } | undefined>)[f];
+                return v !== undefined && v.value !== x.value;
+              }))),
+      );
+      if (!caused)
+        return `#${event} kept superseded at ${at} with no write changing its fields while a deletion was pending`;
+    }
+  }
+  return undefined;
 }
 
 /** `stateWithoutIndices` of `ev` without the conflict units `units`: their values, items and records. */
@@ -1297,8 +1324,7 @@ describe.each(both)("%s table", (_, schema, state) => {
               units: keptUnits(schema, [...log, ...ds], after),
             }));
             for (const r of runs)
-              if (r.units === "all" || r.units.size > 0)
-                expect(writtenWhilePending([...log, ...r.ds])).toBe(true);
+              expect(keptWithoutCause(schema, [...log, ...r.ds], after)).toBeUndefined();
             const compared = runs.filter((r) => r.units !== "all");
             counts.cancelKeeps += runs.length - compared.length;
             const final = (ds: readonly LogEntry[]) => evaluateLog(schema, [...log, ...ds]).final;
@@ -1410,8 +1436,28 @@ describe.each(both)("%s table", (_, schema, state) => {
         { kind: "deletion", op: 94, id: "pi_0", sources: ["S1", "S5"] },
       ];
       expect(of21(redo)).toEqual({ kept: [21], item: ["candidate closed"] });
-      // So the property leaves such a redo order out of the comparison.
-      expect(cancelKeeps(schema, [...log, ...redo], "pi_r0")).toBe(true);
+      // The property's comparison on it: the redo order keeps #21's candidate on f3, with its cause
+      // (#61 writes f3 another value while pi_50 is pending), and agrees with deleting once
+      // outside f3.
+      const once: LogEntry[] = [
+        { kind: "deletion", op: 91, id: "pi_0", sources: ["S1", "S5"] },
+        { kind: "deletion", op: 92, id: "pi_1", sources: ["S3"] },
+      ];
+      expect(keptUnits(schema, [...log, ...redo], 90)).toEqual(new Set(["f3"]));
+      expect(keptWithoutCause(schema, [...log, ...redo], 90)).toBeUndefined();
+      const final = (l: LogEntry[]) => evaluateLog(schema, l).final;
+      const f3 = new Set(["f3"]);
+      expect(stateOutside(final([...log, ...redo]), f3)).toEqual(
+        stateOutside(final([...log, ...once]), f3),
+      );
+      // Without #61, nothing changes f3 to another value while a deletion is pending (#81 writes the
+      // candidate's own 3): the cancellation keeps nothing, and the two orders agree in full.
+      const without61 = log.filter((e) => e.op !== 60);
+      expect(keptUnits(schema, [...without61, ...redo], 90)).toEqual(new Set());
+      expect(keptWithoutCause(schema, [...without61, ...redo], 90)).toBeUndefined();
+      expect(stateWithoutIndices(final([...without61, ...redo]))).toEqual(
+        stateWithoutIndices(final([...without61, ...once])),
+      );
     },
   );
 
@@ -1543,7 +1589,7 @@ describe.each(both)("%s table", (_, schema, state) => {
             const runs = orders.map((ds) => {
               const l = [...log, ...ds, ...tail];
               const units = keptUnits(schema, l, last);
-              if (units === "all" || units.size > 0) expect(writtenWhilePending(l)).toBe(true);
+              expect(keptWithoutCause(schema, l, last)).toBeUndefined();
               return { final: evaluateLog(schema, l).final, units };
             });
             if (segmentStats.merged > mergedBefore) merges.hit();
