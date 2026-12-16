@@ -808,6 +808,76 @@ const counts = {
  * Whether the cancellation of deletion `id` in `log` keeps a write in effect or an item superseded
  * (03-deletion «撤回与宽限期»): then it leaves a trace by the spec.
  */
+/**
+ * The conflict units on which the cancellations in `log` after operation `after` keep a write in effect or a candidate
+ * superseded (03-deletion «Cancelling a deletion and the grace period»: that trace is lasting, and
+ * "the result depends only on the deleted set" does not hold there). The kept items' targets
+ * widened to their field groups; a superseded write's every target, as the evaluator keeps it
+ * by write. `"all"` when one of them is existence or a required field: where the row is there
+ * depends on it, and the whole state with it.
+ */
+function keptUnits(
+  schema: TableSchema,
+  log: readonly LogEntry[],
+  after: number,
+): Set<string> | "all" {
+  const run = evaluateLog(schema, log);
+  const targets = new Set<string>();
+  for (const x of run.steps) {
+    if (x.entry.kind !== "cancel" || x.entry.op <= after) continue;
+    for (const k of x.keptEffective ?? []) targets.add(k.target);
+    for (const e of x.keptSuperseded ?? [])
+      for (const i of run.final.items) if (i.event === e) targets.add(i.target);
+  }
+  const units = new Set<string>();
+  for (const t of targets) {
+    if (t === "existence" || schema.required.includes(t as FieldId)) return "all";
+    for (const f of schema.groups?.find((g) => g.includes(t as FieldId)) ?? [t]) units.add(f);
+  }
+  return units;
+}
+
+/**
+ * Whether some write or revoke in `log` was made while a deletion was pending (confirmed, and not
+ * yet cancelled or carried out): condition ② of keeping a candidate superseded needs one, so a
+ * cancellation that keeps something without it is a defect, not the lasting trace the comparison
+ * leaves out. Read from the log alone, not from the evaluator's record.
+ */
+function writtenWhilePending(log: readonly LogEntry[]): boolean {
+  const windows: { from: number; to: number }[] = [];
+  for (const e of log) {
+    if (e.kind !== "deletion") continue;
+    const end = log.find(
+      (x) => (x.kind === "cancel" || x.kind === "execute") && x.id === e.id && x.op > e.op,
+    );
+    windows.push({ from: e.op, to: end?.op ?? Number.POSITIVE_INFINITY });
+  }
+  return log.some(
+    (e) =>
+      (e.kind === "write" || e.kind === "revoke") &&
+      windows.some((w) => w.from < e.op && e.op < w.to),
+  );
+}
+
+/** `stateWithoutIndices` of `ev` without the conflict units `units`: their values, items and records. */
+function stateOutside(ev: Evaluation, units: ReadonlySet<string>): unknown {
+  const st = stateWithoutIndices(ev) as {
+    fields: Record<string, unknown>;
+    items: { target: string }[];
+    reverts: { record: { target: string }[] }[];
+  };
+  if (units.size === 0) return st;
+  return {
+    ...st,
+    fields: Object.fromEntries(Object.entries(st.fields).filter(([f]) => !units.has(f))),
+    items: st.items.filter((x) => !units.has(x.target)),
+    reverts: st.reverts.map((r) => ({
+      ...r,
+      record: r.record.filter((x) => !units.has(x.target)),
+    })),
+  };
+}
+
 function cancelKeeps(schema: TableSchema, log: readonly LogEntry[], id: string): boolean {
   return evaluateLog(schema, log).steps.some(
     (x) =>
@@ -1219,27 +1289,35 @@ describe.each(both)("%s table", (_, schema, state) => {
             if (sets.redo) counts.redo++;
             // A redo order whose cancellation keeps a write in effect or a candidate superseded
             // leaves that trace, lasting (03-deletion «Cancelling a deletion and the grace
-            // period»): "the result depends only on the deleted set" does not hold for it.
-            const orders = d.orders.filter((ds) => {
-              const c = ds.find((e) => e.kind === "cancel");
-              if (c === undefined || !cancelKeeps(schema, [...log, ...ds], c.id)) return true;
-              counts.cancelKeeps++;
-              return false;
-            });
-            const [x, ...rest] = orders.map((ds) =>
-              stateWithoutIndices(evaluateLog(schema, [...log, ...ds]).final),
-            );
+            // period»): it is compared outside the kept items' conflict units (every order with
+            // the first, which has no cancellation); where they reach existence, not at all.
+            const after = Math.max(...log.map((o) => o.op));
+            const runs = d.orders.map((ds) => ({
+              ds,
+              units: keptUnits(schema, [...log, ...ds], after),
+            }));
+            for (const r of runs)
+              if (r.units === "all" || r.units.size > 0)
+                expect(writtenWhilePending([...log, ...r.ds])).toBe(true);
+            const compared = runs.filter((r) => r.units !== "all");
+            counts.cancelKeeps += runs.length - compared.length;
+            const final = (ds: readonly LogEntry[]) => evaluateLog(schema, [...log, ...ds]).final;
+            const first = final(d.orders[0] as LogEntry[]);
+            for (const r of compared.slice(1)) {
+              const units = r.units as Set<string>;
+              expect(stateOutside(final(r.ds), units)).toEqual(stateOutside(first, units));
+            }
             if (segmentStats.merged > mergedBefore) merges.hit();
             counts.mergePath += segmentStats.merged - mergedBefore;
-            for (const y of rest) expect(y).toEqual(x);
             // Carrying the deletions out as they come (03-deletion «到期物理删除»: the state
             // does not change; a later deletion's replay reads what is left) gives the same
             // values; indices may differ (09 §5.7: they follow the blocks left readable).
-            for (const ds of orders) {
+            for (const { ds, units } of compared) {
               const run = evaluateLog(schema, [...log, ...withExecutions(ds)]);
               if (run.steps.some((st) => st.entry.kind === "execute" && !st.refused))
                 counts.executedOrders++;
-              expect(stateWithoutIndices(run.final)).toEqual(x);
+              const u = units as Set<string>;
+              expect(stateOutside(run.final, u)).toEqual(stateOutside(first, u));
             }
           }),
         ),
@@ -1460,12 +1538,27 @@ describe.each(both)("%s table", (_, schema, state) => {
                 e.kind === "write" || e.kind === "revoke" ? { ...e, seen: e.op - 1 } : e,
               );
             if (tail.some((e) => e.kind === "undo" || e.kind === "resolve")) counts.furtherOps++;
-            const [x, ...rest] = orders.map((ds) =>
-              stateWithoutIndices(evaluateLog(schema, [...log, ...ds, ...tail]).final),
-            );
+            // As in the property above: a redo order whose cancellation keeps something is
+            // compared outside the kept items' conflict units, or not at all.
+            const runs = orders.map((ds) => {
+              const l = [...log, ...ds, ...tail];
+              const units = keptUnits(schema, l, last);
+              if (units === "all" || units.size > 0) expect(writtenWhilePending(l)).toBe(true);
+              return { final: evaluateLog(schema, l).final, units };
+            });
             if (segmentStats.merged > mergedBefore) merges.hit();
             counts.mergePath += segmentStats.merged - mergedBefore;
-            for (const y of rest) expect(y).toEqual(x);
+            const [x, ...rest] = runs;
+            for (const y of rest) {
+              if (y.units === "all") {
+                counts.cancelKeeps++;
+                continue;
+              }
+              const units = y.units;
+              expect(stateOutside(y.final, units)).toEqual(
+                stateOutside((x as typeof y).final, units),
+              );
+            }
           }),
         ),
       ),
