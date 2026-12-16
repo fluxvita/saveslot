@@ -401,7 +401,7 @@ describe("HTTP's own", () => {
     expect([again.status, JSON.parse(again.body)["replayed"]]).toEqual([200, true]);
   });
 
-  it("a connection with saveslot.artifact is issued (09 §5.3; ISSUABLE_SCOPES): with the scopes asked for", async () => {
+  it("a connection with saveslot.artifact is issued (09 §5.3): with the scopes asked for", async () => {
     for (const scopes of [
       ["saveslot.read", "saveslot.artifact"],
       ["saveslot.read", "saveslot.write", "saveslot.artifact"],

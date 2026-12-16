@@ -340,13 +340,6 @@ export const SCOPES = [
 ] as const;
 export type Scope = (typeof SCOPES)[number];
 
-/**
- * The scopes a connection is issued with in this version: every one. `saveslot.artifact` is issued
- * now that the operations it grants are served (the MCP Artifact tools, 05-surfaces §1); a
- * connection holding it is written at event format version 3 (09-event-format §5.3 «Versions»).
- */
-export const ISSUABLE_SCOPES: readonly Scope[] = SCOPES;
-
 /** Schema change codes (`schema.compiled` `changes[].change`). Contract `SchemaChangeCode` without `reextract`. */
 export const SCHEMA_CHANGE_CODES = [
   "create_slot",

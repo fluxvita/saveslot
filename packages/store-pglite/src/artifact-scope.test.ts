@@ -1,7 +1,5 @@
-// A connection with the scope `saveslot.artifact` (09-event-format §5.3 «Versions», §1.7). This
-// version does not issue it (`ISSUABLE_SCOPES`): the events are written here as a later version
-// will write them, through the kernel's option for tests. Its
-// registration is written at `v` = 2 and a change of its range at `v` = 3, both of event format
+// A connection with the scope `saveslot.artifact` (09-event-format §5.3 «Versions», §1.7), issued
+// as any other scope is. Its registration is written at `v` = 2 and a change of its range at `v` = 3, both of event format
 // version 3, so an export holding one says `event_format` 3; a connection without it is written as
 // before, and its export says what it said. The log replays either way. Fictional data.
 
@@ -108,7 +106,7 @@ beforeAll(async () => {
 
 describe("a connection with saveslot.artifact", () => {
   it(
-    "is issued in this version (ISSUABLE_SCOPES is every scope): registered at v = 2, the export at event format 3",
+    "is issued as any scope is: registered at v = 2, the export at event format 3",
     async () => {
       const { s } = await made();
       try {

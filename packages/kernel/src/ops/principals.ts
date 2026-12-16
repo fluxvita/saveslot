@@ -15,7 +15,6 @@
 
 import {
   type ConnectionId,
-  ISSUABLE_SCOPES,
   isId,
   type JsonValue,
   type PrincipalId,
@@ -170,15 +169,12 @@ const ctxBlock = (ctx: OpsContext): JsonValue => ({
   ruleset_version: RULESET_VERSION,
 });
 
-function scopesOf(
-  given: readonly Scope[] | undefined,
-  issuable: readonly Scope[] = ISSUABLE_SCOPES,
-): Scope[] {
+function scopesOf(given: readonly Scope[] | undefined): Scope[] {
   const scopes = given ?? DEFAULT_SCOPES;
   for (const s of scopes) {
-    // A scope the event format knows but this version does not issue is refused as unknown
-    // (`ISSUABLE_SCOPES`): no connection gets it before its operations are there.
-    if (!(issuable as readonly string[]).includes(s)) {
+    // One the event format does not know is refused as any value of no enum's (09 §5.3); a
+    // connection holding `saveslot.artifact` is written at event format version 3.
+    if (!(SCOPES as readonly string[]).includes(s)) {
       throw new OpsError("invalid_argument", `unknown scope ${s}`, {
         reason: "malformed",
         param: "scopes",
@@ -227,18 +223,13 @@ export async function issueConnection(
   store: TenantStore,
   ctx: OpsContext,
   params: IssueConnectionParams,
-  /**
-   * For tests only: the scopes issued in place of `ISSUABLE_SCOPES`, so that the events of a scope
-   * this version knows but does not issue can be written as a later version will write them.
-   */
-  testing?: { readonly issuable?: readonly Scope[] },
 ): Promise<ConnectionRecord> {
   if ((params.via === "oauth") !== (params.client !== undefined)) {
     throw new OpsError("internal", "client is given exactly when via is oauth");
   }
   return store.write(async (tx) => {
     const actor = await begin(tx, ctx);
-    const scopes = scopesOf(params.scopes, testing?.issuable);
+    const scopes = scopesOf(params.scopes);
     const slots = await slotsOf(tx, ctx, params.slots);
     if (await nameTaken(tx, params.name)) throw duplicateName();
     const id = params.id ?? newConnectionId();
