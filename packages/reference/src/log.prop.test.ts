@@ -869,7 +869,7 @@ function keptWithoutCause(
       // Its targets as the evaluator holds its items; a revoke's is existence. On existence any
       // field's write and any revoke change what the item involves; on a field, a write of that
       // field with another value (a kept revoke has none), or a revoke.
-      const targets = new Set(
+      const targets = new Set<string>(
         run.final.items.filter((x) => x.event === event).map((x) => x.target),
       );
       if (kept.kind === "revoke") targets.add("existence");
