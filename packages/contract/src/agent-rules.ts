@@ -123,16 +123,30 @@ export function commandOf(tool: ToolName): string {
   return `saveslot ${group} ${action.join("-")}`;
 }
 
-/** A reference to a tool: its name, and what it does in the user's words. */
+/**
+ * A reference to a tool: its name, and what it does in the user's words. The rules give the words
+ * on every reference (agent-rules.test.ts checks it); the tool descriptions, never written in the
+ * user's voice, give none.
+ */
 export interface ToolRef {
   readonly tool: ToolName;
-  readonly words: string;
+  readonly words?: string;
+}
+
+/**
+ * Text written one way for the tool names and another for the commands, where a tool and its
+ * command take their arguments differently (a parameter's name and the command line's option).
+ * Only in a few tool descriptions (tool-descriptions.test.ts holds which).
+ */
+export interface VoiceText {
+  readonly names: string;
+  readonly commands: string;
 }
 
 const ref = (tool: ToolName, words: string): ToolRef => ({ tool, words });
 
 /** Text that may hold references to tools: its parts, joined as they are. */
-export type Words = string | readonly (string | ToolRef)[];
+export type Words = string | readonly (string | ToolRef | VoiceText)[];
 
 /** A later phase of 07-scope-v1, in which what a `later` piece speaks of is open. */
 export type Phase = "P2" | "P3" | "P4";
@@ -194,14 +208,28 @@ export type Lang = "en" | "zh-CN";
 
 /** A reference written in a voice. */
 export function refText(r: ToolRef, voice: Voice = "names"): string {
-  return voice === "names" ? r.tool : voice === "commands" ? commandOf(r.tool) : r.words;
+  return voice === "names"
+    ? r.tool
+    : voice === "commands"
+      ? commandOf(r.tool)
+      : (r.words ?? r.tool);
 }
 
 /** Words written in a voice. */
 export function wordsText(w: Words, voice: Voice = "names"): string {
   return typeof w === "string"
     ? w
-    : w.map((x) => (typeof x === "string" ? x : refText(x, voice))).join("");
+    : w
+        .map((x) =>
+          typeof x === "string"
+            ? x
+            : "names" in x
+              ? voice === "commands"
+                ? x.commands
+                : x.names
+              : refText(x, voice),
+        )
+        .join("");
 }
 
 /** The words of a piece. */
@@ -239,7 +267,9 @@ export function compose(text: Text, tools: ReadonlySet<ToolName>, o: ComposeFor 
 export function refsOf(text: Text): ToolRef[] {
   return text.flatMap((p) => {
     const w = wordsOf(p);
-    return typeof w === "string" ? [] : w.filter((x): x is ToolRef => typeof x !== "string");
+    return typeof w === "string"
+      ? []
+      : w.filter((x): x is ToolRef => typeof x !== "string" && "tool" in x);
   });
 }
 

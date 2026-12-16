@@ -1,15 +1,17 @@
 // The result budget's number (docs/zh-CN/spec/05-surfaces.md §3 «结果预算»), apart from how it is
 // applied (budget.ts), so that the tool descriptions and the result text can say it.
 
+import { RESULT_BUDGET, RESULT_BUDGET_TEXT } from "@fluxvita/saveslot-contract";
+
 /**
  * The budget of a result's text, in UTF-8 bytes (05 §3): bytes bound a host's tokens for every
  * script, where characters do not (a mostly Chinese text takes about twice the tokens per
  * character of an English one).
  */
-export const BUDGET = 36_000;
+export const BUDGET = RESULT_BUDGET;
 
 /** The budget as the texts write it: `36,000`. */
-export const BUDGET_TEXT = BUDGET.toLocaleString("en-US");
+export const BUDGET_TEXT = RESULT_BUDGET_TEXT;
 
 /**
  * The receipts the budget shortened (05 §3): the receipt's own `omitted` cannot say it where the
