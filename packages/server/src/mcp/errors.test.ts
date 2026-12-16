@@ -144,6 +144,25 @@ describe("refusals as text: what the samples do not show", () => {
     );
   });
 
+  it("binary_payload: a field's value and evidence each told what to do with the file", () => {
+    const x = text({
+      code: "validation_failed",
+      reason: "write",
+      details: [
+        { path: "evidence/0/text", code: "binary_payload" },
+        { op: 0, table: "ledger.expenses", field: "note", code: "binary_payload" },
+      ],
+    });
+    expect(x).toContain("  evidence/0/text: binary_payload");
+    expect(x).toContain(
+      "    a file encoded as base64 is not kept as evidence text: quote only the part of what was said that the record rests on, and give the file itself as a file_ref segment (name, mime, size, sha256, and an excerpt)",
+    );
+    expect(x).toContain("  op 0 ledger.expenses note: binary_payload");
+    expect(x).toContain(
+      "    a text field holds text people read, not a file encoded as base64: give the file as a file_ref evidence segment, and write in the field what is read from it",
+    );
+  });
+
   it("ref_not_found and ref_wrong_table: where, and what it means (the write's detail shape)", () => {
     const x = text({
       code: "validation_failed",
