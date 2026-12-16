@@ -2382,6 +2382,7 @@ type ValidationDetailCode =
   | "type_mismatch" | "unit_missing" | "unit_unknown" | "unit_dimension" | "out_of_range"
   | "enum_value" | "required_missing" | "required_in_gap" | "ref_not_found" | "ref_wrong_table"
   | "malformed"                     // 十进制原文不符合 JSON 数字语法（04-contract 第 1 节「值的编码」）
+  | "binary_payload"                // text 字段的值或证据段（path 指到它）是 base64 编码的文件（04-contract 第 1 节、第 3 节）
   | "empty_row"                     // 事件类表或无时间表上的 insert 没有给任何字段非空的值：清空不能单独撑起一行，这一行不会存在（带 op 与 table）
   // schema 编译
   | "reserved_name" | "duplicate_name" | "description_missing" | "unknown_type"

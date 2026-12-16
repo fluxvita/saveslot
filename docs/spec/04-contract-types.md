@@ -2380,6 +2380,7 @@ type ValidationDetailCode =
   | "type_mismatch" | "unit_missing" | "unit_unknown" | "unit_dimension" | "out_of_range"
   | "enum_value" | "required_missing" | "required_in_gap" | "ref_not_found" | "ref_wrong_table"
   | "malformed"                     // the decimal original text does not conform to JSON number syntax (04-contract section 1 "The encoding of values")
+  | "binary_payload"                // a text field's value or an evidence segment (path at it) is a file encoded as base64 (04-contract sections 1 and 3)
   | "empty_row"                     // an insert on an event table or a timeless table gave no field a non-empty value: a clearing cannot hold up a row by itself, and this row will not exist (carries op and table)
   // schema compilation
   | "reserved_name" | "duplicate_name" | "description_missing" | "unknown_type"
