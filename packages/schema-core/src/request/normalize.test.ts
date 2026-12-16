@@ -173,6 +173,30 @@ describe("an accepted request", () => {
     expect(o.fields).toEqual({ f2: { value: "5", raw: "5" } });
   });
 
+  it("a key that locates the row is not checked for a file encoded as base64; a value written is", () => {
+    // A row stored with such a key before this check must still be found by it; the check is the
+    // values an op writes (`set`).
+    const key = `data:image/png;base64,${"QUJD".repeat(1100)}`;
+    const o = onlyOp(
+      normalize(
+        op({ intent: "update", table: "accounts", entity_key: { NAME: key }, set: { limit: 5 } }),
+      ),
+    );
+    expect(o.target).toEqual({ kind: "entity_key", key: { f1: { value: key, raw: key } } });
+    expect(
+      details(
+        normalize(
+          op({
+            intent: "update",
+            table: "accounts",
+            entity_key: { NAME: "Cash" },
+            set: { name: key },
+          }),
+        ),
+      ),
+    ).toEqual([{ op: 0, table: "ledger.accounts", field: "name", code: "binary_payload" }]);
+  });
+
   it("clearing an optional field is a null value", () => {
     expect(
       fieldsOf(

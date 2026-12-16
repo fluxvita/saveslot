@@ -673,6 +673,8 @@ function normalize(input: NormalizeWriteInput): NormalizeWriteResult {
       v: unknown,
       at?: { readonly table: string; readonly path: string },
       named?: ReadonlySet<string>,
+      /** A value the op writes (`set`), not a key that locates its row or a premise's. */
+      written = false,
     ): NormalizedField | undefined => {
       const where = at === undefined ? {} : { table: at.table, path: at.path };
       if (v === null) {
@@ -683,9 +685,10 @@ function normalize(input: NormalizeWriteInput): NormalizeWriteResult {
         return { value: null, raw: null };
       }
       // A file encoded as base64 in a text value written (./binary.ts): here, on the write path only
-      // (normalizeValue also reads linked rows, filters, keys and constants), and before the
-      // length, so that one too long is told what it is, not only that it is long.
-      if (f.type === "text" && typeof v === "string" && binaryPayload(v)) {
+      // (normalizeValue also reads linked rows, filters, keys and constants), for values the op
+      // writes only (a key that locates a row was stored before and must still find it), and before
+      // the length, so that one too long is told what it is, not only that it is long.
+      if (written && f.type === "text" && typeof v === "string" && binaryPayload(v)) {
         details.push({ op: p.index, field: f.name, code: "binary_payload", ...where });
         return undefined;
       }
@@ -729,7 +732,7 @@ function normalize(input: NormalizeWriteInput): NormalizeWriteResult {
     if (p.set !== undefined) {
       fields = {};
       for (const [f, , v] of p.set) {
-        const n = value(f, v, undefined, before);
+        const n = value(f, v, undefined, before, true);
         if (n !== undefined) fields[f.id] = n;
       }
       if (p.intent === "insert") {
