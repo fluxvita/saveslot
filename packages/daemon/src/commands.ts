@@ -473,6 +473,8 @@ export function failedStart(h: HealthBody): { readonly text: string; readonly co
       return { text: TEXTS.startFormatTooOld, code: 5 };
     case "format_too_new":
       return { text: TEXTS.startFormatTooNew, code: 5 };
+    case "anchor_too_new":
+      return { text: TEXTS.startAnchorTooNew, code: 5 };
     case "upgrade_failed":
       return {
         text:

@@ -117,6 +117,9 @@ export interface Anchor {
  *   another ID.
  * - `import_refused`: `beginImport` on an anchor that is not empty.
  * - `corrupt`: the stored anchor cannot be read (implementation).
+ * - `too_new`: the stored anchor holds a deletion entry a newer release wrote, of a kind or with a
+ *   key this version does not know: the tenant is refused as newer, as a store of a newer format
+ *   is (02-architecture §8), never read without the entry.
  * - `conflict`: another writer changed the stored anchor (implementation).
  */
 export type AnchorStoreErrorCode =
@@ -124,6 +127,7 @@ export type AnchorStoreErrorCode =
   | "not_in_progress"
   | "import_refused"
   | "corrupt"
+  | "too_new"
   | "conflict";
 
 export class AnchorStoreError extends Error {

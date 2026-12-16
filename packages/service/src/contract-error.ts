@@ -11,6 +11,7 @@
 import { randomBytes } from "node:crypto";
 import { ERROR_CODES, type ErrorCode, type ErrorReason } from "@fluxvita/saveslot-contract";
 import {
+  AnchorStoreError,
   type KERNEL_OUTER_ERROR_REASONS,
   LinkedResolutionMalformed,
   ReadNotRecorded,
@@ -149,6 +150,9 @@ export function lostConnectionOf(e: unknown): "connection_lost" | "commit_unknow
  */
 export function storageRefusal(e: unknown): "format_too_new" | "tenant_sealed" | undefined {
   const code = (e as { code?: unknown } | null | undefined)?.code;
+  // The anchor holding a deletion entry a newer release wrote (02-architecture §8): refused as a
+  // store of a newer format is, by this older process.
+  if (e instanceof AnchorStoreError && code === "too_new") return "format_too_new";
   if (e instanceof Error && (code === "format_too_new" || code === "tenant_sealed")) return code;
   if (e instanceof ReadNotRecorded) {
     const cause = e.cause;

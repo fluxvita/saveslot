@@ -60,6 +60,7 @@ import {
   entryProblem,
   isCount,
   isName,
+  newerEntry,
   principalEntryProblem,
 } from "./anchor-check.ts";
 
@@ -174,6 +175,13 @@ class FileAnchorStore implements AnchorStore {
       // Format 1 has no connection state; a format 1 anchor that has the key is not format 1.
       if (upgrade && a !== null && typeof a === "object" && Object.hasOwn(a, "principals")) {
         throw corrupt("a tenant's anchor: an unknown key");
+      }
+      const newer = newerEntry(a);
+      if (newer !== undefined) {
+        throw new AnchorStoreError(
+          "too_new",
+          `anchor file ${this.#path}: a tenant's anchor: deletions${newer}: written by a newer saveslot`,
+        );
       }
       const p = anchorProblem(
         upgrade && a !== null && typeof a === "object" ? { ...a, principals: [] } : a,

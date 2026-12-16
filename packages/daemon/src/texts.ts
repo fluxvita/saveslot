@@ -141,6 +141,9 @@ export const TEXTS = {
     "error: the saveslot service did not start (format_too_old): the store was made by a development version of saveslot, in a storage format this one does not open and does not migrate. Initialize a new home with this version.",
   startFormatTooNew:
     "error: the saveslot service did not start (format_too_new): the store was made by a newer saveslot. Upgrade saveslot to open it.",
+  /** A deletion register entry a newer release wrote (02-architecture §8): nothing changed. */
+  startAnchorTooNew:
+    "error: the saveslot service did not start (anchor_too_new): the deletion register holds an entry a newer saveslot wrote. Upgrade saveslot to open it.",
   /** The store's format upgraded at the start (02-architecture §8): each step, as it begins. */
   startUpgrading: (from: number, to: number, step: string | undefined) =>
     `Upgrading the store from storage format ${from} to ${to}${step !== undefined ? ` (step ${step})` : ""}; waiting for it to finish, however long it takes.`,
