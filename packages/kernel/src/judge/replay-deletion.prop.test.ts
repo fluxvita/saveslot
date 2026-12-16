@@ -20,7 +20,7 @@ import { evaluateLog, type LogEntry, type Op, timeline } from "@fluxvita/saveslo
 import { EVENT, Hits, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
-import { canonical, type IntervalSet } from "../time/index.ts";
+import { canonical, type IntervalSet, isNothing, meet, minus } from "../time/index.ts";
 import { JudgeError } from "./errors.ts";
 import { advance, openItems } from "./fates.fixture.ts";
 import { type ItemsGiven, type ItemsResult, itemsByRecords, pendingIn } from "./fates.ts";
@@ -1196,12 +1196,20 @@ function itemsHold(
       const a = pendingIn(after, rec.event, x.target);
       const cur = given.items.get(given.of.get(key) ?? "");
       const open = cur?.standing.kind === "open";
-      // Closed before for another reason than a deletion (a later write that read it): no
-      // person's decision, so it may be put in effect, listed with its item closed already.
-      const closedOther =
-        cur?.standing.kind === "superseded" &&
-        cur.standing.reason !== "deleted" &&
-        cur.standing.reason !== "deletion_cancelled";
+      // Closed before for another reason than a deletion's (a later write that read it, a
+      // cancellation): no person's decision, so the replay judges it again; listed as put in
+      // effect, its item closed already, exactly when it is in effect after.
+      const closedOther = cur?.standing.kind === "superseded" && cur.standing.reason !== "deleted";
+      // In effect after (not reverted) where it was a candidate or awaiting before.
+      const mine = (st: RowState, statuses: string[]) =>
+        st.items.filter(
+          (y) => y.event === rec.event && y.target === x.target && statuses.includes(y.status),
+        );
+      const inEffectAfter = mine(after, ["applied", "corroborated"]).some((y) =>
+        mine(before, ["candidate", "awaiting"]).some(
+          (z) => !isNothing(meet(minus(y.valid, after.registeredSet(y, EVERYTHING)), z.valid)),
+        ),
+      );
       const f = r.fates.get(key);
       // Leaving an open item: only from one it was pending in; into an item: only when pending
       // after; with no fate and pending after in an open item, it was pending in it before.
@@ -1212,9 +1220,12 @@ function itemsHold(
           : b !== undefined && open
             ? ["removed", "now_effective", "closed_by_revert", ...returned]
             : b !== undefined && closedOther
-              ? ["now_effective", "none", ...returned]
+              ? [inEffectAfter ? "now_effective" : "none", ...returned]
               : ["none", ...returned];
       const fate = f?.kind ?? "none";
+      if (fate === "now_effective" && f?.kind === "now_effective" && f.closedAlready === true)
+        itemCover["now_effective closed already"] =
+          (itemCover["now_effective closed already"] ?? 0) + 1;
       // Put in effect from an item closed before: said so, and only then.
       if (fate === "now_effective")
         expect({
@@ -2283,6 +2294,10 @@ describe("the item layer's coverage", () => {
     expect(Object.fromEntries(need.map((k) => [k, (itemCover[k] ?? 0) > 0]))).toEqual(
       Object.fromEntries(need.map((k) => [k, true])),
     );
+    // Put in effect from an item closed before (judge/fates.ts `closedAlready`): reached often
+    // enough that a fate left out would be met (about 700 a run).
+    console.log("closed already", itemCover["now_effective closed already"] ?? 0);
+    expect(itemCover["now_effective closed already"] ?? 0).toBeGreaterThanOrEqual(200);
   });
 
   it("the samples gave cancellations with a write in the grace period, some keeping in effect", () => {
