@@ -3,7 +3,13 @@
 // indexes one query per table gives, column for column, in the same order, with the columns the
 // comparison leaves out (`catalog`'s `profile` and `samples`) left out. Fictional names.
 
-import { createOpsContext, createTenant, schemaDraft, write } from "@fluxvita/saveslot-kernel";
+import {
+  createOpsContext,
+  createTenant,
+  resolve,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
 import { catalogOf } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -79,41 +85,79 @@ it(
   "every table's columns, primary key and indexes, read for the store at once, as one table's read alone",
   async () => {
     await createTenant(s.store, ctx());
-    // A state table and a timeless one, each written once: business and version tables, with the
-    // kernel's indexes on them, beside the store's own tables.
+    // A state table, a timeless one with a key group (its text field indexed by an expression), an
+    // event table and a derived table reading it, each written once; then a switch that rebuilds the
+    // state table: business and version tables of two versions, the derived table's, the kernel's
+    // indexes on them, beside the store's own tables.
+    const BUDGET = {
+      name: "budget",
+      kind: "base",
+      description: "the budget over time",
+      time: { type: "state", granularity: "date" },
+      fields: [{ name: "amount", type: "decimal", required: true, description: "a", scale: 2 }],
+    };
+    const NOTES = {
+      name: "notes",
+      kind: "base",
+      description: "notes",
+      time: { type: "none" },
+      duplicate_keys: [["text"]],
+      fields: [{ name: "text", type: "text", required: true, description: "t" }],
+    };
+    const DRINKS = {
+      name: "drinks",
+      kind: "base",
+      description: "one row per drink",
+      time: { type: "event", field: "date" },
+      fields: [
+        { name: "date", type: "date", required: true, description: "the day" },
+        { name: "kcal", type: "integer", required: true, description: "energy" },
+      ],
+    };
+    const DAILY = {
+      name: "drinks_daily",
+      kind: "derived",
+      description: "energy from drinks per day",
+      rule: {
+        sql: "SELECT date, sum(kcal) AS total FROM drinks GROUP BY date",
+        time_dependency: "bucketed",
+      },
+      fields: [
+        { name: "date", description: "the day" },
+        { name: "total", description: "energy that day" },
+      ],
+    };
     await schemaDraft(s.store, ctx(), {
       document: {
         slot: "home",
         base_version: null,
         timezone: "UTC",
-        tables: [
-          {
-            name: "budget",
-            kind: "base",
-            description: "the budget over time",
-            time: { type: "state", granularity: "date" },
-            fields: [
-              { name: "amount", type: "decimal", required: true, description: "a", scale: 2 },
-            ],
-          },
-          {
-            name: "notes",
-            kind: "base",
-            description: "notes",
-            time: { type: "none" },
-            fields: [{ name: "text", type: "text", required: true, description: "t" }],
-          },
-        ],
+        tables: [BUDGET, NOTES, DRINKS, DAILY],
       },
     });
     await write(s.store, ctx(), {
       sv: 1,
-      evidence: [{ kind: "user_message", text: "the budget is 10 and a note" }],
+      evidence: [{ kind: "user_message", text: "the budget is 10, a note, and a drink" }],
       ops: [
         { table: "budget", intent: "insert", valid_from: "2026-10-01", set: { amount: "10" } },
         { table: "notes", intent: "insert", set: { text: "one" } },
+        { table: "drinks", intent: "insert", set: { date: "2026-10-02", kcal: 120 } },
       ],
     } as never);
+    const d: Any = await schemaDraft(s.store, ctx(), {
+      document: {
+        slot: "home",
+        base_version: 1,
+        timezone: "UTC",
+        tables: [{ ...BUDGET, fields: [{ ...BUDGET.fields[0], scale: 1 }] }, NOTES, DRINKS, DAILY],
+      },
+    });
+    const done: Any = await resolve(s.store, ctx(), {
+      id: d.item.id,
+      decision: "confirm",
+      item_ver: d.item.item_ver,
+    } as never);
+    expect(done.schema).toEqual({ switched: true, sv: 2 });
     await s.store.read(async (tx) => {
       const tables = (
         await tx.query<{ tablename: string }>(
@@ -133,11 +177,19 @@ it(
       // kernel's indexes; a table with columns left out of the comparison.
       const business = tables.filter((t) => /^t_t\d+_v\d+$/.test(t));
       const version = tables.filter((t) => t.endsWith("__ver"));
-      expect([business.length, version.length]).toEqual([2, 2]);
+      // Two versions of the budget's tables (the switch rebuilt it), the notes' and the drinks'.
+      expect([business.length, version.length]).toEqual([4, 4]);
       for (const t of [...business, ...version]) {
         expect(cat.key(t).length).toBeGreaterThan(0);
         expect(cat.indexes(t).length).toBeGreaterThan(1);
       }
+      // The derived table's, and the expression index a key group's text field gets.
+      const derived = tables.filter((t) => /^d_t\d+_v\d+$/.test(t));
+      expect(derived.length).toBe(1);
+      expect(cat.key(derived[0] as string).length).toBeGreaterThan(0);
+      expect(
+        business.flatMap((t) => cat.indexes(t)).filter((x) => x.includes("saveslot_text_sha256(")),
+      ).toHaveLength(1);
       const names = cat.columns("catalog").map((c) => c.name);
       expect(names.length).toBeGreaterThan(0);
       expect(names.filter((n) => n === "profile" || n === "samples")).toEqual([]);
