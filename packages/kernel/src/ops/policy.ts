@@ -21,6 +21,7 @@ import {
 import { applyEvents, eventsOf, fold } from "../apply/index.ts";
 import { appendOperation, noteEffect, restoresOf } from "../log/index.ts";
 import { policyGetInTx, type SlotPolicy } from "../read/index.ts";
+import { DECISIONS } from "../read/pending.ts";
 import { visibleSlots } from "../read/slots.ts";
 import { RULESET_VERSION } from "../rules/version.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
@@ -158,21 +159,46 @@ function undoOf(v: unknown): UndoRevokeOthers {
  * has it, so that a policy is always the same bytes.
  */
 function userSessionOnlyOf(v: unknown): readonly (typeof SCHEMA_CHANGE_CONFIRM)[] {
-  const one = (e: unknown) =>
-    e !== null &&
-    typeof e === "object" &&
-    !Array.isArray(e) &&
-    Object.keys(e).length === 2 &&
-    (e as Record<string, unknown>)["type"] === SCHEMA_CHANGE_CONFIRM.type &&
-    (e as Record<string, unknown>)["decision"] === SCHEMA_CHANGE_CONFIRM.decision;
-  if (!Array.isArray(v) || v.length > 1 || (v.length === 1 && !one(v[0])))
-    throw new OpsError(
+  const malformed = () =>
+    new OpsError(
       "invalid_argument",
       'user_session_only is [] or [{"type": "schema_change", "decision": "confirm"}]',
       { reason: "malformed", param: "user_session_only" },
     );
+  if (!Array.isArray(v)) throw malformed();
+  const seen = new Set<string>();
+  let later = false;
+  for (const e of v) {
+    if (e === null || typeof e !== "object" || Array.isArray(e) || Object.keys(e).length !== 2)
+      throw malformed();
+    const { type, decision } = e as Record<string, unknown>;
+    // A decision of the type that keeps things as they are is never the user's alone.
+    const takes = typeof type === "string" ? DECISIONS[type] : undefined;
+    if (
+      takes === undefined ||
+      typeof decision !== "string" ||
+      !(takes as readonly string[]).includes(decision) ||
+      ANYONES.has(decision) ||
+      seen.has(`${type}/${decision}`)
+    )
+      throw malformed();
+    seen.add(`${type}/${decision}`);
+    // A pair of the right shape this version does not offer (decision record
+    // schema-change-confirm-by-user-session.md §3).
+    if (type !== SCHEMA_CHANGE_CONFIRM.type || decision !== SCHEMA_CHANGE_CONFIRM.decision)
+      later = true;
+  }
+  if (later)
+    throw new WriteError(
+      "not_in_this_version",
+      "this version leaves only a schema change's confirm to the user session",
+      { param: "user_session_only" },
+    );
   return v.length === 0 ? [] : [{ ...SCHEMA_CHANGE_CONFIRM }];
 }
+
+/** The decisions that keep things as they are: open to anyone, never in `user_session_only`. */
+const ANYONES: ReadonlySet<string> = new Set(["reject", "keep_effective", "keep"]);
 
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((x) => b.includes(x));

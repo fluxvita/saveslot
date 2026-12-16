@@ -180,14 +180,27 @@ describe("policy.set user_session_only", () => {
   );
 
   it(
-    "refused: any other value",
+    "refused: a well-formed pair this version does not offer is not_in_this_version; any other value invalid_argument",
     async () => {
+      for (const later of [
+        [{ type: "awaiting_confirmation", decision: "confirm" }],
+        [{ type: "conflict", decision: "take_candidate" }],
+        [...ONLY, { type: "flagged", decision: "revoke" }],
+      ]) {
+        expect(
+          await thrown(() => set({ user_session_only: later })),
+          JSON.stringify(later),
+        ).toMatchObject({ code: "not_in_this_version", param: "user_session_only" });
+      }
       for (const bad of [
         {},
         "schema_change",
         [{ type: "schema_change", decision: "reject" }],
+        [{ type: "conflict", decision: "keep_effective" }],
         [{ type: "conflict", decision: "confirm" }],
+        [{ type: "nothing", decision: "confirm" }],
         [{ type: "schema_change", decision: "confirm", note: "x" }],
+        [{ type: "schema_change" }],
         [...ONLY, ...ONLY],
       ]) {
         expect(

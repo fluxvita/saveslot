@@ -116,7 +116,8 @@ const DETAIL_KEYS = new Set(["id", "task"]);
 const ITEM_ID = /^pi_[0-9A-HJKMNP-TV-Z]{16}$/;
 const JOB_ID = /^jb_/;
 
-const DECISIONS: Readonly<Record<string, readonly EventDecision[]>> = {
+/** The decisions each item type takes (04-contract «resolve»). */
+export const DECISIONS: Readonly<Record<string, readonly EventDecision[]>> = {
   conflict: ["keep_effective", "take_candidate", "take_previous"],
   awaiting_confirmation: ["confirm", "reject"],
   schema_change: ["confirm", "reject"],
