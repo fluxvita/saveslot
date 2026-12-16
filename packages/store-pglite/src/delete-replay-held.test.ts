@@ -3,7 +3,10 @@
 // result block a deletion event gives a row is changed in the live log (a value it gives with its
 // sources; on a state table, its gaps; else its outcome, said deleted), and the replay must stop at
 // that event where the row is held, and must not where it is relaxed (a later deletion settles it
-// again). Without the change, every case replays to the live tables. Fictional names.
+// again, and the replay gives the live tables). A result dropped on a row with a contribution block
+// cleared ahead, case (2), is not held to staying as it is: the replay goes on, and the comparison
+// of the tables after it finds the difference. Without the change, every case replays to the live
+// tables. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -238,7 +241,8 @@ const twoRows = async () => {
   rowB = await undoCarried("H0", "H1", "H2 undo");
 };
 
-type Held = "held" | "relaxed";
+/** Held, relaxed (replays to the live tables), or the tables found differing after the replay. */
+type Held = "held" | "relaxed" | `differs: ${string}`;
 type Tamper = "change" | "drop";
 interface Case {
   readonly setup: () => Promise<void>;
@@ -269,11 +273,14 @@ const cases: Record<string, Case> = {
     },
     deletes: [["V1"]],
     exec: [0],
-    // The first level, though blocks of the row are cleared ahead (all in the deletion's own
-    // positions): without its result the row is touched and not listed, and does change.
+    // Blocks of the row are cleared ahead (all in the deletion's own positions): case (2), held to
+    // the stretches its result lists, its gaps and its outcome, so a value changed there stops the
+    // replay; not to the row touched and not listed staying as it is, so a result dropped does not
+    // (the row before the confirmation is not the one it first met). The tables compared after a
+    // replay are what catches the dropped result: the deletion's versions and the blocks' deps.
     tampers: [
       [0, A, "held"],
-      [0, A, "held", "drop"],
+      [0, A, "differs: block_deps, deletion_versions", "drop"],
     ],
   },
   "a write-back's blocks in the deletion's own positions": {
@@ -282,9 +289,11 @@ const cases: Record<string, Case> = {
     },
     deletes: [["U0"]],
     exec: [0],
+    // As above: case (2), the dropped result not seen at the event; the comparison after the
+    // replay finds the deletion's versions differing.
     tampers: [
       [0, L, "held"],
-      [0, L, "held", "drop"],
+      [0, L, "differs: deletion_versions", "drop"],
     ],
   },
   // The second level: at the later deletion, the earlier one's restatement on the row is cleared
@@ -622,12 +631,16 @@ describe("which rows a deletion event is held to its results on, in a replay", (
           const at = which === "cancel" ? (cancelled as number) : (ds[which]?.seq as number);
           await tamper(at, row(), how);
           const r = await replay();
+          // Held: the replay stops at the event. Relaxed: it replays to the live tables. Else the
+          // tables the comparison after the replay finds differing.
           const got: Held | string =
             typeof r === "string" && r.startsWith(`apply stopped at seq ${at}:`)
               ? "held"
-              : JSON.stringify(r) === "[]" || Array.isArray(r)
+              : Array.isArray(r) && r.length === 0
                 ? "relaxed"
-                : r;
+                : Array.isArray(r)
+                  ? `differs: ${[...new Set(r.map((m) => (m as { table: string }).table))].sort().join(", ")}`
+                  : r;
           expect([which, how ?? "change", got]).toEqual([which, how ?? "change", expected]);
         }
       },

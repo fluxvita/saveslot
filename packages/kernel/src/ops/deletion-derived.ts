@@ -17,10 +17,10 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
-import type { BaseCitations } from "../delete/taken.ts";
 import { type BaseChange, type DerivedWrite, derivedWrites, memberKeys } from "../derive/index.ts";
 import type { BlockAddress } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
+import type { BaseCitations } from "../judge/taken.ts";
 import { continueOperation, type NewEvent, type PreparedOperation } from "../log/index.ts";
 import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
 import { derivedLayout } from "../rules/rsql/index.ts";

@@ -1018,8 +1018,11 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
         } else asked.push({ target, parts });
       }
       if (asked.length > 0) {
-        // One statement for all of them: each table's records, by the event-time index where
-        // the table has a time.
+        // One statement for all of them: each table's count as the writes keep it
+        // (`record_counts`), and its earliest and latest event time, the ends of the event-time
+        // index (only an event table's records have one).
+        const timed = `r.source_account_id = t.source_account_id and r.slot = t.slot
+          and r.table_name = t.name and r.event_at is not null`;
         const { rows } = await ctx.db.query<{
           i: number;
           source: string | null;
@@ -1036,14 +1039,14 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
            left join ${s}.layout_tables t on t.source_account_id = a.id
              and lower(t.slot) = lower(q.slot) and lower(t.name) = lower(q.tbl)
            left join ${s}.layouts l on l.source_account_id = t.source_account_id and l.slot = t.slot
+           left join ${s}.record_counts k on k.source_account_id = t.source_account_id
+             and k.slot = t.slot and k.table_name = t.name
            left join lateral (
-             select count(*)::text as n, ${epochMs("min(r.event_at)")} as earliest,
-                    ${epochMs("max(r.event_at)")} as latest
-             from ${s}.records r
-             where t.slot is not null and r.source_account_id = t.source_account_id and r.slot = t.slot
-               and r.table_name = t.name
-               and (case when t.definition->'time'->>'type' = 'event'
-                         then r.event_at is not null else not r.deleted end)
+             select (case when t.definition->'time'->>'type' = 'event'
+                          then coalesce(k.timed, 0) else coalesce(k.live, 0) end)::text as n,
+                    ${epochMs(`(select min(r.event_at) from ${s}.records r where ${timed})`)} as earliest,
+                    ${epochMs(`(select max(r.event_at) from ${s}.records r where ${timed})`)} as latest
+             where t.slot is not null
            ) c on true
            order by q.i`,
           [

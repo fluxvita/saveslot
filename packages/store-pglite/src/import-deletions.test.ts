@@ -42,7 +42,6 @@ import {
   newImportId,
   previewDeletion,
   query,
-  readTail,
   reconcileDeletionRegistry,
   reconcileLog,
   resolve,
@@ -248,52 +247,145 @@ describe("an export holding a pending deletion, imported into an empty tenant", 
     T,
   );
 
-  /** `file` read through ①–②, refused at ③ (`replay_failed` at the confirmation); target empty. */
-  async function refusedAtThree(file: string[]) {
+  /**
+   * `file` imported: at ③ the import's event, then a tombstone for the deletion its placeholders
+   * stand for (`deletion.executed`, trigger `import`, reason `import_placeholder`; 09-event-format
+   * §5.2, 03-deletion «删除之后»), as the source's deletion carried out when due would leave it.
+   */
+  async function importedWithTombstone(file: string[]) {
     const t = await target();
     const staging = await open("staging");
     const staged = await importIntoStaging({ staging, body: bodyOf(file, 999) });
     const [confirmed] = await deletionsOf(staging);
     const at = Number(confirmed?.confirmed_seq);
     expect(staged.placeholders).toEqual([at]);
-    const refused = await appendImportEvent(staging, {
+    const ev = await appendImportEvent(staging, {
       user: USER as never,
       tenant: TARGET as never,
       manifest: staged.manifest,
       placeholders: staged.placeholders,
       now: "2026-11-10T10:00:00.000Z" as never,
-    }).catch((e: unknown) => e);
-    expect(refused).toBeInstanceOf(ImportRejected);
-    // Said as what it is, and what to do instead (export again once carried out, or with the
-    // pending content), not as a bare replay failure.
-    expect(refused).toMatchObject({
-      reason: "replay_failed",
-      seq: at,
-      kind: "pending_deletion_placeholder",
     });
-    expect((refused as Error).message).toContain("include_pending_deletion");
-    // Nothing appended to the staging log; the target untouched.
-    expect((await staging.read(readTail))?.seq).toBe(staged.manifest.upto);
-    expect((await t.dir.current.read(readTail))?.seq).toBe(1);
-    expect(await t.anchor.read(TARGET as never)).toMatchObject({
-      deletions: [],
-      restoreCount: 0,
-      highWater: 1,
+    // Right after the import's event, one tombstone: the source's positions, by `system`.
+    const after = await staging.read(async (tx) =>
+      (
+        await tx.query<{ seq: unknown; header: string }>(
+          "SELECT seq, header FROM log_events WHERE seq > $1 ORDER BY seq",
+          [ev.seq],
+        )
+      ).rows.map((x) => ({ seq: Number(x.seq), ...JSON.parse(x.header) })),
+    );
+    expect(after).toMatchObject([
+      { seq: ev.seq + 1, type: "deletion.executed", trigger: "import", actor: "system" },
+    ]);
+    const blocks = await staging.read(async (tx) =>
+      Object.fromEntries(
+        (
+          await tx.query<{ path: string; body: string }>(
+            "SELECT path, body FROM log_content WHERE seq = $1",
+            [ev.seq + 1],
+          )
+        ).rows.map((x) => [x.path, JSON.parse(x.body)]),
+      ),
+    );
+    const listed = await source.read(
+      async (tx) =>
+        (
+          await tx.query<{ body: string }>(
+            "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
+            [at],
+          )
+        ).rows[0]?.body,
+    );
+    expect(blocks).toEqual({
+      target: { deletion: confirmed?.id, reason: "import_placeholder" },
+      positions: JSON.parse(listed as string),
     });
+    const r = await runImport({
+      target: t.dir.current,
+      anchor: t.anchor,
+      tenant: TARGET as never,
+      importId: newImportId(),
+      staging,
+      importSeq: ev.seq,
+      importedUpto: ev.importedUpto,
+      swap: async () => {
+        t.dir.current = staging;
+        return staging;
+      },
+    });
+    expect(r).toMatchObject({ finished: true, highWater: ev.seq + 1, restoreCount: 1 });
+    // Carried out there: not pending, so it cannot be cancelled; no placeholder left behind, each
+    // block it held back an ordinary removed one (02-architecture §8 `placeholder_of`).
+    expect((await deletionsOf(t.dir.current)).map((d) => [d.id, d.state])).toEqual([
+      [confirmed?.id, "executed"],
+    ]);
+    const marks = await t.dir.current.read(async (tx) => ({
+      placeholders: Number(
+        (
+          await tx.query<{ n: unknown }>(
+            "SELECT count(*) AS n FROM log_content WHERE placeholder_of IS NOT NULL",
+          )
+        ).rows[0]?.n,
+      ),
+      removed: (
+        await tx.query<{ seq: unknown; path: string }>(
+          "SELECT seq, path FROM log_content WHERE removed_by = $1 ORDER BY seq, path",
+          [ev.seq + 1],
+        )
+      ).rows.map((x) => ({ seq: Number(x.seq), path: x.path })),
+    }));
+    expect(marks.placeholders).toBe(0);
+    expect(marks.removed.length).toBeGreaterThan(0);
+    const cancel = await resolve(
+      t.dir.current,
+      ctx(TARGET),
+      { id: confirmed?.id, decision: "cancel" } as never,
+      { anchor: t.anchor },
+    ).catch((e: unknown) => e);
+    expect(cancel).toBeInstanceOf(Error);
+    // K11: the deleted lunch is not readable, the other is; the log verifies clean.
+    const read = await query(t.dir.current, ctx(TARGET), { table: "lunches" });
+    expect(read.rows.map((x) => x.values["amount"])).toEqual(["lunch was 30"]);
+    expect(await t.dir.current.read((tx) => verifyLog(tx))).toMatchObject({
+      events: ev.seq + 1,
+      chain: { intact: true },
+      checksum_mismatch: [],
+      index_mismatch: [],
+    });
+    // ⑥ registers the deletions still pending: none. The next opening's reconciliation adds this
+    // one as executed, as the log has it; then it agrees.
+    expect((await t.anchor.read(TARGET as never)).deletions).toEqual([]);
+    const reconcile = () =>
+      reconcileDeletionRegistry({
+        store: t.dir.current,
+        anchor: t.anchor,
+        tenant: TARGET as never,
+      });
+    await reconcile();
+    expect(
+      (await t.anchor.read(TARGET as never)).deletions.map((e) => [e.deletion, e.state]),
+    ).toEqual([[confirmed?.id, "executed"]]);
+    expect(await reconcile()).toMatchObject({ kind: "agrees", corrected: [] });
+    // Replaying the imported log from empty gives the state the import left.
+    const scratch = await open("scratch");
+    const compared = await reconcileLog({ live: t.dir.current, scratch });
+    expect(compared.mismatches).toEqual([]);
+    expect(compared.compared_to).toBe(ev.seq + 1);
   }
 
   it(
-    "as placeholders (the default): read through ①, refused at ③ until the tombstones come",
+    "as placeholders (the default): imports, the deletion carried out by a tombstone the import adds",
     async () => {
       const file = await exportOf(false);
       expect(JSON.parse(file[0] as string)).toMatchObject({ pending_deletions: "placeholder" });
-      await refusedAtThree(file);
+      await importedWithTombstone(file);
     },
     T,
   );
 
   it(
-    "a first segment with the pending content from before the confirmation, a default second after it: refused at ③ by its blocks, though the manifest says included",
+    "a first segment with the pending content from before the confirmation, a default second after it: a tombstone added by its blocks, though the manifest says included",
     async () => {
       const upto = Number(JSON.parse(beforeConfirmation[0] as string).upto);
       expect(upto).toBe(12);
@@ -305,13 +397,13 @@ describe("an export holding a pending deletion, imported into an empty tenant", 
         pending_deletions: "placeholder",
         after: upto,
       });
-      await refusedAtThree([...beforeConfirmation, ...second]);
+      await importedWithTombstone([...beforeConfirmation, ...second]);
     },
     T,
   );
 
   it(
-    "a default export whose manifest was changed to included: refused at ③ by its blocks",
+    "a default export whose manifest was changed to included: a tombstone added by its blocks",
     async () => {
       const file = await exportOf(false);
       const tampered = (file[0] as string).replace(
@@ -319,7 +411,7 @@ describe("an export holding a pending deletion, imported into an empty tenant", 
         '"pending_deletions":"included"',
       );
       expect(tampered).not.toBe(file[0]);
-      await refusedAtThree([tampered, ...file.slice(1)]);
+      await importedWithTombstone([tampered, ...file.slice(1)]);
     },
     T,
   );
@@ -572,6 +664,145 @@ describe("an export taken after a deletion was withdrawn, imported into an empty
       expect(await reconcile()).toMatchObject({ kind: "agrees", corrected: [] });
       const scratch = await open("withdrawn-scratch");
       expect((await reconcileLog({ live: t.dir.current, scratch })).mismatches).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("an export resumed after its deletion was carried out or withdrawn (09-event-format §5.2)", () => {
+  /** A source of its own: a lunch, its words' deletion confirmed; a default export in the grace period. */
+  async function inGrace(name: string) {
+    const src = await open(`${name}-source`);
+    const srcAnchor = anchorStore();
+    await createTenant(src, ctx(SOURCE));
+    await schemaDraft(src, ctx(SOURCE), {
+      document: {
+        slot: "home",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "lunches",
+            kind: "base",
+            description: "one row per lunch",
+            time: { type: "none" },
+            fields: [{ name: "amount", type: "text", required: true, description: "what it cost" }],
+          },
+        ],
+      },
+    });
+    await write(src, ctx(SOURCE), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "lunch was 45" }],
+      ops: [{ table: "lunches", intent: "insert", set: { amount: "lunch was 45" } }],
+    });
+    const said = await src.read(
+      async (tx) =>
+        (await tx.query<{ source_id: string }>("SELECT source_id FROM sources")).rows[0]
+          ?.source_id as string,
+    );
+    const { binding } = await previewDeletion(src, { sources: [said] });
+    const confirmed = await confirmDeletion(src, srcAnchor, ctx(SOURCE), {
+      binding,
+      handle: `dc_${name}`,
+    });
+    const exportFrom = async (afterSeq?: number) => {
+      const lines: string[] = [];
+      await src.read((tx) =>
+        writeExport(
+          tx,
+          {
+            exportedAt: "2026-11-10T09:00:00.000Z" as never,
+            includePendingDeletion: false,
+            afterSeq,
+          },
+          async (l) => {
+            lines.push(l.replace(/\n$/, ""));
+          },
+        ),
+      );
+      return lines;
+    };
+    const first = await exportFrom();
+    expect(JSON.parse(first[0] as string)).toMatchObject({ pending_deletions: "placeholder" });
+    return { src, srcAnchor, id: confirmed.deletion.id, first, exportFrom };
+  }
+
+  it(
+    "carried out before the second segment: its tombstone in the file, none added; imports",
+    async () => {
+      const g = await inGrace("carried");
+      await executeDeletion(g.src, g.srcAnchor, {
+        tenant: SOURCE as never,
+        id: g.id,
+        now: "2026-11-12T08:00:00.000Z",
+      });
+      const upto = Number(JSON.parse(g.first[0] as string).upto);
+      const file = [...g.first, ...(await g.exportFrom(upto))];
+      const t = await target();
+      const staging = await open("carried-staging");
+      const staged = await importIntoStaging({ staging, body: bodyOf(file, 999) });
+      expect(staged.placeholders).toEqual([]);
+      const ev = await appendImportEvent(staging, {
+        user: USER as never,
+        tenant: TARGET as never,
+        manifest: staged.manifest,
+        placeholders: staged.placeholders,
+        now: "2026-11-12T10:00:00.000Z" as never,
+      });
+      const r = await runImport({
+        target: t.dir.current,
+        anchor: t.anchor,
+        tenant: TARGET as never,
+        importId: newImportId(),
+        staging,
+        importSeq: ev.seq,
+        importedUpto: ev.importedUpto,
+        swap: async () => {
+          t.dir.current = staging;
+          return staging;
+        },
+      });
+      expect(r).toMatchObject({ finished: true, highWater: ev.seq });
+      // One tombstone in the log, the file's: the deletion has no second one.
+      const tombstones = await t.dir.current.read(
+        async (tx) =>
+          (
+            await tx.query<{ n: unknown }>(
+              "SELECT count(*) AS n FROM log_events WHERE type = 'deletion.executed'",
+            )
+          ).rows[0]?.n,
+      );
+      expect(Number(tombstones)).toBe(1);
+      expect(await deletionsOf(t.dir.current)).toEqual(await deletionsOf(g.src));
+      const read = await query(t.dir.current, ctx(TARGET), { table: "lunches" });
+      expect(read.rows).toEqual([]);
+      const scratch = await open("carried-scratch");
+      expect((await reconcileLog({ live: t.dir.current, scratch })).mismatches).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "withdrawn before the second segment: refused (replay_failed, pending_deletion_placeholder) at its confirmation, its content never coming",
+    async () => {
+      const g = await inGrace("withdrawn-later");
+      await resolve(g.src, ctx(SOURCE), { id: g.id, decision: "cancel" } as never, {
+        anchor: g.srcAnchor,
+      });
+      const upto = Number(JSON.parse(g.first[0] as string).upto);
+      const file = [...g.first, ...(await g.exportFrom(upto))];
+      const at = Number((await deletionsOf(g.src))[0]?.confirmed_seq);
+      const staging = await open("withdrawn-later-staging");
+      const refused = await importIntoStaging({ staging, body: bodyOf(file, 999) }).catch(
+        (e: unknown) => e,
+      );
+      expect(refused).toBeInstanceOf(ImportRejected);
+      expect(refused).toMatchObject({
+        reason: "replay_failed",
+        seq: at,
+        kind: "pending_deletion_placeholder",
+      });
     },
     T,
   );

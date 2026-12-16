@@ -7,7 +7,8 @@
 // the hash's cost. The real parameters are covered by service's local-accounts.test.ts.
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { Agent, request } from "node:http";
+import { Agent, createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import {
   ACCOUNTS_FORMAT,
@@ -1561,11 +1562,11 @@ describe("runServer: remote MCP, end to end", () => {
         name: string;
       }[];
       const names = tools.map((x) => x.name);
-      expect(names).toContain("saveslot_schema_draft");
-      expect(names).not.toContain("saveslot_delete");
+      expect(names).toContain("slot_create");
+      expect(names).not.toContain("deletion_apply");
       const written = await result(
         await rpc(token, "tools/call", {
-          name: "saveslot_schema_draft",
+          name: "slot_create",
           arguments: {
             document: {
               slot: "diet",
@@ -1590,7 +1591,7 @@ describe("runServer: remote MCP, end to end", () => {
       );
       expect(written["isError"]).not.toBe(true);
       const catalog = await result(
-        await rpc(token, "tools/call", { name: "saveslot_catalog", arguments: {} }),
+        await rpc(token, "tools/call", { name: "slot_list", arguments: {} }),
       );
       expect(JSON.stringify(catalog)).toContain("diet");
     },
@@ -1712,7 +1713,7 @@ describe("runServer: remote MCP, end to end", () => {
       const tools = (await result(await rpc(body.access_token, "tools/list", {})))["tools"] as {
         name: string;
       }[];
-      expect(tools.map((x) => x.name)).toContain("saveslot_schema_draft");
+      expect(tools.map((x) => x.name)).toContain("slot_create");
     },
     T,
   );
@@ -4623,7 +4624,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a use meets its connect
         x.k.passFirst = 1;
         x.k.failNext = "connection_lost";
         const before = x.callLines.length;
-        const r = await mcp("tools/call", { name: "saveslot_catalog", arguments: {} }, 2);
+        const r = await mcp("tools/call", { name: "slot_list", arguments: {} }, 2);
         expect(r.status).toBe(200);
         expect(r.body).not.toContain('"isError":true');
         expect(x.k.opened).toBe(opened + 1);
@@ -4631,7 +4632,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a use meets its connect
         // Made twice, answered once: one record, the answered try's.
         await new Promise((done) => setTimeout(done, 50));
         const made = x.callLines.slice(before).map((l) => JSON.parse(l) as Record<string, unknown>);
-        expect(made.map((m) => [m["route"], m["outcome"]])).toEqual([["saveslot_catalog", "ok"]]);
+        expect(made.map((m) => [m["route"], m["outcome"]])).toEqual([["slot_list", "ok"]]);
       } finally {
         await x.s.close();
       }
@@ -4652,13 +4653,13 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a use meets its connect
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
-            params: { name: "saveslot_write", arguments: INSERT },
+            params: { name: "record_write", arguments: INSERT },
           },
           {
             jsonrpc: "2.0",
             id: 2,
             method: "tools/call",
-            params: { name: "saveslot_catalog", arguments: {} },
+            params: { name: "slot_list", arguments: {} },
           },
         ]);
         const said = `${r.status} ${r.body}`;
@@ -4725,7 +4726,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a use meets its connect
         expect((await send(x.s, { path: "/v1/slots", headers: x.auth })).status).toBe(200);
         const opened = x.k.opened;
         await x.terminate();
-        const r = await mcp("tools/call", { name: "saveslot_catalog", arguments: {} }, 2);
+        const r = await mcp("tools/call", { name: "slot_list", arguments: {} }, 2);
         expect(r.status).toBe(200);
         expect(r.body).not.toContain('"isError":true');
         expect(x.k.opened).toBe(opened + 1);
@@ -5419,7 +5420,7 @@ describe("runServer: a storage newer than this version", () => {
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
-            params: { name: "saveslot_catalog", arguments: {} },
+            params: { name: "slot_list", arguments: {} },
           }),
         });
       try {
@@ -5679,10 +5680,10 @@ describe("runServer: call records", () => {
           },
         });
         await x.mcp({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
-        await x.mcp(tool(3, "saveslot_nonexistent", {}));
+        await x.mcp(tool(3, "slot_nonexistent", {}));
         const both = await x.mcp([
-          tool(4, "saveslot_catalog", {}),
-          tool(5, "saveslot_query", { table: `${MARK}_table` }),
+          tool(4, "slot_list", {}),
+          tool(5, "record_read", { table: `${MARK}_table` }),
         ]);
         expect(both.status).toBe(200);
         expect(both.headers["saveslot-call"]).toBeUndefined();
@@ -5693,11 +5694,11 @@ describe("runServer: call records", () => {
         all.push(...r);
         expect(r).toHaveLength(2);
         expect(r.map((a) => [a["surface"], a["route"], a["operation"]])).toEqual([
-          ["mcp", "saveslot_catalog", "catalog"],
-          ["mcp", "saveslot_query", "query"],
+          ["mcp", "record_read", "query"],
+          ["mcp", "slot_list", "catalog"],
         ]);
-        expect(r[0]?.["outcome"]).toBe("ok");
-        expect(r[1]?.["outcome"]).not.toBe("ok");
+        expect(r[0]?.["outcome"]).not.toBe("ok");
+        expect(r[1]?.["outcome"]).toBe("ok");
         expect(new Set(r.map((a) => a["call"])).size).toBe(2);
         expect(JSON.stringify(r)).not.toContain(MARK);
       } finally {
@@ -5718,7 +5719,7 @@ describe("runServer: call records", () => {
         });
         expect(issued.status).toBe(200);
         const agent = { authorization: `Bearer ${JSON.parse(issued.body).token}` };
-        const refused = await x.mcp(tool(1, "saveslot_write", INSERT("x")), agent);
+        const refused = await x.mcp(tool(1, "record_write", INSERT("x")), agent);
         expect(refused.status).toBe(403);
         const r = await x.records(2);
         all.push(...r);
@@ -5730,7 +5731,7 @@ describe("runServer: call records", () => {
         expect(r[1]).toMatchObject({
           via: "token",
           surface: "mcp",
-          route: "saveslot_write",
+          route: "record_write",
           operation: "write",
           outcome: "insufficient_scope",
         });
@@ -5752,7 +5753,7 @@ describe("runServer: call records", () => {
         const limited = await send(x.s, { path: "/v1/slots", headers: x.auth });
         expect(limited.status).toBe(429);
         expect(limited.headers["saveslot-call"]).toBeDefined();
-        await x.mcp(tool(1, "saveslot_catalog", {}));
+        await x.mcp(tool(1, "slot_list", {}));
         const r = await x.records(3);
         all.push(...r);
         expect(r.slice(1).map((a) => [a["surface"], a["outcome"], a["reason"]])).toEqual([
@@ -5861,7 +5862,7 @@ describe("runServer: call records", () => {
         await step(x.json("PUT", "/v1/slots/household/policy", { auto_apply: ["add_table"] }));
         await step(x.json("PUT", "/v1/slots/household/policy", { auto_apply: ["add_table"] }));
         // And on MCP: a write tool's record has its effect too.
-        await x.mcp(tool(9, "saveslot_write", INSERT("tea")));
+        await x.mcp(tool(9, "record_write", INSERT("tea")));
         expect(steps.map((r) => r.status)).toEqual(steps.map(() => 200));
         const r = await x.records(steps.length + 2);
         all.push(...r);
@@ -5989,14 +5990,14 @@ describe("runServer: call records", () => {
             accept: "application/json, text/event-stream",
             "mcp-protocol-version": "2025-11-25",
           },
-          body: JSON.stringify(tool(1, "saveslot_catalog", {})),
+          body: JSON.stringify(tool(1, "slot_list", {})),
         });
         expect(r.status).toBe(200);
         expect(r.body).not.toContain('"isError":true');
         expect(k.opened).toBe(opened + 1);
         await new Promise((done) => setTimeout(done, 50));
         const made = lines.slice(before).map((l) => JSON.parse(l) as Record<string, unknown>);
-        expect(made.map((m) => [m["route"], m["outcome"]])).toEqual([["saveslot_catalog", "ok"]]);
+        expect(made.map((m) => [m["route"], m["outcome"]])).toEqual([["slot_list", "ok"]]);
       } finally {
         await s.close();
       }
@@ -6419,6 +6420,230 @@ describe("runServer: the clean-up of expired Artifact idempotency records", () =
         expect(await left()).toBe(0);
       } finally {
         await s.close();
+      }
+    },
+    T,
+  );
+});
+
+// A tenant's requests in flight in a process, bounded (02-architecture §5 «Rate limiting and
+// quotas»): past the bound a request is answered at once, 429 `rate_limited` (`busy`) with
+// `Retry-After`, rather than waiting behind the others; another tenant's are not counted. The
+// refusals are logged as `tenant_busy`, at most once a tenant a minute.
+describe("runServer: a tenant's requests in flight", () => {
+  it(
+    "past SAVESLOT_TENANT_REQUESTS_MAX: 429 busy at once, Retry-After 1, logged once; another tenant answered; the ones let in answered once the tenant opens",
+    async () => {
+      const c = await controlDb();
+      const t = tenants();
+      // The first tenant opened waits until released: its requests stay in flight meanwhile.
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      // From when the server runs (the users are added with their tenants first), the first read of
+      // a tenant's storage is held until released, as a long read holds the tenant's queue.
+      let gating = false;
+      let opens = 0;
+      const backend: TenantPoolOptions["backend"] = {
+        open: async (ref, opts) => {
+          const store = await t.backend.open(ref, opts);
+          let first = true;
+          // A proxy whose methods run on the store itself: the PostgreSQL store's private fields
+          // are not read through another object.
+          return new Proxy(store, {
+            get(target, k) {
+              if (k === "read")
+                return async (fn: Parameters<typeof store.read>[0]) => {
+                  if (gating && first && opens++ === 0) {
+                    first = false;
+                    await held;
+                  }
+                  return target.read(fn);
+                };
+              const v = Reflect.get(target, k, target);
+              return typeof v === "function" ? v.bind(target) : v;
+            },
+          });
+        },
+      };
+      const cfg = config({ tenantRequestsMax: 2 });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const add = (name: string) =>
+        addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+          control: c.cp as ServerControlPlane,
+          backend,
+          name,
+          password: "correct horse battery",
+          cell: CELL,
+          cells: new Set([CELL]),
+          now: NOW,
+        });
+      const a = await add("ana");
+      const b = await add("ben");
+      gating = true;
+      const authA = { authorization: `Bearer ${await sessionFor(c.store, a.user)}` };
+      const authB = { authorization: `Bearer ${await sessionFor(c.store, b.user)}` };
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend,
+        now: () => NOW,
+        warn: (event, fields) => warned.push([event, fields]),
+      });
+      try {
+        const first = [
+          send(s, { path: "/v1/slots", headers: authA }),
+          send(s, { path: "/v1/slots", headers: authA }),
+        ];
+        // The two let in are waiting on the tenant's opening: the next ones are past the bound.
+        while (opens === 0) await new Promise((r) => setTimeout(r, 5));
+        // Answered at once, not held with the others: within 10 s, while the tenant stays held.
+        const past = await Promise.race([
+          Promise.all([1, 2, 3].map(() => send(s, { path: "/v1/slots", headers: authA }))),
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () => reject(new Error("requests past the bound were held, not answered")),
+              10_000,
+            ),
+          ),
+        ]);
+        for (const r of past) {
+          expect(r.status).toBe(429);
+          expect(r.headers["retry-after"]).toBe("1");
+          expect(JSON.parse(r.body)).toMatchObject({
+            error: { code: "rate_limited", reason: "busy", retry_after: 1 },
+          });
+        }
+        expect(warned.filter(([e]) => e === "tenant_busy")).toEqual([
+          ["tenant_busy", { tenant: expect.any(String), limit: "2" }],
+        ]);
+        // Another tenant's request is not counted with them.
+        expect((await send(s, { path: "/v1/slots", headers: authB })).status).toBe(200);
+        release();
+        for (const r of await Promise.all(first)) expect(r.status).toBe(200);
+        // Answered, they leave the count: the tenant takes requests again.
+        expect((await send(s, { path: "/v1/slots", headers: authA })).status).toBe(200);
+      } finally {
+        release();
+        await s.close();
+      }
+    },
+    T,
+  );
+});
+
+// A draft naming a provider of linked tables the deployment does not configure, while it configures
+// one (02-architecture «The provider of linked tables»; the linked-tables decision §11): over the
+// HTTP surface and over MCP, the detail arrives as the kernel gives it, and the provider is never
+// asked to resolve it.
+describe("runServer: a linked table naming a provider the deployment does not configure", () => {
+  it(
+    "/v1/drafts: 422, link_provider_unknown at the provider with the names configured; /mcp slot_create: the same detail and the names in its text",
+    async () => {
+      const asked: string[] = [];
+      const provider = createServer((req, res) => {
+        asked.push(`${req.method} ${req.url}`);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            interface_versions: [1],
+            calls: ["resolve", "read", "catalog", "channels", "channel_tables"],
+          }),
+        );
+      });
+      await new Promise<void>((r) => provider.listen(0, "127.0.0.1", r));
+      const port = (provider.address() as AddressInfo).port;
+      const keyFile = join(root, `linked-key${n++}`);
+      writeFileSync(keyFile, "k-test\n", { mode: 0o600 });
+      const c = await controlDb();
+      const t = tenants();
+      const cfg = config({ linkedProvider: { url: `http://127.0.0.1:${port}`, keyFile } });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+        control: c.cp as ServerControlPlane,
+        backend: t.backend,
+        name: "sam",
+        password: "correct horse battery",
+        cell: CELL,
+        cells: new Set([CELL]),
+        now: NOW,
+      });
+      const auth = { authorization: `Bearer ${await sessionFor(c.store, user)}` };
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: t.backend,
+        now: () => NOW,
+      });
+      const document = {
+        slot: "nights",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "sleep",
+            kind: "linked",
+            description: "nights, from the watch",
+            link: { provider: "withings", target: "sleep-v1" },
+          },
+        ],
+      };
+      try {
+        const http = await send(s, {
+          method: "POST",
+          path: "/v1/drafts",
+          headers: { ...auth, "content-type": "application/json" },
+          body: JSON.stringify({ document }),
+        });
+        expect(http.status).toBe(422);
+        expect(JSON.parse(http.body)).toMatchObject({
+          error: {
+            code: "validation_failed",
+            reason: "schema",
+            details: [
+              {
+                path: "tables/0/link/provider",
+                code: "link_provider_unknown",
+                providers: ["channels"],
+              },
+            ],
+          },
+        });
+        const mcp = await send(s, {
+          method: "POST",
+          path: "/mcp",
+          headers: {
+            ...auth,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "mcp-protocol-version": "2025-11-25",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "slot_create", arguments: { document } },
+          }),
+        });
+        expect(mcp.status).toBe(200);
+        // An event stream of one message: its data line is the JSON-RPC answer.
+        const data = mcp.body.split("\n").find((l) => l.startsWith("data: ")) ?? mcp.body;
+        const result = JSON.parse(data.replace(/^data: /, "")).result;
+        expect(result.isError).toBe(true);
+        const text = result.content.map((x: { text: string }) => x.text).join("\n");
+        expect(text).toContain("Refused: validation_failed");
+        expect(text).toContain("tables/0/link/provider: link_provider_unknown");
+        expect(text).toContain("this saveslot's: channels.");
+        // The link with the name not configured is never sent to the provider.
+        expect(asked.filter((x) => !x.endsWith("/capabilities"))).toEqual([]);
+        expect((await send(s, { path: "/v1/slots", headers: auth })).body).not.toContain("nights");
+      } finally {
+        await s.close();
+        await new Promise<void>((r) => provider.close(() => r()));
       }
     },
     T,

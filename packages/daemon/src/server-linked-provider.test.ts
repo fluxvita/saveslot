@@ -112,6 +112,8 @@ describe("readLinkedProvider", () => {
     }) as unknown as typeof globalThis.fetch;
     const providers = await readLinkedProvider(config(file), { fetch });
     expect(providers?.("elsewhere")).toBeUndefined();
+    // Its names, as a draft naming another is told them.
+    expect(providers?.names).toEqual(["channels"]);
     const p = providers?.("channels");
     expect(
       await p?.resolve({

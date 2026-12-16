@@ -2,7 +2,8 @@
 // «schema 文档格式»; 04-contract §10 `catalog`): the document as submitted, with what saveslot
 // assigns or infers filled in from the compiled definition — `base_version` (the version it
 // became), the IDs of tables, fields and rules, a rule's version, dependencies and scope, a derived
-// field's inferred type, unit and precision. Nothing else changes: a key the caller wrote is kept as
+// field's inferred type, unit and precision, and a linked table's time and fields, which its provider
+// gives (07 «外部只读表的改动»: copied back as they are, they are no change). Nothing else changes: a key the caller wrote is kept as
 // written, even where the compiled definition says the same thing another way. The document is the
 // caller's data; the surfaces show its text as untrusted.
 //
@@ -15,6 +16,7 @@ import type {
   JsonValue,
 } from "@fluxvita/saveslot-contract-core";
 import { fold } from "@fluxvita/saveslot-schema-core/schema";
+import { linkedTableDocument } from "./document-of.ts";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -47,6 +49,13 @@ export function filledDocument(
     const c = byName.get(fold(t["name"]));
     if (c === undefined) continue;
     fill(t, "id", c.id);
+    // A linked table's time and fields are its provider's, as compiled: a document never writes
+    // them, and the receipt gives them as catalog's document does.
+    if (c.kind === "linked") {
+      const given = linkedTableDocument(c);
+      fill(t, "time", given["time"]);
+      fill(t, "fields", given["fields"]);
+    }
     const fields = Array.isArray(t["fields"]) ? t["fields"] : [];
     for (const f of fields) {
       if (!isObj(f) || typeof f["name"] !== "string") continue;

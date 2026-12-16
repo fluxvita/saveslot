@@ -11,7 +11,9 @@ import {
   type LinkedProvider,
   type LinkedReadAnswer,
   type LinkedResolution,
+  linkedProviders,
   loadRsql,
+  NO_LINKED_PROVIDERS,
   readsList,
   schemaDraft,
   sql,
@@ -78,7 +80,7 @@ const provider: LinkedProvider = {
     return answer(input.target);
   },
 };
-const providers = (name: string) => (name === "channels" ? provider : undefined);
+const providers = linkedProviders({ channels: provider });
 
 let s: ReusableStore;
 const ctx = () =>
@@ -641,7 +643,7 @@ describe("sql over a linked table", () => {
     "no provider configured: unavailable; AS OF on a linked table: refused before anything is asked",
     async () => {
       expect(
-        await refused(run("SELECT count(*) FROM health.sleep", () => undefined)),
+        await refused(run("SELECT count(*) FROM health.sleep", NO_LINKED_PROVIDERS)),
       ).toMatchObject({ code: "unavailable", detail: { reason: "linked_not_configured" } });
       expect(
         await refused(

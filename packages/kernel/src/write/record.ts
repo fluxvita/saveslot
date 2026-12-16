@@ -1032,7 +1032,16 @@ interface PendingItem {
  * The records of a row's or entity's operations, from its events in log order: every `write.head`
  * and `item.resolved` of an operation on it, its `write.base` events and its pending item events.
  */
-export function decodeRecords(ctx: RowContext, events: readonly StoredEvent[]): OpRecord[] {
+export function decodeRecords(
+  ctx: RowContext,
+  events: readonly StoredEvent[],
+  /**
+   * Given, an item whose interval block a deletion lists or cleared is decoded with no interval and
+   * its `${event}/${target}/${k}` added here, for a later restatement to give (`recordsAsGiven`);
+   * absent, such an item is refused, as a row read as written cannot judge it.
+   */
+  unreadable?: Set<string>,
+): OpRecord[] {
   const isState = ctx.shape.kind === "state";
   const sorted = [...events].sort((a, b) => a.header.seq - b.header.seq);
   const heads = new Map<OpNumber, Readonly<Blocks>>();
@@ -1157,7 +1166,9 @@ export function decodeRecords(ctx: RowContext, events: readonly StoredEvent[]): 
         // deletion lists or removed, left out of the row's read (an end resting on what it
         // deletes), with the item's other blocks still there: judging the row with it is not in
         // this version, as for a row a deletion touched (below), nothing appended.
-        if (isState && span === undefined) {
+        if (isState && span === undefined && unreadable !== undefined) {
+          unreadable.add(`${event}/${f}/${k}`);
+        } else if (isState && span === undefined) {
           throw new WriteError(
             "internal",
             `decodeRecords: the interval of ${p} (seq ${event}) is not readable: judging a row whose blocks a deletion lists or removed is not implemented`,
@@ -1176,7 +1187,11 @@ export function decodeRecords(ctx: RowContext, events: readonly StoredEvent[]): 
           target: f,
           k,
           status: block.status,
-          valid: isState ? spanIn(span?.valid ?? span?.seen_valid) : [WHOLE],
+          valid: !isState
+            ? [WHOLE]
+            : span === undefined
+              ? []
+              : spanIn(span.valid ?? span.seen_valid),
           content,
           ...(carried.length > 0 ? { carried } : {}),
           deps: (span?.deps ?? []).map(refIn),
@@ -1191,7 +1206,9 @@ export function decodeRecords(ctx: RowContext, events: readonly StoredEvent[]): 
         // A revocation of an interval has its interval in its span block. One missing is a block a
         // deletion lists or removed: read as a whole revocation, the row would be judged on the
         // wrong state. Not in this version, as for a field item (above), nothing appended.
-        if (span === undefined && block.scope === "interval") {
+        if (span === undefined && block.scope === "interval" && unreadable !== undefined) {
+          unreadable.add(`${event}/existence/${k}`);
+        } else if (span === undefined && block.scope === "interval") {
           throw new WriteError(
             "internal",
             `decodeRecords: the interval of existence/${k} (seq ${event}) is not readable: judging a row whose blocks a deletion lists or removed is not implemented`,
@@ -1202,8 +1219,10 @@ export function decodeRecords(ctx: RowContext, events: readonly StoredEvent[]): 
           target: "existence",
           k,
           status: block.status,
-          // `whole` (no span): the whole row or entity, on a state table too.
-          valid: span !== undefined ? spanIn(span.valid) : [WHOLE],
+          // `whole` (no span): the whole row or entity, on a state table too. An interval not
+          // readable (`unreadable`): none until a restatement gives it.
+          valid:
+            span !== undefined ? spanIn(span.valid) : block.scope === "interval" ? [] : [WHOLE],
           content: block.restored ? { kind: "restore" } : { kind: "revoke" },
           deps: (span?.deps ?? []).map(refIn),
         });

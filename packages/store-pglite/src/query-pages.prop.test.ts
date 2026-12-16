@@ -20,6 +20,7 @@ import {
   createTenant,
   eventsOf,
   query,
+  schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { COMPILED_V1, createSlotEvents, queryInTx } from "@fluxvita/saveslot-kernel/testing";
@@ -464,6 +465,8 @@ const EXAMPLE_PAGES = [
     { kind: "correct", i: 1, row: EXAMPLE_DATA.rows[1] },
     { kind: "insert", i: 0, row: EXAMPLE_DATA.rows[3] },
     { kind: "revoke", i: 3, row: EXAMPLE_DATA.rows[3] },
+    // A slot made elsewhere: a schema switch of another slot, the later pages pushed down still.
+    { kind: "elsewhere", i: 0, row: EXAMPLE_DATA.rows[0] },
   ],
   true,
 ];
@@ -521,6 +524,8 @@ const EXAMPLE_MARKS_AT = [
 ];
 
 let s: ReusableStore;
+/** Slots made elsewhere between pages, for their names. */
+let elsewhere = 0;
 beforeAll(async () => {
   s = await openReusable("saveslot-query-pages-");
 }, 300_000);
@@ -1035,7 +1040,7 @@ describe("query's two paths and its pages", () => {
         ),
         fc.array(
           fc.record({
-            kind: pick(["update", "insert", "revoke", "undo", "undo", "correct"]),
+            kind: pick(["update", "insert", "revoke", "undo", "undo", "correct", "elsewhere"]),
             i: fc.nat(),
             row: spendRow,
           }),
@@ -1056,6 +1061,27 @@ describe("query's two paths and its pages", () => {
           while (pages.at(-1)?.next_position !== undefined) {
             // Writes between pages.
             for (const x of writes) {
+              // A slot made elsewhere in the tenant: a schema switch of another slot.
+              if (x.kind === "elsewhere") {
+                await schemaDraft(s.store, ctx(), {
+                  document: {
+                    slot: `elsewhere_${++elsewhere}`,
+                    base_version: null,
+                    timezone: "UTC",
+                    tables: [
+                      {
+                        name: "other",
+                        kind: "base",
+                        description: "another slot's table",
+                        time: { type: "none" },
+                        fields: [{ name: "x", type: "text", description: "a value" }],
+                      },
+                    ],
+                  },
+                });
+                done["elsewhere"] = (done["elsewhere"] ?? 0) + 1;
+                continue;
+              }
               const table = params["table"] as string;
               const row = ids.rows[x.i % ids.rows.length] as string;
               const note = ids.notes[x.i % ids.notes.length] as string;
@@ -1121,13 +1147,13 @@ describe("query's two paths and its pages", () => {
             });
             const table = params["table"] as string;
             const during = params["valid_during"] !== undefined;
-            // Pushed down, by the statements sent: every later page but those of timeless tables
-            // (`notes`) and of state tables over an interval with an order asked for (an event
-            // table's interval is a condition like any other); never here a schema switch or a
-            // deletion, nor more rows changed than the limit.
+            // Pushed down, by the statements sent: every later page but those of state tables over
+            // an interval with an order asked for (an event table's interval is a condition like
+            // any other; a timeless table's, `notes`, is ordered by its `last_ver`); never here a
+            // schema switch or a deletion in the slot paged (a slot made elsewhere is another
+            // slot's switch), nor more rows changed than the limit.
             const state = table === "budgets" || table === "marks";
-            const pushable =
-              table !== "notes" && !(state && during && params["order"] !== undefined);
+            const pushable = !(state && during && params["order"] !== undefined);
             expect({ params, page: pages.length, path }).toEqual({
               params,
               page: pages.length,
@@ -1173,7 +1199,7 @@ describe("query's two paths and its pages", () => {
       expect({ k, reached: (laterPushed[k] ?? 0) >= 1 }).toEqual({ k, reached: true });
     // Each kind of write between pages took effect in some samples.
     // An undo needs an earlier write on the same target in the same sample: rarer.
-    for (const k of ["update", "insert", "revoke", "undo", "correct"])
+    for (const k of ["update", "insert", "revoke", "undo", "correct", "elsewhere"])
       expect({ k, done: (done[k] ?? 0) >= 1 }).toEqual({ k, done: true });
     // Refusals only of the kinds the state explains, each with its reason as the contract gives
     // it (04-contract-types §9).

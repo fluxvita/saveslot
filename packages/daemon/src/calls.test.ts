@@ -19,6 +19,7 @@ import {
   initLocalHome,
   kernelCall,
   type LocalTenant,
+  linkedProviders,
   localCallers,
   localServedTenant,
   type Operation,
@@ -56,7 +57,7 @@ async function call(
   who: Principal,
   operation: Operation,
   body: unknown,
-  o: { now?: string; task?: string } = {},
+  o: { now?: string; task?: string; server?: boolean } = {},
 ): Promise<Record<string, unknown>> {
   try {
     const c = kernelCall({
@@ -69,8 +70,10 @@ async function call(
       windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
       cursors,
     });
+    // The server mode's tenant is served without `local` (server-callers.ts).
+    const { local: _local, ...served } = localServedTenant(t, credentials);
     return (await runOperation({
-      tenant: localServedTenant(t, credentials),
+      tenant: o.server === true ? served : localServedTenant(t, credentials),
       cursors,
       operation,
       call: c,
@@ -499,7 +502,7 @@ describe("a served tenant's provider of linked tables", () => {
     };
     const served = {
       ...localServedTenant(t, credentials),
-      linked: (name: string) => (name === "channels" ? provider : undefined),
+      linked: linkedProviders({ channels: provider }),
     };
     const run = async (operation: Operation, body: unknown) => {
       try {
@@ -545,6 +548,30 @@ describe("a served tenant's provider of linked tables", () => {
     });
     expect(await run("channels.list", {})).toEqual({ channels: [] });
     expect(asked).toEqual(["resolve sleep-v1", "channels"]);
+    // A provider by a name it does not configure: the caller's to put right, with the names.
+    const wrong = await run("schema_draft", {
+      document: {
+        slot: "nights",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "sleep",
+            kind: "linked",
+            description: "nights",
+            link: { provider: "withings", target: "sleep-v1" },
+          },
+        ],
+      },
+    });
+    expect(wrong).toMatchObject({
+      refused: "validation_failed",
+      reason: "schema",
+      details: [
+        { path: "tables/0/link/provider", code: "link_provider_unknown", providers: ["channels"] },
+      ],
+    });
+    expect(asked).toEqual(["resolve sleep-v1", "channels"]);
   });
 });
 
@@ -573,7 +600,7 @@ describe("catalog with a provider at fault", () => {
       };
       const served = {
         ...localServedTenant(t, credentials),
-        linked: (name: string) => (name === "channels" ? provider : undefined),
+        linked: linkedProviders({ channels: provider }),
       };
       const seen: [string, Readonly<Record<string, string>>][] = [];
       const run = async (operation: Operation, body: unknown) =>
@@ -644,7 +671,7 @@ describe("a key the provider refuses", () => {
         });
         const served = {
           ...localServedTenant(t, credentials),
-          linked: (name: string) => (name === "channels" ? provider : undefined),
+          linked: linkedProviders({ channels: provider }),
         };
         const seen: [string, Readonly<Record<string, string>>][] = [];
         const run = async (operation: Operation, body: unknown) => {
@@ -785,6 +812,67 @@ describe("a table not there", () => {
     expect(read.o).toMatchObject({ refused: "internal" });
     expect(read.seen).toEqual([
       ["internal", expect.objectContaining({ relation: "meta", incident: expect.any(String) })],
+    ]);
+  });
+});
+
+describe("a deletion's preview and receipt, in the local mode and the server mode", () => {
+  it("local_deferred and deferred_to_next_start only in the local mode", async () => {
+    const document = {
+      slot: "Trips",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "rides",
+          kind: "base",
+          description: "one row per ride",
+          time: { type: "none" },
+          fields: [{ name: "fare", type: "text", required: true, description: "what it cost" }],
+        },
+      ],
+    };
+    expect(await call(user, "schema_draft", { document })).not.toHaveProperty("refused");
+    expect(
+      await call(user, "write", {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "a ferry ride of 12 the user wants forgotten" }],
+        ops: [{ intent: "insert", table: "Trips.rides", set: { fare: "12" } }],
+      }),
+    ).not.toHaveProperty("refused");
+    const found = await call(user, "sources", { mode: "search", q: "ferry ride of 12" });
+    const id = (found["sources"] as { id: string }[])[0]?.id as string;
+    const local = await call(user, "deletion_preview", { kind: "privacy", sources: [id] });
+    expect(local["local_deferred"]).toBe(true);
+    const preview = await call(
+      user,
+      "deletion_preview",
+      { kind: "privacy", sources: [id] },
+      { server: true },
+    );
+    expect(preview).not.toHaveProperty("local_deferred");
+    const again = await call(
+      user,
+      "deletion_preview",
+      { confirm: preview["confirm"] as string },
+      { server: true },
+    );
+    expect(again).not.toHaveProperty("local_deferred");
+    const receipt = await call(
+      user,
+      "delete",
+      { confirm: preview["confirm"] as string },
+      { server: true },
+    );
+    expect(receipt).not.toHaveProperty("local_deferred");
+    expect(receipt["states"]).toEqual([
+      {
+        place: "store",
+        state: "logically_deleted",
+        since: NOW,
+        due: new Date(Date.parse(NOW) + 86_400_000).toISOString(),
+      },
+      { place: "backups", state: "retained", since: NOW, managed: false },
     ]);
   });
 });

@@ -39,6 +39,7 @@ import {
   type NamedTable,
   type PendingReadResult,
   pendingInTx,
+  pendingItemNowInTx,
   pendingItemTypeInTx,
   policyGetInTx,
   providerRange,
@@ -66,8 +67,10 @@ import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { sessionRoleOf } from "../store/session-role.ts";
 import { usersOnlyDecisions } from "../write/index.ts";
 import { createOpsContext, type OpsContext } from "./context.ts";
+import { deletionStatesOf } from "./deletion-states.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
 import { newReadId } from "./ids.ts";
+import { residueStatus } from "./purge-residue.ts";
 import { callerOf } from "./schema-linked.ts";
 
 /**
@@ -700,6 +703,18 @@ export async function sources(
 
 /** Reads `params` (a `PendingParams`) as `ctx.actor`: the pending items, or one item's detail. */
 /**
+ * The pending item `id` as `ctx`'s caller sees it now: its type, state and `item_ver`, or
+ * undefined when it does not see one (or it is a deletion). Not a read: nothing is recorded.
+ */
+export async function pendingItemNow(
+  store: TenantStore,
+  ctx: OpsContext,
+  id: string,
+): Promise<{ type: string; status: string; item_ver: string } | undefined> {
+  return store.read((tx) => pendingItemNowInTx(tx, ctx.visibility, id));
+}
+
+/**
  * The type of the pending item `id` as `ctx`'s caller sees it, or undefined when it does not see
  * one (no such item, or out of range): for the service layer to check a decision's scope before
  * `resolve`. Not a read: nothing is recorded, nothing else of the item given.
@@ -717,6 +732,8 @@ export async function pending(
   ctx: OpsContext,
   params: unknown,
   fit?: Fit,
+  /** Local mode: a `deletion` item's store state says the erasure falls to the next start. */
+  o: { readonly local?: boolean } = {},
 ): Promise<PendingReadResult> {
   const { result, entry } = await measured(
     store,
@@ -732,6 +749,14 @@ export async function pending(
         // The judging reads only: a read transaction serves it.
         usersOnly: (rtx, item) =>
           usersOnlyDecisions(rtx as Tx, item, { caller: ctx.actor, now: ctx.now }),
+        deletionStates: (tx, id) =>
+          deletionStatesOf(tx, {
+            id,
+            now: ctx.now,
+            ...(o.local !== undefined ? { local: o.local } : {}),
+            ...(store.residueMode !== undefined ? { residueMode: store.residueMode } : {}),
+            notDone: residueStatus(store),
+          }),
       }),
     // The list is a page of items; an item's detail is no page.
     (r) => ("items" in r ? length(r["items"]) : undefined),

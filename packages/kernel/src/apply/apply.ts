@@ -1232,10 +1232,17 @@ async function physicalTablesOf(
  *   positions — a cancellation's: those of the deletion it cancels — list a contribution block of
  *   the row); a cleared restatement cannot tell which item it restates; (iii) on any row, a
  *   block of this event's own result for the row (`results/<k>/…`) that is cleared.
- * - `stale`: not `later`, and such an earlier event's `restated/*` is cleared ahead, by whichever
- *   tombstone (this event's own too, when this event lists it): the judgement it gave an item of
- *   the row is missing in the replay until this event restates the item, so the row before this
- *   event is not the row the event first met.
+ * - `stale`: `ahead` and not `later`. The item of a contribution block cleared ahead is absent
+ *   before this event in the replay, and so is what the row rested on it for (its own field, the
+ *   existence other fields rest on), which after this event another item may take over (one this
+ *   event restates, or a candidate, awaiting write or corroboration the deletion puts in effect):
+ *   the row before this event is not the row the event first met.
+ *
+ * In an import, a block the file holds as a placeholder (`placeholder_of`, 09 §3.3) counts as
+ * cleared ahead: its content is not there, and the tombstone the import adds comes after the
+ * replay. It is read as a block a tombstone cleared ahead is, (i) included: listed by this event
+ * or a deletion pending here, or not, so that a replay from empty and an import of the same log
+ * take a row alike.
  */
 async function clearedLater(
   tx: ReadTx,
@@ -1253,7 +1260,7 @@ async function clearedLater(
   const byLater = (x: Cleared) => !x.pending && !own.has(`${Number(x.seq)} ${x.path}`);
   const ofEvents = await tx.query<Cleared>(
     `SELECT c.seq, c.path, ${pendingHere} AS pending
-     FROM ${rawContentOf("$1", "x.removed_by > $2")} c`,
+     FROM ${rawContentOf("$1", "(x.removed_by > $2 OR x.placeholder_of IS NOT NULL)")} c`,
     [[...seqs], seq, cancelled ?? -1] as never,
   );
   const contributions = ofEvents.rows.filter((x) => CONTRIBUTION.test(x.path));
@@ -1275,7 +1282,7 @@ async function clearedLater(
   const ofRestated = await tx.query<Cleared>(
     `SELECT c.seq, c.path, ${pendingHere} AS pending FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $2
-       AND c.path LIKE 'restated/%' AND c.removed_by > $2
+       AND c.path LIKE 'restated/%' AND (c.removed_by > $2 OR c.placeholder_of IS NOT NULL)
        AND (EXISTS (SELECT 1 FROM log_content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
            AND r.body IS NOT NULL AND r.body::jsonb ->> 'table' = $4
            AND COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity') = $5)
@@ -1290,7 +1297,8 @@ async function clearedLater(
              AND (pos ->> 'path') ~ $6))`,
     [[...seqs], seq, cancelled ?? -1, tableId, rowId, CONTRIBUTION.source] as never,
   );
-  return { later: ofRestated.rows.some(byLater), stale: ofRestated.rows.length > 0 };
+  const later = ofRestated.rows.some(byLater);
+  return { later, stale: !later };
 }
 
 /**

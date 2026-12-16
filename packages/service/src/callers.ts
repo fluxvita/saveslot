@@ -48,6 +48,11 @@ export interface ServedTenant {
   readonly linked?: LinkedProviders;
   /** What its Artifacts need of the deployment; absent: Artifacts are not served. */
   readonly artifacts?: ArtifactSetting;
+  /**
+   * The local mode: a deletion's erasure falls to the next start when the service is not running
+   * at its expiry (02-architecture §7 «物理删除按时执行»), which its preview and receipt say.
+   */
+  readonly local?: true;
 }
 
 export interface ConnectionIssuer {
@@ -116,6 +121,7 @@ export function localServedTenant(tenant: LocalTenant, credentials: Credentials)
       ...(tenant.appUnavailable !== undefined ? { unavailable: tenant.appUnavailable } : {}),
       ...(tenant.artifactRegister !== undefined ? { register: tenant.artifactRegister } : {}),
     },
+    local: true,
     connections: {
       issue: (ctx, params) => issueLocalConnection({ tenant, credentials, ctx, params }),
       revoke: (ctx, id, after) => revokeLocalConnection({ tenant, ctx, id, ...(after ?? {}) }),

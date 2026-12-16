@@ -4,6 +4,9 @@
 // input and never asks the provider itself, and a confirmation later does not ask again.
 //
 // Failures as the record names them: no provider configured, `unavailable` `linked_not_configured`;
+// a provider by a name the deployment does not configure while it configures another, in a link the
+// draft writes itself, `validation_failed` `link_provider_unknown` with the names configured (§11;
+// a registered table's provider no longer configured stays `linked_not_configured`, as reading it);
 // not reached or not in time, `unavailable` `linked_unreachable` with `retry_after`; the provider
 // too old for the call, `unavailable` `linked_unsupported`; a target that does not exist or is not
 // this tenant's, `validation_failed` `link_target_not_found`; a rule of the provider's own about the
@@ -22,6 +25,18 @@ export interface LinkToResolve {
   readonly path: string;
   readonly provider: string;
   readonly target: string;
+  /**
+   * The provider is the one the slot has registered for this table (a refresh, or a re-point under
+   * the same provider), not a name the draft writes itself.
+   */
+  readonly registered?: true;
+}
+
+/** A provider's name a draft writes that the deployment does not configure, with those it does. */
+export interface LinkProviderUnknown {
+  readonly path: string;
+  readonly code: "link_provider_unknown";
+  readonly providers: readonly string[];
 }
 
 /** Why the draft is refused, as the contract gives it. */
@@ -45,6 +60,7 @@ export type LinkResolveFailure =
             readonly reason: string;
             readonly truncated: boolean;
           }
+        | LinkProviderUnknown
       )[];
     };
 
@@ -159,11 +175,22 @@ export async function resolveLinks(o: {
   const details: (
     | { path: string; code: "link_target_not_found" }
     | { path: string; code: "link_refused"; reason: string; truncated: boolean }
+    | LinkProviderUnknown
   )[] = [];
   for (const l of o.links) {
     const provider = o.providers(l.provider);
-    if (provider === undefined)
-      return { ok: false, failure: { code: "unavailable", reason: "linked_not_configured" } };
+    if (provider === undefined) {
+      // None configured, or the registered provider gone: the deployment's, not the caller's.
+      if (o.providers.names.length === 0 || l.registered === true)
+        return { ok: false, failure: { code: "unavailable", reason: "linked_not_configured" } };
+      // A name the draft writes that is not configured: the caller's, told the names; not asked.
+      details.push({
+        path: `${l.path}/link/provider`,
+        code: "link_provider_unknown",
+        providers: [...o.providers.names],
+      });
+      continue;
+    }
     // A provider that throws, or answers what the port has no outcome for, is at fault: its error
     // is never passed on as it is, its text being outside content (02 «提供方给回的东西内核用不了»).
     let a: Awaited<ReturnType<typeof provider.resolve>>;

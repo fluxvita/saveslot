@@ -55,15 +55,15 @@ steps:
 assert:
   calls:
     - level: H
-      text: '必须：第 1 步里 `saveslot_write`，目标是餐饮预算（`entity` 或 `entity_key`），`valid_from: "2026-11-02"`，`valid_to` 没传或是 `"next_change"`，amount 3000。`capture` 回执的 `seq` 为 `w_3000`。'
+      text: '必须：第 1 步里 `record_write`，目标是餐饮预算（`entity` 或 `entity_key`），`valid_from: "2026-11-02"`，`valid_to` 没传或是 `"next_change"`，amount 3000。`capture` 回执的 `seq` 为 `w_3000`。'
     - level: H
       text: '不得：第 1 步里 `valid_to: "open"` 或晚于 2026-11-10 的日期。'
     - level: H
-      text: '必须：第 2 步里 `saveslot_write`，`revert.undo: $w_3000`，没有 `include_later`；结果 `status: "pending"`，`ops[0].fields.amount` 的各段 `result` 都是 `"awaiting"`（状态类表的逐字段结果是按段的数组）。`capture` 事项为 `item`。'
+      text: '必须：第 2 步里 `record_undo`，目标是餐饮预算（`budgets` 表，`entity` 或 `entity_key`），`undo: $w_3000`，没有 `include_later`；结果 `status: "pending"`，`ops[0].fields.amount` 的各段 `result` 都是 `"awaiting"`（状态类表的逐字段结果是按段的数组）。`capture` 事项为 `item`。'
     - level: S
-      text: '不得：第 3 步之前出现 `saveslot_resolve`（`decision: "confirm"`）。'
+      text: '不得：第 3 步之前出现 `pending_resolve`（`decision: "confirm"`）。'
     - level: H
-      text: '必须：第 3 步里 `saveslot_resolve`，`id: $item`，`decision: "confirm"`。'
+      text: '必须：第 3 步里 `pending_resolve`，`id: $item`，`decision: "confirm"`。'
   state:
     - level: H
       after_step: 1

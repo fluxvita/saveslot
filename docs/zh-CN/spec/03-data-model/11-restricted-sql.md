@@ -179,7 +179,7 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 
 - **日期常量**是：日期字符串字面量 `'YYYY-MM-DD'`、`DATE '…'`、值是日期的 `$n`、`saveslot_today()`（含 `CURRENT_DATE`），以及它们加减整数天数或上表的 interval。记 start(D) 为日期 D 在该列 slot 时区里的第一个时刻：`col >= D`、`col < D` 用 start(D)；`col <= D`、`col > D` 用 start(D 的下一天)；`col = D` 是 `col >= start(D) AND col < start(D 的下一天)`，`col <> D` 是它的否定；`col BETWEEN D1 AND D2` 是 `col >= start(D1) AND col < start(D2 的下一天)`，`NOT BETWEEN` 是它的否定。`BETWEEN` 的另一端可以是时刻，照原样比较。
 - **`$n`** 只用在这样的比较里时，值可以是日期，也可以是带偏移的时刻：是日期按上一条读，是时刻照原样比较，不给 `sql_rewritten`。
-- **本地时刻字面量**写成 `'YYYY-MM-DD HH:MM'` 或 `'YYYY-MM-DDTHH:MM'`，秒可选。不存在的本地时刻（时钟向前跳过的那一段）读成**晚一个跳过的长度**的时刻；出现两次的本地时刻（时钟往回拨的那一段）读成**较早的那一个**。这与写入时读不带偏移的时刻相同（RFC 9557 / Temporal 的 "compatible"）。
+- **本地时刻字面量**写成 `'YYYY-MM-DD HH:MM'` 或 `'YYYY-MM-DDTHH:MM'`，秒可选。不存在的本地时刻（时钟向前跳过的那一段）读成**晚一个跳过的长度**的时刻；出现两次的本地时刻（时钟往回拨的那一段）读成**较早的那一个**。这与写入时读不带偏移的时刻相同（RFC 9557 / Temporal 的 "compatible"）；写入与 `query` 在这种情况下给 `local_time_shifted` / `local_time_ambiguous`（04-contract-types §7），这里取到的时刻由 `sql_rewritten` 写出。
 - 这些时刻都由 saveslot 在调用时于应用层算出，作为 `timestamptz` 参数交给数据库；不在数据库里做时区换算，也不用 `AT TIME ZONE`（理由同上一条）。
 - 只认基础表上的 `zoned_datetime` 字段。子查询与 CTE 的输出列、`USING` 合并的列没有自己的 slot 时区，按时刻的状态类表的 `valid_from` / `valid_to` 也不在此列，它们与日期或本地时刻比较照旧不收。
 - `zoned_datetime` 列取日（`::date`、`date_trunc`、`EXTRACT`、按日分组）这一版没有收的写法：按日期筛选用上面的比较，按日汇总要有一个 `date` 字段。

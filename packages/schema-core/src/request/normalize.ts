@@ -38,6 +38,7 @@ import { echoName, echoPath, fold, nearest, qualifiedTable, splitTableName } fro
 import { isJsonNumber } from "./number.ts";
 import { get, has, isDenseArray, isObj, keysOf, type Obj } from "./own.ts";
 import type {
+  Acknowledgement,
   ChangedFields,
   EvidenceSegment,
   FromParam,
@@ -445,6 +446,10 @@ function bizPoint(v: unknown, at: string, c: PointCtx): DateStr | Instant {
     if (!validDate(day)) return invalid("malformed", at);
     if (p.assumed)
       c.warnings.push({ code: "timezone_assumed", op: c.op, param: at, timezone: c.zone });
+    // On a day table only the day is kept: a repeated time is on the day written, and a skipped
+    // one is said only when the shift moves it to another day.
+    if (p.local === "gap" && day !== v.slice(0, 10))
+      c.warnings.push({ code: "local_time_shifted", op: c.op, param: at, from: v, to: day });
     c.warnings.push({
       code: "time_truncated",
       op: c.op,
@@ -467,7 +472,17 @@ function bizPoint(v: unknown, at: string, c: PointCtx): DateStr | Instant {
   if (!p.ok) return invalid("malformed", at);
   if (p.assumed)
     c.warnings.push({ code: "timezone_assumed", op: c.op, param: at, timezone: c.zone });
-  return instantText(p.epochMs);
+  const instant = instantText(p.epochMs);
+  if (p.local !== "exact") {
+    c.warnings.push({
+      code: p.local === "gap" ? "local_time_shifted" : "local_time_ambiguous",
+      op: c.op,
+      param: at,
+      from: v,
+      to: instant,
+    });
+  }
+  return instant;
 }
 
 // --- request key (04-contract §14) ----------------------------------------------------------------
@@ -534,7 +549,7 @@ interface PendingOp {
   readonly set: [CompiledBaseField, string, unknown][] | undefined;
   readonly valid: ValidParam | undefined;
   readonly undo: { target: number; includeLater: boolean } | undefined;
-  readonly acknowledge: "overwrite"[];
+  readonly acknowledge: Acknowledgement[];
   readonly evidenceRefs: number[] | undefined;
   readonly evidence?: EvidenceSegment[];
   readonly evidenceByField?: {
@@ -1046,16 +1061,17 @@ function readOp(
     }
   }
 
-  // acknowledge, evidence_refs.
-  const acknowledge: "overwrite"[] = [];
+  // acknowledge (04-contract-types §5.1 `WriteOp`), evidence_refs.
+  const acknowledge: Acknowledgement[] = [];
   if (has(o, "acknowledge")) {
     const a = get(o, "acknowledge");
     if (!isDenseArray(a)) return invalid("malformed", `${at}/acknowledge`);
     a.forEach((x, k) => {
+      const known = (["overwrite", "discard_unseen"] as const).find((v) => v === x);
       // A value given twice is malformed at the second.
-      if (x !== "overwrite" || acknowledge.includes(x))
+      if (known === undefined || acknowledge.includes(known))
         invalid("malformed", `${at}/acknowledge/${k}`);
-      acknowledge.push("overwrite");
+      acknowledge.push(known as Acknowledgement);
     });
   }
   let evidenceRefs: number[] | undefined;

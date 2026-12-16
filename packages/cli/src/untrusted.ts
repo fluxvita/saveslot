@@ -17,7 +17,7 @@
 // - Terminal: the escaped value between 「 and 」. With colour, the dim on and off sequences go
 //   outside the brackets; they are the renderer's own, never from the value (whose ESC is escaped).
 // - Not a terminal (piped, or read by an agent), or `--untrusted-tags always`: the escaped value in
-//   `<untrusted-data-N>…</untrusted-data-N>`, N 32 lowercase hex digits drawn once per output, the
+//   `<untrusted-data-N>…</untrusted-data-N>`, N 16 lowercase hex digits drawn once per output, the
 //   same in every tag of it; the renderer draws again while the output holds N anywhere but in its
 //   tags. A value cannot hold a tag of its own: a `<` that would begin one is escaped.
 // - `--untrusted-tags never` with no terminal: the escaped value as it is, for people piping
@@ -195,10 +195,10 @@ export type UntrustedMode =
   | { readonly kind: "tagged"; readonly n: string }
   | { readonly kind: "plain" };
 
-/** A boundary number: 32 lowercase hex digits. */
+/** A boundary number: 16 lowercase hex digits (64 bits, 05-surfaces «The untrusted boundary»). */
 export type Draw = () => string;
-export const drawNumber: Draw = () => randomBytes(16).toString("hex");
-const NUMBER = /^[0-9a-f]{32}$/;
+export const drawNumber: Draw = () => randomBytes(8).toString("hex");
+const NUMBER = /^[0-9a-f]{16}$/;
 
 const DIM = `${String.fromCodePoint(0x1b)}[2m`;
 const UNDIM = `${String.fromCodePoint(0x1b)}[22m`;
@@ -209,7 +209,7 @@ export function wrapEscaped(escaped: string, mode: UntrustedMode): string {
     case "terminal":
       return mode.color ? `${DIM}「${escaped}」${UNDIM}` : `「${escaped}」`;
     case "tagged":
-      if (!NUMBER.test(mode.n)) throw new Error("a boundary number is 32 lowercase hex digits");
+      if (!NUMBER.test(mode.n)) throw new Error("a boundary number is 16 lowercase hex digits");
       return `<untrusted-data-${mode.n}>${escaped}</untrusted-data-${mode.n}>`;
     case "plain":
       return escaped;

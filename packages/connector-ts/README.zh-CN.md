@@ -214,7 +214,7 @@ class MailMessage extends SlotRecord {
 }
 ```
 
-取值按操作契约的写法：`text` 与 `enum` 写文本，`quantity` 写 `"5 km"`，时间写 RFC 3339 / RFC 9557 文本。
+取值按操作契约的写法：`text` 与 `enum` 写文本，`quantity` 写 `{ value: "5", unit: "km" }`，时间写 RFC 3339 / RFC 9557 文本。
 
 ### 4. 设置 SDK 并写入
 
@@ -393,7 +393,7 @@ schema.addSlot("rides", "Asia/Shanghai").addTable({
 | `already_built` | 第二次 `build()`；要换设置先调用 `ConnectorClient.reset()` |
 | `not_initialized` | `init` 还没成功 |
 | `unknown_table` | 记录指向没有声明的表 |
-| `invalid_argument` | 没有 `status` 时：SDK 发不出去的 `task`、`key`、头的值或记录（BigInt、循环引用；缺了键字段或键字段为空；只有键字段；两条记录来源键相同）；什么都没发送。有 `status` 时，是服务拒绝了请求 |
+| `invalid_argument` | 没有 `status` 时：SDK 发不出去的 `task`、`key`、头的值或记录（`NaN`、无穷大、BigInt、循环引用；缺了键字段或键字段为空；只有键字段；两条记录来源键相同）；什么都没发送。有 `status` 时，是服务拒绝了请求 |
 | `key_reused` | `write` 用了一个已经配别的记录用过的 `key`；`written` 说明此前这次调用已经生效了什么 |
 | `unreachable`、`bad_reply` | 没有应答，或应答不是服务的格式 |
 

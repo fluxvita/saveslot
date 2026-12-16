@@ -1,6 +1,6 @@
 {
   "write-derived-insert": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -84,7 +84,7 @@
     }
   },
   "write-derived-correct": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "saved",
       "sv": 1,
@@ -131,7 +131,7 @@
     }
   },
   "write-awaiting-overwrite": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "pending",
       "sv": 1,
@@ -215,7 +215,7 @@
     }
   },
   "write-awaiting-filled-gap": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "pending",
       "sv": 1,
@@ -389,7 +389,7 @@
     }
   },
   "write-candidate-high-impact": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "pending",
       "sv": 1,
@@ -502,7 +502,7 @@
     }
   },
   "pending-awaiting-overwrite": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_AHARECQDR89V1B5F",
       "type": "awaiting_confirmation",
@@ -614,7 +614,7 @@
     }
   },
   "pending-awaiting-filled-gap": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_2DR61DG4YB80A9FW",
       "type": "awaiting_confirmation",
@@ -757,7 +757,7 @@
     }
   },
   "pending-conflict-candidate-impact": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_XAMCN7TT8HG19A0W",
       "type": "conflict",
@@ -921,7 +921,7 @@
     }
   },
   "pending-conflict-take-previous": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_2BB4F0401HQNER2J",
       "type": "conflict",
@@ -990,7 +990,7 @@
     }
   },
   "pending-awaiting-undo-later": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_0000000000000005",
       "item_ver": "iv_0000000000000005.16.0",
@@ -1060,7 +1060,7 @@
     }
   },
   "pending-awaiting-undo-nothing-changes": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_0000000000000005",
       "item_ver": "iv_0000000000000005.20.0",
@@ -1114,7 +1114,7 @@
     }
   },
   "pending-conflict-take-previous-fields": {
-    "tool": "saveslot_pending",
+    "tool": "pending_list",
     "result": {
       "id": "pi_0000000000000014",
       "item_ver": "iv_0000000000000014.39.0",
@@ -1223,7 +1223,7 @@
     }
   },
   "write-awaiting-undo-later": {
-    "tool": "saveslot_write",
+    "tool": "record_write",
     "result": {
       "status": "pending",
       "sv": 1,

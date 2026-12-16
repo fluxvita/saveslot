@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as age from "age-encryption";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -352,7 +353,7 @@ describe("typing a passphrase (the keystrokes of the terminal prompt)", () => {
 });
 
 describe("a pipe as the passphrase file", () => {
-  const MODULE = new URL("./export-crypto.ts", import.meta.url).pathname;
+  const MODULE = fileURLToPath(new URL("./export-crypto.ts", import.meta.url));
   const script = `import { passphraseFromFile } from ${JSON.stringify(MODULE)};
     try { const p = await passphraseFromFile(process.argv.at(-1), 3000); console.log("ok:" + p.value); }
     catch (e) { console.log("refused:" + e.code); }`;

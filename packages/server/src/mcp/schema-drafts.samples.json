@@ -1,6 +1,6 @@
 {
   "schema-draft-created": {
-    "tool": "saveslot_schema_draft",
+    "tool": "slot_create",
     "result": {
       "draft": "d_46BEK7NN1HFCB4T9",
       "slot": "diet",
@@ -190,7 +190,7 @@
     }
   },
   "schema-draft-replayed": {
-    "tool": "saveslot_schema_draft",
+    "tool": "slot_create",
     "result": {
       "draft": "d_46BEK7NN1HFCB4T9",
       "slot": "diet",
@@ -643,7 +643,7 @@
     }
   },
   "schema-draft-change-applied": {
-    "tool": "saveslot_schema_draft",
+    "tool": "slot_create",
     "result": {
       "draft": "d_R1N0FH9PP82X9MHV",
       "slot": "diet",
@@ -740,7 +740,7 @@
     }
   },
   "schema-draft-change-pending": {
-    "tool": "saveslot_schema_draft",
+    "tool": "slot_create",
     "result": {
       "draft": "d_MY71WHKPK8AJ7V97",
       "slot": "diet",

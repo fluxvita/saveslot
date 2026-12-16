@@ -14,7 +14,7 @@
 
 > 读法说明
 >
-> - 调用里的操作名和参数名以操作契约为准（规则在 [`../spec/04-contract.md`](../spec/04-contract.md)，类型定义在 [`../spec/04-contract-types.md`](../spec/04-contract-types.md)）。经 MCP 接入时，工具名是操作名加 `saveslot_` 前缀（`write` → `saveslot_write`）。
+> - 调用里的操作名和参数名以操作契约为准（规则在 [`../spec/04-contract.md`](../spec/04-contract.md)，类型定义在 [`../spec/04-contract-types.md`](../spec/04-contract-types.md)）。经 MCP 接入时，工具名与操作名不完全相同（`write` → `record_write`）。
 > - 事件的序号与构成按事件格式规格（[`../spec/09-event-format.md`](../spec/09-event-format.md)）写。为了看清主线，表里只写每条事件"记了什么"，不写字段级的形状；第 4 章会把其中一条事件完整展开。
 > - **序号的写法。** `#27` 或"事件 #27"指日志里的第 27 条事件。"写入 #25"指写入号为 25 的那次写入，它在日志里是连续的几条事件（#25–#28）。写入号是什么，第一步就会讲到。全书都按这个写法。
 > - **标识的写法。** 行、事项这类标识是 saveslot 分配的一长串字符，例子里只写开头几位加省略号（`r_01JC…`、`pi_7C…`）。两条源数据为了好认，简写成 `s_1`、`s_2`；真实的源数据标识也是一长串。
@@ -253,7 +253,7 @@ Agent 忘了带 `ver` 时，saveslot 用这个连接实例最近一次读到这�
 ledger.expenses r_01JD… 纠错：amount 未生效（见下）（ver=v33.0）
   amount：在你给的版本（#29）上它是 30 CNY；现在是 35 CNY，由 MacBook · Codex 改（#33），ver=v33.0。你的值 32 CNY 没有生效，记为候选，冲突事项 pi_7C…（版本 iv_2d…）；当前生效值仍是 35 CNY。
   告诉用户这次没有做成：MacBook · Codex 在你给的版本之后改了这条记录（#33）；问过他再处理。
-  处理：saveslot_resolve pi_7C…（keep_effective / take_candidate / take_previous）
+  处理：pending_resolve pi_7C…（keep_effective / take_candidate / take_previous）
 ```
 
 它把几件事说全了：在 A 给的版本上是什么（写入 #29 之后的样子）、当前是什么、是谁在哪次写入里改的、A 的值没有生效、记在了哪个事项里。（"A 给的版本"就是 A 读到的版本，前提是 A 如实带上了读到的 ver。）另起的一行是给 A 的提示：告诉用户这次没有做成、是谁改的，问过用户再处理。A 此刻正在和用户对话，可以马上把情况告诉用户。
@@ -317,7 +317,7 @@ saveslot 里有三种"删除"，含义不同：
 
 为什么要分两步：隐私删除的后果往往不直观（情况二会看到"删掉一句话，整行都没了"），让 Agent 或用户直接执行，很可能删出意料之外的结果。所以先做一次**试算**：告诉你如果删会发生什么，但什么都不删。
 
-**第一步，预览。** A 调 `deletion_preview`（经 MCP 时是 `saveslot_sources` 工具的 `deletion_preview` 模式），参数是：种类为隐私删除，目标是 `s_2`。saveslot 按"假如 `s_2` 从没存在过"算一遍，返回：
+**第一步，预览。** A 调 `deletion_preview`，参数是要删的源数据：`s_2`。saveslot 按"假如 `s_2` 从没存在过"算一遍，返回：
 
 - 总量：删除 1 条源数据，影响 1 行，重算 1 个派生值；
 - 逐行的结果和理由：午饭那一行**金额回到 45**；

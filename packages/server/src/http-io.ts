@@ -3,7 +3,7 @@
 // whose request has not arrived whole, a header read as one value.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ContractError } from "@fluxvita/saveslot-service";
+import { ContractError, isJsonNumber, keepNumberText } from "@fluxvita/saveslot-service";
 
 type Obj = Record<string, unknown>;
 
@@ -55,13 +55,26 @@ export function isJson(req: IncomingMessage): boolean {
   return type === "application/json";
 }
 
-/** The body as a JSON object, read as it arrives, cut off past the limit. */
-export async function readBody(req: IncomingMessage): Promise<Obj> {
-  return (await readBodyText(req)).body;
+/** UTF-8, refusing bytes that are not well-formed rather than replacing them (05-surfaces §13). */
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * The body as a JSON object, read as it arrives, cut off past the limit. Its bytes are UTF-8: bytes
+ * that are not well-formed UTF-8 are refused (`invalid_argument`, `malformed`), as a text header's
+ * are, never turned into U+FFFD, so that what is stored is what was sent (05-surfaces §13). With
+ * `writeValues`, a JSON number among a write's values is kept with the text it has in the body
+ * (04-contract §1 «值的编码»: on HTTP it is parsed from its original text, not through a double;
+ * `writeNumbers`); every other number is a plain one, as without it.
+ */
+export async function readBody(req: IncomingMessage, writeValues = false): Promise<Obj> {
+  return (await readBodyText(req, writeValues)).body;
 }
 
-/** The body as a JSON object, and as the text it was. */
-export async function readBodyText(req: IncomingMessage): Promise<{ body: Obj; text: string }> {
+/** The body as a JSON object, and as the text it was (`writeValues` as for `readBody`). */
+export async function readBodyText(
+  req: IncomingMessage,
+  writeValues = false,
+): Promise<{ body: Obj; text: string }> {
   if (!isJson(req)) {
     throw new ContractError(
       "invalid_argument",
@@ -69,10 +82,19 @@ export async function readBodyText(req: IncomingMessage): Promise<{ body: Obj; t
       { reason: "malformed", param: "" },
     );
   }
-  const text = (await readBytes(req)).toString("utf8");
+  const bytes = await readBytes(req);
+  let text: string;
+  try {
+    text = UTF8.decode(bytes);
+  } catch {
+    throw new ContractError("invalid_argument", "the body is not UTF-8", {
+      reason: "malformed",
+      param: "",
+    });
+  }
   let v: unknown;
   try {
-    v = JSON.parse(text);
+    v = writeValues ? JSON.parse(text, keepNumberText) : JSON.parse(text);
   } catch {
     throw new ContractError("invalid_argument", "the body is not JSON", {
       reason: "malformed",
@@ -85,7 +107,49 @@ export async function readBodyText(req: IncomingMessage): Promise<{ body: Obj; t
       param: "",
     });
   }
-  return { body: v as Obj, text };
+  return { body: writeValues ? writeNumbers(v as Obj) : (v as Obj), text };
+}
+
+/** The keys of a write's op, and of a premise in it, that hold field values (04-contract-types §5.1). */
+const VALUE_KEYS: ReadonlySet<string> = new Set(["set", "entity_key", "external_key"]);
+
+/** A number kept with its text (`keep`), or made a plain one, everywhere in `v`. */
+function numbers(v: unknown, keep: boolean): unknown {
+  if (isJsonNumber(v)) return keep ? v : v.valueOf();
+  if (Array.isArray(v)) return v.map((x) => numbers(x, keep));
+  if (v !== null && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, numbers(x, keep)]));
+  }
+  return v;
+}
+
+/**
+ * A write's body read with every number's text kept: the text stays only in the field values, those
+ * of each op's `set`, `entity_key` and `external_key` and of each of its premises' `entity_key`
+ * (a quantity's `value` among them), where the kernel reads a decimal or an integer from it; every
+ * other number (`sv`, a premise's position, …) is made a plain one, as the rest of the service
+ * expects.
+ */
+export function writeNumbers(body: Obj): Obj {
+  const valuesIn = (o: unknown): unknown =>
+    o !== null && typeof o === "object" && !Array.isArray(o)
+      ? Object.fromEntries(
+          Object.entries(o).map(([k, x]) => [
+            k,
+            VALUE_KEYS.has(k)
+              ? numbers(x, true)
+              : k === "premises" && Array.isArray(x)
+                ? x.map(valuesIn)
+                : numbers(x, false),
+          ]),
+        )
+      : numbers(o, false);
+  return Object.fromEntries(
+    Object.entries(body).map(([k, x]) => [
+      k,
+      k === "ops" && Array.isArray(x) ? x.map(valuesIn) : numbers(x, false),
+    ]),
+  );
 }
 
 /**

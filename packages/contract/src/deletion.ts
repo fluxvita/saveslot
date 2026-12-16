@@ -1,7 +1,7 @@
 // Privacy deletion (docs/zh-CN/spec/04-contract-types.md §4.7 `deletion_preview`, §5.4 `delete`):
 // the preview of deleting some source data with the handle that confirms it, and the receipt of
 // the confirmation. The fields this version does not give yet (07-scope-v1 §7: `dangling_refs`,
-// `orphaned_sources`, `states`) are optional here.
+// `orphaned_sources`) are optional here.
 
 import type {
   CommonParams,
@@ -174,8 +174,8 @@ export interface DeleteResult extends CommonResult {
   affected_artifacts?: DeletionPreviewResult["affected_artifacts"];
   derived: DerivedChange[];
   derived_total: number;
-  states?: DeletionState[];
+  states: DeletionState[];
   retained_metadata: Array<(typeof RETAINED_METADATA)[number]>;
   replayed?: true;
-  omitted?: Array<"rows" | "derived" | "lists" | "premise_affected">;
+  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
 }

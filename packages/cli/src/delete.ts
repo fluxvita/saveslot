@@ -21,9 +21,10 @@ import {
   type DeletionPreviewResult,
 } from "@fluxvita/saveslot-client";
 import { cancelReceipt, deleteReceipt, deletionPreview, deletionScale } from "./render/deletion.ts";
+import { pendingDetail } from "./render/pending.ts";
 import { type Line, render, t, words } from "./render/text.ts";
 import { TEXTS } from "./texts.ts";
-import { NotDone, UsageError } from "./usage.ts";
+import { Failed, NotDone, UsageError } from "./usage.ts";
 
 export interface DeleteIO {
   readonly stdinIsTTY?: boolean;
@@ -54,7 +55,7 @@ function sourcesOf(given: readonly string[]): `s_${string}`[] {
   return [...new Set(given)] as `s_${string}`[];
 }
 
-/** `saveslot delete preview --source <s_…>…`: the preview and its handle. */
+/** `saveslot deletion preview --source <s_…>…`: the preview and its handle. */
 export async function deletePreview(
   args: readonly string[],
   given: readonly string[],
@@ -79,8 +80,8 @@ export async function deleteBySources(
   io: DeleteIO,
   page: DeletePage = {},
 ): Promise<Done> {
-  // `delete status <pi_…>` comes later: said so, not taken for sources.
-  if (args[0] === "status") throw new UsageError(TEXTS.deleteNotYet);
+  // `delete status <pi_…>` is `deletion status`, not sources.
+  if (args[0] === "status") throw new UsageError(TEXTS.deletionStatusArgs);
   if (args.length > 0) throw new UsageError(TEXTS.deleteArgs);
   const sources = sourcesOf(given);
   if (yes) throw new NotDone(TEXTS.deleteYesNeedsApply);
@@ -90,7 +91,7 @@ export async function deleteBySources(
   return confirmed(ask, await preview(), client, io, preview);
 }
 
-/** `saveslot delete apply <dc_…>` (06 §5.3, §5.4). */
+/** `saveslot deletion apply <dc_…>` (06 §5.3, §5.4). */
 export async function deleteApply(
   args: readonly string[],
   yes: boolean,
@@ -122,7 +123,7 @@ export async function deleteApply(
 }
 
 /**
- * `saveslot delete cancel <pi_…>` (06 §5.3, §5.4): asked `y/N` on a terminal, as the cancellation
+ * `saveslot deletion cancel <pi_…>` (06 §5.3, §5.4): asked `y/N` on a terminal, as the cancellation
  * judges again the writes made on what the deletion changed; `--yes` asks nothing. The contract
  * binds no item version to it, so nothing is read first.
  */
@@ -145,6 +146,24 @@ export async function deleteCancel(
   }
   const r = await (await client()).resolve({ id: id as `pi_${string}`, decision: "cancel" });
   return { json: r, lines: cancelReceipt(r) };
+}
+
+/**
+ * `saveslot deletion status <pi_…>` (06 §5): a deletion item's detail, each place's state on a line
+ * of its own; an ID that is no deletion is not found (4).
+ */
+export async function deletionStatus(
+  args: readonly string[],
+  client: () => Promise<Client>,
+): Promise<Done> {
+  const [id, ...extra] = args;
+  if (id === undefined || extra.length > 0 || !ITEM_ID.test(id)) {
+    throw new UsageError(TEXTS.deletionStatusArgs);
+  }
+  // Asked for as a deletion: another kind of item is not found (4), and not read.
+  const r = await (await client()).deletion({ id });
+  if ((r as { type?: unknown }).type !== "deletion") throw new Failed(TEXTS.notADeletion, 4);
+  return { json: r, lines: pendingDetail(r, new Date()) };
 }
 
 /** The question, when stdin is a terminal to ask on; not done (8) otherwise. */

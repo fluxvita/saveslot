@@ -13,7 +13,8 @@ import { encryptStream } from "./export-crypto.ts";
 import { run } from "./run.ts";
 import { TEXTS } from "./texts.ts";
 
-const TOKEN = `slt_${"A".repeat(43)}`;
+// Export and import run as the user session only (06-cli §8.3).
+const TOKEN = `sls_${"A".repeat(43)}`;
 const root = mkdtempSync(join(tmpdir(), "saveslot-cli-import-"));
 const home = join(root, "home");
 const files = join(root, "files");
@@ -92,6 +93,8 @@ const passFile = (text: string) => {
 
 beforeAll(async () => {
   mkdirSync(join(home, "run"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(home, "credentials"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, "credentials", "session"), TOKEN, { mode: 0o600 });
   mkdirSync(files);
   server = createServer((req: IncomingMessage, res) => {
     const chunks: Buffer[] = [];
@@ -136,7 +139,7 @@ async function cli(
   const terminal = o.answers !== undefined;
   const code = await run(
     ["--home", home, "import", ...argv, ...(o.json === true ? ["--json"] : [])],
-    { SAVESLOT_TOKEN: TOKEN },
+    {},
     {
       out: (s) => {
         out += s;
@@ -377,10 +380,10 @@ describe("import: the service's refusals", () => {
 });
 
 describe("import: a refusal that says what to do instead", () => {
-  it("a placeholder export: the reason and both ways out printed, as the service gave them", async () => {
+  it("placeholders of a deletion the file later cancels: the reason and both ways out printed, as the service gave them", async () => {
     // The words the service passes on from the kernel for this refusal (04-contract §9).
     const message =
-      "the export holds a deletion in its grace period as placeholders, which this version cannot import: export again once the deletion has been carried out, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)";
+      "the export holds placeholders of a deletion it later cancels, so the content they stand for is not in it: export again from before this deletion was confirmed, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)";
     answer = (res) =>
       json(res, 422, {
         error: {
@@ -394,8 +397,8 @@ describe("import: a refusal that says what to do instead", () => {
     const r = await cli([file(exportText({ events: 1 })), "--yes"]);
     expect(r.code).toBe(5);
     expect(r.err).toContain("import_rejected (replay_failed)");
-    expect(r.err).toContain("a deletion in its grace period as placeholders");
-    expect(r.err).toContain("export again once the deletion has been carried out");
+    expect(r.err).toContain("placeholders of a deletion it later cancels");
+    expect(r.err).toContain("export again from before this deletion was confirmed");
     expect(r.err).toContain("--include-pending-deletion");
   });
 });

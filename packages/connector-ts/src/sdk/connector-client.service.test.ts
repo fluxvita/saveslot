@@ -587,3 +587,34 @@ describe("ConnectorClient against the local service", () => {
     T,
   );
 });
+
+describe("a value JSON cannot carry as a number", () => {
+  /** The fare of the ride `id`, read back as the user. */
+  async function fare(slot: string, id: string) {
+    const r = (await user("POST", "/v1/sql", {
+      sql: `SELECT fare FROM ${slot}.rides WHERE ride_id = '${id}'`,
+    })) as { rows: unknown[][] };
+    return r.rows;
+  }
+
+  for (const [name, value] of [
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+  ] as const) {
+    it(
+      `${name} is refused before anything is sent, and the fare synced before stays`,
+      async () => {
+        const slot = `rides_${name.toLowerCase()}`;
+        const sdk = build(new Provider(slot, [RIDES]));
+        await sdk.init();
+        await sdk.write([new Ride("r-0", 10)]);
+        calls.length = 0;
+        const e = await rejection(sdk.write([new Ride("r-0", value)]));
+        expect(e.code).toBe("invalid_argument");
+        expect(calls).toEqual([]);
+        expect(await fare(slot, "r-0")).toEqual([["10"]]);
+      },
+      T,
+    );
+  }
+});

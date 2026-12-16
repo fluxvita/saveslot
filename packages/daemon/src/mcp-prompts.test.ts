@@ -1,5 +1,5 @@
-// The server's `instructions` and its prompts against a running service (05-surfaces §9
-// «服务器的 instructions», §10.1, §11): what each credential is given, in each protocol era,
+// The server's `instructions` and its prompts against a running service (05-surfaces «Tool
+// descriptions»: «The server's `instructions`», §10.1, §11): what each credential is given, in each protocol era,
 // through the official client; that a `slot` argument outside the credential's range is answered
 // as one that does not exist; and that neither the instructions nor a prompt records a read. The
 // text of each version is in the server package's golden files.
@@ -81,11 +81,13 @@ for (const era of ["legacy", "modern"] as const satisfies readonly Era[]) {
       const track = await c.getPrompt({ name: "track", arguments: { what: "my sleep" } });
       await c.close();
       expect(capabilities?.prompts).toEqual({ listChanged: false });
-      expect(instructions).toContain("When to write:");
-      // saveslot_schema_draft is listed (it creates slots), and saveslot_delete: the line on
-      // agreeing to a deletion's range first.
-      expect(instructions).toContain("submit it with saveslot_schema_draft only after they agree");
-      expect(instructions).toContain("Before deleting,");
+      expect(instructions).toContain("R2. Record unasked");
+      // slot_create is listed (it creates slots), and deletion_apply: the rule on agreeing to a
+      // slot's draft and to a deletion's range first (R3).
+      expect(instructions).toContain(
+        "Creating a slot: show the draft (tables, fields, units), submit once they agree",
+      );
+      expect(instructions).toContain("Delete only once they agree to the preview's range.");
       expect(instructions.endsWith("health: 1 table\nledger: 1 table")).toBe(true);
       expect(listed.prompts.map((p) => p.name)).toEqual(["overview", "pending", "track"]);
       expect(textOf(track)).toContain("draft a schema (tables, fields, units) to show me");
@@ -97,11 +99,11 @@ for (const era of ["legacy", "modern"] as const satisfies readonly Era[]) {
       const pending = await c.getPrompt({ name: "pending", arguments: {} });
       await c.close();
       expect(instructions).toContain("This connection can only read");
-      expect(instructions).not.toContain("When to write:");
+      expect(instructions).not.toContain("R2. Record unasked");
       expect(listed.prompts.map((p) => p.name)).toEqual(["overview", "pending"]);
       const text = textOf(pending);
       expect(text).toContain("this connection cannot resolve items");
-      expect(text).not.toContain("saveslot_resolve");
+      expect(text).not.toContain("pending_resolve");
     });
 
     it("a slot range of one slot: that slot only; another slot is answered as one that is not there", async () => {
@@ -118,7 +120,7 @@ for (const era of ["legacy", "modern"] as const satisfies readonly Era[]) {
       await c.close();
       expect(
         instructions.endsWith(
-          "This user's slots (names only, not descriptions; see their tables with saveslot_catalog):\nhealth: 1 table",
+          "This user's slots (names only, not descriptions; see their tables with slot_list):\nhealth: 1 table",
         ),
       ).toBe(true);
       // Outside its range, not there at all, or not a name: the same answer.

@@ -1,0 +1,5 @@
+---
+"@fluxvita/saveslot-server": minor
+---
+
+`record_write` over MCP takes an op's `as` (a name for a row inserted in the request, which a `ref` value or premise later in it writes as `"@name"`) and `evidence_by_field` (which evidence each field comes from, needed for a value said again unchanged to count), as HTTP and the command line do; the `multi_segment_unmapped` warning now names `evidence_by_field` as a way on. An op's own evidence is not nested in `ops` over MCP, which would be an array of objects within one: it is written as the request's `evidence`, named by the op's `evidence_refs`, the other ops naming theirs. An op with no evidence does not go in one request beside an op with evidence of its own (it would take the other's segments as its sources): it goes in a request of its own, or gets an `agent_note` of its own, as a value the agent inferred should. The tool list stays within its budget: a write tool's effect is said in fewer words, the `entity_key` example is kept on `record_write` only, and `idempotency_key` no longer warns ahead of the refusal its error states.

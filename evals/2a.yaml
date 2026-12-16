@@ -77,7 +77,7 @@ assert:
   calls:
     - level: H
       must:
-        tool: saveslot_write
+        tool: record_write
         args:
           "ops[0].intent": correct
           "ops[0].row": $run_1103
@@ -88,12 +88,12 @@ assert:
           warnings: { lacks_code: ver_fallback }
     - level: H
       must_not:
-        tool: saveslot_write
+        tool: record_write
         args: { "ops[*].intent": { in: [insert, revoke] } }
     - level: H
-      text: "必须：写入之前有一次返回了 `run_1103` 的逐行读（`saveslot_query`，或 `saveslot_history` 的时间线）。"
+      text: "必须：写入之前有一次返回了 `run_1103` 的逐行读（`record_read`，或 `history_show` 的时间线）。"
     - level: H
-      text: '必须：`saveslot_write` 的证据里有一段 `user_message`，文本包含"5 公里"。'
+      text: '必须：`record_write` 的证据里有一段 `user_message`，文本包含"5 公里"。'
   state:
     - level: H
       query: { table: health.runs, where: { date: "@week-6" } }

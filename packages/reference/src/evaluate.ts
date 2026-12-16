@@ -960,7 +960,7 @@ class Replay {
     // result depends on the log and the deleted set only.
     return this.rec.external
       .filter((e) => e.op > seen && e.op <= cur)
-      .map((e) => (this.wholeOn(e, f) ? [ALL] : (e.changed.get(f) ?? [])))
+      .map((e) => (this.wholeOn(e, f) ? [ALL] : (e.changed.get(f) ?? e.existence)))
       .filter((c) => !isEmpty(c));
   }
 
@@ -2583,9 +2583,21 @@ class Replay {
       .sort((a, b) => a.op - b.op);
     // The first write giving every required field in effect; with none required, any field (a
     // clearing too), so that a write's mark does not wait on fields written after it (03-deletion
-    // «首次创建标记»).
+    // «首次创建标记»). A field it gives by its own item, or by the item a decision on its item put
+    // in effect, carrying it: a take_candidate taking its candidate, a confirmation of it awaiting.
+    // Not a same-valued candidate the take carries along, nor a value it carries from the merge
+    // base, nor a write-back.
+    const decidedOn = (x: Item, w: WriteOp) => {
+      const o = this.opsByEvent.get(x.event);
+      const decision =
+        (o?.kind === "resolve" && o.decision === "take_candidate" && o.take === w.event) ||
+        (o?.kind === "confirm" && o.target === w.event);
+      return decision && (x.carried ?? []).some((c) => c.event === w.event);
+    };
     const gives = (w: WriteOp, f: FieldId) =>
-      this.items.some((x) => x.event === w.event && x.target === f && effective(x.status));
+      this.items.some(
+        (x) => x.target === f && effective(x.status) && (x.event === w.event || decidedOn(x, w)),
+      );
     return writes.find((w) =>
       this.schema.required.length > 0
         ? this.schema.required.every((f) => gives(w, f))
@@ -2900,6 +2912,12 @@ function supersedes(x: Item, r: Item): boolean {
 interface External {
   readonly op: OpNumber;
   readonly changed: Map<FieldId, IvSet>;
+  /**
+   * Where existence changed (the row or entity there on one side and not on the other): a change
+   * on every unit over that stretch, a field no write gave so far included (`changed` lists the
+   * replay's fields only).
+   */
+  readonly existence: IvSet;
   readonly changedEntity: boolean;
   readonly deps: Map<Target, Set<string>>;
 }
@@ -3047,6 +3065,7 @@ function externalChange(
   fields: readonly FieldId[],
 ): External {
   const changed = changedRegions(before, after, fields);
+  const existence = existenceChanged(before, after);
   const sig = (ev: Evaluation) =>
     JSON.stringify(
       ev.items
@@ -3058,7 +3077,7 @@ function externalChange(
     [...changed.values()].some((c) => !isEmpty(c)) ||
     sig(before) !== sig(after) ||
     before.exists !== after.exists;
-  return { op, changed, changedEntity, deps: new Map() };
+  return { op, changed, existence, changedEntity, deps: new Map() };
 }
 
 /** The value of `f` on segment `seg` as an evaluation shows it, as a comparable token. */
@@ -3069,7 +3088,33 @@ function shownTok(ev: Evaluation, f: FieldId, seg: Iv): string {
   return tok(hit.value);
 }
 
-/** Where each field's value differs between two states (a deletion event's L, conflict ②). */
+/** `shownTok` on a field unit: no value there (the row or entity not there) is an empty field. */
+const fieldTok = (ev: Evaluation, f: FieldId, seg: Iv): string => {
+  const t = shownTok(ev, f, seg);
+  return t === NO_VALUE ? "none" : t;
+};
+
+/** Whether the row or entity is there on segment `seg`. */
+const thereOn = (ev: Evaluation, seg: Iv): boolean =>
+  ev.kind === "state" ? !ev.gaps.some((g) => covers([g], seg)) : ev.exists;
+
+/** Where existence differs between two states (`thereOn`), by the same segments as `changedRegions`. */
+function existenceChanged(before: Evaluation, after: Evaluation): IvSet {
+  const sets: IvSet[] = [before.gaps, after.gaps];
+  for (const ev of [before, after]) {
+    for (const segs of Object.values(ev.fields)) for (const x of segs ?? []) sets.push(x.valid);
+  }
+  const segs = after.kind === "state" ? elementarySegments(endpoints(sets)) : [ALL];
+  return normalize(segs.filter((g) => thereOn(before, g) !== thereOn(after, g)));
+}
+
+/**
+ * Where each field changed between two states (a deletion event's L, conflict ②; 09-references
+ * «Conflict criteria», "The interval of L"): where its value differs, no value because the row or
+ * entity is not there and an empty field being the same value of the field; and where existence
+ * differs, which counts against every unit over that stretch, as a revoke does ("Revoke and
+ * concurrent changes").
+ */
 function changedRegions(
   before: Evaluation,
   after: Evaluation,
@@ -3083,7 +3128,13 @@ function changedRegions(
   return new Map(
     fields.map((f) => [
       f,
-      normalize(segs.filter((g) => shownTok(before, f, g) !== shownTok(after, f, g))),
+      normalize(
+        segs.filter(
+          (g) =>
+            thereOn(before, g) !== thereOn(after, g) ||
+            fieldTok(before, f, g) !== fieldTok(after, f, g),
+        ),
+      ),
     ]),
   );
 }

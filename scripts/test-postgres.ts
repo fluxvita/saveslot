@@ -6,6 +6,9 @@
 // Usage: SAVESLOT_TEST_POSTGRES_URL=postgres://… node scripts/test-postgres.ts [vitest arguments…]
 //        SAVESLOT_TEST_POSTGRES_URL=postgres://… node scripts/test-postgres.ts --connector-core [vitest arguments…]
 //
+// A file filter among the vitest arguments narrows the run to the files it matches, which must be
+// in the list (`vitestArgs`, `outsideTheList`).
+//
 // With --connector-core it runs connector-core's tests only (`CONNECTOR_CORE`), as CI does on a
 // pull request that touches the package. Its tests open connector-core on a database of the run
 // on the server (packages/connector-core/src/testing/core.fixture.ts), and those that need
@@ -39,6 +42,9 @@ export const TESTED = [
   "packages/service/src/oauth-device.test.ts",
   "packages/server/src/oauth/consent.test.ts",
   "packages/server/src/oauth/device-page.test.ts",
+  // The confirmation page's tokens in remote authorization's tables, and the page over them.
+  "packages/service/src/confirmations.test.ts",
+  "packages/server/src/oauth/confirm-page.test.ts",
   "packages/service/src/server-tenant.test.ts",
   // Application-layer storage: its two layers of isolation are roles, a PostgreSQL server's.
   "packages/service/src/app-storage.test.ts",
@@ -49,6 +55,8 @@ export const TESTED = [
   "packages/service/src/artifacts/writes.test.ts",
   "packages/service/src/artifacts/affected.test.ts",
   "packages/service/src/artifact-requests.test.ts",
+  // A deletion's detail by another kind of item's ID: not found and not read, on the server mode's backend.
+  "packages/service/src/deletion-detail-only.test.ts",
   "packages/service/src/tenant-pool.test.ts",
   "packages/service/src/server-auth.test.ts",
   // The server mode's connection tokens: a control plane and a tenant store, both PostgreSQL there.
@@ -151,6 +159,38 @@ const VALUE_OPTIONS = new Set([
   "--sequence.seed",
 ]);
 
+/** The arguments among `args` that Vitest takes as file filters: those not options or their values. */
+function fileFilters(args: readonly string[]): string[] {
+  const filters: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a.startsWith("-")) {
+      if (!a.includes("=") && VALUE_OPTIONS.has(a)) i++;
+      continue;
+    }
+    filters.push(a);
+  }
+  return filters;
+}
+
+/**
+ * What the run gives Vitest after `vitest run`: `args` as given, each of `excluded` as an
+ * exclusion, and `tested` only when `args` have no file filter. Vitest runs a file that any filter
+ * matches, so `tested` given beside a file would run the whole list; a file filter alone narrows
+ * the run to what it matches, which `outsideTheList` has already kept within `tested`.
+ */
+export function vitestArgs(
+  args: readonly string[],
+  tested: readonly string[],
+  excluded: readonly string[],
+): string[] {
+  return [
+    ...(fileFilters(args).length > 0 ? [] : tested),
+    ...excluded.flatMap((file) => ["--exclude", file]),
+    ...args,
+  ];
+}
+
 /**
  * The test files that the file filters among `args` bring into the run although they are not in
  * `tested`. Vitest takes every argument that is not an option as a file filter and runs a file
@@ -166,15 +206,7 @@ export function outsideTheList(
   testFiles: readonly string[],
   repo: string,
 ): { readonly filter: string; readonly files: readonly string[] }[] {
-  const filters: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i] as string;
-    if (a.startsWith("-")) {
-      if (!a.includes("=") && VALUE_OPTIONS.has(a)) i++;
-      continue;
-    }
-    filters.push(a);
-  }
+  const filters = fileFilters(args);
   const inList = (file: string) => tested.some((t) => file === t || file.startsWith(`${t}/`));
   return filters
     .map((raw) => {
@@ -228,9 +260,11 @@ if (import.meta.main) {
     [
       resolve(repo, "node_modules/vitest/vitest.mjs"),
       "run",
-      ...tested,
-      ...excluded.flatMap((x) => ["--exclude", x.file]),
-      ...args,
+      ...vitestArgs(
+        args,
+        tested,
+        excluded.map((x) => x.file),
+      ),
     ],
     {
       cwd: repo,

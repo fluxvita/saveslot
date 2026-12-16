@@ -211,6 +211,9 @@ describe("duplicates", () => {
       malformed("ops/0/acknowledge/1"),
     );
     expect(
+      errorOf(normalize(op({ ...upd, acknowledge: ["discard_unseen", "discard_unseen"] }))),
+    ).toEqual(malformed("ops/0/acknowledge/1"));
+    expect(
       errorOf(
         normalize(
           op(

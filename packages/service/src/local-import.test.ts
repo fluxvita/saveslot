@@ -273,7 +273,7 @@ describe("an import into the local tenant", () => {
   );
 
   it(
-    "of an export holding a pending deletion: carried when the file includes its content, import_rejected (replay_failed) when it holds placeholders",
+    "of an export holding a pending deletion: carried when the file includes its content, executed by a tombstone the import adds when it holds placeholders",
     async () => {
       // A source home with one lunch written and the privacy deletion of what was said confirmed.
       const src = await initializedHome();
@@ -329,17 +329,11 @@ describe("an import into the local tenant", () => {
       const r = await imported(await newHome(), { body: bodyOf(included) });
       expect(r.pending_deletions).toEqual({ executed: 0, carried: 1 });
 
-      const e = await imported(await newHome(), { body: bodyOf(placeholders) }).catch(
-        (x: unknown) => x,
-      );
-      expect(reasonOf(e)).toEqual({ code: "import_rejected", reason: "replay_failed" });
-      // Said as what it is: a deletion in its grace period exported as placeholders.
-      expect((e as ContractError).detail["kind"]).toBe("pending_deletion_placeholder");
-      // And the message carries the kernel's words to the user: why, and both ways out.
-      const refusal = (e as ContractError).message;
-      expect(refusal).toContain("a deletion in its grace period as placeholders");
-      expect(refusal).toContain("export again once the deletion has been carried out");
-      expect(refusal).toContain("--include-pending-deletion");
+      // As placeholders: the deletion carried out by the tombstone the import adds, none left
+      // pending; the blocks it removes not counted as removed in the file.
+      const p = await imported(await newHome(), { body: bodyOf(placeholders) });
+      expect(p.pending_deletions).toEqual({ executed: 1, carried: 0 });
+      expect(p.removed).toBe(r.removed);
     },
     T,
   );

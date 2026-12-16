@@ -30,6 +30,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_WEB_HELP_URL",
   "SAVESLOT_RATE_LIMIT",
   "SAVESLOT_RATE_BURST",
+  "SAVESLOT_TENANT_REQUESTS_MAX",
   "SAVESLOT_IDENTITY_ISSUER",
   "SAVESLOT_IDENTITY_LOGIN_URL",
   "SAVESLOT_IDENTITY_KEYS_FILE",
@@ -90,6 +91,12 @@ export interface ServerConfig {
    * `/artifacts/{id}` when the viewer is on, no link when it is off.
    */
   readonly artifactUrl?: string;
+  /**
+   * A tenant's requests in flight in a process, at most (`SAVESLOT_TENANT_REQUESTS_MAX`, 16 when not
+   * set; 02-architecture §5 «限流与配额»). Absent (only where a configuration is built by hand, as
+   * in tests): the default.
+   */
+  readonly tenantRequestsMax?: number;
   /**
    * Whether each call writes its record on the standard output (`SAVESLOT_CALL_RECORDS`, `on` or
    * `off`, off by default; 02-architecture §9 «调用记录»). Absent: off.
@@ -384,6 +391,9 @@ function origins(text: string): string[] {
   return list;
 }
 
+/** A tenant's requests in flight in a process when `SAVESLOT_TENANT_REQUESTS_MAX` is not set. */
+export const TENANT_REQUESTS_MAX = 16;
+
 const count = (text: string, min: number): number => {
   if (!/^[0-9]{1,9}$/.test(text) || Number(text) < min) {
     throw new Bad(min === 0 ? "not an integer of 0 or more" : "not a positive integer");
@@ -509,6 +519,8 @@ export function readServerConfig(
   const helpUrl = take("SAVESLOT_WEB_HELP_URL", false, pageUrl);
   const perMinute = take("SAVESLOT_RATE_LIMIT", false, (s) => count(s, 0)) ?? 0;
   const burst = take("SAVESLOT_RATE_BURST", false, (s) => count(s, 1));
+  const requestsMax =
+    take("SAVESLOT_TENANT_REQUESTS_MAX", false, (s) => count(s, 1)) ?? TENANT_REQUESTS_MAX;
   // The external login takes all three or none: some set and not the others is a mistake, refused
   // naming the ones missing rather than taken as either identity provider.
   const set = IDENTITY_VARIABLES.filter((v) => (env[v] ?? "") !== "");
@@ -595,6 +607,7 @@ export function readServerConfig(
     ...(artifactLink !== undefined ? { artifactUrl: artifactLink } : {}),
     // The burst means nothing while the limit is off (06-cli §4.1).
     ...(perMinute > 0 ? { rateLimit: { perMinute, burst: burst ?? perMinute } } : {}),
+    tenantRequestsMax: requestsMax,
     ...(identity !== undefined
       ? {
           identity: {

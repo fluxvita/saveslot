@@ -131,8 +131,25 @@ const takesEffect = (schema: TableSchema, before: readonly Op[], o: Op) =>
     (x) => x.event === o.event && (x.status === "applied" || x.status === "awaiting"),
   );
 
-const lacksRequired = (schema: TableSchema, o: Op) =>
-  o.kind === "write" && schema.required.some((f) => o.fields[f] === undefined);
+/**
+ * A required field the write does not take into effect: not given, or given and judged no item in
+ * effect or awaiting (a candidate): the check of a stretch with no value counts only the part about
+ * to take effect (05-time «无值区间»).
+ */
+const lacksRequired = (schema: TableSchema, before: readonly Op[], o: Op) => {
+  if (o.kind !== "write") return false;
+  const items = evaluateLog(schema, [...before, o]).final.items;
+  return schema.required.some(
+    (f) =>
+      o.fields[f] === undefined ||
+      !items.some(
+        (x) =>
+          x.event === o.event &&
+          x.target === f &&
+          (x.status === "applied" || x.status === "awaiting"),
+      ),
+  );
+};
 
 /** A JSON round trip, as the records will make through events. */
 const roundTrip = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -383,7 +400,9 @@ describe.each(both)("%s table", (_, schema, isState) => {
           op: r.op.op,
           reason: "validation_failed",
         });
-        expect(lacksRequired(schema, r.op) && fillsGap(schema, r.before, r.op)).toBe(true);
+        expect(lacksRequired(schema, r.before, r.op) && fillsGap(schema, r.before, r.op)).toBe(
+          true,
+        );
       }
       steps.forEach((x, i) => {
         if (!isState && x.op.kind === "write" && takesEffect(schema, kept.slice(0, i), x.op)) {
@@ -392,7 +411,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
             revoked: false,
           });
         }
-        if (isState && lacksRequired(schema, x.op)) {
+        if (isState && lacksRequired(schema, kept.slice(0, i), x.op)) {
           expect({ op: x.op.op, fillsGap: fillsGap(schema, kept.slice(0, i), x.op) }).toEqual({
             op: x.op.op,
             fillsGap: false,

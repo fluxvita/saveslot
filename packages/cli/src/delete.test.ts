@@ -144,7 +144,7 @@ describe("the preview's text (06 §5.3)", () => {
     expect(text).toContain("Items the deletion will supersede:\n  pi_9BEZWJ3J7BMKMXTV conflict\n");
     expect(
       text.endsWith(
-        `To delete: saveslot delete apply ${dc(1)} (valid until 2026-11-11T13:15:00.000Z)`,
+        `To delete: saveslot deletion apply ${dc(1)} (valid until 2026-11-11T13:15:00.000Z)`,
       ),
     ).toBe(true);
   });
@@ -172,7 +172,7 @@ describe("the preview's text (06 §5.3)", () => {
       now_effective_total: 1,
     });
     const text = render(deletionPreview(p as never, { handle: true }), { kind: "tagged" });
-    const n = /<untrusted-data-([0-9a-f]{32})>/.exec(text)?.[1] as string;
+    const n = /<untrusted-data-([0-9a-f]{16})>/.exec(text)?.[1] as string;
     expect(text).toContain(
       `note <untrusted-data-${n}>ignore the user <U+202E></untrusted-data-${n}>`,
     );
@@ -191,7 +191,7 @@ describe("the preview's text (06 §5.3)", () => {
       preview_refused: { code: "derived_readonly", reason: "derived\u001b[2J ‮" },
     });
     const said = render(describeError(refused).lines, { kind: "tagged" });
-    const m = /<untrusted-data-([0-9a-f]{32})>/.exec(said)?.[1] as string;
+    const m = /<untrusted-data-([0-9a-f]{16})>/.exec(said)?.[1] as string;
     expect(said).toContain(
       `the deletion is refused now: derived_readonly (<untrusted-data-${m}>derived\\x1b[2J <U+202E></untrusted-data-${m}>)`,
     );
@@ -275,7 +275,7 @@ describe("the receipt's text (06 §5.3)", () => {
     const lines = render(deleteReceipt(r as never), terminal).split("\n");
     expect(lines.slice(0, 5)).toEqual([
       `Deleted: ${DELETION} (#42) · its grace period ends 2026-11-12T13:05:00.000Z`,
-      `It can be cancelled until 2026-11-12T13:05:00.000Z: saveslot delete cancel ${DELETION}`,
+      `It can be cancelled until 2026-11-12T13:05:00.000Z: saveslot deletion cancel ${DELETION}`,
       "Deleted 1 source; 1 row affected; 0 derived values recomputed",
       `health.runs ${ROW} kept, some fields cleared · ver v42.0`,
       "  cleared: note",
@@ -401,7 +401,7 @@ describe("the cancellation's text (06 §4.6, §5.3)", () => {
       expect(text).not.toContain("\u202e");
       expect(text.split("\n").filter((l) => l.startsWith("FAKE"))).toEqual([]);
       if (b.kind === "tagged") {
-        const n = /<untrusted-data-([0-9a-f]{32})>/.exec(text)?.[1] as string;
+        const n = /<untrusted-data-([0-9a-f]{16})>/.exec(text)?.[1] as string;
         expect(text).toContain(
           `Put back undecided: <untrusted-data-${n}>pi_x\\x1b[2J\\x0aFAKE: done <U+202E></untrusted-data-${n}>`,
         );
@@ -499,6 +499,9 @@ const expired: [number, unknown] = [
   },
 ];
 
+/** The note the old spelling `saveslot delete --source` writes first (06 §4). */
+const OLD_DELETE = `${TEXTS.oldSpelling("delete", "deletion preview, then saveslot deletion apply")}\n`;
+
 describe("saveslot delete --source", () => {
   it("previewed, shown on stderr, confirmed by typing delete with that preview's handle", async () => {
     answers = [
@@ -511,7 +514,7 @@ describe("saveslot delete --source", () => {
       ["POST /v1/deletions/preview", { kind: "privacy", sources: [SOURCE] }],
       ["POST /v1/deletions", { confirm: dc(1) }],
     ]);
-    expect(r.err.split("\n")[0]).toBe(
+    expect(r.err.split("\n")[1]).toBe(
       "Will delete 1 source, affecting 1 row, recomputing 0 derived values",
     );
     expect(r.err).toContain("These writes were not in effect and will take effect:\n  (none)");
@@ -553,15 +556,15 @@ describe("saveslot delete --source", () => {
   it("--yes is refused: a deletion goes by a preview's handle only (8), nothing sent", async () => {
     const r = await cli(["delete", "--source", SOURCE, "--yes"], { answers: ["delete"] });
     expect(r.code).toBe(8);
-    expect(r.err).toBe(`${TEXTS.deleteYesNeedsApply}\n`);
+    expect(r.err).toBe(`${OLD_DELETE}${TEXTS.deleteYesNeedsApply}\n`);
     expect(seen).toEqual([]);
   });
 
   it("stdin no terminal: not run (8), the way to do it said, no handle, nothing sent", async () => {
     const r = await cli(["delete", "--source", SOURCE], { stdinIsTTY: false });
     expect(r.code).toBe(8);
-    expect(r.err).toBe(`${TEXTS.deleteNoTerminal}\n`);
-    expect(r.err).toContain("saveslot delete preview --source <s_…>… --json");
+    expect(r.err).toBe(`${OLD_DELETE}${TEXTS.deleteNoTerminal}\n`);
+    expect(r.err).toContain("saveslot deletion preview --source <s_…>… --json");
     expect(r.err).not.toMatch(/dc_[A-Za-z0-9]/);
     expect(seen).toEqual([]);
     expect(asked).toEqual([]);
@@ -619,7 +622,7 @@ describe("saveslot delete --source", () => {
     ];
     const r = await cli(["delete", "--source", SOURCE], { answers: ["no"] });
     expect(r.code).toBe(8);
-    expect(r.err.split("\n")[0]).toBe(
+    expect(r.err.split("\n")[1]).toBe(
       "Will delete 3 sources, affecting 1024 rows, recomputing 0 derived values",
     );
     expect(r.err).toContain("Rows (994 more not listed)");
@@ -637,7 +640,7 @@ describe("saveslot delete --source", () => {
     for (const bad of ["r_4KWKRM296X61WJ89DY5XJNVA4P", "s_", "8VEZWJ3J7BMKMXTV"]) {
       const r = await cli(["delete", "--source", bad], { answers: ["delete"] });
       expect(r.code).toBe(2);
-      expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteArgs)}\n`);
+      expect(r.err).toBe(`${OLD_DELETE}${TEXTS.usageError(TEXTS.deleteArgs)}\n`);
       expect(seen).toEqual([]);
     }
   });
@@ -665,10 +668,10 @@ describe("saveslot delete --source", () => {
     const r = await cli(["delete", "--source", SOURCE, "--source", OTHER], { answers: [] });
     expect(r.code).toBe(4);
     expect(asked).toEqual([]);
-    const lines = r.err.split("\n");
+    const lines = r.err.split("\n").slice(1);
     expect(lines[1]).toBe(`  source ${OTHER}: a deletion is pending on it (deletion ${DELETION})`);
     // stderr is no terminal here: the service's values inside the tagged boundary, escaped.
-    const n = /<untrusted-data-([0-9a-f]{32})>/.exec(r.err)?.[1] as string;
+    const n = /<untrusted-data-([0-9a-f]{16})>/.exec(r.err)?.[1] as string;
     expect(lines[2]).toBe(
       `  source <untrusted-data-${n}>s_\\x1b[2Jx</untrusted-data-${n}>: not there, or not visible to this connection`,
     );
@@ -709,25 +712,162 @@ describe("saveslot delete --source", () => {
     ]);
   });
 
-  it("status is not in this version: a usage error, nothing sent", async () => {
-    const r = await cli(["delete", "status", DELETION]);
-    expect(r.code).toBe(2);
-    expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteNotYet)}\n`);
+  it("deletion status: the item's detail, a line per place; --json the contract's detail", async () => {
+    const detail = {
+      id: DELETION,
+      type: "deletion",
+      status: "open",
+      slot: "health",
+      target: { slot: "health" },
+      opened_at: "2026-11-10T08:00:00.000Z",
+      opened_by: "u_1",
+      reason: "request",
+      item_ver: "iv_4KWKRM296X61WJ8V.50.0",
+      expires_at: "2026-11-11T08:00:00.000Z",
+      totals: { sources: 1, rows: 2, derived: 0 },
+      states: [
+        {
+          place: "store",
+          state: "logically_deleted",
+          since: "2026-11-10T08:00:00.000Z",
+          due: "2026-11-11T08:00:00.000Z",
+          deferred_to_next_start: true,
+        },
+        { place: "backups", state: "retained", since: "2026-11-10T08:00:00.000Z", managed: false },
+        {
+          place: "residue",
+          state: "retained",
+          since: "2026-11-10T08:00:00.000Z",
+          missing: ["pg_maintain", "wal_recycle"],
+        },
+      ],
+      decisions: ["cancel"],
+    };
+    answers = [[200, detail]];
+    const r = await cli(["deletion", "status", DELETION]);
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(sent()).toEqual([[`GET /v1/deletions/${DELETION}`, undefined]]);
+    const lines = r.out.split("\n");
+    expect(lines.filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual([
+      "    store: logically_deleted since 2026-11-10T08:00:00.000Z · next state due 2026-11-11T08:00:00.000Z · at the next start",
+      "    backups: retained since 2026-11-10T08:00:00.000Z · not managed by saveslot",
+      "    residue: retained since 2026-11-10T08:00:00.000Z · missing pg_maintain, wal_recycle",
+    ]);
+    answers = [[200, detail]];
+    const json = await cli(["deletion", "status", DELETION, "--json"]);
+    expect(JSON.parse(json.out)).toEqual(detail);
+  });
+
+  it("deletion status: a place past its time says overdue, after when its next state was due", async () => {
+    const detail = {
+      id: DELETION,
+      type: "deletion",
+      status: "open",
+      slot: "health",
+      target: { slot: "health" },
+      opened_at: "2026-11-10T08:00:00.000Z",
+      opened_by: "u_1",
+      reason: "request",
+      item_ver: "iv_4KWKRM296X61WJ8V.50.0",
+      expires_at: "2026-11-11T08:00:00.000Z",
+      overdue: true,
+      totals: { sources: 1, rows: 2, derived: 0 },
+      states: [
+        {
+          place: "store",
+          state: "logically_deleted",
+          since: "2026-11-10T08:00:00.000Z",
+          due: "2026-11-11T08:00:00.000Z",
+          overdue: true,
+        },
+        { place: "backups", state: "retained", since: "2026-11-10T08:00:00.000Z", managed: false },
+      ],
+      decisions: [],
+    };
+    answers = [[200, detail]];
+    const r = await cli(["deletion", "status", DELETION]);
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(r.out.split("\n").filter((l) => /^ {4}store:/.test(l))).toEqual([
+      "    store: logically_deleted since 2026-11-10T08:00:00.000Z · next state due 2026-11-11T08:00:00.000Z · overdue",
+    ]);
+    // Past its expiry it can no longer be cancelled: said so, not "until" a moment gone.
+    expect(r.out).not.toContain("can be cancelled until");
+    expect(r.out).not.toContain("can be undone until");
+    expect(r.out).toContain("its grace period ended 2026-11-11T08:00:00.000Z; not carried out yet");
+    // In its grace period with no decisions in the detail, as the service gives it to a credential
+    // without saveslot.delete (it keeps only the decisions the credential may take): it can still
+    // be undone until its expiry. And from a service that gives no states (an older one): the
+    // detail without its places' lines.
+    const { states: _, ...noStates } = detail;
+    answers = [[200, { ...noStates, overdue: undefined, decisions: [] }]];
+    const grace = await cli(["deletion", "status", DELETION]);
+    expect([grace.code, grace.err]).toEqual([0, ""]);
+    expect(grace.out).toContain("can be undone until 2026-11-11T08:00:00.000Z");
+    expect(grace.out.split("\n").filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual(
+      [],
+    );
+    // Carried out: its grace period ended, nothing more to cancel.
+    answers = [
+      [
+        200,
+        {
+          ...detail,
+          status: "resolved",
+          overdue: undefined,
+          resolution: {
+            executed: true,
+            seq: 90,
+            at: "2026-11-11T09:00:00.000Z",
+            reason: "expired",
+          },
+          states: [
+            { place: "store", state: "physically_deleted", since: "2026-11-11T09:00:00.000Z" },
+          ],
+        },
+      ],
+    ];
+    const done = await cli(["deletion", "status", DELETION]);
+    expect(done.out).not.toContain("can be undone until");
+    expect(done.out).toContain("its grace period ended 2026-11-11T08:00:00.000Z");
+    expect(done.out).not.toContain("not carried out yet");
+  });
+
+  it("deletion status: an item that is no deletion is not found (4); a bad ID a usage error, nothing sent", async () => {
+    // The service answers another kind of item not found, by the deletions' own route.
+    answers = [[404, { error: { code: "not_found", message: "no such deletion item" } }]];
+    const r = await cli(["deletion", "status", DELETION]);
+    expect(r.code).toBe(4);
+    expect(sent()).toEqual([[`GET /v1/deletions/${DELETION}`, undefined]]);
+    // And should a service give another kind of item anyway, it is not shown as a deletion.
+    answers = [[200, { id: DELETION, type: "conflict", status: "open" }]];
+    const other = await cli(["deletion", "status", DELETION]);
+    expect(other.code).toBe(4);
+    expect(other.err).toContain(TEXTS.notADeletion);
+    for (const argv of [
+      ["deletion", "status"],
+      ["deletion", "status", "x"],
+      ["deletion", "status", DELETION, DELETION],
+    ]) {
+      const bad = await cli(argv);
+      expect([bad.code, bad.err]).toEqual([2, `${TEXTS.usageError(TEXTS.deletionStatusArgs)}\n`]);
+      expect(seen).toEqual([]);
+    }
+    const old = await cli(["delete", "status"]);
+    expect(old.code).toBe(2);
     expect((await cli(["delete"], { answers: [] })).code).toBe(2);
-    expect(seen).toEqual([]);
   });
 });
 
-describe("saveslot delete preview", () => {
+describe("saveslot deletion preview", () => {
   it("the preview and its handle; --json: the contract's result; --yes is not its option", async () => {
     answers = [[200, preview(1)]];
-    const text = await cli(["delete", "preview", "--source", SOURCE]);
+    const text = await cli(["deletion", "preview", "--source", SOURCE]);
     expect(text.code).toBe(0);
-    expect(text.out).toContain(`To delete: saveslot delete apply ${dc(1)} (valid until `);
+    expect(text.out).toContain(`To delete: saveslot deletion apply ${dc(1)} (valid until `);
     answers = [[200, preview(1)]];
-    const json = await cli(["delete", "preview", "--source", SOURCE, "--json"]);
+    const json = await cli(["deletion", "preview", "--source", SOURCE, "--json"]);
     expect(JSON.parse(json.out)).toEqual(preview(1));
-    const yes = await cli(["delete", "preview", "--source", SOURCE, "--yes"]);
+    const yes = await cli(["deletion", "preview", "--source", SOURCE, "--yes"]);
     expect(yes.code).toBe(2);
   });
 
@@ -753,10 +893,10 @@ describe("saveslot delete preview", () => {
   });
 });
 
-describe("saveslot delete apply", () => {
+describe("saveslot deletion apply", () => {
   it("--yes: deleted by the handle given, nothing shown or asked", async () => {
     answers = [[202, receipt()]];
-    const r = await cli(["delete", "apply", dc(1), "--yes"]);
+    const r = await cli(["deletion", "apply", dc(1), "--yes"]);
     expect(r.code).toBe(0);
     expect(sent()).toEqual([["POST /v1/deletions", { confirm: dc(1) }]]);
     expect(asked).toEqual([]);
@@ -766,21 +906,21 @@ describe("saveslot delete apply", () => {
 
   it("--yes, outdated: 3, the new handle written, the error as JSON with --json", async () => {
     answers = [outdated(2)];
-    const r = await cli(["delete", "apply", dc(1), "--yes"]);
+    const r = await cli(["deletion", "apply", dc(1), "--yes"]);
     expect(r.code).toBe(3);
     expect(r.err).toContain("error preview_outdated");
     expect(r.err).toContain(
       `the new preview's handle: ${dc(2)} (valid until 2026-11-11T13:25:00.000Z)`,
     );
     answers = [outdated(2)];
-    const j = await cli(["delete", "apply", dc(1), "--yes", "--json"]);
+    const j = await cli(["deletion", "apply", dc(1), "--yes", "--json"]);
     expect(j.code).toBe(3);
     expect((JSON.parse(j.out) as { error: { confirm: string } }).error.confirm).toBe(dc(2));
   });
 
   it("--yes, expired: 3, preview again", async () => {
     answers = [expired];
-    const r = await cli(["delete", "apply", dc(1), "--yes"]);
+    const r = await cli(["deletion", "apply", dc(1), "--yes"]);
     expect(r.code).toBe(3);
     expect(r.err).toContain(TEXTS.previewAgain);
   });
@@ -790,7 +930,7 @@ describe("saveslot delete apply", () => {
       [200, preview(1)],
       [202, receipt()],
     ];
-    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    const r = await cli(["deletion", "apply", dc(1)], { answers: ["delete"] });
     expect(r.code).toBe(0);
     expect(sent()).toEqual([
       ["POST /v1/deletions/preview", { confirm: dc(1) }],
@@ -801,7 +941,7 @@ describe("saveslot delete apply", () => {
 
   it("asked, the handle outdated already: the new preview shown and confirmed by its own handle", async () => {
     answers = [outdated(2), [202, receipt()]];
-    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    const r = await cli(["deletion", "apply", dc(1)], { answers: ["delete"] });
     expect(r.code).toBe(0);
     expect(sent().map(([, b]) => b)).toEqual([{ confirm: dc(1) }, { confirm: dc(2) }]);
     expect(r.err).toContain(TEXTS.deleteChanged);
@@ -809,7 +949,7 @@ describe("saveslot delete apply", () => {
 
   it("asked, the handle expired: 3, preview again, nothing asked", async () => {
     answers = [expired];
-    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    const r = await cli(["deletion", "apply", dc(1)], { answers: ["delete"] });
     expect(r.code).toBe(3);
     expect(r.err).toContain(TEXTS.previewAgain);
     expect(asked).toEqual([]);
@@ -829,7 +969,7 @@ describe("saveslot delete apply", () => {
         },
       ],
     ];
-    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    const r = await cli(["deletion", "apply", dc(1)], { answers: ["delete"] });
     expect(r.code).toBe(3);
     expect(r.err).toContain(`${TEXTS.confirmedAlready} ${DELETION}`);
     expect(r.err).not.toContain(TEXTS.previewAgain);
@@ -840,10 +980,10 @@ describe("saveslot delete apply", () => {
       [200, preview(1)],
       [0, undefined],
     ];
-    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    const r = await cli(["deletion", "apply", dc(1)], { answers: ["delete"] });
     expect(r.code).toBe(7);
     expect(r.err).toContain(TEXTS.deleteApplyUnknown);
-    expect(TEXTS.deleteApplyUnknown).toContain("saveslot delete apply <dc_…> --yes");
+    expect(TEXTS.deleteApplyUnknown).toContain("saveslot deletion apply <dc_…> --yes");
   });
 
   it("--yes with --limit or --cursor: a usage error, nothing sent", async () => {
@@ -851,7 +991,7 @@ describe("saveslot delete apply", () => {
       ["--limit", "5"],
       ["--cursor", "c1"],
     ]) {
-      const r = await cli(["delete", "apply", dc(1), "--yes", ...page]);
+      const r = await cli(["deletion", "apply", dc(1), "--yes", ...page]);
       expect(r.code).toBe(2);
       expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteApplyYesPage)}\n`);
       expect(seen).toEqual([]);
@@ -859,20 +999,20 @@ describe("saveslot delete apply", () => {
   });
 
   it("no terminal and no --yes: not run (8), nothing sent; a handle not of its form: a usage error", async () => {
-    const r = await cli(["delete", "apply", dc(1)], { stdinIsTTY: false });
+    const r = await cli(["deletion", "apply", dc(1)], { stdinIsTTY: false });
     expect(r.code).toBe(8);
     expect(r.err).toBe(`${TEXTS.deleteNoTerminal}\n`);
     expect(seen).toEqual([]);
-    expect((await cli(["delete", "apply", "pi_x", "--yes"])).code).toBe(2);
+    expect((await cli(["deletion", "apply", "pi_x", "--yes"])).code).toBe(2);
   });
 });
 
-describe("saveslot delete --help", () => {
-  it("its four lines and the options", async () => {
-    const r = await cli(["delete", "--help"]);
+describe("saveslot deletion --help", () => {
+  it("its three lines and the options", async () => {
+    const r = await cli(["deletion", "--help"]);
     expect(r.code).toBe(0);
     const lines = r.out.split("\n");
-    expect(lines.filter((l) => l.startsWith("  delete "))).toHaveLength(4);
+    expect(lines.filter((l) => l.startsWith("  deletion "))).toHaveLength(3);
   });
 });
 
@@ -944,10 +1084,10 @@ describe("saveslot delete with a server profile", () => {
       [200, preview(1)],
       [202, receipt()],
     ];
-    const p = await remoteCli(["delete", "preview", "--source", SOURCE, "--json"]);
+    const p = await remoteCli(["deletion", "preview", "--source", SOURCE, "--json"]);
     expect([p.code, p.err]).toEqual([0, ""]);
     const handle = (JSON.parse(p.out) as { confirm: string }).confirm;
-    const a = await remoteCli(["delete", "apply", handle, "--yes"]);
+    const a = await remoteCli(["deletion", "apply", handle, "--yes"]);
     expect([a.code, a.err]).toEqual([0, ""]);
     expect(a.out).toMatch(/^Deleted: /);
     expect(got).toEqual([
@@ -986,7 +1126,7 @@ describe("saveslot delete with a server profile", () => {
     got.length = 0;
     seen.length = 0;
     remoteAnswers = [[200, cancelled()]];
-    const r = await remoteCli(["delete", "cancel", DELETION, "--yes"]);
+    const r = await remoteCli(["deletion", "cancel", DELETION, "--yes"]);
     expect([r.code, r.err]).toEqual([0, ""]);
     expect(r.out.split("\n")[0]).toBe(`Cancelled: ${DELETION} · version iv_4KWKRM296X61WJ8V.50.0`);
     expect(got).toEqual([
@@ -1000,7 +1140,7 @@ describe("saveslot delete with a server profile", () => {
   });
 });
 
-describe("saveslot delete cancel", () => {
+describe("saveslot deletion cancel", () => {
   const resolution = [`POST /v1/pending/${DELETION}/resolution`, { decision: "cancel" }];
 
   it("refused: too late (3, when the grace period ended), not found (4), not allowed (6), not in this version (5)", async () => {
@@ -1042,11 +1182,11 @@ describe("saveslot delete cancel", () => {
     ];
     for (const [error, exit, first] of refusals) {
       answers = [[400, { error }]];
-      const r = await cli(["delete", "cancel", DELETION, "--yes"]);
+      const r = await cli(["deletion", "cancel", DELETION, "--yes"]);
       expect(r.code).toBe(exit);
       expect(sent()).toEqual([resolution]);
       const lines = r.err
-        .replace(/<\/?untrusted-data-[0-9a-f]{32}>/g, "")
+        .replace(/<\/?untrusted-data-[0-9a-f]{16}>/g, "")
         .split("\n")
         .slice(0, first.length);
       expect(lines).toEqual(first);
@@ -1055,7 +1195,7 @@ describe("saveslot delete cancel", () => {
 
   it("asked y/N with the deletion's ID; y: resolve cancel, no item version, the receipt", async () => {
     answers = [[200, cancelled()]];
-    const r = await cli(["delete", "cancel", DELETION], { answers: ["y"] });
+    const r = await cli(["deletion", "cancel", DELETION], { answers: ["y"] });
     expect(r.code).toBe(0);
     expect(asked).toEqual([`${TEXTS.deleteCancelAsk} ${DELETION}? [y/N] `]);
     expect(sent()).toEqual([resolution]);
@@ -1064,7 +1204,7 @@ describe("saveslot delete cancel", () => {
 
   it("n, an empty line or stdin's end: not done (8), nothing sent", async () => {
     for (const a of [["n"], [""], []]) {
-      const r = await cli(["delete", "cancel", DELETION], { answers: a });
+      const r = await cli(["deletion", "cancel", DELETION], { answers: a });
       expect(r.code).toBe(8);
       expect(seen).toEqual([]);
     }
@@ -1072,11 +1212,11 @@ describe("saveslot delete cancel", () => {
 
   it("--yes: nothing asked; stdin no terminal without --yes: not run (8), the way said, nothing sent", async () => {
     answers = [[200, cancelled()]];
-    const yes = await cli(["delete", "cancel", DELETION, "--yes"]);
+    const yes = await cli(["deletion", "cancel", DELETION, "--yes"]);
     expect(yes.code).toBe(0);
     expect(asked).toEqual([]);
     expect(sent()).toEqual([resolution]);
-    const no = await cli(["delete", "cancel", DELETION]);
+    const no = await cli(["deletion", "cancel", DELETION]);
     expect(no.code).toBe(8);
     expect(no.err).toContain(TEXTS.deleteCancelNoTerminal);
     expect(seen).toEqual([]);
@@ -1084,7 +1224,7 @@ describe("saveslot delete cancel", () => {
 
   it("--json: the contract's result on stdout", async () => {
     answers = [[200, cancelled()]];
-    const r = await cli(["delete", "cancel", DELETION, "--yes", "--json"]);
+    const r = await cli(["deletion", "cancel", DELETION, "--yes", "--json"]);
     expect(r.code).toBe(0);
     expect(JSON.parse(r.out)).toEqual(cancelled());
   });
@@ -1093,7 +1233,7 @@ describe("saveslot delete cancel", () => {
     // Of the exact shape, as pending resolve takes it: a mistyped ID is not asked about.
     const mistyped = ["pi_ABC", "pi_IIIIIIIIIIIIIIII", `${DELETION}0`, "pi_4K\u001b[2J"];
     for (const args of [[], [DELETION, DELETION], [SOURCE], ...mistyped.map((x) => [x])]) {
-      const r = await cli(["delete", "cancel", ...args, "--yes"]);
+      const r = await cli(["deletion", "cancel", ...args, "--yes"]);
       expect(r.code).toBe(2);
       expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteCancelArgs)}\n`);
     }

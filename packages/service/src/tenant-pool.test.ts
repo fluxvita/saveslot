@@ -31,6 +31,7 @@ import {
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { TenantAdmission } from "./admission.ts";
 import {
   APP_FORMAT,
   APP_SCHEMA,
@@ -181,6 +182,71 @@ describe("TenantPool", () => {
       }));
       expect(noted.noted).toBe(noted.now);
       expect(told).toEqual([[e.id, "outdated"]]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a tenant's uses in flight past `admission`'s bound: refused at once, requests_max; an internal use not counted; let go when done",
+    async () => {
+      const e = await tenantOf(owner());
+      const p = pool(60_000, { admission: new TenantAdmission(2, { now: () => 0 }) });
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      const waiting = [1, 2].map(() => p.use(e.id, async () => held));
+      await expect(p.use(e.id, async () => "third")).rejects.toMatchObject({
+        code: "requests_max",
+      });
+      // The service's own use, said so, goes in all the same.
+      expect(await p.use(e.id, async () => "internal", { internal: true })).toBe("internal");
+      release();
+      await Promise.all(waiting);
+      expect(await p.use(e.id, async () => "again")).toBe("again");
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a use whose function throws leaves the count: the bound's uses get in again after it",
+    async () => {
+      const e = await tenantOf(owner());
+      const admission = new TenantAdmission(1, { now: () => 0 });
+      const p = pool(60_000, { admission });
+      await expect(
+        p.use(e.id, async () => {
+          throw new Error("the handler failed");
+        }),
+      ).rejects.toThrow("the handler failed");
+      expect(admission.inFlight(e.id)).toBe(0);
+      expect(await p.use(e.id, async () => "in again")).toBe("in again");
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "the due-deletion run is the service's own: it runs while the tenant has its bound of uses in flight",
+    async () => {
+      const e = await tenantOf(owner());
+      const deferred: string[] = [];
+      const p = pool(60_000, {
+        admission: new TenantAdmission(1, { now: () => 0 }),
+        onDeletionDeferred: (_tenant, deletion, reason) => deferred.push(`${deletion} ${reason}`),
+      });
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      const busy = p.use(e.id, async () => held);
+      await p.runDue([e.id], NOW);
+      // Not refused for the bound: no deferral reported (requests_max would be one).
+      expect(deferred).toEqual([]);
+      release();
+      await busy;
       await p.closeAll();
     },
     T,

@@ -5,7 +5,15 @@
 import { describe, expect, it } from "vitest";
 import { checkSvCompatibility } from "./normalize.ts";
 import { jsonNumber, keepNumberText } from "./number.ts";
-import { ENTITY, errorOf, insertExpense, normalize, onlyOp, ROW } from "./requests.fixture.ts";
+import {
+  COMPILED,
+  ENTITY,
+  errorOf,
+  insertExpense,
+  normalize,
+  onlyOp,
+  ROW,
+} from "./requests.fixture.ts";
 import type { ChangedFields } from "./types.ts";
 
 /** `type_mismatch`'s example of each field of the expenses table, as written there (`set`). */
@@ -138,6 +146,16 @@ describe("an accepted request", () => {
       ),
     );
     expect(onlyOp(r)).toMatchObject({ acknowledge: ["overwrite"], evidenceRefs: [1, 0] });
+  });
+
+  it("keeps discard_unseen in acknowledge, alone or with overwrite, in the order given", () => {
+    const upd = { intent: "update", table: "expenses", row: ROW, ver: "v1.0", set: { note: "x" } };
+    expect(onlyOp(normalize(op({ ...upd, acknowledge: ["discard_unseen"] })))).toMatchObject({
+      acknowledge: ["discard_unseen"],
+    });
+    expect(
+      onlyOp(normalize(op({ ...upd, acknowledge: ["discard_unseen", "overwrite"] }))),
+    ).toMatchObject({ acknowledge: ["discard_unseen", "overwrite"] });
   });
 
   it("an entity_key target: the key normalized by field ID", () => {
@@ -1763,6 +1781,187 @@ describe("the number of evidence segments (04-contract §3: at most 1,000 a requ
     expect(errorOf(normalize(op(upd, { evidence: refs(1001) })))).toMatchObject({
       reason: "evidence_segments",
       actual: 1001,
+    });
+  });
+});
+
+describe("a local time a transition skips or repeats (04-contract «The encoding of values»)", () => {
+  // Europe/Paris: 2026-03-29 02:00 → 03:00 (02:30 does not exist); 2026-10-25 03:00 → 02:00
+  // (02:30 occurs twice, at +02:00 and then at +01:00).
+  const inZone = (zone: string) => ({ compiled: { ...COMPILED, timezone: zone } });
+  const paris = inZone("Europe/Paris");
+  const at = (v: string) =>
+    normalize(op({ intent: "update", table: "expenses", row: ROW, set: { at: v } }), paris);
+  const assumed = { code: "timezone_assumed", op: 0, field: "at", timezone: "Europe/Paris" };
+
+  it("a zoned date-time without an offset: shifted in a gap, the earlier in an overlap", () => {
+    const gap = at("2026-03-29T02:30:00");
+    expect(fieldsOf(gap)?.["f8"]?.value).toEqual({
+      instant: "2026-03-29T01:30:00.000Z",
+      zone: "Europe/Paris",
+    });
+    expect(warningsOf(gap)).toEqual([
+      assumed,
+      {
+        code: "local_time_shifted",
+        op: 0,
+        field: "at",
+        from: "2026-03-29T02:30:00",
+        to: "2026-03-29T03:30:00+02:00[Europe/Paris]",
+      },
+    ]);
+    const overlap = at("2026-10-25T02:30:00");
+    expect(fieldsOf(overlap)?.["f8"]?.value).toEqual({
+      instant: "2026-10-25T00:30:00.000Z",
+      zone: "Europe/Paris",
+    });
+    expect(warningsOf(overlap)).toEqual([
+      assumed,
+      {
+        code: "local_time_ambiguous",
+        op: 0,
+        field: "at",
+        from: "2026-10-25T02:30:00",
+        to: "2026-10-25T02:30:00+02:00[Europe/Paris]",
+      },
+    ]);
+  });
+
+  it("with a zone and no offset: the same warning, and nothing assumed", () => {
+    expect(warningsOf(at("2026-03-29T02:30:00[Europe/Paris]"))).toEqual([
+      {
+        code: "local_time_shifted",
+        op: 0,
+        field: "at",
+        from: "2026-03-29T02:30:00[Europe/Paris]",
+        to: "2026-03-29T03:30:00+02:00[Europe/Paris]",
+      },
+    ]);
+  });
+
+  it("nothing about the local time with an offset, with Z, or at an ordinary time", () => {
+    expect(warningsOf(at("2026-10-25T02:30:00+01:00[Europe/Paris]"))).toEqual([]);
+    expect(warningsOf(at("2026-10-25T02:30:00+01:00"))).toEqual([assumed]);
+    expect(warningsOf(at("2026-10-25T00:30:00Z[Europe/Paris]"))).toEqual([]);
+    expect(warningsOf(at("2026-03-29T04:30:00"))).toEqual([assumed]);
+  });
+
+  it("a time point on an instant table: the instant taken", () => {
+    const room = (v: string) =>
+      normalize(
+        op({
+          intent: "update",
+          table: "rooms",
+          entity: ENTITY,
+          set: { guest: "x" },
+          valid_from: v,
+        }),
+        paris,
+      );
+    const param = "ops/0/valid_from";
+    const tz = { code: "timezone_assumed", op: 0, param, timezone: "Europe/Paris" };
+    expect(warningsOf(room("2026-03-29T02:30:00"))).toEqual([
+      tz,
+      {
+        code: "local_time_shifted",
+        op: 0,
+        param,
+        from: "2026-03-29T02:30:00",
+        to: "2026-03-29T01:30:00.000Z",
+      },
+    ]);
+    expect(warningsOf(room("2026-10-25T02:30:00"))).toEqual([
+      tz,
+      {
+        code: "local_time_ambiguous",
+        op: 0,
+        param,
+        from: "2026-10-25T02:30:00",
+        to: "2026-10-25T00:30:00.000Z",
+      },
+    ]);
+    expect(warningsOf(room("2026-10-25T02:30:00+01:00"))).toEqual([]);
+  });
+
+  it("valid_to and a premise's valid_during: each point by its own path", () => {
+    const local = (r: ReturnType<typeof normalize>) =>
+      (warningsOf(r) ?? []).filter((w) => w.code.startsWith("local_time_"));
+    const end = normalize(
+      op({
+        intent: "update",
+        table: "rooms",
+        entity: ENTITY,
+        set: { guest: "x" },
+        valid_from: "2026-03-01T10:00:00+01:00",
+        valid_to: "2026-10-25T02:30:00",
+      }),
+      paris,
+    );
+    expect(local(end)).toEqual([
+      {
+        code: "local_time_ambiguous",
+        op: 0,
+        param: "ops/0/valid_to",
+        from: "2026-10-25T02:30:00",
+        to: "2026-10-25T00:30:00.000Z",
+      },
+    ]);
+    const premise = insertExpense();
+    const o = (premise["ops"] as Record<string, unknown>[])[0] as Record<string, unknown>;
+    o["premises"] = [
+      {
+        table: "rooms",
+        entity: ENTITY,
+        valid_during: ["2026-03-29T02:30:00", "2026-10-25T02:30:00"],
+      },
+    ];
+    expect(local(normalize(premise, paris))).toEqual([
+      {
+        code: "local_time_shifted",
+        op: 0,
+        param: "ops/0/premises/0/valid_during/0",
+        from: "2026-03-29T02:30:00",
+        to: "2026-03-29T01:30:00.000Z",
+      },
+      {
+        code: "local_time_ambiguous",
+        op: 0,
+        param: "ops/0/premises/0/valid_during/1",
+        from: "2026-10-25T02:30:00",
+        to: "2026-10-25T00:30:00.000Z",
+      },
+    ]);
+  });
+
+  it("a time point on a day table: only a shift that changes the day", () => {
+    const acc = (v: string, zone: string) =>
+      normalize(
+        op({
+          intent: "update",
+          table: "accounts",
+          entity: ENTITY,
+          set: { limit: 1 },
+          valid_from: v,
+        }),
+        inZone(zone),
+      );
+    const codes = (r: ReturnType<typeof normalize>) => (warningsOf(r) ?? []).map((w) => w.code);
+    // The day does not change: no warning about the local time.
+    expect(codes(acc("2026-10-25T02:30:00", "Europe/Paris"))).toEqual([
+      "timezone_assumed",
+      "time_truncated",
+    ]);
+    expect(codes(acc("2026-03-29T02:30:00", "Europe/Paris"))).toEqual([
+      "timezone_assumed",
+      "time_truncated",
+    ]);
+    // Pacific/Apia skipped 2011-12-30 whole: its noon is read on the 31st.
+    expect(warningsOf(acc("2011-12-30T12:00:00", "Pacific/Apia"))).toContainEqual({
+      code: "local_time_shifted",
+      op: 0,
+      param: "ops/0/valid_from",
+      from: "2011-12-30T12:00:00",
+      to: "2011-12-31",
     });
   });
 });

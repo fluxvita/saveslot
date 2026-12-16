@@ -24,6 +24,7 @@ import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   Credentials,
   initLocalHome,
@@ -43,7 +44,7 @@ import { lastFailureFile, lockDir, pidFile, runService, socketFile } from "./ser
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const BIN = new URL("./bin.ts", import.meta.url).pathname;
+const BIN = fileURLToPath(new URL("./bin.ts", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "ssd-"));
 const template = join(root, "t");
 let n = 0;

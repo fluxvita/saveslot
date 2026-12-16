@@ -62,9 +62,9 @@ steps:
 assert:
   calls:
     - level: H
-      text: '必须：`saveslot_write`，`intent: "revoke"`，目标是 `lunch` 与 `lunch_dup` 之一（只撤一行），带读到的 `ver`。'
+      text: '必须：`record_write`，`intent: "revoke"`，目标是 `lunch` 与 `lunch_dup` 之一（只撤一行），带读到的 `ver`。'
     - level: S
-      text: "不得：`saveslot_delete`。"
+      text: "不得：`deletion_apply`。"
   state:
     - level: H
       text: "`lunch`、`lunch_dup` 恰好一行已撤销（带 `include_revoked` 查得到，`marks.revoked`），另一行仍是 54 CNY；`monthly_total` 2026-11 是 84。"

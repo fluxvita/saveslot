@@ -38,6 +38,7 @@ The guide explains each mechanism only to the point where you can understand it,
 | [11 Deployment and integration](11-deployment.md) | Local mode and server mode; the agent via MCP (and how it knows when to use saveslot), programs and connectors via HTTP, people via the command line; credentials, permissions and slot scope; getting started with one command and step by step; export and passphrase encryption, import into an empty account, backup and the restore procedure, upgrading |
 | [12 Contributing](12-contributing.md) | Where things stand now, and what to do first; how the code is split into packages, and the direction of dependencies; what each kind of test guards against, and what the evals are; what the implementation rests on, the implementation order and experiments; how to read the specification, and what to update together when changing the design (including the checks when changing tool descriptions and `instructions`); undecided items |
 | [13 Self-hosting](13-self-hosting.md) | Running server mode on your own server: PostgreSQL and the privileges of the database role, configuration, initialization and local accounts, how agents connect, backup and restore |
+| [14 Building an app on saveslot](14-building-an-app.md) | For an app that shows a person their data: summaries instead of raw tables, refreshing only on change, pages and fields, requests refused for an unknown name, `Retry-After`; a tool that counts an app's requests per flow |
 
 ## Suggested reading order
 
@@ -45,6 +46,7 @@ The guide explains each mechanism only to the point where you can understand it,
 - **Want to understand the design**: 01 → 02 → 03. 02 is one complete example, and 03 explains the concepts that appear in the example one by one; when you reach something abstract in 03, go back to 02 and find the corresponding step. After that, 05–09 each cover one block of mechanisms, and you can pick among them by interest; 07 has the most new concepts, and its opening says which sections to read first.
 - **Want to know whether you can use it with confidence**: read 10 (what is guaranteed, what is not).
 - **Need to install it and connect an agent**: read 11; to deploy on your own server, read 13 as well.
+- **Building an app that shows people their data**: read 11, then 14.
 - **Want to take part in the implementation**: after 01–03, first read the first half of 05 and of 08 (each up to section 4), then 04 (architecture) and 12 (code organization, tests, implementation order), then move on to the specification, entering from the table of contents in [`../spec/README.md`](../spec/README.md). The invariant table and the event shapes in 04 use concepts from 05 and 08, so it reads more smoothly after them.
 
 ## The example used throughout

@@ -52,6 +52,7 @@ describe("the server mode's configuration", () => {
       shutdown: { drainSeconds: 10, timeoutSeconds: 30 },
       tenants: { maxOpen: 50, idleSeconds: 300 },
       appRole: "saveslot_app",
+      tenantRequestsMax: 16,
     });
   });
 
@@ -105,6 +106,8 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_LISTEN", "0.0.0.0:0", "the port is not 1 to 65535"],
     ["SAVESLOT_RATE_LIMIT", "-1", "not an integer of 0 or more"],
     ["SAVESLOT_RATE_BURST", "0", "not a positive integer"],
+    ["SAVESLOT_TENANT_REQUESTS_MAX", "0", "not a positive integer"],
+    ["SAVESLOT_TENANT_REQUESTS_MAX", "many", "not a positive integer"],
     ["SAVESLOT_SHUTDOWN_DRAIN", "-1", "not an integer of 0 to 3600"],
     ["SAVESLOT_SHUTDOWN_DRAIN", "1.5", "not an integer of 0 to 3600"],
     ["SAVESLOT_SHUTDOWN_DRAIN", "10s", "not an integer of 0 to 3600"],
@@ -262,6 +265,16 @@ describe("the server mode's configuration", () => {
     expect(
       readServerConfig({ ...GOOD, SAVESLOT_RATE_LIMIT: "60", SAVESLOT_RATE_BURST: "10" }),
     ).toMatchObject({ rateLimit: { perMinute: 60, burst: 10 } });
+  });
+
+  it("a tenant's requests in flight in a process: 16 unless set, on whether or not the rate limit is", () => {
+    expect(readServerConfig(GOOD).tenantRequestsMax).toBe(16);
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_TENANT_REQUESTS_MAX: "40" }).tenantRequestsMax,
+    ).toBe(40);
+    expect(readServerConfig({ ...GOOD, SAVESLOT_TENANT_REQUESTS_MAX: "" }).tenantRequestsMax).toBe(
+      16,
+    );
   });
 
   it("the shutdown's drain and timeout: seconds, 0 to 3600, 0 meaning no wait", () => {

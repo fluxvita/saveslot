@@ -10,6 +10,11 @@
 // codes from a set the renderer gives. A value of another shape goes inside, whatever it looks
 // like. The strings of a stored value always go inside, even when they look like an ID (the
 // renderer puts them in with `untrusted`, not with a shape).
+//
+// The values of a row `query` and `history --as-of` read are one part, `cells` (06 §6.4, as
+// 05-surfaces «Per-row boundary»): tagged, one boundary for the row, each value written as `--json`
+// writes it, ` | ` between them, and a line of column names that only the tagged output has;
+// otherwise the fields and their values as every other value is written.
 
 import type { Static } from "../texts.ts";
 import {
@@ -18,6 +23,7 @@ import {
   drawNumber,
   escapeUntrusted,
   inEscapedSet,
+  jsonText,
   type UntrustedMode,
   wrapEscaped,
 } from "../untrusted.ts";
@@ -31,6 +37,8 @@ declare const madeHere: unique symbol;
 export type Part = (
   | { readonly kind: "own"; readonly text: string }
   | { readonly kind: "untrusted"; readonly text: string }
+  | { readonly kind: "cells"; readonly text: string; readonly otherwise: readonly Part[] }
+  | { readonly kind: "taggedOnly"; readonly text: "" }
 ) & { readonly [madeHere]: true };
 export type Line = readonly Part[];
 
@@ -43,6 +51,42 @@ const own = (text: string): Part => ({ kind: "own", text }) as Part;
 export const words = (text: Static): Part => own(text);
 /** A value from outside saveslot's own wording: written inside the boundary. */
 export const untrusted = (text: string): Part => ({ kind: "untrusted", text }) as Part;
+
+/** A cell's value as JSON holds it (05-surfaces «Per-row boundary»): a quantity as "number unit". */
+function cellValue(v: unknown): unknown {
+  if (v === undefined) return null;
+  if (
+    typeof v === "object" &&
+    v !== null &&
+    !Array.isArray(v) &&
+    Object.hasOwn(v, "value") &&
+    Object.hasOwn(v, "unit")
+  ) {
+    const { value, unit } = v as { value: unknown; unit: unknown };
+    if ((typeof value === "string" || typeof value === "number") && typeof unit === "string") {
+      return `${String(value)} ${unit}`;
+    }
+  }
+  return v;
+}
+
+/**
+ * The values of one read row (06 §6.4; 05-surfaces «Per-row boundary»): tagged, one boundary,
+ * each value as `--json` writes it (the escape set as `\uXXXX`, so nothing in a value can make a
+ * cell, a row or a tag), ` | ` between them; written as `otherwise` in every other mode.
+ */
+export const cells = (values: readonly unknown[], otherwise: readonly Part[]): Part =>
+  ({
+    kind: "cells",
+    text: values.map((v) => jsonText(cellValue(v))).join(" | "),
+    otherwise: [...otherwise],
+  }) as unknown as Part;
+
+/** A line only the tagged output has (the names of the columns of a row's cells). */
+export const taggedOnly = (line: Line): Part[] => [
+  { kind: "taggedOnly", text: "" } as Part,
+  ...line,
+];
 
 const CROCKFORD = "[0-9A-HJKMNP-TV-Z]";
 const SEQ = "(?:0|[1-9][0-9]{0,15})";
@@ -194,13 +238,26 @@ const SEPARATOR = own(" ");
  * (a value cannot end in what begins an escape, but they are kept apart all the same).
  */
 export function render(
-  lines: readonly Line[],
+  given: readonly Line[],
   boundary: Boundary,
   draw: Draw = drawNumber,
 ): string {
+  const tagged = boundary.kind === "tagged";
+  // A row's cells as the mode writes them; a line for the tagged output only kept there.
+  const lines = given
+    .filter((line) => tagged || !line.some((p) => p.kind === "taggedOnly"))
+    .map((line) =>
+      line.flatMap((p) =>
+        p.kind === "taggedOnly" ? [] : p.kind === "cells" && !tagged ? p.otherwise : [p],
+      ),
+    );
   const escaped = new Map<Part, string>();
   for (const line of lines) {
-    for (const p of line) if (p.kind === "untrusted") escaped.set(p, escapeUntrusted(p.text));
+    for (const p of line) {
+      if (p.kind === "untrusted") escaped.set(p, escapeUntrusted(p.text));
+      // Written as JSON already: the escape set as `\uXXXX`.
+      if (p.kind === "cells") escaped.set(p, p.text);
+    }
   }
   const write = (mode: UntrustedMode) =>
     lines
@@ -219,11 +276,12 @@ export function render(
       })
       .join("\n");
   if (boundary.kind !== "tagged") return write(boundary);
-  const tags = [...lines.flat()].filter((p) => p.kind === "untrusted").length * 2;
-  // 128 random bits found in the output a hundred times running is no accident.
+  const tags =
+    [...lines.flat()].filter((p) => p.kind === "untrusted" || p.kind === "cells").length * 2;
+  // 64 random bits found in the output a hundred times running is no accident.
   for (let i = 0; i < 100; i++) {
     const n = draw();
-    if (!/^[0-9a-f]{32}$/.test(n)) throw new Error("a boundary number is 32 lowercase hex digits");
+    if (!/^[0-9a-f]{16}$/.test(n)) throw new Error("a boundary number is 16 lowercase hex digits");
     const text = write({ kind: "tagged", n });
     if (text.split(n).length - 1 === tags) return text;
   }

@@ -33,7 +33,12 @@ export class ContractCallError extends Error {
   readonly status: number;
   /** The whole error object as answered: code, message and the code's detail fields. */
   readonly body: Readonly<Record<string, unknown>>;
-  constructor(status: number, body: Readonly<Record<string, unknown>>) {
+  /**
+   * The answer's `Retry-After` in milliseconds (05-surfaces §14), or undefined when it
+   * had none, or one that is neither whole seconds nor an HTTP date.
+   */
+  readonly retryAfterMs: number | undefined;
+  constructor(status: number, body: Readonly<Record<string, unknown>>, retryAfterMs?: number) {
     super(
       Object.hasOwn(body, "message") && typeof body["message"] === "string"
         ? body["message"]
@@ -42,7 +47,22 @@ export class ContractCallError extends Error {
     this.code = String(body["code"]);
     this.status = status;
     this.body = body;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+/** A `Retry-After` value in milliseconds: whole seconds, or an HTTP date; anything else undefined. */
+export function retryAfterMs(
+  v: string | string[] | undefined,
+  now = Date.now(),
+): number | undefined {
+  if (typeof v !== "string") return undefined;
+  const t = v.trim();
+  if (/^\d+$/.test(t)) return Number(t) * 1000;
+  // An IMF-fixdate, as HTTP writes one (RFC 9110 §5.6.7): `Sun, 06 Nov 1994 08:49:37 GMT`.
+  if (!/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(t)) return undefined;
+  const at = Date.parse(t);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - now);
 }
 
 /**
@@ -355,7 +375,13 @@ function readAnswer(
       Object.hasOwn(error, "code") &&
       typeof (error as Record<string, unknown>)["code"] === "string"
     ) {
-      stop(new ContractCallError(status, error as Record<string, unknown>));
+      stop(
+        new ContractCallError(
+          status,
+          error as Record<string, unknown>,
+          retryAfterMs(res.headers["retry-after"]),
+        ),
+      );
     } else {
       stop(
         new TransportError("bad_answer", `an error answer without an error (${status})`, status),
@@ -455,7 +481,13 @@ export async function requestStream(o: RequestOptions): Promise<IncomingMessage>
           !Array.isArray(error) &&
           typeof (error as Record<string, unknown>)["code"] === "string"
         ) {
-          fail(new ContractCallError(status, error as Record<string, unknown>));
+          fail(
+            new ContractCallError(
+              status,
+              error as Record<string, unknown>,
+              retryAfterMs(res.headers["retry-after"]),
+            ),
+          );
         } else {
           fail(
             new TransportError(

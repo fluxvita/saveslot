@@ -636,6 +636,19 @@ async function write(
     );
     const outcomes: Outcome[] = [];
     const details: ValidationDetail[] = [];
+    /** What the write changes in each table's counts (`record_counts`), by slot and table. */
+    const counted = new Map<
+      string,
+      { slot: string; table: string; live: number; deleted: number; timed: number }
+    >();
+    const recount = (slot: string, table: string, live: number, deleted: number, timed: number) => {
+      const k = `${slot}\n${table}`;
+      const c = counted.get(k) ?? { slot, table, live: 0, deleted: 0, timed: 0 };
+      c.live += live;
+      c.deleted += deleted;
+      c.timed += timed;
+      counted.set(k, c);
+    };
     let seq: number | undefined;
     // The receipt's schema version: the latest of the layouts the write names.
     let sv = 1;
@@ -689,8 +702,9 @@ async function write(
         data: Record<string, unknown> | null;
         digest: string;
         deleted: boolean;
+        timed: boolean;
       }>(
-        `select data, digest, deleted from ${ctx.s}.records
+        `select data, digest, deleted, event_at is not null as timed from ${ctx.s}.records
          where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4 for update`,
         [c.sourceAccountId, slot, table.name, key],
       );
@@ -709,6 +723,7 @@ async function write(
            where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4`,
           [c.sourceAccountId, slot, table.name, key, seq, now],
         );
+        recount(slot, table.name, -1, 1, before.timed ? -1 : 0);
         outcomes.push("revoked");
         continue;
       }
@@ -790,6 +805,7 @@ async function write(
         continue;
       }
       seq = await nextSeq(tx, ctx.s);
+      const at = eventTime(table, timezone, data);
       await tx.query(
         // `made_seq` moves only when the record is made: new, or made again after a deletion.
         `insert into ${ctx.s}.records (source_account_id, slot, table_name, record_key, data, event_at, digest, deleted, seq, made_seq, updated_at)
@@ -798,23 +814,43 @@ async function write(
          do update set data = excluded.data, event_at = excluded.event_at, digest = excluded.digest,
            deleted = false, seq = excluded.seq, updated_at = excluded.updated_at,
            made_seq = case when records.deleted then excluded.made_seq else records.made_seq end`,
-        [
-          c.sourceAccountId,
-          slot,
-          table.name,
-          key,
-          JSON.stringify(data),
-          eventTime(table, timezone, data),
-          dataDigest,
-          seq,
-          now,
-        ],
+        [c.sourceAccountId, slot, table.name, key, JSON.stringify(data), at, dataDigest, seq, now],
+      );
+      recount(
+        slot,
+        table.name,
+        exists ? 0 : 1,
+        before?.deleted ? -1 : 0,
+        (at === null ? 0 : 1) - (before !== undefined && !before.deleted && before.timed ? 1 : 0),
       );
       outcomes.push(before && !before.deleted ? "updated" : "created");
     }
     // Refused as a whole, as the service refuses a write: nothing of it is kept.
     if (details.length > 0) {
       throw new CoreError(422, "validation_failed", "values do not fit their fields", { details });
+    }
+    const changes = [...counted.values()].filter(
+      (c) => c.live !== 0 || c.deleted !== 0 || c.timed !== 0,
+    );
+    if (changes.length > 0) {
+      // A table's first records make its row; the deltas are then its counts.
+      await tx.query(
+        `insert into ${ctx.s}.record_counts as c (source_account_id, slot, table_name, live, deleted, timed)
+         select $1, u.slot, u.table_name, u.live, u.deleted, u.timed
+         from unnest($2::text[], $3::text[], $4::bigint[], $5::bigint[], $6::bigint[])
+           as u(slot, table_name, live, deleted, timed)
+         on conflict (source_account_id, slot, table_name) do update set
+           live = c.live + excluded.live, deleted = c.deleted + excluded.deleted,
+           timed = c.timed + excluded.timed`,
+        [
+          c.sourceAccountId,
+          changes.map((x) => x.slot),
+          changes.map((x) => x.table),
+          changes.map((x) => x.live),
+          changes.map((x) => x.deleted),
+          changes.map((x) => x.timed),
+        ],
+      );
     }
     const count = (o: Outcome) => outcomes.filter((x) => x === o).length;
     const receipt: Record<string, unknown> = {

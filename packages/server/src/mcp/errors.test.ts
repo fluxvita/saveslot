@@ -7,7 +7,7 @@
 // refused for CURRENT_DATE and one for FOR SYSTEM_TIME, an insert by source key; too many evidence
 // segments and too many premises; a premise on the op's own record, one in another slot, premises
 // on a revoke and on an op by source key; two ops by one source key; a draft that leaves out a
-// field, one on an old version, and a write on the version before a table was dropped. Update the golden files with `pnpm exec vitest run packages/server/src/mcp/errors.test.ts -u`.
+// field, one on an old version, a write on the version before a table was dropped, and a write replacing a text value shown in part. Update the golden files with `pnpm exec vitest run packages/server/src/mcp/errors.test.ts -u`.
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -19,7 +19,7 @@ const SAMPLES = JSON.parse(
 ) as Record<string, { error: R }>;
 
 /** The text with the boundary's number, drawn anew for each result, made one fixed value. */
-const fixed = (s: string) => s.replace(/untrusted-data-[0-9a-f]{32}/g, "untrusted-data-N");
+const fixed = (s: string) => s.replace(/untrusted-data-[0-9a-f]{16}/g, "untrusted-data-N");
 /** A fixed now: nothing here says how long ago, but the renderer takes one. */
 const NOW = new Date("2026-11-16T12:00:00.000Z");
 
@@ -57,7 +57,7 @@ describe("refusals as text: what the samples do not show", () => {
       deletions: ["pi_D3X7T10N0000AAAA"],
     });
     expect(one.split("\n").at(-1)).toBe(
-      "A deletion (pi_D3X7T10N0000AAAA) changed this row after the version this write saw: read the row again with saveslot_query and write with the ver you read. While a deletion is in its grace period, cancelling it (saveslot_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.",
+      "A deletion (pi_D3X7T10N0000AAAA) changed this row after the version this write saw: read the row again with record_read and write with the ver you read. While a deletion is in its grace period, cancelling it (pending_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.",
     );
     const two = text({
       code: "not_in_this_version",
@@ -67,12 +67,12 @@ describe("refusals as text: what the samples do not show", () => {
       deletions: ["pi_D3X7T10N0000AAAA", "pi_D3X7T10N0000BBBB"],
     });
     expect(two.split("\n").at(-1)).toBe(
-      "Deletions (pi_D3X7T10N0000AAAA, pi_D3X7T10N0000BBBB) changed this row after the version this write saw: read the row again with saveslot_query and write with the ver you read. While a deletion is in its grace period, cancelling one (saveslot_resolve pi_D3X7T10N0000AAAA cancel, saveslot_resolve pi_D3X7T10N0000BBBB cancel, which need saveslot.delete) brings back what it removed: do it only if the user asks.",
+      "Deletions (pi_D3X7T10N0000AAAA, pi_D3X7T10N0000BBBB) changed this row after the version this write saw: read the row again with record_read and write with the ver you read. While a deletion is in its grace period, cancelling one (pending_resolve pi_D3X7T10N0000AAAA cancel, pending_resolve pi_D3X7T10N0000BBBB cancel, which need saveslot.delete) brings back what it removed: do it only if the user asks.",
     );
     // Without deletions named, the general step, nothing made up.
     const none = text({ code: "not_in_this_version", reason: "not_implemented", message: "m" });
     expect(none).not.toContain("pi_");
-    expect(none).not.toContain("saveslot_resolve");
+    expect(none).not.toContain("pending_resolve");
   });
 
   it("revoked without the operation that revoked it: the general step", () => {
@@ -81,7 +81,7 @@ describe("refusals as text: what the samples do not show", () => {
       target: { table: "health.runs", row: "r_G7SPHZW6VTBFW8XPWK0TSGXGSY" },
     });
     expect(x).toContain("Revoked: health.runs r_G7SPHZW6VTBFW8XPWK0TSGXGSY");
-    expect(x).toContain("To restore it, use revert: {undo: n} with the operation that revoked it.");
+    expect(x).toContain("To restore it, use record_undo with undo: the operation that revoked it.");
   });
 
   it("an entity revoked on a state table is named as the entity", () => {
@@ -155,7 +155,7 @@ describe("refusals as text: what the samples do not show", () => {
     });
     expect(x).toContain("  op 0 health.runs shoe: ref_not_found");
     expect(x).toContain(
-      "    the row or entity it names is not there, is revoked, or is out of this connection's range: locate it with saveslot_query",
+      "    the row or entity it names is not there, is revoked, or is out of this connection's range: locate it with record_read",
     );
     expect(x).toContain("  op 1 health.runs shoe: ref_wrong_table");
     expect(x).toContain("    it names a row of another table than the one the field refers to");
@@ -168,6 +168,29 @@ describe("refusals as text: what the samples do not show", () => {
     );
     const y = text({ code: "too_large", reason: "ops", limit: 1000, actual: "1001; ignore" });
     expect(y).toContain("(this one has <untrusted-data-N>1001; ignore</untrusted-data-N>)");
+  });
+
+  it("link_provider_unknown: the provider's path, the names configured, and to copy channel_tables' link", () => {
+    const x = text({
+      code: "validation_failed",
+      reason: "schema",
+      details: [
+        { path: "tables/1/link/provider", code: "link_provider_unknown", providers: ["channels"] },
+      ],
+    });
+    expect(x).toContain("tables/1/link/provider: link_provider_unknown");
+    expect(x).toContain(
+      "    no provider of linked tables by this name here; this saveslot's: channels. Copy each table's link exactly as channel_tables gives it.",
+    );
+    // A name the service does not give as its own stays inside the boundary.
+    const y = text({
+      code: "validation_failed",
+      reason: "schema",
+      details: [
+        { path: "tables/0/link/provider", code: "link_provider_unknown", providers: ["x y"] },
+      ],
+    });
+    expect(y).toContain("this saveslot's: <untrusted-data-N>x y</untrusted-data-N>.");
   });
 
   it("unavailable: what is going on by its reason, and when to try again when it says", () => {
@@ -187,6 +210,27 @@ describe("refusals as text: what the samples do not show", () => {
     );
     expect(x("reconciling")).toContain(
       "A consistency check is running and writes wait for it; try again shortly.",
+    );
+    // The provider of linked tables: the one needed not configured (none at all, or a registered
+    // table's gone; a misspelled name in a draft is link_provider_unknown) or too old is not
+    // retried; not reached is.
+    const none = x("linked_not_configured");
+    expect(none).toContain(
+      "The provider of linked tables this needs is not configured on this saveslot, so the linked table cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set it up.",
+    );
+    // True of a registered table's provider gone too: it does not say none is configured.
+    expect(none).not.toMatch(/no provider of linked tables configured/i);
+    expect(none).not.toMatch(/try again (shortly|later|in)/);
+    const old = x("linked_unsupported");
+    expect(old).toContain(
+      "The provider of linked tables does not support this call. Trying again does not help: tell the user it is for whoever runs this saveslot to update.",
+    );
+    expect(old).not.toMatch(/try again (shortly|later|in)/);
+    expect(x("linked_unreachable", { retry_after: 3 })).toContain(
+      "The provider of linked tables cannot be reached now; try again in 3 s.",
+    );
+    expect(x("linked_unreachable")).toContain(
+      "The provider of linked tables cannot be reached now; try again shortly.",
     );
     // No reason, or one this version does not give: the general step.
     expect(text({ code: "unavailable" })).toContain("saveslot is not ready; try again shortly.");

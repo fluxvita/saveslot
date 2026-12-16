@@ -29,13 +29,16 @@ import {
   type CallEnd,
   type CallerResolver,
   type CallRecorder,
+  type ConfirmUrlOf,
   ContractError,
   type CursorKeys,
   callRecord,
   contractError,
   EXPORT_STALL_MS,
   IMPORT_BUSY_RETRY_AFTER,
+  isJsonNumber,
   type KernelCall,
+  keepNumberText,
   kernelCall,
   newCallId,
   type Operation,
@@ -78,6 +81,7 @@ export {
   readBodyText,
   readBytes,
   send,
+  writeNumbers,
 } from "./http-io.ts";
 
 /** What the adapter needs once the service is ready. */
@@ -150,6 +154,12 @@ export interface ApiContext {
     path: string,
     now: string,
   ) => Promise<{ readonly url: string; readonly expires_at?: string }>;
+  /**
+   * The server mode: the address of the confirmation page for an item only the user in person may
+   * confirm, given in its detail and in a write receipt (05-surfaces «Confirmation page for the
+   * user in person»). Absent (the local mode): none.
+   */
+  readonly confirmUrl?: ConfirmUrlOf;
 }
 
 /** One MCP tool call, as the service saw it end. */
@@ -263,6 +273,8 @@ interface Route {
   readonly specText?: true;
   /** The parameters from the path's parts, the query and the body. */
   readonly params?: (parts: readonly string[], query: Obj, body: Obj) => Obj;
+  /** `pending`'s detail of this type of item only: another is not found, and not read. */
+  readonly onlyType?: string;
 }
 
 const SEG = "([^/]+)";
@@ -357,11 +369,13 @@ const ROUTES: readonly Route[] = [
     parts: ["id"],
     params: ([id], q) => ({ ...q, id }),
   }),
-  // A deletion's ID is its item's (`pi_…`): the same detail as /v1/pending/{id}.
+  // A deletion's ID is its item's (`pi_…`): the same detail as /v1/pending/{id}, of a deletion
+  // item only (05-surfaces §14).
   route("GET", "/v1/deletions/{}", "deletion", {
     operation: "pending",
     parts: ["id"],
     params: ([id], q) => ({ ...q, id }),
+    onlyType: "deletion",
   }),
   route("POST", "/v1/writes", "writes", { operation: "write", body: true }),
   route("POST", "/v1/pending/{}/resolution", "resolution", {
@@ -1056,7 +1070,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             param: "",
           });
         }
-        const read = await readBodyText(req);
+        const read = await readBodyText(req, r.operation === "write");
         body = read.body;
         if (r.specText) {
           const spec = memberText(read.text, "spec");
@@ -1133,6 +1147,8 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             effect = e;
           },
           ...(web ? { web: true as const } : {}),
+          ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
+          ...(r.onlyType !== undefined ? { onlyType: r.onlyType } : {}),
         });
       });
       if (result === STREAMED) return;

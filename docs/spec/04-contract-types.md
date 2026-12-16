@@ -50,7 +50,7 @@ This document writes out the complete design. Parameters, values and operations 
 
 | Which part | What it includes | Where the types are |
 |---|---|---|
-| The rest of privacy deletion | `states` in the receipt; paging the preview's `rows[]`; `dangling_refs` and `orphaned_sources` in the preview and the receipt; the detail of a `deletion` item and its `overdue` | 4.7, 5.4 |
+| The rest of privacy deletion | paging the preview's `rows[]`; `dangling_refs` and `orphaned_sources` in the preview and the receipt | 4.7, 5.4 |
 | Some structural changes | changing the time zone (`change_timezone`) and the time field (`change_time_field`) | 5.3 |
 | Comparison | `log.reconcile` (implemented in the kernel, not yet wired to an interface) | the `log.reconcile` part of 8.4 |
 
@@ -116,7 +116,7 @@ type Instant = string;          // RFC 3339, with an offset: "2026-11-10T12:31:0
  * When accepted (writes): if both the offset and the zone name are written, the offset must equal the exact offset of that zone at this wall-clock time rounded to a whole minute by the same rule (the hour that is set back
  * has two instants: first take the one whose exact offset equals the written offset exactly, and if there is none, take the one that is equal after rounding to a whole minute); if equal, the instant is taken by the exact offset, otherwise it is inconsistent with the zone and rejected ("+00:00" and "-00:00"
  * are also compared as offsets); if Z plus a zone name is written, Z means the instant is UTC and the local offset is unknown (RFC 9557), so this UTC instant is taken and this zone is recorded,
- * and the offset is not compared; if only a zone name is written, the instant is taken from the wall-clock time in that zone; if only an offset is written, the instant is taken by the offset and the zone is recorded as the slot's. So a value that is read and written back unchanged
+ * and the offset is not compared; if only a zone name is written, the instant is taken from the wall-clock time in that zone (a local time a forward transition skips is taken later by the length of the gap, one a backward transition repeats as the earlier, as RFC 9557 / Temporal's "compatible"; with local_time_shifted and local_time_ambiguous respectively); if only an offset is written, the instant is taken by the offset and the zone is recorded as the slot's. So a value that is read and written back unchanged
  * gives the same instant and zone.
  */
 type ZonedDateTime = string;
@@ -1085,6 +1085,9 @@ interface ItemBase {
    *  confirm of awaiting_confirmation; take_candidate and take_previous of conflict; revoke of flagged. reject, keep_effective and keep are never here.
    *  Listed by the state when viewed and the current policy, for reference only: the judgement can change between viewing and resolve, and the judgement at resolve is what counts. It does not change with the viewer: take_candidate, take_previous and revoke are listed only when no connection instance can do them (contract §6). The decisions a connection sees do not list them, nor decisions only another connection instance can do. Not given when there are none. */
   user_session_only?: Decision[];
+  /** Server mode, when user_session_only is not empty: the address of a one-time confirmation page (surfaces section 15, "Confirmation page for the user in person"), handed to the user to confirm in a browser as themselves.
+   *  While a token for the item at its current item_ver is live, showing the item again (or a receipt carrying it) gives the same address; a new one is issued only when item_ver changed or the live one expired or was used, and then the ones the same connection issued earlier for this item are void; valid for 10 minutes and once, bound to the account, the item and its item_ver at that moment; not given in local mode (where it is the command). */
+  confirm_url?: string;
   resolution?: ItemResolution;                                        // status: resolved
   superseded?: { reason: SupersededReason; by?: Seq; at: Instant };   // status: superseded
 }
@@ -1227,6 +1230,9 @@ interface DeletionDetail extends ItemBase {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
+  overdue?: true;                // past its expiry but not yet physically erased (still open, decisions empty)
+  /** derived is the number of derived writes of the confirmation (one for each derived partition), as in the receipt of a resent confirmation; not the number of
+   *  derived values changed that the first receipt gives, and the two are not directly comparable (the log does not record derived values before and after; data-model "Deletion · What the preview and the receipt must state", the totals). */
   totals: { sources: number; rows: number; derived: number };
   states: DeletionState[];
 }
@@ -1237,10 +1243,14 @@ interface DeletionState {
    *  residue (copies left in the database's files after the physical erasure, architecture §7 "How residue is cleaned up"): listed only while there are some, or they cannot be cleaned up; state is retained.
    *  On a deployment that cleans up in place: listed after this deletion was executed (its tombstone written) and before the residue cleanup is done, since being the execution; with the cleanup not done and being retried, overdue, due being the next try;
    *  refused for want of a grant at a cleanup after the execution, no due, and missing. On a deployment that cannot clean up in place: listed from the confirmation, since being the confirmation, no due, and missing, so the confirmation receipt shows it, staying until it is supplied.
-   *  On a deployment that cleans up in place, a deletion not executed does not list it; once cleaned up, none does: no residue place in states means there is no residue left. */
+   *  On a deployment that cleans up in place, a deletion not executed does not list it; once cleaned up, none does: no residue place in states means there is no residue left.
+   *  The local backend (PGlite) is a deployment that cleans up in place: it does the same steps without the two waits, and nothing it needs can be missing.
+   *  "The cleanup not done and being retried" is known only to the process that ran it: it is kept in that process's memory, not in the tenant's storage. After a restart, until the next try, and in a process other than the one that runs the cleanup (several processes serving one tenant in server mode), an executed deletion whose residue is not cleaned up is listed retained since the execution, with no due and no overdue.
+   *  backups: saveslot does not know the retention period of backups, so only retained and managed: false are given, with no due (no expiry date); the copies in backups disappear only once the deployer's or the host's retention period has passed.
+   *  A cancelled deletion deleted nothing and lists no place (states is empty). */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
   since: Instant;
-  due?: Instant;                       // the expected time of the next state; not given for backups when there are no managed backups; residue: the next try of a cleanup not done
+  due?: Instant;                       // the expected time of the next state; not given for backups; residue: the next try of a cleanup not done
   overdue?: true;                      // past its expiry but not yet physically erased; residue: the residue cleanup not done, being retried
   deferred_to_next_start?: true;       // local mode: postponed to the next start when the service was not running
   managed?: boolean;                   // backups: false = not managed by saveslot (for example system-level backups)
@@ -1317,8 +1327,9 @@ interface WriteOp extends EvidenceOnOp {
   valid_from?: BizTime;
   /** State tables only. The end point, exclusive. A date / instant; "next_change" (default: reaches to the next recorded change); "open" (continues indefinitely). */
   valid_to?: BizTime | "next_change" | "open";
-  /** ["overwrite"]: a high-impact overwrite that has been confirmed with the user takes effect directly. Valid only when this op explicitly carries the current ver. Not exposed through MCP. */
-  acknowledge?: Array<"overwrite">;
+  /** ["overwrite"]: a high-impact overwrite that has been confirmed with the user takes effect directly. Valid only when this op explicitly carries the current ver. Not exposed through MCP.
+   *  ["discard_unseen"]: the op replaces a text value the surface showed only in part, and the rest is to be dropped (5.1). Valid only when this op explicitly carries the current ver; an op by external key carries no ver, and for it the flag is valid without one. Exposed through MCP. */
+  acknowledge?: Array<"overwrite" | "discard_unseen">;
   /** Other rows, already read, that this write used (the premises of the write). At most 16. An op that carries revert, revoke, and an op by external key cannot carry it.
    *  An update may carry only premises and no set: the values stay unchanged, and it restates that this row still holds on the basis of these.
    *  premises: [] means clearing the premise declarations of this row. */
@@ -1488,6 +1499,8 @@ interface PendingRef {
   /** Given only in a replayed receipt: the state of the item now; for a resolved one, with how it was handled. */
   state?: "open" | "resolved" | "superseded";
   decision?: Decision;
+  /** Server mode: for an item this write opened that only the user may confirm (cause other_writer, carrying item_ver), the address of the confirmation page (surfaces section 15); for other items the detail gives it. */
+  confirm_url?: string;
 }
 
 interface AffectedReads {
@@ -1873,14 +1886,17 @@ interface DeleteResult extends CommonResult {
   local_deferred?: true;
   affected_artifacts?: DeletionPreviewResult["affected_artifacts"];
   derived: DerivedChange[];
+  /** First receipt: the number of derived values affected. A resent confirmation (replayed): derived is empty, and this and totals.derived are both the number of derived writes
+   *  of the confirmation (one for each partition), with derived_values in omitted when there are any; counted differently from the first receipt, as in a WriteResult replay. */
   derived_total: number;
   states: DeletionState[];
   /** Metadata retained after the deletion. */
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the deletion has taken effect, no error is raised, and the receipt is truncated with the truncation listed: rows (the per-row result details), derived (the last entries of the derived values),
-   *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target and new ver: the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated. */
-  omitted?: Array<"rows" | "derived" | "lists" | "premise_affected">;
+   *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target and new ver: the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated.
+   *  replayed: what cannot be rebuilt from the log, derived_values (the derived values before and after; see derived_total). */
+  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
 }
@@ -1942,6 +1958,8 @@ type Warning =
   | { code: "rounded"; op: number; field: FieldName; from: string; to: string; scale: number }          // more decimal places than the field's scale; rounded according to rounding
   | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string }   // the instant carried no time zone; the slot's time zone was used
   | { code: "time_truncated"; op?: number; param: string; from: Instant; to: DateStr }               // a table with day granularity received an instant; the day it falls on was taken
+  | { code: "local_time_shifted" | "local_time_ambiguous"; op?: number; field?: FieldName; param?: string; from: string; to: string }   // a local time without an offset that the clock skips (taken later by the gap) or shows twice (the earlier taken);
+                                                                                                     // from is the text as the caller wrote it, to the value taken: a field's value as it reads back, a time point's instant, or its day on a table with day granularity
   | ({ code: "ver_fallback"; op: number; ver: Ver } & FallbackOrigin)
   | ({ code: "sv_fallback"; sv: Sv } & FallbackOrigin)
   | { code: "item_ver_fallback"; item_ver: ItemVer; read?: ReadId }
@@ -2329,6 +2347,7 @@ interface ValidationDetail {
   columns?: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;   // binding_* of an Artifact: the columns the query actually has
   provider_reason?: UntrustedText; // link_refused only: the reason the provider gave, outside text shown as untrusted content; at most 512 code points
   provider_reason_truncated?: true; // link_refused: the provider's reason was longer and is cut
+  providers?: string[];          // link_provider_unknown only: the names of the providers the deployment configures, in code point order; its configuration, not outside text
   suggestion?: string;           // a machine-usable correction: such as the replaced SQL fragment; in a write, for a type_mismatch where a zoned_datetime was written as an object {instant, zone?}, the string that should be written (2026-11-12T09:30:00+08:00[Asia/Shanghai]; when no zone is written, the slot's time zone is used)
 }
 
@@ -2337,7 +2356,7 @@ type ErrorCode =
   | "invalid_argument" | "unknown_table" | "unknown_field" | "not_found" | "revoked"
   | "derived_readonly" | "validation_failed" | "read_first" | "schema_incompatible"
   | "too_large" | "sql_rejected" | "sql_timeout" | "draft_outdated" | "field_unmatched"
-  | "confirmation_mismatch" | "item_closed" | "preview_outdated"
+  | "confirmation_mismatch" | "item_closed" | "preview_outdated" | "partially_shown"
   | "referenced" | "lease_expired"                         // @later
   // outer errors (contract)
   | "unauthenticated" | "insufficient_scope" | "rate_limited" | "handle_expired"
@@ -2375,6 +2394,7 @@ type ValidationDetailCode =
   // linked tables (02-architecture "The provider of linked tables"; data model "Changes to linked tables")
   | "link_target_not_found"         // link.target does not exist, or is not this tenant's (path at tables/<i>/link/target); gone at a read is invalid_argument linked_target_not_found
   | "link_refused"                  // a rule of the provider's own about the submitter refused the target; provider_reason is the reason it gave
+  | "link_provider_unknown"         // link.provider names no provider the deployment configures, while it configures one (path at tables/<i>/link/provider); providers lists the names configured. None configured at all, or a registered table's provider gone, is unavailable linked_not_configured
   | "linked_structure"              // what cannot change on a linked table: its time or fields (the fields' descriptions and aliases included), or writing external_key, entity_key, duplicate_keys, together or ref
   // saving an Artifact (section 10; path is a JSON pointer into the Spec. The malformed, out_of_bounds, duplicate_name, unknown_reference and untrusted_marker above are also used)
   | "unknown_key"                   // the Spec has an unknown key
@@ -2410,15 +2430,16 @@ The accompanying fields of each error code:
 | `draft_outdated` | `base_version` / `migrating` / `table_written` (at confirmation, the table whose structure the draft changes has been written) / `migrate_failed` (at confirmation, `migrate` failed to evaluate against writes made after the trial run) / `name_taken` (at confirmation, the slot name the draft changes to is already used by another slot) / `backfill_required` (at confirmation, a constraint the draft tightened without giving a `backfill` is violated by values written in the meantime) / `rule_eval_failed` (at confirmation, a derived table the switch is to fill by the new rule fails to evaluate over the current base data) | `current_sv`; for `migrating`, `migration: MigrationStatus`; for `backfill_required`, `details` (the same shape as the `backfill_required` detail of `schema_draft`) |
 | `field_unmatched` | — | `fields: Array<{table, id, name}>` |
 | `confirmation_mismatch` | `changed` / `restored` | `current: ItemDetail` (with the new `item_ver`) |
+| `partially_shown` | — | `target: TargetRef`, `field`, `length`, `shown` |
 | `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?` (the same shape as the item detail); `expired` (the grace period of the `deletion` has passed): if already executed, gives `resolution` (the execute branch); if not yet executed, gives `expires_at` |
 | `preview_outdated` | — | `preview: DeletionPreviewResult` (with the new `dc_`) |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `artifact_outdated` | — | `current_rev`, `current_rev_token` (section 10) |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
-| `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) / `min_interval` (`artifact.evaluate` with `if_none_match`: the same caller, Artifact and parameters again within 30 seconds) | `retry_after` |
+| `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running, or, in server mode, its uses in flight in this process at their bound) / `min_interval` (`artifact.evaluate` with `if_none_match`: the same caller, Artifact and parameters again within 30 seconds) | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range; re-read from the first page, also when the range did not change) / `definition_changed` (reading a linked table, the slot's schema version or the table's definition changed after the fetch: send the same request again, unchanged) | `deletion?: ItemId` (the `dc_` that has already been executed) |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of this version cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (a write whose version seen is followed by deletion confirmations or cancellations, refused in one of the four cases of [`07-scope-v1.md`](07-scope-v1.md) §3.4: one that counts as a change of its target, that is, whose per-row results list the target with an outcome other than `sources_changed`, has its deletion carried out: those deletions; an operation on the target was judged again by a deletion's replay, or the write is a revoke (`revoke`) and a pending deletion lists a missed event's record of the target's existence: every deletion whose events list the target, `sources_changed` included; a missed event's change can no longer be told, its record time erased or a block of its record cleared by a carried-out deletion: that event's deletion; each list by operation number. A write that missed only pending or cancelled deletions otherwise is judged against them and gets no such refusal); `kind?: string` (with `reason` `not_implemented`: which case this version cannot reach yet, the values in [`07-scope-v1.md`](07-scope-v1.md) §7, the paragraphs on privacy deletion and on cancelling a deletion); `item?: ItemId` (a deletion refused whole with the error's `kind` `revoke_awaiting_now_effective`: the undecided revoke to decide first, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
-| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured` (no provider of linked tables of that name is configured; not retryable) / `linked_unreachable` (the provider cannot be reached or timed out) / `linked_unsupported` (the provider's interface version does not support the call; not retryable) | `retry_after?` (always with `linked_unreachable`; never with `linked_not_configured` or `linked_unsupported`) |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of this version cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (a write whose version seen is followed by deletion confirmations or cancellations, refused in one of the four cases of [`07-scope-v1.md`](07-scope-v1.md) §3.4: one that counts as a change of its target, that is, whose per-row results list the target with an outcome other than `sources_changed`, has its deletion carried out: those deletions; an operation on the target was judged again by a deletion's replay, or the write is a revoke (`revoke`) and a pending deletion lists a missed event's record of the target's existence: every deletion whose events list the target, `sources_changed` included; a missed event's change can no longer be told, its record time erased or a block of its record cleared by a carried-out deletion: that event's deletion; each list by operation number. A write that missed only pending or cancelled deletions otherwise is judged against them and gets no such refusal); `kind?: string` (with `reason` `not_implemented`: which case this version cannot reach yet, the values in [`07-scope-v1.md`](07-scope-v1.md) §7, the paragraphs on privacy deletion and on cancelling a deletion); `item?: ItemId` and `items?: ItemId[]` (a deletion refused whole with the error's `kind` `revoke_awaiting_now_effective`: the undecided revokes to decide first, every one of the row in `items` and the first in `item`, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
+| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured` (no provider of linked tables is configured at all, or a registered linked table's provider is no longer configured; not retryable) / `linked_unreachable` (the provider cannot be reached or timed out) / `linked_unsupported` (the provider's interface version does not support the call; not retryable) | `retry_after?` (always with `linked_unreachable`; never with `linked_not_configured` or `linked_unsupported`) |
 | `internal` | — | `incident: string` (a number for troubleshooting, with no content) |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`, `path?` (positions only, no content echoed); `kind?`: always with `unsupported_format`, `newer_version` / `unrecognized`; with `replay_failed` only on a shape this version deliberately does not take, `pending_deletion_placeholder` ([`04-contract.md`](04-contract.md)) |
 | `referenced` (`@later`) | — | `referrers`, `alternatives` |
@@ -2436,7 +2457,7 @@ Which operations return which error codes:
 | `sources` | `not_found` (including `slot`), `handle_expired` |
 | `deletion_preview` | `not_found`, `handle_expired`, `preview_outdated`, `too_large` (`result_budget`) |
 | `pending` | `not_found` (including `slot`), `handle_expired`, `too_large` (`result_budget`) |
-| `write` | `unknown_table`, `unknown_field`, `not_found` (including the row a premise points to), `revoked`, `derived_readonly`, `validation_failed`, `read_first`, `schema_incompatible`, `too_large` (including `premise_entries`, `premise_fan_in`) |
+| `write` | `unknown_table`, `unknown_field`, `not_found` (including the row a premise points to), `revoked`, `derived_readonly`, `validation_failed`, `read_first`, `schema_incompatible`, `too_large` (including `premise_entries`, `premise_fan_in`), `partially_shown` |
 | `resolve` | `not_found`, `item_closed`, `confirmation_mismatch`, `read_first`, `insufficient_scope` (`required_scope: "user_session"`: a decision only for a user session under the slot policy `undo_revoke_others`, contract §6), `draft_outdated` (`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`: the `confirm` of a `schema_change`), and those the triggered write may return |
 | `schema_draft` | `validation_failed`, `draft_outdated`, `field_unmatched`, `too_large` |
 | `delete` | `handle_expired`, `preview_outdated` |

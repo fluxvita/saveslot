@@ -45,7 +45,7 @@ tenant ──< Artifact ──< revision (rev 1, 2, …, immutable)
 
 ## A typical flow
 
-1. The Agent calls `artifact_blocks` to get the block catalog and examples, then uses `saveslot_catalog` to see which tables the slot has.
+1. The Agent calls `artifact_blocks` to get the block catalog and examples, then uses `slot_list` to see which tables the slot has.
 2. The Agent writes a Spec and calls `artifact_create` to create it. The server validates the structure, does a trial run of each query as the Agent, and validates the bindings against the column definitions; if all pass, it makes revision 1 and returns the Artifact ID and a link. If not, it returns errors that can be located, and the Agent fixes them by `path`.
 3. When someone views it, the server evaluates it as the viewer, and the renderer draws the blocks in order.
 4. Another Agent writes new data into the slot; the next view evaluates again and shows the new data.

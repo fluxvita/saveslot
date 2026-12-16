@@ -223,6 +223,8 @@ function contractIssues(r: Any): string[] {
     "rounded",
     "timezone_assumed",
     "time_truncated",
+    "local_time_shifted",
+    "local_time_ambiguous",
     "ver_fallback",
     "sv_fallback",
     "item_ver_fallback",

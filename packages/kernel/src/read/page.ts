@@ -10,7 +10,15 @@ import type { JsonValue } from "@fluxvita/saveslot-contract-core";
 import { canonicalize } from "@fluxvita/saveslot-contract-core";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cmpKeys, decodePosition, encodePosition, type KeySpec, type Position } from "./rows.ts";
+import {
+  cmpKeys,
+  decodePosition,
+  encodePosition,
+  expireIfDeletionChanged,
+  type KeySpec,
+  type Position,
+  readPosition,
+} from "./rows.ts";
 import { deletionChangedAt } from "./select.ts";
 import { invalid } from "./types.ts";
 
@@ -46,8 +54,11 @@ export async function positionOf(
     readonly range: string;
     readonly condition?: true;
     readonly since?: true;
-    /** `reads.list`: the operation a read record's number stands for (its read's `pos`). */
-    readonly opOf?: (seq: number) => number | undefined;
+    /**
+     * `reads.list`: the operation a read record's number stands for (its read's `pos`), looked up
+     * with the point the position gives (`readPosition`); undefined when there is no such record.
+     */
+    readonly opOf?: (seq: number) => Promise<number | undefined>;
     /** The position format the read uses (`encodePosition`); 1 when not given. */
     readonly version?: number;
   },
@@ -55,10 +66,15 @@ export async function positionOf(
   if (!has(params, "position")) return undefined;
   const v = get(params, "position");
   if (typeof v !== "string" || v === "") throw invalid("malformed", "position");
-  return decodePosition(v, "position", {
-    ...check,
-    deletionChangedAt: await deletionChangedAt(tx),
-  });
+  if (check.opOf === undefined)
+    return decodePosition(v, "position", {
+      ...check,
+      deletionChangedAt: await deletionChangedAt(tx),
+    });
+  // The point read off the position as it is checked, then the operation it stands for.
+  const p = readPosition(v, "position", check);
+  expireIfDeletionChanged(await check.opOf(p.seq), await deletionChangedAt(tx), "position");
+  return p;
 }
 
 /** The page after the position's keys, and the next page's position when more follow. */

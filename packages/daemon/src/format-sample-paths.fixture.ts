@@ -16,7 +16,7 @@ export const CURRENT_FORMAT = 7;
  */
 export const CURRENT_TABLE_FORMATS = {
   control: 5,
-  oauth: 4,
+  oauth: 5,
   accounts: 1,
   external: 3,
   web: 1,

@@ -36,9 +36,9 @@
 
 import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
 import type { BlockAddress, Restatement, Target } from "../judge/index.ts";
+import { type BaseCitations, cites } from "../judge/taken.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
-import { type BaseCitations, cites } from "./taken.ts";
 
 /** A row of `block_deps` whose block is present: block `path` of `seq` rests on a contribution. */
 export interface DepHit {

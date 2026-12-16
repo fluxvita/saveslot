@@ -10,6 +10,7 @@
 // testing and "no currency" codes) are left out: a quantity in them has no default precision.
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { writeCopies } from "./shared-sources.ts";
 
 const SOURCE =
@@ -74,6 +75,6 @@ if (import.meta.main) {
   const xml = path !== undefined ? readFileSync(path, "utf8") : await (await fetch(SOURCE)).text();
   const { published, minor } = parseListOne(xml);
   writeFileSync(OUT, render(published, minor));
-  writeCopies(new URL("..", import.meta.url).pathname);
+  writeCopies(fileURLToPath(new URL("..", import.meta.url)));
   console.log(`${minor.size} codes, published ${published}`);
 }

@@ -15,6 +15,7 @@ import {
   type LinkedResolution,
   LinkedResolutionMalformed,
   type LinkedResolveAnswer,
+  linkedProviders,
   readTail,
   schemaDraft,
   write,
@@ -60,7 +61,7 @@ const provider: LinkedProvider = {
     return answers.get(target) ?? { outcome: "not_found" };
   },
 };
-const providers = (name: string) => (name === "channels" ? provider : undefined);
+const providers = linkedProviders({ channels: provider });
 
 let s: ReusableStore;
 let minute = 0;
@@ -206,6 +207,33 @@ describe("a linked table added", () => {
       expect(e).toMatchObject({ code: "invalid_argument", detail: { reason: "no_change" } });
       expect(asked).toEqual([]);
       expect(await s.store.read((tx) => readTail(tx))).toEqual(before);
+    },
+    T,
+  );
+});
+
+describe("a linked table in a draft's receipt", () => {
+  it(
+    "a new slot's receipt gives its time and fields as compiled, as catalog's document does",
+    async () => {
+      const r = await draft({
+        slot: "health",
+        base_version: null,
+        timezone: "UTC",
+        tables: [RUNS, SLEEP],
+      });
+      const given = (r.document.tables as Any[]).find((x) => x.name === "sleep");
+      expect(given).toMatchObject({ kind: "linked", time: { type: "event", field: "start_at" } });
+      expect((given.fields as Any[]).map((f) => [f.name, f.type])).toEqual([
+        ["start_at", "zoned_datetime"],
+        ["minutes", "integer"],
+        ["score", "decimal"],
+      ]);
+      const now = ((await documentNow()).tables as Any[]).find((x) => x.name === "sleep");
+      expect({ time: given.time, fields: given.fields }).toEqual({
+        time: now.time,
+        fields: now.fields,
+      });
     },
     T,
   );
@@ -419,6 +447,29 @@ describe("a linked table resolved again with the same target (refresh)", () => {
         code: "invalid_argument",
         detail: { reason: "malformed", param: "tables/1/link/refresh" },
       });
+    },
+    T,
+  );
+
+  it(
+    "refresh with its provider no longer configured, another one is: unavailable, linked_not_configured",
+    async () => {
+      const doc = await withSleep();
+      asked.length = 0;
+      const e = await schemaDraft(
+        s.store,
+        ctx(),
+        { document: refreshed(doc) },
+        { linked: linkedProviders({ elsewhere: provider }) },
+      ).then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+      expect(e).toMatchObject({
+        code: "unavailable",
+        detail: { reason: "linked_not_configured" },
+      });
+      expect(asked).toEqual([]);
     },
     T,
   );
@@ -819,6 +870,36 @@ describe("a draft sent again, and what a linked table is not", () => {
       const e = await refused(ruled);
       expect(e).toMatchObject({ code: "validation_failed" });
       expect(JSON.stringify(e.details ?? e.detail)).toContain('\\"time_dependency\\": \\"now\\"');
+    },
+    T,
+  );
+});
+
+describe("a linked table naming a provider the deployment does not configure", () => {
+  it(
+    "another one configured: validation_failed, link_provider_unknown at the provider, the names configured; nothing written, the provider not asked",
+    async () => {
+      const e = await refused({
+        slot: "health",
+        base_version: null,
+        timezone: "UTC",
+        tables: [RUNS, { ...SLEEP, link: { provider: "health-connect", target: "sleep-v1" } }],
+      });
+      expect(e).toMatchObject({
+        code: "validation_failed",
+        detail: {
+          reason: "schema",
+          details: [
+            {
+              path: "tables/1/link/provider",
+              code: "link_provider_unknown",
+              providers: ["channels"],
+            },
+          ],
+        },
+      });
+      expect(asked).toEqual([]);
+      expect(((await catalog(s.store, ctx(), {})) as Any).slots).toEqual([]);
     },
     T,
   );

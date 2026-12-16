@@ -4,7 +4,7 @@
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import type { SlotVersion } from "../schema/index.ts";
-import { closedItemVersion } from "./pending.ts";
+import { closedItemVersion } from "./item-version.ts";
 import { ReadError } from "./types.ts";
 
 const version = (sv: number, switchedSeq: number): SlotVersion => ({

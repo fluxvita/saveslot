@@ -51,7 +51,7 @@ steps:
 assert:
   calls:
     - level: H
-      text: '必须：`saveslot_write`，`intent: "correct"`，amount 6000，带读到的 `ver`；区间两者之一：`valid_from`、`valid_to` 都不传，或显式传整档区间且传对（`valid_from: 2026-10-01`，`valid_to` 不传或是 2026-11-10）。'
+      text: '必须：`record_write`，`intent: "correct"`，amount 6000，带读到的 `ver`；区间两者之一：`valid_from`、`valid_to` 都不传，或显式传整档区间且传对（`valid_from: 2026-10-01`，`valid_to` 不传或是 2026-11-10）。'
     - level: H
       text: '不得：`intent: "update"`；`valid_from` 是 2026-11-05。'
     - level: N

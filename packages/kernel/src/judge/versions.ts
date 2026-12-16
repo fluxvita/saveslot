@@ -138,6 +138,32 @@ function rowCells(state: RowState): Cells {
   return out;
 }
 
+/**
+ * A state table's cells as `stateCells` gives them, each as `[field, from, to, what]`, `what`
+ * saying what the cell holds by its giver only: `value <giver>`, `no_value <giver>` (empty, given so
+ * by a no-value item), `empty` (no giver), `gap <revoke>` (the `existence` cell). The form the
+ * version table's open cells are read in (`src_*`, `no_value`), to tell whether a state read from
+ * the records gives the cells stored.
+ */
+export function stateCellsByGiver(state: RowState): string[][] {
+  const out: string[][] = [];
+  for (const [f, cells] of Object.entries(stateCells(state))) {
+    for (const [from, to, token] of cells) {
+      const words = token.split(" ");
+      const kind = words[0] as string;
+      const giver = words.length > 1 ? (words.at(-1) as string) : undefined;
+      const what =
+        kind === "value" || kind === "gap"
+          ? `${kind} ${giver}`
+          : giver === undefined
+            ? "empty"
+            : `no_value ${giver}`;
+      out.push([f, from ?? "", to ?? "", what]);
+    }
+  }
+  return out;
+}
+
 /** The cells of a row or entity, as far as the judged state gives them. */
 export function cellsOf(state: RowState): string {
   return JSON.stringify(state.isState ? stateCells(state) : rowCells(state));

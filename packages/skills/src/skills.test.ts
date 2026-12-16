@@ -35,6 +35,8 @@ describe("the official templates' Skill packages", () => {
     expect(listing.path).toBe(`/skills/${id}/SKILL.md`);
     expect(skill.summary.console.opener?.en).toContain("{skill_url}");
     expect(skill.summary.console.opener?.["zh-CN"]).toContain("{skill_url}");
+    expect(skill.summary.console.opener?.en).not.toMatch(/\btemplates?\b/i);
+    expect(skill.summary.console.opener?.["zh-CN"]).not.toMatch(/模板/);
     // The memory table names the Skill it was made from, as the agent fills in.
     const memory = JSON.parse(
       files.find((f) => f.path === "references/table-schemas/memory.json")?.content ?? "{}",

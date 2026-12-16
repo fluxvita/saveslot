@@ -76,6 +76,13 @@ const PENDING_REPLAYS: readonly string[] = [
   // A write to a row gone whole: whether it exists with every pending deletion taken out, which
   // decides whether `not_found` names them; only existence is read, nothing is returned.
   "kernel/src/write/pipeline.ts existsWithoutPending",
+  // A write to a row pending deletions touched: judged on the state their replay
+  // leaves, as `apply` stores it; the replay of the row as a deletion's plan replays it for the
+  // state before it, every contribution, those pending deletions list included.
+  "kernel/src/write/row-replay.ts rowRecords",
+  // Tests only: the rows deletion events list, read as the log last gave them, against storage;
+  // the open items' candidates as the write path's item layer reads them, listed blocks included.
+  "kernel/src/write/row-as-given.fixture.ts checkRowsAsGiven",
   // The case that the option reads what the write path does not.
   "store-pglite/src/pending-reads.test.ts the row's log as the write path reads it (rowEvents) has no pending value; a deletion's replay, asking, has it",
 ];
@@ -131,6 +138,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         cancellationOf: 1,
       },
     },
+    "write/row-as-given.ts": {
+      why: "whether any deletion's confirmation or cancellation before the read lists the row, to skip decoding the slot's deletions when none does (listedByDeletion): their `positions` (the `seq` of each entry), `results/<k>/target` (the row named) and the `event` of `restated/<k>`, never a value; looked up by `log_content`'s key for the deletion events `log_events` gives by type (rawContentOf), as deletionChanges reads them; a block a later deletion lists may be read, which only lets more rows through to the reading that hides it",
+      readers: { listedByDeletion: 1 },
+    },
     "apply/apply.ts": {
       why: "apply: a deletion's and a cancellation's own rows and the content they restore; a whole slot's tombstone: the compiled definitions of the slot's versions, to drop their tables; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf, and physicalTablesOf: a touched table's physical tables, current and retired); which blocks a tombstone later in the log cleared on a row (clearedLater: addresses and `removed_by` only of the row's blocks and of earlier deletion events' `restated/*`; those events' `results/*/target` and `positions` and a cancellation's `target`, metadata); a tombstone's deletion's own `target` and the `key` blocks it holds (readExecution, addresses and metadata); else metadata",
       readers: {
@@ -180,7 +191,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         readDeletionPositions: 1,
       },
     },
-    "delete/taken.ts": {
+    "write/citations.ts": {
       why: "what a deletion's sources take away",
       readers: { readCitations: 1 },
     },
@@ -206,7 +217,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "ops/deletion-plan.ts": {
       why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); else metadata (compiled)",
-      readers: { compiledVersions: 1, awaitingReferredBy: 1 },
+      readers: { awaitingReferredBy: 1 },
     },
     "pending/pending-targets.ts": {
       why: "the rows pending deletions affect: their own deletion.confirmed blocks (positions, restated/*'s event, results/*/target), read as stored, which a later deletion may list",
@@ -236,9 +247,9 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "whether each contribution block of a write.base in a row's erased stretch was removed (block paths and removed_by only, never a body): a removed block must read as removed, not as absent",
       readers: { changesIn: 1 },
     },
-    "ops/deletion-row.ts": {
-      why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored",
-      readers: { priorDeletions: 1 },
+    "write/deletion-row.ts": {
+      why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored; and every compiled schema version of the slot (metadata, `compiled`): whether a table may be referred to",
+      readers: { priorDeletions: 1, compiledVersions: 1 },
     },
     "ops/deletion-registry.ts": {
       why: "a registry entry made from the log for a deletion the registry lacks: its own deletion.confirmed's target (its sources) and positions, metadata no deletion removes, read as stored",
@@ -260,10 +271,16 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     // user, tenant, op_sources, positions, a write head's request, revert): no deletion lists them.
     "log/actors.ts": { why: META, readers: { actorsAsOf: 1 } },
     "ops/connection-state.ts": { why: META, readers: { changedConnections: 1 } },
+    "ops/import-event.ts": {
+      why: "whether a confirmation the file holds as placeholders is a whole slot's: its `target` (whose `upto` says so), metadata no deletion lists",
+      readers: { appendImportEvent: 1 },
+    },
     "ops/import-finish.ts": { why: META, readers: { runImport: 1 } },
     "ops/principals.ts": { why: META, readers: { PRINCIPALS: 1 } },
     // The slot's current policy block, written again whole with a new auto_apply.
     "ops/policy.ts": { why: META, readers: { policyBlock: 1 } },
+    // A tombstone's `target` block: which deletion it carried out.
+    "ops/deletion-states.ts": { why: META, readers: { tombstoneOf: 1 } },
     // A tombstone's `positions` block: where the blocks it cleared were, not what they held.
     "ops/purge-residue.ts": { why: META, readers: { planOf: 1 } },
     "ops/schema-change.ts": {
@@ -292,6 +309,9 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "read/former.ts": { why: META, readers: { formerVersions: 1, switchedVersionAt: 2 } },
     "read/history.ts": { why: META, readers: { shownAs: 1 } },
     "read/notices.ts": { why: META, readers: { changedBetween: 2 } },
+    // A deletion item's confirmation `target` and `results/<k>/target` (its sources and rows, by
+    // ID), and the `target` of what closed it (which deletion, the tombstone's reason): metadata.
+    "read/deletion-item.ts": { why: META, readers: { deletionItemOf: 2 } },
     "read/pending.ts": {
       why: META,
       readers: { ITEMS: 1, resolvedOps: 1, awaitingOf: 2, schemaChangeOf: 3 },
@@ -307,8 +327,13 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "schema/changed-since.ts": { why: META, readers: { switchedVersions: 1 } },
     "write/detect-premises.ts": { why: META, readers: { scopeOf: 1 } },
     "write/pipeline.ts": {
-      why: `${META}; and a carried-out deletion's restatements of a row's items (existsWithoutPending): their identity and status (never a value), which a pending deletion may list and which decide whether the write is refused`,
-      readers: { definitionsAt: 1, replayBeforeResolving: 1, existsWithoutPending: 1 },
+      why: `${META}; and a carried-out deletion's restatements of a row's items (existsWithoutPending): their identity and status (never a value), which a pending deletion may list and which decide whether the write is refused; and the candidate indices an item's events gave (nextCandidates): the addresses of their \`candidates/<k>\` blocks only, never a body, those a deletion lists or cleared included, since a removed candidate keeps its index`,
+      readers: {
+        definitionsAt: 1,
+        replayBeforeResolving: 1,
+        existsWithoutPending: 1,
+        nextCandidates: 1,
+      },
     },
     "write/premise-affected.ts": { why: META, readers: { inForceAt: 3 } },
     "write/premises.ts": { why: META, readers: { reasonOf: 1 } },

@@ -5,6 +5,7 @@
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import type { LinkedProvider, LinkedResolution, LinkedResolveAnswer } from "../linked/index.ts";
+import { linkedProviders, NO_LINKED_PROVIDERS } from "../linked/index.ts";
 import { unsupportedProvider } from "../linked/provider.fixture.ts";
 import { SchemaDraftError } from "./schema-common.ts";
 import { linksToResolve, resolveDraftLinks } from "./schema-linked.ts";
@@ -48,8 +49,31 @@ describe("linksToResolve", () => {
       ],
     };
     expect(linksToResolve(doc, current)).toEqual([
-      { path: "tables/3", provider: "channels", target: "sleep-v2" },
+      // Re-pointed under the provider it has: its provider is the registered one.
+      { path: "tables/3", provider: "channels", target: "sleep-v2", registered: true },
       { path: "tables/4", provider: "channels", target: "steps-v1" },
+    ]);
+  });
+
+  it("a refresh keeps the provider registered; a re-point naming another provider is the draft's own", () => {
+    const doc = {
+      tables: [
+        linked("sleep-v1", {
+          id: "t2",
+          link: { provider: "channels", target: "sleep-v1", refresh: true },
+        }),
+      ],
+    };
+    expect(linksToResolve(doc, current)).toEqual([
+      { path: "tables/0", provider: "channels", target: "sleep-v1", registered: true },
+    ]);
+    const other = {
+      tables: [
+        linked("sleep-v1", { id: "t2", link: { provider: "withings", target: "sleep-v1" } }),
+      ],
+    };
+    expect(linksToResolve(other, current)).toEqual([
+      { path: "tables/0", provider: "withings", target: "sleep-v1" },
     ]);
   });
 
@@ -80,7 +104,7 @@ describe("resolveDraftLinks", () => {
     resolveDraftLinks({
       document,
       current,
-      providers: () => p,
+      providers: p === undefined ? NO_LINKED_PROVIDERS : linkedProviders({ channels: p }),
       tenant: TENANT,
       actor: USER,
       visibility: visibility as never,
@@ -171,6 +195,37 @@ describe("resolveDraftLinks", () => {
       detail: { reason: "linked_not_configured" },
     });
     expect((none as SchemaDraftError).detail).not.toHaveProperty("retry_after");
+  });
+
+  it("a provider by a name not configured: validation_failed, link_provider_unknown at the provider, with the names configured", async () => {
+    asked.length = 0;
+    const e = await errorOf(
+      run(
+        {
+          tables: [
+            linked("steps-v1", {
+              name: "steps",
+              link: { provider: "withings", target: "steps-v1" },
+            }),
+          ],
+        },
+        provider({ outcome: "resolved", resolution: SLEEP }),
+      ),
+    );
+    expect(e).toMatchObject({
+      code: "validation_failed",
+      detail: {
+        reason: "schema",
+        details: [
+          {
+            path: "tables/0/link/provider",
+            code: "link_provider_unknown",
+            providers: ["channels"],
+          },
+        ],
+      },
+    });
+    expect(asked).toEqual([]);
   });
 
   it("refused by the provider: validation_failed, link_refused at the target, with the provider's reason", async () => {

@@ -10,7 +10,7 @@ The first four sections are the main line, and reading them is enough to underst
 
 > This chapter describes the full design and marks on the spot what the first version does not do. Operation names and parameter names follow [`../spec/04-contract.md`](../spec/04-contract.md) and [`../spec/04-contract-types.md`](../spec/04-contract-types.md).
 >
-> Through MCP this version does not take an op's own evidence segments, `evidence_by_field`, `source_ref`, or `as`, the temporary name of a new row, and cannot decide a flagged item; these are available over HTTP and the CLI.
+> Through MCP this version does not take `source_ref` evidence segments, which are available over HTTP and the CLI; an op's own evidence segments go in `op_evidence` at the top of the request, each with the index of its op.
 
 ## 1. One write: what the agent fills in, what saveslot adds
 
@@ -343,7 +343,7 @@ A few notes:
 
 By default, an op references all the evidence segments the request carries, and every field it changes has these segments as its value source.
 
-When a distinction is needed, use `evidence_by_field` to point per field (in this version it is taken over HTTP and the CLI, not over MCP; the same goes for corroboration below). For example, the user said a sentence and the agent also looked up a payment record:
+When a distinction is needed, use `evidence_by_field` to point per field (the corroboration by `source_ref` below is taken over HTTP and the CLI in this version, not over MCP). For example, the user said a sentence and the agent also looked up a payment record:
 
 ```json
 {
@@ -454,7 +454,7 @@ The conclusion first: when writing, an agent can declare that "this row was writ
 - Without `fields`, the whole row is meant: a change to any field, or the row being revoked, counts.
 - `ver` should be passed back like the `ver` of the write target, and there is the same fallback when it is forgotten (section 3).
 - The values of a premise are not recorded, only which row, which fields and which version. A value is a copy of something elsewhere, and storing one more copy means one more place to clear in privacy deletion.
-- A premise can point to a row of a base table in the same slot, including a row just created in the same request ("create a milestone, then three tasks that take it as their premise" in one go; the new row is named by its temporary name `as`, which in this version is taken over HTTP and the CLI, not over MCP). It cannot point to the row itself, to a table of another slot, or to a row of a derived table: the first version does not do these, and when taking a total such as "budget remaining" as the premise, declare the rows it summarizes.
+- A premise can point to a row of a base table in the same slot, including a row just created in the same request ("create a milestone, then three tasks that take it as their premise" in one go; the new row is named by its temporary name `as`). It cannot point to the row itself, to a table of another slot, or to a row of a derived table: the first version does not do these, and when taking a total such as "budget remaining" as the premise, declare the rows it summarizes.
 - A revoke, a revert and a write by external key cannot carry premises; `resolve` has no such parameter, and a candidate that has been taken carries the premises it had originally.
 
 **What counts as changed.** If, on the declared fields (and on a state table also the valid time), the current value differs from the value on the version that was read, it counts as changed; if the target is revoked, it always counts as changed. There is only one difference from the criterion of the impact query (chapter 6, section 9): an ordinary change (`update`) on an event table does not trigger the impact query but does count as a premise change. When the release date moves from December 1 to November 20, whether it was recorded wrongly or changed by decision, the tasks should be looked at again. If the value later returns to what it was (for example the change is undone), the flag is removed automatically.
@@ -530,7 +530,7 @@ The receipt also contains:
 
 When this content is handed to the agent through MCP it is a piece of text; step 1 and step 3 of chapter 2 each have one.
 
-A **suspected duplicate** is a special case: a schema can declare `duplicate_keys` for a table (in this ledger, "same day, same category, same amount"). It is judged only on **insert**, and compared only with rows that are not currently revoked; on a hit the write takes effect as usual and the status is still `saved`, and a "flagged" item is generated at the same time, listing the rows it collides with, so that a person can judge whether it was recorded twice. (In this version such an item is decided, `keep` or `revoke`, over HTTP and the CLI, not over MCP.)
+A **suspected duplicate** is a special case: a schema can declare `duplicate_keys` for a table (in this ledger, "same day, same category, same amount"). It is judged only on **insert**, and compared only with rows that are not currently revoked; on a hit the write takes effect as usual and the status is still `saved`, and a "flagged" item is generated at the same time, listing the rows it collides with, so that a person can judge whether it was recorded twice. Such an item is decided with `keep` or `revoke`.
 
 **Calling a feature the first version has not implemented** (a parameter, a value, an operation) always reports `not_in_this_version` and names the item. It is never quietly ignored.
 
@@ -596,7 +596,7 @@ The user can turn on a policy for a slot so that this step asks them first:
 saveslot policy set ledger --undo-revoke-others user-confirms
 ```
 
-Once it is on (the policy key `undo_revoke_others` is `user_confirms`; the default is `apply`, which behaves as above), a connection's undo or revoke that would remove a value another principal wrote and that is still in effect goes to awaiting confirmation (cause `other_writer`), and **only a user session can confirm it**: in the command line, or in a client logged in as a user session. An agent that calls confirm itself is refused (`insufficient_scope`), and the item detail's `user_session_only` lists `confirm`. The four resolutions with the same effect (taking a revoke candidate, taking a modification candidate that brings a row back into existence past someone else's revoke, going back to the merge base, revoking on a flagged item) likewise accept only a user session. Anyone may reject or keep the value in effect: rejecting means not undoing, and the other's values stay. The item's impact lists the values the confirmation would remove and the principals who wrote them.
+Once it is on (the policy key `undo_revoke_others` is `user_confirms`; the default is `apply`, which behaves as above), a connection's undo or revoke that would remove a value another principal wrote and that is still in effect goes to awaiting confirmation (cause `other_writer`), and **only the user in person can confirm it**: locally by running the command the agent hands them, in server mode by opening the confirmation page whose address the agent hands them. An agent that calls confirm itself is refused (`insufficient_scope`), and the item detail's `user_session_only` lists `confirm`. The four resolutions with the same effect (taking a revoke candidate, taking a modification candidate that brings a row back into existence past someone else's revoke, going back to the merge base, revoking on a flagged item) likewise accept only a user session. Anyone may reject or keep the value in effect: rejecting means not undoing, and the other's values stay. The item's impact lists the values the confirmation would remove and the principals who wrote them.
 
 There is no "confirmation required, but anyone may confirm": saveslot cannot tell whether a confirmation came from a person or from an agent, and an item anyone may confirm can be confirmed by the very agent that raised it, in its next step.
 
@@ -606,7 +606,7 @@ What is judged is "which values in effect now would be gone after it runs, and w
 - **The agent's privacy deletions are not covered either.** A connection holding the deletion permission can make someone else's values disappear by deleting the source data of their write. To guard against that, do not grant it `saveslot.delete` when authorizing it.
 - **"Someone else" is counted by principal, not by whether it is the same agent.** Re-issuing a credential, upgrading an authorization or importing gives a new principal, and the agent undoing its own earlier writes then waits for the user too; what `system` wrote counts as someone else's; once a pending write of an agent has been confirmed by the user or by another agent, the values in effect are recorded under the one who confirmed, and the agent undoing it waits for the user too. Two hosts sharing one token are one principal.
 - **Undo and revoke items already open before it is turned on are governed as well, at the time they are confirmed.** After switching back to `apply`, the ones written while it was on, and held back by it, can still be confirmed only by a user session.
-- **On the local machine, an agent that can run the command line can confirm with the user session** (chapter 11, "A boundary on the local machine"). What this policy guards against is an agent acting through MCP as a connection.
+- **On the local machine, a program holding the user session cannot be stopped** (chapter 11, "A boundary on the local machine"): an agent that can run the command line can read the local user session. This is a limit stated as it is, not a route for agents: an agent's rules have it hand the user the command, and not confirm with the user session itself.
 
 ## Corresponding spec
 

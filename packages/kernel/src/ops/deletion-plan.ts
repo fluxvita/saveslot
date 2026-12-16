@@ -59,7 +59,6 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
 import { positionsOf, readPositionIndex } from "../delete/positions.ts";
-import { type BaseCitations, readCitations, takenAway } from "../delete/taken.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
@@ -68,19 +67,21 @@ import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { givenByRecords } from "../judge/restate.ts";
 import type { RowState } from "../judge/state.ts";
+import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { readTail } from "../log/log.ts";
 import type { Visibility } from "../read/slots.ts";
 import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
+import { readCitations } from "../write/citations.ts";
+import { compiledVersions, othersOf, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf } from "../write/receipt.ts";
 import { decodeRecords, type RowContext, type StoredEvent } from "../write/record.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
-import { priorDeletions, rowInputs } from "./deletion-row.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
 export type RefusedKind =
@@ -315,16 +316,6 @@ async function otherItemsTouched(
   ].sort();
 }
 
-/** Every compiled schema version the slot has had: whether a table may be referred to. */
-export async function compiledVersions(tx: ReadTx, slot: string): Promise<CompiledSchema[]> {
-  const r = await tx.query<{ body: string }>(
-    `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     WHERE v.slot_id = $1 AND c.body IS NOT NULL`,
-    [slot],
-  );
-  return r.rows.map((x) => JSON.parse(x.body) as CompiledSchema);
-}
-
 /**
  * The open items awaiting a revoke of high impact ② (`referencing_row` impact entries) one of whose
  * referrers is among `rows`: the deletion would change who refers to the revoked row, which the
@@ -346,59 +337,6 @@ async function awaitingReferredBy(tx: ReadTx, rows: ReadonlySet<string>): Promis
     if (b.kind === "referencing_row" && id !== undefined && rows.has(id)) out.add(x.item_id);
   }
   return [...out].sort();
-}
-
-/**
- * What the replay of a row needs for `other_writer` (decision record undo-of-another-writer-by-policy.md
- * §4): the undos and revokes a connection proposed under a policy version with `undo_revoke_others`
- * at `user_confirms`, every operation's actor, and the awaiting revokes whose item lists a referrer
- * now (high impact ②, by the item's current impact, not its cause). A cancellation's plan takes the
- * same (./deletion-cancel.ts).
- */
-export async function othersOf(
-  tx: ReadTx,
-  records: readonly OpRecord[],
-  events: readonly StoredEvent[],
-  row: string,
-): Promise<ReplayOthers> {
-  const proposals = records.filter((r) => r.kind === "undo" || r.kind === "revoke");
-  const policies = await proposalPolicies(
-    tx,
-    proposals.map((r) => r.event),
-  );
-  const confirms = new Set(
-    proposals
-      .filter((r) => {
-        const p = policies.get(r.event);
-        return p?.confirmsOthers === true && isId("connection", p.actor);
-      })
-      .map((r) => r.event),
-  );
-  const actorOf =
-    confirms.size === 0
-      ? new Map<number, string>()
-      : await actorsOf(tx, [...new Set(records.map((r) => r.op))]);
-  const referenced = new Set<number>();
-  if (confirms.size > 0) {
-    const r = await tx.query<{ item_id: string }>(
-      `SELECT DISTINCT e.item_id FROM pending_items i
-       JOIN pending_entries e ON e.item_id = i.id
-       JOIN ${READABLE_CONTENT} c ON c.seq = e.content_seq AND c.path = e.content_path
-       WHERE i.target_row = $1 AND i.state = 'open' AND i.type = 'awaiting_confirmation'
-         AND e.content_path LIKE 'impact/%' AND c.body IS NOT NULL
-         AND (c.body::jsonb ->> 'kind') = 'referencing_row'`,
-      [row],
-    );
-    const ids = new Set(r.rows.map((x) => x.item_id));
-    for (const e of events) {
-      if (e.header.type !== "item.created") continue;
-      const t = e.blocks["target"] as { item?: string; origin_event?: number } | undefined;
-      if (t?.item !== undefined && ids.has(t.item) && t.origin_event !== undefined) {
-        referenced.add(t.origin_event);
-      }
-    }
-  }
-  return { confirms, actorOf, referenced };
 }
 
 /**
@@ -769,17 +707,25 @@ export async function planDeletionOf(
         // undo-of-another-writer-by-policy.md §4): named, with the way past it that lasts. A
         // `reject` is one too, but a connection may propose the revoke again and close it again.
         if (e.detail["kind"] === "revoke_awaiting_now_effective") {
-          const item = [...logItems.items.values()].find(
-            (x) => x.origin === e.detail["event"] && x.standing.kind === "open",
-          );
+          // Every such revoke of the row (the replay names them all, the first one first), so
+          // that one refusal lists what blocks the deletion: `item` the first, `items` all.
+          const events = (e.detail["events"] as readonly number[] | undefined) ?? [
+            e.detail["event"] as number,
+          ];
+          const items = events.flatMap((ev) => {
+            const x = [...logItems.items.values()].find(
+              (y) => y.origin === ev && y.standing.kind === "open",
+            );
+            return x === undefined ? [] : [x.id];
+          });
           throw new WriteError(
             "internal",
-            `this deletion would put the awaiting revoke ${item?.id ?? ""} into effect, which this version does not do; confirm it in a user session, then delete again (rejecting it lets the Agent propose the revoke again)`,
+            `this deletion would put the awaiting ${items.length > 1 ? "revokes" : "revoke"} ${items.join(", ")} into effect, which this version does not do; confirm ${items.length > 1 ? "them" : "it"} in a user session, then delete again (rejecting lets the Agent propose the revoke again)`,
             {
               reason: "not_implemented",
               kind: "revoke_awaiting_now_effective",
               row: id,
-              ...(item !== undefined ? { item: item.id } : {}),
+              ...(items.length > 0 ? { item: items[0], items } : {}),
             },
           );
         }

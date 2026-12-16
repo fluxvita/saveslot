@@ -56,8 +56,9 @@ const TEST_DEPS = {
     "store-pglite",
     "store-postgres",
   ],
-  // The skills' tests compile every table they define with the kernel, derived tables too.
-  skills: ["kernel"],
+  // The skills' tests compile every table they define with the kernel, derived tables too, and
+  // hold the tools a skill names to the server's MCP tool list.
+  skills: ["kernel", "server"],
 };
 
 /** Test-only packages: any test file may import them, no other file may. */

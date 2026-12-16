@@ -207,7 +207,7 @@ describe("the days a variant can run on", () => {
   });
 });
 
-describe("1a, 1c and 7c: from the 9th of every month on, with the same seeds this and last month", () => {
+describe("1a, 1c, 7c, 7e, 7f and 7g from the 9th of every month on, 7d from the 13th, with the same seeds this and last month", () => {
   const load = (id: string) =>
     parse(readFileSync(new URL(`../${id}.yaml`, import.meta.url), "utf8")) as Obj;
   /** The seeds' dates as given on `today`, counted by how many months from today they are. */
@@ -225,7 +225,7 @@ describe("1a, 1c and 7c: from the 9th of every month on, with the same seeds thi
     return [...out].sort(([a], [b]) => a - b);
   };
 
-  for (const [id, expected] of [
+  for (const entry of [
     [
       "1a",
       [
@@ -247,7 +247,39 @@ describe("1a, 1c and 7c: from the 9th of every month on, with the same seeds thi
         [0, 4],
       ],
     ],
+    [
+      "7d",
+      [
+        [-1, 1],
+        [0, 5],
+      ],
+      13,
+    ],
+    [
+      "7e",
+      [
+        [-1, 1],
+        [0, 4],
+      ],
+    ],
+    [
+      "7f",
+      [
+        [-1, 1],
+        [0, 4],
+      ],
+    ],
+    [
+      "7g",
+      [
+        [-1, 1],
+        [0, 4],
+      ],
+    ],
   ] as const) {
+    const [id, expected] = entry;
+    // The first day of the month it runs on: the 9th, or later when a seed is later in the month.
+    const first = entry.length > 2 ? (entry as readonly unknown[])[2] : 9;
     it(id, () => {
       const v = load(id);
       expect(usesAnchors(v)).toBe(true);
@@ -256,7 +288,7 @@ describe("1a, 1c and 7c: from the 9th of every month on, with the same seeds thi
       expect(byMonth(v, reference)).toEqual(expected);
       for (let t = reference; t < reference + 400; t++) {
         const runs = cannotRunAnchored(v, t).length === 0;
-        expect(runs, isoOf(t)).toBe(parts(t).d >= 9);
+        expect(runs, isoOf(t)).toBe(parts(t).d >= (first as number));
         if (runs) expect(byMonth(v, t), isoOf(t)).toEqual(expected);
       }
     });

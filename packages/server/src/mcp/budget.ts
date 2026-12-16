@@ -18,11 +18,14 @@
 //     what it lost in `omitted`.
 
 import { ContractError, type Operation } from "@fluxvita/saveslot-service";
-import type { ToolName } from "./names.ts";
+import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { renderResult } from "./render.ts";
 import { SHORTENED } from "./result-budget.ts";
 
 export { BUDGET } from "./result-budget.ts";
+
+/** The kind of result a tool gives, which says how it is held to the budget. */
+const kindOf = (tool: ToolName): ResultKind => RESULT_KIND[tool];
 
 /** The room the line giving the next page's handle takes: a handle is at most 1,024 ASCII characters. */
 const HANDLE_ROOM = 1_200;
@@ -31,19 +34,19 @@ type R = Record<string, unknown>;
 
 /** The list a tool's result is a page of, if it is one. */
 function listOf(tool: ToolName, r: R): string | undefined {
-  if (tool === "saveslot_query" || tool === "saveslot_sql") return "rows";
-  if (tool === "saveslot_history")
+  if (kindOf(tool) === "query" || kindOf(tool) === "sql") return "rows";
+  if (kindOf(tool) === "history")
     return r["mode"] === "as_of" ? "rows" : r["mode"] === "changes" ? "changes" : "entries";
-  if (tool === "saveslot_pending" && r["id"] === undefined) return "items";
-  if (tool === "saveslot_sources" && r["mode"] !== "get") return "sources";
-  if (tool === "saveslot_catalog" && r["level"] === "list") return "slots";
+  if (kindOf(tool) === "pending" && r["id"] === undefined) return "items";
+  if (kindOf(tool) === "sources" && r["mode"] !== "get") return "sources";
+  if (kindOf(tool) === "catalog" && r["level"] === "list") return "slots";
   return undefined;
 }
 
 /** How many entries the page has: the catalog's tables, or the list's entries. */
 function sizeOf(tool: ToolName, r: R, list: string): number {
   const xs = Array.isArray(r[list]) ? (r[list] as unknown[]) : [];
-  if (tool !== "saveslot_catalog") return xs.length;
+  if (kindOf(tool) !== "catalog") return xs.length;
   return xs.reduce<number>((n, s) => n + ((s as { tables?: unknown[] }).tables?.length ?? 0), 0);
 }
 
@@ -51,7 +54,7 @@ function sizeOf(tool: ToolName, r: R, list: string): number {
 function cut(tool: ToolName, r: R, list: string, k: number): R {
   const xs = Array.isArray(r[list]) ? (r[list] as R[]) : [];
   const { next_cursor: _, ...rest } = r;
-  if (tool !== "saveslot_catalog") return { ...rest, [list]: xs.slice(0, k) };
+  if (kindOf(tool) !== "catalog") return { ...rest, [list]: xs.slice(0, k) };
   const slots: R[] = [];
   let left = k;
   for (const s of xs) {
@@ -151,7 +154,7 @@ function shortenWrite(w: R, fitsAs: (w: R) => boolean): R {
 
 /** The receipt shortened to fit (05 §3): a write's, or the write in a resolve's. */
 function shorten(tool: ToolName, r: R, budget: number): R {
-  if (tool === "saveslot_resolve") {
+  if (kindOf(tool) === "resolve") {
     const w = r["write"];
     const { warnings: _, ...head } = r;
     if (typeof w !== "object" || w === null) return head;
@@ -165,25 +168,25 @@ function shorten(tool: ToolName, r: R, budget: number): R {
 
 /** How a read over the budget can ask for less (04-contract-types §9 `narrow_by`), by tool and case. */
 function narrowBy(tool: ToolName, r: R, page: boolean): string[] {
-  switch (tool) {
-    case "saveslot_query":
-      return page ? ["fields"] : ["fields", "where", "valid_during", "limit"];
+  switch (kindOf(tool)) {
+    case "query":
+      return page ? ["fields"] : ["fields", "where", "valid_from", "limit"];
     // A row too long to show: the statement itself selects less.
-    case "saveslot_sql":
+    case "sql":
       return ["sql"];
-    case "saveslot_history":
+    case "history":
       return r["mode"] === "as_of"
         ? ["valid_at"]
         : r["mode"] === "changes"
           ? ["limit"]
           : ["expand_sources", "limit"];
-    case "saveslot_catalog":
+    case "catalog":
       return r["level"] === "schema" ? ["level"] : r["level"] === "table" ? ["tables"] : ["slot"];
-    case "saveslot_pending":
+    case "pending":
       return r["id"] === undefined ? ["slot", "type"] : [];
-    case "saveslot_sources":
+    case "sources":
       return isPreview(r)
-        ? ["deletion"]
+        ? ["sources"]
         : r["mode"] === "get"
           ? []
           : ["slot", "kind", "from", "to", "limit"];
@@ -214,12 +217,7 @@ const fitsCut = (tool: ToolName, r: R, budget: number) => within(tool, r, budget
  * marks a page cut as truncated and shortens a receipt.
  */
 /** The tools whose results are receipts: never refused for their size, shortened (05 §3). */
-const RECEIPTS: ReadonlySet<ToolName> = new Set([
-  "saveslot_write",
-  "saveslot_resolve",
-  "saveslot_schema_draft",
-  "saveslot_delete",
-]);
+const RECEIPTS: ReadonlySet<ResultKind> = new Set(["write", "resolve", "schema_draft", "delete"]);
 
 /**
  * The lists of a deletion receipt, each cut to its first entries (05 §3). Not `now_awaiting`: its
@@ -241,7 +239,7 @@ const DELETE_LISTS = [
  * always stay.
  */
 function shortenDelete(r: R, budget: number): R {
-  const ok = (x: R) => fits("saveslot_delete", x, budget);
+  const ok = (x: R) => fits("deletion_apply", x, budget);
   const omitted = new Set<string>(Array.isArray(r["omitted"]) ? (r["omitted"] as string[]) : []);
   // Marked before it is measured, so that the text measured is the text sent.
   const done = (x: R): R => {
@@ -311,7 +309,7 @@ function shortenDelete(r: R, budget: number): R {
  * filled in; the slot, its version and the draft stay. Its text within `budget`.
  */
 function shortenDraft(r: R, budget: number): R {
-  const ok = (x: R) => fits("saveslot_schema_draft", x, budget);
+  const ok = (x: R) => fits("slot_create", x, budget);
   const omitted = new Set<string>(Array.isArray(r["omitted"]) ? (r["omitted"] as string[]) : []);
   const done = (x: R): R => ({ ...x, omitted: [...omitted] });
   let out: R = { ...r, changes: [] };
@@ -328,7 +326,7 @@ export function budgetFor(tool: ToolName, budget: number, operation?: Operation)
   const fit = (raw: unknown): number | undefined => {
     const result = plain(raw);
     // A receipt is never refused for its size: finish shortens it.
-    if (RECEIPTS.has(tool)) return undefined;
+    if (RECEIPTS.has(kindOf(tool))) return undefined;
     if (within(tool, result, budget)) return undefined;
     const list = listOf(tool, result);
     if (list === undefined) throw tooLarge(tool, result, false);
@@ -358,13 +356,13 @@ export function budgetFor(tool: ToolName, budget: number, operation?: Operation)
       if (within(tool, result, budget)) return result;
       throw tooLarge(tool, result, false);
     }
-    if (tool === "saveslot_delete") {
+    if (kindOf(tool) === "delete") {
       return within(tool, result, budget) ? result : shortenDelete(result, budget);
     }
-    if (tool === "saveslot_schema_draft") {
+    if (kindOf(tool) === "schema_draft") {
       return within(tool, result, budget) ? result : shortenDraft(result, budget);
     }
-    if (tool === "saveslot_write" || tool === "saveslot_resolve") {
+    if (kindOf(tool) === "write" || kindOf(tool) === "resolve") {
       return fits(tool, result, budget) ? result : shorten(tool, result, budget);
     }
     if (cutAt === undefined) return result;

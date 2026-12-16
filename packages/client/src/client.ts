@@ -11,6 +11,20 @@
 // contract answers an unexpected one with invalid_argument, and a call must not turn that into a
 // success. Results come back as the contract's result types, errors as ContractCallError or
 // TransportError (./transport.ts); every error comes out of the returned promise.
+//
+// Under load the client paces itself, so that an app built on it needs no layer of its own:
+// - a 429 `rate_limited`, or a 503 `unavailable` with a `Retry-After`, did nothing (04-contract
+//   «Idempotency»: such answers are not recorded), so the same request goes again once its
+//   `Retry-After` has passed, a few times at most (`retries`); a 429 without one, after a short
+//   backoff; a `Retry-After` longer than MAX_RETRY_WAIT_MS is not waited out, the answer is the
+//   caller's at once. A 503 without one is not retried: the service gives one whenever a retry
+//   can succeed (04-contract-types §9). Nothing else is retried: a connection that broke may have
+//   done the request. An import is never sent again: its body is read once, as it is sent.
+// - a request refused with `unknown_table` or `unknown_field` is answered the same as long as the
+//   schema is: this client does not send it again unchanged, it throws the same refusal at once.
+//   What it remembers is forgotten after REFUSED_FOR_MS, so that a name made known another way
+//   (a draft confirmed elsewhere, a table created through another client, a wider slot range) is
+//   seen within it; and at once when this client changes a schema (`schemaDraft`, `resolve`).
 
 import type { IncomingMessage } from "node:http";
 import type {
@@ -67,6 +81,7 @@ import type {
   SqlResult,
   TimelineParams,
   TimelineResult,
+  WriteResult,
 } from "@fluxvita/saveslot-contract";
 import { CredentialError } from "./credentials.ts";
 import {
@@ -100,7 +115,53 @@ export type ClientOptions = Destination & {
   readonly renew?: (
     rejected: string,
   ) => Promise<{ readonly token: string; readonly server: string | undefined }>;
+  /**
+   * How many times a request answered "come back later" is sent again (see the head of this file):
+   * a whole number, 0 to MAX_RETRIES (default DEFAULT_RETRIES); 0 sends each request once.
+   */
+  readonly retries?: number;
+  /** How the client waits before sending again (tests). */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** The time now, in milliseconds (tests). */
+  readonly now?: () => number;
 };
+
+/** Tries after the first, by default, for an answer that says to come back later. */
+export const DEFAULT_RETRIES = 3;
+/** The most `retries` may be. */
+export const MAX_RETRIES = 10;
+/** The longest `Retry-After` the client waits out; past it the answer is the caller's at once. */
+export const MAX_RETRY_WAIT_MS = 30_000;
+/** The first wait for a 429 without `Retry-After`, doubled at each try. */
+const BACKOFF_MS = 500;
+/** Refusals for an unknown name remembered at most; past it the oldest is forgotten. */
+const MAX_REFUSED = 256;
+/** How long a refusal for an unknown name is remembered. */
+export const REFUSED_FOR_MS = 60_000;
+const UNKNOWN_NAME = new Set(["unknown_table", "unknown_field"]);
+
+/** How long to wait before sending `e`'s request again (try `attempt`, from 0), or undefined. */
+function retryWait(e: unknown, attempt: number): number | undefined {
+  if (!(e instanceof ContractCallError)) return undefined;
+  const limited = e.status === 429 && e.code === "rate_limited";
+  if (!limited && !(e.status === 503 && e.code === "unavailable")) return undefined;
+  if (e.retryAfterMs === undefined) return limited ? BACKOFF_MS * 2 ** attempt : undefined;
+  return e.retryAfterMs <= MAX_RETRY_WAIT_MS ? e.retryAfterMs : undefined;
+}
+
+type Sent = Pick<RequestOptions, "method" | "path" | "query" | "body" | "task" | "idempotencyKey">;
+
+/**
+ * What makes two requests the same for the service's answer: the method, path, query and body.
+ * Undefined for a body that is no JSON (the transport refuses it).
+ */
+function sameness(r: Sent): string | undefined {
+  try {
+    return JSON.stringify([r.method, r.path, [...(r.query ?? [])], r.body ?? null]);
+  } catch {
+    return undefined;
+  }
+}
 
 type Query = Map<string, string>;
 type Obj = Record<string, unknown>;
@@ -177,6 +238,11 @@ export interface Client {
       readonly path?: string;
     }): Promise<{ readonly url: string; readonly expires_at?: string }>;
   };
+  /**
+   * A deletion's detail by its item's ID (`GET /v1/deletions/{id}`); the ID of another kind of
+   * item is not found, and not read.
+   */
+  deletion(p: { id: string }): Promise<PendingDetailResult>;
   readonly connections: {
     issue(p: ConnectionsIssueParams): Promise<ConnectionsIssueResult>;
     list(p?: ConnectionsListParams): Promise<ConnectionsListResult>;
@@ -214,6 +280,17 @@ export interface Client {
    * the way is not sent whole: the request is destroyed, and its error is thrown.
    */
   import(body: AsyncIterable<Uint8Array>, p?: { task?: string }): Promise<ImportResult>;
+  /** The channels of linked tables (04-contract `channels.list`): the account's. */
+  channels(p?: { task?: string }): Promise<Record<string, unknown>>;
+  /** One channel's tables (04-contract `channels.tables`). */
+  channelTables(p: { channel: string; task?: string }): Promise<Record<string, unknown>>;
+  /**
+   * The contract's `write` (04-contract «write»): the ops as the operation takes them; `task` and
+   * `idempotency_key` go as headers.
+   */
+  write(
+    p: Record<string, unknown> & { task?: string; idempotency_key?: string },
+  ): Promise<WriteResult>;
 }
 
 export interface ExportStream {
@@ -224,18 +301,59 @@ export interface ExportStream {
 export function createClient(o: ClientOptions): Client {
   let token = o.token;
   const destination = o.server !== undefined ? { server: o.server } : { socketPath: o.socketPath };
-  const once = (
-    r: Pick<RequestOptions, "method" | "path" | "query" | "body" | "task" | "idempotencyKey">,
-  ) =>
-    request({
-      ...destination,
-      token,
-      ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
-      ...r,
-    });
-  const send = async (
-    r: Pick<RequestOptions, "method" | "path" | "query" | "body" | "task" | "idempotencyKey">,
-  ) => {
+  const retries = o.retries ?? DEFAULT_RETRIES;
+  if (!Number.isInteger(retries) || retries < 0 || retries > MAX_RETRIES) {
+    throw new ClientUsageError(`retries must be a whole number, 0 to ${MAX_RETRIES}`);
+  }
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  /** `go` once, and again while the answer says to come back later and tries are left. */
+  const paced = async <T>(go: () => Promise<T>): Promise<T> => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await go();
+      } catch (e) {
+        const wait = attempt < retries ? retryWait(e, attempt) : undefined;
+        if (wait === undefined) throw e;
+        await sleep(wait);
+      }
+    }
+  };
+  const once = (r: Sent) =>
+    paced(() =>
+      request({
+        ...destination,
+        token,
+        ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
+        ...r,
+      }),
+    );
+  const now = o.now ?? Date.now;
+  const refused = new Map<string, { readonly e: ContractCallError; readonly at: number }>();
+  const send = async (r: Sent) => {
+    const key = sameness(r);
+    const known = key === undefined ? undefined : refused.get(key);
+    if (known !== undefined) {
+      if (now() - known.at < REFUSED_FOR_MS) {
+        throw new ContractCallError(known.e.status, known.e.body);
+      }
+      refused.delete(key as string);
+    }
+    try {
+      return await renewing(r);
+    } catch (e) {
+      if (key !== undefined && e instanceof ContractCallError && UNKNOWN_NAME.has(e.code)) {
+        refused.set(key, { e, at: now() });
+        if (refused.size > MAX_REFUSED) refused.delete(refused.keys().next().value as string);
+      }
+      throw e;
+    }
+  };
+  /** After this client changed a schema, a name refused before may be known now. */
+  const schemaChanged = <T>(v: T): T => {
+    refused.clear();
+    return v;
+  };
+  const renewing = async (r: Sent) => {
     try {
       return await once(r);
     } catch (e) {
@@ -333,9 +451,12 @@ export function createClient(o: ClientOptions): Client {
     pending: pending as Client["pending"],
     resolve: async (p) => {
       const { id, ...rest } = p;
-      return withBody("POST", `/v1/pending/${seg(id)}/resolution`, rest) as Promise<ResolveResult>;
+      return schemaChanged(
+        (await withBody("POST", `/v1/pending/${seg(id)}/resolution`, rest)) as ResolveResult,
+      );
     },
-    schemaDraft: async (p) => withBody("POST", "/v1/drafts", p) as Promise<SchemaDraftResult>,
+    schemaDraft: async (p) =>
+      schemaChanged((await withBody("POST", "/v1/drafts", p)) as SchemaDraftResult),
     deletionPreview: async (p) =>
       withBody("POST", "/v1/deletions/preview", p) as Promise<DeletionPreviewResult>,
     delete: async (p) => withBody("POST", "/v1/deletions", p) as Promise<DeleteResult>,
@@ -346,6 +467,7 @@ export function createClient(o: ClientOptions): Client {
           readonly expires_at?: string;
         }>,
     },
+    deletion: async (p) => get(`/v1/deletions/${seg(p.id)}`, {}) as Promise<PendingDetailResult>,
     connections: {
       issue: async (p) => withBody("POST", "/v1/connections", p) as Promise<ConnectionsIssueResult>,
       list: async (p = {}) => get("/v1/connections", p) as Promise<ConnectionsListResult>,
@@ -401,15 +523,17 @@ export function createClient(o: ClientOptions): Client {
     export: async (p = {}) => {
       const { rest, task } = split(p);
       return exportStream(
-        await requestStream({
-          ...destination,
-          token,
-          ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
-          method: "GET",
-          path: "/v1/export",
-          query: query(rest),
-          ...(task !== undefined ? { task } : {}),
-        }),
+        await paced(() =>
+          requestStream({
+            ...destination,
+            token,
+            ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
+            method: "GET",
+            path: "/v1/export",
+            query: query(rest),
+            ...(task !== undefined ? { task } : {}),
+          }),
+        ),
         typeof rest["after_seq"] === "number" ? rest["after_seq"] : undefined,
       );
     },
@@ -424,6 +548,12 @@ export function createClient(o: ClientOptions): Client {
         contentType: "application/x-ndjson",
         ...(p.task !== undefined ? { task: p.task } : {}),
       }) as Promise<ImportResult>,
+    channels: async (p = {}) => (await get("/v1/channels", p)) as Record<string, unknown>,
+    channelTables: async (p) => {
+      const { channel, ...rest } = p;
+      return (await get(`/v1/channels/${seg(channel)}/tables`, rest)) as Record<string, unknown>;
+    },
+    write: async (p) => withBody("POST", "/v1/writes", p) as Promise<WriteResult>,
   };
 }
 

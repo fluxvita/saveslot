@@ -50,7 +50,7 @@
 
 | 哪一块 | 包括什么 | 类型在哪里 |
 |---|---|---|
-| 隐私删除的其余部分 | 回执里的 `states`；预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources`；`deletion` 事项的详情与它的 `overdue` | 4.7、5.4 |
+| 隐私删除的其余部分 | 预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources` | 4.7、5.4 |
 | 部分结构改动 | 改时区（`change_timezone`）与改时间字段（`change_time_field`） | 5.3 |
 | 对拍 | `log.reconcile`（内核里有实现，还没有接入接口） | 8.4 里 `log.reconcile` 的部分 |
 
@@ -116,7 +116,7 @@ type Instant = string;          // RFC 3339，带偏移："2026-11-10T12:31:00+0
  * 收进（写入）：偏移与时区名都写了的，偏移必须等于该时区在这个墙上时间的确切偏移按同一规则舍到整分（回拨的那一小时
  * 有两个瞬间，先取确切偏移恰好等于所写偏移的那一个，没有再取舍到整分后相等的那一个），相等就按确切偏移取瞬间，否则与时区不一致、拒绝（"+00:00"、"-00:00"
  * 也按偏移比）；写的是 Z 加时区名的，Z 表示瞬间是 UTC、本地偏移未知（RFC 9557），取这个 UTC 瞬间、记这个时区，
- * 不比偏移；只写时区名的按该时区的墙上时间取瞬间；只写偏移的按偏移取瞬间，时区记为 slot 的。所以读出来的值原样
+ * 不比偏移；只写时区名的按该时区的墙上时间取瞬间（时钟向前跳过的本地时刻取晚一个跳过长度的瞬间，往回拨出现两次的取较早的那一个，即 RFC 9557 / Temporal 的 "compatible"；分别给 local_time_shifted、local_time_ambiguous）；只写偏移的按偏移取瞬间，时区记为 slot 的。所以读出来的值原样
  * 写回，得到同一个瞬间与时区。
  */
 type ZonedDateTime = string;
@@ -1087,6 +1087,9 @@ interface ItemBase {
    *  awaiting_confirmation 的 confirm；conflict 的 take_candidate、take_previous；flagged 的 revoke。reject、keep_effective、keep 不会在这里。
    *  按查看时的状态与当前策略列出，只供参考：查看之后、resolve 之前判定可能变，以 resolve 时的判定为准。不随查看者变：take_candidate、take_previous、revoke 只在任何连接实例都做不了时列出（contract §6）。连接实例看到的 decisions 不列它们，也不列只有别的连接实例做得了的处理。没有时不给。 */
   user_session_only?: Decision[];
+  /** 服务器模式、user_session_only 不为空时：一次性的本人确认页地址（surfaces 第 15 节「本人确认页」），交给用户在浏览器里以自己的身份确认。
+   *  这个事项在当前 item_ver 上的令牌有效期间，再次显示（或回执里带出这个事项）给回同一个地址；只有 item_ver 变了、或有效的那个已过期或用过，才新签发，同一连接实例先前为这个事项签发的随之作废；10 分钟内有效、用一次即失效，绑定账户、这个事项与此刻的 item_ver；本机模式不给（本机给的是命令）。 */
+  confirm_url?: string;
   resolution?: ItemResolution;                                        // status: resolved
   superseded?: { reason: SupersededReason; by?: Seq; at: Instant };   // status: superseded
 }
@@ -1229,6 +1232,9 @@ interface DeletionDetail extends ItemBase {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
+  overdue?: true;                // 已到期但尚未物理删除（仍是 open，decisions 为空）
+  /** derived 是确认那次的派生写入条数（每个派生分区一条），与确认重发时的回执相同；不是首次回执的派生值改动条数，两者不能直接比较
+   *  （日志不记派生值的改前改后值，data-model「删除 · 预览与回执要写明的内容」的总量）。 */
   totals: { sources: number; rows: number; derived: number };
   states: DeletionState[];
 }
@@ -1239,10 +1245,14 @@ interface DeletionState {
    *  residue（物理删除之后留在库文件里的副本，architecture §7「残留清理的做法」）：只在有残留、或清不掉残留时列出，state 为 retained。
    *  能原地清理的部署：这项删除执行（写下墓碑）之后、残留清理做完之前列出，since 是执行的时刻；清理没成、在重试的，带 overdue，due 是下一次尝试的时刻；
    *  执行之后清理才因缺授权被拒的，不带 due，带 missing。做不了原地清理的部署：从确认起就列出，since 是确认的时刻，不带 due，带 missing，确认回执里就看得到，一直留到补齐。
-   *  能原地清理的部署上，没执行的删除不列它；清完之后都不再列：states 里没有 residue 这一处，就是没有残留了。 */
+   *  能原地清理的部署上，没执行的删除不列它；清完之后都不再列：states 里没有 residue 这一处，就是没有残留了。
+   *  本地后端（PGlite）算能原地清理的部署：步骤相同，只是没有那两次等待，也不会缺什么。
+   *  「清理没成、在重试」只有跑清理的那个进程知道：它记在那个进程的内存里，不在租户的存储里。重启之后、下一次尝试之前，以及不跑清理的进程（服务端模式下多个进程服务同一租户时），已执行而残留没清掉的删除列为 retained，since 是执行的时刻，不带 due，也不带 overdue。
+   *  backups：saveslot 不知道备份的保留期，所以只给 retained、managed: false，不给 due（不报失效日期）；备份里的副本要等部署方或托管方的保留期过了才消失。
+   *  已撤回的删除什么都没删，哪一处都不列（states 为空）。 */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
   since: Instant;
-  due?: Instant;                       // 下一状态预计的时刻；backups 没有托管备份时不给；residue：清理没成时下一次尝试的时刻
+  due?: Instant;                       // 下一状态预计的时刻；backups 不给；residue：清理没成时下一次尝试的时刻
   overdue?: true;                      // 已到期但尚未物理删除；residue：残留清理没成、在重试
   deferred_to_next_start?: true;       // 本机模式：服务没在运行时推迟到下次启动
   managed?: boolean;                   // backups：false = 不由 saveslot 管理（如系统级备份）
@@ -1320,8 +1330,9 @@ interface WriteOp extends EvidenceOnOp {
   valid_from?: BizTime;
   /** 只用于状态类表。终点，不含。日期 / 时刻；"next_change"（默认：管到下一个已记录的变化）；"open"（一直延续）。 */
   valid_to?: BizTime | "next_change" | "open";
-  /** ["overwrite"]：已与用户确认覆盖类的高影响，直接生效。只在这个 op 显式带了当前 ver 时有效。MCP 不暴露。 */
-  acknowledge?: Array<"overwrite">;
+  /** ["overwrite"]：已与用户确认覆盖类的高影响，直接生效。只在这个 op 显式带了当前 ver 时有效。MCP 不暴露。
+   *  ["discard_unseen"]：这个 op 替换一个外化面只显示了一部分的文本值，其余部分要丢掉（5.1）。只在这个 op 显式带了当前 ver 时有效；按外部键的 op 不带 ver，对它这个标记不带 ver 也有效。MCP 暴露。 */
+  acknowledge?: Array<"overwrite" | "discard_unseen">;
   /** 这次写入所用到的、已读到的别的行（写入的前提）。最多 16 条。带 revert 的 op、revoke、按来源键的 op 不能带。
    *  update 可以只带 premises、不带 set：值不变，重申这一行以这些为前提仍然成立。
    *  premises: [] 表示清掉这一行的前提声明。 */
@@ -1491,6 +1502,8 @@ interface PendingRef {
   /** 只在 replayed 的回执里给：事项现在的状态；已解决的附处理方式。 */
   state?: "open" | "resolved" | "superseded";
   decision?: Decision;
+  /** 服务器模式：这次写入开出的、只能由用户本人确认的事项（成因 other_writer、带 item_ver），给出本人确认页的地址（surfaces 第 15 节）；别的事项看详情。 */
+  confirm_url?: string;
 }
 
 interface AffectedReads {
@@ -1877,14 +1890,17 @@ interface DeleteResult extends CommonResult {
   local_deferred?: true;
   affected_artifacts?: DeletionPreviewResult["affected_artifacts"];
   derived: DerivedChange[];
+  /** 首次回执：受影响的派生值改动条数。确认重发（replayed）：derived 为空，这里与 totals.derived 都是这次确认的派生写入条数（每个分区一条），
+   *  有派生写入时 omitted 含 derived_values；口径与首次回执不同，同 WriteResult 的重放。 */
   derived_total: number;
   states: DeletionState[];
   /** 删除后仍保留的元数据。 */
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
   /** 回执超出外化面的结果预算：删除已生效，不报错，截短并列明——rows（逐行结果的明细）、derived（派生值的后几条）、
-   *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标与新 ver：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。 */
-  omitted?: Array<"rows" | "derived" | "lists" | "premise_affected">;
+   *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标与新 ver：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。
+   *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）。 */
+  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
 }
@@ -1946,6 +1962,8 @@ type Warning =
   | { code: "rounded"; op: number; field: FieldName; from: string; to: string; scale: number }          // 小数位数超过字段的 scale，已按 rounding 舍入
   | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string }   // 时刻没带时区，按 slot 时区
   | { code: "time_truncated"; op?: number; param: string; from: Instant; to: DateStr }               // 按日的表收到时刻，取了所在日
+  | { code: "local_time_shifted" | "local_time_ambiguous"; op?: number; field?: FieldName; param?: string; from: string; to: string }   // 不带偏移的本地时刻被时钟跳过（取晚一个跳过长度的）或出现两次（取较早的）；
+                                                                                                     // from 为调用方写的原文，to 为取到的值：字段值按读出时的写法，时间点为时刻，按日的表为日期
   | ({ code: "ver_fallback"; op: number; ver: Ver } & FallbackOrigin)
   | ({ code: "sv_fallback"; sv: Sv } & FallbackOrigin)
   | { code: "item_ver_fallback"; item_ver: ItemVer; read?: ReadId }
@@ -2332,6 +2350,7 @@ interface ValidationDetail {
   columns?: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;   // Artifact 的 binding_*：查询实际有的列
   provider_reason?: UntrustedText; // 只用于 link_refused：提供方给的原因，外部文字，按不可信内容呈现；至多 512 个码点
   provider_reason_truncated?: true; // link_refused：提供方给的原因更长，已截断
+  providers?: string[];          // 只用于 link_provider_unknown：部署配了的提供方的名字，按码点排序；部署自己的配置，不是外部文字
   suggestion?: string;           // 机器可用的改法：如替换后的 SQL 片段；写入时 zoned_datetime 写成对象 {instant, zone?} 的 type_mismatch，给出应写的字符串（2026-11-12T09:30:00+08:00[Asia/Shanghai]，没写 zone 用 slot 的时区）
 }
 
@@ -2340,7 +2359,7 @@ type ErrorCode =
   | "invalid_argument" | "unknown_table" | "unknown_field" | "not_found" | "revoked"
   | "derived_readonly" | "validation_failed" | "read_first" | "schema_incompatible"
   | "too_large" | "sql_rejected" | "sql_timeout" | "draft_outdated" | "field_unmatched"
-  | "confirmation_mismatch" | "item_closed" | "preview_outdated"
+  | "confirmation_mismatch" | "item_closed" | "preview_outdated" | "partially_shown"
   | "referenced" | "lease_expired"                         // @later
   // 外层错误（contract）
   | "unauthenticated" | "insufficient_scope" | "rate_limited" | "handle_expired"
@@ -2378,6 +2397,7 @@ type ValidationDetailCode =
   // 外部只读表（02-architecture「外部只读表的提供方」；data-model「外部只读表的改动」）
   | "link_target_not_found"         // link.target 不存在，或不属于这个租户（path 指到 tables/<i>/link/target）；读时已经没有了报 invalid_argument linked_target_not_found
   | "link_refused"                  // 提供方自己对提交方的规则拒绝了这个指向；provider_reason 是提供方给的原因
+  | "link_provider_unknown"         // link.provider 写的名字部署没有配置，而部署配了别的提供方（path 指到 tables/<i>/link/provider）；providers 列出配了的名字。一个都没配、或已登记的表的提供方不再配置，报 unavailable linked_not_configured
   | "linked_structure"              // 外部只读表上不能改的：改 time、fields（含字段的说明与别名），或写 external_key、entity_key、duplicate_keys、together、ref
   // Artifact 的保存（10 节；path 是 Spec 里的 JSON 指针。另用上面的 malformed、out_of_bounds、duplicate_name、unknown_reference、untrusted_marker）
   | "unknown_key"                   // Spec 里有未知的键
@@ -2413,15 +2433,16 @@ type ValidationDetailCode =
 | `draft_outdated` | `base_version` / `migrating` / `table_written`（确认时，草稿所改结构的那张表已被写入）/ `migrate_failed`（确认时，`migrate` 对试跑之后的新写入求值失败）/ `name_taken`（确认时，草稿要改成的 slot 名已被另一个 slot 用着）/ `backfill_required`（确认时，草稿收紧而没给 `backfill` 的约束被其间写入的值违反）/ `rule_eval_failed`（确认时，切换要按新规则填的派生表在当前基础数据上求值出错） | `current_sv`；`migrating` 时 `migration: MigrationStatus`；`backfill_required` 时 `details`（形状同 `schema_draft` 的 `backfill_required` 明细） |
 | `field_unmatched` | — | `fields: Array<{table, id, name}>` |
 | `confirmation_mismatch` | `changed` / `restored` | `current: ItemDetail`（含新的 `item_ver`） |
+| `partially_shown` | — | `target: TargetRef`、`field`、`length`、`shown` |
 | `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?`（形状同事项详情）；`expired`（`deletion` 的宽限期已过）：已执行给 `resolution`（执行一支），尚未执行给 `expires_at` |
 | `preview_outdated` | — | `preview: DeletionPreviewResult`（含新的 `dc_`） |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `artifact_outdated` | — | `current_rev`、`current_rev_token`（10 节） |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
-| `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑）/ `min_interval`（`artifact.evaluate` 带 `if_none_match`：同一调用方、Artifact、参数 30 秒内再来） | `retry_after` |
+| `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑，或服务器模式下它在这个进程里在途的使用已到上限）/ `min_interval`（`artifact.evaluate` 带 `if_none_match`：同一调用方、Artifact、参数 30 秒内再来） | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，所有位置多了调用方的范围；从首页重读，范围没变也一样）/ `definition_changed`（读外部只读表时，取数之后 slot 的 schema 版本或这张表的定义变了：照原请求重读即可，不用改请求） | `deletion?: ItemId`（已执行过的 `dc_`） |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（这一版的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有删除确认或撤回删除、因 [`07-scope-v1.md`](07-scope-v1.md) §3.4 的四种情形之一被拒时：其中算目标改动的（逐行结果列了目标、结局不是 `sources_changed`）删除已执行：这些删除；目标上有操作被删除的重放改判过，或这次写入是撤销（`revoke`）且漏看的事件对目标存在性的记录被待执行删除列入：列了目标的所有删除（结局为 `sources_changed` 的也算）；漏看的事件在哪里改了值已无从得知（记录时间被抹掉，或记录有块被已执行的删除清掉）：那条事件的删除；都按操作号排序。除此之外只漏看了待执行或已撤回的删除的写入，照它们判，不报这个错）；`kind?: string`（`reason` 为 `not_implemented` 时这一版还走不到的是哪一种情形，取值见 [`07-scope-v1.md`](07-scope-v1.md) §7 隐私删除与撤回删除两段）；`item?: ItemId`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的那个待确认撤销，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
-| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured`（没有配置这个名字的外部只读表提供方，不可重试）/ `linked_unreachable`（提供方取不到或超时）/ `linked_unsupported`（提供方的接口版本不支持这次调用，不可重试） | `retry_after?`（`linked_unreachable` 时必有；`linked_not_configured`、`linked_unsupported` 不带） |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（这一版的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有删除确认或撤回删除、因 [`07-scope-v1.md`](07-scope-v1.md) §3.4 的四种情形之一被拒时：其中算目标改动的（逐行结果列了目标、结局不是 `sources_changed`）删除已执行：这些删除；目标上有操作被删除的重放改判过，或这次写入是撤销（`revoke`）且漏看的事件对目标存在性的记录被待执行删除列入：列了目标的所有删除（结局为 `sources_changed` 的也算）；漏看的事件在哪里改了值已无从得知（记录时间被抹掉，或记录有块被已执行的删除清掉）：那条事件的删除；都按操作号排序。除此之外只漏看了待执行或已撤回的删除的写入，照它们判，不报这个错）；`kind?: string`（`reason` 为 `not_implemented` 时这一版还走不到的是哪一种情形，取值见 [`07-scope-v1.md`](07-scope-v1.md) §7 隐私删除与撤回删除两段）；`item?: ItemId` 与 `items?: ItemId[]`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的待确认撤销，`items` 列出这一行上的全部、`item` 是第一个，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
+| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured`（一个外部只读表提供方都没配，或已登记的外部只读表的提供方不再配置，不可重试）/ `linked_unreachable`（提供方取不到或超时）/ `linked_unsupported`（提供方的接口版本不支持这次调用，不可重试） | `retry_after?`（`linked_unreachable` 时必有；`linked_not_configured`、`linked_unsupported` 不带） |
 | `internal` | — | `incident: string`（供排查的编号，不含内容） |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：`unsupported_format` 时一定有，`newer_version` / `unrecognized`；`replay_failed` 时只在这一版有意不接的形状上有，`pending_deletion_placeholder`（[`04-contract.md`](04-contract.md)） |
 | `referenced`（`@later`） | — | `referrers`、`alternatives` |
@@ -2439,7 +2460,7 @@ type ValidationDetailCode =
 | `sources` | `not_found`（含 `slot`）、`handle_expired` |
 | `deletion_preview` | `not_found`、`handle_expired`、`preview_outdated`、`too_large`（`result_budget`） |
 | `pending` | `not_found`（含 `slot`）、`handle_expired`、`too_large`（`result_budget`） |
-| `write` | `unknown_table`、`unknown_field`、`not_found`（含前提指向的行）、`revoked`、`derived_readonly`、`validation_failed`、`read_first`、`schema_incompatible`、`too_large`（含 `premise_entries`、`premise_fan_in`） |
+| `write` | `unknown_table`、`unknown_field`、`not_found`（含前提指向的行）、`revoked`、`derived_readonly`、`validation_failed`、`read_first`、`schema_incompatible`、`too_large`（含 `premise_entries`、`premise_fan_in`）、`partially_shown` |
 | `resolve` | `not_found`、`item_closed`、`confirmation_mismatch`、`read_first`、`insufficient_scope`（`required_scope: "user_session"`：slot 策略 `undo_revoke_others` 下只给用户会话的处理，contract §6）、`draft_outdated`（`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`：`schema_change` 的 `confirm`），以及触发的写入可能返回的 |
 | `schema_draft` | `validation_failed`、`draft_outdated`、`field_unmatched`、`too_large` |
 | `delete` | `handle_expired`、`preview_outdated` |

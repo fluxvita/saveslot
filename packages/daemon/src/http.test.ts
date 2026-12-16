@@ -103,7 +103,7 @@ describe("HTTP's own", () => {
     ]);
   });
 
-  it("GET /v1/deletions/{id}: an item's detail, the same as GET /v1/pending/{id}", async () => {
+  it("GET /v1/deletions/{id}: a deletion item's detail, as GET /v1/pending/{id}; another kind of item, not found", async () => {
     // biome-ignore lint/suspicious/noExplicitAny: results as the contract gives them
     type Any = any;
     const ok = async (p: ReturnType<typeof driver>): Promise<Any> => {
@@ -129,11 +129,13 @@ describe("HTTP's own", () => {
       driver(other, "write", op({ row, intent: "update", ver, set: { note: "c" } })),
     );
     const id = (c.pending as Any[]).find((x) => x.type === "conflict").id as string;
-    const pending = await http({ method: "GET", path: `/v1/pending/${id}`, token: session });
+    // Asked for as a deletion, another kind of item is not found (and not read: the service's
+    // deletion-detail-only.test.ts); its generic detail is given as before.
     const deletion = await http({ method: "GET", path: `/v1/deletions/${id}`, token: session });
+    expect([deletion.status, err(deletion)["code"]]).toEqual([404, "not_found"]);
+    const pending = await http({ method: "GET", path: `/v1/pending/${id}`, token: session });
     expect(pending.status).toBe(200);
     expect(JSON.parse(pending.body)).toMatchObject({ id, type: "conflict" });
-    expect([deletion.status, JSON.parse(deletion.body)]).toEqual([200, JSON.parse(pending.body)]);
   });
 
   it("GET /v1/drafts/{id}: the slot's document once switched to the draft; not there, out of range or malformed, refused", async () => {
@@ -249,6 +251,8 @@ describe("HTTP's own", () => {
       body: JSON.stringify({ kind: "privacy", sources: [id] }),
     });
     expect(preview.status).toBe(200);
+    // The local service: the erasure falls to the next start if it is not running then.
+    expect(JSON.parse(preview.body)["local_deferred"]).toBe(true);
     const confirm = (JSON.parse(preview.body) as { confirm: string }).confirm;
     // Paging a preview by its handle: refused as this version's too, before the request's shape
     // (07-scope-v1 §7): a cursor as well as a limit.
@@ -279,7 +283,14 @@ describe("HTTP's own", () => {
       body: JSON.stringify({ confirm }),
     });
     expect(done.status).toBe(202);
-    expect(JSON.parse(done.body)).toMatchObject({ kind: "privacy" });
+    expect(JSON.parse(done.body)).toMatchObject({
+      kind: "privacy",
+      local_deferred: true,
+      states: [
+        { place: "store", state: "logically_deleted", deferred_to_next_start: true },
+        { place: "backups", state: "retained", managed: false },
+      ],
+    });
     const again = await http({
       method: "POST",
       path: "/v1/deletions",
@@ -288,6 +299,19 @@ describe("HTTP's own", () => {
       body: JSON.stringify({ confirm }),
     });
     expect([again.status, JSON.parse(again.body)["replayed"]]).toEqual([202, true]);
+    // Given again, and read as an item: the local service's deferral all the same.
+    expect(JSON.parse(again.body)).toMatchObject({
+      local_deferred: true,
+      states: [{ place: "store", deferred_to_next_start: true }, { place: "backups" }],
+    });
+    const deletion = (JSON.parse(done.body) as { deletion: { id: string } }).deletion.id;
+    for (const path of [`/v1/deletions/${deletion}`, `/v1/pending/${deletion}`]) {
+      const item = await http({ method: "GET", path, token: session });
+      expect([item.status, JSON.parse(item.body)["states"]?.[0]]).toEqual([
+        200,
+        expect.objectContaining({ place: "store", deferred_to_next_start: true }),
+      ]);
+    }
     // The same key for another request (another source's deletion): refused.
     const w2 = await http({
       method: "POST",
@@ -700,6 +724,37 @@ describe("HTTP's own", () => {
       (await http({ method: "GET", path: "/v1/reads?limit=200", token: session })).body,
     ) as { reads: { task?: string }[] };
     expect(reads.reads.map((x) => x.task)).toContain(task);
+  });
+
+  it("a body whose bytes are not well-formed UTF-8: invalid_argument (malformed), never taken as U+FFFD", async () => {
+    const valid = Buffer.from(
+      JSON.stringify({
+        sv: 1,
+        ops: [
+          { intent: "insert", table: "ledger.expenses", set: { date: "2026-11-18", note: "café" } },
+        ],
+      }),
+    );
+    const e = valid.indexOf(Buffer.from("é"));
+    const swap = (bytes: number[], drop: number) =>
+      Buffer.concat([valid.subarray(0, e), Buffer.from(bytes), valid.subarray(e + drop)]);
+    for (const bad of [
+      swap([0xc3], 2), // é cut in half: its first byte alone
+      swap([0xff], 2), // a byte that is never UTF-8
+      swap([0xc0, 0xa9], 2), // an overlong encoding
+    ]) {
+      const r = await http({ method: "POST", path: "/v1/writes", token: session, body: bad });
+      expect([r.status, err(r)["code"], err(r)["reason"], err(r)["message"]]).toEqual([
+        400,
+        "invalid_argument",
+        "malformed",
+        "the body is not UTF-8",
+      ]);
+    }
+    // The same body well formed: taken, its text as sent.
+    expect(
+      (await http({ method: "POST", path: "/v1/writes", token: session, body: valid })).status,
+    ).toBe(200);
   });
 
   it("an idempotency key in Chinese: the same key again is a replay", async () => {

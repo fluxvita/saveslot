@@ -1,4 +1,4 @@
-// The text of `saveslot sources` (docs/zh-CN/spec/06-cli.md §4.7; 04-contract-types §4.6): each
+// The text of `saveslot source find` (docs/zh-CN/spec/06-cli.md §4.7; 04-contract-types §4.6): each
 // source a line, newest first (its ID, kind, the correction mark, slot, time, writer and the
 // start of its text); one source with its text or file and what it produced. What was stored
 // (text, excerpts, a file's name, a writer's name) goes as untrusted text, as in `history` and
@@ -21,7 +21,7 @@ const ROLES: ReadonlySet<string> = new Set(["value", "operation", "interval"]);
 const fileOf = (f: R) =>
   t`file ${untrusted(String(f["name"] ?? ""))} (${untrusted(String(f["mime"] ?? ""))}, ${num(Number(f["size"] ?? 0))} bytes)`;
 
-/** `saveslot sources` / `sources search`: a line a source. */
+/** `saveslot source find` / `sources search`: a line a source. */
 export function sourcesList(r: SourcesListResult): Line[] {
   const x = r as unknown as R;
   const items = arr(x["sources"]);
@@ -46,7 +46,7 @@ export function sourcesList(r: SourcesListResult): Line[] {
   return out;
 }
 
-/** `saveslot sources get`: one source, its text or file, and what it produced. */
+/** `saveslot source get`: one source, its text or file, and what it produced. */
 export function sourceDetail(r: SourcesGetResult): Line[] {
   const s = r as unknown as R;
   const out: Line[] = [

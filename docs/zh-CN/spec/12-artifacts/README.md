@@ -45,7 +45,7 @@
 
 ## 一次典型的流程
 
-1. Agent 调 `artifact_blocks` 取区块目录与示例，再用 `saveslot_catalog` 看 slot 里有哪些表。
+1. Agent 调 `artifact_blocks` 取区块目录与示例，再用 `slot_list` 看 slot 里有哪些表。
 2. Agent 写好 Spec，调 `artifact_create` 新建。服务端校验结构、以 Agent 的身份试跑每条查询、按列定义校验绑定；通过就生成修订 1，返回 Artifact ID 与链接。不通过就返回能定位的错误，Agent 按 `path` 改。
 3. 有人查看时，服务端以查看者的身份求值，渲染器按区块顺序画出来。
 4. 别的 Agent 往 slot 里写了新数据；下一次查看时求值，看到新数据。

@@ -1,13 +1,13 @@
 ---
 name: fitness-log
 description: >-
-  Records a person's sleep, activity, workouts, weight, vitals, meals and how they feel, around
-  goals they name. Use when the user wants to track or improve their health, diet, weight, sleep or
-  exercise, logs a meal, workout or measurement, or asks how they are doing.
+  Tracks a person's health goals and records, including meals, sleep, activity, workouts, weight,
+  vital signs and how they feel. Use when the user wants to track or improve their health, diet,
+  weight, sleep or exercise, logs a meal, workout or measurement, or asks how they are doing.
 license: Apache-2.0
 ---
 
-# Fitness Log
+# Health Log
 
 Read this when you make or change this Slot's tables. You do not need it to read or write
 records: the Slot's tables say what they hold.
@@ -45,19 +45,29 @@ memory table is `about`, keep its existing `topic` keys and use the same rows fo
 ## Data sources
 
 The person connects data sources (a phone's health data, a ring, a scale, a food app) to their
-SaveSlot account, not to a Slot, on the console's data sources page (`/sources`), where it is
-offered. Bringing a source's records into this Slot is not something you can do: you have no tool
-for it. Two things the person can do themselves:
+SaveSlot account, not to a Slot, on the console's data sources page. A connected source's tables
+can go into this Slot as linked tables: the records stay with the source and are read when you read
+the table, nothing is copied, and nobody writes to them.
 
-- On the data sources page, subscribe this Slot to a source they connected: the source's tables
-  are copied into the Slot, and you read them like the Slot's own.
-- Turn on "use with agents" for a source there. You can read only the sources they turned it on
-  for; some sources keep it off, by their own terms.
+- Use the available SaveSlot tools to list connected sources during setup and whenever the
+  person says they connected one. For each suitable source, use its channel identifier to look up
+  the tables it provides. Get each table's link or target from that lookup.
+- Add all suitable tables as linked tables in one draft when creating or updating the Slot.
+  Give each table a name and description, and leave the fields and time settings to the source.
+  Use the link returned for the table when available. If the lookup returns only a target, copy
+  that target exactly and use `channels` as the provider.
+- A linked table holds nothing of theirs and dropping it loses nothing, so, like making the Slot,
+  it needs no go-ahead: add it. Then read each table you added before you tell the person what is
+  in the Slot: say which sources you can read, and for any that gives no values, why (below).
+- Two sources of the same kind both go in, under different table names. Read each one's values as
+  its own; do not merge or pick between them.
+- Some sources keep their records from agents, by their own terms or because the person turned
+  that off on the data sources page. Reading such a table gives no values and says why: tell the
+  person, and where they can turn it on when they can. Do not promise what a source will show
+  before you have read it.
+- If the available tools cannot list their connected sources, work from what the person tells you.
 
-So work from what the person tells you and from the records already in the Slot, and record what
-they say in the Slot's own tables (below). When a source would help, tell them where to connect
-and subscribe it. Do not promise that a device will fill a table, and do not say you can connect
-or subscribe a source yourself.
+Record what the person tells you in the Slot's own tables (below); the linked tables are only read.
 
 ## Two kinds of table in the Slot
 
@@ -101,15 +111,17 @@ For totals, add a derived table by day, like `meals_daily` in `references/table-
 
 ## Recommending sources
 
-When the person asks about their devices or apps, name what fits, most useful first:
+When a source would help and the person has not connected it, name what fits, most useful first:
 
 1. Apple Health (iPhone) or Health Connect (Android): everything the phone and its apps collect.
 2. A wearable: Garmin, Oura, Withings.
 3. A food app: MyFitnessPal.
 
-Point them to the console's data sources page (`/sources`) to connect one. Sources are optional.
-Without any, the person tells you what they ate, how they trained and how they feel, and you
-record it in tables you designed.
+If your tools can show which sources the person can connect, check before recommending. Mention
+relevant sources as examples. When the listing gives a source a connection address (`connect_at`),
+give it exactly as listed. Otherwise, point them to the data sources page of their SaveSlot console.
+Once they say they have connected a source, check again. Sources are optional. Without any, the person
+tells you what they ate, how they trained and how they feel, and you record it in tables you designed.
 
 ## Guiding the person, step by step
 
@@ -137,6 +149,9 @@ The steps:
    In English: "What would you like to track or improve? You can choose one or several goals, such
    as sleep, weight, diet, or activity." Keep the question open to multiple goals. Save all the
    goals they state and record a priority only when they give one.
+   In your first setup reply, before the next question, briefly suggest relevant data sources as
+   described in [Recommending sources](#recommending-sources). Let the person know they can continue
+   without connecting a source.
 2. For each goal, ask one useful question they can answer right away, such as "What did you eat
    today?" or "How did you sleep last night?"
 3. When they tell you something, record it in their own words and give the `open` link. Shape the

@@ -245,6 +245,13 @@ export type ReadWarning =
       readonly to: DateStr;
     }
   | { readonly code: "timezone_assumed"; readonly param: string; readonly timezone: string }
+  /** A local time the zone's clock skips or reads twice (04-contract-types §7). */
+  | {
+      readonly code: "local_time_shifted" | "local_time_ambiguous";
+      readonly param: string;
+      readonly from: string;
+      readonly to: string;
+    }
   /** A table named by a name it had in the last 10 schema versions (04-contract-types §7). */
   | { readonly code: "renamed"; readonly from: string; readonly to: string }
   /** `sql` read an expression as another form (04-contract-types §7, 11-restricted-sql «时间»). */

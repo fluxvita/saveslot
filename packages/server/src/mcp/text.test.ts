@@ -32,8 +32,8 @@ const cp = (...points: number[]) => String.fromCodePoint(...points);
 const BS = "\\";
 /** The visible escape of one code point. */
 const esc = (p: number) => `${BS}u{${p.toString(16).toUpperCase().padStart(4, "0")}}`;
-const N = "a".repeat(32);
-const M = "b".repeat(32);
+const N = "a".repeat(16);
+const M = "b".repeat(16);
 const fixed = () => N;
 /** A signature's shape: 32 bytes, base64url. */
 const SIG = "A".repeat(43);

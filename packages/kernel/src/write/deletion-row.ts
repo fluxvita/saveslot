@@ -1,0 +1,399 @@
+// What a deletion's replay of one row needs from a log that already has deletions on it
+// (03-deletion «撤回与宽限期», «多项删除各自列全位置»; 09 §5.7 "Blocks given by a cancelled
+// deletion do not count", §5.9): the other deletions still pending and what they take away, and the
+// blocks last given with the earlier deletions' and cancellations' restatements laid over in log
+// order.
+//
+// Two sets of blocks last given: the deletion's event (its `restated/<k>`, `results`, the item
+// layer) is worked out with the other pending deletions; its list of positions with this deletion
+// alone (no other pending deletion's restatements), as each deletion lists its positions apart
+// from the others.
+//
+// This version reads a row only when nothing was done on it after its earliest deletion event
+// (`ops_after_deletion`): an operation after a deletion or a cancellation meets it as L of the
+// conflict criterion, which neither the write path nor this replay reads yet. A row a deletion
+// carried out (`deletion.executed`) touched is refused (`executed_deletion_on_row`): this replay
+// does not read its erased stretch.
+
+import { type CompiledSchema, isId, type Seq } from "@fluxvita/saveslot-contract-core";
+import type { CancellationRecord, DeletionRecord, OpRecord, Restatement } from "../judge/index.ts";
+import type { ReplayOthers } from "../judge/replay-deletion.ts";
+import { type GivenBlock, givenByRecords, type LatestGiven, overlay } from "../judge/restate.ts";
+import { takenAway } from "../judge/taken.ts";
+import type { ReadTx } from "../store/ports.ts";
+import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
+import { readCitations } from "./citations.ts";
+import { actorsOf, proposalPolicies } from "./reads.ts";
+import {
+  decodeDeletionRecords,
+  decodeRecords,
+  type RowContext,
+  restatementBlocks,
+  type StoredEvent,
+} from "./record.ts";
+
+/** A deletion confirmed in the slot, as the deletion table and its event say. */
+export interface PriorDeletion {
+  readonly id: string;
+  readonly seq: Seq;
+  readonly state: "pending" | "cancelled" | "executed";
+  /** The contributions it takes away (`pending` only; empty otherwise). */
+  readonly deleted: ReadonlySet<string>;
+}
+
+/** The slot's deletions and the deletion events, as read once for every row. */
+export interface PriorLog {
+  readonly deletions: readonly PriorDeletion[];
+  /** The slot's `deletion.confirmed` / `deletion.cancelled` / `deletion.executed` events. */
+  readonly events: readonly StoredEvent[];
+}
+
+/** Reads the slot's deletions and their events. */
+export async function priorDeletions(tx: ReadTx, slot: string): Promise<PriorLog> {
+  const heads = await tx.query<{ seq: unknown; type: string; op: unknown }>(
+    `SELECT seq, type, op FROM log_events WHERE slot = $1
+       AND type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed') ORDER BY seq`,
+    [slot],
+  );
+  if (heads.rows.length === 0) return { deletions: [], events: [] };
+  const seqs = heads.rows.map((h) => Number(h.seq));
+  const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(
+    `SELECT seq, path, body FROM ${rawContentOf("$1")} c WHERE body IS NOT NULL`,
+    [seqs] as never,
+  );
+  const by = new Map<number, Record<string, unknown>>();
+  for (const b of blocks.rows) {
+    const s = Number(b.seq);
+    const m = by.get(s) ?? Object.create(null);
+    m[b.path] = JSON.parse(b.body as string);
+    by.set(s, m);
+  }
+  const events: StoredEvent[] = heads.rows.map((h) => ({
+    header: { type: h.type, seq: Number(h.seq) as Seq, op: Number(h.op) as never },
+    blocks: by.get(Number(h.seq)) ?? {},
+  }));
+  const states = await tx.query<{ id: string; state: string; confirmed_seq: unknown }>(
+    "SELECT id, state, confirmed_seq FROM deletions WHERE confirmed_seq = ANY($1)",
+    [seqs] as never,
+  );
+  const deletions: PriorDeletion[] = [];
+  for (const d of [...states.rows].sort(
+    (a, b) => Number(a.confirmed_seq) - Number(b.confirmed_seq),
+  )) {
+    const seq = Number(d.confirmed_seq) as Seq;
+    const state = d.state as PriorDeletion["state"];
+    let deleted: ReadonlySet<string> = new Set();
+    if (state === "pending") {
+      const sources = ((by.get(seq)?.["target"] as { sources?: Seq[] } | undefined)?.sources ??
+        []) as Seq[];
+      deleted = takenAway(await readCitations(tx, slot, sources), new Set(sources));
+    }
+    deletions.push({ id: d.id, seq, state, deleted });
+  }
+  return { deletions, events };
+}
+
+/** Why a row with earlier deletions is not read in this version. */
+export type PriorRefusal =
+  | { readonly kind: "ops_after_deletion"; readonly op: number }
+  | { readonly kind: "executed_deletion_on_row"; readonly deletion: string };
+
+/** One row's inputs to the deletion replay, with earlier deletions on it. */
+export interface RowInputs {
+  readonly records: readonly OpRecord[];
+  /** What the other deletions still pending take away. */
+  readonly pendingBefore: ReadonlySet<string>;
+  /** The blocks last given, with the other pending deletions (for the event). */
+  readonly latest: LatestGiven;
+  /** The blocks last given without the other pending deletions' (for the list of positions). */
+  readonly latestAlone: LatestGiven;
+  /** Kept in effect by cancellations (`kept_effective/<k>`), by (event, target). */
+  readonly keptEffective: ReadonlySet<string>;
+  /** The deletion events that touched the row. */
+  readonly touchedBy: readonly Seq[];
+  /**
+   * With a deletion being cancelled (`rowInputs`' `cancelling`): its restatements and those of the
+   * deletions cancelled before it, on the row (`onlyCancelledGave`), and the items whose last
+   * interval block came from it (09 §5.9 rule 3: its restatements not as dropped, not restated
+   * again by a later event in force).
+   */
+  readonly cancelling?: {
+    readonly cancelledGave: readonly Restatement[];
+    readonly fromCancelled: ReadonlySet<string>;
+    /** The blocks the other pending deletions list, by `"<seq> <path>"`. */
+    readonly listed: ReadonlySet<string>;
+    /**
+     * The items (`${event}/${target}/${k}`) the cancellation restates whatever their judgement (09
+     * §5.9 «哪些项要重述» item 1): items it brings back whose block last given in the log, their
+     * block as written when no restatement counts, is one another pending deletion lists.
+     */
+    readonly returning: ReadonlySet<string>;
+  };
+}
+
+/**
+ * The deletion replay's inputs for one row: `events`, the row's own (`rowEvents`); `prior`, the
+ * slot's deletions. Refused (`PriorRefusal`) where this version does not read the row.
+ * `cancelling`: the ID of a pending deletion being cancelled: the inputs are then those of the log
+ * without it (03-deletion «撤回»: the deletion cancelled no longer counts): not among the pending,
+ * its blocks not counted (09 §5.7), with what `RowInputs.cancelling` gives besides.
+ */
+export function rowInputs(
+  ctx: RowContext,
+  events: readonly StoredEvent[],
+  prior: PriorLog,
+  cancelling?: string,
+): RowInputs | PriorRefusal {
+  // The item events a deletion or cancellation appended after its own event (same operation):
+  // not the row's operations. An item.refreshed re-giving candidates is one of them.
+  const deletionOps = new Set(prior.events.map((e) => e.header.seq as number));
+  const own = events.filter((e) => !deletionOps.has(e.header.op ?? e.header.seq));
+  const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+  // A deletion carried out on the row: refused before anything is decoded, as a block its
+  // tombstone cleared can no longer be read.
+  const executed = prior.events.find((e) => {
+    if (e.header.type !== "deletion.executed") return false;
+    const positions = (e.blocks["positions"] ?? []) as { seq: number }[];
+    return positions.some((p) => rowSeqs.has(p.seq));
+  });
+  if (executed !== undefined) {
+    const t = executed.blocks["target"] as { deletion?: string } | undefined;
+    return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
+  }
+  const records = decodeRecords(ctx, own);
+  const decoded = decodeDeletionRecords(ctx, prior.events).filter(
+    (r): r is DeletionRecord | CancellationRecord =>
+      r.kind === "deletion" || r.kind === "cancellation",
+  );
+  const onRow = (r: readonly Restatement[]) => r.filter((x) => rowSeqs.has(x.item.event));
+  const rowId = "row" in ctx.target ? ctx.target.row : ctx.target.entity;
+  const listsRow = (r: DeletionRecord | CancellationRecord) =>
+    r.results.some((x) => x.id === rowId) ||
+    onRow(r.restated).length > 0 ||
+    (r.kind === "deletion" && r.positions.some((p) => rowSeqs.has(p.seq)));
+  const touchedBy = decoded.filter(listsRow).map((r) => r.event);
+  const first = touchedBy.length === 0 ? undefined : Math.min(...touchedBy);
+  if (first !== undefined) {
+    const after = own.find((e) => (e.header.op ?? e.header.seq) > first);
+    if (after !== undefined) return { kind: "ops_after_deletion", op: after.header.op ?? 0 };
+  }
+  const byId = new Map(prior.deletions.map((d) => [d.id, d]));
+  // The deletion being cancelled counts as cancelled already: its blocks are not counted.
+  const stateOf = (d: PriorDeletion) => (d.id === cancelling ? "cancelled" : d.state);
+  const pending = prior.deletions.filter((d) => stateOf(d) === "pending");
+  const pendingBefore = new Set(pending.flatMap((d) => [...d.deleted]));
+  const idOf = (r: DeletionRecord) => r.id;
+  // With a deletion being cancelled, the restatements the other pending deletions list do not
+  // become readable again (09 §5.9 `deletion.cancelled`): they are cleared when those are carried
+  // out, so an item's last given block, which rule 1 compares with, is never one of them (and an
+  // item coming back whose last given block is one of them is restated, `returning` below).
+  const unreadable = new Set<string>();
+  if (cancelling !== undefined) {
+    const stillPending = new Set(pending.map((d) => d.id));
+    for (const r of decoded) {
+      if (r.kind !== "deletion" || !stillPending.has(idOf(r))) continue;
+      for (const x of r.positions) unreadable.add(`${x.seq} ${x.path}`);
+    }
+  }
+  // An event's restatements that can be read: decoded from its blocks with their `k`, the block
+  // named by each, so that the filter goes by the block itself.
+  const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
+  // Left out, a listed block is no item's last given block, and rule 1 compares with the one
+  // before it. An item that comes back with this cancellation (the deletion cancelled takes it
+  // away, no other pending deletion does) whose block last given in the log, the cancelled
+  // deletions' not counted, is one another pending deletion lists is restated whatever its
+  // judgement (09 §5.9 «哪些项要重述» item 1): the listed block is cleared when that deletion is
+  // carried out. That block may be the item's as written: a deletion lists an interval block
+  // through its deps, and does not restate an item away at its confirmation. Of the blocks the
+  // seed below takes, only `span/<field>/<k>` and `span/existence/<k>` can be listed in such a
+  // case, on every kind of table. `existence/<k>` is a metadata block (§5.7), which no deletion
+  // lists. An item's `fields` and `sources` blocks are listed only as a carried item's (§3.5 rule
+  // 1), and items that carry are write-backs, which cite no source of their own: no deletion takes
+  // them away, so no cancellation brings them back. Those paths are kept, harmless, so that the
+  // seed is every block an item as written has.
+  const returning = new Set<string>();
+  const cancelled = cancelling === undefined ? undefined : byId.get(cancelling);
+  if (cancelled !== undefined) {
+    const lastBlock = new Map<string, Set<string>>();
+    const written = (item: string, block: string) =>
+      lastBlock.set(item, (lastBlock.get(item) ?? new Set()).add(block));
+    for (const e of own) {
+      if (e.header.type !== "write.base") continue;
+      for (const path of Object.keys(e.blocks)) {
+        const m =
+          /^(?:fields|sources|span)\/([^/]+)\/(\d+)$/.exec(path) ??
+          /^(existence)\/(\d+)$/.exec(path);
+        if (m !== null) written(`${e.header.seq}/${m[1]}/${m[2]}`, `${e.header.seq} ${path}`);
+      }
+    }
+    for (const r of [...decoded].sort((x, y) => x.event - y.event)) {
+      if (r.kind === "deletion") {
+        const d = byId.get(idOf(r));
+        if (d === undefined || stateOf(d) === "cancelled") continue;
+      }
+      const e = eventAt.get(r.event);
+      if (e === undefined) throw new Error(`no event ${r.event} for its own record`);
+      for (const { k, restatement: x } of restatementBlocks(ctx, e.blocks)) {
+        if (!rowSeqs.has(x.item.event)) continue;
+        lastBlock.set(
+          `${x.item.event}/${x.item.target}/${x.item.k}`,
+          new Set([`${r.event} restated/${k}`]),
+        );
+      }
+    }
+    for (const [item, blocks] of lastBlock) {
+      const et = item.slice(0, item.lastIndexOf("/"));
+      if (![...blocks].some((b) => unreadable.has(b))) continue;
+      if (!cancelled.deleted.has(et) || pendingBefore.has(et)) continue;
+      returning.add(item);
+    }
+  }
+  const readable = (r: DeletionRecord | CancellationRecord): readonly Restatement[] => {
+    if (unreadable.size === 0) return r.restated;
+    const e = eventAt.get(r.event);
+    if (e === undefined) throw new Error(`no event ${r.event} for its own record`);
+    return restatementBlocks(ctx, e.blocks)
+      .filter((x) => !unreadable.has(`${r.event} restated/${x.k}`))
+      .map((x) => x.restatement);
+  };
+  const latestWith = (skipPending: boolean): LatestGiven => {
+    const gone = skipPending ? new Set<string>() : pendingBefore;
+    const reading = !skipPending && unreadable.size > 0;
+    let m: Map<string, GivenBlock[]> = new Map(
+      [...givenByRecords(records)].filter(([et]) => !gone.has(et)),
+    );
+    for (const r of decoded) {
+      if (r.kind === "deletion") {
+        const d = byId.get(idOf(r));
+        // A cancelled deletion's blocks never count (09 §5.7); alone, nor the pending ones'.
+        if (
+          d === undefined ||
+          stateOf(d) === "cancelled" ||
+          (skipPending && stateOf(d) === "pending")
+        )
+          continue;
+      }
+      m = overlay(m, onRow(reading ? readable(r) : r.restated), gone, records);
+    }
+    return m;
+  };
+  const keptEffective = new Set(
+    decoded.flatMap((r) =>
+      r.kind === "cancellation"
+        ? r.keptEffective.flatMap((k) => k.targets.map((t) => `${k.event}/${t}`))
+        : [],
+    ),
+  );
+  return {
+    records,
+    pendingBefore,
+    latest: latestWith(false),
+    latestAlone: latestWith(true),
+    keptEffective,
+    touchedBy,
+    ...(cancelling !== undefined
+      ? {
+          cancelling: {
+            ...cancellingOf(decoded, byId, cancelling, onRow),
+            listed: unreadable,
+            returning,
+          },
+        }
+      : {}),
+  };
+}
+
+/** See `RowInputs.cancelling`. */
+function cancellingOf(
+  decoded: readonly (DeletionRecord | CancellationRecord)[],
+  byId: ReadonlyMap<string, PriorDeletion>,
+  id: string,
+  onRow: (r: readonly Restatement[]) => Restatement[],
+): Omit<NonNullable<RowInputs["cancelling"]>, "listed" | "returning"> {
+  const item = (r: Restatement) => `${r.item.event}/${r.item.target}/${r.item.k}`;
+  const cancelledBefore = (r: DeletionRecord) =>
+    r.id === id || byId.get(r.id)?.state === "cancelled";
+  const cancelledGave = decoded.flatMap((r) =>
+    r.kind === "deletion" && cancelledBefore(r) ? onRow(r.restated) : [],
+  );
+  const at = decoded.findIndex((r) => r.kind === "deletion" && r.id === id);
+  // Restated again by a later event in force: a later confirmation not cancelled, or a
+  // cancellation (its restatements count, 03-deletion «回掉的权威定义» step 6).
+  const later = new Set(
+    decoded
+      .slice(at + 1)
+      .filter((r) => !(r.kind === "deletion" && cancelledBefore(r)))
+      .flatMap((r) => onRow(r.restated).map(item)),
+  );
+  const own = at < 0 ? [] : onRow((decoded[at] as DeletionRecord).restated);
+  const fromCancelled = new Set(
+    own
+      .filter((r) => r.status !== "dropped")
+      .map(item)
+      .filter((k) => !later.has(k)),
+  );
+  return { cancelledGave, fromCancelled };
+}
+
+/**
+ * What the replay of a row needs for `other_writer` (decision record undo-of-another-writer-by-policy.md
+ * §4): the undos and revokes a connection proposed under a policy version with `undo_revoke_others`
+ * at `user_confirms`, every operation's actor, and the awaiting revokes whose item lists a referrer
+ * now (high impact ②, by the item's current impact, not its cause). A cancellation's plan takes the
+ * same (../ops/deletion-cancel.ts).
+ */
+export async function othersOf(
+  tx: ReadTx,
+  records: readonly OpRecord[],
+  events: readonly StoredEvent[],
+  row: string,
+): Promise<ReplayOthers> {
+  const proposals = records.filter((r) => r.kind === "undo" || r.kind === "revoke");
+  const policies = await proposalPolicies(
+    tx,
+    proposals.map((r) => r.event),
+  );
+  const confirms = new Set(
+    proposals
+      .filter((r) => {
+        const p = policies.get(r.event);
+        return p?.confirmsOthers === true && isId("connection", p.actor);
+      })
+      .map((r) => r.event),
+  );
+  const actorOf =
+    confirms.size === 0
+      ? new Map<number, string>()
+      : await actorsOf(tx, [...new Set(records.map((r) => r.op))]);
+  const referenced = new Set<number>();
+  if (confirms.size > 0) {
+    const r = await tx.query<{ item_id: string }>(
+      `SELECT DISTINCT e.item_id FROM pending_items i
+       JOIN pending_entries e ON e.item_id = i.id
+       JOIN ${READABLE_CONTENT} c ON c.seq = e.content_seq AND c.path = e.content_path
+       WHERE i.target_row = $1 AND i.state = 'open' AND i.type = 'awaiting_confirmation'
+         AND e.content_path LIKE 'impact/%' AND c.body IS NOT NULL
+         AND (c.body::jsonb ->> 'kind') = 'referencing_row'`,
+      [row],
+    );
+    const ids = new Set(r.rows.map((x) => x.item_id));
+    for (const e of events) {
+      if (e.header.type !== "item.created") continue;
+      const t = e.blocks["target"] as { item?: string; origin_event?: number } | undefined;
+      if (t?.item !== undefined && ids.has(t.item) && t.origin_event !== undefined) {
+        referenced.add(t.origin_event);
+      }
+    }
+  }
+  return { confirms, actorOf, referenced };
+}
+
+/** Every compiled schema version the slot has had: whether a table may be referred to. */
+export async function compiledVersions(tx: ReadTx, slot: string): Promise<CompiledSchema[]> {
+  const r = await tx.query<{ body: string }>(
+    `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     WHERE v.slot_id = $1 AND c.body IS NOT NULL`,
+    [slot],
+  );
+  return r.rows.map((x) => JSON.parse(x.body) as CompiledSchema);
+}

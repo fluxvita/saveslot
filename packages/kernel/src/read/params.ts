@@ -34,7 +34,7 @@ import {
   validDate,
 } from "../request/index.ts";
 import { unitOf } from "../schema/index.ts";
-import { dateInZone, nextDay, startOfDay } from "../time/index.ts";
+import { dateInZone, nextDay, startOfDay, zonedText } from "../time/index.ts";
 import type { NamedTable } from "./slots.ts";
 import { invalid, notImplemented, ReadError, type ReadWarning } from "./types.ts";
 
@@ -203,9 +203,19 @@ export function bizPoint(
   const p = parseDateTime(v, zone, false);
   if (!p.ok) throw invalid("malformed", param);
   if (p.assumed) warnings.push({ code: "timezone_assumed", param, timezone: zone });
-  if (g === "instant") return instantText(p.epochMs);
+  if (g === "instant") {
+    const instant = instantText(p.epochMs);
+    if (p.local !== "exact") {
+      const code = p.local === "gap" ? "local_time_shifted" : "local_time_ambiguous";
+      warnings.push({ code, param, from: v, to: instant });
+    }
+    return instant;
+  }
   const day = dateInZone(p.epochMs, zone);
   if (!validDate(day)) throw invalid("malformed", param);
+  // Only the day is kept, as writes do: a skipped time is said when the shift changes the day.
+  if (p.local === "gap" && day !== v.slice(0, 10))
+    warnings.push({ code: "local_time_shifted", param, from: v, to: day });
   warnings.push({ code: "time_truncated", param, from: instantText(p.epochMs), to: day });
   return day;
 }
@@ -242,6 +252,13 @@ function written(
   if (f.type === "zoned_datetime" && typeof v === "string") {
     const p = parseDateTime(v, zone, true);
     if (p.ok && p.assumed) warnings.push({ code: "timezone_assumed", param, timezone: zone });
+    // A local time its zone skips or reads twice: which instant it was compared as. Said here, by
+    // `param`, not by the write rules' warning (which names an op and a field).
+    if (p.ok && p.local !== "exact") {
+      const code = p.local === "gap" ? "local_time_shifted" : "local_time_ambiguous";
+      const to = zonedText(instantText(p.epochMs), p.zone ?? zone);
+      warnings.push({ code, param, from: v, to });
+    }
   }
   return r.value;
 }

@@ -849,7 +849,7 @@ describe("signIn with a device code", () => {
         testing: { sleep: async () => {} },
       });
       expect(r).toEqual({ ok: true, mode: "device" });
-      const n = c.said().match(/<untrusted-data-([0-9a-f]{32})>/)?.[1] ?? "";
+      const n = c.said().match(/<untrusted-data-([0-9a-f]{16})>/)?.[1] ?? "";
       expect(c.said()).toContain(inside(n, `${s.origin}/oauth/device/verify`));
       expect(c.said()).toContain(inside(n, `${s.origin}/oauth/device/verify?user_code=BCDF-GHJK`));
       // The user code has its shape checked: written as it is.
