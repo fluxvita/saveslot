@@ -1,0 +1,27 @@
+tree 00d1da4a1148f0d8ff35278a30ca1967942c6818
+parent 16e1a3803bc095afff7b725487a230e3ef0de227
+author Jasper <FlyingDuck@users.noreply.github.com> 1797405731 +0800
+committer GitHub <noreply@github.com> 1797405731 +0800
+gpgsig -----BEGIN PGP SIGNATURE-----
+ 
+ wsFcBAABCAAQBQJrIjwjCRC1aQ7uu5UhlAAAJFoQAJ2wTeRaAj7rdhUAKryTKaAJ
+ rHf9p8VewBNnVmICvkgh3ztAyqqMPvrlLryUJ74P/beXi98EZyWKgstPE6rk+OPR
+ VErOqJKxSt0IT9MCG1lu1KUGxY4ng9RW7LkWM+DK+kQbykMAZVkk9eQCimHRBxTy
+ KEo1X1aaScP4QhtdsjOQXbXJs0P3DAPH9jGY7uy00t9JcfWEs1P1r5Wc3u/58L4P
+ mxPro8unu/wJTaG9/3xBH7FVRdim649U0T+w0tOui+tJv0iRuz2lOUinUNFOus8n
+ 5Q/3n1zlGWp5voMc28LvwH+aaMZCCvWby+wUv0CXY30w4RAYLnFf34JmEYskbSFC
+ Wg6SaQTZJ0/KZqnNR0XxQ+agfTgtj/rpAt8eJ5Yibel/Ba+PvzhuIEoH8GURt9pZ
+ w2OUL6KER9/YFt39C+vIjwaBck6ow0AmiMDHq65qrTi63jC1mc3xA8IhNT2AsbXs
+ 6dzZvmfhbEAjQKUDd1onLO6hy8XTE6DZ+qPc/tpqmuOAsAFLlIzLrh9sFOrEMRNr
+ P3tWMQWI1nnnqmtWAiopd3kG24WrFimDp+1H168wKSeY5wcCawdkew1WYPIBhgT+
+ RiHyr/DPHE1qfTNm9QQLpZVcGOxdDaudLcDl3BmvbwCW5eofrs/CecbYb7+GDY54
+ jyqc8iC63BNL6ST5ZavU
+ =R4qo
+ -----END PGP SIGNATURE-----
+ 
+
+fix(server): web.open refuses a path that is not well-formed Unicode (#990)
+
+`POST /v1/web/open` took a path holding a lone surrogate and gave it back in the viewer's address. A path that is not well-formed Unicode is now refused as `invalid_argument` (`malformed`, `path`), as a path with a control character is, and 05-surfaces says so in both editions.
+
+Signed-off-by: Jasper <jasper@fluxvita.com>
