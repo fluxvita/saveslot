@@ -1018,7 +1018,7 @@ export const TEXTS = {
           "- When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.",
           "- When I state a new fact or correct an earlier one, record it with `record_write` and include my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.",
           "- Before creating a slot or making a change to its tables or fields that takes effect at once (show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. An empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.",
-          '- Revoke only the records I name one by one and have confirmed. A list of everything in a table is not me naming entries. A record I name and ask to remove in the same message is confirmed: revoke it without asking me again. A record you bring up counts as named only when I refer to that record itself, not when I just say "confirm" or "OK"; when my words fit more than one, ask me which first. If I ask to remove everything or many records at once, do not do it with `record_write`: tell me there is no bulk delete, and offer to revoke the entries I name.',
+          '- Revoke only the records I name one by one and have confirmed. A list of everything in a table is not me naming entries. A record I name and ask to remove in the same message is confirmed: revoke it without asking me again. A record you bring up counts as named only when I refer to that record itself, not when I just say "confirm" or "OK"; when my words fit more than one, ask me which first, except when I point out a duplicate and the records that fit are the same in content: then remove one of them, without asking. If I ask to remove everything or many records at once, do not do it with `record_write`: tell me there is no bulk delete, and offer to revoke the entries I name.',
         ] as const
       ).map(s),
     ],
@@ -1032,7 +1032,7 @@ export const TEXTS = {
           "- 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 saveslot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。",
           "- 我说出新事实或更正之前说过的事时，用 `record_write` 记下，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。",
           "- 建新 slot 或对它的表和字段做当场生效的改动前（先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；我直接要一个空的 slot，或我自己挑了模板并看过它的表，就算我同意了：直接建，建完告诉我建了什么；要等我确认的改动（如改名），我要求了就可以直接提交。",
-          "- 只撤销我逐条点名、并确认了的记录。把一张表的全部记录列出来，不算我点名。我在同一条消息里点名一条并要删掉它，就算已确认：直接撤销，不用再让我确认。你提起的记录，只有我指到那一条本身才算点名，笼统说一句“确认”“好的”不算；我的话对得上不止一条时，先问我是哪一条。我要删掉全部或一次删掉许多条时，不要用 `record_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
+          "- 只撤销我逐条点名、并确认了的记录。把一张表的全部记录列出来，不算我点名。我在同一条消息里点名一条并要删掉它，就算已确认：直接撤销，不用再让我确认。你提起的记录，只有我指到那一条本身才算点名，笼统说一句“确认”“好的”不算；我的话对得上不止一条时，先问我是哪一条，除非我说的是记重了、对得上的几条内容相同：那就撤掉其中一条，不用问。我要删掉全部或一次删掉许多条时，不要用 `record_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
         ] as const
       ).map(s),
     ],
