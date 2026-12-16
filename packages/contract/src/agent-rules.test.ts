@@ -9,6 +9,7 @@ import {
   type AgentRules,
   ALL_TOOLS,
   commandOf,
+  type Lang,
   type Piece,
   refsOf,
   refText,
@@ -21,7 +22,16 @@ import {
   type Words,
 } from "./agent-rules.ts";
 
-const VOICES: readonly Voice[] = ["names", "commands", "user"];
+const LANGS: readonly Lang[] = ["en", "zh-CN"];
+/** Each rendering: a voice, and for the user's voice each language. */
+const RENDERINGS: readonly { readonly voice: Voice; readonly lang?: Lang }[] = [
+  { voice: "names" },
+  { voice: "commands" },
+  ...LANGS.map((lang) => ({ voice: "user" as const, lang })),
+];
+/** A rule's text in the user's voice in a language. */
+const userText = (r: { readonly user: Text; readonly userZh: Text }, lang: Lang): Text =>
+  lang === "zh-CN" ? r.userZh : r.user;
 
 const READS: readonly ToolName[] = [
   "slot_list",
@@ -72,7 +82,12 @@ function marked(refs: ToolRef[]): AgentRules {
       lead: AGENT_RULES.routing.lead,
       entries: AGENT_RULES.routing.entries.map((e) => ({ ...e, text: words(e.text) })),
     },
-    rules: AGENT_RULES.rules.map((r) => ({ id: r.id, model: text(r.model), user: text(r.user) })),
+    rules: AGENT_RULES.rules.map((r) => ({
+      id: r.id,
+      model: text(r.model),
+      user: text(r.user),
+      userZh: text(r.userZh),
+    })),
   };
 }
 
@@ -89,13 +104,14 @@ describe("the rules' one source", () => {
     const source = marked(refs);
     for (const tools of TOOLSETS) {
       for (const range of ["all", "scoped"] as const) {
-        for (const voice of VOICES) {
+        for (const { voice, lang } of RENDERINGS) {
           // The marked source through the same composing; the marks are strings, any voice keeps them.
-          const withMarks = renderAgentRules(tools, { range, voice }, source);
+          const o = { range, voice, ...(lang !== undefined ? { lang } : {}) };
+          const withMarks = renderAgentRules(tools, o, source);
           const expected = withMarks.map((p) =>
             p.replace(/⟦(\d+)⟧/g, (_, i) => refText(refs[Number(i)] as ToolRef, voice)),
           );
-          expect(renderAgentRules(tools, { range, voice })).toEqual(expected);
+          expect(renderAgentRules(tools, o)).toEqual(expected);
           expect(withMarks.join("")).not.toMatch(
             /\b(slot|record|history|source|pending)_[a-z_]+\b/,
           );
@@ -104,36 +120,38 @@ describe("the rules' one source", () => {
     }
   });
 
-  it("each rule has both voices, numbered alike, with the same references and the same gates", () => {
+  it("each rule has both voices, the user's in each language, numbered alike, with the same references and the same gates", () => {
     expect(AGENT_RULES.rules.map((r) => r.id)).toEqual(
       Array.from({ length: 8 }, (_, i) => `R${i + 1}`),
     );
     for (const r of AGENT_RULES.rules) {
       expect(r.model.length, r.id).toBeGreaterThan(0);
-      expect(r.user.length, r.id).toBeGreaterThan(0);
-      expect(
-        refsOf(r.user).map((x) => x.tool),
-        r.id,
-      ).toEqual(refsOf(r.model).map((x) => x.tool));
+      for (const lang of LANGS) {
+        const at = `${r.id} ${lang}`;
+        const user = userText(r, lang);
+        expect(user.length, at).toBeGreaterThan(0);
+        expect(
+          refsOf(user).map((x) => x.tool),
+          at,
+        ).toEqual(refsOf(r.model).map((x) => x.tool));
+        expect(user.map(gate), at).toEqual(r.model.map(gate));
+        for (const tools of TOOLSETS) {
+          const model = renderAgentRules(tools, { range: "all" }, { ...AGENT_RULES, rules: [r] });
+          const rendered = renderAgentRules(
+            tools,
+            { range: "all", voice: "user", lang },
+            { ...AGENT_RULES, rules: [r] },
+          );
+          // Present together or not at all; each begins with its number.
+          expect(rendered.length, at).toBe(model.at(-1)?.startsWith(`${r.id}. `) ? 1 : 0);
+          for (const u of rendered) expect(u.startsWith(`${r.id}. `), at).toBe(true);
+        }
+      }
+      // The English user's voice has the model's words beside each reference; the Chinese its own.
       expect(
         refsOf(r.user).map((x) => x.words),
         r.id,
       ).toEqual(refsOf(r.model).map((x) => x.words));
-      expect(r.user.map(gate), r.id).toEqual(r.model.map(gate));
-      for (const tools of TOOLSETS) {
-        const model = renderAgentRules(tools, { range: "all" }, { ...AGENT_RULES, rules: [r] });
-        const user = renderAgentRules(
-          tools,
-          { range: "all", voice: "user" },
-          {
-            ...AGENT_RULES,
-            rules: [r],
-          },
-        );
-        // Present together or not at all; each begins with its number.
-        expect(user.length, r.id).toBe(model.at(-1)?.startsWith(`${r.id}. `) ? 1 : 0);
-        for (const u of user) expect(u.startsWith(`${r.id}. `), r.id).toBe(true);
-      }
     }
   });
 
@@ -165,11 +183,33 @@ describe("the rules' one source", () => {
     );
   });
 
+  it("the Chinese user's voice is in the first person, in Chinese, with no English word but the names it keeps", () => {
+    const tool = new RegExp(`\\b(${TOOL_NAMES.join("|")})\\b`);
+    for (const tools of TOOLSETS) {
+      for (const range of ["all", "scoped"] as const) {
+        const zh = renderAgentRules(tools, { range, voice: "user", lang: "zh-CN" }).join("\n");
+        expect(zh).not.toMatch(tool);
+        // Not of "the user" (a user session is the spec's term, 06-cli «The user session credential»).
+        expect(zh.replaceAll("用户会话", "")).not.toContain("用户");
+        expect(zh).toContain("我");
+        // What stays in Latin letters: the rule numbers, saveslot, slot, schema, confirm_url and the tag.
+        const rest = zh.replace(/R\d|saveslot|slot|schema|confirm_url|<untrusted-data-…>/g, "");
+        expect(rest).not.toMatch(/[A-Za-z]/);
+        // Pieces are joined with nothing between them, and no space is left before a full stop.
+        expect(zh).not.toMatch(/ [，。；：）]/);
+      }
+    }
+    expect(renderAgentRules(ALL_TOOLS, { voice: "user", lang: "zh-CN" }).join("\n")).toContain(
+      "处理等我决定的事项",
+    );
+  });
+
   it("all eight rules are there for every tool, the write rules only with record_write", () => {
-    for (const voice of VOICES) {
-      const all = renderAgentRules(ALL_TOOLS, { range: "all", voice }).join("\n");
+    for (const { voice, lang } of RENDERINGS) {
+      const o = { range: "all" as const, voice, ...(lang !== undefined ? { lang } : {}) };
+      const all = renderAgentRules(ALL_TOOLS, o).join("\n");
       for (let i = 1; i <= 8; i++) expect(all).toContain(`R${i}. `);
-      const reads = renderAgentRules(new Set(READS), { range: "all", voice }).join("\n");
+      const reads = renderAgentRules(new Set(READS), o).join("\n");
       for (const r of ["R2. ", "R4. ", "R5. ", "R6. "]) expect(reads).not.toContain(r);
     }
   });
@@ -184,6 +224,10 @@ describe("the rules' one source", () => {
       "hand me the command, or with a server, for an item only I may confirm, its confirm_url (the page where I confirm it).",
     );
     expect(user).not.toContain("to run where I have logged in");
+    const zh = renderAgentRules(ALL_TOOLS, { voice: "user", lang: "zh-CN" }).join("\n");
+    expect(zh).toContain(
+      "把命令给我，用的是服务器时，只能由我本人确认的事项把它的 confirm_url（我确认它的页面）给我。",
+    );
   });
 });
 
