@@ -2998,7 +2998,20 @@ function externalDeps(
     }
     x.deps.set(f as FieldId, deps);
   }
-  if (x.changedEntity) {
+  // The record of existence (09-event-format §5.9 `results/<k>/existence`): every entity of a state
+  // table the event lists gets one, and its `deps` are "the revokes that left these gaps, and the
+  // contributions that cut them short": the existence items in effect, and every item with an end
+  // at an end of a gap after the event. Event and timeless tables have no such block.
+  if (after.kind === "state" && (x.changedEntity || x.deps.size > 0)) {
+    const deps = new Set(
+      r.items
+        .filter((i) => i.target === "existence" && effective(i.status))
+        .map((i) => etKey(i.event, i.target)),
+    );
+    const ends = after.gaps.flatMap((g) => [g.from, g.to]).filter((q): q is Point => q !== null);
+    for (const i of r.items) if (ends.some((q) => endsAt(i, q))) deps.add(etKey(i.event, i.target));
+    x.deps.set("existence", deps);
+  } else if (x.changedEntity) {
     const on = r.items.filter((i) => i.target === "existence" && effective(i.status));
     x.deps.set("existence", new Set(on.map((i) => etKey(i.event, i.target))));
   }
