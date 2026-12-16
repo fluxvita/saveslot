@@ -193,7 +193,7 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
       // here a name is no tool at all: the protocol's error, not the contract's (05 §3).
       throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown tool");
     }
-    return call(caller, tool, request.params.arguments ?? {});
+    return call(caller, tool, request.params.arguments ?? {}, listed, names);
   });
   return server;
 }
@@ -259,6 +259,8 @@ async function call(
   { principal, ctx, tenant, lost, closing, record }: Caller,
   tool: Tool,
   args: Readonly<Record<string, unknown>>,
+  listed: readonly Tool[],
+  names: ReadonlySet<ToolName>,
 ): Promise<CallToolResult> {
   const t0 = performance.now();
   const operation = tool.operation;
@@ -388,8 +390,8 @@ async function call(
         type: "text",
         text: renderResult(tool.name, outcome.result, new Date(ctx.now()), {
           scoped: principal.visibility.kind === "scoped",
-          schema: toolsFor(principal, whereOf(tenant)).some((t) => t.scope === "saveslot.schema"),
-          delete: toolsFor(principal, whereOf(tenant)).some((t) => t.name === "deletion_apply"),
+          schema: listed.some((t) => t.scope === "saveslot.schema"),
+          delete: names.has("deletion_apply"),
         }),
       },
     ],
