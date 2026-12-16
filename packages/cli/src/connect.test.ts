@@ -247,11 +247,12 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(en.out).toContain(
       "an empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made",
     );
-    // The Chinese section: its own two lines, the rules as their one source has them.
+    // The Chinese section: its own two lines, then the rules in Chinese.
     const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
     expect(zh.code).toBe(0);
     expect(zh.out).toContain("我自己的事情");
-    expect(zh.out).toContain("Before creating a slot, show me the draft (tables, fields, units)");
+    expect(zh.out).toContain("新建 slot 前先把草稿（表、字段、单位）给我看");
+    expect(zh.out).not.toContain("Before creating a slot");
   });
 
   it("each host's setup: a command, a configuration to paste, or the token and the socket", async () => {

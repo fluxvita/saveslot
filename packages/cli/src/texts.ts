@@ -40,7 +40,7 @@ const HOST_NAMES: ReadonlyMap<string, string> = new Map([
  * contract package's source, so it names no tool (`renderAgentRules`, voice `user`). A read-only
  * connection's has no write rules, and one without `saveslot.schema` none of the sentences on
  * creating or changing slots: the rules are composed for the tools the server lists to those
- * scopes. The rules have an English source only, so the Chinese section has them in English.
+ * scopes. The Chinese section has the rules in Chinese.
  */
 export function hostText(
   lang: "en" | "zh-CN",
@@ -48,7 +48,7 @@ export function hostText(
   range: "all" | "scoped",
 ): readonly Static[] {
   const lead = TEXTS.snippetLead.get(lang) ?? [];
-  const rules = renderAgentRules(toolsOfScopes(scopes), { range, voice: "user" });
+  const rules = renderAgentRules(toolsOfScopes(scopes), { range, voice: "user", lang });
   return [...lead, ...rules.map((r) => s(`- ${r}`))];
 }
 

@@ -28,13 +28,24 @@ describe("the host text", () => {
       expect(text[0]).toBe("## saveslot");
       for (const l of text.slice(3)) expect(l.startsWith("- R")).toBe(true);
       expect(rulesOf(text)).toEqual(
-        renderAgentRules(toolsOfScopes(ALL), { range: "all", voice: "user" }),
+        renderAgentRules(toolsOfScopes(ALL), { range: "all", voice: "user", lang }),
       );
     }
   });
 
   it("carries every numbered rule for the default connection, R1 to R8", () => {
-    expect(ids(hostText("en", ALL, "all"))).toEqual(AGENT_RULES.rules.map((r) => r.id));
+    for (const lang of ["en", "zh-CN"] as const) {
+      expect(ids(hostText(lang, ALL, "all"))).toEqual(AGENT_RULES.rules.map((r) => r.id));
+    }
+  });
+
+  it("has the rules in Chinese in the Chinese section", () => {
+    const zh = rulesOf(hostText("zh-CN", ALL, "all"));
+    const en = rulesOf(hostText("en", ALL, "all"));
+    for (const [i, l] of zh.entries()) {
+      expect(l).toMatch(/[\u4e00-\u9fff]/);
+      expect(l).not.toBe(en[i]);
+    }
   });
 
   it("names no tool, lists no category and no slot", () => {
