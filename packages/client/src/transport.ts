@@ -18,6 +18,7 @@
 import { type ClientRequest, request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isAbsolute } from "node:path";
+import { MAX_JSON_DEPTH, nestsDeeperThan } from "@fluxvita/saveslot-contract";
 
 /** Parameters a call cannot put on the wire: refused before anything is sent. */
 export class ClientUsageError extends Error {
@@ -160,6 +161,12 @@ function bodyText(body: unknown): string {
       // given: refused, as a header's text is.
       if (typeof text !== "string" || !text.isWellFormed()) {
         throw new ClientUsageError(`${k} is not well-formed text (a lone surrogate)`);
+      }
+      // A level inside the body: no deeper than the body may hold it (05-surfaces §13).
+      if (nestsDeeperThan(text, MAX_JSON_DEPTH - 1)) {
+        throw new ClientUsageError(
+          `${k} nests deeper than ${MAX_JSON_DEPTH - 1} levels of objects and arrays`,
+        );
       }
       try {
         JSON.parse(text);
