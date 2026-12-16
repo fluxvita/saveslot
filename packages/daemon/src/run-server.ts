@@ -542,6 +542,7 @@ export interface RunningServer {
 const IDENTITY_ROUTES: Readonly<Record<string, string>> = {
   "/oauth/identity/callback": "oauth.identity_callback",
   "/oauth/identity/logout": "oauth.identity_logout",
+  "/oauth/identity/client": "oauth.identity_client",
   "/account/login": "account.login",
   "/account/logout": "account.logout",
 };

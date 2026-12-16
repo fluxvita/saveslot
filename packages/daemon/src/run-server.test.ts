@@ -2119,6 +2119,15 @@ describe("runServer: the identity provider", () => {
             status: 405,
           }),
         );
+        const client = await send(s, { path: "/oauth/identity/client" });
+        expect(client.status).toBe(405);
+        expect(lines).toContainEqual(
+          expect.objectContaining({
+            record: "request",
+            route: "oauth.identity_client",
+            status: 405,
+          }),
+        );
       } finally {
         await s.close();
       }
