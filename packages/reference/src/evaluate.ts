@@ -207,6 +207,14 @@ interface Recorded {
    */
   readonly restatedAlone: Map<string, Set<string>>;
   /**
+   * Each item a deletion confirmation or cancellation restated, in log order (09 §5.7
+   * `restated/<k>`): an item whose status or interval it changed, or to which it gave a block (as
+   * it is too). `id`: the confirmation's deletion; `at`: the block's place in the item's history.
+   */
+  readonly restatements: { op: OpNumber; id?: string; key: string; at?: number }[];
+  /** The blocks on the list of positions of a deletion now pending (`removedBy`). */
+  listedNow?: () => ReadonlySet<string>;
+  /**
    * Given by the caller (`evaluateLog` option `forcedWhole`): for a deletion event's operation and
    * the deleted set of a replay, the units whose record is on a current deletion's list of
    * positions — taken instead of `restsOnDeleted`, which approximates the list by ends.
@@ -250,6 +258,7 @@ function emptyRecorded(): Recorded {
     external: [],
     deletionOp: new Map(),
     restatedAlone: new Map(),
+    restatements: [],
   };
 }
 
@@ -782,9 +791,10 @@ class Replay {
   /**
    * Whether the version `seen` was the row's current version just before operation `at`, on the
    * log as written (01-objects «The version mark `ver`»): no operation between gave the row a
-   * version (took effect as written), and no deletion event between changed it, that is, changed
-   * a value or an interval (an outcome other than `sources_changed`; a giver swapped only is not a
-   * change).
+   * version (any operation with an item in effect as written: stricter than 01-objects, which
+   * leaves out one that only closes cells), and no deletion event between changed it, that is,
+   * changed a value, a segment's interval or where the row is there (an outcome other than
+   * `sources_changed`; a giver swapped only is not a change).
    */
   currentUntil(seen: number, at: number): boolean {
     const between = new Set(
@@ -794,29 +804,28 @@ class Replay {
       const event = Number(key.slice(0, key.indexOf("/")));
       if (between.has(event) && blocks.some((b) => b.status === "applied")) return false;
     }
-    return !this.rec.external.some(
-      (e) =>
-        e.op > seen &&
-        e.op < at &&
-        (!isEmpty(e.existence) || [...e.changed.values()].some((c) => !isEmpty(c))),
-    );
+    return !this.rec.external.some((e) => e.op > seen && e.op < at && e.changedRow);
   }
 
   /**
-   * Whether item `x`, numbered after `seen`, is left out of the changes since `seen`: the deletion
-   * event that most recently gave it its status or interval (its latest readable `restated/<k>`,
-   * 09 §5.7: a cancelled deletion's confirmation is not readable) came while `seen` was current.
-   * What that event recorded is then the whole of the change (`externalChanges`).
+   * Whether item `x`, numbered after `seen`, is left out of the changes since `seen` for a write
+   * judged as it enters the log (a later deletion's or cancellation's replay judges it without
+   * this). E is the item's latest readable restatement (09 §5.7 `restated/<k>`; 07-scope-v1 §3.4:
+   * not a cancelled deletion's confirmation, not a block a deletion lists or cleared); when E came
+   * while `seen` was current, what E recorded is the whole of the change (`externalChanges`).
    */
   exemptFrom(x: Item, seen: number, cur: number): boolean {
     const key = etKey(x.event, x.target);
-    const by = this.rec.external
+    const listed = this.rec.listedNow?.() ?? new Set<string>();
+    const by = this.rec.restatements
       .filter(
-        (e) =>
-          e.op > x.op &&
-          e.op <= cur &&
-          e.restated.has(key) &&
-          (e.id === undefined || !this.rec.cancelled.has(e.id)),
+        (r) =>
+          r.key === key &&
+          r.op > x.op &&
+          r.op <= cur &&
+          (r.id === undefined || !this.rec.cancelled.has(r.id)) &&
+          (r.at === undefined ||
+            (!this.rec.removed.has(`${key}#${r.at}`) && !listed.has(`${key}#${r.at}`))),
       )
       .at(-1);
     return by !== undefined && this.currentUntil(seen, by.op);
@@ -851,7 +860,9 @@ class Replay {
         );
       }
     };
-    for (const l of this.changesSince(f, seen, cur, !defaultEnd)) {
+    // The exemption is decided as the write enters the log only (`judged` holds it afterwards).
+    const exempt = !defaultEnd && o !== undefined && !this.rec.judged.has(o.op);
+    for (const l of this.changesSince(f, seen, cur, exempt)) {
       if (!this.isState) {
         note(l.op, [ALL]);
         if (met === undefined) return true;
@@ -2977,6 +2988,11 @@ interface External {
   /** A confirmation's deletion ID; a cancellation has none. */
   readonly id?: string;
   /**
+   * The event changed the row as 01-objects counts a change (an outcome other than
+   * `sources_changed`): a value, a segment's interval, or where the row is there.
+   */
+  readonly changedRow: boolean;
+  /**
    * The (event, target) whose items the event gave another status or interval than they had just
    * before it (09 §5.7 `restated/<k>`), on the log as written.
    */
@@ -3154,7 +3170,13 @@ function externalChange(
     if (JSON.stringify(was.get(key) ?? []) !== JSON.stringify(now.get(key) ?? []))
       restated.add(key);
   }
-  return { op, changed, existence, changedEntity, deps: new Map(), restated };
+  const segs = (ev: Evaluation) =>
+    JSON.stringify([
+      ev.kind === "state" ? ev.gaps : ev.exists,
+      fields.map((f) => (ev.fields[f] ?? []).map((x) => [x.valid, tok(x.value)])),
+    ]);
+  const changedRow = segs(before) !== segs(after);
+  return { op, changed, existence, changedEntity, changedRow, deps: new Map(), restated };
 }
 
 /** The value of `f` on segment `seg` as an evaluation shows it, as a comparable token. */
@@ -3348,6 +3370,23 @@ export function evaluateLog(
   >();
   // Deletions carried out (`execute`): deleted for good, no longer pending or cancellable.
   const executed = new Map<string, readonly SourceKey[]>();
+  rec.listedNow = () => new Set([...pending.values()].flatMap((d) => d.removes?.blocks ?? []));
+  /** The items a deletion event restated: given a block since `lengths`, or changed (`changed`). */
+  const noteRestatements = (
+    op: OpNumber,
+    lengths: ReadonlyMap<string, number>,
+    changed: ReadonlySet<string>,
+    id?: string,
+  ) => {
+    const keys = new Set(changed);
+    for (const [key, hist] of rec.history) {
+      for (let i = lengths.get(key) ?? 0; i < hist.length; i++) {
+        rec.restatements.push({ op, ...(id !== undefined ? { id } : {}), key, at: i });
+        keys.delete(key);
+      }
+    }
+    for (const key of keys) rec.restatements.push({ op, ...(id !== undefined ? { id } : {}), key });
+  };
   const steps: LogStep[] = [];
   // Every deletion confirmed, with the candidates and awaiting items in an item just before it and
   // the operation that cancelled it, if any: whether a write fell while a candidate was taken out
@@ -3411,6 +3450,7 @@ export function evaluateLog(
       const state = r.result();
       const change = externalChange(e.op, prevState, state, fieldIds(r));
       externalDeps(r, change, prevState, state, schema.required);
+      const lengths = new Map([...rec.history].map(([k, h]) => [k, h.length]));
       r.recordLatest(e.id);
       // What its list of positions would remove when carried out, and (09 §5.9 «哪些项要重述»
       // rule 2) the items whose block as last given is among them and still contributions:
@@ -3457,6 +3497,7 @@ export function evaluateLog(
         removes = removedBy(rec, prev, affected, e.id, schema.required);
       }
       rec.external.push({ ...change, id: e.id });
+      noteRestatements(e.op, lengths, change.restated, e.id);
       const d = pending.get(e.id);
       if (d !== undefined) d.removes = removes;
       steps.push({ entry: e, refused: false, state });
@@ -3509,7 +3550,9 @@ export function evaluateLog(
       const change = externalChange(e.op, prevState, state, fieldIds(r));
       externalDeps(r, change, prevState, state, schema.required);
       rec.external.push(change);
+      const lengths = new Map([...rec.history].map(([k, h]) => [k, h.length]));
       r.recordLatest("cancel", e.id);
+      noteRestatements(e.op, lengths, change.restated);
       // Writes whose judgement changed because of the writes kept in effect: this replay
       // against the same replay without them.
       const knockOn: KnockOn[] = [];
