@@ -2279,6 +2279,8 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "verify",
   "export",
   "import",
+  // The web viewer in the browser, with the user session (13-web-viewer/03-local-access).
+  "open",
   "slot templates",
   "deletion cancel",
   "deletion status",
