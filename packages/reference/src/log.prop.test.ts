@@ -23,6 +23,7 @@ import type {
   LogEntry,
   LogEvaluation,
   Op,
+  RevokeOp,
   TableSchema,
   ToParam,
   WriteOp,
@@ -808,6 +809,119 @@ const counts = {
  * Whether the cancellation of deletion `id` in `log` keeps a write in effect or an item superseded
  * (03-deletion «撤回与宽限期»): then it leaves a trace by the spec.
  */
+/**
+ * The conflict units on which the cancellations in `run` after operation `after` keep a write in effect or a candidate
+ * superseded (03-deletion «Cancelling a deletion and the grace period»: that trace is lasting, and
+ * "the result depends only on the deleted set" does not hold there). The kept items' targets
+ * widened to their field groups; a superseded write's every target, as the evaluator keeps it
+ * by write. `"all"` when one of them is existence or a required field: where the row is there
+ * depends on it, and the whole state with it.
+ */
+function keptUnits(schema: TableSchema, run: LogEvaluation, after: number): Set<string> | "all" {
+  const targets = new Set<string>();
+  for (const x of run.steps) {
+    if (x.entry.kind !== "cancel" || x.entry.op <= after) continue;
+    for (const k of x.keptEffective ?? []) targets.add(k.target);
+    for (const e of x.keptSuperseded ?? [])
+      for (const i of x.state.items) if (i.event === e) targets.add(i.target);
+  }
+  const units = new Set<string>();
+  for (const t of targets) {
+    if (t === "existence" || schema.required.includes(t as FieldId)) return "all";
+    for (const f of schema.groups?.find((g) => g.includes(t as FieldId)) ?? [t]) units.add(f);
+  }
+  return units;
+}
+
+/**
+ * A write a cancellation in `log` after operation `after` kept superseded without the cause
+ * 03-deletion «Cancelling a deletion and the grace period» gives it (condition ②): no write or
+ * revoke before that cancellation, made while a confirmed deletion was pending (not yet cancelled
+ * or carried out), that changes what the kept item involves: on existence (a kept revoke's target),
+ * any field's write or any revoke; on a field, a write of it with a value other than the kept
+ * write's, or a revoke. Described for the assertion; undefined when every keep has its
+ * cause. Which writes were kept is the evaluator's record, the claim under test; everything the
+ * cause is read from is the log, and the kept write's targets from the state the cancellation left.
+ *
+ * Known limits, of reading the cause from the log alone: it lets through a keep whose only cause
+ * is a value equal to the kept one after normalization (compared as written), a write or revoke
+ * over an interval disjoint from the kept item's, a write made while only a refused deletion was
+ * confirmed (refused deletions open no window here, but the evaluator's record of one is not read),
+ * a write that was itself a candidate when written (not "an effective change"), and a keep on a
+ * field group (the generated schemas have none). The fixed cases cover the shapes met so far.
+ */
+function keptWithoutCause(
+  log: readonly LogEntry[],
+  run: LogEvaluation,
+  after: number,
+): string | undefined {
+  const windows: { from: number; to: number }[] = [];
+  // A deletion the evaluator refused never was pending: it opens no window.
+  const refused = new Set(run.steps.filter((x) => x.refused).map((x) => x.entry));
+  for (const e of log) {
+    if (e.kind !== "deletion" || refused.has(e)) continue;
+    const end = log.find(
+      (x) => (x.kind === "cancel" || x.kind === "execute") && x.id === e.id && x.op > e.op,
+    );
+    windows.push({ from: e.op, to: end?.op ?? Number.POSITIVE_INFINITY });
+  }
+  const pendingAt = (op: number) => windows.some((w) => w.from < op && op < w.to);
+  for (const step of run.steps) {
+    if (step.entry.kind !== "cancel" || step.entry.op <= after) continue;
+    const at = step.entry.op;
+    for (const event of step.keptSuperseded ?? []) {
+      const kept = log.find(
+        (e): e is WriteOp | RevokeOp =>
+          (e.kind === "write" || e.kind === "revoke") && e.event === event,
+      );
+      if (kept === undefined) return `#${event} kept at ${at}: no write or revoke`;
+      // Its targets as the evaluator holds its items; a revoke's is existence. On existence any
+      // field's write and any revoke change what the item involves; on a field, a write of that
+      // field with another value (a kept revoke has none), or a revoke.
+      // As the cancellation left them: a later deletion of the kept write's source takes its
+      // items out of the final state.
+      const targets = new Set<string>(
+        step.state.items.filter((x) => x.event === event).map((x) => x.target),
+      );
+      if (kept.kind === "revoke") targets.add("existence");
+      const own = (f: string) =>
+        kept.kind === "write"
+          ? (kept.fields as Record<string, { value: string } | undefined>)[f]?.value
+          : undefined;
+      const caused = log.some((y) => {
+        if (y === kept || y.op >= at || !pendingAt(y.op)) return false;
+        if (y.kind === "revoke") return true;
+        if (y.kind !== "write") return false;
+        const written = Object.entries(y.fields) as [string, { value: string }][];
+        if (targets.has("existence")) return written.length > 0;
+        return written.some(([f, v]) => targets.has(f) && v.value !== own(f));
+      });
+      if (!caused)
+        return `#${event} kept superseded at ${at} with no write or revoke changing what it involves while a deletion was pending`;
+    }
+  }
+  return undefined;
+}
+
+/** `stateWithoutIndices` of `ev` without the conflict units `units`: their values, items and records. */
+function stateOutside(ev: Evaluation, units: ReadonlySet<string>): unknown {
+  const st = stateWithoutIndices(ev) as {
+    fields: Record<string, unknown>;
+    items: { target: string }[];
+    reverts: { record: { target: string }[] }[];
+  };
+  if (units.size === 0) return st;
+  return {
+    ...st,
+    fields: Object.fromEntries(Object.entries(st.fields).filter(([f]) => !units.has(f))),
+    items: st.items.filter((x) => !units.has(x.target)),
+    reverts: st.reverts.map((r) => ({
+      ...r,
+      record: r.record.filter((x) => !units.has(x.target)),
+    })),
+  };
+}
+
 function cancelKeeps(schema: TableSchema, log: readonly LogEntry[], id: string): boolean {
   return evaluateLog(schema, log).steps.some(
     (x) =>
@@ -1217,20 +1331,36 @@ describe.each(both)("%s table", (_, schema, state) => {
             if (changes(schema, log, p0 ?? []) && changes(schema, log, p1 ?? [])) hits.hit();
             if (p2 !== undefined) counts.threeDeletions++;
             if (sets.redo) counts.redo++;
-            const [x, ...rest] = d.orders.map((ds) =>
-              stateWithoutIndices(evaluateLog(schema, [...log, ...ds]).final),
-            );
+            // A redo order whose cancellation keeps a write in effect or a candidate superseded
+            // leaves that trace, lasting (03-deletion «Cancelling a deletion and the grace
+            // period»): it is compared outside the kept items' conflict units (every order with
+            // the first, which has no cancellation); where they reach existence, not at all.
+            const after = Math.max(...log.map((o) => o.op));
+            // Each order evaluated once: its keeps, their cause and its state come from that run.
+            const runs = d.orders.map((ds) => {
+              const l = [...log, ...ds];
+              const run = evaluateLog(schema, l);
+              expect(keptWithoutCause(l, run, after)).toBeUndefined();
+              return { ds, final: run.final, units: keptUnits(schema, run, after) };
+            });
+            const compared = runs.filter((r) => r.units !== "all");
+            counts.cancelKeeps += runs.length - compared.length;
+            const first = (runs[0] as (typeof runs)[number]).final;
+            for (const r of compared.slice(1)) {
+              const units = r.units as Set<string>;
+              expect(stateOutside(r.final, units)).toEqual(stateOutside(first, units));
+            }
             if (segmentStats.merged > mergedBefore) merges.hit();
             counts.mergePath += segmentStats.merged - mergedBefore;
-            for (const y of rest) expect(y).toEqual(x);
             // Carrying the deletions out as they come (03-deletion «到期物理删除»: the state
             // does not change; a later deletion's replay reads what is left) gives the same
             // values; indices may differ (09 §5.7: they follow the blocks left readable).
-            for (const ds of d.orders) {
+            for (const { ds, units } of compared) {
               const run = evaluateLog(schema, [...log, ...withExecutions(ds)]);
               if (run.steps.some((st) => st.entry.kind === "execute" && !st.refused))
                 counts.executedOrders++;
-              expect(stateWithoutIndices(run.final)).toEqual(x);
+              const u = units as Set<string>;
+              expect(stateOutside(run.final, u)).toEqual(stateOutside(first, u));
             }
           }),
         ),
@@ -1240,6 +1370,212 @@ describe.each(both)("%s table", (_, schema, state) => {
     hits.check();
     if (state) merges.check();
   });
+
+  it.runIf(state)(
+    "successive deletions: a cancellation keeping a candidate superseded is lasting, so a redo order differs (seed -1984406673)",
+    () => {
+      // #21 (f3 3) is a candidate; deleting S4 (pi_50) removes it, #61 writes f3 a meanwhile, and
+      // pi_50 is cancelled: #21 is a candidate again, pending. Deleting S1 and S5 removes what it
+      // conflicts with, and it takes effect. Deleting them, cancelling that and deleting them again
+      // later is not the same: the cancellation keeps #21's candidate superseded (it is pending
+      // without the deletion, and #61 changed f3 while a pending deletion had removed it), and that
+      // is lasting (03-deletion «Cancelling a deletion and the grace period»): "the result depends
+      // only on the deleted set" holds only when cancelling left nothing kept.
+      const w = (
+        op: number,
+        seen: number,
+        fields: WriteOp["fields"],
+        from: string,
+        to: ToParam,
+        ack = false,
+      ): WriteOp => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen,
+        valid: { from: { mode: "given", value: from as BizPoint }, to },
+        fields,
+        ...(ack ? { acknowledge: ["overwrite"] as const } : {}),
+      });
+      const day = (d: string) => ({ mode: "given" as const, value: d as BizPoint });
+      const log: LogEntry[] = [
+        w(10, 0, { f2: { value: "1", sources: ["S1"] } }, "2026-10-01", { mode: "open" }, true),
+        w(
+          20,
+          0,
+          { f3: { value: "3", sources: ["S4"], explicit: true } },
+          "2026-11-03",
+          day("2026-11-07"),
+        ),
+        w(30, 0, { f3: { value: "2", sources: ["S1"] } }, "2026-11-01", day("2026-11-05")),
+        { kind: "deletion", op: 50, id: "pi_50", sources: ["S4"] },
+        w(
+          60,
+          40,
+          {
+            f2: { value: "2", sources: ["S1"], explicit: true },
+            f3: { value: "a", sources: ["S1"] },
+          },
+          "2026-11-03",
+          { mode: "next_change" },
+          true,
+        ),
+        w(
+          80,
+          70,
+          { f3: { value: "3", sources: ["S5"], explicit: true } },
+          "2026-11-01",
+          { mode: "next_change" },
+          true,
+        ),
+        { kind: "cancel", op: 90, id: "pi_50" },
+      ];
+      const of21 = (entries: LogEntry[]) => {
+        const run = evaluateLog(schema, [...log, ...entries]);
+        return {
+          kept: run.steps.flatMap((x) => x.keptSuperseded ?? []),
+          item: run.final.items
+            .filter((x) => x.event === 21)
+            .map((x) => `${x.status}${x.closed ? " closed" : ""}`),
+        };
+      };
+      expect(of21([])).toEqual({ kept: [], item: ["candidate"] });
+      expect(
+        of21([
+          { kind: "deletion", op: 91, id: "pi_0", sources: ["S1", "S5"] },
+          { kind: "deletion", op: 92, id: "pi_1", sources: ["S3"] },
+        ]),
+      ).toEqual({ kept: [], item: ["applied"] });
+      const redo: LogEntry[] = [
+        { kind: "deletion", op: 91, id: "pi_r0", sources: ["S1", "S5"] },
+        { kind: "cancel", op: 92, id: "pi_r0" },
+        { kind: "deletion", op: 93, id: "pi_1", sources: ["S3"] },
+        { kind: "deletion", op: 94, id: "pi_0", sources: ["S1", "S5"] },
+      ];
+      expect(of21(redo)).toEqual({ kept: [21], item: ["candidate closed"] });
+      // The property's comparison on it: the redo order keeps #21's candidate on f3, with its cause
+      // (#61 writes f3 another value while pi_50 is pending), and agrees with deleting once
+      // outside f3.
+      const once: LogEntry[] = [
+        { kind: "deletion", op: 91, id: "pi_0", sources: ["S1", "S5"] },
+        { kind: "deletion", op: 92, id: "pi_1", sources: ["S3"] },
+      ];
+      const kept = (l: LogEntry[]) => {
+        const run = evaluateLog(schema, l);
+        return { units: keptUnits(schema, run, 90), cause: keptWithoutCause(l, run, 90) };
+      };
+      expect(kept([...log, ...redo])).toEqual({ units: new Set(["f3"]), cause: undefined });
+      const final = (l: LogEntry[]) => evaluateLog(schema, l).final;
+      const f3 = new Set(["f3"]);
+      expect(stateOutside(final([...log, ...redo]), f3)).toEqual(
+        stateOutside(final([...log, ...once]), f3),
+      );
+      // Without #61, nothing changes f3 to another value while a deletion is pending (#81 writes the
+      // candidate's own 3): the cancellation keeps nothing, and the two orders agree in full.
+      const without61 = log.filter((e) => e.op !== 60);
+      expect(kept([...without61, ...redo])).toEqual({ units: new Set(), cause: undefined });
+      expect(stateWithoutIndices(final([...without61, ...redo]))).toEqual(
+        stateWithoutIndices(final([...without61, ...once])),
+      );
+    },
+  );
+
+  it.runIf(state)(
+    "a cancellation keeping a stale revoke's candidate on existence superseded: its cause is a write of another field (03-deletion, condition ②)",
+    () => {
+      // #31 revokes 11-05..11-10 with an old version: a candidate on existence. pi_50 deletes the
+      // revoke's evidence and takes it out; #61 writes f3 meanwhile; cancelling pi_50 keeps #31
+      // superseded, as it involves existence and #61 changed the entity. The keep has its cause.
+      const day = (d: string) => ({ mode: "given" as const, value: `2026-${d}` as BizPoint });
+      const log: LogEntry[] = [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          valid: { from: day("10-01"), to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S1"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 20,
+          event: 21,
+          seen: 10,
+          valid: { from: day("11-01"), to: day("11-20") },
+          fields: { f2: { value: "2", sources: ["S2"] } },
+        },
+        {
+          kind: "revoke",
+          op: 30,
+          event: 31,
+          seen: 10,
+          valid: { from: day("11-05"), to: day("11-10") },
+          validSources: ["S4"],
+        },
+        { kind: "deletion", op: 50, id: "pi_50", sources: ["S4"] },
+        {
+          kind: "write",
+          op: 60,
+          event: 61,
+          seen: 50,
+          valid: { from: day("11-01"), to: { mode: "open" } },
+          fields: { f3: { value: "a", sources: ["S6"] } },
+        },
+        { kind: "cancel", op: 90, id: "pi_50" },
+      ];
+      const run = evaluateLog(schema, log);
+      expect(run.steps.at(-1)?.keptSuperseded).toEqual([31]);
+      expect(keptWithoutCause(log, run, 40)).toBeUndefined();
+      // Without #61 there is no cause; the evaluator keeps nothing then.
+      const without = log.filter((e) => e.op !== 60);
+      const r2 = evaluateLog(schema, without);
+      expect(r2.steps.at(-1)?.keptSuperseded ?? []).toEqual([]);
+      expect(keptWithoutCause(without, r2, 40)).toBeUndefined();
+    },
+  );
+
+  it.runIf(state)(
+    "a keep's cause read at the cancellation: the kept write's source deleted again afterwards, carried out or not",
+    () => {
+      // #31 (f2 3, seen 10) is a candidate; deleting S4 takes it out; #51 writes f2 5 meanwhile;
+      // the cancellation keeps #31 superseded. Deleting S4 again afterwards takes #31's items out
+      // of the final state: its targets are read as the cancellation left them.
+      const day = (d: string) => ({ mode: "given" as const, value: `2026-${d}` as BizPoint });
+      const w = (op: number, seen: number, value: string, src: string, ack = false): WriteOp => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen,
+        valid: { from: day("10-01"), to: { mode: "open" } },
+        fields: { f2: { value, sources: [src] } },
+        ...(ack ? { acknowledge: ["overwrite"] as const } : {}),
+      });
+      const log: LogEntry[] = [
+        w(10, 0, "1", "S1", true),
+        w(20, 10, "2", "S2", true),
+        w(30, 10, "3", "S4"),
+        { kind: "deletion", op: 40, id: "pi_40", sources: ["S4"] },
+        w(50, 40, "5", "S5"),
+        { kind: "cancel", op: 60, id: "pi_40" },
+      ];
+      const kept = evaluateLog(schema, log).steps.at(-1)?.keptSuperseded;
+      expect(kept).toEqual([31]);
+      for (const after of [
+        [{ kind: "deletion", op: 90, id: "pi_90", sources: ["S4"] }],
+        [
+          { kind: "deletion", op: 90, id: "pi_90", sources: ["S4"] },
+          { kind: "execute", op: 91, id: "pi_90" },
+        ],
+      ] as LogEntry[][]) {
+        const l = [...log, ...after];
+        const run = evaluateLog(schema, l);
+        expect(keptWithoutCause(l, run, 30)).toBeUndefined();
+        // f2 is the required field: where the row is there depends on it, so the whole state.
+        expect(keptUnits(schema, run, 30)).toBe("all");
+      }
+    },
+  );
 
   it("successive deletions, carried out or not: an earlier write judged on a record resting on a deleted contribution (seed -516159584)", () => {
     // #71 (f2 1, f3 b) is a candidate on f3 when written, judged again in every replay. An
@@ -1364,12 +1700,27 @@ describe.each(both)("%s table", (_, schema, state) => {
                 e.kind === "write" || e.kind === "revoke" ? { ...e, seen: e.op - 1 } : e,
               );
             if (tail.some((e) => e.kind === "undo" || e.kind === "resolve")) counts.furtherOps++;
-            const [x, ...rest] = orders.map((ds) =>
-              stateWithoutIndices(evaluateLog(schema, [...log, ...ds, ...tail]).final),
-            );
+            // As in the property above: a redo order whose cancellation keeps something is
+            // compared outside the kept items' conflict units, or not at all.
+            const runs = orders.map((ds) => {
+              const l = [...log, ...ds, ...tail];
+              const run = evaluateLog(schema, l);
+              expect(keptWithoutCause(l, run, last)).toBeUndefined();
+              return { final: run.final, units: keptUnits(schema, run, last) };
+            });
             if (segmentStats.merged > mergedBefore) merges.hit();
             counts.mergePath += segmentStats.merged - mergedBefore;
-            for (const y of rest) expect(y).toEqual(x);
+            const [x, ...rest] = runs;
+            for (const y of rest) {
+              if (y.units === "all") {
+                counts.cancelKeeps++;
+                continue;
+              }
+              const units = y.units;
+              expect(stateOutside(y.final, units)).toEqual(
+                stateOutside((x as typeof y).final, units),
+              );
+            }
           }),
         ),
       ),
