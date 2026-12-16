@@ -1154,6 +1154,12 @@ describe("a corroboration a deletion made give the value, a write that missed th
     T,
   );
 
+  // The exemption holds only as a write enters the log; a later deletion's replay judges it again
+  // without it. The history that shows it in the reference evaluator (version-current.test.ts, I4
+  // with the write sent before D2) cannot be built here: an operation after D1 on the entity has
+  // the row read as the log last gave it, and 07-scope-v1 §3.4 case (2) refuses that write before
+  // this rule is reached. No sample here pins the restriction; the reference's does.
+
   // History two: B gave the entity a version between A's and the deletion (2 from 11-01, S3), C
   // corroborates it (S4); deleting S3 makes C give the 2. A's version was old before the deletion:
   // C counts at its own number, and a write with A's version over 11-01..11-03 is a candidate.
