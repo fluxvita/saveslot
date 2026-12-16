@@ -123,5 +123,8 @@ function base64Run(text: string): boolean {
 /** Whether `text` holds a file encoded as base64, by criterion A or B. */
 export function binaryPayload(text: string): boolean {
   if (text.length < DATA_URI_BASE64_CHARS) return false;
-  return dataUri(text) || (text.length >= BASE64_RUN_CHARS && base64Run(text));
+  // `data:` and `;base64,` in any case (RFC 2397): looked for in a copy with the ASCII letters in
+  // lower case, which keeps every position (and base64 counts the same in either case).
+  const lower = text.replace(/[A-Z]+/g, (s) => s.toLowerCase());
+  return dataUri(lower) || (text.length >= BASE64_RUN_CHARS && base64Run(text));
 }

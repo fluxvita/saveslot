@@ -21,6 +21,8 @@ const wrap = (s: string, width: number) =>
 describe("refused: a file encoded as base64", () => {
   it.each<[string, string]>([
     ["a data URI with 4,096 base64 characters", `data:image/png;base64,${b64(3072)}`],
+    ["a data URI in upper case (RFC 2397: either case)", `DATA:IMAGE/PNG;BASE64,${b64(3072)}`],
+    ["a data URI in mixed case", `Data:image/png;Base64,${b64(3072)}`],
     [
       "a data URI inside a sentence",
       `The receipt: data:application/pdf;name=r.pdf;base64,${b64(6000)} as sent.`,
@@ -66,6 +68,7 @@ describe("linear in the length of the text", () => {
   const MiB = 1 << 20;
   it.each<[string, string]>([
     ["data:a/b; repeated", "data:a/b;".repeat(Math.ceil(MiB / 9))],
+    ["DATA:A/B; repeated", "DATA:A/B;".repeat(Math.ceil(MiB / 9))],
     [";base64, repeated", ";base64,".repeat(MiB / 8)],
     ["data:a/b;base64, repeated", "data:a/b;base64,".repeat(MiB / 16)],
     ["lines of 63", `${"A".repeat(63)}\n`.repeat(MiB / 64)],
