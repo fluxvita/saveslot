@@ -66,7 +66,17 @@ export interface ItemsGiven {
  *   when written gets no `returned`.
  */
 export type PendingFate =
-  | { readonly kind: "removed" | "now_effective" | "closed_by_revert"; readonly item: string }
+  | { readonly kind: "removed" | "closed_by_revert"; readonly item: string }
+  | {
+      readonly kind: "now_effective";
+      readonly item: string;
+      /**
+       * Its item was closed before, superseded for another reason than a deletion (a later write
+       * that read it, `overwritten`; `nothing_to_revert`): no person's decision on it, so the replay
+       * judges it again and it may take effect; the item stays superseded.
+       */
+      readonly closedAlready?: true;
+    }
   | { readonly kind: "restored"; readonly item: string; readonly restores: string }
   | { readonly kind: "rejoined"; readonly item: string; readonly into: string }
   | {
@@ -261,7 +271,18 @@ export function itemsResult(
       continue;
     }
     if (a === undefined && !partBack) {
-      if (!member) continue;
+      if (!member) {
+        // Pending before by the records, its item closed for another reason than a deletion: in
+        // effect after, it is listed as put in effect (03-deletion «Deviation 1: human decisions are carried out as recorded.»:
+        // only a person's decision is kept as recorded); the item is not reopened or changed.
+        const inEffect = itemsOf(after, ev, target).some(
+          (x) =>
+            (x.status === "applied" || x.status === "corroborated") && !revertedWhole(after, x),
+        );
+        if (b !== undefined && closedBy(cur) === "closed_with_supersession" && inEffect)
+          fates.set(key, { kind: "now_effective", item: id, closedAlready: true });
+        continue;
+      }
       const mine = itemsOf(after, ev, target);
       const kind =
         mine.length === 0

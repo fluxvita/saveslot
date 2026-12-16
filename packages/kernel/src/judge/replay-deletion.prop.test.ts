@@ -1196,6 +1196,12 @@ function itemsHold(
       const a = pendingIn(after, rec.event, x.target);
       const cur = given.items.get(given.of.get(key) ?? "");
       const open = cur?.standing.kind === "open";
+      // Closed before for another reason than a deletion (a later write that read it): no
+      // person's decision, so it may be put in effect, listed with its item closed already.
+      const closedOther =
+        cur?.standing.kind === "superseded" &&
+        cur.standing.reason !== "deleted" &&
+        cur.standing.reason !== "deletion_cancelled";
       const f = r.fates.get(key);
       // Leaving an open item: only from one it was pending in; into an item: only when pending
       // after; with no fate and pending after in an open item, it was pending in it before.
@@ -1205,8 +1211,19 @@ function itemsHold(
           ? ["succeeded", "restored", "rejoined", "none", ...returned]
           : b !== undefined && open
             ? ["removed", "now_effective", "closed_by_revert", ...returned]
-            : ["none", ...returned];
+            : b !== undefined && closedOther
+              ? ["now_effective", "none", ...returned]
+              : ["none", ...returned];
       const fate = f?.kind ?? "none";
+      // Put in effect from an item closed before: said so, and only then.
+      if (fate === "now_effective")
+        expect({
+          key,
+          closedAlready: f?.kind === "now_effective" && f.closedAlready === true,
+        }).toEqual({
+          key,
+          closedAlready: !open,
+        });
       expect({ key, fate, ok: kinds.includes(fate) }).toEqual({ key, fate, ok: true });
       if (a !== undefined && fate === "none" && open)
         expect({ key, pendingBefore: b !== undefined }).toEqual({ key, pendingBefore: true });

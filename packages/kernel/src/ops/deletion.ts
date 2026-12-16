@@ -375,7 +375,7 @@ function previewOf(
         target,
         ...valuesOf(event, ["applied", "corroborated"]),
         item: fate.item,
-        item_becomes: gone.has(fate.item) ? "superseded" : "open",
+        item_becomes: gone.has(fate.item) || fate.closedAlready === true ? "superseded" : "open",
       });
     }
     for (const o of out.opened) {
@@ -780,6 +780,7 @@ async function replayedItems(
       .map(([, b]) => (b as { event: number }).event),
   );
   let effective = 0;
+  let closedAlready = false;
   for (const item of new Set(touched)) {
     const given = await tx.query<{ body: string; path: string }>(
       `SELECT c.body, c.path FROM log_events e
@@ -798,10 +799,69 @@ async function replayedItems(
     );
     for (const m of members) if (m !== undefined && nowIn.has(m)) effective++;
   }
+  // A member of an item closed before this deletion for another reason than a deletion (a later
+  // write that read it, `overwritten`; `nothing_to_revert`), restated in effect here and not in
+  // effect before by its latest restatement (or its own record, a candidate or awaiting): put in
+  // effect, its item closed already (judge/fates.ts `closedAlready`). Counted the same way.
+  const inEffect = [...nowIn];
+  if (inEffect.length > 0) {
+    const of = await tx.query<{ item: string; path: string; body: string }>(
+      `SELECT (t.body::jsonb ->> 'item') AS item, c.path, c.body FROM log_events e
+       JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+       JOIN log_content c ON c.seq = e.seq AND c.body IS NOT NULL
+         AND (c.path LIKE 'candidates/%' OR (e.type = 'item.created' AND c.path = 'target'))
+       WHERE e.type IN ('item.created', 'item.merged') AND e.seq < $1`,
+      [seq],
+    );
+    const byItem = new Map<string, Set<number>>();
+    for (const x of of.rows) {
+      const b = JSON.parse(x.body) as { event?: number; type?: string; origin_event?: number };
+      const m =
+        x.path === "target"
+          ? b.type === "awaiting_confirmation"
+            ? b.origin_event
+            : undefined
+          : b.event;
+      if (m === undefined || !nowIn.has(m) || touched.includes(x.item)) continue;
+      byItem.set(x.item, (byItem.get(x.item) ?? new Set()).add(m));
+    }
+    if (byItem.size > 0) {
+      const closed = await tx.query<{ item: string }>(
+        `SELECT DISTINCT (t.body::jsonb ->> 'item') AS item FROM log_events e
+         JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+         WHERE e.type = 'item.superseded' AND e.seq < $1
+           AND (t.body::jsonb ->> 'item') = ANY($2)
+           AND coalesce(t.body::jsonb ->> 'reason', '') NOT IN ('deleted', 'deletion_cancelled')`,
+        [seq, [...byItem.keys()]] as never,
+      );
+      const restated = await tx.query<{ seq: string; body: string }>(
+        `SELECT seq, body FROM log_content
+         WHERE path LIKE 'restated/%' AND body IS NOT NULL AND seq < $1
+           AND (body::jsonb ->> 'event')::bigint = ANY($2)`,
+        [seq, inEffect] as never,
+      );
+      // By event, at its latest restatement: whether any of it was in effect.
+      const latest = new Map<number, { seq: number; effective: boolean }>();
+      for (const x of restated.rows) {
+        const b = JSON.parse(x.body) as { event: number; status?: string };
+        const at = Number(x.seq);
+        const was = latest.get(b.event);
+        const eff = b.status === "applied" || b.status === "corroborated";
+        if (was === undefined || at > was.seq) latest.set(b.event, { seq: at, effective: eff });
+        else if (at === was.seq && eff) was.effective = true;
+      }
+      for (const { item } of closed.rows)
+        for (const m of byItem.get(item) ?? [])
+          if (latest.get(m)?.effective !== true) {
+            effective++;
+            closedAlready = true;
+          }
+    }
+  }
   return {
     superseded,
     now_awaiting: nowAwaiting,
-    now_effective_known: touched.length === 0,
+    now_effective_known: touched.length === 0 && !closedAlready,
     now_effective_total: effective,
   };
 }
