@@ -1037,6 +1037,12 @@ describe("skill_read over MCP and skills over HTTP: the official skills of this 
       const r = await c.callTool({ name: "skill_read", arguments: { id: "no-such-skill" } });
       expect(r.isError).toBe(true);
       expect(textOnly(r)).toContain("not_found");
+      // Its next step is the list, not record_read (05 §7 `not_found`).
+      expect(textOnly(r)).toContain("See the skills there are with skill_read, without id.");
+      // task as every operation takes it (04-contract «Tasks, paging and accompanying information»).
+      const empty = await c.callTool({ name: "skill_read", arguments: { task: "" } });
+      expect(empty.isError).toBe(true);
+      expect(textOnly(empty)).toContain("task");
       // It reads no data of the tenant: nothing in the read_log.
       expect(await reads()).toBe(before);
       await c.close();
@@ -1078,6 +1084,16 @@ describe("skill_read over MCP and skills over HTTP: the official skills of this 
       expect(asked.status).toBe(400);
       expect(JSON.parse(asked.body)).toMatchObject({
         error: { code: "invalid_argument", param: "id" },
+      });
+      // A file without an id: missing, at id, as the contract has it.
+      const fileOnly = await httpRequest(s.home, {
+        method: "GET",
+        path: "/v1/skills?file=SKILL.md",
+        token: s.session,
+      });
+      expect(fileOnly.status).toBe(400);
+      expect(JSON.parse(fileOnly.body)).toMatchObject({
+        error: { code: "invalid_argument", reason: "missing", param: "id" },
       });
     },
     T,

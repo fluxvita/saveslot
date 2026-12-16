@@ -67,6 +67,9 @@ interface Shape {
   readonly rateLimit?: ServerConfig["rateLimit"];
 }
 
+/** The official skill the servers here hide (06-cli §4.1 SAVESLOT_HIDDEN_SKILLS). */
+const HIDDEN_SKILL = "baby-care";
+
 const SHAPES: readonly Shape[] = [
   { name: "self-hosted", accounts: "local" },
   // Generous: the suite's calls stay under it; that requests pass the limiter is what is tested.
@@ -177,6 +180,8 @@ function serverFixture(shape: Shape) {
       shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
       tenants: { maxOpen: 50, idleSeconds: 300 },
       ...(shape.rateLimit !== undefined ? { rateLimit: shape.rateLimit } : {}),
+      // A deployment that hides an official skill (SAVESLOT_HIDDEN_SKILLS); the suite reads none.
+      hiddenSkills: new Set([HIDDEN_SKILL]),
     };
     if (shape.accounts === "external") {
       const keysFile = join(keys, "platform-keys.json");
@@ -277,6 +282,33 @@ for (const shape of SHAPES) {
         });
         // Still there for its own tenant.
         expect(JSON.stringify(result(await http(b.session, "catalog", {})))).toContain(slotId);
+      },
+      T,
+    );
+
+    it(
+      "a skill the deployment hides: not listed, and read by id or with a file as one that does not exist",
+      async () => {
+        const u = await s.user();
+        const list = result(await http(u.session, "skills", {})) as {
+          skills: { id: string }[];
+        };
+        const ids = list.skills.map((x) => x.id);
+        expect(ids.length).toBeGreaterThan(0);
+        expect(ids).not.toContain(HIDDEN_SKILL);
+        const none = await http(u.session, "skills", { id: "no-such-skill" });
+        expect(none).toEqual({
+          error: expect.objectContaining({ code: "not_found", reason: "skill" }),
+        });
+        expect(await http(u.session, "skills", { id: HIDDEN_SKILL })).toEqual(none);
+        expect(await http(u.session, "skills", { id: HIDDEN_SKILL, file: "SKILL.md" })).toEqual(
+          none,
+        );
+        // Another is read as usual.
+        expect(result(await http(u.session, "skills", { id: ids[0] }))).toMatchObject({
+          id: ids[0],
+          file: "SKILL.md",
+        });
       },
       T,
     );

@@ -2834,12 +2834,11 @@ function skills(r: R): Line[] {
     const list = arr(r["skills"]).map(obj);
     return [
       ...(list.length === 0 ? [t`No skills.`] : []),
-      ...list.map((x): Line => {
+      // Each skill whole, a description of several lines too.
+      ...list.flatMap((x): Line[] => {
         const k = str(x["id"]) ?? "";
         const d = str(x["description"]) ?? "";
-        return shipped(k)?.description === d
-          ? (released(`${k}: ${d}`)[0] ?? [])
-          : [untrusted(`${k}: ${d}`)];
+        return shipped(k)?.description === d ? released(`${k}: ${d}`) : [[untrusted(`${k}: ${d}`)]];
       }),
       t`If none fits, draft the slot with slot_create as usual.`,
     ];
@@ -3835,6 +3834,12 @@ function ownNext(error: R): Part[] | undefined {
   }
   if (c === "sql_rejected" && error["use"] === "history") {
     return t`record_sql reads the record as it is now (at a business time with at); for what was recorded before, use history_as_of.`;
+  }
+  // An official skill, or a file of one, that is not there (05 §7 `not_found`): the list has them.
+  if (c === "not_found" && (reason === "skill" || reason === "skill_file")) {
+    return reason === "skill"
+      ? t`See the skills there are with skill_read, without id.`
+      : t`The guide names its files; skill_read with its id gives them.`;
   }
   if (c === "revoked" && int(error["revoked_by"]) !== undefined) {
     return t`It was revoked at ${op(error["revoked_by"])}; to restore it, use record_undo, undo: ${count(error["revoked_by"])}.`;

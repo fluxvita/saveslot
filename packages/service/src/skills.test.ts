@@ -3,7 +3,7 @@
 
 import { officialCatalog, skillFiles } from "@fluxvita/saveslot-skills";
 import { describe, expect, it } from "vitest";
-import { skills } from "./skills.ts";
+import { readSkillsWith, skills } from "./skills.ts";
 
 const ids = officialCatalog().skills.map((s) => s.id);
 const refused = (params: unknown, hidden?: ReadonlySet<string>) => {
@@ -82,5 +82,33 @@ describe("skills (04-contract «skills»)", () => {
     expect(r.skills.map((s) => s.id)).toContain(kept);
     expect(refused({ id: gone }, hidden)).toEqual(refused({ id: "no-such-skill" }, hidden));
     expect(skills({ id: kept }, hidden)).toMatchObject({ id: kept });
+  });
+});
+
+describe("skills: its task, and a package the check refuses", () => {
+  it("takes task as every operation does: empty, too long or with a control character is refused", () => {
+    for (const task of ["", "x".repeat(5000), "a\u0007b", 3]) {
+      expect(refused({ task }), JSON.stringify(task)).toMatchObject({
+        code: "invalid_argument",
+        reason: "malformed",
+        param: "task",
+      });
+    }
+  });
+
+  it("reads a refused package once: every later call fails the same way, not reading it again", () => {
+    let reads = 0;
+    const broken = new Error("the skills package's check refused it");
+    readSkillsWith(() => {
+      reads++;
+      throw broken;
+    });
+    try {
+      for (let i = 0; i < 3; i++) expect(() => skills({})).toThrow(broken);
+      expect(reads).toBe(1);
+    } finally {
+      readSkillsWith();
+    }
+    expect((skills({}) as { skills: unknown[] }).skills.length).toBeGreaterThan(0);
   });
 });

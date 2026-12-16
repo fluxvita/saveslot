@@ -5,6 +5,7 @@
 // whatever its range, and nothing in the read_log. A deployment may hide skills by id: a hidden
 // one is not listed, and reading it is `not_found`, as for one that does not exist.
 
+import { taskOf } from "@fluxvita/saveslot-kernel";
 import { officialCatalog, officialPackages } from "@fluxvita/saveslot-skills";
 import { ContractError } from "./contract-error.ts";
 
@@ -15,21 +16,44 @@ export interface ReleasedSkill {
 }
 type Skill = ReleasedSkill;
 
-let loaded: ReadonlyMap<string, Skill> | undefined;
+let loaded: ReadonlyMap<string, Skill> | { readonly failed: unknown } | undefined;
 
 /** The skills of the package, read once: they do not change while the service runs. */
-function all(): ReadonlyMap<string, Skill> {
-  if (loaded !== undefined) return loaded;
+/** The skills as the package has them, each with when to use it and its files by path. */
+function fromPackage(): ReadonlyMap<string, Skill> {
   const files = new Map(
     officialPackages().map((p) => [p.id, new Map(p.files.map((f) => [f.path, f.content]))]),
   );
-  loaded = new Map(
+  return new Map(
     officialCatalog().skills.map((s) => [
       s.id,
       { description: s.description, files: files.get(s.id) ?? new Map<string, string>() },
     ]),
   );
-  return loaded;
+}
+
+let load: () => ReadonlyMap<string, Skill> = fromPackage;
+
+/**
+ * The skills, read once. A package the check refuses fails the same way on every later call,
+ * with the same error, and is not read again.
+ */
+function all(): ReadonlyMap<string, Skill> {
+  if (loaded === undefined) {
+    try {
+      loaded = load();
+    } catch (e) {
+      loaded = { failed: e };
+    }
+  }
+  if ("failed" in loaded) throw loaded.failed;
+  return loaded as ReadonlyMap<string, Skill>;
+}
+
+/** For a test: read the skills with `from` (the package's by default) on the next call. */
+export function readSkillsWith(from: () => ReadonlyMap<string, ReleasedSkill> = fromPackage): void {
+  load = from;
+  loaded = undefined;
 }
 
 /**
@@ -76,6 +100,8 @@ export function skills(
   for (const k of Object.keys(p))
     if (!PARAMS.has(k))
       throw new ContractError("invalid_argument", "malformed", { reason: "malformed", param: k });
+  // As every operation's (04-contract «Tasks, paging and accompanying information»): the kernel's rules for it.
+  taskOf(p, null);
   const id = text(p, "id");
   const file = text(p, "file");
   const shown = [...all()].filter(([k]) => !hidden.has(k)).sort(([a], [b]) => (a < b ? -1 : 1));

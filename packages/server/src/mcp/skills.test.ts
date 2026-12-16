@@ -3,9 +3,9 @@
 // written as saveslot's own, outside the boundary; anything else is untrusted. Every official
 // file fits the result budget.
 
-import { releasedSkills } from "@fluxvita/saveslot-service";
+import { readSkillsWith, releasedSkills } from "@fluxvita/saveslot-service";
 import { describe, expect, it } from "vitest";
-import { renderResult } from "./render.ts";
+import { renderError, renderResult } from "./render.ts";
 import { BUDGET } from "./result-budget.ts";
 import { UNTRUSTED_NOTICE } from "./texts.ts";
 
@@ -109,5 +109,40 @@ describe("skill_read's text", () => {
         expect(Buffer.byteLength(text), `${s.id}/${f.path}`).toBeLessThanOrEqual(BUDGET);
       }
     }
+  });
+});
+
+describe("skill_read's text: a description of several lines, and what not found points to", () => {
+  it("writes a released description of several lines whole", () => {
+    readSkillsWith(
+      () =>
+        new Map([
+          ["two-lines", { description: "Records one thing.\nUse when asked.", files: new Map() }],
+        ]),
+    );
+    try {
+      const text = renderResult("skill_read", {
+        skills: [{ id: "two-lines", description: "Records one thing.\nUse when asked." }],
+      });
+      expect(text.split("\n")).toEqual([
+        "two-lines: Records one thing.",
+        "Use when asked.",
+        NONE_FITS,
+      ]);
+    } finally {
+      readSkillsWith();
+    }
+  });
+
+  it("a skill not found points to the list; a file not found to the guide", () => {
+    expect(renderError({ code: "not_found", reason: "skill", param: "id" })).toContain(
+      "See the skills there are with skill_read, without id.",
+    );
+    expect(renderError({ code: "not_found", reason: "skill_file", param: "file" })).toContain(
+      "The guide names its files; skill_read with its id gives them.",
+    );
+    expect(renderError({ code: "not_found", reason: "row", param: "row" })).toContain(
+      "record_read",
+    );
   });
 });

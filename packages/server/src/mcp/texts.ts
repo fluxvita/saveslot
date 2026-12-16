@@ -102,7 +102,7 @@ export interface ToolTexts {
 // --- parameters shared by several tools (05-surfaces «Parameter descriptions») ---------------------
 
 /** `task`, on every tool that takes it: a privacy rule, so it is said on each. */
-export const TASK: Text = ["Task label, one per task; never user words or data."];
+export const TASK: Text = ["Task label for all its calls; never user words or data."];
 
 export const CURSOR: Text = ["`next_cursor` as given, same request."];
 
