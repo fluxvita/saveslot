@@ -102,13 +102,9 @@ import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-s
 import { seenAsVersions } from "./testing/version.fixture.ts";
 
 // A hung run fails rather than stalls: each property has a time limit, and the test a little more.
-// The limit is not what the property checks: it still has to finish and pass all its runs. The
-// state table's property, 60 runs at the fixed seed, took 239-274 s in CI, then 462 s on a slower
-// runner once each sample compared its rows as given with the stored state (84% of a 550 s limit),
-// and was cut at 550 s after 57 runs on a slower one still. Until that comparison is made cheaper,
-// the limit is 900 s and the test's 960 s; then they go back to 550 s and 600 s.
-vi.setConfig({ testTimeout: 960_000 });
-fc.configureGlobal({ interruptAfterTimeLimit: 900_000, markInterruptAsFailure: true });
+// The limit is not what the property checks: it still has to finish and pass all its runs.
+vi.setConfig({ testTimeout: 600_000 });
+fc.configureGlobal({ interruptAfterTimeLimit: 550_000, markInterruptAsFailure: true });
 
 const RUNS = propRuns(60);
 // A fixed seed by default, so that a run says the same as the last one; the soak runs
