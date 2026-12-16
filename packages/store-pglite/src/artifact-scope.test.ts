@@ -24,14 +24,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
 const T = 120_000;
-/** Every scope the event format knows, `saveslot.artifact` included. */
-const ALL_SCOPES = [
-  "saveslot.read",
-  "saveslot.write",
-  "saveslot.schema",
-  "saveslot.delete",
-  "saveslot.artifact",
-] as const;
 const TENANT = `tn_${"9".repeat(26)}`;
 const USER = `u_${"7".repeat(26)}`;
 
@@ -116,20 +108,23 @@ beforeAll(async () => {
 
 describe("a connection with saveslot.artifact", () => {
   it(
-    "is not issued in this version: refused as an unknown scope, and nothing is written",
+    "is issued in this version (ISSUABLE_SCOPES is every scope): registered at v = 2, the export at event format 3",
     async () => {
       const { s } = await made();
       try {
-        const before = await principalEvents(s);
-        await expect(
-          issueConnection(s, ctx(), {
-            name: "laptop",
-            scopes: ["saveslot.read", "saveslot.artifact"],
-            via: "token",
-          }),
-        ).rejects.toMatchObject({ code: "invalid_argument", detail: { param: "scopes" } });
-        expect(await principalEvents(s)).toEqual(before);
-        expect(await exportedFormat(s)).toBeLessThan(3);
+        const before = await exportedFormat(s);
+        await issueConnection(s, ctx(), {
+          name: "laptop",
+          scopes: ["saveslot.read", "saveslot.artifact"],
+          via: "token",
+        });
+        expect((await principalEvents(s)).at(-1)).toEqual({
+          type: "principal.registered",
+          v: 2,
+          scopes: ["saveslot.read", "saveslot.artifact"],
+        });
+        expect(before).toBeLessThan(3);
+        expect(await exportedFormat(s)).toBe(3);
       } finally {
         await s.close();
       }
@@ -143,13 +138,11 @@ describe("a connection with saveslot.artifact", () => {
       const { s, slot } = await made();
       try {
         const before = await exportedFormat(s);
-        // Issued as a later version will issue it: this one does not (`ISSUABLE_SCOPES`).
-        const c = await issueConnection(
-          s,
-          ctx(),
-          { name: "laptop", scopes: ["saveslot.artifact", "saveslot.read"], via: "token" },
-          { issuable: ALL_SCOPES },
-        );
+        const c = await issueConnection(s, ctx(), {
+          name: "laptop",
+          scopes: ["saveslot.artifact", "saveslot.read"],
+          via: "token",
+        });
         await changeConnectionSlots(s, scratchAnchorStore(), ctx(), {
           id: c.id,
           slots: [slot as never],
