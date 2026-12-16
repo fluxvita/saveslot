@@ -2388,12 +2388,15 @@ async function skillInstallCommand(
   const plan = (await planFinish(host, env, o.home, [], source, { file: false })) as FinishPlan;
   const s = plan.skill as InstallPlan;
   if (s.kind === "refused")
-    return {
-      json: { host, dir, installed: false, why: s.why },
-      lines: [],
-      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(s.why, host))}`],
-      exit: 5,
-    };
+    return withNote(
+      {
+        json: { host, dir, installed: false, why: s.why },
+        lines: [],
+        errLines: [t`${untrusted(dir)}: ${words(skillRefusal(s.why, host))}`],
+        exit: 5,
+      },
+      codexHomeNote(host, env),
+    );
   if (finishAsks(plan))
     await agreed(o, io, env, finishShown(plan), TEXTS.skillInstallAsk, TEXTS.snippetNoTerminal);
   const done = await applyFinish(o.home, plan, source);

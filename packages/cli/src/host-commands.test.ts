@@ -319,6 +319,20 @@ describe("skill", () => {
     expect(existsSync(join(user, ".agents"))).toBe(false);
   });
 
+  it("Codex refused under a relative CODEX_HOME: the note is said too", async () => {
+    const user = temp();
+    const dir = join(user, ".codex", "skills", "saveslot");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), "the user's own\n");
+    const r = await cli(["skill", "install", "codex", "--yes"], {
+      user,
+      env: { CODEX_HOME: "codex-home" },
+    });
+    expect(r.code).toBe(5);
+    expect(r.err).toContain(TEXTS.codexHomeIgnored("codex-home"));
+    expect(r.err).toContain(TEXTS.skillForeign);
+  });
+
   it("no terminal and no --yes: not done, 8; an edited one, the user's, a link: left, 1", async () => {
     const user = temp();
     const dir = join(user, ".claude", "skills", "saveslot");
