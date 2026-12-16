@@ -3634,6 +3634,68 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  it.runIf(isState)(
+    "a stale revoke that missed a deletion whose existence record another pending deletion lists: a candidate, as the reference evaluator has it (fixed sample)",
+    async () => {
+      // #10 1 from 10-01 (S1); #20 revoked from 12-01; #30 3 from 12-10 (S4), cutting #20's gap
+      // short; #40 2 over 11-01..11-20 (S3). Deleting S3 gives the entity's gaps in its results,
+      // the one #30 cuts short among them; deleting S4 then lists that record of existence. A revoke
+      // over 10-10..10-20 with #40's version missed both: the existence unit counts as changed whole
+      // (09-references-conflict-sync «Conflict criteria», the interval of L), a candidate in the
+      // kernel and in the reference evaluator alike.
+      const write = (
+        op: number,
+        seen: number,
+        value: string,
+        from: string,
+        to: string | null,
+        src: string,
+      ) => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen,
+        valid: {
+          from: { mode: "given", value: from },
+          to: to === null ? { mode: "open" } : { mode: "given", value: to },
+        },
+        fields: { f2: { value, sources: [src] } },
+        acknowledge: ["overwrite"],
+      });
+      const sent = await checkSample(
+        [
+          write(10, 0, "1", "2026-10-01", null, "S1"),
+          {
+            kind: "revoke",
+            op: 20,
+            event: 21,
+            seen: 10,
+            valid: { from: { mode: "given", value: "2026-12-01" }, to: { mode: "open" } },
+          },
+          write(30, 20, "3", "2026-12-10", null, "S4"),
+          write(40, 30, "2", "2026-11-01", "2026-11-20", "S3"),
+        ] as unknown as Op[],
+        [] as never,
+        // The sources cited, by operation: #40's first, then #30's.
+        [3, 2],
+        0,
+        [
+          {
+            revoke: "interval",
+            ver: 3,
+            fields: [],
+            value: "",
+            from: "2026-10-10",
+            to: "2026-10-20",
+          },
+        ],
+      );
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 40, results: { "*": ["candidate"] } },
+      ]);
+    },
+  );
+
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     const stats = () => {
       if (process.env["DELETE_LOG_STATS"])
