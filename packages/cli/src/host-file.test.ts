@@ -25,6 +25,7 @@ import {
   hashOf,
   hostFilePath,
   lineDiff,
+  placed,
   planHostFile,
   planRemove,
   recordPath,
@@ -95,9 +96,11 @@ describe("the section in a file", () => {
     expect(written).toBe(`\uFEFF${before}${SECTION.split("\n").join("\r\n")}\r\n\r\n${after}`);
     expect(sectionOf(written)).toBe(SECTION);
     expect(withoutSection(written)).toBe(`\uFEFF${before}${after}`);
-    // Written to the end and removed again: the file as it was.
-    for (const t of [before, `\uFEFF${before}`, "a\n\n\n", "a\r\n"])
-      expect(withoutSection(withSection(t, SECTION))).toBe(t);
+    // Written to the end and removed again: the file as it was, with no final newline too.
+    for (const t of [before, `\uFEFF${before}`, "a\n\n\n", "a\r\n", "a", "a\r", "", "\uFEFF"]) {
+      const p = placed(t, SECTION);
+      expect(withoutSection(p.text, p.lead)).toBe(t);
+    }
   });
 
   it("a BOM before a first-line heading: the same section, not a second one", () => {
@@ -124,7 +127,7 @@ describe("the section in a file", () => {
     expect(once).toBe(`${text}\n${SECTION}\n`);
     expect(sectionOf(once)).toBe(SECTION);
     expect(withSection(once, SECTION)).toBe(once);
-    expect(withoutSection(once)).toBe(text);
+    expect(withoutSection(once, placed(text, SECTION).lead)).toBe(text);
     // A closed fence still hides a heading inside it.
     expect(sectionOf("```\n## saveslot\n```\n")).toBeUndefined();
   });
@@ -137,10 +140,79 @@ describe("the section in a file", () => {
     expect(withoutSection(text)).toBe("a\r\n## b\r\nc\r\n");
   });
 
-  it("removed: the rest stays, blank lines at the end with it", () => {
-    expect(withoutSection(`# Mine\n\n${SECTION}\n`)).toBe("# Mine\n");
+  it("removed: the rest stays; at the end, only the line ends added before it go with it", () => {
+    expect(withoutSection(`# Mine\n\n${SECTION}\n`, "\n")).toBe("# Mine\n");
+    expect(withoutSection(`# Mine\n\n${SECTION}\n`, "\n\n")).toBe("# Mine");
     expect(withoutSection(`${SECTION}\n`)).toBe("");
     expect(withoutSection(`# A\n\n${SECTION}\n\n## B\n`)).toBe("# A\n\n## B\n");
+    // The user's own blank lines before a section that replaced theirs in place are theirs.
+    expect(withoutSection(`a\n\n\n${SECTION}\n`)).toBe("a\n\n\n");
+    // Text added after the section since: the line ends added before it stay.
+    expect(withoutSection(`a\n\n${SECTION}\n## Later\n`, "\n\n")).toBe("a\n\n## Later\n");
+  });
+
+  it("a rule or `===` right under a list item or a quote is not a setext heading: the section goes on", () => {
+    for (const rule of ["---", "===", "***"]) {
+      const text = `${SECTION}\n${rule}\nmine\n`;
+      expect(sectionOf(text)).toBe(`${SECTION}\n${rule}\nmine`);
+      // The rule and what follows are in the section: a rewrite leaves no line of the old one behind.
+      expect(withSection(text, SECTION)).toBe(`${SECTION}\n`);
+    }
+    expect(sectionOf("## saveslot\n> quoted\n---\nmore\n")).toBe(
+      "## saveslot\n> quoted\n---\nmore",
+    );
+    // Lazy text under an item is in it too.
+    expect(sectionOf("## saveslot\n- item\nlazy\n---\n")).toBe("## saveslot\n- item\nlazy\n---");
+    // After a blank line, unindented text has left the item: `---` under it is a heading again.
+    expect(sectionOf("## saveslot\n- item\n\nMine\n---\n")).toBe("## saveslot\n- item");
+    expect(sectionOf("## saveslot\n- item\n\n  more of it\n---\n")).toBe(
+      "## saveslot\n- item\n\n  more of it\n---",
+    );
+    // A heading ends the item.
+    expect(sectionOf("## saveslot\n- item\n### sub\nMine\n---\n")).toBe(
+      "## saveslot\n- item\n### sub",
+    );
+  });
+
+  it("an HTML block starts as CommonMark's do: an autolink or an inline tag in text does not end it", () => {
+    for (const line of [
+      "<https://example.com>",
+      "<me@example.com>",
+      "<span>inline</span> text",
+      "<b>bold</b>",
+      "<notatag",
+    ])
+      expect(sectionOf(`## saveslot\nold\n${line}\n`)).toBe(`## saveslot\nold\n${line}`);
+    // A whole tag on its own line does not interrupt text, but starts a block after a blank line.
+    expect(sectionOf("## saveslot\nold\n<span>\n")).toBe("## saveslot\nold\n<span>");
+    expect(sectionOf("## saveslot\nold\n\n<span>\nmine\n")).toBe("## saveslot\nold");
+    expect(sectionOf('## saveslot\nold\n\n<my-tag a="1">\n')).toBe("## saveslot\nold");
+    // Types 1 to 6 end it even right under text.
+    for (const line of [
+      "<div>",
+      "</div>",
+      "<DIV class=x>",
+      "<!-- c -->",
+      "<?php",
+      "<!DOCTYPE html>",
+      "<![CDATA[",
+      "<pre>",
+      "<script src=a>",
+      "<table/>",
+      "<p",
+    ])
+      expect(sectionOf(`## saveslot\nold\n${line}\nmine\n`)).toBe("## saveslot\nold");
+  });
+
+  it("a lone CR is a line end, and the blank lines between the section and the next heading are kept", () => {
+    const text = "intro\r\r## saveslot\rold\r\r\r## Next\rtail\r";
+    expect(sectionOf(text)).toBe("## saveslot\nold");
+    expect(withSection(text, SECTION)).toBe(
+      `intro\r\r${SECTION.split("\n").join("\r")}\r\r\r## Next\rtail\r`,
+    );
+    expect(withSection("## saveslot\nold\n\n\n\n# Top\n", SECTION)).toBe(
+      `${SECTION}\n\n\n\n# Top\n`,
+    );
   });
 });
 
@@ -289,6 +361,24 @@ describe("files left as they are", () => {
     expect(readFileSync(path).equals(bytes)).toBe(true);
   });
 
+  it("written, rewritten and removed: the file as it was before, byte for byte", async () => {
+    for (const before of ["# Mine", "# Mine\n", "a\n\n", "a\r\n\r\n\r\n", "a\r", "", "\uFEFF"]) {
+      const home = temp();
+      const path = join(temp(), "CLAUDE.md");
+      writeFileSync(path, before);
+      for (const section of [SECTION, `${SECTION}\n- R2. More.`]) {
+        const plan = await planHostFile(home, path, section);
+        expect(await applyHostFile(home, plan as Extract<typeof plan, { kind: "write" }>)).toEqual({
+          ok: true,
+        });
+      }
+      const removal = await planRemove(home, path);
+      expect(removal.kind).toBe("remove");
+      await applyRemove(home, removal as Extract<typeof removal, { kind: "remove" }>);
+      expect(readFileSync(path, "utf8")).toBe(before);
+    }
+  });
+
   it("a BOM and mixed line ends survive a write and a removal, byte for byte", async () => {
     const home = temp();
     const path = join(temp(), "CLAUDE.md");
@@ -304,6 +394,34 @@ describe("files left as they are", () => {
 });
 
 describe("a write stopped part way", () => {
+  it("a write that fails after the record: the record already holds the new section, keeping the old as prior", async () => {
+    const home = temp();
+    const d = temp();
+    const dir = join(d, "host");
+    mkdirSync(dir);
+    const path = join(dir, "CLAUDE.md");
+    writeFileSync(path, "# Mine");
+    const first = await planHostFile(home, path, SECTION);
+    await applyHostFile(home, first as Extract<typeof first, { kind: "write" }>);
+    const next = `${SECTION}\n- R2. More.`;
+    const plan = (await planHostFile(home, path, next)) as Extract<HostFilePlan, { kind: "write" }>;
+    // The file's directory cannot take the temporary file: the write fails after the record.
+    chmodSync(dir, 0o500);
+    try {
+      expect(await applyHostFile(home, plan)).toMatchObject({ ok: false });
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    expect(JSON.parse(readFileSync(recordPath(home), "utf8")).files[path]).toEqual({
+      sha256: hashOf(next),
+      text: next,
+      prior: { sha256: hashOf(SECTION), text: SECTION },
+      lead: "\n\n",
+    });
+    expect(readFileSync(path, "utf8")).toBe(`# Mine\n\n${SECTION}\n`);
+    expect((await planRemove(home, path)).kind).toBe("remove");
+  });
+
   it("the record is written first, keeping what it replaces; the file's section stays saveslot's", async () => {
     const home = temp();
     const path = join(temp(), "CLAUDE.md");

@@ -4,7 +4,7 @@
 // as it is, byte for byte.
 //
 // - The section runs from its heading to the next heading of the same or a higher level (`#`,
-//   `##`, or a setext heading), the start of an HTML block, or the end of the file; a deeper heading
+//   `##`, or a setext heading), the start of an HTML block (CommonMark's), or the end of the file; a deeper heading
 //   belongs to it, a `#` inside a fenced code block is not a heading, and a fence never closed is
 //   read as text. The section is spliced in at its offsets: the bytes before and after it are never
 //   rewritten, and a file that is not UTF-8 or is read-only is not written at all.
@@ -75,8 +75,20 @@ const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 /** A setext heading's underline (`===` level 1, `---` level 2), under a line of paragraph text. */
 const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
-/** The start of an HTML block (CommonMark): saveslot writes none, so one is the user's text. */
-const HTML_BLOCK = /^ {0,3}<(?:[A-Za-z]|\/[A-Za-z]|!|\?)/;
+/**
+ * The start of an HTML block of CommonMark's types 1 to 6, which may interrupt a paragraph; saveslot
+ * writes none, so one is the user's text.
+ */
+const HTML_BLOCK =
+  /^ {0,3}(?:<(?:script|pre|style|textarea)(?:[ \t>]|$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\[|<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t]|\/?>|$))/i;
+/**
+ * The start of an HTML block of CommonMark's type 7: a line holding one whole open or closing tag
+ * and nothing else. It does not interrupt a paragraph; an autolink (`<https://…>`) is not one.
+ */
+const HTML_TAG_LINE =
+  /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$/;
+/** A list item's or a block quote's first line: text under it is in the item, not a paragraph. */
+const CONTAINER = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|^ {0,3}>/;
 const BLANK = /^[ \t]*$/;
 
 /** One line of a text: its text without the line end, where it starts, and where the next starts. */
@@ -134,8 +146,14 @@ function scan(
 } {
   let fence: { readonly ch: string; readonly len: number; readonly at: number } | undefined;
   let start: number | undefined;
-  // Whether the line before is paragraph text, which a setext underline makes a heading.
+  // Whether the line before is paragraph text at the top level, which a setext underline makes a
+  // heading; and whether it is text at all (in a list item or a quote too), which a type 7 HTML block
+  // does not interrupt.
   let para = false;
+  let text = false;
+  // Whether the lines are in a list item or a block quote: there, `---` under text is a rule.
+  let container = false;
+  let blankBefore = false;
   for (let k = 0; k < lines.length; k++) {
     const line = (lines[k] as { readonly text: string }).text;
     if (fence !== undefined) {
@@ -148,20 +166,32 @@ function scan(
     // A backtick fence's info string cannot hold a backtick (CommonMark).
     if (open !== null && (open[1]?.[0] === "~" || !line.slice(open[0].length).includes("`"))) {
       fence = { ch: open[1]?.[0] as string, len: open[1]?.length as number, at: k };
-      para = false;
+      para = text = container = blankBefore = false;
       continue;
     }
     if (start === undefined) {
       if (SAVESLOT.test(line)) start = k;
-      para = false;
+      para = text = container = blankBefore = false;
       continue;
     }
     const h = HEADING.exec(line);
     if (h !== null && (h[1]?.length ?? 0) <= 2)
       return { range: { start, end: k }, unclosed: undefined };
     if (para && SETEXT.test(line)) return { range: { start, end: k - 1 }, unclosed: undefined };
-    if (HTML_BLOCK.test(line)) return { range: { start, end: k }, unclosed: undefined };
-    para = h === null && !BLANK.test(line) && !/^ {4}/.test(line);
+    if (HTML_BLOCK.test(line) || (!text && HTML_TAG_LINE.test(line)))
+      return { range: { start, end: k }, unclosed: undefined };
+    if (BLANK.test(line)) {
+      para = text = false;
+      blankBefore = true;
+      continue;
+    }
+    if (h !== null) container = false;
+    else if (CONTAINER.test(line)) container = true;
+    // Text under an item stays in it, lazily or indented after a blank line; else the item ends.
+    else if (container && blankBefore && !/^(?: {2,}|\t)/.test(line)) container = false;
+    blankBefore = false;
+    text = h === null;
+    para = text && !container && !/^ {4}/.test(line);
   }
   return {
     range: start !== undefined ? { start, end: lines.length } : undefined,
@@ -197,14 +227,24 @@ export function sectionOf(text: string): string | undefined {
  * one blank line. Only the section's own bytes change: the text before and after it is kept as it is
  * (line ends, a byte order mark, every other byte); the section is written with the file's line end.
  */
-export function withSection(text: string, section: string): string {
+export const withSection = (text: string, section: string): string => placed(text, section).text;
+
+/**
+ * As `withSection`, with the line ends added before the section when it is added at the end (the
+ * end of the file's last line, when it had none, and the blank line), so that a removal can take
+ * exactly those away again; "" when the section replaces one in place.
+ */
+export function placed(
+  text: string,
+  section: string,
+): { readonly text: string; readonly lead: string } {
   const eol = eolOf(text);
   const mine = section.split("\n").join(eol) + eol;
   const at = located(text);
   if (at === undefined) {
-    if (linesOf(text).length === 0) return text + mine;
-    const ended = /[\r\n]$/.test(text) ? text : text + eol;
-    return ended + eol + mine;
+    if (linesOf(text).length === 0) return { text: text + mine, lead: "" };
+    const lead = (/[\r\n]$/.test(text) ? "" : eol) + eol;
+    return { text: text + lead + mine, lead };
   }
   // The blank lines that ended the old section stay between the new one and what follows.
   let blanks = 0;
@@ -214,22 +254,19 @@ export function withSection(text: string, section: string): string {
   )
     blanks++;
   const gap = at.last ? "" : eol.repeat(Math.max(blanks, 1));
-  return text.slice(0, at.from) + mine + gap + text.slice(at.to);
+  return { text: text.slice(0, at.from) + mine + gap + text.slice(at.to), lead: "" };
 }
 
 /**
- * The file's text without its `## saveslot` section. At the end of the file, the one blank line
- * before it goes too, as `withSection` added it; nothing else outside the section changes.
+ * The file's text without its `## saveslot` section. When the section is still the last thing in the
+ * file, `lead` (the line ends `placed` added before it) goes too, so the file is as it was before the
+ * section was added; nothing else outside the section changes.
  */
-export function withoutSection(text: string): string {
+export function withoutSection(text: string, lead = ""): string {
   const at = located(text);
   if (at === undefined) return text;
-  let from = at.from;
-  if (at.last) {
-    const before = linesOf(text.slice(0, at.from));
-    const prev = before.at(-1);
-    if (prev !== undefined && BLANK.test(prev.text) && before.length > 1) from = prev.start;
-  }
+  const head = text.slice(0, at.from);
+  const from = at.last && lead !== "" && head.endsWith(lead) ? at.from - lead.length : at.from;
   return text.slice(0, from) + text.slice(at.to);
 }
 
@@ -246,7 +283,11 @@ interface Written {
   readonly sha256: string;
   readonly text: string;
   readonly prior?: { readonly sha256: string; readonly text: string };
+  /** The line ends added before the section when it was added at the end of the file. */
+  readonly lead?: string;
 }
+
+const LEAD = /^(?:\r\n|\n|\r)*$/;
 
 const valid = (w: unknown): w is { sha256: string; text: string } =>
   typeof w === "object" &&
@@ -280,13 +321,14 @@ async function readRecord(home: string): Promise<Record<string, Written>> {
       .filter(([, w]) => valid(w))
       .map(([k, w]) => [
         k,
-        valid(w.prior)
-          ? {
-              sha256: w.sha256,
-              text: w.text,
-              prior: { sha256: w.prior.sha256, text: w.prior.text },
-            }
-          : { sha256: w.sha256, text: w.text },
+        {
+          sha256: w.sha256,
+          text: w.text,
+          ...(valid(w.prior) ? { prior: { sha256: w.prior.sha256, text: w.prior.text } } : {}),
+          ...(typeof w.lead === "string" && w.lead !== "" && LEAD.test(w.lead)
+            ? { lead: w.lead }
+            : {}),
+        },
       ]),
   );
 }
@@ -423,8 +465,15 @@ export async function applyHostFile(
     const text = now.kind === "file" ? now.text : undefined;
     if (text !== plan.before) return { ok: false, reason: "changed" };
     const record = await readRecord(home).catch(() => ({}) as Record<string, Written>);
-    const mine = { sha256: hashOf(plan.section), text: plan.section };
     const old = plan.replaces !== undefined && !plan.replaces.own ? record[plan.path] : undefined;
+    const next = placed(text ?? "", plan.section);
+    // Added at the end: what was added before it; replacing saveslot's own: what was added then.
+    const lead = plan.replaces === undefined ? next.lead : (old?.lead ?? "");
+    const mine: Written = {
+      sha256: hashOf(plan.section),
+      text: plan.section,
+      ...(lead !== "" ? { lead } : {}),
+    };
     const prior =
       old === undefined
         ? undefined
@@ -434,11 +483,7 @@ export async function applyHostFile(
     // The record first, keeping what is replaced: stopped before the file is written, the file's
     // section is still known as saveslot's.
     await writeRecord(home, { ...record, [plan.path]: { ...mine, ...(prior ? { prior } : {}) } });
-    await writeAtomic(
-      now.target,
-      withSection(text ?? "", plan.section),
-      now.kind === "file" ? now.mode : 0o644,
-    );
+    await writeAtomic(now.target, next.text, now.kind === "file" ? now.mode : 0o644);
     await writeRecord(home, { ...record, [plan.path]: mine });
     return { ok: true };
   } catch (e) {
@@ -488,10 +533,9 @@ export async function applyRemove(
     if (now.kind !== "file")
       return { ok: false, reason: now.kind === "unusable" ? now.reason : "ENOENT" };
     if (now.text !== plan.before) return { ok: false, reason: "changed" };
-    await writeAtomic(now.target, withoutSection(now.text), now.mode);
-    const { [plan.path]: _, ...rest } = await readRecord(home).catch(
-      () => ({}) as Record<string, Written>,
-    );
+    const record = await readRecord(home).catch(() => ({}) as Record<string, Written>);
+    const { [plan.path]: last, ...rest } = record;
+    await writeAtomic(now.target, withoutSection(now.text, last?.lead), now.mode);
     await writeRecord(home, rest);
     return { ok: true };
   } catch (e) {
