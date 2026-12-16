@@ -7,7 +7,12 @@
 // credential has no scope for is found before the SDK (05 §1).
 
 import { readFileSync } from "node:fs";
-import { WRITE_TOOL_PARAMS } from "@fluxvita/saveslot-contract";
+import {
+  LINKED_TOOLS,
+  TOOL_SCOPES,
+  toolsOfScopes,
+  WRITE_TOOL_PARAMS,
+} from "@fluxvita/saveslot-contract";
 import type { Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { expect, describe as group, it } from "vitest";
@@ -1134,5 +1139,37 @@ group("a refused key of an evidence segment (05 §7)", () => {
     }
     const other = { code: "too_large", reason: "evidence_segment", param: "evidence/0/origin" };
     expect(withSegmentKeys(other, args)).toEqual(other);
+  });
+});
+
+// The CLI composes the host text for a connection's scopes from the contract's table (06-cli
+// §3.4): it lists each tool by the same scopes as the server does.
+group("the contract's table of the tools' scopes", () => {
+  it("is the server's, tool by tool", () => {
+    expect(Object.keys(TOOL_SCOPES).sort()).toEqual(TOOLS.map((t) => t.name).sort());
+    for (const t of TOOLS) {
+      expect([t.name, [...(TOOL_SCOPES[t.name] ?? [])].sort()]).toEqual([
+        t.name,
+        [...(t.anyOf ?? [t.scope])].sort(),
+      ]);
+      expect([t.name, LINKED_TOOLS.has(t.name)]).toEqual([t.name, t.onlyWhere?.linked === true]);
+    }
+  });
+
+  it("lists to each set of scopes what toolsFor lists", () => {
+    const all = ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"] as const;
+    for (let m = 0; m < 16; m++) {
+      const scopes = all.filter((_, k) => (m >> k) & 1);
+      const principal = { scopes } as unknown as Principal;
+      for (const linked of [false, true]) {
+        expect([scopes, linked, [...toolsOfScopes(scopes, { linked })].sort()]).toEqual([
+          scopes,
+          linked,
+          toolsFor(principal, { linked })
+            .map((t) => t.name)
+            .sort(),
+        ]);
+      }
+    }
   });
 });

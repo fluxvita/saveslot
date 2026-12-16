@@ -44,6 +44,14 @@ import {
   writes,
 } from "./connect.ts";
 import { describeError, timezoneHint } from "./errors.ts";
+import {
+  applyFinish,
+  type FinishPlan,
+  finishAsks,
+  finishShown,
+  planFinish,
+  type SkillSource,
+} from "./finish.ts";
 import { hostInstances, lastRead } from "./host-instances.ts";
 import { allConnections } from "./pages.ts";
 import { appliedLines, connectionLine, setupShowable } from "./render/connections.ts";
@@ -61,7 +69,7 @@ import {
   words,
 } from "./render/text.ts";
 import { TEMPLATES, templateDocument, templateSlot } from "./templates.ts";
-import { gap, type Static, TEXTS } from "./texts.ts";
+import { gap, hostText, type Static, TEXTS } from "./texts.ts";
 import { Failed, NotDone, UsageError } from "./usage.ts";
 
 /** What the service's side gives `setup` (the `daemon` package's code, handed in by the entry). */
@@ -101,6 +109,8 @@ export interface SetupInput {
   readonly stderrTerminal: boolean;
   readonly ask: ((prompt: string) => Promise<string | undefined>) | undefined;
   readonly entry: string | undefined;
+  /** saveslot's skill in this installation, installed at the end of connecting (06 §3.5). */
+  readonly skill?: SkillSource;
   readonly platform: NodeJS.Platform;
   readonly hostname: string;
   /** How long a host's `--version` may run, and its look-up; each 5 s when not given (tests give them). */
@@ -157,6 +167,8 @@ interface HostResult {
   /** An entry there and more than one instance it may hold (existing, or instance_unsure): each, with its last read. */
   readonly connections?: ReadonlyArray<Instance & { readonly last_read: string | null }>;
   readonly why?: Line[];
+  /** What the end of connecting wrote, or why not (06 §3.4, §3.5). */
+  readonly finished?: Line[];
 }
 
 /** What has been done so far: the result, and what is said when `setup` stops early. */
@@ -315,6 +327,8 @@ export async function setup(given: SetupInput): Promise<SetupOutput> {
             .slice(1)
             .map((l) => t`  ${l}`),
         );
+      const finish = await planFinish(h, i.env, i.home, textFor(scopes), i.skill);
+      if (finishAsks(finish)) plan.push(...finishShown(finish as FinishPlan).map((l) => t`  ${l}`));
     }
     if (i.hosts.length === 0) plan.push([words(TEXTS.planNoHost)]);
     i.sayErr(plan);
@@ -576,14 +590,25 @@ async function steps(
   };
   record();
 
+  // The end of connecting each host: its `## saveslot` section and the skill (06 §3.4, §3.5).
+  const finishes = await finishPlans(
+    i,
+    todo.map((d) => d.host),
+    textFor(scopes),
+  );
   if (todo.length > 0) {
     // Shown with <token> where the token goes: nothing is issued before the answer (item 3).
     i.sayErr([
       t`${words(TEXTS.planIssue)} ${scopeWords(scopes)}):`,
       ...todo.flatMap((d) => appliedLines(d.host, "", entry, d.exe, true).slice(1)),
+      ...[...finishes.values()].flatMap(finishShown),
     ]);
     if (!i.yes) {
-      const a = await asked(i, stop, TEXTS.runThese(todo.length));
+      const a = await asked(
+        i,
+        stop,
+        TEXTS.runThese(todo.length, [...finishes.values()].some(finishAsks)),
+      );
       if (!/^(|y|yes)$/i.test(a.trim()))
         throw new Stop(8, [[words(TEXTS.setupDeclined)]], "declined");
     }
@@ -591,11 +616,44 @@ async function steps(
   step(5, [words(TEXTS.stepAdd)]);
   for (const d of todo) {
     halt();
-    byHost.set(d.host, await addHost(i, session, scopes, entry, d, stop));
+    byHost.set(
+      d.host,
+      await finished(i, await addHost(i, session, scopes, entry, d, stop), finishes),
+    );
     record();
   }
   halt();
   return report.hosts.some((r) => r.state === "failed" || r.state === "not_found") ? 1 : 0;
+}
+
+/** The `## saveslot` section for connections of these scopes, each seeing every slot (06 §3.4). */
+const textFor = (scopes: ReturnType<typeof parseScopes>) =>
+  hostText("en", scopes ?? DEFAULT_SCOPES, "all");
+
+/** What the end of connecting would write for each host it would write for. */
+async function finishPlans(
+  i: SetupInput,
+  hosts: readonly SetupHost[],
+  text: readonly Static[],
+): Promise<Map<SetupHost, FinishPlan>> {
+  const out = new Map<SetupHost, FinishPlan>();
+  for (const h of hosts) {
+    const p = await planFinish(h, i.env, i.home, text, i.skill);
+    if (p !== undefined) out.set(h, p);
+  }
+  return out;
+}
+
+/** A host added: what was agreed to written, and said under the host (06 §3.4, §3.5). */
+async function finished(
+  i: SetupInput,
+  r: HostResult,
+  finishes: ReadonlyMap<SetupHost, FinishPlan>,
+): Promise<HostResult> {
+  const p = finishes.get(r.host);
+  if (r.state !== "done" || p === undefined) return r;
+  const done = await applyFinish(i.home, p, i.skill);
+  return done.lines.length > 0 ? { ...r, finished: done.lines } : r;
 }
 
 /** `--json` when the home cannot be used: no `initialized` on a server's branch (06 §3.3 item 13). */
@@ -767,14 +825,25 @@ async function serverSteps(
   };
   record();
 
+  // The scopes are chosen on the authorization page: the text is the default scopes'.
+  const finishes = await finishPlans(
+    i,
+    todo.map((d) => d.host),
+    textFor(undefined),
+  );
   if (todo.length > 0) {
     // No token in them: each host signs in itself when first used.
     i.sayErr([
       [words(TEXTS.remoteSignsIn)],
       ...todo.map((d) => t`  ${shellLine(remoteRun(d.host, d.exe, url))}`),
+      ...[...finishes.values()].flatMap(finishShown),
     ]);
     if (!i.yes) {
-      const a = await asked(i, stop, TEXTS.runThese(todo.length));
+      const a = await asked(
+        i,
+        stop,
+        TEXTS.runThese(todo.length, [...finishes.values()].some(finishAsks)),
+      );
       if (!/^(|y|yes)$/i.test(a.trim()))
         throw new Stop(8, [[words(TEXTS.setupDeclined)]], "declined");
     }
@@ -782,7 +851,7 @@ async function serverSteps(
   step(4, [words(TEXTS.stepAdd)]);
   for (const d of todo) {
     halt();
-    byHost.set(d.host, await addRemote(i, d.host, d.exe, url, stop));
+    byHost.set(d.host, await finished(i, await addRemote(i, d.host, d.exe, url, stop), finishes));
     record();
   }
   halt();
@@ -1150,6 +1219,7 @@ function summary(r: Report, finished: boolean): Line[] {
         : []),
     ]);
     for (const w of h.why ?? []) out.push(t`  ${w}`);
+    for (const w of h.finished ?? []) out.push(t`  ${w}`);
   }
   for (const h of r.hosts) {
     if (h.state === "done" || h.state === "existing") out.push([words(TEXTS.snippetHint(h.host))]);

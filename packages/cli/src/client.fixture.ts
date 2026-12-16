@@ -7,4 +7,4 @@ export * from "@fluxvita/saveslot-client";
 export { describeError } from "./errors.ts";
 export { render } from "./render/text.ts";
 /** The CLI's static texts, for tests to compare its output with. */
-export { TEXTS } from "./texts.ts";
+export { hostText, TEXTS } from "./texts.ts";

@@ -19,7 +19,7 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { request, TEXTS } from "@fluxvita/saveslot-cli/testing";
+import { hostText, request, TEXTS } from "@fluxvita/saveslot-cli/testing";
 import { type CommandIO, serviceCommand, socketFile } from "@fluxvita/saveslot-daemon";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { dispatch } from "./dispatch.ts";
@@ -317,9 +317,10 @@ describe("snippet: no service asked", () => {
       out.startsWith(`${TEXTS.snippetPlace.get("claude-code")?.before}\n\n## saveslot\n`),
     ).toBe(true);
     expect(out).toContain("numbers, plans, habits, progress, what happened before");
+    // The connecting message has the agent call slot_list; the section itself names no tool.
     expect(out).toContain("slot_list");
-    expect(out).toContain("record_write");
-    expect(out).toContain("show me the draft first");
+    expect(out).not.toContain("record_write");
+    expect(out).toContain("show me the draft (tables, fields, units)");
     expect(out).toContain("without asking");
     expect(out).toContain("up to the next heading of the same or higher level");
     expect(out).toContain("only one copy remains");
@@ -349,8 +350,9 @@ describe("snippet: no service asked", () => {
     expect(antigravityPlace?.connectEn).not.toContain("AGENTS.md");
     expect(antigravityPlace?.connectZh).toContain("~/.gemini/GEMINI.md");
     expect(antigravityPlace?.connectZh).not.toContain("AGENTS.md");
-    const enSnippet = (TEXTS.snippet.get("en") ?? []).join("\n");
-    const zhSnippet = (TEXTS.snippet.get("zh-CN") ?? []).join("\n");
+    const read = ["saveslot.read", "saveslot.write", "saveslot.schema"] as const;
+    const enSnippet = hostText("en", read, "all").join("\n");
+    const zhSnippet = hostText("zh-CN", read, "all").join("\n");
     for (const [host, p] of TEXTS.snippetPlace) {
       const r = await saveslot(["snippet", host]);
       expect(r.code, host).toBe(0);
@@ -380,7 +382,7 @@ describe("snippet: no service asked", () => {
     const allJson = await saveslot(["snippet", "--json"]);
     expect(allJson.code).toBe(0);
     expect(JSON.parse(allJson.out)).toEqual({
-      snippet: (TEXTS.snippet.get("en") ?? []).join("\n"),
+      snippet: enSnippet,
     });
     expect((await saveslot(["snippet", "generic"])).code).toBe(2);
     expect((await saveslot(["snippet", "--lang", "fr"])).code).toBe(2);
