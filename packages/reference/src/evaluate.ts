@@ -189,8 +189,13 @@ interface Recorded {
   readonly noops: Set<string>;
   /** (event, target) a cancellation kept in effect (`kept_effective`). */
   readonly keptEffective: Set<string>;
-  /** Events whose pending items a cancellation kept superseded (`kept_superseded`). */
-  readonly keptSuperseded: Set<Seq>;
+  /**
+   * The items a cancellation kept superseded, by (event, target) as the event format records them
+   * (`kept_superseded`, by item; a field group's candidate under each of its fields). `<event>/*`
+   * only for a whole write a caller forces (`forcedSuperseded`): never recorded by a
+   * cancellation, never in `LogStep.keptSupersededItems`.
+   */
+  readonly keptSuperseded: Set<string>;
   /** Candidates put back by a cancellation after their item was resolved, judged at that point. */
   readonly rejudged: Map<string, "dropped" | "corroborated" | "candidate">;
   /** The cancellation that judged each put-back candidate: its corroboration is judged as of it. */
@@ -339,11 +344,13 @@ class Replay {
     this.fieldIds = [...ids].sort();
     // People's decisions are executed as recorded (03-deletion «两条原则», deviation one): a
     // candidate whose item a person resolved stays closed, an awaiting write a person confirmed
-    // or rejected is not re-judged.
+    // or rejected is not re-judged. Kept items count here by write, as before they were kept per
+    // item: a write has one awaiting item for all its targets, so any kept item of the write
+    // counts as closing it. Narrowing it to the kept target is not done here.
     this.resolves = ops.filter((o): o is ResolveOp => o.kind === "resolve");
     this.resolvedAwaiting = new Set([
       ...ops.flatMap((o) => (o.kind === "confirm" || o.kind === "reject" ? [o.target] : [])),
-      ...rec.keptSuperseded,
+      ...[...rec.keptSuperseded].map((k) => Number(k.slice(0, k.indexOf("/")))),
     ]);
     this.opsByEvent = new Map(ops.map((o) => [o.event, o]));
   }
@@ -372,7 +379,11 @@ class Replay {
   }
 
   closedCandidate(event: Seq, target: Target): boolean {
-    if (this.rec.keptSuperseded.has(event)) return true;
+    if (
+      this.rec.keptSuperseded.has(etKey(event, target)) ||
+      this.rec.keptSuperseded.has(`${event}/*`)
+    )
+      return true;
     const key = etKey(event, target);
     return this.resolves.some((o) => {
       const recorded = this.rec.decidedItems.get(o.op) ?? this.decidedItems.get(o.op);
@@ -3219,7 +3230,8 @@ export function evaluateLog(
   log: readonly LogEntry[],
   options: {
     readonly forcedEffective?: readonly { event: Seq; target: Target }[];
-    readonly forcedSuperseded?: readonly Seq[];
+    /** An event: every item of that write; an item: that one (`LogStep.keptSupersededItems`). */
+    readonly forcedSuperseded?: readonly (Seq | { readonly event: Seq; readonly target: Target })[];
     /**
      * People's decisions on items as another evaluation of the same operations recorded them, by
      * operation (`LogStep.decided`): the baseline executes them on these items, not on the items
@@ -3485,7 +3497,17 @@ export function evaluateLog(
           });
         }
       }
-      const keptSuperseded = [...rec.keptSuperseded].filter((x) => !supersededBefore.has(x));
+      const keptNow = [...rec.keptSuperseded].filter((x) => !supersededBefore.has(x));
+      // By event, for the step (a write any of whose items was kept), and by item.
+      const keptSuperseded = [
+        ...new Set(keptNow.map((k) => Number(k.slice(0, k.indexOf("/"))) as Seq)),
+      ];
+      const keptSupersededItems = keptNow
+        .filter((k) => !k.endsWith("/*"))
+        .map((k) => ({
+          event: Number(k.slice(0, k.indexOf("/"))) as Seq,
+          target: k.slice(k.indexOf("/") + 1) as Target,
+        }));
       const putBack = [...rec.rejudged.entries()]
         .filter(([k]) => !rejudgedBefore.has(k))
         .map(([k, judged]) => {
@@ -3499,6 +3521,7 @@ export function evaluateLog(
         keptEffective: kept,
         knockOn,
         keptSuperseded,
+        keptSupersededItems,
         putBack,
       });
       prev = r;
@@ -3699,7 +3722,8 @@ export function evaluateLog(
   const rejudged = options.forcedRejudged ?? [];
   if (forced.length > 0 || superseded.length > 0 || decidedAs.size > 0 || rejudged.length > 0) {
     for (const x of forced) rec.keptEffective.add(etKey(x.event, x.target));
-    for (const e of superseded) rec.keptSuperseded.add(e);
+    for (const e of superseded)
+      rec.keptSuperseded.add(typeof e === "number" ? `${e}/*` : etKey(e.event, e.target));
     for (const [op, keys] of decidedAs) rec.decidedItems.set(op, new Set(keys));
     for (const x of rejudged) {
       rec.rejudged.set(etKey(x.event, x.target), x.judged);
@@ -3883,8 +3907,14 @@ function cancelDeletion(
       siblings(key, target).some((other) => nowPending.has(etKey(other, target))) ||
       resolvedInGrace(key, target);
     if (!nowPending.has(key) && pendingWithoutThis.has(key) && !itemLives) {
-      // The candidate as it would be pending without this deletion.
-      const was = withoutThisState.items.filter((x) => x.event === event && x.target === target);
+      // The candidate as it would be pending without this deletion, on each field of its conflict
+      // unit: a field group's candidate is one candidate as a whole (03-conflicts ⑤), kept or
+      // restored whole, as `kept_superseded/<k>` records the item.
+      const unit: readonly Target[] =
+        target === "existence" ? ["existence"] : preCancel.unitOf(target as FieldId);
+      const wasOn = (t: Target) =>
+        withoutThisState.items.filter((x) => x.event === event && x.target === t);
+      const span = wasOn(target);
       // "Changed" by the conflict criterion (09-references-conflict-sync «冲突判据» ②): a write
       // made while the candidate was taken out by a pending deletion — by this one or by another,
       // in no item at that point — changed the unit's value in effect where the candidate lies,
@@ -3892,14 +3922,22 @@ function cancelDeletion(
       // when written (its items as recorded then: a change in effect, not a corroboration, a
       // candidate or a no-op), once for each write: not on the state at this cancellation, which
       // the deletions pending now would change. So the order in which the deletions are cancelled
-      // does not matter, nor which of them the write fell after, and a cancellation in whose grace
-      // period nothing was written keeps nothing superseded.
+      // does not matter, nor which of them the write fell after. A cancellation keeps nothing
+      // superseded when nothing was written while any deletion was pending and the candidate out.
+      // On a field of the unit the write does not give, a change counts where the candidate lies.
       const changedBy = (y: Op): boolean =>
-        was.some((w) => {
-          const mine = w.content.kind === "value" ? tok(w.content.value) : undefined;
-          const fields = target === "existence" ? preCancel.fieldIds : [target as FieldId];
-          return [...fields, "existence" as const].some((t) =>
-            (rec.writeTime.get(etKey(y.event, t)) ?? []).some((b) => {
+        span.some((w) => {
+          const fields = target === "existence" ? preCancel.fieldIds : (unit as FieldId[]);
+          return [...fields, "existence" as const].some((t) => {
+            const own =
+              t === "existence"
+                ? undefined
+                : wasOn(t).find((x) => !isEmpty(intersect(x.valid, w.valid)));
+            const mine =
+              own !== undefined && own.content.kind === "value"
+                ? tok(own.content.value)
+                : undefined;
+            return (rec.writeTime.get(etKey(y.event, t)) ?? []).some((b) => {
               if (b.status !== "applied" || isEmpty(intersect(b.valid, w.valid))) return false;
               // On a field candidate, a revoke over it changes the field; a restore or a
               // write-back that only registers does not.
@@ -3907,11 +3945,14 @@ function cancelDeletion(
               if (b.content.kind === "uncovered") return false;
               if (mine === undefined) return true;
               return b.content.kind !== "value" || tok(b.content.value) !== mine;
-            }),
-          );
+            });
+          });
         });
       const touched = ops.some((y) => y.op < cancelOp && removedAt(key, y.op) && changedBy(y));
-      if (touched) rec.keptSuperseded.add(event);
+      if (touched)
+        for (const t of unit)
+          if (t === target || pendingWithoutThis.has(etKey(event, t)))
+            rec.keptSuperseded.add(etKey(event, t));
     }
   }
 
