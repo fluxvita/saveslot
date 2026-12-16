@@ -1,32 +1,33 @@
 # 决定：活动（`activity`）——操作流、表级变化查询与外化消费面
 
 > 待审。改动面：
-> - **内核不变量（K10）**：明确只读事件头与元数据、不读任何行或实体版本、不读源数据原文、不登记 `sv` 的只读契约操作（当前为 `activity`）不记入 `read_log`，也不更新 `last_read`；并写明 `reads.list` 因此不显示对 `activity` 的轮询（第 5 节）。
-> - **操作契约**：新增只读操作 `activity`（两种模式：`feed` 操作流、`tables` 表级变化查询）；`catalog` 的 `list` 档新增调用方身份 `caller`（第 2–3 节）。不新增错误码与错误原因码：恢复或导入后游标失效复用 `handle_expired`（`reason: "restored"`），超前位置复用 `invalid_argument`（`reason: "malformed"`），长轮询满限复用 `rate_limited`（`reason: "busy"`）。
+> - **内核不变量（K10）**：明确只读事件头与元数据、不读任何行或实体版本、不读源数据原文、不登记 `sv` 的只读契约操作（当前为 `activity`）不记入 `read_log`，也不更新 `last_read`；同时以每主体仅一行的 `(c)` 类状态 `activity_last_seen` 向用户保留轻量可见痕迹（第 5 节）。
+> - **操作契约**：新增只读操作 `activity`（两种模式：`feed` 操作流、`tables` 表级变化查询）；`catalog` 的 `list` 档新增调用方身份 `caller`；`connections.list` 新增可选 `last_activity_at`（第 2、3、5 节）。不新增错误码与错误原因码：恢复或导入后游标失效复用 `handle_expired`（`reason: "restored"`，明细新增 `current`），全范围凭证的超前位置复用 `invalid_argument`（`reason: "malformed"`），长轮询满限复用 `rate_limited`（`reason: "busy"`）。
 > - **事件格式不改**：`activity` 只读现有事件头与元数据块，不新增事件类型，不抬高任何事件的 `v`。规格 PR 顺手补齐 [`09-event-format.md`](../../spec/09-event-format.md) §4.1 头事件表遗漏的 `slot.removed`。
-> - **存储格式**：并入 0.6.0 的同一次租户存储格式升级（与 #613、#868、#999 打包）——在 `log_events` 上加两条头事件局部索引，并由 `apply` 维护一张 `(b)` 类物化表摘要 `table_activity`（参与 `log.reconcile` 对拍，第 6 节）。
+> - **存储格式**：并入 0.6.0 的同一次租户存储格式升级（与 #613、#868、#999 打包）——在 `log_events` 上加两条头事件局部索引，由 `apply` 维护一张 `(b)` 类物化表摘要 `table_activity`（参与 `log.reconcile` 对拍），并新增 `(c)` 类轻量表 `activity_last_seen`（第 6 节）。
 > - **外化面**：首批落地 HTTP（`GET /v1/activity`、`GET /v1/slots/{slot}/activity/tables`）与 CLI（`saveslot activity list` 含 `--follow`、`saveslot activity tables`）；MCP 工具定名为 **`activity_list`**，留待 `10-evals` §14.5 主动评测验证净收益并定下工具列表预算后再纳入默认 scope（第 7 节）。
 > - **讲解**：更新变化告知、CLI 与集成章节（两版同步）。
 >
 > 审过之后按第 12 节落进规格与代码。
 
-要定的（#208、#863、#869、#997）：把散落在多处的"谁在什么时候改了哪些表"收敛成统一的 **`activity`** 概念——一套契约同时服务连接实例、用户会话（查看界面 Activity 页）、CLI 自动化脚本与后续的 MCP 消费面；同时界定它与 K10（`read_log`）、隐私删除、备份恢复/导入、长轮询并发与侧信道防护、MCP 工具列表预算以及外围 Webhook 派发（Discussion #996）的边界。
+要定的（#208、#863、#869、#997）：把散落在多处的"谁在什么时候改了哪些表"收敛成统一的 **`activity`** 概念——一套契约同时服务连接实例、用户会话（查看界面 Activity 页）、CLI 自动化脚本与后续的 MCP 消费面；同时界定它与 K10（`read_log`）、隐私删除、整个 slot 删除、备份恢复/导入、限定范围凭证防侧信道、长轮询并发、MCP 工具列表预算以及外围 Webhook 派发（Discussion #996）的边界。
 
 结论：
 
 1. **概念统一为 `activity`**。把 #208（连接实例 slot 级操作流）、#869（用户会话全账号操作流）与 #863（slot 内哪些表变了）合并为同一个只读契约操作 **`activity`**，分两种模式：`feed`（操作流）与 `tables`（表级变化汇总）。
-2. **只读事件头与元数据块，零业务行值**。条目只含操作号、记录时刻、slot、主体、操作种类、触碰的表 ID、按事件头/元数据定义的可选条目数与事项类型，不含任何字段值、行 ID、`task` 或源数据摘录。隐私删除后历史条目核心字段逐字节不变，不会留下空洞。
-3. **游标用持久位置 `{seq, restore_count}`，不用短期签名句柄**。`order: "asc"` 省略 `after` 从日志头开始、传 `after: "end"` 从末端开始，带 `wait_ms` 时有至少一条可见条目即返回；`order: "desc"` 省略 `before` 从 `head_seq` 倒序翻页。恢复或导入导致 `restore_count` 变化时，一律报 `handle_expired`（`reason: "restored"`），附带当前末端位置，不静默跳事件。
-4. **`catalog` 的 `list` 档补出 `caller`**（`actor`、`kind`、`scopes`、`slots`），让连接实例在首次写入前就知道自己是谁，配合 `activity` 的 `exclude_actor` 过滤自身操作；MCP `slot_list` 不渲染 `caller`，不改动其文本与预算。
-5. **修订 K10 表述**：不读任何行或实体版本、不读源数据原文、不登记 `sv` 的只读元数据操作（`activity` 与已有 `notices`）不记入 `read_log`，也不更新 `last_read`；`catalog` 照旧记入 `read_log`。接受其后果：`reads.list` 不显示对 `activity` 的轮询，调用审计看服务层调用记录。
-6. **表级变化查询（`mode: "tables"`）由 `apply` 增量维护，代价恒定 `O(表数)`**，与 #613、#868、#999 并入 0.6.0 的同一次存储格式升级并参与对拍。
-7. **外化面分批落地**：首批先发 HTTP 与 CLI（`saveslot activity list` 带 `--follow`、`saveslot activity tables`）；MCP 工具定名为 **`activity_list`**（与 `saveslot activity list` 共用同一套 `<seq>:<restore_count>` 位置参数），待 `10-evals` §14.5 评测证明净收益大于工具列表 token 成本后再启用。服务端持久化订阅、Webhook 重试队列留在核心服务之外（Discussion #996）；无状态 HTTP SSE 暂不纳入首批，留待 #997 后续评估。
+2. **只读事件头与元数据块，零业务行值**。条目只含操作号、记录时刻、slot、主体、操作种类、触碰的表 ID、按事件头/元数据定义的可选条目数与事项类型，不含任何字段值、行 ID、`task` 或源数据摘录。隐私删除后历史条目核心字段逐字节不变；整个 slot 被冻结或墓碑删除后，该 slot 的历史条目不再对任何主体返回（仅用户会话可见该删除操作自身）。
+3. **限定范围凭证严格零泄漏范围外活动**。对限定了 slot 范围的凭证，`head_seq`、空响应 `next_position` 与 `handle_expired`（`restored`）里的 `current.seq` 一律只取**该凭证可见操作中的最大操作号**（绝不返回全租户末端）；传入超过可见末端的位置也不报错、按空读返回，彻底关闭范围外时序侧信道与二分探测预言机。
+4. **游标用持久位置 `{seq, restore_count}`，不用短期签名句柄**。`order: "asc"` 省略 `after` 从日志头开始、传 `after: "end"` 从末端开始，带 `wait_ms` 时有至少一条可见条目即返回；`order: "desc"` 省略 `before` 从 `head_seq` 倒序翻页。恢复或导入导致 `restore_count` 变化时，一律报 `handle_expired`（`reason: "restored"`），不静默跳事件。
+5. **`catalog` 的 `list` 档补出 `caller`**（`actor`、`kind`、`scopes`、`slots`），让连接实例在首次写入前就知道自己是谁，配合 `activity` 的 `exclude_actor` 过滤自身操作；MCP `slot_list` 不渲染 `caller`，不改动其文本与预算。
+6. **修订 K10 表述并保留轻量用户可见审计痕迹**：不读任何行或实体版本、不读源数据原文、不登记 `sv` 的只读元数据操作（`activity` 与已有 `notices`）不记入 `read_log`，也不更新 `last_read`；`catalog` 照旧记入 `read_log`。同时用每主体仅一行的 `(c)` 类状态 `activity_last_seen` 在本机与服务器模式均向用户展示各连接最近调用 `activity` 的时刻。
+7. **表级变化查询（`mode: "tables"`）由 `apply` 增量维护，代价恒定 `O(表数)`**，与 #613、#868、#999 并入 0.6.0 的同一次存储格式升级并参与对拍。
+8. **外化面分批落地**：首批先发 HTTP 与 CLI（`saveslot activity list` 带 `--follow`、`saveslot activity tables`）；MCP 工具定名为 **`activity_list`**（与 `saveslot activity list` 共用同一套 `<seq>:<restore_count>` 位置参数），待 `10-evals` §14.5 评测证明净收益大于工具列表 token 成本后再启用。服务端持久化订阅、Webhook 重试队列留在核心服务之外（Discussion #996）；无状态 HTTP SSE 暂不纳入首批，留待 #997 后续评估。
 
 ---
 
 ## 1. 现在的状况
 
-- **定位留了口子，但缺少统一操作。** [`01-positioning.md`](../../spec/01-positioning.md) 与 [`04-write-and-read.md`](../../spec/03-data-model/04-write-and-read.md)「变化告知」约定 saveslot 提供变化告知的能力，由产品决定如何使用。目前调用方要了解"最近变了什么"，只能逐表调 `history` 的 `changes`（要求指定 `table`，会读出前后值并写入 `read_log`），或靠仅限用户会话的 `log.end` / `export`（前者只给一个租户末端序号，后者是导出机制）。
+- **定位留了口子，但缺少统一操作。** [`01-positioning.md`](../../spec/01-positioning.md) 与 [`04-write-and-read.md`](../../spec/03-data-model/04-write-and-read.md)「变化告知」约定 saveslot 提供变化告知的能力，由产品决定如何使用。目前调用方要了解"最近变了什么"，只能逐表调 `history` 的 `changes`（要求指定 `table`，会读出前后值并写入 `read_log`），或靠仅限用户会话的 `log.end` / `export`（[`06-cli.md`](../../spec/06-cli.md) 8.3 刻意不把 `log.end` 给连接实例，因为最后一次写入时刻属于数据的活动信息）。
 - **三个需求同源但分散：**
   - #208：连接实例（可能只读、且限定 slot 范围）需要知道可见 slot 里某个位置之后发生了哪些操作，并能跨进程断点续读；同时缺少得知自身连接实例 ID 的途径。
   - #869：网页查看界面（[`viewer-and-artifacts.md`](viewer-and-artifacts.md)）的 Activity 页需要面向用户会话的全账号时间序操作流，带主体与触碰的表，能按最新在前翻页。
@@ -74,7 +75,7 @@ interface ActivityEntry {
   seq: Seq;                                       // 操作号（头事件的 seq）
   at: Instant;                                    // 头事件的记录时刻
   slot_id: SlotId | null;                         // 租户/主体级事件为 null
-  slot?: SlotName;                                // 受限 ASCII 标识，不在不可信边界内；该 slot 当前仍在且未整体删除时给出，否则省略
+  slot?: SlotName;                                // 受限 ASCII 标识，不在不可信边界内；该 slot 当前仍在且未冻结/删除时给出，否则省略
   actor: {
     id: PrincipalId;
     kind: "user" | "connection" | "system";
@@ -84,7 +85,7 @@ interface ActivityEntry {
   event_type: string;                             // 头事件的 type（09 §4.1），供程序精确区分
   tables: Array<{
     table_id: TableId;
-    name?: TableName;                             // 受限 ASCII 标识，不在不可信边界内；该表当前仍在时给出，已删表或整体删 slot 时省略
+    name?: TableName;                             // 受限 ASCII 标识，不在不可信边界内；该表当前仍在时给出，已删表时省略
   }>;
   item_count?: number;                            // 仅对事件头/元数据块有明确计数的种类给出（见下表），其余省略
   item_kinds?: PendingType[];                     // 若本操作新开、合并或关闭了待处理事项，列出涉及的事项类型（去重）
@@ -93,9 +94,9 @@ interface ActivityEntry {
 interface ActivityFeedResult extends CommonResult {
   mode: "feed";
   restore_count: number;                          // 当前租户的恢复次数
-  head_seq: Seq;                                  // 本次读快照下日志末端操作号
+  head_seq: Seq;                                  // 用户会话与全 slot 凭证：快照日志末端操作号；限定 slot 范围凭证：其可见操作中的最大操作号（无则为 0）
   entries: ActivityEntry[];
-  next_position: ActivityPosition;                // order: "asc" 下一次继续传给 after 的位置（无新条目时为快照的 {head_seq, restore_count}）
+  next_position: ActivityPosition;                // order: "asc" 下一次继续传给 after 的位置（见下方推进规则）
   has_more: boolean;
 }
 ```
@@ -110,26 +111,35 @@ interface ActivityFeedResult extends CommonResult {
   | `item.resolved` | `resolve` | 有该 `slot` 读权限的凭证 | 同 `op` 下受影响的 `write.base` / `write.derived` 事件头 `target_table`，或被解决事项元数据块里的 `table_id` | 固定 `1` |
   | `schema.draft_submitted`、`schema.switched`、`schema.migration_failed` | `schema_change` | 有该 `slot` 读权限的凭证 | 涉及的表 ID（由对应元数据块可读出时列出；无表级目标时为空数组） | 省略 |
   | `slot.policy_set`（仅 `v ≥ 2`；`v = 1` 属于 `schema.draft_submitted` 操作，不是头事件）、`slot.removed` | `slot` | 有该 `slot` 读权限的凭证 | 空数组 | 省略 |
-  | `deletion.confirmed`、`deletion.cancelled` | `deletion` | 有该 `slot` 读权限的凭证 | 逐条删除：元数据块 `results/<k>/target.table` 与同 `op` 下 `write.derived` 的 `target_table`（去重）；整体删 slot：空数组 | 逐条删除：`results/<k>/target` 元数据块的个数（受影响行数/实体数）；整体删 slot：省略 |
-  | `deletion.executed` | `deletion` | 有该 `slot` 读权限的凭证 | 空数组（墓碑不改当前业务状态，元数据 `positions` 仅列块地址） | 省略（不把被清块数当作行数） |
+  | `deletion.confirmed`、`deletion.cancelled` | `deletion` | 逐条删除：有该 `slot` 读权限的凭证；整体删 slot：**仅用户会话** | 逐条删除：元数据块 `results/<k>/target.table` 与同 `op` 下 `write.derived` 的 `target_table`（去重）；整体删 slot：空数组 | 逐条删除：`results/<k>/target` 元数据块的个数（受影响行数/实体数）；整体删 slot：省略 |
+  | `deletion.executed` | `deletion` | 逐条删除：有该 `slot` 读权限的凭证；整体删 slot：**仅用户会话** | 空数组（墓碑不改当前业务状态，元数据 `positions` 仅列块地址） | 省略（不把被清块数当作行数） |
   | `principal.registered`、`principal.renamed`、`principal.scope_changed`、`principal.revoked` | `principal` | **仅用户会话**（且 `include_principals: true`） | 空数组 | 省略 |
   | `tenant.genesis`、`tenant.restored`、`tenant.imported` | `tenant` | **仅用户会话**（且 `include_principals: true`） | 空数组 | 省略 |
 
 - **默认值与返回条件：**
   - `order: "asc"` 省略 `after`：等价于 `{ seq: 0, restore_count: current_restore_count }`，从日志开头正序读取；要从当前末端开始追平，须显式传 `after: "end"`。
-  - `order: "desc"` 省略 `before`：从本次读快照的 `head_seq` 起倒序读取（最新在前）。
+  - `order: "desc"` 省略 `before`：从本次读快照对应的 `head_seq` 起倒序读取（最新在前）。
   - 带 `wait_ms > 0`（仅 `order: "asc"` 允许；`order: "desc"` 带非零 `wait_ms` 报 `invalid_argument` / `mutually_exclusive`）：只要快照中存在**至少 1 条**对调用方可见的匹配条目，立即返回（最多 `limit` 条），不等凑满 `limit`。
-  - `after: "end"`：以调用时刻的快照 `head_seq` 为起点；`wait_ms === 0` 时立即返回 `entries: []`、`next_position: { seq: head_seq, restore_count }`；`wait_ms > 0` 时从该 `head_seq` 起等待新可见条目到达或超时。
+  - `after: "end"`：以调用时刻快照对应的 `head_seq` 为起点（限定范围凭证为其可见末端 `visible_head_seq`，后续任何落在可见范围的新操作序号必然严格大于快照末端从而大于 `visible_head_seq`）；`wait_ms === 0` 时立即返回 `entries: []`、`next_position: { seq: head_seq, restore_count }`；`wait_ms > 0` 时从该起点起等待新可见条目到达或超时。
 - **不可信文本边界（[`05-surfaces.md`](../../spec/05-surfaces.md) §5）：**
   - `slot` 名与 `table` 名是受限 ASCII 标识符，**位于不可信边界之外**（类型分别为 `SlotName`、`TableName`）；
   - 只有 `actor.name`（连接实例的名字）属于用户/客户端自由填写文本，类型为 `UntrustedText`，渲染时必须放进不可信边界。
-- **隐私与可见性约束：**
-  - 条目核心字段全部取自事件头与元数据块，**不读任何数据块**。隐私删除确认或到期执行后，历史上已经出现过的条目核心字段逐字节不变；slot 被整体删除或表被删掉后，可选的当前名字（`slot`、`tables[].name`）自然省略。
-  - **连接实例绝不越界**：凭证限定到某几个 `slot` 时，范围外的 `slot` 以及 `slot_id` 为 `null` 的租户/主体级事件一律不返回；传范围外的 `slot` 参数报 `not_found`（`slot`）；连接实例传 `include_principals: true` 报 `insufficient_scope`（`required_scope: "user_session"`）。
-  - **范围外写入与 `next_position` 推进规则**：长轮询等待方每次被唤醒时重读，**仅当存在至少一条对当前凭证可见的匹配条目，或达到 `wait_ms` 超时时才返回**；绝不因范围外 slot 的写入提前返回空数组。超时（或 `wait_ms === 0`）且无可见条目时，`next_position` 推进到本次快照的 `{ seq: head_seq, restore_count }`。明示权衡：这会以 `wait_ms`（最长 30 秒）的分辨率暴露租户全局操作号计数器（`ver` 与回执本就暴露它），但不暴露范围外写入的实时发生时刻。
+- **隐私删除与整个 slot 删除的可见性：**
+  - **逐条隐私删除**：条目核心字段全部取自事件头与元数据块，**不读任何数据块**。隐私删除确认或到期执行后，历史上已经出现过的条目核心字段逐字节不变。
+  - **整个 slot 的删除（[`09-event-format.md`](../../spec/09-event-format.md) §5.9）**：一旦针对某个 slot 的整体删除被确认（宽限期冻结）或墓碑执行完成，09 规定该 slot 对读、写与目录均不存在、连同其记录一并删除。因此**该 slot 的全部历史条目（写入、解决、schema 变更、策略变更、表 ID、主体、条目计数等）不再对任何主体返回**（不论宽限期还是墓碑之后，也不计入 `head_seq`）；**唯一例外是仅对用户会话返回该次整体删除自身的 `deletion` 条目**（`deletion.confirmed`、`deletion.cancelled`、`deletion.executed`，其 `tables` 为空、`item_count` 省略）。若在宽限期内撤回该整体删除，该 slot 解冻，历史条目恢复可见。
+- **限定范围凭证的隔离与防侧信道规则：**
+  - **严格按可见 slot 过滤**：凭证限定到某几个 `slot` 时，范围外的 `slot`（含已冻结/已整体删除的 slot）以及 `slot_id` 为 `null` 的租户/主体级事件一律不返回；传范围外的 `slot` 参数报 `not_found`（`slot`）；连接实例传 `include_principals: true` 报 `insufficient_scope`（`required_scope: "user_session"`）。
+  - **`head_seq` 与 `next_position` 绝不暴露全租户末端**：
+    - 对**用户会话与范围为全部 slot 的凭证**：`head_seq` 是本次读快照下的全租户日志末端；有返回条目时 `next_position` 为末条条目的 `{seq, restore_count}`，空响应时为 `{seq: head_seq, restore_count}`。
+    - 对**限定 slot 范围的凭证**：`head_seq` 始终是**该凭证可见操作中的最大操作号**（不超过本次读快照，借助局部索引 `log_events_head_slot` 按可见 slot 数 `O(可见 slot 数)` 求出，无可见操作时为 `0`），**绝不返回全租户末端**；长轮询被唤醒时重读，仅在出现 ≥ 1 条可见匹配条目或 `wait_ms` 超时时返回；空响应时 `next_position` 为 `{seq: visible_head_seq, restore_count}`（若调用方传入的 `after.seq > visible_head_seq`，则原样回显调用方传入的 `after`，不倒退）。由此限定范围凭证即使以 `wait_ms: 0` 高频轮询，也完全观测不到范围外 slot 的写入发生与时序。
+  - **位置超前校验（消除二分探测预言机）**：
+    - `seq < 0` 对所有调用方一律报 `invalid_argument`（`reason: "malformed"`，`param: "after.seq"` / `"before.seq"`）。
+    - **用户会话与全 slot 凭证**：在相同 `restore_count` 下，若 `after.seq > head_seq`，报 **`invalid_argument`（`reason: "malformed"`，`param: "after.seq"`）**。
+    - **限定 slot 范围的凭证**：传入超过可见末端 `visible_head_seq` 的位置**不报错**——直接按空读返回（`entries: []`，`head_seq: visible_head_seq`，`next_position` 等于调用方传入的位置）。这同时避免了两点：一是防止限定范围凭证通过试探报错二分搜出全租户末端，二是凭证范围被收窄后，其原先合法保存的位置本来就可能高于新可见末端。
 - **恢复与导入后的位置校验：**
-  - 传入 `after` 或 `before` 时先核对 `restore_count === current_restore_count`。不相等时一律报 **`handle_expired`（`reason: "restored"`）**，错误明细附带当前 `{ seq: head_seq, restore_count }`，不静默续读。
-  - 相同 `restore_count` 下若 `after.seq > head_seq`（或 `seq < 0`），报 **`invalid_argument`（`reason: "malformed"`，`param: "after.seq"`）**，不新增错误原因码。
+  - 传入 `after` 或 `before` 时先核对 `restore_count === current_restore_count`。不相等时一律报 **`handle_expired`（`reason: "restored"`）**，错误明细附带 `current: { seq: head_seq, restore_count }`（限定范围凭证给其可见末端 `visible_head_seq`，用户会话与全 slot 凭证给全租户末端），不静默续读。
+- **放宽 slot 范围与持久位置的已知取舍：**
+  - 现有短期翻页句柄（`cur_…`）在可见范围变化时报 `handle_expired`（`scope_changed`）；持久位置 `{seq, restore_count}` **不绑定范围快照、不报 `scope_changed`**。代价是：当某连接实例的范围被放宽、新增了 slot B 时，slot B 中早于该连接已保存 `seq` 的历史操作不会被 `mode: "feed"` 补发。消费方在发现 `catalog` 多出新可见 slot 时，应对新增的 slot 调一次不带 `after` 的 `activity`（`mode: "tables"`）建立基线，再继续按游标消费 `feed`。
 
 **不选的做法：**
 
@@ -144,7 +154,7 @@ interface ActivityFeedResult extends CommonResult {
 ```ts
 interface ActivityTablesParams extends CommonParams {
   mode: "tables";
-  slot: SlotName;                                 // 必填；范围外报 not_found
+  slot: SlotName;                                 // 必填；范围外或已冻结/整体删除报 not_found
   after?: ActivityPosition;                       // 可选；省略时返回该 slot 全部有写入记录的表的最新操作号
 }
 
@@ -153,7 +163,7 @@ interface ActivityTablesResult extends CommonResult {
   slot: SlotName;                                 // 受限 ASCII 标识，不在不可信边界内
   slot_id: SlotId;
   restore_count: number;
-  head_seq: Seq;
+  head_seq: Seq;                                  // 同 §2.1：用户会话与全 slot 凭证为租户末端；限定范围凭证为可见末端
   tables: Array<{
     table_id: TableId;
     table: TableName;                             // 当前表名，受限 ASCII 标识，不在不可信边界内
@@ -167,9 +177,10 @@ interface ActivityTablesResult extends CommonResult {
 
 **规则：**
 
-- 传入 `after` 时先核对 `restore_count`（不符报 `handle_expired` / `restored`），`after.seq > head_seq` 报 `invalid_argument`（`malformed`，`param: "after.seq"`），随后只返回 `last_op > after.seq` 的表，按 `last_op DESC` 排序。
+- 传入 `after` 时先核对 `restore_count`（不符报 `handle_expired` / `restored`，明细带 `current`）；`seq < 0` 一律报 `invalid_argument`（`malformed`）；`after.seq > head_seq` 按 §2.1 同一规则处理（用户会话与全 slot 凭证报 `invalid_argument` / `malformed`，限定范围凭证不报错、返回 `tables: []`）；其余返回 `last_op > after.seq` 的表，按 `last_op DESC` 排序。
 - 查询直接读 `(b)` 类物化表 `table_activity`（第 6 节），代价恒定 `O(该 slot 的表数)`，不随行数或日志长度增长。
 - 外部只读表（`linked`）没有日志事件，不出现在 `tables[]` 中。
+- 已冻结（待执行整体删除）或已删除的 slot 对 `mode: "tables"` 一律报 `not_found`（`slot`）。
 - 涉及以下事件时更新对应表的 `last_op` / `last_at` / `last_actor`：`write.base`、`write.derived`、`schema.switched`（该切换增删改了该表或执行了 `backfill`）、`deletion.confirmed` / `deletion.cancelled`（触及该表的逐条删除）。`deletion.executed` 不改当前业务状态，不更新 `last_op`；整表被删或整个 slot 被删除/移除时清除对应行。
 
 ---
@@ -198,39 +209,46 @@ interface CatalogCaller {
 长轮询属于服务层能力，**不进入内核**（[`02-architecture.md`](../../spec/02-architecture.md) §2、§5）：
 
 1. **绝不持锁等待**：服务层先做一次普通短读事务；若已有 ≥ 1 条可见匹配条目（或 `wait_ms === 0`），立即返回；若为空且 `wait_ms > 0`，先结束读事务、释放数据库连接，再在进程内 `ActivityNotifier`（按 `tenant_id` 索引的 waiter 集合）上挂起等待。
-2. **写后唤醒与防范围外侧信道**：每次对 `tenant_id` 的写事务提交并成功落盘后（`write`、`resolve`、`schema_draft`、`delete`、主体与策略写操作），服务层调用 `notifier.wake(tenant_id, head_seq)` 唤醒等待中的 waiter，由各 waiter 重新开短读事务检查：有可见条目则立即返回；若仅是范围外写入导致可见条目仍为空，则继续等待直到剩余 `wait_ms` 到期（第 2.1 节「范围外写入与 `next_position` 推进规则」）。
+2. **写后唤醒与防范围外侧信道**：每次对 `tenant_id` 的写事务提交并成功落盘后（`write`、`resolve`、`schema_draft`、`delete`、主体与策略写操作），服务层调用 `notifier.wake(tenant_id, head_seq)` 唤醒等待中的 waiter，由各 waiter 重新开短读事务检查：有可见条目则立即返回；若仅是范围外写入导致可见条目仍为空，则继续等待直到剩余 `wait_ms` 到期（第 2.1 节「限定范围凭证的隔离与防侧信道规则」）。
 3. **连接与下线清理**：客户端断开、超时到达、或服务收到下线信号进入 drain（[`06-cli.md`](../../spec/06-cli.md) §4.1 `server start`）时立即摘除 waiter 并干净结束响应，不拖慢下线。
-4. **限流与并发上限**：
+4. **两级并发上限（防单连接占满与探测）**：
    - `wait_ms` 上限 30,000 ms（超出或为负报 `invalid_argument` / `malformed`）；
-   - 等待中的长轮询连接按**每进程每租户**单独计上限：本机模式固定为 `8`；服务器模式可通过环境变量 `SAVESLOT_ACTIVITY_WAITERS_MAX` 配置（正整数，默认 `8`）。超出上限时当场返回 **`rate_limited`（`reason: "busy"`，带 `Retry-After`）**，**不占满普通请求的 `SAVESLOT_TENANT_REQUESTS_MAX` 额度**，防止挂起连接饿死正常读写。
+   - 等待中的长轮询连接按**每进程**设两级上限，**不占满普通请求的 `SAVESLOT_TENANT_REQUESTS_MAX` 额度**：
+     - **单主体上限**（低于租户上限）：本机模式固定为 `2`；服务器模式由环境变量 `SAVESLOT_ACTIVITY_WAITERS_PER_PRINCIPAL` 配置（正整数，默认 `2`）；
+     - **单租户上限**：本机模式固定为 `8`；服务器模式由环境变量 `SAVESLOT_ACTIVITY_WAITERS_MAX` 配置（正整数，默认 `8`；要求单主体上限不超过单租户上限）。
+   - 任一级超限时当场返回 **`rate_limited`（`reason: "busy"`，带 `Retry-After`）**。单主体上限确保单个连接实例无法占满租户全部 8 个名额、饿死用户自己的 Activity 页或 `--follow`，也难以借租户级满限探测其他主体是否在长轮询。
 5. **多进程服务器模式**：本进程未发生写提交时，若部署配置了跨进程唤醒通道（后续可复用部署层 PostgreSQL `LISTEN/NOTIFY`，仅广播 `{tenant_id, seq}`，不含内容），收到通知即唤醒；未配置时按 2,000 ms 间隔低频复查直到超时。复查代价与 waiter 上限绑定：每条挂起 waiter 每 2 秒执行 1 次头事件短读事务，每进程每租户上界为 `SAVESLOT_ACTIVITY_WAITERS_MAX / 2` 次短读/秒（默认 ≤ 4 次/秒）。
 
 ---
 
-## 5. K10 不变量与 `read_log` 边界
+## 5. K10 不变量、`read_log` 与轻量用户可见审计痕迹
 
 [`02-architecture.md`](../../spec/02-architecture.md) K10 补充如下明确条款（不改变既有读取操作的审计语义）：
 
 > 只读取事件头与元数据、不读取任何行或实体版本、不读取源数据原文、也不登记 `sv` 的契约只读操作（当前为 `activity`）不记入 `read_log`，也不更新 `last_read`；响应附带的 `notices` 同理。
 
-**理由与接受的后果：**
+**理由、轻量可见痕迹与审计边界：**
 
-- `activity` 不返回行值、不返回 `ver`、不返回 `sv`，不能作为写入的 `ver`/`sv` 兜底，也不影响 `history`（`changes`）的 `my_last_read` 或纠错影响查询 `possibly_affected`；后台脚本、查看界面和 Agent 高频调用 `activity`（含长轮询）时，写入 `read_log` 会造成无意义的写入放大。
-- **接受的可见后果**：`reads.list` 与 `saveslot reads` 不会显示某个连接实例曾轮询过 `activity`。用户或运维若要审查某连接是否频繁调用了 `activity`，以服务器模式的调用记录（`SAVESLOT_CALL_RECORDS`）为准；限流与配额照常计入 `activity`。
+- `activity` 不返回行值、不返回 `ver`、不返回 `sv`，不能作为写入的 `ver`/`sv` 兜底，也不影响 `history`（`changes`）的 `my_last_read` 或纠错影响查询 `possibly_affected`；高频轮询若每次往 `read_log` 插行会造成无意义的写入与空间放大。
+- **每主体一行的用户可见痕迹（`activity_last_seen`，`(c)` 类本地运行状态）**：
+  - 仅靠 `SAVESLOT_CALL_RECORDS` 不足以向用户交待：该配置在服务器模式默认关闭、面向运维而非用户，且本机模式根本没有调用记录。
+  - 因此在租户存储新增 `(c)` 类小表 `activity_last_seen (actor PRIMARY KEY, last_at)`：**每个主体至多占一行，空间 `O(主体数)`、绝不随调用次数增长**，不写 `read_log`、不导出、不重放（丢失只清空最近时刻）。
+  - 每次 `activity` 成功返回后在内存中记录该主体的最近调用时刻，随既有 `flushReads` 周期合并落盘（服务器模式对同一主体做 60 秒节流写合并，避免高频轮询造成写放大）。
+  - 面向用户会话在 `connections.list` 每条连接实例上返回可选字段 `last_activity_at?: Instant`（并在 `saveslot connection list` 展示），让本机与服务器模式的用户都能清楚看到"哪个连接最近在何时查看过 `activity`"；如需逐次调用明细，仍仅见于服务器模式开启 `SAVESLOT_CALL_RECORDS=on` 后的运维调用记录。
 - **`catalog` 不在豁免之列**：`catalog` 照旧写入 `read_log` 并更新 `last_read`（登记 `sv`）；新增 `caller` 字段不改变这一点。
 
 ---
 
 ## 6. 存储格式与对拍
 
-并入 **0.6.0 的同一次租户存储格式升级**（与 #613、#868、#999 打包，避免多次格式步进），新增两处存储对象：
+并入 **0.6.0 的同一次租户存储格式升级**（与 #613、#868、#999 打包，避免多次格式步进），新增三处存储对象：
 
 1. **`log_events` 头事件局部索引**（现有 `(a)` 类表的索引）：
    ```sql
    CREATE INDEX log_events_head ON log_events (seq) WHERE seq = op;
    CREATE INDEX log_events_head_slot ON log_events (slot, seq) WHERE seq = op;
    ```
-   确保无论单次写入包含多少行子事件，`activity`（`mode: "feed"`）的分页扫描只碰头事件行。
+   确保无论单次写入包含多少行子事件，`activity`（`mode: "feed"`）的分页扫描与限定范围凭证计算可见末端 `visible_head_seq` 都只碰头事件索引。
 2. **`table_activity` 物化表**（`(b)` 类物化状态，仅由 `apply` 维护，参与 `log.reconcile` 逐行对拍）：
    ```sql
    CREATE TABLE table_activity (
@@ -244,6 +262,13 @@ interface CatalogCaller {
    ```
    - 升级步骤直接从已有 `log_events` 回填；整表或整 slot 被删除（`slot.removed` / 整个 slot 墓碑）时由 `apply` 清理对应行；
    - 若 #868 的表概况增量维护在同版本落地，可直接与 `table_activity` 合表或共享同一 `apply` 更新挂钩，避免双写维护。
+3. **`activity_last_seen` 本地状态表**（`(c)` 类本地运行状态，不导出、不重放、不参与对拍，丢失只重置最近查看时刻）：
+   ```sql
+   CREATE TABLE activity_last_seen (
+     actor TEXT COLLATE "C" PRIMARY KEY,
+     last_at TEXT COLLATE "C" NOT NULL
+   );
+   ```
 
 ---
 
@@ -262,7 +287,7 @@ interface CatalogCaller {
 ### 7.2 CLI（[`06-cli.md`](../../spec/06-cli.md) §4，首批）
 
 - **`saveslot activity list`**（支持用户会话与 `SAVESLOT_TOKEN` 连接实例令牌）：
-  - 参数：`--slot <名字>`、`--after <seq>:<rc>|end`、`--before <seq>:<rc>`、`--order asc|desc`、`--exclude-self`（由客户端取 `catalog.caller.actor` 传 `exclude_actor`，或由连接实例透传）、`--include-principals`（仅用户会话）、`--limit <n>`、`--json`。
+  - 参数：`--slot <名字>`、`--after <seq>:<rc>|end`、`--before <seq>:<rc>`、`--order asc|desc`、`--exclude-self`（由客户端取 `catalog.caller.actor` 传 `exclude_actor`）、`--include-principals`（仅用户会话）、`--limit <n>`、`--json`。
   - **CLI 专有流式参数 `--follow`**：在 `order: asc` 下循环使用 `wait_ms=25000` 长轮询，每收到一条条目输出一行紧凑文本（或 `--json` 下每条一行 NDJSON，含 `position` 字段便于外部脚本持久化断点）；遇到 `handle_expired`（`restored`）时向标准错误打印新旧 `restore_count` 并以非零退出码退出，不静默续跑。
 - **`saveslot activity tables <slot> [--after <seq>:<rc>]`**：面向脚本与连接器的 `O(表数)` 表变化检查。
 - 在 MCP 工具启用前，两条命令均列入 [`06-cli.md`](../../spec/06-cli.md) §4「没有 MCP 对应的命令」清单；待 MCP `activity_list` 启用后，`saveslot activity list` 与之一一对应（`--follow`、`--before`、`--order`、`--include-principals` 为 CLI 扩展项）。
@@ -278,10 +303,17 @@ interface CatalogCaller {
 
 ## 8. 走一遍
 
-- **两个 Agent 协作同一 slot（CLI / 后续 MCP）。** Agent A 写入 `health.runs`（`seq: 42`），Agent B 调 `activity`（`exclude_actor` 为自己）：立即看到 `#42` 由 `Agent A` 写入了 `health.runs`（`item_count: 1`）；若关心细节，再针对 `health.runs` 调 `query` 或 `history`（`changes`）。全程 `activity` 不写 `read_log`，也不污染 Agent B 的 `my_last_read`。
-- **隐私删除后的历史条目。** Agent A 写入一条带敏感来源的记录（`seq: 50`），之后用户确认并执行隐私删除（`seq: 60` 确认、`seq: 65` 墓碑）。订阅方重放 `#50`：条目里的 `seq`、`at`、`slot_id`、`actor.id`、`kind: "write"`、`tables: [t1]`、`item_count: 1` 与删除前逐字节一致；`#65`（`deletion.executed`）不给 `item_count`、`tables` 为空；任何被删原文和字段值从未出现在条目中。
-- **备份恢复后的游标失效。** 本地脚本记录了上次消费位置 `100:0`；租户从备份恢复后 `restore_count` 变为 `1`。脚本重启后请求 `GET /v1/activity?after=100:0` → 返回 410 `handle_expired`（`reason: "restored"`），附带当前 `restore_count: 1` 与 `head_seq`。脚本感知时间线重置，主动做一次全量重读并更新游标。
-- **限定 slot 范围的连接实例与长轮询防侧信道。** 连接实例 C 只能看 `health`，发起 `GET /v1/activity?after=10:0&wait_ms=25000`。第 3 秒用户往 `ledger` 写入一次：唤醒后 C 重读发现没有可见条目，**不提前返回**，继续挂起至 25 秒超时（或等到 `health` 有写入），超时返回空条目并将 `next_position` 推进至快照的 `head_seq`。`ledger` 的任何 ID、名字或实时写入时机均不暴露给 C。
+- **两个 Agent 协作同一 slot（CLI / 后续 MCP）。** Agent A 写入 `health.runs`（`seq: 42`），Agent B 调 `activity`（`exclude_actor` 为自己）：立即看到 `#42` 由 `Agent A` 写入了 `health.runs`（`item_count: 1`）；若关心细节，再针对 `health.runs` 调 `query` 或 `history`（`changes`）。全程 `activity` 不写 `read_log`，也不污染 Agent B 的 `my_last_read`；用户在 `saveslot connection list` 里能看到 Agent B 的 `last_activity_at`。
+- **隐私删除后的历史条目与整个 slot 的删除。**
+  - 逐条隐私删除：Agent A 写入带敏感来源的记录（`seq: 50`），之后确认并执行隐私删除（`seq: 60`、`seq: 65`）。订阅方重放 `#50` 时核心字段逐字节一致；`#65`（`deletion.executed`）不给 `item_count`、`tables` 为空；被删原文和字段值从未出现。
+  - 整个 slot 删除：用户确认整体删除 `temp` slot。宽限期内与墓碑执行后，任何主体调 `activity` 都看不到 `temp` 过去的写入与 schema 变更条目；仅用户会话可见该次整体删除自身的 `deletion.confirmed` / `deletion.executed` 条目。
+- **备份恢复后的游标失效。** 本地脚本记录了上次消费位置 `100:0`；租户从备份恢复后 `restore_count` 变为 `1`。脚本重启后请求 `GET /v1/activity?after=100:0` → 返回 410 `handle_expired`（`reason: "restored"`），明细 `current` 给出新 `restore_count: 1` 与对应 `head_seq`（限定范围凭证为其可见末端）。脚本感知时间线重置，主动做一次全量重读并更新游标。
+- **限定 slot 范围的连接实例：零侧信道与范围变化。**
+  - 连接实例 C 只能看 `health`（当前 `health` 最大操作号为 `10`），而用户在 `ledger` 写入了 `#50`、`#51`：
+    - C 调 `GET /v1/activity?after=10:0&wait_ms=0` → 返回 `entries: []`、`head_seq: 10`、`next_position: {seq: 10, restore_count: 0}`，完全不知道 `#50`/`#51` 存在；
+    - C 试探 `GET /v1/activity?after=999:0` → 不报错，返回 `entries: []`、`head_seq: 10`、`next_position: {seq: 999, restore_count: 0}`，无法二分探测全租户末端；
+    - C 发起 `wait_ms=25000` 长轮询，第 3 秒 `ledger` 写入 `#52` → C 不提前返回，直到 `health` 写入或 25 秒超时。
+  - 之后用户把 C 的范围放宽为 `[health, ledger]`：C 原游标 `10:0` 若落后于 `ledger` 早先写入仍可见，若 C 此前已有 `health` 的 `#60` 游标，则 `ledger` 的 `#50` 不会经 `feed` 补发；C 看到 `catalog` 多出 `ledger` 后调一次不带 `after` 的 `mode: "tables"` 建立基线。
 - **查看界面 Activity 页。** 网页控制台持用户会话调用 `GET /v1/activity?order=desc&include_principals=true&limit=50`（省略 `before` 从 `head_seq` 起），一次拉取全账号按时间倒序的操作列表，用户点开某条写入再按需请求 `history`（`changes`）看前后值。
 
 ---
@@ -300,12 +332,17 @@ interface CatalogCaller {
 
 两版规格（`docs/zh-CN/spec/` 与 `docs/spec/`）同步更新：
 
-- **[`02-architecture.md`](../../spec/02-architecture.md)**：K10 明确元数据读操作不记 `read_log` 及接受的后果；§8 存储格式清单新增 `table_activity` 与 `log_events` 两条局部索引。
-- **[`03-data-model/02-integrity-and-records.md`](../../spec/03-data-model/02-integrity-and-records.md)**：「读取记录：read_log」列明 `activity` 不写读取记录，`catalog` 照旧。
+- **[`02-architecture.md`](../../spec/02-architecture.md)**：K10 明确元数据读操作不记 `read_log` 及 `activity_last_seen` 轻量痕迹；§8 存储格式清单新增 `table_activity`（`(b)` 类）、`activity_last_seen`（`(c)` 类）与 `log_events` 两条局部索引。
+- **[`03-data-model/02-integrity-and-records.md`](../../spec/03-data-model/02-integrity-and-records.md)**：「读取记录：read_log」列明 `activity` 不写读取记录（由 `activity_last_seen` 记最近调用时刻），`catalog` 照旧。
 - **[`03-data-model/04-write-and-read.md`](../../spec/03-data-model/04-write-and-read.md)**：「变化告知」补充 `activity`（操作流与表级变化查询）与 `history`（`changes`）的分工。
-- **[`04-contract.md`](../../spec/04-contract.md)** 与 **[`04-contract-types.md`](../../spec/04-contract-types.md)**：操作一览与类型定义新增 `activity`（`feed` / `tables`）；`CatalogList` 新增 `caller`；错误对照表补充 `activity` 的错误集。
+- **[`04-contract.md`](../../spec/04-contract.md)** 与 **[`04-contract-types.md`](../../spec/04-contract-types.md)**：
+  - 操作一览与类型定义新增 `activity`（`feed` / `tables`）；
+  - `CatalogList` 新增 `caller`；`ConnectionsListResult` 新增可选 `last_activity_at?: Instant`；
+  - `handle_expired`（`reason: "restored"`）明细新增可选 `current?: ActivityPosition`（限定范围凭证给可见末端）；
+  - `rate_limited`（`reason: "busy"`）错误说明补充长轮询等待数达单主体或单租户上限这一第三种情形；
+  - 错误对照表新增 `activity` 一行。
 - **[`05-surfaces.md`](../../spec/05-surfaces.md)**：§14 新增两条 HTTP 端点与查询串位置编码；待 `activity_list` 过 eval 闸门后再更新 §1 工具表、§2 收窄项与 §9 预算。
-- **[`06-cli.md`](../../spec/06-cli.md)**：§4 新增 `saveslot activity list`（含 `--follow`）与 `saveslot activity tables`（首批列入无 MCP 对应清单），§4.1 服务器配置表新增 `SAVESLOT_ACTIVITY_WAITERS_MAX`。
+- **[`06-cli.md`](../../spec/06-cli.md)**：§4 新增 `saveslot activity list`（含 `--follow`）与 `saveslot activity tables`（首批列入无 MCP 对应清单），`saveslot connection list` 展示 `last_activity_at`；§4.1 服务器配置表新增 `SAVESLOT_ACTIVITY_WAITERS_MAX` 与 `SAVESLOT_ACTIVITY_WAITERS_PER_PRINCIPAL`。
 - **[`09-event-format.md`](../../spec/09-event-format.md)**：§4.1 头事件表补齐 `slot.removed`（现已列在同节 `ctx` 段中）。
 - **[`07-scope-v1.md`](../../spec/07-scope-v1.md)**：记录 `activity` 的纳入版本与非目标。
 - **讲解**（`docs/zh-CN/guide/` 与 `docs/guide/`）：补充脚本订阅与变化感知示例。
@@ -315,20 +352,26 @@ interface CatalogCaller {
 ## 11. 怎么验
 
 - **头事件映射与 `item_count`**：固定用例覆盖 09 §4.1 每一类头事件（含 `slot.policy_set` `v = 1` 不出条目、`v ≥ 2` 出条目；草稿确认出 `resolve` 且 `item_count: 1`；`deletion.executed` 省略 `item_count`）。
-- **权限隔离与长轮询防侧信道**：限定 slot 范围的连接实例调用 `activity`（`feed` 与 `tables`），范围外的 slot、表与主体事件一律不出现；传范围外 `slot` 报 `not_found`；传 `include_principals: true` 报 `insufficient_scope`；挂起长轮询期间发生范围外写入时**不提前返回**，直至可见写入或超时。
-- **隐私删除不变性**：写入 → 读 `activity`（`feed`）→ 确认隐私删除 → 到期执行墓碑 → 再次读同一范围的 `activity`（`feed`），核心字段逐字节相同，且被删内容与字段值绝不出现。
-- **恢复与导入游标失效**：备份恢复或导入后，携带旧 `restore_count` 调用 `activity`（`feed` 与 `tables`）必报 `handle_expired`（`reason: "restored"`），附带新 `restore_count`；`after.seq > head_seq` 报 `invalid_argument`（`malformed`）。
-- **K10 与 `read_log` 零影响**：反复调用 `activity`（含长轮询）前后，`reads.list`、`read_log` 行数、`last_read` 与 `history`（`changes`，`since: "my_last_read"`）完全不变；`catalog` 仍正常写入 `read_log`。
+- **权限隔离、零末端泄漏与防预言机**：
+  - 限定 slot 范围的连接实例调用 `activity`（`feed` 与 `tables`），范围外 slot、表与主体事件一律不出现；传范围外 `slot` 报 `not_found`；传 `include_principals: true` 报 `insufficient_scope`；
+  - 范围外写入后，限定范围凭证以 `wait_ms: 0` 轮询得到的 `head_seq` 与 `next_position` 保持不变（等于可见末端），绝不暴露全租户末端；
+  - 限定范围凭证传入任意高于可见末端的 `after.seq` 不报错、返回空数组并原样回显位置；用户会话与全 slot 凭证传入高于租户末端的 `after.seq` 报 `invalid_argument`（`malformed`）；
+  - 挂起长轮询期间发生范围外写入时不提前返回，直至可见写入或超时。
+- **逐条隐私删除与整个 slot 删除**：
+  - 逐条删除执行前后，同一范围的 `activity`（`feed`）核心字段逐字节相同，被删内容绝不出现；
+  - 整个 slot 确认删除（冻结）与墓碑执行后，该 slot 的过往历史条目对任何主体均不返回，仅用户会话可见该删除自身的 `deletion` 条目；撤回后恢复可见。
+- **恢复与导入游标失效**：备份恢复或导入后，携带旧 `restore_count` 调用 `activity`（`feed` 与 `tables`）必报 `handle_expired`（`reason: "restored"`），明细 `current` 给出新 `restore_count` 与对应权限下的 `head_seq`。
+- **K10、`read_log` 与 `activity_last_seen`**：反复调用 `activity`（含长轮询）前后，`reads.list`、`read_log` 行数、`last_read` 与 `history`（`changes`，`since: "my_last_read"`）完全不变；`activity_last_seen` 仅保留每主体一行并在 `connections.list` 给出 `last_activity_at`；`catalog` 仍正常写入 `read_log`。
 - **`O(表数)` 与对拍一致性**：`table_activity` 在写入、派生刷新、schema 切换、逐条删除确认/撤回/执行、整 slot 删除后与从空存储重放逐行一致（PGlite 与 PostgreSQL 双后端对拍通过）；查询 `mode: "tables"` 的读取行数只随表数变化，不随业务表行数增长。
-- **长轮询健壮性与上限**：等待中不占用租户写锁（并发写入正常提交并立即唤醒等待方）；超过 `SAVESLOT_ACTIVITY_WAITERS_MAX` 返回 429 `rate_limited`（`busy`）且不阻塞普通读写；客户端断开与服务下线时立即清理 waiter。
+- **长轮询健壮性与两级上限**：等待中不占用租户写锁；单个连接超过 `SAVESLOT_ACTIVITY_WAITERS_PER_PRINCIPAL`（默认 2）报 429 `rate_limited`（`busy`）且不阻塞同租户其他主体（如用户会话的 Activity 页）；整租户超过 `SAVESLOT_ACTIVITY_WAITERS_MAX`（默认 8）报 `rate_limited`（`busy`）；客户端断开与服务下线时立即清理 waiter。
 - **CLI 与后续 MCP 闸门**：`saveslot activity list --follow --json` 断线后用上次输出的 `position` 重连不重不漏；后续开放 MCP `activity_list` 前须过 `10-evals` §14.5 评测并由测试守住工具列表预算与仅 `actor.name` 进不可信边界。
 
 ---
 
 ## 12. 分步交付
 
-1. **PR 1（本决定稿）**：评审确认 `activity` 统一设计、K10 修订、长轮询侧信道与并发边界、0.6.0 存储格式合并及分批策略。
+1. **PR 1（本决定稿）**：评审确认 `activity` 统一设计、K10 修订与 `activity_last_seen`、限定范围凭证零侧信道与两级长轮询上限、0.6.0 存储格式合并及分批策略。
 2. **PR 2（双语规格）**：按第 10 节同步更新 `docs/zh-CN/spec/` 与 `docs/spec/` 及讲解文档（含修补 09 §4.1 的 `slot.removed`）。
-3. **PR 3（内核与服务层）**：`contract-core` / `contract` 类型、`apply` 维护 `table_activity`、0.6.0 存储格式升级步骤与局部索引、`kernel` 实现 `activity` 与 `catalog.caller`、`service` 实现权限裁剪与进程内 `ActivityNotifier` 长轮询，及双后端对拍与固定用例。
-4. **PR 4（首批外化面：HTTP + CLI）**：`server`（HTTP 端点）、`client`、`cli`（`saveslot activity list` 含 `--follow`、`saveslot activity tables`）。
+3. **PR 3（内核与服务层）**：`contract-core` / `contract` 类型、`apply` 维护 `table_activity`、0.6.0 存储格式升级步骤（含 `activity_last_seen` 与局部索引）、`kernel` 实现 `activity` 与 `catalog.caller`、`service` 实现权限裁剪与两级上限 `ActivityNotifier` 长轮询，及双后端对拍与固定用例。
+4. **PR 4（首批外化面：HTTP + CLI）**：`server`（HTTP 端点）、`client`、`cli`（`saveslot activity list` 含 `--follow`、`saveslot activity tables`、`saveslot connection list` 展示 `last_activity_at`）。
 5. **PR 5（后续 MCP `activity_list`）**：通过 `10-evals` §14.5 主动评测验证净收益后，按实测 token 数更新 `05-surfaces` §9 预算、开放 MCP `activity_list` 工具并将 `saveslot activity list` 从无 MCP 对应清单移出。
