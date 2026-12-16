@@ -21,6 +21,7 @@
 |---|---|
 | `artifact.delete` | 删除 Artifact 与它的全部修订；它的幂等记录保留到窗口结束，重试不会再做一次；不动 slot 数据；记进 Artifact 删除登记（下面），恢复备份不让它回来 |
 | 引用的 slot 被移除 | **保留**，健康状态为 `source_removed`（§3） |
+| 引用的 slot 被整个删除（[`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md)「整个 slot 的删除」） | **保留**；Spec 不在级联里。宽限期内照旧；删除执行后健康状态为 `source_removed`，同 §3；宽限期内撤回的删除让它照旧 |
 | 租户删除 | 随租户库删除 |
 | 租户从备份恢复 | 应用层存储随租户库还原到备份时的样子，恢复流程再按 Artifact 删除登记把备份之后删掉的 Artifact 删一次（下面）。所以回来的只是备份之后没删过的 Artifact，回到备份时的修订；恢复的输出只列出它们（[`../02-architecture.md`](../02-architecture.md) §8） |
 | 隐私删除 | 不动；Spec 正文不在级联范围内，旧修订保留原文（§4） |

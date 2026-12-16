@@ -1085,6 +1085,9 @@ interface SlotDeletionPreviewResult extends CommonResult {
    *  列表只给用户会话；连接实例调用时不给，只给个数：别的主体的 ID 与名字不给连接实例。 */
   scoped_connections?: Array<{ id: ConnectionId; name: string }>;
   scoped_connections_total: number;
+  /** 读这个 slot 的 Artifact（服务层从应用层存储算出）：保留；它们的 Spec 不在级联里，旧修订保留原文；
+   *  删除执行后健康状态变为 source_removed（12-artifacts/04-lifecycle §2、§3）。没有时不给。 */
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
   /** 宽限期的到期时刻（假如此刻确认）；确认时可以选 immediate，没有宽限期。 */
   grace_until: Instant;
   /** 不会删除的：外部文件、连接实例的名称、删除后保留的元数据（事件头与元数据块）。schema 文字与操作自报的标识在这里清得到，不列。 */
@@ -2299,6 +2302,7 @@ interface SlotDeleteResult extends CommonResult {
   pending_deletions: SlotDeletionPreviewResult["pending_deletions"];
   scoped_connections?: SlotDeletionPreviewResult["scoped_connections"];
   scoped_connections_total: number;
+  affected_artifacts?: SlotDeletionPreviewResult["affected_artifacts"];
   not_deleted: SlotDeletionPreviewResult["not_deleted"];
   local_deferred?: true;
   states: DeletionState[];
@@ -3162,7 +3166,7 @@ type QueryOutcome =
     }
   | { status: "failed"; error: { code: ErrorCode; reason?: string } }
   | { status: "skipped" }                                       // 整次求值的时间预算用完
-  | { status: "source_removed" };                               // 引用的 slot 已被移除（只对用户会话）
+  | { status: "source_removed" };                               // 引用的 slot 已被移除，或被整个删除且删除已执行（只对用户会话）
 
 /** 读取记录里的读取来源（8.3）。由服务端填写，调用方带了报 invalid_argument。以后加键不改存储格式（存它的列由存储格式 7 加入）。 */
 interface ReadOrigin {
