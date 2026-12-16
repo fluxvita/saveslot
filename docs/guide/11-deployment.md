@@ -66,6 +66,7 @@ An agent connects to saveslot through **MCP** (introduced in chapter 1: a genera
 | `pending` | `pending_resolve` | Write | Resolve one pending item |
 | `deletion` | `deletion_preview`, `deletion_apply` | Read / write | Preview what a deletion would remove; carry out a previewed deletion |
 | `channel` | `channel_list`, `channel_tables` | Read | Which data sources are connected; which tables a source offers (only where the deployment has a provider of linked tables configured) |
+| `skill` | `skill_read` | Read | saveslot's official guides for starting a new kind of record (what to record, which tables to make): the list, then one guide; for a connection that can create a slot |
 
 Under which scopes each tool appears, and which operation of the contract it maps to: spec [`05-surfaces.md`](../spec/05-surfaces.md) section 1.
 

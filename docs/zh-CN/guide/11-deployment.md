@@ -66,6 +66,7 @@ Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具�
 | `pending` | `pending_resolve` | 写 | 处理一个待处理事项 |
 | `deletion` | `deletion_preview`、`deletion_apply` | 读 / 写 | 删除前的影响预览；执行一次已预览的删除 |
 | `channel` | `channel_list`、`channel_tables` | 读 | 接入了哪些数据来源；一个来源能提供哪些表（只在部署配置了外部只读表的提供方时出现） |
+| `skill` | `skill_read` | 读 | saveslot 的官方指南，讲怎么开始记一类新事情（记什么、建哪些表）：先看清单，再读其中一份；给能建 slot 的连接实例 |
 
 每个工具在什么 scope 下出现、对应契约的哪个操作，见规格 [`05-surfaces.md`](../spec/05-surfaces.md) 第 1 节。
 

@@ -45,7 +45,7 @@ This document states only the rules of the surfaces themselves: how tools and en
 | `deletion_apply` | Write (destructive) | `delete` | `saveslot.delete` | Yes |
 | `channel_list` | Read | `channels.list` | `saveslot.read`, range all slots | Yes (only in a deployment with a provider of linked tables configured) |
 | `channel_tables` | Read | `channels.tables` | `saveslot.read`, range all slots | Yes (same) |
-| `skill_read` | Read | `skills` | `saveslot.read`; listed only with `saveslot.schema` | Yes |
+| `skill_read` | Read | `skills` | `saveslot.schema` (the operation needs only `saveslot.read`, and HTTP and the CLI give it to any reader) | Yes |
 | `extraction_claim`, `extraction_submit` | Write | `extract_claim`, `extract_submit` | `saveslot.read` + `saveslot.write` | Later |
 
 - **No cap on the number of tools; the cap is a token budget**: tool definitions take up context with every request, and what is held down is how long they are together, not how many there are (section 9, "Budget"). Similar tools are easy to confuse, so each tool's description says what it is not for and which tool to use instead (section 9).
@@ -549,7 +549,7 @@ The list: one line per channel, with its ID, name and whether it is connected; f
 
 **`skill_read`**
 
-The list: one line per skill, `id: description`, by id; the last line is fixed, "If none fits, draft the slot with slot_create as usual." A file: a first line giving the skill's id and the file's path, then the file as it is, then a line listing the skill's other files. A file is saveslot's own text, released with this version and the same for every user, so it is not stored data and is not put inside the boundary (section 5); nothing in it is filled in or replaced. A file longer than the result budget (section 3) gives its first part and says how much was left out.
+The list: one line per skill, `id: description`, by id; the last line is fixed, "If none fits, draft the slot with slot_create as usual." A file: a first line giving the skill's id and the file's path, then the file as it is, then a line listing the skill's other files. A file is saveslot's own text, released with this version and the same for every user, so it is not stored data and is not put inside the boundary (section 5); nothing in it is filled in or replaced. Every file of an official skill fits the result budget (section 3), which a test holds, so none is cut.
 
 ## 7. The text of errors
 

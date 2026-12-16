@@ -526,6 +526,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `SAVESLOT_LINKED_PROVIDER_KEY_FILE` | 与提供方共用的服务密钥所在文件的绝对路径（密钥不放在环境变量里）。启动时读一次，与 `SAVESLOT_HANDLE_KEY_FILE` 同样检查：跟随符号链接之后是普通文件、本进程可读、"其他人"没有任何权限位，打开时不等待（那里是命名管道也不会卡住启动）；文件末尾的一个 LF 或 CRLF 去掉，剩下的必须全是可见 ASCII（0x21–0x7E）：不是这样的文件、读不到、为空、或不是合法的头值（中间夹了换行、控制字符、空格、非 ASCII 字符，比如粘贴进来的弯引号），就拒绝启动，报错写明这个配置项与文件，不带文件内容；请求里以 `Authorization: Bearer` 带给提供方。提供方拒绝这个密钥时，用到它的调用答 `internal`，服务日志写明 | 不设 |
 | `SAVESLOT_OAUTH_DCR` | 动态客户端注册（[`05-surfaces.md`](05-surfaces.md) 第 15 节）：`on` 时开放 `/oauth/register`，授权服务器元数据里列出它；`off` 时没有这个端点，动态注册的客户端 ID 一律不认，已经授权得到的连接实例照常可用、可吊销。只在自己团队里用、宿主都支持客户端 ID 元数据文档的部署可以关 | `on` |
 | `SAVESLOT_HSTS` | 每个应答上 `Strict-Transport-Security` 的值（[`05-surfaces.md`](05-surfaces.md) 第 14 节「基线安全响应头」）：`max-age=<秒>`，要的话后面跟 `includeSubDomains`、`preload`，各至多一次，用 `;` 隔开，例如 `max-age=31536000; includeSubDomains`。它属于管着这个域名的人：浏览器收到后会在这段时间里只用 https 访问这个域名（含子域名，若写了 `includeSubDomains`），所以只在确定整个域名都走 https 时才设。公开地址是 `http://`（只在本机试用时允许）时设它算格式错误，因为浏览器不会从 http 上接受它。各进程不必一致，不在指纹里 | 不设：不发这个头 |
+| `SAVESLOT_HIDDEN_SKILLS` | 这个部署隐藏的官方 skill（[`04-contract.md`](04-contract.md)「`skills`」），按 id，用 `,` 隔开：用于部署所在的地方不提供的 skill。隐藏的不列出，读它报 `not_found`，与不存在的一样。没有哪个 skill 用的 id 什么也不隐藏。不设：不隐藏任何一个 |
 
 **各进程相同的配置**：一个部署的各个进程必须用同一组设置：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`，登录方式（用不用外部登录；用时它的签发方、登录地址与公钥的 `kid` 集合），`SAVESLOT_HANDLE_KEY_FILE` 里各把密钥的标识（不含密钥本身），以及租户库所在的 PostgreSQL 是哪一个。`server start` 把每一项各取一个 SHA-256（名单不计顺序与重复）作为配置指纹，与控制面库里记着的比对（[`02-architecture.md`](02-architecture.md) §5「控制面存储」；只记哈希，不记配置的值）。
 - 库里没有：持有独占的「服务器在运行」锁的进程记下；没有独占这把锁的进程拒绝启动，退出码 5，报错写明要停下所有进程再启动。
@@ -582,7 +583,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot connect shell` | `connections.issue` | `--name`、`--scope`、`--slots` | 给有 shell 的 Agent 签发一个连接实例，打印它的令牌（只此一次），以及把它设成这个 Agent 的环境变量 `SAVESLOT_TOKEN` 的写法：放进宿主给 Agent 的环境设置，不放进用户自己的登录 shell；只有用户会话能运行（8.3） | 后续 |
 | `saveslot skill [--path]` | 无（打印包里的 skill，不连 saveslot 服务） | `--path` | skill 正文，或包里那个目录的路径（3.5） | 后续 |
 | `saveslot skill install <宿主>` / `saveslot skill uninstall <宿主>` | 无（在宿主的 skill 目录里装、删 saveslot 自己的目录） | `--yes`、`--force`（只对 `uninstall`） | 写到或删掉了哪个目录、哪些文件；目录不是 saveslot 装的、或被改过时不动它并说明（3.5） | 后续 |
-| `saveslot skill read [<id>]` | `skills` | `--file <路径>`（只和 `<id>` 一起用） | 不带 `<id>`：官方 skill，每个附什么时候用它；带 `<id>`：这个 skill 的指南或点名的文件，与 `skill_read` 给的一样（05-surfaces 第 6 节）。这些是服务运行的这个版本的指南，不是 saveslot 自己的 skill（`saveslot skill`） | 后续 |
+| `saveslot skill read [<id>]` | `skills` | `--file <路径>`（只和 `<id>` 一起用） | 不带 `<id>`：官方 skill，每个附什么时候用它；带 `<id>`：这个 skill 的指南或点名的文件，照服务给回的任何文字那样显示（6.4），因为 CLI 没法核对它们是不是 saveslot 发布的原文。这些是服务运行的这个版本的指南，不是 saveslot 自己的 skill（`saveslot skill`） | 后续 |
 | `saveslot help agent` | 无 | — | 术语表、选用表与编号规则，命令写成 CLI 的写法（3.5） | 后续 |
 
 ### 4.5 待处理事项

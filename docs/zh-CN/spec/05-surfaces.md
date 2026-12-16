@@ -45,7 +45,7 @@
 | `deletion_apply` | 写（破坏性） | `delete` | `saveslot.delete` | 开 |
 | `channel_list` | 读 | `channels.list` | `saveslot.read`，范围为全部 slot | 开（只在配置了外部只读表提供方的部署） |
 | `channel_tables` | 读 | `channels.tables` | `saveslot.read`，范围为全部 slot | 开（同上） |
-| `skill_read` | 读 | `skills` | `saveslot.read`；只在有 `saveslot.schema` 时列出 | 开 |
+| `skill_read` | 读 | `skills` | `saveslot.schema`（操作本身只要 `saveslot.read`，HTTP 与 CLI 给任何能读的凭证） | 开 |
 | `extraction_claim`、`extraction_submit` | 写 | `extract_claim`、`extract_submit` | `saveslot.read` + `saveslot.write` | 后续 |
 
 - **工具数不设上限，设的是 token 预算**：工具定义随每次请求占上下文，管住的是它们合起来有多长，不是有几个（第 9 节「预算」）。相近的工具容易选错，所以每个工具的描述写明自己不用于什么、该用哪个（第 9 节）。
@@ -549,7 +549,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **`skill_read`**
 
-清单：每个 skill 一行，`id: description`，按 id 排；最后一行固定为「If none fits, draft the slot with slot_create as usual.」。文件：第一行写 skill 的 id 与文件路径，然后原样是文件，最后一行列出这个 skill 的其他文件。文件是 saveslot 自己的文字，随这个版本发布、对每个用户都一样，不是存储的数据，所以不放进边界（第 5 节）；里面不填也不替换任何东西。文件长过结果预算（第 3 节）时给出前面一段，并写明省掉了多少。
+清单：每个 skill 一行，`id: description`，按 id 排；最后一行固定为「If none fits, draft the slot with slot_create as usual.」。文件：第一行写 skill 的 id 与文件路径，然后原样是文件，最后一行列出这个 skill 的其他文件。文件是 saveslot 自己的文字，随这个版本发布、对每个用户都一样，不是存储的数据，所以不放进边界（第 5 节）；里面不填也不替换任何东西。每个官方 skill 的每个文件都放得进结果预算（第 3 节），由测试守住，所以不会截断。
 
 ## 7. 报错的文本
 
