@@ -684,6 +684,46 @@ describe("the web viewer's routes, server mode", () => {
           ).status,
           host,
         ).toBe(421);
+      // Paths that resolve or look like the API but are not: misdirected; HEAD on the API: served.
+      for (const path of ["/v1", "/v1/../oauth/authorize", "/oauth/token/", "/oauth/tokens"])
+        expect((await send(s, { path, host: ALIAS })).status, path).toBe(421);
+      expect(
+        (
+          await send(s, {
+            method: "HEAD",
+            path: "/v1/slots",
+            host: ALIAS,
+            headers: { authorization: `Bearer ${session}` },
+          })
+        ).status,
+      ).not.toBe(421);
+      expect(
+        (
+          await send(s, {
+            method: "OPTIONS",
+            path: "/account/login",
+            host: ALIAS,
+            headers: {
+              origin: "https://console.saveslot.example",
+              "access-control-request-method": "POST",
+            },
+          })
+        ).status,
+      ).toBe(421);
+      // The front end's origin not listed: a same-origin POST on /v1 carries it, and is refused
+      // by the origin guard (01-origins §1: the front end's origin stays in the allowed list).
+      const unlisted = await send(s, {
+        method: "POST",
+        path: "/v1/slots/remove",
+        host: ALIAS,
+        headers: {
+          origin: `https://${ALIAS}`,
+          authorization: `Bearer ${session}`,
+          "content-type": "application/json",
+        },
+        body: "{}",
+      });
+      expect(unlisted.status).toBe(403);
       // A listed origin's preflight is answered on an alias as on the service origin.
       const preflight = await send(s, {
         method: "OPTIONS",
@@ -1074,7 +1114,7 @@ describe("the web viewer off", () => {
       await initOAuthTables(store);
       await initLocalAccounts(store);
       // Its own Artifact address: the deployment's front end, the viewer off.
-      // And alias hosts, which have no effect with the viewer off (01-origins §1).
+      // And an alias host, held to the token API with the viewer off as well (01-origins §1).
       const cfg = config({
         artifactUrl: "https://app.saveslot.example/a/{id}",
         apiAliases: [ALIAS],
@@ -1097,9 +1137,8 @@ describe("the web viewer off", () => {
       );
       try {
         // Off, as before: Host is not looked at, never 421, and /web/… is 404 on any host.
-        for (const host of [SERVICE_HOST, VIEWER_HOST, ALIAS, "elsewhere.example"]) {
+        for (const host of [SERVICE_HOST, VIEWER_HOST, "elsewhere.example"]) {
           expect((await send(s, { path: "/web/session", host })).status, host).toBe(404);
-          // A page an alias refuses with the viewer on: served as before.
           expect((await send(s, { path: "/oauth/authorize", host })).status, host).not.toBe(421);
           expect((await send(s, { path: "/health", host })).status, host).toBe(200);
           expect((await send(s, { path: "/v1/slots", host })).status, host).toBe(401);
@@ -1107,6 +1146,20 @@ describe("the web viewer off", () => {
         expect(
           (await send(s, { path: `/oauth/web?code_challenge=${pkce().challenge}` })).status,
         ).toBe(404);
+        // An alias host: the token API only, the viewer off as on; no page, no login form cookie.
+        expect((await send(s, { path: "/v1/slots", host: ALIAS })).status).toBe(401);
+        expect((await send(s, { path: "/health", host: ALIAS })).status).toBe(200);
+        for (const path of [
+          "/oauth/authorize",
+          "/account/login",
+          "/.well-known/oauth-authorization-server",
+          "/mcp",
+          "/web/session",
+          "/",
+        ]) {
+          const r = await send(s, { path, host: ALIAS });
+          expect([r.status, r.headers["set-cookie"]], path).toEqual([421, undefined]);
+        }
         // Two Host headers: not looked at either, as before.
         expect(
           await raw(

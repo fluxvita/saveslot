@@ -538,15 +538,25 @@ export function readServerConfig(
     const name = (h: string) => new URL(`${scheme}//${h}`).hostname.replace(/\.$/, "");
     const out: string[] = [];
     for (const raw of s.split(",").map((x) => x.trim())) {
-      let host: string;
-      try {
-        if (raw === "" || /[/\\@?#\s]/.test(raw)) throw new Error();
-        const u = new URL(`${scheme}//${raw}`);
-        if (u.username !== "" || u.password !== "") throw new Error();
-        host = u.host;
-      } catch {
-        throw new Bad("not a comma-separated list of host names, each optionally with :port");
-      }
+      // A DNS host name as a browser sends it in `Host`, optionally with a port: labels of
+      // letters, digits and inner hyphens, one trailing dot allowed; no wildcard, no IP literal
+      // (a last label of digits only), no port 0; nothing a host name does not take.
+      const m =
+        /^((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.?)(?::([0-9]{1,5}))?$/i.exec(
+          raw,
+        );
+      const last = m?.[1]?.replace(/\.$/, "").split(".").at(-1) ?? "";
+      const port = m?.[2] === undefined ? undefined : Number(m[2]);
+      if (
+        m === null ||
+        (m[1] as string).length > 254 ||
+        /^[0-9]+$/.test(last) ||
+        (port !== undefined && (port < 1 || port > 65535))
+      )
+        throw new Bad(
+          "not a comma-separated list of host names, each optionally with :port (no wildcard, no IP address)",
+        );
+      const host = new URL(`${scheme}//${raw}`).host;
       // One host however written: a trailing dot is the same name to DNS, on the same port.
       const key = (h: string) => `${name(h)}:${new URL(`${scheme}//${h}`).port}`;
       if (out.some((h) => key(h) === key(host))) throw new Bad("an entry appears twice");

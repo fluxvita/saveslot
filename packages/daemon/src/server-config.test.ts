@@ -538,7 +538,10 @@ describe("the server mode's configuration", () => {
       expect(problems({ ...GOOD, ...more, SAVESLOT_API_ALIASES: value }), value).toEqual([
         { kind: "malformed", variable: "SAVESLOT_API_ALIASES", what },
       ]);
-    const FORM = "not a comma-separated list of host names, each optionally with :port";
+    const FORM =
+      "not a comma-separated list of host names, each optionally with :port (no wildcard, no IP address)";
+    // What a browser cannot send as a host name in `Host`, or names no one host: refused, never
+    // taken as a wildcard or an address.
     for (const v of [
       "https://app.example.com",
       "app.example.com/kernel",
@@ -546,6 +549,20 @@ describe("the server mode's configuration", () => {
       "app.example.com,",
       "app example.com",
       "app.example.com:99999",
+      "app.example.com:0",
+      "*",
+      "*.example.com",
+      "app!.example.com",
+      "app$.example.com",
+      "a..b",
+      ".example.com",
+      "-app.example.com",
+      "app%2eexample.com",
+      "127.0.0.1",
+      "127.0.0.1:8080",
+      "[::1]",
+      "0x7f.1",
+      "2130706433",
     ])
       bad(v, FORM);
     bad("app.example.com,APP.example.com", "an entry appears twice");

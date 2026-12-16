@@ -1233,15 +1233,19 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         // The probes answer whatever the host, whatever the method that reached them.
         const probe = path === "/health" || path === "/ready";
         // A host that serves only the token API (`SAVESLOT_API_ALIASES`, 01-origins §1), compared
-        // as the service origin is, with its scheme.
+        // as the service origin is, with its scheme: held to it whether the viewer is on or off
+        // (never the service's or the viewer's host name, checked at start).
+        const alias = !probe && aliasOrigins.some((o) => hostIs(req.headers.host, o));
         const side =
           config.web === undefined || probe
-            ? undefined
+            ? alias
+              ? "alias"
+              : undefined
             : hostIs(req.headers.host, config.web.origin)
               ? "viewer"
               : hostIs(req.headers.host, config.publicUrl)
                 ? "service"
-                : aliasOrigins.some((o) => hostIs(req.headers.host, o))
+                : alias
                   ? "alias"
                   : "neither";
         // Two `Host` headers: which one names the origin is not for this service to guess, nor a
