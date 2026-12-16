@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
+  cancelDeletion,
   confirmDeletion,
   createOpsContext,
   createTenant,
@@ -93,6 +94,11 @@ const deleteSaid = async (text: string, by = U): Promise<Any> => {
   const { binding } = await previewDeletion(s.store, { sources: [await sourceId(text)] });
   return confirmDeletion(s.store, anchor, ctx(by), { binding, handle: `dc_${++handles}` });
 };
+const cancel = (id: string) =>
+  cancelDeletion(s.store, anchor, ctx(), {
+    id,
+    request: { content: JSON.stringify({ id, decision: "cancel" }) },
+  });
 const execute = (id: string) =>
   executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: now() });
 
@@ -1518,6 +1524,51 @@ describe("a write that missed a deletion carried out: what the refusal names, an
         "sources_changed",
       ]);
       const d2 = await deleteSaid("at the park, said by S3");
+      await execute(d2.deletion.id);
+      const e = await w(
+        [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "20" } }],
+        "20",
+      ).then(
+        () => undefined,
+        (x: Any) => x,
+      );
+      expect({ code: e?.code, detail: e?.detail }).toEqual({
+        code: "internal",
+        detail: {
+          reason: "not_implemented",
+          kind: "executed_deletion_on_row",
+          param: "ops/0/ver",
+          deletions: [d1.deletion.id, d2.deletion.id],
+        },
+      });
+    },
+    T,
+  );
+
+  it(
+    "refused: a deletion cancelled after the version seen is named too, by its first event",
+    async () => {
+      // #7 a lunch, 12 (S0); #10 the amount 15 (S1); #13 the place, the park (S2). D1 deletes S1
+      // and is cancelled; D2 deletes S2 and is carried out. A write with #7's version missed D1's
+      // confirmation and cancellation, both listing the row, and D2: refused, naming D1 then D2
+      // (04-contract-types `deletions`: a confirmation or a cancellation after the version seen).
+      await fresh();
+      const r7 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+        "a lunch, said by S0",
+      );
+      const row = r7.ops[0].target.row as string;
+      await w(
+        [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "15" } }],
+        "it cost 15, said by S1",
+      );
+      await w(
+        [{ intent: "update", table: "lunches", row, set: { place: "park" } }],
+        "at the park, said by S2",
+      );
+      const d1 = await deleteSaid("it cost 15, said by S1");
+      await cancel(d1.deletion.id);
+      const d2 = await deleteSaid("at the park, said by S2");
       await execute(d2.deletion.id);
       const e = await w(
         [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "20" } }],
