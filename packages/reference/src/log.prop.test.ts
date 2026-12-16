@@ -1217,7 +1217,16 @@ describe.each(both)("%s table", (_, schema, state) => {
             if (changes(schema, log, p0 ?? []) && changes(schema, log, p1 ?? [])) hits.hit();
             if (p2 !== undefined) counts.threeDeletions++;
             if (sets.redo) counts.redo++;
-            const [x, ...rest] = d.orders.map((ds) =>
+            // A redo order whose cancellation keeps a write in effect or a candidate superseded
+            // leaves that trace, lasting (03-deletion «Cancelling a deletion and the grace
+            // period»): "the result depends only on the deleted set" does not hold for it.
+            const orders = d.orders.filter((ds) => {
+              const c = ds.find((e) => e.kind === "cancel");
+              if (c === undefined || !cancelKeeps(schema, [...log, ...ds], c.id)) return true;
+              counts.cancelKeeps++;
+              return false;
+            });
+            const [x, ...rest] = orders.map((ds) =>
               stateWithoutIndices(evaluateLog(schema, [...log, ...ds]).final),
             );
             if (segmentStats.merged > mergedBefore) merges.hit();
@@ -1226,7 +1235,7 @@ describe.each(both)("%s table", (_, schema, state) => {
             // Carrying the deletions out as they come (03-deletion «到期物理删除»: the state
             // does not change; a later deletion's replay reads what is left) gives the same
             // values; indices may differ (09 §5.7: they follow the blocks left readable).
-            for (const ds of d.orders) {
+            for (const ds of orders) {
               const run = evaluateLog(schema, [...log, ...withExecutions(ds)]);
               if (run.steps.some((st) => st.entry.kind === "execute" && !st.refused))
                 counts.executedOrders++;
@@ -1240,6 +1249,93 @@ describe.each(both)("%s table", (_, schema, state) => {
     hits.check();
     if (state) merges.check();
   });
+
+  it.runIf(state)(
+    "successive deletions: a cancellation keeping a candidate superseded is lasting, so a redo order differs (seed -1984406673)",
+    () => {
+      // #21 (f3 3) is a candidate; deleting S4 (pi_50) removes it, #61 writes f3 a meanwhile, and
+      // pi_50 is cancelled: #21 is a candidate again, pending. Deleting S1 and S5 removes what it
+      // conflicts with, and it takes effect. Deleting them, cancelling that and deleting them again
+      // later is not the same: the cancellation keeps #21's candidate superseded (it is pending
+      // without the deletion, and #61 changed f3 while a pending deletion had removed it), and that
+      // is lasting (03-deletion «Cancelling a deletion and the grace period»): "the result depends
+      // only on the deleted set" holds only when cancelling left nothing kept.
+      const w = (
+        op: number,
+        seen: number,
+        fields: WriteOp["fields"],
+        from: string,
+        to: ToParam,
+        ack = false,
+      ): WriteOp => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen,
+        valid: { from: { mode: "given", value: from as BizPoint }, to },
+        fields,
+        ...(ack ? { acknowledge: ["overwrite"] as const } : {}),
+      });
+      const day = (d: string) => ({ mode: "given" as const, value: d as BizPoint });
+      const log: LogEntry[] = [
+        w(10, 0, { f2: { value: "1", sources: ["S1"] } }, "2026-10-01", { mode: "open" }, true),
+        w(
+          20,
+          0,
+          { f3: { value: "3", sources: ["S4"], explicit: true } },
+          "2026-11-03",
+          day("2026-11-07"),
+        ),
+        w(30, 0, { f3: { value: "2", sources: ["S1"] } }, "2026-11-01", day("2026-11-05")),
+        { kind: "deletion", op: 50, id: "pi_50", sources: ["S4"] },
+        w(
+          60,
+          40,
+          {
+            f2: { value: "2", sources: ["S1"], explicit: true },
+            f3: { value: "a", sources: ["S1"] },
+          },
+          "2026-11-03",
+          { mode: "next_change" },
+          true,
+        ),
+        w(
+          80,
+          70,
+          { f3: { value: "3", sources: ["S5"], explicit: true } },
+          "2026-11-01",
+          { mode: "next_change" },
+          true,
+        ),
+        { kind: "cancel", op: 90, id: "pi_50" },
+      ];
+      const of21 = (entries: LogEntry[]) => {
+        const run = evaluateLog(schema, [...log, ...entries]);
+        return {
+          kept: run.steps.flatMap((x) => x.keptSuperseded ?? []),
+          item: run.final.items
+            .filter((x) => x.event === 21)
+            .map((x) => `${x.status}${x.closed ? " closed" : ""}`),
+        };
+      };
+      expect(of21([])).toEqual({ kept: [], item: ["candidate"] });
+      expect(
+        of21([
+          { kind: "deletion", op: 91, id: "pi_0", sources: ["S1", "S5"] },
+          { kind: "deletion", op: 92, id: "pi_1", sources: ["S3"] },
+        ]),
+      ).toEqual({ kept: [], item: ["applied"] });
+      const redo: LogEntry[] = [
+        { kind: "deletion", op: 91, id: "pi_r0", sources: ["S1", "S5"] },
+        { kind: "cancel", op: 92, id: "pi_r0" },
+        { kind: "deletion", op: 93, id: "pi_1", sources: ["S3"] },
+        { kind: "deletion", op: 94, id: "pi_0", sources: ["S1", "S5"] },
+      ];
+      expect(of21(redo)).toEqual({ kept: [21], item: ["candidate closed"] });
+      // So the property leaves such a redo order out of the comparison.
+      expect(cancelKeeps(schema, [...log, ...redo], "pi_r0")).toBe(true);
+    },
+  );
 
   it("successive deletions, carried out or not: an earlier write judged on a record resting on a deleted contribution (seed -516159584)", () => {
     // #71 (f2 1, f3 b) is a candidate on f3 when written, judged again in every replay. An
