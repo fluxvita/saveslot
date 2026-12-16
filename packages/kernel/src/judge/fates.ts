@@ -234,7 +234,11 @@ export function itemsResult(
     const member = memberOf.has(key);
     // How a stand closes it: a person's decision, or a supersession for another reason than a
     // deletion. Neither puts a candidate back (03-deletion «撤回与宽限期»: «事项已关闭的…不放回，
-    // 候选随它关闭»).
+    // 候选随它关闭»). An item a cancellation superseded (`deletion_cancelled`) counts here as
+    // another reason, though by 03-deletion «Cancelling a deletion and the grace period» it is on
+    // the deletion's side and is restored: a part going back into such an item is refused before
+    // this (07-scope-v1 §7, `items_restored`: this version puts no such item back), so the state
+    // is not reached here.
     const closedBy = (x: { standing: ItemStanding }) =>
       x.standing.kind === "resolved"
         ? ("closed_by_decision" as const)
