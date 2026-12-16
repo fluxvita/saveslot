@@ -1059,6 +1059,26 @@ describe("skill_read over MCP and skills over HTTP: the official skills of this 
       const mine = (await http(s.session, "skills", {})) as { result: { skills: unknown[] } };
       expect(await http(issued.result.token, "skills", {})).toEqual(mine);
       expect(mine.result.skills.length).toBeGreaterThan(0);
+      // A connection limited to one slot gets the same answer: no data of the tenant is read.
+      expect(await http(s.session, "schema_draft", { document: LEDGER })).toMatchObject({
+        result: { outcome: "applied" },
+      });
+      const limited = (await http(s.session, "connections.issue", {
+        name: "one-slot",
+        scopes: ["saveslot.read"],
+        slots: ["ledger"],
+      })) as { result: { token: string } };
+      expect(await http(limited.result.token, "skills", {})).toEqual(mine);
+      // The list takes no id: a skill is read at its own path.
+      const asked = await httpRequest(s.home, {
+        method: "GET",
+        path: "/v1/skills?id=fitness-log",
+        token: s.session,
+      });
+      expect(asked.status).toBe(400);
+      expect(JSON.parse(asked.body)).toMatchObject({
+        error: { code: "invalid_argument", param: "id" },
+      });
     },
     T,
   );

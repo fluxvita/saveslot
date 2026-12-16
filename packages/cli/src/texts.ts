@@ -172,6 +172,7 @@ export const TEXTS = {
   skillReadArgs: s("saveslot skill read [<id>] [--file <path>]: --file goes with an id"),
   skillNoneFits: s("If none fits, draft the slot as usual (saveslot slot create)."),
   skillOtherFiles: s("Its other files:"),
+  skillFile: s("Skill"),
   connectShellArgs: s(
     "saveslot connect shell takes options only: --name <name> [--scope …] [--slots <slot>,…]",
   ),

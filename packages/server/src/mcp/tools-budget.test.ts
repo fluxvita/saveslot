@@ -42,7 +42,7 @@ const SETTLED: Record<ToolName, number> = {
   deletion_apply: 254,
   channel_list: 87,
   channel_tables: 135,
-  skill_read: 140,
+  skill_read: 146,
 };
 
 const principal = (scopes: readonly Scope[], scoped: boolean): Principal => ({

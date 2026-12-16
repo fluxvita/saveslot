@@ -362,7 +362,18 @@ const ROUTES: readonly Route[] = [
     params: ([id], q) => ({ ...q, mode: "get", id }),
   }),
   // The official skills (04-contract «skills»): an id the list does not give is not_found.
-  route("GET", "/v1/skills", "skills", { operation: "skills" }),
+  route("GET", "/v1/skills", "skills", {
+    operation: "skills",
+    // The list takes no parameters (05 §14): a skill is read at /v1/skills/{id}.
+    params: (_, q) => {
+      if (Object.hasOwn(q, "id") || Object.hasOwn(q, "file"))
+        throw new ContractError("invalid_argument", "a skill is read at /v1/skills/{id}", {
+          reason: "malformed",
+          param: Object.hasOwn(q, "id") ? "id" : "file",
+        });
+      return q;
+    },
+  }),
   route("GET", "/v1/skills/{}", "skill", {
     operation: "skills",
     parts: ["any"],

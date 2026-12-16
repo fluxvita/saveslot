@@ -547,6 +547,7 @@ describe("the official skills (06 §4.4)", () => {
     const file = await cli(["skill", "read", "fitness-log", "--file", "SKILL.md"]);
     expect(file.code).toBe(0);
     expect(file.out).toContain("Ask first.");
+    expect(file.out.split("\n")[0]).toMatch(/^Skill .*fitness-log · SKILL\.md/);
     expect(file.out).toContain("references/table-schemas/memory.json");
     expect(seen.map((x) => x.url)).toEqual(["/v1/skills", "/v1/skills/fitness-log?file=SKILL.md"]);
     expect((await cli(["skill", "read", "--file", "SKILL.md"])).code).toBe(2);

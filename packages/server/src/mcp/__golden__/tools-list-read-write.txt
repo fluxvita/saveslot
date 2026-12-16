@@ -22,7 +22,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       }
     },
@@ -51,7 +51,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -82,7 +82,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -167,7 +167,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -209,7 +209,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -260,7 +260,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -315,7 +315,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -371,7 +371,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -431,7 +431,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       }
     },
@@ -455,7 +455,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -512,7 +512,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       }
     },
@@ -536,7 +536,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -567,7 +567,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -705,7 +705,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -764,7 +764,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -817,7 +817,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [
@@ -884,7 +884,7 @@
         },
         "task": {
           "type": "string",
-          "description": "Task label, kept across calls; never user words or data."
+          "description": "Task label, one per task; never user words or data."
         }
       },
       "required": [

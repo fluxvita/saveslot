@@ -66,7 +66,11 @@ describe("skills (04-contract «skills»)", () => {
       });
     }
     expect(refused({ id, slot: "x" })).toMatchObject({ code: "invalid_argument", param: "slot" });
-    expect(refused({ id: "" })).toMatchObject({ code: "invalid_argument", param: "id" });
+    expect(refused({ id: "" })).toMatchObject({
+      code: "invalid_argument",
+      reason: "malformed",
+      param: "id",
+    });
     expect(refused({ id: 3 })).toMatchObject({ code: "invalid_argument", param: "id" });
   });
 

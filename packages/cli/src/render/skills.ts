@@ -19,6 +19,7 @@ export function skillsText(r: R): Line[] {
     .map(String)
     .filter((f) => f !== r["file"]);
   return [
+    t`${words(TEXTS.skillFile)} ${untrusted(`${String(r["id"] ?? "")} · ${String(r["file"] ?? "")}`)}`,
     ...String(r["text"] ?? "")
       .split("\n")
       .map((l) => [untrusted(l)]),
