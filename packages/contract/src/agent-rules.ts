@@ -37,6 +37,12 @@ export const TOOL_NAMES = [
   "deletion_apply",
   "channel_list",
   "channel_tables",
+  "artifact_blocks",
+  "artifact_list",
+  "artifact_get",
+  "artifact_create",
+  "artifact_update",
+  "artifact_delete",
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];

@@ -19,6 +19,7 @@ import {
   Confirmations,
   type ConfirmUrlOf,
   CursorKeys,
+  DEFAULT_APP_ROLE,
   type IdentityProvider,
   type IdentityRequest,
   kernelCall,
@@ -193,7 +194,13 @@ beforeAll(async () => {
       warn: () => {},
       confirmations,
       userCaller: (tenant, user) =>
-        serverUserCaller({ control: bed.cp, pool: bed.deps.pool, tenant, user }),
+        serverUserCaller({
+          control: bed.cp,
+          appRole: DEFAULT_APP_ROLE,
+          pool: bed.deps.pool,
+          tenant,
+          user,
+        }),
       cursors,
       windows,
       ...(kinds !== undefined ? { kinds } : {}),

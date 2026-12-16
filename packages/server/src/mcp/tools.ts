@@ -27,6 +27,7 @@ import {
   type Operation,
   type Principal,
   type Scope,
+  type WriteExtras,
 } from "@fluxvita/saveslot-service";
 import type { JSONObject } from "@modelcontextprotocol/server";
 import type { ToolName } from "./names.ts";
@@ -58,6 +59,8 @@ interface ToContract {
   readonly params: Record<string, unknown>;
   /** A parameter the operation names (`ops/0/revert/undo`), as this tool's (`undo`). */
   readonly paramOf?: (path: string) => string;
+  /** What the operation is given besides its parameters: a Spec's text as written. */
+  readonly extras?: WriteExtras;
 }
 
 export interface Tool {
@@ -131,6 +134,44 @@ const changes = {
 
 const invalid = (message: string, details: Record<string, unknown>) =>
   new ContractError("invalid_argument", message, details as never);
+
+/**
+ * An argument given as JSON text (05 §2: an Artifact's `spec`, `patch` and `params`), parsed:
+ * text that is not one JSON value of the shape is `invalid_argument` (`malformed`) naming it.
+ */
+function jsonArg(args: Args, name: string, shape: "object" | "array"): unknown {
+  const v = args[name];
+  if (v === undefined) return undefined;
+  let parsed: unknown;
+  try {
+    if (typeof v !== "string") throw new Error();
+    parsed = JSON.parse(v);
+  } catch {
+    throw invalid(`${name} is JSON text`, { reason: "malformed", param: name });
+  }
+  const isArray = Array.isArray(parsed);
+  if (parsed === null || typeof parsed !== "object" || (shape === "array" ? !isArray : isArray)) {
+    throw invalid(`${name} is the JSON text of ${shape === "array" ? "an array" : "an object"}`, {
+      reason: "malformed",
+      param: name,
+    });
+  }
+  return parsed;
+}
+
+/** An Artifact write's arguments: `spec` and `patch` parsed, the Spec's text kept as written. */
+function artifactWrite(args: Args): ToContract {
+  const spec = jsonArg(args, "spec", "object");
+  const patch = jsonArg(args, "patch", "array");
+  return {
+    params: {
+      ...args,
+      ...(spec !== undefined ? { spec } : {}),
+      ...(patch !== undefined ? { patch } : {}),
+    },
+    ...(spec !== undefined ? { extras: { specText: args["spec"] as string } } : {}),
+  };
+}
 
 /**
  * A conversion of the contract package's (its write tools', shared with the CLI): its refusal as
@@ -888,6 +929,144 @@ export const TOOLS: readonly Tool[] = [
     withheld: {},
     annotations: read,
     examples: [{ channel: "ch_example" }],
+  },
+  // 05 §1, §2: listed only with saveslot.artifact, the three reads too, though the contract's reads
+  // need only saveslot.read: an Agent that cannot use Artifacts pays nothing for their texts.
+  {
+    name: "artifact_blocks",
+    operation: "artifact.catalog",
+    scope: "saveslot.artifact",
+    title: TEXT.artifact_blocks.title,
+    texts: TEXT.artifact_blocks,
+    params: {
+      block_type: { schema: str, text: p("artifact_blocks", "block_type") },
+      task: { schema: str, text: p("artifact_blocks", "task") },
+    },
+    withheld: {},
+    annotations: read,
+    examples: [{}, { block_type: "stats" }],
+  },
+  {
+    name: "artifact_list",
+    operation: "artifact.list",
+    scope: "saveslot.artifact",
+    title: TEXT.artifact_list.title,
+    texts: TEXT.artifact_list,
+    params: {
+      slot: { schema: str, text: p("artifact_list", "slot") },
+      cursor: { schema: str, text: p("artifact_list", "cursor") },
+      task: { schema: str, text: p("artifact_list", "task") },
+    },
+    withheld: {
+      limit: "a page shows what the result budget lets it; the cursor goes on from there (05 §2)",
+    },
+    annotations: read,
+    examples: [{}, { slot: "health" }],
+  },
+  {
+    name: "artifact_get",
+    operation: "artifact.get",
+    scope: "saveslot.artifact",
+    title: TEXT.artifact_get.title,
+    texts: TEXT.artifact_get,
+    params: {
+      artifact: { schema: str, text: p("artifact_get", "artifact"), required: true },
+      rev: { schema: int(1), text: p("artifact_get", "rev") },
+      evaluate: { schema: bool, text: p("artifact_get", "evaluate") },
+      params: { schema: str, text: p("artifact_get", "params") },
+      check: { schema: bool, text: p("artifact_get", "check") },
+      cursor: { schema: str, text: p("artifact_get", "cursor") },
+      task: { schema: str, text: p("artifact_get", "task") },
+    },
+    withheld: {
+      limit: "a page shows what the result budget lets it; the cursor goes on from there (05 §2)",
+    },
+    toContract: (args) => {
+      const params = jsonArg(args, "params", "object");
+      return { params: { ...args, ...(params !== undefined ? { params } : {}) } };
+    },
+    annotations: read,
+    examples: [
+      { artifact: "ar_0123456789ABCDEF" },
+      {
+        artifact: "ar_0123456789ABCDEF",
+        evaluate: true,
+        params: '{"period":{"preset":"last_30_days"}}',
+        check: true,
+      },
+    ],
+  },
+  {
+    name: "artifact_create",
+    operation: "artifact.create",
+    scope: "saveslot.artifact",
+    title: TEXT.artifact_create.title,
+    texts: TEXT.artifact_create,
+    params: {
+      slot: { schema: str, text: p("artifact_create", "slot"), required: true },
+      spec: { schema: str, text: p("artifact_create", "spec"), required: true },
+      idempotency_key: { schema: str, text: p("artifact_create", "idempotency_key") },
+      task: { schema: str, text: p("artifact_create", "task") },
+    },
+    withheld: {
+      note: "a revision's note is for people, written on the command line or in the viewer (05 §2)",
+    },
+    toContract: artifactWrite,
+    // 05 §8: it only adds a view; idempotent on the server.
+    annotations: { ...changes, destructiveHint: false },
+    examples: [
+      {
+        slot: "health",
+        spec: '{"spec_version":1,"title":"Weight","queries":{"w":{"sql":"SELECT day, kg FROM weight ORDER BY day"}},"blocks":[{"id":"trend","type":"chart","query":"w","kind":"line","x":"day","y":["kg"]}]}',
+      },
+    ],
+  },
+  {
+    name: "artifact_update",
+    operation: "artifact.update",
+    scope: "saveslot.artifact",
+    title: TEXT.artifact_update.title,
+    texts: TEXT.artifact_update,
+    params: {
+      artifact: { schema: str, text: p("artifact_update", "artifact"), required: true },
+      base_rev: { schema: str, text: p("artifact_update", "base_rev"), required: true },
+      spec: { schema: str, text: p("artifact_update", "spec") },
+      patch: { schema: str, text: p("artifact_update", "patch") },
+      task: { schema: str, text: p("artifact_update", "task") },
+    },
+    withheld: {
+      note: "a revision's note is for people, written on the command line or in the viewer (05 §2)",
+      idempotency_key:
+        "with base_rev, the same request again gives the first receipt: a new key has no use (05 §2)",
+    },
+    toContract: artifactWrite,
+    // 05 §8: it replaces the view the user sees.
+    annotations: changes,
+    examples: [
+      {
+        artifact: "ar_0123456789ABCDEF",
+        base_rev: "3.0",
+        patch: '[{"op":"replace","path":"/title","value":"Weight, weekly"}]',
+      },
+    ],
+  },
+  {
+    name: "artifact_delete",
+    operation: "artifact.delete",
+    scope: "saveslot.artifact",
+    title: TEXT.artifact_delete.title,
+    texts: TEXT.artifact_delete,
+    params: {
+      artifact: { schema: str, text: p("artifact_delete", "artifact"), required: true },
+      base_rev: { schema: str, text: p("artifact_delete", "base_rev"), required: true },
+      task: { schema: str, text: p("artifact_delete", "task") },
+    },
+    withheld: {
+      idempotency_key:
+        "with base_rev, the same request again gives the first receipt: a new key has no use (05 §2)",
+    },
+    annotations: changes,
+    examples: [{ artifact: "ar_0123456789ABCDEF", base_rev: "3.0" }],
   },
 ];
 

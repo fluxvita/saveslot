@@ -1636,7 +1636,7 @@ describe("runServer: remote MCP, end to end", () => {
   );
 
   it(
-    "a host that asks for no scope: all four ticked, and the connection it gets can make slots",
+    "a host that asks for no scope: all five ticked, and the connection it gets can make slots",
     async () => {
       // As ChatGPT starts its authorization: no `scope` parameter (05 §15 «授权页的默认值»).
       const asm = (await (
@@ -1674,10 +1674,15 @@ describe("runServer: remote MCP, end to end", () => {
         .find((x) => x.startsWith("saveslot_login="))
         ?.split(";")[0] as string;
 
-      // The page ticks all four; the answer gives what it ticked, as a user who changes nothing.
+      // The page ticks all five; the answer gives what it ticked, as a user who changes nothing.
       const page = await (await fetch(pageUrl, { headers: { cookie } })).text();
       const ticked = [...page.matchAll(/name="scope" value="([^"]+)" checked/g)].map((m) => m[1]);
-      expect(ticked).toEqual(["saveslot.write", "saveslot.schema", "saveslot.delete"]);
+      expect(ticked).toEqual([
+        "saveslot.write",
+        "saveslot.schema",
+        "saveslot.delete",
+        "saveslot.artifact",
+      ]);
       const consentToken = /name="form_token" value="([^"]+)"/.exec(page)?.[1] as string;
       const answer = await fetch(pageUrl, {
         method: "POST",
@@ -1707,7 +1712,9 @@ describe("runServer: remote MCP, end to end", () => {
       });
       expect(t.status).toBe(200);
       const body = (await t.json()) as { access_token: string; scope: string };
-      expect(body.scope).toBe("saveslot.read saveslot.write saveslot.schema saveslot.delete");
+      expect(body.scope).toBe(
+        "saveslot.read saveslot.write saveslot.schema saveslot.delete saveslot.artifact",
+      );
       await result(await initialize(body.access_token));
       const tools = (await result(await rpc(body.access_token, "tools/list", {})))["tools"] as {
         name: string;

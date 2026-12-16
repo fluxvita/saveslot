@@ -500,7 +500,13 @@ function tool(name: ToolName): Tool {
 }
 
 /** Every set of scopes a credential can have, and whether a provider of linked tables is there. */
-const SCOPES = ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"] as const;
+const SCOPES = [
+  "saveslot.read",
+  "saveslot.write",
+  "saveslot.schema",
+  "saveslot.delete",
+  "saveslot.artifact",
+] as const;
 const CREDENTIALS = Array.from({ length: 1 << SCOPES.length }, (_, mask) =>
   SCOPES.filter((_, i) => (mask & (1 << i)) !== 0),
 )
@@ -595,8 +601,19 @@ group("descriptions in their fixed lines (05 §9 «Each tool's description»)", 
     slot_create: "no-confirm",
     slot_change: "no-confirm-or-waits",
     deletion_apply: "for-good",
+    artifact_blocks: "read",
+    artifact_list: "read",
+    artifact_get: "read",
+    artifact_create: "view-save",
+    artifact_update: "view-save",
+    artifact_delete: "view-delete",
   };
-  const GATED: ReadonlySet<ToolName> = new Set(["slot_create", "slot_change", "deletion_apply"]);
+  const GATED: ReadonlySet<ToolName> = new Set([
+    "slot_create",
+    "slot_change",
+    "deletion_apply",
+    "artifact_delete",
+  ]);
 
   it("each, for every credential: what it does, Use for / Not for, Effect in its wording, Precondition on the gated three only, Returns", () => {
     for (const c of CREDENTIALS) {
@@ -695,9 +712,10 @@ group("static text", () => {
 
   it("each tool states every hint, as 05 §8's table has them", () => {
     const listed = new Set(TOOLS.map((t) => t.name));
-    // Only slot_create of the tools that change data is not destructive: it only adds a slot.
-    // Every other one can overwrite, revoke, revert or drop what is recorded.
-    const additive: ReadonlySet<ToolName> = new Set(["slot_create"]);
+    // Of the tools that change data, slot_create and artifact_create are not destructive: they
+    // only add a slot or a view. Every other one can overwrite, revoke, revert or drop what is
+    // recorded, or replace or delete a view.
+    const additive: ReadonlySet<ToolName> = new Set(["slot_create", "artifact_create"]);
     for (const t of TOOLS) {
       const { annotations } = describe(t, listed);
       expect(typeof annotations.readOnlyHint, t.name).toBe("boolean");
@@ -716,6 +734,9 @@ group("static text", () => {
       "slot_create",
       "slot_change",
       "deletion_apply",
+      "artifact_create",
+      "artifact_update",
+      "artifact_delete",
     ]);
   });
 
@@ -813,6 +834,17 @@ group("scope", () => {
       ...reads,
       "pending_resolve",
       "deletion_apply",
+    ]);
+    // The Artifact tools only with saveslot.artifact, the three reads too (05 §2): the contract's
+    // reads need only saveslot.read, which every connection has.
+    expect(toolsFor(principal(["saveslot.read", "saveslot.artifact"])).map((t) => t.name)).toEqual([
+      ...reads,
+      "artifact_blocks",
+      "artifact_list",
+      "artifact_get",
+      "artifact_create",
+      "artifact_update",
+      "artifact_delete",
     ]);
     // slot_create is listed to a credential limited to some slots too, and refused when called
     // (insufficient_scope, all_slots), so that it learns a wider range would let it (05 §1).
@@ -942,6 +974,7 @@ group("no outputSchema (05 §3)", () => {
       "saveslot.write",
       "saveslot.schema",
       "saveslot.delete",
+      "saveslot.artifact",
     ] as const;
     for (let mask = 0; mask < 1 << scopes.length; mask++) {
       const listed = new Set(TOOLS.map((t) => t.name));

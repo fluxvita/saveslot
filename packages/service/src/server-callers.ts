@@ -5,7 +5,7 @@
 // port as the local mode's (callers.ts).
 
 import type { LinkedProviders } from "@fluxvita/saveslot-kernel";
-import { AppStorageUnavailable, DEFAULT_APP_ROLE } from "./app-storage.ts";
+import { AppStorageUnavailable } from "./app-storage.ts";
 import { PROCESS_INTERVALS } from "./artifacts/interval.ts";
 import { type AuthFailure, type Principal, principalFromRow, principalRow } from "./auth.ts";
 import type { CallerResolver, ServedTenant } from "./callers.ts";
@@ -134,7 +134,7 @@ function servedTenant(
     readonly control: ControlPlane;
     readonly oauth: RevokedOAuth;
     readonly linked?: LinkedProviders;
-    readonly appRole?: string;
+    readonly appRole: string;
   },
   tenant: TenantId,
   t: OpenTenant,
@@ -148,7 +148,7 @@ function servedTenant(
     ...(o.linked !== undefined ? { linked: o.linked } : {}),
     artifacts: {
       mode: "server",
-      role: o.appRole ?? DEFAULT_APP_ROLE,
+      role: o.appRole,
       intervals: PROCESS_INTERVALS,
       ...(t.app instanceof AppStorageUnavailable ? { unavailable: t.app.reason } : {}),
       ...(o.control.artifactRegister !== undefined ? { register: o.control.artifactRegister } : {}),
@@ -189,8 +189,11 @@ export function serverUserCaller(o: {
   readonly pool: { use<T>(tenant: TenantId, fn: (t: OpenTenant) => Promise<T>): Promise<T> };
   readonly oauth?: RevokedOAuth;
   readonly linked?: LinkedProviders;
-  /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`); the default when absent. */
-  readonly appRole?: string;
+  /**
+   * The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`), the one the pool and a
+   * request's caller are given: required, so that none is served another by omission.
+   */
+  readonly appRole: string;
   readonly tenant: TenantId;
   readonly user: UserId;
 }): { use<T>(fn: (t: ServedTenant, principal: Principal) => Promise<T>): Promise<T> } {
@@ -235,8 +238,11 @@ export function serverCallers(o: {
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
   /** The providers of linked tables the deployment configures; absent: none. */
   readonly linked?: LinkedProviders;
-  /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`); the default when absent. */
-  readonly appRole?: string;
+  /**
+   * The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`), the one the pool is given:
+   * required, so that none is served another by omission.
+   */
+  readonly appRole: string;
 }): CallerResolver {
   const authenticate = o.authenticate ?? authenticateServer;
   const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };

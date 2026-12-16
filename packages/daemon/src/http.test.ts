@@ -401,7 +401,7 @@ describe("HTTP's own", () => {
     expect([again.status, JSON.parse(again.body)["replayed"]]).toEqual([200, true]);
   });
 
-  it("a connection with saveslot.artifact is not issued in this version (09 §5.3; ISSUABLE_SCOPES): refused as an unknown scope", async () => {
+  it("a connection with saveslot.artifact is issued (09 §5.3): with the scopes asked for", async () => {
     for (const scopes of [
       ["saveslot.read", "saveslot.artifact"],
       ["saveslot.read", "saveslot.write", "saveslot.artifact"],
@@ -412,11 +412,9 @@ describe("HTTP's own", () => {
         token: session,
         body: JSON.stringify({ name: `artifact-${scopes.length}`, scopes }),
       });
-      expect([r.status, err(r)["code"], err(r)["param"]]).toEqual([
-        400,
-        "invalid_argument",
-        "scopes",
-      ]);
+      const issued = JSON.parse(r.body) as { scopes: string[]; token: string };
+      expect([r.status, issued.scopes]).toEqual([200, scopes]);
+      expect(issued.token).toMatch(/^slt_/);
     }
   });
 

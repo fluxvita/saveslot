@@ -51,6 +51,10 @@ export const EFFECT = {
     "Some changes take effect at once, with no confirmation step after it (new tables and fields, descriptions, aliases, looser constraints); the rest (a rename, a dropped table) wait for the user to decide; the receipt says which.",
   "for-good":
     "Deletes permanently after 24 hours; until then it can be cancelled with pending_resolve.",
+  "view-save":
+    "Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.",
+  "view-delete":
+    "Deletes the view and all its revisions at once; cannot be undone; the slot's data is untouched.",
 } as const;
 
 export type EffectCode = keyof typeof EFFECT;
@@ -124,6 +128,9 @@ export const IDEMPOTENCY_KEY: Text = [
 export const DRAFT_IDEMPOTENCY_KEY: Text = [
   "Normally not given (the same document again in this task: the first receipt); reused with another document: refused.",
 ];
+
+/** `idempotency_key` of the Artifact writes: the same request again gives the first receipt. */
+export const ARTIFACT_IDEMPOTENCY_KEY: Text = ["Normally not given."];
 
 /** `evidence` of the tools other than record_write, which says it in full. */
 export const EVIDENCE_SAME: Text = [
@@ -742,6 +749,118 @@ export const TOOL_TEXTS = {
       channel: ["A channel ID from channel_list."],
     },
   },
+  artifact_blocks: {
+    title: "See the blocks a live board can use",
+    description: {
+      what: ["Lists the blocks for an Artifact, with writing guidance."],
+      useFor: ["writing or changing a Spec"],
+      notFor: [],
+      effect: "read",
+      returns: ["shapes; with `block_type`, its JSON Schema and an example."],
+    },
+    params: {
+      block_type: ["One block type."],
+      task: TASK,
+    },
+  },
+  artifact_list: {
+    title: "List the boards and reports made for this user",
+    description: {
+      what: ["Lists boards and reports made for the user (Artifacts: always-current views)."],
+      useFor: ["which boards exist; opening or changing one"],
+      notFor: [],
+      effect: "read",
+      returns: ["ID, title, slot, revision, health, link."],
+    },
+    params: {
+      slot: ["Only this slot's."],
+      cursor: CURSOR,
+      task: TASK,
+    },
+  },
+  artifact_get: {
+    title: "Open a board or report made for this user",
+    description: {
+      what: ["Reads an Artifact's Spec and revisions."],
+      useFor: ["its Spec and token to change it; what broke"],
+      notFor: [],
+      effect: "read",
+      returns: [
+        "summary, revisions, the Spec's JSON",
+        { text: "(edit, pass to artifact_update)", needs: "artifact_update" },
+        "; `evaluate`: an evaluation; `check`: broken parts by `path`.",
+      ],
+    },
+    params: {
+      artifact: ["`ar_…`."],
+      rev: ["Default the current."],
+      evaluate: ["Also evaluate."],
+      params: ["With `evaluate`: parameters, JSON object text."],
+      check: ["Also check health."],
+      cursor: CURSOR,
+      task: TASK,
+    },
+  },
+  artifact_create: {
+    title: "Make a live board or report for this user",
+    description: {
+      what: ["Creates an Artifact, test-running each query first."],
+      useFor: ["a board or report that updates with the data"],
+      notFor: [{ when: "a one-off chart", use: "just answer" }],
+      effect: "view-save",
+      returns: [
+        "revision, token, link; or each error's `path` and code. `{{query.column}}` shows its unit.",
+      ],
+    },
+    params: {
+      slot: ["Slot it reads."],
+      spec: ["Spec as JSON text; structure: artifact_blocks."],
+      idempotency_key: ARTIFACT_IDEMPOTENCY_KEY,
+      task: TASK,
+    },
+  },
+  artifact_update: {
+    title: "Change a board or report made for this user",
+    description: {
+      what: ["Changes an Artifact: whole Spec or JSON Patch."],
+      useFor: ["changing a board"],
+      notFor: [{ when: "another one", use: "artifact_create" }],
+      effect: "view-save",
+      returns: ["revision, token, warnings."],
+      facts: [["Restoring is the user's (viewer, `saveslot artifact restore`)."]],
+    },
+    params: {
+      artifact: ["`ar_…`."],
+      base_rev: ["Token last read."],
+      spec: ["Whole Spec, JSON text; or `patch`."],
+      patch: ["JSON Patch array as text; `test` checks a block `id`."],
+      task: TASK,
+    },
+  },
+  artifact_delete: {
+    title: "Delete a board or report made for this user",
+    description: {
+      what: ["Deletes an Artifact and all its revisions."],
+      useFor: ["deleting a board"],
+      notFor: [],
+      effect: "view-delete",
+      precondition: "the user has seen its name and agreed, or asked to delete it.",
+      returns: ["what went, how many revisions."],
+      facts: [
+        [
+          {
+            text: "To redo: artifact_get its Spec first, then artifact_create.",
+            needs: ["artifact_get", "artifact_create"],
+          },
+        ],
+      ],
+    },
+    params: {
+      artifact: ["`ar_…`."],
+      base_rev: ["Token last read."],
+      task: TASK,
+    },
+  },
 } as const satisfies Record<ToolName, ToolTexts>;
 
 /**
@@ -829,6 +948,24 @@ export const INSTRUCTIONS = {
         needs: "channel_list",
       },
     ],
+  ],
+  /**
+   * Live boards (05 §9), after the rest: the last thing left out when even with no routing table
+   * the text would leave the slot list less than its cap; the Artifact tools' own descriptions
+   * still say when to use one, and that a Spec's structure is artifact_blocks'.
+   */
+  boards: [
+    {
+      text: "A board that updates with the data: artifact_blocks, then artifact_create; not one-off charts.",
+      needs: ["artifact_blocks", "artifact_create"],
+    },
+  ],
+  /** Live boards in one short line, where the paragraph does not fit even with no routing table. */
+  boardsShort: [
+    {
+      text: "Boards: artifact_blocks → artifact_create.",
+      needs: ["artifact_blocks", "artifact_create"],
+    },
   ],
   /** The line before the slot list (05 §9 «The slot list» 1). */
   slotsLead: "This user's slots (names only, not descriptions; see their tables with slot_list):",

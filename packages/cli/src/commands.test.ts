@@ -585,12 +585,14 @@ describe("a tool's command, --help (06 §3.5)", () => {
   it("every command that is a tool's has the tool description's fixed lines", () => {
     expect(Object.keys(TOOL_HELP).sort()).toEqual([...withTool].sort());
     const effects =
-      /^Effect: (Read-only\.|Takes effect at once|Handles a pending item|Some changes take effect|Deletes permanently)/;
+      /^Effect: (Read-only\.|Takes effect at once|Handles a pending item|Some changes take effect|Deletes permanently|Saves at once|Deletes the view)/;
     for (const [c, lines] of Object.entries(TOOL_HELP)) {
       expect(lines[1], c).toMatch(/^Use for: /);
       expect(lines[2], c).toMatch(effects);
       const pre = lines[3]?.startsWith("Precondition: ") === true;
-      expect(pre, c).toBe(["slot create", "slot change", "deletion apply"].includes(c));
+      expect(pre, c).toBe(
+        ["slot create", "slot change", "deletion apply", "artifact delete"].includes(c),
+      );
       expect(lines[pre ? 4 : 3], c).toMatch(/^Returns: /);
       expect(lines.length - (pre ? 5 : 4), c).toBeLessThanOrEqual(3);
       // The tools named as commands.

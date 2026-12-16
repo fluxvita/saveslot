@@ -87,6 +87,9 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | `deletion_preview` 的 `{confirm}`（按已有的 `dc_` 重出预览） | **不暴露** | 它是给"拿到别人生成的 `dc_`"的调用方用的；Agent 的 `dc_` 是自己预览得到的，要再看一遍就重新预览 |
 | 写操作的 `idempotency_key` | **暴露**，可选 | 重放文本让模型"确实是新的一条就带 idempotency_key 重新提交"，需要这个参数 |
 | `artifact_create`、`artifact_update` 的 `spec`；`artifact_update` 的 `patch`；`artifact_get` 的 `params` | 都是 **JSON 字符串**：`spec` 是 Spec 的 JSON 文本，`patch` 是 JSON Patch 数组的 JSON 文本，`params` 是参数对象的 JSON 文本。服务器解析后照契约原样校验（解析不了报 `invalid_argument`（`malformed`），`param` 指到这个参数）；Spec 的结构由 `artifact_blocks` 给出，不在输入 schema 里 | 输入 schema 只用一种方言（#667 第 8 节：不用 `additionalProperties`、`oneOf`、类型列表，对象数组里不嵌对象数组），而 Spec 的区块是十几种形状的联合，写不进这种方言；把它展开写进 schema 也放不进 Artifact 一组 ≤ 1,000 token 的预算 |
+| `artifact_list`、`artifact_get` 的 `limit` | **不暴露**；`cursor` 暴露 | MCP 上一页显示多少由结果预算决定（第 3 节），下一页靠 `cursor` 接着读；不暴露它，Artifact 工具才在自己的预算之内（第 9 节） |
+| `artifact_update`、`artifact_delete` 的 `idempotency_key` | **不暴露**：上一行的例外 | 两者都带 `base_rev`：第一次请求成功后，它的修订标记就不是当前的了，同样的请求再发只能是重试，得到第一次的回执；换一个新的 key 改变不了什么。`artifact_create` 不带 `base_rev`，保留这个参数，给用户真要第二个内容相同的看板时用 |
+| `artifact_create`、`artifact_update` 的 `note` | **不暴露** | 修订备注是给人看的，人在命令行或查看界面里写 |
 
 另有一处是工具的列出，不是字段：**Artifact 的六个工具只在凭证有 `saveslot.artifact` 时列出，读的三个也一样**；契约上 Artifact 的读操作只要 `saveslot.read`，HTTP 与 CLI 照契约。没有这个 scope 的 Agent 用不到 Artifact，不该为它的工具描述付 token（#667 第 8 节）。
 
@@ -112,8 +115,9 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
   - **按预算截断时多给的**（只在适配器的文本里，读记录与 cursor 不变）：总数；`next_cursor`；能缩小这次读取的参数（`valid_from` / `valid_to`、`where`、`since` / `until`；`record_sql` 里是条件或聚合）；`query` 与 `sql` 再加一句怎么改读最新的：按时间字段倒序（`query` 用 `order`，`sql` 用带条件的 `ORDER BY … DESC`），`history` 与 `sources` 本来就是最新在前，不加。显示的行覆盖哪段时间不另写：带时间的行各自带着时间，首末行就在文本里。显示的始终是放得下的前若干行，不另取末尾几行。
   - **长的值**：文本里每个不可信片段（字段值、名字、单位、别名、回显的参数等）与 JSON 原文里的每个字符串，超过 2,000 个字符时只显示前 2,000 个，并由服务的措辞注明总长，以及这一版经 MCP 只读得到前 2,000 个字符、完整的值要经 CLI 或 HTTP 读。这句说明写在边界之外；按行的边界里被截短的值，说明写在这一行的闭合标签之后，写明是哪一列（第 5 节「按行的边界」）。存下的数据不截：截短的只是给模型读的文本。
   - **把这样的值写回去**：用来自调用的值替换一个超过 2,000 个字符的 `text` 值的写入被拒绝（`partially_shown`，契约 5.1），所以模型只看到一部分的值不会因写回而被截短，不论它的 `ver` 来自读还是来自回执。拒绝写明这个值多长、显示了多少，以及往下走的办法：经 CLI 或 HTTP 读全再据此写；或者用户决定其余部分不要了，再带 `acknowledge: ["discard_unseen"]` 写一次。不带调用方自己文字的写入（撤销、处理事项）不拒绝。
+  - **经 MCP 交回的 Spec**：`artifact_get` 给的 Spec 是 JSON 原文，其中超过 2,000 个字符的字符串只显示一部分（一条查询的 `sql` 最多可有 8,000 个字符），而模型要改完原样交回（上文「例外」）。经 MCP 的 `artifact_update`，只要新 Spec 里、或 JSON Patch 的值里有一个字符串，恰好是它 `base_rev` 那份 Spec 里某个超过 2,000 个字符的字符串的前 2,000 个字符，不论它放在哪里，都在保存任何东西之前被拒绝（`partially_shown`）：文字写明是哪个字符串、全长多少、显示了多少，以及往下走的办法：用不碰它的 JSON Patch，或者经 CLI（`saveslot artifact get --json` 后 `saveslot artifact update`）或 HTTP 改，那里给的是全文。只认按显示原样交回的字符串；在显示出来的部分里再改一处这种情况不在保证之内，靠 `artifact_get` 在有字符串只显示一部分的 Spec 后面那句提示（不要整份交回，改用不碰它们的 patch）和用户可以恢复的修订兜底。这是 MCP 适配层自己的规则：HTTP 和 CLI 给的是完整的 Spec。
   - **已知限制**：经 MCP 读不全一个超过 2,000 个字符的值。要不要给 MCP 加分段读，由评测（1d 一类）的结果决定（08-open-questions）。
-  - **不可分页的读结果**超出预算时不截断，报 `too_large`（`result_budget`），附缩小的办法：`slot_definition` 的文档、单个事项的详情、删除预览里 `rows` 之外的列表（这些列表本身各有 50 条的上限）。读操作什么都没落账，报错后缩小范围重读即可。
+  - **不可分页的读结果**超出预算时不截断，报 `too_large`（`result_budget`），附缩小的办法：`slot_definition` 的文档、单个事项的详情、删除预览里 `rows` 之外的列表（这些列表本身各有 50 条的上限）、`artifact_get` 给的 Spec（一份 Spec 最多 64 KiB）：带求值时先截各条查询的行（第 6 节），截了仍放不下，缩小的办法是不带求值再读；没有可去掉的就不给缩小的办法，文字写明经 CLI（`saveslot artifact get --json`）或 HTTP 读全文。读操作什么都没落账，报错后缩小范围重读即可。
   - **`preview_outdated` 带的新预览**也不截断：带着它的整条报错按实际发出的文本算（报错自己的几行、预览每行的缩进、末尾的下一步都算在内），超出预算时，报错文本只写新预览的总量（它的第一行），**不给新的 `dc_`**，并请调用方告诉用户删除范围已变、每次少选几条源数据重新预览。报错里的预览没有下一页可翻；没有句柄，就不会凭一份用户没看全的预览执行删除。这次确认什么都没删。
   - **已经落账的操作不报 `too_large`**（`write`、`resolve`、`delete`、`schema_draft` 的回执）：操作已经生效，报错会让调用方以为没写，重发又命中同一个请求键、得到同一个错误。回执必给：操作号、每个 op 的目标与新 `ver`、生成的事项 ID 一定在；`write` 的回执（含 `resolve` 里带的那份）连这些都放不下时（op 极多、实体键很长），先只列放得下的前几个 op、其余计数（`ops_omitted`），再放不下就不列 op、只列放得下的前几个事项、其余计数（`pending_omitted`），有操作号时操作号保留（原请求已被删除的重放没有操作号），其余由 `history_changes` 查看（`since` 取这次写入之前，涵盖它改到的每一行）；超出预算的部分（逐字段结果、`derived[]`、`affected_reads`、`premise_affected.rows`、各列表的后几条；`delete` 的逐行结果只留目标与新 `ver`；`schema_draft` 的逐项改动与回填后的文档全文）截短，结果带 `omitted[]` 列明省掉了什么，文本写明"回执已截短，写入已生效，可用 `history_changes` 查看全部"。
   - `record_sql` 没有 `cursor`：超出时显示前若干行；有 `total` 时写明总数，没有时写明"还有更多"，都附"请加条件或聚合"；上一条里除 `next_cursor` 之外的几项照给。
@@ -224,7 +228,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 - 工具描述讲这个工具本身，按第 9 节的固定几行：做什么、用于什么与不用于什么（`Use for` / `Not for`）、效果（`Effect:` 的固定措辞，如"当场生效，之后没有确认"）、返回什么。读工具之间"什么问题由哪个工具答"写成这个工具是做什么用的、邻近的工具接手什么，留在描述里：它是关于工具的事实；不给模型 `instructions` 的宿主也要靠它在几个读工具之间选。
 - 判别：说工具的句子（"……确认之前不生效"）放描述；叫模型怎么做的句子（"他同意后才提交"）放 `instructions`。两处不重复同一句话。
 - 不交出 `instructions` 的宿主，靠宿主文案（06-cli 3.4）与 skill 补上这些规矩：它们由同一处来源生成，带同样的编号规则。
-- **例外：生效后没有确认、或撤不回的工具，描述里带一行 `Precondition:`**（`slot_create`、`slot_change`、`deletion_apply`，写法见第 9 节）。对 `slot_create`，什么算用户同意，分两种情形：他明说要一个空 slot（没有表）时，这句话就是同意；他自己在界面里选了一个模板、并在选的地方看到了它的表时，这次选择就是同意。这两种直接建，建完告诉他建了什么。Agent 自己拟的草稿，自己挑的或从他的话里推断出的模板，只听他说了模板名而没给过他表的，都不在这两种里，仍然先给他看；改已有 slot（`slot_change`）照旧；模板的表被改过，就是草稿。理由：别的写工具漏了征求同意，改动还会作为事项等着；这几个漏了就直接生效（新 slot 编译通过即生效，自动生效的改动当场生效），或删掉之后 24 小时撤不回。不交出 `instructions`、也没有宿主文案的宿主上，它是唯一的闸。只写事实不够：对照配置下 5c、5e 只写事实时多数运行在用户同意前就提交了，保留行为要求时没有（各宿主的次数见 10-evals 第 15.2 节）。所以改措辞时它不能删、不能弱化，也不能换成只陈述事实；上面收窄的只是什么算他同意，要求本身还在。别的工具不照此例外办，除非同样满足：生效后没有确认这一步，或者生效后撤不回。它与 `instructions` 的 R3 有意重复，不受上面「两处不重复」约束。
+- **例外：生效后没有确认、或撤不回的工具，描述里带一行 `Precondition:`**（`slot_create`、`slot_change`、`deletion_apply`、`artifact_delete`，写法见第 9 节）。对 `slot_create`，什么算用户同意，分两种情形：他明说要一个空 slot（没有表）时，这句话就是同意；他自己在界面里选了一个模板、并在选的地方看到了它的表时，这次选择就是同意。这两种直接建，建完告诉他建了什么。Agent 自己拟的草稿，自己挑的或从他的话里推断出的模板，只听他说了模板名而没给过他表的，都不在这两种里，仍然先给他看；改已有 slot（`slot_change`）照旧；模板的表被改过，就是草稿。理由：别的写工具漏了征求同意，改动还会作为事项等着；这几个漏了就直接生效（新 slot 编译通过即生效，自动生效的改动当场生效），或删掉之后 24 小时撤不回。不交出 `instructions`、也没有宿主文案的宿主上，它是唯一的闸。只写事实不够：对照配置下 5c、5e 只写事实时多数运行在用户同意前就提交了，保留行为要求时没有（各宿主的次数见 10-evals 第 15.2 节）。所以改措辞时它不能删、不能弱化，也不能换成只陈述事实；上面收窄的只是什么算他同意，要求本身还在。别的工具不照此例外办，除非同样满足：生效后没有确认这一步，或者生效后撤不回。它与 `instructions` 的 R3 有意重复，不受上面「两处不重复」约束。
 
 残余风险是多调、误写，不是被劫持：适用条件写得太宽，Agent 会把用户随口一句话记下来。兜底是已有的机制（每次写入有源数据与留痕、可撤销、高影响写入进待确认）；过度写入有多少，由 eval 11 的误写率与负例触发率量出。
 
@@ -570,7 +574,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **`artifact_create`、`artifact_update` 回执**：第一行写结果（"已保存，修订 3（修订标记 3.0）"）与链接（规则同 `artifact_list`）；修订标记是下一次修改要带的 `base_rev`。`artifact_outdated` 时写当前的修订号与修订标记；之后逐条写提醒（`path` 与码）。校验失败时逐条列出 `path` 与明细码，不带试跑的行。Spec 里含残留的边界标记时报 `untrusted_marker`，同 `slot_create`、`slot_change`。
 
-**`artifact_delete` 回执**：写删掉了什么（Artifact 与修订数），并写明 slot 里的数据没有动。
+**`artifact_delete` 回执**：写删掉了什么（Artifact 与修订数），写明 slot 里的数据没有动，并写明这撤不回：要重建，把它的 Spec 交给 `artifact_create`。
 
 **`deletion_preview` 与 `deletion_apply` 里的 Artifact**：有 `affected_artifacts` 时单列一段：`以下看板引用了这个 slot，它们的内容不会被删除，旧修订保留原文；要去掉全部修订只能删除看板：ar_…（标题）`，标题放在边界里。
 
@@ -652,7 +656,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `deletion_apply` | false | true | true（同一 `dc_` 重发返回原回执） | false |
 | `artifact_blocks`、`artifact_list`、`artifact_get` | true | false | — | false |
 | `artifact_create` | false | false（只新增一个视图，不改任何已有的东西） | true（服务端幂等） | false |
-| `artifact_update` | false | true（换掉用户看到的视图；修订都保留、可以恢复） | true（服务端幂等） | false |
+| `artifact_update` | false | true（换掉用户看到的视图；之前的修订保留最近 100 个，可以恢复） | true（服务端幂等） | false |
 | `artifact_delete` | false | true | true | false |
 | `extraction_claim`、`extraction_submit`（后续） | false | true | true | false |
 
@@ -688,7 +692,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | 持续更新的看板 | 有 `saveslot.artifact` | 用户要一个会随数据更新的看板或报告时，用 Artifact：先用 `artifact_blocks` 看区块目录，再写 Spec 交给 `artifact_create`；只要一次性的图或回答时不用 |
 | slot 清单 | 始终 | 见下面「slot 清单」 |
 
-开头的定位与何时读（4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符，自成一体。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；规则每条一段、不写成长段落，腾出的地方给术语表与选用表；放不下时照下面「slot 清单」第 3 条：清单的上限按剩下的算，不低于 400 个字符，再不够就精简选用表，不删规则。R3 里取消删除那一句随规则出现（〔P3 起，且有 `pending_resolve`〕）；Agent 另从 `deletion_apply` 的描述、删除回执的第一行（`cancel_with`）与被待执行删除挡住的事项的文字里得知怎么取消。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。
+开头的定位与何时读（4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符，自成一体。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；规则每条一段、不写成长段落，腾出的地方给术语表与选用表；放不下时照下面「slot 清单」第 3 条：清单的上限按剩下的算，不低于 400 个字符，再不够就精简选用表，不删规则；选用表整段去掉后仍放不下，就把「持续更新的看板」那一段换成一行短的（"Boards: artifact_blocks → artifact_create."），还放不下才去掉，每一步都再试一次选用表：Artifact 工具的描述里仍写明何时用，以及 Spec 的结构从 `artifact_blocks` 看。R3 里取消删除那一句随规则出现（〔P3 起，且有 `pending_resolve`〕）；Agent 另从 `deletion_apply` 的描述、删除回执的第一行（`cancel_with`）与被待执行删除挡住的事项的文字里得知怎么取消。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。
 
 **slot 清单**（最后一段）：
 
@@ -732,8 +736,10 @@ Returns: <要点>
   | no-confirm | 当场生效，之后没有确认这一步 | `slot_create` |
   | no-confirm-or-waits | 有的改动当场生效、之后没有确认（新增表与字段、说明、别名、放宽约束），其余（改名、删表）等用户决定，以回执为准 | `slot_change` |
   | for-good | 24 小时后永久删除；在那之前能用 `pending_resolve` 取消 | `deletion_apply` |
+  | view-save | 当场保存；不动 slot 里的数据；保留之前的修订（最近 100 个），用户可以恢复其中一个 | `artifact_create`、`artifact_update` |
+  | view-delete | 当场删除这个视图和它的全部修订；撤不回；不动 slot 里的数据 | `artifact_delete` |
 
-- **`Precondition:` 行**只在当场生效且之后没有确认、或撤不回的工具上出现，给不交出 `instructions` 的宿主留一道闸（下面「两道闸」）：`slot_create`、`slot_change`、`deletion_apply`。它写的是调用之前要成立的事，不改写成只陈述事实，也不能删、不能放宽。
+- **`Precondition:` 行**只在当场生效且之后没有确认、或撤不回的工具上出现，给不交出 `instructions` 的宿主留一道闸（下面「两道闸」）：`slot_create`、`slot_change`、`deletion_apply`、`artifact_delete`（当场删除，全部修订一并删掉，12-artifacts/04-lifecycle）。它写的是调用之前要成立的事，不改写成只陈述事实，也不能删、不能放宽。
 - **每个工具都带、计入预算的**：`task` 的隐私提示写在它的参数说明里（第 1 节）；读工具各用一句写明结果上限（第 3 节「结果预算」）。
 - **共用的形状只写全一处**：`evidence` 的各字段写在 `record_write` 的参数说明里，其他收证据的工具写"与 `record_write` 的 `evidence` 同形"。
 
@@ -765,10 +771,10 @@ Returns: <要点>
 | `artifact_list` | 列出给用户做的看板与报告（Artifact：数据始终最新的视图，每次查看时现查）。Use for：用户问有哪些看板，或要打开、修改某一个。Effect：read。Returns：ID、标题、slot、修订号、健康状态、链接（本机模式没有链接） |
 | `artifact_get` | 读一个 Artifact 的 Spec 与修订。Use for：修改之前取当前的 Spec 与修订标记；找出哪条查询、哪个区块失效。Effect：read。Returns：摘要、修订列表、Spec 的 JSON 原文（可原样改后交给 `artifact_update`）；`evaluate: true` 时附一次求值；`check: true` 时附失效的查询与区块及它们的 `path` |
 | `artifact_create` | 新建一个 Artifact，保存前按引用的 slot 校验并试跑每条查询。Use for：用户要一个会随数据更新的看板或报告。Not for：一次性的图或回答 → 直接回答。Effect：view-save（#667 第 4 节）。Returns：修订号与链接；不合格时每处错误的 `path` 与明细码。`{{查询.列}}` 显示时带单位 |
-| `artifact_update` | 修改一个 Artifact：整份替换或 JSON Patch，带 `base_rev`（修订标记）。Use for：用户要改已有的看板。Not for：另做一个 → `artifact_create`。Effect：view-save。Returns：新修订号与提醒。patch 可带 `test` 核对区块的 `id` |
-| `artifact_delete` | 删除一个 Artifact 及其全部修订，不动 slot 里的数据。Use for：用户要删掉一个看板。Effect：view-delete。Precondition：用户要求删除这个视图，或看过它的名字并同意。Returns：删掉的 Artifact 与修订数 |
+| `artifact_update` | 修改一个 Artifact：整份替换或 JSON Patch，带 `base_rev`（修订标记）。Use for：用户要改已有的看板。Not for：另做一个 → `artifact_create`。Effect：view-save。之前的修订保留最近 100 个：用户在查看界面里或用 `saveslot artifact restore` 恢复旧修订，没有工具做这件事。Returns：新修订号与提醒。patch 可带 `test` 核对区块的 `id` |
+| `artifact_delete` | 删除一个 Artifact 及其全部修订，不动 slot 里的数据。Use for：用户要删掉一个看板。Effect：view-delete。Precondition：用户要求删除这个视图，或看过它的名字并同意。删了撤不回，slot 里的数据不受影响；要能重建，先用 `artifact_get` 取它的 Spec，之后交给 `artifact_create`。Returns：删掉的 Artifact 与修订数 |
 
-**预算**：Artifact 六个工具的名字、描述与输入 schema 合计不超过 1,000 token（按 #404 的算法），计入 OAuth 默认（全部 scope）的口径，由测试守住（#667 第 8 节）。
+**预算**：Artifact 六个工具的名字、描述与输入 schema 合计不超过 1,000 token（按 #404 的算法），按全部 scope 计，含在 OAuth 默认（全部 scope）那一档的 8,150 之内（下面的「预算」），由测试守住（#667 第 8 节）。
 
 **两道闸要保持比别的句子重**：新建 slot、自动生效的改动与删除，生效之后没有确认这一步，或撤不回。`instructions` 的 R3 是收到 `instructions` 的宿主上的闸；这三个工具描述里的 `Precondition:` 是不交出 `instructions` 的宿主上的闸（对照配置下 5c、5e 把它换成只写事实时多数运行提前提交，保留行为要求时没有，10-evals 第 15.2 节）。改措辞时两处都不能删、不能弱化；`Precondition:` 不换成只陈述事实。他明说要的空 slot 与他自己选了并看到了表的模板，同意已经在他的话或他的选择里，这两处闸都不再另问，其余照旧。
 
@@ -815,7 +821,7 @@ Returns: <要点>
 - **`deletion_apply`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated` 并给出新预览，把新范围告诉用户后再删。
 - **`channel_tables`**：`channel` 取 `channel_list` 里的通道 ID。
 
-**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 7,700。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。
+**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,570 token，配置了外部只读表的提供方时不超过 6,870（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 8,150，其中六个 Artifact 工具不超过 1,000（它们自己的预算，见上文）。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。全部 scope 的上限把六个 Artifact 工具自己的 1,000（Agent 接口那份决定给的）与其余放在一起：再小，就得删掉第 2 节与上面的工具描述写明必须说的话。按全部 scope、配置了外部只读表的提供方（托管服务的 OAuth 默认，这一档最长）实测 8,081 token，其中 Artifact 工具 1,000。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。
 
 ## 10. 增强（缺了流程照样走通）
 
@@ -1059,6 +1065,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 - **用户的租户此刻不可用**（服务器模式）：token 端点（`/oauth/token`、`/oauth/revoke`）与授权页、设备码验证页要用到用户的租户时，遇到下面这些情况，token 端点回 `503`、错误码 `temporarily_unavailable`，页面回 `503`，都带 `Retry-After`，不回 `500`：租户正在导入（导入在这个进程或另一个进程里，[`02-architecture.md`](02-architecture.md) §8「跨进程的占有」）或正在恢复；这个进程的租户连接已满，或租户库此刻连不上；租户存储的格式比这个版本新（[`02-architecture.md`](02-architecture.md) §7「锁与格式核对」）；导入换入期间写入撞上封存；外部登录第一次见到的用户，它的租户等建库等不到。这些都是稍后重试就可能成的情形，与契约里的 `unavailable` 同源。只有授权码兑换（`grant_type=authorization_code`）例外：被拒时这个授权码已经用掉，同一个码再兑换报 `invalid_grant`，客户端要重新发起授权。
 - **授权页的默认值**：用户最多做选择和一次同意（06-cli 第 1 节的设计要求）。名字预填（取客户端登记的名称）；scope 预选客户端请求的全部 scope（请求没给 scope 时是全部五个：`saveslot.read saveslot.write saveslot.schema saveslot.delete saveslot.artifact`），CIMD 与动态注册的客户端一样，用户不给的自己去掉；不改就直接点一次"授权"。建 slot 与删除两项照旧标为要多想一下的。表单不让浏览器把上次勾过、填过的内容填回去（`autocomplete="off"`），再次打开或刷新显示的仍是这些默认值。
 - **删除这一项**：客户端请求了 `saveslot.delete` 时，授权页列出、预选它，标签是"删除记录"（中英两种页面语言都写）。持有这项 scope 的应用可以确认删除，不会再问用户一次：经 HTTP 的 `delete`，或经 MCP 的 `deletion_apply`（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。接受它，是因为删除要先预览、再确认，确认后在宽限期内还能撤回。
+- **看板与报告这一项**：客户端请求了 `saveslot.artifact`、或什么 scope 都没请求时，授权页列出、预选它，标签是"新建、修改、删除持续更新的看板与报告"（中英两种页面语言都写），不加要多想一下的标记。持有它的应用可以新建、修改、删除用户的 Artifact（12-artifacts）。接受它，是因为它从不碰 slot 里的数据：它能删的是视图，工具描述要 Agent 先读出它的 Spec 以便重做；删除之前的每次修改都保留之前的修订，用户可以恢复。
 - **答复表单一次有效**：表单令牌 10 分钟内有效，用一次就作废，绑在身份提供者的这次登录与这次请求上。令牌过期、已经用过，或不是这次登录、这次请求的：什么都不做，重新显示授权页（400），换一张新表单，提示页面已过期、请再确认一次；勾选与名字是默认值，不沿用那张表单里的（那张表单可能是别人替用户提交的）。令牌缺失或不止一个：报 403 错误页。点了"授权"或"拒绝"之后，表单记为已提交：所点的按钮显示处理中，答复回来之前再点不再提交（否则第二次点击会把用掉的令牌再交一次，浏览器放弃第一次的跳转，客户端收不到授权码）；这个标记 10 秒后撤掉，按钮恢复原样：回调地址是应用自己的 scheme 时，浏览器把跳转交给系统、页面留在原地，再点就得到重新显示的授权页；页面从浏览器历史里恢复时重新加载，换一张新表单。
   - **第一版授权页不选 slot 范围**：经远程授权得到的连接实例，slot 范围一律是全部（含以后新建的），授权页在 scope 的勾选下面照写这一句（"适用于全部 slot，含以后新建的"）：重新授权得到范围为全部的新连接实例、不继承改过的范围（contract 第 12 节），用户是看着这句同意的。要一个只碰某几个 slot 的凭证（典型的是连接器），由用户会话签发静态令牌：`saveslot connect http --profile <名字> --slots …`（06-cli 3.2）；也可以授权之后由用户会话改这个连接实例的范围（`connections.update` 的 `slots`，contract 第 12 节）。授权页上选范围、客户端声明它要的 slot 是后续（open-questions）。
   - slot 范围**不编码进 scope 字符串**：受保护资源元数据照旧只列五个 scope。

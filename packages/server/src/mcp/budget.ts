@@ -190,19 +190,87 @@ function narrowBy(tool: ToolName, r: R, page: boolean): string[] {
         : r["mode"] === "get"
           ? []
           : ["slot", "kind", "from", "to", "limit"];
+    case "artifact_catalog":
+      return ["block_type"];
+    // Not limit: MCP does not take it for these two (05 §2).
+    case "artifact_list":
+      return ["slot"];
+    case "artifact_get":
+      return isObj(r["evaluation"]) ? ["evaluate"] : [];
     default:
       return [];
+  }
+}
+
+const isObj = (x: unknown): x is R => typeof x === "object" && x !== null && !Array.isArray(x);
+
+/**
+ * An Artifact read with an evaluation over the budget (05 §6 `artifact_get`): its queries' rows
+ * cut, the longest first, one row at a time from its end, until the text fits; each so cut says
+ * how many it shows of how many (`budget_cut`). The rest of it is never cut: when it does not fit
+ * with no row of any query, the read is too large.
+ */
+function shortenGet(tool: ToolName, r: R, budget: number): R {
+  const e = r["evaluation"];
+  if (!isObj(e) || !isObj(e["queries"])) throw tooLarge(tool, r, false);
+  const queries = Object.entries(e["queries"] as R).map(([k, q]) => {
+    const rows = isObj(q) && Array.isArray(q["rows"]) ? (q["rows"] as unknown[]) : undefined;
+    return { k, q, rows, keep: rows?.length ?? 0 };
+  });
+  const build = (): R => ({
+    ...r,
+    evaluation: {
+      ...e,
+      queries: Object.fromEntries(
+        queries.map(({ k, q, rows, keep }) =>
+          rows === undefined || keep === rows.length
+            ? [k, q]
+            : [
+                k,
+                {
+                  ...(q as R),
+                  rows: rows.slice(0, keep),
+                  budget_cut: { shown: keep, total: rows.length },
+                },
+              ],
+        ),
+      ),
+    },
+  });
+  // The query with the most rows kept is cut first, to the most of its first rows that fit with
+  // the others as they are (05 §3: "the first rows that fit"); none fit, it keeps none, and the
+  // next is cut.
+  for (;;) {
+    if (within(tool, build(), budget)) return build();
+    const longest = queries.reduce<(typeof queries)[number] | undefined>(
+      (m, x) => (x.keep > (m?.keep ?? 0) ? x : m),
+      undefined,
+    );
+    if (longest === undefined) throw tooLarge(tool, r, false);
+    let lo = 0;
+    let hi = longest.keep - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      longest.keep = mid;
+      if (within(tool, build(), budget)) lo = mid;
+      else hi = mid - 1;
+    }
+    longest.keep = lo;
   }
 }
 
 /** A deletion preview (04-contract-types `DeletionPreviewResult`): its handle and totals. */
 const isPreview = (r: R) => typeof r["confirm"] === "string" && typeof r["totals"] === "object";
 
-const tooLarge = (tool: ToolName, r: R, page: boolean) =>
-  new ContractError("too_large", "the result is larger than a result may be", {
+const tooLarge = (tool: ToolName, r: R, page: boolean) => {
+  const narrow = narrowBy(tool, r, page);
+  return new ContractError("too_large", "the result is larger than a result may be", {
     reason: "result_budget",
-    narrow_by: narrowBy(tool, r, page),
-  });
+    narrow_by: narrow,
+    // An Artifact with nothing to leave out: read whole through the CLI or HTTP (05 §3).
+    ...(narrow.length === 0 && kindOf(tool) === "artifact_get" ? { read_whole: "artifact" } : {}),
+  } as never);
+};
 
 /** A result as plain JSON: what is measured and written is what JSON would give. */
 export const plain = (r: unknown): R => JSON.parse(JSON.stringify(r)) as R;
@@ -364,6 +432,17 @@ export function budgetFor(tool: ToolName, budget: number, operation?: Operation)
     }
     if (kindOf(tool) === "write" || kindOf(tool) === "resolve") {
       return fits(tool, result, budget) ? result : shorten(tool, result, budget);
+    }
+    // The Artifact operations take no `fit`: what they give is measured here (05 §3, §6). A
+    // receipt is short (no Spec, no rows) and never refused; a read that is no page of a
+    // contract list is too large, or has its evaluation's rows cut.
+    if (kindOf(tool) === "artifact_write" || kindOf(tool) === "artifact_delete") return result;
+    if (kindOf(tool) === "artifact_get") {
+      return within(tool, result, budget) ? result : shortenGet(tool, result, budget);
+    }
+    if (kindOf(tool) === "artifact_list" || kindOf(tool) === "artifact_catalog") {
+      if (within(tool, result, budget)) return result;
+      throw tooLarge(tool, result, false);
     }
     if (cutAt === undefined) return result;
     // Shown of the page's own total: the first computation's numbers are not this result's.

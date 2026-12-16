@@ -467,6 +467,9 @@ export interface RunningServer {
  */
 export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   const { config } = o;
+  // The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`), taken once: the pool, a
+  // request's caller and the confirmation page's user caller are served its storage as one role.
+  const appRole = config.appRole ?? DEFAULT_APP_ROLE;
   const now = o.now ?? (() => new Date().toISOString());
   const log = o.log ?? (() => {});
   /** A request line (02-architecture §9 «服务日志»): its kind, version and time added. */
@@ -747,7 +750,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         : {}),
       handleKeyIds: cursors.keyIds(),
       cell,
-      appRole: config.appRole ?? DEFAULT_APP_ROLE,
+      appRole,
     });
     // Alone, they are recorded, a change logged (every other process was stopped for it); shared,
     // a change is refused, and so is a deployment with none recorded.
@@ -795,7 +798,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       onSealLifted: (tenant) => warn("tenant_seal_lifted", { tenant }),
       // Its application-layer storage made, with its layers; or one of the first layer that could
       // have two (02-architecture §8 «Application-layer storage», §9 `app_storage_layer`).
-      appRole: config.appRole ?? DEFAULT_APP_ROLE,
+      appRole,
       // Its application-layer storage could not be opened: the tenant serves the kernel; only the
       // operations that use the storage are refused (02-architecture §9 `app_storage_unavailable`).
       onAppStorageUnavailable: (tenant, why) =>
@@ -824,7 +827,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           ...(app.could !== undefined
             ? {
                 could: String(app.could),
-                message: `to give it two layers, make the schema ${APP_SCHEMA} and its tables owned by ${config.appRole ?? DEFAULT_APP_ROLE}`,
+                message: `to give it two layers, make the schema ${APP_SCHEMA} and its tables owned by ${appRole}`,
               }
             : {}),
         }),
@@ -949,7 +952,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         now,
         warn,
         ...(linked !== undefined ? { linked } : {}),
-        ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
+        appRole,
       }),
       resourceMetadata: `${config.publicUrl}/.well-known/oauth-protected-resource`,
       ...(callRecords !== undefined ? { callRecords } : {}),
@@ -1164,7 +1167,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
               tenant,
               user,
               ...(linked !== undefined ? { linked } : {}),
-              ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
+              appRole,
             }),
           cursors,
           windows,

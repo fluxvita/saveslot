@@ -66,6 +66,7 @@ export const DEFAULT_SCOPES: readonly Scope[] = [
   "saveslot.write",
   "saveslot.schema",
   "saveslot.delete",
+  "saveslot.artifact",
 ];
 
 const NAME_MAX = 100;

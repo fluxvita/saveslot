@@ -1,0 +1,801 @@
+[
+  {
+    "name": "slot_list",
+    "title": "See what this user keeps records of (start here)",
+    "description": "Lists this user's slots and their tables.\nUse for: first, when you do not know the slots and tables, or where something goes; not again in this conversation unless a schema update notice came. Not for: fields and units → slot_describe; data → record_read, record_sql.\nEffect: Read-only.\nReturns: each slot's description (what it records and not), time zone and tables.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "Only this slot."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Tables; default 50."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      }
+    },
+    "annotations": {
+      "title": "See what this user keeps records of (start here)",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "slot_describe",
+    "title": "See the fields and units of this user's tables",
+    "description": "Describes some tables.\nUse for: before reading or writing by field name and unit, or adding a condition. Not for: data → record_read.\nEffect: Read-only.\nReturns: each table's kind (base or derived; event, state or no time), fields and units, references, row count and time range.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "1 to 10, each `slot.table`, or the bare name if no other slot has it. Names, not aliases."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "tables"
+      ]
+    },
+    "annotations": {
+      "title": "See the fields and units of this user's tables",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "slot_definition",
+    "title": "Get the full definition of one area of this user's records",
+    "description": "Gets one slot's whole schema document.\nUse for: a slot's whole definition, with its IDs. Not for: only looking at the structure → slot_describe.\nEffect: Read-only.\nReturns: the JSON as it is, IDs and `base_version` included, inside one boundary.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "The slot."
+        },
+        "draft": {
+          "type": "string",
+          "description": "A draft (`d_…`): its document with IDs filled in, whatever its state."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "slot"
+      ]
+    },
+    "annotations": {
+      "title": "Get the full definition of one area of this user's records",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "record_read",
+    "title": "Look up this user's records",
+    "description": "Reads rows of one table.\nUse for: records in a table (on a day, over a period, of a kind); the row to change, before changing it. Not for: totals, joins → record_sql; how a row came to be → history_show; the user's words → source_find.\nEffect: Read-only.\nReturns: rows with `ver` (pass it back to change the row) and state marks; an awaiting or disputed row carries its item ID (pending_show); until resolved, the value read is current.\nA state table's plans after a day: `valid_from` that day, no `valid_to`.\nA result is ≤36,000 bytes; then a cursor: on a long table ask for a period first.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string",
+          "description": "`slot.table`, or the bare name if no other slot has it. One table (joins: record_sql)."
+        },
+        "where": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "All must hold: `{field, op, value}`, `op` = != < <= > >= in contains is_null; a unit as `{value, unit}`; \"or\" by `in` or record_sql."
+        },
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "`[{field, dir: asc|desc}]`; default by kind (event tables latest first)."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these."
+        },
+        "valid_at": {
+          "type": "string",
+          "description": "State tables: a day or moment of business time, not \"what was recorded then\" (history_as_of). Not with `valid_from`."
+        },
+        "valid_from": {
+          "type": "string",
+          "description": "Business time from (included): a state table's overlapping segments, an event table's happenings."
+        },
+        "valid_to": {
+          "type": "string",
+          "description": "Its end, excluded; open if not given."
+        },
+        "clip": {
+          "type": "boolean",
+          "description": "`true` cuts segments at the ends."
+        },
+        "coalesce": {
+          "type": "boolean",
+          "description": "`false`: every boundary; by default equal neighbours merge."
+        },
+        "at": {
+          "type": "string",
+          "description": "The moment taken as \"today\"; normally not given."
+        },
+        "include_revoked": {
+          "type": "boolean",
+          "description": "`true` adds revoked rows, marked."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Default 20."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "table"
+      ]
+    },
+    "annotations": {
+      "title": "Look up this user's records",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "record_sql",
+    "title": "Summarize or compare this user's records (read-only SQL)",
+    "description": "Runs one read-only SELECT (a restricted dialect), tables and fields by name.\nUse for: joins, aggregates, time windows. Not for: row by row, or the row to change (no `ver` here) → record_read; as recorded back then → history_as_of; the user's words → source_find.\nEffect: Read-only.\nReturns: rows without `ver`, and a summary of the marks.\nNo `NOW()`: \"today\" is `saveslot_today()`, by `at`.\nA result is ≤36,000 bytes; then only the first rows: select a period, or aggregate.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sql": {
+          "type": "string",
+          "description": "One SELECT; a state table by business time with `FOR VALID_TIME AS OF …`."
+        },
+        "params": {
+          "type": "array",
+          "items": {},
+          "description": "Values of `$1`, `$2`…: every value the user gave, never in `sql`; a quantity as its number in the column's unit."
+        },
+        "max_rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Default 100; more rows are said."
+        },
+        "at": {
+          "type": "string",
+          "description": "The moment taken as \"today\"; normally not given."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "sql"
+      ]
+    },
+    "annotations": {
+      "title": "Summarize or compare this user's records (read-only SQL)",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "history_show",
+    "title": "See how one of this user's records changed",
+    "description": "Shows how one record came to be as it is.\nUse for: why a value is what it is, who changed it, what it was; the #n of a write to undo. Not for: the current value → record_read; the user's words by content → source_find.\nEffect: Read-only.\nReturns: each change (#n, when, who, before and after, evidence) and the tasks that read it.\nA result is ≤36,000 bytes; then a cursor: ask for fewer at a time.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string",
+          "description": "The table."
+        },
+        "row": {
+          "type": "string",
+          "description": "A row (`r_…`), or a state table's `entity` or `entity_key`."
+        },
+        "entity": {
+          "type": "string",
+          "description": "`e_…`."
+        },
+        "entity_key": {
+          "type": "object"
+        },
+        "expand_sources": {
+          "type": "boolean",
+          "description": "`true` adds the evidence text."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Default 20."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "table"
+      ]
+    },
+    "annotations": {
+      "title": "See how one of this user's records changed",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "history_as_of",
+    "title": "See this user's records as recorded at a past point",
+    "description": "Shows a record as recorded at a past point.\nUse for: how it looked back then, or to a read or task. Not for: a past business date → `valid_at` of record_read.\nEffect: Read-only.\nReturns: the rows as then; their `ver` is historical, not for writing.\nA result is ≤36,000 bytes; then a cursor: ask for one day (`valid_at`).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string",
+          "description": "The table."
+        },
+        "row": {
+          "type": "string",
+          "description": "A row (`r_…`), or a state table's `entity` or `entity_key`."
+        },
+        "entity": {
+          "type": "string",
+          "description": "`e_…`."
+        },
+        "entity_key": {
+          "type": "object"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "Record time: `#41`, a moment, `read:rd_…` (what that read saw) or `task:<label>`; not a business date."
+        },
+        "valid_at": {
+          "type": "string",
+          "description": "State tables: one day of business time; else every stretch known then."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Default 20."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "table",
+        "as_of"
+      ]
+    },
+    "annotations": {
+      "title": "See this user's records as recorded at a past point",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "history_changes",
+    "title": "See what changed in this user's records over a period",
+    "description": "Lists the changes to a table or row over a stretch of record time.\nUse for: what changed since a point, or \"since I last looked\". Not for: all that happened to one row → history_show.\nEffect: Read-only.\nReturns: each change's #n, writer, values before and after.\nA result is ≤36,000 bytes; then a cursor: ask for a shorter stretch.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string",
+          "description": "The table."
+        },
+        "row": {
+          "type": "string",
+          "description": "`r_…`; none of `row`, `entity`, `entity_key`: the whole table."
+        },
+        "entity": {
+          "type": "string",
+          "description": "`e_…`."
+        },
+        "entity_key": {
+          "type": "object"
+        },
+        "since": {
+          "type": "string",
+          "description": "Start, excluded: `#41`, a moment, or `my_last_read` (your last read under this `task`: of the whole table, paged to its end; of a row, that row's too; none: `read_first`)."
+        },
+        "until": {
+          "type": "string",
+          "description": "End, included: `#n` or a moment; default the latest."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Default 20."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "table",
+        "since"
+      ]
+    },
+    "annotations": {
+      "title": "See what changed in this user's records over a period",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "source_find",
+    "title": "Find what this user said and other sources",
+    "description": "Lists or searches source data: the user's words, tool results, files.\nUse for: what the user said, or where a value came from. Not for: what a table holds → record_read.\nEffect: Read-only.\nReturns: each source's ID, kind, slot, time, writer and opening words.\nThis is the evidence, not the records.\nA result is ≤36,000 bytes; then a cursor: ask for a period or slot first.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "description": "Words to find, a substring: the user's likely words, not a question. None: a list, latest first."
+        },
+        "slot": {
+          "type": "string",
+          "description": "Only this slot."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user_message",
+            "agent_note",
+            "tool_result",
+            "file_ref",
+            "api_call"
+          ],
+          "description": "Only this kind."
+        },
+        "from": {
+          "type": "string",
+          "description": "Recorded from (included): when saveslot got it, not a date it mentions."
+        },
+        "to": {
+          "type": "string",
+          "description": "Recorded before."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Default 20."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      }
+    },
+    "annotations": {
+      "title": "Find what this user said and other sources",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "source_get",
+    "title": "Read one source in full",
+    "description": "Reads one source in full.\nUse for: a source's whole text. Not for: searching → source_find.\nEffect: Read-only.\nReturns: its text (a file's name, type, size, excerpt) and the values it supports.\nA result is ≤36,000 bytes; a longer value shows its first 2,000 characters.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The source (`s_…`)."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "title": "Read one source in full",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "pending_list",
+    "title": "See what is waiting for this user's decision",
+    "description": "Lists the items waiting for the user's decision.\nUse for: a receipt or read names an item, or the user asks what waits for them. Not for: one item's detail → pending_show.\nEffect: Read-only.\nReturns: conflicts, writes awaiting confirmation, flagged records, schema changes; longest waiting first. Open ones only by default; a resolved one is still read by its ID.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "Only this slot."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "conflict",
+            "awaiting_confirmation",
+            "flagged",
+            "schema_change",
+            "deletion"
+          ],
+          "description": "Only this type."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "resolved",
+            "superseded",
+            "all"
+          ],
+          "description": "`open` (default), `resolved`, `superseded` or `all`."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Default 20."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      }
+    },
+    "annotations": {
+      "title": "See what is waiting for this user's decision",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "pending_show",
+    "title": "See one item waiting for this user's decision",
+    "description": "Shows one pending item.\nUse for: looking at an item before resolving it.\nEffect: Read-only.\nReturns: current value, proposal or candidates, what would change, how this connection can resolve it, `item_ver`; once resolved, how, when, by whom, in which #n.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The item (`pi_…`)."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "annotations": {
+      "title": "See one item waiting for this user's decision",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "deletion_preview",
+    "title": "Preview what deleting things this user said would remove",
+    "description": "Previews what deleting some source data would remove; deletes nothing.\nUse for: the user wants to forget some of what they said.\nEffect: Read-only.\nReturns: what would go and be recomputed, the sources left supporting nothing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Source IDs (`s_…`) of one slot."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "sources"
+      ]
+    },
+    "annotations": {
+      "title": "Preview what deleting things this user said would remove",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_blocks",
+    "title": "See the blocks a live board can use",
+    "description": "Lists the blocks for an Artifact, with writing guidance.\nUse for: writing or changing a Spec.\nEffect: Read-only.\nReturns: shapes; with `block_type`, its JSON Schema and an example.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "block_type": {
+          "type": "string",
+          "description": "One block type."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      }
+    },
+    "annotations": {
+      "title": "See the blocks a live board can use",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_list",
+    "title": "List the boards and reports made for this user",
+    "description": "Lists boards and reports made for the user (Artifacts: always-current views).\nUse for: which boards exist; opening or changing one.\nEffect: Read-only.\nReturns: ID, title, slot, revision, health, link.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "Only this slot's."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      }
+    },
+    "annotations": {
+      "title": "List the boards and reports made for this user",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_get",
+    "title": "Open a board or report made for this user",
+    "description": "Reads an Artifact's Spec and revisions.\nUse for: its Spec and token to change it; what broke.\nEffect: Read-only.\nReturns: summary, revisions, the Spec's JSON (edit, pass to artifact_update); `evaluate`: an evaluation; `check`: broken parts by `path`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "artifact": {
+          "type": "string",
+          "description": "`ar_…`."
+        },
+        "rev": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Default the current."
+        },
+        "evaluate": {
+          "type": "boolean",
+          "description": "Also evaluate."
+        },
+        "params": {
+          "type": "string",
+          "description": "With `evaluate`: parameters, JSON object text."
+        },
+        "check": {
+          "type": "boolean",
+          "description": "Also check health."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "artifact"
+      ]
+    },
+    "annotations": {
+      "title": "Open a board or report made for this user",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_create",
+    "title": "Make a live board or report for this user",
+    "description": "Creates an Artifact, test-running each query first.\nUse for: a board or report that updates with the data. Not for: a one-off chart → just answer.\nEffect: Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.\nReturns: revision, token, link; or each error's `path` and code. `{{query.column}}` shows its unit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "Slot it reads."
+        },
+        "spec": {
+          "type": "string",
+          "description": "Spec as JSON text; structure: artifact_blocks."
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "Normally not given."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "slot",
+        "spec"
+      ]
+    },
+    "annotations": {
+      "title": "Make a live board or report for this user",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_update",
+    "title": "Change a board or report made for this user",
+    "description": "Changes an Artifact: whole Spec or JSON Patch.\nUse for: changing a board. Not for: another one → artifact_create.\nEffect: Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.\nReturns: revision, token, warnings.\nRestoring is the user's (viewer, `saveslot artifact restore`).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "artifact": {
+          "type": "string",
+          "description": "`ar_…`."
+        },
+        "base_rev": {
+          "type": "string",
+          "description": "Token last read."
+        },
+        "spec": {
+          "type": "string",
+          "description": "Whole Spec, JSON text; or `patch`."
+        },
+        "patch": {
+          "type": "string",
+          "description": "JSON Patch array as text; `test` checks a block `id`."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "artifact",
+        "base_rev"
+      ]
+    },
+    "annotations": {
+      "title": "Change a board or report made for this user",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_delete",
+    "title": "Delete a board or report made for this user",
+    "description": "Deletes an Artifact and all its revisions.\nUse for: deleting a board.\nEffect: Deletes the view and all its revisions at once; cannot be undone; the slot's data is untouched.\nPrecondition: the user has seen its name and agreed, or asked to delete it.\nReturns: what went, how many revisions.\nTo redo: artifact_get its Spec first, then artifact_create.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "artifact": {
+          "type": "string",
+          "description": "`ar_…`."
+        },
+        "base_rev": {
+          "type": "string",
+          "description": "Token last read."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "artifact",
+        "base_rev"
+      ]
+    },
+    "annotations": {
+      "title": "Delete a board or report made for this user",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]

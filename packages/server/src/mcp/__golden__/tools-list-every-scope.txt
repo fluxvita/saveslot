@@ -994,5 +994,216 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "artifact_blocks",
+    "title": "See the blocks a live board can use",
+    "description": "Lists the blocks for an Artifact, with writing guidance.\nUse for: writing or changing a Spec.\nEffect: Read-only.\nReturns: shapes; with `block_type`, its JSON Schema and an example.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "block_type": {
+          "type": "string",
+          "description": "One block type."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      }
+    },
+    "annotations": {
+      "title": "See the blocks a live board can use",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_list",
+    "title": "List the boards and reports made for this user",
+    "description": "Lists boards and reports made for the user (Artifacts: always-current views).\nUse for: which boards exist; opening or changing one.\nEffect: Read-only.\nReturns: ID, title, slot, revision, health, link.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "Only this slot's."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      }
+    },
+    "annotations": {
+      "title": "List the boards and reports made for this user",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_get",
+    "title": "Open a board or report made for this user",
+    "description": "Reads an Artifact's Spec and revisions.\nUse for: its Spec and token to change it; what broke.\nEffect: Read-only.\nReturns: summary, revisions, the Spec's JSON (edit, pass to artifact_update); `evaluate`: an evaluation; `check`: broken parts by `path`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "artifact": {
+          "type": "string",
+          "description": "`ar_…`."
+        },
+        "rev": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Default the current."
+        },
+        "evaluate": {
+          "type": "boolean",
+          "description": "Also evaluate."
+        },
+        "params": {
+          "type": "string",
+          "description": "With `evaluate`: parameters, JSON object text."
+        },
+        "check": {
+          "type": "boolean",
+          "description": "Also check health."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The last page's `next_cursor`, as given, same request."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "artifact"
+      ]
+    },
+    "annotations": {
+      "title": "Open a board or report made for this user",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_create",
+    "title": "Make a live board or report for this user",
+    "description": "Creates an Artifact, test-running each query first.\nUse for: a board or report that updates with the data. Not for: a one-off chart → just answer.\nEffect: Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.\nReturns: revision, token, link; or each error's `path` and code. `{{query.column}}` shows its unit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "Slot it reads."
+        },
+        "spec": {
+          "type": "string",
+          "description": "Spec as JSON text; structure: artifact_blocks."
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "Normally not given."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "slot",
+        "spec"
+      ]
+    },
+    "annotations": {
+      "title": "Make a live board or report for this user",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_update",
+    "title": "Change a board or report made for this user",
+    "description": "Changes an Artifact: whole Spec or JSON Patch.\nUse for: changing a board. Not for: another one → artifact_create.\nEffect: Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.\nReturns: revision, token, warnings.\nRestoring is the user's (viewer, `saveslot artifact restore`).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "artifact": {
+          "type": "string",
+          "description": "`ar_…`."
+        },
+        "base_rev": {
+          "type": "string",
+          "description": "Token last read."
+        },
+        "spec": {
+          "type": "string",
+          "description": "Whole Spec, JSON text; or `patch`."
+        },
+        "patch": {
+          "type": "string",
+          "description": "JSON Patch array as text; `test` checks a block `id`."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "artifact",
+        "base_rev"
+      ]
+    },
+    "annotations": {
+      "title": "Change a board or report made for this user",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "artifact_delete",
+    "title": "Delete a board or report made for this user",
+    "description": "Deletes an Artifact and all its revisions.\nUse for: deleting a board.\nEffect: Deletes the view and all its revisions at once; cannot be undone; the slot's data is untouched.\nPrecondition: the user has seen its name and agreed, or asked to delete it.\nReturns: what went, how many revisions.\nTo redo: artifact_get its Spec first, then artifact_create.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "artifact": {
+          "type": "string",
+          "description": "`ar_…`."
+        },
+        "base_rev": {
+          "type": "string",
+          "description": "Token last read."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label, same across its calls; never the user's words or data."
+        }
+      },
+      "required": [
+        "artifact",
+        "base_rev"
+      ]
+    },
+    "annotations": {
+      "title": "Delete a board or report made for this user",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
   }
 ]

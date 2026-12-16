@@ -1,8 +1,8 @@
 // What each command that corresponds to an MCP tool does, written in the fixed lines of the tool's
 // description (06-cli §3.5: "the form of `--help` is the same as the fixed lines of the MCP tool
 // descriptions", 05-surfaces «Tool descriptions»): what it does; `Use for:` / `Not for:`;
-// `Effect:` in the fixed wording; `Precondition:` on `slot create`, `slot change` and `deletion
-// apply`; `Returns:`; at most three facts. The words are the tools' descriptions for a credential
+// `Effect:` in the fixed wording; `Precondition:` on `slot create`, `slot change`, `deletion
+// apply` and `artifact delete`; `Returns:`; at most three facts. The words are the tools' descriptions for a credential
 // with every tool, the tools named as the commands; the arguments are the tool's (`--args`) for the
 // writes, and the command line's for the reads (its usage lines above).
 
@@ -163,5 +163,44 @@ export const TOOL_HELP: Readonly<Record<string, readonly string[]>> = {
     "Effect: Read-only.",
     "Returns: each table's fields, time field, structure version and `target`, and linked tables on it (marked when the source is newer).",
     "Each has its `link` ready: one saveslot slot change with an entry a table adds a whole source.",
+  ],
+  "artifact blocks": [
+    "Lists the blocks for an Artifact, with writing guidance.",
+    "Use for: writing or changing a Spec.",
+    "Effect: Read-only.",
+    "Returns: shapes; with a block type, its JSON Schema and an example.",
+  ],
+  "artifact list": [
+    "Lists boards and reports made for the user (Artifacts: always-current views).",
+    "Use for: which boards exist; opening or changing one.",
+    "Effect: Read-only.",
+    "Returns: ID, title, slot, revision, health, link.",
+  ],
+  "artifact get": [
+    "Reads an Artifact's Spec and revisions.",
+    "Use for: its Spec and token to change it; what broke (saveslot artifact health).",
+    "Effect: Read-only.",
+    "Returns: summary, revisions, the Spec's JSON (edit, pass to saveslot artifact update); --eval: an evaluation.",
+  ],
+  "artifact create": [
+    "Creates an Artifact, test-running each query first.",
+    "Use for: a board or report that updates with the data. Not for: a one-off chart → just answer.",
+    "Effect: Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.",
+    "Returns: revision, token, link; or each error's `path` and code. `{{query.column}}` shows its unit.",
+  ],
+  "artifact update": [
+    "Changes an Artifact: whole Spec or JSON Patch.",
+    "Use for: changing a board. Not for: another one → saveslot artifact create.",
+    "Effect: Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.",
+    "Returns: revision, token, warnings.",
+    "Restoring an old revision: saveslot artifact restore, or the viewer.",
+  ],
+  "artifact delete": [
+    "Deletes an Artifact and all its revisions.",
+    "Use for: deleting a board.",
+    "Effect: Deletes the view and all its revisions at once; cannot be undone; the slot's data is untouched.",
+    "Precondition: the user has seen its name and agreed, or asked to delete it.",
+    "Returns: what went, how many revisions.",
+    "To redo: saveslot artifact get --json first, then saveslot artifact create.",
   ],
 };
