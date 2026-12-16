@@ -586,7 +586,8 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
 
   /**
    * The view of a target's table at the structure version given: the current one, or an earlier
-   * version of its layout whose view has that structure version (`versionsOf`). Without one, why it
+   * version of its layout whose view has that structure version (`versionsOf`), with its fields'
+   * aliases or without them. Without one, why it
    * is refused: the current view's refusal, or `structure_changed`.
    */
   const viewAt = async (
@@ -596,13 +597,19 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
   ): Promise<
     { ok: true; view: View & { ok: true } } | Refusal | { ok: false; current: string }
   > => {
+    // A layout's structure version as it is, or as it was before its fields' aliases counted
+    // (decision linked-field-aliases §4.1): the rows are the same, so a link made on it reads on.
+    const matches = (view: View & { ok: true }) =>
+      structureVersion(view.time, view.fields) === wanted ||
+      structureVersion(
+        view.time,
+        view.fields.map(({ aliases: _a, ...f }) => f),
+      ) === wanted;
     const current = viewOf(found.definition, parts.fields);
-    if (current.ok && structureVersion(current.time, current.fields) === wanted) {
-      return { ok: true, view: current };
-    }
+    if (current.ok && matches(current)) return { ok: true, view: current };
     for (const definition of (await versionsOf(found)).slice(1)) {
       const view = viewOf(definition, parts.fields);
-      if (view.ok && structureVersion(view.time, view.fields) === wanted) return { ok: true, view };
+      if (view.ok && matches(view)) return { ok: true, view };
     }
     if (!current.ok) return current;
     return { ok: false, current: structureVersion(current.time, current.fields) };

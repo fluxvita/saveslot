@@ -759,6 +759,49 @@ describe("read", () => {
     });
   });
 
+  it("reads a table whose fields have aliases at the structure version it had before aliases counted", async () => {
+    // A link registered before the upgrade holds the digest without aliases; the rows are the same.
+    const { token, connection } = await core.connect({
+      account: "acc_ada",
+      source: "wearable",
+      installation: "inst_acc_ada",
+      label: "Watch",
+    });
+    const aliased = bodyTables.map((t) =>
+      t.name !== "heart_rate"
+        ? t
+        : {
+            ...t,
+            fields: t.fields.map((f) => (f.name === "bpm" ? { ...f, aliases: ["心率"] } : f)),
+          },
+    );
+    const made = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: {
+        document: { slot: "body", base_version: null, timezone: "Asia/Shanghai", tables: aliased },
+      },
+    });
+    expect(made.status).toBe(200);
+    await write(core, token, [hrOp("a", "2026-11-30T23:00:00+08:00", 61)]);
+    const target = `cc1:${connection.sourceAccount}/body/heart_rate`;
+    const table = await resolved(target);
+    const before = structureVersion(
+      table.time,
+      table.fields.map(({ aliases: _a, ...f }) => f),
+    );
+    expect(before).not.toBe(table.structureVersion);
+    const read = (structureVersion: string) =>
+      core.linked.read({ account: "acc_ada", target, caller: USER, structureVersion, limit: 10 });
+    const now = await read(table.structureVersion);
+    expect(now.ok).toBe(true);
+    expect(await read(before)).toEqual(now);
+    expect(await read("s1-0000000000000000")).toEqual({
+      ok: false,
+      code: "structure_changed",
+      current: table.structureVersion,
+    });
+  });
+
   it("reads a table with no time by its key, without a range", async () => {
     const { sourceAccount, token } = await wearable();
     await write(core, token, [
