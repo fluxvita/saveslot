@@ -370,7 +370,7 @@ export function runHostCommand(
 }
 
 /**
- * Runs a host's interactive OAuth login command (06 §3.2 «服务器模式», §3.3 item 13): carries no
+ * Runs a host's interactive OAuth login command (06 §3.2 «Server mode», §3.3 item 13): carries no
  * token, so it inherits the terminal (`stdin`/`stdout`/`stderr`, avoiding `detached: true` so the
  * child stays in the foreground process group and can read from stdin without `SIGTTIN`). When
  * `forwardStdout` is given (e.g. under `--json`), child stdout is piped into it (redirected to
