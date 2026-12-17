@@ -525,7 +525,7 @@ describe("a write.base that does not fit the row stops apply, decided in the pla
   });
 });
 
-describe("a corroboration's explicit endpoints (05-time «佐证端点»)", () => {
+describe("a corroboration's explicit endpoints (05-time «Corroboration endpoint»)", () => {
   const NOW_DAY = d("11-05");
   const given = { mode: "given" as const, value: d("11-05") };
   it("the start given or now, the end only given; those that bound the item", () => {

@@ -1,4 +1,4 @@
-// The contract tests on the server mode (02-architecture §11 «测试矩阵»: HTTP and MCP run the same
+// The contract tests on the server mode (02-architecture §11 «The test matrix»: HTTP and MCP run the same
 // contract tests; 05-surfaces §14, §15): the suite the local service runs, driven over TCP against
 // `runServer`, once for each shape of deployment — self-hosted (a local account and its tenant, no
 // rate limit) and hosted (the external login: a user and tenant made on the first assertion of a

@@ -1,4 +1,4 @@
-// Why a derived rule is refused (docs/zh-CN/spec/03-data-model/11-restricted-sql.md «拒绝时报什么»,
+// Why a derived rule is refused (docs/zh-CN/spec/03-data-model/11-restricted-sql.md «What is reported on rejection»,
 // derived rule column). Thrown inside the compiler at the first problem, turned into the result there.
 
 import type { SqlReason } from "@fluxvita/saveslot-contract-core";
@@ -25,7 +25,7 @@ export type RsqlStop =
       /** The node, function or logical name the problem is at (never a physical name). */
       readonly node?: string;
     }
-  /** Outermost level not an aggregate (06 «刷新范围与写入准入»). */
+  /** Outermost level not an aggregate (06 «Refresh scope and admission of writes»). */
   | { readonly kind: "not_in_this_version"; readonly loc?: number; readonly message: string }
   /** In the whitelist, not compiled by this kernel yet. */
   | { readonly kind: "not_implemented"; readonly loc?: number; readonly message: string };
@@ -74,7 +74,7 @@ export const refuseNode = (loc: number | undefined, what: string, place: Place =
     what,
   );
 
-/** Refused only because the result is not determined (11 «确定性»). */
+/** Refused only because the result is not determined (11 «Determinism»). */
 export const refuseNondeterministic = (
   loc: number | undefined,
   reason: "function" | "node",

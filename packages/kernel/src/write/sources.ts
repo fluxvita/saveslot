@@ -1,4 +1,4 @@
-// The source data an operation records (03-data-model/04-write-and-read «不变量：每次写入都有源数据»;
+// The source data an operation records (03-data-model/04-write-and-read «Invariant: every write has source data»;
 // 09-event-format §5.4 `source.recorded`): an evidence segment as a source event.
 
 import type { Seq, SlotId } from "@fluxvita/saveslot-contract-core";
@@ -19,7 +19,7 @@ export function evidenceSource(ev: NewSegment, slot: SlotId, sourceId: string): 
       target: {
         source_id: sourceId,
         kind: ev.kind,
-        // Declared on the segment, or by its kind (04-write-and-read «来源级别»).
+        // Declared on the segment, or by its kind (04-write-and-read «Source level»).
         level: ev.level ?? (ev.kind === "user_message" ? "user_stated" : "agent_inferred"),
       },
       ...(ev.kind === "file_ref"
@@ -98,7 +98,7 @@ export async function placeEvidence(
     }
     const row = found.get(segment.id);
     const at = `${param}/id`;
-    // Not there, deleted, or out of range: the same answer (04-contract «不存在与不可见报同一个错误»).
+    // Not there, deleted, or out of range: the same answer (04-contract «Nonexistent and invisible report the same error»).
     if (
       row === undefined ||
       row.deletion_state === "removed" ||
@@ -119,7 +119,7 @@ export async function placeEvidence(
         { reason: "malformed", param: at },
       );
     }
-    // A deletion confirmed and not run yet lists it (03-deletion «撤回与宽限期»).
+    // A deletion confirmed and not run yet lists it (03-deletion «Cancelling a deletion and the grace period»).
     if (row.deletion_state === "pending_deletion") {
       throw new WriteError("invalid_argument", "the source is in a pending deletion", {
         reason: "pending_deletion_source",

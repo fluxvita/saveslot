@@ -1,5 +1,5 @@
 // Import into an empty tenant, the steps after the staging storage (docs/zh-CN/spec/02-architecture.md
-// §8 «格式版本、导出、导入与恢复» steps ④–⑥ and «重入»; 04-contract.md §17 `import`):
+// §8 «Format versions, export, import and restore» steps ④–⑥ and «Re-entry»; 04-contract.md §17 `import`):
 //
 //   before ④, what would make ⑥ refuse is refused while nothing has changed: an anchor whose high
 //      water is above the staging log's end (it would leave the log behind it);
@@ -17,11 +17,11 @@
 // its middle. A staging storage left by a crash before ④ has no marker; the host clears it when it
 // opens the tenant.
 //
-// Deletion entries (03-deletion «删除之后», 导入到空租户): the registry is made from the imported log,
+// Deletion entries (03-deletion «After deletion», 导入到空租户): the registry is made from the imported log,
 // one `pending` entry for each deletion the log still has pending, as the `deletions` table apply
 // keeps has it (its sources and positions from its `deletion.confirmed`). Deletions the log has
 // cancelled or executed get no entry here; the reconciliation on the next opening adds them from the
-// log («没有登记项» rows), as for any tenant whose anchor lacks them.
+// log («No register entry» rows), as for any tenant whose anchor lacks them.
 
 import type { Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { ImportRejected, readTail } from "../log/index.ts";

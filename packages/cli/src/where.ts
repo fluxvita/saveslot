@@ -2,7 +2,7 @@
 // the contract's `query` (04-contract-types §4.3 `where`), written on the command line.
 //
 // - `--where '<field><op><value>'`: one condition per option. The field is a name as the spec
-//   allows one (07-schema-evolution «名字»: a letter, then letters, digits and underscores, at most
+//   allows one (07-schema-evolution «Names»: a letter, then letters, digits and underscores, at most
 //   63), or `valid_from` / `valid_to`; the operator is one of `= != < <= > >=`, the longest that
 //   matches, with or without spaces around it; the value is the rest, trimmed. A value beginning
 //   with `"` is a JSON string (to keep spaces at its ends, or to write escapes). Nothing else is

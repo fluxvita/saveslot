@@ -5,7 +5,7 @@
 //    of the rule as written (names resolved to IDs, places left out) equals the structure of its
 //    bound text, and checking the bound text gives the same result. Comparing structures, not the
 //    two compilations' printed texts, catches a printer that drops something consistently.
-// 2. Nothing outside the whitelist passes (11 «白名单的实现是"不认识的一律拒绝"»), and each refused
+// 2. Nothing outside the whitelist passes (11 «The allowlist is implemented as "reject everything not recognized"»), and each refused
 //    construct is refused for its own reason: every sample carries the outcome it must get, and is
 //    put in a place that compiles with a harmless value instead (checked first), so nothing else in
 //    the rule can be what refused it. Each class must be tried in a minimum share of samples.

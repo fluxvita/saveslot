@@ -1,5 +1,5 @@
 // Fixed cases of a write by external key (docs/zh-CN/spec/03-data-model/04-write-and-read.md
-// «按来源键写入 · 三方比较»; 09-references-conflict-sync.md «冲突判据», the paragraph on writes by
+// «Writing by external key · Three-way comparison»; 09-references-conflict-sync.md «Conflict criteria», the paragraph on writes by
 // external key): each line of the three-way table, a key added to a row by hand, a revoke undone,
 // every field a corroboration, and a conflict group whose fields have different baseline
 // positions. Expected values written by hand from the spec.
@@ -347,7 +347,7 @@ describe("the writes that changed a field since its baseline position, among a p
   });
 });
 
-describe("a revert never takes a row's key back (04-write-and-read «给没有来源键的行补键»)", () => {
+describe("a revert never takes a row's key back (04-write-and-read «Adding keys to rows that have none»)", () => {
   // The key fields known to the table (`keyFields`): no revert record has them.
   const KEYED: TableShape = { ...T, keyFields: ["f9"] };
   // #10 written by hand; #20 its key added, alone or with another field.

@@ -1,4 +1,4 @@
-// The rows and entities a deletion still pending affects (03-deletion «撤回与宽限期»: in the grace
+// The rows and entities a deletion still pending affects (03-deletion «Cancelling a deletion and the grace period»: in the grace
 // period no decision is taken on them; 04-contract `resolve` step 3, `undo`, the item's `blocked`).
 //
 // A pending deletion affects a row when its own event lists it: a result for the row, a
@@ -8,7 +8,7 @@
 // restates them, or gives the row a result. Positions on an operation's head event (its `task`,
 // `request_key`, `idempotency`, the request as sent) and on `source.recorded` events do not count
 // by themselves: deleting only an operation's source, such as an undo's or a revocation's
-// evidence, leaves the replay as it was, and 03-deletion «撤回与宽限期» does not count such a row as
+// evidence, leaves the replay as it was, and 03-deletion «Cancelling a deletion and the grace period» does not count such a row as
 // affected. Read once for a request from the pending deletions alone, so its cost does not grow
 // with the rows or items asked about.
 

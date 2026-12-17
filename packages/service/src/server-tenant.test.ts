@@ -299,7 +299,7 @@ describe("createServerTenant", () => {
 });
 
 // One creation at a time in a process, so that it holds one connection to a tenant's database
-// being made (02-architecture §7 «连接», the connection budget).
+// being made (02-architecture §7 «Connection», the connection budget).
 describe("creations of different owners in one process", () => {
   /** The backend, its first open held until released. */
   function heldFirst() {

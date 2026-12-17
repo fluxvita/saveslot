@@ -1,5 +1,5 @@
 // The service process's low-memory setting, `service.low_memory` (docs/zh-CN/spec/06-cli.md §4.2;
-// 02-architecture «容量边界与实测数值»), on by default.
+// 02-architecture «Capacity limits and measured values»), on by default.
 //
 // Most of the local service's resident memory is not data: it is the machine code V8 compiles from
 // PGlite's WebAssembly with its optimizing compiler, about 600 MB. Node's `--liftoff-only` keeps V8

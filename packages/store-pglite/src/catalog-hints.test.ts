@@ -1,4 +1,4 @@
-// The hints of `catalog`'s `list` level on PGlite (04-contract §10 `catalog`, «`list` 档的提示»;
+// The hints of `catalog`'s `list` level on PGlite (04-contract §10 `catalog`, «Hints at the list level»;
 // 04-contract-types §4.2 `hints`), and `lookup` matching the values of counted `text` fields by the
 // same rule (04-contract §10 `lookup`): which fields count, the order of the common values, the
 // latest record not after today, the order of magnitude of rows, none for a slot without rows; a

@@ -1,5 +1,5 @@
 // The restore flow (docs/zh-CN/spec/02-architecture.md §8 «恢复备份、快照、冷租户归档之后必须走恢复
-// 流程»; 03-data-model/03-deletion.md «恢复流程里以登记为准，补日志», «恢复后 `seq` 不复用»): after a
+// 流程»; 03-data-model/03-deletion.md «In the restore procedure the register is authoritative and fills in the log», «seq is not reused after a restore»): after a
 // backup, a snapshot or an archive is put back, and before the tenant serves,
 //
 //   1. the anchor's "restore in progress" marker is set and the restore count raised (`beginRestore`);
@@ -7,11 +7,11 @@
 //      mark; its `seq` follows the larger of the log's end and the high water mark: no `seq` is
 //      reused);
 //   3. the revocations and changes of range the anchor's connection state has and the restored log
-//      lacks are appended, in one transaction (`reapplyConnectionState`; 03-deletion «连接状态»),
+//      lacks are appended, in one transaction (`reapplyConnectionState`; 03-deletion «Connection state»),
 //      then the host's clean-up of revoked connections runs (`revokedCleanup`);
 //   4. the deletion registry is made up in the log: confirmations, withdrawals and tombstones the
 //      restored log lacks are appended, entries with nothing of theirs in it marked (`reapplyDeletions`,
-//      ./restore-deletions.ts; 03-deletion «恢复流程里以登记为准，补日志»);
+//      ./restore-deletions.ts; 03-deletion «In the restore procedure the register is authoritative and fills in the log»);
 //   5. the marker is cleared and the high water mark advanced to the log's end (`endRestore`).
 //
 // The anchor store and the tenant storage share no transaction, so the flow re-enters on the

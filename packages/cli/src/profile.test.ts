@@ -1,4 +1,4 @@
-// Server profiles in the CLI (06-cli §2 «profile», §3.2 «服务器模式») against a stand-in server on
+// Server profiles in the CLI (06-cli §2 «profile», §3.2 «Server mode») against a stand-in server on
 // loopback HTTP: `profile list` / `use`, a command run with a server profile's sign-in (renewed once
 // on a refused token), `SAVESLOT_TOKEN` sent to the profile's server, and `connect --profile`: a
 // host signing in itself, or a static token for `http`.

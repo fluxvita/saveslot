@@ -1,4 +1,4 @@
-// The unit vocabulary units@1 against 03-data-model/10-types-and-units.md «单位词表», and the
+// The unit vocabulary units@1 against 03-data-model/10-types-and-units.md «Unit vocabulary», and the
 // currency table generated from ISO 4217 list one.
 
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { CURRENCY_MINOR_UNITS, ISO_4217_PUBLISHED } from "../shared/units-curren
 import { defaultScale, unitCandidates, unitCodes, unitOf } from "./units.ts";
 
 describe("units@1", () => {
-  // The table of 10 «单位词表», row by row.
+  // The table of 10 «Unit vocabulary», row by row.
   it.each([
     ["length", "mm 0.001 cm 0.01 m 1 km 1000 in 0.0254 ft 0.3048 yd 0.9144 mi 1609.344"],
     ["mass", "ug 0.000001 mg 0.001 g 1 kg 1000 oz 28.349523125 lb 453.59237"],

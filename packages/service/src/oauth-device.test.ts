@@ -1,5 +1,5 @@
 // The device authorization grant on a real database, on either backend (02-architecture §11
-// «测试矩阵»; `pnpm test:postgres` runs this file on PostgreSQL): only the CLI starts one; a poll is
+// «The test matrix»; `pnpm test:postgres` runs this file on PostgreSQL): only the CLI starts one; a poll is
 // pending until the user answers, slowed down when it comes too soon, expired after 10 minutes,
 // denied when the user denies; approved, it gives a CLI sign-in once. User codes: their letters,
 // and how a typed one is read. Fictional IDs.

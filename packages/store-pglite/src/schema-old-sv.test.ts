@@ -1,6 +1,6 @@
 // A write at an earlier schema version after a confirmed change (03-data-model/07-schema-evolution.md
-// «旧名字还认多久»: names resolve by the request's `sv`, given or taken by fallback, then go by IDs;
-// «原则»: `drop_table` refuses old writes; 04-contract §2). The changes a version switches to without
+// «How long an old name is still recognized»: names resolve by the request's `sv`, given or taken by fallback, then go by IDs;
+// «Principles»: `drop_table` refuses old writes; 04-contract §2). The changes a version switches to without
 // rebuilding a table: field and table renames, a dropped table. Fictional names.
 
 import {
@@ -201,7 +201,7 @@ describe("names by the request's sv after a confirmed rename", () => {
   );
 });
 
-describe("a table dropped since the request's sv (07 «原则»: drop_table refuses old writes)", () => {
+describe("a table dropped since the request's sv (07 «Principles»: drop_table refuses old writes)", () => {
   it(
     "schema_incompatible, the whole table, drop_table",
     async () => {

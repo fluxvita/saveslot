@@ -1,6 +1,6 @@
-// The read buffer (02-architecture §7 «read_log 的持久性»): reads kept in the order recorded, taken
+// The read buffer (02-architecture §7 «Durability of read_log»): reads kept in the order recorded, taken
 // out to be written and put back ahead of later ones when writing fails; the latest read of a
-// target per actor and task (04-contract §2 «兜底»); one buffer per open store.
+// target per actor and task (04-contract §2 «Fallback»); one buffer per open store.
 
 import type { Instant, PrincipalId, Seq } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";

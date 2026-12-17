@@ -1,4 +1,4 @@
-// Paging handles (docs/zh-CN/spec/02-architecture.md §5 «句柄»; 04-contract.md §13, §15): the
+// Paging handles (docs/zh-CN/spec/02-architecture.md §5 «Handles»; 04-contract.md §13, §15): the
 // kernel pages by an unsigned position, which binds the query's parameters, the first page's
 // operation and the restore count, and checks them itself. The service layer hands it out as
 // `cur_…`, signed, bound to the principal it was given to, and valid for one hour; it takes one
@@ -254,7 +254,7 @@ export class CursorKeys {
    * Keys for a use other than handles, `purpose` naming it: one for each key held, under the same
    * ID, derived as HMAC-SHA256(key, `saveslot.<purpose>.v1`), so that no MAC of one use is a MAC
    * of another, and the keys themselves never leave this class. A signer signs with `current`'s;
-   * a verifier takes any of them (02-architecture §5 «句柄签名密钥»).
+   * a verifier takes any of them (02-architecture §5 «Handle signing key»).
    */
   derive(purpose: string): DerivedKeys {
     const byId = new Map<string, Buffer>();
@@ -350,7 +350,7 @@ export class CursorKeys {
   /**
    * What a confirmation handle this service gave for `tenant` binds, if it verifies; whether it is
    * past its expiry. Expired, it is still given back: the kernel answers a handle already confirmed
-   * (`replayed`, with its deletion) before it refuses an expired one (04-contract «判定顺序»). Not
+   * (`replayed`, with its deletion) before it refuses an expired one (04-contract «Order of judgement»). Not
    * one of this service's, or of another tenant: `invalid_argument` (`malformed`,
    * `param: "confirm"`), as `notGiven` has it. Whether the caller sees what it binds is the
    * kernel's to check.

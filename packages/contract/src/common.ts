@@ -258,7 +258,7 @@ export type Warning =
   | { code: "derived_candidate"; path: string; table?: TableName }
   | { code: "insight_literal_number"; path: string }
   /**
-   * `sql` read an expression as another form (11-restricted-sql.md «时间»): `from` is the caller's
+   * `sql` read an expression as another form (11-restricted-sql.md «Time»): `from` is the caller's
    * expression as written, `to` what it was read as, `line` its line in the caller's text.
    */
   | { code: "sql_rewritten"; from: string; to: string; line?: number };

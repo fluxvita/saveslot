@@ -1,4 +1,4 @@
-// `saveslot server user …` and `server init --user` (06-cli §4.1 «服务器自部署的运维命令», §6.2) on a
+// `saveslot server user …` and `server init --user` (06-cli §4.1 «Operations commands for self-hosted servers», §6.2) on a
 // real control database, on either backend (`pnpm test:postgres` runs this file on PostgreSQL), and
 // what they change as a running server sees it: an account made with its tenant, listed; a password
 // changed ending the web logins and user sessions but not the connections; an account disabled and
@@ -1025,7 +1025,7 @@ describe("usage", () => {
 });
 
 // Every group of the control database's tables checked first, on the external login's path too
-// (02-architecture §8 «控制面库的升级»): an older one is 5 and named, and nothing is done.
+// (02-architecture §8 «The control database's upgrade»): an older one is 5 and named, and nothing is done.
 describe("saveslot server user disable --subject: a group of the control database's tables of an older format", () => {
   it(
     "is 5, the group named, nothing upgraded; of this version's format, the command goes on to the account",

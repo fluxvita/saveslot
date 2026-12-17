@@ -1,4 +1,4 @@
-// The server's `instructions` and its prompts (05-surfaces §9 «服务器的 instructions», §10.1): the
+// The server's `instructions` and its prompts (05-surfaces §9 «The server's instructions», §10.1): the
 // text of each version against golden files, so that a change of wording shows as a diff in
 // review (update them with `pnpm exec vitest run packages/server/src/mcp/prompts.test.ts -u`);
 // the slot list's limits; and what `prompts/get` refuses.

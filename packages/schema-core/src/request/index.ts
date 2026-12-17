@@ -1,9 +1,9 @@
 // `request`'s part (docs/zh-CN/spec/02-architecture.md §4): names, values, business time and the
-// write request (04-contract §1; 04-write-and-read «判定顺序» step 1). Imported as
+// write request (04-contract §1; 04-write-and-read «The order of judgement» step 1). Imported as
 // `@fluxvita/saveslot-schema-core/request`.
 
 export * from "../shared/times.ts";
-// The keys written alike (`keymatch@1`, 10-types-and-units «相近的键»).
+// The keys written alike (`keymatch@1`, 10-types-and-units «Similar keys»).
 export * from "./keymatch/index.ts";
 export {
   echoName,

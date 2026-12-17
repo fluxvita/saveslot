@@ -1,4 +1,4 @@
-// The same-value criterion (docs/zh-CN/spec/03-data-model/10-types-and-units.md «同值判据»), once.
+// The same-value criterion (docs/zh-CN/spec/03-data-model/10-types-and-units.md «Criteria for the same value»), once.
 
 import type { FieldValue, JcsValue } from "@fluxvita/saveslot-contract-core";
 import { canonicalize } from "@fluxvita/saveslot-contract-core";

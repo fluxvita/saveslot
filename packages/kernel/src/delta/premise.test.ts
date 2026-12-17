@@ -1,4 +1,4 @@
-// `premiseDelta` on the cases 02-integrity «写入的前提» names: only values count, declared fields and
+// `premiseDelta` on the cases 02-integrity «The premises of a write» names: only values count, declared fields and
 // business time only, a revoke whatever was declared, and the changed stretches kept as they are.
 
 import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";

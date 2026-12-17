@@ -1,4 +1,4 @@
-// The server mode's control database (docs/zh-CN/spec/02-architecture.md §5 «控制面存储»): a
+// The server mode's control database (docs/zh-CN/spec/02-architecture.md §5 «Control-plane storage»): a
 // PostgreSQL database of its own, opened as a plain connection with read and write transactions,
 // one at a time in the order asked. Not a tenant's storage: no kernel tables, no ownership epoch, no
 // kernel session settings checked. The service's control plane runs its statements on it.

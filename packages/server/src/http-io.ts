@@ -64,7 +64,7 @@ const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
  * that are not well-formed UTF-8 are refused (`invalid_argument`, `malformed`), as a text header's
  * are, never turned into U+FFFD, so that what is stored is what was sent (05-surfaces §13). With
  * `writeValues`, a JSON number among a write's values is kept with the text it has in the body
- * (04-contract §1 «值的编码»: on HTTP it is parsed from its original text, not through a double;
+ * (04-contract §1 «The encoding of values»: on HTTP it is parsed from its original text, not through a double;
  * `writeNumbers`); every other number is a plain one, as without it.
  */
 export async function readBody(req: IncomingMessage, writeValues = false): Promise<Obj> {

@@ -18,7 +18,7 @@
 //   `scope_valid`), and `item.refreshed` / `item.superseded`: `pending`, from the state and the
 //   judgement. Here an item event carries its `target` and its `candidates/<k>` only.
 // - What the caller decides and passes in: the IDs, the source seqs, the raw values, the intent of
-//   each write (for a revert, 01-objects «各处理方式的执行语义»: the given intent, else that of the
+//   each write (for a revert, 01-objects «Execution semantics of each decision»: the given intent, else that of the
 //   undone operation's `write.base` with the greatest `seq` on this row; for take_previous, that of
 //   the record's entry with the greatest event; `pending` and `write` compute it), the
 //   `restore_count`, an item's candidate index and merge base, and its version (`item_op`).
@@ -581,7 +581,7 @@ export interface ResolutionEncoding {
   /** The value sources of the items the triggered write gives itself (not carried): `op_sources`. */
   readonly sources?: readonly Seq[];
   /**
-   * A flagged item's decision (01-objects «各处理方式的执行语义»): `keep` writes nothing; `revoke`
+   * A flagged item's decision (01-objects «Execution semantics of each decision»): `keep` writes nothing; `revoke`
    * revokes the flagged row, a revoke judged as any (`j.record` its revoke record).
    */
   readonly flagged?: "keep" | "revoke";
@@ -1347,7 +1347,7 @@ export function decodeRecords(
         };
         records.push(rec);
       } else if (t.decision === "revoke") {
-        // A flagged item's revoke (01-objects «各处理方式的执行语义»): the row revoked as a revoke
+        // A flagged item's revoke (01-objects «Execution semantics of each decision»): the row revoked as a revoke
         // on the version the decision bound, judged once and recorded.
         const rec: WriteRecord = {
           ...base,

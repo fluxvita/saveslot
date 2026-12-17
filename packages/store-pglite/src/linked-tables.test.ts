@@ -1,5 +1,5 @@
-// Linked tables in a slot's schema (03-data-model/01-objects «行身份»; 07-schema-evolution
-// «外部只读表的改动»; 09-event-format §5.5, §7; 02-architecture §4 «外部只读表的提供方»), through
+// Linked tables in a slot's schema (03-data-model/01-objects «Row identity»; 07-schema-evolution
+// «Changes to linked tables»; 09-event-format §5.5, §7; 02-architecture §4 «A provider of linked tables»), through
 // `schema_draft` with a provider standing in for one: added from the provider's resolution, the
 // definition in the log with no physical table, `compiler` 3 and `v` 3; the document `catalog`
 // gives, submitted again, no change and no provider asked; a field, its description included, the
@@ -606,7 +606,7 @@ describe("a linked table in a slot that has one already, and what a slot is made
         },
       });
       // Linked tables only: a slot may have no table to write to. A derived table with linked
-      // tables only: refused, it needs a base table (08 «接口的数值与细则»).
+      // tables only: refused, it needs a base table (08 «Numeric values and details of the interfaces»).
       expect(
         await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [SLEEP] }),
       ).toMatchObject({ outcome: "applied" });

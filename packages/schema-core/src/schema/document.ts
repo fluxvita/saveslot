@@ -1,5 +1,5 @@
 // The form of the schema document that creates a slot (docs/zh-CN/spec/03-data-model/07-schema-evolution.md
-// «schema 文档格式», «文档结构»): which keys there are, their JSON types, the keys v1 does not
+// «Schema document format», «Document structure»): which keys there are, their JSON types, the keys v1 does not
 // support. Rules about the values (names, references, ranges) are ./validate.ts.
 //
 // Keys only a change to an existing slot has (`id`, `rename_to`, `drop_tables`, `drop_fields`,
@@ -27,7 +27,7 @@ export const isObject = (v: unknown): v is Obj =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 
 const TOP_KEYS = ["slot", "base_version", "tables"];
-/** Top-level keys a document may leave out: the slot's description (07 «schema 文档格式»). */
+/** Top-level keys a document may leave out: the slot's description (07 «Schema document format»). */
 // Left out, the time zone is unknown: validation refuses it (timezone_unknown), so the caller can fill in one it knows.
 const TOP_OPTIONAL = ["description", "timezone"];
 /** Keys only base tables take. */
@@ -65,7 +65,7 @@ const FIELD_KEYS = [
 const NEEDS: Readonly<Record<string, string>> = { enum: "values", quantity: "unit", ref: "ref" };
 
 /**
- * Reserved for official schemas, not in v1 (07 «文档结构 · 官方 schema»; «改动分类与迁移手段» end).
+ * Reserved for official schemas, not in v1 (07 «Document structure · Official schema»; «Kinds of change and means of migration» end).
  */
 const OFFICIAL = ["extends", "compatibility"];
 
@@ -144,7 +144,7 @@ function groups(v: unknown, at: string): string[][] {
 }
 
 /**
- * `aliases`: an array of strings, each in NFC (07 «别名»: booked after NFC; the rules on the
+ * `aliases`: an array of strings, each in NFC (07 «Aliases»: booked after NFC; the rules on the
  * values are ./validate.ts, on the normalized text).
  */
 function aliases(v: unknown, at: string): string[] {
@@ -367,7 +367,7 @@ function formExtra(
 export function readDocument(doc: Obj): DocSlot | CompileError {
   try {
     const d = object(doc, "", [...TOP_KEYS, ...TOP_OPTIONAL], TOP_KEYS);
-    // A slot is created only from a draft without a base version (07 «并发»).
+    // A slot is created only from a draft without a base version (07 «Concurrency»).
     if (d["base_version"] !== null) throw malformed("base_version");
     const tables = d["tables"];
     if (!Array.isArray(tables)) throw malformed("tables");

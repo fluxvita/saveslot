@@ -1,4 +1,4 @@
-// The test clock (02-architecture §11 «评测对实现的要求»; 06-cli §3 «分步做»): a service started
+// The test clock (02-architecture §11 «What the evals require of the implementation»; 06-cli §3 «Step by step»): a service started
 // with `evalClock` takes every "now" from it, moves it forward on `POST /v1/eval/clock`, shows it
 // in /health and `saveslot status`, and marks its home so that the home serves one run only.
 

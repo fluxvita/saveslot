@@ -1,4 +1,4 @@
-// evidence_by_field on PGlite (04-contract §3; 05-time «用同样的值写»; 09 §5.2 `ops/<i>/explicit`,
+// evidence_by_field on PGlite (04-contract §3; 05-time «Writing with the same value»; 09 §5.2 `ops/<i>/explicit`,
 // §5.7 `sources/*`, `valid_sources`): a field mapped lists the sources it is mapped to; `valid`
 // maps the interval's; a field mapped is explicit, so the same value again is a corroboration (it
 // has an item and sources, and the op goes into the events) where without the mapping it is a
@@ -555,7 +555,7 @@ describe("on a state table", () => {
   const partsOf = (r: Receipt, field = "balance") =>
     ((r.ops[0]?.fields[field] ?? []) as { result: string }[]).map((x) => x.result);
 
-  // 05-time «用同样的值写»'s example: base [10-01, ∞) 5000; A says "5000 from 11-20" with evidence
+  // 05-time «Writing with the same value»'s example: base [10-01, ∞) 5000; A says "5000 from 11-20" with evidence
   // pointed at; B says "3000 from 11-02" with no end; both from the same version. The spec gives
   // the same in either order: A a corroboration over [11-20, ∞), B in effect over [11-02, 11-20).
   it(
@@ -693,7 +693,7 @@ describe("on a state table", () => {
     T,
   );
 
-  // As it stands, pinned (08 «P3 前»: whether a revert's value write-back covers a corroboration
+  // As it stands, pinned (08 «Before P3»: whether a revert's value write-back covers a corroboration
   // end; it is settled by the rules of taking back, and this case with it).
   it(
     "a corroboration covered by a write from the same version, the write undone: the write-back covers its ends",
@@ -1092,7 +1092,7 @@ describe("base_sources: the interval's sources of a field write (02-architecture
   );
 });
 
-describe("a revoke's operation sources (09 §5.7 `op_sources`; 03-deletion «来源»)", () => {
+describe("a revoke's operation sources (09 §5.7 `op_sources`; 03-deletion «Source»)", () => {
   // A revoke has no value. Its evidence not taken as the interval's source is its operation's
   // source: all of it for a revoke of the whole row or entity (no evidence: its api_call); the
   // segments `valid` is not mapped to for one over an interval. The timeline's existence item

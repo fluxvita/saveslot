@@ -1,4 +1,4 @@
-// The front end of the `sql` operation (./sql.ts; 11-restricted-sql.md «处理步骤» 1–6, context S),
+// The front end of the `sql` operation (./sql.ts; 11-restricted-sql.md «Processing steps» 1–6, context S),
 // offline: the whitelist for S, names, types and units, limits, parameters, time, printing. Every
 // case the spec names is a fixed test here (./sql-cases.fixture.ts, ./sql-positive.fixture.ts); the
 // properties over spellings and random statements are in ./sql.prop.test.ts.
@@ -109,13 +109,13 @@ describe("refusals inside a SELECT: `node`", () => {
   });
 });
 
-describe("functions, operators and casts: `function`, by 11 «确定性» 1–4 and the tables", () => {
+describe("functions, operators and casts: `function`, by 11 «Determinism» 1–4 and the tables", () => {
   it.each(FUNCTION_EXPR.map((c) => [c.sql, c] as const))("%s", (_n, c) => {
     expect(outcome(check(inRuns(c.sql)))).toBe("sql_rejected/function");
   });
 
   it("refuses each name of the list of functions refused for not being determined", () => {
-    // `now()` is read as saveslot_now() in a query (11 «时间»); a derived rule refuses it.
+    // `now()` is read as saveslot_now() in a query (11 «Time»); a derived rule refuses it.
     expect(outcome(check(inRuns("now()")))).toBe("ok");
     for (const f of NONDETERMINISTIC_FUNCTIONS) {
       if (f === "now") continue;
@@ -206,7 +206,7 @@ describe("record time and valid time", () => {
     expect([...r.analysis.tables.values()].map((t) => t.table)).toEqual(["t3", "t3"]);
   });
 
-  it("reads a state table now when no clause says when (11 «时间»), an event table not", () => {
+  it("reads a state table now when no clause says when (11 «Time»), an event table not", () => {
     const now = (sql: string, params: unknown[] = []) => {
       const r = check(sql, params);
       if (!r.ok) throw new Error(JSON.stringify(r.error));
@@ -309,7 +309,7 @@ describe("syntax", () => {
   });
 });
 
-describe("limits (11 «代价»), at the limit and one over", () => {
+describe("limits (11 «Cost»), at the limit and one over", () => {
   const rep = (s: string, n: number, sep = ", ") => Array.from({ length: n }, () => s).join(sep);
   const r = (sql: string, params: unknown[] = []) => outcome(check(sql, params));
   const OK = "ok";
@@ -494,7 +494,7 @@ describe("limits (11 «代价»), at the limit and one over", () => {
   });
 });
 
-describe("parameters (11 «名字 · 参数»)", () => {
+describe("parameters (11 «Names · Parameters»)", () => {
   const bad = (sql: string, params: unknown[] = []) => refusal(sql, params);
 
   it("are numbered from $1 without gaps and are as many as `params` has: else `malformed` at `params`", () => {
@@ -784,7 +784,7 @@ describe("what a query with several tables resolves to", () => {
   });
 });
 
-describe("old names (11 «名字»: the last 10 schema versions)", () => {
+describe("old names (11 «Names»: the last 10 schema versions)", () => {
   const renamed = (over = {}) =>
     health({
       formerNames: {
@@ -971,7 +971,7 @@ describe("a table that does not exist and one that is not visible give the same 
   });
 });
 
-describe("system columns (11 «名字 · 系统列»)", () => {
+describe("system columns (11 «Names · System columns»)", () => {
   it("row_id on event and timeless tables, entity_id, valid_from and valid_to on state tables, none on derived", () => {
     expect(columns("SELECT row_id FROM runs")).toBe("row_id:text");
     expect(columns("SELECT row_id FROM shoes")).toBe("row_id:text");
@@ -1074,7 +1074,7 @@ describe("`*` and `t.*`", () => {
   });
 });
 
-describe("the result columns (11 «类型»)", () => {
+describe("the result columns (11 «Types»)", () => {
   it("are typed by FieldType, `unknown` for timestamptz and NULL, with the unit of a quantity", () => {
     expect(
       columns(
@@ -1089,7 +1089,7 @@ describe("the result columns (11 «类型»)", () => {
     );
   });
 
-  it("follow the checks of units (11 «单位»)", () => {
+  it("follow the checks of units (11 «Units»)", () => {
     expect(
       columns(
         "SELECT distance + distance AS a, distance * 2 AS b, distance / duration AS c, distance / distance AS d FROM runs",
@@ -1902,7 +1902,7 @@ describe("an unknown key on any node of any accepted statement's parse tree is r
   });
 });
 
-describe("`*` over a table with two columns of one name (11 «语句形状»)", () => {
+describe("`*` over a table with two columns of one name (11 «Statement shape»)", () => {
   it("is refused as `node`, with `*` as the node, and a line", () => {
     for (const sql of [
       "SELECT * FROM (SELECT 1, 2) AS t",
@@ -1941,7 +1941,7 @@ describe("`*` over a table with two columns of one name (11 «语句形状»)", 
   });
 });
 
-describe("what is printed leaves the database nothing to resolve (11 «处理步骤» 7–8)", () => {
+describe("what is printed leaves the database nothing to resolve (11 «Processing steps» 7–8)", () => {
   /** What the parser reads in the printed text of an accepted query. */
   function structure(text: string) {
     const refs: string[][] = [];
@@ -2040,7 +2040,7 @@ describe("what is printed leaves the database nothing to resolve (11 «处理步
   });
 });
 
-describe("names in subqueries and CTEs: what the printed text will be resolved against (11 «名字»)", () => {
+describe("names in subqueries and CTEs: what the printed text will be resolved against (11 «Names»)", () => {
   const refused = (sql: string, slots?: readonly SqlSlot[]) => outcome(check(sql, [], slots));
 
   it("a qualified name looks in the innermost scope that has the qualifier, and never outwards", () => {
@@ -2149,6 +2149,6 @@ describe("names in subqueries and CTEs: what the printed text will be resolved a
     const r = check('SELECT laps AS "N", count(*) OVER () FROM runs');
     if (!r.ok) throw new Error(JSON.stringify(r.error));
     expect(r.analysis.columns.map((c) => c.name)).toEqual(["n", "count"]);
-    // (names the caller wrote are folded, as everywhere: 11 «名字».)
+    // (names the caller wrote are folded, as everywhere: 11 «Names».)
   });
 });

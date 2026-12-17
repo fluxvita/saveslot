@@ -305,7 +305,7 @@ describe("the reads that decode a position", () => {
     // Files that only list it among a read's parameters stand for that read (params.ts: query;
     // history.ts also for timeline and changes). read/linked.ts and ops/read.ts name it to refuse it:
     // a linked table's read, and a derived table's computed from one, have no paging (04-contract
-    // «读外部只读表»). Blind spot left: a paging token under another parameter name.
+    // «Reading linked tables»). Blind spot left: a paging token under another parameter name.
     const root = join(import.meta.dirname, "..", "..", "kernel", "src");
     const naming = (readdirSync(root, { recursive: true }) as string[])
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith(".fixture.ts"))

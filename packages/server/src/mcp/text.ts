@@ -159,7 +159,7 @@ const SHAPES = {
   // not here: a payload grows about 28 characters a source.
   confirm: /^dc_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/,
   // Slot, table and field names: a letter, then letters, digits and underscores, 63 at most
-  // (07-schema-evolution «名字»).
+  // (07-schema-evolution «Names»).
   name: /^[A-Za-z][A-Za-z0-9_]{0,62}$/,
   // Canonical decimal text.
   number: /^-?(?:0|[1-9][0-9]{0,30})(?:\.[0-9]{0,29}[1-9])?$/,
@@ -468,7 +468,7 @@ export function unescapeText(w: string): string {
 /**
  * A JSON string with the code points `escapes` decides on written as `\uXXXX`. A key that a
  * compatibility normalization (NFKC) would change has every code point past ASCII written so too
- * (05 §5 «JSON 原文»): a host normalizing the text cannot then make two keys one (U+FF1C and
+ * (05 §5 «JSON source»): a host normalizing the text cannot then make two keys one (U+FF1C and
  * U+FE64 both become `<`), and it parses to the key it was.
  */
 function jsonString(s: string, o: { readonly key?: boolean } = {}): string {
@@ -729,7 +729,7 @@ function renderParts(lines: readonly Line[], draw?: Draw): { text: string; tags:
 }
 
 /**
- * A table of stored data (05 §4 `record_sql`, §5 «不嵌套»): `lead` and `tail` as lines, and
+ * A table of stored data (05 §4 `record_sql`, §5 «No nesting»): `lead` and `tail` as lines, and
  * between them the whole table inside one boundary, nothing in it wrapped again: the header and
  * each row a line, each cell written as JSON as written (a string quoted, a number, true, false,
  * null), the cells apart by ` | `. A string past SHOWN_CHARS shows its first part only; a line

@@ -285,7 +285,7 @@ export class PostgresBackend implements StorageBackend {
 
   /**
    * The cluster a cell is on, for the deployment's configuration fingerprint (06-cli §4.1
-   * «各进程相同的配置»): its system identifier (`pg_control_system()`), the same whatever host
+   * «Settings every process shares»): its system identifier (`pg_control_system()`), the same whatever host
    * name reaches it; when the server will not give it, the cell's address without its
    * credentials (`host:port/maintenance database`): this role may not read it (42501), or the server
    * has no such function or does not support it (42883, 0A000, as some managed or forked servers).
@@ -648,7 +648,7 @@ async function checkFormat(conn: Connection, format: number): Promise<number> {
 }
 
 /**
- * The upgrade of a store of format `from` to `to` (02-architecture §8 «格式版本、导出、导入与恢复»):
+ * The upgrade of a store of format `from` to `to` (02-architecture §8 «Format versions, export, import and restore»):
  * each step a write transaction under the tenant's lock: the format read again under the lock (a
  * step another opener did already is skipped), the step (the kernel's function, given this
  * transaction), the format set last. A store stopped half way is of the format of its last step
@@ -829,7 +829,7 @@ function modeOf(r: Record<ResidueGrant, boolean>): ResidueMode {
 }
 
 /**
- * What can still see rows a deletion made dead, each read apart (02-architecture §7 «残留清理的做法»),
+ * What can still see rows a deletion made dead, each read apart (02-architecture §7 «How residue is cleaned up»),
  * by whether it is older than a reference transaction ID `$1`: such a holder makes VACUUM FULL copy
  * those rows into the new file. A running transaction's ID (`backend_xid`) and a prepared
  * transaction, of whichever database: VACUUM FULL takes a snapshot of its own, whose xmin is the
@@ -1042,7 +1042,7 @@ export class PostgresTenantStore implements TenantStore {
   }
 
   /**
-   * The in-place residue clean-up (02-architecture §7 «残留清理的做法»; the kernel port's
+   * The in-place residue clean-up (02-architecture §7 «How residue is cleaned up»; the kernel port's
    * `purgeResidue`), each statement on the store's connection between the tenant's transactions.
    * Nothing the server says in words is read: whether a step was done is told by the files and the
    * privileges, whether it could keep deleted rows by transaction IDs.
@@ -1080,7 +1080,7 @@ export class PostgresTenantStore implements TenantStore {
     }
     if (this.#purging) throw new PurgeRunningError();
     // Not in place, as checked at open: refused before any step, naming what is missing
-    // (02-architecture §7 «启动时核对»); `wal_recycle` is read again below, at each call.
+    // (02-architecture §7 «A check at startup»); `wal_recycle` is read again below, at each call.
     if (this.residueMode !== "in_place") {
       throw new PurgePermissionError(
         `the residue clean-up cannot be done in place here: missing ${this.residueMode.missing.join(", ")}`,
@@ -1092,7 +1092,7 @@ export class PostgresTenantStore implements TenantStore {
     this.#purgeSignal = opts.signal;
     try {
       // `wal_recycle` changes with a reload and no statement fails without it: read now, before
-      // any step, and again at the end (02-architecture §7 «残留清理的做法», step 7).
+      // any step, and again at the end (02-architecture §7 «How residue is cleaned up», step 7).
       await this.#walRecycleOff();
       const before = await this.#waitHorizon("wait_snapshots");
       if (before !== undefined) return before;
@@ -1350,7 +1350,7 @@ export class PostgresTenantStore implements TenantStore {
   }
 
   /**
-   * Opens the transaction (02-architecture §7 «进程、单写者、串行写»). A read sees one state
+   * Opens the transaction (02-architecture §7 «Processes, the single writer, serial writes»). A read sees one state
    * throughout: its snapshot is taken once, so what another process commits meanwhile does not show
    * between two of its statements. A write takes the tenant's lock. Either then reads, in one
    * statement, the storage format and the seal: a format newer than this store's is refused

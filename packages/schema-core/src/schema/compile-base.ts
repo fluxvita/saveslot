@@ -1,5 +1,5 @@
 // The part of compiling a schema document that needs no restricted SQL compiler
-// (docs/zh-CN/spec/03-data-model/07-schema-evolution.md «schema 文档格式»; the compiled definition is
+// (docs/zh-CN/spec/03-data-model/07-schema-evolution.md «Schema document format»; the compiled definition is
 // 09-event-format.md §7): the document checked up to the derived tables' rules, and base tables
 // and their fields compiled. The kernel compiles the rules (its `schema`, with `rules`) and puts
 // the definition together.
@@ -79,7 +79,7 @@ export function compileField(f: DocField, id: string, doc: DocSlot, ids: Ids): C
     out["unit"] = { ...unit };
   }
   if (f.type === "decimal" || f.type === "quantity") {
-    // Defaults (10 «精度与舍入»): a currency's ISO 4217 minor unit, else 6; half_up.
+    // Defaults (10 «Precision and rounding»): a currency's ISO 4217 minor unit, else 6; half_up.
     out["precision"] = {
       scale: f.scale ?? (unit !== undefined ? defaultScale(unit) : 6),
       rounding: f.rounding ?? "half_up",
@@ -116,7 +116,7 @@ export function compileTable(t: DocTable, doc: DocSlot, ids: Ids, sv = 1): Compi
 }
 
 /**
- * A linked table as compiled from its provider's resolution (07 «外部只读表的改动»; 09 §7): its name,
+ * A linked table as compiled from its provider's resolution (07 «Changes to linked tables»; 09 §7): its name,
  * description and aliases the document's; its link, time and fields the provider's, each field under
  * the ID `fieldId` gives it; no physical table. The resolution is checked by the caller (a unit the
  * vocabulary does not have is the provider's defect, not the document's): a unit not found here is

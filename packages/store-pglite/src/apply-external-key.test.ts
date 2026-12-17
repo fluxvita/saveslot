@@ -1,6 +1,6 @@
 // apply keeping the key index (`external_keys`) on storage (09-event-format §5.7 the `write.base`
 // apply table: a key field's item in effect gives the row its entry, by the new values; a revoke
-// leaves it; §5.12; 04-write-and-read «持有者怎么定» 1). Hand-written events: the write path does
+// leaves it; §5.12; 04-write-and-read «How the holder is decided» 1). Hand-written events: the write path does
 // not write by key yet. An entry is only ever added here: freezing, unfreezing and a deletion's
 // recomputing of the holder (09 §5.9) come with the deletion phase. A key transferred (`key_from`)
 // moves the entry and marks the row it came from as having yielded it.

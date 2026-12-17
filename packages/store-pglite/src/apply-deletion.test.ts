@@ -628,7 +628,7 @@ describe("a deletion confirmed: the rows as its results say, the blocks it lists
 // this version): refused as not implemented, naming the deletion; read again, the write goes on.
 // A write that saw a version before a deletion confirmation or a cancellation that changed its row
 // meets that deletion event as L of the conflict criterion (03-data-model/09-references-conflict-sync
-// «冲突判据» ②, L's interval: where the event changed the value): it does not overwrite a change it
+// «Conflict criteria» ②, L's interval: where the event changed the value): it does not overwrite a change it
 // did not see.
 describe("a write with a ver read before a deletion that changed the row: the deletion is its L", () => {
   /** The op's result on `field`: a candidate (a list on a state table, one on the others). */
@@ -892,7 +892,7 @@ describe("a write with a ver read before a deletion that changed the row: the de
       );
       const made = await deleteSource("lunches", row, "lunch at the cafe, 10");
       // The confirmation lists no result of the row; apply settles it to 7 all the same, from a
-      // cell opened at the confirmation (09-event-format §5.9 «列哪些»).
+      // cell opened at the confirmation (09-event-format §5.9 «Which to list»).
       const listed = await s.store.read(async (tx) => {
         const r = await tx.query<{ body: string }>(
           `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
@@ -1078,7 +1078,7 @@ describe("a write with a ver read before a deletion that changed the row: the de
 
 // A deletion that only closes cells (the only write of one stretch of a state entity deleted, the
 // other stretch as it was) changes the entity: its `ver` is the deletion's (04-contract §2 `ver`;
-// 03-deletion «重放规则»), on a read, a read as of then, and as a version of the entity a write
+// 03-deletion «Replay rules»), on a read, a read as of then, and as a version of the entity a write
 // may carry.
 describe("a deletion that only closes a state entity's cells: its ver is the deletion's", () => {
   it(
@@ -1152,7 +1152,7 @@ describe("a deletion that only closes a state entity's cells: its ver is the del
 });
 
 // A premise declared with the version read before a deletion that only closed the entity's cells:
-// it changed by that deletion, and the reason is the deletion's (02-integrity «什么算前提变了»).
+// it changed by that deletion, and the reason is the deletion's (02-integrity «What counts as a changed premise»).
 describe("a premise declared with a version from before a deletion: changed, by the deletion", () => {
   it(
     "a state entity's December stretch deleted, then a premise on it with the ver before",

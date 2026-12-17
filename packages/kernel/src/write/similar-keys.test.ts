@@ -1,4 +1,4 @@
-// `similarKeys` over a stubbed store (10-types-and-units «相近的键 · 比较范围»: "only the 5,000
+// `similarKeys` over a stubbed store (10-types-and-units «Similar keys · Comparison range»: "only the 5,000
 // most recently written are compared"): the 5,000th most recently written entity is compared, the
 // 5,001st is not; what is read of the store is read once a request (`KeyCache`). The store's
 // reads are answered by their SQL: the entity key index by pages (`entity_keys`), which key

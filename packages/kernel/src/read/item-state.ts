@@ -27,7 +27,7 @@ import { decode, selectOf } from "./select.ts";
 /**
  * The cells of one row or entity in effect after operation `s` (that operation included).
  * `withheld`: read whether each cell's value a deletion removed, for a past operation (the merge
- * base): such a cell's field is then left out of the values (03-data-model/03-deletion «版本表»).
+ * base): such a cell's field is then left out of the values (03-data-model/03-deletion «Version table»).
  */
 export function rowCellsAsOf(
   tx: ReadTx,

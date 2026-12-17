@@ -1,6 +1,6 @@
 // The sync baseline of a write by external key (docs/zh-CN/spec/03-data-model/
-// 09-references-conflict-sync.md «冲突判据», the paragraph on writes by external key;
-// 04-write-and-read.md «按来源键写入 · 三方比较»), field by field, and the op's outcome
+// 09-references-conflict-sync.md «Conflict criteria», the paragraph on writes by external key;
+// 04-write-and-read.md «Writing by external key · Three-way comparison»), field by field, and the op's outcome
 // (04-contract §5.4).
 //
 // - A sync contribution: an item a write by key gave a field, whatever its status (applied,
@@ -98,7 +98,7 @@ export function syncBaseline(
 
 /**
  * By field, the value of a row's latest sync contribution (one with a value): what a row given its
- * key by transfer inherits as baseline values (09-references-conflict-sync «冲突判据»).
+ * key by transfer inherits as baseline values (09-references-conflict-sync «Conflict criteria»).
  */
 export function syncValues(
   state: RowState,

@@ -1,5 +1,5 @@
 // Resolving interval parameters against a state (docs/zh-CN/spec/03-data-model/05-time.md
-// «写状态：参数与默认»; 09-event-format §3.5, §5.7 `span/…` `deps`).
+// «Writing state: parameters and defaults»; 09-event-format §3.5, §5.7 `span/…` `deps`).
 
 import type { BizPoint, FieldId } from "@fluxvita/saveslot-contract-core";
 import { type IntervalSet, interval, WHOLE } from "../time/index.ts";

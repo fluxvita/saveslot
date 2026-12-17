@@ -1,4 +1,4 @@
-// The backend that tests open their stores with (02-architecture §11 «测试矩阵»: the kernel's
+// The backend that tests open their stores with (02-architecture §11 «The test matrix»: the kernel's
 // tests run on both backends).
 //
 // By default it is PGlite, without passing PostgreSQL's fsync to the host (durability

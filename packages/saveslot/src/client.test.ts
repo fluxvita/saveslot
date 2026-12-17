@@ -1,4 +1,4 @@
-// The client against a real service started by the service commands (06-cli §3 «分步做»; 05-surfaces
+// The client against a real service started by the service commands (06-cli §3 «Step by step»; 05-surfaces
 // §14): each operation the CLI calls goes over the socket as the user session and comes back as the
 // contract's result, or as the contract's error.
 

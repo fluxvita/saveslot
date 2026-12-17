@@ -1,5 +1,5 @@
 // Checking and normalizing a write request, before anything depends on the tenant's state
-// (docs/zh-CN/spec/03-data-model/04-write-and-read.md «判定顺序» step 1; 04-contract.md §1–§5,
+// (docs/zh-CN/spec/03-data-model/04-write-and-read.md «The order of judgement» step 1; 04-contract.md §1–§5,
 // §14; 04-contract-types.md §5.1, §7, §9).
 //
 // Two passes. The first reads the request's shape in document order (top level, evidence, then
@@ -149,7 +149,7 @@ const OP_KEYS = new Set([
 const OP_NOT_YET: readonly string[] = [];
 /** A temporary name (`as`): letters, digits, `_` and `-`, at most 64. */
 const TEMP_NAME = /^[A-Za-z0-9_-]{1,64}$/;
-/** The premises an op may have (02-integrity «写入的前提» «上限»). */
+/** The premises an op may have (02-integrity «The premises of a write» «Limits»). */
 export const MAX_PREMISES = 16;
 const PREMISE_KEYS = new Set([
   "table",
@@ -410,7 +410,7 @@ function namedFields(
 }
 
 /**
- * An op's `external_key` (04-write-and-read «按来源键写入»): every key field of the table's key, by
+ * An op's `external_key` (04-write-and-read «Writing by external key»): every key field of the table's key, by
  * name, each once. A field not in the key, or one named twice (by case), is malformed at it; a key
  * field not given, or given `null` (not a value: the key has none), is missing.
  */
@@ -536,7 +536,7 @@ export function requestContent(params: Obj): string {
 
 // --- the entry ------------------------------------------------------------------------------------
 
-/** Checks and normalizes a write request: steps of «判定顺序» step 1 only. */
+/** Checks and normalizes a write request: steps of «Order of judgement» step 1 only. */
 export function normalizeWrite(input: NormalizeWriteInput): NormalizeWriteResult {
   try {
     return normalize(input);
@@ -742,12 +742,12 @@ function normalize(input: NormalizeWriteInput): NormalizeWriteResult {
             details.push({ op: p.index, field: f.name, code: "required_missing" });
         }
         // An event or timeless row stands only on a field with a non-empty value: a clear alone
-        // does not keep one (03-data-model/03-deletion «重放规则», existence), so an insert giving
-        // none would leave nothing, its row ID of no use (04-contract «写入»). Only the set counts:
+        // does not keep one (03-data-model/03-deletion «Replay rules», existence), so an insert giving
+        // none would leave nothing, its row ID of no use (04-contract «Writes»). Only the set counts:
         // this version's fields have no defaults, and a constant backfill only fills existing rows;
         // a default, once there is one, counts here too. Each insert stands alone: no later op of
         // the request can name the row it would make (no `as` binding in this version). On a state
-        // table a clear is a value (05-time «无值区间»), so this does not apply there. A table with
+        // table a clear is a value (05-time «Intervals without a value»), so this does not apply there. A table with
         // a required field has `required_missing` for such an insert already (an event table always
         // has one, its time field), so this is said only where no field is required.
         if (
@@ -852,10 +852,10 @@ function normalize(input: NormalizeWriteInput): NormalizeWriteResult {
 }
 
 /**
- * The keys of the request's ops, their values normalized (04-write-and-read «按来源键写入»): a key
+ * The keys of the request's ops, their values normalized (04-write-and-read «Writing by external key»): a key
  * field in the `set` of an op by key is the key's value again or `key_field_changed`; the same key
  * twice in a request, by key or added to a row, is `duplicate_external_key` at the later one. Values
- * compare by the same-value criterion (10-types-and-units «同值判据»: the canonical text of the
+ * compare by the same-value criterion (10-types-and-units «Criteria for the same value»: the canonical text of the
  * normalized value; text is NFC, neither trimmed nor case-folded).
  */
 function externalKeys(ops: readonly NormalizedOp[]): void {
@@ -941,7 +941,7 @@ function readOp(
   } else if (intent === undefined) invalid("missing", `${at}/intent`);
   const kind = undo !== undefined ? "undo" : intent === "revoke" ? "revoke" : "write";
 
-  // external_key (04-write-and-read «按来源键写入»): an update or a correction on a table declaring
+  // external_key (04-write-and-read «Writing by external key»): an update or a correction on a table declaring
   // one; by key without `row`, or added to a row by an update with `row`.
   const keyed = has(o, "external_key");
   if (keyed) {
@@ -1007,7 +1007,7 @@ function readOp(
     ? keyEntries(get(o, "external_key"), `${at}/external_key`, table, byName)
     : undefined;
 
-  // A temporary name (04-contract «临时名 as»): for the row an insert creates, or the row an op by
+  // A temporary name (04-contract «The temporary name as»): for the row an insert creates, or the row an op by
   // key creates or hits; later ops of the request write it as "@name". Unique in the request.
   let as: string | undefined;
   if (has(o, "as")) {
@@ -1043,7 +1043,7 @@ function readOp(
     set = namedFields(s, `${at}/set`, table, byName);
     if (set.length === 0) invalid("malformed", `${at}/set`);
     // A key field is given through `external_key` only: an insert giving one would let the same
-    // key be inserted twice (04-write-and-read «按来源键写入»).
+    // key be inserted twice (04-write-and-read «Writing by external key»).
     if (intent === "insert" && table.external_key !== undefined) {
       const keyIds = new Set<string>(table.external_key);
       for (const [f, k] of set)
@@ -1233,7 +1233,7 @@ interface PendingPremise {
 }
 
 /**
- * An op's `premises` (04-contract §5 «写入的前提»; 02-integrity «一条声明有什么», «哪些 op 可以带»):
+ * An op's `premises` (04-contract §5 «The premises of a write»; 02-integrity «What a declaration has», «Which ops can carry it»):
  * the shape of each, by step 1's rules. What depends on the tenant's state (the target there, the
  * op's own target, one target twice once resolved, the version's row, how many point at it) is
  * step 5's.
@@ -1253,7 +1253,7 @@ function readPremises(
   if (kind === "undo") invalid("premises_with_revert", base);
   if (kind === "revoke") invalid("premises_with_revoke", base);
   if (!isDenseArray(v)) return invalid("malformed", base);
-  // A clearing is an update's (02-integrity «哪些 op 可以带»).
+  // A clearing is an update's (02-integrity «Which ops can carry it»).
   if (v.length === 0 && intent !== "update") invalid("malformed", base);
   if (v.length > MAX_PREMISES) {
     refuse({
@@ -1281,7 +1281,7 @@ function readPremises(
     if (first === "row") {
       if (state) invalid("state_table", `${pat}/row`);
       // A temporary name ("@name"): the row an earlier op of the request binds it to, resolved by
-      // the write path (02-integrity «能指向什么 · 本请求里新建的行»).
+      // the write path (02-integrity «What it can point to · A row newly created in this request»).
       if (typeof t === "string" && t.startsWith("@") && TEMP_NAME.test(t.slice(1)))
         target = { kind: "name", name: t.slice(1) };
       else {
@@ -1385,7 +1385,7 @@ function readPremises(
 
 /**
  * A premise's table: a base table of the request's slot. A derived table is not in this version
- * (`not_in_this_version`, `value`: 02-integrity «能指向什么»), not `derived_readonly`, as nothing is
+ * (`not_in_this_version`, `value`: 02-integrity «What it can point to»), not `derived_readonly`, as nothing is
  * written to it; a table of another slot is `cross_slot` as for an op's.
  */
 function premiseTable(

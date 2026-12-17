@@ -1,5 +1,5 @@
 // Import into an empty tenant, the whole flow and its re-entry (02-architecture §8 «格式版本、导出、
-// 导入与恢复» steps ①–⑥ and «重入», §4 `openTenant`, §11 "an import killed by force after each step
+// 导入与恢复» steps ①–⑥ and «Re-entry», §4 `openTenant`, §11 "an import killed by force after each step
 // and then opened again"; 04-contract §17 `import`). The file of a source tenant is replayed into a
 // staging storage, the import's event appended there, then steps ④–⑥ run against an empty target
 // tenant with the file anchor store. A variable plays the tenant directory: `swap` makes the
@@ -660,7 +660,7 @@ async function importInto(t: Target, tenant: string, lines: readonly string[]) {
   return { staged: s, ev, result: r };
 }
 
-describe("the file's end is the manifest's (02-architecture §8 «格式版本、导出、导入与恢复»)", () => {
+describe("the file's end is the manifest's (02-architecture §8 «Format versions, export, import and restore»)", () => {
   it(
     "an export of an imported tenant, nothing written since, ends in its import's event; another empty tenant imports it",
     async () => {

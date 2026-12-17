@@ -1,5 +1,5 @@
 // The reference evaluator on a corroboration and a write of another value from the same version,
-// in either order (05-time «用同样的值写»; 09-references-conflict-sync «冲突判据»): the seven cells
+// in either order (05-time «Writing with the same value»; 09-references-conflict-sync «Conflict criteria»): the seven cells
 // kernel's judge pins in judge/corroboration-orders.test.ts, the same expectations. Base
 // [10-01, ∞) 5000; A says 5000 with evidence pointed at; B says 3000. B after A carries a version
 // still current (a corroboration makes none): `seenCurrent`. A after B did not see B.
@@ -206,7 +206,7 @@ describe("merged, and the current version", () => {
   });
 });
 
-describe("acknowledge with a ver not current when written, in a deletion's replay (08 «P3 前»)", () => {
+describe("acknowledge with a ver not current when written, in a deletion's replay (08 «Before P3»)", () => {
   it("takes effect once the change it waited on is deleted: pinned as it is", () => {
     // #10 5000 from 10-01; #15 4000 from 11-10; #20 3000 over [12-01, 12-05) (source S20). #30,
     // from #15 (no longer current: no seenCurrent), 6000 over [11-02, 11-20) with acknowledge,

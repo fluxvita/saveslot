@@ -1,5 +1,5 @@
 // The "reverted" registrations apply makes from a revert's blocks, against judge's (09-event-format
-// §5.7 `revert`; 03-deletion «回掉的权威定义» step 5): on hand-built items, the two must register the
+// §5.7 `revert`; 03-deletion «The authoritative definition of reverting» step 5): on hand-built items, the two must register the
 // same items on the same intervals, judgement and recording being one rule. Here because `write`
 // may import both `apply` and `judge`.
 

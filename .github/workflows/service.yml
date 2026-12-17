@@ -1,5 +1,5 @@
 # The check of `saveslot service install` and `uninstall` on a real systemd user service (06-cli.md
-# §3 «上手流程» item 3, §4.1; 02-architecture.md §7): what launchd or systemd itself does with the
+# §3 «The getting-started flow» item 3, §4.1; 02-architecture.md §7): what launchd or systemd itself does with the
 # job, which the unit tests of packages/daemon/src/autostart.ts cannot see (they never run
 # systemctl). By hand, and on a pull request that changes the job's file or how it runs the
 # service.

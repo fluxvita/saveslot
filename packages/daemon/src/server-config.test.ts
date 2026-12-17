@@ -1,4 +1,4 @@
-// The server mode's configuration from the environment (06-cli §4.1 «服务器模式的配置», §6.2).
+// The server mode's configuration from the environment (06-cli §4.1 «Server mode configuration», §6.2).
 
 import { describe, expect, it } from "vitest";
 import {

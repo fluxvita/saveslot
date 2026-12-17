@@ -1,5 +1,5 @@
 // The restatements of a deletion's replay (09 §5.9 `restated/<k>`, rules 1 and 2) and the indices
-// of replayed items (03-deletion «回掉的权威定义» step 6), on hand-made blocks.
+// of replayed items (03-deletion «The authoritative definition of reverting» step 6), on hand-made blocks.
 
 import type { BizPoint, FieldId } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";

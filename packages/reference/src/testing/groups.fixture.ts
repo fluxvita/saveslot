@@ -1,5 +1,5 @@
 // Logs on a field group whose conflict judgement needs more than one field at a time
-// (09-references-conflict-sync «冲突单元», «组值»; conflict criterion ⑤), each with the statuses
+// (09-references-conflict-sync «Conflict unit», «Group value»; conflict criterion ⑤), each with the statuses
 // of one write's items. The reference evaluator's tests and the kernel's both judge them.
 
 import type { BizPoint } from "@fluxvita/saveslot-contract-core";
@@ -272,7 +272,7 @@ export const GROUP_LOGS: Record<
       ["f3", "applied"],
     ],
   },
-  // No value in V, a value now (09-references «组值»: where V has no value, a field W did not write
+  // No value in V, a value now (09-references «Group value»: where V has no value, a field W did not write
   // is empty, as W's write leaves the entity there): #11 f2 = 1, f3 = a over [10-01, 11-10); #31
   // (seen #10) f2 = 3 over [11-10, 11-12), where V had no value; #61 (seen #10) the same. On
   // [11-10, 11-12) W's group value is (3, empty) and the current one (3, empty: f3 where #31 gave
@@ -335,7 +335,7 @@ export const GROUP_LOGS: Record<
     event: 61,
     want: [["f2", "candidate"]],
   },
-  // High impact ① at a value ↔ no value boundary (05-time «高影响写入»): a change of the fields
+  // High impact ① at a value ↔ no value boundary (05-time «High-impact writes»): a change of the fields
   // that define "has a value" together, gone only when none of them differs across it.
   // Two required fields: #11 (1, a) over [11-01, 11-05); #21 (seen #11) (2, a) over [11-05, 11-09),
   // into the gap. At 11-05 f2 still goes from 1 to 2: the moment still changes, nothing is erased,
@@ -432,7 +432,7 @@ export const GROUP_LOGS: Record<
  * A take on a group into a hole (a property counterexample): #30, having seen #10, writes f2 = 1
  * (the same as in V: a no-op, no item) and f3 = b (a candidate against #20's f2 on the group); #40
  * revokes [11-01, 11-03). Taking #30's candidate writes f3 only, over [11-01, ∞): into the hole
- * without the required f2, so the take is refused (04-write-and-read «判定顺序» step 5, on what
+ * without the required f2, so the take is refused (04-write-and-read «The order of judgement» step 5, on what
  * takes effect). The take is the resolution at #43.
  */
 export const GROUP_TAKE_INTO_HOLE: { schema: TableSchema; ops: Op[]; take: Op } = {

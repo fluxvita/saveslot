@@ -1,4 +1,4 @@
-// The result budget (docs/zh-CN/spec/05-surfaces.md §3 «结果预算», MCP only): a result's text is at
+// The result budget (docs/zh-CN/spec/05-surfaces.md §3 «Result budget», MCP only): a result's text is at
 // most 36,000 UTF-8 bytes, so that a host puts it in the model's context whole: a host may save a
 // longer result to a file for the model to search, or cut it.
 //   - A page of a list (query's rows, history's entries or rows, pending items, the catalog's

@@ -1,5 +1,5 @@
 // The whitelist in code (./whitelist.ts) against the tables of 03-data-model/11-restricted-sql.md
-// «白名单» and «类型转换», item by item and context by context (11 «怎么测»: the whitelist is data,
+// «The allowlist» and «Type conversions», item by item and context by context (11 «How it is tested»: the whitelist is data,
 // the spec's tables agree with it, checked mechanically); and against the compiler, entry by
 // entry: what the data admits for derived rules compiles, what it does not is refused.
 
@@ -84,7 +84,7 @@ describe("the whitelist in code is the spec's", () => {
         spec.set(nameOf(n), letters(r[3] ?? "").sort());
       }
     }
-    // The three saveslot functions' contexts are in the «时间» table.
+    // The three saveslot functions' contexts are in the «Time» table.
     for (const r of table("| 函数 | 结果 | 含义 |")) {
       const ctx: Context[] = [];
       if (accepts(r[3] ?? "")) ctx.push("S");

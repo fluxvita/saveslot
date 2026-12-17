@@ -1,11 +1,11 @@
-// Which operations are a row's or entity's versions (01-objects «版本标记 `ver`»; 04-contract §2
+// Which operations are a row's or entity's versions (01-objects «The version mark ver»; 04-contract §2
 // `ver`), as SQL on its version table. One definition, used by every read that gives a `ver` and
 // by the write path's checks of one, so they never differ.
 //
 // A version is an operation that changed the row or entity (not a schema switch's backfill):
 // - one that opened a cell (its `rec_from`), but for a cell whose intent is `schema_switch`;
 // - a deletion confirmation or a cancellation that closed a cell (its `rec_to`): it changed the
-//   row or entity (03-deletion «重放规则», the `ver` row) even when it opened no cell, as when it
+//   row or entity (03-deletion «Replay rules», the `ver` row) even when it opened no cell, as when it
 //   deletes the only write of one stretch of a state entity.
 // - a deletion confirmation or a cancellation that changed the row by its metadata (its result's
 //   outcome is not `sources_changed`), whether or not it opened or closed a cell: `apply` records
@@ -19,14 +19,14 @@
  * not depend on the cell: the deletion events are taken once (by `log_events_type`) and each closed
  * cell looked up among them, not `log_events` once per cell.
  *
- * At the start o of a stretch a tombstone erased (03-deletion «删除执行时的版本表»), a cell closed
+ * At the start o of a stretch a tombstone erased (03-deletion «The version table when a deletion is executed»), a cell closed
  * there by a confirmation or cancellation E gives E as a version only when E is a change of the row
  * by its metadata: its results list the row with an outcome other than `sources_changed`
- * (01-objects «版本标记 `ver`»). The cells E opened went with the stretch; what is left at o must
+ * (01-objects «The version mark ver»). The cells E opened went with the stretch; what is left at o must
  * not make an E that only changed the row's sources one of its versions.
  *
  * A cancellation is listed because it changes the row or entity as a confirmation does (03-deletion
- * «重放规则», the `ver` row). One that only closes cells is not reached by a case: it puts back what
+ * «Replay rules», the `ver` row). One that only closes cells is not reached by a case: it puts back what
  * the deletion took out, so it opens cells as well as closing those the deletion opened; it is kept
  * so that the rule is the specification's, not that of the cases known.
  */

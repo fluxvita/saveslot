@@ -1,4 +1,4 @@
-// A read's record across the store that made it (02-architecture §7 «read_log 的持久性»): on
+// A read's record across the store that made it (02-architecture §7 «Durability of read_log»): on
 // PostgreSQL (the server mode) a read is written before it answers, so a write without `ver` on
 // another store of the tenant (another process, or the same one after its connection went away)
 // falls back to it. And after a restore from a backup (§8): the reads the backup did not have are

@@ -1,5 +1,5 @@
 // What a row or entity is, from every item registered on it (docs/zh-CN/spec/09-event-format.md
-// §5.7 `write.base` apply; 03-data-model/03-deletion.md «重放规则»; 05-time «无值区间»).
+// §5.7 `write.base` apply; 03-data-model/03-deletion.md «Replay rules»; 05-time «Intervals without a value»).
 //
 // `settle` takes the row's items in effect (applied or corroborated, with their content, current
 // interval and "reverted" registrations) and gives the business table rows and the version table
@@ -57,7 +57,7 @@ export interface SettleItem {
   readonly reverted: readonly Registration[];
   /**
    * A schema switch's constant `backfill`: on an event or timeless table it does not by itself make
-   * a row exist (03-deletion «行 / 实体的存在»: some field with a value that is not a constant's).
+   * a row exist (03-deletion «Existence of a row or entity»: some field with a value that is not a constant's).
    */
   readonly constant?: true;
 }
@@ -75,7 +75,7 @@ export interface SettleTable {
   readonly required: readonly FieldId[];
   /**
    * Fields a schema switch dropped: their items still count where the rule asks whether some field
-   * has a value (a switch does not recompute existence: 09 §5.5, 07 «确定性转换怎么重放»), and give
+   * has a value (a switch does not recompute existence: 09 §5.5, 07 «How deterministic conversions are replayed»), and give
    * no value and no cell.
    */
   readonly gone?: readonly FieldId[];
@@ -278,7 +278,7 @@ function settleRow(table: SettleTable, items: readonly SettleItem[]): Settled {
   return { rows: [{ revoked, values }], cells };
 }
 
-// --- "reverted" registrations (09 §5.7 `revert`; 03-deletion «回掉的权威定义» steps 2, 3, 5) --------
+// --- "reverted" registrations (09 §5.7 `revert`; 03-deletion «The authoritative definition of reverting» steps 2, 3, 5) --------
 
 /** Step 3, "x supersedes r": by the kinds of content only. */
 export function supersedes(x: SettleItem, r: SettleItem): boolean {

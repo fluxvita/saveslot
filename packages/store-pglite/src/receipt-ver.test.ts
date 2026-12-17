@@ -1,5 +1,5 @@
-// The `ver` a write's receipt gives (04-contract «判定与回执»): the row's version as of the write's
-// operation (01-objects «版本标记»). A row the operation opened a cell of has the operation as its
+// The `ver` a write's receipt gives (04-contract «Judgement and the receipt»): the row's version as of the write's
+// operation (01-objects «Version mark»). A row the operation opened a cell of has the operation as its
 // version; a cell a schema switch opened gives none (`versionOpsApart`), so a row whose only cells
 // at the operation are a schema switch's has the version before it. Fictional names and values.
 

@@ -68,7 +68,7 @@ async function basesIn(
  * with `listed`, whose results list it whatever the outcome (a version of the row, not a change).
  * From `s.from - 1`, so that a deletion at the start o counts: it cannot be reached in this version.
  * o is the earliest of the `write.base` events a later deletion lists on the row and of an earlier
- * deletion event on it (03-deletion «删除执行时的版本表»), so o is a deletion only when every listed
+ * deletion event on it (03-deletion «The version table when a deletion is executed»), so o is a deletion only when every listed
  * write came after that deletion; a deletion on a row with an operation after its earliest
  * deletion event is refused (`ops_after_deletion`), and one on a row an executed deletion touched
  * too (`executed_deletion_on_row`). Kept for when those refusals go.
@@ -93,7 +93,7 @@ async function deletionsIn(
  * The operations in the row's erased stretches that touched it (§7, first point): a `ver` of one of
  * these is the row's, whatever became of the write; another operation in a stretch is not. A
  * deletion confirmation or cancellation in a stretch is one when its results list the row, whatever
- * the outcome (01-objects «版本标记 `ver`»): one that only swapped a giver opened a cell before the
+ * the outcome (01-objects «The version mark ver»): one that only swapped a giver opened a cell before the
  * execution and was a version then; whether it changed the row is `changesIn`'s. And each stretch's
  * end c, the deletion confirmation that touched the row: a touched row's `ver` is at least c after
  * the execution, and c is a version of it even where no cell of the row is left to hold it (a row

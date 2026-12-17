@@ -1,5 +1,5 @@
 // compileNewSlot: the compiled definition, IDs, defaults and changes of a new slot
-// (03-data-model/07-schema-evolution.md «schema 文档格式»; 09-event-format §5.5, §7), the form of
+// (03-data-model/07-schema-evolution.md «Schema document format»; 09-event-format §5.5, §7), the form of
 // the document, the keys v1 does not support and what is not compiled yet, and the order of errors.
 
 import { hasPhysicalTable } from "@fluxvita/saveslot-contract-core";
@@ -271,7 +271,7 @@ describe("the compiled definition", () => {
 });
 
 describe("the spec's examples", () => {
-  // 07 «例：新建 slot（v1 草稿）», its base table (the whole example: ./compile-derived.test.ts).
+  // 07 «Example: creating a slot (the v1 draft)», its base table (the whole example: ./compile-derived.test.ts).
   it("health", () => {
     const r = ok(
       compile({
@@ -321,7 +321,7 @@ describe("the spec's examples", () => {
     expect(eventIssues(r)).toEqual([]);
   });
 
-  // 07 «例：状态类表».
+  // 07 «Example: a state table».
   it("marketing", () => {
     const r = ok(
       compile({

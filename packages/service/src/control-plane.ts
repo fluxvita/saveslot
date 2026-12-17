@@ -1,4 +1,4 @@
-// The control plane store (docs/zh-CN/spec/02-architecture.md §5 «控制面存储»): what has to be found
+// The control plane store (docs/zh-CN/spec/02-architecture.md §5 «Control-plane storage»): what has to be found
 // before a tenant's storage can be opened, so it is kept apart from that storage, out of the tenant's
 // log and out of its export. Two implementations: the local mode's files (local-control-plane.ts)
 // and the server mode's PostgreSQL database.
@@ -15,7 +15,7 @@ export type UserId = `u_${string}`;
 export type ConnectionId = `ci_${string}`;
 export type PrincipalId = UserId | ConnectionId;
 
-/** A tenant of the tenant directory, and where its storage is (§5 «租户目录», "Routing"). */
+/** A tenant of the tenant directory, and where its storage is (§5 «The tenant directory», "Routing"). */
 export interface TenantEntry {
   readonly id: TenantId;
   /** The user who owns it (v1: a tenant is a user's). */

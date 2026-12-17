@@ -1,6 +1,6 @@
 // `nearest` (04-contract §11): the names whose alias is the name after `keymatch@1`'s fold first,
 // then by edit distance after that fold, then by name in C order; at most 3. The fold is the one
-// `similar_keys` uses (10-types-and-units «相近的键»): NFKC, simple case folding, `White_Space`
+// `similar_keys` uses (10-types-and-units «Similar keys»): NFKC, simple case folding, `White_Space`
 // removed. The cases where it differs from `normalize("NFKC")`, `toLowerCase` and `\s` are fixed.
 
 import { describe, expect, it } from "vitest";

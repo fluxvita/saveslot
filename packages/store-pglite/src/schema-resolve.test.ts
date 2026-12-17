@@ -353,7 +353,7 @@ describe("the item and the request", () => {
   );
 });
 
-describe("a slot renamed to a name taken while its draft waited (07 «确认时重新判断»)", () => {
+describe("a slot renamed to a name taken while its draft waited (07 «Judged again at confirmation»)", () => {
   const renameTo = (from: string, to: string) => ({
     slot: from,
     base_version: 1,
@@ -849,7 +849,7 @@ describe("a field a derived rule reads, renamed, then eleven more versions", () 
           },
         ],
       });
-      // At version 1, twelve versions back, the field is still `energy` (07 «旧名字还认多久»: names
+      // At version 1, twelve versions back, the field is still `energy` (07 «How long an old name is still recognized»: names
       // by the request's sv, any version); `kcal` was not its name then.
       await write(s.store, ctx(), {
         sv: 1,
@@ -903,7 +903,7 @@ describe("removing the slot (07-scope-v1: a schema change still open keeps it)",
   );
 });
 
-describe("as_of reads the version switched to by then (08 «状态机»: a version takes effect at its switch)", () => {
+describe("as_of reads the version switched to by then (08 «State machine»: a version takes effect at its switch)", () => {
   it(
     "a confirmed draft: the earlier version up to its confirmation, the draft's from the confirmation on",
     async () => {

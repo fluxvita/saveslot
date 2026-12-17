@@ -458,7 +458,7 @@ describe.each(TABLES)("writing by entity_key: $table", (t: Keyed) => {
           entity_key: t.key(k, way),
           ...extra,
         });
-        // The model's keys written like key `k` (10-types-and-units «相近的键», `keymatch@1`): the
+        // The model's keys written like key `k` (10-types-and-units «Similar keys», `keymatch@1`): the
         // request's earlier new keys (`earlier`, the most recent of all) and the model's keys,
         // revoked ones marked; by level, distance, latest write, entity ID; at most 5.
         const similar = (k: number, earlier: readonly { k: number; entity: string }[]) =>

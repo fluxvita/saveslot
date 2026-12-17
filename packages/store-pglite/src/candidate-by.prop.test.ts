@@ -5,7 +5,7 @@
 // from the cells read with SQL, by the spec's sentences, not by the kernel's function:
 // - a stretch the unit's fields have cells on: the write the latest of those cells comes from, with
 //   the cells' values;
-// - a stretch without a value (05-time «无值区间»: no field contribution in effect there, a clear
+// - a stretch without a value (05-time «Intervals without a value»: no field contribution in effect there, a clear
 //   counting as one; in the cells, no field cell not marked `no_value`): the latest of the revoke
 //   whose existence cell is there and the operations that gave `no_value` cells (an undo's
 //   write-back). On a
@@ -13,7 +13,7 @@
 //   without a valued cell), stretch by stretch: the two must agree there;
 // - any other stretch (never written there) gives none, and a part with none has no `by`.
 // The receipt's `effective` is the target field's value on the earliest stretch its `by` gave
-// (null on existence). The cells are those the request left (01-objects «不过期»: the receipt's
+// (null on existence). The cells are those the request left (01-objects «No expiry»: the receipt's
 // `effective`, `current_ver` and the item's contents are the request's end too).
 // Histories: an insert, then writes (some clearing a field), interval and whole revokes, undos
 // (some including later writes, some with an intent), decisions on conflict items, by two

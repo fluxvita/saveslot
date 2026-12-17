@@ -185,7 +185,7 @@ export interface AwaitingImpact {
   filled_gaps?: Array<{ valid?: Interval; revoked_by?: Seq }>;
   /**
    * The later writes whose result a reader would see change once confirmed, in the revert's record
-   * or not (03-data-model/04-write-and-read «撤回某次写入（undo）»): each with the fields whose
+   * or not (03-data-model/04-write-and-read «Undoing a write (undo)»): each with the fields whose
    * result changes, "*" for a revoke. An entry says at least part of that write's result changes.
    */
   reverted?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;
@@ -278,7 +278,7 @@ export interface ConflictDetail extends ItemBase {
   /**
    * The writes after the merge base whose result a reader would see change if `take_previous` were
    * decided now, by the rule `AwaitingImpact.reverted` follows (03-data-model/04-write-and-read
-   * «撤回某次写入（undo）»): each with the fields whose result changes, "*" for a revoke.
+   * «Undoing a write (undo)»): each with the fields whose result changes, "*" for a revoke.
    */
   reverted_by_previous: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;
   /** Keyed by candidate index: what a high-impact candidate would overwrite. */
@@ -325,7 +325,7 @@ export interface DeletionState {
 /** 04-contract-types §4.8 `DeletionDetail`. */
 export interface DeletionDetail extends ItemBase {
   type: "deletion";
-  /** A whole slot's deletion gives no `deletion` item (09-event-format «整个 slot 的删除»). */
+  /** A whole slot's deletion gives no `deletion` item (09-event-format «Deleting a whole slot»). */
   kind: Exclude<DeletionKind, "slot">;
   expires_at: Instant;
   /** Past its expiry and not yet physically erased (open, no decision). */

@@ -1,5 +1,5 @@
 // The deletion registry reconciled with the log when a tenant opens (docs/zh-CN/spec/
-// 03-data-model/03-deletion.md «删除登记：恢复备份不让删除复活», the second table; 02-architecture
+// 03-data-model/03-deletion.md «The deletion register: restoring a backup does not bring deletions back», the second table; 02-architecture
 // §4 `openTenant` step 4): the log is the truth, the registry is corrected by `reconcileDeletions`'
 // rules; a combination normal running cannot reach leaves the registry as it is and stops the
 // tenant, naming each such deletion with the registry's state and the log's.
@@ -9,7 +9,7 @@
 // deletion in the log is one whose transaction never committed, not one another process is about
 // to commit (03-deletion: the registry is written first, then the tenant's transaction).
 //
-// The connection state is corrected from the log in the same transaction (03-deletion «连接状态»,
+// The connection state is corrected from the log in the same transaction (03-deletion «Connection state»,
 // `correctConnectionState`), for the same reason: a revocation or a change of range writes it
 // holding the lock, before its transaction commits.
 
@@ -79,7 +79,7 @@ export async function loggedDeletions(tx: ReadTx): Promise<LoggedDeletion[]> {
 
 /**
  * The restore counts of the log's `tenant.restored` events: an "absent at restore" mark holds while
- * the log has the restore it names (03-deletion «恢复时不在日志里»). Import events do not count.
+ * the log has the restore it names (03-deletion «Absent at restore»). Import events do not count.
  */
 async function restoreCountsInLog(tx: ReadTx): Promise<Set<number>> {
   const r = await tx.query<{ header: string }>(

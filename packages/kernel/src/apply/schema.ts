@@ -1,5 +1,5 @@
 // apply of slot policy and schema events: creating a slot (docs/zh-CN/spec/09-event-format.md §4.5,
-// §5.4, §5.5, §7) and the physical tables of a version (02-architecture.md §8 «存储格式 v1»).
+// §5.4, §5.5, §7) and the physical tables of a version (02-architecture.md §8 «Storage format v1»).
 //
 // This phase applies the path that creates a slot: `schema.draft_submitted` (creates_slot) →
 // `schema.compiled` (with `create_slot`) → `schema.confirmed` → `slot.policy_set` →
@@ -43,7 +43,7 @@ type Obj = Readonly<Record<string, JsonValue>>;
 
 const T = 'TEXT COLLATE "C"';
 
-/** The SQL type of a field's column (03-data-model/11-restricted-sql.md «类型»). */
+/** The SQL type of a field's column (03-data-model/11-restricted-sql.md «Types»). */
 const COLUMN_TYPES: Readonly<Record<CompiledBaseField["type"], string>> = {
   text: T,
   enum: T,
@@ -118,7 +118,7 @@ export function baseTableDdl(t: CompiledBaseTable): string {
     "revoked BOOLEAN", // existence cells: the row is revoked (by a revoke)
     // State tables' field cells: the entity has no value on this stretch, and this cell names the
     // operation that left it so (a no-value write-back). Not set on a field merely empty where the
-    // entity has a value (a clear, a field never written): 05-time «无值区间».
+    // entity has a value (a clear, a field never written): 05-time «Intervals without a value».
     "no_value BOOLEAN",
     ...fields,
     `PRIMARY KEY (row_id, field_id, ${state ? "valid_from, " : ""}rec_from)`,
@@ -198,7 +198,7 @@ export interface SwitchInput {
 
 /**
  * Whether version `next` rebuilds a table of `current`: a table of both whose physical table is
- * another one (07 «改动分类与迁移手段»; 08 «物理做法»). Only such a version has a migration (09 §4.5).
+ * another one (07 «Kinds of change and means of migration»; 08 «The physical approach»). Only such a version has a migration (09 §4.5).
  */
 export function rebuilds(current: CompiledSchema, next: CompiledSchema): boolean {
   return next.tables.some((t) => {
@@ -246,7 +246,7 @@ function dropStatements(c: CompiledSchema, ifExists = false): string[] {
 }
 
 /**
- * Drops the physical tables of every version of a wholly deleted slot (09 §5.9 «整个 slot 的删除»):
+ * Drops the physical tables of every version of a wholly deleted slot (09 §5.9 «Deleting a whole slot»):
  * a version never built, or retired, has none, so each drop is `IF EXISTS`.
  */
 export const dropAllVersions = (versions: readonly CompiledSchema[]): string[] =>
@@ -497,7 +497,7 @@ function physicalShape(t: CompiledTable): string {
  * §5.5 `schema.switched` from an earlier version, with nothing rebuilt (a change to the catalog
  * only): the tables new in this version are built as a new slot's are (they have no writes to
  * convert), and so are the tables restructured while never written (a physical table of this
- * version, not in `rebuilt_tables`: built empty, 08 «物理做法»); every table of the version gets its
+ * version, not in `rebuilt_tables`: built empty, 08 «The physical approach»); every table of the version gets its
  * catalog row; the pointer moves, the earlier version is retired. Tables the version keeps keep
  * their physical tables; a table it drops stays as a retired table.
  *
@@ -544,7 +544,7 @@ function planSwitchFrom(
     throw inconsistent(
       `slot ${String(slot)} named ${c.name}, not ${prev.name}, without rename_slot`,
     );
-  // Renamed to a name another slot has (07 «确认时重新判断»: confirming checks it again, so a log
+  // Renamed to a name another slot has (07 «Judged again at confirmation»: confirming checks it again, so a log
   // where the switch leaves two slots of one name is at odds with itself).
   if (
     fold(c.name) !== fold(prev.name) &&
@@ -553,13 +553,13 @@ function planSwitchFrom(
     throw inconsistent(`slot ${String(slot)} renamed to ${c.name}, the name of another slot`);
   const { base: built, derived } = admit(seq, c);
   // A table of the earlier version with a physical table of this one, not rebuilt from the log:
-  // restructured while never written (08 «物理做法»), a base table made derived included (07
-  // «从未被写入的表上改结构»). Its new physical table is built empty, as a new table's; it keeps its
+  // restructured while never written (08 «The physical approach»), a base table made derived included (07
+  // «Restructuring a table that was never written»). Its new physical table is built empty, as a new table's; it keeps its
   // counts row; the earlier one is retired with the version. Whether it was never written is judged
   // when compiling and confirming, not here. A derived table built in this version is filled by the
   // switch's `write.derived` that follow (09 §4.5), applied as any.
   // A derived table of the earlier version with a physical table of this one: its rule changed,
-  // compiled again (`change_rule`, or a rule reading a field that changed, 07 «依赖方»), its
+  // compiled again (`change_rule`, or a rule reading a field that changed, 07 «Dependent side»), its
   // version one more. Its new physical table is built empty and its mappings are no longer held
   // (09 §5.5); the switch's `write.derived` that follow fill it and register every partition again.
   const recreated = new Set<string>();
@@ -622,7 +622,7 @@ function planSwitchFrom(
     (y) => keyOf(y) !== undefined && keyOf(y) !== keyOf(c.tables.find((x) => x.id === y.id)),
   );
   // The tables rebuilt from the log: base tables of both versions with another physical table each
-  // (08 «物理做法»), each rebuilt row by row from the earlier one (./rebuild.ts), the switch's
+  // (08 «The physical approach»), each rebuilt row by row from the earlier one (./rebuild.ts), the switch's
   // constants where the event records them, then held to its `tables/<t>`.
   const rebuilds = rebuilt.map((id): Change => {
     const was = prev.tables.find((y) => y.id === id);
@@ -698,7 +698,7 @@ function planSwitchFrom(
       timezone: c.timezone,
       ...(typeof t["migration_id"] === "string" ? { migration: t["migration_id"] } : {}),
     },
-    // The entity key index after the version took effect (02-architecture §8 «存储格式 v1»):
+    // The entity key index after the version took effect (02-architecture §8 «Storage format v1»):
     // the tables of the new version with `entity_key`; a retired table's rows stay as they are.
     ...(keyed.length > 0 ? [{ kind: "entity_keys_switch", tables: keyed } as Change] : []),
   ];

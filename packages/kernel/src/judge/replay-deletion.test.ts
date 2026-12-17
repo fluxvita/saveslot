@@ -75,7 +75,7 @@ function refusal(f: () => unknown): JudgeError {
 const values = (state: RowState, f: FieldId) =>
   (view(state).fields[f] ?? []).map((s) => [s.valid[0]?.from ?? null, s.value]);
 
-// 05-time «写状态» example: 5000 from 10-01 (#10), 4000 from 11-10 (#20); #30 from 11-02 open
+// 05-time «Writing state» example: 5000 from 10-01 (#10), 4000 from 11-10 (#20); #30 from 11-02 open
 // erases the change point and awaits.
 const awaiting = [
   write(10, { f2: "5000" }, { seen: 0 }),
@@ -187,7 +187,7 @@ describe.each([
 ] as const)("an undecided awaiting undo no longer of high impact (%s table)", (_, schema) => {
   // #40 undoes #20 with include_later (acknowledging what it erases, so not ①): #30 overlaps it,
   // so ④ makes it await. #30's value deleted: nothing later to take back, the undo takes effect
-  // at its own number (03-deletion «高影响（重算）»), as the reference evaluator gives.
+  // at its own number (03-deletion «High-impact (recomputed)»), as the reference evaluator gives.
   const ops: Op[] = [
     refWrite(10, 0, "10-01", null, "1"),
     refWrite(20, 10, "11-01", "11-05", "2"),
@@ -500,8 +500,8 @@ describe("an interval block not there to read: judged as an explicit interval", 
   });
 });
 
-describe("reverts, R and the value position as recorded (03-deletion «回掉的权威定义»)", () => {
-  // 03-deletion «例（回退）»: #101 [10-01, ∞) 5000; #103 [11-10, ∞) 4000 (S103); #109 changes
+describe("reverts, R and the value position as recorded (03-deletion «The authoritative definition of reverting»)", () => {
+  // 03-deletion «Example (revert)»: #101 [10-01, ∞) 5000; #103 [11-10, ∞) 4000 (S103); #109 changes
   // [11-10, 11-20) to 4500; #111 undoes #109, writing #103's 4000 back there. S103 deleted: the
   // undo is as recorded, the value it goes back to is the one before #109 in the replay, #101's
   // 5000, not 4500. 5000 throughout; the change points at 11-10 and 11-20 are gone.
@@ -509,7 +509,7 @@ describe("reverts, R and the value position as recorded (03-deletion «回掉的
     refWrite(100, 0, "10-01", null, "5000"),
     refWrite(102, 100, "11-10", null, "4000"),
     refWrite(108, 102, "11-10", "11-20", "4500"),
-    // Acknowledging the change point at 11-20 it erases (05-time «高影响写入» ①): applied.
+    // Acknowledging the change point at 11-20 it erases (05-time «High-impact writes» ①): applied.
     { kind: "undo", op: 110, event: 111, target: 108, seen: 109, acknowledge: ["overwrite"] },
   ];
 
@@ -660,7 +660,7 @@ describe("take_previous: a candidate the same as the value before it in the repl
   // #30: a candidate on [11-01, 11-03) and [11-07, 11-09), a corroboration of #10 between. #60 (9)
   // is a candidate too; #63 takes the previous value for both. S20 and S60 deleted (#20 and #60):
   // #40 on [11-01, 11-07) is the same as #10 now, a corroboration, still in K (03-deletion
-  // «回掉的权威定义» step 2: only being deleted takes a candidate out), so the domain stays
+  // «The authoritative definition of reverting» step 2: only being deleted takes a candidate out), so the domain stays
   // [11-01, 11-09).
   const ops: Op[] = [
     refWrite(10, 0, "10-01", null, "1", { ack: true }),
@@ -698,7 +698,7 @@ describe("review cases (an awaiting undo on a revoked row; event-table deps; K's
   it("an undecided awaiting undo on a revoked row with nothing left to take back: it writes nothing, its item closes", () => {
     // Event table: #10 creates f2 and f3; #20 writes f3; #30 revokes the row; #40 undoes #20 with
     // include_later (the revoke over it, ④): awaiting. S20 deleted: nothing later to take back, it
-    // would take effect, and once written the row is still revoked (03-deletion «回掉的权威定义»
+    // would take effect, and once written the row is still revoked (03-deletion «The authoritative definition of reverting»
     // step 4): the reference has it rejected, revoked.
     const ops: Op[] = [
       {
@@ -771,7 +771,7 @@ describe("review cases (an awaiting undo on a revoked row; event-table deps; K's
   );
 });
 
-describe("K's filter (03-deletion «回掉的权威定义» step 2), against the reference", () => {
+describe("K's filter (03-deletion «The authoritative definition of reverting» step 2), against the reference", () => {
   // #20, having seen #10, writes f2 = 1 (evidence pointed at: a corroboration of #10) and f3 = b
   // over [11-01, 11-05); #25 writes f2 = 7 over [11-01, 11-03); #40, having seen only #10, writes
   // f2 = 1 (evidence pointed at) and f3 = c over [11-01, 11-05): f2 is a candidate on
@@ -865,7 +865,7 @@ describe("K's filter (03-deletion «回掉的权威定义» step 2), against the
   });
 });
 
-describe("an undo applied when written stays applied (03-deletion «高影响»: by deviation 2)", () => {
+describe("an undo applied when written stays applied (03-deletion «High-impact»: by deviation 2)", () => {
   it("its write-backs, empty when written, erase change points once a deletion uncovers what it takes back", () => {
     // #20 writes 2 on [11-03, 11-05); #30 covers it whole with 5 on [11-01, 11-09); #40 undoes
     // #20: #21 is covered, no write-back, nothing erased, applied without acknowledge. S30 deleted:
@@ -890,7 +890,7 @@ describe("an undo applied when written stays applied (03-deletion «高影响»:
 
 describe("keep_effective, as recorded: the candidates it decided take effect in no replay", () => {
   // #5 f2=0; #10 and #20 both saw #5 and write 1 and 2: #20 is a candidate against #10; #40 keeps
-  // the value in effect (03-deletion «人已经解决的冲突，照记录»).
+  // the value in effect (03-deletion «A conflict a person has already resolved is kept as recorded»).
   const ops: Op[] = [
     refWrite(5, 0, "10-01", null, "0"),
     refWrite(10, 5, "10-01", null, "1"),
@@ -938,7 +938,7 @@ describe("the candidate level of two cases whose item level is D1-b2e", () => {
   it("a candidate an undo's record covers, put in effect by a deletion, is taken back with it", () => {
     // #20 did not see #10: its f2 is a candidate, its f3 in effect. #30 undoes #20: R lists both
     // (21, f2) and (21, f3), the candidate too. S10 deleted (#10's value): #20's f2 is no longer
-    // a candidate, it takes effect, and the undo takes it back (03-deletion «回掉的权威定义» step
+    // a candidate, it takes effect, and the undo takes it back (03-deletion «The authoritative definition of reverting» step
     // 1); f2 falls back to #5's 0. The item level (not a pending item) is b2e's.
     const ops: Op[] = [
       refWrite(5, 0, "10-01", null, "0"),
@@ -1190,7 +1190,7 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
   it("① state table: a revoke in filled does not cover the take; one not in filled (in effect only after the deletion) covers it wholly", () => {
     // S28 deleted: #33's conflict is gone, it takes effect (no one resolved it); it was not in
     // effect when the take was judged, so it is not in filled: it covers the taken item where it
-    // lies, as a whole. #26 is in filled: it covers nothing. (03-deletion «搬运的值»)
+    // lies, as a whole. #26 is in filled: it covers nothing. (03-deletion «Carried values»)
     const b = sideBySide(stateOps, ["S28"], [contributionKey(29, "f2")]);
     expect(takeItems(b.after.state, 41)).toEqual([
       ["f2", "applied", [{ from: d("11-01"), to: d("11-07") }], "value"],
@@ -1283,7 +1283,7 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     // Found by review (seed -2091758890, shrunk). #20 revokes the row; #30 and #40, neither
     // having seen it, write f2 = 2: candidates on existence. #45 takes #40 (a restore and f2 = 2).
     // S6 (#40's f2) deleted: #30's f2 is the same value, in K: the take lands on it (03-deletion
-    // «搬运的值»), the row restored.
+    // «Carried values»), the row restored.
     const ops: Op[] = [
       {
         kind: "write",
@@ -1348,7 +1348,7 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     // written it ends at 11-09 (#30's end) and is a candidate; #73 takes it. S20 and S30 deleted:
     // #70's default end runs on past 11-09; the part beyond (the same as the value before it now,
     // a corroboration) meets no block written, and takes the write's status there, a candidate:
-    // in K (03-deletion «回掉的权威定义» step 2). The take lands on [11-03, ∞).
+    // in K (03-deletion «The authoritative definition of reverting» step 2). The take lands on [11-03, ∞).
     const ops: Op[] = [
       refWrite(10, 0, "10-01", null, "1", { ack: true }),
       refWrite(20, 10, "11-01", "11-05", "2", { ack: true }),
@@ -1387,7 +1387,7 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     // not in O and not filled. #30 writes 6 over [11-01, 11-09), in effect: in O. #40 (seen #10)
     // writes 3: a candidate on f2; #50 takes it. S20 deleted: #25 takes effect after the merge
     // base, outside O, not filled, so it would cover the take wholly where it lies; but #30 (in O)
-    // supersedes it there, so it covers nothing (03-deletion «搬运的值»): 3 on the whole stretch.
+    // supersedes it there, so it covers nothing (03-deletion «Carried values»): 3 on the whole stretch.
     const ops: Op[] = [
       refWrite(10, 0, "10-01", null, "1", { ack: true }),
       refWrite(20, 10, "11-01", "11-09", "2", { ack: true }),
@@ -1409,7 +1409,7 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
   it("a candidate turned the same as the value before it stays in K: the take lands on it too", () => {
     // #40 (seen #10) writes 1 over [11-01, 11-05), a candidate (#20 and #25 wrote 2 there). S25
     // deleted: on [11-03, 11-05) #41 is the same as the value before it now, a corroboration,
-    // still in K (03-deletion «回掉的权威定义» step 2); the take lands on [11-01, 11-05).
+    // still in K (03-deletion «The authoritative definition of reverting» step 2); the take lands on [11-01, 11-05).
     const ops: Op[] = [
       refWrite(10, 0, "10-01", null, "1", { ack: true }),
       refWrite(20, 10, "11-01", "11-03", "2", { ack: true }),
@@ -1463,7 +1463,7 @@ describe("a recorded candidate the same as its seen version in the replay, no ev
   // #5 f2=2; #10, having seen #5, writes 0 over it; #20, having seen #10, writes 1; #30, having
   // seen #10 too, writes 2: a candidate against #20. A resolution of the item. S10 deleted: #30's
   // seen version is #5's 2, the same as #30's value, no evidence pointed at: no item, a shadow; the
-  // resolution's K still holds it (03-deletion «回掉的权威定义» step 2).
+  // resolution's K still holds it (03-deletion «The authoritative definition of reverting» step 2).
   const head: Op[] = [
     refWrite(5, 0, "10-01", null, "2"),
     refWrite(10, 5, "10-01", null, "0", { ack: true }),

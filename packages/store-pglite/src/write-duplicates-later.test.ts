@@ -1,5 +1,5 @@
-// Flagged items as later writes change their rows (03-data-model/01-objects «不过期», the `flagged`
-// exception; 04-write-and-read «疑似重复»; 09 §5.8 `matched_changed`): superseded when the flagged
+// Flagged items as later writes change their rows (03-data-model/01-objects «No expiry», the `flagged`
+// exception; 04-write-and-read «Suspected duplicates»; 09 §5.8 `matched_changed`): superseded when the flagged
 // row is revoked or no listed row matches it any more, refreshed (the rows still matching given
 // whole, in the order listed) when some no longer match, refreshed with new deps when the rows
 // still match on other contributions, left alone when nothing the item says changed; matching on

@@ -1,5 +1,5 @@
 // The premises a row's or entity's values rest on (docs/zh-CN/spec/03-data-model/02-integrity-and-
-// records.md «写入的前提» «标记出现在哪一行»): read when needed, never stored.
+// records.md «The premises of a write» «On which row a flag appears»): read when needed, never stored.
 //
 // 1. The origin items of each field cell in effect (`sourceItemsAt`: the contribution that gave the
 //    value, carried references followed to their ends, and the corroborations of the same value

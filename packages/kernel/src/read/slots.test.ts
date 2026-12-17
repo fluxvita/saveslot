@@ -1,5 +1,5 @@
 // Pin: visibility by field is not implemented (04-contract §12; 03-data-model/11-restricted-sql.md
-// «处理步骤» 3). A credential whose range names fields of a table is refused as an internal error by
+// «Processing steps» 3). A credential whose range names fields of a table is refused as an internal error by
 // every read that resolves names, `sql` included; until fields are implemented, nothing narrows a
 // table's fields silently. When this changes, the `sql` front end must hide the fields it does not
 // show, by the same rule as `unknown_name` (a name not visible is a name not there).

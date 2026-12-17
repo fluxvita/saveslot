@@ -1,5 +1,5 @@
 // apply of write.base on PGlite against judge and the reference evaluator (02-architecture §11
-// «测试矩阵», «写入路径与参考一致»; 09-event-format §5.7). The comparison's judged scenarios are
+// «The test matrix», «The write path agrees with the reference»; 09-event-format §5.7). The comparison's judged scenarios are
 // encoded into events by the record mapping and applied operation by operation into a slot created
 // through apply. After every step the row or entity in the version table's open cells must give
 // what judge's view and the reference evaluator give (the values, the items giving them, the gaps,
@@ -426,7 +426,7 @@ async function storedRegs(tx: ReadTx, id: string) {
 /**
  * The row's version table around operation `op`: whether it has cells from before the operation
  * or open ones after, whether the operation opened or closed a cell (outside `schema_switch`),
- * and `ver`, the latest version outside `schema_switch` (01-objects «版本标记»).
+ * and `ver`, the latest version outside `schema_switch` (01-objects «Version mark»).
  */
 async function versionTable(tx: ReadTx, isState: boolean, id: string, op: number) {
   const r = await tx.query<{ before: boolean; after: boolean; changed: boolean; v: unknown }>(

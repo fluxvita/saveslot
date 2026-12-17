@@ -1,5 +1,5 @@
 // The server's control database across a break of its connection (02-architecture §7
-// «控制面库断开»): one object the control plane, the authorization server, the identity provider
+// «Break of the control database»): one object the control plane, the authorization server, the identity provider
 // and the tenant pool all hold, over whichever connection is current. When the current connection
 // goes away, `onBreak` is told once and every call is refused at once (`connection_lost`) until
 // the host attaches a new connection, or gives up (`giveUp`), after which `onLost` is told and

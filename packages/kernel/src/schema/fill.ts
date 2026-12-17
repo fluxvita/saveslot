@@ -1,9 +1,9 @@
 // The schema document as the catalog gives it back (docs/zh-CN/spec/03-data-model/07-schema-evolution.md
-// «schema 文档格式»; 04-contract §10 `catalog`): the document as submitted, with what saveslot
+// «Schema document format»; 04-contract §10 `catalog`): the document as submitted, with what saveslot
 // assigns or infers filled in from the compiled definition — `base_version` (the version it
 // became), the IDs of tables, fields and rules, a rule's version, dependencies and scope, a derived
 // field's inferred type, unit and precision, and a linked table's time and fields, which its provider
-// gives (07 «外部只读表的改动»: copied back as they are, they are no change). Nothing else changes: a key the caller wrote is kept as
+// gives (07 «Changes to linked tables»: copied back as they are, they are no change). Nothing else changes: a key the caller wrote is kept as
 // written, even where the compiled definition says the same thing another way. The document is the
 // caller's data; the surfaces show its text as untrusted.
 //
@@ -63,7 +63,7 @@ export function filledDocument(
       if (cf === undefined) continue;
       fill(f, "id", cf.id);
       if (c.kind === "derived") {
-        // Inferred by the compiler (07 «文档结构 · 派生表» row).
+        // Inferred by the compiler (07 «Document structure · Derived table» row).
         fill(f, "type", cf.type);
         if (cf.type === "quantity") fill(f, "unit", cf.unit.code);
         if (cf.type === "quantity" || cf.type === "decimal") {

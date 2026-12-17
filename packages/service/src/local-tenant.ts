@@ -1,5 +1,5 @@
 // The local mode's one tenant, opened when the service starts and kept open while it runs
-// (docs/zh-CN/spec/02-architecture.md §5 «控制面存储», §7 process model, §8 tenant storage and anchor
+// (docs/zh-CN/spec/02-architecture.md §5 «Control-plane storage», §7 process model, §8 tenant storage and anchor
 // storage).
 //
 // Opening: read `control/tenant.json` for the tenant ID, drop a `log.reconcile` scratch storage a
@@ -103,7 +103,7 @@ export type OpenLocalTenantResult =
       readonly tenant: LocalTenant;
       /**
        * The deletions the opening's execution of due ones carried out (02-architecture
-       * «物理删除按时执行»), each its tombstone's position: for the residue clean-up after them.
+       * «Physical erasure on time»), each its tombstone's position: for the residue clean-up after them.
        */
       readonly executed: readonly { readonly id: string; readonly seq: number }[];
     }
@@ -181,7 +181,7 @@ export async function openLocalTenant(o: {
   readonly backup?: Omit<LocalBackupOptions, "home">;
   /**
    * Told, at the open, of the files in the data directory that belong to no relation
-   * (02-architecture §8 «本机模式崩溃或写满留下的文件»; undefined when they could not be compared)
+   * (02-architecture §8 «Files left by a crash or a full disk in local mode»; undefined when they could not be compared)
    * and of the open's owner token, before an upgrade's backup and space check.
    */
   readonly onStrayFiles?: (stray: StrayFilesOf | undefined, owner: string) => void | Promise<void>;
@@ -218,12 +218,12 @@ export async function openLocalTenant(o: {
    */
   readonly onRegistryDeferred?: (code: string) => void;
   /**
-   * Told when a deletion due on opening was not carried out (02-architecture «物理删除按时执行»: it stays
+   * Told when a deletion due on opening was not carried out (02-architecture «Physical erasure on time»: it stays
    * pending, overdue, and is tried again): its ID and why (`registry_mismatch`, `error`). The
    * tenant serves all the same. Standard error otherwise.
    */
   readonly onDeletionDeferred?: (deletion: string, reason: string) => void;
-  /** A migration whose build failed on opening (08 «失败与崩溃»: the detail is in the service log). */
+  /** A migration whose build failed on opening (08 «Failure and crash»: the detail is in the service log). */
   readonly onMigrationFailed?: (migration: string, detail: string | undefined) => void;
   /** @internal Tests only: failures injected into a migration taken up on opening. */
   readonly migrationTesting?: MigrationStepTesting;
@@ -262,7 +262,7 @@ export async function openLocalTenant(o: {
       return { ok: false, failure: "tenant_empty" };
     }
     let a = first;
-    // The import's re-entry (§8 «重入»): with its event in the log the swap happened, and the
+    // The import's re-entry (§8 «Re-entry»): with its event in the log the swap happened, and the
     // import is finished; without it, the staging directory goes and the marker is cleared.
     if (a.importInProgress !== undefined) {
       const importId = a.importInProgress;
@@ -324,7 +324,7 @@ export async function openLocalTenant(o: {
       };
     }
     // `openTenant` step 5: the deletions that fell due while nothing ran, carried out before the
-    // tenant serves (02-architecture «打开存储时先补跑已到期的任务»). Only with the registry
+    // tenant serves (02-architecture «When storage is opened, tasks that are already due are run first»). Only with the registry
     // reconciled: an entry it could not read is left to the next opening. One that fails stays
     // pending (overdue) and is reported; the tenant serves.
     let executed: readonly { readonly id: string; readonly seq: number }[] = [];
@@ -340,7 +340,7 @@ export async function openLocalTenant(o: {
       executed = due.executed;
     }
     // A migration a crash left started: built and switched, or its failure recorded, before the
-    // tenant serves (08-schema-migration «失败与崩溃»).
+    // tenant serves (08-schema-migration «Failure and crash»).
     for (const r of await resumeMigrations(store, {
       now: o.now?.() ?? new Date().toISOString(),
       ...(o.migrationTesting !== undefined ? { testing: o.migrationTesting } : {}),
@@ -468,7 +468,7 @@ export async function flushLocalReads(
 }
 
 /**
- * Carries out the deletions due by `now` (02-architecture «后台任务»: the local service's timer;
+ * Carries out the deletions due by `now` (02-architecture «Background tasks»: the local service's timer;
  * the opening catches up the same way): ../../kernel ops/maintenance.ts `runDueDeletions`. Each is
  * checked again under the write lock, so the timer and an opening reaching the same deletion carry
  * it out once.
@@ -491,7 +491,7 @@ export async function closeLocalTenant(
     /**
      * False for a storage that is no longer the tenant's (the server mode: the database an
      * import's swap replaced): its log's end is not the tenant's, and the high water is not pushed
-     * by it (02-architecture §8 «格式版本、导出、导入与恢复»).
+     * by it (02-architecture §8 «Format versions, export, import and restore»).
      */
     readonly advanceHighWater?: boolean;
     /**

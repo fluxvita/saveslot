@@ -1,5 +1,5 @@
-// The server's identity provider (docs/zh-CN/spec/06-cli.md §4.1 «服务器模式的配置»; 02-architecture
-// §12 «身份提供者»): the external login when its three settings are given, the built-in local
+// The server's identity provider (docs/zh-CN/spec/06-cli.md §4.1 «Server mode configuration»; 02-architecture
+// §12 «Identity provider»): the external login when its three settings are given, the built-in local
 // accounts when none is. `server init` makes the chosen provider's tables in the control database
 // and only those; `server start` opens them and makes none, so a provider changed afterwards needs
 // `server init` run again with the new settings.
@@ -24,7 +24,7 @@ import {
 import type { ControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import type { ServerConfig } from "./server-config.ts";
 
-/** How long a login of a local account lasts (05-surfaces §15 «本地账户的登录页»). */
+/** How long a login of a local account lasts (05-surfaces §15 «The login page of local accounts»). */
 export const LOCAL_LOGIN_MS = 12 * 60 * 60 * 1000;
 
 /** The external login's settings refused: a login address or key file it cannot use. */

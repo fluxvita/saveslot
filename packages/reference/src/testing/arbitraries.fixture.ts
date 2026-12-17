@@ -1,6 +1,6 @@
 // Generators of operation logs for property tests: a few fields, days and sources, so that
 // generated writes meet, cover and conflict often. Shared by the reference evaluator's own property
-// tests and by tests that compare an implementation with it (02-architecture §11 «测试矩阵»).
+// tests and by tests that compare an implementation with it (02-architecture §11 «The test matrix»).
 
 import type { BizPoint, FieldId } from "@fluxvita/saveslot-contract-core";
 import fc from "fast-check";
@@ -280,7 +280,7 @@ export const withSteps = (state: boolean, extra: fc.Arbitrary<Step>, count: numb
 
 /**
  * A take_previous whose reverted write still gives a value outside the conflict item's interval
- * (03-deletion «回掉的权威定义» step 2: the range is cut to the item's interval). #11 1 (S1);
+ * (03-deletion «The authoritative definition of reverting» step 2: the range is cut to the item's interval). #11 1 (S1);
  * #21 5 from an early day, open (S2); #31 4 on a later stretch with the version before #21, not
  * acknowledged (S3): a candidate; #41 resolves it by take_previous. On a state table #21 is
  * registered as reverted on #31's stretch and gives 5 before it; on an event table the item is

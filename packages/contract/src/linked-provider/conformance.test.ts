@@ -133,7 +133,7 @@ describe("a value by its field's type (04-contract-types §1.4)", () => {
   });
 });
 
-describe("a date event table's range (02 «调用与形状», read)", () => {
+describe("a date event table's range (02 «Calls and shapes», read)", () => {
   it.each([
     ["2026-12-01", { from: "2026-12-01T00:00:00+08:00", to: "2026-12-04T00:00:00+08:00" }, true],
     ["2026-11-30", { from: "2026-12-01T00:00:00+08:00", to: "2026-12-04T00:00:00+08:00" }, false],

@@ -1,10 +1,10 @@
-// `take_candidate` at write time (01-objects «各处理方式的执行语义»; 09-references-conflict-sync
-// «撤销与并发修改»; 09-event-format §5.8 `take`).
+// `take_candidate` at write time (01-objects «Execution semantics of each decision»; 09-references-conflict-sync
+// «Revoke and concurrent changes»; 09-event-format §5.8 `take`).
 //
 // The candidate taken writes every one of its items in the item (K, by event and the item's unit),
 // per target on the union of their intervals, its value carried from them and from the
 // same-valued candidates of the item. A target whose whole interval already has the value gets no
-// item (03-deletion «同值判断»: what a take writes is judged like any contribution). No high
+// item (03-deletion «Same-value judgement»: what a take writes is judged like any contribution). No high
 // impact: taking a candidate is the confirmation of its impact. On an item whose unit is
 // existence, a revoke taken takes effect; a modification taken restores the row on an event or
 // timeless table, and on a state table fills where the entity has no value, the required fields
@@ -39,7 +39,7 @@ export interface TakeOutcome {
 }
 
 /**
- * A take executed as recorded in a deletion's replay (03-deletion «搬运的值», «重放规则 · 人的
+ * A take executed as recorded in a deletion's replay (03-deletion «Carried values», «重放规则 · 人的
  * 决定»): K as the replay has it, and the merge base, the cover set O and the filled revokes as
  * recorded. What it writes lands again: per target the taken write's items in K (with none left,
  * the items in K of the candidates with the same value on that field), less where writes outside
@@ -77,7 +77,7 @@ export function judgeTakeCandidate(
   // A revoke taken takes effect on its interval, also where there is already no value: as a
   // revoke written over a revoked stretch, it writes its item. Whether there is a value there is
   // not checked again in a deletion's replay, where later writes or deletions may change it
-  // (03-deletion «重放规则 · 人的决定»), so the item is written either way.
+  // (03-deletion «Replay rules · Human decisions»), so the item is written either way.
   const revokes = taken.filter((x) => x.target === "existence");
   if (revokes.length > 0) {
     const valid = canonical(revokes.flatMap((x) => x.valid));
@@ -131,7 +131,7 @@ export function judgeTakeCandidate(
   }
 
   // A field unit: the checks on the current state an ordinary write passes, on what takes effect
-  // (04-write-and-read «判定顺序» step 5): a revoked row, a gap without the required fields.
+  // (04-write-and-read «The order of judgement» step 5): a revoked row, a gap without the required fields.
   if (t.unit !== "existence" && drafts.length > 0 && replay === undefined) {
     if (!state.isState && state.revoked(cur)) {
       throw new JudgeError("revoked", "the row is revoked", { ops: state.revokedBy(cur) });
@@ -172,7 +172,7 @@ function landing(
   k: readonly Item[],
 ): Item[] {
   // A shadow of the taken write counts as its item in K: the take lands on it, with the taken
-  // write's value (03-deletion «搬运的值»: only items gone, deleted, hand over to same-valued ones).
+  // write's value (03-deletion «Carried values»: only items gone, deleted, hand over to same-valued ones).
   const own = k.filter((x) => x.event === t.take);
   const fields = new Set<Target>([...own.map((x) => x.target), ...replay.values.keys()]);
   const out: Item[] = [];
@@ -194,7 +194,7 @@ function landing(
 }
 
 /**
- * Where writes outside the cover set O cover a taken item in a replay (03-deletion «搬运的值»):
+ * Where writes outside the cover set O cover a taken item in a replay (03-deletion «Carried values»):
  * an item in effect after the merge base and before the take, not in O, that supersedes the taken
  * item (step 3), less where an earlier revert registered it and where a later item in O
  * supersedes it in turn. Revokes and field items: on a state table a revoke covers a taken field
@@ -250,7 +250,7 @@ export function coveredOutsideO(
 
 /**
  * State tables, a take on a field unit: the revokes it fills (09 §5.8 `take.filled`; 03-deletion
- * «搬运的值»): in effect now, outside what reverts registered, meeting the stretch the taken
+ * «Carried values»): in effect now, outside what reverts registered, meeting the stretch the taken
  * write's candidate items in the item lie on, whether or not every field there already has the
  * value. By event, sorted. None on an event or timeless table, where a revoke and a field item do
  * not cover each other, nor on an existence unit.
@@ -280,7 +280,7 @@ function filledBy(
  *
  * Its interval comes from other contributions, so it depends on: the taken write's candidate items
  * in the item; what makes the stretch have no value (the revokes over it, and at its ends the
- * givers of a value ↔ no value boundary, as 05-time «给出挡点的贡献»); and at its ends the givers on
+ * givers of a value ↔ no value boundary, as 05-time «Contributions that give a stop point»); and at its ends the givers on
  * both sides at the merge base, where the value carried changes there.
  */
 function carriedRequired(

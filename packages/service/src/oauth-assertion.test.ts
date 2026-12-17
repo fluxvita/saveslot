@@ -1,4 +1,4 @@
-// The console's session exchange on either backend (05-surfaces §15 «远程授权», RFC 7523): an
+// The console's session exchange on either backend (05-surfaces §15 «Remote authorization», RFC 7523): an
 // assertion the external login takes exchanged for a user session of 15 minutes under a grant of
 // `saveslot-console`, with no refresh token; the form checked before the provider is asked; the
 // request's source passed to the provider, which counts new users by it; an assertion not taken, a

@@ -1,5 +1,5 @@
-// A key transferred to a row given it (03-data-model/04-write-and-read.md «给没有来源键的行补键»,
-// «持有者怎么定», «转移键与 `undo`、删除»; 09-references-conflict-sync «冲突判据»): the key held
+// A key transferred to a row given it (03-data-model/04-write-and-read.md «Adding keys to rows that have none»,
+// «How the holder is decided», «Transferred keys, undo and deletion»; 09-references-conflict-sync «Conflict criteria»): the key held
 // by a revoked row created with it moves to the row given it, the event naming where it came
 // from (`key_from`); a key a row was given is not transferred again; the row that gave its key up
 // does not exist again by any path (undo of its revoke, include_later, confirming such an undo,
@@ -141,7 +141,7 @@ beforeEach(async () => {
   await schemaDraft(s.store, ctx(), { document: structuredClone(DOCUMENT) });
 }, T);
 
-describe("the example of 04-write-and-read «持有者怎么定»", () => {
+describe("the example of 04-write-and-read «How the holder is decided»", () => {
   it(
     "#30 to #60: transferred in one request, the sync judged on the inherited baseline, the revoke not undone, the key not passed on",
     async () => {
@@ -453,7 +453,7 @@ describe("an undo of the write that added the key", () => {
   );
 });
 
-describe("the sync baseline after a transfer (09-references-conflict-sync «冲突判据»)", () => {
+describe("the sync baseline after a transfer (09-references-conflict-sync «Conflict criteria»)", () => {
   it(
     "a field the revoked row had no sync on: no baseline value, compared with the value at the key's write",
     async () => {
@@ -571,7 +571,7 @@ describe("the latest sync of the row that yielded its key", () => {
   );
 });
 
-describe("a receipt replayed after the transfer (04-contract «幂等»)", () => {
+describe("a receipt replayed after the transfer (04-contract «Idempotency»)", () => {
   it(
     "the revoked row's earlier receipt still names the key it held then; the row given it, its own",
     async () => {
@@ -621,7 +621,7 @@ describe("a receipt replayed after the transfer (04-contract «幂等»)", () =>
   );
 });
 
-describe("against the reference evaluator (04-write-and-read «持有者怎么定»)", () => {
+describe("against the reference evaluator (04-write-and-read «How the holder is decided»)", () => {
   // The row given the key, step by step: the reference models it alone, the revoked row's latest
   // sync values carried on the op that added the key (`keyFrom`). Each sync's outcome is the
   // reference's.

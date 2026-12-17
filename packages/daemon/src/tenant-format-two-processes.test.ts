@@ -1,5 +1,5 @@
 // Two server processes of one build on one control database and one cell, one of them taking a
-// tenant storage format one additive step further (02-architecture §8 «格式版本、导出、导入与恢复»;
+// tenant storage format one additive step further (02-architecture §8 «Format versions, export, import and restore»;
 // docs/zh-CN/process/decisions/server-more-than-one-process.md, decision 8 and its verification):
 // what a rolling update that brings a tenant format upgrade looks like over the server's API.
 //
@@ -11,7 +11,7 @@
 // tenant not upgraded; a read transaction the older one began before the upgrade committed
 // completes with what it read, and a call whose next transaction (another read, a read's record, a
 // write) begins after it is answered `outdated`, nothing of it written: the format is checked
-// per transaction (02-architecture §7 «锁与格式核对»), reads included.
+// per transaction (02-architecture §7 «Lock and format check»), reads included.
 //
 // PostgreSQL only (`pnpm test:postgres`): two processes on one tenant is what the server mode has
 // and the local mode does not; without a server the file is skipped. Tenants' databases are made

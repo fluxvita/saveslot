@@ -1,4 +1,4 @@
-// The versions whose names still resolve (03-data-model/07-schema-evolution.md «旧名字还认多久»):
+// The versions whose names still resolve (03-data-model/07-schema-evolution.md «How long an old name is still recognized»):
 // besides the current version, the last 10 retired ones, by count, not by version number (numbers
 // may skip, 04-contract §2). One reading for the restricted SQL's old names and the aliases of a
 // draft.

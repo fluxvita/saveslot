@@ -1,4 +1,4 @@
-// normalizeWrite on `premises` (04-contract §5 «写入的前提»; 02-integrity «一条声明有什么», «哪些 op
+// normalizeWrite on `premises` (04-contract §5 «The premises of a write»; 02-integrity «What a declaration has», «哪些 op
 // 可以带»): step 1's reading of each premise, and each refusal with its code, reason and path. What
 // depends on the tenant's state is step 5's (write/premises.ts).
 

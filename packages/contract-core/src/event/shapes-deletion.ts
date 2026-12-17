@@ -92,7 +92,7 @@ export const DELETION_SHAPES: Record<string, ShapeChecker> = {
     check(oneOf(DELETION_KINDS, v["kind"]), at, "kind", issues);
     check(str(v["due_at"]) && isInstant(v["due_at"]), at, "due_at", issues);
     // A whole slot's deletion names no source and has `upto`; a deletion by source names one or
-    // more and has no `upto` (§5.9 «整个 slot 的删除»).
+    // more and has no `upto` (§5.9 «Deleting a whole slot»).
     const whole = v["kind"] === "slot";
     if (whole) check("upto" in v && seq(v["upto"]), at, "upto", issues);
     else check(!("upto" in v), at, "upto only on a whole slot's deletion", issues);
@@ -370,7 +370,7 @@ const indexed = (paths: ReadonlySet<string>, prefix: string, issues: Issues) => 
 };
 
 /**
- * Whether a deletion event's `target` is a whole slot's (§5.9 «整个 slot 的删除»): `kind: "slot"` on
+ * Whether a deletion event's `target` is a whole slot's (§5.9 «Deleting a whole slot»): `kind: "slot"` on
  * a confirmation, `upto` on a tombstone. The event is at `v` = 2 exactly then (deletionEventVersion).
  */
 export const wholeSlotTarget = (type: string, target: Json): boolean =>

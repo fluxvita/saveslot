@@ -1,5 +1,5 @@
 // A Node request as an identity provider takes it, and its answer written back (05-surfaces §15
-// «本地账户的登录页»): a name given twice counts by its first value, and a form says which names
+// «The login page of local accounts»): a name given twice counts by its first value, and a form says which names
 // it had twice; a form is read only when it is one, and only so far; cookies are set through
 // `setCookieHeader`; a status answer is written with its JSON body or none.
 

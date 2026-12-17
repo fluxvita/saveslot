@@ -1,5 +1,5 @@
 // A tombstone's stretch of a row's record time, erased from its version cells (03-deletion
-// «删除执行时的版本表», "applying it"): for a row or entity the deletion touched, the
+// «The version table when a deletion is executed», "applying it"): for a row or entity the deletion touched, the
 // cells recorded in [o, c) go, o being the operation of the earliest write of the row whose blocks
 // the deletion clears, c the deletion's confirmation. What is before o stays as it was; what was in
 // effect at c is counted from c, intent `deletion`. Pure: the caller reads the row's cells of one

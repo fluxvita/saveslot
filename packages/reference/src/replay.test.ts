@@ -34,7 +34,7 @@ function put(
 }
 
 describe("a field judged a no-op at write time stays a no-op", () => {
-  // 03-deletion «删除结果的定义», deviation one; «重放规则», no-op row; «推论» «不漏删».
+  // 03-deletion «Definition of the result of a deletion», deviation one; «Replay rules», no-op row; «Corollaries» «No missing deletes».
   it("event table: the same value resent without evidence does not survive its original", () => {
     const ops: Op[] = [
       { kind: "write", op: 21, event: 23, fields: { f2: { value: "X", sources: ["S1"] } } },
@@ -58,7 +58,7 @@ describe("a field judged a no-op at write time stays a no-op", () => {
 });
 
 it("a corroboration counts as in effect: turned into a change by a deletion, it takes effect", () => {
-  // 03-deletion «删除结果的定义», deviation two (corroborations included).
+  // 03-deletion «Definition of the result of a deletion», deviation two (corroborations included).
   const ops: Op[] = [
     put(10, 11, "5000", ["S0"], "09-01", "open"),
     put(12, 13, "6000", ["S2"], "10-15", "open"),
@@ -78,7 +78,7 @@ it("a corroboration counts as in effect: turned into a change by a deletion, it 
 });
 
 describe("undo of a write that never took effect itself is rejected", () => {
-  // 04-write-and-read «撤回某次写入（undo）»: `undo_target`; the confirming operation is undoable.
+  // 04-write-and-read «Undoing a write (undo)»: `undo_target`; the confirming operation is undoable.
   const ops: Op[] = [
     put(10, 11, "5000", ["S0"], "10-01", "open"),
     put(12, 13, "4000", ["S1"], "11-10", "open"),
@@ -110,7 +110,7 @@ describe("undo of a write that never took effect itself is rejected", () => {
 });
 
 it("an undo lists its target's targets as of its write; no-op fields are not targets", () => {
-  // 03-deletion «回掉的权威定义» ①, 09 §5.7: the record lists the undone write's targets as of its
+  // 03-deletion «The authoritative definition of reverting» ①, 09 §5.7: the record lists the undone write's targets as of its
   // write (its write-time blocks), whatever their status then. A field the write left a no-op
   // has no item and is not a target. `skipped` (entries already superseded when the undo is
   // written, with `by_op`) is for history and receipts only and plays no part in coverage: the
@@ -138,7 +138,7 @@ it("an undo lists its target's targets as of its write; no-op fields are not tar
 });
 
 describe("which undo targets are accepted", () => {
-  // 04-write-and-read «撤回某次写入（undo）»: `undo_target` when no item of the target on this row
+  // 04-write-and-read «Undoing a write (undo)»: `undo_target` when no item of the target on this row
   // is applied: corroborations and no-ops changed no value.
   const base = put(10, 12, "5000", ["S0"], "10-01", "open");
   const later = (op: number): WriteOp => ({
@@ -150,7 +150,7 @@ describe("which undo targets are accepted", () => {
   });
 
   it("a corroboration-only write is rejected: it changed no value", () => {
-    // 04-write-and-read «第 n 次写入是什么»: "A write that only corroborated the same value" →
+    // 04-write-and-read «What write n is»: "A write that only corroborated the same value" →
     // `invalid_argument`.
     const corroborate = put(20, 21, "5000", ["S1"], "11-05", "11-20", { explicit: true });
     const ev = evaluate(STATE, [
@@ -171,7 +171,7 @@ describe("which undo targets are accepted", () => {
 
   it("a write with a part applied is accepted; its corroborated part is registered too", () => {
     // f2 corroborated, f3 applied in one write: the undo lists both and registers both, so the
-    // corroboration's endpoints stop counting (05-time «挡点»).
+    // corroboration's endpoints stop counting (05-time «Stop point»).
     const mixed: WriteOp = {
       ...put(20, 21, "5000", ["S1"], "11-05", "11-20", { explicit: true }),
       fields: {
@@ -230,10 +230,10 @@ describe("which undo targets are accepted", () => {
 });
 
 it("an awaiting write whose conflict appears after a deletion becomes a candidate", () => {
-  // 03-deletion «重放规则»: `ver` conflicts are recomputed for writes not in effect. Deleting S2
+  // 03-deletion «Replay rules»: `ver` conflicts are recomputed for writes not in effect. Deleting S2
   // lets #41 take effect at its own operation (no longer high impact); #61, which saw only up to
   // operation 30, now conflicts with it. Its awaiting item is superseded by a conflict item, one
-  // for one (03-deletion «推论» «删除不增加未决事项»).
+  // for one (03-deletion «Corollaries» «A deletion does not add pending items»).
   const span = (from: string, end: string) => ({
     from: { mode: "given" as const, value: d(from) },
     to: end === "open" ? { mode: "open" as const } : { mode: "given" as const, value: d(end) },
@@ -280,7 +280,7 @@ it("an awaiting write whose conflict appears after a deletion becomes a candidat
 });
 
 it("a corroboration does not make the ver stale: acknowledge after it still counts", () => {
-  // 05-time «用同样的值写»: a corroboration makes no version and does not change `ver`.
+  // 05-time «Writing with the same value»: a corroboration makes no version and does not change `ver`.
   const ops: Op[] = [
     put(10, 12, "5000", ["S1"], "10-01", "open"),
     put(20, 22, "4000", ["S2"], "11-10", "open", { seen: 10, acknowledge: ["overwrite"] }),
@@ -295,7 +295,7 @@ it("a corroboration does not make the ver stale: acknowledge after it still coun
 });
 
 it("undoing the write that counts as the first creation is rejected: revoke instead", () => {
-  // 04-write-and-read «第 n 次写入是什么»: the first creation cannot be undone. #21 gives only the
+  // 04-write-and-read «What write n is»: the first creation cannot be undone. #21 gives only the
   // optional f3, so #31, the first write giving the required f2, is the first creation.
   const ops: Op[] = [
     { kind: "write", op: 20, event: 21, fields: { f3: { value: "1", sources: ["S1"] } } },
@@ -308,7 +308,7 @@ it("undoing the write that counts as the first creation is rejected: revoke inst
 });
 
 describe("an undo on a revoked row of an event table", () => {
-  // 04-write-and-read «撤回某次写入（undo）»: an undo passes the checks on the current state; the
+  // 04-write-and-read «Undoing a write (undo)»: an undo passes the checks on the current state; the
   // row still revoked once the undo is written is `revoked`. Undoing the revoke itself, or taking
   // it back with `include_later` (high impact ④), leaves the row existing.
   const ops: Op[] = [
@@ -363,9 +363,9 @@ describe("an undo on a revoked row of an event table", () => {
 });
 
 describe("undoing a revert put into effect by a confirmation", () => {
-  // 09 §5.7 «回退记录里列哪些条目»: when m is an awaiting revert put into effect by a confirmation,
+  // 09 §5.7 «What entries the revert record lists»: when m is an awaiting revert put into effect by a confirmation,
   // the confirmation's base write and its revert record are taken, not the proposal's. By the
-  // confirming operation the undo is an ordinary one (04-write-and-read «第 n 次写入是什么»).
+  // confirming operation the undo is an ordinary one (04-write-and-read «What write n is»).
   const ops: Op[] = [
     put(10, 11, "1", ["S1"], "10-01", "open"),
     put(20, 21, "2", ["S2"], "11-01", "11-05", { seen: 10, acknowledge: ["overwrite"] }),
@@ -406,7 +406,7 @@ describe("undoing a revert put into effect by a confirmation", () => {
 });
 
 it("revoking a revoked row of an event table again is a no-op", () => {
-  // 04-write-and-read «已撤销的行不可写»: "revoking again is a no-op". Undoing the first revoke
+  // 04-write-and-read «A revoked row cannot be written»: "revoking again is a no-op". Undoing the first revoke
   // brings the row back.
   const ops: Op[] = [
     { kind: "write", op: 10, event: 11, fields: { f2: { value: "1", sources: ["S1"] } } },
@@ -453,7 +453,7 @@ it("take_candidate takes every candidate item of the taken write, not only the f
 });
 
 describe("take_candidate on an item whose unit is existence", () => {
-  // 09-references-conflict-sync «撤销与并发修改»; 01-objects «各处理方式的执行语义».
+  // 09-references-conflict-sync «Revoke and concurrent changes»; 01-objects «Execution semantics of each decision».
   const take = (op: number, candidate: number): Op => ({
     kind: "resolve",
     op,
@@ -594,7 +594,7 @@ describe("take_candidate on an item whose unit is existence", () => {
 });
 
 it("take_candidate on a field of a revoked event row is rejected (revoked)", () => {
-  // 04-write-and-read «判定顺序» step 5: the candidate takes effect when taken, so the revoked row
+  // 04-write-and-read «The order of judgement» step 5: the candidate takes effect when taken, so the revoked row
   // check applies then, as to an ordinary write. Undoing the revoke afterwards restores the row.
   const ops: Op[] = [
     {
@@ -627,7 +627,7 @@ it("take_candidate on a field of a revoked event row is rejected (revoked)", () 
 });
 
 it("take_candidate on a field into a stretch without a value, without the required fields, is rejected", () => {
-  // 05-time «无值区间»: the part taking effect where the entity has no value must give every
+  // 05-time «Intervals without a value»: the part taking effect where the entity has no value must give every
   // required field; the same write with the current ver would be refused.
   const ops: Op[] = [
     {
@@ -747,7 +747,7 @@ it("take_candidate on existence of a candidate cut in stretches: one item per st
 });
 
 describe("a decision closes a write's candidates in its own unit only", () => {
-  // 01-objects «目标与合并»: a write that became a candidate in two units is two items, resolved
+  // 01-objects «Targets and merging»: a write that became a candidate in two units is two items, resolved
   // apart. #31, seeing #10, meets the take_previous #15 on both f2 and f3: an item each.
   const ops: Op[] = [
     {

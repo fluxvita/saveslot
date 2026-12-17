@@ -1,4 +1,4 @@
-// The server mode's import holders (02-architecture §8 «格式版本、导出、导入与恢复», the import's
+// The server mode's import holders (02-architecture §8 «Format versions, export, import and restore», the import's
 // hold across processes): an import holds its tenant by a session advisory lock on a control
 // database connection of its own, and says so in the tenant directory (`tenants.import_holder`,
 // written after the lock is taken and cleared before it is released). A use of the tenant that
@@ -35,7 +35,7 @@ export class ImportHoldLost extends Error {
 }
 
 /**
- * TCP keepalive on a connection that holds a lock (02-architecture §8 «跨进程的占有»): a holder
+ * TCP keepalive on a connection that holds a lock (02-architecture §8 «The hold across processes»): a holder
  * whose host crashed or lost the network is found gone within about a minute (30 s idle, then 3
  * probes 10 s apart) rather than after the server's default (two hours on Linux). Each set on its
  * own and best effort: a database that refuses one falls back to its own keepalive. Ignored by

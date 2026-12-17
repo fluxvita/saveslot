@@ -1,6 +1,6 @@
 // The reconciliation table of 03-deletion.md, written out cell by cell (not derived from the
 // function's own structure): 5 registry states × 4 log states = 20 cells, and the cells the "absent
-// at restore" mark decides (03-deletion «恢复时不在日志里»).
+// at restore" mark decides (03-deletion «Absent at restore»).
 
 import { describe, expect, it } from "vitest";
 import type { DeletionEntry, DeletionEntryState } from "../store/anchor.ts";

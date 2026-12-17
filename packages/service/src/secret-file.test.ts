@@ -1,4 +1,4 @@
-// A secret file the server mode's deployer keeps (06-cli §4.1 «服务器模式的配置»): followed through
+// A secret file the server mode's deployer keeps (06-cli §4.1 «Server mode configuration»): followed through
 // links, its owner not checked, refused when it is not a regular file, is open to others or may not
 // be read; checked and read on one open file.
 

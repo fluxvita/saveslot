@@ -22,7 +22,7 @@ export async function write(
   params: unknown,
 ): Promise<WriteReceipt> {
   // The reads so far are written first, in a transaction of their own: they stay written even if
-  // this write is refused and rolled back (02-architecture §7 «read_log 的持久性»).
+  // this write is refused and rolled back (02-architecture §7 «Durability of read_log»).
   await flushReads(store, createOpsContext({ ...ctx, actor: "system", trigger: "flushReads" }));
   return store.write(async (tx) => {
     const r = await writeInTx(tx, {

@@ -1,5 +1,5 @@
 // Warnings and notices as sentences (docs/zh-CN/spec/06-cli.md §6.1; the marks as MCP writes them,
-// 05-surfaces §4.3 «提醒与提示»), each notice with the CLI command that shows more. A code the
+// 05-surfaces §4.3 «Warnings and hints»), each notice with the CLI command that shows more. A code the
 // contract does not have, or one without a field its sentence needs, is written as its fields
 // (`key=value`) by the caller: a sentence is only said of what it can say right.
 
@@ -139,7 +139,7 @@ const WARNINGS = {
     t`${table(String(w["table"] ?? ""))}: the source key has one field, so IDs from several source systems may collide`,
   group_key_free_text: (w) =>
     t`${table(String(w["table"] ?? ""))}: a derived table groups by a free-text field, so deleting it clears the whole group`,
-  // The caller's expression and what it was read as (11-restricted-sql «时间»), both inside the
+  // The caller's expression and what it was read as (11-restricted-sql «Time»), both inside the
   // boundary: the first is the caller's own text.
   sql_rewritten: (w) =>
     t`${int(w["line"]) !== undefined ? t`line ${count(w["line"])}: ` : []}${untrusted(String(w["from"] ?? ""))} was read as ${untrusted(String(w["to"] ?? ""))}`,

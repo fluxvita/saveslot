@@ -1,5 +1,5 @@
 // The authorization server's HTTP routes of the server mode (docs/zh-CN/spec/05-surfaces.md §14,
-// §15 «远程授权»): the two metadata documents, the token endpoint, the revocation endpoint and the
+// §15 «Remote authorization»): the two metadata documents, the token endpoint, the revocation endpoint and the
 // device authorization endpoint. The local mode has none of them.
 //
 // - `GET /.well-known/oauth-protected-resource` (RFC 9728), also under the MCP endpoint's path, and
@@ -317,13 +317,13 @@ async function postedForm(
 /** Answers a step's error: a `TokenError` as itself, anything else as a server error. */
 function failed(res: ServerResponse, ctx: OAuthRoutesContext, event: string, e: unknown): number {
   if (e instanceof TokenError) return tokenError(res, e.code, e.message);
-  // A user's tenant that waited past its turn to be created (02-architecture §7 «连接»): a retry in
+  // A user's tenant that waited past its turn to be created (02-architecture §7 «Connection»): a retry in
   // a moment, as a sign-in the server cannot take now.
   if (creatingBusy(e)) {
     send(res, 503, { error: "temporarily_unavailable" }, { ...NO_STORE, "retry-after": "1" });
     return 503;
   }
-  // The user's tenant refused this process (02-architecture §7 «进程、单写者、串行写»): its storage
+  // The user's tenant refused this process (02-architecture §7 «Processes, the single writer, serial writes»): its storage
   // upgraded by a newer version, or sealed by an import. A retry in a moment, as above.
   const refused = refusedBy(ctx, e);
   if (refused !== undefined) {
@@ -457,7 +457,7 @@ async function device(
 }
 
 /**
- * The name a refused client gave itself, as the log keeps it (02-architecture §9 «服务日志», the one
+ * The name a refused client gave itself, as the log keeps it (02-architecture §9 «The service log», the one
  * request-body value it keeps): control characters taken out (C0 and C1, DEL, the line and paragraph
  * separators), then cut to 64 characters, counted as code points. Written only as a JSON string
  * field, never into other text.

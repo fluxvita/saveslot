@@ -1,7 +1,7 @@
 // A closed item on a table a schema switch dropped since (04-contract `pending`; 03-data-model/05-time
-// «返回契约»: a table deleted since is taken by that version's definition too): listed, and its detail
+// «The return contract»: a table deleted since is taken by that version's definition too): listed, and its detail
 // read in the version it was last open in, from that version's definition and physical table. Who
-// sees it is judged by the table's ID, the drop changing nothing of it (04-write-and-read «可见范围»).
+// sees it is judged by the table's ID, the drop changing nothing of it (04-write-and-read «Visible scope»).
 // Fictional data.
 
 import {

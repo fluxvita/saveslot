@@ -94,7 +94,7 @@ async function slotNames(
   };
 }
 
-/** ASCII case folding: names are unique without ASCII case (03-data-model/10 «名字»). */
+/** ASCII case folding: names are unique without ASCII case (03-data-model/10 «Names»). */
 const foldAscii = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 const strs = (xs: unknown): string[] =>
@@ -249,7 +249,7 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 /**
  * `task` or `idempotency_key` where the service reads the parameters itself (04-contract «task»
- * and «幂等»): non-empty, well-formed, at most 256 code points, no control characters, as the
+ * and «Idempotency»): non-empty, well-formed, at most 256 code points, no control characters, as the
  * kernel's request normalizing has them; otherwise `invalid_argument` (`malformed`).
  */
 const label = (p: Obj, k: "task" | "idempotency_key"): string | undefined => {
@@ -282,7 +282,7 @@ const text = (p: Obj, k: string) => {
 };
 
 /**
- * The scope each item type's decisions need (04-contract §6 «待处理事项»): the kernel knows only the
+ * The scope each item type's decisions need (04-contract §6 «Pending item»): the kernel knows only the
  * visible range, the scope is the service's (02-architecture §5).
  */
 const DECISION_SCOPE: ReadonlyMap<string, Scope> = new Map([
@@ -628,7 +628,7 @@ async function outdatedSigned<T>(
 
 /**
  * The operations that only read: run once more on the tenant opened again when they meet its
- * connection gone with nothing given yet (02-architecture §7 «连接»). No operation that appends to
+ * connection gone with nothing given yet (02-architecture §7 «Connection»). No operation that appends to
  * the log may be here; operations.test.ts holds that.
  */
 export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
@@ -836,7 +836,7 @@ export async function runOperation(o: {
         case "delete": {
           keysOnly(params, ["confirm", "task", "idempotency_key"]);
           // The task goes into the deletion's context: recorded on its event, and part of the
-          // request key (04-contract «幂等»).
+          // request key (04-contract «Idempotency»).
           const task = label(params, "task");
           const idempotencyKey = label(params, "idempotency_key");
           const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
@@ -908,7 +908,7 @@ export async function runOperation(o: {
                 param: "slots",
               });
             }
-            // Each a slot's ID or its name (04-contract «管理类操作»), names without ASCII case as
+            // Each a slot's ID or its name (04-contract «Administrative operations»), names without ASCII case as
             // they are unique; a slot given twice is listed once. Whatever names no slot, an ID or
             // a name, gets the one answer.
             const known = await slotNames(o.tenant);
@@ -1031,7 +1031,7 @@ export async function runOperation(o: {
       ctx.now,
     );
     if (effect !== undefined) o.onEffect?.(effect);
-    // An operation that appends always says what it did (02-architecture §9 «调用记录»): a success
+    // An operation that appends always says what it did (02-architecture §9 «Call record»): a success
     // with no effect is a defect, told so it is seen, not guessed at in the record.
     else if (APPENDING_OPERATIONS.has(o.operation)) {
       o.warn("call_effect_missing", { operation: o.operation });
@@ -1054,7 +1054,7 @@ export async function runOperation(o: {
     }
     // A read meeting its tenant's connection gone, nothing given yet: once more, opened again.
     // Or meeting a table another process dropped (its snapshot still had the slot): once more, on
-    // a new snapshot (02-architecture §7 «读到别的进程刚删掉的表»).
+    // a new snapshot (02-architecture §7 «A read that meets a table another process dropped»).
     const cut = lostConnectionOf(e) === "connection_lost";
     const dropped = !cut && slotTableGone(e);
     if (

@@ -1,4 +1,4 @@
-// 04-contract §1 «值的编码»: on HTTP a JSON number in a write's values is parsed from its original
+// 04-contract §1 «The encoding of values»: on HTTP a JSON number in a write's values is parsed from its original
 // text, not through a double, so a decimal or an integer given as a JSON number is stored as
 // written. The bodies are sent as raw text over the local socket: the HTTP entry as a client meets
 // it. A string is the control; the rest of the body (`sv`) is a plain JSON number throughout.

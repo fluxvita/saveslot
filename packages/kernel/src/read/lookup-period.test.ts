@@ -1,4 +1,4 @@
-// `lookup`'s `period` (04-contract §10 `lookup` «period 的写法»): every form once, a week from
+// `lookup`'s `period` (04-contract §10 `lookup` «The forms of period»): every form once, a week from
 // Monday, `last week` across a year's end, and what is no form.
 
 import { describe, expect, it } from "vitest";

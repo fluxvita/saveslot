@@ -43,7 +43,7 @@ const MAX_NAME = 64;
  */
 export const MAX_DESCRIPTION = 300;
 /**
- * What a skill's `SKILL.md` must not say, as far as a pattern can tell (05-surfaces «静态文本的写法约束»):
+ * What a skill's `SKILL.md` must not say, as far as a pattern can tell (05-surfaces «Constraints on how static text is written»):
  * a Skill is static text, loaded only when the host decides it applies, so it neither asks for
  * something whatever the user wants nor sets aside saveslot's rules or the host's instructions.
  * Review checks the rest. Lines that set aside asking the user first are not checked yet: when an

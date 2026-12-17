@@ -1,5 +1,5 @@
 // The text of `saveslot delete` (docs/zh-CN/spec/06-cli.md §4.6, §5.3; 03-data-model/03-deletion
-// «预览与回执要写明的内容»): the preview with its totals first, each row's result and what it rests
+// «What the preview and the receipt must state»): the preview with its totals first, each row's result and what it rests
 // on, the writes that will take effect (always, "(none)" when none), the writes that will become
 // awaiting confirmation, the items superseded, what is not deleted; and the receipt, with the
 // deletion's ID, when its grace period ends, each row's new `ver` and the metadata kept. Stored
@@ -74,7 +74,7 @@ const RESULT_WORDS: ReadonlyMap<string, Part[]> = new Map([
 ]);
 
 /**
- * A row's or entity's result and the grounds for it (03-deletion «预览与回执要写明的内容»): a whole
+ * A row's or entity's result and the grounds for it (03-deletion «What the preview and the receipt must state»): a whole
  * row deleted names the required fields only the deleted sources give; a kept one, what it is
  * after and which writes still give each required field. With `ver`, the receipt's new version.
  */
@@ -365,7 +365,7 @@ export function deletionScale(p: DeletionPreviewResult, shown: number): Part[] {
 }
 
 /**
- * The receipt (06 §5.3; 03-deletion «预览与回执要写明的内容»): the deletion's ID and when its grace
+ * The receipt (06 §5.3; 03-deletion «What the preview and the receipt must state»): the deletion's ID and when its grace
  * period ends, the totals, each row with its new `ver`, the sections, the metadata kept. Cancelling
  * comes later (07-scope-v1 §7): its line is written only once that phase is let in.
  */

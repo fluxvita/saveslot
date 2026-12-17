@@ -1,4 +1,4 @@
-// `floz` and `ug` end to end on PGlite (03-data-model/10-types-and-units.md «单位词表», «精度与
+// `floz` and `ug` end to end on PGlite (03-data-model/10-types-and-units.md «Unit vocabulary», «精度与
 // 舍入»): a quantity written in each unit, or converted from another unit of its dimension and
 // rounded at the field's scale, reads back as the value the field declares; a condition in another
 // unit of the dimension converts the same way.

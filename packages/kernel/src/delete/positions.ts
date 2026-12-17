@@ -23,7 +23,7 @@
 //   4a. an index only cancelled deletions gave (§3.5 rule 1): once a block that gave it an interval
 //      is listed, the blocks resting on it, by `deps` or a carried item, are listed with it, to no
 //      new block; nothing is restated for it;
-//   6. what becomes invalid with them (§5.9 «随之失效的»): not worked out here yet, given by the
+//   6. what becomes invalid with them (§5.9 «those that become invalid as a consequence»): not worked out here yet, given by the
 //      caller (`invalidated`) until the rule is set;
 //   7. the event's own `summary`.
 // Blocks of the deletion event itself are never listed besides its `summary`: what it gives
@@ -121,7 +121,7 @@ export interface PositionsInput {
   readonly index: PositionIndex;
   /** The deletion event's own seq. */
   readonly self: Seq;
-  /** §5.9 «随之失效的»: given by the caller until the rule is set. */
+  /** §5.9 «those that become invalid as a consequence»: given by the caller until the rule is set. */
   readonly invalidated?: readonly BlockAddress[];
 }
 

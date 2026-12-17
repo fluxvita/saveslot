@@ -9,7 +9,7 @@
 // constant the version switched to gives its field.
 //
 // Each item says where its content was written (`shapeSeq`): the content is in the shape of the
-// schema version current at that event (07-schema-evolution «确定性转换怎么重放»), which a caller
+// schema version current at that event (07-schema-evolution «How deterministic conversions are replayed»), which a caller
 // converts to the version it settles for.
 
 import type { CompiledSchema, FieldValue, JsonValue, Seq } from "@fluxvita/saveslot-contract-core";

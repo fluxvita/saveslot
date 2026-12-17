@@ -68,7 +68,7 @@ export function emptyWriteResult(): WriteResult {
 
 /**
  * The writes by source key for one table's records: the key fields in `external_key`, the rest in
- * `set`, as `update` (04-write-and-read «按来源键写入»). Each record has every key field, not
+ * `set`, as `update` (04-write-and-read «Writing by external key»). Each record has every key field, not
  * null: checked before.
  */
 export function toKeyedOps(

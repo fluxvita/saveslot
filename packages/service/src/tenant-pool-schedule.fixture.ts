@@ -1,4 +1,4 @@
-// A world for the tenant pool's places (02-architecture §7 «连接»), wholly under a test's hand: a
+// A world for the tenant pool's places (02-architecture §7 «Connection»), wholly under a test's hand: a
 // fake backend whose opens and closes wait until the test settles them (or settle at once when
 // told to), a fake control plane, and the invariants that must hold whenever the pool has nothing
 // left to do. Used by the fixed constructions (tenant-pool-places.test.ts) and the seeded schedules

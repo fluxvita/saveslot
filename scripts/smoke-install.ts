@@ -1,4 +1,4 @@
-// The packages as npm installs them (02-architecture §11 «发布»): publishes every package of the
+// The packages as npm installs them (02-architecture §11 «Publishing»): publishes every package of the
 // fixed group (those not private, but for those on a version line of their own), and before them
 // the packages of a line of their own the group depends on (`OWN_LINE_DEPENDENCIES`), to a throwaway
 // npm registry on 127.0.0.1, installs `@fluxvita/saveslot` globally into a prefix of its own, with

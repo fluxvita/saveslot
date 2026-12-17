@@ -1,4 +1,4 @@
-// A write at an earlier version (03-data-model/07-schema-evolution.md «旧名字还认多久»): the names it
+// A write at an earlier version (03-data-model/07-schema-evolution.md «How long an old name is still recognized»): the names it
 // resolves by (`namedAt`: that version's tables and fields only), and the slot it is judged,
 // logged and answered with (`namedAsWritten`: every table and field now, named as the request
 // names them where that version has them).

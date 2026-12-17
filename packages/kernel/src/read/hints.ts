@@ -1,5 +1,5 @@
 // The hints of a slot at `catalog`'s `list` level (docs/zh-CN/spec/04-contract.md §10 `catalog`,
-// «`list` 档的提示»; 04-contract-types.md §4.2 `hints`): common values, the latest record and the
+// «Hints at the list level»; 04-contract-types.md §4.2 `hints`): common values, the latest record and the
 // order of magnitude of rows, worked out from the slot's visible base tables. Nothing goes into the
 // store or an event, and they carry no row versions.
 //
@@ -33,7 +33,7 @@ import { profileOf } from "./profile.ts";
 import { cmpText } from "./rows.ts";
 import type { VisibleSlot } from "./slots.ts";
 
-/** The numbers of the rule (04-contract §10 `catalog` «`list` 档的提示»); fixed, not tuned. */
+/** The numbers of the rule (04-contract §10 `catalog` «Hints at the list level»); fixed, not tuned. */
 export const HINT_ROWS = 1_000;
 export const HINT_FIELDS = 6;
 export const TEXT_MIN_FILLED = 10;
@@ -358,8 +358,8 @@ export async function countedValues(
 }
 
 /**
- * How many tables one `list` call works out at most (04-contract §10 `catalog` «`list` 档的提示»,
- * «何时重算»); the tables of the page's slots past it are worked out by later calls. A count, not
+ * How many tables one `list` call works out at most (04-contract §10 `catalog` «Hints at the list level»,
+ * «When they are worked out again»); the tables of the page's slots past it are worked out by later calls. A count, not
  * a time, so the same kept state gives the same result.
  */
 export const HINTS_WORK_MAX = 16;

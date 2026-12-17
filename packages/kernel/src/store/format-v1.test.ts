@@ -1,5 +1,5 @@
 // Cross-checks the storage format v1 table list against the spec's table list
-// (docs/zh-CN/spec/02-architecture.md §8 «存储格式 v1»), so that either side changing alone fails.
+// (docs/zh-CN/spec/02-architecture.md §8 «Storage format v1»), so that either side changing alone fails.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

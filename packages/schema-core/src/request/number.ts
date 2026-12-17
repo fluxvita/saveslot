@@ -1,4 +1,4 @@
-// How a decimal reaches the kernel (docs/zh-CN/spec/04-contract.md §1 «值的编码»), in three forms:
+// How a decimal reaches the kernel (docs/zh-CN/spec/04-contract.md §1 «The encoding of values»), in three forms:
 //
 // a. a string: the caller's text, by the JSON number grammar (the recommended form);
 // b. a JsonNumber: a JSON number with the text it had in the request body, made by a surface that

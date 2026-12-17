@@ -252,7 +252,7 @@ export class PgliteBackend implements StorageBackend {
       readonly beforeUpgrade?: BeforeUpgrade;
       /**
        * Told, at each open, of the files in the database directory that belong to no relation
-       * (02-architecture §8 «本机模式崩溃或写满留下的文件»; undefined when they could not be
+       * (02-architecture §8 «Files left by a crash or a full disk in local mode»; undefined when they could not be
        * compared), and of this open's owner token (`saveslot.owner`), before any step of an upgrade
        * and its `beforeUpgrade`. When it throws, the open fails.
        */
@@ -421,7 +421,7 @@ export class PgliteBackend implements StorageBackend {
  * The two ends `UpgradeAhead` gives, read in one read transaction of the worker just opened, on
  * the store before its upgrade: the log's tables are `events` and `content` up to format 5,
  * `log_events` and `log_content` from 6 (told apart by which is there), a hash as its text either
- * way (02-architecture §8 «存储格式 v1»).
+ * way (02-architecture §8 «Storage format v1»).
  */
 async function readMarks(worker: WorkerClient, epoch: number): Promise<UpgradeAhead["marks"]> {
   await worker.call({ kind: "begin", mode: "read", epoch });
@@ -579,7 +579,7 @@ export class PgliteTenantStore implements TenantStore {
   }
 
   /**
-   * The in-place residue clean-up (02-architecture §7 «残留清理的做法»; the kernel port's
+   * The in-place residue clean-up (02-architecture §7 «How residue is cleaned up»; the kernel port's
    * `purgeResidue`): each of `tables` rewritten, its statistics cleared, ANALYZE, the statistics
    * rewritten, then the
    * write-ahead log (two checkpoints around a segment switch, and one more). Each
@@ -618,7 +618,7 @@ export class PgliteTenantStore implements TenantStore {
     const steps: MaintainStep[] = [
       ...names.map((table) => ({ op: "rewrite" as const, table })),
       // Cleared before ANALYZE gathers them again: a table a deletion emptied gets none, and its
-      // old ones would stay live (02-architecture §7 «残留清理的做法», step 3).
+      // old ones would stay live (02-architecture §7 «How residue is cleaned up», step 3).
       ...names.map((table) => ({ op: "clear_statistics" as const, table })),
       { op: "analyze" },
       { op: "rewrite_statistics" },

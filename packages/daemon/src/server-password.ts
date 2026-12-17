@@ -1,5 +1,5 @@
 // A local account's new password, for `saveslot server init --user`, `server user add` and
-// `server user passwd` (docs/zh-CN/spec/06-cli.md §4.1 «服务器自部署的运维命令»): from the
+// `server user passwd` (docs/zh-CN/spec/06-cli.md §4.1 «Operations commands for self-hosted servers»): from the
 // controlling terminal, typed twice with no echo, or from a password file (`--password-file`); never
 // from an argument, which would go into the shell's history and the process list.
 //

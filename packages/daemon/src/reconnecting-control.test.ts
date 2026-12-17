@@ -1,6 +1,6 @@
-// The server's control database across a break (02-architecture §7 «控制面库断开»): which
+// The server's control database across a break (02-architecture §7 «Break of the control database»): which
 // connection is current, the number a drop decided on one connection checks again before it goes on
-// (§8 «格式版本、导出、导入与恢复», step ⑤).
+// (§8 «Format versions, export, import and restore», step ⑤).
 
 import { ServerControlPlane } from "@fluxvita/saveslot-service";
 import type { ControlDatabase } from "@fluxvita/saveslot-store-postgres";

@@ -6,7 +6,7 @@
 // The state as of S is rebuilt from the cells in effect then (`rec_from ≤ S < rec_to`), the way
 // apply builds the business table from its cells: a state entity has a value on a piece of business
 // time where a field cell there is not marked no_value (apply writes every field's cell where it has
-// one, a cleared or never written field included, 05-time «无值区间»), pieces with the same values running together; an event or timeless row exists when it
+// one, a cleared or never written field included, 05-time «Intervals without a value»), pieces with the same values running together; an event or timeless row exists when it
 // has cells, revoked when a revoke is in effect. The business time and the conditions are then
 // evaluated here, operator by operator as ./select.ts writes them in SQL for the first page:
 // - `=`, `<`, `<=`, `>`, `>=`, `in`, `contains`: an empty value matches none; `!=` matches it;

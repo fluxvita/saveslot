@@ -7,7 +7,7 @@
 // `confirmation_mismatch` carries the item as it is now (`current`, 04-contract-types §9): the
 // pending detail of the item, made by the pending read itself, in the same transaction (the
 // mismatch is found before anything is appended, so the transaction still reads the snapshot it was
-// found in). It counts as reading the item (04-contract §2 «什么算读到 item_ver»): the read is
+// found in). It counts as reading the item (04-contract §2 «What counts as having read item_ver»): the read is
 // recorded after the transaction rolled back, as any read is (`keepRead`), before the error goes up.
 
 import { type ReadEntry, readBufferOf } from "../audit/index.ts";
@@ -36,7 +36,7 @@ const PREFIX = { row: "r_", entity: "e_", source: "s_", item: "pi_", partition: 
 const LENGTH = { row: 26, entity: 26, source: 16, item: 16, partition: 16 } as const;
 
 /**
- * What the host is told of a confirmation's migration, for its log (08-schema-migration «失败与崩溃»:
+ * What the host is told of a confirmation's migration, for its log (08-schema-migration «Failure and crash»:
  * the detail is in the service log).
  */
 export interface ResolveHooks {
@@ -143,7 +143,7 @@ async function isDeletion(tx: ReadTx, id: string): Promise<boolean> {
 
 /**
  * A `deletion` item's decision: `cancel` alone (04-contract §6), with no evidence or note (a
- * cancellation records no source, 03-deletion «预览与回执要写明的内容» `not_deleted`); `item_ver`
+ * cancellation records no source, 03-deletion «What the preview and the receipt must state» `not_deleted`); `item_ver`
  * is not checked. Visibility is the cancellation's to check, before anything else.
  */
 async function resolveDeletion(
@@ -190,7 +190,7 @@ async function resolveDeletion(
 /**
  * A confirmation whose migration builds (it started one, or a step after it did not finish): its
  * build and switch, in write transactions of their own right after (08-schema-migration «构建与切换
- * （一个写事务）», «失败与崩溃»), the same request sent again included; and the receipt as the
+ * （一个写事务）», «Failure and crash»), the same request sent again included; and the receipt as the
  * migration's row has it then (04-contract-types `ResolveReceipt.schema`: switched to the version,
  * or the migration failed). Any other result is returned as it is.
  */

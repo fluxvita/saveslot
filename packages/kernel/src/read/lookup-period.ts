@@ -1,4 +1,4 @@
-// `lookup`'s `period` (04-contract §10 `lookup` «period 的写法»): a closed set of English forms,
+// `lookup`'s `period` (04-contract §10 `lookup` «The forms of period»): a closed set of English forms,
 // read against "today" in the time zone of the slot the table belongs to; a week starts on Monday.
 // Pure: today is given.
 

@@ -1,5 +1,5 @@
 // The residue clean-up as the host runs it: logged when not done, naming why and what held it
-// (02-architecture §7 «物理删除按时执行», §9 «服务日志» `residue_cleanup_not_done`); nothing logged
+// (02-architecture §7 «Physical erasure on time», §9 «The service log» `residue_cleanup_not_done`); nothing logged
 // when done or stopped. The backend's outcome is stood in for: what it does is its own tests'.
 
 import { mkdtempSync } from "node:fs";

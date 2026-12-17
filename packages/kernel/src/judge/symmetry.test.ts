@@ -1,7 +1,7 @@
-// Where the conflict criterion's symmetry clause (09-references-conflict-sync «冲突判据 · 对称»)
+// Where the conflict criterion's symmetry clause (09-references-conflict-sync «Conflict criteria · Symmetry»)
 // says more than the rules give, as it stands: two writes from the same version, in either order
 // ((c) also with a corroboration). Pinned as it is, not as a fault: whether the clause or the rules
-// change is open (08 «P3 前», the symmetry clause). The subset the clause does hold on is
+// change is open (08 «Before P3», the symmetry clause). The subset the clause does hold on is
 // symmetry.prop.test.ts.
 
 import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
@@ -75,7 +75,7 @@ function values(state: RowState): string[] {
 
 const BASE = write(10, "5000", ["10-01", "open"], { seen: 0 });
 
-describe("the symmetry clause, where it does not hold (08 «P3 前»)", () => {
+describe("the symmetry clause, where it does not hold (08 «Before P3»)", () => {
   it("(a) an explicit interval and a default end, the same start and value: both merge, two end states", () => {
     // W1 3000 over [11-01, 11-03); W2 3000 from 11-01 to the next change; both from #10.
     const W1 = (op: number) => write(op, "3000", ["11-01", "11-03"], { seen: 10 });

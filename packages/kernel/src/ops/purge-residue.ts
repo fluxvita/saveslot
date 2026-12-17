@@ -1,5 +1,5 @@
-// The internal operation `purgeResidue` (docs/zh-CN/spec/02-architecture.md §4 «契约操作与内部操作»,
-// §7 «物理删除按时执行», «残留清理的做法»): after tombstones are committed, has the storage backend
+// The internal operation `purgeResidue` (docs/zh-CN/spec/02-architecture.md §4 «Contract operations and internal operations»,
+// §7 «Physical erasure on time», «How residue is cleaned up»): after tombstones are committed, has the storage backend
 // clean up the plaintext residue of what they cleared, then moves the residue progress
 // (`residue_progress`, a (c) state) to the last of them. The progress moves only when the backend
 // says the clean-up is done; otherwise every tombstone after it is done again next time, which the
@@ -16,7 +16,7 @@
 // no more; the progress does not move.
 //
 // Which tables: every table a tombstone transaction rewrites that can hold deleted content, as
-// 03-deletion «明文残留清单» lists them under materialized state. The kernel's are classified one by
+// 03-deletion «Plaintext residue list» lists them under materialized state. The kernel's are classified one by
 // one below (`RESIDUE_KERNEL_TABLES`); each slot a tombstone touches adds every physical table of
 // its tables, every version of them (retired ones too), their version tables and derived tables.
 // A superset of what one tombstone rewrote: rewriting a table it left alone only costs time.
@@ -37,7 +37,7 @@ import { nextRetryDelay } from "./retry.ts";
 
 /**
  * Each kernel table of the storage format, for the residue clean-up: `purge` when a tombstone
- * transaction rewrites rows of it that can hold deleted content (03-deletion «明文残留清单»,
+ * transaction rewrites rows of it that can hold deleted content (03-deletion «Plaintext residue list»,
  * materialized state), or the reason it is left out. A table added to the format must be put here;
  * a test holds that every one is, and that a table whose DDL marks a column "content" is `purge`.
  */
@@ -358,7 +358,7 @@ export function slotTableOf(physicalName: string): string | undefined {
 
 /**
  * The residue of one privacy deletion, as the place `residue` of its states
- * (04-contract-types §4.8 `DeletionState`, 02-architecture §7 «物理删除按时执行»):
+ * (04-contract-types §4.8 `DeletionState`, 02-architecture §7 «Physical erasure on time»):
  * - where the store cannot clean up in place (its `residueMode`), from the confirmation, so that the
  *   receipt says so: `retained` since the confirmation, `missing`, no `due`;
  * - otherwise once the deletion is executed (its tombstone written): `retained` since the execution;

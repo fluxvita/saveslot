@@ -1,4 +1,4 @@
-// K12 after deletions are carried out (03-deletion «删除执行时的版本表»; 02-architecture «测试矩阵»,
+// K12 after deletions are carried out (03-deletion «The version table when a deletion is executed»; 02-architecture «The test matrix»,
 // "墓碑之后从头重放"): random writes on the three kinds of table (inserts, corrections, a stretch of
 // a state entity set, a state correction with its default interval, an undo of a correction, a
 // revoke of a whole row, a write given by two pieces of evidence) with deletions confirmed and
@@ -620,7 +620,7 @@ describe("deletions carried out: K12 and the order of execution", () => {
         [1, 0],
       ],
     );
-    // The shapes the replay rule is about, each fixed (03-deletion «删除执行时的版本表», "replay"):
+    // The shapes the replay rule is about, each fixed (03-deletion «The version table when a deletion is executed», "replay"):
     // an interval block cleared alone (a state update a later correction's default interval rests
     // on, its words deleted);
     await run(

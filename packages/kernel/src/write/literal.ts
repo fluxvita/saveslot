@@ -1,5 +1,5 @@
-// The literal checker `literal@1` (04-write-and-read «来源级别：声明级别与字面命中»; its unit
-// writings `units@1`, 10-types-and-units «单位同义表», in ./literal-units.ts): does a value a write
+// The literal checker `literal@1` (04-write-and-read «Source level: declared level and literal match»; its unit
+// writings `units@1`, 10-types-and-units «Unit synonym table», in ./literal-units.ts): does a value a write
 // gives appear, literally, in the text of a segment of its evidence. Hit, miss, or not applicable.
 // It checks that the value appears, not that the evidence asserts it; whatever it is unsure of is a
 // miss. The results are recorded once, at the write, and never checked again: this version is

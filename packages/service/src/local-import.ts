@@ -1,5 +1,5 @@
 // Import into the local mode's one tenant (docs/zh-CN/spec/02-architecture.md §8 «格式版本、导出、导入
-// 与恢复» steps ①–⑥ and «重入»; 04-contract §17 `import`; 04-contract-types `ImportResult`).
+// 与恢复» steps ①–⑥ and «Re-entry»; 04-contract §17 `import`; 04-contract-types `ImportResult`).
 //
 // The tenant's storage is a directory, `D` (the data directory the tenant directory records). An
 // import replays the file into a staging directory next to it, `D.import-<import ID>` (on the same

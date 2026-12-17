@@ -1,4 +1,4 @@
-// The service's log file rotated past its size (06-cli §3 «分步做»): after a line that takes it
+// The service's log file rotated past its size (06-cli §3 «Step by step»): after a line that takes it
 // past the limit the file becomes `.1`, `.1` becomes `.2`, the oldest goes; each 0600.
 
 import {

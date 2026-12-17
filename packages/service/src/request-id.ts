@@ -1,4 +1,4 @@
-// A request's ID, for the service log only (docs/zh-CN/spec/02-architecture.md §9 «服务日志»;
+// A request's ID, for the service log only (docs/zh-CN/spec/02-architecture.md §9 «The service log»;
 // 05-surfaces §14): the one a trusted proxy gave in `X-Request-Id` when it is of its shape, else
 // one made here. Never used for idempotency, as a key, or in an error body.
 

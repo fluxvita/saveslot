@@ -79,7 +79,7 @@ export interface DeletionRow {
    * only in a replay from empty storage, where the log carries its tombstone already. The row then
    * settles as the replay gives it, not held to the results recorded: that deletion's confirmation
    * settles it again, and its stretch covers every cell this event opens or closes on the row
-   * (03-deletion «删除执行时的版本表», "replay").
+   * (03-deletion «The version table when a deletion is executed», "replay").
    */
   readonly clearedLater?: boolean;
   /**
@@ -195,7 +195,7 @@ const givesContent = (b: Obj) => "value" in b || "no_value" in b || "uncovered" 
 /**
  * An item with no value sources: restated as `no_value` or `uncovered`, its content where that
  * restatement is. The `sources` block it was written with is not read for it, live or in a replay
- * (03-deletion «删除执行时的版本表», "replay"): in a replay a later tombstone may have cleared it.
+ * (03-deletion «The version table when a deletion is executed», "replay"): in a replay a later tombstone may have cleared it.
  */
 const NO_SOURCES: readonly Obj[] = [];
 
@@ -514,7 +514,7 @@ function runs(cells: readonly Cell[], field: string) {
 
 /**
  * The changes of a `deletion.confirmed`. Pure; throws {@link ApplyError}. A whole slot's (09 §5.9
- * «整个 slot 的删除»): the slot frozen and the deletion's row, with its slot; nothing is restated and
+ * «Deleting a whole slot»): the slot frozen and the deletion's row, with its slot; nothing is restated and
  * no block listed, its blocks are pending by the slot's `frozen_by`.
  */
 export function planDeletionConfirmed(
@@ -552,7 +552,7 @@ export function planDeletionConfirmed(
       ? [{ kind: "derived_rows_clear", tables: input.retiredDerived } as Change]
       : []),
     // The deleted sources read as pending deletion: no write refers to them as evidence any more
-    // (03-deletion «撤回与宽限期»: `pending_deletion_source`).
+    // (03-deletion «Cancelling a deletion and the grace period»: `pending_deletion_source`).
     { kind: "sources_state", seqs: [...(t["sources"] as Seq[])], state: "pending_deletion" },
     {
       kind: "deletion_insert",
@@ -590,11 +590,11 @@ export interface ExecutionInput {
 }
 
 /**
- * The changes of a `deletion.executed` (09 §5.9 «`deletion.executed`（墓碑）»; 03-deletion «删除之后»):
+ * The changes of a `deletion.executed` (09 §5.9 «deletion.executed (tombstone)»; 03-deletion «After deletion»):
  * the blocks it lists cleared and its `seq` recorded (a block cleared already is skipped); what
  * the materialized state derived from them cleared with them: the pending items' entries, the
  * request keys, a partition's mapping whose holding `key` it clears; on the version tables, each
- * touched row's cells over its stretch [o, c) (03-deletion «删除执行时的版本表»); its sources removed; its
+ * touched row's cells over its stretch [o, c) (03-deletion «The version table when a deletion is executed»); its sources removed; its
  * blocks pending no more; the deletion carried out. The current business state does not change.
  * Pure; throws {@link ApplyError}.
  */
@@ -646,7 +646,7 @@ export interface CancellationInput extends DeletionInput {
     readonly id: string;
     readonly flag?: Extract<Change, { kind: "flag_insert" }>["row"];
   }[];
-  /** A whole slot's deletion cancelled: the slot it froze (09 §5.9 «整个 slot 的删除»). */
+  /** A whole slot's deletion cancelled: the slot it froze (09 §5.9 «Deleting a whole slot»). */
   readonly wholeSlot?: string;
 }
 
@@ -701,7 +701,7 @@ function planRows(
     if (row === undefined || row.table.id !== r.table)
       throw inconsistent(seq, `results name ${r.table}/${r.id}, not a row the deletion touches`);
     // A change of the row by the event's metadata is one of its versions, cell or not (01-objects
-    // «版本标记 `ver`»); recorded as written, in a replay too. Before the row's cells: a timeless
+    // «The version mark ver»); recorded as written, in a replay too. Before the row's cells: a timeless
     // row's `last_ver`, set after them (`settleRowChanges`), reads it.
     if (r.outcome !== "sources_changed")
       changes.push({ kind: "deletion_version", table_id: r.table, row_id: r.id, op: seq });
@@ -749,7 +749,7 @@ function planRows(
     if (result === undefined) {
       // Touched, not listed: the row must settle to the cells it has. The one exception is an event
       // or timeless row that did not exist before and does not after (revoked, its fields' values
-      // kept): what it keeps is not what the results speak of (§5.9 «列哪些»); it is settled as the
+      // kept): what it keeps is not what the results speak of (§5.9 «Which to list»); it is settled as the
       // source table leaves it, unchecked. A row gone without being listed is not this.
       const exists = isState ? settled.rows.length > 0 : settled.rows.some((x) => !x.revoked);
       const cells = settledChanges.find((c) => c.kind === "cells");
@@ -868,7 +868,7 @@ function planRows(
         table_id: row.table.id,
         seq: b["event"] as Seq,
       });
-      // The key from the blocks of the write that creates it now (03-deletion «首次创建标记»).
+      // The key from the blocks of the write that creates it now (03-deletion «First-creation mark»).
       if (keyedTable(row.table))
         changes.push({ kind: "entity_key", table: row.table, entity: row.rowId });
     }
@@ -910,7 +910,7 @@ export interface SlotTombstoneInput {
 }
 
 /**
- * The changes of a whole slot's tombstone (09 §5.9 «整个 slot 的删除»): everything of the slot in the
+ * The changes of a whole slot's tombstone (09 §5.9 «Deleting a whole slot»): everything of the slot in the
  * materialized state and its physical tables gone; left are the tenant-level four: this deletion's
  * row (executed), a row for each deletion it lists (in the state listed, closed by it), the slot
  * ID as used, and the numbers it used as the floor. All it needs is in its own metadata. Its

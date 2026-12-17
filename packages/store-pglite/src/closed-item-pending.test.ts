@@ -1,6 +1,6 @@
 // A closed item's details (04-contract-types `ConflictDetail.effective`, `AwaitingDetail.current`,
 // `FlaggedDetail`) when a deletion still pending removed a value they read (03-data-model/
-// 03-deletion «版本表»): a closed item is read at its own version, which a later deletion does not
+// 03-deletion «Version table»): a closed item is read at its own version, which a later deletion does not
 // refresh, so the value is left out and that side marked `partially_deleted`; after a
 // cancellation, as before. Fictional names.
 

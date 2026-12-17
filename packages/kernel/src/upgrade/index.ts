@@ -1,4 +1,4 @@
-// The storage format's upgrade steps (02-architecture §8 «升级机制»), from the oldest upgradable
+// The storage format's upgrade steps (02-architecture §8 «The upgrade mechanism»), from the oldest upgradable
 // format to the kernel's: the mechanism (a step's shape, its path, its guard) is in ../store.
 
 import { type SqlUpgradeStep, sqlStep, type UpgradeStep } from "../store/upgrade.ts";

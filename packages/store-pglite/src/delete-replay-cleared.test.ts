@@ -1,5 +1,5 @@
-// A replay from empty storage after deletions are carried out (03-deletion «删除执行时的版本表»,
-// «重放»; 09 §3.2): the log carries every tombstone already, so a write or a deletion event meets
+// A replay from empty storage after deletions are carried out (03-deletion «The version table when a deletion is executed»,
+// «Replay»; 09 §3.2): the log carries every tombstone already, so a write or a deletion event meets
 // items whose blocks were there when it was first applied and are cleared now. Each shape is
 // written, its deletions confirmed (some cancelled), carried out in the order given, and replayed
 // into an empty storage twice, the whole log in one batch and one operation per batch: both give

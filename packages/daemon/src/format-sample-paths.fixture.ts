@@ -24,7 +24,7 @@ export const CURRENT_TABLE_FORMATS = {
 
 /**
  * The directory name of a server sample, before any variant's suffix: the release it was made
- * from, as `server-<version>` (02-architecture §8 «控制面库的升级»). One sample holds a format of
+ * from, as `server-<version>` (02-architecture §8 «The control database's upgrade»). One sample holds a format of
  * each group of the control database's tables made in it, recorded in its `expected.json`.
  */
 export const serverSampleName = (version: string): string => `server-${version}`;

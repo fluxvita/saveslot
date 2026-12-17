@@ -1,4 +1,4 @@
-// Variations of a query that must not change what is said of it (11 «怎么测», experiment 2: each
+// Variations of a query that must not change what is said of it (11 «How it is tested», experiment 2: each
 // form is varied: case, quotes, comments, put in a subquery, `CASE`, CTE). Spelling variations
 // rewrite the tokens the scanner finds, so strings and comments are left as they are; placements
 // put an expression or a SELECT inside another construct.

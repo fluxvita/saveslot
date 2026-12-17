@@ -1,4 +1,4 @@
-// The deployment's configuration fingerprint (06-cli §4.1 «各进程相同的配置»): each setting told
+// The deployment's configuration fingerprint (06-cli §4.1 «Settings every process shares»): each setting told
 // apart on its own, lists taken as sets, nothing of a value kept; recorded and rewritten only by a
 // process holding the server lock alone; any other refused when none is recorded or it differs. Fictional settings.
 

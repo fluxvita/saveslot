@@ -1,4 +1,4 @@
-// A tenant whose storage format upgrade fails in server mode (02-architecture §8 «升级机制», its
+// A tenant whose storage format upgrade fails in server mode (02-architecture §8 «The upgrade mechanism», its
 // failures): the step is not run again until the back-off has passed. Over the server's API, on
 // PostgreSQL: a tenant taken back to format 5, the process given the kernel's step from 5 with a
 // fault in its log tables' part, so that the step's proof fails as it would on a real mismatch.

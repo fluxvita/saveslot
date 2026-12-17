@@ -1,5 +1,5 @@
 // Property tests on writes by source key in the reference evaluator alone (04-write-and-read
-// «按来源键写入»; 09-references-conflict-sync «冲突判据»): no kernel. One row of a timeless table,
+// «Writing by external key»; 09-references-conflict-sync «Conflict criteria»): no kernel. One row of a timeless table,
 // created by key; then syncs, a user's changes, revokes, undos and the three ways of resolving a
 // conflict, in any order. Deletions are not generated: a log with both is not modelled.
 
@@ -202,7 +202,7 @@ const nextOp = (log: readonly LogEntry[]) => Math.max(...log.map((e) => e.op)) +
 const f2Segments = (ev: Evaluation) => ev.fields["f2" as FieldId];
 
 /**
- * The baseline value of field `f` as the definition gives it (09-references-conflict-sync «冲突判据»),
+ * The baseline value of field `f` as the definition gives it (09-references-conflict-sync «Conflict criteria»),
  * from the final state: the latest item, by operation, that a write by key gave or that a
  * take_candidate carried out of one. Undo and take_previous write-backs are not sync contributions.
  */
@@ -356,7 +356,7 @@ describe("writes by source key (reference evaluator)", () => {
   });
 
   it("the baseline value sent again, citing no evidence, is unchanged (or skipped on a revoked row)", () => {
-    // 04-write-and-read «三方比较»: the source did not change. The user's own changes stay, and
+    // 04-write-and-read «Three-way comparison»: the source did not change. The user's own changes stay, and
     // a candidate open or turned down is not raised again.
     // Hit: the value in effect is not the baseline value (a user's change, or a candidate open or
     // turned down), where sending the baseline value again could wrongly overwrite it.

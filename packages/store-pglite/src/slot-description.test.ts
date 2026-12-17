@@ -1,5 +1,5 @@
 // A slot's optional description on PGlite (the decision record slot-description.md, "怎么验"; 07
-// «schema 文档格式»; 09 §5.5, §7; 04-contract §10 `catalog`): created with and without one, changed alone
+// «Schema document format»; 09 §5.5, §7; 04-contract §10 `catalog`): created with and without one, changed alone
 // (automatic under the default policy, waiting once the policy leaves `description` out), removed
 // by a document that no longer writes it, the event's version and the definition's compiler, a
 // boundary marker refused, and the description kept through a replay from empty and an export

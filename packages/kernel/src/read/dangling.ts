@@ -1,5 +1,5 @@
 // Ref values pointing at a row or entity revoked since (04-contract §7 `dangling_ref`;
-// 03-data-model/04-write-and-read «引用字段 · 目标被撤销»: "the referencing row is not touched and
+// 03-data-model/04-write-and-read «Reference fields · The target is revoked»: "the referencing row is not touched and
 // keeps the original ID", and when read it carries a mark).
 //
 // Of the rows a read gives, the targets their ref fields name that are revoked as the read sees
@@ -36,7 +36,7 @@ function namedTargets(
 
 /**
  * The targets the values `rows` give their ref fields that fall, at record time `asOf`, inside a
- * stretch an executed deletion erased (o ≤ asOf < c; data-model 03-deletion «删除执行时的版本表»):
+ * stretch an executed deletion erased (o ≤ asOf < c; data-model 03-deletion «The version table when a deletion is executed»):
  * not revoked then, but not readable either; the referencing row is `partially_deleted`. None
  * when the read is of now.
  */

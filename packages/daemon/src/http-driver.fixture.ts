@@ -1,5 +1,5 @@
 // The HTTP adapter as the contract suite's driver, and one request on a service's socket: for the
-// HTTP cases, and for the operations another surface does not have (05-surfaces §1 «不进 MCP»).
+// HTTP cases, and for the operations another surface does not have (05-surfaces §1 «Not in MCP»).
 
 import { request } from "node:http";
 import type { Operation } from "@fluxvita/saveslot-service";

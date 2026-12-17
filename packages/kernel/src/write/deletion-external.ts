@@ -1,5 +1,5 @@
 // The deletion confirmations and cancellations a write missed, as L of the conflict criterion
-// (03-data-model/09-references-conflict-sync «冲突判据» ②, L's interval): for each such event on the
+// (03-data-model/09-references-conflict-sync «Conflict criteria» ②, L's interval): for each such event on the
 // row or entity after the version the write saw, where it changed each field's value, read from the
 // version table just before the event and at it, as the event recorded it, not recomputed. Where
 // that record is not to be trusted (a block of the event's results for the row and field is listed
@@ -85,7 +85,7 @@ function changedRegions(
 /**
  * The fields whose blocks of an event's results for row `row` are listed by a deletion in the
  * current deleted set (a pending one, `pending_blocks`; or carried out, the block cleared): its
- * record of the change on that field is not to be trusted (09-references «冲突判据», L's interval:
+ * record of the change on that field is not to be trusted (09-references «Conflict criteria», L's interval:
  * by 09 §3.5 rule 1). The existence block alone makes no field whole.
  */
 async function untrusted(

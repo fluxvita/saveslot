@@ -1,4 +1,4 @@
-// The service log's event lines (02-architecture §9 «服务日志»): one JSON object, its `event`, `v`
+// The service log's event lines (02-architecture §9 «The service log»): one JSON object, its `event`, `v`
 // and `at` first and never taken over by a field of the event's.
 
 import { describe, expect, it } from "vitest";

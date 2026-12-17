@@ -2,10 +2,10 @@
 // within the caller's visible range, computed as of now and never logged as a read:
 // - `pending_items`: the open pending items there and when the oldest was opened, counted as
 //   `pending` lists them (the same items, the same range);
-// - `schema_updated`: the version the caller last read of the slot (04-contract §2 «什么算读到 sv»,
+// - `schema_updated`: the version the caller last read of the slot (04-contract §2 «What counts as having read sv»,
 //   by actor and task as the `sv` fallback has it) is behind the current one, and what changed since;
 // - `deletion_overdue`: a deletion there whose grace period is over and whose tombstone is not
-//   recorded yet (02-architecture «物理删除按时执行»), until it is.
+//   recorded yet (02-architecture «Physical erasure on time»), until it is.
 
 import type { CompiledSchema, PrincipalId } from "@fluxvita/saveslot-contract-core";
 import { lastRead, readBufferOf } from "../audit/index.ts";

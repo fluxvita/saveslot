@@ -1,6 +1,6 @@
 // The state of one row or entity as `judge` reads it: items, values, change points and blocking
-// points as of a position in the log (docs/zh-CN/spec/03-data-model/05-time.md «状态类表的状态»,
-// «写状态：参数与默认»; 03-deletion «重放规则» «行 / 实体的存在»).
+// points as of a position in the log (docs/zh-CN/spec/03-data-model/05-time.md «State of a state table»,
+// «Writing state: parameters and defaults»; 03-deletion «Replay rules» «Existence of a row or entity»).
 //
 // Items are never removed: the state as of an earlier position is the items written up to it.
 
@@ -53,7 +53,7 @@ export interface Item {
   /**
    * A shadow (a deletion's replay only, never in `items`): a candidate a conflict resolution
    * recorded that is the same as its seen version in the replay with no evidence pointed at, so
-   * no contribution; it still counts in the resolution's K (03-deletion «回掉的权威定义» step 2).
+   * no contribution; it still counts in the resolution's K (03-deletion «The authoritative definition of reverting» step 2).
    * Its `deps` are what cuts its interval.
    */
   readonly shadow?: true;
@@ -72,7 +72,7 @@ export interface Item {
   /**
    * Written with a default end: the conflict criterion's "default end point". The changed part of a
    * stale corroboration written to the next change is one too: it is judged as the write was
-   * written (05-time «用同样的值写»), merged or a candidate like any write.
+   * written (05-time «Writing with the same value»), merged or a candidate like any write.
    */
   readonly defaultEnd: boolean;
 }
@@ -128,7 +128,7 @@ export function givesFirstCreation(state: RowState, event: Seq): boolean {
 export const NO_VALUE = "no_value";
 /**
  * A value as the same-value judgement compares it: what is read. An empty value reads as no
- * contribution does, so the two are the same (10-types-and-units «清空字段», the same-value table
+ * contribution does, so the two are the same (10-types-and-units «Clearing a field», the same-value table
  * "empty and empty are the same").
  */
 export const valueToken = (v: FieldValue): string => (v === null ? "none" : `v:${valueText(v)}`);
@@ -159,7 +159,7 @@ function itemsOf(records: readonly OpRecord[]): Item[] {
         ? givenEnds(raw, r.now)
         : [];
     // An interval block not there to read (`validGone`): its writing is unknown, judged as an
-    // explicit interval (09-references «冲突判据»): no default end.
+    // explicit interval (09-references «Conflict criteria»): no default end.
     const gone =
       (proposal?.kind === "write" || proposal?.kind === "revoke") && proposal.validGone === true;
     const nextChange =
@@ -189,7 +189,7 @@ function itemsOf(records: readonly OpRecord[]): Item[] {
   return out;
 }
 
-/** "Registered as reverted by operation `op` on `valid`" (03-deletion «回掉的权威定义» step 5). */
+/** "Registered as reverted by operation `op` on `valid`" (03-deletion «The authoritative definition of reverting» step 5). */
 export interface Registration {
   readonly op: OpNumber;
   readonly index: number;
@@ -314,8 +314,8 @@ export class RowState {
 
   sees(x: Item, at: Limit): boolean {
     if (x.op <= at.upTo) return true;
-    // A schema switch's constant is no change: a fill does not change `ver` (01-objects «编码»;
-    // 09-references-conflict-sync «②»; 07-schema-evolution «确定性转换怎么重放»). Read in the
+    // A schema switch's constant is no change: a fill does not change `ver` (01-objects «Encoding»;
+    // 09-references-conflict-sync «②»; 07-schema-evolution «How deterministic conversions are replayed»). Read in the
     // current shape, the row at any version seen, a merge base before the switch included, has it.
     if (x.schemaConst !== undefined) return true;
     return at.request !== undefined && x.op === at.request.op && x.index < at.request.below;
@@ -348,7 +348,7 @@ export class RowState {
   /** The last item in effect on a piece among the field's value items and the revokes. */
   private best(f: FieldId, seg: Interval, at: Limit): Item | undefined {
     // Write-backs that only register (`uncovered`) give nothing and cover nothing; restores only
-    // cancel revokes, which the same revert registers (03-deletion «回掉的权威定义» step 6).
+    // cancel revokes, which the same revert registers (03-deletion «The authoritative definition of reverting» step 6).
     let best: Item | undefined;
     for (const x of this.items) {
       if (x.status !== "applied" || !this.sees(x, at) || !within(seg, x.valid)) continue;
@@ -364,7 +364,7 @@ export class RowState {
 
   /**
    * A field on a piece: the last item in effect covering it among the field's value items and the
-   * revokes (03-deletion «重放规则», the value of a field).
+   * revokes (03-deletion «Replay rules», the value of a field).
    */
   fieldState(f: FieldId, seg: Interval, at: Limit): FieldState {
     const best = this.best(f, seg, at);
@@ -401,7 +401,7 @@ export class RowState {
     return canonical(this.registrations(x, at).flatMap((r) => r.valid));
   }
 
-  /** State tables: a point has a value when every required field has one (05-time «无值区间»). */
+  /** State tables: a point has a value when every required field has one (05-time «Intervals without a value»). */
   hasValue(seg: Interval, at: Limit): boolean {
     const req = this.table.valued;
     // A schema switch's constant gives its stretch a value whether or not the entity had one
@@ -436,7 +436,7 @@ export class RowState {
   /**
    * A field's value as the judgements compare it, which is also its result as a reader sees it
    * (the impact compares these, judge/result.ts). State tables: the value, or "no value" wherever
-   * the entity has none, whether a revoke or a gap leaves it so (05-time «状态类表上的撤销»: a
+   * the entity has none, whether a revoke or a gap leaves it so (05-time «Revoking on state tables»: a
    * revoke is a write of "no value here", with no revoked state of its own; reads give the two the
    * same), so a revoke on a state table is never a result of its own. Event and timeless tables:
    * the value, or "hole" where the row is revoked, a state of the row.
@@ -445,12 +445,12 @@ export class RowState {
     if (this.isState && !this.hasValue(seg, at)) return NO_VALUE;
     const s = this.fieldState(f, seg, at);
     // Where the entity has a value, a field the filling writes did not give is empty, not a hole
-    // (05-time «无值区间»: "An optional field that is not carried is empty").
+    // (05-time «Intervals without a value»: "An optional field that is not carried is empty").
     if (this.isState && s.kind === "hole") return "none";
     return s.kind === "value" ? valueToken(s.value) : s.kind;
   }
 
-  /** Value change points of a field, value ↔ no value included (05-time «状态类表的状态»). */
+  /** Value change points of a field, value ↔ no value included (05-time «State of a state table»). */
   changePoints(f: FieldId, at: Limit): BizPoint[] {
     const segs = this.pieces();
     const out: BizPoint[] = [];
@@ -463,7 +463,7 @@ export class RowState {
   }
 
   /**
-   * The change points high impact ① protects (05-time «高影响写入»): a value ↔ no value boundary
+   * The change points high impact ① protects (05-time «High-impact writes»): a value ↔ no value boundary
    * counts only on the fields that define "has a value" (the required ones; every field when none
    * is required); other fields are compared only between points where the entity has a value.
    */
@@ -484,7 +484,7 @@ export class RowState {
 
   /**
    * Corroboration endpoints of a field that still count: not covered over by a later item in
-   * effect on the field or a revoke (05-time «用同样的值写»).
+   * effect on the field or a revoke (05-time «Writing with the same value»).
    */
   corroborationEnds(f: FieldId, at: Limit): BizPoint[] {
     const out: BizPoint[] = [];
@@ -509,7 +509,7 @@ export class RowState {
     return out;
   }
 
-  /** Blocking points of a field, or of any field (05-time «状态类表的状态»). */
+  /** Blocking points of a field, or of any field (05-time «State of a state table»). */
   blockingPoints(f: FieldId | "any", at: Limit): BizPoint[] {
     const fs = f === "any" ? this.table.fields : [f];
     const ps = new Set<BizPoint>();
@@ -521,7 +521,7 @@ export class RowState {
   }
 
   /**
-   * The contributions giving a blocking point (05-time «给出挡点的贡献»): every item in effect up
+   * The contributions giving a blocking point (05-time «Contributions that give a stop point»): every item in effect up
    * to `at` on the field (any field for "any") or on existence whose interval has the point as an
    * end, both sides, covered or not.
    */
@@ -560,7 +560,7 @@ export class RowState {
 
   /**
    * Whether the entity still changes at `p` on the fields that define "has a value" (05-time
-   * «高影响写入»): some one of them differs across it, "no value" a value of its own. A value ↔ no
+   * «High-impact writes»): some one of them differs across it, "no value" a value of its own. A value ↔ no
    * value boundary is a change of all of them together: it is gone only when none differs.
    */
   definingChangeAt(p: BizPoint, at: Limit): boolean {
@@ -576,7 +576,7 @@ export class RowState {
 
   /**
    * Of `before`, the change points of `f` this state had as of `at` (`impactPoints`), those that
-   * are no longer change points in `after` as of `afterAt` (high impact ①, 05-time «高影响写入»):
+   * are no longer change points in `after` as of `afterAt` (high impact ①, 05-time «High-impact writes»):
    * a value ↔ no value boundary of a field defining "has a value" is gone only when no such field
    * differs across it any more; any other change point is the field's own.
    */
@@ -635,7 +635,7 @@ export class RowState {
 
   /**
    * Event and timeless tables: a restore in effect, not registered as reverted, after revoke `r`
-   * covers the piece, so `r` no longer counts (03-deletion «重放规则», the value of a field). Any
+   * covers the piece, so `r` no longer counts (03-deletion «Replay rules», the value of a field). Any
    * restore does: a take_candidate's, which registers no revoke, or a revert's over a revoke the
    * revert did not register. State tables: never (a take there writes no restore).
    */
@@ -674,7 +674,7 @@ export class RowState {
   /**
    * Whether a conflict resolution closed the candidate of write `event` on `target`: one the
    * resolution recorded among the candidates it decided (`decided`, by (event, target)), as
-   * recorded (03-deletion deviation one; 01-objects «处理之后事项不重开»), whichever unit the
+   * recorded (03-deletion deviation one; 01-objects «An item is not reopened after handling»), whichever unit the
    * candidate meets in a replay. A record without `decided`: by its unit and candidates.
    */
   closedCandidate(event: Seq, target: Target): boolean {

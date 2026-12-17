@@ -2,7 +2,7 @@
 // names, all without ASCII case; aliases are not names and take no part. Unknown names come with the
 // nearest names (04-contract-types §9 `unknown_table` / `unknown_field`: at most 3, those with an
 // alias equal to the name after folding first, then by edit distance after folding, then by name in
-// C order). The folding is `keymatch@1`'s (04-contract §11; 10-types-and-units «相近的键»).
+// C order). The folding is `keymatch@1`'s (04-contract §11; 10-types-and-units «Similar keys»).
 
 // ASCII case folding: names are unique without ASCII case (04-contract §1).
 import { fold } from "../fold.ts";

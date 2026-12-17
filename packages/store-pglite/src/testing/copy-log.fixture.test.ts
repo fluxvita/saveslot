@@ -2,7 +2,7 @@
 // from, row for row, whatever number of rows each INSERT takes, and no INSERT binds more than its
 // limit of parameters. On a log apply wrote (replayed, it gives the tables of the store copied) and
 // on rows written by hand (every nullable column empty and not, text needing quotes, seqs past
-// 2^31, more rows than one INSERT takes). On either backend (02-architecture §11 «测试矩阵»).
+// 2^31, more rows than one INSERT takes). On either backend (02-architecture §11 «The test matrix»).
 
 import {
   appendOperation,

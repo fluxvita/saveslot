@@ -1,7 +1,7 @@
-// Naming a row read as of a moment (08 «状态机 · 已退役»: by the compiled definition of the version
+// Naming a row read as of a moment (08 «State machine · Retired»: by the compiled definition of the version
 // in effect then), on the definitions directly. What a version switches to on the same physical
 // table (names, texts) is named as then; so is a version answered by another physical table (a field
-// added or dropped, 07 «改动分类与迁移手段»), whose physical table, retired since, answers.
+// added or dropped, 07 «Kinds of change and means of migration»), whose physical table, retired since, answers.
 
 import type {
   CompiledBaseTable,
@@ -110,7 +110,7 @@ describe("a row read as of a version is named as that version defines it", () =>
       ],
     });
     // Another physical table then (rebuilt since, or restructured while never written): read and
-    // named as that version has it, from its physical table (05-time «返回契约»).
+    // named as that version has it, from its physical table (05-time «The return contract»).
     expect(namedAsOf(schema(1, "ledger", rebuilt), { slot: "books", table: now })).toEqual({
       slot: "ledger",
       table: rebuilt,

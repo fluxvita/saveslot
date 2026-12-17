@@ -307,7 +307,7 @@ describe("the service process", () => {
 
 describe("the service in process", () => {
   it("rolls back an import found in progress whose event is not in the log, then serves", async () => {
-    // 02-architecture §8 «重入»: the marker without the import's event in the log is an import
+    // 02-architecture §8 «Re-entry»: the marker without the import's event in the log is an import
     // stopped before its swap; the staging storage goes and the marker is cleared.
     const h = home();
     writeFileSync(

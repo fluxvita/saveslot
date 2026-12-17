@@ -1,5 +1,5 @@
-// The segments of a state table as a reader sees them (03-data-model/11-restricted-sql.md «时间»
-// «SQL 看到的段»; 05-time «状态类表的状态»): the physical table is cut wherever a write cut it, and
+// The segments of a state table as a reader sees them (03-data-model/11-restricted-sql.md «Time»
+// «Segments as SQL sees them»; 05-time «State of a state table»): the physical table is cut wherever a write cut it, and
 // two adjacent segments of one entity that hold the same values are one segment to every reader.
 // This is the one place that says so in SQL: `sql` reads a state table through it, and the profile
 // of a table in `catalog` counts and bounds its rows through it, so the two cannot disagree about

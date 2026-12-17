@@ -1,4 +1,4 @@
-// The per-tenant request limit (docs/zh-CN/spec/02-architecture.md §5 «限流与配额», §9): a token
+// The per-tenant request limit (docs/zh-CN/spec/02-architecture.md §5 «Rate limiting and quotas», §9): a token
 // bucket for each tenant, refilled at a number of requests a minute up to a burst. The values are
 // the server's configuration (06-cli §4.1), read where the rest of it is; with none, there is no
 // limiter. One process serves a deployment (v1), so the buckets are this process's memory; a

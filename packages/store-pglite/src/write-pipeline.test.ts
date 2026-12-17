@@ -1,5 +1,5 @@
-// The write pipeline on PGlite, case by case (04-write-and-read «写入请求», «幂等», «判定顺序»,
-// «一次写入的事件构成»; 04-contract-types §5.1, §9; 04-contract §2): the main path of each kind of
+// The write pipeline on PGlite, case by case (04-write-and-read «The write request», «Idempotency», «The order of judgement»,
+// «The events that make up one write»; 04-contract-types §5.1, §9; 04-contract §2): the main path of each kind of
 // op, the `ver` and `sv` taken from the caller's own writes, the idempotent replay, and each
 // refusal. Receipts and event blocks are compared whole: a part-match would let extra keys or
 // values through. The judged scenarios through the pipeline are write-pipeline.prop.test.ts.
@@ -1581,7 +1581,7 @@ describe("ver: the version a receipt gives is one a later write may bring back (
       // ① The undo's receipt gives its own operation as the version.
       expect(verAt(u)).toBe(`v${u.seq}.0`);
       // ② It closes the fill's cells and opens one: the field defining "has a value" (b, required)
-      // gets a cell without a value where the entity has none (02-architecture §8 «版本表»).
+      // gets a cell without a value where the entity has none (02-architecture §8 «version table»).
       expect(await cellsOf(u.seq)).toEqual({
         opened: [{ field_id: "f2", f: "2026-11-01", t: "2026-11-03" }],
         closed: [
@@ -1608,7 +1608,7 @@ describe("ver: the version a receipt gives is one a later write may bring back (
   );
 });
 
-describe("ver: a new version when a cell changes, its value or where it comes from (04-contract §2 `ver`; 02-architecture §8 «版本表»)", () => {
+describe("ver: a new version when a cell changes, its value or where it comes from (04-contract §2 `ver`; 02-architecture §8 «version table»)", () => {
   // Each step below takes effect where what is shown is already what it writes. Whether it gives a
   // new version depends only on the version table: a revoke inside a span already revoked gives
   // the existence cells there a new source (this revoke); a restore on a table without time adds

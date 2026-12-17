@@ -1,10 +1,10 @@
-// The log's own tables in the step from format 5 to 6 (02-architecture §8 «格式版本、导出、导入与恢复»
-// «5 → 6 这一步里日志的表», «对升级机制的要求»; docs/zh-CN/process/decisions/
+// The log's own tables in the step from format 5 to 6 (02-architecture §8 «Format versions, export, import and restore»
+// «The log's tables in the 5 → 6 step», «Requirements for the upgrade mechanism»; docs/zh-CN/process/decisions/
 // log-tables-in-an-upgrade.md §1, §2, §5): `events` and `content` are copied into `log_events` and
 // `log_content`, whose hash and checksum are 32 bytes beside a nullable column for any other text,
 // and the step proves, in its own transaction, that nothing the log says changed. The old tables
 // are dropped at the end of the step, in both modes (0.4.0 stops every process to upgrade,
-// §8 «升级机制» «步骤只做加法»).
+// §8 «The upgrade mechanism» «Steps only add»).
 //
 // Everything this step reads and writes the log with is its own and frozen here, not the kernel's
 // normal path (decision §2.2): the format 5 readers of the old tables, the format 6 DDL and readers
@@ -35,7 +35,7 @@ import {
 import { UpgradeStepError, type UpgradeTx } from "../store/upgrade.ts";
 
 /**
- * What the proof found different (02-architecture §8 «失败»): an event's header bytes or its row
+ * What the proof found different (02-architecture §8 «Failure»): an event's header bytes or its row
  * (`header`), its stored hash (`header_hash`), an index column (`index_columns`), a block there on
  * one side only (`block_presence`), a block's state, tombstone or key (`block_state`), its value
  * (`value`), its checksum (`checksum`), the two `verify` results (`verify`), a block a pending

@@ -1,5 +1,5 @@
 // The local service while the store's storage format is upgraded at its start (02-architecture §8
-// «格式版本、导出、导入与恢复»; 06-cli §6.2): `/health` says `starting` with the upgrade and its
+// «Format versions, export, import and restore»; 06-cli §6.2): `/health` says `starting` with the upgrade and its
 // step, the log has each step, a failed upgrade is `upgrade_failed` with its step (kept for
 // `status`), `start` waits on while it runs and says each step, and exits 5 when it failed.
 

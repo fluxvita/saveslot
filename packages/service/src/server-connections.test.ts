@@ -199,7 +199,7 @@ describe("revoking a connection in the server mode", () => {
     });
     expect(revoked).toMatchObject({ id: connection.id, state: "revoked" });
     expect(await registered(connection.id)).toBe("revoked");
-    // The control plane's own anchor store has the connection state (03-deletion «连接状态»), and
+    // The control plane's own anchor store has the connection state (03-deletion «Connection state»), and
     // the high water mark is at the revocation's seq: a backup older than it is refused on opening.
     const anchor = await control.anchors.read(TENANT);
     expect(anchor.principals.find((e) => e.principal === connection.id)).toMatchObject({

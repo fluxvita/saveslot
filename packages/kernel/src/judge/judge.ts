@@ -4,7 +4,7 @@
 //
 // `write` reads the records of the row and judges only the new operation: old writes keep the
 // judgement the log recorded, under the ruleset version each recorded (04-write-and-read
-// «规则版本与策略版本»). Re-judging from the raw parameters is what a privacy deletion's replay does,
+// «Rule version and policy version»). Re-judging from the raw parameters is what a privacy deletion's replay does,
 // later.
 
 import type { FieldId, Seq } from "@fluxvita/saveslot-contract-core";
@@ -55,7 +55,7 @@ function decidedOf(state: RowState, unit: Unit, candidates: readonly Seq[]): Dec
   return [...seen.values()].sort((a, b) => a.event - b.event || a.target.localeCompare(b.target));
 }
 
-/** The ruleset versions this `judge` judges by (02-architecture §3 «判定的版本»). */
+/** The ruleset versions this `judge` judges by (02-architecture §3 «Versions of judgement»). */
 export const JUDGE_RULESET_VERSIONS: ReadonlySet<number> = new Set([1]);
 
 function checkVersion(v: number): void {
@@ -195,7 +195,7 @@ export function judgeOp(
     };
   } else if (input.kind === "confirm" && awaitingUndo(state, input.target) !== undefined) {
     // Confirming an awaiting undo: the record is listed again as of the confirmation, written by
-    // the confirmation (04-write-and-read «撤回某次写入（undo）»; 03-deletion «回掉的权威定义»
+    // the confirmation (04-write-and-read «Undoing a write (undo)»; 03-deletion «The authoritative definition of reverting»
     // step 4; 09 §5.8).
     const u = awaitingUndo(state, input.target) as RevertRecord;
     const before = u.revert.before as number;
@@ -291,7 +291,7 @@ function awaitingOf(state: RowState, input: ConfirmInput | RejectInput) {
   return xs;
 }
 
-/** Executes the proposal as recorded in the pending item (05-time «高影响写入»). */
+/** Executes the proposal as recorded in the pending item (05-time «High-impact writes»). */
 function confirm(
   state: RowState,
   input: ConfirmInput,
@@ -327,7 +327,7 @@ export function openCandidates(state: RowState, unit: Unit, candidates: readonly
   }
 }
 
-/** The first write giving every required field in effect (03-deletion «首次创建标记»). */
+/** The first write giving every required field in effect (03-deletion «First-creation mark»). */
 function isFirstCreation(before: RowState, record: WriteRecord): boolean {
   const after = new RowState(before.table, [...before.records, record]);
   const earlier = before.records.some(

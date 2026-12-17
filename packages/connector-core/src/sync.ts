@@ -2,7 +2,7 @@
 // its target table in the service, by source key, through the subscription's own connection.
 // A record deleted at the source revokes its row at the version the last sync wrote, or, when
 // someone other than a sync changed the row, at the version before that change: a row the user
-// changed becomes an item for the user rather than disappearing (03-data-model «按来源键写入»).
+// changed becomes an item for the user rather than disappearing (03-data-model «Writing by external key»).
 // A record deleted and made again before a sync revokes the deleted one's row. The position moves
 // on only after the service took a batch; a batch sent again carries the same idempotency key and
 // is applied once.
@@ -406,7 +406,7 @@ async function revokeVersion(
   if (first === -1) return m.ver;
   // The version before it; the row's first one when someone else made the row.
   const before = versions[first + 1] ?? versions[first];
-  // `ver` is `v<operation>.<restores>` (04-contract-types «1.2 序号与版本令牌»); an older one is the same row's.
+  // `ver` is `v<operation>.<restores>` (04-contract-types «Sequence numbers and version tokens»); an older one is the same row's.
   const restores = /^v\d+\.(\d+)$/.exec(String(current ?? m.ver))?.[1] ?? "0";
   return `v${before?.seq}.${restores}`;
 }

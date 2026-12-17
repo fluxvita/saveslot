@@ -1,5 +1,5 @@
-// High impact ② through the write path (05-time «高影响写入» ②; 03-data-model/04-write-and-read
-// «引用字段»: «高影响 ② 怎么数"仍被引用"»; 09 §5.8 `referencing_row`): revoking a row still referred to
+// High impact ② through the write path (05-time «High-impact writes» ②; 03-data-model/04-write-and-read
+// «Reference fields»: «How high-impact (2) counts "still referenced"»; 09 §5.8 `referencing_row`): revoking a row still referred to
 // by another row awaits confirmation; who refers to it is counted with the ops of the request
 // before it, over every stretch of a state table's time; when its referrers change, the item's
 // impact follows, down to none, and confirming revokes as recorded.

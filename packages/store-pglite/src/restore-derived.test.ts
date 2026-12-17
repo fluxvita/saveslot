@@ -1,5 +1,5 @@
 // A restore that carries out again a deletion on a table a derived rule reads (02-architecture §8;
-// 03-deletion «恢复时不在日志里»): the deletion's derived writes evaluate the rule, so the restore
+// 03-deletion «Absent at restore»): the deletion's derived writes evaluate the rule, so the restore
 // must have the restricted SQL parser loaded, as a host's restore runs in a process that has not
 // opened the tenant to serve. Each step runs in a process of its own
 // (testing/restore-derived.fixture.ts): this test file's module graph may have loaded the parser.

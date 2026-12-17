@@ -1,5 +1,5 @@
-// The detection of premises (docs/zh-CN/spec/03-data-model/02-integrity-and-records.md «写入的前提»
-// «检测»; 09-event-format §5.10 `premise.changed`): once an operation's base and item events are
+// The detection of premises (docs/zh-CN/spec/03-data-model/02-integrity-and-records.md «The premises of a write»
+// «Detection»; 09-event-format §5.10 `premise.changed`): once an operation's base and item events are
 // applied, the targets it changed are read from the version table before and after it, and each
 // declaration in force on them changes state by the criterion:
 //
@@ -149,7 +149,7 @@ export async function detectPremises(
     const t = tableOf(table);
     if (t === undefined) continue;
     // A declaration of this operation on a row it creates (`same_request`: its seen version is
-    // this operation, 08 «as 与临时名») sees the request's end: what the request did to its target,
+    // this operation, 08 «as and temporary names») sees the request's end: what the request did to its target,
     // creating it included, is no change of it. One on a row read before (explicit, fallback) sees
     // that version, and a later op of the request changing it is a change, as before.
     const decls = (declared.get(id) ?? []).filter((d) => !(d.op === op && d.seen_op === op));

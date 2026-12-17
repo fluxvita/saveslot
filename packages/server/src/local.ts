@@ -31,20 +31,20 @@ export interface HealthBody {
    */
   readonly low_memory?: boolean;
   /**
-   * The test clock (02-architecture §11 «评测对实现的要求»), only when the service was started with
+   * The test clock (02-architecture §11 «What the evals require of the implementation»), only when the service was started with
    * one: its current moment and the moment it started at. Never present in normal operation.
    */
   readonly eval_clock?: { readonly now: string; readonly started_at: string };
   /**
    * The upgrade of the store's storage format at the start (02-architecture §8
-   * «格式版本、导出、导入与恢复»): while it runs (`starting`), and when it failed (`failed`,
+   * «Format versions, export, import and restore»): while it runs (`starting`), and when it failed (`failed`,
    * `upgrade_failed`). The formats it goes from and to, and the step it is on or failed at, as
    * `5->6` (none yet before the first). No paths, no user data.
    */
   readonly upgrade?: { readonly from: number; readonly to: number; readonly step?: string };
   /**
    * The last residue clean-up of the home's tenant not done, while it is so (02-architecture §7
-   * «物理删除按时执行»): from which tombstone, why, when, when it is tried again (none for a missing
+   * «Physical erasure on time»): from which tombstone, why, when, when it is tried again (none for a missing
    * grant); what held a wait (each holder's kind, database, pid, name and since, as the server
    * showed it), the step whose lock wait ran out, or what is missing. Given by the local service; no
    * paths, no user data.

@@ -1,5 +1,5 @@
 // Import into an empty tenant against the reference evaluator (02-architecture §8 «格式版本、导出、
-// 导入与恢复» steps ① and ②, §11 «测试矩阵»; 03-data-model/03-deletion.md: replay compared with
+// 导入与恢复» steps ① and ②, §11 «The test matrix»; 03-data-model/03-deletion.md: replay compared with
 // the reference evaluator). A judged scenario is written into a stored log, the log written out as
 // an export file (09-event-format §8), and the file imported into an empty storage. Then:
 //   ① the staging storage's log is the source's, byte for byte (headers, hashes, index columns,

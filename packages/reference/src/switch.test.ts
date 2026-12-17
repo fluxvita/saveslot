@@ -1,4 +1,4 @@
-// A schema switch in the reference evaluator, one case for each rule of 07 «确定性转换怎么重放»
+// A schema switch in the reference evaluator, one case for each rule of 07 «How deterministic conversions are replayed»
 // (03-data-model/07-schema-evolution.md; 09-event-format.md §5.5). Fictional data.
 
 import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";

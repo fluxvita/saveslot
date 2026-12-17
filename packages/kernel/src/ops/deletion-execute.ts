@@ -1,5 +1,5 @@
 // Carrying out a privacy deletion: its tombstone (docs/zh-CN/spec/09-event-format.md §5.9
-// «`deletion.executed`（墓碑）», §3.2 «删除一个块»; 03-data-model/03-deletion.md «删除之后», «删除登记»).
+// «deletion.executed (tombstone)», §3.2 «Deleting a block»; 03-data-model/03-deletion.md «After deletion», «deletion register»).
 //
 // The tombstone lists the blocks the deletion's confirmation listed, less those an earlier
 // tombstone cleared already (§5.9: "块已被更早的墓碑清空的跳过，不重复列"); `apply` clears them and
@@ -98,7 +98,7 @@ async function pendingRow(
     [id],
   );
   const row = d.rows[0];
-  // A whole slot's deletion: its tombstone has another form (09-event-format «整个 slot 的删除»:
+  // A whole slot's deletion: its tombstone has another form (09-event-format «Deleting a whole slot»:
   // `upto`, `max_ids`, the deletions it closes), not written here in this version.
   if (row?.kind === "slot") {
     throw new WriteError(

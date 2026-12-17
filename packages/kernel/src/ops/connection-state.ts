@@ -144,7 +144,7 @@ async function existingSlots(tx: ReadTx, ids: readonly string[]): Promise<string
 
 /**
  * The anchor's entries normal running cannot have left against the restored log (03-deletion
- * «连接状态», the table there: disabled in the anchor, active in the log): the restore flow
+ * «Connection state», the table there: disabled in the anchor, active in the log): the restore flow
  * refuses on them before it begins, changing nothing (`ConnectionStateError`).
  */
 export async function impossibleConnections(
@@ -162,7 +162,7 @@ export async function impossibleConnections(
 
 /**
  * The restore flow's step after `tenant.restored`: each anchor entry against the restored log, by
- * 03-deletion «连接状态» (the table there), the events wanted appended in this transaction. A
+ * 03-deletion «Connection state» (the table there), the events wanted appended in this transaction. A
  * re-entry after they committed finds nothing to append. An entry normal running cannot have left
  * is refused before the flow begins (`impossibleConnections`); none is acted on here.
  */

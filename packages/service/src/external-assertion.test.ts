@@ -196,7 +196,7 @@ const logout = (
   header: Record<string, unknown> = LOGOUT_HEADER,
 ) => signAssertion(header, edit(goodLogoutClaims(NOW, { sid: "sess_1" })));
 
-// A logout token (02-architecture §12 «退出令牌»): the checks it shares with an assertion, then its
+// A logout token (02-architecture §12 «The logout token»): the checks it shares with an assertion, then its
 // own: `typ`, `events`, `sub` required, `sid` optional, no `nonce` or `purpose`.
 describe("a logout token", () => {
   it("is taken with its account, session, jti, iat and expiry; without a session, for the account", () => {
@@ -295,7 +295,7 @@ const client = (
   header: Record<string, unknown> = GOOD_HEADER,
 ) => signAssertion(header, edit(goodClientClaims(NOW, "st")));
 
-// A client token (02-architecture §12 «客户端令牌»): the checks it shares with an assertion, then
+// A client token (02-architecture §12 «The client token»): the checks it shares with an assertion, then
 // purpose `client`, the state as `nonce`, a `jti`; no account read.
 describe("a client token", () => {
   it("is taken with its state, jti and expiry, naming no account", () => {

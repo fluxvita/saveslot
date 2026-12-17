@@ -1,4 +1,4 @@
-// Writes while a migration runs (08-schema-migration.md «状态机»; 07-schema-evolution.md «原则» 4;
+// Writes while a migration runs (08-schema-migration.md «State machine»; 07-schema-evolution.md «Principles» 4;
 // 04-contract §2): the version migrated from is still the current one, so a write at it, or at an
 // earlier version with nothing incompatible since, is taken as before; the version migrated to is
 // no version yet, and a write at it is refused as any version not in effect. The migration is begun

@@ -1,4 +1,4 @@
-// A row's `ver` when none of its cells gives a version (01-objects «版本标记 `ver`»: a deletion
+// A row's `ver` when none of its cells gives a version (01-objects «The version mark ver»: a deletion
 // confirmation or cancellation whose results change a row is one of its versions, whether or not it
 // opened or closed a cell). Every path that gives many rows' `ver` at once gives the same as the
 // single-row paths and `last_ver`: the later of the cells' versions and the row's deletion

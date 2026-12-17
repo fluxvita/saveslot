@@ -1,4 +1,4 @@
-// The deletions that fall due, reached by two server processes at once (02-architecture «后台任务»;
+// The deletions that fall due, reached by two server processes at once (02-architecture «Background tasks»;
 // §7: several processes may have a tenant open, their writes serialized by its advisory lock): each
 // deletion is checked again under that lock, so it is carried out once. On PostgreSQL only: PGlite
 // gives one store a database. Fictional names.

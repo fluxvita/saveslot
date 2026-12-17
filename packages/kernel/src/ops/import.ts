@@ -1,12 +1,12 @@
 // Import into an empty tenant, the steps into the staging storage (docs/zh-CN/spec/02-architecture.md
-// §8 «格式版本、导出、导入与恢复»; 04-contract.md §17 `import`; 09-event-format §8):
+// §8 «Format versions, export, import and restore»; 04-contract.md §17 `import`; 09-event-format §8):
 //
 //   ① the file is checked as it is read (`ExportFileReader`: the checks of `log.verify`);
 //   ② each event is appended as it is to a staging storage the host opened for this import; once
 //      the whole file is read, the events are given to `apply` in order, their blocks in the three
 //      states. Apply waits for the end of the file because the slots deleted whole (§8
 //      `slot_deletions`, the union over the segments) must be known before any event is applied:
-//      their events are not applied but their tombstones (§5.9 «整个 slot 的删除»), and a later
+//      their events are not applied but their tombstones (§5.9 «Deleting a whole slot»), and a later
 //      segment's manifest may name a slot an earlier segment wrote. The staging storage is the
 //      staged input; the events are read back from it to apply them.
 //

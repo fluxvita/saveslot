@@ -1,4 +1,4 @@
-// A surface's call, made into a kernel call (docs/zh-CN/spec/02-architecture.md §5 «权限», «句柄»;
+// A surface's call, made into a kernel call (docs/zh-CN/spec/02-architecture.md §5 «Permissions», «Handles»;
 // 04-contract.md §12–§15; 05-surfaces.md §13): the authenticated principal, the operation, the
 // request body and the surface's own fields (HTTP: `X-Task-Id`, `Idempotency-Key`).
 //

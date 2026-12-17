@@ -1,6 +1,6 @@
-// The write side after deletions are carried out, over random histories (01-objects «版本标记 `ver`»,
+// The write side after deletions are carried out, over random histories (01-objects «The version mark ver»,
 // "After a deletion is executed: a `ver` inside the erased stretch"; 02-integrity-and-records
-// «所见版本落在已执行的删除抹掉的段里»; 04-contract §2, the fallback). One row (an entity on a
+// «A version seen inside a stretch an executed deletion erased»; 04-contract §2, the fallback). One row (an entity on a
 // state table) gets a short random history: changes from the current `ver` or from a stale one
 // (candidates), same-value corroborations from another source, whole revokes and their undo, by two
 // writers, each step on a statement of its own. One or two steps' statements are deleted: all the
@@ -340,7 +340,7 @@ interface Done {
   /** Who wrote it. */
   readonly by: string;
   /**
-   * A `write.base` on the row that opened no cell (01-objects «版本标记 `ver`», exception one): its
+   * A `write.base` on the row that opened no cell (01-objects «The version mark ver», exception one): its
    * receipt's `ver` is not its own operation (a candidate, a corroboration, an undo that changed
    * nothing).
    */
@@ -978,7 +978,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
     const inside = inStretch(n);
     if (inside) seen.inStretch++;
     // c, outside every stretch: not a version before when the deletion was no change of the row,
-    // the row's version after (01-objects «版本标记 `ver`»: "The `ver` a read returns ... a touched
+    // the row's version after (01-objects «The version mark ver»: "The `ver` a read returns ... a touched
     // row's is at least c"). Not a `ver` the row had before.
     const cOutside = C.has(n) && !inside;
     const ctxt = { ...ctxt0, ver: v };
@@ -1039,7 +1039,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
       // the judging gives), the version limit on a version seen that a carried-out deletion
       // followed (as below), or `not_this_target` for a `ver` that is not the row's. One a receipt
       // gave for a write on the row that opened a cell or lies in a stretch, and each stretch's c,
-      // are the row's after the execution (01-objects «版本标记 `ver`»).
+      // are the row's after the execution (01-objects «The version mark ver»).
       if (gone) {
         const rowsVer =
           a.done.some((d) => d.ver === v && (!d.noCell || inside)) ||
@@ -1052,7 +1052,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
         continue;
       }
       // Exception one: an operation in the stretch that opened no cell; a deletion confirmation
-      // there listing the row (01-objects «版本标记 `ver`»: a version whatever the outcome) that
+      // there listing the row (01-objects «The version mark ver»: a version whatever the outcome) that
       // opened none (listed as sources_changed, no cell) among them.
       if (
         inside &&
@@ -1079,7 +1079,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
         seen.exceptionTwo++;
         continue;
       }
-      // 01-objects «版本标记 `ver`»: "the execution adds no `not_implemented` to it".
+      // 01-objects «The version mark ver»: "the execution adds no `not_implemented` to it".
       if (isErr(y, "not_implemented") && !isErr(x)) {
         gathered.push({
           why: "write gained not_implemented",
@@ -1097,7 +1097,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
         sample: { ...ctxt, premise: { before: p, after: q } },
       });
     } else if (p?.state === "changed" && q?.state === "current") {
-      // 02-integrity «所见版本落在已执行的删除抹掉的段里»: "none goes from "changed" to "current"".
+      // 02-integrity «A version seen inside a stretch an executed deletion erased»: "none goes from "changed" to "current"".
       gathered.push({
         why: "premise changed to current",
         sample: { ...ctxt, premise: { before: p, after: q } },
@@ -1109,7 +1109,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
         !isErr(q, "not_this_target");
       let ok: boolean;
       if (inside) {
-        // 02-integrity «所见版本落在已执行的删除抹掉的段里»: more conservative, never less.
+        // 02-integrity «A version seen inside a stretch an executed deletion erased»: more conservative, never less.
         ok =
           (p?.state === "current" && q?.state === "changed") ||
           (p?.state === "changed" && q?.state === "changed") ||
@@ -1162,7 +1162,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
       seen.fallbackConfirmerMissedMore++;
       continue;
     }
-    // Exception two (01-objects «版本标记 `ver`»), for the version the fallback takes (the
+    // Exception two (01-objects «The version mark ver»), for the version the fallback takes (the
     // writer's own last write): only writes in the stretches that opened no cell after it.
     const own = Math.max(...a.done.filter((d) => d.by === actor).map((d) => d.seq), 0);
     const later = a.done.filter((d) => d.seq > own);
@@ -1193,7 +1193,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
       before: fbBefore.fromRead,
       after: fbAfter.fromRead,
     });
-  // The `ver` a read gives now (01-objects «版本标记 `ver`»: a deletion that changed the row is one
+  // The `ver` a read gives now (01-objects «The version mark ver»: a deletion that changed the row is one
   // of its versions, cell or not): the same without and with the execution, and replayed; but
   // that "The `ver` a read returns is still taken from the cells of the version table: a touched
   // row's is at least c after the execution", so a deletion that was no change of the row (not its
@@ -1382,7 +1382,7 @@ describe("a counterexample, as a fixed case", () => {
       // deletes step 1's words (c1), D2 step 2's (c2): the stretches [step 1, c1) and [step 2, c2)
       // overlap, c1 inside the second. Both deletions carried out. c1 and c2 are versions of the
       // entity before the execution and after it, the same answer; the other row's write, inside
-      // both stretches, is no version of it before or after (01-objects «版本标记 `ver`»).
+      // both stretches, is no version of it before or after (01-objects «The version mark ver»).
       const steps: Step[] = [
         { k: "update", field: 0, stale: null, by: 0 },
         { k: "update", field: 1, stale: null, by: 0 },
@@ -1464,7 +1464,7 @@ describe("a counterexample, as a fixed case", () => {
       // the stale update fails. Step 0's words deleted (c = 16): no write creates the entity any
       // longer, and the revoke remains. Before the execution, every cell closes at 16, a version of
       // the entity. After it, the stretch [10, 16) erases them all, and none opens at 16; 16 is still
-      // a version (01-objects «版本标记 `ver`»: a `ver` that was a version before the execution gets
+      // a version (01-objects «The version mark ver»: a `ver` that was a version before the execution gets
       // the same answer after it; a touched row's is at least c).
       const steps: Step[] = [
         { k: "revoke", by: 0 },
@@ -1493,7 +1493,7 @@ describe("a counterexample, as a fixed case", () => {
       // #10 a lunch, 12 at home (step 0); a whole revoke; the amount v2 from the revoke's version; the
       // amount corroborated. Step 0's words deleted: no write creates the row any longer, and the
       // revoke, the update and the corroboration remain. A write at #10's version to the amount is
-      // judged as usual, the deletion pending as carried out (03-deletion «撤回与宽限期»: `not_found`
+      // judged as usual, the deletion pending as carried out (03-deletion «Cancelling a deletion and the grace period»: `not_found`
       // only where no item remains, or where the row exists without the pending deletions).
       const steps: Step[] = [
         { k: "revoke", by: 0 },
@@ -1532,7 +1532,7 @@ describe("a counterexample, as a fixed case", () => {
       const before = await run(false);
       const after = await run(true);
       expect(before).toEqual({ premise: { state: "current" }, c: 16 });
-      // 02-integrity «所见版本落在已执行的删除抹掉的段里»: current before may stay current or become
+      // 02-integrity «A version seen inside a stretch an executed deletion erased»: current before may stay current or become
       // changed; it is an answer either way.
       expect(["current", "changed"]).toContain(after.premise.state);
     },
@@ -1558,8 +1558,8 @@ describe("a counterexample, as a fixed case", () => {
       };
       const before = await run(false);
       const after = await run(true);
-      // 02-integrity «前提的校验»: the version seen is the revoke itself, "nothing has changed
-      // since"; 01-objects «版本标记 `ver`»: a deletion listing a row revoked before and after it
+      // 02-integrity «The validation of premises»: the version seen is the revoke itself, "nothing has changed
+      // since"; 01-objects «The version mark ver»: a deletion listing a row revoked before and after it
       // only as `sources_changed` is not a change of it, even though the values left differ.
       expect(before).toEqual({ premise: { state: "current" }, c: 19 });
       expect(after).toEqual(before);
@@ -1595,10 +1595,10 @@ describe("a counterexample, as a fixed case", () => {
       const without = await none();
       const before = await run(false);
       const after = await run(true);
-      // 02-integrity «`ver` 已过期时不拒绝»: revoked, live, revoked again with the values the same is a
+      // 02-integrity «A ver that has expired is not rejected»: revoked, live, revoked again with the values the same is a
       // value that changed and changed back, so current, the deletion not a change either way. After
       // the execution #16 lies in the stretch and #19, #22 changed the row after it: changed from c
-      // (02-integrity «所见版本落在已执行的删除抹掉的段里»), more conservative, never less.
+      // (02-integrity «A version seen inside a stretch an executed deletion erased»), more conservative, never less.
       const current = { state: "current", reason: undefined, since: undefined };
       expect({ without, before: before.premise, after: after.premise }).toEqual({
         without: current,
@@ -1634,9 +1634,9 @@ describe("a counterexample, as a fixed case", () => {
         premise: { state: "changed", since: 19, reason: "update" },
         c: 22,
       });
-      // 01-objects «版本标记 `ver`»: a change inside the stretch is told from the event heads; its
+      // 01-objects «The version mark ver»: a change inside the stretch is told from the event heads; its
       // values are read again at c, and the change is taken from there (02-integrity
-      // «所见版本落在已执行的删除抹掉的段里»): still changed, never current.
+      // «A version seen inside a stretch an executed deletion erased»): still changed, never current.
       expect(after).toEqual({ premise: { state: "changed", since: 22, reason: "deleted" }, c: 22 });
     },
     T,
@@ -1692,7 +1692,7 @@ describe("a counterexample, as a fixed case", () => {
       };
       const before = await run(false);
       const after = await run(true);
-      // 01-objects «版本标记 `ver`»: the confirmation (outcome resegmented, as made) is a change of the entity,
+      // 01-objects «The version mark ver»: the confirmation (outcome resegmented, as made) is a change of the entity,
       // judged by its metadata alone, the same before and after its execution; a write with #16's
       // ver missed it, though the confirmation opened no cell before: pending, it is L and the write
       // is judged; carried out, the write is refused (07-scope-v1 §3.4).
@@ -1830,7 +1830,7 @@ describe("two deletions on a row, the first only swapping a giver, inside the se
         // The row added (#10); the amount v1 (S1, #13); the amount corroborated (S2, #16). S1
         // deleted (c1: the amount still given by S2, sources_changed, a cell opened: a version),
         // then S2 (c2: the amount back, a change). Both confirmed, then both carried out: c1 lies
-        // in the second stretch. 01-objects «版本标记 `ver`»: a deletion in a stretch whose results
+        // in the second stretch. 01-objects «The version mark ver»: a deletion in a stretch whose results
         // list the row is one of its versions, whatever the outcome.
         const steps: Step[] = [
           { k: "update", field: 0, stale: null, by: 0 },
@@ -1897,7 +1897,7 @@ describe("two deletions on a row, the first only swapping a giver, inside the se
         return {
           c1: Number(ds[0].seq),
           outcomes: outcomes.map((x) => JSON.parse(x["body"] as string).outcome),
-          // A premise on the revoked row judges its ver as a write would (02-integrity «前提的校验»:
+          // A premise on the revoked row judges its ver as a write would (02-integrity «The validation of premises»:
           // a revoked target is written as usual); an update of it is refused as not found.
           premise: await premiseOn(a, `v${ds[0].seq}.0`),
           stretches: (await rows("SELECT rec_to FROM erased_stretches")).length,
@@ -1907,7 +1907,7 @@ describe("two deletions on a row, the first only swapping a giver, inside the se
       const after = await run(true);
       expect(before.outcomes[0]).toBe("sources_changed");
       expect(before.premise).toEqual({ state: "current" });
-      // 01-objects «版本标记 `ver`»: a deletion in a stretch whose results list the row is one of its
+      // 01-objects «The version mark ver»: a deletion in a stretch whose results list the row is one of its
       // versions, whatever the outcome; nothing changed the row after it.
       expect(after.stretches).toBe(2);
       expect(after.premise).toEqual(before.premise);
@@ -1954,7 +1954,7 @@ describe("exception one, a deletion: listing the row as sources_changed with no 
       const after = await run(true);
       expect(before.outcomes).toEqual(["sources_changed"]);
       expect(before.write).toEqual({ error: "invalid_argument", reason: "not_this_target" });
-      // 01-objects «版本标记 `ver`», exception one: a version of the row after the execution.
+      // 01-objects «The version mark ver», exception one: a version of the row after the execution.
       expect(after.stretches).toBe(2);
       expect(after.write.reason).not.toBe("not_this_target");
     },
@@ -1999,7 +1999,7 @@ describe("a deletion that touched a revoked row without listing it, inside a lat
       const after = await run(true);
       expect(before.listed).toBe(0);
       expect(before.write).toEqual({ error: "revoked" });
-      // 01-objects «版本标记 `ver`»: a deletion in the stretch that touched the row is one of its
+      // 01-objects «The version mark ver»: a deletion in the stretch that touched the row is one of its
       // versions.
       expect(after).toEqual(before);
     },

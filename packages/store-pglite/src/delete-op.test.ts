@@ -1,5 +1,5 @@
 // The `deletion_preview` and `delete` operations, the kernel's part (04-contract-types §4.7, §5.4;
-// 03-deletion «预览与回执要写明的内容»; 02-architecture §8 the anchor store), on logs the write path
+// 03-deletion «What the preview and the receipt must state»; 02-architecture §8 the anchor store), on logs the write path
 // makes. Fixed cases: the lunch of 09 §4.4 previewed, confirmed and read back; the order of the
 // checks at confirmation (replayed, handle_expired, preview_outdated) and what outdates a preview;
 // the registry entry as intent before the event and pending after; the shapes this version refuses.
@@ -564,7 +564,7 @@ describe("a handle a caller does not see all of: answered as one never given", (
 
 describe("a deletion previewed and confirmed", () => {
   it(
-    "the request key a confirmation records holds its task (04-contract «幂等»: caller, task, content)",
+    "the request key a confirmation records holds its task (04-contract «Idempotency»: caller, task, content)",
     async () => {
       const key = (seq: number) =>
         s.store.read(
@@ -859,7 +859,7 @@ describe("a deletion previewed and confirmed", () => {
   );
 });
 
-describe("history changes of a deletion's operation (04-contract «`changes` 的条目»)", () => {
+describe("history changes of a deletion's operation (04-contract «The entries of changes»)", () => {
   it(
     "is given the intent the deletion wrote, deletion, when it only closes cells",
     async () => {
@@ -1938,7 +1938,7 @@ describe("the shapes this version refuses, before anything is appended", () => {
         return `iv_${item.slice(3)}.${Number(r.rows[0]?.v)}.0`;
       });
       // The row is affected by the deletion still pending: no decision on the item in its grace
-      // period (03-deletion «撤回与宽限期»), named candidate or not; nothing appended.
+      // period (03-deletion «Cancelling a deletion and the grace period»), named candidate or not; nothing appended.
       for (const candidate of [before[0], before[1], undefined]) {
         const at = await tail();
         const e = await thrown(() =>
@@ -2122,7 +2122,7 @@ describe("the shapes this version refuses, before anything is appended", () => {
         ops: [{ intent: "insert", table: "ledger.spends", set: { amount: "8" } }],
       });
       // Once refused (`derived`); now confirmed, the aggregate's one partition emptied
-      // (03-deletion «结果怎么落进日志»), as a replay from nothing gives it.
+      // (03-deletion «How the result lands in the log»), as a replay from nothing gives it.
       const p = (await previewDeletion(s.store, { sources: [await sourceId("spent 8")] })) as Any;
       expect(p.preview.totals).toMatchObject({ sources: 1, rows: 1 });
       await confirm(p.binding);
@@ -2244,7 +2244,7 @@ describe("the shapes this version refuses, before anything is appended", () => {
   );
 });
 
-describe("writes while a deletion is pending (03-deletion «撤回与宽限期»)", () => {
+describe("writes while a deletion is pending (03-deletion «Cancelling a deletion and the grace period»)", () => {
   it(
     "only an undo's evidence deleted: the replay is unchanged, the row is not affected, an undo of that undo goes ahead",
     async () => {
@@ -2328,7 +2328,7 @@ describe("writes while a deletion is pending (03-deletion «撤回与宽限期»
   it(
     "a row whose required value a pending deletion takes, its optional one left: absent now, there without it: not_found naming it (#231)",
     async () => {
-      // 03-deletion «撤回与宽限期»: "已被整行删除" by existence under the deleted set, not by the
+      // 03-deletion «Cancelling a deletion and the grace period»: "已被整行删除" by existence under the deleted set, not by the
       // row's first creation (`row_origins`, which still holds it: its note is still a contribution).
       const r1 = await w(
         [{ intent: "insert", table: "tabs", set: { amount: "12" } }],
@@ -2419,7 +2419,7 @@ describe("writes while a deletion is pending (03-deletion «撤回与宽限期»
     "an entity whose only values a pending deletion takes, a revocation left: no value at any time now, there without it: not_found naming it (#231)",
     async () => {
       // The revocation from November stays a contribution: by its first creation (`row_origins`)
-      // the entity is still there; by existence (03-deletion «撤回与宽限期»: no business time has a
+      // the entity is still there; by existence (03-deletion «Cancelling a deletion and the grace period»: no business time has a
       // value) it is not, and with the deletion taken out its October value is back.
       const a = await w(
         [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
@@ -2469,8 +2469,8 @@ describe("writes while a deletion is pending (03-deletion «撤回与宽限期»
     "a row whose creating write keeps its note but loses its required amount to a pending deletion: not_found naming it, not written (#231)",
     async () => {
       // The insert still contributes (its note): it stays the row's first creation (`row_origins`).
-      // By existence the row is gone (no amount, 03-deletion «行 / 实体的存在»); with the deletion
-      // taken out it is there: 03-deletion «撤回与宽限期» gives not_found with the deletion.
+      // By existence the row is gone (no amount, 03-deletion «Existence of a row or entity»); with the deletion
+      // taken out it is there: 03-deletion «Cancelling a deletion and the grace period» gives not_found with the deletion.
       const r1 = (await write(s.store, ctx(), {
         sv: 1,
         evidence: [
@@ -2515,7 +2515,7 @@ describe("writes while a deletion is pending (03-deletion «撤回与宽限期»
   it(
     "a row brought back by an undo of its revoke, the undo's words deleted: still there, written to as usual (#231)",
     async () => {
-      // The undo is a decision kept as recorded (03-deletion «删除结果的定义» deviation one): its
+      // The undo is a decision kept as recorded (03-deletion «Definition of the result of a deletion» deviation one): its
       // evidence is the operation's source only, and deleting it does not take the row away again.
       // So no row is "removed whole" here: a write on it goes on.
       const r1 = await w(
@@ -2676,7 +2676,7 @@ describe("not_found names the pending deletions only when taking them out brings
       const d1 = await confirm(
         (await previewDeletion(s.store, { sources: [await sourceId("the tab was 45")] })).binding,
       );
-      // The amount gone, the note cannot hold the row up (03-deletion «行 / 实体的存在»).
+      // The amount gone, the note cannot hold the row up (03-deletion «Existence of a row or entity»).
       expect((await query(s.store, ctx(), { table: "tabs" })).rows).toHaveLength(0);
       const d2 = await confirm(
         (await previewDeletion(s.store, { sources: [await sourceId("paid the tab by card")] }))
@@ -2749,7 +2749,7 @@ describe("existence without the pending deletions, resting on what a carried-out
       // effect. P, confirmed while E is pending, deletes #3's words: the row is gone. E is carried
       // out (a deletion confirmed after it, on this row, is refused in this version). Taken out, P
       // leaves the row held up by #3 in effect, which only E's restatement says (#3 was a candidate
-      // when written): by 03-deletion «撤回与宽限期» a write to it is `not_found` naming P. This
+      // when written): by 03-deletion «Cancelling a deletion and the grace period» a write to it is `not_found` naming P. This
       // version does not read a carried-out deletion's restatements there; it does not answer by
       // the judgements as written either, but refuses, `not_implemented`.
       const { row, first } = await lunch();
@@ -2798,7 +2798,7 @@ describe("a write to a row revoked whole, its creating write pending deletion, i
     async () => {
       // An insert from 10-01 (#10), two revokes of the whole entity at its version (#20, #30); a
       // deletion of #10's words, pending. The entity is revoked with and without the deletion, and
-      // the revokes remain: not gone (03-deletion «撤回与宽限期»). The replay judges an operation of
+      // the revokes remain: not gone (03-deletion «Cancelling a deletion and the grace period»). The replay judges an operation of
       // the entity again; a write at #10's version over 09-01..10-01, which missed the deletion and
       // the revokes, is judged on the state the deletion leaves: nothing there changed after its
       // version over September (the entity had no existence there before or after), so applied,
@@ -3328,7 +3328,7 @@ describe("a write to an entity no write creates any longer, blocks of it unreada
   it(
     "the deletion pending: refused as decoding refuses it, not as a carried-out deletion's",
     async () => {
-      // 07-scope «宽限期 24 小时、撤回（不核对事项版本）、宽限期内写入与重发»: the kind names a deletion
+      // 07-scope «The grace period of 24 hours, cancelling (without checking the item version), writes and resends within the grace period»: the kind names a deletion
       // already carried out that cleared blocks of the row; here none is carried out.
       const b = await build();
       const at = await tail();

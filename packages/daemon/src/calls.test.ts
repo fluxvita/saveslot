@@ -1,4 +1,4 @@
-// Calls against a real tenant, as a surface makes them (02-architecture §5 «权限», «句柄»;
+// Calls against a real tenant, as a surface makes them (02-architecture §5 «Permissions», «Handles»;
 // 04-contract §12–§16): a credential's principal, a kernel call, the operation run, its result in
 // the contract's shape or its contract error. Paging handles: a cursor pages on; the same cursor
 // on another query is refused; a forged one is refused; an expired one is `handle_expired`.
@@ -423,7 +423,7 @@ describe("a statement the database refuses as it runs", () => {
 });
 
 // What the server mode runs once more on the tenant opened again when it meets the connection gone
-// (02-architecture §7 «连接»): only operations that append nothing to the log. Each is run here
+// (02-architecture §7 «Connection»): only operations that append nothing to the log. Each is run here
 // with parameters it takes, and the log's end is the same after it; an operation added to the
 // list without a case here fails the first check.
 describe("the operations run once more on a lost connection", () => {
@@ -576,7 +576,7 @@ describe("a served tenant's provider of linked tables", () => {
   });
 });
 
-// catalog of a linked table whose provider is at fault (04-contract «读外部只读表»): answered all the
+// catalog of a linked table whose provider is at fault (04-contract «Reading linked tables»): answered all the
 // same, the facts unavailable, the problem in the service log.
 describe("catalog with a provider at fault", () => {
   it(
@@ -653,7 +653,7 @@ describe("catalog with a provider at fault", () => {
   );
 });
 
-// The deployment's key refused by the provider (02 «HTTP 接口的细则»): the provider over HTTP answers
+// The deployment's key refused by the provider (02 «The HTTP interface in detail»): the provider over HTTP answers
 // 401 or 403 to every call. Each operation that asks it is `internal` with an incident, the line
 // in the service log names the problem (`key_refused`), and the key is in neither.
 describe("a key the provider refuses", () => {
@@ -738,7 +738,7 @@ describe("a key the provider refuses", () => {
 });
 
 // A table not there (42P01), as a read on one process meets a slot's table another removed (02
-// §7 «读到别的进程刚删掉的表»): only a read-only operation is done again, and only for a slot's
+// §7 «A read that meets a table another process dropped»): only a read-only operation is done again, and only for a slot's
 // physical table; a write is answered busy and not done again; any other table not there is a
 // defect, internal, its relation named. The store refuses every statement so.
 describe("a table not there", () => {

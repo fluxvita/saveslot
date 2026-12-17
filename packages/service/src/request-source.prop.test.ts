@@ -1,4 +1,4 @@
-// Properties of the trusted proxy ranges (02-architecture §5 «请求来源地址»), judged by an oracle of
+// Properties of the trusted proxy ranges (02-architecture §5 «The source address of a request»), judged by an oracle of
 // its own: addresses as strings of 0s and 1s, a range holding an address when the first `prefix`
 // characters are the same. For any address and prefix written as an entry:
 //   - bits set past the prefix refuse it; a range of every address, or one covering ::ffff:0:0/96

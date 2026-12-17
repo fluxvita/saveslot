@@ -1,5 +1,5 @@
 // Every tenant store this process has open, cut at once when the control database's connection
-// breaks (02-architecture §7 «控制面库断开»): the "server is running" lock went with it, so this
+// breaks (02-architecture §7 «Break of the control database»): the "server is running" lock went with it, so this
 // process writes to no tenant until it has the lock again. The pool's lent stores are not all of
 // them: a store being opened (its own reads and writes before it is lent), one an import opened, one
 // a closing still writes read records to. So the backend every part of the server opens tenants

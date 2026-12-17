@@ -1,6 +1,6 @@
 // Storage format 6 keeps the log in `log_events` and `log_content`; format 5's `events` and
 // `content` are read by the step to format 6 alone and dropped at its end (02-architecture §8
-// «5 → 6 这一步里日志的表»). SQL naming the old tables anywhere else would fail on every store of
+// «The log's tables in the 5 → 6 step»). SQL naming the old tables anywhere else would fail on every store of
 // format 6, or test a table no store has. This scans every package's source, tests included, for
 // SQL naming `events` or `content` as a table, and holds each file to the allow-list below:
 // code and tests that work on a store of format 5 on purpose. Counted, so a new use in a listed

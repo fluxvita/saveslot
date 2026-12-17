@@ -1,5 +1,5 @@
 // A reported value checked against the type its field declares, as the service checks a value
-// written to a slot (04-contract §1 «值的编码», 04-contract-types §1.4): a record
+// written to a slot (04-contract §1 «The encoding of values», 04-contract-types §1.4): a record
 // the service would refuse is refused when the connector reports it, with the same detail codes,
 // and never held in a subscription's way.
 //

@@ -1,4 +1,4 @@
-// Properties of the `sql` front end (./sql.ts; 11-restricted-sql.md «怎么测» experiment 2, context S).
+// Properties of the `sql` front end (./sql.ts; 11-restricted-sql.md «How it is tested» experiment 2, context S).
 //
 // 1. The same outcome under every spelling and place: a case of the manual list (./sql-cases.fixture.ts)
 //    keeps its exact reason code under random chains of case, quoting, comments, line breaks, and
@@ -231,7 +231,7 @@ function acceptedHolds(g: Generated): void {
 }
 
 /**
- * A random statement can pass a limit of 11 «代价» (the table references and the subqueries add up
+ * A random statement can pass a limit of 11 «Cost» (the table references and the subqueries add up
  * over its parts): it is then refused as `limit`, which the fixed tests pin at the limit and one over,
  * and does not count here. Rare; the properties require that most statements are not.
  */

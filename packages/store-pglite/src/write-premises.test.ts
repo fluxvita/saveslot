@@ -1,5 +1,5 @@
 // Declaring premises through the write pipeline on PGlite (03-data-model/02-integrity-and-records
-// «写入的前提»; 04-contract §5; 09-event-format §5.7 the premise blocks): what the head records of
+// «The premises of a write»; 04-contract §5; 09-event-format §5.7 the premise blocks): what the head records of
 // each declaration, step 5's checks, the state when written, restatement and clearing, and the
 // cover.
 

@@ -1,7 +1,7 @@
 // compileDerivedRule: what a derived rule of this version may be (03-data-model/11-restricted-sql.md
 // for derived rules; 06-derived.md), what it compiles to (09-event-format §7 `rule`) and the
-// derived fields it gives (10-types-and-units.md «精度与舍入»), and what is refused with which
-// detail code and reason (11 «拒绝时报什么»).
+// derived fields it gives (10-types-and-units.md «Precision and rounding»), and what is refused with which
+// detail code and reason (11 «What is reported on rejection»).
 
 import type { CompiledBaseTable } from "@fluxvita/saveslot-contract-core";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -153,7 +153,7 @@ describe("the spec's rules compile", () => {
   });
 });
 
-describe("scope and time dependency (06 «刷新范围与写入准入», «时间依赖»)", () => {
+describe("scope and time dependency (06 «Refresh scope and admission of writes», «Time dependence»)", () => {
   it("a whole aggregate has the tenant scope", () => {
     const r = ok(compileDerivedRule(rule("SELECT sum(amount) AS total FROM expenses", ["total"])));
     expect(r.rule.scope).toEqual({ kind: "tenant" });
@@ -293,7 +293,7 @@ describe("scope and time dependency (06 «刷新范围与写入准入», «时�
   });
 });
 
-describe("names (11 «名字»)", () => {
+describe("names (11 «Names»)", () => {
   it.each([
     ["the table name", "SELECT count(runs.date) AS x FROM runs"],
     ["an alias", "SELECT count(r.date) AS x FROM runs r"],
@@ -569,7 +569,7 @@ describe("grouping", () => {
   });
 });
 
-describe("statement shape (11 «语句形状»)", () => {
+describe("statement shape (11 «Statement shape»)", () => {
   const S = (sql: string) => refused(compileDerivedRule(rule(sql, ["x"])));
   it("takes one trailing semicolon and comments", () => {
     expect(S("SELECT count(date) AS x FROM runs; -- weekly\n")).toBe("compiled");
@@ -672,7 +672,7 @@ describe("statement shape (11 «语句形状»)", () => {
   });
 });
 
-describe("expressions accepted (11 «语法树节点», «运算符», «函数», «聚合函数»)", () => {
+describe("expressions accepted (11 «Syntax tree nodes», «Operators», «Functions», «Aggregate functions»)", () => {
   it.each([
     // constants
     "1",
@@ -956,7 +956,7 @@ describe("expressions refused", () => {
   });
 });
 
-describe("derived fields: type, unit and precision (10 «精度与舍入»)", () => {
+describe("derived fields: type, unit and precision (10 «Precision and rounding»)", () => {
   it.each<[string, unknown]>([
     ["laps", { type: "integer" }],
     ["pace", { type: "decimal", precision: { scale: 3, rounding: "half_up" } }],
@@ -1040,7 +1040,7 @@ describe("derived fields: type, unit and precision (10 «精度与舍入»)", ()
 
   it("refuses outputs that cannot be a derived column", () => {
     expect(refused(T("started"))).toBe("rule_sql_rejected/type");
-    // A timestamp is only an intermediate value (11 «类型»): max() of it is refused first.
+    // A timestamp is only an intermediate value (11 «Types»): max() of it is refused first.
     expect(refused(T("date::timestamp"))).toBe("rule_sql_rejected/function");
     // A zoned date-time may still be aggregated where it does not become a column.
     expect(
@@ -1083,7 +1083,7 @@ describe("derived fields: type, unit and precision (10 «精度与舍入»)", ()
     });
 
     it("a scale not inferred needs a declared one", () => {
-      // A NULL operand has no scale (10 «精度与舍入»: an input not inferred).
+      // A NULL operand has no scale (10 «Precision and rounding»: an input not inferred).
       expect(detail(T("pace + NULL"))).toMatchObject({
         code: "rule_sql_rejected",
         sql_reason: "type",
@@ -1130,7 +1130,7 @@ describe("derived fields: type, unit and precision (10 «精度与舍入»)", ()
   });
 });
 
-describe("limits (11 «代价»)", () => {
+describe("limits (11 «Cost»)", () => {
   it("text of at most 16 KB", () => {
     const pad = (n: number) => `SELECT count(date) AS x FROM runs /*${"a".repeat(n)}*/`;
     const base = pad(0).length;
@@ -1433,7 +1433,7 @@ describe("more derived field inference", () => {
 });
 
 // Types as PostgreSQL resolves them: the analysis's 64-bit integers, numeric-only functions,
-// positions taking only 32 bits, and NULLs that nothing gives a type (11 «类型», «函数», «运算符»).
+// positions taking only 32 bits, and NULLs that nothing gives a type (11 «Types», «Functions», «Operators»).
 describe("types as PostgreSQL resolves them", () => {
   it.each([
     "round(laps)",
@@ -1549,7 +1549,7 @@ describe("types as PostgreSQL resolves them", () => {
   });
 });
 
-describe("units through every step (11 «单位»)", () => {
+describe("units through every step (11 «Units»)", () => {
   it.each([
     "distance * duration + 0",
     "distance * duration - 0.0",
@@ -1663,7 +1663,7 @@ describe("statement, escape, scale and message cases", () => {
   });
 });
 
-describe("LIKE patterns cannot fail on the data (11 «确定性» 6)", () => {
+describe("LIKE patterns cannot fail on the data (11 «Determinism» 6)", () => {
   it.each([
     ["a column as the pattern", "feeling LIKE route"],
     ["an expression as the pattern", "feeling LIKE feeling || '%'"],

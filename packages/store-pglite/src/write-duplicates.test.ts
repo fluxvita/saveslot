@@ -1,4 +1,4 @@
-// Duplicate keys when writing (03-data-model/04-write-and-read.md «疑似重复»; 09-event-format.md
+// Duplicate keys when writing (03-data-model/04-write-and-read.md «Suspected duplicates»; 09-event-format.md
 // §5.7 `duplicate`, §5.8 `item.created` of a flagged item): a row created and in effect is compared
 // once with the table's rows in effect, the request's earlier ops included; a match is recorded on
 // its `write.base` and opens a flagged item; the write is saved all the same. After a confirmed
@@ -182,7 +182,7 @@ describe("a row created, compared once", () => {
   );
 
   it(
-    "the second group matches; the same value in another unit counts (10 «同值判据»)",
+    "the second group matches; the same value in another unit counts (10 «Criteria for the same value»)",
     async () => {
       const a = (await w([meal({ day: "2026-11-01", note: "noodles" })])).ops[0].target.row;
       const before = await tail();
@@ -330,7 +330,7 @@ describe("what is not compared", () => {
   );
 });
 
-describe("a confirmed deletion: rows compared as it leaves them (04 «和谁比»)", () => {
+describe("a confirmed deletion: rows compared as it leaves them (04 «Compared with what»)", () => {
   /** A write with the user's words as its evidence: a source a deletion can name. */
   const said = (ops: unknown[], text: string): Promise<Any> =>
     write(s.store, ctx("w"), { sv: 1, evidence: [{ kind: "user_message", text }], ops });
@@ -456,7 +456,7 @@ describe("candidates are not values in effect", () => {
   );
 });
 
-describe("an empty value written where a field never had one moves nothing (10-types-and-units «清空字段»)", () => {
+describe("an empty value written where a field never had one moves nothing (10-types-and-units «Clearing a field»)", () => {
   it(
     "a field never written, written empty: no new version, so the order of rows matched stays",
     async () => {
@@ -509,7 +509,7 @@ describe("at most 10 rows, latest written first", () => {
   );
 });
 
-describe("a row created by external key (04 «与已有机制的关系»: created by key, compared as any new row)", () => {
+describe("a row created by external key (04 «Relationship to existing mechanisms»: created by key, compared as any new row)", () => {
   const byKey = (id: string, set: Record<string, unknown>) => ({
     intent: "update",
     table: "synced",

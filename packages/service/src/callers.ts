@@ -1,5 +1,5 @@
 // Who a request comes from, and the tenant it is served on (docs/zh-CN/spec/02-architecture.md §5
-// «身份», "How a request is resolved"): the one port both surfaces go through, whatever the mode. The
+// «Identity», "How a request is resolved"): the one port both surfaces go through, whatever the mode. The
 // local mode has one tenant and its credentials file; the server mode finds the tenant from the
 // control plane and borrows it from its pool. A surface resolves the caller once per request and
 // runs the request inside `use`: the tenant is lent for that, never kept past it.
@@ -52,7 +52,7 @@ export interface ServedTenant {
   readonly artifacts?: ArtifactSetting;
   /**
    * The local mode: a deletion's erasure falls to the next start when the service is not running
-   * at its expiry (02-architecture §7 «物理删除按时执行»), which its preview and receipt say.
+   * at its expiry (02-architecture §7 «Physical erasure on time»), which its preview and receipt say.
    */
   readonly local?: true;
 }
@@ -73,7 +73,7 @@ export interface ResolvedCaller {
   readonly tenant: ServedTenant["tenant"];
   use<T>(fn: (t: ServedTenant) => Promise<T>): Promise<T>;
   /**
-   * The server mode: lets its tenant count as idle again (02-architecture §7 «连接»). Its
+   * The server mode: lets its tenant count as idle again (02-architecture §7 «Connection»). Its
    * authentication holds the tenant from then until the request's response ends; the surfaces
    * call this once it has (a second call does nothing).
    */

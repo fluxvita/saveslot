@@ -1,4 +1,4 @@
-// `lookup` over a linked table (04-contract §10 `lookup` «外部只读表»), with a provider standing in
+// `lookup` over a linked table (04-contract §10 `lookup` «Linked tables»), with a provider standing in
 // for one: the table matched by its name as any other; `period` pushed down as
 // `FOR VALID_TIME FROM … TO …`, the one range asked of the provider, once a call; without it the
 // default window, said in `linked`; no `latest`; each statement in `queries`, handed to `sql`,

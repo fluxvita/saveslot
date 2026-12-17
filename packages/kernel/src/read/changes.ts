@@ -1,5 +1,5 @@
 // `history` with `mode: "changes"` (docs/zh-CN/spec/04-contract.md §10 `history`; 04-contract-types.md
-// §4.5 `ChangesResult`; 03-data-model/05-time.md «记录时间一侧»): what changed in a table, or in one
+// §4.5 `ChangesResult`; 03-data-model/05-time.md «The recorded-time side»): what changed in a table, or in one
 // row or entity, between two record points: after `since` (exclusive) up to `until` (inclusive).
 //
 // A change is read from the version table, as `as_of` reads it: for each operation in the window
@@ -196,7 +196,7 @@ async function lastReadOf(
   const counts = reads(table, row);
   // The read of the greatest position, buffered or written, not the latest recorded: reads may be
   // recorded in an order not theirs (several processes; a buffer written out or not), and the
-  // answer must not depend on it (02-architecture §7 «read_log 的持久性»).
+  // answer must not depend on it (02-architecture §7 «Durability of read_log»).
   let mine: number | undefined;
   let other: { task: string | null; pos: number } | undefined;
   for (const e of buffer.entries()) {
@@ -353,7 +353,7 @@ export async function changesInTx(
       );
       for (const row of r.rows) {
         // A revoke with an interval is content: once a pending deletion took that interval, the
-        // revoke gives nothing (03-deletion «撤销分两种»), as `as_of` reads its ends (`cellEnds`).
+        // revoke gives nothing (03-deletion «There are two kinds of revoke»), as `as_of` reads its ends (`cellEnds`).
         const removed =
           row.field_id === "existence" && row.revoked === true && row.ends !== null
             ? row.ends.taken
@@ -414,7 +414,7 @@ export async function changesInTx(
     readonly partial?: true;
   }
   const found: Change[] = [];
-  // A side a withheld cell gave is not given; the entry is marked (03-deletion «版本表»).
+  // A side a withheld cell gave is not given; the entry is marked (03-deletion «Version table»).
   let partial = false;
   const side = (v: FieldValue): ValueOut | undefined => {
     if (isPlaceholder(v)) {
@@ -472,7 +472,7 @@ export async function changesInTx(
         }
         const list = runs.flatMap((g) => {
           const a = side(g.v);
-          // Each end judged as any entry's, on the side at c (03-deletion «版本表»).
+          // Each end judged as any entry's, on the side at c (03-deletion «Version table»).
           return a === undefined
             ? []
             : [{ after: a, valid: validOf([endsAsOf(op)], f.id, g.from, g.to, prior) }];
@@ -484,7 +484,7 @@ export async function changesInTx(
   };
 
   // The stretches of record time executed deletions erased from the rows read (03-deletion
-  // «删除执行时的版本表»): o and c are not writes and are not compared cell by cell; the points
+  // «The version table when a deletion is executed»): o and c are not writes and are not compared cell by cell; the points
   // between them are not listed (04-contract «`history`»).
   const erased = await erasedStretches(tx, t.id, [...byRow.keys()]);
   for (const [row, cells] of byRow) {
@@ -500,7 +500,7 @@ export async function changesInTx(
       partial = false;
       const asOf = (s: number) => cells.filter((c) => effective(c, s));
       // A revoke's end it does not state: the cells as they stood just before the revoke's own
-      // operation (read/ends.ts; 03-deletion «版本表»), not before a later operation that recorded its
+      // operation (read/ends.ts; 03-deletion «Version table»), not before a later operation that recorded its
       // cell again. On a state table the rows' earlier cells are loaded above for this.
       // The cells the ends are judged on: with the restored existence in effect then.
       const endsAsOf = (s: number): EndCell[] => [
@@ -617,7 +617,7 @@ export async function changesInTx(
     }
   }
 
-  // The operation that made a row or entity exist always has an entry (04-contract «`changes` 的条目»):
+  // The operation that made a row or entity exist always has an entry (04-contract «The entries of changes»):
   // one that wrote only fields a switch dropped since has none above, its values gone from the
   // rebuilt table; it is given with no field.
   if (until > since) {
@@ -638,7 +638,7 @@ export async function changesInTx(
         !inErasedStretch(made_erased.get(x.row_id) ?? [], Number(x.op)),
     );
     // Its fields' blocks a pending deletion lists: the entry is marked, as a withheld cell marks
-    // one (03-deletion «版本表»).
+    // one (03-deletion «Version table»).
     const withheld = new Set<number>();
     if (added.length > 0) {
       const r = await tx.query<{ seq: unknown }>(
@@ -659,7 +659,7 @@ export async function changesInTx(
   }
 
   // The intent of an operation that only closed cells: the one its own event writes into the
-  // version table (04-contract «`changes` 的条目»): a deletion confirmed, a deletion cancelled, a
+  // version table (04-contract «The entries of changes»): a deletion confirmed, a deletion cancelled, a
   // schema switch. A write always opens the cells of what it gives.
   const closing = [...new Set(found.filter((c) => c.intent === undefined).map((c) => c.op))];
   if (closing.length > 0) {
@@ -731,7 +731,7 @@ export async function changesInTx(
           : { row: target.id as never }),
     },
     timezone: target.named.slot.timezone,
-    // Every value is in the current version (05-time «返回契约»): the version table of a table
+    // Every value is in the current version (05-time «The return contract»): the version table of a table
     // rebuilt by a switch holds the converted cells of the times before it.
     sv: target.named.slot.sv,
     since: since as never,

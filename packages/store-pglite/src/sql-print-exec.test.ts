@@ -1,4 +1,4 @@
-// What the database does with the text `sql` prints (11-restricted-sql.md «名字», 02-architecture §7:
+// What the database does with the text `sql` prints (11-restricted-sql.md «Names», 02-architecture §7:
 // on PGlite the syntax-tree whitelist is the only defence). The front end's round trips re-analyse
 // the printed text with the same analyser, which cannot see how PostgreSQL resolves names: it
 // compares quoted names exactly, the analyser by ASCII case-folding. So the printed text is

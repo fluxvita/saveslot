@@ -10,7 +10,7 @@
 //    it, no row repeated or dropped (marks aside: they are those at each read).
 //
 // A state table with no required field (`marks`) is written with clears too: a stretch whose only
-// contribution is a clear has a value, every field empty (05-time «无值区间»), on both paths and on
+// contribution is a clear has a value, every field empty (05-time «Intervals without a value»), on both paths and on
 // every page. Every run has one (the fixed examples).
 
 import {

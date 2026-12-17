@@ -1,4 +1,4 @@
-// `POST /v1/import` in the server mode (05-surfaces «导入»; 04-contract §17 `import`): the request's
+// `POST /v1/import` in the server mode (05-surfaces «Import»; 04-contract §17 `import`): the request's
 // body imported into the caller's tenant by `importServerTenant`, as the local mode's route does it.
 //
 // The body is read as it comes in, each chunk waited for at most the idle time and not past a stop

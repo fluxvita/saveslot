@@ -1,5 +1,5 @@
 // What a deletion's replay of one row needs from a log that already has deletions on it
-// (03-deletion «撤回与宽限期», «多项删除各自列全位置»; 09 §5.7 "Blocks given by a cancelled
+// (03-deletion «Cancelling a deletion and the grace period», «Each deletion lists all its positions on its own»; 09 §5.7 "Blocks given by a cancelled
 // deletion do not count", §5.9): the other deletions still pending and what they take away, and the
 // blocks last given with the earlier deletions' and cancellations' restatements laid over in log
 // order.
@@ -124,7 +124,7 @@ export interface RowInputs {
     readonly listed: ReadonlySet<string>;
     /**
      * The items (`${event}/${target}/${k}`) the cancellation restates whatever their judgement (09
-     * §5.9 «哪些项要重述» item 1): items it brings back whose block last given in the log, their
+     * §5.9 «Which items are restated» item 1): items it brings back whose block last given in the log, their
      * block as written when no restatement counts, is one another pending deletion lists.
      */
     readonly returning: ReadonlySet<string>;
@@ -135,7 +135,7 @@ export interface RowInputs {
  * The deletion replay's inputs for one row: `events`, the row's own (`rowEvents`); `prior`, the
  * slot's deletions. Refused (`PriorRefusal`) where this version does not read the row.
  * `cancelling`: the ID of a pending deletion being cancelled: the inputs are then those of the log
- * without it (03-deletion «撤回»: the deletion cancelled no longer counts): not among the pending,
+ * without it (03-deletion «Cancelling a deletion»: the deletion cancelled no longer counts): not among the pending,
  * its blocks not counted (09 §5.7), with what `RowInputs.cancelling` gives besides.
  */
 export function rowInputs(
@@ -202,7 +202,7 @@ export function rowInputs(
   // before it. An item that comes back with this cancellation (the deletion cancelled takes it
   // away, no other pending deletion does) whose block last given in the log, the cancelled
   // deletions' not counted, is one another pending deletion lists is restated whatever its
-  // judgement (09 §5.9 «哪些项要重述» item 1): the listed block is cleared when that deletion is
+  // judgement (09 §5.9 «Which items are restated» item 1): the listed block is cleared when that deletion is
   // carried out. That block may be the item's as written: a deletion lists an interval block
   // through its deps, and does not restate an item away at its confirmation. Of the blocks the
   // seed below takes, only `span/<field>/<k>` and `span/existence/<k>` can be listed in such a
@@ -318,7 +318,7 @@ function cancellingOf(
   );
   const at = decoded.findIndex((r) => r.kind === "deletion" && r.id === id);
   // Restated again by a later event in force: a later confirmation not cancelled, or a
-  // cancellation (its restatements count, 03-deletion «回掉的权威定义» step 6).
+  // cancellation (its restatements count, 03-deletion «The authoritative definition of reverting» step 6).
   const later = new Set(
     decoded
       .slice(at + 1)

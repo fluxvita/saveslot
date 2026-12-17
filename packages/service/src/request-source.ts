@@ -1,4 +1,4 @@
-// Where a request comes from (docs/zh-CN/spec/02-architecture.md §5 «请求来源地址»): the address
+// Where a request comes from (docs/zh-CN/spec/02-architecture.md §5 «The source address of a request»): the address
 // the identity provider counts failed logins by. The server mode is reached through a reverse
 // proxy, whose address every request would otherwise share; so `X-Forwarded-For` is read, but only
 // when the connection itself comes from a trusted proxy (`SAVESLOT_TRUSTED_PROXIES`, read with the

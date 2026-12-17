@@ -1,5 +1,5 @@
-// The files of the database directory that belong to no relation (02-architecture §8 «磁盘满»,
-// «本机模式崩溃或写满留下的文件»): compared at each open, before an upgrade's hook, and told to
+// The files of the database directory that belong to no relation (02-architecture §8 «A full disk»,
+// «Files left by a crash or a full disk in local mode»): compared at each open, before an upgrade's hook, and told to
 // the caller (`onStrayFiles`) and to the hook (`UpgradeAhead` `stray`).
 
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";

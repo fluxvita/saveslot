@@ -1,4 +1,4 @@
-// Names compared (docs/zh-CN/spec/04-contract.md §1; 03-data-model/10 «名字不分 ASCII 大小写唯一»):
+// Names compared (docs/zh-CN/spec/04-contract.md §1; 03-data-model/10 «Names are unique regardless of ASCII case»):
 // one folding for every comparison of slot, table and field names, here and in the kernel, which
 // imports it from this package. The kernel's `rules` keeps its own: it imports `store` only.
 

@@ -1,5 +1,5 @@
 // The unit synonym table `units@1`, part of the literal checker `literal@1` (10-types-and-units
-// «单位同义表»): the writings of each unit the checker takes in evidence text. Row for row as the
+// «Unit synonym table»): the writings of each unit the checker takes in evidence text. Row for row as the
 // spec's table, writings as written there (`dollar(s)` for `dollar` and `dollars`); a test reads
 // the spec's table and holds this one to it. Changing it is a new checker version.
 

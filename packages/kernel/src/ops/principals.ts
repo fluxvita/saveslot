@@ -5,7 +5,7 @@
 // A revocation and a change of range write the connection's state to the anchor store first, under
 // the tenant's write lock and before their transaction commits, as a confirmation writes its
 // `intent` entry: the anchor is never wider than the committed log, and a restore puts the change
-// back (03-data-model/03-deletion.md «连接状态»).
+// back (03-data-model/03-deletion.md «Connection state»).
 //
 // Management operations are for user sessions only; a revocation is also made by the connection
 // itself (its OAuth client revoked its grant) or by `system` (a refresh token replayed; 09 §5.3).
@@ -207,7 +207,7 @@ async function slotsOf(
   for (const slot of unique) {
     const visible =
       ctx.visibility.kind === "all" || ctx.visibility.slots.some((s) => s.slot === slot);
-    // A slot frozen by a whole slot's deletion is no slot (09 §5.9 «整个 slot 的删除»).
+    // A slot frozen by a whole slot's deletion is no slot (09 §5.9 «Deleting a whole slot»).
     const exists =
       (await tx.query("SELECT 1 FROM slots WHERE id = $1 AND frozen_by IS NULL", [slot])).rows
         .length > 0;

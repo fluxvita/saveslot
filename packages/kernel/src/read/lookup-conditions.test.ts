@@ -1,4 +1,4 @@
-// `lookup`'s conditions (04-contract §10 `lookup` «对词用四样»): at most one per word. A word that matched
+// `lookup`'s conditions (04-contract §10 `lookup` «Words are matched against four things»): at most one per word. A word that matched
 // values of one field of the table answered from gives that field's `IN`; one that matched values
 // of two or more of its fields, or also its name or an alias, gives none and still answers. Values
 // of one field from different words share one `IN`; different fields are each a condition. A

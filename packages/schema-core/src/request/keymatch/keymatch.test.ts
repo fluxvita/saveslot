@@ -1,4 +1,4 @@
-// keymatch@1 (docs/zh-CN/spec/03-data-model/10-types-and-units.md «相近的键»): the data generated
+// keymatch@1 (docs/zh-CN/spec/03-data-model/10-types-and-units.md «Similar keys»): the data generated
 // from the Unicode Character Database 17.0.0 as committed (third_party/unicode/17.0.0: the files'
 // digests, the tables generated again byte for byte, offline); NFKC against NormalizationTest.txt
 // in full; simple case folding and White_Space code point by code point; the spec's test vectors.
@@ -180,7 +180,7 @@ describe("simple case folding and White_Space", () => {
   });
 });
 
-describe("the spec's test vectors (10-types-and-units «相近的键»)", () => {
+describe("the spec's test vectors (10-types-and-units «Similar keys»)", () => {
   it.each([
     ["q4 推广", "Q4推广", "fold", undefined],
     ["ＡＢＣ部", "abc部", "fold", undefined],

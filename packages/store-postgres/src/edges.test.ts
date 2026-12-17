@@ -440,7 +440,7 @@ describe("opening, where a server cannot be made to show it", () => {
   });
 });
 
-// The cluster a cell is on, for the configuration fingerprint (06-cli §4.1 «各进程相同的配置»).
+// The cluster a cell is on, for the configuration fingerprint (06-cli §4.1 «Settings every process shares»).
 describe("telling a cell's cluster apart", () => {
   it("by its system identifier; by its address when the server will not give it (42501, 42883, 0A000), and only then", async () => {
     const client = new StandIn();

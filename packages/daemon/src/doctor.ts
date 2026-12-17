@@ -64,7 +64,7 @@ export interface Finding {
 
 /**
  * The residue clean-up not done, as the service's `/health` says it: a reminder (02-architecture §7
- * «物理删除按时执行»: a reminder, not a failure); nothing while it is done.
+ * «Physical erasure on time»: a reminder, not a failure); nothing while it is done.
  */
 export function residueFinding(r: HealthBody["residue"] | undefined): Finding | undefined {
   if (r === undefined) return undefined;
@@ -463,7 +463,7 @@ export async function findings(
             fix: TEXTS.doctorLockFix,
           },
     );
-    // A residue clean-up not done (02-architecture §7 «物理删除按时执行»): a reminder, not a failure.
+    // A residue clean-up not done (02-architecture §7 «Physical erasure on time»): a reminder, not a failure.
     const residue = residueFinding(h.residue);
     if (residue !== undefined) add(residue);
     // The low-memory setting (./low-memory.ts): as the service was started, against config.toml
@@ -580,7 +580,7 @@ export async function findings(
           says: TEXTS.doctorClockBehind(Math.floor(behind / 60_000)),
         },
   );
-  // The tenant as a whole (02-architecture «容量边界与实测数值»): the log's end, the data
+  // The tenant as a whole (02-architecture «Capacity limits and measured values»): the log's end, the data
   // directory's size, the last cold start. Said, not judged: no line is drawn for them yet.
   add({
     verdict: "pass",

@@ -164,7 +164,7 @@ async function insertEvents(tx: Tx, prepared: PreparedOperation): Promise<void> 
 }
 
 /**
- * Appends one event of an export file as it is (02-architecture §8 «格式版本、导出、导入与恢复»
+ * Appends one event of an export file as it is (02-architecture §8 «Format versions, export, import and restore»
  * step ②), into the staging storage of an import: the header's bytes are the file's, the index
  * columns come from the header and `target` as for any event, and each block lands in its state
  * (09 §3.3): present with its content and checksum, removed with its tombstone's `seq`, or a
@@ -357,7 +357,7 @@ export async function readMetaBlocks(
 
 /**
  * Clears content blocks by position for a tombstone (09 §3.2): the content and checksum (either
- * column it is in, 02-architecture §8 «存储格式 v1») are emptied and the tombstone's `seq` recorded. A block already removed keeps the tombstone that
+ * column it is in, 02-architecture §8 «Storage format v1») are emptied and the tombstone's `seq` recorded. A block already removed keeps the tombstone that
  * removed it first. Returns how many blocks this call cleared.
  */
 export async function clearBlocks(
@@ -383,7 +383,7 @@ function* slices<T>(rows: readonly T[]): Generator<readonly T[]> {
 }
 
 /**
- * Clears the data blocks of a wholly deleted slot for its tombstone (09 §5.9 «整个 slot 的删除»):
+ * Clears the data blocks of a wholly deleted slot for its tombstone (09 §5.9 «Deleting a whole slot»):
  * every data block of every event whose header `slot` is `slot` and whose `seq` is at most `upto`,
  * emptied with the tombstone's `seq` recorded; metadata blocks stay, as with any deletion. A block
  * already removed keeps the tombstone that removed it first, so a second call clears nothing. An
@@ -417,7 +417,7 @@ export async function clearSlotBlocks(
 }
 
 /**
- * The wholly deleted slots of the log (09 §3.2, §5.9 «整个 slot 的删除»): the header `slot` of each
+ * The wholly deleted slots of the log (09 §3.2, §5.9 «Deleting a whole slot»): the header `slot` of each
  * whole slot's tombstone (a `deletion.executed` whose `target` has `upto`). Read from the
  * tombstones' headers and `target` metadata blocks only, before a replay applies any event: the
  * events of these slots are not applied, but their tombstones.

@@ -1,5 +1,5 @@
 // `schema_draft` for an existing slot (docs/zh-CN/spec/04-contract.md §10 `schema_draft`;
-// 03-data-model/07-schema-evolution.md «schema 文档格式»; 08-schema-migration.md «状态机»;
+// 03-data-model/07-schema-evolution.md «Schema document format»; 08-schema-migration.md «State machine»;
 // 09-event-format.md §4.5, §5.5, §5.8): the draft compiled against the slot's current version and
 // either applied at once, when the slot's policy makes every change of it automatic, or left
 // pending as a `schema_change` item.
@@ -12,9 +12,9 @@
 // so the switch here never brings a `premise.changed` (§5.10).
 //
 // Before anything is logged: a constraint tightened without a `backfill` is counted on the current
-// version's table (07 «收紧约束»), any position in effect breaking it refusing the draft
+// version's table (07 «Tightening a constraint»), any position in effect breaking it refusing the draft
 // (`validation_failed`, `backfill_required`). A change that rebuilds a written table is not `auto`
-// whatever the slot's policy (07 «什么自动、什么不自动»): its migration holds the tenant, which
+// whatever the slot's policy (07 «What is automatic and what is not»): its migration holds the tenant, which
 // only a confirmation sets off, so such a draft always waits.
 //
 // The version number is the slot's next one not used by any version in the log (09 §5.5: a number
@@ -283,7 +283,7 @@ export async function draftChangeInTx(
       reason: "base_version",
       current_sv: current.sv,
     });
-  // One change at a time (08 «状态机»): a migration still running refuses the draft.
+  // One change at a time (08 «State machine»): a migration still running refuses the draft.
   const migrating = await tx.query<{ target_sv: unknown }>(
     "SELECT target_sv FROM migrations WHERE slot_id = $1 AND state NOT IN ('switched', 'failed')",
     [slot.slot],
@@ -380,7 +380,7 @@ export async function draftChangeInTx(
         });
       default:
         // A change of the first version this build does not compile yet: not in this version
-        // (07 «改动分类与迁移手段», the column "The first version"), never an internal error.
+        // (07 «Kinds of change and means of migration», the column "The first version"), never an internal error.
         throw new SchemaDraftError("not_in_this_version", `${e.what} is not in this version`, {
           reason: "not_implemented",
           param: e.param,
@@ -389,7 +389,7 @@ export async function draftChangeInTx(
   }
   // A draft that changes nothing: no version for it (04-contract «schema_draft»).
   if (result.changes.length === 0) throw invalid("no_change", "document");
-  // Constraints tightened without a `backfill`: no position in effect may break them (07 «收紧约束»).
+  // Constraints tightened without a `backfill`: no position in effect may break them (07 «Tightening a constraint»).
   const broken = await brokenBy(tx, current, slot.name, result.checks);
   if (broken.length > 0)
     throw new SchemaDraftError("validation_failed", "the document does not compile", {
@@ -397,8 +397,8 @@ export async function draftChangeInTx(
       details: broken,
     });
   // A change that rebuilds a written table is never applied at once, whatever the policy: its
-  // migration holds the tenant (08 «构建与切换（一个写事务）»), which only a confirmation may set off
-  // (07 «什么自动、什么不自动»). Each change on such a table is not `auto`, and the draft waits.
+  // migration holds the tenant (08 «Building and switching (one write transaction)»), which only a confirmation may set off
+  // (07 «What is automatic and what is not»). Each change on such a table is not `auto`, and the draft waits.
   // By item (04-contract-types `SchemaChange.auto`): a rename or a description on the same table
   // needs no rebuild and stays `auto`.
   const rebuilt = new Set<string>(tablesToBuild(current, result.compiled, written));
@@ -444,7 +444,7 @@ export async function draftChangeInTx(
   const draft = newDraftId();
   const item = newItemId();
   const next = ((await readTail(tx))?.seq ?? 0) + 1;
-  // The derived tables the switch fills, evaluated on the data as it is (06 «schema 切换时怎么填»):
+  // The derived tables the switch fills, evaluated on the data as it is (06 «How they are filled at a schema switch»):
   // a rule failing on it is the draft's (`rule_sql_rejected`, `runtime`), whether the draft applies
   // now or waits; applied now, these are the switch's derived writes, right after `schema.switched`.
   const switchedSeq = next + (older !== undefined ? 2 : 0) + 3;
@@ -461,7 +461,7 @@ export async function draftChangeInTx(
   // A rule the switch fills that reads a field this draft adds, or gives a new type, unit or
   // precision, on a table it rebuilds:
   // not tried on submission (the values exist only once the migration builds), so not in this
-  // version (04-contract «不收的改动»); the field first, the derived table in a draft after it.
+  // version (04-contract «Changes not accepted»); the field first, the derived table in a draft after it.
   const trial = trialSchema(current, result.compiled, rebuilt);
   for (const t of filledBySwitch(current, result.compiled)) {
     const unread = t.rule.depends_on.find((d) => {

@@ -1,5 +1,5 @@
 // A corroboration and a write of another value, both from the same version, in either order
-// (05-time «用同样的值写»; 09-references-conflict-sync «冲突判据»). Base [10-01, ∞) 5000; A says
+// (05-time «Writing with the same value»; 09-references-conflict-sync «Conflict criteria»). Base [10-01, ∞) 5000; A says
 // 5000 with evidence pointed at (a corroboration); B says 3000. The part of A changed since its
 // version is judged as A was written: with a default end, from A's start, resolved on the current
 // state when merged. A corroboration makes no version, so B coming after A with the same `ver` saw

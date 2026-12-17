@@ -1,4 +1,4 @@
-// The authorization page (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»): `GET /oauth/authorize`
+// The authorization page (docs/zh-CN/spec/05-surfaces.md §15 «Remote authorization»): `GET /oauth/authorize`
 // shows the request to the user who is signed in, `POST /oauth/authorize` takes the answer.
 //
 // Who the user is comes from the identity provider (02-architecture §12): signing in, its cookie and
@@ -52,7 +52,7 @@ import { langOf, type OAuthTexts, oauthTexts } from "./texts.ts";
 
 /** The authorization page's path. */
 const OAUTH_AUTHORIZE = "/oauth/authorize";
-/** The scopes the page marks as the ones to think twice about (05 §15 «授权页的默认值»). */
+/** The scopes the page marks as the ones to think twice about (05 §15 «Defaults of the authorization page»). */
 const THINK_TWICE: readonly Scope[] = ["saveslot.schema", "saveslot.delete"];
 /** The answer form's body limit. */
 export const CONSENT_BODY_MAX_BYTES = 16 * 1024;
@@ -684,7 +684,7 @@ async function consentPage(
   if (r.client.builtIn) {
     parts.push(`<p class="sub">${escapeHtml(t.cliAsks)}</p>`);
   } else if (known !== undefined) {
-    // An app on the deployment's list, by a host the page vouches for (05 §15 «认得出的应用»): its
+    // An app on the deployment's list, by a host the page vouches for (05 §15 «Apps the deployment knows»): its
     // name and icon from the list, not what the client says about itself.
     const name = `<strong>${escapeHtml(known.name)}</strong>`;
     const asks =

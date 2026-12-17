@@ -1,4 +1,4 @@
-// A write's body read over HTTP (04-contract §1 «值的编码»): a JSON number keeps its text only in the
+// A write's body read over HTTP (04-contract §1 «The encoding of values»): a JSON number keeps its text only in the
 // field values, those of an op's `set`, `entity_key` and `external_key` and of its premises'
 // `entity_key`; every other number reaches the kernel as a plain one.
 

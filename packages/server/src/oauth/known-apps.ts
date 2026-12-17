@@ -1,4 +1,4 @@
-// The apps the deployment knows (`SAVESLOT_KNOWN_APPS`; 05-surfaces §15 «认得出的应用»): a name and an
+// The apps the deployment knows (`SAVESLOT_KNOWN_APPS`; 05-surfaces §15 «Apps the deployment knows»): a name and an
 // icon for each, the hosts that are that app, and optionally the company that runs it and the
 // deployment's notice to the person authorizing it. The authorization page shows them in place of
 // what a client says about itself, only where a host the page can vouch for is on the list: a CIMD

@@ -1,5 +1,5 @@
-// `saveslot server …` (docs/zh-CN/spec/06-cli.md §4.1 «服务器自部署的运维命令», «服务器模式的配置»;
-// 02-architecture §9 «自部署的前提»): the commands a deployer runs on the server. Not contract
+// `saveslot server …` (docs/zh-CN/spec/06-cli.md §4.1 «Operations commands for self-hosted servers», «Server mode configuration»;
+// 02-architecture §9 «Prerequisites for self-hosting»): the commands a deployer runs on the server. Not contract
 // operations: they open the control database themselves.
 //
 // `init` is safe to run again: the handle key file is made when it is not there and only checked
@@ -207,7 +207,7 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
       step?: unknown;
       sqlState?: unknown;
     };
-    // A tenant's creation that waited past its turn in this process (02-architecture §7 «连接»):
+    // A tenant's creation that waited past its turn in this process (02-architecture §7 «Connection»):
     // nothing more was done; a retry in a moment finishes it.
     if (creatingBusy(e)) {
       io.err(TEXTS.server.creatingBusy);
@@ -363,7 +363,7 @@ async function initWith(
       if (e instanceof TableFormatError) return sayFormatRefused(e, io);
       throw e;
     }
-    // Had alone: the server generation raised first (02-architecture §7 «控制面库断开»), before any
+    // Had alone: the server generation raised first (02-architecture §7 «Break of the control database»), before any
     // group is upgraded or made, so that a server whose connection broke meanwhile gives up even
     // if this init fails after changing something.
     if (alone) await raiseServerGeneration(db);
@@ -470,7 +470,7 @@ async function firstAccount(
  * `server start` (06 §4.1): in the foreground until SIGTERM or SIGINT, then closes (in its three
  * steps; another signal cuts them short) and exits 0; or
  * until the control database's connection goes away, then closes and exits 7. Each request is a
- * line on stdout, event lines on stderr (02-architecture §9 «服务日志»).
+ * line on stdout, event lines on stderr (02-architecture §9 «The service log»).
  */
 async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<number> {
   // Listened for from the start: a stop signal while it waits for the server lock ends the wait at

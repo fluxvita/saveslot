@@ -1,5 +1,5 @@
-// `saveslot server restore` (docs/zh-CN/spec/06-cli.md §4.1 «服务器自部署的运维命令»; 02-architecture
-// §8 «恢复备份、快照、冷租户归档之后必须走恢复流程»): after the deployer has put one tenant's database
+// `saveslot server restore` (docs/zh-CN/spec/06-cli.md §4.1 «Operations commands for self-hosted servers»; 02-architecture
+// §8 «After restoring a backup, a snapshot or an archived cold tenant, the restore process must be run»): after the deployer has put one tenant's database
 // back from a backup, runs the restore flow on it before it serves again. The tenant is named by its
 // ID (`--tenant`), or, with the built-in local accounts, by its account's name (`--user`): exactly
 // one of the two. An account is looked up under the lock below, by name as `server user` finds one
@@ -16,7 +16,7 @@
 // cannot run on; 7 when the control database cannot be reached or a server is running on it.
 //
 // The output lists the connections the flow revoked again and those whose range it put back
-// (03-deletion «连接状态：恢复备份不让吊销与范围变化失效»), by name and ID; nothing when none.
+// (03-deletion «Connection state: a restore does not undo revocations and range changes»), by name and ID; nothing when none.
 
 import { parseArgs } from "node:util";
 import {
@@ -157,7 +157,7 @@ async function restoreHeld(
   }
   // The lock is had alone: the server generation is raised, so that a server whose control
   // database's connection broke meanwhile does not serve on over the restored tenant
-  // (02-architecture §7 «控制面库断开»).
+  // (02-architecture §7 «Break of the control database»).
   await raiseServerGeneration(db);
 
   // The OAuth tables, when there are any: the flow drops a revoked connection's refresh tokens.

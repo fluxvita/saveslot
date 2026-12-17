@@ -1,5 +1,5 @@
 // What a deletion event says of one row or entity (docs/zh-CN/spec/09-event-format.md §5.9
-// `results/<k>/…`, «列哪些»; `recreated/<k>`): the stretches of its fields after the replay that
+// `results/<k>/…`, «Which to list»; `recreated/<k>`): the stretches of its fields after the replay that
 // changed or rest on restated items, the gaps on a state table, and the first-creation marker.
 //
 // Pure: the states before and after the replay, and the replay's restatements. The outcome is
@@ -105,7 +105,7 @@ function giverOn(state: RowState, f: FieldId, s: Interval): ItemRef | undefined 
 }
 
 /**
- * What cuts a stretch where it is (09 §5.9 «段的定义», §3.5 the contributions giving a blocking
+ * What cuts a stretch where it is (09 §5.9 «Definition of a segment», §3.5 the contributions giving a blocking
  * point): at each end, every contribution in effect with an end of its interval there, on the same
  * field or on existence, on both sides, covered ones included; where the end is a boundary between
  * a value and none (a required field without a value on one side), also those on the fields that
@@ -150,7 +150,7 @@ function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
 }
 
 /**
- * The result of one row or entity (09 §5.9 «列哪些»). `before`: the state before this deletion
+ * The result of one row or entity (09 §5.9 «Which to list»). `before`: the state before this deletion
  * (with the deletions still pending before it); `after`: the replay's. `restated`: the replay's
  * restatements. `existenceTouched`: the intervals of existence items deleted or restated and of
  * write-backs that only register restated, before and after (their union); with any, the row is
@@ -193,7 +193,7 @@ export function rowResult(
               .some((s) => pieceState(after, f, s) !== pieceState(before, f, s))
           : JSON.stringify(x) !== JSON.stringify((vb.fields[f] ?? [])[j]);
         // The giver: a value's, or a no_value write-back's (listed with `value` null, no sources,
-        // and named in its deps: 09 §5.9 «列哪些»).
+        // and named in its deps: 09 §5.9 «Which to list»).
         const giver = x.by ?? x.noValueBy;
         const fromRestated = giver !== undefined && restatedRefs.has(refKey(giver));
         const touched =
@@ -222,19 +222,19 @@ export function rowResult(
   }
   // State tables: a stretch that became a gap, or a gap that got a value, has no stretch of its
   // own on one side to be seen changed above; the entity differs all the same, and the gaps are
-  // given with `existence` (09 §5.9 «列哪些»).
+  // given with `existence` (09 §5.9 «Which to list»).
   const gapsChanged =
     after.isState && JSON.stringify(canonical(vb.gaps)) !== JSON.stringify(canonical(va.gaps));
   // A piece given before (a value, a revoke leaving a hole, or a no_value write-back, in a gap as
   // well) that nothing gives after, or that another gives: no stretch after to be seen changed
-  // above, the field's giver changed all the same (09 §5.9 «列哪些»: a field whose value or giver
+  // above, the field's giver changed all the same (09 §5.9 «Which to list»: a field whose value or giver
   // differs). Listed, with no stretch of its own: apply's "a segment that is not listed stays as it
   // is" check looks only outside the stretches listed and the result's gaps, and outside a gap a
   // piece given no value reads as one given nothing (apply/deletion.ts, `planRows`, the check "the
   // other way"). State tables only: on an event or timeless table the view gives after every field
   // the row had before, one stretch each, and the loop above compares it with the one before
   // already. Also where the entity exists neither before nor after: apply settles its cells all the
-  // same (09 §5.9 «列哪些»; the exemption for a row there neither before nor after is an event or
+  // same (09 §5.9 «Which to list»; the exemption for a row there neither before nor after is an event or
   // timeless table's only).
   const givenBeforeChanged =
     before.isState &&
@@ -247,7 +247,7 @@ export function rowResult(
           return b !== undefined && (a === undefined || refKey(a) !== refKey(b));
         }),
     );
-  // A piece without a value whose cells differ (09 §5.9 «列哪些», state tables: a stretch where
+  // A piece without a value whose cells differ (09 §5.9 «Which to list», state tables: a stretch where
   // apply's revoked existence cell or a no_value cell differs): the fields' givers can be the same on
   // both sides, as where a field item under the same revoke is in effect changes.
   const gapCellsChanged =
@@ -257,7 +257,7 @@ export function rowResult(
       .some((s) => gapCells(before, s) !== gapCells(after, s));
   // A piece of the entity's gaps after the deletion where a no_value write-back the deletion
   // restates, still a contribution, gives a field that decides "has a value": apply keeps a no_value
-  // cell there (09 §5.9 «列哪些», the cells apply keeps where there is no value), and the segment is
+  // cell there (09 §5.9 «Which to list», the cells apply keeps where there is no value), and the segment is
   // given by a restated item (rule 2). Listed whether or not it changed: when the deletion clears
   // the write-back's interval block, a replay from empty storage has the cell only from this event,
   // which gives it through the result's gaps (§3.5), with no stretch of a field. Also on an entity

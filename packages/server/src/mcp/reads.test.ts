@@ -47,7 +47,7 @@ describe("the catalog's list with no slot: the credential's next step (golden)",
     const who = CREDENTIALS[kind] as RenderFor;
     const out = fixed(renderStrict("slot_list", empty, NOW, who));
     await expect(`${out}\n`).toMatchFileSnapshot(`./__golden__/catalog-list-empty-${kind}.txt`);
-    // The sentence `instructions` has in place of the slot list (05 §9 «slot 清单» 4), word for word.
+    // The sentence `instructions` has in place of the slot list (05 §9 «Slot list» 4), word for word.
     expect(out).toContain(slotList([], who));
   });
 

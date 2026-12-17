@@ -172,13 +172,13 @@ function stretches(state: RowState, f: FieldId) {
   return out;
 }
 
-// 05-time «写状态» example: 5000 from 10-01 (#10), 4000 from 11-10 (#20).
+// 05-time «Writing state» example: 5000 from 10-01 (#10), 4000 from 11-10 (#20).
 const BUDGET = [
   write({ op: 10, seen: 0, valid: span("10-01", "open"), fields: { f2: "5000" } }),
   write({ op: 20, valid: span("11-10", "open"), fields: { f2: "4000" }, ack: true }),
 ];
 
-describe("05-time «写状态：参数与默认»", () => {
+describe("05-time «Writing state: parameters and defaults»", () => {
   it("a default end stops at the next blocking point; deps are its givers", () => {
     const { js } = run(STATE, [
       ...BUDGET,
@@ -270,7 +270,7 @@ describe("05-time «写状态：参数与默认»", () => {
   });
 });
 
-describe("05-time «无值区间»", () => {
+describe("05-time «Intervals without a value»", () => {
   // [10-01, 10-10) 5000, no value, [10-20, ∞) 4000; f2 required.
   const GAPPED = [
     write({ op: 10, seen: 0, valid: span("10-01", "10-10"), fields: { f2: "5000" } }),
@@ -346,7 +346,7 @@ describe("05-time «无值区间»", () => {
   });
 });
 
-describe("05-time «用同样的值写»", () => {
+describe("05-time «Writing with the same value»", () => {
   it("same value without evidence is a no-op; with evidence a corroboration", () => {
     const base = [write({ op: 10, seen: 0, valid: span("10-01", "open"), fields: { f2: "5000" } })];
     const noop = run(STATE, [
@@ -364,7 +364,7 @@ describe("05-time «用同样的值写»", () => {
   });
 
   it("a stale corroboration splits: the same part corroborates, the changed part is judged", () => {
-    // 05-time «用同样的值写», the example "two items for one field".
+    // 05-time «Writing with the same value», the example "two items for one field".
     const { js } = run(STATE, [
       write({ op: 10, seen: 0, valid: span("10-01", "open"), fields: { f2: "5000" } }),
       write({ op: 20, seen: 10, valid: span("11-02", "11-10"), fields: { f2: "3000" }, ack: true }),
@@ -404,7 +404,7 @@ describe("05-time «用同样的值写»", () => {
   });
 });
 
-describe("05-time «高影响写入»: arrival order does not matter", () => {
+describe("05-time «High-impact writes»: arrival order does not matter", () => {
   const base = write({ op: 10, seen: 0, valid: span("10-01", "open"), fields: { f2: "5000" } });
   const both = (a: (op: number) => WriteInput, b: (op: number) => WriteInput) => [
     run(STATE, [base, a(20), b(30)]),
@@ -441,7 +441,7 @@ describe("05-time «高影响写入»: arrival order does not matter", () => {
   });
 });
 
-describe("09-references-conflict-sync «冲突判据» (state table example)", () => {
+describe("09-references-conflict-sync «Conflict criteria» (state table example)", () => {
   const base = write({ op: 10, seen: 0, valid: span("10-01", "open"), fields: { f2: "5000" } });
   const orders = (a: (op: number) => WriteInput, b: (op: number) => WriteInput) => [
     run(STATE, [base, a(20), b(30)]),
@@ -916,7 +916,7 @@ it("a write whose fields both meet a revoke is one candidate in one item on exis
 it("a confirmed default-end write counts as a default-end write for later conflicts", () => {
   // #20 [11-01, 11-05) 9; #30 from 11-03 to the next change, 3: awaiting (erases 11-05), confirmed
   // by #35. #40 saw #30 and writes 1 from 11-01 to the next change: against #35, two default ends
-  // from different days, so no conflict (09-references-conflict-sync «冲突判据»).
+  // from different days, so no conflict (09-references-conflict-sync «Conflict criteria»).
   const { state, js } = run(STATE, [
     write({ op: 10, seen: 0, valid: span("10-01", "open"), fields: { f2: "3" } }),
     write({ op: 20, valid: span("11-01", "11-05"), fields: { f2: "9" } }),
@@ -948,7 +948,7 @@ it("a stale write meeting both a revoke and a field change in between: one candi
 });
 
 // ---------------------------------------------------------------------------------------------
-// Reverts (03-deletion «回掉的权威定义»; 04-write-and-read «撤回某次写入（undo）»).
+// Reverts (03-deletion «The authoritative definition of reverting»; 04-write-and-read «Undoing a write (undo)»).
 
 const ref = (event: number, target: string, k = 0) => ({ event, target, k });
 const depsOf = (j: Judgement) =>
@@ -1054,7 +1054,7 @@ describe("undo", () => {
     // #31 is taken back on [11-03, 11-05) only (D(x)); beyond the undone write it stays.
     expect(items(j).map((x) => [x.valid, x.status])).toEqual([[iv("11-01", "11-05"), "awaiting"]]);
     // A later write that #21 supersedes nowhere does not join the record at the confirmation;
-    // one that does joins it (04-write-and-read «撤回某次写入（undo）»: listed again as of the
+    // one that does joins it (04-write-and-read «Undoing a write (undo)»: listed again as of the
     // confirmation).
     const more = run(STATE, [
       ...base,
@@ -1128,7 +1128,7 @@ describe("undo", () => {
     ]);
   });
 
-  it("an undone corroboration stops giving endpoints (05-time «挡点»)", () => {
+  it("an undone corroboration stops giving endpoints (05-time «Stop point»)", () => {
     // #21 corroborates f2 on [11-05, 11-20) and changes f3; undo 30 lists and registers both, so
     // 11-05 no longer stops #41's default end.
     const head = [
@@ -1191,7 +1191,7 @@ describe("undo on revoked rows, of confirmed reverts; write-back deps", () => {
   });
 
   it("event tables: an undo leaving the row revoked is `revoked`; undoing the revoke is not", () => {
-    // 04-write-and-read «撤回某次写入（undo）»: judged on the row once the undo is written.
+    // 04-write-and-read «Undoing a write (undo)»: judged on the row once the undo is written.
     const { state } = run(EVENT, [
       write({ op: 10, seen: 0, fields: { f2: "1" } }),
       write({ op: 20, fields: { f2: "2" } }),
@@ -1473,7 +1473,7 @@ describe("undo on revoked rows, of confirmed reverts; write-back deps", () => {
   });
 
   it("a revoke filled since does not leave the position absent: the undo writes back a restore", () => {
-    // 03-deletion «回掉的权威定义» step 6: inside a revoke in effect that has not been restored or
+    // 03-deletion «The authoritative definition of reverting» step 6: inside a revoke in effect that has not been restored or
     // filled since. #31 fills #21's hole; undoing the second revoke #41 restores existence there.
     const { state, js } = run(STATE, [
       write({ op: 10, seen: 0, valid: span("10-01", "open"), fields: { f2: "1" } }),
@@ -1493,7 +1493,7 @@ describe("undo on revoked rows, of confirmed reverts; write-back deps", () => {
   });
 
   it("where a write fills a hole, an optional field it does not give is empty, not the hole", () => {
-    // 05-time «无值区间»: "An optional field that is not carried is empty." f3 is empty on both
+    // 05-time «Intervals without a value»: "An optional field that is not carried is empty." f3 is empty on both
     // sides of 11-01 and 11-07, so writing it over everything erases no change point of it: not ①.
     const { js } = run(STATE, [
       write({ op: 10, seen: 0, valid: span("10-01", "open"), fields: { f2: "1" } }),
@@ -1679,7 +1679,7 @@ describe("take_candidate", () => {
   });
 
   it("a field unit passes the checks on the current state an ordinary write passes", () => {
-    // 04-write-and-read «判定顺序» step 5. Event table: the row revoked since → `revoked`.
+    // 04-write-and-read «The order of judgement» step 5. Event table: the row revoked since → `revoked`.
     const event = run(EVENT, [
       write({ op: 10, seen: 0, fields: { f2: "1", f3: "a" } }),
       write({ op: 20, fields: { f2: "2" } }),
@@ -1746,7 +1746,7 @@ describe("take_candidate", () => {
   });
 
   // A revoke taken takes effect on its interval also where there is already no value, as a revoke
-  // written over a revoked stretch (03-deletion «重放规则 · 人的决定»: a deletion's replay does not
+  // written over a revoked stretch (03-deletion «Replay rules · Human decisions»: a deletion's replay does not
   // check again whether there was a value). Found by the comparison with the reference evaluator.
   const takenRevoke = {
     target: "existence",
@@ -1789,7 +1789,7 @@ describe("take_candidate", () => {
       const { state: after, js } = run(table, [...base(), undo(30, 23)]);
       expect(last(js).record.kind).toBe("undo");
       expect(after.revoked({ upTo: 30 })).toBe(true);
-      // The undo writes back what was there before #23, a revoke (03-deletion «回掉» ③, on
+      // The undo writes back what was there before #23, a revoke (03-deletion «Reverting» ③, on
       // existence); revoked_by leaves it out while #21 is in effect: undoing #30 would redo the
       // take, not bring the row back.
       expect(after.revokedBy({ upTo: 30 })).toEqual([20]);
@@ -2009,7 +2009,7 @@ describe("take_candidate", () => {
 
   describe("on existence", () => {
     it("state table: a modification fills the gap, required fields carried from the merge base", () => {
-      // 09-references-conflict-sync «撤销与并发修改»: no existence item; f2 carried from #11 where
+      // 09-references-conflict-sync «Revoke and concurrent changes»: no existence item; f2 carried from #11 where
       // there is no value; [11-01, 11-03) stays without a value.
       const { state, js } = run(STATE, [
         write({ op: 10, seen: 0, valid: span("10-01", "open"), fields: { f2: "1", f3: "a" } }),

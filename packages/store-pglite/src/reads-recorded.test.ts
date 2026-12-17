@@ -1,4 +1,4 @@
-// When a read's record is written (02-architecture §7 «read_log 的持久性»). A store with
+// When a read's record is written (02-architecture §7 «Durability of read_log»). A store with
 // `recordReads` (PostgreSQL: the server mode) writes it before the read answers, in a transaction
 // that takes no tenant lock; one without (PGlite: the local mode) keeps it in the read buffer, as
 // before. A record that cannot be written fails the read (`ReadNotRecorded`), with nothing kept.

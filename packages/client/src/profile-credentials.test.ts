@@ -1,4 +1,4 @@
-// A server profile's credentials file (06-cli §2 «用户会话凭证»): the strict parse, its privacy,
+// A server profile's credentials file (06-cli §2 «The user session credential»): the strict parse, its privacy,
 // the refresh against a stand-in token endpoint on loopback, and the lock that keeps a refresh
 // token from being used twice.
 

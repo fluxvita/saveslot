@@ -1,4 +1,4 @@
-// The server mode's process (docs/zh-CN/spec/06-cli.md §4.1 `saveslot server start`, «服务器模式的配置»;
+// The server mode's process (docs/zh-CN/spec/06-cli.md §4.1 `saveslot server start`, «Server mode configuration»;
 // 02-architecture §5, §7, §9): it only assembles. The control database is opened and every set of
 // tables in it checked, never made (that is `saveslot server init`'s); the handle keys are read;
 // tenants are lent by the pool; requests are taken on TCP and go, in this order, to:
@@ -169,12 +169,12 @@ function upgradeFields(e: ControlUpgradeEvent): Record<string, string> {
 
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
-/** How often the server scans for deletions that fell due (02-architecture «后台任务»). */
+/** How often the server scans for deletions that fell due (02-architecture «Background tasks»). */
 export const DUE_SCAN_MS = 60 * 1000;
 
 /**
  * How long a server whose control database's connection broke tries to get back to it before it
- * gives up and stops (02-architecture §7 «控制面库断开»): a managed database's failover is measured
+ * gives up and stops (02-architecture §7 «Break of the control database»): a managed database's failover is measured
  * in seconds; past this it is no short break, and the process manager starts the server anew. Each
  * try is bounded by the time left, so it is a bound a hung try does not stretch.
  */
@@ -277,7 +277,7 @@ export class ControlUpgradeFailed extends Error {
   }
 }
 
-/** This process's settings differ from the deployment's (06-cli §4.1 «各进程相同的配置»). */
+/** This process's settings differ from the deployment's (06-cli §4.1 «Settings every process shares»). */
 export class ServerConfigRefused extends Error {
   override readonly name = "ServerConfigRefused";
   readonly differences: readonly FingerprintDifference[];
@@ -290,7 +290,7 @@ export class ServerConfigRefused extends Error {
 /**
  * No settings recorded while other processes run (the server lock had only shared): not guessed
  * at, nothing recorded; every process is stopped and one started to record them (06-cli §4.1
- * «各进程相同的配置»).
+ * «Settings every process shares»).
  */
 export class ServerConfigNotRecorded extends Error {
   override readonly name = "ServerConfigNotRecorded";
@@ -554,11 +554,11 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   const appRole = config.appRole ?? DEFAULT_APP_ROLE;
   const now = o.now ?? (() => new Date().toISOString());
   const log = o.log ?? (() => {});
-  /** A request line (02-architecture §9 «服务日志»): its kind, version and time added. */
+  /** A request line (02-architecture §9 «The service log»): its kind, version and time added. */
   const requestLine = (fields: Readonly<Record<string, string | number>>) =>
     log({ record: "request", v: 1, at: new Date().toISOString(), ...fields });
   const warn = o.warn ?? (() => {});
-  // The call records, when the deployer turned them on (02-architecture §9 «调用记录»): on the
+  // The call records, when the deployer turned them on (02-architecture §9 «Call record»): on the
   // standard output, never waited for (CallRecorder's bound); off, nothing more is written.
   const callRecords =
     config.callRecords === true
@@ -585,7 +585,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     webRoot === undefined ? new Set() : await hashedFiles(webRoot);
   const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
   // One object every part holds, over whichever connection is current (02-architecture §7
-  // «控制面库断开»).
+  // «Break of the control database»).
   let db: ReconnectingControlDatabase;
   try {
     db = new ReconnectingControlDatabase(await openControl(config.control));
@@ -597,7 +597,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   // Apart from the state, which turns `stopping` at step 1 while requests are still served.
   let serving = false;
   // The control database given up for good (`failed`), or its connection broken and being got back
-  // to (`broken`, 02-architecture §7 «控制面库断开»).
+  // to (`broken`, 02-architecture §7 «Break of the control database»).
   let lost = false;
   let broken = false;
   // Whether the server was ready once: a break before then is a failed start, not reconnected.
@@ -617,7 +617,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     fail();
   });
   let pool: TenantPool | undefined;
-  // The residue clean-up after the execution of due deletions (02-architecture §7 «物理删除按时执行»):
+  // The residue clean-up after the execution of due deletions (02-architecture §7 «Physical erasure on time»):
   // one for the process, its lock across processes on the process's own control connection.
   let residue: ResidueRunner | undefined;
   // Every tenant store this process has open, whoever opened it: cut at a break.
@@ -628,7 +628,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     db.giveUp();
   };
   /**
-   * Gets back to the control database after a break (02-architecture §7 «控制面库断开»): tries at
+   * Gets back to the control database after a break (02-architecture §7 «Break of the control database»): tries at
    * once, then every RECONNECT_FIRST_MS doubled up to RECONNECT_MOST_MS, for RECONNECT_MS at most,
    * each try (opening, the lock, the generation) bounded by the time left. Connected, it takes the
    * lock shared again (another session holding it alone: gives up) and reads the generation (not
@@ -697,7 +697,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     }
   };
   /**
-   * The control database's connection broke (02-architecture §7 «控制面库断开»): the lock is gone
+   * The control database's connection broke (02-architecture §7 «Break of the control database»): the lock is gone
    * with it, so every tenant open is cut at once, and nothing new is taken (`starting`, `/ready`
    * 503, `/v1` `unavailable`) while the server gets back to it. A break before the server was ready,
    * or once it is closing, is given up at once.
@@ -736,7 +736,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       throw new ServerStartStopped("told to stop while taking the server lock");
     }
     const alone = had === "alone";
-    // The server generation (02-architecture §7 «控制面库断开»): raised as soon as the lock is had
+    // The server generation (02-architecture §7 «Break of the control database»): raised as soon as the lock is had
     // alone, before anything is upgraded or recorded, so that a process whose connection broke
     // meanwhile gives up even if this start fails after changing something; read when it is had
     // shared. Kept, to be compared once connected again after a break.
@@ -851,13 +851,13 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       backend,
       now,
       // The login form's keys, from the key file every process reads (02-architecture §5
-      // «句柄签名密钥»): a form one process gave is taken by another.
+      // «Handle signing key»): a form one process gave is taken by another.
       formKeys: cursors.derive(LOGIN_FORM_PURPOSE),
       formats,
       log: warn,
     });
     // The settings every process must share, compared with the deployment's (06-cli §4.1
-    // «各进程相同的配置»).
+    // «Settings every process shares»).
     const cell = await cellIdentityOf(cellStorage, config);
     const fingerprint = fingerprintOf({
       trustedProxies: config.trustedProxies,
@@ -898,7 +898,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     if (!alone) generation = await serverGeneration(db);
     // Upgraded and recorded: down to shared, so that other processes start beside this one.
     if (alone) await shareServerLock(db);
-    // The imports' holders across processes (02-architecture §8 «格式版本、导出、导入与恢复»): a
+    // The imports' holders across processes (02-architecture §8 «Format versions, export, import and restore»): a
     // connection of the control database of each import's own, its lock released with it.
     const holders = controlImportHolders({
       db,
@@ -913,7 +913,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     pool = new TenantPool({
       holders,
       // Always on in server mode: one tenant's uses must not queue without bound in a process
-      // (02-architecture §5 «限流与配额»).
+      // (02-architecture §5 «Rate limiting and quotas»).
       admission: new TenantAdmission(config.tenantRequestsMax ?? TENANT_REQUESTS_MAX, {
         now: () => performance.now(),
         onBusy: (tenant, limit) => warn("tenant_busy", { tenant, limit: String(limit) }),
@@ -922,7 +922,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         afterDue: async (tenant, due) => residue?.afterDue(tenant, due),
         opened: async (tenant, due) => residue?.opened(tenant, due),
       },
-      // A seal no import accounts for, lifted on opening (02-architecture §8 «跨进程的占有»).
+      // A seal no import accounts for, lifted on opening (02-architecture §8 «The hold across processes»).
       onSealLifted: (tenant) => warn("tenant_seal_lifted", { tenant }),
       // Its application-layer storage made, with its layers; or one of the first layer that could
       // have two (02-architecture §8 «Application-layer storage», §9 `app_storage_layer`).
@@ -966,7 +966,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       ...(o.testing?.openWaitMs !== undefined ? { openWaitMs: o.testing.openWaitMs } : {}),
       // The tenant, and whether it waited or the database refused the connection.
       onFull: (tenant, why) => warn("tenant_pool_full", { tenant, why }),
-      // A use that waited for a place: got one, or answered busy (02-architecture §9 «服务日志»).
+      // A use that waited for a place: got one, or answered busy (02-architecture §9 «The service log»).
       onWaited: (_tenant, w) =>
         warn(w.got ? "tenant_pool_wait" : "tenant_pool_busy", {
           ms: String(w.ms),
@@ -1002,7 +1002,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // A tenant opened again for a use: its connection gone, or another database named for it.
       onReopen: (tenant, why) => warn("tenant_reopened", { tenant, why }),
       // A use refused while a failed storage format upgrade waits out its back-off, once a wait
-      // (02-architecture §8 «升级机制»): the failure's step and SQLSTATE, or the proof's class and
+      // (02-architecture §8 «The upgrade mechanism»): the failure's step and SQLSTATE, or the proof's class and
       // seq, as the backend told the failure, with the tenant's database as there, marked backing
       // off, with the next try.
       onUpgradeBackoff: (tenant, { error, ref, nextAt }) => {
@@ -1208,7 +1208,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // The baseline security headers on every response, whichever route answers (05-surfaces §14).
       addSecurityHeaders(res, config.hsts !== undefined ? { hsts: config.hsts } : {});
       if (draining) res.setHeader("connection", "close");
-      // The request's ID (02-architecture §9 «服务日志»): a trusted proxy's when of its shape, else
+      // The request's ID (02-architecture §9 «The service log»): a trusted proxy's when of its shape, else
       // made; on every answer, and kept for the lines written about the request.
       const connection =
         req.socket.remoteAddress === undefined
@@ -1368,7 +1368,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         }
         if (identity.paths.has(path)) {
           const started = Date.now();
-          // Its request line, as every request has (02-architecture §9 «请求行»).
+          // Its request line, as every request has (02-architecture §9 «The request line»).
           const logged = () =>
             requestLine({
               ...requestField(req),
@@ -1380,7 +1380,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           const form = await readForm(req);
           if (form === "too_large") {
             // The platform's server reads 400 as a malformed request (05-surfaces §15
-            // «平台退出登录», «发起登录的客户端»): a body past the limit is one; another identity
+            // «Platform sign-out», «The client that started a login»): a body past the limit is one; another identity
             // path answers 413.
             if (path === LOGOUT_PATH || path === CLIENT_PATH) {
               sendIdentityResponse(res, {
@@ -1473,7 +1473,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       });
     }, o.testing?.sweepMs ?? SWEEP_MS);
     sweep.unref();
-    // The deletions that fell due across the tenants (02-architecture «后台任务»: the scheduler opens
+    // The deletions that fell due across the tenants (02-architecture «Background tasks»: the scheduler opens
     // them to carry them out). One scan at a time; every process scans, and each deletion is
     // checked again under its tenant's write lock, so two processes carry it out once.
     let scanning = false;
@@ -1539,7 +1539,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     const close = async () => {
       closingStarted = true;
       // Each step told once done: how long it took, and the requests still open when it ended
-      // (02-architecture §9 «服务日志»).
+      // (02-architecture §9 «The service log»).
       let stepStarted = performance.now();
       const stepDone = (step: "drain" | "in_flight" | "close") => {
         const now = performance.now();

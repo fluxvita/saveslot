@@ -98,11 +98,11 @@ export interface ApiContext {
    * by guessing finds the way in; absent: the messages name nothing.
    */
   readonly setupUrl?: string;
-  /** The per-tenant request limit (02-architecture §5 «限流与配额»); absent: none. */
+  /** The per-tenant request limit (02-architecture §5 «Rate limiting and quotas»); absent: none. */
   readonly rateLimit?: TenantRateLimiter;
   /**
    * Where the server mode's call records go when the deployer turned them on
-   * (`SAVESLOT_CALL_RECORDS`, 02-architecture §9 «调用记录»); absent: none written.
+   * (`SAVESLOT_CALL_RECORDS`, 02-architecture §9 «Call record»); absent: none written.
    */
   readonly callRecords?: CallRecorder;
   readonly cursors: CursorKeys;
@@ -253,9 +253,9 @@ const PART_FORM: Readonly<Record<Exclude<Part, "any">, RegExp>> = {
   // Names in this version are ASCII letters, digits and underscores (08-open-questions).
   slot: /^[A-Za-z0-9_]{1,64}$/,
   table: /^[A-Za-z0-9_]{1,64}$/,
-  // An item (`pi_`) or a connection (`ci_`): 01-objects «标识的写法».
+  // An item (`pi_`) or a connection (`ci_`): 01-objects «How identifiers are written».
   id: /^(pi_[0-9A-HJKMNP-TV-Z]{16}|ci_[0-9A-HJKMNP-TV-Z]{26})$/,
-  // A source (`s_`): 01-objects «标识的写法».
+  // A source (`s_`): 01-objects «How identifiers are written».
   source: /^s_[0-9A-HJKMNP-TV-Z]{16}$/,
   // A schema draft (`d_`): 04-contract-types §1.1.
   draft: /^d_[0-9A-HJKMNP-TV-Z]{16}$/,
@@ -744,7 +744,7 @@ export function textHeader(req: IncomingMessage, name: string, param: string): s
  * Handles `req` when it is a `/v1/` request: true when it did (the response is sent or being
  * sent), false for any other path.
  */
-/** The request's ID as a request line's field (02-architecture §9 «服务日志»), when it has one. */
+/** The request's ID as a request line's field (02-architecture §9 «The service log»), when it has one. */
 export function requestField(req: IncomingMessage): { readonly request?: string } {
   const id = requestIdFor(req);
   return id !== undefined ? { request: id } : {};
@@ -807,7 +807,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       }
       /**
        * The server mode: a call of a route there is gets its ID (`Saveslot-Call`, whether records
-       * are written or not) and its record once it has ended (02-architecture §9 «调用记录»).
+       * are written or not) and its record once it has ended (02-architecture §9 «Call record»).
        */
       const recordFor = (c: ResolvedCaller, operation: string, route: string) => {
         if (c.source === undefined) return;
@@ -974,7 +974,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         finish(sendUnauthenticated(req, res, caller, ctx.resourceMetadata, ctx.setupUrl));
         return;
       }
-      // Its tenant held until this response ends (02-architecture §7 «连接»).
+      // Its tenant held until this response ends (02-architecture §7 «Connection»).
       releaseWithResponse(caller, res);
       const who = caller.principal;
       // A path no route has gets no ID and no record: an ID with no record behind it only wastes

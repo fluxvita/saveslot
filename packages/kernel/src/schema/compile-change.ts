@@ -1,5 +1,5 @@
 // Compiling a draft that changes an existing slot (docs/zh-CN/spec/03-data-model/07-schema-evolution.md
-// «schema 文档格式 · 提交粒度», «schema 文档格式 · 字段匹配规则», «改动分类与迁移手段»; 04-contract
+// «Schema document format · Granularity of submission», «Schema document format · Field matching rules», «Kinds of change and means of migration»; 04-contract
 // «schema_draft»; 09-event-format.md §5.5, §7).
 //
 // Pure: the current version's compiled definition, the other slots' names, the next free table and
@@ -10,14 +10,14 @@
 // switch only moves the pointer: `rename_slot`, `rename_table`, `rename_field`, `change_description`,
 // `change_aliases`, `change_duplicate_keys`, `change_together`, `loosen_constraint`, `drop_table`,
 // and a new base table (`add_table`). And the changes that rebuild a table into a physical table of
-// the next version (`t_<id>_v<sv>`, 08 «物理做法»): fields added (`add_optional_field`,
+// the next version (`t_<id>_v<sv>`, 08 «The physical approach»): fields added (`add_optional_field`,
 // `add_required_field` with a constant `backfill`) and dropped (`drop_field`), a constraint tightened
 // (`tighten_constraint`: a constant `backfill`, or else the field handed back as a check, counted on
 // the table by the caller), precision (`change_precision`) and a unit of the same dimension
 // (`change_unit`, no `migrate`). Bounds are compared as the new unit and precision have them; what a
 // change of unit or precision would break on a bounded field is not counted in this version
 // (`not_in_this_version`, `not_implemented`). A change of type or dimension compiles on a table
-// never written only (07 «从未被写入的表上改结构»: the caller says which tables are), and so does a
+// never written only (07 «Restructuring a table that was never written»: the caller says which tables are), and so does a
 // field made a `ref` or no longer one, or its target changed (`change_ref`, whether the table it
 // points at was written or not): as metadata,
 // with no `migrate`, the field compiled anew under its ID into a new physical table that the switch
@@ -31,7 +31,7 @@
 // (`not_implemented`: the rule would be compiled again). A table no longer a state table, or made
 // one, that a table the draft does not list references is `still_referenced`. A derived table:
 // a new one (`add_derived_table`, its rule compiled against the base tables as the version has
-// them, filled by the switch: 06-derived «schema 切换时怎么填»); a base table never written made
+// them, filled by the switch: 06-derived «How they are filled at a schema switch»); a base table never written made
 // derived (`change_table_kind`, as on a table never written; written, `table_written`); other
 // descriptions or aliases of the slot's own (`change_description`, `change_aliases`). Not here: a
 // derived table's rule or fields changed, a time zone change, the time field. The external key: added,
@@ -214,7 +214,7 @@ function strings(v: unknown, at: string): string[] | CompileError {
  */
 /**
  * A derived table of the slot listed with another rule or other fields: the keys saveslot fills in
- * (07 «schema 文档格式»: the rule's ID, version, whitelist version, dependencies and recompute scope;
+ * (07 «Schema document format»: the rule's ID, version, whitelist version, dependencies and recompute scope;
  * each field's ID, and its type, unit and precision as inferred) taken out where they say what the
  * catalog's document says, so that the rule as written now is compiled and inferred anew. A key
  * that says something else is left, for the document's checks and the inference's to judge.
@@ -245,7 +245,7 @@ function dropFilled(t: Obj, c: CompiledDerivedTable, all: CompiledSchema, text: 
 
 /**
  * Whether a derived rule compiled again gives what it gave: its outputs (each field's type, unit
- * and precision), its time dependency and its recompute scope (07 «依赖方»: otherwise its change is
+ * and precision), its time dependency and its recompute scope (07 «Dependent side»: otherwise its change is
  * listed, `change_rule`).
  */
 function sameRuleOutputs(a: CompiledDerivedTable, b: CompiledDerivedTable): boolean {
@@ -346,7 +346,7 @@ function extract(
         tables.push({ dropFields: [], fieldIds: [], backfills: [] });
         continue;
       }
-      // A linked table in a change (07 «外部只读表的改动»): a new one is `add_table`, the slot's own
+      // A linked table in a change (07 «Changes to linked tables»): a new one is `add_table`, the slot's own
       // keeps its fields, which are the provider's. Its time and fields as the catalog gives them
       // are no change and taken out here; written otherwise they are left, for the document's
       // checks to report (`linked_structure`).
@@ -383,7 +383,7 @@ function extract(
         tables.push({ id: was.id, dropFields: [], fieldIds: [], backfills: [], linked: "kept" });
         continue;
       }
-      // A derived table in a change (07 «改动分类与迁移手段», the derived rows; 06-derived «schema 切换
+      // A derived table in a change (07 «Kinds of change and means of migration», the derived rows; 06-derived «schema 切换
       // 时怎么填»): a new one is `add_derived_table`; a base table written as derived is
       // `change_table_kind`; the slot's own with other descriptions or aliases only is
       // `change_description` / `change_aliases`; with another rule or other fields (the group key,
@@ -503,14 +503,14 @@ function extract(
             continue;
           }
           // Conversion expressions (`migrate`, an expression `backfill`) come after the first
-          // version, with the rebuild of a table they need (07 «确定性转换怎么重放»).
+          // version, with the rebuild of a table they need (07 «How deterministic conversions are replayed»).
           if ("migrate" in f)
             return {
               code: "not_in_this_version",
               what: "migrate",
               param: `${at}/fields/${j}/migrate`,
             };
-          // `backfill` (07 «收紧约束»): `{"const": <value>}` or `{"sql": …}`, one of the two.
+          // `backfill` (07 «Tightening a constraint»): `{"const": <value>}` or `{"sql": …}`, one of the two.
           if ("backfill" in f) {
             const b = f["backfill"];
             const p = `${at}/fields/${j}/backfill`;
@@ -725,7 +725,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   const findings: SchemaDetail[] = [];
   const matches: TableMatch[] = [];
   const matchedTables = new Set<string>();
-  // By ID first, then by name among what no ID claimed (07 «字段匹配规则»): a draft that renames A
+  // By ID first, then by name among what no ID claimed (07 «Field matching rules»): a draft that renames A
   // to B and adds a new A keeps the two apart, and is refused below for reusing the old name.
   const claimedTables = new Set(
     doc.tables.flatMap((_, i) => {
@@ -975,7 +975,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       if (brought.has((findings[k] as SchemaDetail).path)) findings.splice(k, 1);
   }
   // An alias may not be a name that still resolves: the current names, those this draft renames
-  // away included (07 «别名»).
+  // away included (07 «Aliases»).
   // The names of earlier versions the caller gives (the last 10) join in.
   const currentTableNames = new Set(
     [...current.tables.map((t) => t.name), ...input.formerNames.tables].map(fold),
@@ -1029,7 +1029,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       findings.push({ path: `drop_tables/${i}`, code: "still_referenced", referenced_by: by });
   }
   // A table made a state table, or no longer one, that a table the draft does not list references
-  // (07 «依赖方»): its `ref.target` (`entity` on a state table, `row` otherwise) no longer matches,
+  // (07 «Dependent side»): its `ref.target` (`entity` on a state table, `row` otherwise) no longer matches,
   // and an unlisted table's rules are not checked again above. A listed one is checked as the
   // draft writes it.
   for (const m of matches) {
@@ -1049,7 +1049,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     if (by.length > 0)
       findings.push({ path: `${m.doc.path}/time`, code: "still_referenced", referenced_by: by });
   }
-  // A field to drop that the change keeps still using (07 «删除有依赖的对象编译失败»; 04-contract
+  // A field to drop that the change keeps still using (07 «Dropping an object that has dependents fails compilation»; 04-contract
   // «schema_draft» still_referenced): its own table's time field and keys as the draft writes them,
   // named by their positions in it, then the derived tables still reading it, by name.
   for (const [key, at] of droppedAt) {
@@ -1097,7 +1097,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     });
   };
   /**
-   * A change compiled as on a table never written (07 «从未被写入的表上改结构»): metadata, nothing
+   * A change compiled as on a table never written (07 «Restructuring a table that was never written»): metadata, nothing
    * lost, no conversion; automatic only with `restructure_unused` and the target unused; marked
    * `as_never_written`, so confirming judges it again and old writes are refused whole after it,
    * which its record says: `compatible_with_old_writes` is always false.
@@ -1117,7 +1117,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     );
   /**
    * The tables a field of which, read by a derived rule, changes in what the rule computes from it
-   * (type, dimension, unit, precision): every rule reading them is compiled again (07 «依赖方»).
+   * (type, dimension, unit, precision): every rule reading them is compiled again (07 «Dependent side»).
    */
   const reread = new Set<string>();
   /**
@@ -1128,7 +1128,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   /**
    * A field a derived rule reads, changed in what the rule computes from it. On a table never
    * written, the rules reading the table are compiled again, their versions one more, and their
-   * tables filled by the switch (07 «依赖方»). On a table written the change rebuilds the table, and
+   * tables filled by the switch (07 «Dependent side»). On a table written the change rebuilds the table, and
    * the rule could be tried on the converted values only once the migration builds them: not in
    * this version (as a new rule reading such a field, below).
    */
@@ -1162,7 +1162,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   }
   if (doc.timezone !== current.timezone) return notYet("change_timezone", "timezone");
   // The slot's description added, changed or removed: the draft is the whole document, so one
-  // that does not write it removes it (07 «schema 文档格式»).
+  // that does not write it removes it (07 «Schema document format»).
   if (doc.description !== current.description) {
     record({ slot: true }, "change_description", "metadata", {
       compatible: true,
@@ -1171,7 +1171,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   }
 
   const patched = new Map<string, CompiledBaseTable>();
-  /** Tables whose physical shape or values change: a new physical table (08 «物理做法»). */
+  /** Tables whose physical shape or values change: a new physical table (08 «The physical approach»). */
   const rebuilt = new Set<string>();
   /** Fields to add, compiled once the tables have their IDs. */
   const added: { readonly m: TableMatch; readonly j: number }[] = [];
@@ -1224,8 +1224,8 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       rebuilt.add(c.id);
     });
     // The table's structure: its time type, granularity and entity key. Only on a table never
-    // written (07 «从未被写入的表上改结构»): metadata, marked `as_never_written`, the table built anew
-    // and empty with the switch whatever its physical shape (08 «物理做法»: a table-level change on a table never written); the time and keys of the new
+    // written (07 «Restructuring a table that was never written»): metadata, marked `as_never_written`, the table built anew
+    // and empty with the switch whatever its physical shape (08 «The physical approach»: a table-level change on a table never written); the time and keys of the new
     // definition are taken from the draft once the fields added have their IDs (below). On a table
     // written: `not_in_this_version` (`table_written`).
     const restructured: (readonly [SchemaChangeCode, string])[] = [];
@@ -1252,16 +1252,16 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       if (!neverWritten)
         return fail({ code: "not_in_this_version", reason: "table_written", what, param });
       // A derived rule reading the table would be compiled again against its new structure, which
-      // comes with changes to derived tables (07 «依赖方»): not in this version.
+      // comes with changes to derived tables (07 «Dependent side»): not in this version.
       if (readsTable(c.id))
         return fail({ code: "not_in_this_version", reason: "not_implemented", what, param });
       asNeverWritten(tid, what);
       rebuilt.add(c.id);
     }
     if (restructured.length > 0) retimed.push({ id: c.id, doc: s });
-    // The external key (07 «来源键»). On a table never written the key index is empty: added on
+    // The external key (07 «External key»). On a table never written the key index is empty: added on
     // fields it has or not, dropped, or changed to other fields, as metadata with the table built
-    // anew (08 «物理做法»). On a table written: dropped touches the catalog only (the index's entries are
+    // anew (08 «The physical approach»). On a table written: dropped touches the catalog only (the index's entries are
     // cleared with the switch, the fields keep their values), and waits for confirmation; added
     // only on fields the same draft adds, which builds the table from the log, not in this version
     // yet; on a field it has, `external_key_existing_field`; changed, `table_written`.
@@ -1341,7 +1341,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           precision?: { scale: number; rounding: "half_up" | "half_even" };
           ref?: { table: string; target: "row" | "entity" };
         };
-        // To or from `ref`: `change_ref` (07 «改动分类与迁移手段»), compiled as a change of type is.
+        // To or from `ref`: `change_ref` (07 «Kinds of change and means of migration»), compiled as a change of type is.
         if (f.type !== cf.type)
           return {
             restructure: [
@@ -1366,7 +1366,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
                 target,
               };
             // The same dimension: values are converted from the old unit to the new one, with no
-            // migrate (07 «确定性转换怎么重放»).
+            // migrate (07 «How deterministic conversions are replayed»).
             patch["unit"] = { ...u };
             unitChanged = true;
           }
@@ -1413,7 +1413,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
             const now = f[k];
             const before = g[k];
             if (now !== before) patch[k] = now;
-            // A bound is in the field's unit (07 «收紧约束»): the old one compared as the new unit
+            // A bound is in the field's unit (07 «Tightening a constraint»): the old one compared as the new unit
             // and precision would have it, `5 m → 5 km` on `min` tightening. One past 18 integer
             // digits once converted bounds nothing a value can be.
             const was =
@@ -1480,9 +1480,9 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
         // A change of type or dimension: on a table written, it needs a `migrate`, not in the
         // first version; a change to or from `ref`, or of its target, is not supported there
         // (`change_ref`: no rule turns a reference into another). On a table never written
-        // (07 «从未被写入的表上改结构») there is no value to convert: the field is compiled anew
+        // (07 «Restructuring a table that was never written») there is no value to convert: the field is compiled anew
         // under its ID, the change is metadata, and the table gets a new physical table, empty
-        // (not rebuilt from the log: 08 «物理做法»). Whether the table it points at was written
+        // (not rebuilt from the log: 08 «The physical approach»). Whether the table it points at was written
         // does not matter.
         const [what, param] = x.restructure;
         if (!input.neverWritten(c.id as TableId))
@@ -1534,7 +1534,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
         unitChanged,
       } = x;
       // A larger scale on a field a derived rule reads, on any table: the rule declares the scale it
-      // computes, so it would have to be compiled again (07 «依赖方»), and this loosening is
+      // computes, so it would have to be compiled again (07 «Dependent side»), and this loosening is
       // automatic. Not in this version.
       if (scaleRaised) {
         const byRule = ruleReads(c.id, cf.id, "change_precision", `${f.path}/scale`);
@@ -1573,13 +1573,13 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           autoClass: "loosen_constraint",
         });
       }
-      // Deterministic changes (07 «改动分类与迁移手段»): automatic only on a table never written and unused,
+      // Deterministic changes (07 «Kinds of change and means of migration»): automatic only on a table never written and unused,
       // which this version does not compute, so they wait for confirmation.
       const neverWritten = input.neverWritten(c.id as TableId);
       // A key field, of the entity key or of the external key, on a table written: its unit or
       // precision is not changed, nor a constraint tightened (a `backfill` may rewrite one key into
-      // another there): the converted values might collide, and a key is unique (07 «改动分类与迁移手段»;
-      // 05-time «按 `entity_key` 写入»). A key field of an external key is text, an enum or an
+      // another there): the converted values might collide, and a key is unique (07 «Kinds of change and means of migration»;
+      // 05-time «Writing by entity_key»). A key field of an external key is text, an enum or an
       // integer: only the tightening applies to it.
       const isKey = [...(c.entity_key ?? []), ...(c.external_key ?? [])].some((k) => k === cf.id);
       if (!neverWritten && isKey) {
@@ -1634,7 +1634,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           });
       }
       if (unitChanged || precision !== undefined || tightened || requiredNow) rebuilt.add(c.id);
-      // The `backfill` (07 «收紧约束»): a constant for optional made required, always; for a bound
+      // The `backfill` (07 «Tightening a constraint»): a constant for optional made required, always; for a bound
       // or enum value taken away, a constant or else no position in effect may break it.
       const bf = m.extra.backfills[j];
       const field = next as unknown as CompiledBaseField;
@@ -1668,8 +1668,8 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
 
   for (const t of current.tables) {
     if (!dropped.has(t.id)) continue;
-    // A derived table has no values of its own to lose, nor writes (07 «改动分类与迁移手段», the
-    // row dropping a derived table); a linked table has no rows here at all (07 «外部只读表的改动»).
+    // A derived table has no values of its own to lose, nor writes (07 «Kinds of change and means of migration», the
+    // row dropping a derived table); a linked table has no rows here at all (07 «Changes to linked tables»).
     // Never automatic, whoever submits it.
     const kept = t.kind !== "base";
     record({ table: t.id }, "drop_table", "metadata", {
@@ -1679,7 +1679,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   }
 
   // Derived tables the draft lists other than unchanged (extract): a base table made derived is
-  // restructured as on a table never written (07 «从未被写入的表上改结构»: written, it is not
+  // restructured as on a table never written (07 «Restructuring a table that was never written»: written, it is not
   // supported; read by a rule, the rule would be compiled again, not in this version); the slot's
   // own with other descriptions or aliases changes the catalog only.
   const madeDerived = new Map<string, DocDerivedTable>();
@@ -1745,7 +1745,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     }
   }
 
-  // The slot's own linked tables the draft lists (07 «外部只读表的改动»): other descriptions or
+  // The slot's own linked tables the draft lists (07 «Changes to linked tables»): other descriptions or
   // aliases change the catalog only; another target is resolved again (the caller resolved it:
   // ops/schema-linked.ts), the fields kept by name keeping their IDs and the new ones numbered from
   // the table's next free number. Re-pointed with every field kept, its type and unit unchanged,
@@ -1754,7 +1754,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   const relinked = new Map<string, CompiledLinkedTable>();
   for (const [id, t] of linkedListed) {
     const c = currentById.get(id) as CompiledLinkedTable;
-    // Its name is not among what may change on it (07 «外部只读表的改动»): added, dropped,
+    // Its name is not among what may change on it (07 «Changes to linked tables»): added, dropped,
     // re-pointed, its description and aliases.
     if (t.name !== c.name) return fail({ code: "not_in_this_version", param: `${t.path}/name` });
     const tid: ChangeTarget = { table: c.id as TableId };
@@ -1783,7 +1783,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       asIs();
       continue;
     }
-    // The same target resolved again (`refresh`, 07 «重新解析»): what is unchanged is no change.
+    // The same target resolved again (`refresh`, 07 «Resolving again»): what is unchanged is no change.
     const r0 = resolutions.get(t.path);
     if (
       !moved &&
@@ -1861,7 +1861,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     };
     const again = compileLinkedTable(t, c.id as TableId, r, fieldId);
     relinked.set(id, again);
-    // The derived rules reading it follow 07 «依赖方» (07 «外部只读表的改动»), reported at the key
+    // The derived rules reading it follow 07 «Dependent side» (07 «Changes to linked tables»), reported at the key
     // that resolved it again: a field one reads gone is `still_referenced`, unless the rule is
     // dropped or changed in the same draft (a changed rule is compiled against the table as
     // re-pointed, below); a field one reads changed in anything but its name's case and its
@@ -1978,7 +1978,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     const target = { table: c.id as TableId, field: cf["id"] as FieldId };
     const bf = m.extra.backfills[j];
     if (f.required) {
-      // A required field added: a constant fills every position in effect (07 «改动分类与迁移手段»).
+      // A required field added: a constant fills every position in effect (07 «Kinds of change and means of migration»).
       if (bf === undefined) late.push({ path: f.path, code: "backfill_const_required" });
       else {
         const value = constOf(
@@ -2053,12 +2053,12 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     return c;
   });
 
-  // Derived tables built in the version (06-derived «schema 切换时怎么填»), each rule compiled
+  // Derived tables built in the version (06-derived «How they are filled at a schema switch»), each rule compiled
   // against the base tables as the version has them, a physical table of this version filled by the
   // switch: new ones, numbered from the tenant's next free rule number in the draft's order; base
   // tables made derived; the slot's own with another rule or other fields (`change_rule`); and the
   // slot's own whose rule reads a table a field of which changes in what the rule computes from it
-  // (07 «依赖方»), compiled again as it is written. A derived table of the slot keeps its rule's ID,
+  // (07 «Dependent side»), compiled again as it is written. A derived table of the slot keeps its rule's ID,
   // the rule's version one more. A table made derived keeps its ID; every derived table's fields
   // are the rule's outputs, `f1`… by position (rules/rsql/evaluate.ts reads them so): a table made
   // derived was never written, and a derived table's own values are not kept across a switch.
@@ -2105,7 +2105,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     ];
     const rules = toCompile.map((t) => compileRule(t, merged, bases, linkedNow));
     const found = ruleError(rules);
-    // A rule the draft does not list, compiled again because a field it reads changed (07 «依赖方»):
+    // A rule the draft does not list, compiled again because a field it reads changed (07 «Dependent side»):
     // what is wrong with it is reported at the key of the draft whose change brought it about, the
     // rule having no place in the draft (the caller lists it in the same draft to change it too).
     const atDraft = (path: string): string => {
@@ -2166,7 +2166,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           autoClass: "add_derived_table",
         });
       // Its own rule changed, or a rule compiled again whose outputs, time dependency or
-      // recompute scope changed (07 «依赖方»): `change_rule`, to be confirmed.
+      // recompute scope changed (07 «Dependent side»): `change_rule`, to be confirmed.
       else if (kept !== undefined && (reruled.has(id) || !sameRuleOutputs(kept, compiledTable)))
         record({ table: id, rule: true }, "change_rule", "deterministic", {
           compatible: true,
@@ -2225,7 +2225,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     tables: tablesAfter,
   };
 
-  // A key of one field, on a new table or one whose key the draft changes (07 «来源键»).
+  // A key of one field, on a new table or one whose key the draft changes (07 «External key»).
   const pathOf = new Map(
     [...fresh.map((m) => m.doc), ...rekeyed.map((r) => r.doc)].map(
       (d) => [d.name, `${d.path}/external_key`] as const,

@@ -1,5 +1,5 @@
 // The schema document of a version, from its compiled definition (docs/zh-CN/spec/03-data-model/
-// 07-schema-evolution.md «schema 文档格式»; 04-contract §10 `catalog`): the whole slot, IDs and
+// 07-schema-evolution.md «Schema document format»; 04-contract §10 `catalog`): the whole slot, IDs and
 // inferences filled in, on `base_version` the slot's current version, so that it can be changed and
 // submitted as it is. Submitted as it is, it changes nothing (`no_change`).
 //

@@ -1,5 +1,5 @@
-// Premises over random histories on PGlite, against a direct reading of 02-integrity «写入的前提»
-// («什么算前提变了», «检测»; 02-architecture §11 «来源键与前提的性质»):
+// Premises over random histories on PGlite, against a direct reading of 02-integrity «The premises of a write»
+// («What counts as a changed premise», «Detection»; 02-architecture §11 «Properties of external keys and premises»):
 //
 // - the recorded change of marks is the criterion recomputed: after every operation, every
 //   declaration in force has the state, since and reason that walking the target's versions gives,
@@ -300,7 +300,7 @@ type Decl = {
   since: number | null;
 };
 
-/** Whether the declared fields and days differ between two positions (02-integrity «什么算前提变了»). */
+/** Whether the declared fields and days differ between two positions (02-integrity «What counts as a changed premise»). */
 function differs(d: Decl, a: readonly Cell[], b: readonly Cell[]): boolean {
   const t = TABLES[d.table] as (typeof TABLES)[string];
   for (const day of d.days ?? [null]) {
@@ -1083,7 +1083,7 @@ describe("premises over random histories (in force: state, since, reason as the 
                 ],
               };
               // A restatement sent again is not taken for the first one once its premise rests on
-              // another version (04-contract §14 «例外一»).
+              // another version (04-contract §14 «Exception one»).
               r = st.fallback ? await restated(body, x.row) : await send(body);
               sentPremises(dep.row, r, 1);
             } else if (st.k === "again") {

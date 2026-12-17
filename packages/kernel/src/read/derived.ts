@@ -1,5 +1,5 @@
 // `query` of a derived table (docs/zh-CN/spec/04-contract.md §10 `query`, §4, §15; 04-contract-types
-// §4.1, §4.3; 01-objects «行身份»): the rows of its physical table, read through the layout and
+// §4.1, §4.3; 01-objects «Row identity»): the rows of its physical table, read through the layout and
 // decoding of rules (derivedLayout, decodeDerivedRow), filtered, ordered by the group key and paged.
 //
 // - A row is identified by its group key (`key`, `{}` for a whole aggregate); inside, by its
@@ -9,7 +9,7 @@
 // - Derived tables have no business time: `valid_at` / `valid_during` are `derived_table`;
 //   `clip` / `coalesce` are `not_state_table`, as on any table but a state table. `include_revoked`
 //   gives nothing more: a derived row is never revoked.
-// - A table computed when read (computedAtRead; 06 «时间依赖») is not read from its physical table,
+// - A table computed when read (computedAtRead; 06 «Time dependence») is not read from its physical table,
 //   which stays empty: its rule is evaluated at `at` (the entry's instant when not given; "today" is
 //   its day in the slot's zone), and its rows carry `marks.computed_at_read` and no `ver`. The
 //   conditions are applied to the rows as decoded, typed as the physical table would hold them, so
@@ -430,7 +430,7 @@ export async function queryDerived(
 
   const tableId = t.id as TableId;
   // A table computed when read is recorded at table level, under its own name (02-integrity
-  // «纠错影响查询»); never under the base tables it reads.
+  // «Querying the reads a correction affects»); never under the base tables it reads.
   const readRows: ReadRow[] = atRead
     ? []
     : page.map((x) => ({

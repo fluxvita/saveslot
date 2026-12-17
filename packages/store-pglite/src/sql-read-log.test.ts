@@ -1,5 +1,5 @@
-// The read a `sql` call leaves (02-integrity-and-records «读取记录»; 04-write-and-read «读取记录里记什么形状»,
-// «记多少条»): one record per call, its shape the fingerprint, and for each base table a superset of
+// The read a `sql` call leaves (02-integrity-and-records «Read record»; 04-write-and-read «What shape a read record keeps»,
+// «How many are recorded»): one record per call, its shape the fingerprint, and for each base table a superset of
 // the rows the query read of it, up to 1,000 one by one and beyond that, or where its level cannot
 // run alone, one record of the table. The rows come from statements of the same read transaction.
 

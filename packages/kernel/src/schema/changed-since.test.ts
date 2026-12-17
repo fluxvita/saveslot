@@ -1,4 +1,4 @@
-// changedSinceOf (07-schema-evolution «原则» 4; 04-contract-types `schema_incompatible`): what refuses
+// changedSinceOf (07-schema-evolution «Principles» 4; 04-contract-types `schema_incompatible`): what refuses
 // an old write, read off the changes each switched version recorded.
 
 import type { SchemaChangeCode } from "@fluxvita/saveslot-contract-core";
@@ -36,7 +36,7 @@ describe("changedSinceOf", () => {
     expect(entries([v(2, marked("tighten_constraint", true))], 1)).toEqual([
       ["t1/*", "tighten_constraint"],
     ]);
-    // A table restructured, a field dropped with it (07 «从未被写入的表上改结构», the decision's
+    // A table restructured, a field dropped with it (07 «Restructuring a table that was never written», the decision's
     // example): named by the first change the version records, the table's own (fixed case).
     const own = (change: SchemaChangeCode): RecordedChange => ({
       ...table(change, false),

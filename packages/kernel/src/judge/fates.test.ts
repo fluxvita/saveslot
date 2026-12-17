@@ -69,7 +69,7 @@ const fates = (r: ReturnType<typeof run>) =>
   Object.fromEntries([...r.items.fates].map(([k, f]) => [k, f]));
 
 // #10 f2=1; #20, having seen #10, writes 2; #30, having seen only #10, writes 3: a candidate
-// against #20 (03-deletion «推论» r11).
+// against #20 (03-deletion «Corollaries» r11).
 const conflict = [w(10, 0, { f2: "1" }), w(20, 10, { f2: "2" }), w(30, 10, { f2: "3" })];
 
 describe("an item's candidates", () => {
@@ -562,7 +562,7 @@ describe("what a person decided is not pending (deviation one)", () => {
   });
 });
 
-describe("the original item still open (only refreshed): back to its kind, back in it (03-deletion «删除结果的定义»)", () => {
+describe("the original item still open (only refreshed): back to its kind, back in it (03-deletion «Definition of the result of a deletion»)", () => {
   // #30 a candidate against #25, of high impact; #40 a candidate against #22; both in one item.
   const log = [
     w(10, 0, { f2: "5000" }),
@@ -953,7 +953,7 @@ describe("an item superseded for another reason, its own candidate's source dele
 describe("the other kind, its original item still open with others pending (only refreshed)", () => {
   // #41 and #71 are f2 candidates in one item. S3 deleted: #71 in effect, the item refreshed (#41
   // still pending). S2 deleted too: #71 pending again, awaiting now: a new item succeeds the
-  // original, which stays open with #41 (03-deletion «删除不增加未决事项», the kind changed).
+  // original, which stays open with #41 (03-deletion «A deletion does not add pending items», the kind changed).
   const ops: Op[] = [
     w(10, 0, { f2: "1" }, { ack: true }),
     {

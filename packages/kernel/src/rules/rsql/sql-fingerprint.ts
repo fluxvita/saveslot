@@ -1,11 +1,11 @@
 // The structural fingerprint of a `sql` query for the read record (03-data-model/04-write-and-read.md
-// «读取记录里记什么形状»): the bound tree (11-restricted-sql.md «处理步骤» 9) printed with IDs for
+// «What shape a read record keeps»): the bound tree (11-restricted-sql.md «Processing steps» 9) printed with IDs for
 // names and placeholders for values, so that the text holds nothing the caller wrote.
 //
 // - a slot, table and field is its ID; a system column its fixed name; an output column of a
 //   subquery or a CTE its position;
 // - every constant, `$n`, number of an IN list's items, operand of a time clause, frame offset and
-//   value a zoned date-time is compared with (11 «时间») is a placeholder `$1, $2 …` numbered in the
+//   value a zoned date-time is compared with (11 «Time») is a placeholder `$1, $2 …` numbered in the
 //   order printed; an IN list is one placeholder. A
 //   position in ORDER BY, GROUP BY or DISTINCT ON is no value and stays;
 // - the callers' output column names and window names are not in it: an output column has no AS, a
@@ -61,7 +61,7 @@ export function fingerprintOf(analysis: SqlAnalysis): string {
     },
     frameOffset: () => holder(),
     foldIn: () => holder(),
-    // What `sql` reads in a time zone (11 «时间»): the values are the call's, the shape stays.
+    // What `sql` reads in a time zone (11 «Time»): the values are the call's, the shape stays.
     atCall: () => holder(),
     callValue: (v) => (v.k === "expr" ? undefined : holder()),
   };

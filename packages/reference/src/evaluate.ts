@@ -1,18 +1,18 @@
 // The reference evaluator: replay of one row or entity under a set of deleted source data.
 //
-// Written as the most literal implementation of the definition (03-deletion «删除结果的定义»):
+// Written as the most literal implementation of the definition (03-deletion «Definition of the result of a deletion»):
 // the state after a privacy deletion is the state obtained by replaying the log by operation
 // number as if the deleted source data had never existed, with two deviations — people's
 // decisions are executed as recorded, and writes that were already in effect stay in effect.
-// Reverting (`undo`, `take_previous`) follows the pseudocode in 03-deletion «回掉的权威定义»
-// step by step. Nothing here imports the kernel (02-architecture §11 «测试矩阵»).
+// Reverting (`undo`, `take_previous`) follows the pseudocode in 03-deletion «The authoritative definition of reverting»
+// step by step. Nothing here imports the kernel (02-architecture §11 «The test matrix»).
 //
 // The log of a row or entity is walked in order: operations, deletion confirmations and
 // cancellations (`evaluateLog`). Each operation is judged when it enters the log, on the state
 // with the deletions confirmed and not cancelled by then; that judgement is what the log records.
 // Each deletion event replays the whole log with the deleted set it leaves and keeps from the
 // record only what the definition keeps: revert records R by (event, target) and merge bases
-// (03-deletion «回掉» ①、③), the write-time statuses deviation two protects ("already in effect" = in effect at
+// (03-deletion «Reverting» ①、③), the write-time statuses deviation two protects ("already in effect" = in effect at
 // write time or by a person's decision, corroborations included; not a write that took effect
 // only through a deletion's recomputation), the fields judged no-op, and the item indices as last
 // given (step 6). A cancellation also keeps what the grace period settled (03-deletion «撤回与
@@ -83,13 +83,13 @@ interface Item {
   readonly valid: IvSet;
   readonly content: ItemContent;
   readonly carried?: readonly ItemRef[];
-  /** Start and explicit end the caller gave: candidate corroboration endpoints (05-time «挡点»). */
+  /** Start and explicit end the caller gave: candidate corroboration endpoints (05-time «Stop point»). */
   readonly explicitEnds: readonly Point[];
   /** Resolved with a default end (`next_change`), and its start: for the conflict criterion. */
   readonly defaultEnd: boolean;
   readonly from: Point | null;
   /**
-   * A candidate put back by a cancellation and judged a corroboration (03-deletion «撤回与宽限期»):
+   * A candidate put back by a cancellation and judged a corroboration (03-deletion «Cancelling a deletion and the grace period»):
    * it only closes the candidate and adds sources. No endpoints, gives no blocking points.
    */
   readonly putBack?: true;
@@ -107,7 +107,7 @@ interface Block {
 type HistoryEntry = Block & { readonly by: string; readonly dropped?: true };
 
 /**
- * The block of each index as last given before this replay (03-deletion «回掉的权威定义» step 6,
+ * The block of each index as last given before this replay (03-deletion «The authoritative definition of reverting» step 6,
  * 09 §5.7): going back in log order, blocks given by the confirmation of a deletion cancelled
  * since and restatements as dropped are skipped; the first block that gives an interval counts.
  * `alsoSkip`: one more deletion whose blocks to skip.
@@ -158,7 +158,7 @@ interface Recorded {
   readonly coverSets: Map<OpNumber, RevertEntry[]>;
   /**
    * take_candidate on a field unit, state table: the revokes in effect over its range when it was
-   * judged, by (event, target), and nothing of their intervals (03-deletion «搬运的值»: a filled
+   * judged, by (event, target), and nothing of their intervals (03-deletion «Carried values»: a filled
    * revoke is judged as a whole). In a replay a revoke listed here covers the take nowhere; one
    * outside O not listed covers it wholly. The kernel records it with the resolution
    * (`take.filled`).
@@ -169,14 +169,14 @@ interface Recorded {
    * resolution the (event, target) of the item's candidates as they were when it was judged, on
    * the history at that point (K: the taken ones and those it closed without taking); for a
    * confirmation or rejection those of the write's items awaiting confirmation then. In every
-   * replay a decided (event, target) is as that decision recorded it (01-objects «处理之后事项不重开»).
+   * replay a decided (event, target) is as that decision recorded it (01-objects «An item is not reopened after handling»).
    */
   readonly decidedItems: Map<OpNumber, Set<string>>;
   /**
    * take_candidate made while deletions were pending: the items in effect with those deletions
    * cancelled that the pending deletions had removed, by (event, target), with their intervals
    * then. Should a deletion be cancelled, what it brings back of these does not cover the take,
-   * within those intervals (a take is a write in the grace period, 03-deletion «撤回与宽限期»).
+   * within those intervals (a take is a write in the grace period, 03-deletion «Cancelling a deletion and the grace period»).
    */
   readonly takeRestorable: Map<OpNumber, Map<string, IvSet>>;
   /**
@@ -279,7 +279,7 @@ const NO_VALUE = "novalue";
 const refKey = (r: { event: Seq; target: Target; k: number }) => `${r.event}/${r.target}/${r.k}`;
 const etKey = (event: Seq, target: Target) => `${event}/${target}`;
 const refOf = (it: Item): ItemRef => ({ event: it.event, target: it.target, k: it.k });
-/** A value as read: empty reads as no contribution does (10-types-and-units «清空字段»). */
+/** A value as read: empty reads as no contribution does (10-types-and-units «Clearing a field»). */
 const tok = (v: FieldValue) => (v === null ? "none" : `v:${canonicalize(v as JcsValue)}`);
 const effective = (s: Status) => s === "applied" || s === "corroborated";
 
@@ -315,7 +315,7 @@ class Replay {
   /**
    * Fields of the write being judged whose corroboration had a changed part that merged: on the
    * current state that part may be gone, the field then left with no applied item. In a group in
-   * conflict it is judged again all the same (05-time «用同样的值写», 09-references «所见区间»).
+   * conflict it is judged again all the same (05-time «Writing with the same value», 09-references «The interval seen»).
    */
   readonly mergedChanges = new Set<FieldId>();
   readonly takeFilled = new Map<OpNumber, Set<string>>();
@@ -351,7 +351,7 @@ class Replay {
       if (o.kind === "write") for (const f of Object.keys(o.fields)) ids.add(f as FieldId);
     }
     this.fieldIds = [...ids].sort();
-    // People's decisions are executed as recorded (03-deletion «两条原则», deviation one): a
+    // People's decisions are executed as recorded (03-deletion «Two principles», deviation one): a
     // candidate whose item a person resolved stays closed, an awaiting write a person confirmed
     // or rejected is not re-judged. Kept items count here by write, as before they were kept per
     // item: a write has one awaiting item for all its targets, so any kept item of the write
@@ -414,7 +414,7 @@ class Replay {
    * unit met a revoke when first judged (as recorded). A field never judged a candidate when
    * written (awaiting then, a candidate only in a replay) has no record: its conflict in this
    * replay decides. A candidate a person's resolution recorded belongs to that resolution's item
-   * first (03-deletion «重放规则 · 人的决定»): its conflict is not judged again in a replay, and
+   * first (03-deletion «Replay rules · Human decisions»): its conflict is not judged again in a replay, and
    * what made it meet a revoke may be gone.
    */
   onExistence(event: Seq, f: Target): boolean {
@@ -474,7 +474,7 @@ class Replay {
 
   /**
    * The field at a segment: the last item in effect, not registered as reverted there, among the
-   * field's items and the revokes (03-deletion «回掉的权威定义» step 6, the ordinary rule).
+   * field's items and the revokes (03-deletion «The authoritative definition of reverting» step 6, the ordinary rule).
    * `uncovered` write-backs give nothing and cover nothing; restores only cancel revokes, which
    * the same revert registers, so they play no part here.
    */
@@ -498,7 +498,7 @@ class Replay {
     return { kind: "none" };
   }
 
-  /** State tables: a point has a value when every required field has one (05-time «无值区间»). */
+  /** State tables: a point has a value when every required field has one (05-time «Intervals without a value»). */
   hasValue(seg: Iv, limit: number): boolean {
     const req = this.schema.required.length > 0 ? this.schema.required : this.fieldIds;
     const states = req.map((f) => this.fieldState(f, seg, limit).kind);
@@ -512,12 +512,12 @@ class Replay {
     if (this.isState && !this.hasValue(seg, limit)) return NO_VALUE;
     const st = this.fieldState(f, seg, limit);
     // Where the entity has a value, a field the filling writes did not give is empty, not a hole
-    // (05-time «无值区间»: "An optional field that is not carried is empty.").
+    // (05-time «Intervals without a value»: "An optional field that is not carried is empty.").
     if (this.isState && st.kind === "hole") return "none";
     return stateTok(st);
   }
 
-  /** Value change points of `f`, including value ↔ no value (05-time «挡点»). */
+  /** Value change points of `f`, including value ↔ no value (05-time «Stop point»). */
   valueChangePoints(f: FieldId, limit: number): Point[] {
     const segs = this.segments();
     const out: Point[] = [];
@@ -531,7 +531,7 @@ class Replay {
   }
 
   /**
-   * The change points high impact ① protects (05-time «高影响写入»): a value ↔ no value boundary
+   * The change points high impact ① protects (05-time «High-impact writes»): a value ↔ no value boundary
    * counts only on the fields that define "has a value" (the required fields; every field when
    * none is required); the other fields are compared only between points where the entity has a
    * value, value ↔ empty still being a change.
@@ -554,7 +554,7 @@ class Replay {
 
   /**
    * Corroboration endpoints of `f` that still count: not covered over by a later write in
-   * effect, not reverted (05-time «挡点»).
+   * effect, not reverted (05-time «Stop point»).
    */
   corroborationEndpoints(f: FieldId, limit: number): Point[] {
     const out: Point[] = [];
@@ -590,7 +590,7 @@ class Replay {
   }
 
   /**
-   * Resolves interval parameters against the state as of `limit` (05-time «写状态：参数与默认»):
+   * Resolves interval parameters against the state as of `limit` (05-time «Writing state: parameters and defaults»):
    * a default end stops at the first blocking point strictly after the start; `corrected_span`
    * is the stretch around "now" bounded by blocking points. Returns null where `corrected_span`
    * finds no value at "now" (the write is rejected).
@@ -636,7 +636,7 @@ class Replay {
 
   /**
    * The write-time status of (event, target) as a unit, the write on the target (03-deletion
-   * «删除结果的定义» deviation two): "effective" when every item of it was in effect when written,
+   * «Definition of the result of a deletion» deviation two): "effective" when every item of it was in effect when written,
    * corroborations included, or it was kept in effect by a cancellation; otherwise the status of
    * an item not in effect (candidate first, then awaiting), and every item is judged again in the
    * replay. A write that took effect only through a deletion's recomputation is not protected.
@@ -646,7 +646,7 @@ class Replay {
     if (this.rec.keptEffective.has(etKey(event, target))) return "effective";
     const base = this.rec.writeTime.get(etKey(event, target));
     if (base === undefined) return undefined;
-    // The unit is the write on the target, not an interval (03-deletion «删除结果的定义» deviation
+    // The unit is the write on the target, not an interval (03-deletion «Definition of the result of a deletion» deviation
     // two): protected only when every item of it was in effect when written; one that was not
     // makes the whole of it judged in the replay.
     const pool = base;
@@ -692,7 +692,7 @@ class Replay {
   }
 
   /**
-   * Indices of new items of one (event, target), sorted by start (03-deletion «回掉的权威定义»
+   * Indices of new items of one (event, target), sorted by start (03-deletion «The authoritative definition of reverting»
    * step 6, 09 §5.7). First pass: from 0 by start. Later passes: an item that existed keeps its
    * index and stays on the first new item intersecting its write-time block (an index first given
    * by a deletion: its block as last given); when several land on the same new item they merge
@@ -767,8 +767,8 @@ class Replay {
   }
 
   // -------------------------------------------------------------------------------------------
-  // Judgements (03-deletion «重放规则»; 09-references-conflict-sync «冲突判据»; 05-time
-  // «高影响写入»).
+  // Judgements (03-deletion «Replay rules»; 09-references-conflict-sync «Conflict criteria»; 05-time
+  // «High-impact writes»).
 
   /** Operations after `seen` and up to `cur` that changed the value of `f` somewhere. */
   changesSince(
@@ -923,7 +923,7 @@ class Replay {
   }
 
   /**
-   * The conflict criterion on a field group (09-references-conflict-sync «冲突单元», «组值»): an
+   * The conflict criterion on a field group (09-references-conflict-sync «Conflict unit», «Group value»): an
    * operation L after V that changed any field of the group meets W where the group value differs.
    * W's group value: for each field of the group, W's value where W gives it (and it is not a
    * no-op or deleted), else the value in V; the current group value: each field's value now. A
@@ -951,7 +951,7 @@ class Replay {
         ? tok(input.value)
         : undefined;
     };
-    // W's group value at a point (09-references «冲突判据», group value): a field W wrote whose own
+    // W's group value at a point (09-references «Conflict criteria», group value): a field W wrote whose own
     // seen interval holds the point gives W's value; the others, those W did not write and those it
     // wrote whose seen interval does not hold the point, the value in V. Each field's seen interval
     // is resolved on its own (a default end stops at that field's next change in V).
@@ -964,7 +964,7 @@ class Replay {
       }
       return x;
     };
-    // W's side of the group value (09-references «组值»): a field W did not write takes its value
+    // W's side of the group value (09-references «Group value»): a field W did not write takes its value
     // in V, and where V has no value it is empty, as W's write leaves the entity there. The current
     // side is as it is: no value there is the entity not being there, not an empty field.
     const asGroup = (t: string) => (t === NO_VALUE ? "none" : t);
@@ -1039,7 +1039,7 @@ class Replay {
   externalChanges(f: FieldId, seen: number, cur: number): IvSet[] {
     // Where the event's record of the change on the unit rests on a contribution in the deleted
     // set (pending or carried out: its blocks are on that deletion's list), the record is not to
-    // be trusted and the event counts as a change over the whole unit (09-references «冲突判据»,
+    // be trusted and the event counts as a change over the whole unit (09-references «Conflict criteria»,
     // L's interval). By the deleted set, not by whether the deletion was carried out, so that the
     // result depends on the log and the deleted set only.
     return this.rec.external
@@ -1065,7 +1065,7 @@ class Replay {
 
   /**
    * Whether the record of a deletion event (operation `op`) resting on these (event, target) is on
-   * the list of positions of a deletion in the current deleted set (09-references «冲突判据», L's
+   * the list of positions of a deletion in the current deleted set (09-references «Conflict criteria», L's
    * interval, by 09 §3.5 rule 1): one of them is deleted (in this replay it has no item: present
    * when the record was made, absent now), or a deletion confirmed after it, not cancelled,
    * restated it. Asked while judging a later operation, when every earlier operation is in.
@@ -1088,7 +1088,7 @@ class Replay {
   /**
    * Whether a revoke over `valid` meets a change in effect since `seen` (conflict criterion): a
    * change of a field over it, or a deletion event whose record of the existence unit rests on the
-   * deleted set, which counts as changing that unit whole (09-references «冲突判据», L's interval)
+   * deleted set, which counts as changing that unit whole (09-references «Conflict criteria», L's interval)
    * and meets a revoke, which meets every unit.
    */
   revokeConflicts(valid: IvSet, seen: number, cur: number): boolean {
@@ -1103,7 +1103,7 @@ class Replay {
 
   /**
    * High impact ①: after the write, a value change point of some field that the writer's seen
-   * version had (and that still existed just before) is no longer one (05-time «高影响写入»).
+   * version had (and that still existed just before) is no longer one (05-time «High-impact writes»).
    */
   highImpact(
     seen: number,
@@ -1120,7 +1120,7 @@ class Replay {
       }),
     );
     // A value ↔ no value boundary is a change of the fields that define "has a value" together:
-    // gone only when none of them differs across it any more (05-time «高影响写入»). Every other
+    // gone only when none of them differs across it any more (05-time «High-impact writes»). Every other
     // change point is the field's own.
     const defines = (f: FieldId) =>
       this.schema.required.length === 0 || this.schema.required.includes(f);
@@ -1157,7 +1157,7 @@ class Replay {
   // Operations.
 
   /**
-   * A sync contribution (09-references-conflict-sync «冲突判据»): an item a write by source key
+   * A sync contribution (09-references-conflict-sync «Conflict criteria»): an item a write by source key
    * gave, whatever its status, or the item a take_candidate carried out of one. Not a write-back
    * of `undo` or `take_previous`: those are values a person's handling brought back.
    */
@@ -1173,7 +1173,7 @@ class Replay {
   }
 
   /**
-   * The sync baseline of field `f` for operation `n` (09-references-conflict-sync «冲突判据»): the
+   * The sync baseline of field `f` for operation `n` (09-references-conflict-sync «Conflict criteria»): the
    * value of the latest sync contribution, and the operation of the latest one in effect (applied
    * or corroborated, not registered as reverted); with none in effect, the operation the row got
    * its key from (the write by key that created it, or the key added to it); with none of those
@@ -1215,7 +1215,7 @@ class Replay {
     const n = o.op;
     const evidence = [...new Set(Object.values(o.fields).flatMap((x) => x?.sources ?? []))];
     // The interval parameters are content: their sources gone, the write has no contribution on
-    // the entity at all (03-deletion «区间参数»).
+    // the entity at all (03-deletion «Interval parameters»).
     if (this.isState && this.isDeleted(o.validSources ?? evidence)) return;
     const seen = o.seenCurrent ? n - 1 : (o.seen ?? n - 1);
     const cur = n - 1;
@@ -1225,7 +1225,7 @@ class Replay {
     // version seen, or the current one for whether a corroboration still holds): every required
     // field given by it (not empty) or with a value there already (with none required, any field
     // it gives). There an optional field written empty is as one not given (10-types-and-units
-    // «清空字段»).
+    // «Clearing a field»).
     const givenOn = (g: FieldId, s: Iv, at: number) => {
       const x = o.fields[g];
       if (x === undefined || x.value === null || this.isDeleted(x.sources)) return false;
@@ -1242,11 +1242,11 @@ class Replay {
       const f = fid as FieldId;
       if (input === undefined) continue;
       // A field judged a no-op at write time stays a no-op in every replay: its same-value
-      // judgement is not recomputed (03-deletion «两条原则», deviation one; «重放规则», no-op row).
+      // judgement is not recomputed (03-deletion «Two principles», deviation one; «Replay rules», no-op row).
       if (o.noop?.includes(f) || this.rec.noops.has(etKey(o.event, f))) continue;
       if (this.isDeleted(input.sources)) continue;
       if (o.byKey) {
-        // Judged as any write, with two inputs replaced (04-write-and-read «三方比较»): the
+        // Judged as any write, with two inputs replaced (04-write-and-read «Three-way comparison»): the
         // version seen is the field's baseline position; the same-value step compares with the
         // baseline value, and a value equal to it is a no-op whatever evidence it points at,
         // unless the value in effect is that value too (then pointed evidence corroborates). A
@@ -1357,7 +1357,7 @@ class Replay {
       content: { kind: "value" as const, value: input.value },
     };
     // A candidate put back by a cancellation after its item was resolved keeps the judgement it
-    // got then (03-deletion «撤回与宽限期»).
+    // got then (03-deletion «Cancelling a deletion and the grace period»).
     // Only the candidate part is put back: the write's corroborated part is judged as usual.
     const key = etKey(o.event, f);
     const rejudged = this.rec.rejudged.get(key);
@@ -1381,7 +1381,7 @@ class Replay {
       return;
     }
     if (sameAsSeen && !explicit) {
-      // Same value as seen, no evidence pointed at: not a contribution (03-deletion «贡献»). At
+      // Same value as seen, no evidence pointed at: not a contribution (03-deletion «Contribution»). At
       // write time that is a no-op, kept as recorded; in a replay a former change becomes
       // `dropped`.
       if (!this.rec.judged.has(o.op)) this.noops.add(etKey(o.event, f));
@@ -1397,7 +1397,7 @@ class Replay {
     }
     if (sameAsSeen) {
       // Corroboration: still the same as now → corroborated; changed since → judged as an
-      // ordinary write, as the write was written (05-time «用同样的值写»).
+      // ordinary write, as the write was written (05-time «Writing with the same value»).
       const corroborate = (eq: IvSet, ends: readonly Point[], into: Item[]) => {
         for (const piece of pieces(eq)) {
           into.push({
@@ -1471,7 +1471,7 @@ class Replay {
     const met = { revoke: false };
     // A candidate a person's resolution listed stays the candidate it closed, whatever it was when
     // written (candidate, or awaiting and made a candidate by a deletion) and whether or not the
-    // conflict is still there (01-objects «处理之后事项不重开»).
+    // conflict is still there (01-objects «An item is not reopened after handling»).
     let conflict =
       (r === "candidate" && this.closedCandidate(o.event, f)) || this.listedByResolution(o.event, f)
         ? true
@@ -1536,7 +1536,7 @@ class Replay {
     if (o.valid !== undefined) {
       if (!this.isState) throw new Error("revoke with an interval needs a state table");
       // A revoke with an interval is content; its sources gone, it has no contribution
-      // (03-deletion «撤销分两种»).
+      // (03-deletion «There are two kinds of revoke»).
       if (this.isDeleted(o.validSources ?? [])) return;
       const s = this.resolve(o.valid, "any", seen, o.now);
       const c = this.resolve(o.valid, "any", cur, o.now);
@@ -1544,7 +1544,7 @@ class Replay {
       seenValid = s.valid;
       valid = c.valid;
     } else if (!this.isState && this.revokedRow()) {
-      // Revoking a revoked row again is a no-op (04-write-and-read «已撤销的行不可写»).
+      // Revoking a revoked row again is a no-op (04-write-and-read «A revoked row cannot be written»).
       return;
     }
     const r = this.recordedStatus(o.event, "existence", seenValid);
@@ -1566,7 +1566,7 @@ class Replay {
       from: null,
     };
     // High impact ②: a revoke of a row or a whole entity still referred to awaits confirmation;
-    // stale, it is a candidate first (09-references-conflict-sync «既版本对不上、又是高影响»).
+    // stale, it is a candidate first (09-references-conflict-sync «Both a version mismatch and high-impact»).
     const awaiting = !conflict && o.referenced === true && (!this.isState || o.valid === undefined);
     this.push([
       conflict
@@ -1576,7 +1576,7 @@ class Replay {
   }
 
   /**
-   * The `undo` record (03-deletion «回掉的权威定义», step 1; 04-write-and-read «回退»), by (event,
+   * The `undo` record (03-deletion «The authoritative definition of reverting», step 1; 04-write-and-read «Revert»), by (event,
    * target):
    * - the undone operation m is a revert: m's event on every target its own record lists, whether
    *   or not m wrote back there then;
@@ -1627,14 +1627,14 @@ class Replay {
 
   /**
    * `acknowledge: ["overwrite"]` takes high impact ① into effect directly only when the op
-   * explicitly carries the current `ver` (05-time «高影响写入»).
+   * explicitly carries the current `ver` (05-time «High-impact writes»).
    */
   acknowledged(o: WriteOp | UndoOp): boolean {
     if (o.acknowledge === undefined || o.seen === undefined) return false;
     const seen = o.seenCurrent ? o.op - 1 : o.seen;
-    // A deletion or cancellation that changed the entity gave it a new ver (03-deletion «重放规则»,
+    // A deletion or cancellation that changed the entity gave it a new ver (03-deletion «Replay rules»,
     // ver row): a ver before it is not current. A corroboration makes no version and leaves the
-    // ver as it was (05-time «用同样的值写»): only items applied after it count.
+    // ver as it was (05-time «Writing with the same value»): only items applied after it count.
     return (
       !this.items.some((x) => x.op > seen && x.op < o.op && x.status === "applied") &&
       !this.rec.external.some(
@@ -1646,7 +1646,7 @@ class Replay {
   /**
    * The operation an undo of `target` takes back: `target`, or, when it proposed a revert that a
    * confirmation put into effect, that confirmation: its base write and revert record are the ones
-   * taken, not the proposal's (09 §5.7 «回退记录里列哪些条目»).
+   * taken, not the proposal's (09 §5.7 «What entries the revert record lists»).
    */
   undone(target: OpNumber): OpNumber {
     const m = this.ops.find((x) => x.op === target);
@@ -1661,7 +1661,7 @@ class Replay {
   undo(input: UndoOp): void {
     const o = { ...input, target: this.undone(input.target) };
     const n = o.op;
-    // `undo_target` (04-write-and-read «撤回某次写入（undo）», «第 n 次写入是什么»): rejected when no
+    // `undo_target` (04-write-and-read «Undoing a write (undo)», «What write n is»): rejected when no
     // item of the target on this row is applied when the undo is written, pending deletions
     // included. So a candidate, an awaiting write (its confirmation is a separate operation), a
     // write of nothing but no-ops or corroborations (it changed no value: nothing to undo), or a
@@ -1670,7 +1670,7 @@ class Replay {
     // too and is registered with the rest. The answer is the write-time one and is kept in every
     // replay.
     // The write that counts as the first creation cannot be undone either: revoke instead
-    // (04-write-and-read «第 n 次写入是什么»).
+    // (04-write-and-read «What write n is»).
     const creation = this.created();
     const rejected = this.rec.revertStatus.has(n)
       ? this.rec.revertStatus.get(n) === "rejected"
@@ -1703,7 +1703,7 @@ class Replay {
         if (recStatus === "applied") return "applied"; // deviation two
         if (recStatus === "awaiting" && this.resolvedAwaiting.has(o.event)) return "awaiting";
         // Event and timeless tables: an undo of a revoked row is rejected (`revoked`) when the row
-        // is still revoked once it is written (04-write-and-read «撤回某次写入（undo）»). An undo of
+        // is still revoked once it is written (04-write-and-read «Undoing a write (undo)»). An undo of
         // the revoke itself, or one taking it back with `include_later` (④), leaves it existing.
         // An undo of a revoke in effect now is accepted even when another revoke keeps the row
         // revoked: it registers what it takes back, so that revoke can be undone in turn.
@@ -1713,7 +1713,7 @@ class Replay {
           rollback();
           if (still) return "revoked";
         }
-        // High impact ④: an item marked `later` has a non-empty range (05-time «高影响写入»).
+        // High impact ④: an item marked `later` has a non-empty range (05-time «High-impact writes»).
         // and a write-back revoke that hides later field writes.
         if (laterInRange || hides) return "awaiting";
         if (this.acknowledged(o) || inScope.every((r) => r.content.kind === "revoke")) {
@@ -1750,11 +1750,11 @@ class Replay {
       this.revert(o.event, o.op, record, { before: m }, null, () => "applied");
       return;
     }
-    // Executes the proposal (05-time «高影响写入»): every item of the write awaiting now. The
+    // Executes the proposal (05-time «High-impact writes»): every item of the write awaiting now. The
     // confirmation is of the write's high impact, not of the targets awaiting at that point: a
     // target then in a conflict item stays a candidate while the conflict is there (the
     // confirmation resolves no conflict), and once a deletion removes the conflict, the only gate
-    // left is the one this confirmation passed (03-deletion «重放规则 · 冲突消失之后»).
+    // left is the one this confirmation passed (03-deletion «Replay rules · After a conflict disappears»).
     const awaiting = this.items.filter((x) => x.event === o.target && x.status === "awaiting");
     this.push(
       awaiting.map((x) => ({
@@ -1771,7 +1771,7 @@ class Replay {
   }
 
   /**
-   * K (03-deletion «回掉的权威定义» step 2; 01-objects «各处理方式的执行语义»): the items of the
+   * K (03-deletion «The authoritative definition of reverting» step 2; 01-objects «Execution semantics of each decision»): the items of the
    * item's candidates, taken by the (event, target) the resolution recorded when it was judged —
    * the candidates in the item at that point — that are candidates in this replay (or
    * same-valued, still counted). Never by index, and never by the event as a whole: a target not
@@ -1909,7 +1909,7 @@ class Replay {
               supersedes(y, x),
           );
           // A revoke the take filled (listed in its record) covers it nowhere, whatever its
-          // interval in this replay; one not listed covers it wholly (03-deletion «搬运的值»).
+          // interval in this replay; one not listed covers it wholly (03-deletion «Carried values»).
           const filled =
             revokeOnField(x) && rec.filled?.has(etKey(x.event, x.target)) === true ? [ALL] : [];
           // Removed by a deletion pending when the take was judged and back since: not covering.
@@ -1942,7 +1942,7 @@ class Replay {
       this.takeCandidate(o, o.take, unitTargets(o.unit) as FieldId[]);
       return;
     }
-    // take_previous: revert to the merge base (01-objects «各处理方式的执行语义»).
+    // take_previous: revert to the merge base (01-objects «Execution semantics of each decision»).
     // K is taken by (event, unit) in every replay; the merge base and the record are recorded.
     const kItems = this.kOf(o.candidates, o.unit, o.op);
     let rec = this.rec.mergeBases.get(n);
@@ -2009,7 +2009,7 @@ class Replay {
   /**
    * The merge base of a conflict item: the earliest version its candidates carried. A write by
    * source key carries its fields' baseline positions, the earliest over the unit's fields it
-   * wrote (04-write-and-read «三方比较»), the fields it wrote as a no-op left out: they carry no
+   * wrote (04-write-and-read «Three-way comparison»), the fields it wrote as a no-op left out: they carry no
    * baseline (09 §5.8 `ops/<i>/baseline`, §5.7). On `existence` that is every field it wrote.
    */
   /** Whether write `o` gave field `f` as a no-op, as judged when it was written. */
@@ -2039,8 +2039,8 @@ class Replay {
   }
 
   /**
-   * take_candidate on a field or field-group unit (01-objects «各处理方式的执行语义»; 03-deletion
-   * «搬运的值»). The merge base and the cover set O are recorded when it is judged. Per field of
+   * take_candidate on a field or field-group unit (01-objects «Execution semantics of each decision»; 03-deletion
+   * «Carried values»). The merge base and the cover set O are recorded when it is judged. Per field of
    * the unit, the taken value is written on the taken write's items in K; with none there (all
    * deleted, or put back into an item of their own), on the items in K of the candidates with the
    * same value on that field. Where a write in effect after the merge base and before the
@@ -2075,7 +2075,7 @@ class Replay {
       const input = takenOp?.kind === "write" ? takenOp.fields[f] : undefined;
       if (input === undefined) continue;
       // A field the taken write gave as a no-op when written had no item: there is nothing of it
-      // to take, and no same-valued candidate stands in for it (03-deletion «搬运的值»: they stand in
+      // to take, and no same-valued candidate stands in for it (03-deletion «Carried values»: they stand in
       // for the taken write's items, gone in a replay).
       if (takenOp?.kind === "write" && this.wroteNoop(takenOp, f)) continue;
       const v = tok(input.value);
@@ -2111,10 +2111,10 @@ class Replay {
     }
     if (fresh.length === 0) return;
     // The checks on the current state an ordinary write passes, on what takes effect
-    // (04-write-and-read «判定顺序» step 5), when the take is judged: a revoked row cannot be
+    // (04-write-and-read «The order of judgement» step 5), when the take is judged: a revoked row cannot be
     // written; on a state table, where the entity has no value every required field must be given
-    // (05-time «无值区间»). A take that entered the log is a person's decision, executed as
-    // recorded in a replay (03-deletion «两条原则», deviation one): what it writes then lands by the
+    // (05-time «Intervals without a value»). A take that entered the log is a person's decision, executed as
+    // recorded in a replay (03-deletion «Two principles», deviation one): what it writes then lands by the
     // ordinary rules, a stretch without every required field has no value.
     const judging = !this.rec.judged.has(n);
     if (judging && !this.isState && this.revokedRow()) {
@@ -2141,7 +2141,7 @@ class Replay {
 
   /**
    * take_candidate on an item whose unit is existence (09-references-conflict-sync «撤销与并发
-   * 修改»; 01-objects «各处理方式的执行语义»). The candidate taken is a revoke: it takes effect on
+   * 修改»; 01-objects «Execution semantics of each decision»). The candidate taken is a revoke: it takes effect on
    * its interval. It is a modification: its fields take effect on their intervals; on an event
    * table the row exists again (a restore, the revoke not registered as reverted); on a state
    * table where the entity has no value inside the candidate's interval, the required fields the
@@ -2154,7 +2154,7 @@ class Replay {
     const cands = this.kOf(o.candidates, "existence", o.op);
     const rec = this.takeRecord(o, cands);
     // Where writes outside the cover set O cover a taken item, that write stays in effect. A
-    // shadow of the taken write is its item in K (03-deletion «搬运的值»), as on a field unit.
+    // shadow of the taken write is its item in K (03-deletion «Carried values»), as on a field unit.
     const taken = cands
       .filter((x) => x.event === o.take)
       .map((x) => ({ ...x, valid: subtract(x.valid, this.coveredOutsideO(rec, n, x)) }))
@@ -2174,7 +2174,7 @@ class Replay {
       // A taken revoke always writes its item over the taken range less what covers it, also
       // where there is already no value then, as a revoke written over a revoked stretch: whether
       // there is a value there is not checked again in a replay, where later writes or deletions
-      // may change it (03-deletion «重放规则 · 人的决定»).
+      // may change it (03-deletion «Replay rules · Human decisions»).
       for (const part of pieces(valid)) {
         fresh.push({
           ...base,
@@ -2189,7 +2189,7 @@ class Replay {
     }
     // Per field of the taken write in this item: its items in K; with none left (all deleted, or
     // put back into an item of their own), the items in K of the candidates with the same value
-    // on that field take over (03-deletion «搬运的值»), as on a field unit.
+    // on that field take over (03-deletion «Carried values»), as on a field unit.
     const takenOp = this.opsByEvent.get(o.take);
     const takenFields = (
       takenOp?.kind === "write" ? (Object.keys(takenOp.fields) as FieldId[]) : []
@@ -2278,7 +2278,7 @@ class Replay {
         if (st.kind !== "value") {
           // Checked when the take is judged; in a replay it is executed as recorded and where the
           // merge base has no value now nothing is carried: the stretch lands by the existence
-          // rule (03-deletion «重放规则 · 人的决定»).
+          // rule (03-deletion «Replay rules · Human decisions»).
           if (!this.rec.judged.has(n)) {
             this.reject(o, "required_in_gap");
             return;
@@ -2300,7 +2300,7 @@ class Replay {
   }
 
   /**
-   * The take_previous record (03-deletion «回掉的权威定义» ①): the (event, target) with an item in
+   * The take_previous record (03-deletion «The authoritative definition of reverting» ①): the (event, target) with an item in
    * effect after the merge base and before operation `n`, in the item's unit and interval.
    */
   takePreviousRecord(o: ResolveOp, mergeBase: OpNumber, cands: Item[], n: OpNumber): RevertEntry[] {
@@ -2320,7 +2320,7 @@ class Replay {
     return [...listed.values()];
   }
 
-  /** 03-deletion «回掉的权威定义», steps 1–8 (without `deps`). */
+  /** 03-deletion «The authoritative definition of reverting», steps 1–8 (without `deps`). */
   revert(
     event: Seq,
     n: OpNumber,
@@ -2354,7 +2354,7 @@ class Replay {
 
     // Step 3: ranges. A revoke a take_candidate wrote supersedes an earlier revoke where it
     // lies: a person's decision on the item, written even where there was no value (03-deletion
-    // «重放规则 · 人的决定»), so undoing the earlier revoke does not bring the row back under it.
+    // «Replay rules · Human decisions»), so undoing the earlier revoke does not bring the row back under it.
     // As the kernel: a take_candidate's revoke only. A revoke is never awaiting (a candidate or
     // applied), so no confirmation writes one of its own; a confirmed undo's write-backs are the
     // confirmation's, a take_previous writes back field writes only, keep_effective nothing.
@@ -2444,12 +2444,12 @@ class Replay {
 
     // Step 4: a revert that is not in effect registers nothing and writes nothing back.
     const laterInRange = zai.some((r) => isLater(r) && !isEmpty(scope.get(r) ?? []));
-    // Write-backs hiding a later field write (05-time «高影响写入» ④): a field item in effect, not
+    // Write-backs hiding a later field write (05-time «High-impact writes» ④): a field item in effect, not
     // under R, after the undone operation (or the merge base) and before n, over a stretch the
     // write-backs take from it beyond what earlier reverts registered. They take it where they
     // write a revoke back (undo only: a take_previous lists the field writes of its unit), and
     // where the entity had a value before them and has none once they are written (05-time
-    // «无值区间»): the item's value goes with the stretch's. The second is found by writing them:
+    // «Intervals without a value»): the item's value goes with the stretch's. The second is found by writing them:
     // every elementary segment's "has a value" before and after, the write-backs then taken out.
     // A hidden corroboration: a warning.
     const lower = "before" in pos ? pos.before : pos.asOf;
@@ -2584,7 +2584,7 @@ class Replay {
    * A put-back corroboration corroborates only where the value it carries is still the value in
    * effect as of the cancellation that judged it (a later deletion may have removed that value;
    * later writes do not count); elsewhere it is the candidate that decision closed (03-deletion
-   * «撤回与宽限期»). It gives no value, endpoint or blocking point, so settling it after the
+   * «Cancelling a deletion and the grace period»). It gives no value, endpoint or blocking point, so settling it after the
    * replay changes nothing else.
    */
   settlePutBack(): void {
@@ -2661,7 +2661,7 @@ class Replay {
           (!nonNull || x.content.value !== null),
       );
     // Every required field has a contribution and some field has a non-empty one
-    // (03-deletion «重放规则», «行 / 实体的存在»).
+    // (03-deletion «Replay rules», «Existence of a row or entity»).
     return (
       this.schema.required.every((f) => contributes(f, false)) &&
       this.fieldIds.some((f) => contributes(f, true))
@@ -2674,7 +2674,7 @@ class Replay {
       .sort((a, b) => a.op - b.op);
     // The first write giving every required field in effect; with none required, any field (a
     // clearing too), so that a write's mark does not wait on fields written after it (03-deletion
-    // «首次创建标记»). A field it gives by its own item, or by the item a decision on its item put
+    // «First-creation mark»). A field it gives by its own item, or by the item a decision on its item put
     // in effect, carrying it: a take_candidate taking its candidate, a confirmation of it awaiting.
     // Not a same-valued candidate the take carries along, nor a value it carries from the merge
     // base, nor a write-back.
@@ -2881,7 +2881,7 @@ class Replay {
    * is not restated and keeps its block. Indices of a present (event, target) no longer given are
    * restated as dropped. A cancellation (`cancelled`: the deletion it cancels) also restates, as
    * they are, the items whose block as last given came from the cancelled deletion (03-deletion
-   * «结果怎么落进日志»), so that going back past that deletion does not reach an outdated block.
+   * «How the result lands in the log»), so that going back past that deletion does not reach an outdated block.
    */
   recordLatest(by: string, cancelled?: string): void {
     const groups = new Map<string, Item[]>();
@@ -2916,7 +2916,7 @@ class Replay {
         added.push({ k: b.k, valid: b.valid, by, dropped: true });
       }
       // A cancellation: an index a deletion numbered whose interval blocks all came from
-      // cancelled deletions is restated as dropped (09 §5.9 «哪些项要重述» item 4).
+      // cancelled deletions is restated as dropped (09 §5.9 «Which items are restated» item 4).
       if (cancelled !== undefined) {
         for (const k of this.onlyCancelledGave(key)) {
           if (xs.some((x) => x.k === k) || added.some((a) => a.k === k)) continue;
@@ -3031,7 +3031,7 @@ interface External {
 }
 
 /**
- * Whether item `x` can give a block on `target` an end at a point (05-time «给出挡点的贡献»): an
+ * Whether item `x` can give a block on `target` an end at a point (05-time «Contributions that give a stop point»): an
  * item on the same field, on existence, or on a required field (at the boundary between a value
  * and none, a required field's end is the entity's). Every such item counts, both sides, covered
  * ones too — more than the recorded `deps`, never fewer for the ends.
@@ -3180,7 +3180,7 @@ interface KnockOn {
 /**
  * What a deletion event changed: where each field's value changed (its L for the conflict
  * criterion) and whether it changed the entity at all — values, or the judgement of any item —
- * which gives the entity a new ver (03-deletion «重放规则», ver row).
+ * which gives the entity a new ver (03-deletion «Replay rules», ver row).
  */
 function externalChange(
   op: OpNumber,
@@ -3300,7 +3300,7 @@ const pendingStatus = (x: { status: string; closed?: true }) =>
   (x.status === "candidate" || x.status === "awaiting") && x.closed === undefined;
 
 /**
- * The (event, target) a deletion of `sources` restates on its own (09 §5.9 «哪些项要重述», rule 1):
+ * The (event, target) a deletion of `sources` restates on its own (09 §5.9 «Which items are restated», rule 1):
  * on the replay with the deletions carried out by then and these sources, a target whose items
  * differ from those on the replay with the carried-out deletions alone — an index, its status,
  * interval, content (a value, a write-back with no value or that only registers) or carried
@@ -3330,7 +3330,7 @@ function restatedOnItsOwn(
 /**
  * Evaluates the log of one row or entity: operations interleaved with deletion confirmations and
  * cancellations, by operation number. Each operation is judged at its own point in the log, on
- * the state with the deletions confirmed and not cancelled by then (03-deletion «撤回与宽限期»:
+ * the state with the deletions confirmed and not cancelled by then (03-deletion «Cancelling a deletion and the grace period»:
  * writes in the grace period run on the state after the deletion); every deletion event replays
  * the whole log with the deleted set it leaves, keeping what the definition keeps as recorded.
  */
@@ -3360,7 +3360,7 @@ export function evaluateLog(
     readonly forcedDecided?: ReadonlyMap<OpNumber, readonly string[]>;
     /**
      * Decisions and `undo` in the grace period on a row or entity pending deletions affect:
-     * refused, as the first version has it (the default; 03-deletion «撤回与宽限期»), or `allowed`,
+     * refused, as the first version has it (the default; 03-deletion «Cancelling a deletion and the grace period»), or `allowed`,
      * as the rule set aside for a later version would have them: put-back candidates judged
      * again at the cancellation, a decision as recorded in every replay (decision record
      * grace-period-no-decisions.md, "之后要放开时"; not the spec). Only the default is compared with
@@ -3370,7 +3370,7 @@ export function evaluateLog(
     /**
      * Candidates a cancellation put back, with the judgement it gave them on the state at the
      * cancellation and the cancellation's operation (`LogStep.putBack`): the baseline keeps that
-     * judgement, as the replays after the cancellation do (03-deletion «撤回与宽限期»).
+     * judgement, as the replays after the cancellation do (03-deletion «Cancelling a deletion and the grace period»).
      */
     readonly forcedRejudged?: readonly {
       readonly event: Seq;
@@ -3380,7 +3380,7 @@ export function evaluateLog(
     }[];
     /**
      * For a deletion event's operation and a replay's deleted set, the units (fields, "existence")
-     * whose record is on a current deletion's list of positions (09-references «冲突判据», L's
+     * whose record is on a current deletion's list of positions (09-references «Conflict criteria», L's
      * interval), as the log's blocks and their deps say; `undefined` leaves it to the
      * approximation by ends (`restsOnDeleted`).
      */
@@ -3479,7 +3479,7 @@ export function evaluateLog(
       ...[...executed.values()].flatMap((x) => [...x]),
     ]);
   // Revert statuses are decided one by one in operation order and never judged again (09 §5.7,
-  // 05-time «高影响写入»): a replay runs the operations in order, so deciding revert n sees the
+  // 05-time «High-impact writes»): a replay runs the operations in order, so deciding revert n sees the
   // earlier reverts by their decided status, and judges n itself as in effect (its write-backs
   // applied while high impact is judged).
   const replay = (deleted: ReadonlySet<SourceKey>) => {
@@ -3508,7 +3508,7 @@ export function evaluateLog(
       externalDeps(r, change, prevState, state, schema.required);
       const lengths = new Map([...rec.history].map(([k, h]) => [k, h.length]));
       r.recordLatest(e.id);
-      // What its list of positions would remove when carried out, and (09 §5.9 «哪些项要重述»
+      // What its list of positions would remove when carried out, and (09 §5.9 «Which items are restated»
       // rule 2) the items whose block as last given is among them and still contributions:
       // restated as they are, so that a block stays readable after it is carried out.
       const after = new Set(r.items.map((x) => etKey(x.event, x.target)));
@@ -3688,7 +3688,7 @@ export function evaluateLog(
       steps.push({ entry: e, refused: true, state: prevState });
       continue;
     }
-    // Removed whole by pending deletions (03-deletion «撤回与宽限期»), judged on the sets only: the
+    // Removed whole by pending deletions (03-deletion «Cancelling a deletion and the grace period»), judged on the sets only: the
     // row or entity does not exist with the current deleted set and exists without the pending
     // deletions (here, every confirmed deletion is pending). Any other case follows the ordinary
     // rules. `not_found` lists every pending deletion touching its contributions there.
@@ -3709,7 +3709,7 @@ export function evaluateLog(
     }
     // Nothing of the row or entity is left in the current replay (no item on any field or on
     // existence), and pending deletions are not the cause: as never created in this log, a write
-    // to it by its ID is refused with the ordinary `not_found` (03-deletion «撤回与宽限期»). The
+    // to it by its ID is refused with the ordinary `not_found` (03-deletion «Cancelling a deletion and the grace period»). The
     // model has one row or entity and no `entity_key`: a write once it had an item is a write by
     // ID; before that it creates it (a write by `entity_key` would create a new entity instead).
     if (
@@ -3721,7 +3721,7 @@ export function evaluateLog(
       continue;
     }
     // In the grace period, no decision and no `undo` on a row or entity pending deletions affect
-    // (03-deletion «撤回与宽限期»): affected when the replay with the current deleted set and the
+    // (03-deletion «Cancelling a deletion and the grace period»): affected when the replay with the current deleted set and the
     // one without any pending deletion (executed ones still deleted) differ on it, in a value, who
     // gives it, an item's sources, interval or judgement, or whether it exists. Refused as
     // `invalid_argument` (`pending_deletion_target`), with the pending deletions touching its
@@ -3767,7 +3767,7 @@ export function evaluateLog(
       }
     }
     // A decision is judged valid on the state without it; an invalid one never enters the log, as
-    // a refused request. One forced as another evaluation recorded it (the baseline of «撤回还原»)
+    // a refused request. One forced as another evaluation recorded it (the baseline of «Cancelling restores»)
     // is executed as recorded, not judged again.
     if (
       (e.kind === "resolve" || e.kind === "confirm" || e.kind === "reject") &&
@@ -3777,7 +3777,7 @@ export function evaluateLog(
       steps.push({ entry: e, refused: true, rejected: "invalid", state: prevState });
       continue;
     }
-    // A write by source key on the row it finds (04-write-and-read «写法与定位»): revoked, it is
+    // A write by source key on the row it finds (04-write-and-read «How it is written and how rows are located»): revoked, it is
     // skipped; otherwise judged, and if every field is a no-op it is unchanged. Neither enters
     // the log. Whether the row has its key: an earlier write by key or key added is in the log.
     let sync: { keyed: boolean; fields: Partial<Record<FieldId, SyncFieldResult>> } | undefined;
@@ -3852,7 +3852,7 @@ export function evaluateLog(
     prev = r;
     prevState = state;
   }
-  // The baseline of «撤回还原»: a replay of this log as written, with the given writes counted as
+  // The baseline of «Cancelling restores»: a replay of this log as written, with the given writes counted as
   // already in effect and so taking effect at their own write numbers, the given writes whose
   // items were kept superseded closed (as at a cancellation: they do not take effect), and the
   // given put-back candidates judged as the cancellation judged them. The write-time judgements
@@ -3893,7 +3893,7 @@ function syncOutcome(
 }
 
 /**
- * Requests refused while a deletion is pending (03-deletion «撤回与宽限期»): citing a source
+ * Requests refused while a deletion is pending (03-deletion «Cancelling a deletion and the grace period»): citing a source
  * pending deletion as evidence. (Writing to a row or entity pending deletions removed whole is
  * judged in `evaluateLog`, on two replays; so are decisions and `undo` on a row pending deletions
  * affect.)
@@ -3942,7 +3942,7 @@ function seenOf(o: Op): OpNumber {
 }
 
 /**
- * What a cancellation keeps from the grace period (03-deletion «撤回与宽限期»). The replay that
+ * What a cancellation keeps from the grace period (03-deletion «Cancelling a deletion and the grace period»). The replay that
  * follows recomputes everything else as if the deletion had never been confirmed.
  */
 function cancelDeletion(
@@ -3992,7 +3992,7 @@ function cancelDeletion(
   // resolved it: a resolve on the unit whose candidates include one of the siblings. An item that
   // lost its only candidate was superseded by the deletion instead (and is restored). Reached only
   // with `graceDecisions: "allowed"`: in the first version a row a deletion took a candidate from
-  // is affected, so no decision falls on it in the grace period (03-deletion «撤回与宽限期»).
+  // is affected, so no decision falls on it in the grace period (03-deletion «Cancelling a deletion and the grace period»).
   const resolvedInGrace = (key: string, target: Target): boolean => {
     const sib = siblings(key, target);
     return grace.some(
@@ -4005,14 +4005,14 @@ function cancelDeletion(
     const [ev, target] = key.split("/") as [string, Target];
     const event = Number(ev);
     const atWrite = rec.writeTime.get(key) ?? [];
-    // By the unit, the write on the target (03-deletion «撤回与宽限期»): not every item in effect
+    // By the unit, the write on the target (03-deletion «Cancelling a deletion and the grace period»): not every item in effect
     // when written (so not protected by deviation two: a corroboration when written does not
     // prevent this, it is not protected either), every item in effect before the cancellation,
     // and not so without this deletion. Kept when, besides, a baseline write saw a version not
     // earlier than the operation from which every item has been in effect (`effectiveSince`).
     // Only a write or a revoke is kept here, as the kernel's `keptBy` has it: an undo's
     // write-back goes back with the cancellation. The specification has not settled whether an
-    // undo's write-back is kept in effect (03-deletion «撤回与宽限期» counts an undo as a write);
+    // undo's write-back is kept in effect (03-deletion «Cancelling a deletion and the grace period» counts an undo as a write);
     // it is settled before the refusal below is lifted. In this version the rule does not show: a
     // cancellation is refused whole when an affected row was written or decided on after the
     // deletion (07-scope «Cancellations in this version»: `ops_after_deletion`), so `kept_effective` is
@@ -4056,7 +4056,7 @@ function cancelDeletion(
       const wasOn = (t: Target) =>
         withoutThisState.items.filter((x) => x.event === event && x.target === t);
       const span = wasOn(target);
-      // "Changed" by the conflict criterion (09-references-conflict-sync «冲突判据» ②): a write
+      // "Changed" by the conflict criterion (09-references-conflict-sync «Conflict criteria» ②): a write
       // made while the candidate was taken out by a pending deletion — by this one or by another,
       // in no item at that point — changed the unit's value in effect where the candidate lies,
       // and the candidate's value differs from the new one there. Judged as the write was judged

@@ -557,7 +557,7 @@ describe("a source's changes", () => {
     expect((await rowsOf(`${slot}.sleep`)).map((r) => r.ver)).toEqual(before.map((r) => r.ver));
   });
 
-  // The service does not revive a revoked row (03-data-model «按来源键写入»): the write is sent
+  // The service does not revive a revoked row (03-data-model «Writing by external key»): the write is sent
   // and skipped there, and the sync goes on.
   it("do not bring back a record deleted at the source and then made again", async () => {
     const { sourceAccount, token } = await source();

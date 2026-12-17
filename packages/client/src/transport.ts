@@ -1,5 +1,5 @@
 // HTTP to the local saveslot service over its unix socket, or to a saveslot server at its external
-// address (docs/zh-CN/spec/06-cli.md §2 «CLI 怎么连 saveslot», «用户会话凭证»; 05-surfaces.md
+// address (docs/zh-CN/spec/06-cli.md §2 «How the CLI connects to saveslot», «The user session credential»; 05-surfaces.md
 // §13–§15). One request, one JSON answer:
 // - 2xx: the operation's result;
 // - a contract error body `{"error": {"code", "message", ...}}`: thrown as a ContractCallError;
