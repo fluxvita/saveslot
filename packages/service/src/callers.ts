@@ -110,7 +110,11 @@ export interface CallerResolver {
 }
 
 /** The local mode's tenant as the operations are served it. */
-export function localServedTenant(tenant: LocalTenant, credentials: Credentials): ServedTenant {
+export function localServedTenant(
+  tenant: LocalTenant,
+  credentials: Credentials,
+  linked?: LinkedProviders,
+): ServedTenant {
   return {
     tenant: tenant.tenant,
     store: tenant.store,
@@ -128,6 +132,7 @@ export function localServedTenant(tenant: LocalTenant, credentials: Credentials)
       issue: (ctx, params) => issueLocalConnection({ tenant, credentials, ctx, params }),
       revoke: (ctx, id, after) => revokeLocalConnection({ tenant, ctx, id, ...(after ?? {}) }),
     },
+    ...(linked !== undefined ? { linked } : {}),
   };
 }
 
@@ -153,6 +158,11 @@ export function localCallers(o: {
     readonly now: () => string;
     readonly name: (user: LocalTenant["user"]) => string;
   };
+  /**
+   * The providers of linked tables: in local mode only an evaluation run's, given with the test
+   * clock (`saveslot start --eval-linked-provider`, 02-architecture §11); absent: none.
+   */
+  readonly linked?: LinkedProviders;
 }): CallerResolver {
   const asUse = <T>(fn: () => Promise<T>): Promise<T> =>
     o.gate !== undefined ? o.gate.use(fn) : fn();
@@ -171,7 +181,7 @@ export function localCallers(o: {
           ) {
             throw importingError();
           }
-          return fn(localServedTenant(now, o.credentials));
+          return fn(localServedTenant(now, o.credentials, o.linked));
         }),
     };
   };

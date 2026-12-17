@@ -102,6 +102,8 @@ To see that the host got it empty:
                         Artifact: summary, current Spec, each revision with its Spec, health, one
                         evaluation with the parameters' defaults)
   home/                 the saveslot home (service log, evaluation results)
+  linked-provider.key   with `fixture.linked`: the key the service and the provider share (0600)
+  linked-calls.json     with `fixture.linked`: every request the service made to the provider
   host/                 work/, home/, mcp-<key>.json (0600, holds the connection's token),
                         proxy/<key>/, steps/NN-<key>.jsonl (the whole stream of each step, with
                         usage and cost), steps/NN-<key>.stderr.log, host.json
@@ -111,6 +113,10 @@ To see that the host got it empty:
 ```
 
 The driver also prints the summary as a table at the end. `tokens.json` and `host/mcp-<key>.json` hold the run's connection tokens (for that run's throwaway service only); do not publish a run directory without removing them.
+
+### A connected source: `fixture.linked`
+
+A variant whose fixture has a connected source (`channel_list`, `channel_tables`, adding a linked table) declares the provider's channels and tables under `fixture.linked`; `linked-provider.ts` says what each one takes. The runner starts that provider on a local port for the run, keeping to the provider interface (`linked-provider.test.ts` runs the conformance kit against it), and starts the service with `--eval-linked-provider` and `--eval-linked-key-file` beside `--eval-clock` (06-cli §3 step 3); local mode has no provider otherwise. The provider lives in the runner's process: after `--fixture-only` the service keeps running, and its channel tools answer `unavailable` (`linked_unreachable`).
 
 ## Grading
 

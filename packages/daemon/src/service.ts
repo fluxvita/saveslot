@@ -79,6 +79,7 @@ import {
   DEFAULT_APP_ROLE,
   flushLocalReads,
   importLocalTenant,
+  type LinkedProviders,
   LocalBackupError,
   type LocalBackupOptions,
   type LocalTenant,
@@ -108,6 +109,8 @@ import {
 import { runsLowMemory } from "./low-memory.ts";
 import { redactTokens } from "./mcp-record.ts";
 import { nodeSupported } from "./runtime.ts";
+import { providerUrlOf } from "./server-config.ts";
+import { LinkedKeyRefused, linkedProviderAt } from "./server-linked-provider.ts";
 
 export type ServiceState = "starting" | "ready" | "stopping" | "stopped" | "failed";
 
@@ -145,6 +148,12 @@ export interface RunServiceOptions {
    * §11). See the top of this file for the rules it starts by.
    */
   readonly evalClock?: string;
+  /**
+   * An evaluation run's provider of linked tables (`--eval-linked-provider` and
+   * `--eval-linked-key-file`): with the test clock only (02-architecture §11). Local mode has no
+   * provider otherwise.
+   */
+  readonly evalLinked?: EvalLinked;
   /**
    * Whether the storage is backed up before its format is upgraded (02-architecture §8; default
    * true): `upgrade.backup` in config.toml, or `--no-upgrade-backup` for one start.
@@ -237,6 +246,12 @@ export const strayFilesFile = (home: string): string => join(runDir(home), "stra
  * as `slt_REDACTED` / `sls_REDACTED`. Host and model get the text only.
  */
 export const evalResultsFile = (home: string): string => join(runDir(home), "eval-results.jsonl");
+
+/** An evaluation run's provider of linked tables: its address and the file its key is in. */
+export interface EvalLinked {
+  readonly url: string;
+  readonly keyFile: string;
+}
 
 /** The mark of a home an evaluation run has used (`--eval-clock`); never in the log. */
 export const evalMarkFile = (home: string): string => join(controlDir(home), "eval.json");
@@ -633,6 +648,20 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     return giveUp("not_initialized");
   }
   if (o.evalClock !== undefined && evalStart === undefined) return giveUp("eval_clock_invalid");
+  // An evaluation run's provider: with the test clock only, its address as the server takes one,
+  // its key read before anything is opened (a key it cannot use refuses the start; no path is
+  // logged).
+  let linked: LinkedProviders | undefined;
+  if (o.evalLinked !== undefined) {
+    const url = providerUrlOf(o.evalLinked.url);
+    if (evalStart === undefined || !("url" in url)) return giveUp("eval_linked_invalid");
+    try {
+      linked = await linkedProviderAt({ url: url.url, keyFile: o.evalLinked.keyFile });
+    } catch (e) {
+      if (e instanceof LinkedKeyRefused) return giveUp("eval_linked_refused");
+      throw e;
+    }
+  }
   // A home an evaluation run has used: never again, with the test clock or without.
   if (existsSync(evalMarkFile(o.home))) return giveUp("eval_dir_refused");
   await mkdir(runDir(o.home), { recursive: true, mode: 0o700 });
@@ -676,7 +705,12 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     cursors !== undefined
       ? {
           // The tenant as it is when a request is served, not as it was when it came in.
-          callers: localCallers({ tenant: currentTenant, credentials, gate }),
+          callers: localCallers({
+            tenant: currentTenant,
+            credentials,
+            gate,
+            ...(linked !== undefined ? { linked } : {}),
+          }),
           ...(webRoot !== undefined ? { webOpen } : {}),
           importing: () => gate.importing,
           import: (r) => importInto(r.body, r.now),
@@ -727,6 +761,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         tenant: currentTenant,
         credentials,
         gate,
+        ...(linked !== undefined ? { linked } : {}),
         web: { sessions: webSessions, now, name: viewerName },
       }),
       web: {
