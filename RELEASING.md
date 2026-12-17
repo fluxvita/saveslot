@@ -77,6 +77,10 @@ build copies the viewer's files into `daemon`.
    `git grep -l -e "The Chinese edition has changed since" -e "英文版此后有改动" -- docs` the ones
    marked as behind. Each is brought in line in a pull request to `main`, with that line removed,
    and cherry-picked onto the release branch, until both lists are empty on the release branch.
+   When a commit changed one edition in a way that has no counterpart in the other (a link to a
+   file of that language alone, say), and the two were checked to be still aligned in meaning, the
+   commit goes into `IN_LINE_COMMITS` in `scripts/check-translations.ts`, with its full id and why,
+   instead: it then no longer dates either file, and a later change to either still does.
 2. A release that brings a new event format version (09-event-format §1.7; 0.4.0 is the first, with
    version 2) pins it before the version is set (step 3): its set of (type, `v`) is added as a fixed
    copy to `SETTLED` in `packages/contract-core/src/event/event-format.test.ts`, in a pull request
