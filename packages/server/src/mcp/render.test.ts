@@ -2627,3 +2627,34 @@ describe("a decision only the user in person may take: the reason by the item's 
     expect(refused()).not.toContain("another writer");
   });
 });
+
+describe("an Artifact's spec_version, as a Spec writes it (#1049)", () => {
+  it("artifact_blocks gives the version with its key, not the number alone", () => {
+    const text = renderStrict("artifact_blocks", blockCatalog() as unknown as R);
+    expect(text).toContain('"spec_version": 1');
+    expect(text).not.toMatch(/Spec version \d/);
+  });
+
+  it.each([
+    ["missing", { path: "/spec_version", code: "malformed" }],
+    ["not one this version takes", { path: "/spec_version", code: "spec_version" }],
+  ])("a Spec whose spec_version is %s: the refusal says the value to give", (_, detail) => {
+    const text = renderError({
+      code: "validation_failed",
+      reason: "artifact",
+      details: [detail, { path: "/version", code: "unknown_key" }],
+      message: "the Spec does not validate",
+    });
+    expect(text).toContain('"spec_version": 1');
+  });
+
+  it("a refusal on another path says nothing of spec_version", () => {
+    const text = renderError({
+      code: "validation_failed",
+      reason: "artifact",
+      details: [{ path: "/title", code: "malformed" }],
+      message: "the Spec does not validate",
+    });
+    expect(text).not.toContain("spec_version");
+  });
+});
