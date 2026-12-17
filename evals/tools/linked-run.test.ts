@@ -111,8 +111,8 @@ describe("the runner with a connected source", () => {
       .find((c) => Array.isArray(c.result?.rows));
     expect(read, files.join(", ")).toBeDefined();
     // In the order the read gives them (newest first); compared by their time.
-    const rows = (read.result.rows as { values?: Record<string, unknown> }[])
-      .map((x) => x.values ?? x)
+    const rows = (read.result.rows as Record<string, unknown>[])
+      .map((x) => (x["values"] ?? x) as Record<string, unknown>)
       .sort((x, y) => String(x["start_at"]).localeCompare(String(y["start_at"])));
     expect(rows).toEqual(
       ROWS.map((x) =>
