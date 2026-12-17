@@ -1,6 +1,8 @@
 # 决定：一次只读调用，从 Agent 要的东西到答案
 
 > 已审（2026-12-03，维护者在 [#391](https://github.com/fluxvita/saveslot/issues/391) 逐项同意第 2–6 节，不计划模型对词）。不改 K1–K14，不改存储格式，不改事件格式。操作契约：多一个只读操作 `lookup`，MCP 多一个工具 `saveslot_lookup`（0.3.0 的工具数从 10 个到 11 个），HTTP 多一个端点。按第 8 节落进规格与代码。
+>
+> 已落进规格：[`04-contract.md`](../../spec/04-contract.md)「`lookup`」、[`04-contract-types.md`](../../spec/04-contract-types.md) 4.10、[`05-surfaces.md`](../../spec/05-surfaces.md)（`record_lookup`）。两者不一致时以规格为准：结果的形状（`answered` 带 `queries` 里的至多四条语句，不是一个 `match` 加一条 `sql`）、语句与其中的名字整条放进不可信边界，都以规格为准；本文保留取舍的理由。
 
 要定的（#391）：给 Agent 一个只读工具，用几个词说要什么、可选带一个时段，一次调用拿到答案。四件事：话怎么对上表和字段；返回什么；服务器上要不要跑模型，费用和隐私怎样；对不上、对不准时怎么办。
 

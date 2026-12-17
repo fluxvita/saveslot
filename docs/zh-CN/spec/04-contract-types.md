@@ -1326,7 +1326,7 @@ interface LookupParams extends CommonParams {
 
 type LookupResult = LookupAnswered | LookupAmbiguous | LookupNoMatch;
 
-/** 一个词对上了什么。term 是 about 里的那个词（不可信文本，调用方写的）。 */
+/** 一个词对上了什么。term 是 about 里的那个词，照 about 里写的样子，不经规范化（不可信文本，调用方写的）。 */
 interface LookupMatched {
   term: UntrustedText;
   kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
@@ -1349,7 +1349,7 @@ interface LookupAnswered extends CommonResult {
   status: "answered";
   table: TableName;                              // "slot.table" 全称
   time: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" } | { type: "derived" };
-  fields: FieldName[];                           // 问的字段：对上的字段；没对上时是汇总的数值字段（至多 6 个）
+  fields: FieldName[];                           // 问的字段：对上的字段；没对上时是汇总的数值字段（至多 6 个），不逐字段汇总的表（状态类、无时间、派生表）上为空
   filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // 对上 enum 取值加的条件；同一字段的几个取值是 IN
   matched: LookupMatched[];                      // about 写成 "slot.table" 时为空数组
   /** 给了 period 时给出；applied 为 false 表示这张表没有发生时间字段或区间（无时间表、派生表），时段没用上，warnings 里有 period_not_applied。 */
@@ -1410,7 +1410,7 @@ interface LookupNoMatch extends CommonResult {
             "rows": [["2026-12-03", "food", "45.00"]] },
   "sv": { "ledger": 3 },
   "queries": {
-    "summary": { "sql": "SELECT count(*) AS count, sum(amount) AS amount_sum, avg(amount) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3",
+    "summary": { "sql": "SELECT count(*) AS count, sum(amount) AS amount_sum, round(avg(amount), 4) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3",
                  "params": ["food", "2026-12-01", "2026-12-31"] },
     "rows": { "sql": "SELECT date, category, amount FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3 ORDER BY date DESC, row_id LIMIT 5",
               "params": ["food", "2026-12-01", "2026-12-31"] }

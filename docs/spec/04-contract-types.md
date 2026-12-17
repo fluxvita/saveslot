@@ -1324,7 +1324,7 @@ interface LookupParams extends CommonParams {
 
 type LookupResult = LookupAnswered | LookupAmbiguous | LookupNoMatch;
 
-/** What one word matched. term is that word in about (untrusted text, written by the caller). */
+/** What one word matched. term is that word in about, as written there, not normalized (untrusted text, written by the caller). */
 interface LookupMatched {
   term: UntrustedText;
   kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
@@ -1347,7 +1347,7 @@ interface LookupAnswered extends CommonResult {
   status: "answered";
   table: TableName;                              // the qualified name "slot.table"
   time: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" } | { type: "derived" };
-  fields: FieldName[];                           // the fields asked about: the matched fields; when none matched, the numeric fields summarized (at most 6)
+  fields: FieldName[];                           // the fields asked about: the matched fields; when none matched, the numeric fields summarized (at most 6), empty on tables summarized without fields (state, timeless, derived)
   filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // the conditions added for matched enum values; several values of one field are an IN
   matched: LookupMatched[];                      // an empty array when about is written as "slot.table"
   /** Given when period was given; applied false means this table has no occurrence-time field or interval (a timeless table, a derived table), the period was not applied, and warnings has period_not_applied. */
@@ -1408,7 +1408,7 @@ interface LookupNoMatch extends CommonResult {
             "rows": [["2026-12-03", "food", "45.00"]] },
   "sv": { "ledger": 3 },
   "queries": {
-    "summary": { "sql": "SELECT count(*) AS count, sum(amount) AS amount_sum, avg(amount) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3",
+    "summary": { "sql": "SELECT count(*) AS count, sum(amount) AS amount_sum, round(avg(amount), 4) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3",
                  "params": ["food", "2026-12-01", "2026-12-31"] },
     "rows": { "sql": "SELECT date, category, amount FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3 ORDER BY date DESC, row_id LIMIT 5",
               "params": ["food", "2026-12-01", "2026-12-31"] }
