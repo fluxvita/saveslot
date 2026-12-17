@@ -95,7 +95,20 @@ build copies the viewer's files into `daemon`.
    older one, the previous release was not brought back to `main` (step 6), and that is done first.
    Then a maintainer adds the commit `chore(release): <version>` there, which runs
    `pnpm release:line version saveslot`: `changeset version` for the fixed group, the versions and
-   the changelogs, leaving the changesets of the packages on their own line for their releases. A
+   the changelogs, leaving the changesets of the packages on their own line for their releases.
+   Changesets will not ignore a package a fixed-group package depends on (service depends on
+   skills), so for the run the script sets aside the changesets that name only packages on their
+   own line, and runs a changeset that also names fixed-group packages with those alone. Afterwards
+   it puts them back: whole if the run did not consume them, and otherwise what is left of them, a
+   changeset of the packages on their own line. It stops if one of those packages changes version
+   all the same. Should it have to be done by hand: take every package on its own line out of the
+   changesets for the run, setting aside a changeset that names only such packages; run
+   `pnpm exec changeset version` with `--ignore <package>` for each package on its own line that no
+   published package left in the run depends on, directly or through another (dev dependencies do
+   not count); read back that the fixed group has the new version and the packages on their own
+   line kept theirs; and put back what was taken out under each changeset's own name before
+   committing (in pre mode the consumed changesets are in `.changeset/pre/`, with the fixed group's
+   packages only). A
    release branch cut before packages had lines of their own has no such package and no
    `scripts/release-line.ts`: there it is still plain `pnpm changeset version`. Before the first
    release of a minor version it also leaves Changesets pre mode (`changeset pre exit`). This commit is the one made on
