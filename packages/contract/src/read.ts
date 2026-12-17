@@ -175,6 +175,8 @@ export interface CatalogParams extends CommonParams {
 /** 04-contract-types §4.2 `CatalogList`. */
 export interface CatalogList extends CommonResult, PageResult {
   level: "list";
+  /** Slots on this page given no hints because the page's hints reached their limit. */
+  hints_omitted?: number;
   slots: Array<{
     slot: SlotName;
     slot_id: SlotId;
@@ -184,6 +186,18 @@ export interface CatalogList extends CommonResult, PageResult {
     description?: UntrustedText;
     /** While a migration runs. */
     migration?: MigrationStatus;
+    /**
+     * Hints computed when read from this slot's data (04-contract §10 `catalog`, hints at the list
+     * level); not stored. Absent when its visible base tables have no rows, on a later page of
+     * its tables, or past the page's limit (`hints_omitted`).
+     */
+    hints?: {
+      /** Common values, at most 8, by descending count; absent when no field counts. */
+      common?: UntrustedText[];
+      /** The latest valid time not after today, a date in the slot's zone. */
+      latest?: DateStr;
+      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+" | "1M+";
+    };
     tables: Array<{
       table: TableName;
       kind: TableKind;
@@ -412,12 +426,12 @@ export interface LookupParams extends CommonParams {
 /** 04-contract-types §4.10 `LookupMatched`: what a word of `about` matched. */
 export interface LookupMatched {
   term: UntrustedText;
-  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
+  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value" | "text_value";
   /** The full name `slot.table`. */
   table: TableName;
-  /** For `field`, `field_alias`, `enum_value`. */
+  /** For `field`, `field_alias`, `enum_value`, `text_value`. */
   field?: FieldName;
-  /** For `enum_value`: the value that matched. */
+  /** For `enum_value` and `text_value`: the value that matched. */
   value?: UntrustedText;
 }
 

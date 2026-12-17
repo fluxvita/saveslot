@@ -411,6 +411,16 @@ export const TEXTS = {
   rowsAffected: s("rows affected:"),
   derived: s("derived, read-only"),
   migrating: s("migrating"),
+  hintsCommon: s("common:"),
+  hintsLatest: s("latest:"),
+  /** `rows_about`, one of its fixed values (04-contract-types §4.2). */
+  hintsRows: (about: string) => s(`about ${about} rows`),
+  hintsOmitted: (n: number) =>
+    s(
+      n === 1
+        ? "1 slot on this page has no hints listed: the page's hints reached their length limit."
+        : `${n} slots on this page have no hints listed: the page's hints reached their length limit.`,
+    ),
   more: s("more:"),
   shownOf: (shown: number, total: number) => s(`${shown} of ${total} shown`),
 

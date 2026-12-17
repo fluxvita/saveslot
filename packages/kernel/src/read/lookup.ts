@@ -7,19 +7,22 @@
 // record and the marks are `sql`'s. Each statement is recorded as `sql` records it; the words of
 // `about` are not recorded. Handing a statement in `queries` to `sql` gives the same result.
 
-import type {
-  CompiledBaseField,
-  CompiledDerivedField,
-  CompiledTable,
-  Instant,
+import {
+  type CompiledBaseField,
+  type CompiledDerivedField,
+  type CompiledTable,
+  canonicalize,
+  type Instant,
 } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry } from "../audit/index.ts";
 import { get, has, isObj, keysOf } from "../request/index.ts";
 import { rsqlParser } from "../rules/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { dateInZone, nextDay, startOfDay } from "../time/index.ts";
+import { countedValues } from "./hints.ts";
 import { type MatchTable, match, type Scored, type WordMatch } from "./lookup-match.ts";
 import { PERIOD_FORMS, type Period, parsePeriod } from "./lookup-period.ts";
+import { logPosition } from "./select.ts";
 import { resolveTable, type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
 import { type LinkedSqlFetch, refuseFieldLevel, type SqlReadResult, sqlInTx } from "./sql.ts";
 import { type InputMarks, invalid, type ReadWarning } from "./types.ts";
@@ -421,26 +424,37 @@ function statements(p: Plan, groupable: boolean) {
 
 /**
  * The conditions of the matched values, by field ID, at most one per word (04-contract §10 `lookup`
- * «对词只用 schema 里已有的三样»): a word that matched values of one field only gives that field's values; a word that
+ * «对词用四样»): a word that matched values of one field only gives that field's values; a word that
  * matched values of two or more fields, or that also matched the table's name or an alias of it,
- * gives none (it still scored and qualified the table). Values of one field from different words
- * make one `IN`.
+ * gives none (it still scored and qualified the table). A `text` value covering several words of
+ * `about` counts as matched by each of them, and gives no condition if any of them gives none.
+ * Values of one field from different words make one `IN`.
  */
 export function conditionsOf(matched: readonly WordMatch[]): Map<string, Set<string>> {
-  const byTerm = new Map<string, WordMatch[]>();
-  for (const x of matched) byTerm.set(x.term, [...(byTerm.get(x.term) ?? []), x]);
-  const out = new Map<string, Set<string>>();
-  for (const ms of byTerm.values()) {
-    if (ms.some((x) => x.kind === "table" || x.kind === "table_alias")) continue;
-    const values = ms.filter(
-      (x): x is WordMatch & { field: string; value: string } =>
-        x.kind === "enum_value" && x.field !== undefined && x.value !== undefined,
-    );
+  const isValue = (x: WordMatch): x is WordMatch & { field: string; value: string } =>
+    (x.kind === "enum_value" || x.kind === "text_value") &&
+    x.field !== undefined &&
+    x.value !== undefined;
+  const wordsOf = (x: WordMatch) => x.covers ?? [x.term];
+  const byWord = new Map<string, WordMatch[]>();
+  for (const x of matched) for (const w of wordsOf(x)) byWord.set(w, [...(byWord.get(w) ?? []), x]);
+  // The field each word gives its condition on; none when it gives none.
+  const fieldOf = new Map<string, string | undefined>();
+  for (const [w, ms] of byWord) {
+    const values = ms.filter(isValue);
     const [first] = values;
-    if (first === undefined || values.some((x) => x.field !== first.field)) continue;
-    const set = out.get(first.field) ?? new Set<string>();
-    for (const x of values) set.add(x.value);
-    out.set(first.field, set);
+    const gives =
+      first !== undefined &&
+      !ms.some((x) => x.kind === "table" || x.kind === "table_alias") &&
+      values.every((x) => x.field === first.field);
+    fieldOf.set(w, gives ? first.field : undefined);
+  }
+  const out = new Map<string, Set<string>>();
+  for (const x of matched) {
+    if (!isValue(x) || !wordsOf(x).every((w) => fieldOf.get(w) === x.field)) continue;
+    const set = out.get(x.field) ?? new Set<string>();
+    set.add(x.value);
+    out.set(x.field, set);
   }
   return out;
 }
@@ -535,9 +549,39 @@ async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Pl
   const direct = named(a.about, visible);
   if (direct !== undefined) chosen = { at: direct, matched: [] };
   else {
-    const m = match(a.about, tables);
+    // The counted `text` fields' values in the latest rows, by the rule of `catalog`'s hints
+    // (./hints.ts): read without versions, so nothing is recorded for them, matched or not.
+    const withTexts: At[] = [];
+    for (const at of tables) {
+      const texts = (await countedValues(tx, at.table, input.now, at.visible.timezone))
+        .filter((f) => f.type === "text")
+        .map((f) => ({ field: f.field, values: [...f.values.keys()] }));
+      withTexts.push(texts.length > 0 ? { ...at, texts } : at);
+    }
+    const m = match(a.about, withTexts);
     if (m.status === "ambiguous") {
-      return { result: { status: "ambiguous", candidates: m.tied.map(candidateOf) }, entries: [] };
+      // Its candidates can show a `text` value taken from rows, so it is recorded as `catalog` is
+      // (data-model «读取记录里记什么形状»): one entry, the opaque IDs of the candidate tables and their
+      // slots; no row versions. A read record's operation has no `lookup` (its statements are `sql`).
+      const entry: ReadEntry = {
+        read: input.newRead(),
+        actor: input.actor,
+        task: a.task,
+        at: input.now,
+        pos: (await logPosition(tx)) as never,
+        operation: "catalog",
+        shape: canonicalize({
+          slots: [...new Set(m.tied.map((x) => x.at.visible.slot as string))].sort(),
+          tables: m.tied.map((x) => x.at.table.id as string).sort(),
+        }),
+        rows: [],
+        coarse: [],
+        lastRead: [],
+      };
+      return {
+        result: { status: "ambiguous", candidates: m.tied.map(candidateOf) },
+        entries: [entry],
+      };
     }
     if (m.status === "no_match") {
       if (m.closest.length > 0)

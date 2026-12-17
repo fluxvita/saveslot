@@ -1,8 +1,9 @@
-// `lookup`'s conditions (04-contract §10 `lookup` «对词只用 schema 里已有的三样»): at most one per word. A word that matched
+// `lookup`'s conditions (04-contract §10 `lookup` «对词用四样»): at most one per word. A word that matched
 // values of one field of the table answered from gives that field's `IN`; one that matched values
 // of two or more of its fields, or also its name or an alias, gives none and still answers. Values
-// of one field from different words share one `IN`; different fields are each a condition.
-// Fictional tables.
+// of one field from different words share one `IN`; different fields are each a condition. A
+// `text` value covering several words counts as matched by each, and gives no condition if any of
+// them gives none. Fictional tables.
 
 import type { CompiledTable } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
@@ -82,5 +83,54 @@ describe("conditions, at most one per word", () => {
   it("a word that also matched the table's name gives none", () => {
     const named = table("food", [enumField("f1", "meal", ["food", "snack"])]);
     expect(conditions("food", [{ slot: "diet", table: named }])).toEqual({});
+  });
+});
+
+describe("a text value covering several words", () => {
+  const textField = (id: string, name: string) => ({
+    id,
+    name,
+    type: "text",
+    description: name,
+  });
+  const purchases = table("purchases", [
+    textField("f1", "payee") as never,
+    enumField("f2", "kind", ["market", "online"]),
+  ]);
+  const at = (values: string[]): MatchTable => ({
+    slot: "ledger",
+    table: purchases,
+    texts: [{ field: "f1", values }],
+  });
+
+  it("each word it covers matches it; its term is the stretch; it is a condition", () => {
+    const m = match("green leaf grocer last week", [at(["Green Leaf Grocer", "Corner Shop"])]);
+    if (m.status !== "answered") throw new Error(m.status);
+    expect(m.best.matched).toEqual([
+      {
+        term: "green leaf grocer",
+        kind: "text_value",
+        field: "f1",
+        value: "Green Leaf Grocer",
+        covers: ["green", "leaf", "grocer"],
+      },
+    ]);
+    // Each covered word counts once, by the value.
+    expect(m.best.score).toBe(3 * 3);
+    expect(Object.fromEntries(conditionsOf(m.best.matched))).toEqual({
+      f1: new Set(["Green Leaf Grocer"]),
+    });
+  });
+
+  it("gives none when one of its words gives none, and still answers", () => {
+    // "market" is also a value of another field: that word gives no condition, so the value none.
+    expect(conditions("leaf market", [{ ...at(["Leaf Market"]) }])).toEqual({});
+    // A word on the table's name gives none either.
+    expect(conditions("purchases corner shop", [at(["Purchases Corner Shop"])])).toEqual({});
+    // Words elsewhere in about still give theirs.
+    expect(conditions("corner shop online", [at(["Corner Shop"])])).toEqual({
+      f1: ["Corner Shop"],
+      f2: ["online"],
+    });
   });
 });

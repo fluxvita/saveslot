@@ -17,6 +17,8 @@ export const UNTRUSTED_FIELDS = {
   "Value.text": { tool: "record_read" },
   "CatalogList.description": { tool: "slot_list" },
   "CatalogList.aliases": { tool: "slot_list" },
+  // A slot's hints at the list level: values taken from its rows (04-contract §10 `catalog`).
+  "CatalogList.common": { tool: "slot_list" },
   "CatalogTables.description": { tool: "slot_list" },
   "CatalogTables.aliases": { tool: "slot_list" },
   "CatalogTables.examples": { tool: "slot_list" },

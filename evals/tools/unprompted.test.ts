@@ -945,6 +945,14 @@ describe("end-to-end runner with stand-in model client", () => {
 });
 
 describe("CLI argument parsing", () => {
+  it("--hints is on unless off is given, and takes only on or off", () => {
+    const on = parseCliArgs(["--model", "x"]);
+    const off = parseCliArgs(["--model", "x", "--hints", "off"]);
+    expect("error" in on ? on : on.hints).toBe(true);
+    expect("error" in off ? off : off.hints).toBe(false);
+    expect("error" in parseCliArgs(["--model", "x", "--hints", "maybe"])).toBe(true);
+  });
+
   it("parses valid arguments and rejects missing model or unknown presentations", () => {
     expect("error" in parseCliArgs([])).toBe(true);
     expect("error" in parseCliArgs(["--model", "x", "--presentations", "bogus"])).toBe(true);
