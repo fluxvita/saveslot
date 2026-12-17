@@ -1227,6 +1227,16 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       });
       res.on("close", () => inFlight.delete(res));
       void (async () => {
+        // The host the request names: `Host`, or an absolute-form target's authority (RFC 9112
+        // §3.2.2). A target this service cannot be the origin of (another scheme, user
+        // information, an empty authority, no URL at all) is a bad request, before anything reads
+        // its path, the probes included (13-web-viewer/01-origins §1).
+        const host = requestHost(req);
+        if (host === null) {
+          res.writeHead(400, { "content-length": 0 });
+          res.end();
+          return;
+        }
         const path = new URL(req.url ?? "/", "http://local").pathname;
         const webPath = path === "/web" || path.startsWith("/web/");
         if (req.method === "GET" && (path === "/health" || path === "/ready")) {
@@ -1251,14 +1261,6 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         // request for neither is misdirected (421). With it off, the host is not looked at, as
         // before. The probes answer whatever the host, whatever the method that reached them.
         const probe = path === "/health" || path === "/ready";
-        const host = requestHost(req);
-        // An absolute-form target this service cannot be the origin of (another scheme, user
-        // information, no host): a bad request, the viewer on or off.
-        if (host === null && !probe) {
-          res.writeHead(400, { "content-length": 0 });
-          res.end();
-          return;
-        }
         // A host that serves only the token API (`SAVESLOT_API_ALIASES`, 01-origins §1), compared
         // as the service origin is, with its scheme: held to it whether the viewer is on or off
         // (never the service's or the viewer's host name, checked at start).
@@ -1270,9 +1272,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             ? alias
               ? "alias"
               : undefined
-            : hostIs(host ?? undefined, config.web.origin)
+            : hostIs(host, config.web.origin)
               ? "viewer"
-              : hostIs(host ?? undefined, config.publicUrl)
+              : hostIs(host, config.publicUrl)
                 ? "service"
                 : alias
                   ? "alias"

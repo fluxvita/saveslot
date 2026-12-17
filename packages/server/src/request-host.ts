@@ -6,24 +6,28 @@
 import type { IncomingMessage } from "node:http";
 
 /** A target in absolute form: a scheme, then `//`. */
-const ABSOLUTE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+const ABSOLUTE = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)/;
 
 /**
- * The host the request names: the authority of an absolute-form target, else its `Host` header.
- * `undefined` when an origin-form request has no `Host`. `null` for an absolute-form target this
- * service cannot be the origin of: a scheme other than `http` or `https`, user information (RFC
- * 9110 §4.2.4 forbids it), or no host; the caller refuses it with 400.
+ * The host the request names: the authority of an absolute-form target, else its `Host` header,
+ * each as written, so that both are compared the same way. `undefined` when an origin-form
+ * request has no `Host`. `null` for an absolute-form target this service cannot be the origin
+ * of: a scheme other than `http` or `https`, user information (RFC 9110 §4.2.4 forbids it), even
+ * empty, an empty authority (`http:///x`: a URL parser would take the path's first segment for
+ * the host), or a target that is no URL; the caller refuses it with 400.
  */
 export function requestHost(req: IncomingMessage): string | undefined | null {
   const target = req.url ?? "/";
-  if (!ABSOLUTE.test(target)) return req.headers.host;
-  let url: URL;
+  const m = ABSOLUTE.exec(target);
+  if (m === null) return req.headers.host;
+  const scheme = (m[1] as string).toLowerCase();
+  const authority = m[2] as string;
+  if (scheme !== "http" && scheme !== "https") return null;
+  if (authority === "" || authority.includes("@")) return null;
   try {
-    url = new URL(target);
+    new URL(target);
   } catch {
     return null;
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  if (url.username !== "" || url.password !== "" || url.host === "") return null;
-  return url.host;
+  return authority;
 }

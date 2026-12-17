@@ -280,7 +280,17 @@ describe("the loopback listener (03-local-access §1)", () => {
     expect(await get(`http://127.0.0.1:${port}/`, "evil.example")).toBe(
       await raw(port, `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`),
     );
-    for (const t of [`ftp://127.0.0.1:${port}/`, `http://u@127.0.0.1:${port}/`])
+    // Compared as written, as Host is: another spelling of the address is not one of its three.
+    expect(await get(`http://127.1:${port}/`, `127.0.0.1:${port}`)).toBe(
+      "HTTP/1.1 421 Misdirected Request",
+    );
+    for (const t of [
+      `ftp://127.0.0.1:${port}/`,
+      `http://u@127.0.0.1:${port}/`,
+      `http://@127.0.0.1:${port}/`,
+      `http:///127.0.0.1:${port}/`,
+      `http://127.0.0.1:65536/`,
+    ])
       expect(await get(t, `127.0.0.1:${port}`), t).toBe("HTTP/1.1 400 Bad Request");
   });
 

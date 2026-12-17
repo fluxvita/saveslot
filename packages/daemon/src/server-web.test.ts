@@ -838,13 +838,25 @@ describe("the web viewer's routes, server mode", () => {
         ),
       );
       expect(await target(`https://${VIEWER_HOST}/web/session`, "elsewhere.example")).not.toBe(421);
-      // A target this service cannot be the origin of: 400, whatever `Host` says.
+      // The authority compared as written, as `Host` is: a port the origin does not use is
+      // another host, even the target scheme's own default.
+      expect(await target(`http://${VIEWER_HOST}:80/web/session`, VIEWER_HOST)).toBe(421);
+      // A target this service cannot be the origin of: 400, whatever `Host` says, never a 500.
       for (const t of [
         `ftp://${VIEWER_HOST}/web/session`,
         `https://user@${VIEWER_HOST}/web/session`,
         `https://user:pw@${SERVICE_HOST}/`,
+        // Empty user information, which a URL parser drops.
+        `https://@${VIEWER_HOST}/web/session`,
+        // An empty authority, whose path a URL parser would read as a host.
+        `https:///${VIEWER_HOST}/web/session`,
+        `http:////${SERVICE_HOST}/`,
+        // No URL at all.
+        `https://${VIEWER_HOST}:65536/web/session`,
       ])
         expect(await target(t, VIEWER_HOST), t).toBe(400);
+      for (const path of ["/health", "/ready"])
+        expect(await target(`https:///${VIEWER_HOST}${path}`, VIEWER_HOST), path).toBe(400);
       // The probes answer whatever host the target names.
       for (const path of ["/health", "/ready"])
         expect(await target(`https://elsewhere.example${path}`, VIEWER_HOST), path).toBe(200);
