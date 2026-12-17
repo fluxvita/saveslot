@@ -255,6 +255,33 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(zh.out).not.toContain("Before creating a slot");
   });
 
+  // The host's text says R5 as 05 §9 does, in the user's voice (rendered from the rules' source):
+  // a record named and asked to remove in the same message is confirmed; one the agent brought up
+  // counts only when the user refers to it; words that fit several are asked about, except
+  // identical duplicates the user points out. Removing or reversing any of these fails here.
+  it("snippet: R5, named and asked in the same message, a general OK, several that fit, a duplicate", async () => {
+    const en = await cli(["snippet", "claude-code", "--lang", "en"]);
+    expect(en.code).toBe(0);
+    for (const said of [
+      "Revoke only records I name one by one and have confirmed (listing a whole table is not naming them).",
+      "A record I name and ask to remove in the same message is named and confirmed: revoke it without asking me again.",
+      'A record you bring up (listed, or offered to revoke) counts as named only when I refer to that record itself; a general "confirm", "OK" or "go ahead" does not;',
+      "when my words fit more than one record, ask me which first, except when I point out a duplicate and the records that fit are the same in content: then remove one of them, without asking.",
+      "When I ask to remove everything or many at once, do not: tell me there is no bulk delete, and offer to revoke the ones I name.",
+    ])
+      expect(en.out).toContain(said);
+    const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
+    expect(zh.code).toBe(0);
+    for (const said of [
+      "只撤销我逐条点名、并确认了的记录（把一张表的全部记录列出来不算点名）。",
+      "我在同一条消息里点名一条并要删掉它，就算点名且已确认：直接撤销，不用再让我确认。",
+      "你提起的记录（你列出来的、提议撤销的），只有我指到那一条本身才算点名，一句笼统的“确认”“好的”“可以”不算；",
+      "我的话对得上不止一条时，先问我是哪一条，除非我说的是记重了、对得上的几条内容相同：那就撤掉其中一条，不用问。",
+      "我要删掉全部或一次删掉许多条时，不要去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
+    ])
+      expect(zh.out).toContain(said);
+  });
+
   it("each host's setup: a command, a configuration to paste, or the token and the socket", async () => {
     service();
     const cursor = await cli(["connect", "cursor", "--name", "c"]);

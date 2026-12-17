@@ -118,7 +118,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
 
   it("the connected-sources guidance only with channel_list, the slot part only with slot_change and every slot (05 §9)", () => {
     const guidance = "Connected sources:";
-    const unconnected = "Name a few unconnected sources that would help";
+    const unconnected = "Name a few helpful unconnected sources";
     const linked = instructionsFor(tools("defaultLinked"), TWO, { scoped: false });
     expect(linked).toContain(guidance);
     expect(linked).toContain(unconnected);
@@ -211,10 +211,11 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     // The cap written in the code is the one worked out; where it is the least, 400, the routing
     // table is cut instead for the texts that would leave less (05 §9).
     expect(Math.max(400, INSTRUCTIONS_MAX - longest)).toBe(SLOT_LIST_MAX);
-    // The routing table is cut only where it must be, never for the default scopes.
+    // The routing table is cut only where it must be; for the default scopes, at most its last
+    // entry (05 §9: the list's cap, then the routing table, never a rule).
     expect(routingCut).toBeLessThan(scopeCombinations().length * 2);
     const head = instructionsHead(tools("default"), { scoped: false });
-    expect(head.find((l) => l.startsWith("Tools:"))).toContain("pending_list, pending_show");
+    expect(head.find((l) => l.startsWith("Tools:"))).toContain("source_find, source_get");
   });
 
   it("Live boards with the Artifact tools, left out only when with no routing table it would not fit (05 §9)", () => {
@@ -325,17 +326,25 @@ describe("instructions: the text of each kind of credential (golden)", () => {
   });
 
   it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {
-    const rule = "R5. Revoke only records the user names one by one and confirms";
-    const bulk = "say there is no bulk delete";
+    const rule = "R5. Revoke only records the user names (points to) one by one and confirms";
+    const bulk = "Never all or many: say no bulk delete; offer named ones";
     // Listing a whole table and taking one "revoke these" per table empties everything in a few
-    // replies, so a whole-table list is said not to be naming.
-    const wholeTable = "listing a whole table is not naming";
+    // replies: naming is pointing to the record itself, so a general OK to a list the agent
+    // brought up is not naming, and a request for all or many is refused (05 §9 R5).
+    const wholeTable = "an OK to your list is not";
+    // The rest of 05 §9 R5: one message that names a record and asks to remove it is the
+    // confirmation; words that fit several are asked about, unless the user says it is a duplicate
+    // and those records are identical.
+    const sameMessage = "naming one to remove in a message is both";
+    const several = "Several fit: ask which; if identical and the user says duplicate, revoke one";
     for (const set of ["default", "readWrite", "every"] as const) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).toContain(rule);
         expect(text).toContain(bulk);
         expect(text).toContain(wholeTable);
+        expect(text).toContain(sameMessage);
+        expect(text).toContain(several);
       }
     }
     for (const set of ["readOnly", "readSchema"] as const) {
@@ -343,7 +352,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).not.toContain("Revoke only");
         expect(text).not.toContain("bulk delete");
-        expect(text).not.toContain("not naming");
+        expect(text).not.toContain("an OK to your list");
       }
     }
   });
