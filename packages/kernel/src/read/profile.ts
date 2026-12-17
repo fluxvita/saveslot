@@ -124,7 +124,7 @@ function profiled(
 /**
  * A base table's rows on the same basis as `profile.rows`, counted no further than `cap`: the
  * statement stops reading at `cap` rows, so a table past it costs the same as one at it
- * (04-contract §10 `catalog` «`list` 档的提示», `rows_about`).
+ * (04-contract §10 `catalog` «Hints at the list level», `rows_about`).
  */
 export async function rowsUpTo(tx: ReadTx, t: CompiledBaseTable, cap: number): Promise<number> {
   const { business } = physical(t);

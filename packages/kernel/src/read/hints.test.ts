@@ -37,7 +37,7 @@ describe("rows_about", () => {
 describe("how far the rows are counted", () => {
   // `100k+` says a table past the line has at least 100,000 rows: with the line lowered, a count
   // stopped at it would read `100k+` for fewer. Lowering it means changing what `rows_about` says
-  // past the line (04-contract §10 «`list` 档的提示») as well.
+  // past the line (04-contract §10 «Hints at the list level») as well.
   it("one past the comfortable line, which is at least 100,000", () => {
     expect(HINT_COUNT_MAX).toBe(SCALE_BOUNDS.comfortable_rows + 1);
     expect(HINT_COUNT_MAX - 1).toBeGreaterThanOrEqual(100_000);
